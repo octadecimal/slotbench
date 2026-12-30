@@ -3,6 +3,7 @@ import {
   Container,
   Matrix,
   Sprite,
+  type Filter,
   type RenderLayer,
   type Texture,
 } from "pixi.js";
@@ -37,8 +38,13 @@ import {
   glowDrawing,
   type GlowEntry,
 } from "./glow.js";
-import { outlineDrawing } from "./outline.js";
-import { frameDrawing, particleDrawing } from "./pictures.js";
+import { outlineDrawing, warmSheenFilter } from "./outline.js";
+import {
+  frameDrawing,
+  particleDrawing,
+  particlePicture,
+  sheetFrames,
+} from "./pictures.js";
 import {
   checkRigPictures,
   createRigDrawing,
@@ -105,8 +111,8 @@ export type MotionPlayer = {
   forget(time: number): void;
   /** Keep playing clip IDs and refresh scene bindings and artwork. */
   update(motion: MotionDocument): void;
-  /** Prebuild every soft glow texture the current document can need and return them. */
-  prepareGlows(): readonly Texture[];
+  /** Prebuild every glow, particle shape, sheet frame, and effect filter the document can need. */
+  prepareGlows(filters?: Filter[]): readonly Texture[];
   destroy(): void;
 };
 
@@ -207,7 +213,11 @@ export function playMotion(
     return entry;
   }
 
-  function syncGlows(doc: MotionDocument, build: boolean) {
+  function syncGlows(
+    doc: MotionDocument,
+    build: boolean,
+    out?: { tex: Set<Texture>; sheen: boolean },
+  ) {
     const needed = new Set<string>();
     const add = (tex: Texture | undefined, radius: number) => {
       if (!tex) return;
@@ -219,7 +229,23 @@ export function playMotion(
     };
     const { hierarchy, layouts, looks, symbols } = scene.layout;
     const visit = (c: Clip | undefined, place?: Place) => {
-      if (c?.kind !== "effect" || c.recipe.kind !== "glow") return;
+      if (!c) return;
+      if (out) {
+        if (c.kind === "frames") {
+          const t = scene.pictures.get(c.sheet);
+          if (t) {
+            sheetFrames(t, c);
+            out.tex.add(t);
+          }
+        } else if (c.kind === "effect") {
+          if (c.recipe.kind === "sheen") out.sheen = true;
+          else if (c.recipe.kind === "particles") {
+            const t = particlePicture(c.recipe.sprite, scene.pictures).texture;
+            if (t) out.tex.add(t);
+          }
+        }
+      }
+      if (c.kind !== "effect" || c.recipe.kind !== "glow") return;
       const p = place ?? c.place;
       const r = c.recipe.radius;
       if (p.kind !== "game") {
@@ -558,17 +584,7 @@ export function playMotion(
     for (const entry of effects.sort((a, b) => compare(a.order, b.order))) {
       const { play, key, moment, order: at } = entry;
       const place = placeKey(moment.place);
-      let resolved = boxes.get(place);
-      if (!resolved) {
-        resolved = resolvePlace(
-          scene.layout,
-          moment.place,
-          undefined,
-          scene.view?.layout,
-          scene.view?.look,
-        );
-        boxes.set(place, resolved);
-      }
+      const resolved = resolveBox(moment.place, place);
       if (resolved.kind !== "placed") continue;
       const { box, elementId } = resolved;
       let visual = play.visuals.get(key);
@@ -649,6 +665,32 @@ export function playMotion(
 
   checkAll(motion);
   bindElements();
+  function resolveBox(place: PlacedAt, key = placeKey(place)) {
+    let resolved = boxes.get(key);
+    if (!resolved) {
+      resolved = resolvePlace(
+        scene.layout,
+        place,
+        undefined,
+        scene.view?.layout,
+        scene.view?.look,
+      );
+      boxes.set(key, resolved);
+    }
+    return resolved;
+  }
+
+  function cacheReelBoxes() {
+    if (!motion.clips.some((c) => "place" in c && c.place.kind === "game"))
+      return;
+    const { columns, rows } = scene.layout.grid;
+    for (let column = 0; column < columns; column += 1) {
+      for (let row = 0; row < rows; row += 1) {
+        resolveBox({ kind: "reel", column, row });
+      }
+    }
+  }
+
   return {
     play(name, start, options = {}) {
       if (destroyed) return;
@@ -738,6 +780,7 @@ export function playMotion(
       motion = next;
       clips = clipIndex(next);
       boxes.clear();
+      cacheReelBoxes();
       for (const [key, view] of rigs) {
         const chosen =
           view.rig.target.kind === "element"
@@ -773,9 +816,14 @@ export function playMotion(
         } else plays.delete(id);
       }
     },
-    prepareGlows() {
-      if (!destroyed) syncGlows(motion, true);
-      return [...glows.values()].map((entry) => entry.texture);
+    prepareGlows(filters?: Filter[]) {
+      if (destroyed) return [];
+      cacheReelBoxes();
+      const out = { tex: new Set<Texture>(), sheen: false };
+      syncGlows(motion, true, out);
+      for (const e of glows.values()) out.tex.add(e.texture);
+      if (out.sheen) filters?.push(warmSheenFilter());
+      return [...out.tex];
     },
     destroy() {
       if (destroyed) return;

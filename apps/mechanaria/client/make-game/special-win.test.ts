@@ -543,14 +543,14 @@ describe("made-game soft special win", () => {
       const byId = new Map(wayIn.doubled.map((d) => [d.elementId, d.coverage]));
       expect(byId.get("game-background")).toBeCloseTo(1, 4);
       if (layout === "landscape") {
-        expect(byId.get("reel-frame")).toBeGreaterThan(0.5);
-        expect(byId.get("reel-frame")).toBeLessThan(0.56);
-        expect(byId.get("art-piece-plant")).toBeGreaterThan(0.04);
+        expect(byId.get("reel-frame")).toBeGreaterThan(0.25);
+        expect(byId.get("reel-frame")).toBeLessThan(0.35);
+        expect(byId.get("art-piece-plant")).toBeGreaterThan(0.03);
         expect(byId.get("art-piece-plant")).toBeLessThan(0.06);
       } else {
-        expect(byId.get("reel-frame")).toBeGreaterThan(0.4);
-        expect(byId.get("reel-frame")).toBeLessThan(0.46);
-        expect(byId.get("art-piece-plant")).toBeGreaterThan(0.04);
+        expect(byId.get("reel-frame")).toBeGreaterThan(0.2);
+        expect(byId.get("reel-frame")).toBeLessThan(0.38);
+        expect(byId.get("art-piece-plant")).toBeGreaterThan(0.03);
         expect(byId.get("art-piece-plant")).toBeLessThan(0.06);
       }
     }

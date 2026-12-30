@@ -13,6 +13,7 @@ export {
   PortraitLayout,
   SceneDocument,
   SceneIdentity,
+  SceneNight,
   SceneSymbol,
   SymbolId,
   UnbuiltScene,

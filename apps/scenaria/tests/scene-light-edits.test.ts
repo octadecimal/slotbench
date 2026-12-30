@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { prepareSceneDrawing, drawScene, isLamp } from '@slotbench/scene';
 import { BuiltScene } from '../../../libs/scenaria/contracts/index.ts';
-import { independent, restorable, restoreScene, sameJson, type Change } from '../../../libs/scenaria/revisions/changes.ts';
+import { checkLightRestore, independent, restorable, restoreScene, sameJson, type Change } from '../../../libs/scenaria/revisions/changes.ts';
 import { applyEdit, EditCommand, LockError, type Edit } from '../../../libs/scenaria/scene/index.ts';
 import { readSceneLight, tieSceneLight } from '../../../libs/scenaria/scene/lights.ts';
 import { SceneController } from '../studio/scene/controller.ts';
@@ -811,4 +811,35 @@ void test('atomic carrier move updates piece position and lamp height in one edi
       carrier: { id: 'host', position: nextPos },
     }), LockError, `descendant layout lock on ${descendant} should block carrier move`);
   }
+});
+
+void test('SetSceneNight edits, undoes, redoes, respects background artwork lock, and restores', () => {
+  const before = fixture();
+  const night = { amount: 0.8, tint: '#263666', reels: 0.5 };
+  const darkened = apply(before, 'bg', { type: 'SetSceneNight', night });
+  assert.deepEqual(darkened.scene.night, night);
+
+  const undone = applyEdit(darkened.scene, { ...darkened.inverse, commandId: 'undo-night', expectedRevision: darkened.scene.revisionId },
+    { actor: 'artist', revisionId: 'undone-night' });
+  assert.equal(undone.scene.night, undefined);
+
+  const redone = applyEdit(undone.scene, { ...undone.inverse, commandId: 'redo-night', expectedRevision: undone.scene.revisionId },
+    { actor: 'artist', revisionId: 'redone-night' });
+  assert.deepEqual(redone.scene.night, night);
+
+  const backToDay = apply(redone.scene, 'bg', { type: 'SetSceneNight', night: null });
+  assert.equal(backToDay.scene.night, undefined);
+
+  // Background layout lock allows night; artwork or all lock blocks night.
+  const layoutLocked = apply(before, 'bg', { type: 'SetLock', lock: 'layout' }).scene;
+  assert.doesNotThrow(() => apply(layoutLocked, 'bg', { type: 'SetSceneNight', night }));
+  for (const lock of ['artwork', 'all'] as const) {
+    const locked = apply(before, 'bg', { type: 'SetLock', lock }).scene;
+    assert.throws(() => apply(locked, 'bg', { type: 'SetSceneNight', night }), LockError);
+  }
+
+  // Restore with lighting off refuses night; with lighting on restores it.
+  assert.throws(() => checkLightRestore(before, darkened.scene, sameJson), /night/i);
+  const restored = restoreScene(before, darkened.scene, sameJson, 'restore-night', () => 'rev-restored', true, true);
+  assert.deepEqual(restored.scene.night, night);
 });

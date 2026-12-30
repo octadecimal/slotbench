@@ -80,7 +80,8 @@ function playOn(page: Page) {
     /** Whether the player is shown an amount. */
     hasWritten: (amount: string) =>
       page.evaluate(
-        (text) => window.written.includes(text),
+        (text) =>
+          window.written.includes(text) || window.game.texts().includes(text),
         inEuros.format(Number(amount) / 100),
       ),
     picture: () => page.locator("canvas").screenshot(),

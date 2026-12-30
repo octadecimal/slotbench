@@ -27,6 +27,26 @@
   cursor: nwse-resize;
   pointer-events: auto;
 }
+@media (pointer: coarse), (max-width: 640px) {
+  .scene-box button {
+    width: 44px;
+    height: 44px;
+    right: -22px;
+    bottom: -22px;
+    border: 0;
+    background: transparent;
+  }
+  .scene-box button::after {
+    content: "";
+    position: absolute;
+    inset: 16px;
+    width: 12px;
+    height: 12px;
+    border: 1px solid var(--color-input);
+    background: var(--color-action);
+    box-sizing: border-box;
+  }
+}
 .scene-fields { display: grid; gap: 14px; border: 0; padding: 14px; margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .scene-fields h3 { font-size: var(--text-heading); }
 .scene-fields p, .scene-fields label { color: var(--color-muted); }
@@ -201,6 +221,7 @@
 .workbench-pane:has(.conversation-timeline) > .workbench-scroll { min-height: 160px; }
 .workbench-action-error { flex: none; padding: 8px 12px; }
 .workbench-footer { flex: none; padding: 10px 12px; background: var(--color-chrome); border-top: 1px solid var(--color-line); }
+.workbench > .workbench-footer { padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px)); }
 .workbench-section.button {
   width: 100%;
   height: auto;
@@ -413,6 +434,12 @@
 .la-tied p, .la-hint p { flex: 1 1 150px; margin: 0; }
 .la-hint { padding: 10px; border: 1px solid var(--color-line-strong); border-radius: var(--radius-control); }
 .la-note { margin: 6px 0 0; font-size: var(--text-label); color: var(--color-muted); }
+.la-time > p { margin: 0; }
+.wg-slide { display: grid; gap: 4px; }
+.wg-slide span { display: flex; justify-content: space-between; }
+.wg-slide output { color: var(--color-foreground); font-variant-numeric: tabular-nums; }
+.wg-slide input { width: 100%; accent-color: var(--color-action); }
+@media (max-width: 757px) { .wg-slide input, .la-time input[type="color"] { height: 32px; } }
 .wg-warn { color: var(--color-warning); }
 .scene-ring-line {
   position: absolute;

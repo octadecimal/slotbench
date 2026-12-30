@@ -884,4 +884,144 @@ describe("buildScene", () => {
     expect(built.activeBlendIds()).toEqual([]);
     built.dispose();
   });
+
+  it("keeps unchanged pieces on their old look when turning during leg 1 of a third-look transition", () => {
+    const doc = structuredClone(sampleDocument());
+    const withLooksAndPortrait = {
+      ...doc,
+      layouts: {
+        ...doc.layouts,
+        portrait: {
+          size: { width: 200, height: 400 },
+          safeArea: { x: 10, y: 20, width: 180, height: 360 },
+          placements: doc.layouts.landscape.placements,
+          pictures: {
+            back: "back-p",
+            frame: "frame-p",
+          },
+        },
+      },
+      variants: [
+        ...doc.variants,
+        variant("back-p", 200, 400, { assetId: "back" }),
+        variant("frame-p", 180, 360, { assetId: "frame" }),
+        variant("frame-third", 360, 180, { assetId: "frame" }),
+        variant("frame-third-p", 180, 360, { assetId: "frame" }),
+      ],
+      looks: [
+        // `second` changes only `back`, leaving `frame` identical to normal.
+        { id: "second", name: "Second", tints: { back: "#406080" } },
+        // `third-bg` changes `frame` as well (a piece identical in normal and second).
+        {
+          id: "third-bg",
+          name: "Third",
+          tints: { back: "#c05030" },
+          pictures: { frame: "frame-third" },
+          portraitPictures: { frame: "frame-third-p" },
+        },
+      ],
+    };
+    const scene = readScene(withLooksAndPortrait);
+    const textures = makeTextures([
+      "back-1",
+      "back-p",
+      "frame-1",
+      "frame-p",
+      "frame-third",
+      "frame-third-p",
+      "button-1",
+      "button-g",
+      "button-s",
+    ]);
+    const built = buildScene(scene, textures, () => {});
+    const frame = built.art.get("frame")!;
+
+    // Start normal -> second, advance to u = 0.25, then request third-bg (still in leg 1).
+    built.startLook("second");
+    built.stepLook(0.25);
+    built.startLook("third-bg");
+    built.stepLook(0.1);
+    // Turn to portrait during leg 1: `frame` is identical in normal & second, so it must
+    // still show `frame-p` (normal/second portrait), NOT `frame-third-p`!
+    expect(built.turn(true)).toBe(true);
+    expect(frame.texture).toBe(textures.get("frame-p"));
+
+    // Finishing the transition moves `frame` to `frame-third-p`.
+    built.stepLook(1);
+    expect(frame.texture).toBe(textures.get("frame-third-p"));
+    built.dispose();
+  });
+
+  it("clears sprite texture to Texture.EMPTY when switching to an empty look in every order", () => {
+    const doc = sampleDocument();
+    const withEmptyLook = {
+      ...doc,
+      variants: [
+        ...doc.variants,
+        variant("frame-empty", 360, 180, { assetId: "frame" }),
+      ],
+      looks: [
+        {
+          id: "empty-frame",
+          name: "Empty Frame",
+          pictures: { frame: "frame-empty" },
+        },
+      ],
+    };
+    const scene = readScene(withEmptyLook);
+    const textures = makeTextures([
+      "back-1",
+      "frame-1",
+      "frame-empty",
+      "button-1",
+      "button-g",
+      "button-s",
+    ]);
+    const emptyImages = new Set<string>(["frame-empty"]);
+    const built = buildScene(
+      scene,
+      textures,
+      () => {},
+      undefined,
+      false,
+      "",
+      () => undefined,
+      undefined,
+      emptyImages,
+    );
+    const frame = built.art.get("frame")!;
+
+    // Normal look starts with non-empty texture.
+    expect(frame.visible).toBe(true);
+    expect(frame.texture).toBe(textures.get("frame-1"));
+
+    // Instant switch to empty look must clear the texture so glows/outlines never inherit frame-1.
+    built.setLook("empty-frame");
+    expect(frame.visible).toBe(false);
+    expect(frame.texture).toBe(Texture.EMPTY);
+
+    // Switch back to normal, then timed transition to empty look.
+    built.setLook(undefined);
+    expect(frame.visible).toBe(true);
+    expect(frame.texture).toBe(textures.get("frame-1"));
+
+    built.startLook("empty-frame");
+    built.stepLook(0.5);
+    expect(frame.visible).toBe(true);
+    expect(frame.texture).toBe(textures.get("frame-1"));
+    built.stepLook(1);
+    expect(frame.visible).toBe(false);
+    expect(frame.texture).toBe(Texture.EMPTY);
+
+    // Timed transition starting FROM empty look -> normal: at u=0 texture is EMPTY, at u=1 frame-1.
+    built.startLook(undefined);
+    built.stepLook(0);
+    expect(frame.visible).toBe(false);
+    expect(frame.texture).toBe(Texture.EMPTY);
+    built.stepLook(1);
+    expect(frame.visible).toBe(true);
+    expect(frame.texture).toBe(textures.get("frame-1"));
+
+    built.dispose();
+  });
 });

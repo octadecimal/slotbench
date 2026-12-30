@@ -133,6 +133,8 @@ export function readScene(json: unknown): Scene {
     throw new RangeError(
       `Mechanaria cannot draw scene light ${lights.map((e) => `"${e.id}"`).join(", ")}`,
     );
+  if (document.night !== undefined)
+    throw new RangeError("Mechanaria cannot draw scene night");
   const { landscape: wide, portrait: upright } = document.layouts;
   const forLook = (look?: Look) => {
     const symbols = readSymbols(document, look);

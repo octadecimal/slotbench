@@ -424,6 +424,13 @@ const tintableKinds = new Set([
   "reels",
 ]);
 
+export const SceneNight = z.strictObject({
+  amount: z.number().gt(0).max(1),
+  tint: Color,
+  reels: z.number().min(0).max(1),
+});
+export type SceneNight = z.infer<typeof SceneNight>;
+
 export const BuiltScene = SceneIdentity.extend({
   state: z.literal("built"),
   schemaVersion: z.literal(1),
@@ -454,6 +461,7 @@ export const BuiltScene = SceneIdentity.extend({
   symbols: z.array(SceneSymbol).optional(),
   looks: z.array(Look).optional(),
   animation: SceneAnimation.optional(),
+  night: SceneNight.optional(),
 })
   .refine(
     ({ grid, layouts }) => contains(layouts.landscape.size, grid.opening),

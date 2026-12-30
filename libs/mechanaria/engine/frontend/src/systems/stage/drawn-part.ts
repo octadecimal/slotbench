@@ -21,6 +21,8 @@ import {
   type TextRoom,
 } from "mechanaria-engine-core/systems/frontend/stage";
 import { BoxLayer } from "./draw-boxes.ts";
+import { createDigitText } from "./digit-text.ts";
+import { runSyncPreloadStep } from "./preload.ts";
 import {
   CanvasTextMetrics,
   Container,
@@ -93,6 +95,18 @@ function fallbackSymbolResult(
   };
 }
 
+export interface DrawnPartGpuHooks {
+  readonly registerTextures?: (
+    getTextures: () => readonly Texture[],
+  ) => () => void;
+  readonly uploadTextures?: (
+    textures: readonly Texture[],
+    checkGlError?: boolean,
+  ) => boolean | void;
+  readonly maxTextureSize?: () => number;
+  readonly registerText?: (read: () => string) => () => void;
+}
+
 /** An element or a reel that is drawn by a Pixi container. */
 export class DrawnPart implements StagePart {
   readonly container: Container;
@@ -104,6 +118,7 @@ export class DrawnPart implements StagePart {
   readonly #reelOptions: DrawnReelOptions | undefined;
   readonly #sceneId: string;
   readonly #symbolHost: () => SymbolClipHost | undefined;
+  readonly #gpuHooks: DrawnPartGpuHooks | undefined;
   #rest: Box;
   #scene: Box;
   #atRest: Pose = { x: 0, y: 0, opacity: 1, visible: true };
@@ -122,6 +137,7 @@ export class DrawnPart implements StagePart {
     sceneId = "",
     symbolHost: () => SymbolClipHost | undefined = () => undefined,
     scene: Box = rest,
+    gpuHooks?: DrawnPartGpuHooks,
   ) {
     this.container = container;
     this.#changed = changed;
@@ -130,6 +146,7 @@ export class DrawnPart implements StagePart {
     this.#reelOptions = reelOptions;
     this.#sceneId = reelOptions?.sceneId ?? sceneId;
     this.#symbolHost = reelOptions?.symbolHost ?? symbolHost;
+    this.#gpuHooks = gpuHooks;
     this.#rest = rest;
     this.#scene = scene;
     container.addChild(this.#attached);
@@ -202,8 +219,114 @@ export class DrawnPart implements StagePart {
     this.#changed();
   }
 
-  attachText({ size, color, align = "center", within }: TextLook): TextNode {
+  attachText({
+    size,
+    color,
+    align = "center",
+    within,
+    digits,
+  }: TextLook): TextNode {
     const side = { left: 0, center: 0.5, right: 1 }[align];
+    if (digits && typeof document !== "undefined") {
+      const uploadDigits = this.#gpuHooks?.uploadTextures;
+      const digitLayer = createDigitText({
+        size,
+        color,
+        side,
+        ...(this.#gpuHooks?.maxTextureSize && {
+          maxTextureSize: this.#gpuHooks.maxTextureSize(),
+        }),
+        ...(uploadDigits && {
+          onTextureBuilt: (textures) => uploadDigits(textures, true),
+        }),
+      });
+      const unregister = this.#gpuHooks?.registerTextures?.(() =>
+        digitLayer.textures(),
+      );
+      const unregisterText = this.#gpuHooks?.registerText?.(() =>
+        digitLayer.container.visible ? digitLayer.container.label : "",
+      );
+      this.#attached.addChild(digitLayer.container);
+      let destroyed = false;
+      let factor = 1;
+      const fit = () => {
+        const { x, y, width, height } =
+          typeof within === "function"
+            ? within(this.rest)
+            : (within ?? this.rest);
+        const { width: tw, height: th } = digitLayer.size();
+        digitLayer.container.position.set(x + width * side, y + height / 2);
+        digitLayer.container.scale.set(
+          Math.min(1, width / tw, height / th) * factor,
+        );
+        this.#changed();
+      };
+      const leave = typeof within === "object" ? undefined : this.onLayout(fit);
+      return {
+        write: (words) => {
+          if (destroyed) throw removed("text");
+          digitLayer.write(words);
+          fit();
+        },
+        scale: (next) => {
+          if (destroyed) throw removed("text");
+          factor = next;
+          fit();
+        },
+        prepare: (sample, locale) => {
+          if (destroyed) throw removed("text");
+          runSyncPreloadStep("Digit atlas preload", () =>
+            digitLayer.prepare(sample, locale),
+          );
+        },
+        maxScale: (words, room?: number | TextRoom) => {
+          if (destroyed) throw removed("text");
+          const { width, height } =
+            typeof within === "function"
+              ? within(this.rest)
+              : (within ?? this.rest);
+          const measured = CanvasTextMetrics.measureText(
+            words,
+            digitLayer.style,
+          );
+          const w = Math.max(1, measured.width);
+          const h = Math.max(1, measured.height);
+          const fitScale = Math.min(1, width / w, height / h);
+          const glyph = measureGlyphs(words, digitLayer.style, measured);
+          const baselineOffset = measured.fontProperties.ascent - h / 2;
+          const inkAbove = Math.max(1, glyph.ascent - baselineOffset);
+          const inkBelow = Math.max(1, baselineOffset + glyph.descent);
+          const inkW = Math.max(w, glyph.width);
+          const maxW =
+            typeof room === "object" && room.width !== undefined
+              ? Math.min(width, room.width)
+              : width;
+          const limits = [maxW / inkW];
+          if (typeof room === "number") {
+            limits.push(room / (inkAbove + inkBelow));
+          } else if (room) {
+            if (room.above !== undefined) limits.push(room.above / inkAbove);
+            if (room.below !== undefined) limits.push(room.below / inkBelow);
+            if (room.above === undefined && room.below === undefined) {
+              limits.push(height / h);
+            }
+          } else {
+            limits.push(height / h);
+          }
+          const allowed = Math.min(...limits);
+          return fitScale > 0 ? Math.max(0.5, allowed / fitScale) : 1;
+        },
+        remove: () => {
+          if (destroyed) return;
+          destroyed = true;
+          leave?.();
+          unregister?.();
+          unregisterText?.();
+          digitLayer.destroy();
+          this.#changed();
+        },
+      };
+    }
     const text = new Text({
       // Without words there is nothing to draw, also not after the graphics were lost.
       visible: false,
@@ -231,6 +354,9 @@ export class DrawnPart implements StagePart {
       this.#changed();
     };
     const remove = this.#attach(text);
+    const unregisterText = this.#gpuHooks?.registerText?.(() =>
+      !text.destroyed && text.visible ? text.text : "",
+    );
     const leave = typeof within === "object" ? undefined : this.onLayout(fit);
     return {
       write: (words) => {
@@ -276,17 +402,21 @@ export class DrawnPart implements StagePart {
           limits.push(height / h);
         }
         const allowed = Math.min(...limits);
-        return fitScale > 0 ? Math.max(1, allowed / fitScale) : 1;
+        return fitScale > 0 ? Math.max(0.5, allowed / fitScale) : 1;
       },
       remove() {
         leave?.();
+        unregisterText?.();
         remove();
       },
     };
   }
 
   attachDrawing(): DrawingNode {
-    const layer = new BoxLayer(drawShape);
+    const layer = new BoxLayer(drawShape, this.#gpuHooks?.maxTextureSize);
+    const unregister = this.#gpuHooks?.registerTextures?.(() =>
+      layer.textures(),
+    );
     this.#attached.addChild(layer.container);
     let destroyed = false;
     return {
@@ -295,9 +425,17 @@ export class DrawnPart implements StagePart {
         layer.draw(shapes);
         this.#changed();
       },
+      prepare: (shapes) => {
+        if (destroyed) throw removed("drawing");
+        runSyncPreloadStep("Win box preload", () => {
+          const prepared = layer.prepare(shapes);
+          if (prepared.length > 0) this.#gpuHooks?.uploadTextures?.(prepared);
+        });
+      },
       remove: () => {
         if (destroyed) return;
         destroyed = true;
+        unregister?.();
         layer.destroy();
         this.#changed();
       },
@@ -538,6 +676,7 @@ export class DrawnReel extends DrawnPart implements ReelPart {
 
 export class DrawnElement extends DrawnPart implements StageElement {
   grid: ReelGrid;
+  readonly layoutGrids: readonly ReelGrid[];
   readonly pickable: boolean;
   readonly #sceneId: string;
   readonly #id: string;
@@ -557,6 +696,8 @@ export class DrawnElement extends DrawnPart implements StageElement {
     symbols: () => ReadonlyMap<string, SymbolLook>,
     symbolHost: () => SymbolClipHost | undefined,
     part?: (name: string) => StagePart | undefined,
+    layoutGrids: readonly ReelGrid[] = [grid],
+    gpuHooks?: DrawnPartGpuHooks,
   ) {
     super(
       container,
@@ -567,11 +708,14 @@ export class DrawnElement extends DrawnPart implements StageElement {
       undefined,
       sceneId,
       symbolHost,
+      rest,
+      gpuHooks,
     );
     this.#sceneId = sceneId;
     this.#id = id;
     this.#symbolHost = symbolHost;
     this.grid = grid;
+    this.layoutGrids = layoutGrids;
     this.#reels = reels;
     this.pickable = pickable;
     this.#part = part;

@@ -243,6 +243,9 @@ if (mode === "tint-only") {
       portraitPictures: {
         "game-background": "game-background-third-portrait",
       },
+      tints: {
+        "reel-board": "#c04040",
+      },
     },
     {
       id: "fourth",

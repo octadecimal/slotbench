@@ -88,7 +88,13 @@ export class SceneController {
   private queue: Pending[] = [];
   private stacks: Record<Stack, Change[]> = { undo: [], redo: [] };
   private active: Save | undefined;
-  private candidate: (() => Promise<{ scene: BuiltScene; inverse: Change }>) | undefined;
+  private candidate: {
+    send: (signal: AbortSignal) => Promise<{ scene: BuiltScene; inverse: Change }>;
+    abort: AbortController;
+    abandon?: (() => void) | undefined;
+  } | undefined;
+  private candidateEpoch = 0;
+  private reconciling = false;
   private running = false;
   private refresh = false;
   private reading = false;
@@ -112,7 +118,8 @@ export class SceneController {
 
   get owner() { return this.session.current() === this.session.ownerId; }
   get dirty() { return !!this.candidate || !!this.active || this.queue.length > 0; }
-  get editable() { return this.owner && !this.conflict && !this.candidate && this.active?.request.path !== '/restore'; }
+  get editable() { return this.owner && !this.conflict && !this.candidate && !this.reconciling && this.active?.request.path !== '/restore'; }
+  get hasCandidate() { return !!this.candidate; }
   get ready() { return this.editable && !this.dirty && !this.offline && !this.refresh && !this.reading; }
   get pending() { return this.queue.map(item => item.change); }
   private get pendingFrameShadow() {
@@ -223,9 +230,34 @@ export class SceneController {
 
   // Apply is a separate guarded endpoint. Serialize its receipt with manual
   // writes so SSE cannot replace the reviewed base or lose the undo record.
-  applyCandidate(revision: string, send: () => Promise<{ scene: BuiltScene; inverse: Change }>) {
+  applyCandidate(
+    revision: string,
+    send: (signal: AbortSignal) => Promise<{ scene: BuiltScene; inverse: Change }>,
+    abandon?: () => void,
+  ) {
     if (!this.ready || this.base.revisionId !== revision) return;
-    this.candidate = send;
+    this.candidateEpoch++;
+    this.candidate = { send, abort: new AbortController(), abandon };
+    this.emit();
+    void this.drain();
+  }
+
+  /**
+   * Abandons a pending or failed candidate/split apply without assuming it was
+   * unapplied on the server. Reconciles server truth via an authoritative read
+   * before resuming editing.
+   */
+  abandonCandidate() {
+    if (!this.candidate) return;
+    const { abort, abandon } = this.candidate;
+    this.candidate = undefined;
+    this.candidateEpoch++;
+    this.reconciling = true;
+    this.error = '';
+    abort.abort();
+    abandon?.();
+    this.offline = false;
+    this.refresh = true;
     this.emit();
     void this.drain();
   }
@@ -247,11 +279,17 @@ export class SceneController {
     if (!prepared) return;
     const { body, inverse } = prepared;
     return new Promise(resolve => {
+      let settled = false;
       let taken: boolean | undefined;
+      const settle = (value: boolean) => {
+        if (settled) return;
+        settled = true;
+        stop();
+        resolve(value);
+      };
       const stop = this.subscribe(() => {
         if (taken === undefined || this.candidate) return;
-        stop();
-        resolve(taken);
+        settle(taken);
       });
       this.applyCandidate(revision, async () => {
         try {
@@ -264,14 +302,14 @@ export class SceneController {
           taken = false;
           throw error.saved ? new Rejected('The scene changed, so nothing was applied. Check the latest version, then apply again.') : error;
         }
-      });
+      }, () => settle(false));
     });
   }
 
-  private async selectCandidate(send: () => Promise<{ scene: BuiltScene; inverse: Change }>) {
+  private async selectCandidate(entry: NonNullable<SceneController['candidate']>, epoch: number) {
     try {
-      const { scene, inverse } = await send();
-      if (!this.owner || !this.mounted) return;
+      const { scene, inverse } = await entry.send(entry.abort.signal);
+      if (!this.owner || !this.mounted || this.candidateEpoch !== epoch) return;
       this.acknowledged.add(scene.revisionId);
       this.base = this.scene = scene;
       this.stacks.undo.push(inverse);
@@ -279,12 +317,15 @@ export class SceneController {
       this.localActions++;
       this.error = '';
     } catch (error) {
+      if (this.candidateEpoch !== epoch) return;
       if (!(error instanceof Rejected)) throw error;
       this.error = error.message;
       this.refresh = true;
     }
-    this.candidate = undefined;
-    this.emit();
+    if (this.candidateEpoch === epoch) {
+      this.candidate = undefined;
+      this.emit();
+    }
   }
 
   name(name: string) {
@@ -452,7 +493,7 @@ export class SceneController {
     try {
       while (this.mounted && this.owner && !this.offline && !this.conflict) {
         if (this.candidate) {
-          await this.selectCandidate(this.candidate);
+          await this.selectCandidate(this.candidate, this.candidateEpoch);
           continue;
         }
         if (!this.dirty) {
@@ -467,7 +508,11 @@ export class SceneController {
           if (!this.dirty && previous === this.base) {
             this.acknowledged.add(current.revisionId);
             this.base = this.scene = current;
+            if (this.reconciling && current.revisionId !== previous.revisionId) {
+              this.stacks = { undo: [], redo: [] };
+            }
           }
+          if (!this.refresh) this.reconciling = false;
           this.emit();
           continue;
         }

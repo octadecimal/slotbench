@@ -113,6 +113,16 @@ export function composite(size: Dimensions, sprites: readonly Sprite[], images: 
   const s1 = new Float64Array(4);
   let reelsBuffer: Float64Array | undefined;
   let reelsClip: Clip | undefined;
+  let nightShadowBuffer: Float64Array | undefined;
+  function flushNightShadows() {
+    if (!nightShadowBuffer) return;
+    for (let i = 0; i < buffer.length; i += 4) {
+      for (let c = 0; c < 3; c++) {
+        buffer[i + c] = buffer[i + c]! * (nightShadowBuffer[i + c]! / 255);
+      }
+    }
+    nightShadowBuffer = undefined;
+  }
   function flushReels() {
     if (!reelsBuffer || !reelsClip) return;
     const coverage = clips.get(reelsClip)!;
@@ -173,16 +183,30 @@ export function composite(size: Dimensions, sprites: readonly Sprite[], images: 
       continue;
     }
     const groupedReel = Boolean(clip && (sprite.kind === 'symbolShadow' || sprite.kind === 'reels'));
+    const groupedNightShadow = Boolean(sprite.nightShadow || sprite.blend === 'lighten');
     if (groupedReel) {
+      flushNightShadows();
       if (reelsClip !== clip) {
         flushReels();
         reelsClip = clip;
         reelsBuffer = new Float64Array(width * height * 4);
       }
+    } else if (groupedNightShadow) {
+      flushReels();
+      if (!nightShadowBuffer) {
+        nightShadowBuffer = new Float64Array(width * height * 4);
+        for (let i = 0; i < nightShadowBuffer.length; i += 4) {
+          nightShadowBuffer[i] = 255;
+          nightShadowBuffer[i + 1] = 255;
+          nightShadowBuffer[i + 2] = 255;
+          nightShadowBuffer[i + 3] = 1;
+        }
+      }
     } else {
       flushReels();
+      flushNightShadows();
     }
-    const target = groupedReel ? reelsBuffer! : buffer;
+    const target = groupedReel ? reelsBuffer! : groupedNightShadow ? nightShadowBuffer! : buffer;
     const chain = getMipChain(pixels, source);
     const { lambda, locate } = sampleLod(m, source);
     const maxLevel = chain.levels.length - 1;
@@ -191,8 +215,11 @@ export function composite(size: Dimensions, sprites: readonly Sprite[], images: 
     const frac = l0 === maxLevel ? 0 : lambda - l0;
     const level0 = chain.levels[l0]!;
     const level1 = chain.levels[l1]!;
+    const { holes, bounds } = sprite;
     for (let y = y0; y < y1; y++) {
       for (let x = x0; x < x1; x++) {
+        if (holes?.some(h => x >= h.x && x < h.x + h.width && y >= h.y && y < h.y + h.height)) continue;
+        if (bounds && (x < bounds.x || x >= bounds.x + bounds.width || y < bounds.y || y >= bounds.y + bounds.height)) continue;
         const point = { x: x + 0.5, y: y + 0.5 };
         const { u, v } = locate(point.x, point.y);
         if (u < 0 || v < 0 || u >= source.width || v >= source.height) continue;
@@ -212,13 +239,18 @@ export function composite(size: Dimensions, sprites: readonly Sprite[], images: 
           const dest = target[dst + i]!;
           target[dst + i] = sprite.blend === 'multiply'
             ? dest * (1 - alpha + src / 255)
-            : src + dest * (1 - (sprite.blend === 'screen' ? src / 255 : alpha));
+            : sprite.blend === 'lighten'
+              ? Math.max(dest, src)
+              : src + dest * (1 - (sprite.blend === 'screen' ? src / 255 : alpha));
         }
-        target[dst + 3] = alpha + target[dst + 3]! * (1 - alpha);
+        if (!groupedNightShadow) {
+          target[dst + 3] = alpha + target[dst + 3]! * (1 - alpha);
+        }
       }
     }
   }
   flushReels();
+  flushNightShadows();
   const rgba = new Uint8Array(buffer.length);
   for (let i = 0; i < buffer.length; i += 4) {
     const alpha = buffer[i + 3]!;

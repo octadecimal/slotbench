@@ -45,6 +45,7 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
   const value = stageSystem.element(references["value"]);
   const text = value?.attachText({
     ...look,
+    digits: true,
     within: (rest) => ({
       ...rest,
       x: rest.x + margin,
@@ -203,9 +204,11 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
         ticking = false;
         tick?.stop();
       };
+      let cancelWait: (() => void) | undefined;
       const stop = () => {
         leaveLayout?.();
-        stopFrames();
+        cancelWait?.();
+        cancelWait = undefined;
         stopTick();
         counting = undefined;
       };
@@ -214,7 +217,7 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
         text?.scale(targetScale);
         resolve();
       };
-      const stopFrames = timer.eachFrame((at) => {
+      cancelWait = timer.eachFrame((at) => {
         const passed = at - start;
         if (passed >= duration) {
           end();
@@ -233,6 +236,14 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
           stopTick();
           show(to);
           text?.scale(baseScale);
+          // Once both the rise and the grow ease have finished, nothing moves until duration ends.
+          if (growShare >= 1) {
+            cancelWait?.();
+            cancelWait = timer.after(Math.max(0, duration - passed), () => {
+              end();
+              show(to);
+            });
+          }
           return;
         }
 
@@ -254,11 +265,25 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
       tick?.play();
     });
 
+  const prepareDigits = () => {
+    const currency = model.read("session.currency") as string;
+    const language = model.read("session.language") as string;
+    if (currency === "" || language === "") return;
+    text?.prepare?.(
+      formatMoney("123456789000", { currency, language }),
+      language,
+    );
+  };
+
+  prepareDigits();
   showModel();
   model.subscribe([amount], () => {
     if (!counting) showModel();
   });
-  model.subscribe(["session.currency", "session.language"], () => show(shown));
+  model.subscribe(["session.currency", "session.language"], () => {
+    prepareDigits();
+    show(shown);
+  });
 
   return {
     ...createRunning(descriptor, () => ({

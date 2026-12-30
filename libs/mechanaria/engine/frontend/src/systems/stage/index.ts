@@ -11,11 +11,28 @@ import {
   type StageRun,
   type SymbolClipHost,
 } from "mechanaria-engine-core/systems/frontend/stage";
-import { Container, WebGLRenderer } from "pixi.js";
+import {
+  Container,
+  Graphics,
+  Mesh,
+  MeshGeometry,
+  RenderTexture,
+  Sprite,
+  Text,
+  Texture,
+  WebGLRenderer,
+  type Filter,
+} from "pixi.js";
 import { fitScene, type Scene } from "../../scene/index.ts";
 import { buildScene } from "./build-scene.ts";
-import type { CanvasCorners } from "./drawn-part.ts";
+import { BoxLayer } from "./draw-boxes.ts";
+import type { CanvasCorners, DrawnPartGpuHooks } from "./drawn-part.ts";
 import type { StageMotion } from "./motion.ts";
+import {
+  defaultPreloadTimeoutMs,
+  runPreloadStep,
+  runSyncPreloadStep,
+} from "./preload.ts";
 import {
   computeResolution,
   createSharpnessController,
@@ -47,6 +64,8 @@ export interface StageOptions {
   readonly maxFrameRate?: number | undefined;
   /** Optional sharpness limits per device class. */
   readonly maxSharpness?: MaxSharpness | undefined;
+  /** Maximum time to wait for an optional preload step before opening anyway. */
+  readonly preloadTimeoutMs?: number | undefined;
 }
 
 export interface PageStage extends StageRun {
@@ -74,6 +93,8 @@ export interface PageStage extends StageRun {
   readonly setSharpnessLocked: (locked: boolean) => void;
   /** Shared movement and draw meter for `?fps`, `?check`, and speed checks. */
   readonly meter: FrameMeter;
+  /** Visible text currently shown by stage text and digit layers. */
+  readonly texts: () => readonly string[];
   /**
    * Draws nothing more, and lets go of the images and the canvas. The browser does not
    * draw on that canvas again, so the next stage needs a new one.
@@ -120,13 +141,12 @@ async function openStage(
     afterDraw,
     maxFrameRate,
     maxSharpness,
+    preloadTimeoutMs,
   }: StageOptions,
   taken: (() => void)[],
 ): Promise<Omit<PageStage, "stop">> {
-  const { textures, reelMasks, close, decodeExtra } = await loadTextures(
-    Object.values(scenes),
-    assets,
-  );
+  const { textures, emptyImages, reelMasks, close, decodeExtra } =
+    await loadTextures(Object.values(scenes), assets);
   taken.push(close);
   if (used.has(canvas)) {
     throw new Error(
@@ -143,6 +163,7 @@ async function openStage(
   const root = new Container();
 
   let stageMotion: StageMotion | undefined;
+  let stageReady = false;
   let waiting = false;
   let drawing = false;
   let dirtyWhileHidden = false;
@@ -184,7 +205,8 @@ async function openStage(
     );
   }
   const applyResolutionForStep = () => {
-    if (stopped || lastWidth <= 0 || lastHeight <= 0) return;
+    if (stopped || renderer.context.isLost || lastWidth <= 0 || lastHeight <= 0)
+      return;
     currentResolution = computeResolution({
       width: lastWidth,
       height: lastHeight,
@@ -236,7 +258,7 @@ async function openStage(
     cancelDraw = undefined;
     const drawTime = time ?? stepTime;
     stepTime = undefined;
-    if (stopped) return;
+    if (stopped || renderer.context.isLost) return;
     if (isHidden()) {
       dirtyWhileHidden = true;
       return;
@@ -277,7 +299,7 @@ async function openStage(
   // Changes outside a frame coalesce into one microtask so they draw once before the next
   // paint (and without needing time to advance when tests hold the clock).
   const changed = (at?: number) => {
-    if (stopped || drawing) return;
+    if (stopped || drawing || renderer.context.isLost) return;
     if (at !== undefined) stepTime = at;
     if (isHidden()) {
       dirtyWhileHidden = true;
@@ -309,16 +331,125 @@ async function openStage(
     );
   }
 
+  const textureProviders = new Set<() => readonly Texture[]>();
+  const textReaders = new Set<() => string>();
+  const maxTextureSize = (): number => {
+    if (stopped || renderer.context.isLost) return 4096;
+    try {
+      const gl = renderer.gl;
+      const limit = gl.getParameter(gl.MAX_TEXTURE_SIZE) as unknown;
+      if (typeof limit === "number" && Number.isFinite(limit) && limit >= 64) {
+        return limit;
+      }
+    } catch {
+      // Fall back to a conservative texture limit when WebGL parameters cannot be queried.
+    }
+    return 4096;
+  };
+  const uploadTextures = (
+    list: Iterable<Texture>,
+    checkGlError = false,
+  ): boolean => {
+    if (stopped || renderer.context.isLost) return false;
+    let allOk = true;
+    const seen = new Set<Texture["source"]>();
+    for (const tex of list) {
+      if (stopped || renderer.context.isLost) return false;
+      if (tex.destroyed || seen.has(tex.source)) continue;
+      seen.add(tex.source);
+      // Preloaded game textures stay resident across turns, looks, and long sessions.
+      tex.source.autoGarbageCollect = false;
+      const ok = runSyncPreloadStep("Texture preload", () => {
+        const gl = checkGlError ? renderer.gl : undefined;
+        if (gl) {
+          // Clear older WebGL errors before uploading digits so they aren't blamed on the atlas.
+          for (let i = 0; i < 32 && gl.getError() !== gl.NO_ERROR; i++) {
+            // drain
+          }
+        }
+        try {
+          renderer.texture.initSource(tex.source);
+          if (gl && gl.getError() !== gl.NO_ERROR) {
+            tex.source.unload();
+            renderer.texture.resetState();
+            return false;
+          }
+          return true;
+        } catch (error) {
+          // Discard any half-initialized GPU texture entry so first real use retries cleanly.
+          tex.source.unload();
+          renderer.texture.resetState();
+          throw error;
+        }
+      });
+      if (ok !== true) allOk = false;
+    }
+    return allOk;
+  };
+  const gpuHooks: DrawnPartGpuHooks = {
+    registerTextures(getTextures) {
+      textureProviders.add(getTextures);
+      return () => {
+        textureProviders.delete(getTextures);
+      };
+    },
+    uploadTextures,
+    maxTextureSize,
+    registerText(read) {
+      textReaders.add(read);
+      return () => {
+        textReaders.delete(read);
+      };
+    },
+  };
+
+  /**
+   * Uploads every texture for all layouts, looks, masks, motion effects, prepared
+   * win-box layers, and digit atlases, then renders one unseen offscreen big win into a
+   * scratch RenderTexture so every WebGL shader program is compiled and linked before the
+   * first spin (and again after graphics context restoration). Never touches the visible
+   * canvas, sound, round, balance, or clock.
+   */
+  const prepareGpu = () => {
+    if (stopped || renderer.context.isLost) return;
+    const motion = stageMotion;
+    const motionPrepared = motion
+      ? runSyncPreloadStep("Motion preload", () => motion.prepare())
+      : undefined;
+    const visibleTextures: Texture[] = [];
+    for (const [id, tex] of textures) {
+      if (!emptyImages.has(id)) visibleTextures.push(tex);
+    }
+    const maskTextures = [...reelMasks.values()].map((m) => m.texture);
+    const allTextures: Texture[] = [
+      ...visibleTextures,
+      ...maskTextures,
+      ...(motionPrepared?.textures ?? []),
+    ];
+    for (const getTextures of textureProviders) {
+      const provided = runSyncPreloadStep("Layer texture preload", getTextures);
+      if (provided) allTextures.push(...provided);
+    }
+    uploadTextures(allTextures);
+    runSyncPreloadStep("Shader preload", () =>
+      warmWinProgramsOffscreen(
+        renderer,
+        visibleTextures,
+        maskTextures,
+        motionPrepared?.filters ?? [],
+      ),
+    );
+  };
+
   // The browser may take the graphics away for a while, and phones often do. What it
   // gives back is blank. Pixi listens first, so it is ready to draw again by now.
   const onContextRestored = () => {
+    if (stopped || renderer.context.isLost) return;
     renderer.texture.resetState();
-    if (stageMotion) {
-      for (const tex of stageMotion.prepareGlows()) {
-        renderer.texture.initSource(tex.source);
-      }
-    }
-    changed();
+    if (!stageReady) return;
+    prepareGpu();
+    lastWidth = -1;
+    draw();
   };
   canvas.addEventListener("webglcontextrestored", onContextRestored);
   taken.push(() =>
@@ -345,6 +476,8 @@ async function openStage(
             portrait,
             id,
             host,
+            gpuHooks,
+            emptyImages,
           ),
         },
       ] as const;
@@ -355,47 +488,70 @@ async function openStage(
   );
 
   // Only load animation pictures and the motion player when a scene carries validated
-  // animations. Every animation-only resource and the player import sit in one `try`:
-  // any failure warns once naming what failed and leaves that scene resting.
+  // animations. All optional steps run in parallel under one shared deadline so loading
+  // never waits longer than the budget and late arrivals are discarded cleanly.
   const animatedEntries = Object.entries(scenes).filter(
     ([, scene]) => scene.motion !== undefined,
   );
   if (animatedEntries.length > 0) {
     const fetchOptional =
       loadImage ?? ((id: string) => Promise.resolve(assets.image(id)));
+    const budgetMs = preloadTimeoutMs ?? defaultPreloadTimeoutMs;
+    const deadline = Date.now() + budgetMs;
+    const remainingMs = () => Math.max(0, deadline - Date.now());
+    const [sceneResults, motionModule] = await Promise.all([
+      Promise.all(
+        animatedEntries.map(async ([id, scene]) => {
+          const extraIds = new Set<string>([
+            ...(scene.document.animation?.pictures ?? []),
+            ...(scene.motion?.pictures ?? []),
+          ]);
+          const ok = await runPreloadStep(
+            `Animation disabled for scene "${id}"`,
+            async (signal) => {
+              await decodeExtra(
+                extraIds,
+                fetchOptional,
+                () => signal.cancelled || stopped,
+                (cleanup) => signal.onCancel(cleanup),
+              );
+              return !signal.cancelled && !stopped;
+            },
+            { timeoutMs: remainingMs() },
+          );
+          return ok && !stopped ? ([id, scene] as const) : undefined;
+        }),
+      ),
+      runPreloadStep(
+        "Animation disabled",
+        async (signal) => {
+          const mod = await import("./motion.ts");
+          return signal.cancelled || stopped ? undefined : mod;
+        },
+        { timeoutMs: remainingMs() },
+      ),
+    ]);
     const motionScenes: Record<string, Scene> = {};
-    for (const [id, scene] of animatedEntries) {
-      const extraIds = new Set<string>([
-        ...(scene.document.animation?.pictures ?? []),
-        ...(scene.motion?.pictures ?? []),
-      ]);
-      try {
-        await decodeExtra(extraIds, fetchOptional);
-        motionScenes[id] = scene;
-      } catch (error) {
-        console.warn(
-          `Animation disabled for scene "${id}": ${error instanceof Error ? error.message : String(error)}`,
-        );
-      }
+    for (const item of sceneResults) {
+      if (item) motionScenes[item[0]] = item[1];
     }
-    if (Object.keys(motionScenes).length > 0) {
-      try {
-        const { createStageMotion } = await import("./motion.ts");
-        stageMotion = createStageMotion(
+    if (motionModule && Object.keys(motionScenes).length > 0 && !stopped) {
+      const created = runSyncPreloadStep("Animation disabled", () =>
+        motionModule.createStageMotion(
           motionScenes,
           built,
           textures,
           changed,
           () => clock.now(),
-        );
-        for (const tex of stageMotion.prepareGlows()) {
-          renderer.texture.initSource(tex.source);
+        ),
+      );
+      if (created) {
+        if (stopped) {
+          created.destroy();
+        } else {
+          stageMotion = created;
+          taken.push(() => stageMotion?.destroy());
         }
-        taken.push(() => stageMotion?.destroy());
-      } catch (error) {
-        console.warn(
-          `Animation disabled: ${error instanceof Error ? error.message : String(error)}`,
-        );
       }
     }
   }
@@ -451,9 +607,14 @@ async function openStage(
       step: 0,
     });
     // A canvas that is not shown has no size, and WebGL needs one.
+    if (renderer.context.isLost) {
+      lastWidth = -1;
+      return;
+    }
     renderer.resize(Math.max(1, width), Math.max(1, height), currentResolution);
     for (const { built } of turned) built.layoutChanged();
   };
+  prepareGpu();
   applyFit();
   changed();
   const resizes = new ResizeObserver(() => {
@@ -534,6 +695,10 @@ async function openStage(
     stage.dispose?.();
     for (const entry of built.values()) entry.built.dispose();
   });
+  stageReady = true;
+  if (!renderer.context.isLost) {
+    draw();
+  }
 
   return {
     ...stage,
@@ -553,6 +718,14 @@ async function openStage(
       }
     },
     meter,
+    texts() {
+      const shown: string[] = [];
+      for (const read of textReaders) {
+        const value = read();
+        if (value !== "") shown.push(value);
+      }
+      return shown;
+    },
     corners(reference) {
       if (stopped || !("element" in reference)) return undefined;
       return built
@@ -582,7 +755,7 @@ async function createRenderer(canvas: HTMLCanvasElement) {
     await renderer.init({
       canvas,
       backgroundAlpha: 0,
-      antialias: true,
+      antialias: false,
       resolution: devicePixelRatio,
     });
     return renderer;
@@ -597,5 +770,244 @@ async function createRenderer(canvas: HTMLCanvasElement) {
       }
     }
     throw error;
+  }
+}
+
+/**
+ * Draws one unseen offscreen big win into a scratch RenderTexture so every GPU shader
+ * program used by wins (normal and additive sprites, reel mask, Graphics dark sheet with
+ * hole, reveal/corner-reveal/running-light/sheen meshes, AlphaFilter, motion sheen
+ * filter, and text) is compiled and linked before the first spin.
+ */
+function warmWinProgramsOffscreen(
+  renderer: WebGLRenderer,
+  textures: readonly Texture[],
+  reelMasks: readonly Texture[],
+  motionFilters: readonly Filter[],
+) {
+  if (renderer.context.isLost) return;
+  const scratchRt = RenderTexture.create({
+    width: 64,
+    height: 64,
+    resolution: 1,
+  });
+  const scratch = new Container();
+  const sampleTexture = textures[0] ?? Texture.WHITE;
+  const boxLayer = new BoxLayer((g, shape) => {
+    if (shape.shape === "rectangle") {
+      g.roundRect(shape.x, shape.y, shape.width, shape.height, 0);
+      if (typeof shape.fill === "string") {
+        g.fill({ color: shape.fill, alpha: shape.opacity ?? 1 });
+      }
+      if (shape.openings?.length) {
+        for (const hole of shape.openings) {
+          if (hole.shape === "rectangle") {
+            g.roundRect(
+              hole.x,
+              hole.y,
+              hole.width,
+              hole.height,
+              hole.corner ?? 0,
+            );
+          }
+        }
+        g.cut();
+      }
+    }
+  });
+  const warmText = new Text({
+    text: "€999.00",
+    resolution: 2,
+    style: {
+      fontFamily: "system-ui, sans-serif",
+      fontWeight: "bold",
+      fontSize: 34,
+      fill: "#ffffff",
+    },
+  });
+  const filteredSprites: Sprite[] = [];
+  try {
+    // 1. Normal & additive sprites
+    const normalSprite = new Sprite(sampleTexture);
+    normalSprite.width = 16;
+    normalSprite.height = 16;
+    normalSprite.blendMode = "normal";
+
+    const addSprite = new Sprite(sampleTexture);
+    addSprite.width = 16;
+    addSprite.height = 16;
+    addSprite.blendMode = "add";
+
+    // 2. Masked reels container (AlphaMask if a scene has a reelMask, else Graphics stencil mask)
+    const firstMask = reelMasks[0];
+    const maskedContainer = new Container();
+    const maskedInner = new Sprite(sampleTexture);
+    maskedInner.width = 16;
+    maskedInner.height = 16;
+    if (firstMask) {
+      const maskSprite = new Sprite(firstMask);
+      maskSprite.width = 16;
+      maskSprite.height = 16;
+      scratch.addChild(maskSprite);
+      maskedContainer.mask = maskSprite;
+      maskedContainer.addChild(maskedInner);
+    } else {
+      const maskGfx = new Graphics().rect(0, 0, 16, 16).fill("#ffffff");
+      maskedContainer.mask = maskGfx;
+      maskedContainer.addChild(maskGfx, maskedInner);
+    }
+
+    // 3. Motion filters (AlphaFilter for multi-part rigs, plus sheen/outline filters)
+    for (const filter of motionFilters) {
+      const sp = new Sprite(sampleTexture);
+      sp.width = 16;
+      sp.height = 16;
+      sp.filters = [filter];
+      filteredSprites.push(sp);
+      scratch.addChild(sp);
+    }
+
+    // 5. BoxLayer: dark sheet with enough rounded openings to exceed Pixi's batch limit
+    // (warms both batched and unbatched graphics shaders) + reveal/corner/light/sheen meshes.
+    boxLayer.draw([
+      {
+        shape: "rectangle",
+        x: 0,
+        y: 0,
+        width: 64,
+        height: 64,
+        fill: "#000000",
+        opacity: 0.4,
+        openings: Array.from({ length: 6 }, (_, i) => ({
+          shape: "rectangle" as const,
+          x: 4 + (i % 3) * 18,
+          y: 8 + Math.floor(i / 3) * 24,
+          width: 14,
+          height: 18,
+          corner: 3,
+        })),
+      },
+      {
+        shape: "stamp",
+        key: "warm:gilded",
+        bounds: { x: -16, y: -16, width: 32, height: 32 },
+        x: 32,
+        y: 32,
+        reveal: { width: 24, height: 24, corner: 4, inset: 4, progress: 0.5 },
+        shapes: [
+          {
+            shape: "rectangle",
+            x: -12,
+            y: -12,
+            width: 24,
+            height: 24,
+            line: "#ffd700",
+            lineWidth: 2,
+          },
+        ],
+      },
+      {
+        shape: "stamp",
+        key: "warm:corner",
+        bounds: { x: -16, y: -16, width: 20, height: 20 },
+        x: 32,
+        y: 32,
+        reveal: {
+          kind: "corner",
+          corner: "tl",
+          originX: -12,
+          originY: -12,
+          radius: 4,
+          arm: 6,
+          fullArm: 10,
+        },
+        shapes: [
+          {
+            shape: "corners",
+            x: -12,
+            y: -12,
+            width: 24,
+            height: 24,
+            corner: 4,
+            arm: 10,
+            line: "#ffd700",
+            lineWidth: 2,
+          },
+        ],
+      },
+      {
+        shape: "rectangle",
+        x: 16,
+        y: 16,
+        width: 32,
+        height: 32,
+        corner: 4,
+        line: "#ffffff",
+        lineWidth: 2,
+        dash: [16, 100],
+        dashOffset: 0,
+        blend: "add",
+        shadow: { color: "#ffd700", blur: 6 },
+      },
+      {
+        shape: "rectangle",
+        x: 16,
+        y: 16,
+        width: 32,
+        height: 32,
+        corner: 4,
+        blend: "add",
+        fill: {
+          kind: "linear",
+          x0: 16,
+          y0: 16,
+          x1: 48,
+          y1: 32,
+          stops: [
+            { offset: 0, color: "#ffffff", opacity: 0 },
+            { offset: 0.5, color: "#ffffff", opacity: 0.34 },
+            { offset: 1, color: "#ffffff", opacity: 0 },
+          ],
+        },
+      },
+    ]);
+
+    // Warm unbatched Graphics shader (used by multi-opening dark sheets exceeding Pixi's batch limit).
+    const unbatchedGfx = new Graphics()
+      .rect(0, 0, 16, 16)
+      .fill({ color: "#000000", alpha: 0.4 });
+    unbatchedGfx.context.batchMode = "no-batch";
+
+    // Unbind GlMeshAdaptor's shared shader from BoxLayer's temporary textures before BoxLayer is destroyed.
+    const unbindGeo = new MeshGeometry({
+      positions: new Float32Array([0, 0, 1, 0, 1, 1]),
+      uvs: new Float32Array([0, 0, 1, 0, 1, 1]),
+      indices: new Uint32Array([0, 1, 2]),
+    });
+    unbindGeo.batchMode = "no-batch";
+    const unbindMesh = new Mesh({
+      geometry: unbindGeo,
+      texture: Texture.WHITE,
+    });
+
+    scratch.addChild(
+      normalSprite,
+      addSprite,
+      maskedContainer,
+      boxLayer.container,
+      unbatchedGfx,
+      unbindMesh,
+      warmText,
+    );
+    if (!renderer.context.isLost) {
+      renderer.render({ container: scratch, target: scratchRt });
+    }
+  } finally {
+    // Detach shared motion filters before destroying temporary sprites so pooled filters stay intact.
+    for (const sp of filteredSprites) sp.filters = [];
+    boxLayer.destroy();
+    warmText.destroy();
+    scratch.destroy({ children: true });
+    scratchRt.destroy(true);
   }
 }

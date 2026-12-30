@@ -1616,3 +1616,162 @@ test('clicking a History entry as a background scene refresh starts still opens 
     await expect(page.getByText('Snapshot / Current')).toBeVisible();
   });
 });
+
+test('phone Refine cutout exposes compact brush controls when Inspector is collapsed at 360px and 390px', async ({ page }) => {
+  await withProject(page, async () => {
+    await button(page, 'Left lantern').click();
+    await button(page, 'Refine cutout').click();
+
+    for (const width of [390, 360]) {
+      const height = width === 390 ? 844 : 640;
+      await page.setViewportSize({ width, height });
+      const inspToggle = page.locator('[data-pane-toggle="Inspector"]');
+      await expect(inspToggle).toBeVisible();
+      if ((await inspToggle.getAttribute('aria-expanded')) === 'true') {
+        await page.locator('.workspace-inspector .workbench-collapse').click();
+      }
+      await expect(inspToggle).toHaveAttribute('aria-expanded', 'false');
+      const footer = page.locator('footer.workbench-footer');
+      await expect(footer).toBeVisible();
+      await expect(footer.getByRole('button', { name: 'Keep', exact: true })).toBeVisible();
+      await expect(footer.getByRole('button', { name: 'Remove', exact: true })).toBeVisible();
+      await expect(footer.getByRole('button', { name: 'Undo mark', exact: true })).toBeVisible();
+      await expect(footer.getByRole('button', { name: 'Refine marked area', exact: true })).toBeVisible();
+      await expect(footer.getByRole('button', { name: 'Done reviewing', exact: true })).toBeVisible();
+      const docOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+      expect(docOverflow).toBe(false);
+
+      // Zero-inset padding stays 10px; nonzero bottom safe area keeps all rows above the inset.
+      const zeroPad = await footer.evaluate(el => parseFloat(getComputedStyle(el).paddingBottom));
+      expect(zeroPad).toBe(10);
+      const cdp = await page.context().newCDPSession(page);
+      try {
+        await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { bottom: 34 } });
+        const safePad = await footer.evaluate(el => parseFloat(getComputedStyle(el).paddingBottom));
+        expect(safePad).toBe(44);
+        const buttonBoxes = await footer.locator('button').evaluateAll(els =>
+          els.map(el => {
+            const r = el.getBoundingClientRect();
+            return { text: el.textContent?.trim(), bottom: r.bottom };
+          }),
+        );
+        for (const item of buttonBoxes) {
+          expect(item.bottom, `${item.text} at ${width}px above 34px safe area`).toBeLessThanOrEqual(height - 34);
+        }
+      } finally {
+        await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { bottom: 0 } });
+        await cdp.detach();
+      }
+    }
+
+    // Paint a mark while collapsed, toggle Remove, and verify marks are preserved across opening AND closing Inspector.
+    const footer = page.locator('footer.workbench-footer');
+    const inspToggle = page.locator('[data-pane-toggle="Inspector"]');
+    await footer.getByRole('button', { name: 'Remove', exact: true }).click();
+    const overlay = page.getByRole('img', { name: 'Mark source' });
+    const box = (await overlay.boundingBox())!;
+    await page.mouse.move(box.x + box.width * 0.4, box.y + box.height * 0.5);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.6, box.y + box.height * 0.5, { steps: 4 });
+    await page.mouse.up();
+    await expect(overlay.locator('polyline')).toHaveCount(1);
+    await expect(footer.getByRole('button', { name: 'Undo mark', exact: true })).toBeEnabled();
+    await expect(footer.getByRole('button', { name: 'Refine marked area', exact: true })).toBeEnabled();
+
+    await inspToggle.click();
+    await expect(inspToggle).toHaveAttribute('aria-expanded', 'true');
+    const inspector = page.locator('.workspace-inspector');
+    await expect(inspector.getByRole('slider', { name: 'Zoom' })).toBeVisible();
+    await expect(inspector.getByRole('slider', { name: /Radius/ })).toBeVisible();
+    await expect(inspector.getByRole('button', { name: 'Undo mark', exact: true })).toBeEnabled();
+    await expect(inspector.getByRole('button', { name: 'Refine marked area', exact: true })).toBeEnabled();
+    await expect(overlay.locator('polyline')).toHaveCount(1);
+
+    await inspector.locator('.workbench-collapse').click();
+    await expect(inspToggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(overlay.locator('polyline')).toHaveCount(1);
+    await expect(footer.getByRole('button', { name: 'Undo mark', exact: true })).toBeEnabled();
+    await expect(footer.getByRole('button', { name: 'Refine marked area', exact: true })).toBeEnabled();
+  });
+});
+
+test('cancelling an offline candidate apply ignores a delayed 409 lock override without prompting or reposting', async ({ page }) => {
+  await withProject(page, async server => {
+    await button(page, 'Left lantern').click();
+    await page.getByLabel('Refinement prompt').fill('Make it warmer');
+    await button(page, 'Generate variant').click();
+    server.send('finish');
+    await button(page, 'Compare candidate 1').waitFor({ state: 'visible' });
+    await button(page, 'Compare candidate 1').click();
+    await button(page, 'Apply candidate').waitFor({ state: 'visible' });
+
+    let applyPosts = 0;
+    const lockReply = Promise.withResolvers<void>();
+    const routeFinished = Promise.withResolvers<void>();
+    await page.evaluate(() => {
+      const origFetch = window.fetch.bind(window);
+      Reflect.set(window, '__applyAborted', 0);
+      window.fetch = (input, init) => {
+        const url = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+        if (url.includes('/candidates/apply') && init?.signal) {
+          Reflect.set(window, '__applySignal', init.signal);
+          return origFetch(input, init).catch((err: unknown) => {
+            if (err instanceof Error && err.name === 'AbortError') {
+              const count = Number(Reflect.get(window, '__applyAborted') ?? 0);
+              Reflect.set(window, '__applyAborted', count + 1);
+            }
+            throw err;
+          });
+        }
+        return origFetch(input, init);
+      };
+    });
+    await page.route('**/candidates/apply', async route => {
+      applyPosts++;
+      if (applyPosts === 1) {
+        await route.abort('failed');
+        return;
+      }
+      await lockReply.promise;
+      try {
+        await route.fulfill({
+          status: 409,
+          contentType: 'application/json',
+          body: JSON.stringify({ code: 'locked', confirmation: 'override-token' }),
+        });
+        routeFinished.resolve();
+      } catch (err) {
+        routeFinished.reject(err);
+      }
+    });
+
+    let confirmCount = 0;
+    page.on('dialog', async dialog => {
+      confirmCount++;
+      await dialog.accept();
+    });
+
+    await button(page, 'Apply candidate').click();
+    await expect(button(page, 'Cancel apply')).toBeVisible();
+    // Trigger retry so the 2nd POST is in flight, force offline while pending, and cancel before timeout.
+    await button(page, 'Retry').click();
+    await expect.poll(() => applyPosts).toBe(2);
+    await page.evaluate(() => window.dispatchEvent(new Event('offline')));
+    await expect(button(page, 'Cancel apply')).toBeVisible();
+    const reread = page.waitForResponse(r =>
+      r.url().includes('/scene') && r.request().method() === 'GET' && r.status() === 200);
+    await button(page, 'Cancel apply').click();
+    await expect.poll(() => page.evaluate(() => {
+      const sig: unknown = Reflect.get(window, '__applySignal');
+      const count = Number(Reflect.get(window, '__applyAborted') ?? 0);
+      return sig instanceof AbortSignal && sig.aborted && count >= 1;
+    })).toBe(true);
+    await expect(button(page, 'Cancel apply')).toHaveCount(0);
+    await reread;
+    lockReply.resolve();
+    await routeFinished.promise;
+    await expect(page.locator('.workbench-bar .app-status')).toHaveText('Saved');
+    expect(confirmCount).toBe(0);
+    expect(applyPosts).toBe(2);
+  });
+});

@@ -14,6 +14,7 @@ import {
   type Element,
   type Look,
   type Placement,
+  type SceneNight,
   type SceneSymbol,
   type VariantRef,
 } from "./scene.js";
@@ -39,11 +40,17 @@ export type Sprite = {
   opacity: number;
   tint: string;
   clip?: Clip;
-  blend?: "screen" | "multiply";
+  blend?: "screen" | "multiply" | "lighten";
   /** A symbol above or below the reel's cells. */
   extra?: true;
   /** A symbol drawn from a stored picture rather than a provisional shape. */
   stored?: true;
+  /** A lamp shadow clamped by a night shadow floor. */
+  nightShadow?: true;
+  /** Optional layout-space rectangles excluded when finer local patches cover them. */
+  holes?: Region[];
+  /** Optional layout-space rectangle that clips a fine local patch (excluding its gutter). */
+  bounds?: Region;
 };
 /** Shows a sprite only inside this area: a whole rectangle, or a gray picture's coverage. */
 export type Clip = { transform: Matrix; size: Dimensions; imageId?: string };
@@ -56,6 +63,7 @@ export type DrawSceneOptions = {
   ground?: NonNullable<BuiltScene["layouts"]["landscape"]["ground"]>;
   height?: number;
   sun?: { direction: number; rise: number };
+  night?: SceneNight | false;
 };
 
 export type DrawnCell = {
@@ -645,6 +653,26 @@ function drawValidatedScene(
   ) {
     throw new RangeError("Invalid preview height");
   }
+  const previewNight = options?.night;
+  if (
+    previewNight !== undefined &&
+    previewNight !== false &&
+    (!Number.isFinite(previewNight.amount) ||
+      previewNight.amount <= 0 ||
+      previewNight.amount > 1 ||
+      !/^#[\da-fA-F]{6}$/.test(previewNight.tint) ||
+      !Number.isFinite(previewNight.reels) ||
+      previewNight.reels < 0 ||
+      previewNight.reels > 1)
+  ) {
+    throw new RangeError("Invalid preview night");
+  }
+  const activeNight =
+    options?.lighting === false
+      ? undefined
+      : previewNight === false
+        ? undefined
+        : (previewNight ?? parsed.night);
   let look: Look | undefined;
   if (options?.look !== undefined) {
     look = looks?.find((l) => l.id === options.look);
@@ -657,7 +685,8 @@ function drawValidatedScene(
     layouts.portrait !== undefined ||
     symbols !== undefined ||
     looks !== undefined ||
-    hasLight;
+    hasLight ||
+    activeNight !== undefined;
 
   const { placements, safeArea } = layout;
   const portraitPictures =
@@ -678,6 +707,7 @@ function drawValidatedScene(
   const shadowOwners = new Map<Sprite, Element | undefined>();
   let lighting: ReturnType<typeof sceneLight>;
   let daylight: ReturnType<typeof sceneSun>;
+  let reelsBox: { transform: Matrix; opening: Region } | undefined;
   const cells: DrawnCell[] = [];
   const root = {
     world: translation(safeArea.x, safeArea.y),
@@ -756,6 +786,7 @@ function drawValidatedScene(
         });
       }
       if (!visible) continue;
+      reelsBox = { transform: relative, opening: grid.opening };
       for (const sprite of gridSprites(
         grid,
         landscapeSize,
@@ -849,21 +880,51 @@ function drawValidatedScene(
       );
     }
   }
-  if (!lighting && !daylight) return { nodes, sprites, cells, smooth };
-  const effects = drawLight(lighting, litPieces, daylight);
+  if (!lighting && !daylight && !activeNight) {
+    return { nodes, sprites, cells, smooth };
+  }
+  const hasBackground = sprites.some((s) => s.kind === "background");
+  const effects = drawLight(
+    lighting,
+    litPieces,
+    daylight,
+    activeNight
+      ? {
+          night: activeNight,
+          size: layout.size,
+          hasBackground,
+          reelsBox,
+        }
+      : undefined,
+  );
   const drawn: Sprite[] = [];
-  if (!sprites.some((s) => s.kind === "background"))
+  if (!hasBackground) {
     drawn.push(...effects.ground);
+    if (effects.nightShadows.length) {
+      drawn.push(...effects.nightShadows);
+      drawn.push(...effects.nightShadowFloor);
+    }
+  }
   for (const sprite of sprites) {
     const owner = shadowOwners.get(sprite);
     if (
-      (owner?.kind === "prop" && owner.lit) ||
-      (owner && litFrames.has(owner.id))
-    )
+      (lighting || daylight) &&
+      ((owner?.kind === "prop" && owner.lit) ||
+        (owner && litFrames.has(owner.id)))
+    ) {
       continue;
+    }
     drawn.push(sprite);
-    if (sprite.kind === "background") drawn.push(...effects.ground);
+    if (sprite.kind === "background") {
+      drawn.push(...effects.ground);
+      if (effects.nightShadows.length) {
+        drawn.push(...effects.nightShadows);
+        drawn.push(...effects.nightShadowFloor);
+      }
+      drawn.push(...effects.nightBack);
+    }
   }
+  drawn.push(...effects.nightFront);
   if (effects.halo) drawn.push(effects.halo);
   return { nodes, sprites: drawn, cells, smooth };
 }

@@ -11,6 +11,8 @@
 .live-actions .ui-field { display: block; width: 100%; margin-top: 4px; }
 .live-actions:empty { display: none; }
 .live-actions { border-bottom: 1px solid var(--color-line); }
+.mask-footer-controls { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.mask-footer-controls .scene-row { flex-wrap: wrap; gap: 6px; }
 .live-actions input[type=range] { display: block; width: 100%; height: var(--control-height); margin-top: 4px; accent-color: var(--color-action); }
 .scene-editor .chat-content .button { white-space: normal; height: auto; min-height: 32px; overflow-wrap: anywhere; }
 .scene-editor .app-bar .brand { text-decoration: none; color: var(--color-foreground); }

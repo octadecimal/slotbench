@@ -10,7 +10,7 @@ export {
   type ParticleRecipe,
 } from "./effect.js";
 export { type EffectMoment, type Particle } from "./effect-moment.js";
-export { Frames, type FramesMoment } from "./frames.js";
+export { fitFrameBox, Frames, type FramesMoment } from "./frames.js";
 export {
   momentAt,
   rigKey,

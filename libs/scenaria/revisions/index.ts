@@ -509,7 +509,7 @@ export function editScene(tx: Transaction, scope: Scope, input: EditCommand,
   const confirmation = authority.actor === 'artist' ? authority.confirmation : undefined;
   const request = { ...attribution, command, ...(confirmation === undefined ? {} : { confirmation }) };
   const lighting = options?.wholeGame && options.sceneLighting;
-  if (!lighting && (edit.type === 'SetSceneLight' || edit.type === 'SetLightShadows' || edit.type === 'SetSceneGround')) {
+  if (!lighting && (edit.type === 'SetSceneLight' || edit.type === 'SetLightShadows' || edit.type === 'SetSceneGround' || edit.type === 'SetSceneNight')) {
     throw new WholeGameDisabled('Scene lighting requires an isolated wholeGame preview');
   }
   const prior = replay(tx, project, scope, commandId, request);
@@ -606,9 +606,11 @@ function rejectNewLight(scene: BuiltScene) {
     throw new WholeGameDisabled('Cannot initialize a lit piece');
   }
   if (scene.layouts.landscape.ground || scene.layouts.portrait?.ground) throw new WholeGameDisabled('Cannot initialize ground');
+  if (scene.night !== undefined) throw new WholeGameDisabled('Cannot initialize night');
 }
 
 function affectsLight(scene: BuiltScene, target: string, edit: Edit) {
+  if (edit.type === 'SetSceneNight') return true;
   const elements = scene.hierarchy.elements;
   if (edit.type === 'SetLook' || edit.type === 'RemoveLook') {
     const next = edit.type === 'SetLook' ? edit.look : undefined;
@@ -642,6 +644,7 @@ function hasWholeGameParts(scene: BuiltScene) {
   return Boolean(
     scene.layouts.portrait
     || scene.layouts.landscape.ground
+    || scene.night !== undefined
     || scene.looks?.length
     || scene.symbols !== undefined
     || scene.grid.symbolScale !== undefined
@@ -679,7 +682,17 @@ export function restore(tx: Transaction, scope: Scope, input: z.infer<typeof Res
   const request = RestoreCommand.parse(input);
   const { commandId, expectedRevision, revisionId } = request;
   const prior = replay(tx, project, scope, commandId, request);
-  if (prior) return prior.result;
+  if (prior) {
+    const lighting = Boolean(options?.wholeGame && options.sceneLighting);
+    const baseRevId = parentRevision(tx, project.sceneId, prior.result.scene.revisionId)?.id ?? expectedRevision;
+    const base = load(tx, project, baseRevId);
+    const restored = prior.result.scene;
+    if (!lighting) checked(base, () => checkLightRestore(base, restored, isDeepStrictEqual));
+    if (!options?.wholeGame && (hasWholeGameParts(base) || hasWholeGameParts(restored))) {
+      throw new WholeGameDisabled('wholeGame is disabled');
+    }
+    return prior.result;
+  }
   const current = load(tx, project);
   if (current.revisionId !== expectedRevision) throw new RevisionConflict(current);
   const target = load(tx, project, revisionId);

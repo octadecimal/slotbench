@@ -321,3 +321,163 @@ test('confirmation dialog opens, cancels, and confirms by keyboard at 1440px and
     await expect(page.getByLabel('Confirmed request')).toHaveCount(1);
   }
 });
+
+test('unsaved concept review edits are protected on unload and sign-out only while dirty', async ({ page }) => {
+  const stack = await journeyPreview(0);
+  try {
+    await page.goto(stack.origin);
+    await page.getByLabel('Username').fill('artist');
+    await page.getByLabel('Password').fill('test');
+    await button(page, 'Sign in').click();
+    await page.getByLabel('Scene prompt').fill('A lantern harbor at dusk');
+    await button(page, 'Generate concept').click();
+
+    await button(page, 'Edit').waitFor({ state: 'visible' });
+    await button(page, 'Edit').click();
+    const columns = field(page, 'Columns');
+    const initialCols = await columns.inputValue();
+
+    // Clean state: beforeunload does not cancel.
+    const cleanUnloadCancelled = await page.evaluate(() => {
+      const ev = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(ev);
+      return ev.defaultPrevented;
+    });
+    expect(cleanUnloadCancelled).toBe(false);
+
+    // Make an edit: dirty state protects beforeunload and sign-out.
+    await columns.fill('7');
+    await columns.press('Enter');
+    expect(await columns.inputValue()).toBe('7');
+
+    const dirtyUnloadCancelled = await page.evaluate(() => {
+      const ev = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(ev);
+      return ev.defaultPrevented;
+    });
+    expect(dirtyUnloadCancelled).toBe(true);
+
+    // Dismissing sign-out confirm preserves the session and the unsaved edit.
+    const dialogs: string[] = [];
+    page.once('dialog', async (dialog) => {
+      dialogs.push(dialog.message());
+      await dialog.dismiss();
+    });
+    await button(page, 'Sign out').click();
+    expect(dialogs).toHaveLength(1);
+    expect(await columns.inputValue()).toBe('7');
+
+    // Accepting sign-out confirm signs out.
+    page.once('dialog', async (dialog) => {
+      dialogs.push(dialog.message());
+      await dialog.accept();
+    });
+    await button(page, 'Sign out').click();
+    expect(dialogs).toHaveLength(2);
+    await button(page, 'Sign in').waitFor({ state: 'visible' });
+
+    // Clean sign-out after signing back in without edits does not prompt.
+    await page.getByLabel('Username').fill('artist');
+    await page.getByLabel('Password').fill('test');
+    await button(page, 'Sign in').click();
+    await page.getByRole('button', { name: /A lantern harbor at dusk/i }).first().click();
+    await button(page, 'Edit').waitFor({ state: 'visible' });
+    await button(page, 'Edit').click();
+    expect(await field(page, 'Columns').inputValue()).toBe(initialCols);
+
+    let promptedWhenClean = false;
+    page.once('dialog', async (dialog) => {
+      promptedWhenClean = true;
+      await dialog.dismiss();
+    });
+    await button(page, 'Sign out').click();
+    await button(page, 'Sign in').waitFor({ state: 'visible' });
+    expect(promptedWhenClean).toBe(false);
+  } finally {
+    await page.close();
+    await stack.close();
+  }
+});
+
+test('starting a tour preserves dirty Concept Review unload protection', async ({ page }) => {
+  const stack = await journeyPreview(0);
+  try {
+    await page.goto(stack.origin);
+    await page.getByLabel('Username').fill('artist');
+    await page.getByLabel('Password').fill('test');
+    await button(page, 'Sign in').click();
+    await page.getByLabel('Scene prompt').fill('A lantern harbor at dusk');
+    await button(page, 'Generate concept').click();
+
+    await button(page, 'Edit').waitFor({ state: 'visible' });
+    await button(page, 'Edit').click();
+    const columns = field(page, 'Columns');
+    await columns.fill('7');
+    await columns.press('Enter');
+
+    await button(page, 'Tours').click();
+    await page.getByRole('button', { name: /Arrange the scene/i }).first().click();
+    await expect(button(page, 'Exit')).toBeVisible();
+
+    const unloadCancelledDuringTour = await page.evaluate(() => {
+      const ev = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(ev);
+      return ev.defaultPrevented;
+    });
+    expect(unloadCancelledDuringTour).toBe(true);
+
+    await button(page, 'Exit').click();
+    await expect(columns).toHaveValue('7');
+  } finally {
+    await page.close();
+    await stack.close();
+  }
+});
+
+test('HTTP 400 build refusal keeps confirmation open and shows the server reason', async ({ page }) => {
+  const stack = await journeyPreview(0);
+  try {
+    await page.goto(stack.origin);
+    await page.getByLabel('Username').fill('artist');
+    await page.getByLabel('Password').fill('test');
+    await button(page, 'Sign in').click();
+    await page.getByLabel('Scene prompt').fill('A lantern harbor at dusk');
+    await button(page, 'Generate concept').click();
+
+    await button(page, 'Build Scene').first().waitFor({ state: 'visible' });
+    await page.route('**/projects/*/concepts/confirm', async route => {
+      await route.fulfill({
+        status: 400,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: 'Bad Request', message: 'The reel opening touches the frame edge; leave space for the rail.' }),
+      });
+    }, { times: 1 });
+
+    await button(page, 'Build Scene').first().click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible();
+    await button(page, 'Confirm build').click();
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText('The reel opening touches the frame edge; leave space for the rail.');
+  } finally {
+    await page.close();
+    await stack.close();
+  }
+});
+
+test('concept review resize handles expand touch targets on phone without changing visible square', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/concept-review');
+  await button(page, 'Edit').click();
+  const resize = page.locator('.cr-region .cr-resize').first();
+  await expect(resize).toBeVisible();
+  const box = (await resize.boundingBox())!;
+  expect(box.width).toBeGreaterThanOrEqual(36);
+  expect(box.height).toBeGreaterThanOrEqual(36);
+  const visual = await resize.evaluate(el => {
+    const style = getComputedStyle(el, '::after');
+    return { width: parseFloat(style.width), height: parseFloat(style.height) };
+  });
+  expect(visual.width).toBe(14);
+  expect(visual.height).toBe(14);
+});

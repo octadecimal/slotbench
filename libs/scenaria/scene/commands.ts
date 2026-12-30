@@ -9,8 +9,8 @@ import {
 import { bareSwap, leaving, showSplit, shownSplit, SwapSplit } from './swap.ts';
 import { SceneConflict } from './conflict.ts';
 import {
-  lightKindOf, readLightShadows, readSceneLight, SetLightShadows, SetSceneGround, SetSceneLight, tieSceneLight,
-  writeLightShadows, writeSceneLight,
+  lightKindOf, readLightShadows, readSceneLight, SetLightShadows, SetSceneGround, SetSceneLight, SetSceneNight,
+  tieSceneLight, writeLightShadows, writeSceneLight,
 } from './lights.ts';
 import {
   castEffects, ownEffects, pictureEntry, pieceArtworkAssets, propMembers, propSnapshot, readPicture,
@@ -144,6 +144,7 @@ export const Edit = z.discriminatedUnion('type', [
   SetSceneLight,
   SetLightShadows,
   SetSceneGround,
+  SetSceneNight,
   // Aimed at the reels, whose mask it changes with every layer.
   SwapSplit,
 ]);
@@ -169,6 +170,7 @@ export function isWholeGameEdit(edit: Edit): boolean {
     case 'SetSceneLight':
     case 'SetLightShadows':
     case 'SetSceneGround':
+    case 'SetSceneNight':
       return true;
     default:
       return false;
@@ -465,6 +467,10 @@ export function applyEdit(current: BuiltScene, input: EditCommand, authority: Co
       if (edit.ground.top > layout.size.height) throw new SceneConflict('Ground top exceeds ' + edit.layout + ' height');
       layout.ground = edit.ground;
     } else delete layout.ground;
+  } else if (edit.type === 'SetSceneNight') {
+    if (element?.kind !== 'background') throw new SceneConflict('Expected background');
+    if (edit.night) scene.night = edit.night;
+    else delete scene.night;
   } else {
     write(scene, element!, siblings, command);
   }
@@ -499,7 +505,7 @@ export function applyEdit(current: BuiltScene, input: EditCommand, authority: Co
   const blockedSet = new Set(
     beforePortrait || beforeLook || beforeWindows || beforeSymbols || edit.type === 'SetPortraitLayout' || edit.type === 'SetLook'
       || edit.type === 'SetPiecePictures' || edit.type === 'SetPieceEffects' || edit.type === 'SetProp'
-      || edit.type === 'SetSceneLight' || edit.type === 'SetLightShadows' || edit.type === 'SetSceneGround'
+      || edit.type === 'SetSceneLight' || edit.type === 'SetLightShadows' || edit.type === 'SetSceneGround' || edit.type === 'SetSceneNight'
       ? []
       : [...affected].filter(e => e.lock && (protects(e.lock, edit) || swapped?.left.includes(e))),
   );
@@ -561,6 +567,8 @@ export function applyEdit(current: BuiltScene, input: EditCommand, authority: Co
     for (const { id } of edit.pieces) addBlocked(id, 'artwork');
   } else if (edit.type === 'SetSceneGround') {
     addBlocked(target, 'layout');
+  } else if (edit.type === 'SetSceneNight') {
+    addBlocked(target, 'artwork');
   } else if (edit.type === 'SetPiecePictures') {
     for (const { id } of edit.pictures) {
       addBlocked(id, 'artwork', allDescendants);
@@ -975,6 +983,10 @@ function projection(scene: BuiltScene, { target, edit }: Operation): Expected {
       include(edit.layout + ' ground', scene.layouts[edit.layout]?.ground);
       include(edit.layout + ' ground layout', scene.layouts[edit.layout]?.size);
       break;
+    case 'SetSceneNight':
+      affected.add(target);
+      include('night', scene.night);
+      break;
     case 'MoveElement':
     case 'ResizeElement':
     case 'SetVisibility':
@@ -1205,6 +1217,7 @@ function previousValue(scene: BuiltScene, { target, edit }: Pick<EditCommand, 't
   }
   if (edit.type === 'SetLightShadows') return readLightShadows(scene, edit);
   if (edit.type === 'SetSceneGround') return { ...edit, ground: scene.layouts[edit.layout]?.ground ?? null };
+  if (edit.type === 'SetSceneNight') return { ...edit, night: scene.night ?? null };
   if (edit.type === 'SetPiecePictures') {
     const prior = edit.pictures.map(p => readPicture(scene, p));
     const variants = referencedVariants(scene, edit.dropVariants ?? []);

@@ -84,6 +84,101 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
   const drawing = cells?.attachDrawing();
   const glowDrawing = glow?.attachDrawing();
 
+  // Prebuild box stamps (including plain boxes used on <= bet returns), dark-sheet
+  // opening fringe, running-light, sheen, and cell glow textures across every layout
+  // before the first spin so the first win creates and uploads zero GPU textures.
+  const prebuildBoxes = () => {
+    const grids = cells?.layoutGrids ?? (cells ? [cells.grid] : []);
+    const prepShapes: Shape[] = [];
+    for (const grid of grids) {
+      const cell = grid.cells[0]?.[0];
+      if (!cell) continue;
+      // Always prepare the plain box stamp too because <= bet returns draw plain boxes
+      // even when the game's celebratory kind is gilded or corners.
+      prepShapes.push(
+        ...boxShapes({
+          kind: "plain",
+          color,
+          cell,
+          reel: 0,
+          now: 100,
+          startedAt: -Infinity,
+          winStart: 0,
+          strength: 1,
+          sizeFactor: 1,
+          out: 1,
+          lineDim: 1,
+        }),
+      );
+      if (kind !== "plain") {
+        prepShapes.push(
+          ...sheetShapes(
+            cells?.scene ?? grid.opening,
+            grid.cells,
+            [[0, 0]],
+            mediumSheet,
+          ),
+          ...boxShapes({
+            kind,
+            color,
+            cell,
+            reel: 0,
+            now: 100,
+            startedAt: -Infinity,
+            winStart: 0,
+            strength: 1,
+            sizeFactor: 1,
+            out: 1,
+            lineDim: 1,
+          }),
+          // Include one mid-reveal sample so BoxLayer.prepare() precomputes reveal ring geometry too.
+          ...boxShapes({
+            kind,
+            color,
+            cell,
+            reel: 0,
+            now: 150,
+            startedAt: 0,
+            winStart: 0,
+            strength: 1,
+            sizeFactor: 1,
+            out: 1,
+            lineDim: 1,
+          }),
+        );
+      }
+    }
+    if (prepShapes.length > 0) drawing?.prepare?.(prepShapes);
+
+    if (kind !== "plain") {
+      const glowGrids = glow?.layoutGrids ?? (glow ? [glow.grid] : []);
+      const prepGlows: Shape[] = [];
+      for (const grid of glowGrids) {
+        const cell = grid.cells[0]?.[0];
+        if (!cell) continue;
+        const shape = glowShape(
+          {
+            kind,
+            color,
+            cell,
+            reel: 0,
+            now: 100,
+            startedAt: -Infinity,
+            winStart: 0,
+            strength: 1,
+            sizeFactor: 1,
+            out: 1,
+            lineDim: 1,
+          },
+          grid.opening,
+        );
+        if (shape) prepGlows.push(shape);
+      }
+      if (prepGlows.length > 0) glowDrawing?.prepare?.(prepGlows);
+    }
+  };
+  prebuildBoxes();
+
   let marking: Active | undefined;
   let sheetTimer: (() => void) | undefined;
   let holdTimer: (() => void) | undefined;
@@ -582,7 +677,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
       });
     }
     leaveLayout = cells?.onLayout(drawNow);
-    if (animate && !immediate) startSheetFade();
+    if (animate && !immediate && !holdTimer) startSheetFade();
   };
 
   const mark = (
@@ -593,6 +688,8 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     new Promise<void>((resolve) => {
       stopHoldTimer();
       const start = timer.now();
+      const activeKind = effectiveKind();
+      const activeStrength = strength();
       setCellTargets(
         positions,
         1,
@@ -605,25 +702,47 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
         drawFrom(kept, currentSheetOpacity(at), at);
       drawNow(start);
       const leave = cells?.onLayout(() => drawNow(timer.now()));
+      const endAt =
+        quietIndex !== undefined && winStart !== undefined
+          ? winStart + quietIndex * duration
+          : start + duration;
+      let cancelWait: (() => void) | undefined;
       const stop = () => {
         leave?.();
-        stopFrames();
+        cancelWait?.();
+        cancelWait = undefined;
         marking = undefined;
       };
       const end = () => {
         stop();
         showHeld(false, true);
-        startSheetFade();
+        if (!holdTimer) startSheetFade();
         resolve();
       };
+      const stillChanging = (at: number) =>
+        anyCellFading(at) ||
+        (sheetTarget > 0 &&
+          sheetStart !== undefined &&
+          at - sheetStart < sheetFadeMs) ||
+        (activeKind !== "plain" &&
+          activeStrength === 0 &&
+          kept.some(
+            (e) =>
+              e.startedAt !== -Infinity &&
+              at - e.startedAt < boxRules.stillFadeMs,
+          )) ||
+        (activeKind !== "plain" && activeStrength > 0);
+      let settled = !stillChanging(start);
       const stopFrames = timer.eachFrame((at) => {
-        const done =
-          quietIndex !== undefined && winStart !== undefined
-            ? at >= winStart + quietIndex * duration
-            : (at - start) / duration >= 1;
-        if (done) end();
-        else drawNow(at);
+        if (at >= endAt) {
+          end();
+          return;
+        }
+        if (settled) return;
+        drawNow(at);
+        if (!stillChanging(at)) settled = true;
       });
+      cancelWait = stopFrames;
       marking = { stop, end };
       if (celebrates()) sound?.play();
     });
