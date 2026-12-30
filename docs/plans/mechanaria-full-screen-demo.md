@@ -25,6 +25,8 @@ The move also gives the engine what every game needs around it: a loading screen
 4. The demo with the stone figure is rebuilt as a real Mechanaria game, with the loading screen and full screen built into the engine: "Yes!" (the owner, Dec 29, 2026). This releases all slices of this plan.
 5. How this game shows its symbols and wins: "Landing style by material. No win boxes. Mix symbols. Note that that's for this game, other games may want different settings" (the owner, Dec 29, 2026). The mix is three carved stones, a lantern, a nugget and a crystal. The set stays [easy to swap](#slice-4-the-stone-figure-plays-on-mechanaria), and these are [choices of each game](mechanaria-play-a-game.md#what-each-game-chooses).
 6. 2D stays the goal. The stone figure is the one exception that may be drawn live in 3D: "I'm open to us continuing to keep 3d in our toolkit, I just want to be very conservative; in cases like this, where it actually reduces memory consumption, that's a win" (the owner, Dec 29, 2026). So one move of one figure is drawn live, the throw at a special win ([A figure drawn live](#a-figure-drawn-live), Slices 3a and 3b). All his other moves stay drawings.
+7. About the hours of the day: "Please let's make sure this cycles properly" (the owner, Dec 29, 2026). So dawn, day, dusk and night follow each other in this order, and nothing in a round skips an hour or looks like another one ([The hours of a day](#the-hours-of-a-day)).
+8. About a figure that notices what happens around it: "That really makes things feel alive" (the owner, Dec 29, 2026). It is a direction for every game ([A world that lives](#a-world-that-lives)).
 
 ## Decided for the owner, can be changed
 
@@ -32,8 +34,9 @@ The move also gives the engine what every game needs around it: a loading screen
 - **One set of symbols for both layouts.** Today the two layouts of the demo show different boards and different symbols, painted into the background. A game has one set. So at least one of the layouts gets other symbols than it has now.
 - **A page that needs no server.** The demos are plain files on a web address. So the page can bring its rounds along and draw them itself, with play money.
 - **The drawings change only in a big win.** Smaller wins move the resting drawing. The owner liked whole drawings best for big moments, and small live movement for the rest.
-- **On Jan 9, 2027 the plan is checked.** If Slice 3 or the play plan's Slice 7a is not merged by then, or Slice 4 has no pictures, the demo keeps its page made by hand and loses the line.
-- **The game has two looks, day and night**. A special win brings the night, and the day comes back when the round ends. The trial's page has more hours of the day. They stay out of this game.
+- **On Jan 9, 2027 the plan is checked.** If Slice 3, Slice 2a, Slice 3c or the play plan's Slice 7a is not merged by then, or Slice 4 has no pictures, the demo keeps its page made by hand and loses the line.
+- **The game has the four hours of the trial's page,** and no longer only day and night. They pass by themselves. A special win no longer brings the night: it can come at any hour, and only [its light](#the-hours-of-a-day) depends on the hour.
+- **The trial's newest page is the reference** since Dec 29, 2026, for the hours, the throw, the title, the sounds and the air. The page made by hand stays the one for the big win. The briefs name both with their checksums.
 
 ## What the demo does
 
@@ -52,6 +55,7 @@ The move also gives the engine what every game needs around it: a loading screen
 | Loading screen, blurred borders, full screen, small text, one-line credit | Missing: Slice 2 |
 | A picture as sharp as the screen, less sharp when the device is too slow | The engine always draws at the screen's full density: Slice 1 |
 | One link for both layouts, which turns with the phone | Done |
+| Not in the page made by hand: dawn, day, dusk and night, the sound of the place, air that moves and a title on the frame. They come from another page of the trial | Slices 2a, 3c, 3d and 3e |
 | Not in the page made by hand: at three or more of the special symbol the figure throws a stone, which breaks them. It comes from another page of the trial | Slices 3a and 3b |
 
 ## Design
@@ -168,7 +172,7 @@ Drawings are right for a blow, which happens in one frame. A throw is seen all t
 - **The file** has the stones as corners and faces, the joint that each hangs on, where each corner lies in the one picture, the points of light, the view, and the throw. The throw is the turn and place of each joint and the strength of the light, 60 times a second. A turn is stored as a quaternion, so no arm goes the long way round. So no curve of the trial becomes code of the engine. The file also names the hand and the moment when the hand lets go.
 - **It takes the place of the resting drawing** in one frame, and gives it back in one frame. Both have the same canvas and the feet on the same point. The first and the last pose of the throw are the resting drawing, so nobody sees the change. The motion player says how the joint at the feet stands and how bright the light is at that moment, and the live figure takes both over. So the breathing goes on. The shadow on the ground stays the one of the drawing. The live figure has no closed eyes. A blink in that time does not show.
 - **Its lights** shine on the stone near them, and each has a soft glow around it, one small picture that is made once.
-- **The second look:** if the figure's drawings have a second look, the file has a second picture for it, made with the same calculation as the drawings' own, and the live figure passes from one to the other together with the scene. Without one, it gets the same tint as the drawings.
+- **The second look:** if the figure's drawings have a second look, the file has a second picture for it, made with the same calculation as the drawings' own, and the live figure passes from one to the other together with the scene. Without one, it gets the same tint as the drawings. With [hours](#the-hours-of-a-day) the second picture is the one for the night, and at the other hours the figure has the tint of the drawings.
 - **The stones need depth,** because no order of drawing is right for them. Only this figure has it. It is drawn into a picture in between, which has a depth buffer of its own that is cleared each time, and smooth edges where one stone crosses another. That picture is made while the game loads, and once more after a new size, a turn or a step of the sharpness. It has the size of the figure on the screen, is drawn only while the live figure shows, and counts twice in [the budget](#what-a-picture-may-cost), also while the scene passes into its second look.
 - **Fading, tint, mask and order** then work as for any picture.
 
@@ -180,7 +184,7 @@ It is what this game does at a special win (`feature`), before the win itself is
 
 | When | What happens |
 | --- | --- |
-| 0 ms | the scene starts to pass into its second look, over 1,400 ms and not 600 |
+| 0 ms | the scene starts to pass into its second look, over 1,400 ms and not 600. In a game with hours, as here, [the light of the hour](#the-hours-of-a-day) changes instead, in the same time |
 | 60 ms | a stone lifts from the ground beside the figure |
 | 350 ms | he leans back, and the stone hangs above his fist and turns. It never touches it |
 | 1,560 ms | he lets go. The stone flies on an arc, turns, gets smaller and has a short trail. Dust at his feet |
@@ -191,10 +195,62 @@ It is what this game does at a special win (`feature`), before the win itself is
 
 - **Where a symbol broke, a mark of light stays in its cell** until the reel carries it away. The recorded grid does not change. A mark counts as a winning symbol: it stands above the dark sheet, or has its box. It has no shadow and shines by itself. It plays no clip of a win, also when a line crosses its cell.
 - **Then the win is shown as always,** with the light of the winners, the amount and what the figure does for its size. The sign for a special win and its sound come with it. So with three special symbols this round is 3.4 s longer than without a special win. In a game without a throw it stays 0.6 s.
-- **The way out of the second look** stays as it is, 600 ms from the end of the round.
+- **The way out of the second look,** or of the shade, stays as it is, 600 ms from the end of the round.
 - **With two special symbols nothing of this happens.** The tremble of the tension only ends.
 - **No throw and no broken symbol** come with less movement asked for, a strength of 0 or a device that cannot draw the figure live. The special win is then shown as in a game without a throw, also in its length.
 - **A press skips all of it.** The marks are there at once, and the amount is right. The same holds for a jump or a reload to a moment after the throw.
+
+### The hours of a day
+
+A light that changes, and that comes from something in the scene, is a large part of why this demo feels as good as it does. So the game has four looks that follow each other without a win: dawn, day, dusk and night, and then dawn again. The list names them in `hours`. Another game can have two or six, or none.
+
+| Hour | Ends after this many rounds | Or after this long without one |
+| --- | --- | --- |
+| Dawn | 1 or 2 | 20 s |
+| Day | 5 or 6 | 60 s |
+| Dusk | 2 | 25 s |
+| Night | 2 or 3 | 40 s |
+
+- **The order is strict.** Each hour can only be followed by the next. No win, tension, throw or button skips one, holds one or brings one, and none looks like another hour.
+- **Every finished round counts the same,** won or lost. The time without a round adds up within the hour, and only while the page can be seen. Whatever comes first ends the hour.
+- **A change takes 4 s, slow at both ends,** in one movement for everything: the scene, the frame, the reels, the title, the symbols and the figure. It starts only between two rounds, when the last win, its shade and the change before have ended. It goes on under the next round, also when that is skipped: a skip ends what belongs to the round, and the sky does not jump.
+- **A game starts by day,** which is the scene's normal look, also after a reload. A jump and a replay leave the hour as it is.
+- **The blue of the day must not turn green on its way to orange.** Plain fading does that. So the changes from day to dusk, from dusk to night and from night to dawn each pass through three more pictures of the scene, at about 28, 50 and 72% of the way for the first and at 25, 50 and 75% for the others. Each is a look of its own that names only the scene, and no hour rests in it. From dawn to day none is needed.
+- **Few pictures are needed.** The scene, the frame, the empty reels and the title have one for each hour. The figure has two, for the day and for the night, and a tint of the day's at dawn and dusk. The symbols have three, for dawn, day and dusk, and a tint of the day's at night. Gold and crystal run into white by day, so a tint cannot give their dawn and dusk back. For the figure a tint is enough: laid beside its pictures it looks the same. The scene format can hold all of this as it is, because its looks are a list.
+
+**The hour never touches the odds.** The round is drawn first, by the server or by the page that stands alone, and neither is told the hour. How many rounds an hour lasts comes from other random numbers than the round. The hour is no part of a round's record. So it cannot say anything about the next round, and a win has the same length, count, sound and movement at each hour.
+
+**A special win can come at any hour,** because nobody may hold a result back until the light suits it. So the game chooses only how its light looks:
+
+| Hour | What a special win does to the light |
+| --- | --- |
+| Dawn, day and dusk | a shade darkens the surroundings by 28%, and never by more than a third: the scene, the frame and the empty reels. The feet of the frame go with it. The figure and the symbols keep their brightness. The trial's page also darkens the empty reels a second time. That is left out, because it is more than a third. The figure's light falls on the ground around it at a quarter of its strength at night. The hour stays as it is |
+| Night | nothing gets darker. The light on the ground gets three quarters stronger |
+
+- It comes within 600 ms, or 1,400 ms with [a throw](#the-throw), and leaves within 600 ms from the end of the round. The next hour can start only after that.
+- **Tension uses the same shade** in this game, with 28% in place of 42%. A special win goes on from there, and the two never add up. At night it comes with no shade. With less movement asked for, tension has no shade, and a special win keeps its own.
+- **In a game with hours a special win changes no look.** Every other game keeps [the change that it has](mechanaria-play-a-game.md#slice-5d-a-special-win-comes-and-goes-softly).
+- **The trial's page shows a throw only at dusk or at night.** It can, because it is a film that picks what comes next.
+
+### The sound of the place
+
+- **Two loops, made from real recordings,** one for dawn and day and one for dusk and night. When the hour changes they pass into each other over 6.5 s, as on the trial's page, with the same loudness together. They are quiet from the start: 20 on a plain slider from 0 to 100.
+- **Music is off** until the player switches it on. The switch is there only if the game has music.
+- **Short sounds are soft,** such as a reel that stops, a landing or the blow. Each can have several versions. The next is picked at random and never twice in a row.
+- **A sound button** stands with the corner elements of [the page around a game](#the-page-around-a-game). It opens a small panel with three rows: all sound on or off, the sound of the place with its slider, and music. The trial's page has more there, such as buttons for an hour or a throw. They are not taken over. The browser remembers them. It allows a sound only after the first press, and a page that cannot be seen is silent.
+- **No sound of a win** comes in a round that pays its bet or less.
+
+### A world that lives
+
+The owner wants this in every game: a world in which something happens without a spin, and a figure that notices it.
+
+- **The air** moves all the time: dust, a few fireflies, stars that flicker. The list says how much of each there is at each hour. By day it is only dust in the sun and thin mist above the ground.
+- **An event is one small scene:** something happens, a quarter of a second later the figure sees it, answers, and both rest again. A light that floats past and a figure that turns its glow to it is one. It has a cause that can be seen, so it is not only more particles.
+- **Events are rare.** One comes every 20 to 40 s, never the same twice in a row, and only while no round runs and no amount shows. If a spin starts meanwhile, it eases out within 300 ms, and the spin does not wait.
+- **An event belongs to no result.** No win and no loss starts, picks or hurries one, and it stands in no record. So it cannot be read as a hint.
+- **The scene format needs no new field for it.** The air and the events are clips of the motion document that comes with the scene. One clip can already move the figure and other things together. The game's file says which of them are events and at which hours they may come. So Animatica can make them, and a scene without any stays as it is.
+- **The title is a piece of the scene:** a small carved sign on the upper edge of the frame, with the light of each hour. Its own light rests dim. In a win above the bet, and at a throw, it fills from one end to the other, glows and sinks back. The sign itself does not swell, unlike a [free logo](mechanaria-play-a-game.md#slice-6-a-figure-that-jumps-and-particles), because it hangs on the frame. Now and then a glint passes over it, by a clock of its own and never by a round.
+- With less movement asked for or a strength of 0 there is no event and no air, and the title only gets brighter. The hours still pass.
 
 ## Order
 
@@ -204,20 +260,22 @@ It is what this game does at a special win (`feature`), before the win itself is
 - **Slice 2 after Slice 1a.** Sample Six passes the speed check only then. It needs nothing of the wins.
 - **Slice 3 after Slice 6 of the play plan,** because it adds a second rule beside the jump. **The play plan's Slice 7a after both Slice 3 and Slice 7,** because a symbol's light is the light that Slice 3 brings.
 - **Slice 3a after Slice 3. Slice 3b after Slice 3a and the play plan's Slice 7,** which gives the winning symbols their clips. Both can be built beside the play plan's Slice 7a.
-- **Slice 4 last.** Its pictures can be made from now on, and need no code. It does not depend on Slices 3a and 3b. If they are not merged by Jan 9, it goes on without the throw, and the throw comes later in a pull request of its own.
+- **Slice 2a after Slice 2** and the play plan's Slices 5e and 8, whose tension gets its shade. It can be built beside Slice 3 or the play plan's Slice 7, and the later one rebases.
+- **Slice 3c after Slices 2a and 3,** whose light on the ground it uses. It goes before Slices 3a and 3b, because the light of the hours is seen all the time and the throw rarely. **After it Slice 3e,** which also needs the play plan's Slice 7a, **and Slice 3d.**
+- **Slice 4 last.** Its pictures can be made from now on, and need no code. It needs Slice 3c. It does not depend on Slices 3a, 3b, 3d and 3e. What is not merged of them by Jan 9 comes later, each in a pull request of its own, and the demo goes on without it.
 - **At most two of the slices of all plans are built at once,** as everywhere.
 
 | By | Merged |
 | --- | --- |
 | Jan 2 | play plan 5a and 5c; Slice 1; play plan 5d; Slice 1a; play plan 5b and 5e |
 | Jan 5 | Slice 2; play plan 6 and 8; the pictures are ready |
-| Jan 7 | play plan 7; Slice 3 |
-| Jan 9 | play plan 7a; Slices 3a and 3b, or the demo goes on without the throw. Slice 4 can be looked at. The check of this plan |
+| Jan 7 | play plan 7; Slices 2a, 3 and 3c |
+| Jan 9 | play plan 7a; of Slices 3a, 3b, 3e and 3d those that are ready. Slice 4 can be looked at. The check of this plan |
 | Jan 12 | the owner has looked at it, and what they found is mended |
 
-On Dec 28, twelve slices of Mechanaria were merged. So the code fits into this time with room to spare. The pictures are less certain.
+On Dec 28, twelve slices of Mechanaria were merged. So the code fits into this time, but with the hours there is little room left. The pictures are there.
 
-**If it gets tight,** these are left out first, in this order: the throw (Slices 3a and 3b together), the glint on symbols and the way a symbol's light fills, the tremble during tension, the medium win's own movement. None of them may be replaced by something that is not true.
+**If it gets tight,** these are left out first, in this order: the sound of the place (Slice 3d), the world that lives (Slice 3e, and in it all events but one first), the throw (Slices 3a and 3b together), the glint on symbols and the way a symbol's light fills, the tremble during tension, the medium win's own movement. None of them may be replaced by something that is not true.
 
 ## Slices
 
@@ -275,6 +333,27 @@ On Dec 28, twelve slices of Mechanaria were merged. So the code fits into this t
 
 **Verify** Beside the demo's own page, at the same sizes: the loading screen at its start, in its middle and at its end, a failed load, the borders, the three corner elements and the open window, at 360 × 640, 390 × 844, 892 × 412, 1280 × 720 and 1920 × 1080. Every difference is named. No corner element and no button for a recorded round covers a reel, a button or a readout, also not in the safe area of a phone with a notch. The keyboard reaches each of them, Escape closes the window, and the focus goes back. Full screen on and off, and a turn in each of them. A second look changes the borders. The loading screen never closes before the first picture, also when a picture comes late, and stays with its words when one is missing. The alone page plays fifty rounds with the network switched off after its loading. Over 100,000 draws from a seeded source the share of each round fits its weight, and the return comes out within its expected spread. A reload keeps the balance and the last grid. A shown round pays what its record says, and its button does nothing while a round runs. A build for a server holds no rounds. The build refuses a package that the server's reader refuses. A game without `page.json` has the same picture and the same first files as before. A test fails when an element over the canvas blurs or filters what is behind it. With all parts of the page switched on, both parts of the speed check pass. The same game with and without the page around it, measured one right after the other in the same run, stays within 10% in both parts, at rest and in a big win. The pull request gives both numbers. On [the owner's phone](#on-the-owners-phone) no half second shows fewer than 60 pictures a second, also in full screen.
 
+### Slice 2a: A light that changes slowly
+
+- **Status:** authorized on Dec 30, 2026
+- **Merge:** on green
+- **Depends on:** Slice 2, mechanaria-play-a-game/5e, mechanaria-play-a-game/8
+- **Touches:** `libs/mechanaria/engine/**`, `libs/mechanaria/modules/reels/**`, `libs/mechanaria/groups/**`, `libs/mechanaria/games/**`, `libs/mechanaria/AGENTS.md`, `libs/shared/motion/**`, `apps/mechanaria/**`
+
+**Outcome** The stage can pass from one light to another over seconds while the game goes on, and can darken the surroundings without another look. **Changes for members** None in the demo, which has one look.
+
+This is the part of [the hours](#the-hours-of-a-day) that the stage needs. It knows nothing of hours or rounds.
+
+- **A slow change of look is one change,** also when it passes through pictures in between. It gets the target, the time, and the pictures between with their shares of the way, and is slow at its two ends only. Several changes one after the other would stop at each picture. What has no picture between, such as the frame, passes straight from its old one to its new one over the whole time. The pictures between are looks of the scene that name only the elements that they are for, and the stage reads nothing else from them. Blurred symbols and borders are made once for each picture and tint that differs, and none for a look between.
+- **Symbols and a figure of the motion player pass along with it.** Today they change in one picture at the start. This holds for a tint and for another picture, at rest, on a reel that spins, and in a clip, also while a clip shows another picture of a part. The motion player may grow by 400 bytes, compressed, to draw a figure in both pictures in the same pose, and its limit rises by what it really needs.
+- **A slow change does not belong to a round.** A skip, a jump and a replay do not end it and do not bring back an older look, and nothing of the round waits for it. The trigger is finished as soon as the change has begun. Otherwise a skip in these seconds would find the stage busy and put things back too late, in the next round. The same holds for a shade that no round started. The change of a special win stays as it is. A game uses one of the two for a scene and never both.
+- **A slow change that is asked for while one runs waits for its end,** and a newer one takes the place of one that waits.
+- **The shade is a trigger of the stage.** It darkens the elements that the game names to a share of their brightness, within a time, on top of whatever their look gives them, and always from the brightness that they have at that moment. It is a tint and adds no layer. It belongs to the round: a skip and a jump take it away or set it as that moment needs.
+- **Tension can use the shade.** The reels say when tension begins and ends, and the game's file calls the shade. A setting of the reels then takes away the dark sheet of their own. When the third special symbol lands, the shade stays until the last reel rests, so that a special win goes on from it. Without a third one it leaves when tension ends.
+- **The blurred borders** pass between the small pictures of the old and the new look. The pictures in between are not blurred for them.
+
+**Verify** With the clock held and pictures drawn by code: a change of 4 s with no, one and three pictures between, at 0, 25, 50, 75 and 100%. No element stops on the way, none shows a third look, and no channel of a pixel changes by more than 8 of 255 between two frames of 16 ms. The same for a symbol at rest, on a fast reel, in a clip of a win, and for a figure in a clip that changes its picture. A skip, a jump and a replay at each of these points, with a change that something outside the round started: it goes on, no older look comes back, and everything else of the round ends as before, also a fade and a hidden piece. A turn, a new size and lost graphics there. A reload ends in the normal look. A second and a third change during one: only the third follows. The blurred borders pass along, and nothing is blurred for a picture between. The shade at the start, in the middle and at the end of a change, over a picture that comes from the look itself: the brightness is the product of both within 1%. Tension that leads to a special win, also when the third symbol lands before the last reel, and tension that leads to nothing, with the shade and with the sheet of the reels. After a skip no shade is left. A special win in Sample Six gives the same pictures as before. The budget holds with a slow change under a big win. Nothing is made anew in a round. Both parts of the [speed check](#speed) pass during a change. On [the owner's phone](#on-the-owners-phone) no half second shows fewer than 60 pictures a second.
+
 ### Slice 3: A heavy figure with light inside
 
 - **Status:** authorized on Dec 29, 2026
@@ -286,7 +365,7 @@ On Dec 28, twelve slices of Mechanaria were merged. So the code fits into this t
 **Outcome** A figure made of a few whole drawings has weight, and a light that lives in it. **Changes for members** None in the demo, which has no figure.
 
 - [A heavy figure](#a-heavy-figure) says what to build: the light in the motion format and its player, the shake, the one clock of the idle clip, and the rule `heavy` in the command.
-- **The list's form gets one optional field for the figure:** the piece that it stands for, its drawings for gathering, the blow and the cheer, the one with closed eyes, a light for each, the colors of the dust, and whether coins fly. A list has this field or the pose for a win, not both. `winPose` stays as it is. Each drawing can also have a picture for the second look, all of them or none. The figure passes to it together with the scene, as the one of the play plan's Slice 6 does. In the second look its light can rest a little brighter, and it can throw a light on the ground, one picture for each layout.
+- **The list's form gets one optional field for the figure:** the piece that it stands for, its drawings for gathering, the blow and the cheer, the one with closed eyes, a light for each, the colors of the dust, and whether coins fly. A list has this field or the pose for a win, not both. `winPose` stays as it is. Each drawing can also have a picture for the second look, all of them or none. The figure passes to it together with the scene, as the one of the play plan's Slice 6 does. In the second look its light can rest a little brighter, and it can throw a light on the ground, one picture for each layout. That light is an element of the scene, whose strength the stage can set whatever the look is, with room to get three quarters stronger. Nothing here takes for granted that a scene has only two looks: Slice 3c brings more, and then the list says which of them these pictures belong to.
 - **Animatica keeps a light that it does not show in its editor.** Opening and saving such a document loses neither the light nor its picture.
 - **An idle clip keeps its clock over a skip and a jump.** Today it starts again, and Mechanaria's instructions say so. This slice changes both, for every game.
 - **The motion player may grow by 600 bytes, compressed,** for the light, and its limit rises by what it really needs. The pull request gives the number.
@@ -309,12 +388,12 @@ On Dec 28, twelve slices of Mechanaria were merged. So the code fits into this t
 - **The stage gets one trigger, `throw`,** whose code is loaded only where a game has a live figure. In this slice it plays the figure's part, and Slice 3b adds what flies and breaks. A skip ends it at once with the figure at rest.
 - **The motion player tells two things about a part:** how its joint stands and how bright its light is. It can also leave out the part's picture and its light while the shadow stays. It may grow by 200 bytes, compressed, for this.
 - **The game's file names the live figure's file,** and the reader of a game's folder checks and serves it like the others. The scene does not know of it.
-- **The list's field for a heavy figure can name such a file.** The command copies it with its picture. It refuses a canvas other than that of the drawings, a second look on only one of the two, and more than 24 stones, 1,500 corners or 6 lights.
+- **The list's field for a heavy figure can name such a file.** The command copies it with its picture. It refuses a canvas other than that of the drawings, a second look, or a night, on only one of the two, and more than 24 stones, 1,500 corners or 6 lights.
 - **A script turns the trial's figure into this form.** It stays outside the repository, beside the figure.
 - **The second small list gets a live figure of a few blocks,** drawn by code, whose resting drawing is made from it. It shows everything here in the tests.
 - The instructions for Mechanaria's libraries say when a figure may be drawn live: only where it measurably saves memory or loading, and only as a part that a game can do without.
 
-**Verify** First the two changes, before the merge: a film of each at twice the size, in the first and in the second look, in both layouts, with the figure on the trial's page beside it in portrait, the only layout that it has. The coordinator looks at them, and nobody can see a jump in outline, light, color or breathing. The films go to the coordinator outside the repository. If a jump can be seen, the slice draws the figure live as [the condition](#a-figure-drawn-live) says, and the pull request says so. Then, in portrait beside the trial's page and without the sway that the page adds: the move at 0, 350, 800, 1,180, 1,425, 1,500, 1,560, 1,650, 1,780, 1,930, 2,240 and 2,700 ms, within 2 pixels of the scene, and brightness within 5%. Every other difference is named. At both changes, in both layouts, at eight moments of the breathing: at most 0.6% of the figure's pixels differ clearly, no edge moves by more than 3 pixels, and no light changes by more than 10%. Exactly one figure and one shadow show in every frame. Stills every 20 ms show both eyes. No stone shows through another, also on the way into the second look, with a tint, and at half opacity. A skip, a jump, a turn, a new size, a step of the sharpness and lost graphics at five moments of the move. A device that cannot draw it live keeps the drawing and shows no error. Each limit and each wrong canvas is refused by name. A game without a live figure loads no byte of its code and gives the same pictures and the same folder as before. Nothing is made anew in a round. The test of the budget counts the move together with the change of look. Both parts of the [speed check](#speed) pass with it, and the pull request gives what it adds to a picture and to the memory. On [the owner's phone](#on-the-owners-phone) no half second shows fewer than 60 pictures a second, with the private figure too. The same list gives the same folder, byte for byte.
+**Verify** First the two changes, before the merge: a film of each at twice the size, by day and at night, or in the first and the second look before Slice 3c, in both layouts, with the figure on the trial's newest page beside it. The coordinator looks at them, and nobody can see a jump in outline, light, color or breathing. The films go to the coordinator outside the repository. If a jump can be seen, the slice draws the figure live as [the condition](#a-figure-drawn-live) says, and the pull request says so. Then, in both layouts beside that page and without the sway that the page adds: the move at 0, 350, 800, 1,180, 1,425, 1,500, 1,560, 1,650, 1,780, 1,930, 2,240 and 2,700 ms, within 2 pixels of the scene, and brightness within 5%. Every other difference is named. At both changes, in both layouts, at eight moments of the breathing: at most 0.6% of the figure's pixels differ clearly, no edge moves by more than 3 pixels, and no light changes by more than 10%. Exactly one figure and one shadow show in every frame. Stills every 20 ms show both eyes. No stone shows through another, also on the way into the night or the second look, with a tint, and at half opacity. A skip, a jump, a turn, a new size, a step of the sharpness and lost graphics at five moments of the move. A device that cannot draw it live keeps the drawing and shows no error. Each limit and each wrong canvas is refused by name. A game without a live figure loads no byte of its code and gives the same pictures and the same folder as before. Nothing is made anew in a round. The test of the budget counts the move together with the change of look. Both parts of the [speed check](#speed) pass with it, and the pull request gives what it adds to a picture and to the memory. On [the owner's phone](#on-the-owners-phone) no half second shows fewer than 60 pictures a second, with the private figure too. The same list gives the same folder, byte for byte.
 
 ### Slice 3b: A throw that breaks the special symbols
 
@@ -330,16 +409,72 @@ On Dec 28, twelve slices of Mechanaria were merged. So the code fits into this t
 - **The list gets one optional field, `throw`.** It names the stone and its light, the pieces of the special symbol with the middle of each, the light of its cracks, the mark that stays, and the point where the stone hits. It needs a figure with a live figure. Without the field, a special win is shown as today.
 - **The trigger `throw` of Slice 3a does all of it,** from the cells of the special symbols: it puts them in order from right to left, and moves the stone, its trail, the jumping light and the pieces. The stone follows the hand until he lets go. The pieces hang for 80 ms, part from the others along the cracks, each turning about its own middle, then fall and fade within 640 ms. All of it is measured in cells, so it fits both layouts. It says when each symbol is hit and when the last pieces are gone.
 - **Crumbs, dust, trail and flash are small shapes drawn by code,** and need no picture. The trial's beams between ground, stone and fist are left out.
-- **The round asks one new field of the engine** whether there will be a throw. It is set when the round starts and is true only if the round is celebrated, has a special win, the strength is above 0 and the figure can be drawn live. The change of look, the sign and the marks go by it. A replay sets it again.
+- **The round asks one new field of the engine** whether there will be a throw. It is set when the round starts and is true only if the round is celebrated, has a special win, the strength is above 0 and the figure can be drawn live. The change of look or the shade, the sign and the marks go by it. A replay sets it again.
 - **The symbols module can show another picture in a cell** until its reel turns again, for the mark. The recorded symbol stays in the model. It also does so in a replay, so a skip, a jump and a reload show the marks. A cell with a mark ignores the clips of a win.
 
-**Verify** In portrait beside the trial's page, with its pictures outside the repository: the stone, each breaking symbol and the jumping light at 100, 350, 1,000, 1,560, 1,770, 1,980, 2,060, 2,200, 2,330, 2,680 and 3,000 ms, within 3 pixels of the scene. In landscape the same moments go by the table. Special wins with three, four and five special symbols, in made-up rounds where none is recorded, on every row, also with a line that wins and one that crosses a mark: each special symbol breaks exactly once, from right to left, and the win starts 720 ms after the last hit, within one frame. The stone leaves the hand without a step. The pieces, laid together, are the symbol. The dark sheet, the marks and the amount in both win styles. The marks are gone when their reel starts, and no broken symbol comes back into its place before. A made-up special win at or below the bet has no throw, and the check of Slice 5c fails on a game whose throw does not ask, and names it. Two special symbols do nothing, also beside a line that wins, which is celebrated as always. With less movement, a strength of 0 and a device that cannot draw the figure live, the round is that of a game without the field, in its pictures and its length. A skip, a jump, a reload, a turn and lost graphics at each time in the table. A spin right after the round, while the second look still leaves. Twenty special wins in a row leave nothing behind. A list with a part of `throw` missing is refused by name. Both parts of the [speed check](#speed) pass with a special win that has a throw and a big win after it. On [the owner's phone](#on-the-owners-phone) no half second shows fewer than 60 pictures a second. The pull request has a clip of the whole round in both layouts, with pictures drawn by code.
+**Verify** In both layouts beside the trial's newest page, at its dusk and night, or in the first and the second look before Slice 3c, with its pictures outside the repository: the stone, each breaking symbol and the jumping light at 100, 350, 1,000, 1,560, 1,770, 1,980, 2,060, 2,200, 2,330, 2,680 and 3,000 ms, within 3 pixels of the scene. Special wins with three, four and five special symbols, in made-up rounds where none is recorded, on every row, also with a line that wins and one that crosses a mark: each special symbol breaks exactly once, from right to left, and the win starts 720 ms after the last hit, within one frame. The stone leaves the hand without a step. The pieces, laid together, are the symbol. The dark sheet, the marks and the amount in both win styles. The marks are gone when their reel starts, and no broken symbol comes back into its place before. A made-up special win at or below the bet has no throw, and the check of Slice 5c fails on a game whose throw does not ask, and names it. Two special symbols do nothing, also beside a line that wins, which is celebrated as always. With less movement, a strength of 0 and a device that cannot draw the figure live, the round is that of a game without the field, in its pictures and its length. A skip, a jump, a reload, a turn and lost graphics at each time in the table. A spin right after the round, while the second look or the shade still leaves. If Slice 3c is merged, a throw at each hour and in the middle of a change between two. Twenty special wins in a row leave nothing behind. A list with a part of `throw` missing is refused by name. Both parts of the [speed check](#speed) pass with a special win that has a throw and a big win after it. On [the owner's phone](#on-the-owners-phone) no half second shows fewer than 60 pictures a second. The pull request has a clip of the whole round in both layouts, with pictures drawn by code.
+
+### Slice 3c: The hours of a day
+
+- **Status:** authorized on Dec 30, 2026
+- **Merge:** on green
+- **Depends on:** Slice 2a, Slice 3
+- **Gates:** the builder can open the trial's page with the hours and its pictures, and their checksums are those in the brief
+- **Touches:** `libs/mechanaria/engine/**`, `libs/mechanaria/modules/**`, `libs/mechanaria/games/**`, `libs/mechanaria/AGENTS.md`, `apps/mechanaria/**`, `pnpm-lock.yaml`, `docs/plans/mechanaria-full-screen-demo.md`
+
+**Outcome** The light of a game goes from dawn to day, dusk and night while it is played, always in this order, and never touches a result. **Changes for members** None in the demo, which has one look.
+
+- [The hours of a day](#the-hours-of-a-day) says what to build.
+- **A small new module holds the hour.** It counts finished rounds and time with the clock system, and says when the next hour is due. The game's file then changes the look, as it does today for a special win. The command writes both when the list has `hours`, and refuses a list with fewer than two hours, with an hour without a scene in one of the layouts, or with a second look beside `hours`.
+- **The change of light, the shade and the borders are those of Slice 2a.** The light on the ground is the one of Slice 3, and its strength goes by the hour and by a special win.
+- **`?hour` in the address holds one hour** or one point between two, for comparisons and for the speed check.
+- **If the throw of Slice 3b is there already,** it gets its light by the hour here. If not, Slice 3b brings it.
+- **The title can have a picture for each hour,** in the place that the list has for a logo. A title on the frame does not get [the swelling](mechanaria-play-a-game.md#slice-6-a-figure-that-jumps-and-particles) of a free logo.
+- **The pictures of all hours are on the graphics card before the first spin,** as [the budget](#what-a-picture-may-cost) says. The pull request gives the memory. If it is more than 100 MB for the private pictures, the pictures between two hours are kept at half the size, and the pull request shows whether that can be seen.
+- **Sample Six keeps its two looks.** The second small list, with the block figure, gets four hours drawn by code.
+
+**Verify** Beside the trial's page, with its pictures outside the repository, in both layouts: each hour at rest, and each of the four changes at 0, 25, 50, 75 and 100%, within 5% in brightness. No sky turns green or gray on the way. In a thousand rounds with every kind of result the hours come only in their order, each lasts as long as the table says, and a change never starts inside a round. The same with no round at all, with a page that is hidden for a minute in the middle of an hour, and with rounds that are skipped as fast as possible. A skip, a jump, a replay, a turn, lost graphics and a reload in the middle of a change. A hundred recorded rounds, played once with hours and once with a second look, have the same requests, answers, results, lengths and sounds. A test finds only the bet and the round's id in each request, also in the page that stands alone, and no field of a round that the new module writes. A special win, and one with a throw if Slice 3b is merged, at each hour and in the middle of each change: before the night the shade takes at most a third of the brightness of the surroundings, not counting the dark sheet over the reels in a win, the symbols and the figure lose none, and at the end all is as before. A win that a change of hour overlaps stays within the budget. A win at or below the bet changes no light. The other games give the same pictures and the same folders as before. Nothing is made anew in a round. Both parts of the [speed check](#speed) pass at each hour and during a change. On [the owner's phone](#on-the-owners-phone) no half second shows fewer than 60 pictures a second. The pull request has a clip of a whole day.
+
+### Slice 3d: The sound of the place
+
+- **Status:** authorized on Dec 30, 2026
+- **Merge:** on green
+- **Depends on:** Slice 2, Slice 3c
+- **Gates:** the builder can open the trial's page with its sounds, and their checksums are those in the brief
+- **Touches:** `libs/mechanaria/engine/**`, `libs/mechanaria/modules/**`, `libs/mechanaria/games/**`, `libs/mechanaria/groups/**`, `apps/mechanaria/**`, `docs/plans/mechanaria-full-screen-demo.md`
+
+**Outcome** A game sounds like the place it shows, softly, and the player decides how loud it is. **Changes for members** None in the demo, which has no sound of a place.
+
+- [The sound of the place](#the-sound-of-the-place) says what to build. The sound bank already knows the kind `ambience`. New are a sound that fades to a strength within a time, a level for each kind, and a sound with several versions, which stays one sound with one name for the rest of the engine. **The loops belong to the scene and not to a round,** so a skip does not end them, and no round waits while they pass into each other.
+- **The list can name sound files:** the two loops, the music, and versions for what already has a sound today. What it does not name sounds as before.
+- **`page.json` switches the controls on.** Without it a page shows none of them, and the volume of today's sounds stays as it is.
+- The sounds of the trial stay outside the repository. The small list uses sounds made by code.
+
+**Verify** At each hour only the right loop is heard, and in each change the loudness of both together rises or falls by at most 1 decibel beside the louder one. No loop has a gap or a click where it repeats. The slider at 0, 20, 50 and 100, beside the trial's page. Each switch off and on again in the middle of a loop. Switches and level are the same after a reload. Before the first press nothing plays, and no error shows. A hidden page is silent, and goes on when it is seen. Two hundred stops never play one version twice in a row. A quiet round has no sound of a win. A skip ends the short sounds and leaves the loops alone. A game without these sounds loads nothing new and sounds as before. The button and the three rows look as on the trial's page at 360 × 640, 892 × 412 and 1280 × 720, and the keyboard reaches them. The panel has a plain dark ground and covers no reel, button or readout.
+
+### Slice 3e: A world that lives
+
+- **Status:** authorized on Dec 30, 2026
+- **Merge:** on green
+- **Depends on:** Slice 3c, mechanaria-play-a-game/7a
+- **Gates:** the builder can open the trial's page with its air and its title, and their checksums are those in the brief
+- **Touches:** `libs/shared/motion/**`, `libs/animatica/**`, `libs/mechanaria/engine/**`, `libs/mechanaria/modules/**`, `libs/mechanaria/games/**`, `apps/mechanaria/**`, `pnpm-lock.yaml`, `docs/plans/mechanaria-full-screen-demo.md`
+
+**Outcome** Something small happens in the scene without a spin, and the figure notices it. The title belongs to the scene. **Changes for members** None in the demo.
+
+- [A world that lives](#a-world-that-lives) says what to build: the air by the hour, the player of events, and the title's light. It fills as a symbol's does in the play plan's Slice 7a, along a line that grows, here from left to right.
+- **The list names the clips of the events and the hours in which they may come.** The command copies them. It writes none by rule, because an event is made for one scene.
+- **The small list gets two events drawn by code,** one with the block figure. The first real one comes from the trial when the owner likes it, and needs no code.
+- **Three things are missing in the player and the stage today:** a stopped effect goes in one picture and has to fade, a clip of the scene that never ends is gone after a skip and has to go on by its own clock, and an effect that runs cannot get weaker as the hour changes. The motion player may grow by 500 bytes, compressed, for this, and its limit rises by what it really needs. If that is not enough, the air is made simpler.
+- **One real event is enough for the demo.** One good one is worth more than three.
+
+**Verify** Ten minutes without a round with the clock held: events come within their times, never the same twice in a row, and only at their hours. In a thousand rounds none starts during a round or while an amount shows, and their times are the same whether the rounds were won or lost. A spin at five moments of each event starts as soon as without it, and the figure moves by no more than 3 pixels between two frames of 16 ms. A skip, a jump, a turn and lost graphics in each event leave nothing behind, and the air goes on after each of them. A figure whose resting clip goes on is at its place afterwards. The title in a round at the bet, below it and above it: only the last one wakes it, and the check of Slice 5c passes. The air and the title beside the trial's page at each hour. At each hour a still from second 2 and one from second 8 without a round differ outside the figure. With less movement nothing of this moves, but the hours pass. The budget at rest holds with the air, and the one for any moment with air, an event and a change of hour at once. Both parts of the [speed check](#speed) pass, at rest too. On [the owner's phone](#on-the-owners-phone) no half second shows fewer than 60 pictures a second. The pull request has a clip of one minute without a spin.
 
 ### Slice 4: The stone figure plays on Mechanaria
 
 - **Status:** authorized on Dec 29, 2026
 - **Merge:** after testing
-- **Depends on:** Slice 2, Slice 3, mechanaria-play-a-game/5e, mechanaria-play-a-game/7, mechanaria-play-a-game/7a
+- **Depends on:** Slice 2, Slice 3, Slice 3c, mechanaria-play-a-game/5e, mechanaria-play-a-game/7, mechanaria-play-a-game/7a
 - **Gates:** the demo's pictures are ready with their list and checksums, as [below](#the-pictures-of-slice-4); the symbols are the final ones that the coordinator sent
 - **Touches:** `apps/mechanaria/**`, `libs/mechanaria/games/sample-six/**`, `docs/plans/mechanaria-full-screen-demo.md`
 
@@ -347,14 +482,15 @@ On Dec 28, twelve slices of Mechanaria were merged. So the code fits into this t
 
 - The command makes the game's folder and the page that stands alone, both outside the repository.
 - **The buttons and readouts keep off the figure.** The list gets an optional place for the spin button and for the readouts in each layout, and a color for their grounds, so that they fit the scene. The words and amounts stay white. The spin button has at least its present size.
-- **This game's choices stand in its list:** `landing` is `material`, `wins.style` is `symbols`, and the pictures are those of the mix. No coins fly, because it is a scene of stone. **Its second look is the night,** with pictures for the scene and the figure. The symbols have one set and get darker with it, by the color that a look can give the reels. The list names the throw if Slice 3b is merged.
-- **The amount of a win gets its own place too,** above the board in each layout, where it lies free of the figure's raised arms.
+- **This game's choices stand in its list:** `landing` is `material`, `wins.style` is `symbols`, and the pictures are those of the mix. No coins fly, because it is a scene of stone. **It has the four [hours](#the-hours-of-a-day),** with the pictures below. The list names the throw, the sounds, the air and the title's light if their slices are merged.
+- **The title** is a small sign on the upper edge of the frame, in the place that the list has for a logo.
+- **The amount of a win gets its own place too,** where it lies free of the figure's raised arms: in portrait above the title, and in landscape above or below the board, wherever title, buttons and readouts leave it room.
 - **The symbols are easy to swap.** They are six pictures, with the light of those that have one, in a folder of their own, and the list names them by their part in the math and not by what they show. Another set takes other files of the same names and one run of the command. No code, math, recorded round or place on the reels changes.
 - What looks wrong is mended here if it is small, first with the small list of Slice 3, so that a test holds it.
 - **The pull request shows only pictures drawn by code.** Captures and clips of the demo go to the owner outside the repository.
 - **Putting it online is no part of this.** That needs the owner's word for this page.
 
-**Verify** The page made by hand and this one side by side, in both layouts: at rest, in a spin, in tension, in the landing of each material, in each part of a big win, on the way back and in a losing round, as pictures and as one clip each. In landscape the frame is another one than there, so only what stands beside it is compared. The night is put beside the trial's page that has it, in portrait, on the way in, at its full strength and on the way out. If Slice 3b is merged, the throw is put beside the trial's page that has it, in portrait. The symbols and wins are put beside the trial's page, where the owner chose them, and not beside the page made by hand. The coordinator names every difference before the owner looks. The owner says whether it looks and moves at least as well. If they say no, the demo stays as it is and loses the line. Two hundred rounds without an error, a picture missing or a loss that is celebrated. Both parts of the speed check pass in both layouts, and the owner's phone passes with `?check`: on [the owner's phone](#on-the-owners-phone) no half second shows fewer than 60 pictures a second. With a second set of six symbols, drawn by code, only the symbols' pictures, their lights and shadows, their entries in the scene, the motion document and the lists of files differ in the made folder, and every check passes again. The game's file, the math, the places on the reels and all other pictures are the same. The four measures of the reels' edge hold at ten moments of a spin. At 10 Mbit a second and 40 ms delay, the first picture comes at most 1 s later than in the page made by hand, and the report gives both sizes. A second frame with other empty reels and another opening, drawn by code, takes the place of the first in one layout: the reels stand in it, no gap shows and no symbol is cut in either layout, and every check passes again.
+**Verify** The page made by hand and this one side by side, in both layouts: at rest, in a spin, in tension, in the landing of each material, in each part of a big win, on the way back and in a losing round, as pictures and as one clip each. In landscape the frame is another one than there, so only what stands beside it is compared. The hours, each change between them and the title are put beside the trial's newest page, in both layouts, and so are the throw, the sounds and the air if their slices are merged. The throw is compared at dusk and at night, the only hours at which that page shows it, and by day it is looked at for itself. The symbols and wins are put beside the trial's page, where the owner chose them, and not beside the page made by hand. The coordinator names every difference before the owner looks. The owner says whether it looks and moves at least as well. If they say no, the demo stays as it is and loses the line. Two hundred rounds without an error, a picture missing or a loss that is celebrated. Both parts of the speed check pass in both layouts, and the owner's phone passes with `?check`: on [the owner's phone](#on-the-owners-phone) no half second shows fewer than 60 pictures a second. With a second set of six symbols, drawn by code, only the symbols' pictures, their lights and shadows, their entries in the scene, the motion document and the lists of files differ in the made folder, and every check passes again. The game's file, the math, the places on the reels and all other pictures are the same. The four measures of the reels' edge hold at ten moments of a spin. At 10 Mbit a second and 40 ms delay, the first picture comes at most 1 s later than in the page made by hand, and the report gives both sizes. A second frame with other empty reels and another opening, drawn by code, takes the place of the first in one layout: the reels stand in it, no gap shows and no symbol is cut in either layout, and every check passes again.
 
 ### The pictures of Slice 4
 
@@ -362,15 +498,17 @@ They are made outside this repository, where the demo was made, and stay there. 
 
 | Picture | Today | Needed |
 | --- | --- | --- |
-| Figure | four drawings, four lights, one with closed eyes | the same, and each drawing also at night. The night drawings exist, but for the one with closed eyes, which is made with the same calculation |
-| Background | one for each layout, with the board painted in | the same two, and each also at night. What the board hides may stay |
-| Empty reels | none: symbols are painted on the boards | one for each layout, with the symbols taken out, by day and at night |
-| Frame | painted in | one for each layout, with its opening, by day and at night with the same outline |
+| Figure | four drawings, four lights, one with closed eyes | the same, each in the light of the day and at night, and a tint for dawn and one for dusk |
+| Background | one for each layout, with the board painted in | for each layout one for each hour, and the nine between two hours. What the board hides may stay |
+| Empty reels | none: symbols are painted on the boards | one for each layout, with the symbols taken out, for each hour |
+| Frame | painted in | one for each layout, with its opening, for each hour with the same outline. In landscape also its stone feet for each hour |
+| Title | none | one for each hour, and its light if Slice 3e is merged |
 | Light on the ground | none | one for each layout, for the night |
-| Symbols | three kinds in portrait, other ones in landscape | six separate pictures, one set for both, which the coordinator sends. For each with a light of its own also that light alone, the symbol with its light dimmed, and the point that the light wakes from |
-| For the throw, if Slice 3b is merged | made for the trial's page: the live figure with its picture, the stone with its light, the pieces, cracks and mark of the special symbol | the same, made from the resting drawing and the special symbol that the game has. Both layouts use the same resting drawing |
+| Symbols | three kinds in portrait, other ones in landscape | six separate pictures, one set for both, each in the light of dawn, day and dusk, and a tint for the night. For each with a light of its own also that light alone, the symbol with its light dimmed, and the point that the light wakes from |
+| For the throw, if Slice 3b is merged | made for the trial's page: the live figure with its pictures for day and night, the stone with its light, the pieces, cracks and mark of the special symbol | the same, made from the resting drawing and the special symbol that the game has. Both layouts use the same resting drawing |
 
-- **All pictures are there since Dec 29, 2026,** the six symbols included.
+- **All pictures are there since Dec 30, 2026,** in one pack with every hour, the pictures between the hours, the title and the symbols. The brief names it with its checksum. Older packs call the light of dusk day. The pieces laid together differ from the trial's newest page by less than 1% on average, in each hour and layout.
+- **The day of the figure and the symbols is made by calculation,** as on that page, where they are a little brighter by day than their painting. A tint can only darken, so the figure's day has to be the picture. The pack also has its dawn and dusk as pictures, for the case that the tint can be told apart in the game.
 - **Landscape has another frame than the page made by hand:** the carved stone frame of portrait in place of the board of wood, with empty reels, stone feet and a light on the ground of its own. The feet are a piece behind the frame.
 - **The inner edges of both frames are checked** by someone who did not cut them and did not know the numbers. All edges agree within 1 pixel. In pixels of each scene, right and bottom are the first pixel of the frame again:
 
@@ -382,14 +520,14 @@ They are made outside this repository, where the demo was made, and stay there. 
 - **The painted corners of the wide frame are round** and the hole is not. A symbol that passes a corner covers 2 to 3 pixels of stone there. That is accepted.
 - **The frame, the empty reels and the light on the ground can be replaced in each layout.** The list names the pictures and the opening. The command finds the places of the reels from them, and no code, test or clip holds a number of a certain frame, also not those above. Other pictures take a new list and one run of the command.
 - **Each layout keeps its own opening, and one grid serves both.** The wide frame was painted a little higher for its width, so the proportions of the two openings differ by about 2%. No frame is stretched and none is scaled for both. By today's measures the command accepts the pair as it is: the grid follows the landscape opening, and in portrait it reaches about 3 pixels under the frame above and below. The reels go on there, so no gap shows, and each symbol has a margin of more than that.
-- **The light on the ground** belongs to the night: the figure's light falls on the ground around it, stronger and weaker with it. If Slice 3's light cannot show it with little work, it is painted into the night scene and stays still.
+- **The light on the ground** belongs to the night: the figure's light falls on the ground around it, stronger and weaker with it. It stays a picture of its own, because a special win makes it stronger.
 - **The six symbols** (Decision 5): three carved stones, a lantern, a nugget and a crystal. The stones and the lantern have a light.
 
 ## What stays out
 
 - **The other full screen demos.** They stay made by hand, and lose the line "Powered by Mechanaria" until each has moved. Those whose figures bend or are cut into pieces need more than this plan has.
 - **A figure in pieces, or one that bends.** This figure never bends, and that is part of why it works. It is drawn live only for [the throw](#a-figure-drawn-live). A blow or another move drawn live may come later, and nothing here waits for it.
-- **Sounds of its own.** The page made by hand is silent. The engine's plain sounds play, or none.
+- **Hours, sounds of a place and events in other games.** The parts are there for each of them, and each game decides.
 - **Settings of `page.json` in the studio's editor.**
 - **Making such a page in Scenaria and Animatica alone.** This plan shows what they would have to write.
 
@@ -399,4 +537,6 @@ They are made outside this repository, where the demo was made, and stay there. 
 - **A real game is less tidy than a film.** The demo holds back its last reel before every big win, so it gives the result away. A game may slow down only for what already stands on the reels. So some big wins come without tension. The round behind "Big win" is picked so that it has everything.
 - **A phone can still be slower than the check says.** Its second part only stands in for a weak graphics card. The owner's phone is the last word, and [Slice 14 of Animatica's foundation](animatica-foundation.md#slice-14-measure-on-real-phones) measures more of them.
 - **A live figure is one more way to draw,** beside pictures and the motion player. It stays one file format, one trigger and one folder of code, and goes again if no second game needs it.
+- **The hours came late.** They add four slices and more pictures than all that was there before. So only Slices 2a and 3c have to be ready for the demo.
+- **A player may still believe in lucky hours,** as with everything that changes in a game. So no text, sign or sound says anything about an hour, and the small text of the page says that the hours change nothing.
 - **Two rules for a figure,** the jump and the heavy one, could grow into many. A third one is made in Animatica as a clip, not in the command.
