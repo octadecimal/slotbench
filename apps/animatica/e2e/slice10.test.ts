@@ -3929,4 +3929,179 @@ test.describe("Slice 10: live effects", () => {
       .toBeNull();
     await verifyShortenCancelAndUndo();
   });
+
+  test("Round 3: effect off-stage actions (Pause, Play, nothing) win across Undo, choosing Pip again, and layout return in Portrait and Landscape", async ({
+    page,
+  }) => {
+    await page.clock.install();
+    const bundle = loadBundle(sampleRoot, false);
+    await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
+    await page.clock.pauseAt(Date.now() + 10_000);
+    await page.clock.runFor(64);
+
+    await page
+      .getByRole("navigation", { name: "Scene elements" })
+      .getByRole("button", { name: /^The scene/ })
+      .click();
+    await page.locator(".crow .clip", { hasText: "sheen" }).click();
+    const where = page.locator("#where");
+    await expect(where).toBeVisible();
+
+    const getElapsed = () =>
+      page.evaluate(() => {
+        const s = window.__animatica?.getLiveStats();
+        if (!s || s.activeSoloStartAt === null) return null;
+        return s.clockMs - s.activeSoloStartAt;
+      });
+    const setPaused = async (wantPaused: boolean) => {
+      const btn = page.getByRole("button", {
+        name: wantPaused ? "Pause everything" : "Play everything",
+      });
+      if (await btn.isVisible()) await btn.click();
+    };
+
+    const cases: readonly {
+      readonly label: string;
+      readonly mode: "portrait-target" | "layout-turn";
+      readonly startPlaying: boolean;
+      readonly whileOff: "pause" | "play" | "nothing";
+      readonly returnBy: "undo" | "choose-pip" | "landscape";
+      readonly expectPlaying: boolean;
+    }[] = [
+      {
+        label: "Portrait target: Pause while playing -> Undo",
+        mode: "portrait-target",
+        startPlaying: true,
+        whileOff: "pause",
+        returnBy: "undo",
+        expectPlaying: false,
+      },
+      {
+        label: "Portrait target: Pause while playing -> choose Pip",
+        mode: "portrait-target",
+        startPlaying: true,
+        whileOff: "pause",
+        returnBy: "choose-pip",
+        expectPlaying: false,
+      },
+      {
+        label: "Portrait target: Play while paused -> Undo",
+        mode: "portrait-target",
+        startPlaying: false,
+        whileOff: "play",
+        returnBy: "undo",
+        expectPlaying: true,
+      },
+      {
+        label: "Portrait target: nothing (playing) -> Undo",
+        mode: "portrait-target",
+        startPlaying: true,
+        whileOff: "nothing",
+        returnBy: "undo",
+        expectPlaying: true,
+      },
+      {
+        label: "Portrait target: nothing (paused) -> choose Pip",
+        mode: "portrait-target",
+        startPlaying: false,
+        whileOff: "nothing",
+        returnBy: "choose-pip",
+        expectPlaying: false,
+      },
+      {
+        label: "Landscape->Portrait: Pause while playing -> Landscape",
+        mode: "layout-turn",
+        startPlaying: true,
+        whileOff: "pause",
+        returnBy: "landscape",
+        expectPlaying: false,
+      },
+      {
+        label: "Landscape->Portrait: Play while paused -> Landscape",
+        mode: "layout-turn",
+        startPlaying: false,
+        whileOff: "play",
+        returnBy: "landscape",
+        expectPlaying: true,
+      },
+      {
+        label: "Landscape->Portrait: nothing (paused) -> Landscape",
+        mode: "layout-turn",
+        startPlaying: false,
+        whileOff: "nothing",
+        returnBy: "landscape",
+        expectPlaying: false,
+      },
+    ];
+
+    for (const c of cases) {
+      if (c.mode === "portrait-target") {
+        await page.getByRole("radio", { name: "Portrait" }).click();
+        await where.selectOption("element:guardian");
+      } else {
+        await page.getByRole("radio", { name: "Landscape" }).click();
+        await where.selectOption("element:signpost");
+      }
+      await setPaused(true);
+      await page.evaluate(() => {
+        window.__animatica?.seek(0);
+        window.__animatica?.seek(800);
+      });
+      if (c.startPlaying) {
+        await setPaused(false);
+        await page.clock.runFor(64);
+      }
+      const timeBefore = await getElapsed();
+      if (timeBefore === null) throw new Error(`${c.label}: missing time`);
+
+      // Take effect off stage (Stone signpost is hidden in Portrait)
+      if (c.mode === "portrait-target") {
+        await where.selectOption("element:signpost");
+      } else {
+        await page.getByRole("radio", { name: "Portrait" }).click();
+      }
+      await expect.poll(getElapsed).toBeNull();
+
+      // Action while off stage
+      if (c.whileOff === "pause") {
+        await setPaused(true);
+      } else if (c.whileOff === "play") {
+        await setPaused(false);
+      }
+      await page.clock.runFor(240);
+
+      // Bring effect back
+      if (c.returnBy === "undo") {
+        await page.keyboard.press("Control+z");
+      } else if (c.returnBy === "choose-pip") {
+        await where.selectOption("element:guardian");
+      } else {
+        await page.getByRole("radio", { name: "Landscape" }).click();
+      }
+
+      await expect
+        .poll(getElapsed, { message: `${c.label}: restored time` })
+        .toBe(timeBefore);
+      expect(
+        await page.evaluate(() => window.__animatica?.getLiveStats()?.playing),
+        `${c.label}: playing state`,
+      ).toBe(c.expectPlaying);
+
+      await page.clock.runFor(160);
+      const afterAdvance = await getElapsed();
+      if (c.expectPlaying) {
+        expect(
+          afterAdvance ?? -1,
+          `${c.label}: advances when playing`,
+        ).toBeGreaterThanOrEqual(timeBefore + 128);
+      } else {
+        expect(afterAdvance, `${c.label}: stands still when paused`).toBe(
+          timeBefore,
+        );
+      }
+    }
+  });
 });

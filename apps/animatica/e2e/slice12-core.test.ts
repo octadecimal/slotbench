@@ -366,6 +366,14 @@ test.describe("Studio Slice 12 core sequence flow", () => {
       sceneWithHiddenFox.layouts.portrait.placements.guardian.visible = false;
     }
     await page.route("**/scene-store", async (route) => {
+      if (route.request().method() === "PUT") {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ revision: "rev-2" }),
+        });
+        return;
+      }
       await route.fulfill({
         status: 200,
         contentType: "application/json",
@@ -421,6 +429,9 @@ test.describe("Studio Slice 12 core sequence flow", () => {
       .getByRole("button", { name: /Sequence/i })
       .click();
     await expect(page.locator(".seq-strip .ruler")).toBeVisible();
+    await page
+      .getByRole("textbox", { name: "Name of this clip" })
+      .press("Enter");
     await page.getByRole("button", { name: "Add clip" }).click();
     const addDialog = page.getByRole("dialog", { name: "Add a clip" });
     await addDialog.getByRole("button", { name: /cheer/i }).click();
@@ -449,18 +460,15 @@ test.describe("Studio Slice 12 core sequence flow", () => {
       await page.evaluate(() => window.__animatica?.getLiveStats()?.playing),
     ).toBe(false);
 
-    // 1b. Paused inside the 0.5 s gap (> 2600 ms, < 3100 ms) -> Portrait -> Landscape keeps exact gap time
-    await page.evaluate(() => window.__animatica?.seekSequence(2560));
+    // 1b. Inside the actual 0.5 s gap of the 5,000 ms sequence (5,000..5,500 ms), paused AND playing
+    await page.evaluate(() => window.__animatica?.seekSequence(4960));
     await setPaused(false);
     await page.clock.runFor(192);
     await setPaused(true);
-    const gapTimeBefore = await page.evaluate(
-      () => window.__animatica?.getSequenceTimeMs() ?? null,
-    );
-    expect(gapTimeBefore).not.toBeNull();
-    if (gapTimeBefore === null) throw new Error("Missing gap time");
-    expect(gapTimeBefore).toBeGreaterThan(2600);
-    expect(gapTimeBefore).toBeLessThan(3100);
+    expect(
+      await page.evaluate(() => window.__animatica?.getSequenceTimeMs()),
+    ).toBe(5136);
+    await expect(page.locator(".seq-strip .play")).toHaveCSS("display", "none");
     await page.getByRole("radio", { name: "Portrait" }).click();
     await expect
       .poll(() =>
@@ -473,10 +481,33 @@ test.describe("Studio Slice 12 core sequence flow", () => {
       .poll(() =>
         page.evaluate(() => window.__animatica?.getSequenceTimeMs() ?? null),
       )
-      .toBe(gapTimeBefore);
+      .toBe(5136);
     expect(
       await page.evaluate(() => window.__animatica?.getLiveStats()?.playing),
     ).toBe(false);
+
+    // Playing inside the 5,000..5,500 ms gap -> Portrait (400 ms) -> Landscape continues from 5,136 ms
+    await setPaused(false);
+    await page.getByRole("radio", { name: "Portrait" }).click();
+    await expect
+      .poll(() =>
+        page.evaluate(() => window.__animatica?.getSequenceTimeMs() ?? null),
+      )
+      .toBeNull();
+    await page.clock.runFor(400);
+    await page.getByRole("radio", { name: "Landscape" }).click();
+    await expect
+      .poll(() =>
+        page.evaluate(() => window.__animatica?.getSequenceTimeMs() ?? null),
+      )
+      .toBe(5136);
+    expect(
+      await page.evaluate(() => window.__animatica?.getLiveStats()?.playing),
+    ).toBe(true);
+    await page.clock.runFor(160);
+    expect(
+      await page.evaluate(() => window.__animatica?.getSequenceTimeMs()),
+    ).toBe(5296);
 
     // 1c. Playing all-hidden sequence -> Portrait (stands still during 400 ms) -> Landscape resumes playing at same time
     await page.evaluate(() => window.__animatica?.seekSequence(800));
@@ -942,5 +973,269 @@ test.describe("Studio Slice 12 core sequence flow", () => {
     expect(stats2?.momentDurationMs).toBe(stats1?.momentDurationMs);
     expect(stats2?.playing).toBe(false);
     expect(stats2?.clockMs).toBe(stats1?.clockMs);
+  });
+
+  test("Round 3: sequence off-stage actions (ruler click, Pause, Play, nothing) win across Undo, adding a block, and turning back to Landscape", async ({
+    page,
+  }) => {
+    const payload = loadSampleBundle();
+    const sceneWithHiddenFox = structuredClone(payload.scene);
+    if (sceneWithHiddenFox.layouts.portrait?.placements.guardian) {
+      sceneWithHiddenFox.layouts.portrait.placements.guardian.visible = false;
+    }
+    await page.route("**/scene-store", async (route) => {
+      if (route.request().method() === "PUT") {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ revision: "rev-2" }),
+        });
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          scene: sceneWithHiddenFox,
+          motion: payload.motion,
+          motionChecksum: payload.motionChecksum,
+          revision: "rev-1",
+          pictureFiles: payload.pictureFiles,
+          clientSize: payload.clientSize,
+          title: "Starlight Meadow",
+        }),
+      });
+    });
+    await page.route("**/scene-store/pictures/*", async (route) => {
+      const id = route.request().url().split("/").at(-1) ?? "";
+      const bytes = payload.pictureBytes.get(id);
+      if (!bytes) {
+        await route.fulfill({ status: 404, body: "not found" });
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: "image/png",
+        body: bytes,
+      });
+    });
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.clock.install();
+    await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
+    await page.clock.pauseAt(Date.now() + 10_000);
+    await page.clock.runFor(64);
+
+    await page.locator(".rail-row", { hasText: "The scene" }).click();
+    await page.getByRole("button", { name: "New", exact: true }).click();
+    await page
+      .getByRole("dialog", { name: "New clip for the scene" })
+      .getByRole("button", { name: /Sequence/i })
+      .click();
+    await expect(page.locator(".seq-strip .ruler")).toBeVisible();
+    await page
+      .getByRole("textbox", { name: "Name of this clip" })
+      .press("Enter");
+    await page.getByRole("button", { name: "Add clip" }).click();
+    const addDialog = page.getByRole("dialog", { name: "Add a clip" });
+    await addDialog.getByRole("button", { name: /cheer/i }).click();
+    await expect(addDialog).toBeHidden();
+
+    const setPaused = async (wantPaused: boolean) => {
+      const btn = page.getByRole("button", {
+        name: wantPaused ? "Pause everything" : "Play everything",
+      });
+      if (await btn.isVisible()) await btn.click();
+    };
+    const clickRulerFraction = async (frac: number) => {
+      const box = await page.locator(".seq-strip .ruler").boundingBox();
+      if (!box) throw new Error("Missing ruler box");
+      await page.mouse.click(box.x + box.width * frac, box.y + box.height / 2);
+    };
+
+    const cases: readonly {
+      readonly label: string;
+      readonly startPlaying: boolean;
+      readonly offStageBy: "remove-block" | "portrait";
+      readonly whileOff: "ruler-half" | "pause" | "play" | "nothing";
+      readonly returnBy: "undo" | "add-block" | "landscape";
+      readonly expectPlaying: boolean;
+      readonly expectNewHalfTime: boolean;
+    }[] = [
+      {
+        label: "ruler click -> Undo",
+        startPlaying: false,
+        offStageBy: "remove-block",
+        whileOff: "ruler-half",
+        returnBy: "undo",
+        expectPlaying: false,
+        expectNewHalfTime: true,
+      },
+      {
+        label: "ruler click -> add coin spin",
+        startPlaying: false,
+        offStageBy: "remove-block",
+        whileOff: "ruler-half",
+        returnBy: "add-block",
+        expectPlaying: false,
+        expectNewHalfTime: true,
+      },
+      {
+        label: "ruler click -> Landscape",
+        startPlaying: false,
+        offStageBy: "portrait",
+        whileOff: "ruler-half",
+        returnBy: "landscape",
+        expectPlaying: false,
+        expectNewHalfTime: true,
+      },
+      {
+        label: "Pause while playing -> Undo",
+        startPlaying: true,
+        offStageBy: "remove-block",
+        whileOff: "pause",
+        returnBy: "undo",
+        expectPlaying: false,
+        expectNewHalfTime: false,
+      },
+      {
+        label: "Pause while playing -> Landscape",
+        startPlaying: true,
+        offStageBy: "portrait",
+        whileOff: "pause",
+        returnBy: "landscape",
+        expectPlaying: false,
+        expectNewHalfTime: false,
+      },
+      {
+        label: "Play while paused -> Undo",
+        startPlaying: false,
+        offStageBy: "remove-block",
+        whileOff: "play",
+        returnBy: "undo",
+        expectPlaying: true,
+        expectNewHalfTime: false,
+      },
+      {
+        label: "nothing (paused) -> Undo",
+        startPlaying: false,
+        offStageBy: "remove-block",
+        whileOff: "nothing",
+        returnBy: "undo",
+        expectPlaying: false,
+        expectNewHalfTime: false,
+      },
+      {
+        label: "nothing (playing) -> Undo",
+        startPlaying: true,
+        offStageBy: "remove-block",
+        whileOff: "nothing",
+        returnBy: "undo",
+        expectPlaying: true,
+        expectNewHalfTime: false,
+      },
+      {
+        label: "nothing (playing) -> Landscape",
+        startPlaying: true,
+        offStageBy: "portrait",
+        whileOff: "nothing",
+        returnBy: "landscape",
+        expectPlaying: true,
+        expectNewHalfTime: false,
+      },
+    ];
+
+    for (const c of cases) {
+      // Ensure the single "cheer" block is present in Landscape
+      await page.getByRole("radio", { name: "Landscape" }).click();
+      await expect(page.locator(".seq-strip .blk")).toHaveCount(1);
+      await setPaused(true);
+      await page.evaluate(() => window.__animatica?.seekSequence(1250));
+      if (c.startPlaying) {
+        await setPaused(false);
+        await page.clock.runFor(64);
+      }
+      const timeBefore = await page.evaluate(
+        () => window.__animatica?.getSequenceTimeMs() ?? null,
+      );
+      if (timeBefore === null) throw new Error(`${c.label}: missing time`);
+
+      // Take clip off stage
+      if (c.offStageBy === "remove-block") {
+        await page.locator(".seq-strip .blk").first().click();
+        await page
+          .locator(".seq-panel")
+          .getByRole("button", { name: "Remove", exact: true })
+          .click();
+        await expect(page.locator(".seq-strip .blk")).toHaveCount(0);
+      } else {
+        await page.getByRole("radio", { name: "Portrait" }).click();
+      }
+      await expect
+        .poll(() =>
+          page.evaluate(() => window.__animatica?.getSequenceTimeMs() ?? null),
+        )
+        .toBeNull();
+
+      // Action while off stage
+      if (c.whileOff === "ruler-half") {
+        await clickRulerFraction(0.5);
+      } else if (c.whileOff === "pause") {
+        await setPaused(true);
+      } else if (c.whileOff === "play") {
+        await setPaused(false);
+      }
+      await page.clock.runFor(240);
+
+      // Bring clip back
+      if (c.returnBy === "undo") {
+        await page.keyboard.press("Control+z");
+        await expect(page.locator(".seq-strip .blk")).toHaveCount(1);
+      } else if (c.returnBy === "add-block") {
+        await page.getByRole("button", { name: "Add clip" }).click();
+        await addDialog.getByRole("button", { name: /coin spin/i }).click();
+        await expect(addDialog).toBeHidden();
+      } else {
+        await page.getByRole("radio", { name: "Landscape" }).click();
+      }
+
+      const expectedTime = c.expectNewHalfTime ? 2500 : timeBefore;
+      await expect
+        .poll(
+          () =>
+            page.evaluate(
+              () => window.__animatica?.getSequenceTimeMs() ?? null,
+            ),
+          { message: `${c.label}: restored time` },
+        )
+        .toBe(expectedTime);
+      expect(
+        await page.evaluate(() => window.__animatica?.getLiveStats()?.playing),
+        `${c.label}: playing state`,
+      ).toBe(c.expectPlaying);
+
+      await page.clock.runFor(160);
+      const afterAdvance = await page.evaluate(
+        () => window.__animatica?.getSequenceTimeMs() ?? null,
+      );
+      if (c.expectPlaying) {
+        expect(
+          afterAdvance ?? -1,
+          `${c.label}: advances when playing`,
+        ).toBeGreaterThanOrEqual(expectedTime + 128);
+      } else {
+        expect(afterAdvance, `${c.label}: stands still when paused`).toBe(
+          expectedTime,
+        );
+      }
+
+      // If we added coin spin, undo twice to restore single cheer block for next case
+      if (c.returnBy === "add-block") {
+        await page.keyboard.press("Control+z");
+        await page.keyboard.press("Control+z");
+        await expect(page.locator(".seq-strip .blk")).toHaveCount(1);
+      }
+    }
   });
 });

@@ -380,9 +380,9 @@ export function SequenceStrip() {
       const slider = timeSliderRef.current;
       if (ph && track) {
         const liveMs = studio.getSequenceTimeMs();
-        const tMs = liveMs !== null ? liveMs : studio.sequenceTimeMsRef.current;
+        const tMs = liveMs !== null ? liveMs : studio.getClipTimeMs();
         if (liveMs !== null) {
-          studio.sequenceTimeMsRef.current = liveMs;
+          studio.recordLiveClipTime(sequence.id, liveMs);
         }
         if (tMs <= sequence.length) {
           const x = (tMs / sequence.length) * track.clientWidth;
@@ -459,7 +459,7 @@ export function SequenceStrip() {
     cancelGesture,
     seekSequence,
     getSequenceTimeMs,
-    sequenceTimeMsRef,
+    getClipTimeMs,
   } = studio;
 
   const clipById = new Map<string, Clip>(
@@ -480,7 +480,7 @@ export function SequenceStrip() {
 
   const currentLineMs = () => {
     const liveMs = getSequenceTimeMs();
-    const t = liveMs !== null ? liveMs : sequenceTimeMsRef.current;
+    const t = liveMs !== null ? liveMs : getClipTimeMs();
     return Math.max(0, Math.min(sequence.length, t));
   };
 

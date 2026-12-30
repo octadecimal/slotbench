@@ -215,7 +215,7 @@ export function SequencePanel({ sequence }: { readonly sequence: Sequence }) {
     selectBlock,
     openBlockOwnClip,
     getSequenceTimeMs,
-    sequenceTimeMsRef,
+    getClipTimeMs,
     thumbnailUrl,
   } = studio;
 
@@ -697,8 +697,7 @@ export function SequencePanel({ sequence }: { readonly sequence: Sequence }) {
               size="small"
               onClick={() => {
                 const liveMs = getSequenceTimeMs();
-                const tMs =
-                  liveMs !== null ? liveMs : sequenceTimeMsRef.current;
+                const tMs = liveMs !== null ? liveMs : getClipTimeMs();
                 const at = Math.max(
                   0,
                   Math.min(sequence.length, roundToSequenceStepMs(tMs)),

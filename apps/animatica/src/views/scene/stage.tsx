@@ -57,6 +57,9 @@ export function SceneStage() {
   const reportMomentDone = studio?.reportMomentDone;
   const reportMomentDoneRef = useRef(reportMomentDone);
   reportMomentDoneRef.current = reportMomentDone;
+  const reportSoloTimeSave = studio?.reportSoloTimeSave;
+  const reportSoloTimeSaveRef = useRef(reportSoloTimeSave);
+  reportSoloTimeSaveRef.current = reportSoloTimeSave;
 
   // Keep latest values in refs for initial mount without tearing down the canvas on layout/play/clip changes.
   const latestRef = useRef({
@@ -125,6 +128,9 @@ export function SceneStage() {
       },
       onActiveClipChange: (clipId) => {
         if (!cancelled) reportActiveClipChangeRef.current?.(clipId);
+      },
+      onSoloTimeSave: (clipId, progressMs) => {
+        if (!cancelled) reportSoloTimeSaveRef.current?.(clipId, progressMs);
       },
       onMomentProgress: (timeMs, done) => {
         if (!cancelled) reportMomentProgressRef.current?.(timeMs, done);
