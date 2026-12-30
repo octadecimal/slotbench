@@ -1623,7 +1623,8 @@ test('phone Refine cutout exposes compact brush controls when Inspector is colla
     await button(page, 'Refine cutout').click();
 
     for (const width of [390, 360]) {
-      await page.setViewportSize({ width, height: 844 });
+      const height = width === 390 ? 844 : 640;
+      await page.setViewportSize({ width, height });
       const inspToggle = page.locator('[data-pane-toggle="Inspector"]');
       await expect(inspToggle).toBeVisible();
       if ((await inspToggle.getAttribute('aria-expanded')) === 'true') {
@@ -1639,10 +1640,26 @@ test('phone Refine cutout exposes compact brush controls when Inspector is colla
       await expect(footer.getByRole('button', { name: 'Done reviewing', exact: true })).toBeVisible();
       const docOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
       expect(docOverflow).toBe(false);
+
+      // Zero-inset padding stays 10px and phone overlay footer includes env(safe-area-inset-bottom, 0px).
+      const zeroPad = await footer.evaluate(el => parseFloat(getComputedStyle(el).paddingBottom));
+      expect(zeroPad).toBe(10);
+      const hasSafeAreaRule = await page.evaluate(() => {
+        for (const sheet of document.styleSheets) {
+          for (const rule of sheet.cssRules) {
+            if (rule instanceof CSSStyleRule && rule.selectorText === '.workbench > .workbench-footer') {
+              if (rule.style.paddingBottom.includes('env(safe-area-inset-bottom')) return true;
+            }
+          }
+        }
+        return false;
+      });
+      expect(hasSafeAreaRule).toBe(true);
     }
 
-    // Paint a mark while collapsed, toggle Remove, and verify marks are preserved when reopening Inspector.
+    // Paint a mark while collapsed, toggle Remove, and verify marks are preserved across opening AND closing Inspector.
     const footer = page.locator('footer.workbench-footer');
+    const inspToggle = page.locator('[data-pane-toggle="Inspector"]');
     await footer.getByRole('button', { name: 'Remove', exact: true }).click();
     const overlay = page.getByRole('img', { name: 'Mark source' });
     const box = (await overlay.boundingBox())!;
@@ -1650,6 +1667,21 @@ test('phone Refine cutout exposes compact brush controls when Inspector is colla
     await page.mouse.down();
     await page.mouse.move(box.x + box.width * 0.6, box.y + box.height * 0.5, { steps: 4 });
     await page.mouse.up();
+    await expect(overlay.locator('polyline')).toHaveCount(1);
+    await expect(footer.getByRole('button', { name: 'Undo mark', exact: true })).toBeEnabled();
+    await expect(footer.getByRole('button', { name: 'Refine marked area', exact: true })).toBeEnabled();
+
+    await inspToggle.click();
+    await expect(inspToggle).toHaveAttribute('aria-expanded', 'true');
+    const inspector = page.locator('.workspace-inspector');
+    await expect(inspector.getByRole('slider', { name: 'Zoom' })).toBeVisible();
+    await expect(inspector.getByRole('slider', { name: /Radius/ })).toBeVisible();
+    await expect(inspector.getByRole('button', { name: 'Undo mark', exact: true })).toBeEnabled();
+    await expect(inspector.getByRole('button', { name: 'Refine marked area', exact: true })).toBeEnabled();
+    await expect(overlay.locator('polyline')).toHaveCount(1);
+
+    await inspector.locator('.workbench-collapse').click();
+    await expect(inspToggle).toHaveAttribute('aria-expanded', 'false');
     await expect(overlay.locator('polyline')).toHaveCount(1);
     await expect(footer.getByRole('button', { name: 'Undo mark', exact: true })).toBeEnabled();
     await expect(footer.getByRole('button', { name: 'Refine marked area', exact: true })).toBeEnabled();
