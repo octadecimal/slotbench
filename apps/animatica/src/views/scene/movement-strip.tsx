@@ -163,49 +163,53 @@ export function MovementStrip() {
   const cancelledKeyRef = useRef<string | null>(null);
   const [trackWidthPx, setTrackWidthPx] = useState(0);
 
-  // Track committed snapshots while this clip is open so the dashed line shows
-  // the clip before the last change, until left or undone.
-  const committedHistoryRef = useRef<{
+  // Track Undo depth while this clip is open so the dashed line belongs to
+  // the last finished step (removed on Undo, restored on Redo).
+  const undoTrackRef = useRef<{
     clipId: string | null;
-    entries: { readonly clip: Movement; readonly json: string }[];
-  }>({ clipId: null, entries: [] });
+    minUndoDepth: number;
+    lastUndoDepth: number;
+    showDashed: boolean;
+  }>({
+    clipId: null,
+    minUndoDepth: 0,
+    lastUndoDepth: 0,
+    showDashed: false,
+  });
 
+  const undoDepth = studio?.docState.undoDepth ?? 0;
   const committedRaw = studio?.docState.committedMotion?.clips.find(
     (c) => c.id === openMovementId && c.kind === "movement",
   );
   const committedClip =
     committedRaw?.kind === "movement" ? committedRaw : undefined;
-  const committedJson = committedClip ? JSON.stringify(committedClip) : "";
 
-  if (committedHistoryRef.current.clipId !== openMovementId) {
-    committedHistoryRef.current = {
+  const previousRaw = studio?.docState.previousMotion?.clips.find(
+    (c) => c.id === openMovementId && c.kind === "movement",
+  );
+  const previousClip =
+    previousRaw?.kind === "movement" ? previousRaw : undefined;
+
+  if (undoTrackRef.current.clipId !== openMovementId) {
+    undoTrackRef.current = {
       clipId: openMovementId,
-      entries:
-        committedClip && committedJson
-          ? [{ clip: committedClip, json: committedJson }]
-          : [],
+      minUndoDepth: undoDepth,
+      lastUndoDepth: undoDepth,
+      showDashed: false,
     };
-  } else if (committedClip && committedJson) {
-    const entries = committedHistoryRef.current.entries;
-    const existingIdx = entries.findIndex((e) => e.json === committedJson);
-    if (existingIdx >= 0) {
-      entries.length = existingIdx + 1;
-    } else {
-      entries.push({ clip: committedClip, json: committedJson });
-    }
+  } else if (undoDepth !== undoTrackRef.current.lastUndoDepth) {
+    undoTrackRef.current.showDashed =
+      undoDepth > undoTrackRef.current.lastUndoDepth &&
+      undoDepth > undoTrackRef.current.minUndoDepth;
+    undoTrackRef.current.lastUndoDepth = undoDepth;
   }
 
-  const entries = committedHistoryRef.current.entries;
   const isGestureActive = studio?.hasActiveGesture() ?? false;
-  const prevClip: Movement | undefined =
-    isGestureActive &&
-    committedClip &&
-    movement &&
-    JSON.stringify(movement) !== committedJson
-      ? committedClip
-      : entries.length >= 2
-        ? entries[entries.length - 2]?.clip
-        : undefined;
+  const prevClip: Movement | undefined = isGestureActive
+    ? committedClip
+    : undoTrackRef.current.showDashed
+      ? previousClip
+      : undefined;
 
   const rig = movement
     ? studio?.docState.motion?.rigs.find(
@@ -574,19 +578,19 @@ export function MovementStrip() {
     <div className="mov-strip">
       <div className="sh">
         <b>{movement.name}</b>
-        <span>{formatMovementSec(fullTimeMs)} s</span>
+        <span className="sh-time">{formatMovementSec(fullTimeMs)} s</span>
         <span className="opt">
           {trace.legend ? `· ${trace.legend}` : ""}
           {prevTrace ? " Dashed: before your last change" : ""}
         </span>
         <span className="spacer" />
         {isLooping ? (
-          <span className="chip chip-own">
+          <span className="chip chip-own sh-repeat">
             Repeats {formatMovementSec(loopStart)} to{" "}
             {formatMovementSec(loopEnd)} s
           </span>
         ) : (
-          <span className="opt">Plays once</span>
+          <span className="sh-repeat">Plays once</span>
         )}
       </div>
 

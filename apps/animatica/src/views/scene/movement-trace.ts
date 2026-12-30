@@ -189,42 +189,104 @@ function makeProbeDocument(
   };
 }
 
-function sampleChannelAt(
+function sampleChannelPoseAt(
   probe: { readonly doc: MotionDocument; readonly clip: Movement },
   channel: TraceChannel,
   timeMs: number,
-  pictureHeightPx: number,
-): number {
+): Pose {
   const moment = momentAt(probe.doc, probe.clip, timeMs, { blend: 0 });
-  if (!moment) return 0;
+  if (!moment) return [0, 0, 0, 1, 1];
   if (channel.kind === "whole") {
     const { a, b, c, d, tx, ty } = moment.whole;
-    const pose: Pose = [
-      tx,
-      ty,
-      Math.atan2(b, a),
-      Math.hypot(a, b),
-      Math.hypot(c, d),
-    ];
-    return poseTraceValue(pose, pictureHeightPx);
+    return [tx, ty, Math.atan2(b, a), Math.hypot(a, b), Math.hypot(c, d)];
   }
   const pts = moment.parts[0]?.points;
   const p0 = pts?.[0];
   const p1 = pts?.[1];
   const p2 = pts?.[2];
-  if (!p0 || !p1 || !p2) return 0;
-  const pose: Pose = [
+  if (!p0 || !p1 || !p2) return [0, 0, 0, 1, 1];
+  return [
     p0[0],
     p0[1],
     Math.atan2(p1[1] - p0[1], p1[0] - p0[0]),
     Math.hypot(p1[0] - p0[0], p1[1] - p0[1]),
     Math.hypot(p2[0] - p0[0], p2[1] - p0[1]),
   ];
-  return poseTraceValue(pose, pictureHeightPx);
+}
+
+function sampleChannelSeries(
+  probe: { readonly doc: MotionDocument; readonly clip: Movement },
+  channel: TraceChannel,
+  times: readonly number[],
+  pictureHeightPx: number,
+): number[] {
+  const values: number[] = [];
+  let prevAngle: number | undefined;
+  let angleOffset = 0;
+  for (const t of times) {
+    const [tx, ty, rawAngle, sx, sy] = sampleChannelPoseAt(probe, channel, t);
+    if (prevAngle !== undefined) {
+      let delta = rawAngle - prevAngle;
+      while (delta > Math.PI) {
+        angleOffset -= 2 * Math.PI;
+        delta -= 2 * Math.PI;
+      }
+      while (delta < -Math.PI) {
+        angleOffset += 2 * Math.PI;
+        delta += 2 * Math.PI;
+      }
+    }
+    prevAngle = rawAngle;
+    values.push(
+      poseTraceValue([tx, ty, rawAngle + angleOffset, sx, sy], pictureHeightPx),
+    );
+  }
+  return values;
+}
+
+function channelKeyTimesMs(clip: Movement, channel: TraceChannel): number[] {
+  const keys =
+    channel.kind === "whole"
+      ? clip.whole
+      : (clip.bones.find((b) => b.boneId === channel.boneId)?.keys ?? []);
+  return keys.map((k) => k.at * clip.length);
+}
+
+function collectSampleTimes(
+  sampleCount: number,
+  fullTimeMs: number,
+  totalMs: number,
+  extraTimes: readonly number[],
+): number[] {
+  const raw: number[] = [];
+  for (let i = 0; i <= sampleCount; i += 1) {
+    const t = (i / sampleCount) * totalMs;
+    if (t > fullTimeMs) break;
+    raw.push(t);
+  }
+  if (raw[raw.length - 1] !== fullTimeMs) {
+    raw.push(fullTimeMs);
+  }
+  for (const et of extraTimes) {
+    if (et >= 0 && et <= fullTimeMs) {
+      raw.push(et);
+    }
+  }
+  raw.sort((a, b) => a - b);
+  const deduped: number[] = [];
+  for (const t of raw) {
+    const prev = deduped[deduped.length - 1];
+    if (prev === undefined || Math.abs(t - prev) >= 1e-4) {
+      deduped.push(t);
+    }
+  }
+  return deduped;
 }
 
 function pictureSwapTimesMs(clip: Movement): number[] {
-  if (!clip.pictures || clip.pictures.length === 0) return [];
+  if (clip.strength <= 0 || !clip.pictures || clip.pictures.length === 0) {
+    return [];
+  }
   const times = new Set<number>();
   for (const part of clip.pictures) {
     for (let i = 0; i < part.keys.length; i += 1) {
@@ -264,42 +326,38 @@ export function buildMotionTrace(
   if (thick) {
     const maxProbe = makeProbeDocument(maxStrengthClip, thick, rig);
     const clipProbe = makeProbeDocument(unlooped, thick, rig);
-
+    const keyTimes = channelKeyTimesMs(unlooped, thick);
+    const maxTimes = collectSampleTimes(
+      THICK_SAMPLES,
+      fullTimeMs,
+      fullTimeMs,
+      keyTimes,
+    );
+    const maxValues = sampleChannelSeries(
+      maxProbe,
+      thick,
+      maxTimes,
+      pictureHeightPx,
+    );
     let peak = 0;
-    for (let i = 0; i <= THICK_SAMPLES; i += 1) {
-      const t = (i / THICK_SAMPLES) * fullTimeMs;
-      const v = Math.abs(sampleChannelAt(maxProbe, thick, t, pictureHeightPx));
-      if (v > peak) peak = v;
+    for (const v of maxValues) {
+      if (Math.abs(v) > peak) peak = Math.abs(v);
     }
     const scale = peak > 1e-6 ? THICK_HALF_SPAN / peak : 0;
 
-    // Collect sample times plus exact swap instants so steps are crisp.
-    const times: number[] = [];
-    for (let i = 0; i <= THICK_SAMPLES; i += 1) {
-      const t = (i / THICK_SAMPLES) * totalMs;
-      if (t > fullTimeMs) break;
-      times.push(t);
-    }
-    if (times[times.length - 1] !== fullTimeMs) {
-      times.push(fullTimeMs);
-    }
-    for (const st of swapTimes) {
-      if (st >= 0 && st <= fullTimeMs) {
-        times.push(st);
-      }
-    }
-    times.sort((a, b) => a - b);
-
+    const times = collectSampleTimes(THICK_SAMPLES, fullTimeMs, totalMs, [
+      ...swapTimes,
+      ...keyTimes,
+    ]);
+    const values = sampleChannelSeries(clipProbe, thick, times, pictureHeightPx);
     const swapSet = new Set(swapTimes);
     const pts: string[] = [];
     let stepOffset = 0;
     for (let i = 0; i < times.length; i += 1) {
       const t = times[i];
-      if (t === undefined) continue;
-      const prevT = i > 0 ? times[i - 1] : undefined;
-      if (prevT !== undefined && Math.abs(t - prevT) < 1e-4) continue;
+      const val = values[i];
+      if (t === undefined || val === undefined) continue;
       const x = (t / totalMs) * TRACE_WIDTH;
-      const val = sampleChannelAt(clipProbe, thick, t, pictureHeightPx);
       const baseY = THICK_CENTER_Y - val * scale;
       if (swapSet.has(t)) {
         pts.push(`${x.toFixed(1)},${clampY(baseY + stepOffset).toFixed(1)}`);
@@ -330,26 +388,46 @@ export function buildMotionTrace(
       `${endX.toFixed(1)},${clampY(THICK_CENTER_Y + stepOffset).toFixed(1)}`,
     );
     thickPoints = pts.join(" ");
+  } else if (!thin) {
+    const endX = (fullTimeMs / totalMs) * TRACE_WIDTH;
+    thickPoints = `0.0,${THICK_CENTER_Y.toFixed(1)} ${endX.toFixed(1)},${THICK_CENTER_Y.toFixed(1)}`;
   }
 
   let thinPoints = "";
   if (thin) {
     const maxProbe = makeProbeDocument(maxStrengthClip, thin, rig);
     const clipProbe = makeProbeDocument(unlooped, thin, rig);
-
+    const keyTimes = channelKeyTimesMs(unlooped, thin);
+    const maxTimes = collectSampleTimes(
+      THIN_SAMPLES,
+      fullTimeMs,
+      fullTimeMs,
+      keyTimes,
+    );
+    const maxValues = sampleChannelSeries(
+      maxProbe,
+      thin,
+      maxTimes,
+      pictureHeightPx,
+    );
     let peak = 0;
-    for (let i = 0; i <= THIN_SAMPLES; i += 1) {
-      const t = (i / THIN_SAMPLES) * fullTimeMs;
-      const v = Math.abs(sampleChannelAt(maxProbe, thin, t, pictureHeightPx));
-      if (v > peak) peak = v;
+    for (const v of maxValues) {
+      if (Math.abs(v) > peak) peak = Math.abs(v);
     }
     const scale = peak > 1e-6 ? THIN_HALF_SPAN / peak : 0;
+    const times = collectSampleTimes(
+      THIN_SAMPLES,
+      fullTimeMs,
+      totalMs,
+      keyTimes,
+    );
+    const values = sampleChannelSeries(clipProbe, thin, times, pictureHeightPx);
     const pts: string[] = [];
-    for (let i = 0; i <= THIN_SAMPLES; i += 1) {
-      const t = (i / THIN_SAMPLES) * totalMs;
-      if (t > fullTimeMs) break;
+    for (let i = 0; i < times.length; i += 1) {
+      const t = times[i];
+      const val = values[i];
+      if (t === undefined || val === undefined) continue;
       const x = (t / totalMs) * TRACE_WIDTH;
-      const val = sampleChannelAt(clipProbe, thin, t, pictureHeightPx);
       const y = clampY(THIN_CENTER_Y - val * scale);
       pts.push(`${x.toFixed(1)},${y.toFixed(1)}`);
     }

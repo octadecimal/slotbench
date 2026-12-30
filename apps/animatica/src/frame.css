@@ -2608,12 +2608,22 @@ body {
 .mov-strip .sh b {
   color: var(--color-foreground);
   font-weight: 550;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 0 1 auto;
+}
+
+.mov-strip .sh .sh-time,
+.mov-strip .sh .sh-repeat {
+  flex-shrink: 0;
 }
 
 .mov-strip .sh .opt {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  flex: 0 1 auto;
 }
 
 .mov-strip .track {

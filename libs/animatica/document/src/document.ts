@@ -65,6 +65,9 @@ export interface DocumentState {
   readonly motion: MotionDocument | undefined;
   /** Last committed motion document (equals `motion` when idle, or the pre-gesture snapshot during an active gesture). */
   readonly committedMotion: MotionDocument | undefined;
+  /** Motion document from before the latest finished undo step, if any. */
+  readonly previousMotion: MotionDocument | undefined;
+  readonly undoDepth: number;
   /** Real SHA-256 hex when known (saved/opened), `"not-known"` for unsaved drafts, or undefined when there is no motion. */
   readonly motionChecksum: string | undefined;
   readonly revision: string;
@@ -557,6 +560,8 @@ function createDocumentFromOpened(
       scene: snap.scene,
       motion: snap.motion,
       committedMotion: committedSnapshot().motion,
+      previousMotion: undoStack.at(-1)?.before.motion,
+      undoDepth: undoStack.length,
       motionChecksum: snap.motionChecksum,
       revision: rev,
       title,
