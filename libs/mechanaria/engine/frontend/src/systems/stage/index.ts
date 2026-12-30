@@ -332,6 +332,7 @@ async function openStage(
   }
 
   const textureProviders = new Set<() => readonly Texture[]>();
+  const restoreHooks = new Set<() => void>();
   const textReaders = new Set<() => string>();
   const maxTextureSize = (): number => {
     if (stopped || renderer.context.isLost) return 4096;
@@ -393,6 +394,12 @@ async function openStage(
         textureProviders.delete(getTextures);
       };
     },
+    registerRestore(onRestore) {
+      restoreHooks.add(onRestore);
+      return () => {
+        restoreHooks.delete(onRestore);
+      };
+    },
     uploadTextures,
     maxTextureSize,
     registerText(read) {
@@ -431,6 +438,9 @@ async function openStage(
       if (provided) allTextures.push(...provided);
     }
     uploadTextures(allTextures);
+    for (const onRestore of restoreHooks) {
+      runSyncPreloadStep("Layer restore", onRestore);
+    }
     runSyncPreloadStep("Shader preload", () =>
       warmWinProgramsOffscreen(
         renderer,
@@ -445,6 +455,12 @@ async function openStage(
   // gives back is blank. Pixi listens first, so it is ready to draw again by now.
   const onContextRestored = () => {
     if (stopped || renderer.context.isLost) return;
+    // Pixi 8.24.0's GlTextureSystem.contextChange only clears texture units 0..15.
+    // On WebGL contexts with more than 16 units, units 16+ keep stale pre-loss
+    // TextureSource references, so any texture landing on the same unit skips rebinding
+    // and samples an unbound texture (solid black). Resetting the texture system's
+    // bound-unit cache covers all units without rebuilding textures or shaders; this
+    // line becomes unnecessary once Pixi clears all maxTextures units on contextChange.
     renderer.texture.resetState();
     if (!stageReady) return;
     prepareGpu();

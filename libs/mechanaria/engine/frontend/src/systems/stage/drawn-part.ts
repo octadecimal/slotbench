@@ -99,6 +99,7 @@ export interface DrawnPartGpuHooks {
   readonly registerTextures?: (
     getTextures: () => readonly Texture[],
   ) => () => void;
+  readonly registerRestore?: (onRestore: () => void) => () => void;
   readonly uploadTextures?: (
     textures: readonly Texture[],
     checkGlError?: boolean,
@@ -234,15 +235,12 @@ export class DrawnPart implements StagePart {
         color,
         side,
         ...(this.#gpuHooks?.maxTextureSize && {
-          maxTextureSize: this.#gpuHooks.maxTextureSize(),
+          maxTextureSize: this.#gpuHooks.maxTextureSize,
         }),
         ...(uploadDigits && {
           onTextureBuilt: (textures) => uploadDigits(textures, true),
         }),
       });
-      const unregister = this.#gpuHooks?.registerTextures?.(() =>
-        digitLayer.textures(),
-      );
       const unregisterText = this.#gpuHooks?.registerText?.(() =>
         digitLayer.container.visible ? digitLayer.container.label : "",
       );
@@ -261,6 +259,15 @@ export class DrawnPart implements StagePart {
         );
         this.#changed();
       };
+      const unregisterRestore = this.#gpuHooks?.registerRestore?.(() => {
+        if (destroyed) return;
+        const hadAtlas = digitLayer.textures().length > 0;
+        digitLayer.restore();
+        const hasAtlas = digitLayer.textures().length > 0;
+        if (hadAtlas !== hasAtlas && digitLayer.container.visible) {
+          fit();
+        }
+      });
       const leave = typeof within === "object" ? undefined : this.onLayout(fit);
       return {
         write: (words) => {
@@ -320,7 +327,7 @@ export class DrawnPart implements StagePart {
           if (destroyed) return;
           destroyed = true;
           leave?.();
-          unregister?.();
+          unregisterRestore?.();
           unregisterText?.();
           digitLayer.destroy();
           this.#changed();
