@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
+import sharp from "sharp";
 import { createServer as vite, type ViteDevServer } from "vite";
 import type { openGame } from "../src/open-game.ts";
 import { copyGame } from "./game-folder.ts";
@@ -661,5 +662,81 @@ test.describe("page around a game", () => {
     );
     await expect(page.locator(".sl-oops button")).toHaveText("Try again");
     expect(await page.locator(".page-buttons button").count()).toBe(0);
+  });
+
+  test("borders stay below focused keyboard buttons and status messages on the rendered picture at 1280x720", async ({
+    page,
+  }) => {
+    await startBackend(sampleWithPage, "loss");
+    const url = await startClient(sampleWithPage, "s6-page");
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.goto(url);
+    await expect(page.locator(".sl")).toHaveCount(0, { timeout: 10_000 });
+    await expect(page.locator("#ds-bg")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled();
+
+    const countChangedPixels = async (a: Buffer, b: Buffer) => {
+      const ra = await sharp(a).ensureAlpha().raw().toBuffer();
+      const rb = await sharp(b).ensureAlpha().raw().toBuffer();
+      let diff = 0;
+      for (let i = 0; i < ra.length; i += 4) {
+        if (
+          Math.abs(ra[i]! - rb[i]!) > 24 ||
+          Math.abs(ra[i + 1]! - rb[i + 1]!) > 24 ||
+          Math.abs(ra[i + 2]! - rb[i + 2]!) > 24
+        ) {
+          diff += 1;
+        }
+      }
+      return diff;
+    };
+
+    // 1. Focused Spin button must visibly appear above canvas and borders.
+    const spinBtn = page.getByRole("button", { name: "Spin" });
+    await spinBtn.focus();
+    await expect(spinBtn).toBeFocused();
+    const btnBox = await spinBtn.boundingBox();
+    expect(btnBox).not.toBeNull();
+    const clipBtn = {
+      x: Math.max(0, Math.floor(btnBox!.x) - 4),
+      y: Math.max(0, Math.floor(btnBox!.y) - 4),
+      width: Math.ceil(btnBox!.width) + 8,
+      height: Math.ceil(btnBox!.height) + 8,
+    };
+    const focusedShot = await page.screenshot({ clip: clipBtn });
+    await spinBtn.evaluate((el) => el.blur());
+    const unfocusedShot = await page.screenshot({ clip: clipBtn });
+    expect(
+      await countChangedPixels(focusedShot, unfocusedShot),
+      "focused Spin button must be visibly painted over canvas and borders",
+    ).toBeGreaterThan(200);
+
+    // 2. Status message ("Not enough balance") must visibly appear above canvas and borders.
+    await page.route("**/api/spin", async (route) => {
+      const body = route.request().postDataJSON() as {
+        requestId: string;
+        bet: string;
+      };
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          outcome: "refused",
+          requestId: body.requestId,
+          bet: body.bet,
+          balance: "0",
+        }),
+      });
+    });
+    const statusClip = { x: 420, y: 0, width: 440, height: 70 };
+    const beforeStatus = await page.screenshot({ clip: statusClip });
+    await page.keyboard.press("Space");
+    const statusLine = page.locator('body.game > [role="status"]');
+    await expect(statusLine).not.toBeEmpty();
+    const afterStatus = await page.screenshot({ clip: statusClip });
+    expect(
+      await countChangedPixels(beforeStatus, afterStatus),
+      "status line message must be visibly painted over canvas and borders",
+    ).toBeGreaterThan(200);
   });
 });

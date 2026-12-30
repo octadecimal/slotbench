@@ -2,9 +2,9 @@ import type { Assets } from "mechanaria-engine-core/systems/frontend/assets";
 import type { Scene, SceneLayout } from "mechanaria-engine-frontend/scene";
 
 export const BORDERS_CSS = `
-body.game.ds-has-borders{background:#0b0f14}
-body.game.ds-has-borders>canvas{position:relative;z-index:1}
-#ds-bg{position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events:none;overflow:hidden;background:#0b0f14}
+html.ds-has-borders{background:#0b0f14}
+body.game.ds-has-borders{background:transparent;position:relative;z-index:0}
+#ds-bg{position:fixed;inset:0;width:100%;height:100%;z-index:-1;pointer-events:none;overflow:hidden;background:#0b0f14}
 .ds-bg-layer{position:absolute;inset:0;width:100%;height:100%;display:block;object-fit:fill;opacity:0;z-index:1;transition:opacity 600ms ease-in-out}
 .ds-bg-layer[data-look="normal"]{opacity:1;z-index:0;transition:none}
 .ds-bg-layer.ds-bg-active{opacity:1}
@@ -62,6 +62,7 @@ export async function startPageBorders({
   readonly assets: Assets;
 }): Promise<PageBorders> {
   injectBordersStyle(page);
+  page.documentElement.classList.add("ds-has-borders");
   page.body.classList.add("ds-has-borders");
 
   const win = page.defaultView;
@@ -285,6 +286,7 @@ export async function startPageBorders({
       for (const bitmap of bitmaps.values()) bitmap.close();
       bitmaps.clear();
       container.remove();
+      page.documentElement.classList.remove("ds-has-borders");
       page.body.classList.remove("ds-has-borders");
     },
   };
