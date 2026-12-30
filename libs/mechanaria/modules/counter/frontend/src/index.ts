@@ -203,9 +203,11 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
         ticking = false;
         tick?.stop();
       };
+      let cancelWait: (() => void) | undefined;
       const stop = () => {
         leaveLayout?.();
-        stopFrames();
+        cancelWait?.();
+        cancelWait = undefined;
         stopTick();
         counting = undefined;
       };
@@ -214,7 +216,7 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
         text?.scale(targetScale);
         resolve();
       };
-      const stopFrames = timer.eachFrame((at) => {
+      cancelWait = timer.eachFrame((at) => {
         const passed = at - start;
         if (passed >= duration) {
           end();
@@ -233,6 +235,14 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
           stopTick();
           show(to);
           text?.scale(baseScale);
+          // Once both the rise and the grow ease have finished, nothing moves until duration ends.
+          if (growShare >= 1) {
+            cancelWait?.();
+            cancelWait = timer.after(Math.max(0, duration - passed), () => {
+              end();
+              show(to);
+            });
+          }
           return;
         }
 

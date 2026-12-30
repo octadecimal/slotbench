@@ -11,10 +11,21 @@ import {
   type StageRun,
   type SymbolClipHost,
 } from "mechanaria-engine-core/systems/frontend/stage";
-import { Container, WebGLRenderer } from "pixi.js";
+import {
+  AlphaFilter,
+  Container,
+  Graphics,
+  RenderTexture,
+  Sprite,
+  Text,
+  Texture,
+  WebGLRenderer,
+  type Filter,
+} from "pixi.js";
 import { fitScene, type Scene } from "../../scene/index.ts";
 import { buildScene } from "./build-scene.ts";
-import type { CanvasCorners } from "./drawn-part.ts";
+import { BoxLayer } from "./draw-boxes.ts";
+import type { CanvasCorners, DrawnPartGpuHooks } from "./drawn-part.ts";
 import type { StageMotion } from "./motion.ts";
 import {
   computeResolution,
@@ -309,15 +320,59 @@ async function openStage(
     );
   }
 
+  const boxLayers = new Set<BoxLayer>();
+  const uploadTextures = (list: Iterable<Texture>) => {
+    if (stopped || renderer.context.isLost) return;
+    const seen = new Set<Texture["source"]>();
+    for (const tex of list) {
+      if (tex.destroyed || seen.has(tex.source)) continue;
+      seen.add(tex.source);
+      renderer.texture.initSource(tex.source);
+    }
+  };
+  const gpuHooks: DrawnPartGpuHooks = {
+    registerBoxLayer(layer) {
+      boxLayers.add(layer);
+      return () => {
+        boxLayers.delete(layer);
+      };
+    },
+    uploadTextures,
+  };
+
+  /**
+   * Uploads every texture for all layouts, looks, masks, motion effects, and prepared
+   * win-box layers, then renders one unseen offscreen big win into a scratch RenderTexture
+   * so every WebGL shader program is compiled and linked before the first spin (and again
+   * after graphics context restoration). Never touches the visible canvas, sound, round,
+   * balance, or clock.
+   */
+  const prepareGpu = () => {
+    if (stopped || renderer.context.isLost) return;
+    const motionPrepared = stageMotion?.prepare();
+    const allTextures: Texture[] = [
+      ...textures.values(),
+      ...reelMasks.values(),
+      ...(motionPrepared?.textures ?? []),
+    ];
+    for (const layer of boxLayers) {
+      allTextures.push(...layer.textures());
+    }
+    uploadTextures(allTextures);
+    warmWinProgramsOffscreen(
+      renderer,
+      textures,
+      reelMasks,
+      motionPrepared?.filters ?? [],
+    );
+  };
+
   // The browser may take the graphics away for a while, and phones often do. What it
   // gives back is blank. Pixi listens first, so it is ready to draw again by now.
   const onContextRestored = () => {
+    if (stopped || renderer.context.isLost) return;
     renderer.texture.resetState();
-    if (stageMotion) {
-      for (const tex of stageMotion.prepareGlows()) {
-        renderer.texture.initSource(tex.source);
-      }
-    }
+    prepareGpu();
     changed();
   };
   canvas.addEventListener("webglcontextrestored", onContextRestored);
@@ -345,6 +400,7 @@ async function openStage(
             portrait,
             id,
             host,
+            gpuHooks,
           ),
         },
       ] as const;
@@ -388,9 +444,6 @@ async function openStage(
           changed,
           () => clock.now(),
         );
-        for (const tex of stageMotion.prepareGlows()) {
-          renderer.texture.initSource(tex.source);
-        }
         taken.push(() => stageMotion?.destroy());
       } catch (error) {
         console.warn(
@@ -454,6 +507,7 @@ async function openStage(
     renderer.resize(Math.max(1, width), Math.max(1, height), currentResolution);
     for (const { built } of turned) built.layoutChanged();
   };
+  prepareGpu();
   applyFit();
   changed();
   const resizes = new ResizeObserver(() => {
@@ -597,5 +651,219 @@ async function createRenderer(canvas: HTMLCanvasElement) {
       }
     }
     throw error;
+  }
+}
+
+/**
+ * Draws one unseen offscreen big win into a scratch RenderTexture so every GPU shader
+ * program used by wins (normal and additive sprites, reel mask, Graphics dark sheet with
+ * hole, reveal/corner-reveal/running-light/sheen meshes, AlphaFilter, motion sheen
+ * filter, and text) is compiled and linked before the first spin.
+ */
+function warmWinProgramsOffscreen(
+  renderer: WebGLRenderer,
+  textures: ReadonlyMap<string, Texture>,
+  reelMasks: ReadonlyMap<string, Texture>,
+  motionFilters: readonly Filter[],
+) {
+  if (renderer.context.isLost) return;
+  const scratchRt = RenderTexture.create({
+    width: 64,
+    height: 64,
+    resolution: 1,
+  });
+  const scratch = new Container();
+  const sampleTexture = textures.values().next().value ?? Texture.WHITE;
+  const boxLayer = new BoxLayer((g, shape) => {
+    if (shape.shape === "rectangle") {
+      g.roundRect(shape.x, shape.y, shape.width, shape.height, 0);
+      if (typeof shape.fill === "string") {
+        g.fill({ color: shape.fill, alpha: shape.opacity ?? 1 });
+      }
+      if (shape.openings?.length) {
+        for (const hole of shape.openings) {
+          if (hole.shape === "rectangle") {
+            g.roundRect(hole.x, hole.y, hole.width, hole.height, 0);
+          }
+        }
+        g.cut();
+      }
+    }
+  });
+  const alphaFilter = new AlphaFilter({ alpha: 0.75 });
+  const warmText = new Text({
+    text: "0",
+    resolution: 1,
+    style: {
+      fontFamily: "system-ui, sans-serif",
+      fontWeight: "bold",
+      fontSize: 16,
+      fill: "#ffffff",
+    },
+  });
+  const filteredSprites: Sprite[] = [];
+  try {
+    // 1. Normal & additive sprites
+    const normalSprite = new Sprite(sampleTexture);
+    normalSprite.width = 16;
+    normalSprite.height = 16;
+    normalSprite.blendMode = "normal";
+
+    const addSprite = new Sprite(sampleTexture);
+    addSprite.width = 16;
+    addSprite.height = 16;
+    addSprite.blendMode = "add";
+
+    // 2. Masked reels container (AlphaMask if a scene has a reelMask, else Graphics stencil mask)
+    const firstMask = reelMasks.values().next().value;
+    const maskedContainer = new Container();
+    const maskedInner = new Sprite(sampleTexture);
+    maskedInner.width = 16;
+    maskedInner.height = 16;
+    if (firstMask) {
+      const maskSprite = new Sprite(firstMask);
+      maskSprite.width = 16;
+      maskSprite.height = 16;
+      scratch.addChild(maskSprite);
+      maskedContainer.mask = maskSprite;
+      maskedContainer.addChild(maskedInner);
+    } else {
+      const maskGfx = new Graphics().rect(0, 0, 16, 16).fill("#ffffff");
+      maskedContainer.mask = maskGfx;
+      maskedContainer.addChild(maskGfx, maskedInner);
+    }
+
+    // 3. Multi-part rig AlphaFilter
+    const alphaContainer = new Container();
+    const alphaChild = new Sprite(sampleTexture);
+    alphaChild.width = 16;
+    alphaChild.height = 16;
+    alphaContainer.addChild(alphaChild);
+    alphaContainer.filters = [alphaFilter];
+
+    // 4. Motion sheen/outline filter(s)
+    for (const filter of motionFilters) {
+      const sp = new Sprite(sampleTexture);
+      sp.width = 16;
+      sp.height = 16;
+      sp.filters = [filter];
+      filteredSprites.push(sp);
+      scratch.addChild(sp);
+    }
+
+    // 5. BoxLayer: dark sheet with hole + perimeter reveal mesh + corner reveal mesh + running-light + sheen
+    boxLayer.draw([
+      {
+        shape: "rectangle",
+        x: 0,
+        y: 0,
+        width: 64,
+        height: 64,
+        fill: "#000000",
+        opacity: 0.4,
+        openings: [{ shape: "rectangle", x: 16, y: 16, width: 32, height: 32 }],
+      },
+      {
+        shape: "stamp",
+        key: "warm:gilded",
+        bounds: { x: -16, y: -16, width: 32, height: 32 },
+        x: 32,
+        y: 32,
+        reveal: { width: 24, height: 24, corner: 4, inset: 4, progress: 0.5 },
+        shapes: [
+          {
+            shape: "rectangle",
+            x: -12,
+            y: -12,
+            width: 24,
+            height: 24,
+            line: "#ffd700",
+            lineWidth: 2,
+          },
+        ],
+      },
+      {
+        shape: "stamp",
+        key: "warm:corner",
+        bounds: { x: -16, y: -16, width: 20, height: 20 },
+        x: 32,
+        y: 32,
+        reveal: {
+          kind: "corner",
+          corner: "tl",
+          originX: -12,
+          originY: -12,
+          radius: 4,
+          arm: 6,
+          fullArm: 10,
+        },
+        shapes: [
+          {
+            shape: "corners",
+            x: -12,
+            y: -12,
+            width: 24,
+            height: 24,
+            corner: 4,
+            arm: 10,
+            line: "#ffd700",
+            lineWidth: 2,
+          },
+        ],
+      },
+      {
+        shape: "rectangle",
+        x: 16,
+        y: 16,
+        width: 32,
+        height: 32,
+        corner: 4,
+        line: "#ffffff",
+        lineWidth: 2,
+        dash: [16, 100],
+        dashOffset: 0,
+        blend: "add",
+        shadow: { color: "#ffd700", blur: 6 },
+      },
+      {
+        shape: "rectangle",
+        x: 16,
+        y: 16,
+        width: 32,
+        height: 32,
+        corner: 4,
+        blend: "add",
+        fill: {
+          kind: "linear",
+          x0: 16,
+          y0: 16,
+          x1: 48,
+          y1: 32,
+          stops: [
+            { offset: 0, color: "#ffffff", opacity: 0 },
+            { offset: 0.5, color: "#ffffff", opacity: 0.34 },
+            { offset: 1, color: "#ffffff", opacity: 0 },
+          ],
+        },
+      },
+    ]);
+
+    scratch.addChild(
+      normalSprite,
+      addSprite,
+      maskedContainer,
+      alphaContainer,
+      boxLayer.container,
+      warmText,
+    );
+    renderer.render({ container: scratch, target: scratchRt });
+  } finally {
+    // Detach shared motion filters before destroying temporary sprites so pooled filters stay intact.
+    for (const sp of filteredSprites) sp.filters = [];
+    boxLayer.destroy();
+    alphaFilter.destroy();
+    warmText.destroy();
+    scratch.destroy({ children: true });
+    scratchRt.destroy(true);
   }
 }

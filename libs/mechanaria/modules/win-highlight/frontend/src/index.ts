@@ -84,6 +84,61 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
   const drawing = cells?.attachDrawing();
   const glowDrawing = glow?.attachDrawing();
 
+  // Prebuild box stamps, running-light, sheen, and cell glow textures across every layout
+  // before the first spin so the first win creates and uploads zero GPU textures.
+  if (kind !== "plain") {
+    const prebuildBoxes = () => {
+      const grids = cells?.layoutGrids ?? (cells ? [cells.grid] : []);
+      const prepShapes: Shape[] = [];
+      for (const grid of grids) {
+        const cell = grid.cells[0]?.[0];
+        if (!cell) continue;
+        prepShapes.push(
+          ...boxShapes({
+            kind,
+            color,
+            cell,
+            reel: 0,
+            now: 100,
+            startedAt: -Infinity,
+            winStart: 0,
+            strength: 1,
+            sizeFactor: 1,
+            out: 1,
+            lineDim: 1,
+          }),
+        );
+      }
+      if (prepShapes.length > 0) drawing?.prepare?.(prepShapes);
+
+      const glowGrids = glow?.layoutGrids ?? (glow ? [glow.grid] : []);
+      const prepGlows: Shape[] = [];
+      for (const grid of glowGrids) {
+        const cell = grid.cells[0]?.[0];
+        if (!cell) continue;
+        const shape = glowShape(
+          {
+            kind,
+            color,
+            cell,
+            reel: 0,
+            now: 100,
+            startedAt: -Infinity,
+            winStart: 0,
+            strength: 1,
+            sizeFactor: 1,
+            out: 1,
+            lineDim: 1,
+          },
+          grid.opening,
+        );
+        if (shape) prepGlows.push(shape);
+      }
+      if (prepGlows.length > 0) glowDrawing?.prepare?.(prepGlows);
+    };
+    prebuildBoxes();
+  }
+
   let marking: Active | undefined;
   let sheetTimer: (() => void) | undefined;
   let holdTimer: (() => void) | undefined;
@@ -582,7 +637,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
       });
     }
     leaveLayout = cells?.onLayout(drawNow);
-    if (animate && !immediate) startSheetFade();
+    if (animate && !immediate && !holdTimer) startSheetFade();
   };
 
   const mark = (
@@ -593,6 +648,8 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     new Promise<void>((resolve) => {
       stopHoldTimer();
       const start = timer.now();
+      const activeKind = effectiveKind();
+      const activeStrength = strength();
       setCellTargets(
         positions,
         1,
@@ -605,25 +662,51 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
         drawFrom(kept, currentSheetOpacity(at), at);
       drawNow(start);
       const leave = cells?.onLayout(() => drawNow(timer.now()));
+      const endAt =
+        quietIndex !== undefined && winStart !== undefined
+          ? winStart + quietIndex * duration
+          : start + duration;
+      let cancelWait: (() => void) | undefined;
       const stop = () => {
         leave?.();
-        stopFrames();
+        cancelWait?.();
+        cancelWait = undefined;
         marking = undefined;
       };
       const end = () => {
         stop();
         showHeld(false, true);
-        startSheetFade();
+        if (!holdTimer) startSheetFade();
         resolve();
       };
-      const stopFrames = timer.eachFrame((at) => {
-        const done =
-          quietIndex !== undefined && winStart !== undefined
-            ? at >= winStart + quietIndex * duration
-            : (at - start) / duration >= 1;
-        if (done) end();
-        else drawNow(at);
-      });
+      const stillChanging = (at: number) =>
+        anyCellFading(at) ||
+        (sheetTarget > 0 &&
+          sheetStart !== undefined &&
+          at - sheetStart < sheetFadeMs) ||
+        (activeKind !== "plain" &&
+          activeStrength === 0 &&
+          kept.some(
+            (e) =>
+              e.startedAt !== -Infinity &&
+              at - e.startedAt < boxRules.stillFadeMs,
+          )) ||
+        (activeKind !== "plain" && activeStrength > 0);
+      if (stillChanging(start)) {
+        cancelWait = timer.eachFrame((at) => {
+          if (at >= endAt) {
+            end();
+            return;
+          }
+          drawNow(at);
+          if (!stillChanging(at)) {
+            cancelWait?.();
+            cancelWait = timer.after(Math.max(0, endAt - at), end);
+          }
+        });
+      } else {
+        cancelWait = timer.after(Math.max(0, endAt - start), end);
+      }
       marking = { stop, end };
       if (celebrates()) sound?.play();
     });

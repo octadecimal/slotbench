@@ -67,6 +67,8 @@ export interface StagePart {
 export interface StageElement extends StagePart {
   /** The reel area in this element's coordinates, in the current layout. */
   readonly grid: ReelGrid;
+  /** Distinct reel grids across the scene's layouts (landscape and portrait), for prebuilding box stamps. */
+  readonly layoutGrids?: readonly ReelGrid[];
   /**
    * One reel of the reel area, from 0. Only the element that is the reel area has them.
    * It has the same coordinates as that element. The opening of the reel area hides
@@ -157,6 +159,8 @@ export interface TextNode {
 export interface DrawingNode {
   /** Replaces what it showed. The first shape is at the back. */
   draw(shapes: readonly Shape[]): void;
+  /** Prebuilds and uploads any cached stamp/light/sheen textures for these shapes without drawing them. */
+  prepare?(shapes: readonly Shape[]): void;
   remove(): void;
 }
 

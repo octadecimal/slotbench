@@ -139,32 +139,35 @@ export class BoxLayer {
 
     const usedStampSizes = new Set<string>();
     const simpleShapes: Shape[] = [];
+    let normalOrder = 0;
+    let additiveOrder = 0;
 
     for (let shapeIndex = 0; shapeIndex < shapes.length; shapeIndex++) {
       const shape = shapes[shapeIndex]!;
-      const order = shapeIndex + 1;
       if (isSimpleShape(shape)) {
         simpleShapes.push(shape);
         continue;
       }
       if (shape.shape === "stamp") {
         usedStampSizes.add(shape.key.split(":")[1] ?? shape.key);
+        const isAdd = shape.blend === "add" || shape.key.startsWith("glow:");
+        const wantedZ = isAdd ? additiveZBase + ++additiveOrder : ++normalOrder;
         if (shape.reveal) {
           if (shape.reveal.kind === "corner") {
-            if (this.#drawCornerRevealMesh(shape, order)) {
+            if (this.#drawCornerRevealMesh(shape, wantedZ)) {
               zOrderDirty = true;
             }
             continue;
           }
           if (shape.reveal.progress < 1) {
-            if (this.#drawRevealMesh(shape, order)) {
+            if (this.#drawRevealMesh(shape, wantedZ)) {
               zOrderDirty = true;
             }
             continue;
           }
         }
         if (shape.clip) {
-          if (this.#drawClippedStampSprite(shape, order)) {
+          if (this.#drawClippedStampSprite(shape, wantedZ)) {
             zOrderDirty = true;
           }
           continue;
@@ -176,8 +179,6 @@ export class BoxLayer {
         const res = stampScaleFor(shape);
         const sx = shape.scaleX ?? 1;
         const sy = shape.scaleY ?? 1;
-        const isAdd = shape.blend === "add" || shape.key.startsWith("glow:");
-        const wantedZ = isAdd ? additiveZBase + order : order;
         sprite.texture = texture;
         sprite.position.set(
           shape.x + shape.bounds.x * sx,
@@ -208,7 +209,7 @@ export class BoxLayer {
         shape.shadow &&
         typeof shape.line === "string"
       ) {
-        if (this.#drawLightMesh(shape, additiveZBase + order)) {
+        if (this.#drawLightMesh(shape, additiveZBase + ++additiveOrder)) {
           zOrderDirty = true;
         }
         continue;
@@ -219,7 +220,7 @@ export class BoxLayer {
         typeof shape.fill === "object" &&
         shape.fill.kind === "linear"
       ) {
-        if (this.#drawSheenMesh(shape, additiveZBase + order)) {
+        if (this.#drawSheenMesh(shape, additiveZBase + ++additiveOrder)) {
           zOrderDirty = true;
         }
       }
@@ -257,7 +258,12 @@ export class BoxLayer {
       this.container.sortChildren();
     }
 
-    if (this.#stamps.size > prevStampCount && usedStampSizes.size > 0) {
+    // Keep both landscape and portrait stamp sizes cached across turns; only evict if cache grows large.
+    if (
+      this.#stamps.size > prevStampCount &&
+      this.#stamps.size > 16 &&
+      usedStampSizes.size > 0
+    ) {
       for (const [key, entry] of this.#stamps) {
         if (!usedStampSizes.has(entry.sizeToken)) {
           entry.texture.destroy(true);
@@ -265,6 +271,52 @@ export class BoxLayer {
         }
       }
     }
+  }
+
+  /**
+   * Prebuilds cached stamp, running-light, and sheen textures for `shapes` without
+   * making anything visible. Returns every prepared texture so the stage can upload it.
+   */
+  prepare(shapes: readonly Shape[]): readonly Texture[] {
+    if (this.#destroyed) return [];
+    const prepared = new Set<Texture>();
+    for (const shape of shapes) {
+      if (shape.shape === "stamp") {
+        prepared.add(this.#getStampTexture(shape));
+        continue;
+      }
+      if (
+        shape.shape === "rectangle" &&
+        shape.blend === "add" &&
+        shape.dash &&
+        shape.shadow &&
+        typeof shape.line === "string"
+      ) {
+        const tex = this.#getLightTexture(shape);
+        if (tex) prepared.add(tex);
+        continue;
+      }
+      if (
+        shape.shape === "rectangle" &&
+        shape.blend === "add" &&
+        typeof shape.fill === "object" &&
+        shape.fill.kind === "linear"
+      ) {
+        const tex = this.#getSheenTexture(shape.fill.stops);
+        if (tex) prepared.add(tex);
+      }
+    }
+    return [...prepared];
+  }
+
+  /** Returns every cached GPU texture currently owned by this layer (for context restore). */
+  textures(): readonly Texture[] {
+    if (this.#destroyed) return [];
+    return [
+      ...[...this.#stamps.values()].map((e) => e.texture),
+      ...this.#lightTextures.values(),
+      ...this.#sheenTextures.values(),
+    ];
   }
 
   destroy(): void {
@@ -298,7 +350,8 @@ export class BoxLayer {
 
   #getStampTexture(stamp: Extract<Shape, { shape: "stamp" }>): Texture {
     const res = stampScaleFor(stamp);
-    const cacheKey = `${stamp.key}:${stamp.bounds.x},${stamp.bounds.y},${stamp.bounds.width},${stamp.bounds.height}:${res}`;
+    const r2 = (n: number) => Math.round(n * 100);
+    const cacheKey = `${stamp.key}:${r2(stamp.bounds.x)},${r2(stamp.bounds.y)},${r2(stamp.bounds.width)},${r2(stamp.bounds.height)}:${res}`;
     const existing = this.#stamps.get(cacheKey);
     if (existing) return existing.texture;
 
@@ -730,7 +783,7 @@ export class BoxLayer {
 
   #drawClippedStampSprite(
     stamp: Extract<Shape, { shape: "stamp" }>,
-    order: number,
+    wantedZ: number,
   ): boolean {
     const clip = stamp.clip;
     if (!clip) return false;
@@ -759,8 +812,6 @@ export class BoxLayer {
     const fw = Math.max(0.01, fx1 - fx);
     const fh = Math.max(0.01, fy1 - fy);
 
-    const isAdd = stamp.blend === "add" || stamp.key.startsWith("glow:");
-    const wantedZ = isAdd ? additiveZBase + order : order;
     let added = false;
     const { item: entry, created } = this.#clippedSprites.take(() => {
       const texture = new Texture({
@@ -820,10 +871,9 @@ export class BoxLayer {
     return added;
   }
 
-  #drawLightMesh(
+  #getLightTexture(
     shape: Extract<Shape, { shape: "rectangle" }>,
-    wantedZ: number,
-  ): boolean {
+  ): Texture | undefined {
     const w = shape.width;
     const h = shape.height;
     const r = Math.min(shape.corner ?? 0, w / 2, h / 2);
@@ -835,23 +885,13 @@ export class BoxLayer {
       !shape.shadow ||
       typeof shape.line !== "string"
     ) {
-      return false;
+      return undefined;
     }
     const coreW = shape.lineWidth ?? 1;
     const blur = shape.shadow.blur;
     const halfStrip = Math.max(0.5, coreW * 0.5 + blur * 1.25);
     const endPad = blur * 0.9;
     const totalLen = Math.min(per, onLen + 2 * endPad);
-    const totalRatio = totalLen / per;
-    const padBefore = (totalLen - onLen) * 0.5;
-    const stripKey = `${w}:${h}:${r}:${halfStrip}`;
-    let base = this.#lightStripBases.get(stripKey);
-    if (!base) {
-      if (this.#lightStripBases.size >= 8) this.#lightStripBases.clear();
-      base = buildRingSamples(w, h, r, halfStrip, halfStrip);
-      this.#lightStripBases.set(stripKey, base);
-    }
-
     const coreRatio = coreW / halfStrip;
     const blurRatio = blur / halfStrip;
     const dashRatio = onLen / halfStrip;
@@ -872,6 +912,58 @@ export class BoxLayer {
         totalRatioOfHalf,
       );
       this.#lightTextures.set(texKey, texture);
+    }
+    return texture;
+  }
+
+  #getSheenTexture(stops: readonly ColorStop[]): Texture | undefined {
+    const peakAlpha = stops.reduce(
+      (max, s) => Math.max(max, s.opacity ?? 1),
+      0,
+    );
+    if (peakAlpha <= 0) return undefined;
+    const texKey = stops
+      .map(
+        (s) =>
+          `${s.offset.toFixed(3)}:${s.color}:${((s.opacity ?? 1) / peakAlpha).toFixed(3)}`,
+      )
+      .join("|");
+    let texture = this.#sheenTextures.get(texKey);
+    if (!texture) {
+      if (this.#sheenTextures.size >= 8) {
+        for (const t of this.#sheenTextures.values()) t.destroy(true);
+        this.#sheenTextures.clear();
+      }
+      texture = buildSheenTexture(stops, peakAlpha);
+      this.#sheenTextures.set(texKey, texture);
+    }
+    return texture;
+  }
+
+  #drawLightMesh(
+    shape: Extract<Shape, { shape: "rectangle" }>,
+    wantedZ: number,
+  ): boolean {
+    const texture = this.#getLightTexture(shape);
+    if (!texture) return false;
+    const w = shape.width;
+    const h = shape.height;
+    const r = Math.min(shape.corner ?? 0, w / 2, h / 2);
+    const per = roundedRectPerimeter(w, h, r);
+    const onLen = shape.dash?.[0] ?? 0;
+    const coreW = shape.lineWidth ?? 1;
+    const blur = shape.shadow!.blur;
+    const halfStrip = Math.max(0.5, coreW * 0.5 + blur * 1.25);
+    const endPad = blur * 0.9;
+    const totalLen = Math.min(per, onLen + 2 * endPad);
+    const totalRatio = totalLen / per;
+    const padBefore = (totalLen - onLen) * 0.5;
+    const stripKey = `${w}:${h}:${r}:${halfStrip}`;
+    let base = this.#lightStripBases.get(stripKey);
+    if (!base) {
+      if (this.#lightStripBases.size >= 8) this.#lightStripBases.clear();
+      base = buildRingSamples(w, h, r, halfStrip, halfStrip);
+      this.#lightStripBases.set(stripKey, base);
     }
 
     const span = Math.min(
@@ -1005,21 +1097,8 @@ export class BoxLayer {
       return false;
     }
 
-    const texKey = fill.stops
-      .map(
-        (s) =>
-          `${s.offset.toFixed(3)}:${s.color}:${((s.opacity ?? 1) / peakAlpha).toFixed(3)}`,
-      )
-      .join("|");
-    let texture = this.#sheenTextures.get(texKey);
-    if (!texture) {
-      if (this.#sheenTextures.size >= 8) {
-        for (const t of this.#sheenTextures.values()) t.destroy(true);
-        this.#sheenTextures.clear();
-      }
-      texture = buildSheenTexture(fill.stops, peakAlpha);
-      this.#sheenTextures.set(texKey, texture);
-    }
+    const texture = this.#getSheenTexture(fill.stops);
+    if (!texture) return false;
 
     let added = false;
     const { item: mesh, created } = this.#sheenMeshes.take(() => {

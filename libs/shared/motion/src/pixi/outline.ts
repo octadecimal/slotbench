@@ -19,24 +19,40 @@ void main() {
   finalColor = vec4(mix(art.rgb, uColor.rgb * art.a, amount * uColor.a), art.a);
 }`;
 
+let prog: GlProgram | undefined;
+const pool: [Filter, Float32Array, Float32Array][] = [];
+
+export function warmSheenFilter() {
+  if (!pool.length) {
+    const c = new Float32Array(4);
+    const s = new Float32Array(4);
+    pool.push([
+      new Filter({
+        glProgram: (prog ??= GlProgram.from({
+          vertex: defaultFilterVert,
+          fragment: glFragment,
+          preferredVertexPrecision: "mediump",
+        })),
+        resources: {
+          outline: {
+            uColor: { value: c, type: "vec4<f32>" },
+            uSweep: { value: s, type: "vec4<f32>" },
+          },
+        },
+        resolution: "inherit",
+        antialias: "inherit",
+      }),
+      c,
+      s,
+    ]);
+  }
+  return pool[0]![0];
+}
+
 export function outlineDrawing() {
-  const color = new Float32Array(4);
-  const sweep = new Float32Array(4);
-  const filter = new Filter({
-    glProgram: GlProgram.from({
-      vertex: defaultFilterVert,
-      fragment: glFragment,
-      preferredVertexPrecision: "mediump",
-    }),
-    resources: {
-      outline: {
-        uColor: { value: color, type: "vec4<f32>" },
-        uSweep: { value: sweep, type: "vec4<f32>" },
-      },
-    },
-    resolution: "inherit",
-    antialias: "inherit",
-  });
+  warmSheenFilter();
+  const entry = pool.pop()!;
+  const [filter, color, sweep] = entry;
   let artwork: Container | undefined;
   function hide() {
     if (artwork) {
@@ -66,7 +82,7 @@ export function outlineDrawing() {
     },
     destroy() {
       hide();
-      filter.destroy();
+      pool.push(entry);
     },
   };
 }

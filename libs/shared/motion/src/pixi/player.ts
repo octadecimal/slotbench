@@ -3,6 +3,7 @@ import {
   Container,
   Matrix,
   Sprite,
+  type Filter,
   type RenderLayer,
   type Texture,
 } from "pixi.js";
@@ -37,8 +38,13 @@ import {
   glowDrawing,
   type GlowEntry,
 } from "./glow.js";
-import { outlineDrawing } from "./outline.js";
-import { frameDrawing, particleDrawing } from "./pictures.js";
+import { outlineDrawing, warmSheenFilter } from "./outline.js";
+import {
+  frameDrawing,
+  particleDrawing,
+  particlePicture,
+  sheetFrames,
+} from "./pictures.js";
 import {
   checkRigPictures,
   createRigDrawing,
@@ -105,8 +111,8 @@ export type MotionPlayer = {
   forget(time: number): void;
   /** Keep playing clip IDs and refresh scene bindings and artwork. */
   update(motion: MotionDocument): void;
-  /** Prebuild every soft glow texture the current document can need and return them. */
-  prepareGlows(): readonly Texture[];
+  /** Prebuild every glow, particle shape, sheet frame, and effect filter the document can need. */
+  prepareGlows(filters?: Filter[]): readonly Texture[];
   destroy(): void;
 };
 
@@ -206,7 +212,11 @@ export function playMotion(
     return entry;
   }
 
-  function syncGlows(doc: MotionDocument, build: boolean) {
+  function syncGlows(
+    doc: MotionDocument,
+    build: boolean,
+    out?: { tex: Set<Texture>; sheen: boolean },
+  ) {
     const needed = new Set<string>();
     const add = (tex: Texture | undefined, radius: number) => {
       if (!tex) return;
@@ -218,7 +228,23 @@ export function playMotion(
     };
     const { hierarchy, layouts, looks, symbols } = scene.layout;
     const visit = (c: Clip | undefined, place?: Place) => {
-      if (c?.kind !== "effect" || c.recipe.kind !== "glow") return;
+      if (!c) return;
+      if (out) {
+        if (c.kind === "frames") {
+          const t = scene.pictures.get(c.sheet);
+          if (t) {
+            sheetFrames(t, c);
+            out.tex.add(t);
+          }
+        } else if (c.kind === "effect") {
+          if (c.recipe.kind === "sheen") out.sheen = true;
+          else if (c.recipe.kind === "particles") {
+            const t = particlePicture(c.recipe.sprite, scene.pictures).texture;
+            if (t) out.tex.add(t);
+          }
+        }
+      }
+      if (c.kind !== "effect" || c.recipe.kind !== "glow") return;
       const p = place ?? c.place;
       const r = c.recipe.radius;
       if (p.kind !== "game") {
@@ -766,9 +792,13 @@ export function playMotion(
         } else plays.delete(id);
       }
     },
-    prepareGlows() {
-      if (!destroyed) syncGlows(motion, true);
-      return [...glows.values()].map((entry) => entry.texture);
+    prepareGlows(filters?: Filter[]) {
+      if (destroyed) return [];
+      const out = { tex: new Set<Texture>(), sheen: false };
+      syncGlows(motion, true, out);
+      for (const e of glows.values()) out.tex.add(e.texture);
+      if (out.sheen) filters?.push(warmSheenFilter());
+      return [...out.tex];
     },
     destroy() {
       if (destroyed) return;

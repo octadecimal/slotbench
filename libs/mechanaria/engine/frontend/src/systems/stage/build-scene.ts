@@ -23,6 +23,7 @@ import { boxThrough, identity, relative } from "../../scene/matrix.ts";
 import {
   DrawnElement,
   DrawnReel,
+  type DrawnPartGpuHooks,
   type SymbolCellSlot,
   type SymbolLook,
 } from "./drawn-part.ts";
@@ -114,6 +115,7 @@ export function buildScene(
   isPortrait = false,
   sceneId = scene.id,
   symbolHost: () => SymbolClipHost | undefined = () => undefined,
+  gpuHooks?: DrawnPartGpuHooks,
 ) {
   const paint = (layout: SceneLayout, id: string) => {
     const picture = layout.elementSprites.get(id);
@@ -353,12 +355,23 @@ export function buildScene(
             const cells = new Container();
             shadowLayer.addChild(shadows);
             reelLayer.addChild(cells);
-            return new DrawnReel(cells, rest, changed, symbolLooks, shadows, {
+            return new DrawnReel(
+              cells,
+              rest,
+              changed,
+              symbolLooks,
+              shadows,
+              {
+                sceneId,
+                column,
+                symbolHost,
+                ...(registerCell && { registerCell }),
+              },
               sceneId,
-              column,
               symbolHost,
-              ...(registerCell && { registerCell }),
-            });
+              rest,
+              gpuHooks,
+            );
           })
         : [];
     const mask =
@@ -397,6 +410,12 @@ export function buildScene(
       return undefined;
     };
 
+    const layoutGrids =
+      kind === "reels"
+        ? [reelGrid]
+        : portrait && portraitElement
+          ? [first.grid, portrait.place(id).grid]
+          : [first.grid];
     const part = new DrawnElement(
       sceneId,
       id,
@@ -409,6 +428,8 @@ export function buildScene(
       symbolLooks,
       symbolHost,
       findPart,
+      layoutGrids,
+      gpuHooks,
     );
     if (liftLayer) container.addChild(liftLayer);
     elements.set(id, part);
@@ -633,8 +654,10 @@ export function buildScene(
     }
   };
   const applyLook = (layout: LayoutName) => {
+    const baseLook = lookTransition ? lookTransition.base : look;
     for (const [id, sprite] of art) {
-      applySpritePicture(id, sprite, look[layout].get(id));
+      const source = instantLookIds.has(id) ? look : baseLook;
+      applySpritePicture(id, sprite, source[layout].get(id));
     }
     if (lookTransition) {
       const nextDiff = computeDiffIds(
@@ -779,7 +802,20 @@ export function buildScene(
       if (!lookTransition) return;
       const layout = current!;
       if (progress >= 1) {
-        const touched = lookTransition.touchedIds;
+        const touched = new Set(lookTransition.touchedIds);
+        if (lookTransition.nextTarget) {
+          const mid =
+            lookTransition.endU === 0
+              ? lookTransition.base
+              : lookTransition.top;
+          for (const id of computeDiffIds(
+            mid,
+            lookTransition.nextTarget,
+            layout,
+          )) {
+            touched.add(id);
+          }
+        }
         clearTransition();
         for (const id of touched) {
           const sprite = art.get(id);

@@ -93,6 +93,11 @@ function fallbackSymbolResult(
   };
 }
 
+export interface DrawnPartGpuHooks {
+  readonly registerBoxLayer?: (layer: BoxLayer) => () => void;
+  readonly uploadTextures?: (textures: readonly Texture[]) => void;
+}
+
 /** An element or a reel that is drawn by a Pixi container. */
 export class DrawnPart implements StagePart {
   readonly container: Container;
@@ -104,6 +109,7 @@ export class DrawnPart implements StagePart {
   readonly #reelOptions: DrawnReelOptions | undefined;
   readonly #sceneId: string;
   readonly #symbolHost: () => SymbolClipHost | undefined;
+  readonly #gpuHooks: DrawnPartGpuHooks | undefined;
   #rest: Box;
   #scene: Box;
   #atRest: Pose = { x: 0, y: 0, opacity: 1, visible: true };
@@ -122,6 +128,7 @@ export class DrawnPart implements StagePart {
     sceneId = "",
     symbolHost: () => SymbolClipHost | undefined = () => undefined,
     scene: Box = rest,
+    gpuHooks?: DrawnPartGpuHooks,
   ) {
     this.container = container;
     this.#changed = changed;
@@ -130,6 +137,7 @@ export class DrawnPart implements StagePart {
     this.#reelOptions = reelOptions;
     this.#sceneId = reelOptions?.sceneId ?? sceneId;
     this.#symbolHost = reelOptions?.symbolHost ?? symbolHost;
+    this.#gpuHooks = gpuHooks;
     this.#rest = rest;
     this.#scene = scene;
     container.addChild(this.#attached);
@@ -287,6 +295,7 @@ export class DrawnPart implements StagePart {
 
   attachDrawing(): DrawingNode {
     const layer = new BoxLayer(drawShape);
+    const unregister = this.#gpuHooks?.registerBoxLayer?.(layer);
     this.#attached.addChild(layer.container);
     let destroyed = false;
     return {
@@ -295,9 +304,15 @@ export class DrawnPart implements StagePart {
         layer.draw(shapes);
         this.#changed();
       },
+      prepare: (shapes) => {
+        if (destroyed) throw removed("drawing");
+        const prepared = layer.prepare(shapes);
+        if (prepared.length > 0) this.#gpuHooks?.uploadTextures?.(prepared);
+      },
       remove: () => {
         if (destroyed) return;
         destroyed = true;
+        unregister?.();
         layer.destroy();
         this.#changed();
       },
@@ -538,6 +553,7 @@ export class DrawnReel extends DrawnPart implements ReelPart {
 
 export class DrawnElement extends DrawnPart implements StageElement {
   grid: ReelGrid;
+  readonly layoutGrids: readonly ReelGrid[];
   readonly pickable: boolean;
   readonly #sceneId: string;
   readonly #id: string;
@@ -557,6 +573,8 @@ export class DrawnElement extends DrawnPart implements StageElement {
     symbols: () => ReadonlyMap<string, SymbolLook>,
     symbolHost: () => SymbolClipHost | undefined,
     part?: (name: string) => StagePart | undefined,
+    layoutGrids: readonly ReelGrid[] = [grid],
+    gpuHooks?: DrawnPartGpuHooks,
   ) {
     super(
       container,
@@ -567,11 +585,14 @@ export class DrawnElement extends DrawnPart implements StageElement {
       undefined,
       sceneId,
       symbolHost,
+      rest,
+      gpuHooks,
     );
     this.#sceneId = sceneId;
     this.#id = id;
     this.#symbolHost = symbolHost;
     this.grid = grid;
+    this.layoutGrids = layoutGrids;
     this.#reels = reels;
     this.pickable = pickable;
     this.#part = part;

@@ -6,33 +6,32 @@ import type { PlaceBox } from "../place.js";
 type Particles = Extract<EffectMoment["recipe"], { kind: "particles" }>;
 type Sheet = Pick<FramesMoment, "count" | "columns">;
 
-function sheetFrames(source: Texture, { count, columns }: Sheet) {
-  const frames = new Map<number, Texture>();
-  const { x, y, width, height } = source.frame;
-  const cellWidth = width / columns;
-  const cellHeight = height / Math.ceil(count / columns);
-  return {
-    get(index: number) {
-      let texture = frames.get(index);
-      if (!texture) {
-        texture = new Texture({
+const cachedSheets = new WeakMap<Texture, Record<string, readonly Texture[]>>();
+
+export function sheetFrames(source: Texture, { count, columns }: Sheet) {
+  let bySpec = cachedSheets.get(source);
+  if (!bySpec) cachedSheets.set(source, (bySpec = {}));
+  const key = `${count}:${columns}`;
+  let list = bySpec[key];
+  if (!list || list[0]?.destroyed) {
+    const { x, y, width, height } = source.frame;
+    const w = width / columns;
+    const h = height / Math.ceil(count / columns);
+    list = bySpec[key] = Array.from(
+      { length: count },
+      (_, i) =>
+        new Texture({
           source: source.source,
           frame: new Rectangle(
-            x + (index % columns) * cellWidth,
-            y + Math.floor(index / columns) * cellHeight,
-            cellWidth,
-            cellHeight,
+            x + (i % columns) * w,
+            y + Math.floor(i / columns) * h,
+            w,
+            h,
           ),
-        });
-        frames.set(index, texture);
-      }
-      return texture;
-    },
-    destroy() {
-      for (const texture of frames.values()) texture.destroy();
-      frames.clear();
-    },
-  };
+        }),
+    );
+  }
+  return list;
 }
 
 export function frameDrawing(source: Texture, sheet: Sheet) {
@@ -42,7 +41,7 @@ export function frameDrawing(source: Texture, sheet: Sheet) {
   return {
     view,
     draw(frame: number, { x, y, width, height }: PlaceBox) {
-      view.texture = frames.get(frame);
+      view.texture = frames[frame] ?? frames[0] ?? source;
       view.position.set(x + width / 2, y + height / 2);
       view.scale.set(
         Math.min(width / view.texture.width, height / view.texture.height),
@@ -50,7 +49,6 @@ export function frameDrawing(source: Texture, sheet: Sheet) {
     },
     destroy() {
       if (!view.destroyed) view.destroy();
-      frames.destroy();
     },
   };
 }
@@ -58,7 +56,7 @@ export function frameDrawing(source: Texture, sheet: Sheet) {
 // Shared for the life of the page: at most three small shape textures, reused across players with zero per-round work.
 const shapeTextures: Partial<Record<"circle" | "star" | "coin", Texture>> = {};
 
-function shapeTexture(shape: "circle" | "star" | "coin") {
+export function shapeTexture(shape: "circle" | "star" | "coin") {
   const cached = shapeTextures[shape];
   if (cached && !cached.destroyed) return cached;
   const canvas = document.createElement("canvas");
@@ -106,19 +104,31 @@ function shapeTexture(shape: "circle" | "star" | "coin") {
   return texture;
 }
 
-export function particleDrawing(
+export function particlePicture(
   sprite: Particles["sprite"],
   pictures: ReadonlyMap<string, Texture>,
 ) {
   const texture =
     sprite.kind === "shape"
-      ? shapeTexture(sprite.shape)
+      ? typeof document < "u"
+        ? shapeTexture(sprite.shape)
+        : undefined
       : pictures.get(
           sprite.kind === "frames" ? sprite.sheet : sprite.pictureId,
         );
-  if (!texture) return;
   const frames =
-    sprite.kind === "frames" ? sheetFrames(texture, sprite) : undefined;
+    texture && sprite.kind === "frames"
+      ? sheetFrames(texture, sprite)
+      : undefined;
+  return { texture, frames };
+}
+
+export function particleDrawing(
+  sprite: Particles["sprite"],
+  pictures: ReadonlyMap<string, Texture>,
+) {
+  const { texture, frames } = particlePicture(sprite, pictures);
+  if (!texture) return;
   const isCoin = sprite.kind === "shape" && sprite.shape === "coin";
   // Consecutive sprites share their sheet source, so Pixi batches them together.
   const view = new Container();
@@ -128,7 +138,7 @@ export function particleDrawing(
     draw(particles: Particles["particles"], { x, y, width, height }: PlaceBox) {
       view.position.set(x + width / 2, y + height / 2);
       for (const [index, sample] of particles.entries()) {
-        const frame = frames?.get(sample.frame) ?? texture;
+        const frame = frames?.[sample.frame] ?? texture;
         let particle = pool[index];
         if (!particle) {
           particle = view.addChild(new Sprite());
@@ -157,7 +167,6 @@ export function particleDrawing(
     },
     destroy() {
       if (!view.destroyed) view.destroy({ children: true });
-      frames?.destroy();
       pool.length = 0;
     },
   };

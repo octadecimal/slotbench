@@ -804,6 +804,12 @@ describe("BoxLayer", () => {
             readonly alpha?: number;
             readonly width?: number;
           };
+          readonly hole?: {
+            readonly instructions?: readonly {
+              readonly action: string;
+              readonly data: readonly unknown[];
+            }[];
+          };
           readonly path?: {
             readonly instructions?: readonly {
               readonly action: string;
@@ -811,6 +817,38 @@ describe("BoxLayer", () => {
             }[];
           };
         };
+        const formatValue = (v: unknown): unknown => {
+          if (typeof v === "number") return round(v);
+          if (
+            v &&
+            typeof v === "object" &&
+            "instructions" in v &&
+            Array.isArray(v.instructions)
+          ) {
+            return formatPath(
+              v as {
+                readonly instructions?: readonly {
+                  readonly action: string;
+                  readonly data: readonly unknown[];
+                }[];
+              },
+            );
+          }
+          return v;
+        };
+        const formatPath = (path?: {
+          readonly instructions?: readonly {
+            readonly action: string;
+            readonly data: readonly unknown[];
+          }[];
+        }): readonly {
+          readonly action: string;
+          readonly data: readonly unknown[];
+        }[] =>
+          (path?.instructions ?? []).map((pi) => ({
+            action: pi.action,
+            data: pi.data.map(formatValue),
+          }));
         return {
           action: ins.action,
           color: data.style?.color,
@@ -822,10 +860,8 @@ describe("BoxLayer", () => {
             data.style?.width !== undefined
               ? round(data.style.width)
               : undefined,
-          path: (data.path?.instructions ?? []).map((pi) => ({
-            action: pi.action,
-            data: pi.data.map((v) => (typeof v === "number" ? round(v) : v)),
-          })),
+          path: formatPath(data.path),
+          ...(data.hole !== undefined && { hole: formatPath(data.hole) }),
         };
       });
 
@@ -1288,6 +1324,207 @@ describe("BoxLayer", () => {
       } finally {
         usedLayer.destroy();
       }
+    }
+  });
+
+  it("never sorts children during a 1.3 s corners hold while sheens appear and disappear", () => {
+    const ctx = {
+      save: vi.fn(),
+      restore: vi.fn(),
+      scale: vi.fn(),
+      translate: vi.fn(),
+      beginPath: vi.fn(),
+      roundRect: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      quadraticCurveTo: vi.fn(),
+      closePath: vi.fn(),
+      ellipse: vi.fn(),
+      fill: vi.fn(),
+      stroke: vi.fn(),
+      createLinearGradient: () => ({ addColorStop: vi.fn() }),
+      createRadialGradient: () => ({ addColorStop: vi.fn() }),
+      fillStyle: "",
+      strokeStyle: "",
+      lineWidth: 1,
+      lineCap: "butt",
+      lineJoin: "miter",
+      globalAlpha: 1,
+      globalCompositeOperation: "source-over",
+      shadowColor: "",
+      shadowBlur: 0,
+      shadowOffsetX: 0,
+      shadowOffsetY: 0,
+    };
+    vi.stubGlobal("document", {
+      createElement: () => ({
+        width: 0,
+        height: 0,
+        getContext: () => ctx,
+      }),
+    });
+    const layer = new BoxLayer((g, s) => {
+      if (s.shape === "rectangle" && typeof s.fill === "string") {
+        g.rect(s.x, s.y, s.width, s.height).fill({
+          color: s.fill,
+          alpha: s.opacity ?? 1,
+        });
+      }
+    });
+    const buildHoldShapes = (nowMs: number): Shape[] => {
+      const shapes: Shape[] = [
+        {
+          shape: "rectangle",
+          x: 0,
+          y: 0,
+          width: 600,
+          height: 400,
+          fill: "#000000",
+          opacity: 0.4,
+        },
+      ];
+      for (const reel of [0, 1, 2]) {
+        const cx = 100 + reel * 120;
+        const cy = 200;
+        for (const tag of ["tl", "tr", "bl", "br"] as const) {
+          shapes.push({
+            shape: "stamp",
+            key: `corners-${tag}:100.00x100.00:#ffd700`,
+            bounds: { x: -60, y: -60, width: 45, height: 45 },
+            x: cx,
+            y: cy,
+            shapes: [
+              {
+                shape: "corners",
+                x: -50,
+                y: -50,
+                width: 100,
+                height: 100,
+                corner: 10,
+                arm: 25,
+                line: "#ffd700",
+                lineWidth: 6,
+              },
+            ],
+          });
+        }
+        // Sheen sweeps in and out on each reel with staggered phase across 1.3 s.
+        const phase = (nowMs + reel * 140) % 700;
+        if (phase < 320) {
+          const u = phase / 320;
+          const x0 = cx - 50 + (-0.6 + 2.2 * u) * 100;
+          shapes.push({
+            shape: "rectangle",
+            x: cx - 49,
+            y: cy - 49,
+            width: 98,
+            height: 98,
+            corner: 9,
+            blend: "add",
+            fill: {
+              kind: "linear",
+              x0,
+              y0: cy - 50,
+              x1: x0 + 50,
+              y1: cy - 22,
+              stops: [
+                { offset: 0, color: "#ffffff", opacity: 0 },
+                { offset: 0.5, color: "#ffffff", opacity: 0.34 },
+                { offset: 1, color: "#ffffff", opacity: 0 },
+              ],
+            },
+          });
+        }
+      }
+      return shapes;
+    };
+
+    try {
+      // Warm up initial pool slots for all 3 boxes and their 3 sheens (at t=0, phases 0/140/280 are all < 320).
+      layer.draw(buildHoldShapes(0));
+      let sorts = 0;
+      const origSort = layer.container.sortChildren.bind(layer.container);
+      layer.container.sortChildren = () => {
+        sorts += 1;
+        origSort();
+      };
+      for (let t = 16; t <= 1316; t += 16) {
+        layer.draw(buildHoldShapes(t));
+      }
+      expect(sorts).toBe(0);
+    } finally {
+      layer.destroy();
+    }
+  });
+
+  it("collapses floating-point noise in stamp bounds to one cached texture and prepares textures without showing them", () => {
+    const ctx = {
+      save: vi.fn(),
+      restore: vi.fn(),
+      scale: vi.fn(),
+      translate: vi.fn(),
+      beginPath: vi.fn(),
+      roundRect: vi.fn(),
+      fill: vi.fn(),
+      stroke: vi.fn(),
+      fillStyle: "",
+      strokeStyle: "",
+      lineWidth: 1,
+      lineCap: "butt",
+      lineJoin: "miter",
+      globalAlpha: 1,
+      globalCompositeOperation: "source-over",
+      shadowColor: "",
+      shadowBlur: 0,
+      shadowOffsetX: 0,
+      shadowOffsetY: 0,
+    };
+    vi.stubGlobal("document", {
+      createElement: () => ({
+        width: 0,
+        height: 0,
+        getContext: () => ctx,
+      }),
+    });
+    const layer = new BoxLayer(() => {});
+    try {
+      const makeStamp = (eps: number): Extract<Shape, { shape: "stamp" }> => ({
+        shape: "stamp",
+        key: "gilded:150.00x150.00:#ffd700",
+        bounds: {
+          x: -92 + eps,
+          y: -92 - eps,
+          width: 184 + eps * 2,
+          height: 184 - eps * 2,
+        },
+        x: 200,
+        y: 200,
+        shapes: [
+          {
+            shape: "rectangle",
+            x: -75,
+            y: -75,
+            width: 150,
+            height: 150,
+            line: "#ffd700",
+            lineWidth: 6,
+          },
+        ],
+      });
+      const prepared = layer.prepare([
+        makeStamp(0),
+        makeStamp(1e-12),
+        makeStamp(-1e-12),
+      ]);
+      expect(prepared.length).toBe(1);
+      expect(layer.textures().length).toBe(1);
+      // prepare() leaves the container with zero visible sprites.
+      const visibleSprites = layer.container.children.filter(
+        (c) => c instanceof Sprite && c.visible,
+      );
+      expect(visibleSprites.length).toBe(0);
+    } finally {
+      layer.destroy();
     }
   });
 });

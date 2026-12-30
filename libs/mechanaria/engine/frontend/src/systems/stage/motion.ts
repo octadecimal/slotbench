@@ -19,7 +19,13 @@ import type {
   StageMotionHooks,
 } from "mechanaria-engine-core/systems/frontend/stage";
 import { createStageClips } from "mechanaria-engine-core/systems/frontend/stage/clips";
-import { Container, Mesh, type Sprite, type Texture } from "pixi.js";
+import {
+  Container,
+  Mesh,
+  type Filter,
+  type Sprite,
+  type Texture,
+} from "pixi.js";
 import { shownPicturesFor } from "../../motion/index.ts";
 import type { Scene } from "../../scene/index.ts";
 import { multiply } from "../../scene/matrix.ts";
@@ -260,6 +266,10 @@ export interface StageMotion {
   ): void;
   drawNow(time?: number): void;
   prepareGlows(): readonly Texture[];
+  prepare(): {
+    readonly textures: readonly Texture[];
+    readonly filters: readonly Filter[];
+  };
   destroy(): void;
 }
 
@@ -1042,6 +1052,16 @@ export function createStageMotion(
       return [...players.values()].flatMap((entry) =>
         entry.player.prepareGlows(),
       );
+    },
+    prepare() {
+      const textures = new Set<Texture>();
+      const filters: Filter[] = [];
+      for (const entry of players.values()) {
+        for (const tex of entry.player.prepareGlows(filters)) {
+          textures.add(tex);
+        }
+      }
+      return { textures: [...textures], filters };
     },
     destroy() {
       if (destroyed) return;

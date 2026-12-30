@@ -884,4 +884,71 @@ describe("buildScene", () => {
     expect(built.activeBlendIds()).toEqual([]);
     built.dispose();
   });
+
+  it("keeps unchanged pieces on their old look when turning during leg 1 of a third-look transition", () => {
+    const doc = structuredClone(sampleDocument());
+    const withLooksAndPortrait = {
+      ...doc,
+      layouts: {
+        ...doc.layouts,
+        portrait: {
+          size: { width: 200, height: 400 },
+          safeArea: { x: 10, y: 20, width: 180, height: 360 },
+          placements: doc.layouts.landscape.placements,
+          pictures: {
+            back: "back-p",
+            frame: "frame-p",
+          },
+        },
+      },
+      variants: [
+        ...doc.variants,
+        variant("back-p", 200, 400, { assetId: "back" }),
+        variant("frame-p", 180, 360, { assetId: "frame" }),
+        variant("frame-third", 360, 180, { assetId: "frame" }),
+        variant("frame-third-p", 180, 360, { assetId: "frame" }),
+      ],
+      looks: [
+        // `second` changes only `back`, leaving `frame` identical to normal.
+        { id: "second", name: "Second", tints: { back: "#406080" } },
+        // `third-bg` changes `frame` as well (a piece identical in normal and second).
+        {
+          id: "third-bg",
+          name: "Third",
+          tints: { back: "#c05030" },
+          pictures: { frame: "frame-third" },
+          portraitPictures: { frame: "frame-third-p" },
+        },
+      ],
+    };
+    const scene = readScene(withLooksAndPortrait);
+    const textures = makeTextures([
+      "back-1",
+      "back-p",
+      "frame-1",
+      "frame-p",
+      "frame-third",
+      "frame-third-p",
+      "button-1",
+      "button-g",
+      "button-s",
+    ]);
+    const built = buildScene(scene, textures, () => {});
+    const frame = built.art.get("frame")!;
+
+    // Start normal -> second, advance to u = 0.25, then request third-bg (still in leg 1).
+    built.startLook("second");
+    built.stepLook(0.25);
+    built.startLook("third-bg");
+    built.stepLook(0.1);
+    // Turn to portrait during leg 1: `frame` is identical in normal & second, so it must
+    // still show `frame-p` (normal/second portrait), NOT `frame-third-p`!
+    expect(built.turn(true)).toBe(true);
+    expect(frame.texture).toBe(textures.get("frame-p"));
+
+    // Finishing the transition moves `frame` to `frame-third-p`.
+    built.stepLook(1);
+    expect(frame.texture).toBe(textures.get("frame-third-p"));
+    built.dispose();
+  });
 });
