@@ -23,7 +23,6 @@ const ringSegments = 96;
 const maxSheenVerts = 24;
 const cornerArcSteps = 4;
 const openingArcSteps = 6;
-const openingSheetInset = 0.5;
 const openingFringeWidth = 1.0;
 const maxOpeningFringeQuads = 256;
 const maxStampCache = 64;
@@ -405,7 +404,21 @@ export class BoxLayer {
     if (!simpleUnchanged) {
       this.#lastSimple = simpleShapes;
       this.#sheet.clear();
-      for (const s of simpleShapes) this.#drawSimple(this.#sheet, s);
+      for (const s of simpleShapes) {
+        if (
+          s.shape === "rectangle" &&
+          typeof s.fill === "string" &&
+          s.openings &&
+          s.openings.length > 0
+        ) {
+          this.#drawSimple(this.#sheet, {
+            ...s,
+            openings: s.openings.map(normalizeOpeningOutline),
+          });
+        } else {
+          this.#drawSimple(this.#sheet, s);
+        }
+      }
     }
 
     this.#sprites.hideUnused((s) => {
@@ -1991,22 +2004,14 @@ interface OpeningFringeQuad {
   readonly jy: number;
 }
 
-function collectSlantedOpeningQuads(
-  opening: ShapeOpening,
-  out: OpeningFringeQuad[],
-): void {
+function normalizeOpeningOutline(opening: ShapeOpening): ShapeOpening {
   if (opening.shape === "rectangle") {
     const r = Math.min(
       opening.corner ?? 0,
       opening.width / 2,
       opening.height / 2,
     );
-    if (r <= 0.5) return;
-    // Start strictly inside the cut opening and share radial vertices between adjacent
-    // arc segments so neither the sheet nor neighboring fringe quads ever double-darken a pixel.
-    const rOut = Math.max(0, r - openingSheetInset);
-    const rIn = Math.max(0, rOut - openingFringeWidth);
-    if (rOut <= rIn) return;
+    if (r <= 0.5) return opening;
     const { x, y, width: w, height: h } = opening;
     const corners: readonly (readonly [number, number, number, number])[] = [
       [x + w - r, y + r, -Math.PI / 2, 0],
@@ -2014,56 +2019,112 @@ function collectSlantedOpeningQuads(
       [x + r, y + h - r, Math.PI / 2, Math.PI],
       [x + r, y + r, Math.PI, (3 * Math.PI) / 2],
     ];
+    const points: { readonly x: number; readonly y: number }[] = [];
     for (const [cx, cy, a0, a1] of corners) {
-      for (let i = 0; i < openingArcSteps; i++) {
-        const t0 = a0 + (i / openingArcSteps) * (a1 - a0);
-        const t1 = a0 + ((i + 1) / openingArcSteps) * (a1 - a0);
-        const c0 = Math.cos(t0);
-        const s0 = Math.sin(t0);
-        const c1 = Math.cos(t1);
-        const s1 = Math.sin(t1);
-        out.push({
-          ax: cx + c0 * rOut,
-          ay: cy + s0 * rOut,
-          bx: cx + c1 * rOut,
-          by: cy + s1 * rOut,
-          ix: cx + c0 * rIn,
-          iy: cy + s0 * rIn,
-          jx: cx + c1 * rIn,
-          jy: cy + s1 * rIn,
-        });
+      for (let i = 0; i <= openingArcSteps; i++) {
+        const t = a0 + (i / openingArcSteps) * (a1 - a0);
+        const px = cx + Math.cos(t) * r;
+        const py = cy + Math.sin(t) * r;
+        const prev = points.at(-1);
+        if (!prev || Math.hypot(px - prev.x, py - prev.y) > 1e-4) {
+          points.push({ x: px, y: py });
+        }
       }
     }
-    return;
+    while (
+      points.length > 2 &&
+      Math.hypot(
+        points[0]!.x - points.at(-1)!.x,
+        points[0]!.y - points.at(-1)!.y,
+      ) <= 1e-4
+    ) {
+      points.pop();
+    }
+    return { shape: "polygon", points };
+  }
+  const cleaned: { readonly x: number; readonly y: number }[] = [];
+  for (const pt of opening.points) {
+    const prev = cleaned.at(-1);
+    if (!prev || Math.hypot(pt.x - prev.x, pt.y - prev.y) > 1e-4) {
+      cleaned.push(pt);
+    }
+  }
+  while (
+    cleaned.length > 2 &&
+    Math.hypot(
+      cleaned[0]!.x - cleaned.at(-1)!.x,
+      cleaned[0]!.y - cleaned.at(-1)!.y,
+    ) <= 1e-4
+  ) {
+    cleaned.pop();
+  }
+  return { shape: "polygon", points: cleaned };
+}
+
+function collectSlantedOpeningQuads(
+  opening: ShapeOpening,
+  out: OpeningFringeQuad[],
+): void {
+  const normalized = normalizeOpeningOutline(opening);
+  if (normalized.shape !== "polygon") return;
+  const pts = normalized.points;
+  const n = pts.length;
+  if (n < 3) return;
+
+  // Compute one shared inward miter vertex per outline corner so the sheet cut and
+  // every neighboring fringe quad meet on identical shared vertices (no gaps, no overlap).
+  const inner: { readonly x: number; readonly y: number }[] = [];
+  for (let i = 0; i < n; i++) {
+    const prev = pts[(i - 1 + n) % n]!;
+    const curr = pts[i]!;
+    const next = pts[(i + 1) % n]!;
+    const dx1 = curr.x - prev.x;
+    const dy1 = curr.y - prev.y;
+    const len1 = Math.hypot(dx1, dy1);
+    const dx2 = next.x - curr.x;
+    const dy2 = next.y - curr.y;
+    const len2 = Math.hypot(dx2, dy2);
+    if (len1 <= 1e-4 || len2 <= 1e-4) {
+      inner.push(curr);
+      continue;
+    }
+    // Both CW openings and CCW inner islands place the hole on the right side of each edge
+    // in screen coordinates (y-down), so (-dy/len, dx/len) always points into the opening.
+    const nx1 = -dy1 / len1;
+    const ny1 = dx1 / len1;
+    const nx2 = -dy2 / len2;
+    const ny2 = dx2 / len2;
+    const bx = nx1 + nx2;
+    const by = ny1 + ny2;
+    const denom = 1 + nx1 * nx2 + ny1 * ny2;
+    const scale =
+      denom > 0.25 ? openingFringeWidth / denom : openingFringeWidth / 0.25;
+    const mx = bx * scale;
+    const my = by * scale;
+    const mLen = Math.hypot(mx, my);
+    const cap = Math.min(2 * openingFringeWidth, Math.min(len1, len2) * 0.45);
+    const k = mLen > cap && mLen > 1e-6 ? cap / mLen : 1;
+    inner.push({ x: curr.x + mx * k, y: curr.y + my * k });
   }
 
-  const pts = opening.points;
-  for (let i = 0; i < pts.length; i++) {
+  for (let i = 0; i < n; i++) {
     const a = pts[i]!;
-    const b = pts[(i + 1) % pts.length]!;
+    const b = pts[(i + 1) % n]!;
     const dx = b.x - a.x;
     const dy = b.y - a.y;
     // Skip axis-aligned segments so straight borders stay pixel-crisp.
     if (Math.abs(dx) <= 0.05 || Math.abs(dy) <= 0.05) continue;
-    const len = Math.hypot(dx, dy);
-    if (len <= 1e-4) continue;
-    // Both CW openings and CCW inner islands place the hole on the right side of the edge
-    // in screen coordinates (y-down), so (-dy/len, dx/len) always points into the hole.
-    const nx = -dy / len;
-    const ny = dx / len;
-    const ax = a.x + nx * openingSheetInset;
-    const ay = a.y + ny * openingSheetInset;
-    const bx = b.x + nx * openingSheetInset;
-    const by = b.y + ny * openingSheetInset;
+    const ia = inner[i]!;
+    const ib = inner[(i + 1) % n]!;
     out.push({
-      ax,
-      ay,
-      bx,
-      by,
-      ix: ax + nx * openingFringeWidth,
-      iy: ay + ny * openingFringeWidth,
-      jx: bx + nx * openingFringeWidth,
-      jy: by + ny * openingFringeWidth,
+      ax: a.x,
+      ay: a.y,
+      bx: b.x,
+      by: b.y,
+      ix: ia.x,
+      iy: ia.y,
+      jx: ib.x,
+      jy: ib.y,
     });
   }
 }

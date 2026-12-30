@@ -2,6 +2,7 @@ import { BuiltScene } from "@slotbench/scene";
 import { createStandInClock } from "mechanaria-engine-core/systems/clock";
 import { formatMoney } from "mechanaria-engine-core/money";
 import type { Assets } from "mechanaria-engine-core/systems/frontend/assets";
+import { mergedOpenings } from "mechanaria-win-highlight-frontend";
 import {
   loadSceneMotion,
   motionChecksum,
@@ -40,6 +41,19 @@ interface OpeningCornerCheck {
   readonly partialCount: number;
 }
 
+interface MergedOpeningCaseReport {
+  readonly name: string;
+  readonly dpr: number;
+  readonly sheetRed: number;
+  readonly openingRed: number;
+  readonly minRed: number;
+  readonly maxRed: number;
+  readonly tooDarkCount: number;
+  readonly tooBrightCount: number;
+  readonly brightGapCount: number;
+  readonly partialCount: number;
+}
+
 declare global {
   interface Window {
     pictureBudgetProof: {
@@ -50,6 +64,7 @@ declare global {
       readonly countUpDigits: (steps: number) => void;
       readonly checkPlainBoxCorners: () => PlainCornerCheck;
       readonly checkOpeningCorners: () => OpeningCornerCheck;
+      readonly checkMergedOpenings: () => readonly MergedOpeningCaseReport[];
       readonly sampleHeroPixel: () => readonly [number, number, number, number];
     };
     __decodeExtraGate?: {
@@ -911,6 +926,152 @@ async function main() {
         }
       }
       return { minRed, sheetRed, partialCount };
+    },
+    checkMergedOpenings() {
+      const gl = canvas.getContext("webgl2") ?? canvas.getContext("webgl");
+      if (!gl) throw new Error("No WebGL context.");
+      const w = canvas.width;
+      const h = canvas.height;
+      const dpr = w / 400;
+      // 3x2 grid of 56x46 cells placed inside readout (40,60..360,180)
+      const grid = Array.from({ length: 3 }, (_, reel) =>
+        Array.from({ length: 2 }, (_, row) => ({
+          x: 24 + reel * 56,
+          y: 14 + row * 46,
+          width: 56,
+          height: 46,
+        })),
+      );
+      const cases: readonly {
+        readonly name: string;
+        readonly cells: readonly (readonly [number, number])[];
+      }[] = [
+        { name: "single", cells: [[0, 0]] },
+        {
+          name: "two-row",
+          cells: [
+            [0, 0],
+            [1, 0],
+          ],
+        },
+        {
+          name: "three-row",
+          cells: [
+            [0, 0],
+            [1, 0],
+            [2, 0],
+          ],
+        },
+        {
+          name: "l-three",
+          cells: [
+            [0, 0],
+            [1, 0],
+            [1, 1],
+          ],
+        },
+      ];
+      const backing = {
+        shape: "rectangle" as const,
+        x: 0,
+        y: 0,
+        width: 240,
+        height: 120,
+        fill: "#e0e0e0",
+        opacity: 1,
+      };
+      const reports: MergedOpeningCaseReport[] = [];
+      for (const c of cases) {
+        const drawing = el.attachDrawing();
+        const openings = mergedOpenings(grid, c.cells, 10);
+        const sheet = {
+          shape: "rectangle" as const,
+          x: 0,
+          y: 0,
+          width: 240,
+          height: 120,
+          fill: "#000000",
+          opacity: 0.46,
+          openings,
+        };
+        drawing.prepare?.([backing, sheet]);
+        drawing.draw([backing, sheet]);
+        stage.draw();
+        const data = new Uint8Array(w * h * 4);
+        gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, data);
+        drawing.remove();
+        stage.draw();
+
+        const redAtPx = (px: number, py: number) =>
+          data[((h - 1 - py) * w + px) * 4]!;
+        const atCss = (cx: number, cy: number) =>
+          redAtPx(Math.round(cx * dpr), Math.round(cy * dpr));
+        // Readout is at (40, 60); (46, 66) is pure sheet, center of cell (0,0) at (92, 97) is pure opening.
+        const sheetRed = atCss(46, 66);
+        const openingRed = atCss(40 + 24 + 28, 60 + 14 + 23);
+
+        // Scan the whole backing interior (inset 2 px from backing borders).
+        const x0 = Math.ceil(42 * dpr);
+        const x1 = Math.floor(278 * dpr);
+        const y0 = Math.ceil(62 * dpr);
+        const y1 = Math.floor(178 * dpr);
+        let minRed = 255;
+        let maxRed = 0;
+        let tooDarkCount = 0;
+        let tooBrightCount = 0;
+        let brightGapCount = 0;
+        let partialCount = 0;
+        for (let py = y0; py < y1; py++) {
+          for (let px = x0; px < x1; px++) {
+            const r = redAtPx(px, py);
+            if (r < minRed) minRed = r;
+            if (r > maxRed) maxRed = r;
+            if (r < sheetRed - 3) tooDarkCount++;
+            if (r > openingRed + 3) tooBrightCount++;
+            if (r > sheetRed + 6 && r < openingRed - 6) partialCount++;
+            // Detect a bright gap between the dark sheet and the fringe: a bright pixel
+            // sandwiched between a sheet-dark neighbor and a fringe/sheet neighbor along any axis.
+            if (
+              r >= openingRed - 6 &&
+              px > x0 &&
+              px + 1 < x1 &&
+              py > y0 &&
+              py + 1 < y1
+            ) {
+              const dirs: readonly (readonly [number, number])[] = [
+                [1, 0],
+                [0, 1],
+              ];
+              let gap = false;
+              for (const [dx, dy] of dirs) {
+                const a = redAtPx(px - dx, py - dy);
+                const b = redAtPx(px + dx, py + dy);
+                if (
+                  (a <= sheetRed + 6 && b < openingRed - 6) ||
+                  (b <= sheetRed + 6 && a < openingRed - 6)
+                ) {
+                  gap = true;
+                  break;
+                }
+              }
+              if (gap) brightGapCount++;
+            }
+          }
+        }
+        reports.push({
+          name: c.name,
+          dpr,
+          sheetRed,
+          openingRed,
+          minRed,
+          maxRed,
+          tooDarkCount,
+          tooBrightCount,
+          brightGapCount,
+          partialCount,
+        });
+      }
+      return reports;
     },
     sampleHeroPixel() {
       el.show(false);

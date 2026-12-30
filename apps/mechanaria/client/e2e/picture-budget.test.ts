@@ -1225,7 +1225,7 @@ test.describe("picture budget and preload", () => {
   test("plain box rounded corners are anti-aliased at density 1 without graphics card smoothing", async ({
     browser,
   }) => {
-    for (const dpr of [1, 2]) {
+    for (const dpr of [1, 1.5, 2, 3]) {
       const ctx = await browser.newContext({
         viewport: { width: 400, height: 240 },
         deviceScaleFactor: dpr,
@@ -1256,17 +1256,27 @@ test.describe("picture budget and preload", () => {
           ).toBeGreaterThanOrEqual(12);
         }
 
-        const opening = await page.evaluate(() =>
-          window.pictureBudgetProof.checkOpeningCorners(),
+        const merged = await page.evaluate(() =>
+          window.pictureBudgetProof.checkMergedOpenings(),
         );
-        expect(
-          opening.minRed,
-          `dpr=${dpr} dark-sheet opening corner must not double-darken below sheet (${opening.sheetRed}), got min=${opening.minRed}`,
-        ).toBeGreaterThanOrEqual(opening.sheetRed - 4);
-        expect(
-          opening.partialCount,
-          `dpr=${dpr} dark-sheet opening corner must stay anti-aliased`,
-        ).toBeGreaterThanOrEqual(4);
+        for (const r of merged) {
+          expect(
+            r.tooDarkCount,
+            `${r.name} @dpr=${r.dpr}: ${r.tooDarkCount} pixels darker than sheet=${r.sheetRed} (minRed=${r.minRed})`,
+          ).toBe(0);
+          expect(
+            r.tooBrightCount,
+            `${r.name} @dpr=${r.dpr}: ${r.tooBrightCount} pixels brighter than opening=${r.openingRed} (maxRed=${r.maxRed})`,
+          ).toBe(0);
+          expect(
+            r.brightGapCount,
+            `${r.name} @dpr=${r.dpr}: ${r.brightGapCount} bright gap pixels between sheet and fringe`,
+          ).toBe(0);
+          expect(
+            r.partialCount,
+            `${r.name} @dpr=${r.dpr}: expected anti-aliased opening fringe pixels`,
+          ).toBeGreaterThanOrEqual(4);
+        }
       } finally {
         await ctx.close();
       }
