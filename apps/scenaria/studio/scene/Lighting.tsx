@@ -95,7 +95,9 @@ export function SceneNightFields({ scene, disabled, edit, preview, draft }: {
     }
   }, [disabled, bgArtworkLocked, scene.night]);
 
-  useEffect(() => () => { dragRef.current?.cleanup(); }, []);
+  useEffect(() => () => {
+    cancelDrag();
+  }, []);
 
   const activeDraft = draft && 'night' in draft ? draft.night
     : localNight && sameNight(localNight.baseNight, scene.night) ? localNight.value : undefined;
@@ -201,7 +203,10 @@ export function SceneNightFields({ scene, disabled, edit, preview, draft }: {
     <label className="wg-slide">
       <span>Day to night<output>{amountPct ? amountPct + '%' : 'Day'}</output></span>
       <input ref={sliderRef} type="range" min={0} max={100} value={amountPct} aria-label="Day to night"
-        onPointerDown={event => startDrag(event.pointerId, true)}
+        onPointerDown={event => {
+          if (event.button !== 0) return;
+          startDrag(event.pointerId, true);
+        }}
         onKeyDown={() => { cancelledGestureRef.current = false; }}
         onChange={event => applyAmountPct(Number(event.target.value))} />
     </label>
@@ -209,7 +214,10 @@ export function SceneNightFields({ scene, disabled, edit, preview, draft }: {
       <label className="wg-slide">
         <span>Keep the reels bright<output>{reelsPct}%</output></span>
         <input type="range" min={0} max={100} value={reelsPct} aria-label="Keep the reels bright"
-          onPointerDown={event => startDrag(event.pointerId, false)}
+          onPointerDown={event => {
+            if (event.button !== 0) return;
+            startDrag(event.pointerId, false);
+          }}
           onKeyDown={() => { cancelledGestureRef.current = false; }}
           onChange={event => {
             const pct = Number(event.target.value);
