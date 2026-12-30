@@ -36,6 +36,7 @@ export const MOMENT_TIMING = {
     symbolStaggerMs: 120,
     placeEffectOffsetMs: 100,
     otherStartMs: 300,
+    minDurationMs: 1500,
   },
   endTailMs: 300,
 } as const;
@@ -70,14 +71,44 @@ export interface MomentPlayEntry {
   readonly gamePickedPlace: boolean;
 }
 
+export interface MomentPlayInterval {
+  readonly startMs: number;
+  readonly endMs: number;
+}
+
 export interface MomentPlayRow {
   readonly key: string;
   readonly target: MomentTarget;
   readonly clip: Clip;
   readonly startMs: number;
   readonly endMs: number;
+  readonly intervals: readonly MomentPlayInterval[];
   readonly count: number;
   readonly gamePickedPlace: boolean;
+}
+
+export interface MomentCellQuery {
+  readonly column: number;
+  readonly row: number;
+  readonly symbolId: string;
+}
+
+export type MomentCellMode =
+  | { readonly kind: "turning" }
+  | {
+      readonly kind: "playing";
+      readonly clipId: string;
+      readonly clipName: string;
+      readonly startedAtMs: number;
+    }
+  | { readonly kind: "resting" }
+  | { readonly kind: "idle" };
+
+export interface MomentCellState {
+  readonly symbolId: string;
+  readonly mode: MomentCellMode;
+  readonly dimmed: boolean;
+  readonly framed: boolean;
 }
 
 export interface MomentMissingEntry {
@@ -105,6 +136,7 @@ export interface MomentPlan {
 
 export interface MomentPlanOptions {
   readonly playableClipIds?: ReadonlySet<string>;
+  readonly resolveTargetName?: (key: string, rawName: string) => string;
 }
 
 const RIG_BREAKING_CODES = new Set<MotionProblem["code"]>([
@@ -130,7 +162,10 @@ function sceneForDrawing(scene: BuiltScene): BuiltScene {
   return copy;
 }
 
-function blockPlace(clip: Exclude<Clip, Sequence>, place?: Place): Place | undefined {
+function blockPlace(
+  clip: Exclude<Clip, Sequence>,
+  place?: Place,
+): Place | undefined {
   if (clip.kind !== "movement") return place ?? clip.place;
   if (clip.target.kind === "element") {
     return { kind: "element", id: clip.target.id };
@@ -202,9 +237,12 @@ function targetIdKey(target: MomentTarget): string {
   return target.kind === "scene" ? "scene" : `${target.kind}:${target.id}`;
 }
 
+const WIN_EFFECT_FIRST_WORDS = new Set(["win", "wins", "sparkle", "sparkles"]);
+
 function isWinEffectName(name: string): boolean {
   const norm = normalizeMomentClipName(name);
-  return norm.startsWith("win") || norm.startsWith("sparkle");
+  const firstWord = norm.split(" ")[0] ?? "";
+  return WIN_EFFECT_FIRST_WORDS.has(firstWord);
 }
 
 function findMatchingClip(
@@ -222,6 +260,7 @@ function buildPlayRows(plays: readonly MomentPlayEntry[]): MomentPlayRow[] {
       clip: Clip;
       startMs: number;
       endMs: number;
+      intervals: MomentPlayInterval[];
       count: number;
       gamePickedPlace: boolean;
     }
@@ -234,6 +273,7 @@ function buildPlayRows(plays: readonly MomentPlayEntry[]): MomentPlayRow[] {
     if (existing) {
       existing.startMs = Math.min(existing.startMs, entry.startMs);
       existing.endMs = Math.max(existing.endMs, entryEnd);
+      existing.intervals.push({ startMs: entry.startMs, endMs: entryEnd });
       existing.count += 1;
       existing.gamePickedPlace =
         existing.gamePickedPlace || entry.gamePickedPlace;
@@ -243,6 +283,7 @@ function buildPlayRows(plays: readonly MomentPlayEntry[]): MomentPlayRow[] {
         clip: entry.clip,
         startMs: entry.startMs,
         endMs: entryEnd,
+        intervals: [{ startMs: entry.startMs, endMs: entryEnd }],
         count: 1,
         gamePickedPlace: entry.gamePickedPlace,
       });
@@ -252,6 +293,161 @@ function buildPlayRows(plays: readonly MomentPlayEntry[]): MomentPlayRow[] {
   return [...byKey.entries()]
     .map(([key, row]) => ({ key, ...row }))
     .sort((a, b) => a.startMs - b.startMs);
+}
+
+/** Whether a row in Plays should be highlighted at the given moment time. */
+export function momentRowIsLit(
+  row: MomentPlayRow,
+  elapsedMs: number,
+  isIdle: boolean,
+  done: boolean,
+  playing: boolean,
+): boolean {
+  if (done) return false;
+  if (isIdle) return playing;
+  return row.intervals.some(
+    (iv) => elapsedMs >= iv.startMs && elapsedMs < iv.endMs,
+  );
+}
+
+/**
+ * Single pure answer for what stands in one reel cell at a moment time:
+ * which symbol is shown, whether it is turning, playing a clip, resting
+ * (winning place holding the winner), or free for its idle clip, and
+ * whether it is dimmed or framed.
+ */
+export function momentCellState(
+  plan: MomentPlan,
+  elapsedMs: number,
+  cell: MomentCellQuery,
+  done = false,
+): MomentCellState {
+  const isWinMoment = plan.moment === "win" || plan.moment === "big win";
+  const isWinningPlace =
+    isWinMoment &&
+    plan.winningPlaces.some(
+      (p) => p.column === cell.column && p.row === cell.row,
+    );
+
+  if (done) {
+    return {
+      symbolId: cell.symbolId,
+      mode: { kind: "idle" },
+      dimmed: false,
+      framed: false,
+    };
+  }
+
+  const symbolId =
+    isWinningPlace && plan.winningSymbolId !== undefined
+      ? plan.winningSymbolId
+      : cell.symbolId;
+  const dimmed =
+    isWinMoment && plan.winningPlaces.length > 0 && !isWinningPlace;
+  const framed = isWinningPlace;
+
+  if (plan.moment === "spin") {
+    const stopMs = plan.reelStopMs[cell.column] ?? 0;
+    if (elapsedMs < stopMs) {
+      return {
+        symbolId: cell.symbolId,
+        mode: { kind: "turning" },
+        dimmed: false,
+        framed: false,
+      };
+    }
+  }
+
+  for (const entry of plan.plays) {
+    if (
+      entry.clip.kind === "movement" &&
+      entry.place !== undefined &&
+      entry.place.column === cell.column &&
+      entry.place.row === cell.row &&
+      elapsedMs >= entry.startMs &&
+      elapsedMs < entry.startMs + entry.lengthMs
+    ) {
+      return {
+        symbolId: entry.target.kind === "symbol" ? entry.target.id : symbolId,
+        mode: {
+          kind: "playing",
+          clipId: entry.clip.id,
+          clipName: entry.clip.name,
+          startedAtMs: entry.startMs,
+        },
+        dimmed,
+        framed,
+      };
+    }
+  }
+
+  if (isWinningPlace) {
+    return {
+      symbolId,
+      mode: { kind: "resting" },
+      dimmed,
+      framed,
+    };
+  }
+
+  return {
+    symbolId,
+    mode: { kind: "idle" },
+    dimmed,
+    framed,
+  };
+}
+
+/**
+ * Single pure answer for whether an idle clip may run at this moment time.
+ * Reel cells delegate directly to `momentCellState`; elements yield only to
+ * movement clips of the same element; scene idles yield only to that exact clip.
+ */
+export function momentIdleAllowed(
+  plan: MomentPlan,
+  elapsedMs: number,
+  subject:
+    | { readonly kind: "scene" }
+    | { readonly kind: "element"; readonly id: string }
+    | {
+        readonly kind: "symbol";
+        readonly id: string;
+        readonly position: ReelPosition;
+      },
+  clipId: string,
+  cellSymbolId?: string,
+  done = false,
+): boolean {
+  if (done || plan.moment === "idle") return true;
+  if (subject.kind === "symbol") {
+    const state = momentCellState(
+      plan,
+      elapsedMs,
+      {
+        column: subject.position.column,
+        row: subject.position.row,
+        symbolId: cellSymbolId ?? subject.id,
+      },
+      done,
+    );
+    return state.mode.kind === "idle";
+  }
+  if (subject.kind === "element") {
+    return !plan.plays.some(
+      (entry) =>
+        entry.target.kind === "element" &&
+        entry.target.id === subject.id &&
+        entry.clip.kind === "movement" &&
+        elapsedMs >= entry.startMs &&
+        elapsedMs < entry.startMs + entry.lengthMs,
+    );
+  }
+  return !plan.plays.some(
+    (entry) =>
+      entry.clip.id === clipId &&
+      elapsedMs >= entry.startMs &&
+      elapsedMs < entry.startMs + entry.lengthMs,
+  );
 }
 
 export function momentPlan(
@@ -285,7 +481,8 @@ export function momentPlan(
   }
 
   const shownElements = scene.hierarchy.elements.filter(
-    (e) => e.kind !== "reels" && e.kind !== "group" && drawnElementIds.has(e.id),
+    (e) =>
+      e.kind !== "reels" && e.kind !== "group" && drawnElementIds.has(e.id),
   );
   const elementById = new Map(shownElements.map((e) => [e.id, e]));
 
@@ -325,7 +522,8 @@ export function momentPlan(
 
   // Index playable clips by subject.
   const playableIds = motion
-    ? (options?.playableClipIds ?? collectPlayableClipIds(scene, motion, layout))
+    ? (options?.playableClipIds ??
+      collectPlayableClipIds(scene, motion, layout))
     : new Set<string>();
 
   const allClips = motion?.clips ?? [];
@@ -385,20 +583,37 @@ export function momentPlan(
     }
   }
 
+  const displayNameFor = (
+    kind: "element" | "symbol",
+    id: string,
+    rawName: string,
+  ): string =>
+    options?.resolveTargetName?.(`${kind}:${id}`, rawName) ?? rawName;
+
   const plays: MomentPlayEntry[] = [];
   const missing: MomentMissingEntry[] = [];
   let foundSequence: Sequence | undefined;
 
-  const targetForSubject = (subj: ReturnType<typeof clipSubject>): MomentTarget | undefined => {
+  const targetForSubject = (
+    subj: ReturnType<typeof clipSubject>,
+  ): MomentTarget | undefined => {
     if (subj.kind === "scene") return { kind: "scene" };
     if (subj.kind === "element") {
       const el = elementById.get(subj.id);
       if (!el) return undefined;
-      return { kind: "element", id: el.id, name: el.name };
+      return {
+        kind: "element",
+        id: el.id,
+        name: displayNameFor("element", el.id, el.name),
+      };
     }
     const sym = symbolById.get(subj.id);
     if (!sym) return undefined;
-    return { kind: "symbol", id: sym.id, name: sym.name };
+    return {
+      kind: "symbol",
+      id: sym.id,
+      name: displayNameFor("symbol", sym.id, sym.name),
+    };
   };
 
   if (moment === "idle") {
@@ -408,7 +623,7 @@ export function momentPlan(
       const target: MomentTarget = {
         kind: "element",
         id: el.id,
-        name: el.name,
+        name: displayNameFor("element", el.id, el.name),
       };
       if (idleClip) {
         plays.push({
@@ -430,7 +645,9 @@ export function momentPlan(
 
     for (const sym of shownSymbols) {
       const symClips = playableBySubject.get(`symbol:${sym.id}`) ?? [];
-      const idleClip = findMatchingClip(symClips, (c) => isIdleClipName(c.name));
+      const idleClip = findMatchingClip(symClips, (c) =>
+        isIdleClipName(c.name),
+      );
       const target: MomentTarget = {
         kind: "symbol",
         id: sym.id,
@@ -487,7 +704,7 @@ export function momentPlan(
         const target: MomentTarget = {
           kind: "symbol",
           id: sym.id,
-          name: sym.name,
+          name: displayNameFor("symbol", sym.id, sym.name),
         };
         if (landClip) {
           landClipBySymbol.set(sym.id, landClip);
@@ -516,7 +733,7 @@ export function momentPlan(
           target: {
             kind: "symbol",
             id: sym.id,
-            name: sym.name,
+            name: displayNameFor("symbol", sym.id, sym.name),
           },
           clip: landClip,
           startMs,
@@ -538,7 +755,7 @@ export function momentPlan(
         const target: MomentTarget = {
           kind: "symbol",
           id: winSym.id,
-          name: winSym.name,
+          name: displayNameFor("symbol", winSym.id, winSym.name),
         };
         if (winClip) {
           for (let i = 0; i < winningPlaces.length; i++) {
@@ -612,7 +829,7 @@ export function momentPlan(
       const target: MomentTarget = {
         kind: "element",
         id: el.id,
-        name: el.name,
+        name: displayNameFor("element", el.id, el.name),
       };
       if (winOrCheer) {
         plays.push({
@@ -704,7 +921,7 @@ export function momentPlan(
             const target: MomentTarget = {
               kind: "symbol",
               id: winSym.id,
-              name: winSym.name,
+              name: displayNameFor("symbol", winSym.id, winSym.name),
             };
             for (let i = 0; i < winningPlaces.length; i++) {
               const place = winningPlaces[i];
@@ -741,6 +958,9 @@ export function momentPlan(
       maxEnd = Math.max(maxEnd, lastStop);
     }
     durationMs = maxEnd + MOMENT_TIMING.endTailMs;
+  }
+  if ((moment === "win" || moment === "big win") && durationMs !== undefined) {
+    durationMs = Math.max(MOMENT_TIMING.win.minDurationMs, durationMs);
   }
 
   const usesGamePickedPlace = plays.some((p) => p.gamePickedPlace);

@@ -4,8 +4,10 @@ import type { Clip, MotionDocument, Rig } from "@slotbench/motion";
 import { BuiltScene, drawScene } from "@slotbench/scene";
 import { describe, expect, it } from "vitest";
 import {
-  MOMENT_TIMING,
+  momentCellState,
+  momentIdleAllowed,
   momentPlan,
+  momentRowIsLit,
   normalizeMomentClipName,
 } from "./index.js";
 
@@ -155,9 +157,7 @@ describe("momentPlan", () => {
       ),
     ).toEqual(expect.arrayContaining([...shownSymbols]));
     expect(spinPlan.durationMs).toBe(
-      MOMENT_TIMING.spin.firstStopMs +
-        (scene.grid.columns - 1) * MOMENT_TIMING.spin.stopStaggerMs +
-        MOMENT_TIMING.endTailMs,
+      1100 + (scene.grid.columns - 1) * 280 + 300,
     );
 
     const landPlan = momentPlan(scene, motion, "landscape", "land");
@@ -261,17 +261,14 @@ describe("momentPlan", () => {
     expect(spinPlan.plays).toHaveLength(drawn.cells.length);
     for (const entry of spinPlan.plays) {
       const col = entry.place?.column ?? 0;
-      expect(entry.startMs).toBe(
-        MOMENT_TIMING.spin.firstStopMs +
-          col * MOMENT_TIMING.spin.stopStaggerMs,
-      );
+      expect(entry.startMs).toBe(1100 + col * 280);
     }
 
     const landPlan = momentPlan(scene, motion, "landscape", "land");
     expect(landPlan.missing).toHaveLength(0);
     for (const entry of landPlan.plays) {
       const col = entry.place?.column ?? 0;
-      expect(entry.startMs).toBe(col * MOMENT_TIMING.land.staggerMs);
+      expect(entry.startMs).toBe(col * 160);
     }
 
     const winPlan = momentPlan(scene, motion, "landscape", "win");
@@ -291,7 +288,7 @@ describe("momentPlan", () => {
       expect(propPlay?.clip.id).toBe("prop-win");
       expect(propPlay?.startMs).toBe(300);
     }
-    expect(winPlan.durationMs).toBe(1300 + MOMENT_TIMING.endTailMs);
+    expect(winPlan.durationMs).toBe(1600);
 
     const bigWinPlan = momentPlan(scene, motion, "landscape", "big win");
     expect(bigWinPlan.sequence?.id).toBe("seq-big-win");
@@ -397,9 +394,15 @@ describe("momentPlan", () => {
         columns: 3,
         rows: 3,
         symbols: [
-          symA.id, symB.id, symA.id,
-          symB.id, symB.id, symA.id,
-          symB.id, symA.id, symB.id,
+          symA.id,
+          symB.id,
+          symA.id,
+          symB.id,
+          symB.id,
+          symA.id,
+          symB.id,
+          symA.id,
+          symB.id,
         ],
       },
     });
@@ -420,9 +423,15 @@ describe("momentPlan", () => {
         columns: 3,
         rows: 3,
         symbols: [
-          symA.id, symB.id, symA.id,
-          symB.id, symB.id, symA.id,
-          symB.id, symA.id, symC.id,
+          symA.id,
+          symB.id,
+          symA.id,
+          symB.id,
+          symB.id,
+          symA.id,
+          symB.id,
+          symA.id,
+          symC.id,
         ],
       },
     });
@@ -445,9 +454,18 @@ describe("momentPlan", () => {
         columns: 3,
         rows: 4,
         symbols: [
-          symA, symA, symA, symA,
-          symA, symA, symA, symA,
-          symA, symA, symA, symA,
+          symA,
+          symA,
+          symA,
+          symA,
+          symA,
+          symA,
+          symA,
+          symA,
+          symA,
+          symA,
+          symA,
+          symA,
         ],
       },
     });
@@ -465,10 +483,7 @@ describe("momentPlan", () => {
         ...base.grid,
         columns: 2,
         rows: 3,
-        symbols: [
-          symA, symA, symA,
-          symA, symA, symA,
-        ],
+        symbols: [symA, symA, symA, symA, symA, symA],
       },
     });
     const twoReelPlan = momentPlan(twoReelScene, undefined, "landscape", "win");
@@ -510,15 +525,291 @@ describe("momentPlan", () => {
     expect(noReelsSpin.missing).toEqual([]);
   });
 
-  it("respects landscape and portrait layouts and builds longer missing lists", () => {
-    const scene = loadWholeGameScene();
-    const motion = makeSceneMotion(scene, []);
-    const landIdle = momentPlan(scene, motion, "landscape", "idle");
-    expect(landIdle.missing.length).toBeGreaterThan(5);
+  it("respects landscape and portrait layouts, hides portrait-hidden elements, and checks literal timing numbers", () => {
+    const base = loadWholeGameScene();
+    const elA = base.hierarchy.elements.find((e) => e.kind !== "reels");
+    expect(elA).toBeDefined();
+    if (!elA) return;
+    const symA = base.symbols?.[0]?.id;
+    expect(symA).toBeDefined();
+    if (!symA) return;
 
-    if (scene.layouts.portrait) {
-      const portIdle = momentPlan(scene, motion, "portrait", "idle");
-      expect(portIdle.hasReels).toBe(true);
-    }
+    const motion = makeSceneMotion(base, [
+      makeMovement("el-cheer", "cheer", { kind: "element", id: elA.id }, 500),
+      makeMovement("sym-land", "land", { kind: "symbol", id: symA }, 400),
+    ]);
+
+    // Check literal timing numbers (not imported from MOMENT_TIMING).
+    const spinPlan = momentPlan(base, motion, "landscape", "spin");
+    expect(spinPlan.reelStopMs.slice(0, 3)).toEqual([1100, 1380, 1660]);
+    const lastStop = spinPlan.reelStopMs[spinPlan.reelStopMs.length - 1] ?? 0;
+    const maxPlayEnd = Math.max(
+      lastStop,
+      ...spinPlan.plays.map((p) => p.startMs + p.lengthMs),
+    );
+    expect(spinPlan.durationMs).toBe(maxPlayEnd + 300);
+
+    const landPlan = momentPlan(base, motion, "landscape", "land");
+    const landMaxEnd = Math.max(
+      0,
+      ...landPlan.plays.map((p) => p.startMs + p.lengthMs),
+    );
+    expect(landPlan.durationMs).toBe(landMaxEnd + 300);
+
+    // Hide elA in Portrait only -> Landscape includes elA, Portrait excludes elA.
+    const portraitLayout = base.layouts.portrait ?? base.layouts.landscape;
+    const elPlacement = portraitLayout.placements[elA.id];
+    expect(elPlacement).toBeDefined();
+    if (!elPlacement) return;
+    const hiddenInPortrait = BuiltScene.parse({
+      ...base,
+      layouts: {
+        ...base.layouts,
+        portrait: {
+          ...portraitLayout,
+          placements: {
+            ...portraitLayout.placements,
+            [elA.id]: { ...elPlacement, visible: false },
+          },
+        },
+      },
+    });
+    const landWin = momentPlan(hiddenInPortrait, motion, "landscape", "win");
+    const portWin = momentPlan(hiddenInPortrait, motion, "portrait", "win");
+    expect(
+      landWin.plays.some(
+        (p) => p.target.kind === "element" && p.target.id === elA.id,
+      ),
+    ).toBe(true);
+    expect(
+      portWin.plays.some(
+        (p) => p.target.kind === "element" && p.target.id === elA.id,
+      ),
+    ).toBe(false);
+    expect(
+      portWin.missing.some(
+        (m) => m.target.kind === "element" && m.target.id === elA.id,
+      ),
+    ).toBe(false);
+  });
+
+  it("matches contains-big-win fallback sequence when no exact big win sequence exists", () => {
+    const scene = loadWholeGameScene();
+    const symA = scene.symbols?.[0]?.id;
+    expect(symA).toBeDefined();
+    if (!symA) return;
+    const winClip = makeMovement(
+      "sym-win",
+      "win",
+      { kind: "symbol", id: symA },
+      600,
+    );
+    const seq: Clip = {
+      kind: "sequence",
+      id: "mega-bw",
+      name: "mega big win celebration",
+      length: 2800,
+      markers: [],
+      blocks: [
+        {
+          id: "b1",
+          clipId: "sym-win",
+          start: 0,
+          length: 600,
+          place: { kind: "game" },
+        },
+      ],
+    };
+    const motion = makeSceneMotion(scene, [winClip, seq]);
+    const bigWin = momentPlan(scene, motion, "landscape", "big win");
+    expect(bigWin.sequence?.id).toBe("mega-bw");
+    expect(bigWin.durationMs).toBe(2800);
+  });
+
+  it("enforces 1500 ms minimum duration for win and big win even without clips", () => {
+    const scene = loadWholeGameScene();
+    const emptyWin = momentPlan(scene, undefined, "landscape", "win");
+    expect(emptyWin.durationMs).toBe(1500);
+
+    const emptyBigWin = momentPlan(scene, undefined, "landscape", "big win");
+    expect(emptyBigWin.durationMs).toBe(1500);
+  });
+
+  it("computes single-answer momentCellState, momentIdleAllowed, and gap-aware momentRowIsLit", () => {
+    const scene = loadWholeGameScene();
+    const symA = scene.symbols?.[0]?.id;
+    const symB = scene.symbols?.[1]?.id;
+    const elA = scene.hierarchy.elements.find((e) => e.kind !== "reels");
+    expect(symA && symB && elA).toBeTruthy();
+    if (!symA || !symB || !elA) return;
+
+    const winClip = makeMovement(
+      "sym-win",
+      "win",
+      { kind: "symbol", id: symA },
+      400,
+    );
+    const cheerClip = makeMovement(
+      "el-cheer",
+      "cheer",
+      { kind: "element", id: elA.id },
+      250,
+    );
+    const sceneIdle = makeEffect("fx-idle", "idle", { kind: "screen" }, 1000);
+    const otherFx = makeEffect("fx-coin", "coin", { kind: "screen" }, 500);
+    const bwSeq: Clip = {
+      kind: "sequence",
+      id: "bw-1",
+      name: "big win",
+      length: 2500,
+      markers: [],
+      blocks: [
+        { id: "b1", clipId: "el-cheer", start: 0, length: 250 },
+        { id: "b2", clipId: "el-cheer", start: 1800, length: 250 },
+        { id: "b3", clipId: "fx-coin", start: 200, length: 500 },
+      ],
+    };
+    const motion = makeSceneMotion(scene, [
+      winClip,
+      cheerClip,
+      sceneIdle,
+      otherFx,
+      bwSeq,
+    ]);
+
+    const winPlan = momentPlan(scene, motion, "landscape", "win");
+    const winPlace = winPlan.winningPlaces[1];
+    expect(winPlace).toBeDefined();
+    if (!winPlace) return;
+
+    // Before staggered clip at col 1 (120ms): winning place STILL shows winner, framed, not idle.
+    const before = momentCellState(
+      winPlan,
+      50,
+      { column: winPlace.column, row: winPlace.row, symbolId: symB },
+      false,
+    );
+    expect(before.symbolId).toBe(winPlan.winningSymbolId);
+    expect(before.mode.kind).toBe("resting");
+    expect(before.framed).toBe(true);
+    expect(before.dimmed).toBe(false);
+    expect(
+      momentIdleAllowed(
+        winPlan,
+        50,
+        { kind: "symbol", id: symB, position: winPlace },
+        "idle-clip",
+        symB,
+        false,
+      ),
+    ).toBe(false);
+
+    // During clip (200ms): playing.
+    const during = momentCellState(
+      winPlan,
+      200,
+      { column: winPlace.column, row: winPlace.row, symbolId: symB },
+      false,
+    );
+    expect(during.mode.kind).toBe("playing");
+
+    // After clip ends (1300ms, still before 1500ms end): STILL winner resting, NOT idle.
+    const afterClip = momentCellState(
+      winPlan,
+      1300,
+      { column: winPlace.column, row: winPlace.row, symbolId: symB },
+      false,
+    );
+    expect(afterClip.symbolId).toBe(winPlan.winningSymbolId);
+    expect(afterClip.mode.kind).toBe("resting");
+    expect(afterClip.framed).toBe(true);
+
+    // Non-winning cell is dimmed and free for idle.
+    const nonWin = momentCellState(
+      winPlan,
+      200,
+      { column: 0, row: winPlace.row === 0 ? 1 : 0, symbolId: symB },
+      false,
+    );
+    expect(nonWin.symbolId).toBe(symB);
+    expect(nonWin.dimmed).toBe(true);
+    expect(nonWin.framed).toBe(false);
+    expect(nonWin.mode.kind).toBe("idle");
+
+    // When done: back to own symbol and idle.
+    const doneState = momentCellState(
+      winPlan,
+      1600,
+      { column: winPlace.column, row: winPlace.row, symbolId: symB },
+      true,
+    );
+    expect(doneState.symbolId).toBe(symB);
+    expect(doneState.mode.kind).toBe("idle");
+    expect(doneState.framed).toBe(false);
+    expect(doneState.dimmed).toBe(false);
+
+    // Big win: unrelated scene idle stays allowed; row with two separated blocks is NOT lit in the gap (900ms).
+    const bwPlan = momentPlan(scene, motion, "landscape", "big win");
+    expect(
+      momentIdleAllowed(
+        bwPlan,
+        300,
+        { kind: "scene" },
+        "fx-idle",
+        undefined,
+        false,
+      ),
+    ).toBe(true);
+    const cheerRow = bwPlan.playRows.find((r) => r.clip.id === "el-cheer");
+    expect(cheerRow).toBeDefined();
+    if (!cheerRow) return;
+    expect(cheerRow.intervals).toEqual([
+      { startMs: 0, endMs: 250 },
+      { startMs: 1800, endMs: 2050 },
+    ]);
+    expect(momentRowIsLit(cheerRow, 100, false, false, true)).toBe(true);
+    expect(momentRowIsLit(cheerRow, 100, false, false, false)).toBe(true);
+    expect(momentRowIsLit(cheerRow, 900, false, false, true)).toBe(false);
+    expect(momentRowIsLit(cheerRow, 1900, false, false, true)).toBe(true);
+    expect(momentRowIsLit(cheerRow, 100, false, true, true)).toBe(false);
+    expect(momentRowIsLit(cheerRow, 100, true, false, true)).toBe(true);
+    expect(momentRowIsLit(cheerRow, 100, true, false, false)).toBe(false);
+  });
+
+  it("matches win effects only by first word (win, wins, sparkle, sparkles) and applies resolveTargetName", () => {
+    const scene = loadWholeGameScene();
+    const elA = scene.hierarchy.elements.find((e) => e.kind !== "reels");
+    expect(elA).toBeDefined();
+    if (!elA) return;
+
+    const motion = makeSceneMotion(scene, [
+      makeEffect("fx-win-sparkle", "win-sparkle", { kind: "screen" }, 500),
+      makeEffect("fx-sparkle-burst", "sparkle burst", { kind: "screen" }, 500),
+      makeEffect("fx-wind", "wind", { kind: "screen" }, 500),
+      makeEffect("fx-winter", "winter", { kind: "screen" }, 500),
+      makeEffect("fx-winner", "winner", { kind: "screen" }, 500),
+    ]);
+
+    const winPlan = momentPlan(scene, motion, "landscape", "win", {
+      resolveTargetName: (key, rawName) =>
+        key === `element:${elA.id}` ? `Spin button, ${rawName}` : rawName,
+    });
+    const playedIds = new Set(winPlan.plays.map((p) => p.clip.id));
+    expect(playedIds.has("fx-win-sparkle")).toBe(true);
+    expect(playedIds.has("fx-sparkle-burst")).toBe(true);
+    expect(playedIds.has("fx-wind")).toBe(false);
+    expect(playedIds.has("fx-winter")).toBe(false);
+    expect(playedIds.has("fx-winner")).toBe(false);
+
+    const idlePlan = momentPlan(scene, motion, "landscape", "idle", {
+      resolveTargetName: (key, rawName) =>
+        key === `element:${elA.id}` ? `Spin button, ${rawName}` : rawName,
+    });
+    const missingEl = idlePlan.missing.find(
+      (m) => m.target.kind === "element" && m.target.id === elA.id,
+    );
+    expect(missingEl?.target.kind === "element" && missingEl.target.name).toBe(
+      `Spin button, ${elA.name}`,
+    );
   });
 });
