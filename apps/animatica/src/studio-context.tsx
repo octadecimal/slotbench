@@ -40,6 +40,7 @@ import type {
   SoloTarget,
 } from "./live-picture.ts";
 import { OpeningScreen, type OpeningErrorKind } from "./opening-screen.tsx";
+import { cancelActivePageGesture } from "./views/scene/use-slider-gesture.ts";
 import {
   analyzeScene,
   sameSelection,
@@ -56,6 +57,7 @@ import {
   saveExamplePosition,
   sceneStore,
 } from "./storage.ts";
+import { getMotionTraceBuildCount } from "./views/scene/movement-trace.ts";
 
 export interface AnimaticaHarness {
   readonly getRenderCount: () => number;
@@ -69,6 +71,8 @@ export interface AnimaticaHarness {
   ) => Place | null;
   readonly seekSequence: (timeMs: number) => void;
   readonly getSequenceTimeMs: () => number | null;
+  readonly getMovementTimeMs: () => number | null;
+  readonly getMotionTraceBuildCount: () => number;
   readonly getDocumentJson: () => string | null;
   readonly runCommand: (command: DocumentCommand) => boolean;
   readonly reopenCount: () => number;
@@ -109,6 +113,10 @@ export interface StudioContextValue {
   readonly openEffectId: string | null;
   readonly openEffect: (clipId: string) => void;
   readonly closeEffect: () => void;
+  readonly openMovementId: string | null;
+  readonly openMovement: (clipId: string) => void;
+  readonly closeMovement: () => void;
+  readonly getMovementTimeMs: () => number | null;
   readonly pickingMode: "place" | "example" | null;
   readonly setPickingMode: (mode: "place" | "example" | null) => void;
   readonly examplePositionFor: (clipId: string) => ReelPosition;
@@ -122,6 +130,7 @@ export interface StudioContextValue {
   readonly runCommand: (command: DocumentCommand) => CommandResult;
   readonly beginGesture: (owner: string) => boolean;
   readonly hasActiveGesture: () => boolean;
+  readonly activeGestureOwner: () => string | undefined;
   readonly runGestureCommand: (
     command: DocumentCommand,
     gesture: string,
@@ -271,6 +280,7 @@ export function StudioProvider({
   const [solo, setSoloState] = useState(false);
   const [activeClipId, setActiveClipId] = useState<string | null>(null);
   const [openEffectId, setOpenEffectId] = useState<string | null>(null);
+  const [openMovementId, setOpenMovementId] = useState<string | null>(null);
   const [pickingMode, setPickingMode] = useState<"place" | "example" | null>(
     null,
   );
@@ -322,6 +332,9 @@ export function StudioProvider({
   const lastParticleCountRef = useRef(0);
   const openEffectIdRef = useRef<string | null>(null);
   openEffectIdRef.current = openEffectId;
+  const openMovementIdRef = useRef<string | null>(null);
+  openMovementIdRef.current = openMovementId;
+  const prevOpenMovementForPlayRef = useRef<string | null>(null);
   const selectionRef = useRef<SelectionTarget | null>(null);
   selectionRef.current = selection;
   const playingBeforeMomentRef = useRef<boolean | null>(null);
@@ -686,6 +699,7 @@ export function StudioProvider({
       !clipStatus.stillInLayout &&
       analysis.playableClipIds.has(openEffectId);
 
+    if (activeMoment !== null) return;
     if (canPlayOpen) {
       if (live.getActiveSoloClipId() !== openEffectId) {
         const started = live.playClip(openEffectId, {
@@ -693,20 +707,77 @@ export function StudioProvider({
           keepPaused: !playingRef.current,
         });
         if (started) {
+          activeClipIdRef.current = openEffectId;
           setActiveClipId(openEffectId);
         }
       }
     } else if (live.getActiveSoloClipId() !== null) {
       live.stopClip();
+      activeClipIdRef.current = null;
       setActiveClipId(null);
     }
-  }, [analysis, docState, liveVersion, openEffectId]);
+  }, [activeMoment, analysis, docState, liveVersion, openEffectId]);
 
-  // Single leave path for both sequence and live-effect sub-views.
+  // Single place syncing what plays from what is open and playable for a movement view.
+  useEffect(() => {
+    const prevOpen = prevOpenMovementForPlayRef.current;
+    prevOpenMovementForPlayRef.current = openMovementId;
+    const live = liveRef.current;
+    if (!live || !docState || !analysis) return;
+
+    if (openMovementId === null) {
+      if (
+        prevOpen !== null &&
+        openEffectIdRef.current === null &&
+        openSequenceIdRef.current === null
+      ) {
+        live.stopClip();
+        activeClipIdRef.current = null;
+        setActiveClipId(null);
+      }
+      return;
+    }
+
+    const clip = docState.motion?.clips.find(
+      (c) => c.id === openMovementId && c.kind === "movement",
+    );
+    const item =
+      clip && clip.kind === "movement"
+        ? analysis.itemByKey(selectionKey(clip.target))
+        : undefined;
+    const clipStatus = item?.clips.find((c) => c.clip.id === openMovementId);
+    const canPlayOpen =
+      clipStatus !== undefined &&
+      clipStatus.playable &&
+      !clipStatus.stillInLayout &&
+      analysis.playableClipIds.has(openMovementId);
+
+    if (activeMoment !== null) return;
+    if (canPlayOpen) {
+      if (live.getActiveSoloClipId() !== openMovementId) {
+        const started = live.playClip(openMovementId, {
+          loop: true,
+          keepPaused: !playingRef.current,
+        });
+        if (started) {
+          activeClipIdRef.current = openMovementId;
+          setActiveClipId(openMovementId);
+        }
+      }
+    } else if (live.getActiveSoloClipId() !== null) {
+      live.stopClip();
+      activeClipIdRef.current = null;
+      setActiveClipId(null);
+    }
+  }, [activeMoment, analysis, docState, liveVersion, openMovementId]);
+
+  // Single leave path for sequence, live-effect, and movement sub-views.
   const leaveOpenViews = useCallback(() => {
+    endMoment();
     docRef.current?.cancelGesture();
     setPickingMode(null);
     setOpenEffectId(null);
+    setOpenMovementId(null);
     setOpenSequenceId(null);
     setSelectedBlockId(null);
     setRenamingNewSequence(false);
@@ -714,7 +785,7 @@ export function StudioProvider({
     activeClipIdRef.current = null;
     liveRef.current?.stopClip();
     setActiveClipId(null);
-  }, []);
+  }, [endMoment]);
 
   const select = useCallback(
     (
@@ -726,7 +797,9 @@ export function StudioProvider({
     ) => {
       endMoment();
       const wasInView =
-        openSequenceIdRef.current !== null || openEffectIdRef.current !== null;
+        openSequenceIdRef.current !== null ||
+        openEffectIdRef.current !== null ||
+        openMovementIdRef.current !== null;
       if (wasInView) {
         leaveOpenViews();
       }
@@ -816,10 +889,20 @@ export function StudioProvider({
         leaveOpenViews();
       }
     }
+    if (openMovementId !== null) {
+      const stillExists =
+        docState?.motion?.clips.some(
+          (c) => c.id === openMovementId && c.kind === "movement",
+        ) ?? false;
+      if (!stillExists) {
+        leaveOpenViews();
+      }
+    }
   }, [
     docState?.motion?.clips,
     leaveOpenViews,
     openEffectId,
+    openMovementId,
     openSequence,
     openSequenceId,
     selectedBlockId,
@@ -840,6 +923,7 @@ export function StudioProvider({
   const rememberListScroll = useCallback((clipId: string) => {
     if (
       openEffectIdRef.current !== null ||
+      openMovementIdRef.current !== null ||
       openSequenceIdRef.current !== null ||
       typeof window === "undefined"
     ) {
@@ -921,6 +1005,49 @@ export function StudioProvider({
     setSelection({ kind: "scene" });
   }, [leaveOpenViews]);
 
+  const openMovement = useCallback(
+    (clipId: string) => {
+      const clip = docState?.motion?.clips.find(
+        (c) => c.id === clipId && c.kind === "movement",
+      );
+      if (!clip || clip.kind !== "movement") return;
+      endMoment();
+      rememberListScroll(clipId);
+      docRef.current?.cancelGesture();
+      setPickingMode(null);
+      setOpenEffectId(null);
+      setOpenSequenceId(null);
+      setSelectedBlockId(null);
+      setRenamingNewSequence(false);
+      setClipReturnTarget(null);
+      setSelection((prev) =>
+        sameSelection(prev, clip.target) ? prev : clip.target,
+      );
+      setOpenMovementId(clipId);
+      setActiveClipId(clipId);
+      syncPlaying(true);
+      if (liveRef.current) {
+        liveRef.current.playClip(clipId, { loop: true });
+      }
+      if (typeof window !== "undefined" && window.scrollY > 0) {
+        window.scrollTo({ top: 0, behavior: "auto" });
+      }
+      onSelectItem?.();
+    },
+    [
+      docState?.motion?.clips,
+      endMoment,
+      onSelectItem,
+      rememberListScroll,
+      syncPlaying,
+    ],
+  );
+
+  const closeMovement = useCallback(() => {
+    pendingListScrollRestoreRef.current = savedListScrollRef.current;
+    leaveOpenViews();
+  }, [leaveOpenViews]);
+
   const closeSequenceView = useCallback(() => {
     pendingListScrollRestoreRef.current = savedListScrollRef.current;
     leaveOpenViews();
@@ -932,8 +1059,9 @@ export function StudioProvider({
     if (
       activeMoment !== null ||
       openEffectId !== null ||
+      openMovementId !== null ||
       openSequenceId !== null ||
-      selection?.kind !== "scene"
+      selection === null
     ) {
       return;
     }
@@ -959,10 +1087,16 @@ export function StudioProvider({
           break;
         }
       }
-      if (row && typeof window !== "undefined") {
-        const rect = row.getBoundingClientRect();
-        if (rect.top < 0 || rect.bottom > window.innerHeight) {
-          row.scrollIntoView({ block: "center", behavior: "auto" });
+      if (row) {
+        const btn = row.querySelector<HTMLElement>("button.clip");
+        if (btn) {
+          btn.focus({ preventScroll: true });
+        }
+        if (typeof window !== "undefined") {
+          const rect = row.getBoundingClientRect();
+          if (rect.top < 0 || rect.bottom > window.innerHeight) {
+            row.scrollIntoView({ block: "center", behavior: "auto" });
+          }
         }
       }
     };
@@ -971,7 +1105,7 @@ export function StudioProvider({
     return () => {
       cancelAnimationFrame(raf);
     };
-  }, [activeMoment, openEffectId, openSequenceId, selection]);
+  }, [activeMoment, openEffectId, openMovementId, openSequenceId, selection]);
 
   const clearRenamingNewSequence = useCallback(() => {
     setRenamingNewSequence(false);
@@ -1011,6 +1145,7 @@ export function StudioProvider({
       const clampedTime = Math.max(0, Math.min(seq.length, currentTime));
       const nextTarget: SelectionTarget =
         targetClip.kind === "movement" ? targetClip.target : { kind: "scene" };
+      endMoment();
       docRef.current?.cancelGesture();
       setPickingMode(null);
       setOpenSequenceId(null);
@@ -1025,11 +1160,21 @@ export function StudioProvider({
       });
       setSelection(nextTarget);
       if (targetClip.kind === "effect") {
+        setOpenMovementId(null);
         setOpenEffectId(targetClip.id);
         setActiveClipId(targetClip.id);
         syncPlaying(true);
+      } else if (targetClip.kind === "movement") {
+        setOpenEffectId(null);
+        setOpenMovementId(targetClip.id);
+        setActiveClipId(targetClip.id);
+        syncPlaying(true);
+        if (liveRef.current) {
+          liveRef.current.playClip(targetClip.id, { loop: true });
+        }
       } else {
         setOpenEffectId(null);
+        setOpenMovementId(null);
         if (liveRef.current) {
           const started = liveRef.current.playClip(targetClip.id);
           setActiveClipId(started ? targetClip.id : null);
@@ -1044,7 +1189,13 @@ export function StudioProvider({
       }
       onSelectItem?.();
     },
-    [docState?.motion?.clips, onSelectItem, openSequence, syncPlaying],
+    [
+      docState?.motion?.clips,
+      endMoment,
+      onSelectItem,
+      openSequence,
+      syncPlaying,
+    ],
   );
 
   const returnFromClipToSequence = useCallback(() => {
@@ -1052,11 +1203,22 @@ export function StudioProvider({
     const target = clipReturnTarget;
     setPickingMode(null);
     setOpenEffectId(null);
+    setOpenMovementId(null);
     setClipReturnTarget(null);
     openSequenceView(target.sequenceId, {
       blockId: target.blockId,
       timeMs: target.timeMs,
     });
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(() => {
+        const focusTarget =
+          document.querySelector<HTMLElement>(".seq-panel .panel-open-clip") ??
+          document.querySelector<HTMLElement>(
+            '.seq-strip .blk[aria-pressed="true"]',
+          );
+        focusTarget?.focus({ preventScroll: true });
+      });
+    }
   }, [clipReturnTarget, openSequenceView]);
 
   const currentMomentPlan = useMemo(() => {
@@ -1141,6 +1303,7 @@ export function StudioProvider({
   const reportMomentDone = useCallback(() => {
     if (
       openEffectIdRef.current !== null ||
+      openMovementIdRef.current !== null ||
       openSequenceIdRef.current !== null ||
       activeClipIdRef.current !== null
     ) {
@@ -1154,15 +1317,15 @@ export function StudioProvider({
   useEffect(() => {
     const onCaptureEscape = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
-      if (docRef.current?.hasActiveGesture()) {
+      if (cancelActivePageGesture(true) || docRef.current?.hasActiveGesture()) {
         event.preventDefault();
         event.stopImmediatePropagation();
-        docRef.current.cancelGesture();
+        docRef.current?.cancelGesture();
       }
     };
     const onWindowBlur = () => {
-      if (docRef.current?.hasActiveGesture()) {
-        docRef.current.cancelGesture();
+      if (cancelActivePageGesture(true) || docRef.current?.hasActiveGesture()) {
+        docRef.current?.cancelGesture();
       }
     };
     window.addEventListener("keydown", onCaptureEscape, true);
@@ -1205,6 +1368,10 @@ export function StudioProvider({
         closeEffect();
         return;
       }
+      if (openMovementId !== null) {
+        closeMovement();
+        return;
+      }
       if (openSequenceId !== null) {
         closeSequenceView();
         return;
@@ -1218,9 +1385,11 @@ export function StudioProvider({
   }, [
     clipReturnTarget,
     closeEffect,
+    closeMovement,
     closeSequenceView,
     endMoment,
     openEffectId,
+    openMovementId,
     openSequenceId,
     pickingMode,
     returnFromClipToSequence,
@@ -1313,6 +1482,7 @@ export function StudioProvider({
       if (
         clipId === null &&
         openEffectIdRef.current === null &&
+        openMovementIdRef.current === null &&
         analysis &&
         !analysis.hasAnyPlayableIdle &&
         !liveCanPlayRef.current
@@ -1335,6 +1505,9 @@ export function StudioProvider({
   const runCommand = useCallback((command: DocumentCommand): CommandResult => {
     const doc = docRef.current;
     if (!doc) return { ok: false, message: "No scene is open." };
+    if (doc.hasActiveGesture()) {
+      return { ok: true, changed: false };
+    }
     return doc.run(command);
   }, []);
 
@@ -1344,6 +1517,10 @@ export function StudioProvider({
 
   const hasActiveGesture = useCallback((): boolean => {
     return docRef.current?.hasActiveGesture() ?? false;
+  }, []);
+
+  const activeGestureOwner = useCallback((): string | undefined => {
+    return docRef.current?.activeGestureOwner();
   }, []);
 
   const runGestureCommand = useCallback(
@@ -1370,6 +1547,10 @@ export function StudioProvider({
 
   const getSequenceTimeMs = useCallback((): number | null => {
     return liveRef.current?.getSequenceTimeMs() ?? null;
+  }, []);
+
+  const getMovementTimeMs = useCallback((): number | null => {
+    return liveRef.current?.getMovementTimeMs() ?? null;
   }, []);
 
   const retrySave = useCallback(async (): Promise<void> => {
@@ -1405,6 +1586,9 @@ export function StudioProvider({
         if (openEffectIdRef.current === clipId) {
           setOpenEffectId(null);
           setPickingMode(null);
+        }
+        if (openMovementIdRef.current === clipId) {
+          setOpenMovementId(null);
         }
         const toastId = showToast({
           message: `Removed ${clipName}`,
@@ -1546,6 +1730,8 @@ export function StudioProvider({
       !next.canPlay &&
       next.drawError === null &&
       activeClipIdRef.current === null &&
+      openEffectIdRef.current === null &&
+      openMovementIdRef.current === null &&
       analysisRef.current &&
       !analysisRef.current.hasAnyPlayableIdle
     ) {
@@ -1634,6 +1820,8 @@ export function StudioProvider({
         liveRef.current?.seekSequence(timeMs);
       },
       getSequenceTimeMs: () => liveRef.current?.getSequenceTimeMs() ?? null,
+      getMovementTimeMs: () => liveRef.current?.getMovementTimeMs() ?? null,
+      getMotionTraceBuildCount,
       getDocumentJson: () => {
         const doc = docRef.current;
         if (!doc) return null;
@@ -1681,6 +1869,10 @@ export function StudioProvider({
       openEffectId,
       openEffect,
       closeEffect,
+      openMovementId,
+      openMovement,
+      closeMovement,
+      getMovementTimeMs,
       pickingMode,
       setPickingMode,
       examplePositionFor,
@@ -1691,6 +1883,7 @@ export function StudioProvider({
       runCommand,
       beginGesture,
       hasActiveGesture,
+      activeGestureOwner,
       runGestureCommand,
       endGesture,
       cancelGesture,
@@ -1748,6 +1941,7 @@ export function StudioProvider({
     };
   }, [
     activeClipId,
+    activeGestureOwner,
     activeMoment,
     analysis,
     beginGesture,
@@ -1757,6 +1951,7 @@ export function StudioProvider({
     clearRenamingNewSequence,
     clipReturnTarget,
     closeEffect,
+    closeMovement,
     closeSequenceView,
     createBigWinSequence,
     createNewSequence,
@@ -1765,6 +1960,7 @@ export function StudioProvider({
     docState,
     endGesture,
     examplePositionFor,
+    getMovementTimeMs,
     getSequenceTimeMs,
     hasActiveGesture,
     lastSaveError,
@@ -1776,6 +1972,8 @@ export function StudioProvider({
     openEffect,
     openEffectId,
     openMomentClip,
+    openMovement,
+    openMovementId,
     openSequence,
     openSequenceId,
     openSequenceView,

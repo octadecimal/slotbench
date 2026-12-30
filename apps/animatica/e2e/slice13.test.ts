@@ -229,6 +229,34 @@ async function clickMoment(
     .click();
 }
 
+/** Starts a moment and pauses it inside the page, so that a slow machine can't let it end in between. */
+async function clickMomentPaused(
+  page: Page,
+  label: "Idle" | "Spin" | "Land" | "Win" | "Big win",
+) {
+  const paused = await page.evaluate(async (name) => {
+    const radio = [
+      ...document.querySelectorAll<HTMLButtonElement>(
+        '[role="radiogroup"][aria-label="Game moments"] [role="radio"]',
+      ),
+    ].find((el) => el.textContent.trim() === name);
+    if (!radio || radio.disabled) return "no such moment";
+    radio.click();
+    for (let i = 0; i < 2; i += 1) {
+      await new Promise((resolve) => {
+        const channel = new MessageChannel();
+        channel.port1.onmessage = resolve;
+        channel.port2.postMessage(null);
+      });
+    }
+    document
+      .querySelector<HTMLButtonElement>('button[aria-label="Pause everything"]')
+      ?.click();
+    return "paused";
+  }, label);
+  expect(paused, `${label} starts`).toBe("paused");
+}
+
 async function assertOneSymbolPerCell(page: Page) {
   const counts = await page.evaluate(() => {
     return window.__animatica?.getLiveStats()?.reelCellDrawnCount ?? {};
@@ -1069,8 +1097,7 @@ test.describe("Studio Slice 13: Preview a moment", () => {
     await page.getByLabel("Example", { exact: true }).selectOption("4,2");
 
     // Preview Win and seek to 500 ms (all 3 staggered win-sparkle plays at 100/220/340 are active).
-    await clickMoment(page, "Win");
-    await pauseIfPlaying(page);
+    await clickMomentPaused(page, "Win");
     await page.evaluate(() => {
       window.__animatica?.seek(500);
     });
@@ -1133,8 +1160,7 @@ test.describe("Studio Slice 13: Preview a moment", () => {
     expect(restNonWin?.brightPixels ?? 0).toBeGreaterThan(20);
 
     // Click Win and inspect ALL 15 places at 50 ms, 500 ms, and 1350 ms.
-    await clickMoment(page, "Win");
-    await pauseIfPlaying(page);
+    await clickMomentPaused(page, "Win");
 
     const winKeys = new Set(["0,1", "1,1", "2,1"]);
     for (const t of [50, 500, 1350]) {
@@ -1209,8 +1235,7 @@ test.describe("Studio Slice 13: Preview a moment", () => {
     await page.waitForSelector(".stage-canvas canvas");
 
     // Get Landscape Win guardian X at 600ms as reference.
-    await clickMoment(page, "Win");
-    await pauseIfPlaying(page);
+    await clickMomentPaused(page, "Win");
     await page.evaluate(() => {
       window.__animatica?.seek(600);
     });
@@ -1225,8 +1250,7 @@ test.describe("Studio Slice 13: Preview a moment", () => {
       .getByRole("radiogroup", { name: "Layout" })
       .getByRole("radio", { name: "Portrait" })
       .click();
-    await clickMoment(page, "Win");
-    await pauseIfPlaying(page);
+    await clickMomentPaused(page, "Win");
     await page.evaluate(() => {
       window.__animatica?.seek(600);
     });
@@ -1257,8 +1281,7 @@ test.describe("Studio Slice 13: Preview a moment", () => {
     await page.goto("/");
     await page.waitForSelector(".stage-canvas canvas");
 
-    await clickMoment(page, "Win");
-    await pauseIfPlaying(page);
+    await clickMomentPaused(page, "Win");
     await page.evaluate(() => {
       window.__animatica?.seek(100);
     });
@@ -1300,6 +1323,8 @@ test.describe("Studio Slice 13: Preview a moment", () => {
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
+    // The test drives the clock, so that Spin can't end before the layout switch.
+    await page.clock.install();
     await mountSampleStore(page);
     await page.goto("/");
     await page.waitForSelector(".stage-canvas canvas");
@@ -1312,9 +1337,10 @@ test.describe("Studio Slice 13: Preview a moment", () => {
       window.__animatica?.seekSequence(500);
     });
 
+    await page.clock.pauseAt(Date.now() + 10_000);
     await clickMoment(page, "Spin");
     await expect(page.locator(".seq-strip")).toBeVisible();
-    await page.waitForTimeout(250);
+    await page.clock.runFor(250);
     const seqTimeDuring = await page.evaluate(() =>
       window.__animatica?.getSequenceTimeMs(),
     );
@@ -1330,6 +1356,7 @@ test.describe("Studio Slice 13: Preview a moment", () => {
     const frontDuringSpin = await page.evaluate(
       () => window.__animatica?.getLiveStats()?.frontChildren ?? 0,
     );
+    await expect(page.locator(".pvnote")).toBeVisible();
     // Unrelated scene idle (fireflies = 1) stays active; big-win's coin must NOT bleed in (+0).
     expect(frontDuringSpin).toBe(frontBeforeLayout);
     expect(frontDuringSpin).toBeLessThanOrEqual(1);
@@ -1375,8 +1402,7 @@ test.describe("Studio Slice 13: Preview a moment", () => {
       await page.locator(".stage-canvas canvas").screenshot()
     ).toString("base64");
 
-    await clickMoment(page, "Spin");
-    await pauseIfPlaying(page);
+    await clickMomentPaused(page, "Spin");
 
     // 1) At t=15 ms every column 0..4 (including 4th reel col 3) has shifted ~0.24 rows DOWNWARD (never upward, never stationary).
     await page.evaluate(() => {
@@ -1469,8 +1495,7 @@ test.describe("Studio Slice 13: Preview a moment", () => {
     expect(c00).toBeDefined();
     if (!c00) return;
 
-    await clickMoment(page, "Spin");
-    await pauseIfPlaying(page);
+    await clickMomentPaused(page, "Spin");
     await page.evaluate(() => {
       window.__animatica?.seek(0);
     });
@@ -1610,8 +1635,7 @@ test.describe("Studio Slice 13: Preview a moment", () => {
     await page.goto("/");
     await page.waitForSelector(".stage-canvas canvas");
 
-    await clickMoment(page, "Big win");
-    await pauseIfPlaying(page);
+    await clickMomentPaused(page, "Big win");
     const extended = await page.evaluate(() =>
       window.__animatica?.runCommand({
         kind: "set-sequence-length",
@@ -1640,15 +1664,19 @@ test.describe("Studio Slice 13: Preview a moment", () => {
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
+    await page.clock.install();
     await mountSampleStore(page, { stripBigWin: true });
     await page.goto("/");
     await page.waitForSelector(".stage-canvas canvas");
 
+    // The clip ends by itself and focus moves one frame later, so the test drives the clock.
+    await page.clock.pauseAt(Date.now() + 10_000);
     // 1) Open Win, press Enter on Golden crown · win -> opens Golden crown with win pressed, activeSoloStartAt non-null, focus on clip button (NOT BODY).
     await clickMoment(page, "Win");
     const firstPlayRow = page.locator("#when button").first();
     await firstPlayRow.focus();
     await page.keyboard.press("Enter");
+    await page.clock.runFor(48);
     await expect(
       page
         .getByRole("complementary", { name: "Details" })
@@ -1660,10 +1688,7 @@ test.describe("Studio Slice 13: Preview a moment", () => {
       () => window.__animatica?.getLiveStats()?.activeSoloStartAt ?? null,
     );
     expect(startAt).not.toBeNull();
-    const focusAfterRow = await page.evaluate(
-      () => document.activeElement?.tagName ?? "",
-    );
-    expect(focusAfterRow).toBe("BUTTON");
+    await expect(winClipBtn).toBeFocused();
 
     // 2) Idle -> Show all N -> focus lands on the 5th missing row (NOT BODY).
     await page.keyboard.press("Escape");
@@ -1671,19 +1696,19 @@ test.describe("Studio Slice 13: Preview a moment", () => {
     const showAllBtn = page.locator("button.allm");
     await showAllBtn.focus();
     await page.keyboard.press("Enter");
-    const focusAfterShowAll = await page.evaluate(
-      () => document.activeElement?.tagName ?? "",
-    );
-    expect(focusAfterShowAll).toBe("BUTTON");
+    await page.clock.runFor(48);
+    await expect(page.locator(".clip.sug").nth(4)).toBeFocused();
 
     // 3) Show it -> focus lands on element heading (NOT BODY).
     const showItBtn = page.locator(".clip.sug").first();
     await showItBtn.focus();
     await page.keyboard.press("Enter");
-    const focusAfterShowIt = await page.evaluate(
-      () => document.activeElement?.tagName ?? "",
-    );
-    expect(focusAfterShowIt).toBe("H2");
+    await page.clock.runFor(48);
+    await expect(
+      page
+        .getByRole("complementary", { name: "Details" })
+        .getByRole("heading", { level: 2 }),
+    ).toBeFocused();
   });
 
   for (const [width, height, momentList, partTag] of [
@@ -1889,8 +1914,7 @@ test.describe("Studio Slice 13: Preview a moment", () => {
     expect(idleLit).toBe(idleTotal);
 
     // Win with 1 missing row has "No clip yet, so they stay still", dashed sug, hides marks while running, restores marks when finished.
-    await clickMoment(page, "Win");
-    await pauseIfPlaying(page);
+    await clickMomentPaused(page, "Win");
     await expect(
       page.getByRole("heading", { name: "No clip yet, so they stay still" }),
     ).toBeVisible();
@@ -1912,8 +1936,7 @@ test.describe("Studio Slice 13: Preview a moment", () => {
 
     // Big win with two separated guardian-cheer blocks (0..250, 1800..2050):
     // row is lit at 100ms, NOT lit in gap at 900ms, lit at 1900ms; and unrelated scene idle stays active at 1500ms!
-    await clickMoment(page, "Big win");
-    await pauseIfPlaying(page);
+    await clickMomentPaused(page, "Big win");
     await page.evaluate(() => {
       window.__animatica?.seek(100);
     });
@@ -2016,10 +2039,13 @@ test.describe("Studio Slice 13: Preview a moment", () => {
   test("Solo hides moment note; second click and Again restart", async ({
     page,
   }) => {
+    // Win ends by itself, so the test drives the clock.
+    await page.clock.install();
     await mountSampleStore(page);
     await page.goto("/");
     await page.waitForSelector(".stage-canvas canvas");
 
+    await page.clock.pauseAt(Date.now() + 10_000);
     await clickMoment(page, "Win");
     await page.evaluate(() => {
       window.__animatica?.seek(10_000);
@@ -2058,8 +2084,7 @@ test.describe("Studio Slice 13: Preview a moment", () => {
     await page.goto("/");
     await page.waitForSelector(".stage-canvas canvas");
     const cells = await getCellRectsOnCanvas(page);
-    await clickMoment(page, "Spin");
-    await pauseIfPlaying(page);
+    await clickMomentPaused(page, "Spin");
     await page.evaluate(() => {
       window.__animatica?.seek(0);
     });
@@ -2125,6 +2150,7 @@ test.describe("Studio Slice 13: Preview a moment", () => {
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
+    await page.clock.install();
     await mountSampleStore(page, {
       mutate: (scene, motion) => ({
         scene,
@@ -2147,6 +2173,8 @@ test.describe("Studio Slice 13: Preview a moment", () => {
     });
     const beforePng = await page.locator(".stage-canvas canvas").screenshot();
 
+    // Spin must still run at the seek below, however slow the computer is.
+    await page.clock.pauseAt(Date.now() + 10_000);
     await clickMoment(page, "Spin");
     await page
       .getByRole("radiogroup", { name: "Layout" })
@@ -2184,8 +2212,7 @@ test.describe("Studio Slice 13: Preview a moment", () => {
     expect(c21).toBeDefined();
     if (!c21) return;
 
-    await clickMoment(page, "Big win");
-    await pauseIfPlaying(page);
+    await clickMomentPaused(page, "Big win");
     await page.evaluate(() => {
       window.__animatica?.seek(600);
     });
@@ -2304,8 +2331,7 @@ test.describe("Studio Slice 13: Preview a moment", () => {
     await expect(exampleGuide).toBeVisible();
 
     // Start Win -> Example guide hidden while running.
-    await clickMoment(page, "Win");
-    await pauseIfPlaying(page);
+    await clickMomentPaused(page, "Win");
     await page.evaluate(() => {
       window.__animatica?.seek(500);
     });
@@ -2362,8 +2388,7 @@ test.describe("Studio Slice 13: Preview a moment", () => {
     });
     const baseline = await captureAll15Baseline(page, cells, gridSymbols);
 
-    await clickMoment(page, "Big win");
-    await pauseIfPlaying(page);
+    await clickMomentPaused(page, "Big win");
 
     // Before block (50 ms): winner (crown) stands at (2,1).
     await page.evaluate(() => {
@@ -2397,6 +2422,7 @@ test.describe("Studio Slice 13: Preview a moment", () => {
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     let gridSymbols: string[] = [];
+    await page.clock.install();
     await mountSampleStore(page, {
       mutate: (scene, motion) => {
         gridSymbols = [...scene.grid.symbols];
@@ -2432,8 +2458,9 @@ test.describe("Studio Slice 13: Preview a moment", () => {
     });
     const baseline = await captureAll15Baseline(page, cells, gridSymbols);
 
-    await clickMoment(page, "Land");
-    await pauseIfPlaying(page);
+    // Land ends by itself, so the clock stands still until the seeks below.
+    await page.clock.pauseAt(Date.now() + 10_000);
+    await clickMomentPaused(page, "Land");
     await page.evaluate(() => {
       window.__animatica?.seek(200);
     });
@@ -2484,10 +2511,9 @@ test.describe("Studio Slice 13: Preview a moment", () => {
       await expect(page.locator(".seq-strip")).toBeVisible();
 
       for (const label of ["Idle", "Big win"] as const) {
-        await clickMoment(page, label);
-        if (label !== "Idle") {
-          await pauseIfPlaying(page);
-        }
+        await (label === "Idle"
+          ? clickMoment(page, label)
+          : clickMomentPaused(page, label));
         const barOverflow = await page.evaluate(() => {
           const bar = document.querySelector<HTMLElement>(".moments-bar");
           return {
@@ -2541,8 +2567,7 @@ test.describe("Studio Slice 13: Preview a moment", () => {
           .click();
         await expect(page.locator(".seq-strip")).toBeVisible();
         if (startPaused) await pauseIfPlaying(page);
-        await clickMoment(page, moment);
-        if (pauseDuring) await pauseIfPlaying(page);
+        await (pauseDuring ? clickMomentPaused : clickMoment)(page, moment);
         await page.locator(".rail-row").filter({ hasText: "Pip" }).click();
         await assertPlaybackAgreement(
           page,
@@ -2575,8 +2600,7 @@ test.describe("Studio Slice 13: Preview a moment", () => {
           .click();
         await expect(page.locator(".seq-strip")).toBeVisible();
         if (startPaused) await pauseIfPlaying(page);
-        await clickMoment(page, moment);
-        if (pauseDuring) await pauseIfPlaying(page);
+        await (pauseDuring ? clickMomentPaused : clickMoment)(page, moment);
         await page.keyboard.press("Escape");
         await assertPlaybackAgreement(
           page,
@@ -2609,8 +2633,7 @@ test.describe("Studio Slice 13: Preview a moment", () => {
           .click();
         await expect(page.locator(".seq-strip")).toBeVisible();
         if (startPaused) await pauseIfPlaying(page);
-        await clickMoment(page, moment);
-        if (pauseDuring) await pauseIfPlaying(page);
+        await (pauseDuring ? clickMomentPaused : clickMoment)(page, moment);
         await page
           .getByRole("radiogroup", { name: "Game moments" })
           .getByRole("radio", { name: "This clip", exact: true })
@@ -2640,8 +2663,7 @@ test.describe("Studio Slice 13: Preview a moment", () => {
           const playBtn = page.locator('button[aria-label="Play everything"]');
           if (await playBtn.isVisible()) await playBtn.click();
         }
-        await clickMoment(page, "Idle");
-        if (pauseDuring) await pauseIfPlaying(page);
+        await (pauseDuring ? clickMomentPaused : clickMoment)(page, "Idle");
         await page.locator("#when button").first().click();
         await expect(page.locator(".pvnote")).toBeHidden();
         await assertPlaybackAgreement(
@@ -2673,9 +2695,9 @@ test.describe("Studio Slice 13: Preview a moment", () => {
         .click();
       await expect(page.locator(".seq-strip")).toBeVisible();
       if (startPaused) await pauseIfPlaying(page);
-      await clickMoment(page, "Win");
-      if (pauseDuring) {
-        await pauseIfPlaying(page);
+      if (!pauseDuring) await clickMoment(page, "Win");
+      else {
+        await clickMomentPaused(page, "Win");
         await page.getByRole("button", { name: "Play everything" }).click();
       }
       const dur = await page.evaluate(
@@ -2716,8 +2738,7 @@ test.describe("Studio Slice 13: Preview a moment", () => {
         .click();
       await expect(page.locator(".seq-strip")).toBeVisible();
       if (startPaused) await pauseIfPlaying(page);
-      await clickMoment(page, "Idle");
-      if (pauseDuring) await pauseIfPlaying(page);
+      await (pauseDuring ? clickMomentPaused : clickMoment)(page, "Idle");
       await page.evaluate(() => window.__animatica?.reopen());
       await page.waitForSelector(".stage-canvas canvas");
       await expect(page.locator(".pvnote")).toBeHidden();
@@ -2779,10 +2800,9 @@ test.describe("Studio Slice 13: Preview a moment", () => {
         ["Win", "win"],
         ["Big win", "big win"],
       ] as const) {
-        await clickMoment(page, label);
-        if (label !== "Idle") {
-          await pauseIfPlaying(page);
-        }
+        await (label === "Idle"
+          ? clickMoment(page, label)
+          : clickMomentPaused(page, label));
         const overflow = await page.evaluate(() => ({
           sw: document.documentElement.scrollWidth,
           iw: window.innerWidth,
@@ -2900,8 +2920,7 @@ test.describe("Studio Slice 13: Preview a moment", () => {
       .screenshot();
     expect(Buffer.compare(normalAt500, normalAt1200)).not.toBe(0);
 
-    await clickMoment(page, "Idle");
-    await pauseIfPlaying(page);
+    await clickMomentPaused(page, "Idle");
     await page.evaluate(() => {
       window.__animatica?.seek(500);
     });
@@ -2955,6 +2974,12 @@ test.describe("Studio Slice 13: Preview a moment", () => {
       await p1.clock.pauseAt(t1 + 10_000);
       const t2 = await p2.evaluate(() => Date.now());
       await p2.clock.pauseAt(t2 + 10_000);
+
+      // Only the scene is compared. The labels on top of it are placed by the width of
+      // their text, which can still change when the font arrives.
+      for (const p of [p1, p2]) {
+        await p.addStyleTag({ content: ".stage-hits { visibility: hidden; }" });
+      }
 
       for (const moment of ["Win", "Big win"] as const) {
         await clickMoment(p1, moment);

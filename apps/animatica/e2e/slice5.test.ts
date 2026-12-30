@@ -660,14 +660,25 @@ test.describe("Slice 5: one element and what everything costs", () => {
         };
       });
 
-    // Select Hanging lantern and play its idle clip.
+    // Select Hanging lantern and open its idle clip; prove playback started and stops on Back.
     await page.locator(".rail-row", { hasText: "Hanging lantern" }).click();
     const idleBtn = page.locator(".crow .clip", { hasText: "idle" });
     await idleBtn.click();
-    await expect(idleBtn).toHaveAttribute("aria-pressed", "true");
-    // Repeating clip stops on second click.
-    await idleBtn.click();
+    await expect(page.locator(".mov-panel")).toBeVisible();
+    await expect
+      .poll(() =>
+        page.evaluate(() => window.__animatica?.getMovementTimeMs() ?? null),
+      )
+      .not.toBeNull();
+    // Leaving via Back stops the clip.
+    await page.locator(".panel-back").click();
+    await expect(page.locator(".mov-panel")).toBeHidden();
     await expect(idleBtn).toHaveAttribute("aria-pressed", "false");
+    expect(
+      await page.evaluate(
+        () => window.__animatica?.getMovementTimeMs() ?? null,
+      ),
+    ).toBeNull();
 
     // Hold clock still at 500ms so Solo comparison cannot pass by background animation alone.
     const playBtn = page.getByRole("button", {
@@ -738,7 +749,7 @@ test.describe("Slice 5: one element and what everything costs", () => {
 
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/");
-    await page.waitForSelector(".scene-toolbar");
+    await page.waitForSelector(".scene-toolbar .view-switch");
 
     for (const width of [390, 360]) {
       await page.setViewportSize({ width, height: 844 });
@@ -1640,34 +1651,13 @@ test.describe("Slice 5: one element and what everything costs", () => {
     await page.evaluate(() => window.__animatica?.seek(2300));
     const idleAt2300 = await snapCanvas();
 
-    const armPauseOnClick = (targetBtn: ReturnType<Page["locator"]>) =>
-      targetBtn.evaluate((el) => {
-        window.__clipPressedOnClick = false;
-        window.addEventListener(
-          "click",
-          () => {
-            window.__clipPressedOnClick =
-              el.getAttribute("aria-pressed") === "true";
-            const pauseBtn = document.querySelector<HTMLButtonElement>(
-              'button[aria-label="Pause everything"]',
-            );
-            if (pauseBtn && !pauseBtn.disabled) {
-              pauseBtn.click();
-            }
-          },
-          { once: true },
-        );
-      });
-
     await page.evaluate(() => window.__animatica?.seek(2000));
     const winBtn = page.locator(".crow .clip", { hasText: "win" });
-    await armPauseOnClick(winBtn);
     await winBtn.click();
-    expect(
-      await page.evaluate(() => window.__clipPressedOnClick ?? false),
-    ).toBe(true);
-    // Pausing unpresses the row!
-    await expect(winBtn).toHaveAttribute("aria-pressed", "false");
+    await expect(page.locator(".mov-panel")).toBeVisible();
+    if ((await playBtn.getAttribute("aria-label")) === "Pause everything") {
+      await playBtn.click();
+    }
 
     await page.evaluate(() => window.__animatica?.seek(2720));
     const beforeTurnImg = await snapCanvas();
@@ -1679,31 +1669,37 @@ test.describe("Slice 5: one element and what everything costs", () => {
     const afterTurnImg = await snapCanvas();
     expect(afterTurnImg).toBe(beforeTurnImg);
 
-    // Still active before 1000ms and lets go at 1000ms (check aria-pressed in same click turn before wall-clock drift).
+    // Still active at 300ms (2300ms) and naturally returns to idle at 1005ms (3005ms) before closing.
     await page.evaluate(() => window.__animatica?.seek(2300));
-    await armPauseOnClick(winBtn);
-    await playBtn.click();
+    expect(await snapCanvas()).not.toBe(idleAt2300);
     expect(
-      await page.evaluate(() => window.__clipPressedOnClick ?? false),
-    ).toBe(true);
+      await page.evaluate(() => window.__animatica?.getMovementTimeMs()),
+    ).toBeCloseTo(300, 0);
     await page.evaluate(() => window.__animatica?.seek(3005));
+    const at3005WhileOpen = await snapCanvas();
+    await page.locator(".panel-back").click();
     await expect(winBtn).toHaveAttribute("aria-pressed", "false");
+    await page.evaluate(() => window.__animatica?.seek(3005));
+    const idleAt3005 = await snapCanvas();
+    expect(at3005WhileOpen).toBe(idleAt3005);
 
     // 2. Escape clears selection AND stops the active clip on the canvas (not just React state!).
     if ((await playBtn.getAttribute("aria-label")) === "Pause everything") {
       await playBtn.click();
     }
     await page.evaluate(() => window.__animatica?.seek(2000));
-    await armPauseOnClick(winBtn);
     await winBtn.click();
-    expect(
-      await page.evaluate(() => window.__clipPressedOnClick ?? false),
-    ).toBe(true);
+    await expect(page.locator(".mov-panel")).toBeVisible();
+    if ((await playBtn.getAttribute("aria-label")) === "Pause everything") {
+      await playBtn.click();
+    }
     await page.evaluate(() => window.__animatica?.seek(2300));
     // Prove win is genuinely playing on canvas before pressing Escape.
     const winAt2300 = await snapCanvas();
     expect(winAt2300).not.toBe(idleAt2300);
 
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".mov-panel")).toBeHidden();
     await page.keyboard.press("Escape");
     await expect(page.locator(".details")).toContainText("Nothing is selected");
     await page.evaluate(() => window.__animatica?.seek(2300));
@@ -2280,7 +2276,7 @@ test.describe("Slice 5: one element and what everything costs", () => {
       });
       await page.setViewportSize({ width: 1440, height: 844 });
       await page.goto("/");
-      await page.waitForSelector(".scene-toolbar");
+      await page.waitForSelector(".scene-toolbar .view-switch");
 
       const d0 = await sweepRange({
         minW: 240,
@@ -2645,7 +2641,7 @@ test.describe("Slice 5: one element and what everything costs", () => {
       });
       await page.setViewportSize({ width: 1440, height: 844 });
       await page.goto("/");
-      await page.waitForSelector(".scene-toolbar");
+      await page.waitForSelector(".scene-toolbar .view-switch");
 
       // Without selection across all 6 widths by resizing.
       for (const width of [1440, 1024, 800, 600, 390, 360]) {
@@ -2679,7 +2675,7 @@ test.describe("Slice 5: one element and what everything costs", () => {
     for (const width of [360, 390, 600, 800, 1024, 1440]) {
       await page.setViewportSize({ width, height: 844 });
       await page.goto("/");
-      await page.waitForSelector(".scene-toolbar");
+      await page.waitForSelector(".scene-toolbar .view-switch");
       const check = await page.evaluate((w) => {
         const bar = document.querySelector<HTMLElement>(".scene-toolbar");
         if (!bar) return { ok: false, reason: "missing bar" };
@@ -2761,7 +2757,7 @@ test.describe("Slice 5: one element and what everything costs", () => {
     for (const width of [360, 390, 600, 800, 1024, 1440]) {
       await page.setViewportSize({ width, height: 844 });
       await page.goto("/");
-      await page.waitForSelector(".scene-toolbar");
+      await page.waitForSelector(".scene-toolbar .view-switch");
       const check = await page.evaluate((w) => {
         const bar = document.querySelector<HTMLElement>(".scene-toolbar");
         if (!bar) return { ok: false, reason: "missing bar" };
@@ -3214,7 +3210,11 @@ test.describe("Slice 5: one element and what everything costs", () => {
     await page.getByRole("radio", { name: "Portrait" }).click();
     releasePic();
     await page.waitForSelector(".stage canvas");
-    await expect(cheerBtn).toBeDisabled();
+    await expect(page.locator(".panel-sub")).toContainText(
+      "Not visible in Portrait.",
+    );
+    await page.locator(".panel-back").click();
+    await expect(cheerBtn).toBeEnabled();
     await expect(cheerBtn).toHaveAttribute("aria-pressed", "false");
 
     // Returning to Landscape keeps cheer unpressed (choice was cleared).
@@ -3258,30 +3258,50 @@ test.describe("Slice 5: one element and what everything costs", () => {
     await page.locator(".rail-row", { hasText: "Golden crown" }).click();
     const crownWin = page.locator(".crow .clip", { hasText: "win" });
     await crownWin.click();
-    await expect(crownWin).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator(".mov-panel")).toBeVisible();
     await playBtn.click();
-    await expect(crownWin).toHaveAttribute("aria-pressed", "false");
     await page.evaluate(() => window.__animatica?.seek(200));
-    // Clicking paused crown win restarts it instead of stopping it!
+    const crownAt200 = await page.evaluate(() => {
+      const c = document.querySelector<HTMLCanvasElement>(".stage canvas");
+      return {
+        shot: c ? c.toDataURL() : "",
+        time: window.__animatica?.getMovementTimeMs() ?? null,
+      };
+    });
+    expect(crownAt200.time).toBeGreaterThan(0);
+    await page.locator(".panel-back").click();
+    await expect(crownWin).toHaveAttribute("aria-pressed", "false");
+    await page.evaluate(() => window.__animatica?.seek(500));
+    // Opening paused crown win restarts at the current clock (local time ~0) and plays!
     await crownWin.click();
-    await expect(crownWin).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator(".mov-panel")).toBeVisible();
     await expect(playBtn).toHaveAttribute("aria-label", "Pause everything");
+    const crownRestartedStart = await page.evaluate(
+      () => window.__animatica?.getLiveStats()?.activeSoloStartAt ?? -1,
+    );
+    expect(crownRestartedStart).toBeGreaterThanOrEqual(500);
 
-    // Repeating clip (lantern idle): pause while active -> click restarts; click again while playing -> stops.
+    // Repeating clip (lantern idle): pause -> seek -> Back -> open again -> restarts & plays.
     await page.locator(".rail-row", { hasText: "Hanging lantern" }).click();
     const lanternIdle = page.locator(".crow .clip", { hasText: "idle" });
     await lanternIdle.click();
-    await expect(lanternIdle).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator(".mov-panel")).toBeVisible();
     await playBtn.click();
+    await page.locator(".panel-back").click();
     await expect(lanternIdle).toHaveAttribute("aria-pressed", "false");
+    await page.evaluate(() => window.__animatica?.seek(900));
     await lanternIdle.click();
-    await expect(lanternIdle).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator(".mov-panel")).toBeVisible();
     await expect(playBtn).toHaveAttribute("aria-label", "Pause everything");
-    // Second click while playing stops the repeating clip.
-    await lanternIdle.click();
+    expect(
+      await page.evaluate(
+        () => window.__animatica?.getLiveStats()?.activeSoloStartAt ?? -1,
+      ),
+    ).toBeGreaterThanOrEqual(900);
+    await page.locator(".panel-back").click();
     await expect(lanternIdle).toHaveAttribute("aria-pressed", "false");
 
-    // 2. Pocket Lines: cherry win (non-repeating, no idle in game): pause at 200ms -> click restarts and Play stays enabled.
+    // 2. Pocket Lines: cherry win (non-repeating, no idle in game): pause at 200ms -> reopen restarts and Play stays enabled.
     await mountMockStore(page, {
       ...pocket,
       clientSize,
@@ -3293,7 +3313,7 @@ test.describe("Slice 5: one element and what everything costs", () => {
     const cherryWin = page.locator(".crow .clip", { hasText: "win" });
     await page.evaluate(() => window.__animatica?.seek(0));
     await cherryWin.click();
-    await expect(cherryWin).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator(".mov-panel")).toBeVisible();
     await page.evaluate(() => {
       const p = document.querySelector<HTMLButtonElement>(
         'button[aria-label="Pause everything"]',
@@ -3301,11 +3321,18 @@ test.describe("Slice 5: one element and what everything costs", () => {
       if (p && !p.disabled) p.click();
       window.__animatica?.seek(200);
     });
+    await page.locator(".panel-back").click();
     await expect(cherryWin).toHaveAttribute("aria-pressed", "false");
+    await page.evaluate(() => window.__animatica?.seek(600));
     await cherryWin.click();
-    await expect(cherryWin).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator(".mov-panel")).toBeVisible();
     await expect(playBtn).toBeEnabled();
     await expect(playBtn).toHaveAttribute("aria-label", "Pause everything");
+    expect(
+      await page.evaluate(
+        () => window.__animatica?.getLiveStats()?.activeSoloStartAt ?? -1,
+      ),
+    ).toBeGreaterThanOrEqual(600);
   });
 
   test("A.3: closing clip menu by clicking non-focusable area returns focus to More button; focusable click keeps focus", async ({

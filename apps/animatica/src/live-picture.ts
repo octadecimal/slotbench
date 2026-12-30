@@ -170,6 +170,7 @@ export interface LivePictureController {
   seek(timeMs: number): void;
   seekSequence(timeMs: number): void;
   getSequenceTimeMs(): number | null;
+  getMovementTimeMs(): number | null;
   resize(): void;
   getStats(): LivePictureStats;
   resetStats(): void;
@@ -524,7 +525,23 @@ export function loopStartFor(
   };
 }
 
-/** Single progress calculation (ms) for pausing/freezing any open sequence, effect, or movement clip. */
+/** Full repeat round (ms) of a solo clip, including the 0.5 s pause where applicable. */
+export function soloRoundMs(clip: Clip): number {
+  if (clip.kind === "sequence") {
+    return clip.length + SOLO_LOOP_PAUSE_MS;
+  }
+  if (clip.kind === "movement") {
+    const full = clip.length + clip.hold;
+    if (clip.loop && clip.loop.start < Math.min(clip.loop.end, full)) {
+      return Math.min(clip.loop.end, full);
+    }
+    return full + SOLO_LOOP_PAUSE_MS;
+  }
+  const end = clipEnd(clip);
+  return Number.isFinite(end) ? end + SOLO_LOOP_PAUSE_MS : Infinity;
+}
+
+/** Single progress calculation (ms) for pausing/freezing/timing any open sequence, effect, or movement clip. */
 export function soloProgressMs(
   solo: {
     readonly clip: Clip;
@@ -535,8 +552,22 @@ export function soloProgressMs(
   clockMs: number,
 ): number {
   if (solo.clip.kind === "sequence") {
-    const period = solo.clip.length + SOLO_LOOP_PAUSE_MS;
-    return Math.max(0, clockMs - solo.startAt) % period;
+    return Math.max(0, clockMs - solo.startAt) % soloRoundMs(solo.clip);
+  }
+  if (solo.clip.kind === "movement") {
+    const mov = solo.clip;
+    const fullTime = mov.length + mov.hold;
+    if (mov.loop && mov.loop.start < Math.min(mov.loop.end, fullTime)) {
+      const elapsed = Math.max(0, clockMs - solo.startAt);
+      const end = Math.min(mov.loop.end, fullTime);
+      if (elapsed < end) return elapsed;
+      return mov.loop.start + ((elapsed - end) % (end - mov.loop.start));
+    }
+    if (solo.loop && Number.isFinite(fullTime)) {
+      const timing = loopStartFor(solo.originAt, fullTime, clockMs);
+      return Math.max(0, clockMs - timing.startAt);
+    }
+    return Math.min(fullTime, Math.max(0, clockMs - solo.startAt));
   }
   const dur = clipEnd(solo.clip);
   if (solo.loop && Number.isFinite(dur)) {
@@ -544,6 +575,14 @@ export function soloProgressMs(
     return Math.max(0, clockMs - timing.startAt);
   }
   return Math.max(0, clockMs - solo.startAt);
+}
+
+/** Evaluates whether a saved progressMs still fits the clip as it is now; otherwise starts at 0. */
+export function effectiveSavedProgressMs(
+  clip: Clip,
+  savedProgressMs: number,
+): number {
+  return savedProgressMs < soloRoundMs(clip) ? savedProgressMs : 0;
 }
 
 /** Restores startAt, originAt, endAt, and cycleEnded from a single saved progressMs for any clip kind. */
@@ -567,7 +606,7 @@ export function restoreSoloTiming(
   } else {
     const dur = clipEnd(solo.clip);
     solo.endAt = Number.isFinite(dur) ? startAt + dur : Infinity;
-    solo.cycleEnded = false;
+    solo.cycleEnded = Number.isFinite(dur) && progressMs >= dur;
   }
 }
 
@@ -613,6 +652,13 @@ export async function createLivePicture(
   let savedSoloBeforeMoment:
     | {
         readonly wasPlaying: boolean;
+        readonly progressMs: number;
+      }
+    | undefined;
+  let pausedSoloAnchor:
+    | {
+        readonly clipId: string;
+        readonly clockMs: number;
         readonly progressMs: number;
       }
     | undefined;
@@ -1824,13 +1870,14 @@ export async function createLivePicture(
           false,
         );
       }
-      if (
-        (!momentActive &&
-          activeSoloClip &&
-          activeSoloClip.targetKey === idleEntryTargetKey(entry)) ||
-        momentDisallowed ||
-        cellOccupied
-      ) {
+      const soloBlockingTarget =
+        !momentActive &&
+        activeSoloClip !== undefined &&
+        activeSoloClip.targetKey === idleEntryTargetKey(entry) &&
+        (activeSoloClip.clip.kind !== "movement" ||
+          !Number.isFinite(activeSoloClip.endAt) ||
+          timeMs < activeSoloClip.endAt);
+      if (soloBlockingTarget || momentDisallowed || cellOccupied) {
         if (entry.activeId !== undefined) {
           player.stop(entry.activeId);
           entry.activeId = undefined;
@@ -2119,19 +2166,32 @@ export async function createLivePicture(
           : { originAt: prev.originAt, startAt: prev.startAt };
         const restartAt = loopTiming.startAt;
         const restartEndAt = Number.isFinite(dur) ? restartAt + dur : Infinity;
+        const cycleEnded =
+          prev.clip.kind === "sequence"
+            ? clockMs - restartAt >= prev.clip.length
+            : Number.isFinite(restartEndAt) && clockMs >= restartEndAt;
         const activeIds = playSoloIds(
           prev.clip,
           restartAt,
           prefersReducedMotion(),
         );
         if (activeIds.length > 0) {
+          if (
+            cycleEnded &&
+            (prev.clip.kind === "movement" || prev.clip.kind === "sequence")
+          ) {
+            for (const id of activeIds) {
+              player.stop(id);
+            }
+            activeIds.length = 0;
+          }
           activeSoloClip = {
             ...prev,
             originAt: loopTiming.originAt,
             startAt: restartAt,
             endAt: restartEndAt,
             activeIds,
-            cycleEnded: false,
+            cycleEnded,
           };
         } else {
           emitStatus();
@@ -2158,14 +2218,52 @@ export async function createLivePicture(
     syncIdlesAt(clockMs);
   }
 
-  function settleOpenEase() {
-    if (player && openEaseTargets.length > 0) {
+  function settleOpenEase(incomingClip?: Clip, shouldEase?: boolean) {
+    if (!player || openEaseTargets.length === 0) {
+      if (!shouldEase) clearOpenEaseState();
+      return;
+    }
+    if (!shouldEase || !incomingClip) {
       const lastIndex = openEaseTargets.length - 1;
       for (const [i, item] of openEaseTargets.entries()) {
         player.cut(item.target, clockMs, item.position, i === lastIndex);
       }
+      clearOpenEaseState();
+      return;
     }
-    clearOpenEaseState();
+    const incomingSymbolByCell = new Map<string, string>();
+    for (const item of clipEaseTargets(incomingClip)) {
+      if (item.target.kind === "symbol" && item.position !== undefined) {
+        incomingSymbolByCell.set(
+          `${item.position.column.toString()},${item.position.row.toString()}`,
+          item.target.id,
+        );
+      }
+    }
+    if (incomingSymbolByCell.size === 0) return;
+    const toCut: typeof openEaseTargets = [];
+    const remaining: typeof openEaseTargets = [];
+    for (const item of openEaseTargets) {
+      if (item.target.kind === "symbol" && item.position !== undefined) {
+        const cellKey = `${item.position.column.toString()},${item.position.row.toString()}`;
+        const incomingSym = incomingSymbolByCell.get(cellKey);
+        if (incomingSym !== undefined && incomingSym !== item.target.id) {
+          toCut.push(item);
+          easingOccupiedCells.delete(cellKey);
+          continue;
+        }
+      }
+      remaining.push(item);
+    }
+    const lastIndex = toCut.length - 1;
+    for (const [i, item] of toCut.entries()) {
+      player.cut(item.target, clockMs, item.position, i === lastIndex);
+    }
+    openEaseTargets.length = 0;
+    openEaseTargets.push(...remaining);
+    if (openEaseTargets.length === 0) {
+      openEaseUntil = undefined;
+    }
   }
 
   function resetMomentVisuals() {
@@ -2649,7 +2747,7 @@ export async function createLivePicture(
 
     const reduced = prefersReducedMotion();
     const shouldEase = !reduced && playing && !contextLost;
-    settleOpenEase();
+    settleOpenEase(clip, shouldEase);
 
     const prevSolo = activeSoloClip;
     activeSoloClip = undefined;
@@ -2876,7 +2974,7 @@ export async function createLivePicture(
         }
       }
     } else if (activeSoloClip?.clip.kind === "sequence" && player) {
-      const period = activeSoloClip.clip.length + 500;
+      const period = soloRoundMs(activeSoloClip.clip);
       const elapsed = clockMs - activeSoloClip.startAt;
       if (elapsed >= period) {
         const cycles = Math.floor(elapsed / period);
@@ -2909,6 +3007,47 @@ export async function createLivePicture(
             true,
             timing.originAt,
           );
+        } else if (
+          activeSoloClip.clip.kind === "movement" &&
+          Number.isFinite(activeSoloClip.endAt) &&
+          clockMs >= activeSoloClip.endAt
+        ) {
+          if (!activeSoloClip.cycleEnded) {
+            activeSoloClip.cycleEnded = true;
+            const cutTargets = clipEaseTargets(activeSoloClip.clip);
+            if (player) {
+              for (const id of activeSoloClip.activeIds) {
+                player.stop(id);
+              }
+              for (const item of cutTargets) {
+                player.cut(item.target, clockMs, item.position, false);
+              }
+            }
+            if (openEaseTargets.length > 0 && cutTargets.length > 0) {
+              const cutKeys = new Set(
+                cutTargets.map(
+                  (item) => `${item.target.kind}:${item.target.id}`,
+                ),
+              );
+              const remaining = openEaseTargets.filter(
+                (item) => !cutKeys.has(`${item.target.kind}:${item.target.id}`),
+              );
+              openEaseTargets.length = 0;
+              openEaseTargets.push(...remaining);
+              if (openEaseTargets.length === 0) {
+                openEaseUntil = undefined;
+              }
+            }
+            activeSoloClip.activeIds.length = 0;
+            forgetAt(clockMs);
+          } else if (
+            recordDuration &&
+            openEaseUntil === undefined &&
+            easingOccupiedCells.size === 0 &&
+            !idleSchedule.some((e) => e.activeId !== undefined)
+          ) {
+            return;
+          }
         }
       } else if (
         Number.isFinite(activeSoloClip.endAt) &&
@@ -3122,8 +3261,20 @@ export async function createLivePicture(
       if (destroyed || playing === nextPlaying) return;
       playing = nextPlaying;
       if (playing) {
+        pausedSoloAnchor = undefined;
         scheduleNext();
       } else {
+        if (
+          activeMomentState === undefined &&
+          activeSoloClip &&
+          activeSoloClip.clip.kind === "movement"
+        ) {
+          pausedSoloAnchor = {
+            clipId: activeSoloClip.clip.id,
+            clockMs,
+            progressMs: soloProgressMs(activeSoloClip, clockMs),
+          };
+        }
         stopLoop();
       }
     },
@@ -3177,8 +3328,20 @@ export async function createLivePicture(
           const saved = savedSoloBeforeMoment;
           savedSoloBeforeMoment = undefined;
           if (saved && activeSoloClip) {
-            restoreSoloTiming(activeSoloClip, saved.progressMs, clockMs);
+            const effective = effectiveSavedProgressMs(
+              activeSoloClip.clip,
+              saved.progressMs,
+            );
+            restoreSoloTiming(activeSoloClip, effective, clockMs);
             playing = saved.wasPlaying;
+            pausedSoloAnchor =
+              !saved.wasPlaying && activeSoloClip.clip.kind === "movement"
+                ? {
+                    clipId: activeSoloClip.clip.id,
+                    clockMs,
+                    progressMs: saved.progressMs,
+                  }
+                : undefined;
           }
           if (player && currentMotion && currentPlayableClipIds.size > 0) {
             const nextPreview = buildPreviewMotion(
@@ -3215,10 +3378,19 @@ export async function createLivePicture(
         activeMomentState = undefined;
         resetMomentVisuals();
       } else if (activeSoloClip) {
+        const preservedProgress =
+          !playing &&
+          activeSoloClip.clip.kind === "movement" &&
+          pausedSoloAnchor !== undefined &&
+          pausedSoloAnchor.clipId === activeSoloClip.clip.id &&
+          pausedSoloAnchor.clockMs === clockMs
+            ? pausedSoloAnchor.progressMs
+            : soloProgressMs(activeSoloClip, clockMs);
         savedSoloBeforeMoment = {
           wasPlaying: playing,
-          progressMs: soloProgressMs(activeSoloClip, clockMs),
+          progressMs: preservedProgress,
         };
+        pausedSoloAnchor = undefined;
         if (player) {
           for (const id of activeSoloClip.activeIds) {
             player.stop(id);
@@ -3275,6 +3447,7 @@ export async function createLivePicture(
     playClip(clipId, playOptions) {
       if (destroyed || !player || !previewMotion) return false;
       savedSoloBeforeMoment = undefined;
+      pausedSoloAnchor = undefined;
       const clip = previewMotion.clips.find((c) => c.id === clipId);
       if (!clip) return false;
       if (!startSoloClipOnPlayer(clip, clockMs, playOptions?.loop ?? false)) {
@@ -3292,6 +3465,7 @@ export async function createLivePicture(
     mountSequence(clipId, timeMs, shouldPlay) {
       if (destroyed || !player || !previewMotion) return false;
       savedSoloBeforeMoment = undefined;
+      pausedSoloAnchor = undefined;
       const clip = previewMotion.clips.find(
         (c) => c.id === clipId && c.kind === "sequence",
       );
@@ -3313,6 +3487,7 @@ export async function createLivePicture(
     stopClip() {
       if (destroyed || !activeSoloClip) return;
       savedSoloBeforeMoment = undefined;
+      pausedSoloAnchor = undefined;
       clearActiveSoloClip(true, true);
       syncIdlesAt(clockMs);
       requestDraw();
@@ -3367,25 +3542,67 @@ export async function createLivePicture(
             if (!updated || isClipCertainlyStill(nextPreview, updated)) {
               activeSoloClip = undefined;
               savedSoloBeforeMoment = undefined;
+              pausedSoloAnchor = undefined;
               soloRemoved = true;
             } else {
+              const oldClip = activeSoloClip.clip;
               const oldDur =
-                activeSoloClip.clip.kind === "sequence"
-                  ? Infinity
-                  : clipEnd(activeSoloClip.clip);
+                oldClip.kind === "sequence" ? Infinity : clipEnd(oldClip);
               const isSequence = updated.kind === "sequence";
               const dur = isSequence ? Infinity : clipEnd(updated);
-              if (activeSoloClip.loop && dur !== oldDur) {
-                activeSoloClip.originAt = loopStartFor(
-                  activeSoloClip.originAt,
-                  oldDur,
-                  clockMs,
-                ).startAt;
+              const activePausedAnchor =
+                activeMomentState === undefined &&
+                !playing &&
+                updated.kind === "movement" &&
+                pausedSoloAnchor !== undefined &&
+                pausedSoloAnchor.clipId === updated.id &&
+                pausedSoloAnchor.clockMs === clockMs
+                  ? pausedSoloAnchor
+                  : undefined;
+              if (
+                activeMomentState === undefined &&
+                activeSoloClip.loop &&
+                oldClip.kind === "movement" &&
+                updated.kind === "movement"
+              ) {
+                const timingChanged =
+                  oldClip.length !== updated.length ||
+                  oldClip.hold !== updated.hold ||
+                  oldClip.loop?.start !== updated.loop?.start ||
+                  oldClip.loop?.end !== updated.loop?.end;
+                if (timingChanged) {
+                  const baseProgress = activePausedAnchor
+                    ? activePausedAnchor.progressMs
+                    : soloProgressMs(activeSoloClip, clockMs);
+                  activeSoloClip.clip = updated;
+                  restoreSoloTiming(
+                    activeSoloClip,
+                    effectiveSavedProgressMs(updated, baseProgress),
+                    clockMs,
+                  );
+                } else {
+                  activeSoloClip.clip = updated;
+                  activeSoloClip.endAt = Number.isFinite(dur)
+                    ? activeSoloClip.startAt + dur
+                    : Infinity;
+                }
+              } else {
+                if (
+                  activeMomentState === undefined &&
+                  activeSoloClip.loop &&
+                  dur !== oldDur
+                ) {
+                  activeSoloClip.originAt = loopStartFor(
+                    activeSoloClip.originAt,
+                    oldDur,
+                    clockMs,
+                  ).startAt;
+                }
+                activeSoloClip.clip = updated;
+                activeSoloClip.endAt = Number.isFinite(dur)
+                  ? activeSoloClip.startAt + dur
+                  : Infinity;
               }
-              activeSoloClip.clip = updated;
-              activeSoloClip.endAt = Number.isFinite(dur)
-                ? activeSoloClip.startAt + dur
-                : Infinity;
             }
           }
           idleSchedule = buildIdleSchedule(nextPreview, currentPlayableIdleIds);
@@ -3466,6 +3683,20 @@ export async function createLivePicture(
           syncIdlesAt(clockMs);
         }
       }
+      if (
+        activeMomentState === undefined &&
+        !playing &&
+        activeSoloClip &&
+        activeSoloClip.clip.kind === "movement"
+      ) {
+        pausedSoloAnchor = {
+          clipId: activeSoloClip.clip.id,
+          clockMs,
+          progressMs: soloProgressMs(activeSoloClip, clockMs),
+        };
+      } else {
+        pausedSoloAnchor = undefined;
+      }
       renderNow(false);
       if (hadOpenEase) emitStatus();
     },
@@ -3493,9 +3724,26 @@ export async function createLivePicture(
       if (activeMomentState !== undefined && savedSoloBeforeMoment) {
         return savedSoloBeforeMoment.progressMs;
       }
-      const period = activeSoloClip.clip.length + 500;
+      const period = soloRoundMs(activeSoloClip.clip);
       const elapsed = Math.max(0, clockMs - activeSoloClip.startAt);
       return elapsed % period;
+    },
+
+    getMovementTimeMs() {
+      if (!activeSoloClip || activeSoloClip.clip.kind !== "movement") {
+        return null;
+      }
+      const fullTime = activeSoloClip.clip.length + activeSoloClip.clip.hold;
+      if (activeMomentState !== undefined && savedSoloBeforeMoment) {
+        return Math.min(
+          fullTime,
+          effectiveSavedProgressMs(
+            activeSoloClip.clip,
+            savedSoloBeforeMoment.progressMs,
+          ),
+        );
+      }
+      return Math.min(fullTime, soloProgressMs(activeSoloClip, clockMs));
     },
 
     resize: resizeToContainer,
