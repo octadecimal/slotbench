@@ -288,6 +288,7 @@ export function createStageMotion(
   const availableTextures = new Set<string>(textures.keys());
   const players = new Map<string, ScenePlayer>();
   let alphaWarmFilter: AlphaFilter | undefined;
+  let warmedMotionPaths = false;
 
   for (const [sceneId, scene] of Object.entries(scenes)) {
     const motion = scene.motion?.document;
@@ -1065,6 +1066,72 @@ export function createStageMotion(
       for (const entry of players.values()) {
         for (const tex of entry.player.prepareGlows(filters)) {
           textures.add(tex);
+        }
+      }
+      if (!warmedMotionPaths) {
+        warmedMotionPaths = true;
+        // Dry-run symbol rigs, particles, sequences, and frames on a detached container so
+        // the first real win does not pay first-use motion JIT or drawing setup costs.
+        for (const entry of players.values()) {
+          if (entry.motion.clips.length === 0) continue;
+          const scratchRoot = new Container();
+          const scratchRest = new Container();
+          scratchRoot.addChild(scratchRest);
+          const scratchScene: MotionScene = {
+            layout: entry.scene.document,
+            pictures: entry.motionScene.pictures,
+            shownPictures: entry.motionScene.shownPictures,
+            view: entry.motionScene.view,
+            front: () => scratchRoot,
+            artwork: () => undefined,
+            rig: (rig) =>
+              hasRigPartTextures(rig, entry.motionScene.pictures)
+                ? {
+                    parent: scratchRoot,
+                    rest: scratchRest,
+                    layers: [
+                      {
+                        kind: "artwork",
+                        transform: { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 },
+                        opacity: 1,
+                        tint: "#ffffff",
+                      },
+                    ],
+                  }
+                : undefined,
+          };
+          const scratchPlayer = playMotion(scratchScene, entry.motion);
+          try {
+            let played = 0;
+            for (const clip of entry.motion.clips) {
+              const subject = clipSubject(clip);
+              const target = subject.kind === "scene" ? undefined : subject;
+              const position =
+                subject.kind === "symbol"
+                  ? {
+                      column: played % Math.max(1, entry.scene.grid.columns),
+                      row: 0,
+                    }
+                  : clip.kind === "effect" || clip.kind === "frames"
+                    ? { column: 0, row: 0 }
+                    : undefined;
+              const id = scratchPlayer.play(clip.name, 0, {
+                ...(target && { target }),
+                ...(position && { position }),
+              });
+              if (id !== undefined) played += 1;
+            }
+            if (played > 0) {
+              for (let step = 0; step < 24; step += 1) {
+                scratchPlayer.draw(step * 35);
+              }
+              scratchPlayer.forget(1000);
+              scratchPlayer.clear();
+            }
+          } finally {
+            scratchPlayer.destroy();
+            scratchRoot.destroy({ children: true });
+          }
         }
       }
       return { textures: [...textures], filters };

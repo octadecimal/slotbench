@@ -1527,4 +1527,49 @@ describe("BoxLayer", () => {
       layer.destroy();
     }
   });
+
+  it("scales running-light ring geometry uniformly without recomputing ring samples per scale step", () => {
+    const layer = new BoxLayer(() => {});
+    try {
+      const makeLight = (
+        scale: number,
+      ): Extract<Shape, { shape: "rectangle" }> => {
+        const w = 100 * scale;
+        const h = 120 * scale;
+        const r = 12 * scale;
+        const per = roundedRectPerimeter(w, h, r);
+        return {
+          shape: "rectangle",
+          x: 50 - w / 2,
+          y: 60 - h / 2,
+          width: w,
+          height: h,
+          corner: r,
+          line: "#ffffff",
+          lineWidth: 3.2 * scale,
+          dash: [per * 0.13, per * 0.87],
+          dashOffset: -per * 0.2,
+          opacity: 0.95,
+          blend: "add",
+          shadow: { color: "#ffd34d", opacity: 1, blur: 12 * scale },
+        };
+      };
+      const prepared = layer.prepare([makeLight(1)]);
+      expect(prepared).toHaveLength(1);
+      layer.draw([makeLight(1)]);
+      const mesh = layer.container.children.find(
+        (c): c is Mesh => c instanceof Mesh,
+      )!;
+      const basePositions = Array.from(mesh.geometry.positions);
+      expect(mesh.scale.x).toBeCloseTo(100, 4);
+      expect(mesh.scale.y).toBeCloseTo(100, 4);
+
+      layer.draw([makeLight(1.05)]);
+      expect(mesh.scale.x).toBeCloseTo(105, 4);
+      expect(mesh.scale.y).toBeCloseTo(105, 4);
+      expect(Array.from(mesh.geometry.positions)).toEqual(basePositions);
+    } finally {
+      layer.destroy();
+    }
+  });
 });

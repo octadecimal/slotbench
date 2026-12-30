@@ -274,8 +274,9 @@ export class BoxLayer {
   }
 
   /**
-   * Prebuilds cached stamp, running-light, and sheen textures for `shapes` without
-   * making anything visible. Returns every prepared texture so the stage can upload it.
+   * Prebuilds cached stamp, running-light, reveal-ring, and sheen textures/geometry
+   * for `shapes` without making anything visible. Returns every prepared texture so
+   * the stage can upload it.
    */
   prepare(shapes: readonly Shape[]): readonly Texture[] {
     if (this.#destroyed) return [];
@@ -283,6 +284,17 @@ export class BoxLayer {
     for (const shape of shapes) {
       if (shape.shape === "stamp") {
         prepared.add(this.#getStampTexture(shape));
+        const rev = shape.reveal;
+        if (rev && rev.kind !== "corner") {
+          const outset = Math.max(0, -shape.bounds.x - rev.width / 2);
+          this.#getRevealRing(
+            rev.width,
+            rev.height,
+            rev.corner,
+            rev.inset,
+            outset,
+          );
+        }
         continue;
       }
       if (
@@ -294,6 +306,18 @@ export class BoxLayer {
       ) {
         const tex = this.#getLightTexture(shape);
         if (tex) prepared.add(tex);
+        if (shape.width > 0 && shape.height > 0) {
+          const r = Math.min(
+            shape.corner ?? 0,
+            shape.width / 2,
+            shape.height / 2,
+          );
+          const halfStrip = Math.max(
+            0.5,
+            (shape.lineWidth ?? 1) * 0.5 + shape.shadow.blur * 1.25,
+          );
+          this.#getLightStripBase(shape.width, shape.height, r, halfStrip);
+        }
         continue;
       }
       if (
@@ -418,6 +442,43 @@ export class BoxLayer {
     return texture;
   }
 
+  #getRevealRing(
+    width: number,
+    height: number,
+    corner: number,
+    inset: number,
+    outset: number,
+  ): RingSamples {
+    const ringKey = `${width}:${height}:${corner}:${inset}:${outset}`;
+    let ring = this.#revealRings.get(ringKey);
+    if (!ring) {
+      if (this.#revealRings.size >= 16) this.#revealRings.clear();
+      ring = buildRingSamples(width, height, corner, inset, outset);
+      this.#revealRings.set(ringKey, ring);
+    }
+    return ring;
+  }
+
+  #getLightStripBase(
+    w: number,
+    h: number,
+    r: number,
+    halfStrip: number,
+  ): RingSamples {
+    const aspect = h / w;
+    const rNorm = r / w;
+    const halfNorm = halfStrip / w;
+    // Normalize by width so uniform box arrival/leave scaling hits the prebuilt ring cache.
+    const stripKey = `${aspect.toFixed(6)}:${rNorm.toFixed(6)}:${halfNorm.toFixed(6)}`;
+    let base = this.#lightStripBases.get(stripKey);
+    if (!base) {
+      if (this.#lightStripBases.size >= 16) this.#lightStripBases.clear();
+      base = buildRingSamples(1, aspect, rNorm, halfNorm, halfNorm);
+      this.#lightStripBases.set(stripKey, base);
+    }
+    return base;
+  }
+
   #drawRevealMesh(
     stamp: Extract<Shape, { shape: "stamp" }>,
     wantedZ: number,
@@ -428,19 +489,13 @@ export class BoxLayer {
     }
     const texture = this.#getStampTexture(stamp);
     const outset = Math.max(0, -stamp.bounds.x - rev.width / 2);
-    const ringKey = `${rev.width}:${rev.height}:${rev.corner}:${rev.inset}:${outset}`;
-    let ring = this.#revealRings.get(ringKey);
-    if (!ring) {
-      if (this.#revealRings.size >= 8) this.#revealRings.clear();
-      ring = buildRingSamples(
-        rev.width,
-        rev.height,
-        rev.corner,
-        rev.inset,
-        outset,
-      );
-      this.#revealRings.set(ringKey, ring);
-    }
+    const ring = this.#getRevealRing(
+      rev.width,
+      rev.height,
+      rev.corner,
+      rev.inset,
+      outset,
+    );
 
     let added = false;
     const { item: mesh, created } = this.#revealMeshes.take(() => {
@@ -961,6 +1016,7 @@ export class BoxLayer {
     if (!texture) return false;
     const w = shape.width;
     const h = shape.height;
+    if (w <= 0 || h <= 0) return false;
     const r = Math.min(shape.corner ?? 0, w / 2, h / 2);
     const per = roundedRectPerimeter(w, h, r);
     const onLen = shape.dash?.[0] ?? 0;
@@ -971,13 +1027,7 @@ export class BoxLayer {
     const totalLen = Math.min(per, onLen + 2 * endPad);
     const totalRatio = totalLen / per;
     const padBefore = (totalLen - onLen) * 0.5;
-    const stripKey = `${w}:${h}:${r}:${halfStrip}`;
-    let base = this.#lightStripBases.get(stripKey);
-    if (!base) {
-      if (this.#lightStripBases.size >= 8) this.#lightStripBases.clear();
-      base = buildRingSamples(w, h, r, halfStrip, halfStrip);
-      this.#lightStripBases.set(stripKey, base);
-    }
+    const base = this.#getLightStripBase(w, h, r, halfStrip);
 
     const span = Math.min(
       ringSegments,
@@ -1060,6 +1110,7 @@ export class BoxLayer {
     mesh.geometry.getBuffer("aPosition").update();
     mesh.geometry.getBuffer("aUV").update();
     mesh.position.set(shape.x + w / 2, shape.y + h / 2);
+    mesh.scale.set(w, w);
     mesh.alpha = shape.opacity ?? 1;
     mesh.visible = true;
     if (mesh.parent !== this.container) {

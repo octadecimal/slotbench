@@ -107,6 +107,20 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
             out: 1,
             lineDim: 1,
           }),
+          // Include one mid-reveal sample so BoxLayer.prepare() precomputes reveal ring geometry too.
+          ...boxShapes({
+            kind,
+            color,
+            cell,
+            reel: 0,
+            now: 150,
+            startedAt: 0,
+            winStart: 0,
+            strength: 1,
+            sizeFactor: 1,
+            out: 1,
+            lineDim: 1,
+          }),
         );
       }
       if (prepShapes.length > 0) drawing?.prepare?.(prepShapes);
