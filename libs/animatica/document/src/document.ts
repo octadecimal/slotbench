@@ -956,7 +956,12 @@ function createDocumentFromOpened(
       syncFitted: modifiesRigs,
       previousMotion: current.motion,
       ...(nextMotion !== undefined
-        ? { checksum: checksumForMotion(nextMotion) ?? UNKNOWN_CHECKSUM }
+        ? {
+            checksum:
+              gestureOwner !== undefined
+                ? UNKNOWN_CHECKSUM
+                : (checksumForMotion(nextMotion) ?? UNKNOWN_CHECKSUM),
+          }
         : {}),
     });
     const nextSnapshot: Snapshot = {

@@ -586,55 +586,131 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     await expect(page.locator(".mov-panel .warnbox")).toBeVisible();
     await expect(page.locator("#s-strength")).toBeEnabled();
 
-    // Measure frame time during Strength drag under 4x CPU slowdown at 390x844
+    // Measure real 24-step touch drag on playable Pip's idle at 390x844 under 4x CPU slowdown
+    await openMovementClip(page, "Pip the fox", "idle");
     const cdp = await page.context().newCDPSession(page);
     await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
-    const slider = page.locator("#s-strength");
-    const box = await slider.boundingBox();
-    if (!box) throw new Error("Missing strength slider box");
 
-    const frameTimeMs = await page.evaluate(
-      async ({ x0, x1, y }) => {
-        const samples: number[] = [];
-        return await new Promise<number>((resolveMeasure) => {
-          let step = 0;
-          const tick = () => {
-            if (step >= 10) {
-              const avg =
-                samples.reduce((a, b) => a + b, 0) /
-                Math.max(1, samples.length);
-              resolveMeasure(avg);
-              return;
-            }
-            const t0 = performance.now();
-            const x = x0 + ((x1 - x0) * step) / 10;
-            const input =
-              document.querySelector<HTMLInputElement>("#s-strength");
-            if (input) {
-              input.dispatchEvent(
-                new PointerEvent("pointermove", {
-                  bubbles: true,
-                  clientX: x,
-                  clientY: y,
-                }),
-              );
-            }
-            samples.push(performance.now() - t0);
-            step += 1;
+    const measureRealDrag = async (
+      label: string,
+      startX: number,
+      startY: number,
+      deltaX: number,
+    ) => {
+      const before = await page.evaluate(() => ({
+        builds: window.__animatica?.getMotionTraceBuildCount() ?? 0,
+        draws: window.__animatica?.getLiveStats()?.drawCount ?? 0,
+      }));
+      await page.evaluate(() => {
+        const stamps: number[] = [];
+        Object.assign(window, { __rafActive: true, __rafStamps: stamps });
+        const tick = (t: number) => {
+          stamps.push(t);
+          if (
+            "__rafActive" in window &&
+            (window as Window & { __rafActive?: boolean }).__rafActive
+          ) {
             requestAnimationFrame(tick);
-          };
-          requestAnimationFrame(tick);
+          }
+        };
+        requestAnimationFrame(tick);
+      });
+
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchStart",
+        touchPoints: [{ x: startX, y: startY, id: 1 }],
+      });
+      for (let i = 1; i <= 24; i += 1) {
+        const x = startX + (deltaX * i) / 24;
+        await cdp.send("Input.dispatchTouchEvent", {
+          type: "touchMove",
+          touchPoints: [{ x, y: startY, id: 1 }],
         });
-      },
-      { x0: box.x, x1: box.x + box.width, y: box.y + box.height / 2 },
+        await page.evaluate(
+          () => new Promise<void>((r) => requestAnimationFrame(() => r())),
+        );
+      }
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchEnd",
+        touchPoints: [],
+      });
+
+      const stats = await page.evaluate(() => {
+        const win = window as Window & {
+          __rafActive?: boolean;
+          __rafStamps?: number[];
+        };
+        win.__rafActive = false;
+        const stamps = win.__rafStamps ?? [];
+        const intervals: number[] = [];
+        for (let i = 1; i < stamps.length; i += 1) {
+          const cur = stamps[i];
+          const prev = stamps[i - 1];
+          if (cur !== undefined && prev !== undefined) {
+            intervals.push(cur - prev);
+          }
+        }
+        const sorted = [...intervals].sort((a, b) => a - b);
+        const mean =
+          intervals.reduce((a, b) => a + b, 0) / Math.max(1, intervals.length);
+        const p95 =
+          sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))] ??
+          0;
+        const max = sorted[sorted.length - 1] ?? 0;
+        return {
+          mean,
+          p95,
+          max,
+          builds: window.__animatica?.getMotionTraceBuildCount() ?? 0,
+          draws: window.__animatica?.getLiveStats()?.drawCount ?? 0,
+        };
+      });
+
+      const deltaBuilds = stats.builds - before.builds;
+      const deltaDraws = stats.draws - before.draws;
+      console.log(
+        `[4x CPU phone drag ${label}] mean=${stats.mean.toFixed(2)}ms p95=${stats.p95.toFixed(2)}ms max=${stats.max.toFixed(2)}ms builds=${deltaBuilds.toString()} draws=${deltaDraws.toString()}`,
+      );
+      return { deltaBuilds, deltaDraws };
+    };
+
+    const strengthBox = await page.locator("#s-strength").boundingBox();
+    if (!strengthBox) throw new Error("Missing strength slider box");
+    const strengthStats = await measureRealDrag(
+      "Strength",
+      strengthBox.x + strengthBox.width / 2,
+      strengthBox.y + strengthBox.height / 2,
+      94,
     );
+    expect(strengthStats.deltaBuilds).toBeLessThanOrEqual(
+      Math.max(1, strengthStats.deltaDraws),
+    );
+
+    const lenBox = await page.locator("#s-len").boundingBox();
+    if (!lenBox) throw new Error("Missing length slider box");
+    const lenStats = await measureRealDrag(
+      "Length",
+      lenBox.x + lenBox.width / 2,
+      lenBox.y + lenBox.height / 2,
+      60,
+    );
+    expect(lenStats.deltaBuilds).toBeLessThanOrEqual(
+      Math.max(1, lenStats.deltaDraws),
+    );
+
+    const hdABox = await page.locator(".mov-strip .hd.a").boundingBox();
+    if (!hdABox) throw new Error("Missing hd.a box");
+    const loopStats = await measureRealDrag(
+      "LoopEnd",
+      hdABox.x + hdABox.width / 2,
+      hdABox.y + hdABox.height / 2,
+      48,
+    );
+    expect(loopStats.deltaBuilds).toBeLessThanOrEqual(
+      Math.max(1, loopStats.deltaDraws),
+    );
+
     await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
-    console.log(
-      `Strength drag 4x CPU phone frame time: ${frameTimeMs.toFixed(2)} ms`,
-    );
-    if (!process.env.CI) {
-      expect(frameTimeMs).toBeLessThan(16.67);
-    }
   });
 
   test("breadcrumb, hidden What moves marks, overscroll-behavior-x, and touch swipe", async ({

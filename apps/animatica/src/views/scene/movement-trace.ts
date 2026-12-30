@@ -304,11 +304,88 @@ function clampY(y: number): number {
   return Math.max(2, Math.min(TRACE_HEIGHT - 2, y));
 }
 
+let traceBuildCount = 0;
+
+export function getMotionTraceBuildCount(): number {
+  return traceBuildCount;
+}
+
+interface PeakCacheEntry {
+  readonly clipId: string;
+  readonly length: number;
+  readonly hold: number;
+  readonly easing: Movement["easing"];
+  readonly whole: Movement["whole"];
+  readonly bones: Movement["bones"];
+  readonly rig: Rig | undefined;
+  readonly channelKey: string;
+  readonly peak: number;
+}
+
+const peakCache = new Map<string, PeakCacheEntry>();
+
+function cachedChannelPeak(
+  clip: Movement,
+  channel: TraceChannel,
+  rig: Rig | undefined,
+  sampleCount: number,
+  fullTimeMs: number,
+  keyTimes: readonly number[],
+  pictureHeightPx: number,
+): number {
+  const channelKey =
+    channel.kind === "whole" ? "whole" : `bone:${channel.boneId}`;
+  const cacheKey = `${clip.id}:${channelKey}:${sampleCount.toString()}`;
+  const hit = peakCache.get(cacheKey);
+  if (
+    hit &&
+    hit.length === clip.length &&
+    hit.hold === clip.hold &&
+    hit.easing === clip.easing &&
+    hit.whole === clip.whole &&
+    hit.bones === clip.bones &&
+    hit.rig === rig
+  ) {
+    return hit.peak;
+  }
+  const maxStrengthClip: Movement = { ...clip, strength: 1.8, loop: undefined };
+  const maxProbe = makeProbeDocument(maxStrengthClip, channel, rig);
+  const maxTimes = collectSampleTimes(
+    sampleCount,
+    fullTimeMs,
+    fullTimeMs,
+    keyTimes,
+  );
+  const maxValues = sampleChannelSeries(
+    maxProbe,
+    channel,
+    maxTimes,
+    pictureHeightPx,
+  );
+  let peak = 0;
+  for (const v of maxValues) {
+    if (Math.abs(v) > peak) peak = Math.abs(v);
+  }
+  peakCache.set(cacheKey, {
+    clipId: clip.id,
+    length: clip.length,
+    hold: clip.hold,
+    easing: clip.easing,
+    whole: clip.whole,
+    bones: clip.bones,
+    rig,
+    channelKey,
+    peak,
+  });
+  return peak;
+}
+
 export function buildMotionTrace(
   clip: Movement,
   rig: Rig | undefined,
   displayDurationMs: number,
 ): MotionTraceResult {
+  traceBuildCount += 1;
   const fullTimeMs = clip.length + clip.hold;
   const totalMs = Math.max(1, displayDurationMs, fullTimeMs);
   const pictureHeightPx =
@@ -320,29 +397,20 @@ export function buildMotionTrace(
 
   // Evaluate without loop wrapping so the trace draws the clip's own timeline [0, length + hold].
   const unlooped: Movement = { ...clip, loop: undefined };
-  const maxStrengthClip: Movement = { ...unlooped, strength: 1.8 };
 
   let thickPoints = "";
   if (thick) {
-    const maxProbe = makeProbeDocument(maxStrengthClip, thick, rig);
     const clipProbe = makeProbeDocument(unlooped, thick, rig);
     const keyTimes = channelKeyTimesMs(unlooped, thick);
-    const maxTimes = collectSampleTimes(
+    const peak = cachedChannelPeak(
+      clip,
+      thick,
+      rig,
       THICK_SAMPLES,
       fullTimeMs,
-      fullTimeMs,
       keyTimes,
-    );
-    const maxValues = sampleChannelSeries(
-      maxProbe,
-      thick,
-      maxTimes,
       pictureHeightPx,
     );
-    let peak = 0;
-    for (const v of maxValues) {
-      if (Math.abs(v) > peak) peak = Math.abs(v);
-    }
     const scale = peak > 1e-6 ? THICK_HALF_SPAN / peak : 0;
 
     const times = collectSampleTimes(THICK_SAMPLES, fullTimeMs, totalMs, [
@@ -395,25 +463,17 @@ export function buildMotionTrace(
 
   let thinPoints = "";
   if (thin) {
-    const maxProbe = makeProbeDocument(maxStrengthClip, thin, rig);
     const clipProbe = makeProbeDocument(unlooped, thin, rig);
     const keyTimes = channelKeyTimesMs(unlooped, thin);
-    const maxTimes = collectSampleTimes(
+    const peak = cachedChannelPeak(
+      clip,
+      thin,
+      rig,
       THIN_SAMPLES,
       fullTimeMs,
-      fullTimeMs,
       keyTimes,
-    );
-    const maxValues = sampleChannelSeries(
-      maxProbe,
-      thin,
-      maxTimes,
       pictureHeightPx,
     );
-    let peak = 0;
-    for (const v of maxValues) {
-      if (Math.abs(v) > peak) peak = Math.abs(v);
-    }
     const scale = peak > 1e-6 ? THIN_HALF_SPAN / peak : 0;
     const times = collectSampleTimes(
       THIN_SAMPLES,

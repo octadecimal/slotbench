@@ -1078,10 +1078,10 @@ function replaceMovementAt(
   if (sameJson(existing, updated)) {
     return { ok: true, changed: false, motion: current };
   }
-  const next: MotionDocument = MotionDocument.parse({
+  const next: MotionDocument = {
     ...base,
     clips: base.clips.map((c, idx) => (idx === index ? updated : c)),
-  });
+  };
   return { ok: true, changed: true, motion: next };
 }
 
@@ -1158,9 +1158,9 @@ function replaceSequenceAt(
   if (sameJson(existing, updated)) {
     return { ok: true, changed: false, motion: current };
   }
-  const next: MotionDocument = MotionDocument.parse({
+  const next: MotionDocument = {
     ...base,
     clips: base.clips.map((c, idx) => (idx === index ? updated : c)),
-  });
+  };
   return { ok: true, changed: true, motion: next };
 }

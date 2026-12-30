@@ -47,6 +47,7 @@ import {
   saveExamplePosition,
   sceneStore,
 } from "./storage.ts";
+import { getMotionTraceBuildCount } from "./views/scene/movement-trace.ts";
 
 export interface AnimaticaHarness {
   readonly getRenderCount: () => number;
@@ -60,6 +61,7 @@ export interface AnimaticaHarness {
   ) => Place | null;
   readonly seekSequence: (timeMs: number) => void;
   readonly getSequenceTimeMs: () => number | null;
+  readonly getMotionTraceBuildCount: () => number;
   readonly runCommand: (command: DocumentCommand) => boolean;
   readonly reopenCount: () => number;
   readonly reopen: () => Promise<void>;
@@ -422,10 +424,28 @@ export function StudioProvider({
 
   const docState = phase.kind === "ready" ? phase.state : null;
 
-  const analysis = useMemo(
-    () => (docState ? analyzeScene(docState, layout) : null),
-    [docState, layout],
-  );
+  const analysisCacheRef = useRef<{
+    layout: LayoutName;
+    analysis: SceneAnalysis | null;
+  }>({ layout: "landscape", analysis: null });
+
+  const analysis = useMemo(() => {
+    if (!docState) {
+      analysisCacheRef.current = { layout, analysis: null };
+      return null;
+    }
+    const isGesture = docRef.current?.hasActiveGesture() ?? false;
+    if (
+      isGesture &&
+      analysisCacheRef.current.analysis !== null &&
+      analysisCacheRef.current.layout === layout
+    ) {
+      return analysisCacheRef.current.analysis;
+    }
+    const next = analyzeScene(docState, layout);
+    analysisCacheRef.current = { layout, analysis: next };
+    return next;
+  }, [docState, layout]);
   analysisRef.current = analysis;
   activeClipIdRef.current = activeClipId;
 
@@ -1561,6 +1581,7 @@ export function StudioProvider({
         liveRef.current?.seekSequence(timeMs);
       },
       getSequenceTimeMs: () => liveRef.current?.getSequenceTimeMs() ?? null,
+      getMotionTraceBuildCount,
       runCommand: (command) => {
         const doc = docRef.current;
         if (!doc) return false;
