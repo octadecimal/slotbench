@@ -487,35 +487,26 @@ export function startPageRounds({
     }
   };
 
-  let lastLayoutKey = "";
-  const layoutKey = (): string => {
-    const vw = Math.max(
-      1,
-      win?.innerWidth || page.documentElement.clientWidth || 1,
-    );
-    const vh = Math.max(
-      1,
-      win?.innerHeight || page.documentElement.clientHeight || 1,
-    );
-    const insets = readSafeInsets(page);
+  let lastBgSig = "";
+  let pendingDrawChecks = 3;
+  const bgSignature = (): string => {
     const bg = backgroundRef ? stage.corners(backgroundRef) : undefined;
-    const bgSig =
-      bg?.[0] && bg[2]
-        ? `${Math.round(bg[0].x)},${Math.round(bg[0].y)},${Math.round(bg[2].x)},${Math.round(bg[2].y)}`
-        : "";
-    return `${vw}x${vh}:${insets.top},${insets.right},${insets.bottom},${insets.left}:${bgSig}`;
+    return bg?.[0] && bg[2]
+      ? `${Math.round(bg[0].x)},${Math.round(bg[0].y)},${Math.round(bg[2].x)},${Math.round(bg[2].y)}`
+      : "";
   };
 
   layout();
-  lastLayoutKey = layoutKey();
+  lastBgSig = bgSignature();
 
   const onResize = () => {
-    // Recompute after the stage processes its own resize frame.
+    // Recompute now and re-check across the next few stage draws once the new scene box settles.
+    pendingDrawChecks = 3;
     layout();
-    lastLayoutKey = layoutKey();
+    lastBgSig = bgSignature();
     win?.requestAnimationFrame(() => {
       layout();
-      lastLayoutKey = layoutKey();
+      lastBgSig = bgSignature();
     });
   };
   const wake = () => {
@@ -531,7 +522,7 @@ export function startPageRounds({
     typeof MutationObserver === "function"
       ? new MutationObserver(() => {
           layout();
-          lastLayoutKey = layoutKey();
+          lastBgSig = bgSignature();
         })
       : undefined;
   styleObserver?.observe(page.documentElement, {
@@ -548,8 +539,9 @@ export function startPageRounds({
   return {
     show() {
       bar.classList.remove("ds-rounds-entering");
+      pendingDrawChecks = 3;
       layout();
-      lastLayoutKey = layoutKey();
+      lastBgSig = bgSignature();
     },
     setBlocked(next: boolean) {
       isBlocked = next;
@@ -557,9 +549,13 @@ export function startPageRounds({
     },
     layout,
     onStageDraw() {
-      const next = layoutKey();
-      if (next !== lastLayoutKey) {
-        lastLayoutKey = next;
+      if (pendingDrawChecks === 0) return;
+      const next = bgSignature();
+      if (next === "") return;
+      pendingDrawChecks -= 1;
+      if (next !== lastBgSig) {
+        lastBgSig = next;
+        pendingDrawChecks = 0;
         layout();
       }
     },

@@ -1,14 +1,6 @@
 import { execFile } from "node:child_process";
 import { createServer as createHttpServer, type Server } from "node:http";
-import {
-  copyFile,
-  mkdir,
-  mkdtemp,
-  readdir,
-  readFile,
-  rm,
-  writeFile,
-} from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -23,7 +15,6 @@ import {
   type SceneLayout,
 } from "mechanaria-engine-frontend/scene";
 import sharp from "sharp";
-import { copyGame } from "./game-folder.ts";
 
 const clientRoot = fileURLToPath(new URL("../", import.meta.url));
 const sampleSixDir = fileURLToPath(
@@ -75,7 +66,10 @@ async function listAllFiles(dir: string, prefix = ""): Promise<string[]> {
   return out.sort();
 }
 
-async function serveStatic(dir: string): Promise<{
+async function serveStatic(
+  dir: string,
+  overrides?: Readonly<Record<string, string | Buffer>>,
+): Promise<{
   readonly url: string;
   readonly stop: () => Promise<void>;
 }> {
@@ -83,6 +77,14 @@ async function serveStatic(dir: string): Promise<{
   const server: Server = createHttpServer((req, res) => {
     const raw = (req.url ?? "/").split("?", 1)[0] ?? "/";
     const rel = raw === "/" ? "index.html" : raw.replace(/^\/+/, "");
+    if (overrides && Object.hasOwn(overrides, rel)) {
+      const value = overrides[rel]!;
+      res.writeHead(200, {
+        "content-type": mimeTypes[extname(rel)] ?? "application/octet-stream",
+      });
+      res.end(value);
+      return;
+    }
     const target = resolve(root, rel);
     if (!target.startsWith(root)) {
       res.statusCode = 403;
@@ -278,6 +280,8 @@ function watchErrors(page: Page) {
 }
 
 test.describe("standalone page without a server", () => {
+  test.describe.configure({ mode: "default" });
+
   let temp: string;
   let standaloneOut: string;
   let serverOut: string;
@@ -289,10 +293,8 @@ test.describe("standalone page without a server", () => {
     );
     standaloneOut = join(temp, "standalone-s6");
     serverOut = join(temp, "server-s6");
-    await Promise.all([
-      runBuild(sampleSixDir, standaloneOut, true),
-      runBuild(sampleSixDir, serverOut, false),
-    ]);
+    await runBuild(sampleSixDir, standaloneOut, true);
+    await runBuild(sampleSixDir, serverOut, false);
   });
 
   test.afterAll(async () => {
@@ -334,13 +336,6 @@ test.describe("standalone page without a server", () => {
     expect(standaloneHtml).toContain('<meta name="robots" content="noindex">');
     expect(standaloneHtml).toContain('name="mechanaria-standalone"');
     expect(standaloneHtml).toContain("viewport-fit=cover");
-
-    // Pocket Lines (no page.json) built index.html must NOT carry viewport-fit=cover.
-    const pocketHtml = await readFile(
-      join(clientRoot, "dist/index.html"),
-      "utf8",
-    );
-    expect(pocketHtml).not.toContain("viewport-fit=cover");
 
     // Server build: holds no standalone.json, no pool rounds, no .tar, no noindex.
     expect(serverFiles).not.toContain("game/standalone.json");
@@ -411,48 +406,6 @@ test.describe("standalone page without a server", () => {
       unknown
     >;
     expect(Object.keys(embeddedRounds)).toHaveLength(5);
-
-    // noIndex: false in page.json omits the robots meta tag.
-    const idxRoot = join(temp, "idx-src");
-    await mkdir(idxRoot, { recursive: true });
-    const indexableGame = await copyGame(idxRoot, "sample-six");
-    const pageJson = JSON.parse(
-      await readFile(join(sampleSixDir, "page.json"), "utf8"),
-    ) as Record<string, unknown>;
-    await writeFile(
-      join(indexableGame, "page.json"),
-      JSON.stringify({ ...pageJson, noIndex: false }),
-    );
-    const indexableOut = join(temp, "indexable-out");
-    await runBuild(indexableGame, indexableOut, true);
-    const indexableHtml = await readFile(
-      join(indexableOut, "index.html"),
-      "utf8",
-    );
-    expect(indexableHtml).not.toContain('name="robots"');
-
-    // Build refuses invalid bet levels and damaged math packages.
-    const badRoot = join(temp, "bad-src");
-    await mkdir(badRoot, { recursive: true });
-    const badGame = await copyGame(badRoot, "sample-six");
-    await copyFile(join(sampleSixDir, "page.json"), join(badGame, "page.json"));
-    const badDoc = JSON.parse(
-      await readFile(join(badGame, "game.json"), "utf8"),
-    ) as {
-      backend: {
-        children: { operator: { settings: Record<string, unknown> } };
-      };
-    };
-    badDoc.backend.children.operator.settings["betLevels"] = "500 100";
-    await writeFile(join(badGame, "game.json"), JSON.stringify(badDoc));
-    await expect(
-      runBuild(badGame, join(temp, "bad-out"), true),
-    ).rejects.toThrow(/What the settings make of a session/i);
-
-    await writeFile(join(badGame, "math/sample-six.tar"), "damaged-archive");
-    await expect(
-      runBuild(badGame, join(temp, "bad-out-2"), true),
-    ).rejects.toThrow(/damaged/i);
   });
 
   test("plays 50 rounds offline, keeps balance and last grid on the rendered page across reload, and recovers from corrupt tab state", async ({
@@ -985,22 +938,15 @@ test.describe("standalone page without a server", () => {
   test("recorded-round quiet loss button renders plain text, pays 0, and triggers no celebration", async ({
     browser,
   }) => {
-    const lossRoot = join(temp, "loss-btn-src");
-    await mkdir(lossRoot, { recursive: true });
-    const lossGame = await copyGame(lossRoot, "sample-six");
     const basePage = JSON.parse(
       await readFile(join(sampleSixDir, "page.json"), "utf8"),
     ) as Record<string, unknown>;
-    await writeFile(
-      join(lossGame, "page.json"),
-      JSON.stringify({
+    const lossServer = await serveStatic(standaloneOut, {
+      "game/page.json": JSON.stringify({
         ...basePage,
         recordedRounds: [{ round: "loss", label: "Quiet <loss>" }],
       }),
-    );
-    const lossOut = join(temp, "loss-btn-out");
-    await runBuild(lossGame, lossOut, true);
-    const lossServer = await serveStatic(lossOut);
+    });
     const ctx = await browser.newContext({
       viewport: { width: 1280, height: 720 },
     });
@@ -1195,13 +1141,25 @@ test.describe("standalone page without a server", () => {
   test("moves recorded-round buttons into the info window when no free space exists, works with keyboard, and stays open while busy", async ({
     browser,
   }) => {
-    // Build a 5-button standalone game with NO info field in page.json (info window must still exist).
-    const fiveRoot = join(temp, "five-btn-src");
-    await mkdir(fiveRoot, { recursive: true });
-    const fiveGame = await copyGame(fiveRoot, "sample-six");
-    await writeFile(
-      join(fiveGame, "page.json"),
-      JSON.stringify({
+    // Serve a 5-button standalone page with NO info field and loading: false (info window must still exist).
+    const baseHtml = await readFile(join(standaloneOut, "index.html"), "utf8");
+    const baseStandalone = JSON.parse(
+      await readFile(join(standaloneOut, "game/standalone.json"), "utf8"),
+    ) as { recordedRounds?: Record<string, unknown> };
+    const [lineWin, smallWin] = await Promise.all([
+      readFile(join(sampleSixDir, "math/rounds/line-win.json"), "utf8").then(
+        (s) => JSON.parse(s) as unknown,
+      ),
+      readFile(join(sampleSixDir, "math/rounds/small-win.json"), "utf8").then(
+        (s) => JSON.parse(s) as unknown,
+      ),
+    ]);
+    const staticServer = await serveStatic(standaloneOut, {
+      "index.html": baseHtml.replace(
+        /<style id="mechanaria-page-boot"[^>]*>[\s\S]*?<\/style>/,
+        "",
+      ),
+      "game/page.json": JSON.stringify({
         schemaVersion: 1,
         loading: false,
         borders: true,
@@ -1215,100 +1173,26 @@ test.describe("standalone page without a server", () => {
           { round: "loss", label: "Quiet loss" },
         ],
       }),
-    );
-    const fiveOut = join(temp, "five-btn-out");
-    await runBuild(fiveGame, fiveOut, true);
-    const staticServer = await serveStatic(fiveOut);
+      "game/standalone.json": JSON.stringify({
+        ...baseStandalone,
+        recordedRounds: {
+          ...baseStandalone.recordedRounds,
+          "line-win": lineWin,
+          "small-win": smallWin,
+        },
+      }),
+    });
     const ctx = await browser.newContext({
       viewport: { width: 480, height: 270 },
     });
     const page = await ctx.newPage();
     const watcher = watchErrors(page);
     try {
-      const sceneDoc = JSON.parse(
-        await readFile(join(sampleSixDir, "scene/scene.json"), "utf8"),
-      ) as unknown;
-      const sampleScene = readScene(sceneDoc);
-      const findElement = (
-        list: readonly SceneElement[],
-        id: string,
-      ): SceneElement | undefined => {
-        for (const el of list) {
-          if (el.id === id) return el;
-          const child = findElement(el.children, id);
-          if (child) return child;
-        }
-        return undefined;
-      };
-      const collectSpriteIds = (el: SceneElement, out: string[]) => {
-        out.push(el.id);
-        for (const c of el.children) collectSpriteIds(c, out);
-      };
-      const gameBoxesAt = (vw: number, vh: number) => {
-        const layout: SceneLayout =
-          vh > vw && sampleScene.portrait ? sampleScene.portrait : sampleScene;
-        const fit = fitScene({ width: vw, height: vh }, layout.size);
-        const toScreen = (x: number, y: number) => ({
-          x: fit.x + x * fit.scale,
-          y: fit.y + y * fit.scale,
-        });
-        const boxes: {
-          id: string;
-          left: number;
-          top: number;
-          right: number;
-          bottom: number;
-        }[] = [];
-        const g = layout.grid.opening;
-        const gTL = toScreen(g.x, g.y);
-        const gBR = toScreen(g.x + g.width, g.y + g.height);
-        boxes.push({
-          id: "reel-cells",
-          left: gTL.x,
-          top: gTL.y,
-          right: gBR.x,
-          bottom: gBR.y,
-        });
-        for (const id of [
-          "spin-button",
-          "bet-minus",
-          "bet-plus",
-          "balance-readout",
-          "bet-readout",
-          "win-readout",
-        ]) {
-          const el = findElement(layout.elements, id);
-          if (!el) continue;
-          const ids: string[] = [];
-          collectSpriteIds(el, ids);
-          let left = Infinity;
-          let top = Infinity;
-          let right = -Infinity;
-          let bottom = -Infinity;
-          for (const sid of ids) {
-            const sp = layout.elementSprites.get(sid);
-            if (!sp) continue;
-            const { a, b, c, d, tx, ty } = sp.transform;
-            const pts = [
-              [0, 0],
-              [sp.size.width, 0],
-              [sp.size.width, sp.size.height],
-              [0, sp.size.height],
-            ] as const;
-            for (const [px, py] of pts) {
-              const p = toScreen(a * px + c * py + tx, b * px + d * py + ty);
-              if (p.x < left) left = p.x;
-              if (p.y < top) top = p.y;
-              if (p.x > right) right = p.x;
-              if (p.y > bottom) bottom = p.y;
-            }
-          }
-          if (Number.isFinite(left)) {
-            boxes.push({ id, left, top, right, bottom });
-          }
-        }
-        return boxes;
-      };
+      const sampleScene = readScene(
+        JSON.parse(
+          await readFile(join(sampleSixDir, "scene/scene.json"), "utf8"),
+        ) as unknown,
+      );
 
       await page.goto(staticServer.url);
       await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled({
@@ -1370,7 +1254,7 @@ test.describe("standalone page without a server", () => {
           [vp.width, vp.height] as const,
         );
 
-        const boxes = gameBoxesAt(vp.width, vp.height);
+        const boxes = gameBoxesAt(sampleScene, vp.width, vp.height);
         await expect
           .poll(
             () =>

@@ -140,6 +140,8 @@ async function exposeGame(page: Page) {
 }
 
 test.describe("page around a game", () => {
+  test.describe.configure({ mode: "default" });
+
   test.beforeAll(async ({ browserName }, info) => {
     void browserName;
     workerTemp = await mkdtemp(
