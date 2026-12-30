@@ -396,26 +396,43 @@ export function createPictureMakerService(
     if (!origin) return "away";
     const timeout = AbortSignal.timeout(queueCheckTimeoutMs);
     const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
-    try {
-      const response = await fetch(new URL("/queue", origin), {
-        method: "GET",
-        signal: combined,
-        redirect: "error",
-      });
-      const read = await readBoundedJson(
-        response,
-        IMAGE_HOST_LIMITS.maxJsonBytes,
-      );
-      if (!read.ok) return "away";
-      const parsed = queueResponseSchema.safeParse(read.value);
-      if (!parsed.success) return "away";
-      const busy =
-        parsed.data.queue_running.length > 0 ||
-        parsed.data.queue_pending.length > 0;
-      return busy ? "busy" : "free";
-    } catch {
-      return "away";
+    const url = new URL("/queue", origin);
+
+    // GET /queue is read-only: retry once on a transient socket error (e.g. closed keep-alive),
+    // never on caller abort, timeout, HTTP error, oversized reply, or invalid JSON.
+    const isAborted = (): boolean => combined.aborted;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      if (isAborted()) return "away";
+      let response: Response;
+      try {
+        response = await fetch(url, {
+          method: "GET",
+          signal: combined,
+          redirect: "error",
+        });
+      } catch {
+        if (attempt === 0 && !isAborted()) {
+          continue;
+        }
+        return "away";
+      }
+      try {
+        const read = await readBoundedJson(
+          response,
+          IMAGE_HOST_LIMITS.maxJsonBytes,
+        );
+        if (!read.ok) return "away";
+        const parsed = queueResponseSchema.safeParse(read.value);
+        if (!parsed.success) return "away";
+        const busy =
+          parsed.data.queue_running.length > 0 ||
+          parsed.data.queue_pending.length > 0;
+        return busy ? "busy" : "free";
+      } catch {
+        return "away";
+      }
     }
+    return "away";
   }
 
   function isRunActive(run: InternalRun | null): boolean {
@@ -428,10 +445,16 @@ export function createPictureMakerService(
   async function generateOneSlot(
     run: InternalRun,
     slot: InternalVersionSlot,
-    signal: AbortSignal,
+    controller: AbortController,
   ): Promise<"done" | "connection-lost" | "aborted"> {
+    const { signal } = controller;
+    const isStillMine = (): boolean =>
+      !isCancelled(signal) &&
+      currentRun === run &&
+      run.abortController === controller;
+
     if (!host) return "connection-lost";
-    if (isCancelled(signal)) return "aborted";
+    if (!isStillMine()) return "aborted";
 
     slot.status = "working";
     slot.error = undefined;
@@ -443,10 +466,7 @@ export function createPictureMakerService(
           makeFramesTurnRequirements,
           signal,
         );
-        if (isCancelled(signal)) {
-          slot.status = "pending";
-          return "aborted";
-        }
+        if (!isStillMine()) return "aborted";
         if (depsTurn.status !== "ready") {
           slot.status = "pending";
           return "connection-lost";
@@ -455,10 +475,7 @@ export function createPictureMakerService(
           backgroundRemovalRequirements,
           signal,
         );
-        if (isCancelled(signal)) {
-          slot.status = "pending";
-          return "aborted";
-        }
+        if (!isStillMine()) return "aborted";
         if (depsBg.status !== "ready") {
           slot.status = "pending";
           return "connection-lost";
@@ -476,7 +493,7 @@ export function createPictureMakerService(
           timeoutMs: jobTimeoutMs,
         });
         const generated = await host.run(job, signal);
-        if (isCancelled(signal)) return "aborted";
+        if (!isStillMine()) return "aborted";
         const pic = generated.pictures[0];
         if (!pic || generated.pictures.length !== 1) {
           slot.status = "failed";
@@ -493,7 +510,7 @@ export function createPictureMakerService(
           },
           signal,
         );
-        if (isCancelled(signal)) return "aborted";
+        if (!isStillMine()) return "aborted";
         const cutoutPic: PixelPicture = {
           width: cutout.size.width,
           height: cutout.size.height,
@@ -515,7 +532,7 @@ export function createPictureMakerService(
           fps: defaults.fps,
           signal,
         });
-        if (isCancelled(signal)) return "aborted";
+        if (!isStillMine()) return "aborted";
         const candidate: ReadyCandidateData = {
           storedPng: built.storedPng,
           deliveryWebp: built.deliveryWebp,
@@ -548,10 +565,7 @@ export function createPictureMakerService(
         makeFramesBurstRequirements,
         signal,
       );
-      if (isCancelled(signal)) {
-        slot.status = "pending";
-        return "aborted";
-      }
+      if (!isStillMine()) return "aborted";
       if (depsBurst.status !== "ready") {
         slot.status = "pending";
         return "connection-lost";
@@ -570,7 +584,7 @@ export function createPictureMakerService(
         timeoutMs: jobTimeoutMs,
       });
       const generated = await host.run(job, signal);
-      if (isCancelled(signal)) return "aborted";
+      if (!isStillMine()) return "aborted";
       // Drop the first 3 white-flash Wan 2.1 frames and keep all remaining full-size frames.
       const keptRaw: PixelPicture[] = generated.pictures.slice(3).map((p) => ({
         width: p.size.width,
@@ -593,7 +607,7 @@ export function createPictureMakerService(
         fps: defaults.fps,
         signal,
       });
-      if (isCancelled(signal)) return "aborted";
+      if (!isStillMine()) return "aborted";
       const candidate: ReadyCandidateData = {
         storedPng: built.storedPng,
         deliveryWebp: built.deliveryWebp,
@@ -620,7 +634,7 @@ export function createPictureMakerService(
       slot.status = "ready";
       return "done";
     } catch (error) {
-      if (isCancelled(signal)) return "aborted";
+      if (!isStillMine()) return "aborted";
       const classified = friendlyFailureMessage(error);
       if (classified.connectionLost) {
         slot.status = "pending";
@@ -644,17 +658,21 @@ export function createPictureMakerService(
     let work: Promise<void> | null = null;
     work = (async () => {
       const { signal } = controller;
+      const isStillMine = (): boolean =>
+        !isCancelled(signal) &&
+        currentRun === run &&
+        run.abortController === controller;
       try {
         for (const idx of slotIndices) {
-          if (isCancelled(signal)) return;
+          if (!isStillMine()) return;
           const slot = run.slots[idx];
           if (!slot) continue;
 
           // Check host queue read-only before EACH version (Finding 8).
           for (;;) {
-            if (isCancelled(signal)) return;
+            if (!isStillMine()) return;
             const qState = await probeQueue(signal);
-            if (isCancelled(signal)) return;
+            if (!isStillMine()) return;
             if (qState === "away") {
               run.status = "stopped";
               run.stopReason = "connection-lost";
@@ -669,9 +687,10 @@ export function createPictureMakerService(
             }
           }
 
-          if (isCancelled(signal)) return;
+          if (!isStillMine()) return;
           run.status = "running";
-          const outcome = await generateOneSlot(run, slot, signal);
+          const outcome = await generateOneSlot(run, slot, controller);
+          if (!isStillMine()) return;
           if (outcome === "aborted") {
             if (slot.status === "working") {
               slot.status = "pending";
@@ -689,7 +708,7 @@ export function createPictureMakerService(
             return;
           }
         }
-        if (!isCancelled(signal)) {
+        if (isStillMine()) {
           // A set is NEVER marked ready while any version is neither ready nor failed.
           const allSettled = run.slots.every(
             (s) => s.status === "ready" || s.status === "failed",
@@ -702,13 +721,15 @@ export function createPictureMakerService(
           }
         }
       } finally {
-        for (const s of run.slots) {
-          if (s.status === "working") {
-            s.status = "pending";
-            s.error = undefined;
-          }
-        }
+        // Only clear working slots and abortController if this loop is still the active one;
+        // an unwinding loop stopped earlier must never wipe a newer resume/retry reservation.
         if (run.abortController === controller) {
+          for (const s of run.slots) {
+            if (s.status === "working") {
+              s.status = "pending";
+              s.error = undefined;
+            }
+          }
           run.abortController = null;
         }
         if (run.activePromise === work) {

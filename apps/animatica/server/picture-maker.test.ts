@@ -15,6 +15,7 @@ import {
 } from "./picture-maker-prompt.ts";
 import {
   createPictureMakerService,
+  type PictureMakerService,
   type PictureMakerStateResponse,
 } from "./picture-maker.ts";
 import { openSceneFolder } from "./scene-folder.ts";
@@ -110,6 +111,26 @@ async function pollUntil(
     }
     await new Promise((r) => setTimeout(r, 20));
   }
+}
+
+async function waitForRunStatus(
+  service: PictureMakerService,
+  runId: string,
+  expected: "ready" | "stopped",
+  timeoutMs = 15_000,
+): Promise<PictureMakerStateResponse> {
+  const deadline = Date.now() + timeoutMs;
+  let last = await service.getState(runId);
+  while (last.run?.status !== expected) {
+    if (Date.now() > deadline) {
+      throw new Error(
+        `Timed out after ${timeoutMs.toString()} ms waiting for run ${runId} to reach "${expected}"; last status=${String(last.run?.status)}, slots=${JSON.stringify(last.run?.versions.map((v) => v.status) ?? [])}`,
+      );
+    }
+    await new Promise((r) => setTimeout(r, 20));
+    last = await service.getState(runId);
+  }
+  return last;
 }
 
 describe("configuredPictureMaker loopback validation", () => {
@@ -692,8 +713,8 @@ describe("picture maker server state machine and fake host scenarios", () => {
     expect(fake.getStats().generationSubmissions.length).toBe(subsAfterStop);
   });
 
-  it("Finding 2: reserves start, retry, and resume synchronously before awaiting /queue, and Stop works during initial queue probe", async () => {
-    const fake = await startFakePictureMaker({ delayMs: 5 });
+  it("Finding 2a: reserves concurrent starts synchronously before awaiting /queue", async () => {
+    const fake = await startFakePictureMaker({ delayMs: 0 });
     onTestFinished(() => fake.close());
     const { repository, gameFolder } = await makePocketLinesRepo();
     const store = await openSceneFolder(repository, gameFolder);
@@ -706,7 +727,6 @@ describe("picture maker server state machine and fake host scenarios", () => {
       service.dispose();
     });
 
-    // 2a. Concurrent Promise.all of two starts while /queue is gated: only one succeeds, 4 total submissions.
     fake.holdQueue();
     const startP1 = service.start({
       kind: "turn",
@@ -726,17 +746,37 @@ describe("picture maker server state machine and fake host scenarios", () => {
     expect([r1.ok, r2.ok]).toEqual([true, false]);
     expect(!r2.ok ? r2.why : undefined).toBe("busy");
     if (!r1.ok) return;
-    const runId = r1.run.runId;
 
-    // Wait for all 4 slots to settle.
-    for (let i = 0; i < 200; i += 1) {
-      const st = await service.getState(runId);
-      if (st.run?.status === "ready") break;
-      await new Promise((r) => setTimeout(r, 20));
-    }
+    await waitForRunStatus(service, r1.run.runId, "ready");
+    expect(fake.getStats().generationSubmissions).toHaveLength(4);
+  });
+
+  it("Finding 2b: reserves concurrent retries synchronously before awaiting /queue", async () => {
+    const fake = await startFakePictureMaker({ delayMs: 0 });
+    onTestFinished(() => fake.close());
+    const { repository, gameFolder } = await makePocketLinesRepo();
+    const store = await openSceneFolder(repository, gameFolder);
+    const service = createPictureMakerService({
+      store,
+      origin: fake.origin,
+      ...FAST_MAKER_OPTIONS,
+    });
+    onTestFinished(() => {
+      service.dispose();
+    });
+
+    const started = await service.start({
+      kind: "turn",
+      clipName: "coin 1",
+      subject: "A gold coin",
+      style: "Flat shapes.",
+    });
+    expect(started.ok).toBe(true);
+    if (!started.ok) return;
+    const runId = started.run.runId;
+    await waitForRunStatus(service, runId, "ready");
     expect(fake.getStats().generationSubmissions).toHaveLength(4);
 
-    // 2b. Concurrent Promise.all of two retries on slot 0 while /queue is gated: only one succeeds, +1 submission.
     fake.holdQueue();
     const retryP1 = service.retry(runId, 0);
     const retryP2 = service.retry(runId, 0);
@@ -745,18 +785,26 @@ describe("picture maker server state machine and fake host scenarios", () => {
     const [rt1, rt2] = await Promise.all([retryP1, retryP2]);
     expect([rt1.ok, rt2.ok]).toEqual([true, false]);
     expect(!rt2.ok ? rt2.why : undefined).toBe("busy");
-    for (let i = 0; i < 200; i += 1) {
-      const st = await service.getState(runId);
-      if (st.run?.status === "ready") break;
-      await new Promise((r) => setTimeout(r, 20));
-    }
+    await waitForRunStatus(service, runId, "ready");
     expect(fake.getStats().generationSubmissions).toHaveLength(5);
+  });
 
-    // 2c. Stop works immediately during the initial /queue probe, leaving 0 new submissions.
-    service.discard(runId);
-    fake.resetStats();
+  it("Finding 2c: Stop works immediately during initial /queue probe with zero submissions", async () => {
+    const fake = await startFakePictureMaker({ delayMs: 0 });
+    onTestFinished(() => fake.close());
+    const { repository, gameFolder } = await makePocketLinesRepo();
+    const store = await openSceneFolder(repository, gameFolder);
+    const service = createPictureMakerService({
+      store,
+      origin: fake.origin,
+      ...FAST_MAKER_OPTIONS,
+    });
+    onTestFinished(() => {
+      service.dispose();
+    });
+
     fake.holdQueue();
-    const startP3 = service.start({
+    const startP = service.start({
       kind: "turn",
       clipName: "stop early",
       subject: "A gold coin",
@@ -769,12 +817,41 @@ describe("picture maker server state machine and fake host scenarios", () => {
     const stoppedEarly = service.stop(earlyRunId);
     expect(stoppedEarly.ok).toBe(true);
     fake.releaseQueue();
-    await startP3;
+    await startP;
     const afterEarlyStop = await service.getState(earlyRunId);
     expect(afterEarlyStop.run?.status).toBe("stopped");
     expect(fake.getStats().generationSubmissions).toHaveLength(0);
+  });
 
-    // 2d. Concurrent Promise.all of two resumes while /queue is gated: only one succeeds, 4 total submissions.
+  it("Finding 2d: reserves concurrent resumes synchronously before awaiting /queue", async () => {
+    const fake = await startFakePictureMaker({ delayMs: 0 });
+    onTestFinished(() => fake.close());
+    const { repository, gameFolder } = await makePocketLinesRepo();
+    const store = await openSceneFolder(repository, gameFolder);
+    const service = createPictureMakerService({
+      store,
+      origin: fake.origin,
+      ...FAST_MAKER_OPTIONS,
+    });
+    onTestFinished(() => {
+      service.dispose();
+    });
+
+    // Stop during initial /queue probe so all 4 slots are pending.
+    fake.holdQueue();
+    const startP = service.start({
+      kind: "turn",
+      clipName: "resume target",
+      subject: "A gold coin",
+      style: "Flat shapes.",
+    });
+    await fake.waitForHeldQueue(1);
+    const earlyRunId = (await service.getState()).run?.runId ?? "";
+    expect(service.stop(earlyRunId).ok).toBe(true);
+    fake.releaseQueue();
+    await startP;
+    expect(fake.getStats().generationSubmissions).toHaveLength(0);
+
     fake.holdQueue();
     const resumeP1 = service.resume(earlyRunId);
     const resumeP2 = service.resume(earlyRunId);
@@ -783,17 +860,100 @@ describe("picture maker server state machine and fake host scenarios", () => {
     const [res1, res2] = await Promise.all([resumeP1, resumeP2]);
     expect([res1.ok, res2.ok]).toEqual([true, false]);
     expect(!res2.ok ? res2.why : undefined).toBe("busy");
-    for (let i = 0; i < 200; i += 1) {
-      const st = await service.getState(earlyRunId);
-      if (st.run?.status === "ready") break;
-      await new Promise((r) => setTimeout(r, 20));
-    }
+    await waitForRunStatus(service, earlyRunId, "ready");
     expect(fake.getStats().generationSubmissions).toHaveLength(4);
-  }, 20_000);
+  });
+
+  it("Finding 2 (queue retry): retries read-only GET /queue once on a dropped connection, reports away on two drops, and never retries submissions", async () => {
+    const fake = await startFakePictureMaker({ delayMs: 0 });
+    onTestFinished(() => fake.close());
+    const { repository, gameFolder } = await makePocketLinesRepo();
+    const store = await openSceneFolder(repository, gameFolder);
+    const service = createPictureMakerService({
+      store,
+      origin: fake.origin,
+      ...FAST_MAKER_OPTIONS,
+    });
+    onTestFinished(() => {
+      service.dispose();
+    });
+
+    // 1 transient socket drop on GET /queue -> retried once and succeeds.
+    fake.dropNextQueueSockets(1);
+    const stateAfterOneDrop = await service.getState();
+    expect(stateAfterOneDrop.hostState).toBe("ready");
+    expect(fake.getStats().queueReads).toBe(2);
+
+    // 2 consecutive socket drops -> reports away without looping.
+    fake.resetStats();
+    fake.dropNextQueueSockets(2);
+    const stateAfterTwoDrops = await service.getState();
+    expect(stateAfterTwoDrops.hostState).toBe("away");
+    expect(fake.getStats().queueReads).toBe(2);
+    expect(fake.getStats().generationSubmissions).toHaveLength(0);
+
+    // waitForHeldQueue rejects with a clear sentence instead of waiting forever when no request arrives.
+    fake.holdQueue();
+    await expect(fake.waitForHeldQueue(1, 50)).rejects.toThrow(
+      /Timed out after 50 ms waiting for 1 held \/queue request/,
+    );
+    fake.releaseQueue();
+  });
+
+  it("Finding 2 (superseded loop): stopping an in-flight run and resuming immediately never lets the old loop overwrite the new run", async () => {
+    const fake = await startFakePictureMaker({ delayMs: 0 });
+    onTestFinished(() => fake.close());
+    const { repository, gameFolder } = await makePocketLinesRepo();
+    const store = await openSceneFolder(repository, gameFolder);
+    const service = createPictureMakerService({
+      store,
+      origin: fake.origin,
+      ...FAST_MAKER_OPTIONS,
+    });
+    onTestFinished(() => {
+      service.dispose();
+    });
+
+    // Hold version 1 in flight by using a long generation delay, then stop and immediately resume.
+    fake.setDelayMs(2_000);
+    let submittedResolve: (() => void) | undefined;
+    const submitted = new Promise<void>((resolve) => {
+      submittedResolve = resolve;
+    });
+    fake.onGenerationSubmit(() => {
+      submittedResolve?.();
+    });
+
+    const started = await service.start({
+      kind: "turn",
+      clipName: "stop-resume",
+      subject: "A gold coin",
+      style: "Flat shapes.",
+    });
+    expect(started.ok).toBe(true);
+    if (!started.ok) return;
+    const runId = started.run.runId;
+    await submitted;
+    fake.onGenerationSubmit(null);
+
+    // Stop while slot 0 is in flight, drop delay to 0, and resume immediately without awaiting old loop teardown.
+    expect(service.stop(runId).ok).toBe(true);
+    fake.setDelayMs(0);
+    const resumed = await service.resume(runId);
+    expect(resumed.ok).toBe(true);
+
+    const settled = await waitForRunStatus(service, runId, "ready");
+    expect(settled.run?.versions.map((v) => v.status)).toEqual([
+      "ready",
+      "ready",
+      "ready",
+      "ready",
+    ]);
+  });
 
   it("Finding 8: away-mid resets slot to pending (never stuck working) and resume finishes all 4; queue is checked before each version", async () => {
     const fake = await startFakePictureMaker({
-      delayMs: 5,
+      delayMs: 0,
       failMode: "away-mid",
     });
     onTestFinished(() => fake.close());
@@ -819,12 +979,7 @@ describe("picture maker server state machine and fake host scenarios", () => {
     const runId = started.run.runId;
 
     // Wait for away-mid stop.
-    let stoppedState = await service.getState(runId);
-    for (let i = 0; i < 200; i += 1) {
-      stoppedState = await service.getState(runId);
-      if (stoppedState.run?.status === "stopped") break;
-      await new Promise((r) => setTimeout(r, 20));
-    }
+    const stoppedState = await waitForRunStatus(service, runId, "stopped");
     expect(stoppedState.run?.status).toBe("stopped");
     expect(stoppedState.run?.versions.map((v) => v.status)).toEqual([
       "ready",
@@ -845,13 +1000,19 @@ describe("picture maker server state machine and fake host scenarios", () => {
     const resumed = await service.resume(runId);
     expect(resumed.ok).toBe(true);
 
-    for (let i = 0; i < 200; i += 1) {
+    const deadline = Date.now() + 15_000;
+    for (;;) {
       const st = await service.getState(runId);
       if (st.run?.status === "waiting-queue") {
         sawWaitingBetweenVersions = true;
         fake.setQueueDepth(0);
       }
       if (st.run?.status === "ready") break;
+      if (Date.now() > deadline) {
+        throw new Error(
+          `Timed out waiting for Finding 8 resume to settle; last status=${String(st.run?.status)}`,
+        );
+      }
       await new Promise((r) => setTimeout(r, 20));
     }
     expect(sawWaitingBetweenVersions).toBe(true);

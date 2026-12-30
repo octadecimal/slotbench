@@ -52,10 +52,12 @@ export interface FakePictureMakerHandle {
   setFailMode(mode: FakePictureMakerFailMode): void;
   /** Holds incoming GET /queue responses until `releaseQueue()` is called. */
   holdQueue(): void;
-  /** Resolves once at least `minCount` GET /queue requests are waiting at the gate. */
-  waitForHeldQueue(minCount?: number): Promise<void>;
+  /** Resolves once at least `minCount` GET /queue requests are waiting at the gate, or rejects after `timeoutMs`. */
+  waitForHeldQueue(minCount?: number, timeoutMs?: number): Promise<void>;
   /** Releases all held GET /queue responses and clears the gate. */
   releaseQueue(): void;
+  /** Destroys the TCP socket on the next `count` GET /queue requests (simulating a dropped keep-alive connection). */
+  dropNextQueueSockets(count: number): void;
   /** Overrides the raw JSON body returned by GET /queue (pass null to restore normal response). */
   setRawQueueBody(raw: string | null): void;
   /** Optional callback invoked synchronously when a generation job is submitted to POST /prompt. */
@@ -445,10 +447,13 @@ export async function startFakePictureMaker(
   >();
 
   let queueGateHeld = false;
+  let remainingQueueSocketDrops = 0;
   const queueWaiters: (() => void)[] = [];
   let heldQueueNotify: {
     readonly minCount: number;
     readonly resolve: () => void;
+    readonly reject: (err: Error) => void;
+    readonly timer: ReturnType<typeof setTimeout>;
   } | null = null;
   let rawQueueBody: string | null = null;
   let onGenSubmitCb: ((count: number) => void) | null = null;
@@ -480,6 +485,11 @@ export async function startFakePictureMaker(
           return;
         }
         queueReads += 1;
+        if (remainingQueueSocketDrops > 0) {
+          remainingQueueSocketDrops -= 1;
+          res.destroy();
+          return;
+        }
         if (queueGateHeld) {
           await new Promise<void>((resolve) => {
             queueWaiters.push(resolve);
@@ -489,6 +499,7 @@ export async function startFakePictureMaker(
             ) {
               const notify = heldQueueNotify;
               heldQueueNotify = null;
+              clearTimeout(notify.timer);
               notify.resolve();
             }
           });
@@ -907,16 +918,29 @@ export async function startFakePictureMaker(
     holdQueue() {
       queueGateHeld = true;
     },
-    waitForHeldQueue(minCount = 1) {
+    waitForHeldQueue(minCount = 1, timeoutMs = 5_000) {
       if (queueWaiters.length >= minCount) return Promise.resolve();
-      return new Promise<void>((resolve) => {
-        heldQueueNotify = { minCount, resolve };
+      return new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          if (heldQueueNotify?.resolve === resolve) {
+            heldQueueNotify = null;
+          }
+          reject(
+            new Error(
+              `Timed out after ${timeoutMs.toString()} ms waiting for ${minCount.toString()} held /queue request(s) (held=${queueWaiters.length.toString()}, gateHeld=${String(queueGateHeld)}, queueReads=${queueReads.toString()}).`,
+            ),
+          );
+        }, timeoutMs);
+        heldQueueNotify = { minCount, resolve, reject, timer };
       });
     },
     releaseQueue() {
       queueGateHeld = false;
       const toWake = queueWaiters.splice(0);
       for (const fn of toWake) fn();
+    },
+    dropNextQueueSockets(count) {
+      remainingQueueSocketDrops = Math.max(0, Math.floor(count));
     },
     setRawQueueBody(raw) {
       rawQueueBody = raw;
@@ -946,12 +970,24 @@ export async function startFakePictureMaker(
     },
     async close() {
       queueGateHeld = false;
+      if (heldQueueNotify !== null) {
+        const notify = heldQueueNotify;
+        heldQueueNotify = null;
+        clearTimeout(notify.timer);
+        notify.reject(
+          new Error(
+            "Fake picture maker closed while waiting for a held /queue request.",
+          ),
+        );
+      }
       for (const fn of queueWaiters.splice(0)) fn();
-      await new Promise<void>((resolveClose) => {
+      const closed = new Promise<void>((resolveClose) => {
         server.close(() => {
           resolveClose();
         });
       });
+      server.closeAllConnections();
+      await closed;
     },
   };
 }
