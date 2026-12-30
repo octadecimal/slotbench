@@ -1,7 +1,7 @@
 import { drawScene, isLamp, isSun, propContact, transformPoint } from '@slotbench/scene';
 import { SelectField } from '@slotbench/ui/field';
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
-import type { BuiltScene, Element, Layout, Placement } from '../../../../libs/scenaria/contracts/index.ts';
+import type { BuiltScene, Element, Layout, Placement, SceneNight } from '../../../../libs/scenaria/contracts/index.ts';
 import { flameOnProp, lightKindOf, readSceneLight, tieSceneLight, type SetLightShadows } from '../../../../libs/scenaria/scene/lights.ts';
 import { Button, capturePointer, FieldError } from '../../../../libs/scenaria/ui/index.tsx';
 import type { Artwork } from './Canvas.tsx';
@@ -11,7 +11,8 @@ import type { Change } from './revisions.ts';
 export type LightingDraft =
   | { direction: number; rise: number }
   | { ground: NonNullable<Layout['ground']> }
-  | { height: number; flameY?: number | undefined; lampScale?: number | undefined };
+  | { height: number; flameY?: number | undefined; lampScale?: number | undefined }
+  | { night: SceneNight | false };
 
 type Controls = {
   scene: BuiltScene; element?: Element | undefined; disabled: boolean; artwork: Artwork;
@@ -54,6 +55,203 @@ function groundRingFloorY(
   return parentFootY !== undefined && parentFootY > top && parentFootY > flameY
     ? Math.max(parentFootY, flameY + minSceneHeight)
     : Math.max(quarterGroundY, flameY + minSceneHeight);
+}
+
+const defaultNightTint = '#263666';
+
+export function SceneNightFields({ scene, disabled, edit, preview, draft }: {
+  scene: BuiltScene; disabled: boolean; edit: (change: Change) => true | undefined;
+  preview: (draft?: LightingDraft) => void; draft?: LightingDraft | undefined;
+}) {
+  const [localNight, setLocalNight] = useState<{
+    baseNight: SceneNight | undefined; value: SceneNight | false;
+  }>();
+  const sliderRef = useRef<HTMLInputElement>(null);
+  const cancelledGestureRef = useRef(false);
+  const dragRef = useRef<{
+    pointerId: number; baseNight: SceneNight | undefined; tint: string; reels: number; latest: SceneNight | null;
+    cleanup: () => void;
+  } | undefined>(undefined);
+  const background = scene.hierarchy.elements.find(node => node.kind === 'background');
+  const bgArtworkLocked = background?.lock === 'artwork' || background?.lock === 'all';
+  const sameNight = (a: SceneNight | undefined, b: SceneNight | undefined) =>
+    a === b || (a !== undefined && b !== undefined && a.amount === b.amount && a.tint === b.tint && a.reels === b.reels);
+
+  const cancelDrag = () => {
+    const active = dragRef.current;
+    if (!active) return;
+    dragRef.current = undefined;
+    cancelledGestureRef.current = true;
+    active.cleanup();
+    setLocalNight(undefined);
+    preview();
+  };
+
+  useEffect(() => {
+    const active = dragRef.current;
+    if (!active) return;
+    if (disabled || bgArtworkLocked || !sameNight(scene.night, active.baseNight)) {
+      cancelDrag();
+    }
+  }, [disabled, bgArtworkLocked, scene.night]);
+
+  useEffect(() => () => { dragRef.current?.cleanup(); }, []);
+
+  const activeDraft = draft && 'night' in draft ? draft.night
+    : localNight && sameNight(localNight.baseNight, scene.night) ? localNight.value : undefined;
+  const night = activeDraft === false ? undefined : (activeDraft ?? scene.night);
+  const amountPct = Math.round((night?.amount ?? 0) * 100);
+  const reelsPct = Math.round((night?.reels ?? dragRef.current?.reels ?? 0.5) * 100);
+  const tint = night?.tint ?? dragRef.current?.tint ?? defaultNightTint;
+
+  const commitNight = (next: SceneNight | null) => {
+    setLocalNight(undefined);
+    preview();
+    if (!background) return;
+    const same = next === null
+      ? scene.night === undefined
+      : scene.night !== undefined
+        && scene.night.amount === next.amount
+        && scene.night.tint === next.tint
+        && scene.night.reels === next.reels;
+    if (!same) edit({ target: background.id, edit: { type: 'SetSceneNight', night: next } });
+  };
+
+  const endDrag = () => {
+    const active = dragRef.current;
+    if (!active) return;
+    dragRef.current = undefined;
+    active.cleanup();
+    commitNight(active.latest);
+  };
+
+  const startDrag = (pointerId: number, trackSlider = false) => {
+    cancelledGestureRef.current = false;
+    if (dragRef.current) return;
+    const onPointerUp = (event: globalThis.PointerEvent) => {
+      if (event.pointerId !== pointerId) return;
+      endDrag();
+    };
+    const onPointerCancel = (event: globalThis.PointerEvent) => {
+      if (event.pointerId !== pointerId) return;
+      cancelDrag();
+    };
+    const onPointerMove = (event: globalThis.PointerEvent) => {
+      if (!trackSlider || !dragRef.current || !sliderRef.current) return;
+      if (event.pointerId !== pointerId) return;
+      if (event.pointerType === 'mouse' && (event.buttons & 1) === 0) return;
+      const rect = sliderRef.current.getBoundingClientRect();
+      const pct = Math.max(0, Math.min(100, Math.round(((event.clientX - rect.left) / Math.max(1, rect.width)) * 100)));
+      applyAmountPct(pct);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        cancelDrag();
+      }
+    };
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerCancel);
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('keydown', onKeyDown);
+    dragRef.current = {
+      pointerId,
+      baseNight: scene.night,
+      tint: night?.tint ?? defaultNightTint,
+      reels: night?.reels ?? 0.5,
+      latest: night ?? null,
+      cleanup: () => {
+        window.removeEventListener('pointerup', onPointerUp);
+        window.removeEventListener('pointercancel', onPointerCancel);
+        window.removeEventListener('pointermove', onPointerMove);
+        window.removeEventListener('keydown', onKeyDown);
+      },
+    };
+  };
+
+  const updateSlide = (next: SceneNight | null) => {
+    const active = dragRef.current;
+    if (active) {
+      active.latest = next;
+      const value = next ?? false;
+      setLocalNight({ baseNight: active.baseNight, value });
+      preview({ night: value });
+    } else if (!cancelledGestureRef.current) {
+      commitNight(next);
+    }
+  };
+
+  const applyAmountPct = (pct: number) => {
+    const active = dragRef.current;
+    updateSlide(pct === 0 ? null : {
+      amount: pct / 100,
+      tint: active?.tint ?? night?.tint ?? defaultNightTint,
+      reels: active?.reels ?? night?.reels ?? 0.5,
+    });
+  };
+
+  const hasLamp = scene.hierarchy.elements.some(isLamp);
+  const hasSun = scene.hierarchy.elements.some(isSun);
+  const props = scene.hierarchy.elements.filter(node => node.kind === 'prop');
+  const pieces = props.filter(node => !carries(scene, node));
+  const allLit = pieces.length > 0 && pieces.every(piece => Boolean(piece.lit));
+
+  return <fieldset className="scene-fields la-time" disabled={disabled || bgArtworkLocked}>
+    <strong>Night</strong>
+    <label className="wg-slide">
+      <span>Day to night<output>{amountPct ? amountPct + '%' : 'Day'}</output></span>
+      <input ref={sliderRef} type="range" min={0} max={100} value={amountPct} aria-label="Day to night"
+        onPointerDown={event => startDrag(event.pointerId, true)}
+        onKeyDown={() => { cancelledGestureRef.current = false; }}
+        onChange={event => applyAmountPct(Number(event.target.value))} />
+    </label>
+    {amountPct > 0 ? <>
+      <label className="wg-slide">
+        <span>Keep the reels bright<output>{reelsPct}%</output></span>
+        <input type="range" min={0} max={100} value={reelsPct} aria-label="Keep the reels bright"
+          onPointerDown={event => startDrag(event.pointerId, false)}
+          onKeyDown={() => { cancelledGestureRef.current = false; }}
+          onChange={event => {
+            const pct = Number(event.target.value);
+            const active = dragRef.current;
+            if (active) active.reels = pct / 100;
+            updateSlide({
+              amount: night?.amount ?? active?.latest?.amount ?? 1,
+              tint: active?.tint ?? night?.tint ?? defaultNightTint,
+              reels: pct / 100,
+            });
+          }} />
+      </label>
+      <label>Color of the night
+        <input type="color" value={tint}
+          onChange={event => commitNight({
+            amount: night?.amount ?? 1,
+            tint: event.target.value,
+            reels: night?.reels ?? 0.5,
+          })} />
+      </label>
+      {!hasLamp ? (
+        <p>Add a lamp, and it lights the dark.</p>
+      ) : pieces.length === 0 ? null : allLit ? (
+        <p>
+          The pieces cast soft shadows from the lamp.
+          {hasSun ? ' By day the sun casts them.' : ' By day they are hard. Add a sun, and it takes over by day.'}
+        </p>
+      ) : (
+        <div className="la-hint">
+          <p>The pieces keep the shadows from the picture.</p>
+          <Button size="small" tone="primary" onClick={() => {
+            edit({ target: pieces[0]!.id, edit: {
+              type: 'SetLightShadows', pieces: pieces.map(piece => ({ id: piece.id, amount: 1 })),
+            } });
+          }}>Soft shadows from the lamp</Button>
+        </div>
+      )}
+      <Button onClick={() => commitNight(null)}>Back to day</Button>
+    </> : (
+      <p>Darkens the scene and lets its lamp do the work. Your pictures stay as they are.</p>
+    )}
+  </fieldset>;
 }
 
 export function AddSceneLight({ scene, element, disabled, select, edit }: Controls) {

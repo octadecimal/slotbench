@@ -25,6 +25,7 @@ const splitNotKept = 'This scene has parts made for the layers on screen, so its
 function refuseLight(scene: BuiltScene) {
   const lights = scene.hierarchy.elements.filter(e => e.kind === 'light');
   if (lights.length) throw new RepairRefused(`This scene has a light (${lights.map(e => e.id).join(', ')}), so its split can’t be corrected.`);
+  if (scene.night !== undefined) throw new RepairRefused('This scene has a night, so its split can’t be corrected.');
 }
 
 const notASplit = 'This scene wasn’t made by splitting its concept.';

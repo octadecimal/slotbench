@@ -19,7 +19,6 @@ void main() {
   finalColor = vec4(mix(art.rgb, uColor.rgb * art.a, amount * uColor.a), art.a);
 }`;
 
-let prog: GlProgram | undefined;
 const pool: [Filter, Float32Array, Float32Array][] = [];
 
 export function warmSheenFilter() {
@@ -28,11 +27,11 @@ export function warmSheenFilter() {
     const s = new Float32Array(4);
     pool.push([
       new Filter({
-        glProgram: (prog ??= GlProgram.from({
+        glProgram: GlProgram.from({
           vertex: defaultFilterVert,
           fragment: glFragment,
-          preferredVertexPrecision: "mediump",
-        })),
+          preferredFragmentPrecision: "highp",
+        }),
         resources: {
           outline: {
             uColor: { value: c, type: "vec4<f32>" },

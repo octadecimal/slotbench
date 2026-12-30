@@ -1,5 +1,5 @@
 import { lightEffectPixels, lightEffectSource } from '@slotbench/scene';
-import { BufferImageSource, Container, Graphics, Matrix, Sprite, Texture, WebGLRenderer } from 'pixi.js';
+import { BufferImageSource, Container, defaultFilterVert, Filter, GlProgram, Graphics, Matrix, RenderTexture, Sprite, Texture, WebGLRenderer } from 'pixi.js';
 import { contains, Region, type Dimensions, type Point } from '../contracts/index.ts';
 import { coveragePicture, pixelAt, symbolImage, type Clip, type Matrix as SceneMatrix } from '../scene/index.ts';
 import { layerPath, type View } from './views.ts';
@@ -37,15 +37,34 @@ function pointInCell(m: SceneMatrix) {
 }
 
 function buildLayer(view: View, images: Images, texture: TextureLookup,
-  symbols: Map<string, Uint8Array>, rasterize: Rasterize) {
+  symbols: Map<string, Uint8Array>, rasterize: Rasterize,
+  renderNightShadows?: (group: Container, floor: Container | Texture, size: Dimensions) => Texture) {
   const layer = new Container();
   const targets: Hit[] = [];
   const smooth = Boolean(view.smooth);
   let reels: Container | undefined;
   let coverage: Uint8Array | undefined;
   let reelsHitAdded = false;
+  let nightShadowGroup: Container | undefined;
+  let nightFloorGroup: Container | undefined;
+  const flushNightShadows = () => {
+    if (!nightShadowGroup || !nightFloorGroup || !renderNightShadows) return;
+    const single = nightFloorGroup.children[0];
+    const floorArg = nightFloorGroup.children.length === 1 && single instanceof Sprite
+      && single.position.x === 0 && single.position.y === 0
+      && single.width === view.size.width && single.height === view.size.height
+      ? single.texture
+      : nightFloorGroup;
+    const shadowSprite = layer.addChild(new Sprite({ texture: renderNightShadows(nightShadowGroup, floorArg, view.size) }));
+    shadowSprite.blendMode = 'multiply';
+    nightShadowGroup.destroy({ children: true });
+    nightShadowGroup = undefined;
+    nightFloorGroup.destroy({ children: true });
+    nightFloorGroup = undefined;
+  };
   for (const item of view.sprites) {
     const { elementId, imageId, size, transform: m, clip } = item;
+    if (item.blend !== 'lighten' && !item.nightShadow) flushNightShadows();
     const cell = item.kind === 'reels';
     const inReels = cell || item.kind === 'symbolShadow';
     if (inReels && !reels) {
@@ -70,9 +89,14 @@ function buildLayer(view: View, images: Images, texture: TextureLookup,
       throw new RangeError('Missing or incorrectly sized RGBA image ' + imageId);
     }
     const sourceId = item.kind === 'lightEffect' ? lightEffectSource(item) : undefined;
-    const source = sourceId === undefined ? (item.kind === 'lightEffect' ? null : undefined) : images.get(sourceId);
-    const parent = inReels ? reels! : layer;
-    const sprite = parent.addChild(new Sprite({ texture: texture(pixels, size, smooth, source), label: inReels ? imageId : elementId }));
+    const source = sourceId === undefined ? (item.imageId === ':light:spot' ? null : undefined) : images.get(sourceId);
+    const parent = item.nightShadow && renderNightShadows
+      ? (nightShadowGroup ??= new Container())
+      : item.blend === 'lighten' && nightShadowGroup && renderNightShadows
+        ? (nightFloorGroup ??= new Container())
+        : inReels ? reels! : layer;
+    const tex = texture(pixels, size, smooth, source);
+    const sprite = parent.addChild(new Sprite({ texture: tex, label: inReels ? imageId : elementId }));
     const matrix = new Matrix(m.a, m.b, m.c, m.d, m.tx, m.ty);
     if (!smooth && cell && clip) {
       const x = -nudge / Math.hypot(m.a, m.b);
@@ -83,7 +107,21 @@ function buildLayer(view: View, images: Images, texture: TextureLookup,
     sprite.alpha = item.opacity;
     sprite.tint = item.tint;
     if (item.kind === 'lightEffect') {
-      if (item.blend) sprite.blendMode = item.blend;
+      if (item.blend && item.blend !== 'lighten') sprite.blendMode = item.blend;
+      if (item.holes?.length) {
+        const mask = new Graphics()
+          .rect(0, 0, view.size.width, view.size.height)
+          .fill(0xffffff);
+        for (const h of item.holes) mask.rect(h.x, h.y, h.width, h.height).cut();
+        sprite.mask = parent.addChild(mask);
+      } else if (item.bounds) {
+        const { x, y, width: cw, height: ch } = item.bounds;
+        sprite.mask = parent.addChild(
+          new Graphics()
+            .rect(x, y, cw, ch)
+            .fill(0xffffff),
+        );
+      }
       continue;
     }
     if (item.kind === 'symbolShadow') continue;
@@ -112,6 +150,7 @@ function buildLayer(view: View, images: Images, texture: TextureLookup,
         && (!shown || !!shown[(Math.floor(point.y) * view.size.width + Math.floor(point.x)) * 4]);
     } });
   }
+  flushNightShadows();
 
   function hitTest(point: Point) {
     for (let i = targets.length - 1; i >= 0; i--) {
@@ -148,7 +187,71 @@ export async function createSceneRenderer(canvas: HTMLCanvasElement) {
   // A spin reuses its coverage, because only the symbols move.
   let rasters = new Map<string, { mask: Uint8Array | undefined; coverage: Uint8Array }>();
   let stage = new Container();
+  let shadowTarget: RenderTexture | undefined;
+  let floorTarget: RenderTexture | undefined;
+  const clampedTargets: RenderTexture[] = [];
+  let clampedIndex = 0;
+  let floorFilter: Filter | undefined;
   let destroyed = false;
+
+  function renderNightShadows(group: Container, floor: Container | Texture, size: Dimensions) {
+    if (!shadowTarget || shadowTarget.width !== size.width || shadowTarget.height !== size.height) {
+      shadowTarget?.destroy(true);
+      shadowTarget = RenderTexture.create({ width: size.width, height: size.height, resolution: 1 });
+    }
+    let floorTex: Texture;
+    if (floor instanceof Texture) {
+      floorTex = floor;
+    } else {
+      if (!floorTarget || floorTarget.width !== size.width || floorTarget.height !== size.height) {
+        floorTarget?.destroy(true);
+        floorTarget = RenderTexture.create({ width: size.width, height: size.height, resolution: 1 });
+      }
+      renderer.render({ container: floor, target: floorTarget, clear: true, clearColor: 0xffffff });
+      floorTex = floorTarget;
+    }
+    let clampedTarget = clampedTargets[clampedIndex];
+    if (!clampedTarget || clampedTarget.width !== size.width || clampedTarget.height !== size.height) {
+      clampedTarget?.destroy(true);
+      clampedTarget = RenderTexture.create({ width: size.width, height: size.height, resolution: 1 });
+      clampedTargets[clampedIndex] = clampedTarget;
+    }
+    clampedIndex++;
+    renderer.render({ container: group, target: shadowTarget, clear: true, clearColor: 0xffffff });
+    if (!floorFilter) {
+      floorFilter = new Filter({
+        glProgram: GlProgram.from({
+          vertex: defaultFilterVert,
+          fragment: `
+            in vec2 vTextureCoord;
+            out vec4 finalColor;
+            uniform sampler2D uTexture;
+            uniform sampler2D uFloor;
+            uniform highp vec4 uInputSize;
+            uniform highp vec4 uOutputFrame;
+            void main(void) {
+              vec4 shadow = texture(uTexture, vTextureCoord);
+              highp vec2 uv = (vTextureCoord * uInputSize.xy) / uOutputFrame.zw;
+              vec4 floorCol = texture(uFloor, uv);
+              finalColor = vec4(max(shadow.rgb, floorCol.rgb), 1.0);
+            }
+          `,
+          preferredVertexPrecision: 'highp',
+          preferredFragmentPrecision: 'highp',
+        }),
+        resources: { uFloor: floorTex.source },
+      });
+    } else {
+      floorFilter.resources.uFloor = floorTex.source;
+    }
+    const clampedContainer = new Container();
+    clampedContainer.addChild(new Sprite({ texture: shadowTarget }));
+    clampedContainer.filters = [floorFilter];
+    renderer.render({ container: clampedContainer, target: clampedTarget, clear: true });
+    floorFilter.resources.uFloor = Texture.EMPTY.source;
+    clampedContainer.destroy({ children: true });
+    return clampedTarget;
+  }
 
   function render(view: View, images: Images, options: RenderOptions = {}) {
     if (destroyed) throw new Error('Scene renderer has been destroyed');
@@ -189,8 +292,9 @@ export async function createSceneRenderer(canvas: HTMLCanvasElement) {
       kept.set(key, raster);
       return raster.coverage;
     };
-    const current = buildLayer(view, images, texture, symbols, rasterize);
-    const previous = compare && buildLayer(compare.before, images, texture, symbols, rasterize);
+    clampedIndex = 0;
+    const current = buildLayer(view, images, texture, symbols, rasterize, renderNightShadows);
+    const previous = compare && buildLayer(compare.before, images, texture, symbols, rasterize, renderNightShadows);
     rasters = kept;
     stage.destroy({ children: true });
     stage = new Container();
@@ -230,7 +334,15 @@ export async function createSceneRenderer(canvas: HTMLCanvasElement) {
   function destroy() {
     if (destroyed) return;
     destroyed = true;
+    floorFilter?.destroy();
+    floorFilter = undefined;
     stage.destroy({ children: true });
+    shadowTarget?.destroy(true);
+    shadowTarget = undefined;
+    floorTarget?.destroy(true);
+    floorTarget = undefined;
+    for (const target of clampedTargets) target.destroy(true);
+    clampedTargets.length = 0;
     for (const texture of nearestTextures.values()) texture.destroy(true);
     for (const texture of smoothTextures.values()) texture.destroy(true);
     nearestTextures.clear();

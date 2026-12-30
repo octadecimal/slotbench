@@ -9,7 +9,7 @@ import { GridFitNotice } from './GridFitNotice.tsx';
 import { SceneController, type Session } from './controller.ts';
 import { Conflict, History } from './History.tsx';
 import { Inspector } from './Inspector.tsx';
-import { AddSceneLight, SceneLightingFields, type LightingDraft } from './Lighting.tsx';
+import { AddSceneLight, SceneLightingFields, SceneNightFields, type LightingDraft } from './Lighting.tsx';
 import type { Review } from './revisions.ts';
 import { tour } from '../tours/controls.ts';
 import './scene.css';
@@ -57,11 +57,23 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
   const current = review?.current.revisionId === scene.revisionId ? review : undefined;
   const inspection = !current && !conflict ? production?.inspection : undefined;
   const editable = controller.editable && !current && !inspection;
-  const [lightPreview, setLightPreview] = useState<{ draft: LightingDraft; revision: string; selected: string }>();
-  useLayoutEffect(() => { setLightPreview(undefined); }, [selected]);
-  const draft = editable && lightPreview?.revision === scene.revisionId && lightPreview.selected === selected
-    ? lightPreview.draft : undefined;
-  const preview = (draft?: LightingDraft) => setLightPreview(draft ? { draft, revision: scene.revisionId, selected } : undefined);
+  const [lightPreview, setLightPreview] = useState<{
+    draft: LightingDraft; revision: string; selected: string; night?: typeof scene.night;
+  }>();
+  useLayoutEffect(() => {
+    setLightPreview(currentPreview => currentPreview && 'night' in currentPreview.draft ? currentPreview : undefined);
+  }, [selected]);
+  const bgElement = elements.find(e => e.kind === 'background');
+  const bgArtworkLocked = bgElement?.lock === 'artwork' || bgElement?.lock === 'all';
+  const sameNight = (a: typeof scene.night, b: typeof scene.night) =>
+    a === b || (a !== undefined && b !== undefined && a.amount === b.amount && a.tint === b.tint && a.reels === b.reels);
+  const draft = editable && lightPreview && (
+    'night' in lightPreview.draft
+      ? !bgArtworkLocked && sameNight(lightPreview.night, scene.night)
+      : lightPreview.revision === scene.revisionId && lightPreview.selected === selected
+  ) ? lightPreview.draft : undefined;
+  const preview = (draft?: LightingDraft) =>
+    setLightPreview(draft ? { draft, revision: scene.revisionId, selected, night: scene.night } : undefined);
   const lightingFields = { scene, element, artwork, disabled: !editable, edit: (change: Parameters<typeof controller.edit>[0]) =>
     controller.edit(change), select, preview };
   // Spin only changes the view. A comparison or review needs the reels at rest unless enabled.
@@ -237,9 +249,12 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
           <div className="workbench-layers" ref={layersPanel}>
             <WorkbenchSection label="Layers" count={elements.length} open={layersOpen}
               onToggle={() => setLayersOpen(!layersOpen)}>{layers(scene.hierarchy.roots)}
-              {sceneLighting && editable && <AddSceneLight {...lightingFields} />}
             </WorkbenchSection>
           </div>
+          {sceneLighting && !conflict && !history && !inspection && <>
+            <SceneNightFields {...lightingFields} draft={draft} />
+            {editable && <AddSceneLight {...lightingFields} />}
+          </>}
           {conflict ? <Conflict controller={controller} />
             : history ? <History controller={controller} api={session.api} review={current} compare={compare} />
             : inspection ? production?.inspector
