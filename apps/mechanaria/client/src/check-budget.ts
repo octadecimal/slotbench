@@ -599,6 +599,25 @@ function measureMomentLayers(args: {
             maskMultiplier,
           ),
         );
+        const shInfo = imageInfo?.get(sh.imageId);
+        const shSrcW = shInfo?.width ?? sh.size.width;
+        const shSrcH = shInfo?.height ?? sh.size.height;
+        if (
+          !isEmptyImage(sh.imageId, imageInfo) &&
+          shSrcW > 1 &&
+          shSrcH > 1 &&
+          rawBox.width > 0 &&
+          rawBox.height > 0
+        ) {
+          recordDrawnSize(
+            sh.imageId,
+            `symbol-shadow:${sh.imageId}`,
+            shSrcW,
+            shSrcH,
+            rawBox.width,
+            rawBox.height,
+          );
+        }
       }
     }
 
@@ -699,6 +718,42 @@ function measureMomentLayers(args: {
     }
 
     const clipsById = new Map(motion.clips.map((c) => [c.id, c]));
+    const resolveClipBox = (
+      place: Extract<
+        (typeof motion.clips)[number],
+        { kind: "effect" | "frames" }
+      >["place"],
+      pos?: { readonly column: number; readonly row: number },
+    ): Box | undefined => {
+      if (place.kind === "element") {
+        const sp = layout.elementSprites.get(place.id);
+        if (sp) {
+          return boxThrough(sp.transform, {
+            x: 0,
+            y: 0,
+            width: sp.size.width,
+            height: sp.size.height,
+          });
+        }
+        return undefined;
+      }
+      if (place.kind === "reel" || (place.kind === "game" && pos)) {
+        const col = place.kind === "reel" ? place.column : pos!.column;
+        const row = place.kind === "reel" ? place.row : pos!.row;
+        const cell = layout.cells[row * layout.grid.columns + col];
+        if (cell) {
+          return boxThrough(cell.transform, {
+            x: 0,
+            y: 0,
+            width: cell.size.width,
+            height: cell.size.height,
+          });
+        }
+      }
+      if (place.kind === "game") return undefined;
+      return { x: 0, y: 0, width: canvasW, height: canvasH };
+    };
+
     const countEffectClip = (
       clip: (typeof motion.clips)[number],
       pos?: { readonly column: number; readonly row: number },
@@ -711,57 +766,15 @@ function measureMomentLayers(args: {
         return;
       }
       if (clip.kind === "frames") {
-        const box =
-          clip.place.kind === "element"
-            ? layout.elementSprites.get(clip.place.id)
-              ? boxThrough(
-                  layout.elementSprites.get(clip.place.id)!.transform,
-                  {
-                    x: 0,
-                    y: 0,
-                    width: layout.elementSprites.get(clip.place.id)!.size.width,
-                    height: layout.elementSprites.get(clip.place.id)!.size
-                      .height,
-                  },
-                )
-              : { x: 0, y: 0, width: canvasW, height: canvasH }
-            : { x: 0, y: 0, width: canvasW * 0.2, height: canvasH * 0.2 };
+        const box = resolveClipBox(clip.place, pos);
+        if (!box) return;
         pushLayer(
           makeLayer(`frames:${clip.name}`, "frames", box, canvasW, canvasH, 1),
         );
         return;
       }
       if (clip.kind !== "effect") return;
-      const place = clip.place;
-      const resolveArtBox = (): Box | undefined => {
-        if (place.kind === "element") {
-          const sp = layout.elementSprites.get(place.id);
-          if (sp) {
-            return boxThrough(sp.transform, {
-              x: 0,
-              y: 0,
-              width: sp.size.width,
-              height: sp.size.height,
-            });
-          }
-          return undefined;
-        }
-        if (place.kind === "reel" || (place.kind === "game" && pos)) {
-          const col = place.kind === "reel" ? place.column : pos!.column;
-          const row = place.kind === "reel" ? place.row : pos!.row;
-          const cell = layout.cells[row * layout.grid.columns + col];
-          if (cell) {
-            return boxThrough(cell.transform, {
-              x: 0,
-              y: 0,
-              width: cell.size.width,
-              height: cell.size.height,
-            });
-          }
-        }
-        if (place.kind === "game") return undefined;
-        return { x: 0, y: 0, width: canvasW, height: canvasH };
-      };
+      const resolveArtBox = () => resolveClipBox(clip.place, pos);
 
       if (clip.recipe.kind === "glow") {
         const artBox = resolveArtBox();
@@ -871,7 +884,10 @@ function measureMomentLayers(args: {
   }
 
   const totalCost = layers.reduce((sum, l) => sum + l.cost, 0);
-  const limit = moment === "rest" ? options.restLimit : options.peakLimit;
+  const limit =
+    moment === "rest" || moment.startsWith("look:")
+      ? options.restLimit
+      : options.peakLimit;
   if (totalCost > limit) {
     const top = [...layers]
       .sort((a, b) => b.cost - a.cost)

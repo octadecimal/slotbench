@@ -683,4 +683,160 @@ describe("picture cost budget", () => {
       result.problems.join("\n"),
     ).toBe(true);
   });
+
+  it("rejects symbol-shadow-top at four times its drawn size", async () => {
+    const brokenInfo = new Map(sampleSixInfo);
+    const shadow = sampleSixInfo.get("symbol-shadow-top")!;
+    brokenInfo.set("symbol-shadow-top", {
+      ...shadow,
+      width: shadow.width * 4,
+      height: shadow.height * 4,
+    });
+    const result = await checkBudget({
+      game: sampleSix.game,
+      scene: scenesOf(sampleSix)["pocket-table"]!,
+      rounds: sampleSix.rounds,
+      math: sampleSix.math,
+      imageInfo: brokenInfo,
+    });
+    expect(
+      result.problems.some(
+        (p) => p.includes("symbol-shadow-top") && p.includes("overscale"),
+      ),
+      `expected symbol-shadow-top 4x overscale to be caught, got: ${JSON.stringify(result.problems)}`,
+    ).toBe(true);
+  });
+
+  it("enforces the rest limit (4x), not the peak limit (6x), on a second look at rest", async () => {
+    const baseScene = scenesOf(sampleSix)["pocket-table"]!;
+    const secondLook = baseScene.looks!.get("second")!;
+    const bgEl = secondLook.landscape.elements.find(
+      (e) => e.id === "game-background",
+    )!;
+    const bgSprite =
+      secondLook.landscape.elementSprites.get("game-background")!;
+    const bgNode = secondLook.landscape.nodes.get("game-background")!;
+    // Add 2 full-screen sheets ONLY to the second look so its rest coverage is ~4.38x
+    // (above the 4x rest limit, below the 6x peak limit).
+    const extraEls = [1, 2].map((n) => ({
+      ...bgEl,
+      id: `second-extra-${n}`,
+      name: `second-extra-${n}`,
+    }));
+    const extraSprites = new Map(secondLook.landscape.elementSprites);
+    const extraNodes = new Map(secondLook.landscape.nodes);
+    for (const el of extraEls) {
+      extraSprites.set(el.id, { ...bgSprite, elementId: el.id });
+      extraNodes.set(el.id, bgNode);
+    }
+    const brokenLooks = new Map(baseScene.looks);
+    brokenLooks.set("second", {
+      ...secondLook,
+      landscape: {
+        ...secondLook.landscape,
+        elements: [...secondLook.landscape.elements, ...extraEls],
+        elementSprites: extraSprites,
+        nodes: extraNodes,
+      },
+    });
+    const brokenScene = { ...baseScene, looks: brokenLooks };
+    const result = await checkBudget({
+      game: sampleSix.game,
+      scene: brokenScene,
+      rounds: sampleSix.rounds,
+      math: sampleSix.math,
+      imageInfo: sampleSixInfo,
+    });
+    expect(
+      result.problems.some(
+        (p) => p.includes("look:second") && p.includes("4.00x"),
+      ),
+      `expected look:second at rest to use 4.00x limit, got: ${JSON.stringify(result.problems)}`,
+    ).toBe(true);
+  });
+
+  it("counts a screen-placed frames clip at its real full-screen rectangle instead of 4%", async () => {
+    const baseScene = scenesOf(sampleSix)["pocket-table"]!;
+    const clipName = "screen-sheet";
+    const brokenScene = {
+      ...baseScene,
+      clips: [
+        ...(baseScene.clips ?? []),
+        {
+          name: clipName,
+          subject: { kind: "scene" as const },
+          length: 500,
+          repeating: true,
+        },
+      ],
+      motion: {
+        checksum: "0".repeat(64),
+        pictures: ["game-background-1"],
+        clips: [clipName],
+        document: {
+          schemaVersion: 1 as const,
+          rigs: [],
+          clips: [
+            {
+              id: clipName,
+              name: clipName,
+              kind: "frames" as const,
+              length: 500,
+              place: { kind: "screen" as const },
+              sheet: "game-background-1",
+              columns: 1,
+              rows: 1,
+              count: 1,
+              fps: 2,
+              loop: true,
+            },
+          ],
+        },
+      },
+    };
+    const gameWithClip = {
+      ...sampleSix.game,
+      frontend: {
+        ...sampleSix.game.frontend,
+        orchestrations: {
+          ...sampleSix.game.frontend.orchestrations,
+          fault_screenFrames: {
+            title: "Play screen frames clip",
+            on: { round: "award-applied" as const },
+            phase: "main" as const,
+            do: [
+              {
+                block: "call" as const,
+                target: "stage",
+                trigger: "playSceneClip",
+                wait: false,
+                with: {
+                  scene: { value: "pocket-table" },
+                  clip: { value: clipName },
+                },
+              },
+            ],
+          },
+        },
+      },
+    };
+    const result = await checkBudget({
+      game: gameWithClip,
+      scene: brokenScene,
+      rounds: sampleSix.rounds,
+      math: sampleSix.math,
+      imageInfo: sampleSixInfo,
+    });
+    const framesLayer = result.moments
+      .flatMap((m) => m.layers)
+      .find((l) => l.name === `frames:${clipName}`);
+    expect(
+      framesLayer,
+      "frames:screen-sheet layer must be recorded",
+    ).toBeDefined();
+    expect(
+      framesLayer!.coverage,
+      `screen-placed frames clip must cover 1.0x (100%), got ${framesLayer!.coverage}`,
+    ).toBeGreaterThan(0.95);
+  });
 });

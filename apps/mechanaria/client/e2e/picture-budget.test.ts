@@ -117,6 +117,11 @@ function assertTwentyRoundBudget(
     readonly maxTexturesCreated: number;
     readonly maxNullAllocations: number;
     readonly maxCanvasUploads: number;
+    readonly maxLabelCanvasHeight: number;
+    readonly maxCanvasUploadsForRound: (
+      round: number,
+      phase: RoundAudit["phase"],
+    ) => number;
     readonly allowedNullRounds: ReadonlySet<number>;
     readonly allowedNewTextureRounds: ReadonlySet<number>;
   },
@@ -202,11 +207,32 @@ function assertTwentyRoundBudget(
     }
   }
 
-  // 4. Changing balance / special-win label updates (HTMLCanvas) only.
+  // 4. Changing balance / special-win label updates (HTMLCanvas) only:
+  //    enforce per-round named upload counts and label dimensions so even uploading
+  //    a whole canvas into an already-existing texture in any round fails by name.
   const canvasUploads = snap.uploads.filter(
     (u) => u.sourceKind === "HTMLCanvas",
   );
   expect(canvasUploads.length).toBeLessThanOrEqual(limits.maxCanvasUploads);
+  for (const entry of perRound) {
+    const roundCanvas = entry.uploads.filter(
+      (u) => u.sourceKind === "HTMLCanvas",
+    );
+    for (const u of roundCanvas) {
+      expect(
+        u.height,
+        `round ${entry.round} (${entry.phase}) uploaded oversized HTMLCanvas ${u.width}x${u.height} into texId=${u.texId} (max label height ${limits.maxLabelCanvasHeight})`,
+      ).toBeLessThanOrEqual(limits.maxLabelCanvasHeight);
+    }
+    const maxForRound = limits.maxCanvasUploadsForRound(
+      entry.round,
+      entry.phase,
+    );
+    expect(
+      roundCanvas.length,
+      `round ${entry.round} (${entry.phase}) made ${roundCanvas.length} HTMLCanvas upload(s), expected <= ${maxForRound}: ${roundCanvas.map((u) => `${u.fn}:${u.width}x${u.height}@tex${u.texId}`).join(", ")}`,
+    ).toBeLessThanOrEqual(maxForRound);
+  }
 }
 
 test.describe("picture budget and preload", () => {
@@ -305,12 +331,21 @@ test.describe("picture budget and preload", () => {
       });
     }
 
+    const roundList = rounds.split(",");
     const snap = await readMeter(page);
     assertTwentyRoundBudget(snap, perRound, {
       maxCanvases: 2,
       maxTexturesCreated: 4,
       maxNullAllocations: 1,
       maxCanvasUploads: 40,
+      maxLabelCanvasHeight: 128,
+      maxCanvasUploadsForRound: (round, phase) => {
+        if (phase !== "round") return 2;
+        const kind = roundList[round];
+        if (kind === "loss") return 1;
+        if (kind === "feature") return 3;
+        return 2;
+      },
       allowedNullRounds: new Set([0, 5]),
       // Round 0: first balance-width change + one pooled target; round 4: first special-win word;
       // round 5 & 12: first balance update after viewport turn.
@@ -371,12 +406,18 @@ test.describe("picture budget and preload", () => {
       });
     }
 
+    const roundList = rounds.split(",");
     const snap = await readMeter(page);
     assertTwentyRoundBudget(snap, perRound, {
       maxCanvases: 1,
       maxTexturesCreated: 3,
       maxNullAllocations: 0,
       maxCanvasUploads: 40,
+      maxLabelCanvasHeight: 128,
+      maxCanvasUploadsForRound: (round, phase) => {
+        if (phase !== "round") return 2;
+        return roundList[round] === "loss" ? 1 : 2;
+      },
       allowedNullRounds: new Set(),
       // Round 0: first balance-width change; rounds 6 & 13: first balance update after viewport turn.
       allowedNewTextureRounds: new Set([0, 6, 13]),
