@@ -99,7 +99,10 @@ export interface DrawnPartGpuHooks {
   readonly registerTextures?: (
     getTextures: () => readonly Texture[],
   ) => () => void;
-  readonly uploadTextures?: (textures: readonly Texture[]) => boolean | void;
+  readonly uploadTextures?: (
+    textures: readonly Texture[],
+    checkGlError?: boolean,
+  ) => boolean | void;
   readonly maxTextureSize?: () => number;
   readonly registerText?: (read: () => string) => () => void;
 }
@@ -225,6 +228,7 @@ export class DrawnPart implements StagePart {
   }: TextLook): TextNode {
     const side = { left: 0, center: 0.5, right: 1 }[align];
     if (digits && typeof document !== "undefined") {
+      const uploadDigits = this.#gpuHooks?.uploadTextures;
       const digitLayer = createDigitText({
         size,
         color,
@@ -232,8 +236,8 @@ export class DrawnPart implements StagePart {
         ...(this.#gpuHooks?.maxTextureSize && {
           maxTextureSize: this.#gpuHooks.maxTextureSize(),
         }),
-        ...(this.#gpuHooks?.uploadTextures && {
-          onTextureBuilt: this.#gpuHooks.uploadTextures,
+        ...(uploadDigits && {
+          onTextureBuilt: (textures) => uploadDigits(textures, true),
         }),
       });
       const unregister = this.#gpuHooks?.registerTextures?.(() =>

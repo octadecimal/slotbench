@@ -346,7 +346,10 @@ async function openStage(
     }
     return 4096;
   };
-  const uploadTextures = (list: Iterable<Texture>): boolean => {
+  const uploadTextures = (
+    list: Iterable<Texture>,
+    checkGlError = false,
+  ): boolean => {
     if (stopped || renderer.context.isLost) return false;
     let allOk = true;
     const seen = new Set<Texture["source"]>();
@@ -357,8 +360,20 @@ async function openStage(
       // Preloaded game textures stay resident across turns, looks, and long sessions.
       tex.source.autoGarbageCollect = false;
       const ok = runSyncPreloadStep("Texture preload", () => {
+        const gl = checkGlError ? renderer.gl : undefined;
+        if (gl) {
+          // Clear older WebGL errors before uploading digits so they aren't blamed on the atlas.
+          for (let i = 0; i < 32 && gl.getError() !== gl.NO_ERROR; i++) {
+            // drain
+          }
+        }
         try {
           renderer.texture.initSource(tex.source);
+          if (gl && gl.getError() !== gl.NO_ERROR) {
+            tex.source.unload();
+            renderer.texture.resetState();
+            return false;
+          }
           return true;
         } catch (error) {
           // Discard any half-initialized GPU texture entry so first real use retries cleanly.

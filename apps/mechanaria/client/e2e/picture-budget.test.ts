@@ -1187,6 +1187,39 @@ test.describe("picture budget and preload", () => {
     ).toBe(0);
     expect(snap.uploads).toEqual([]);
     expect(snap.canvasesCreated).toBe(0);
+
+    // Fallback & silent WebGL upload error ink parity:
+    // - silent WebGL INVALID_VALUE on digit atlas upload must draw ordinary Pixi Text (not 0 ink)
+    // - stale WebGL errors before digit upload must be cleared so digits still use the atlas
+    // - small MAX_TEXTURE_SIZE, 60 currencies + back to USD, and mid-count swaps must match Pixi Text ink
+    // - gl.getError() must never be called during count-up frames in a round
+    const fb = await page.evaluate(() =>
+      window.pictureBudgetProof.compareDigitsFallbacks(),
+    );
+    expect(
+      fb.staleErrorUsedAtlas,
+      "stale WebGL error before digit upload must be cleared so atlas stays active",
+    ).toBe(true);
+    expect(
+      fb.countUpGetErrorCalls,
+      "gl.getError() must never be called during count-up frames",
+    ).toBe(0);
+    for (const row of fb.rows) {
+      expect(
+        row.digInkCount,
+        `${row.label}: drawn ink=${row.digInkCount}, expected ordinary Pixi Text ink~=${row.inkCount}`,
+      ).toBeGreaterThan(100);
+      for (let edge = 0; edge < 4; edge++) {
+        expect(
+          Math.abs(row.refBox[edge]! - row.digBox[edge]!),
+          `${row.label} edge ${edge}: ref=${row.refBox.join(",")} dig=${row.digBox.join(",")}`,
+        ).toBeLessThanOrEqual(2);
+      }
+      expect(
+        row.diffPx / row.inkCount,
+        `${row.label} diffPx=${row.diffPx}/${row.inkCount}`,
+      ).toBeLessThan(0.12);
+    }
   });
 
   test("plain box rounded corners are anti-aliased at density 1 without graphics card smoothing", async ({

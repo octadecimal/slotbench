@@ -1,3 +1,4 @@
+import { Text } from "pixi.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createDigitText, parseAmountTokens } from "./digit-text.ts";
 
@@ -336,7 +337,7 @@ describe("createDigitText", () => {
       }),
     });
 
-    // 1. Renderer with small maxTextureSize (128 px) -> must not keep an oversized atlas, falls back to Text.
+    // 1. Renderer with small maxTextureSize (128 px) -> must not keep an oversized atlas, falls back to visible ordinary Text.
     const smallLimit = createDigitText({
       size: 34,
       color: "#ffffff",
@@ -347,10 +348,15 @@ describe("createDigitText", () => {
     expect(smallLimit.textures()).toHaveLength(0);
     smallLimit.write("$123.45");
     expect(smallLimit.container.visible).toBe(true);
+    const smallFallback = smallLimit.container.children.find(
+      (c): c is Text => c instanceof Text,
+    );
+    expect(smallFallback?.visible).toBe(true);
+    expect(smallFallback?.text).toBe("$123.45");
     expect(smallLimit.size().width).toBeGreaterThanOrEqual(7 * 14);
     smallLimit.destroy();
 
-    // 2. Upload failure -> atlas is discarded and amount still draws via ordinary Text.
+    // 2. Upload failure -> atlas is discarded and amount still draws via visible ordinary Text.
     const uploadFail = createDigitText({
       size: 34,
       color: "#ffffff",
@@ -361,6 +367,11 @@ describe("createDigitText", () => {
     expect(uploadFail.textures()).toHaveLength(0);
     uploadFail.write("$45.67");
     expect(uploadFail.container.visible).toBe(true);
+    const failFallback = uploadFail.container.children.find(
+      (c): c is Text => c instanceof Text,
+    );
+    expect(failFallback?.visible).toBe(true);
+    expect(failFallback?.text).toBe("$45.67");
     expect(uploadFail.size().width).toBeGreaterThanOrEqual(6 * 14);
     uploadFail.destroy();
 

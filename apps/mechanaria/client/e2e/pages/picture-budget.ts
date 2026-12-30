@@ -19,6 +19,13 @@ interface DigitCompareRow {
   readonly digBox: readonly [number, number, number, number];
   readonly diffPx: number;
   readonly inkCount: number;
+  readonly digInkCount: number;
+}
+
+interface DigitFallbackReport {
+  readonly rows: readonly DigitCompareRow[];
+  readonly staleErrorUsedAtlas: boolean;
+  readonly countUpGetErrorCalls: number;
 }
 
 interface PlainCornerCheck {
@@ -39,6 +46,7 @@ declare global {
       readonly stage: PageStage;
       readonly playAllClips: () => Promise<void>;
       readonly compareDigits: () => readonly DigitCompareRow[];
+      readonly compareDigitsFallbacks: () => DigitFallbackReport;
       readonly countUpDigits: (steps: number) => void;
       readonly checkPlainBoxCorners: () => PlainCornerCheck;
       readonly checkOpeningCorners: () => OpeningCornerCheck;
@@ -607,9 +615,182 @@ async function main() {
           digBox: [digCap.minX, digCap.minY, digCap.maxX, digCap.maxY],
           diffPx,
           inkCount: refCap.inkCount,
+          digInkCount: digCap.inkCount,
         });
       }
       return rows;
+    },
+    compareDigitsFallbacks() {
+      sampleDigitNode.write("");
+      const gl = canvas.getContext("webgl2") ?? canvas.getContext("webgl");
+      if (!gl) throw new Error("No WebGL context.");
+      const within = { x: 10, y: 10, width: 300, height: 100 };
+      const compareRow = (
+        label: string,
+        words: string,
+        digCap: ReturnType<typeof captureBox>,
+      ): DigitCompareRow => {
+        const ref = el.attachText({ size: 34, color: "#ffffff", within });
+        ref.write(words);
+        const refCap = captureBox();
+        ref.remove();
+        let diffPx = 0;
+        for (let i = 0; i < refCap.lum.length; i++) {
+          if (Math.abs(refCap.lum[i]! - digCap.lum[i]!) > 36) diffPx++;
+        }
+        return {
+          label,
+          refBox: [refCap.minX, refCap.minY, refCap.maxX, refCap.maxY],
+          digBox: [digCap.minX, digCap.minY, digCap.maxX, digCap.maxY],
+          diffPx,
+          inkCount: refCap.inkCount,
+          digInkCount: digCap.inkCount,
+        };
+      };
+
+      const rows: DigitCompareRow[] = [];
+
+      // 1. Stale WebGL error before digit upload must be cleared so a clean upload still uses the atlas.
+      gl.enable(0x1234); // sets REAL GL_INVALID_ENUM before upload
+      const staleNode = el.attachText({
+        size: 34,
+        color: "#ffffff",
+        within,
+        digits: true,
+      });
+      staleNode.prepare?.("$1,234,567,890.00", "en-US");
+      // Verify the atlas is used (count-up writes zero HTMLCanvas uploads).
+      let staleCanvasUploads = 0;
+      const origTexImageForStale = gl.texImage2D.bind(gl);
+      gl.texImage2D = function (...args: unknown[]) {
+        if (args.some((a) => a instanceof HTMLCanvasElement)) {
+          staleCanvasUploads++;
+        }
+        return Reflect.apply(origTexImageForStale, gl, args);
+      } as typeof gl.texImage2D;
+      let cap1: ReturnType<typeof captureBox>;
+      try {
+        staleNode.write("$1,234.56");
+        cap1 = captureBox();
+        staleNode.write("$1,235.56");
+        stage.draw();
+      } finally {
+        gl.texImage2D = origTexImageForStale;
+        staleNode.remove();
+      }
+      rows.push(compareRow("stale-error-cleared $1,234.56", "$1,234.56", cap1));
+      const staleErrorUsedAtlas = staleCanvasUploads === 0;
+
+      // 2. Silent WebGL upload error (INVALID_VALUE without throwing) must fall back to ordinary Pixi Text with real ink.
+      const origTexImage = gl.texImage2D.bind(gl);
+      let failedOnce = false;
+      gl.texImage2D = function (...args: unknown[]) {
+        if (!failedOnce && args.some((a) => a instanceof HTMLCanvasElement)) {
+          failedOnce = true;
+          // Produce a genuine WebGL INVALID_VALUE without throwing and without uploading the atlas.
+          origTexImage(
+            gl.TEXTURE_2D,
+            -1,
+            gl.RGBA,
+            1,
+            1,
+            0,
+            gl.RGBA,
+            gl.UNSIGNED_BYTE,
+            null,
+          );
+          return;
+        }
+        return Reflect.apply(origTexImage, gl, args);
+      } as typeof gl.texImage2D;
+      const silentFailNode = el.attachText({
+        size: 34,
+        color: "#ffffff",
+        within,
+        digits: true,
+      });
+      try {
+        silentFailNode.prepare?.("$1,234,567,890.00", "en-US");
+      } finally {
+        gl.texImage2D = origTexImage;
+      }
+      silentFailNode.write("$1,234.56");
+      const silentCap = captureBox();
+      silentFailNode.remove();
+      rows.push(
+        compareRow("silent-webgl-error $1,234.56", "$1,234.56", silentCap),
+      );
+
+      // 3. Renderer with small MAX_TEXTURE_SIZE (128 px) must fall back to ordinary Pixi Text with real ink.
+      const origGetParam = gl.getParameter.bind(gl);
+      gl.getParameter = function (pname: number): unknown {
+        if (pname === gl.MAX_TEXTURE_SIZE) return 128;
+        return origGetParam(pname);
+      } as typeof gl.getParameter;
+      const smallLimitNode = el.attachText({
+        size: 34,
+        color: "#ffffff",
+        within,
+        digits: true,
+      });
+      try {
+        smallLimitNode.prepare?.("$1,234,567,890.00", "en-US");
+      } finally {
+        gl.getParameter = origGetParam;
+      }
+      smallLimitNode.write("$123.45");
+      const smallCap = captureBox();
+      smallLimitNode.remove();
+      rows.push(
+        compareRow("small-max-texture-size $123.45", "$123.45", smallCap),
+      );
+
+      // 4. 60 currencies in a row then USD + mid-count swap to EUR and back to USD, verified by drawn ink.
+      const multiNode = el.attachText({
+        size: 34,
+        color: "#ffffff",
+        within,
+        digits: true,
+      });
+      for (let i = 0; i < 60; i++) {
+        const a = String.fromCharCode(65 + Math.floor(i / 26));
+        const b = String.fromCharCode(65 + (i % 26));
+        const c = String.fromCharCode(65 + ((i * 7 + 3) % 26));
+        multiNode.prepare?.(`${a}${b}${c}\u00a01,234,567,890.00`, "en-US");
+      }
+      multiNode.prepare?.("$1,234,567,890.00", "en-US");
+      multiNode.write("$123.45");
+      const cap60 = captureBox();
+      multiNode.prepare?.("1.234.567.890,00\u00a0€", "de-DE");
+      multiNode.write("15,50\u00a0€");
+      const capDe = captureBox();
+      multiNode.prepare?.("$1,234,567,890.00", "en-US");
+      multiNode.write("$25.00");
+      const capUsd = captureBox();
+      multiNode.remove();
+      rows.push(compareRow("after-60-currencies $123.45", "$123.45", cap60));
+      rows.push(compareRow("mid-count-swap-de 15,50 €", "15,50\u00a0€", capDe));
+      rows.push(compareRow("mid-count-swap-usd $25.00", "$25.00", capUsd));
+
+      // 5. gl.getError() must NEVER be called during count-up frames in a round.
+      let countUpGetErrorCalls = 0;
+      const origGetError = gl.getError.bind(gl);
+      gl.getError = function () {
+        countUpGetErrorCalls++;
+        return origGetError();
+      };
+      try {
+        for (let i = 1; i <= 25; i++) {
+          sampleDigitNode.write(
+            formatMoney(String(i * 1337), { currency: "USD", language: "en" }),
+          );
+          stage.draw();
+        }
+      } finally {
+        gl.getError = origGetError;
+      }
+
+      return { rows, staleErrorUsedAtlas, countUpGetErrorCalls };
     },
     countUpDigits(steps: number) {
       for (let i = 1; i <= steps; i++) {
