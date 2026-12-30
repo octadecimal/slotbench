@@ -1572,4 +1572,196 @@ describe("BoxLayer", () => {
       layer.destroy();
     }
   });
+
+  it("caps cached plain stamps with LRU eviction across 200 colors/radii without evicting on-screen stamps", () => {
+    const ctx = {
+      save: vi.fn(),
+      restore: vi.fn(),
+      scale: vi.fn(),
+      translate: vi.fn(),
+      beginPath: vi.fn(),
+      roundRect: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      closePath: vi.fn(),
+      fill: vi.fn(),
+      stroke: vi.fn(),
+      fillStyle: "",
+      strokeStyle: "",
+      lineWidth: 1,
+      globalAlpha: 1,
+      globalCompositeOperation: "source-over",
+      shadowColor: "",
+      shadowBlur: 0,
+      shadowOffsetX: 0,
+      shadowOffsetY: 0,
+    };
+    vi.stubGlobal("document", {
+      createElement: () => ({
+        width: 0,
+        height: 0,
+        getContext: () => ctx,
+      }),
+    });
+
+    const layer = new BoxLayer(() => {});
+    try {
+      const pinned: Shape = {
+        shape: "rectangle",
+        x: 0,
+        y: 0,
+        width: 80,
+        height: 80,
+        corner: 8,
+        line: "#ffffff",
+        lineWidth: 2,
+      };
+      for (let i = 0; i < 200; i++) {
+        const hex = `#${i.toString(16).padStart(6, "0")}`;
+        layer.draw([
+          pinned,
+          {
+            shape: "rectangle",
+            x: 100,
+            y: 0,
+            width: 80,
+            height: 80,
+            corner: 4 + (i % 12),
+            line: hex,
+            lineWidth: 2,
+          },
+        ]);
+      }
+      // Cache must stay strictly bounded rather than retaining all 200 textures.
+      expect(layer.textures().length).toBeLessThanOrEqual(64);
+      // Every visible sprite on screen must still point to a live (non-destroyed) texture.
+      const visibleSprites = layer.container.children.filter(
+        (c): c is Sprite => c instanceof Sprite && c.visible,
+      );
+      expect(visibleSprites.length).toBe(2);
+      for (const sp of visibleSprites) {
+        expect(sp.texture.destroyed).toBe(false);
+        expect(sp.texture.source.destroyed).toBe(false);
+      }
+    } finally {
+      layer.destroy();
+    }
+  });
+
+  it("falls back to ordinary drawing without caching when getContext returns null, and recovers once available", () => {
+    let returnNull = true;
+    const ctx = {
+      save: vi.fn(),
+      restore: vi.fn(),
+      scale: vi.fn(),
+      translate: vi.fn(),
+      beginPath: vi.fn(),
+      roundRect: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      closePath: vi.fn(),
+      fill: vi.fn(),
+      stroke: vi.fn(),
+      fillStyle: "",
+      strokeStyle: "",
+      lineWidth: 1,
+      globalAlpha: 1,
+      globalCompositeOperation: "source-over",
+      shadowColor: "",
+      shadowBlur: 0,
+      shadowOffsetX: 0,
+      shadowOffsetY: 0,
+    };
+    vi.stubGlobal("document", {
+      createElement: () => ({
+        width: 0,
+        height: 0,
+        getContext: () => (returnNull ? null : ctx),
+      }),
+    });
+
+    const drawnSimple: Shape[] = [];
+    const layer = new BoxLayer((_g, shape) => {
+      drawnSimple.push(shape);
+    });
+    try {
+      const box: Shape = {
+        shape: "rectangle",
+        x: 10,
+        y: 10,
+        width: 90,
+        height: 90,
+        corner: 10,
+        line: "#ffd34d",
+        lineWidth: 3,
+      };
+      layer.draw([box]);
+      // Must NOT cache an empty stamp texture, and MUST draw via ordinary drawSimple fallback.
+      expect(layer.textures()).toHaveLength(0);
+      expect(drawnSimple).toHaveLength(1);
+
+      // Once 2D context works again, drawing the same box builds and caches the real stamp.
+      returnNull = false;
+      layer.draw([box]);
+      expect(layer.textures()).toHaveLength(1);
+    } finally {
+      layer.destroy();
+    }
+  });
+
+  it("falls back to ordinary drawing when a rounded rectangle exceeds the GPU texture limit (4,200 px)", () => {
+    const ctx = {
+      save: vi.fn(),
+      restore: vi.fn(),
+      scale: vi.fn(),
+      translate: vi.fn(),
+      beginPath: vi.fn(),
+      roundRect: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      closePath: vi.fn(),
+      fill: vi.fn(),
+      stroke: vi.fn(),
+      fillStyle: "",
+      strokeStyle: "",
+      lineWidth: 1,
+      globalAlpha: 1,
+      globalCompositeOperation: "source-over",
+      shadowColor: "",
+      shadowBlur: 0,
+      shadowOffsetX: 0,
+      shadowOffsetY: 0,
+    };
+    vi.stubGlobal("document", {
+      createElement: () => ({
+        width: 0,
+        height: 0,
+        getContext: () => ctx,
+      }),
+    });
+
+    const drawnSimple: Shape[] = [];
+    const layer = new BoxLayer((_g, shape) => {
+      drawnSimple.push(shape);
+    });
+    try {
+      layer.draw([
+        {
+          shape: "rectangle",
+          x: 0,
+          y: 0,
+          width: 4200,
+          height: 120,
+          corner: 12,
+          line: "#ffd34d",
+          lineWidth: 4,
+        },
+      ]);
+      // 4200 * 2 exceeds the stamp texture limit, so it must fall back to ordinary drawSimple.
+      expect(layer.textures()).toHaveLength(0);
+      expect(drawnSimple).toHaveLength(1);
+    } finally {
+      layer.destroy();
+    }
+  });
 });

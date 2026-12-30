@@ -409,7 +409,7 @@ export class DrawnPart implements StagePart {
   }
 
   attachDrawing(): DrawingNode {
-    const layer = new BoxLayer(drawShape);
+    const layer = new BoxLayer(drawShape, this.#gpuHooks?.maxTextureSize);
     const unregister = this.#gpuHooks?.registerTextures?.(() =>
       layer.textures(),
     );

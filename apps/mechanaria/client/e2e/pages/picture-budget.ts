@@ -27,6 +27,12 @@ interface PlainCornerCheck {
   readonly cornerPixels: readonly number[];
 }
 
+interface OpeningCornerCheck {
+  readonly minRed: number;
+  readonly sheetRed: number;
+  readonly partialCount: number;
+}
+
 declare global {
   interface Window {
     pictureBudgetProof: {
@@ -35,6 +41,7 @@ declare global {
       readonly compareDigits: () => readonly DigitCompareRow[];
       readonly countUpDigits: (steps: number) => void;
       readonly checkPlainBoxCorners: () => PlainCornerCheck;
+      readonly checkOpeningCorners: () => OpeningCornerCheck;
       readonly sampleHeroPixel: () => readonly [number, number, number, number];
     };
   }
@@ -641,6 +648,75 @@ async function main() {
         }
       }
       return { fullCount, partialCount, cornerPixels };
+    },
+    checkOpeningCorners() {
+      const drawing = el.attachDrawing();
+      // Draw a bright white backing inside readout (40,60..360,180) and a 46% dark sheet
+      // with a rounded opening on top. Sheet pixels should be round(255 * 0.54) = 138;
+      // overlapping sheet + fringe would double-darken corner pixels to ~92.
+      const backing = {
+        shape: "rectangle" as const,
+        x: 0,
+        y: 0,
+        width: 240,
+        height: 120,
+        fill: "#ffffff",
+        opacity: 1,
+      };
+      const sheet = {
+        shape: "rectangle" as const,
+        x: 0,
+        y: 0,
+        width: 240,
+        height: 120,
+        fill: "#000000",
+        opacity: 0.46,
+        openings: [
+          {
+            shape: "rectangle" as const,
+            x: 30,
+            y: 15,
+            width: 120,
+            height: 90,
+            corner: 16,
+          },
+        ],
+      };
+      drawing.prepare?.([backing, sheet]);
+      drawing.draw([backing, sheet]);
+      stage.draw();
+      const gl = canvas.getContext("webgl2") ?? canvas.getContext("webgl");
+      if (!gl) throw new Error("No WebGL context.");
+      const w = canvas.width;
+      const h = canvas.height;
+      const dpr = w / 400;
+      const data = new Uint8Array(w * h * 4);
+      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, data);
+      drawing.remove();
+      stage.draw();
+
+      const at = (cx: number, cy: number) => {
+        const px = Math.round(cx * dpr);
+        const py = h - 1 - Math.round(cy * dpr);
+        return data[(py * w + px) * 4]!;
+      };
+      const sheetRed = at(50, 70);
+      // Scan the top-left rounded corner of the opening (readout is at 40,60; opening starts at 70,75).
+      let minRed = 255;
+      let partialCount = 0;
+      const x0 = Math.floor(66 * dpr);
+      const x1 = Math.ceil(92 * dpr);
+      const y0 = Math.floor(71 * dpr);
+      const y1 = Math.ceil(97 * dpr);
+      for (let py = y0; py < y1; py++) {
+        const srcY = h - 1 - py;
+        for (let px = x0; px < x1; px++) {
+          const r = data[(srcY * w + px) * 4]!;
+          if (r < minRed) minRed = r;
+          if (r > sheetRed + 8 && r < 248) partialCount++;
+        }
+      }
+      return { minRed, sheetRed, partialCount };
     },
     sampleHeroPixel() {
       el.show(false);

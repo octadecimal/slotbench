@@ -744,28 +744,54 @@ test.describe("picture budget and preload", () => {
   });
 
   test("plain box rounded corners are anti-aliased at density 1 without graphics card smoothing", async ({
-    page,
+    browser,
   }) => {
-    const errors: string[] = [];
-    page.on("pageerror", (e) => errors.push(e.message));
-    await installWebGLMeter(page);
-    await page.setViewportSize({ width: 400, height: 240 });
-    await page.goto("/e2e/pages/picture-budget.html?mode=digits");
-    await expect
-      .poll(() => {
-        if (errors.length) throw new Error(errors.join("\n"));
-        return page.title();
-      })
-      .toBe("Ready");
+    for (const dpr of [1, 2]) {
+      const ctx = await browser.newContext({
+        viewport: { width: 400, height: 240 },
+        deviceScaleFactor: dpr,
+      });
+      try {
+        const page = await ctx.newPage();
+        const errors: string[] = [];
+        page.on("pageerror", (e) => errors.push(e.message));
+        await installWebGLMeter(page);
+        await page.goto("/e2e/pages/picture-budget.html?mode=digits");
+        await expect
+          .poll(() => {
+            if (errors.length) throw new Error(errors.join("\n"));
+            return page.title();
+          })
+          .toBe("Ready");
 
-    const check = await page.evaluate(() =>
-      window.pictureBudgetProof.checkPlainBoxCorners(),
-    );
-    expect(check.fullCount, "plain box stroke is drawn").toBeGreaterThan(20);
-    expect(
-      check.partialCount,
-      `plain box corner must have anti-aliased edge pixels, got full=${check.fullCount}, partial=${check.partialCount}`,
-    ).toBeGreaterThanOrEqual(12);
+        if (dpr === 1) {
+          const check = await page.evaluate(() =>
+            window.pictureBudgetProof.checkPlainBoxCorners(),
+          );
+          expect(check.fullCount, "plain box stroke is drawn").toBeGreaterThan(
+            20,
+          );
+          expect(
+            check.partialCount,
+            `plain box corner must have anti-aliased edge pixels, got full=${check.fullCount}, partial=${check.partialCount}`,
+          ).toBeGreaterThanOrEqual(12);
+        }
+
+        const opening = await page.evaluate(() =>
+          window.pictureBudgetProof.checkOpeningCorners(),
+        );
+        expect(
+          opening.minRed,
+          `dpr=${dpr} dark-sheet opening corner must not double-darken below sheet (${opening.sheetRed}), got min=${opening.minRed}`,
+        ).toBeGreaterThanOrEqual(opening.sheetRed - 4);
+        expect(
+          opening.partialCount,
+          `dpr=${dpr} dark-sheet opening corner must stay anti-aliased`,
+        ).toBeGreaterThanOrEqual(4);
+      } finally {
+        await ctx.close();
+      }
+    }
   });
 
   test("detects high imageSmoothingQuality outside stored pictures and loads cleanly with reduced motion and without WebGL extras", async ({
