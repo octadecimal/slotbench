@@ -205,49 +205,138 @@ async function advanceUntilCountRising(page: Page, finalWinMinor: bigint) {
   return shown;
 }
 
-async function countAddedGoldPixelsInBox(
-  frame: Buffer,
-  settled: Buffer,
-  box: {
+async function winningCellBoxes(
+  page: Page,
+  reelCells: {
     readonly x0: number;
     readonly y0: number;
     readonly x1: number;
     readonly y1: number;
   },
+  cols = 5,
+  rows = 3,
+) {
+  const positions = await page.evaluate(() => {
+    const events = window.__ctxGame?.model.read("round.events");
+    if (!Array.isArray(events)) return [] as [number, number][];
+    const seen = new Set<string>();
+    const out: [number, number][] = [];
+    for (const entry of events) {
+      if (!entry || typeof entry !== "object" || !("payload" in entry)) {
+        continue;
+      }
+      const payload = (
+        entry as {
+          payload?: {
+            kind?: string;
+            candidates?: {
+              disposition?: string;
+              positions?: readonly (readonly [number, number])[];
+            }[];
+          };
+        }
+      ).payload;
+      if (payload?.kind !== "win-rules-evaluated") continue;
+      for (const candidate of payload.candidates ?? []) {
+        if (candidate.disposition !== "accepted") continue;
+        for (const [col, row] of candidate.positions ?? []) {
+          const key = `${col},${row}`;
+          if (!seen.has(key)) {
+            seen.add(key);
+            out.push([col, row]);
+          }
+        }
+      }
+    }
+    return out;
+  });
+  expect(
+    positions.length,
+    "expected accepted winning cell positions for round",
+  ).toBeGreaterThan(0);
+  const cellW = (reelCells.x1 - reelCells.x0) / cols;
+  const cellH = (reelCells.y1 - reelCells.y0) / rows;
+  return positions.map(([col, row]) => ({
+    x0: Math.floor(reelCells.x0 + col * cellW),
+    y0: Math.floor(reelCells.y0 + row * cellH),
+    x1: Math.ceil(reelCells.x0 + (col + 1) * cellW),
+    y1: Math.ceil(reelCells.y0 + (row + 1) * cellH),
+  }));
+}
+
+async function captureWithoutWinBoxes(page: Page): Promise<Buffer> {
+  // Hide only `win-outlines` at the exact held millisecond so the glow behind symbols
+  // on `reel-board` and every symbol pose stay identical and subtract out.
+  await page.evaluate(async () => {
+    await window.__ctxGame!.stage.call("hide", {
+      element: { scene: "pocket-table", element: "win-outlines" },
+    });
+  });
+  try {
+    return await page.locator("canvas").screenshot();
+  } finally {
+    await page.evaluate(async () => {
+      await window.__ctxGame!.stage.call("show", {
+        element: { scene: "pocket-table", element: "win-outlines" },
+      });
+    });
+  }
+}
+
+async function countAddedGoldPixelsInBoxes(
+  withBoxes: Buffer,
+  withoutBoxes: Buffer,
+  boxes: readonly {
+    readonly x0: number;
+    readonly y0: number;
+    readonly x1: number;
+    readonly y1: number;
+  }[],
 ) {
   const [pf, ps] = await Promise.all([
-    sharp(frame).ensureAlpha().raw().toBuffer({ resolveWithObject: true }),
-    sharp(settled).ensureAlpha().raw().toBuffer({ resolveWithObject: true }),
+    sharp(withBoxes).ensureAlpha().raw().toBuffer({ resolveWithObject: true }),
+    sharp(withoutBoxes)
+      .ensureAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true }),
   ]);
   expect([pf.info.width, pf.info.height]).toEqual([
     ps.info.width,
     ps.info.height,
   ]);
+  const w = pf.info.width;
+  const h = pf.info.height;
+  const visited = new Uint8Array(w * h);
   let count = 0;
-  for (
-    let y = Math.max(0, box.y0);
-    y <= Math.min(pf.info.height - 1, box.y1);
-    y++
-  ) {
-    for (
-      let x = Math.max(0, box.x0);
-      x <= Math.min(pf.info.width - 1, box.x1);
-      x++
-    ) {
-      const o = (y * pf.info.width + x) * 4;
-      const fr = pf.data[o]!;
-      const fg = pf.data[o + 1]!;
-      const fb = pf.data[o + 2]!;
-      const sr = ps.data[o]!;
-      const sg = ps.data[o + 1]!;
-      const sb = ps.data[o + 2]!;
-      const d = Math.max(
-        Math.abs(fr - sr),
-        Math.abs(fg - sg),
-        Math.abs(fb - sb),
-      );
-      if (d > 20 && fr >= 190 && fg >= 150 && fr - fb >= 45 && fg - fb >= 20) {
-        count += 1;
+  for (const box of boxes) {
+    for (let y = Math.max(0, box.y0); y <= Math.min(h - 1, box.y1); y++) {
+      for (let x = Math.max(0, box.x0); x <= Math.min(w - 1, box.x1); x++) {
+        const idx = y * w + x;
+        if (visited[idx]) continue;
+        visited[idx] = 1;
+        const o = idx * 4;
+        const fr = pf.data[o]!;
+        const fg = pf.data[o + 1]!;
+        const fb = pf.data[o + 2]!;
+        const sr = ps.data[o]!;
+        const sg = ps.data[o + 1]!;
+        const sb = ps.data[o + 2]!;
+        const d = Math.max(
+          Math.abs(fr - sr),
+          Math.abs(fg - sg),
+          Math.abs(fb - sb),
+        );
+        // Slice 5e changes win-box size, color/bevel, and arrival timing; adapt this
+        // gold-color threshold and the arrival/pulse times below when Slice 5e lands.
+        if (
+          d > 20 &&
+          fr >= 190 &&
+          fg >= 150 &&
+          fr - fb >= 45 &&
+          fg - fb >= 20
+        ) {
+          count += 1;
+        }
       }
     }
   }
@@ -563,25 +652,67 @@ test.describe("graphics context loss recovery", () => {
         },
       });
 
-      // Verify nothing (neither scene ImageBitmaps nor digit/box HTMLCanvases) was
-      // uploaded twice to the same restored texture id.
+      // Verify nothing (neither scene ImageBitmaps nor digit/box HTMLCanvas uploads) was
+      // uploaded twice to the same restored texture id, and assert that both source kinds
+      // (including the ready-digit atlas canvas) were actually observed.
       const restoreSnap = await page.evaluate(() =>
         window.__mechanariaWebGLMeter!.snapshot(),
       );
-      const uploadsByTex = new Map<string, number>();
+      const uploadsByTex = new Map<
+        string,
+        {
+          readonly fn: string;
+          readonly width: number;
+          readonly height: number;
+          readonly drawnText: string;
+          readonly texRole: string;
+        }[]
+      >();
+      let imageBitmapUploads = 0;
+      let htmlCanvasUploads = 0;
+      let digitAtlasUploads = 0;
       for (const u of restoreSnap.uploads) {
-        if (
-          u.sourceKind === "ImageBitmap" ||
-          u.sourceKind === "HTMLCanvasElement"
-        ) {
-          const key = `${u.sourceKind}:${u.texId}`;
-          uploadsByTex.set(key, (uploadsByTex.get(key) ?? 0) + 1);
+        if (u.sourceKind === "ImageBitmap" || u.sourceKind === "HTMLCanvas") {
+          if (u.sourceKind === "ImageBitmap") imageBitmapUploads += 1;
+          else {
+            htmlCanvasUploads += 1;
+            if (u.width > u.height * 4) digitAtlasUploads += 1;
+          }
+          // Pixi's CanvasTextSystem reuses pooled Po2 textures across distinct Text labels
+          // (e.g. warmup "€999.00" then a HUD label); key text uploads by drawnText as well
+          // so reusing a pooled texture for a different string is allowed while uploading
+          // the same text, digit atlas, box stamp, or ImageBitmap twice to one texture fails.
+          const key =
+            u.texRole === "text"
+              ? `${u.sourceKind}:${u.texId}:${u.drawnText}`
+              : `${u.sourceKind}:${u.texId}`;
+          const list = uploadsByTex.get(key) ?? [];
+          list.push({
+            fn: u.fn,
+            width: u.width,
+            height: u.height,
+            drawnText: u.drawnText,
+            texRole: u.texRole,
+          });
+          uploadsByTex.set(key, list);
         }
       }
-      for (const [key, count] of uploadsByTex) {
+      expect(
+        imageBitmapUploads,
+        "must observe restored ImageBitmap uploads",
+      ).toBeGreaterThan(0);
+      expect(
+        htmlCanvasUploads,
+        "must observe restored HTMLCanvas uploads",
+      ).toBeGreaterThan(0);
+      expect(
+        digitAtlasUploads,
+        "must observe exactly one restored ready-digit atlas HTMLCanvas upload",
+      ).toBe(1);
+      for (const [key, list] of uploadsByTex) {
         expect(
-          count,
-          `restored ${key} must be uploaded once, not ${count} times`,
+          list.length,
+          `restored ${key} must be uploaded once, not ${list.length} times (${JSON.stringify(list)})`,
         ).toBe(1);
       }
 
@@ -884,84 +1015,97 @@ test.describe("graphics context loss recovery", () => {
         const url = await clientUrl(folder, cacheKey);
         await openHeldGame(page, url, compactLand);
 
-        // Landscape arrival (mid-reveal ~1320 ms from spin start) and pulse (~2200 ms).
-        const landOutlines = await elementBox(page, "win-outlines");
+        // Slice 5e changes win-box size and arrival timing; adapt the 1480 ms arrival /
+        // +720 ms pulse times and the > 30 added-gold pixel threshold when Slice 5e lands.
         const assertBoxesVisible = async (
-          frame: Buffer,
-          settled: Buffer,
-          box: {
+          withBoxes: Buffer,
+          withoutBoxes: Buffer,
+          boxes: readonly {
             readonly x0: number;
             readonly y0: number;
             readonly x1: number;
             readonly y1: number;
-          },
+          }[],
           label: string,
         ) => {
-          const goldPx = await countAddedGoldPixelsInBox(frame, settled, box);
+          const goldPx = await countAddedGoldPixelsInBoxes(
+            withBoxes,
+            withoutBoxes,
+            boxes,
+          );
           expect(
             goldPx,
-            `${label} must show added golden win box pixels inside win-outlines compared to settled reels (saw ${goldPx})`,
+            `${label} must show added golden win box pixels inside winning cells vs the same moment without win-outlines (saw ${goldPx})`,
           ).toBeGreaterThan(30);
         };
+
+        // Landscape arrival (mid-reveal ~1480 ms from spin start) and pulse (~2200 ms).
+        const landCells = await elementBox(page, "reel-cells");
         const landArrival = await verifyContextLossAt(page, {
           name: `${kind} landscape arrival`,
           reach: async (p) => {
             await startRound(p);
-            await p.clock.runFor(1320);
+            await p.clock.runFor(1480);
           },
         });
+        const landWinBoxes = await winningCellBoxes(page, landCells);
+        const landArrivalNoBox = await captureWithoutWinBoxes(page);
+        await assertBoxesVisible(
+          landArrival.before,
+          landArrivalNoBox,
+          landWinBoxes,
+          `${kind} landscape arrival`,
+        );
+
         const landPulse = await verifyContextLossAt(page, {
           name: `${kind} landscape pulse`,
           reach: async (p) => {
-            await p.clock.runFor(880);
+            await p.clock.runFor(720);
           },
         });
-        await finishHeldRound(page);
-        const settledLand = await page.locator("canvas").screenshot();
-        await assertBoxesVisible(
-          landArrival.before,
-          settledLand,
-          landOutlines,
-          `${kind} landscape arrival`,
-        );
+        const landPulseNoBox = await captureWithoutWinBoxes(page);
         await assertBoxesVisible(
           landPulse.before,
-          settledLand,
-          landOutlines,
+          landPulseNoBox,
+          landWinBoxes,
           `${kind} landscape pulse`,
         );
+        await finishHeldRound(page);
 
         // Portrait arrival and pulse.
         await page.setViewportSize(compactPort);
         await page.clock.runFor(64);
-        const portOutlines = await elementBox(page, "win-outlines");
+        const portCells = await elementBox(page, "reel-cells");
         const portArrival = await verifyContextLossAt(page, {
           name: `${kind} portrait arrival`,
           reach: async (p) => {
             await startRound(p);
-            await p.clock.runFor(1320);
+            await p.clock.runFor(1480);
           },
         });
+        const portWinBoxes = await winningCellBoxes(page, portCells);
+        const portArrivalNoBox = await captureWithoutWinBoxes(page);
+        await assertBoxesVisible(
+          portArrival.before,
+          portArrivalNoBox,
+          portWinBoxes,
+          `${kind} portrait arrival`,
+        );
+
         const portPulse = await verifyContextLossAt(page, {
           name: `${kind} portrait pulse`,
           reach: async (p) => {
-            await p.clock.runFor(880);
+            await p.clock.runFor(720);
           },
         });
-        await finishHeldRound(page);
-        const settledPort = await page.locator("canvas").screenshot();
-        await assertBoxesVisible(
-          portArrival.before,
-          settledPort,
-          portOutlines,
-          `${kind} portrait arrival`,
-        );
+        const portPulseNoBox = await captureWithoutWinBoxes(page);
         await assertBoxesVisible(
           portPulse.before,
-          settledPort,
-          portOutlines,
+          portPulseNoBox,
+          portWinBoxes,
           `${kind} portrait pulse`,
         );
+        await finishHeldRound(page);
         expect(watcher.problems).toEqual([]);
       } finally {
         watcher.stop();

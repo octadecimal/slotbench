@@ -144,6 +144,8 @@ export async function installContextLossProbe(page: Page): Promise<void> {
 
           const realTextures = new WeakSet<WebGLTexture>();
           const boundByUnit = new Map<number, WebGLTexture | null>();
+          const bufferBytes = new WeakMap<WebGLBuffer, Uint8Array>();
+          const boundBuffers = new Map<number, WebGLBuffer | null>();
           let activeUnit = 0;
           let currentFramebuffer: WebGLFramebuffer | null = null;
           let maxRealUnitsInDraw = 0;
@@ -151,9 +153,89 @@ export async function installContextLossProbe(page: Page): Promise<void> {
 
           this.addEventListener("webglcontextlost", () => {
             boundByUnit.clear();
+            boundBuffers.clear();
             activeUnit = 0;
             currentFramebuffer = null;
           });
+
+          const origBindBuffer = ctx.bindBuffer.bind(ctx);
+          ctx.bindBuffer = (target: number, buf: WebGLBuffer | null) => {
+            boundBuffers.set(target, buf);
+            return origBindBuffer(target, buf);
+          };
+
+          const copyView = (
+            data: ArrayBuffer | ArrayBufferView,
+            srcOffset?: number,
+            length?: number,
+          ): Uint8Array => {
+            if (data instanceof ArrayBuffer) {
+              return new Uint8Array(data).slice();
+            }
+            const bpe =
+              "BYTES_PER_ELEMENT" in data &&
+              typeof data.BYTES_PER_ELEMENT === "number"
+                ? data.BYTES_PER_ELEMENT
+                : 1;
+            const start = data.byteOffset + (srcOffset ?? 0) * bpe;
+            const byteLen =
+              length !== undefined && length > 0
+                ? length * bpe
+                : data.byteLength - (srcOffset ?? 0) * bpe;
+            return new Uint8Array(data.buffer, start, byteLen).slice();
+          };
+
+          const origBufferData = ctx.bufferData.bind(ctx);
+          ctx.bufferData = (...args: unknown[]) => {
+            const target = args[0];
+            const data = args[1];
+            const buf =
+              typeof target === "number" ? boundBuffers.get(target) : undefined;
+            if (buf) {
+              if (typeof data === "number") {
+                bufferBytes.set(buf, new Uint8Array(data));
+              } else if (
+                data instanceof ArrayBuffer ||
+                ArrayBuffer.isView(data)
+              ) {
+                const srcOffset =
+                  typeof args[3] === "number" ? args[3] : undefined;
+                const length =
+                  typeof args[4] === "number" ? args[4] : undefined;
+                bufferBytes.set(buf, copyView(data, srcOffset, length));
+              }
+            }
+            Reflect.apply(origBufferData, ctx, args);
+          };
+
+          const origBufferSubData = ctx.bufferSubData.bind(ctx);
+          ctx.bufferSubData = (...args: unknown[]) => {
+            const target = args[0];
+            const dstOffset = typeof args[1] === "number" ? args[1] : 0;
+            const data = args[2];
+            const buf =
+              typeof target === "number" ? boundBuffers.get(target) : undefined;
+            if (
+              buf &&
+              (data instanceof ArrayBuffer || ArrayBuffer.isView(data))
+            ) {
+              const srcOffset =
+                typeof args[3] === "number" ? args[3] : undefined;
+              const length = typeof args[4] === "number" ? args[4] : undefined;
+              const chunk = copyView(data, srcOffset, length);
+              const existing = bufferBytes.get(buf);
+              const needed = dstOffset + chunk.byteLength;
+              if (!existing || existing.byteLength < needed) {
+                const grown = new Uint8Array(needed);
+                if (existing) grown.set(existing);
+                grown.set(chunk, dstOffset);
+                bufferBytes.set(buf, grown);
+              } else {
+                existing.set(chunk, dstOffset);
+              }
+            }
+            Reflect.apply(origBufferSubData, ctx, args);
+          };
 
           const origBindFb = ctx.bindFramebuffer.bind(ctx);
           ctx.bindFramebuffer = (
@@ -167,6 +249,21 @@ export async function installContextLossProbe(page: Page): Promise<void> {
               currentFramebuffer = fb;
             }
             return origBindFb(target, fb);
+          };
+
+          const origClear = ctx.clear.bind(ctx);
+          ctx.clear = (mask: number) => {
+            // Each new visible picture starts with a color-buffer clear on the default
+            // framebuffer; reset so only the last rendered picture before the screenshot
+            // is counted (ignoring mid-frame stencil clears and offscreen framebuffers).
+            if (
+              currentFramebuffer === null &&
+              (mask & ctx.COLOR_BUFFER_BIT) !== 0
+            ) {
+              maxRealUnitsInDraw = 0;
+              maxRealUnitIndex = -1;
+            }
+            return origClear(mask);
           };
 
           const origDeleteTex = ctx.deleteTexture.bind(ctx);
@@ -220,12 +317,11 @@ export async function installContextLossProbe(page: Page): Promise<void> {
             Reflect.apply(origTexSub, ctx, args);
           };
 
-          const recordDraw = () => {
-            // Only count draw calls onto the visible canvas that is compared.
-            if (currentFramebuffer !== null) return;
+          const recordUnits = (units: Iterable<number>) => {
             let count = 0;
             let highest = -1;
-            for (const [unit, tex] of boundByUnit) {
+            for (const unit of units) {
+              const tex = boundByUnit.get(unit);
               if (tex && realTextures.has(tex)) {
                 count += 1;
                 if (unit > highest) highest = unit;
@@ -235,15 +331,88 @@ export async function installContextLossProbe(page: Page): Promise<void> {
             if (highest > maxRealUnitIndex) maxRealUnitIndex = highest;
           };
 
+          const referencedUnitsInDrawElements = (
+            count: number,
+            type: number,
+            byteOffset: number,
+          ): Set<number> | undefined => {
+            const program: unknown = ctx.getParameter(ctx.CURRENT_PROGRAM);
+            if (!(program instanceof WebGLProgram)) return undefined;
+            const loc = ctx.getAttribLocation(program, "aTextureIdAndRound");
+            if (loc < 0) return undefined;
+            const vb: unknown = ctx.getVertexAttrib(
+              loc,
+              ctx.VERTEX_ATTRIB_ARRAY_BUFFER_BINDING,
+            );
+            const ib: unknown = ctx.getParameter(
+              ctx.ELEMENT_ARRAY_BUFFER_BINDING,
+            );
+            if (!(vb instanceof WebGLBuffer) || !(ib instanceof WebGLBuffer)) {
+              return undefined;
+            }
+            const vBytes = bufferBytes.get(vb);
+            const iBytes = bufferBytes.get(ib);
+            if (!vBytes || !iBytes) return undefined;
+            const rawStride: unknown = ctx.getVertexAttrib(
+              loc,
+              ctx.VERTEX_ATTRIB_ARRAY_STRIDE,
+            );
+            const stride =
+              typeof rawStride === "number" && rawStride > 0 ? rawStride : 4;
+            const attrOffset = ctx.getVertexAttribOffset(
+              loc,
+              ctx.VERTEX_ATTRIB_ARRAY_POINTER,
+            );
+            const vView = new DataView(
+              vBytes.buffer,
+              vBytes.byteOffset,
+              vBytes.byteLength,
+            );
+            const iView = new DataView(
+              iBytes.buffer,
+              iBytes.byteOffset,
+              iBytes.byteLength,
+            );
+            const isU32 = type === ctx.UNSIGNED_INT;
+            const idxStep = isU32 ? 4 : 2;
+            const units = new Set<number>();
+            for (let i = 0; i < count; i++) {
+              const iPos = byteOffset + i * idxStep;
+              if (iPos + idxStep > iBytes.byteLength) break;
+              const vertexIndex = isU32
+                ? iView.getUint32(iPos, true)
+                : iView.getUint16(iPos, true);
+              const tPos = vertexIndex * stride + attrOffset + 2;
+              if (tPos + 2 <= vBytes.byteLength) {
+                units.add(vView.getUint16(tPos, true));
+              }
+            }
+            return units;
+          };
+
           const origDrawElements = ctx.drawElements.bind(ctx);
           ctx.drawElements = (...args: Parameters<typeof ctx.drawElements>) => {
-            recordDraw();
+            if (currentFramebuffer === null) {
+              const used = referencedUnitsInDrawElements(
+                args[1],
+                args[2],
+                args[3],
+              );
+              if (used) {
+                recordUnits(used);
+              } else {
+                // Non-batched shader without aTextureIdAndRound: only count unit 0.
+                recordUnits([0]);
+              }
+            }
             return origDrawElements(...args);
           };
 
           const origDrawArrays = ctx.drawArrays.bind(ctx);
           ctx.drawArrays = (...args: Parameters<typeof ctx.drawArrays>) => {
-            recordDraw();
+            if (currentFramebuffer === null) {
+              recordUnits([0]);
+            }
             return origDrawArrays(...args);
           };
 
