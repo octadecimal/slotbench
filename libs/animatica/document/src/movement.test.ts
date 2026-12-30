@@ -585,6 +585,9 @@ describe("movement commands and loop rules", () => {
     expect(movementKindSentence(wholeOnly)).toBe(
       "The picture moves as a whole.",
     );
+    expect(movementKindSentence(makeMovement({}))).toBe(
+      "The picture moves as a whole and bends.",
+    );
 
     const picturesOnly = makeMovement({
       whole: undefined,
