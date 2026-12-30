@@ -411,7 +411,7 @@ test.describe("page around a game", () => {
       await page.setViewportSize({ width: 892, height: 412 });
       const infoBtn = page.locator("#ds-info-btn");
       await infoBtn.focus();
-      await page.keyboard.press("Space");
+      await page.keyboard.press("Enter");
       await expect(page.locator("#ds-info-pop.ds-open")).toBeVisible();
       await expect(page.locator(".ds-info-close")).toBeFocused();
       expect(
