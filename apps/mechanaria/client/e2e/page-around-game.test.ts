@@ -1651,4 +1651,43 @@ test.describe("page around a game", () => {
       "wrong fingerprint must stop game input buttons",
     ).toBe(0);
   });
+
+  test("stop() right after resize never re-attaches page chrome or recorded-round buttons", async ({
+    page,
+  }) => {
+    await startBackend(sampleWithPage, "loss");
+    const url = await startClient(sampleWithPage, "s6-page");
+    await page.setViewportSize({ width: 640, height: 360 });
+    await page.goto(`${url}?speed-probe`);
+    await expect(page.locator("#ds-rounds")).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator("#ds-info-btn")).toBeVisible();
+    await expect(page.locator(".sl")).toHaveCount(0);
+    await exposeGame(page);
+
+    // Fire resize and call stop() synchronously before the scheduled rAF fires.
+    await page.evaluate(() => {
+      window.dispatchEvent(new Event("resize"));
+      window.__pageTestGame?.stop();
+    });
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() =>
+            requestAnimationFrame(() =>
+              requestAnimationFrame(() => resolve()),
+            ),
+          ),
+        ),
+    );
+    expect(
+      await page.locator("#ds-rounds, #ds-rounds-safe-probe").count(),
+      "#ds-rounds must stay removed after stop() right after resize",
+    ).toBe(0);
+    expect(
+      await page
+        .locator("#ds-bg, #ds-fs, #ds-info-btn, #ds-info-pop, .sb-credit")
+        .count(),
+      "chrome and borders must stay removed after stop() right after resize",
+    ).toBe(0);
+  });
 });

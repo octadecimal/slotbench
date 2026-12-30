@@ -316,6 +316,30 @@ describe("standalone responder", () => {
           bet: "100",
         },
       }),
+      // Outer balance tampered to "0" while lastRound.balance is "100700" (inconsistent store).
+      JSON.stringify({
+        sessionId: sid,
+        balance: "0",
+        lastRound: {
+          outcome: "settled",
+          requestId: "req-mismatched-balance",
+          bet: "100",
+          balance: "100700",
+          round: bigWinRound,
+        },
+      }),
+      // Outer balance inflated while lastRound.balance is "900".
+      JSON.stringify({
+        sessionId: sid,
+        balance: "999999",
+        lastRound: {
+          outcome: "settled",
+          requestId: "req-inflated-balance",
+          bet: "100",
+          balance: "900",
+          round: lossRound,
+        },
+      }),
     ];
 
     for (const bad of invalidPayloads) {

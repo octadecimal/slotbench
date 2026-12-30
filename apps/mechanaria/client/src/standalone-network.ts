@@ -156,6 +156,13 @@ export function createStandaloneResponder({
       if (parsed.data.lastRound !== undefined) {
         validatedLast = checkStoredAnswer(parsed.data.lastRound);
         if (!validatedLast) return undefined;
+        // Outer balance must match lastRound.balance; any mismatch counts as a foreign/tampered store.
+        if (
+          "balance" in validatedLast &&
+          validatedLast.balance !== parsed.data.balance
+        ) {
+          return undefined;
+        }
       }
       const answers = new Map<string, RoundAnswer>();
       if (parsed.data.answers !== undefined) {
@@ -165,8 +172,15 @@ export function createStandaloneResponder({
           answers.set(checked.requestId, checked);
         }
       }
-      if (validatedLast && !answers.has(validatedLast.requestId)) {
-        answers.set(validatedLast.requestId, validatedLast);
+      if (validatedLast) {
+        const existing = answers.get(validatedLast.requestId);
+        if (
+          existing &&
+          JSON.stringify(existing) !== JSON.stringify(validatedLast)
+        ) {
+          return undefined;
+        }
+        if (!existing) answers.set(validatedLast.requestId, validatedLast);
       }
       while (answers.size > MAX_KEPT_ANSWERS) {
         const oldest = answers.keys().next().value;

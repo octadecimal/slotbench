@@ -157,10 +157,12 @@ export function startPageRounds({
     readonly round: string;
   }[] = [];
 
+  let stopped = false;
   let isBlocked = blocked;
   let inFlight = false;
   let activeRound: string | undefined;
   let fadeTimer: ReturnType<typeof setTimeout> | undefined;
+  let resizeRafId = 0;
 
   const clearFade = () => {
     if (fadeTimer !== undefined) {
@@ -172,10 +174,11 @@ export function startPageRounds({
 
   const scheduleFade = () => {
     clearFade();
+    if (stopped) return;
     if (page.fullscreenElement) {
       fadeTimer = setTimeout(() => {
         fadeTimer = undefined;
-        if (page.fullscreenElement) bar.classList.add("ds-fs-faded");
+        if (!stopped && page.fullscreenElement) bar.classList.add("ds-fs-faded");
       }, 3000);
     }
   };
@@ -222,6 +225,7 @@ export function startPageRounds({
         // If triggerSpin did not leave idle immediately (e.g. blocked or not yet started),
         // release the queued round so it never leaks into a later normal spin.
         queueMicrotask(() => {
+          if (stopped) return;
           if (inFlight && model.read("lifecycle") === "idle") {
             clearQueuedRound();
             inFlight = false;
@@ -266,7 +270,7 @@ export function startPageRounds({
     }
     for (const sel of ["#ds-fs", "#ds-info-btn", ".sb-credit"]) {
       const el = page.querySelector<HTMLElement>(sel);
-      if (!el) continue;
+      if (!el || el.hidden || el.closest("#ds-info-pop")) continue;
       const r = el.getBoundingClientRect();
       if (r.width > 0 && r.height > 0) {
         boxes.push({
@@ -319,6 +323,7 @@ export function startPageRounds({
   };
 
   const layout = () => {
+    if (stopped) return;
     const previouslyFocused =
       page.activeElement instanceof HTMLElement &&
       bar.contains(page.activeElement)
@@ -500,14 +505,20 @@ export function startPageRounds({
   lastBgSig = bgSignature();
 
   const onResize = () => {
+    if (stopped) return;
     // Recompute now and re-check across the next few stage draws once the new scene box settles.
     pendingDrawChecks = 3;
     layout();
     lastBgSig = bgSignature();
-    win?.requestAnimationFrame(() => {
-      layout();
-      lastBgSig = bgSignature();
-    });
+    if (win) {
+      if (resizeRafId !== 0) win.cancelAnimationFrame(resizeRafId);
+      resizeRafId = win.requestAnimationFrame(() => {
+        resizeRafId = 0;
+        if (stopped) return;
+        layout();
+        lastBgSig = bgSignature();
+      });
+    }
   };
   const wake = () => {
     if (page.fullscreenElement) scheduleFade();
@@ -521,6 +532,7 @@ export function startPageRounds({
   const styleObserver =
     typeof MutationObserver === "function"
       ? new MutationObserver(() => {
+          if (stopped) return;
           layout();
           lastBgSig = bgSignature();
         })
@@ -538,18 +550,20 @@ export function startPageRounds({
 
   return {
     show() {
+      if (stopped) return;
       bar.classList.remove("ds-rounds-entering");
       pendingDrawChecks = 3;
       layout();
       lastBgSig = bgSignature();
     },
     setBlocked(next: boolean) {
+      if (stopped) return;
       isBlocked = next;
       syncBusy();
     },
     layout,
     onStageDraw() {
-      if (pendingDrawChecks === 0) return;
+      if (stopped || pendingDrawChecks === 0) return;
       const next = bgSignature();
       if (next === "") return;
       pendingDrawChecks -= 1;
@@ -560,7 +574,13 @@ export function startPageRounds({
       }
     },
     stop() {
+      if (stopped) return;
+      stopped = true;
       clearFade();
+      if (resizeRafId !== 0) {
+        win?.cancelAnimationFrame(resizeRafId);
+        resizeRafId = 0;
+      }
       unsubLifecycle();
       styleObserver?.disconnect();
       listening.abort();
