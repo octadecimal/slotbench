@@ -13,6 +13,7 @@ declare global {
     __pageTestGame?: Awaited<ReturnType<typeof openGame>>;
     __fadeSamples?: number[];
     __xss?: unknown;
+    __restoreStartupContext?: () => void;
   }
 }
 
@@ -574,5 +575,91 @@ test.describe("page around a game", () => {
     } finally {
       watcher.stop();
     }
+  });
+
+  test("loading screen waits for a real stage draw on startup context loss, ends once restored, and fails after timeout if never restored", async ({
+    page,
+  }) => {
+    await startBackend(sampleWithPage, "loss");
+    const url = await startClient(sampleWithPage, "s6-page");
+    await page.setViewportSize({ width: 480, height: 270 });
+    await page.addInitScript(() => {
+      let loseExt: WEBGL_lose_context | null = null;
+      let lostOnce = false;
+      let restoredListeners = 0;
+      const origGetContext = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function (
+        this: HTMLCanvasElement,
+        contextId: string,
+        ...args: unknown[]
+      ) {
+        const ctx = origGetContext.apply(
+          this,
+          [contextId, ...args] as Parameters<typeof origGetContext>,
+        );
+        if (
+          this.isConnected &&
+          !loseExt &&
+          (ctx instanceof WebGL2RenderingContext ||
+            ctx instanceof WebGLRenderingContext)
+        ) {
+          loseExt = ctx.getExtension("WEBGL_lose_context");
+          if (loseExt) {
+            const ext = loseExt;
+            window.__restoreStartupContext = () => ext.restoreContext();
+          }
+        }
+        return ctx;
+      } as typeof HTMLCanvasElement.prototype.getContext;
+
+      const origAdd = HTMLCanvasElement.prototype.addEventListener;
+      HTMLCanvasElement.prototype.addEventListener = function (
+        this: HTMLCanvasElement,
+        type: string,
+        listener: EventListenerOrEventListenerObject,
+        options?: boolean | AddEventListenerOptions,
+      ) {
+        origAdd.call(this, type, listener, options);
+        if (this.isConnected && type === "webglcontextrestored") {
+          restoredListeners += 1;
+          // Lose the context right after the stage attaches its restore listener, before first draw.
+          if (restoredListeners === 2 && !lostOnce && loseExt) {
+            lostOnce = true;
+            loseExt.loseContext();
+          }
+        }
+      };
+    });
+
+    // Case 1: context lost before first draw -> stays on loading screen, then finishes after restore.
+    await page.clock.install();
+    await page.goto(url);
+    await expect(page.locator(".sl")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Spin" })).toBeAttached();
+    await page.clock.runFor(4000);
+    await expect(
+      page.locator(".sl"),
+      "loading screen must stay visible while graphics are lost before first draw",
+    ).toBeVisible();
+
+    await page.evaluate(() => window.__restoreStartupContext?.());
+    await page.clock.runFor(4000);
+    await expect(page.locator(".sl")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled();
+
+    // Case 2: context never restored -> times out cleanly to failed-load prompt and stops systems.
+    await page.goto(url);
+    await expect(page.locator(".sl")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Spin" })).toBeAttached();
+    await page.clock.runFor(12_000);
+    await expect(
+      page.locator(".sl.sl-failed"),
+      "loading screen must fail after timeout when no picture is drawn",
+    ).toBeVisible();
+    await expect(page.locator(".sl-oops p")).toHaveText(
+      "The game didn't load.",
+    );
+    await expect(page.locator(".sl-oops button")).toHaveText("Try again");
+    expect(await page.locator(".page-buttons button").count()).toBe(0);
   });
 });

@@ -22,6 +22,7 @@ const report = (failure: unknown) => console.error(failure);
 
 const CHOSEN_ROUND_NOTE =
   "The round buttons play an ordinary round with a chosen result.";
+const FIRST_DRAW_TIMEOUT_MS = 10_000;
 
 function collectProtectedRefs(files: PageGame): {
   readonly backgroundRef?: ElementRef;
@@ -194,9 +195,43 @@ export async function openGame(
       }
     };
 
+    const canvas = page.querySelector("canvas");
+    const isGraphicsLost = (): boolean => {
+      if (!canvas) return true;
+      const gl = canvas.getContext("webgl2") ?? canvas.getContext("webgl");
+      return gl !== null && gl.isContextLost();
+    };
+    let stageDrawn = false;
+    let resolveFirstDraw: (() => void) | undefined;
     const onAfterDraw = () => {
+      if (!stageDrawn && !isGraphicsLost()) {
+        stageDrawn = true;
+        const done = resolveFirstDraw;
+        resolveFirstDraw = undefined;
+        done?.();
+      }
       syncBorderLook();
       roundsUi?.onStageDraw();
+    };
+
+    const waitForFirstDraw = (timeoutMs: number): Promise<void> => {
+      if (stageDrawn) return Promise.resolve();
+      return new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          resolveFirstDraw = undefined;
+          reject(
+            new Error("The stage did not draw a first picture in time."),
+          );
+        }, timeoutMs);
+        cleanups.push(() => {
+          clearTimeout(timer);
+          resolveFirstDraw = undefined;
+        });
+        resolveFirstDraw = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+      });
     };
 
     let requestedCheckRound: string | undefined;
@@ -219,7 +254,9 @@ export async function openGame(
         ...(activeLoader && {
           onProgress: (value) => activeLoader.progress(value),
         }),
-        ...((features.borders || hasStandaloneRounds) && {
+        ...((Boolean(activeLoader) ||
+          features.borders ||
+          hasStandaloneRounds) && {
           afterDraw: onAfterDraw,
         }),
       }),
@@ -449,8 +486,13 @@ export async function openGame(
 
     if (loader) {
       const activeLoader = loader;
-      // Wait until the first visible frame has painted behind the loader before fading it out.
-      void nextPaint(page)
+      // Wait until the stage has actually drawn a visible picture behind the loader
+      // before fading it out; fail cleanly after the limit if graphics never recover.
+      void waitForFirstDraw(FIRST_DRAW_TIMEOUT_MS)
+        .then(() => {
+          if (stopped) return;
+          return nextPaint(page);
+        })
         .then(() => {
           if (stopped) return;
           return activeLoader.finish(() => {
