@@ -25,8 +25,11 @@ import { readGameFolder } from "mechanaria-game-folder";
 import pocketGame from "mechanaria-pocket-lines/game.json" with { type: "json" };
 import { format } from "prettier";
 import sharp from "sharp";
+import { checkBudget } from "../src/check-budget.ts";
 import { checkCelebration } from "../src/check-celebration.ts";
 import { checkFrontend } from "../src/check-frontend.ts";
+import { scenesOf } from "../src/game-parts.ts";
+import { readGameImageInfo } from "./budget-images.ts";
 import { checkPicturesFolder } from "./check-pictures.ts";
 import {
   symbolIds,
@@ -107,6 +110,86 @@ function variant(
   };
 }
 
+interface CropBox {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+  readonly trimmed: boolean;
+}
+
+const maxOverscale = 2.5;
+
+/** Finds the tightest union bounding box of non-transparent pixels across same-sized rasters. */
+function cropBoxFor(
+  rasters: readonly Awaited<ReturnType<typeof raster>>[],
+): CropBox {
+  const first = rasters[0]!;
+  const { width, height } = first;
+  if (rasters.some((img) => img.width !== width || img.height !== height)) {
+    return { x: 0, y: 0, width, height, trimmed: false };
+  }
+  let minX = width;
+  let minY = height;
+  let maxX = -1;
+  let maxY = -1;
+  for (const img of rasters) {
+    const { data } = img;
+    for (let y = 0; y < height; y++) {
+      const row = y * width * 4;
+      for (let x = 0; x < width; x++) {
+        if (data[row + x * 4 + 3]! > 0) {
+          if (x < minX) minX = x;
+          if (y < minY) minY = y;
+          if (x > maxX) maxX = x;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+  }
+  if (maxX < minX || maxY < minY) {
+    return { x: 0, y: 0, width, height, trimmed: false };
+  }
+  // Keep 1 px transparent border inside image bounds so linear texture filtering never clips edges.
+  const x = Math.max(0, minX - 1);
+  const y = Math.max(0, minY - 1);
+  const w = Math.min(width, maxX + 2) - x;
+  const h = Math.min(height, maxY + 2) - y;
+  if (w * h >= width * height * 0.98 || (w === width && h === height)) {
+    return { x: 0, y: 0, width, height, trimmed: false };
+  }
+  return { x, y, width: w, height: h, trimmed: true };
+}
+
+function fitToBudgetSize(
+  cropW: number,
+  cropH: number,
+  drawnBoxes: readonly Size[],
+): Size & { readonly resized: boolean } {
+  let maxW = 0;
+  let maxH = 0;
+  for (const box of drawnBoxes) {
+    if (box.width > maxW) maxW = box.width;
+    if (box.height > maxH) maxH = box.height;
+  }
+  if (
+    maxW <= 0 ||
+    maxH <= 0 ||
+    (cropW <= maxW * maxOverscale && cropH <= maxH * maxOverscale)
+  ) {
+    return { width: cropW, height: cropH, resized: false };
+  }
+  const factor = Math.min(
+    (maxW * maxOverscale) / cropW,
+    (maxH * maxOverscale) / cropH,
+  );
+  return {
+    width: Math.max(1, Math.floor(cropW * factor)),
+    height: Math.max(1, Math.floor(cropH * factor)),
+    resized: true,
+  };
+}
+
 async function shadow(
   image: Awaited<ReturnType<typeof raster>>,
   scale: number,
@@ -131,13 +214,27 @@ async function shadow(
     .toBuffer();
   const rgba = Buffer.alloc(width * height * 4);
   for (const [i, value] of softened.entries()) rgba[i * 4 + 3] = value;
+  const crop = cropBoxFor([{ data: rgba, width, height }]);
+  const pipeline = sharp(rgba, { raw: { width, height, channels: 4 } });
+  const bytes = await (
+    crop.trimmed
+      ? pipeline.extract({
+          left: crop.x,
+          top: crop.y,
+          width: crop.width,
+          height: crop.height,
+        })
+      : pipeline
+  )
+    .png(png)
+    .toBuffer();
   return {
     edge,
-    width,
-    height,
-    bytes: await sharp(rgba, { raw: { width, height, channels: 4 } })
-      .png(png)
-      .toBuffer(),
+    offsetX: crop.x,
+    offsetY: crop.y,
+    width: crop.width,
+    height: crop.height,
+    bytes,
   };
 }
 
@@ -311,10 +408,27 @@ async function writeGame(
     path: string,
     id: string,
     assetId: string,
-    centered = false,
+    options?: {
+      readonly crop?: CropBox | undefined;
+      readonly outSize?: (Size & { readonly resized: boolean }) | undefined;
+      readonly pivot?: { readonly x: number; readonly y: number } | undefined;
+    },
   ) {
-    const size = await read(path);
-    let file = copied.get(path);
+    const src = await read(path);
+    const crop = options?.crop ?? {
+      x: 0,
+      y: 0,
+      width: src.width,
+      height: src.height,
+      trimmed: false,
+    };
+    const outSize = options?.outSize ?? {
+      width: crop.width,
+      height: crop.height,
+      resized: false,
+    };
+    const cacheKey = `${path}@${crop.x},${crop.y},${crop.width}x${crop.height}->${outSize.width}x${outSize.height}`;
+    let file = copied.get(cacheKey);
     if (!file) {
       const portable = path
         .split("/")
@@ -328,17 +442,37 @@ async function writeGame(
       if (file.length > 120 || files.has(file.toLowerCase()))
         file = `images/imported/${id}.png`;
       files.add(file.toLowerCase());
-      copied.set(path, file);
-      await mkdir(dirname(join(folder, "assets", file)), { recursive: true });
-      await copyFile(join(input, path), join(folder, "assets", file));
+      copied.set(cacheKey, file);
+      const dest = join(folder, "assets", file);
+      await mkdir(dirname(dest), { recursive: true });
+      if (!crop.trimmed && !outSize.resized) {
+        await copyFile(join(input, path), dest);
+      } else {
+        let pipeline = sharp(join(input, path)).ensureAlpha();
+        if (crop.trimmed) {
+          pipeline = pipeline.extract({
+            left: crop.x,
+            top: crop.y,
+            width: crop.width,
+            height: crop.height,
+          });
+        }
+        if (outSize.resized) {
+          pipeline = pipeline.resize(outSize.width, outSize.height, {
+            fit: "fill",
+            kernel: sharp.kernel.lanczos3,
+          });
+        }
+        await pipeline.png(png).toFile(dest);
+      }
     }
     images[id] = { levels: [{ file }] };
     const made = variant(
       id,
       assetId,
-      size,
-      centered ? size.width / 2 : 0,
-      centered ? size.height / 2 : 0,
+      outSize,
+      options?.pivot?.x ?? 0,
+      options?.pivot?.y ?? 0,
     );
     variants.push(made);
     return made;
@@ -527,26 +661,106 @@ async function writeGame(
   async function visibleBox(box: PictureBox, half?: "left" | "right") {
     return visibleBounds(await read(box.picture), box, half);
   }
+  const trimPlacement = (
+    box: Box | undefined,
+    crop: CropBox,
+    src: Size,
+  ): Box | undefined =>
+    !box || !crop.trimmed
+      ? box
+      : {
+          x: box.x + (crop.x * box.width) / src.width,
+          y: box.y + (crop.y * box.height) / src.height,
+          width: (crop.width * box.width) / src.width,
+          height: (crop.height * box.height) / src.height,
+        };
+
   const look: Look = { id: "second", name: "Second" };
   async function bind(
     id: string,
     l: PictureWithSecond | undefined,
     p: PictureWithSecond | undefined,
+    extraCropPaths?: {
+      readonly landscape?: readonly string[] | undefined;
+      readonly portrait?: readonly string[] | undefined;
+    },
   ) {
     const defaultBox = l ?? p;
     if (!defaultBox) throw new Error("Missing picture for " + id);
-    const main = await picture(defaultBox.picture, id + "-1", id);
+    const sharedMain = !p || p.picture === defaultBox.picture;
+
+    const mainPaths = new Set<string>([defaultBox.picture]);
+    if (l?.secondPicture && (sharedMain || l === defaultBox)) {
+      mainPaths.add(l.secondPicture);
+    }
+    if (p?.secondPicture && sharedMain) {
+      mainPaths.add(p.secondPicture);
+    }
+    if (extraCropPaths?.landscape && (sharedMain || l === defaultBox)) {
+      for (const path of extraCropPaths.landscape) mainPaths.add(path);
+    }
+    if (extraCropPaths?.portrait && sharedMain) {
+      for (const path of extraCropPaths.portrait) mainPaths.add(path);
+    }
+    const mainRasters = await Promise.all([...mainPaths].map(read));
+    const mainSrc = mainRasters[0]!;
+    const mainCrop = cropBoxFor(mainRasters);
+
+    const landscapeBox = trimPlacement(l, mainCrop, mainSrc);
+    let portraitCrop = mainCrop;
+    let portraitBox: Box | undefined;
+    if (sharedMain) {
+      portraitBox = trimPlacement(p, mainCrop, mainSrc);
+    } else if (p) {
+      const pPaths = new Set<string>([p.picture]);
+      if (p.secondPicture) pPaths.add(p.secondPicture);
+      if (extraCropPaths?.portrait) {
+        for (const path of extraCropPaths.portrait) pPaths.add(path);
+      }
+      const pRasters = await Promise.all([...pPaths].map(read));
+      const portraitSrc = pRasters[0]!;
+      portraitCrop = cropBoxFor(pRasters);
+      portraitBox = trimPlacement(p, portraitCrop, portraitSrc);
+    }
+
+    const mainDrawn: Size[] = [
+      ...(landscapeBox ? [landscapeBox] : []),
+      ...(sharedMain && portraitBox ? [portraitBox] : []),
+    ];
+    const mainOut = fitToBudgetSize(mainCrop.width, mainCrop.height, mainDrawn);
+    const portraitOut = sharedMain
+      ? mainOut
+      : fitToBudgetSize(
+          portraitCrop.width,
+          portraitCrop.height,
+          portraitBox ? [portraitBox] : [],
+        );
+
+    const main = await picture(defaultBox.picture, id + "-1", id, {
+      ...(mainCrop.trimmed && { crop: mainCrop }),
+      outSize: mainOut,
+    });
     const portraitPic =
-      p && p.picture !== defaultBox.picture
-        ? await picture(p.picture, id + "-2", id)
+      !sharedMain && p
+        ? await picture(p.picture, id + "-2", id, {
+            ...(portraitCrop.trimmed && { crop: portraitCrop }),
+            outSize: portraitOut,
+          })
         : main;
     if (main !== portraitPic) portrait.pictures[id] = portraitPic.id;
     const wideSecond =
-      l?.secondPicture && (await picture(l.secondPicture, id + "-second", id));
+      l?.secondPicture &&
+      (await picture(l.secondPicture, id + "-second", id, {
+        ...(mainCrop.trimmed && { crop: mainCrop }),
+        outSize: mainOut,
+      }));
     const tallSecond =
       p?.secondPicture &&
-      ((p.secondPicture === l?.secondPicture && wideSecond) ||
-        (await picture(p.secondPicture, id + "-second-upright", id)));
+      ((p.secondPicture === l?.secondPicture && sharedMain && wideSecond) ||
+        (await picture(p.secondPicture, id + "-second-upright", id, {
+          ...(portraitCrop.trimmed && { crop: portraitCrop }),
+          outSize: portraitOut,
+        })));
     if (wideSecond) (look.pictures ??= {})[id] = wideSecond.id;
     if (tallSecond || (wideSecond && p)) {
       (look.portraitPictures ??= {})[id] = tallSecond
@@ -557,6 +771,10 @@ async function writeGame(
       main,
       portrait: portraitPic,
       binding: { assetId: id, variantId: main.id },
+      landscapeBox,
+      portraitBox,
+      mainCrop,
+      portraitCrop,
     };
   }
   const place = (
@@ -578,14 +796,24 @@ async function writeGame(
   async function flat(
     kind: "background" | "frame" | "overlay",
     id: string,
-    l: PictureBox | undefined,
-    p: PictureBox | undefined,
+    l: PictureWithSecond | undefined,
+    p: PictureWithSecond | undefined,
+    extraCropPaths?: {
+      readonly landscape?: readonly string[] | undefined;
+      readonly portrait?: readonly string[] | undefined;
+    },
   ) {
-    const { binding, main, portrait: portraitPic } = await bind(id, l, p);
+    const {
+      binding,
+      main,
+      portrait: portraitPic,
+      landscapeBox,
+      portraitBox,
+    } = await bind(id, l, p, extraCropPaths);
     add(
       { id, name: id, kind, ...binding },
-      place("landscape", l, main),
-      place("portrait", p, portraitPic),
+      place("landscape", landscapeBox, main),
+      place("portrait", portraitBox, portraitPic),
     );
     return id;
   }
@@ -595,7 +823,13 @@ async function writeGame(
     p: (PictureBox & { shadow?: PictureBox | undefined }) | undefined,
     visible = true,
   ) {
-    const { binding, main, portrait: portraitPic } = await bind(id, l, p);
+    const {
+      binding,
+      main,
+      portrait: portraitPic,
+      landscapeBox,
+      portraitBox,
+    } = await bind(id, l, p);
     const art = "art-" + id;
     const children = [art];
     add(
@@ -607,11 +841,11 @@ async function writeGame(
       const sid = "shadow-" + id;
       const s = await bind(sid, l?.shadow, p?.shadow);
       const shadowPlacement = (
-        box: typeof l,
+        box: Box | undefined,
+        sh: Box | undefined,
         base: VariantRef,
         variant: VariantRef,
       ) => {
-        const sh = box?.shadow;
         if (!box || !sh) return placement(0, 0, 1, 1, false);
         const sx = box.width / base.crop.output.width;
         const sy = box.height / base.crop.output.height;
@@ -630,15 +864,15 @@ async function writeGame(
           tint: "#ffffff",
           ...s.binding,
         },
-        shadowPlacement(l, main, s.main),
-        shadowPlacement(p, portraitPic, s.portrait),
+        shadowPlacement(landscapeBox, s.landscapeBox, main, s.main),
+        shadowPlacement(portraitBox, s.portraitBox, portraitPic, s.portrait),
       );
       children.push(sid);
     }
     add(
       { kind: "prop", id, name: id, ...binding, children },
-      place("landscape", l, main, visible),
-      place("portrait", p, portraitPic, visible),
+      place("landscape", landscapeBox, main, visible),
+      place("portrait", portraitBox, portraitPic, visible),
     );
     return id;
   }
@@ -650,14 +884,28 @@ async function writeGame(
     y: 0,
     picture,
   });
-  back.push(
-    await flat(
-      "background",
-      "game-background",
-      full("landscape", list.landscape.background),
-      full("portrait", list.portrait.background),
-    ),
+  const bgBound = await bind(
+    "game-background",
+    full("landscape", list.landscape.background),
+    full("portrait", list.portrait.background),
+    list.landscape.secondBackground && list.portrait.secondBackground
+      ? {
+          landscape: [list.landscape.secondBackground],
+          portrait: [list.portrait.secondBackground],
+        }
+      : undefined,
   );
+  add(
+    {
+      id: "game-background",
+      name: "game-background",
+      kind: "background",
+      ...bgBound.binding,
+    },
+    place("landscape", bgBound.landscapeBox, bgBound.main),
+    place("portrait", bgBound.portraitBox, bgBound.portrait),
+  );
+  back.push("game-background");
   for (const [l, p] of combinedPieces(list, "behind"))
     back.push(await prop("piece-" + (l ?? p)!.id, l, p));
   back.push(
@@ -826,15 +1074,31 @@ async function writeGame(
     const portraitBg =
       variants.find(({ id }) => id === portrait.pictures["game-background"]) ??
       main;
+    const lSrc = await read(list.landscape.secondBackground);
+    const pSrc = await read(list.portrait.secondBackground);
+    const lCrop = bgBound.mainCrop;
+    const pCrop = bgBound.portraitCrop;
+    const lOut = fitToBudgetSize(
+      lCrop.trimmed ? lCrop.width : lSrc.width,
+      lCrop.trimmed ? lCrop.height : lSrc.height,
+      [bgBound.landscapeBox ?? list.landscape.size],
+    );
+    const pOut = fitToBudgetSize(
+      pCrop.trimmed ? pCrop.width : pSrc.width,
+      pCrop.trimmed ? pCrop.height : pSrc.height,
+      [bgBound.portraitBox ?? list.portrait.size],
+    );
     const l = await picture(
       list.landscape.secondBackground,
       "game-background-second",
       "game-background",
+      { ...(lCrop.trimmed && { crop: lCrop }), outSize: lOut },
     );
     const p = await picture(
       list.portrait.secondBackground,
       "game-background-second-upright",
       "game-background",
+      { ...(pCrop.trimmed && { crop: pCrop }), outSize: pOut },
     );
     l.crop = { ...main.crop, output: l.crop.output };
     p.crop = { ...portraitBg.crop, output: p.crop.output };
@@ -844,22 +1108,45 @@ async function writeGame(
     look.tints = { "game-background": "#879acb", "reel-board": "#a4b5df" };
   }
   const symbols: SceneSymbol[] = [];
+  const symbolRasters = new Map<string, Awaited<ReturnType<typeof raster>>>();
   const strip = Math.min(
     ...measured.landscape.strips.map(({ width }) => width),
     ...measured.portrait.strips.map(({ width }) => width / port.scale),
   );
   for (const id of symbolIds) {
     const spec = list.symbols[id];
-    const v = await picture(spec.picture, "symbol-" + id, "symbol-" + id, true);
+    const orig = await read(spec.picture);
+    const scale =
+      Math.min(
+        (strip * 0.9) / orig.width,
+        ((grid.height / 3) * 0.84) / orig.height,
+      ) * (spec.scale ?? 1);
+    const maxScale = Math.max(scale, scale * port.scale);
+    const symOut = fitToBudgetSize(orig.width, orig.height, [
+      { width: orig.width * maxScale, height: orig.height * maxScale },
+    ]);
+    const pivot = { x: symOut.width / 2, y: symOut.height / 2 };
+    const v = await picture(spec.picture, "symbol-" + id, "symbol-" + id, {
+      outSize: symOut,
+      pivot,
+    });
     const { width, height } = v.crop.output;
     const fitted = Math.min(grid.width / 5 / width, grid.height / 3 / height);
-    const scale =
-      Math.min((strip * 0.9) / width, ((grid.height / 3) * 0.84) / height) *
-      (spec.scale ?? 1);
-    const s = await shadow(await read(spec.picture), scale);
+    const effectiveScale = scale * (orig.width / width);
+    const symRaster = symOut.resized
+      ? await raster(join(folder, "assets", images[v.id]!.levels[0]!.file))
+      : orig;
+    symbolRasters.set(id, symRaster);
+    const s = await shadow(symRaster, effectiveScale);
     const sid = "symbol-shadow-" + id;
     variants.push(
-      variant(sid, sid, s, width / 2 + s.edge, height / 2 + s.edge),
+      variant(
+        sid,
+        sid,
+        s,
+        pivot.x + s.edge - s.offsetX,
+        pivot.y + s.edge - s.offsetY,
+      ),
     );
     const file = `images/${sid}.png`;
     images[sid] = { levels: [{ file }] };
@@ -869,7 +1156,7 @@ async function writeGame(
       name: id,
       assetId: v.assetId,
       variantId: v.id,
-      scale: scale / fitted,
+      scale: effectiveScale / fitted,
       shadow: { assetId: sid, variantId: sid },
     });
   }
@@ -957,10 +1244,9 @@ async function writeGame(
   const warnings = sceneWarnings(scene);
   if (warnings.length)
     throw new Error(warnings.map(({ message }) => message).join("\n"));
-  const paths = new Map<string, string>(
-    symbolIds.map((id) => [id, list.symbols[id].picture]),
+  await checkRest(scene, measured, mask, (id) =>
+    Promise.resolve(symbolRasters.get(id)!),
   );
-  await checkRest(scene, measured, mask, (id) => read(paths.get(id)!));
   const pose = list.landscape.winPose;
   const call = (trigger: string, element: string) => ({
     block: "call",
@@ -1305,6 +1591,15 @@ async function writeGame(
   const celebrationProblems = await checkCelebration(opened);
   if (celebrationProblems.length)
     throw new Error(celebrationProblems.join("\n"));
+  const imageInfo = await readGameImageInfo(folder, opened.manifest);
+  const budget = await checkBudget({
+    game: opened.game,
+    scene: scenesOf(opened)[sceneId]!,
+    rounds: opened.rounds,
+    math: opened.math,
+    imageInfo,
+  });
+  if (budget.problems.length) throw new Error(budget.problems.join("\n"));
   if (inSample) await rm(stagedMath, { recursive: true });
   await writeJson(join(folder, "made.json"), {
     files: [...(await filesIn(folder)), "made.json"].sort(),

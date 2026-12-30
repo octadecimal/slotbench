@@ -329,7 +329,18 @@ test("the browser measurements catch broken frame, mask, spinning tile and resti
     await server.start({ game: folder, rounds: "loss,loss" });
     const measure = await measureReelPicture(page, "landscape");
 
-    await cut("images/pictures/frame.png", 300, 67, 380, 18);
+    const sceneDoc = BuiltScene.parse(
+      JSON.parse(await readFile(join(folder, "scene", "scene.json"), "utf8")),
+    );
+    const framePos =
+      sceneDoc.layouts.landscape.placements["reel-frame"]!.position;
+    await cut(
+      "images/pictures/frame.png",
+      Math.round(380 - framePos.x),
+      Math.round(107 - framePos.y),
+      380,
+      18,
+    );
     await open(address);
     expect((await measure()).lip).toBeGreaterThan(0);
     await page.unroute("**/game/assets/images/pictures/frame.png");

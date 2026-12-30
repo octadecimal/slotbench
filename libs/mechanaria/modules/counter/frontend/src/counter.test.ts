@@ -670,4 +670,81 @@ describe("win sizes, easing, and scale", () => {
     expect(text()).toBe("$5.00");
     expect(scale()).toBe(1);
   });
+
+  it("stops listening to eachFrame once the rise finishes and waits via after until duration ends", async () => {
+    const baseClock = createStandInClock();
+    let frameListeners = 0;
+    let framesDuringHold = 0;
+    let inHold = false;
+    const countedClock = {
+      ...baseClock.system,
+      eachFrame(run: (now: number) => void) {
+        frameListeners += 1;
+        const stop = baseClock.system.eachFrame((now) => {
+          if (inHold) framesDuringHold += 1;
+          run(now);
+        });
+        let stopped = false;
+        return () => {
+          if (stopped) return;
+          stopped = true;
+          frameListeners -= 1;
+          stop();
+        };
+      },
+    };
+    const stage = createStandInStage(countedClock, {
+      table: {
+        elements: { value: { x: 0, y: 0, width: 200, height: 50 } },
+      },
+    });
+    const audio = createStandInAudio(countedClock, {
+      tick: { kind: "effect", loops: true, volume: 1 },
+    });
+    const model = createModel(engineFields);
+    model.write("settled.celebrates", true);
+    model.write("settled.winMultiple", { numerator: "8", denominator: "1" });
+    model.write("session.currency", "USD");
+    model.write("session.language", "en");
+    const systems = [
+      { contract: { descriptor: { name: "clock" } }, system: countedClock },
+      stage,
+      audio,
+    ];
+    const running = counter.create({
+      settings: {
+        countUpTime: 400,
+        mediumTime: 800,
+        bigTime: 1200,
+        mediumLimit: 3,
+        bigLimit: 8,
+        strength: 1,
+        amount: "shown.win",
+      },
+      references: { value, tick },
+      model: model.reader,
+      word: (key) => key,
+      system: ({ descriptor: { name } }) =>
+        systems.find(({ contract }) => contract.descriptor.name === name)
+          ?.system as never,
+    });
+    const heard: [string, Data][] = [];
+    running.listen((event, data) => heard.push([event, data]));
+
+    void running.call("countTo", { amount: "1000" });
+    expect(frameListeners).toBe(1);
+    // Advance past 3/4 of 1200 ms (900 ms).
+    baseClock.advance(912);
+    expect(frameListeners).toBe(0);
+    expect(heard).toEqual([]);
+    inHold = true;
+    // Step through the remaining 288 ms hold: zero eachFrame ticks should fire!
+    for (let t = 0; t < 272; t += 16) baseClock.advance(16);
+    expect(framesDuringHold).toBe(0);
+    expect(heard).toEqual([]);
+    baseClock.advance(32);
+    await settle();
+    expect(framesDuringHold).toBe(0);
+    expect(heard).toEqual([["counted", { amount: "1000" }]]);
+  });
 });

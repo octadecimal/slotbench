@@ -1,0 +1,1358 @@
+import type { Library } from "mechanaria-engine-core/contract";
+import type { Game } from "mechanaria-engine-core/document";
+import { engineFields } from "mechanaria-engine-core/engine";
+import { resolveGraph, type ResolvedGroup } from "mechanaria-engine-core/graph";
+import { clock } from "mechanaria-engine-core/systems/clock";
+import { assets } from "mechanaria-engine-core/systems/frontend/assets";
+import { audio } from "mechanaria-engine-core/systems/frontend/audio";
+import { input } from "mechanaria-engine-core/systems/frontend/input";
+import { network } from "mechanaria-engine-core/systems/frontend/network";
+import {
+  stage,
+  type Box,
+  type Shape,
+  type StageSnapshot,
+} from "mechanaria-engine-core/systems/frontend/stage";
+import { toMinorUnits, type RecordedRound } from "mechanaria-engine-core/wire";
+import type { Matrix } from "@slotbench/scene";
+import { fitFrameBox } from "mechanaria-engine-frontend/motion";
+import type {
+  Scene,
+  SceneLayout,
+  SceneElement,
+} from "mechanaria-engine-frontend/scene";
+
+function boxThrough(m: Matrix, box: Box): Box {
+  const x0 = box.x;
+  const y0 = box.y;
+  const x1 = box.x + box.width;
+  const y1 = box.y + box.height;
+  const xs = [
+    m.a * x0 + m.c * y0 + m.tx,
+    m.a * x1 + m.c * y0 + m.tx,
+    m.a * x0 + m.c * y1 + m.tx,
+    m.a * x1 + m.c * y1 + m.tx,
+  ];
+  const ys = [
+    m.b * x0 + m.d * y0 + m.ty,
+    m.b * x1 + m.d * y0 + m.ty,
+    m.b * x0 + m.d * y1 + m.ty,
+    m.b * x1 + m.d * y1 + m.ty,
+  ];
+  const minX = Math.min(...xs);
+  const minY = Math.min(...ys);
+  return {
+    x: minX,
+    y: minY,
+    width: Math.max(...xs) - minX,
+    height: Math.max(...ys) - minY,
+  };
+}
+import { scenesOf } from "./game-parts.ts";
+import { openHeadlessGame, settleMicrotasks } from "./headless-game.ts";
+import { registry } from "./registry.ts";
+
+/** Pixel metadata for a decoded image, supplied by Node callers (or tests). */
+export interface ImagePixelInfo {
+  readonly width: number;
+  readonly height: number;
+  /** Number of pixels with alpha > 0. Zero means a completely transparent stand-in. */
+  readonly opaquePixels: number;
+  /** Tight bounding box of pixels with alpha > 0, in image pixels. */
+  readonly contentBox?: Box | undefined;
+  /** Tight bounding box of non-zero luminance/coverage pixels (for grayscale reel masks). */
+  readonly maskBox?: Box | undefined;
+}
+
+export type LayerKind =
+  | "sprite"
+  | "symbol"
+  | "symbol-shadow"
+  | "mask"
+  | "filter"
+  | "shape"
+  | "text"
+  | "glow"
+  | "particles"
+  | "frames"
+  | "look-blend";
+
+export interface LayerEntry {
+  readonly name: string;
+  readonly kind: LayerKind;
+  /** Clamped rectangle on the canvas, in scene pixels. */
+  readonly box: Box;
+  /** Fraction of canvas area covered by this layer (`0..1`). */
+  readonly coverage: number;
+  /** `2` when drawn through an intermediate surface (filter or image mask); `1` otherwise. */
+  readonly multiplier: 1 | 2;
+  /** Effective canvas-coverage cost (`coverage * multiplier`). */
+  readonly cost: number;
+  readonly note?: string | undefined;
+}
+
+export interface MomentBudgetReport {
+  readonly layout: "landscape" | "portrait";
+  readonly look: string;
+  readonly moment: string;
+  readonly limit: number;
+  readonly totalCost: number;
+  readonly layers: readonly LayerEntry[];
+}
+
+export interface BudgetCheckInput {
+  readonly game: Game;
+  readonly scene: Scene;
+  readonly rounds: ReadonlyMap<string, RecordedRound>;
+  readonly math?: { readonly rounds: readonly RecordedRound[] } | undefined;
+  readonly imageInfo?: ReadonlyMap<string, ImagePixelInfo> | undefined;
+  readonly extraLibraries?: readonly Library[] | undefined;
+}
+
+export interface BudgetCheckOptions {
+  /** Whether the stage skips drawing empty transparent stand-in textures. */
+  readonly skipEmptyStandIns?: boolean | undefined;
+  /** Whether the stage crops soft image masks to their non-empty content box. */
+  readonly cropReelMask?: boolean | undefined;
+  /** Maximum total canvas-coverage multiplier at rest (default `4`). */
+  readonly restLimit?: number | undefined;
+  /** Maximum total canvas-coverage multiplier at any moment (default `6`). */
+  readonly peakLimit?: number | undefined;
+  /** Maximum allowed source-to-drawn pixel ratio per axis (default `2.5`). */
+  readonly maxOverscale?: number | undefined;
+}
+
+interface ResolvedBudgetOptions {
+  readonly skipEmptyStandIns: boolean;
+  readonly cropReelMask: boolean;
+  readonly restLimit: number;
+  readonly peakLimit: number;
+  readonly maxOverscale: number;
+}
+
+export interface BudgetCheckResult {
+  readonly moments: readonly MomentBudgetReport[];
+  readonly problems: readonly string[];
+}
+
+function clampToCanvas(box: Box, width: number, height: number): Box {
+  const x0 = Math.max(0, Math.min(width, box.x));
+  const y0 = Math.max(0, Math.min(height, box.y));
+  const x1 = Math.max(x0, Math.min(width, box.x + box.width));
+  const y1 = Math.max(y0, Math.min(height, box.y + box.height));
+  return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+}
+
+function makeLayer(
+  name: string,
+  kind: LayerKind,
+  rawBox: Box,
+  canvasWidth: number,
+  canvasHeight: number,
+  multiplier: 1 | 2 = 1,
+  note?: string,
+): LayerEntry | undefined {
+  const box = clampToCanvas(rawBox, canvasWidth, canvasHeight);
+  const canvasArea = canvasWidth * canvasHeight;
+  if (canvasArea <= 0 || box.width <= 0 || box.height <= 0) return undefined;
+  const coverage = (box.width * box.height) / canvasArea;
+  return {
+    name,
+    kind,
+    box,
+    coverage,
+    multiplier,
+    cost: coverage * multiplier,
+    ...(note !== undefined && { note }),
+  };
+}
+
+function shapeLocalBox(shape: Shape): Box {
+  switch (shape.shape) {
+    case "rectangle":
+    case "ellipse":
+    case "corners":
+      return {
+        x: shape.x,
+        y: shape.y,
+        width: shape.width,
+        height: shape.height,
+      };
+    case "stamp": {
+      const sx = shape.scaleX ?? 1;
+      const sy = shape.scaleY ?? 1;
+      const raw: Box = {
+        x: shape.x + shape.bounds.x * sx,
+        y: shape.y + shape.bounds.y * sy,
+        width: shape.bounds.width * sx,
+        height: shape.bounds.height * sy,
+      };
+      if (!shape.clip) return raw;
+      const x0 = Math.max(raw.x, shape.clip.x);
+      const y0 = Math.max(raw.y, shape.clip.y);
+      const x1 = Math.min(raw.x + raw.width, shape.clip.x + shape.clip.width);
+      const y1 = Math.min(raw.y + raw.height, shape.clip.y + shape.clip.height);
+      return {
+        x: x0,
+        y: y0,
+        width: Math.max(0, x1 - x0),
+        height: Math.max(0, y1 - y0),
+      };
+    }
+    case "polygon": {
+      if (shape.points.length === 0) return { x: 0, y: 0, width: 0, height: 0 };
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (const p of shape.points) {
+        if (p.x < minX) minX = p.x;
+        if (p.y < minY) minY = p.y;
+        if (p.x > maxX) maxX = p.x;
+        if (p.y > maxY) maxY = p.y;
+      }
+      return {
+        x: minX,
+        y: minY,
+        width: Math.max(0, maxX - minX),
+        height: Math.max(0, maxY - minY),
+      };
+    }
+  }
+}
+
+function isPrebakedRunningLight(shape: Shape): boolean {
+  return (
+    shape.shape === "rectangle" &&
+    shape.blend === "add" &&
+    shape.dash !== undefined &&
+    shape.shadow !== undefined &&
+    typeof shape.line === "string"
+  );
+}
+
+function isPrebakedSheen(shape: Shape): boolean {
+  return (
+    shape.shape === "rectangle" &&
+    shape.blend === "add" &&
+    typeof shape.fill === "object" &&
+    shape.fill.kind === "linear"
+  );
+}
+
+function walkElements(
+  elements: readonly SceneElement[],
+  visit: (element: SceneElement, parentVisible: boolean) => void,
+  parentVisible = true,
+) {
+  for (const el of elements) {
+    const visible = parentVisible && el.placement.visible;
+    visit(el, visible);
+    walkElements(el.children, visit, visible);
+  }
+}
+
+function layoutFor(
+  scene: Scene,
+  layoutName: "landscape" | "portrait",
+  lookId?: string,
+): SceneLayout {
+  if (lookId && scene.looks?.has(lookId)) {
+    const entry = scene.looks.get(lookId)!;
+    return layoutName === "portrait" && entry.portrait
+      ? entry.portrait
+      : entry.landscape;
+  }
+  return layoutName === "portrait" && scene.portrait ? scene.portrait : scene;
+}
+
+function isEmptyImage(
+  imageId: string,
+  imageInfo?: ReadonlyMap<string, ImagePixelInfo>,
+): boolean {
+  const info = imageInfo?.get(imageId);
+  return info !== undefined && info.opaquePixels === 0;
+}
+
+function snapshotElementVisible(
+  layout: SceneLayout,
+  snapshot: StageSnapshot | undefined,
+  sceneId: string,
+  id: string,
+  parentMap: ReadonlyMap<string, string>,
+): boolean {
+  let cur: string | undefined = id;
+  while (cur !== undefined) {
+    const snapEl = snapshot?.scenes[sceneId]?.elements[cur];
+    if (snapEl) {
+      if (!snapEl.pose.visible || snapEl.pose.opacity <= 0.001) return false;
+    } else {
+      const node = layout.nodes.get(cur);
+      if (!node || !node.visible || node.opacity <= 0.001) return false;
+    }
+    cur = parentMap.get(cur);
+  }
+  return true;
+}
+
+function buildParentMap(
+  elements: readonly SceneElement[],
+): Map<string, string> {
+  const map = new Map<string, string>();
+  const walk = (list: readonly SceneElement[], parent?: string) => {
+    for (const el of list) {
+      if (parent !== undefined) map.set(el.id, parent);
+      walk(el.children, el.id);
+    }
+  };
+  walk(elements);
+  return map;
+}
+
+interface DrawnSizeTracker {
+  readonly layerName: string;
+  readonly srcW: number;
+  readonly srcH: number;
+  maxW: number;
+  maxH: number;
+}
+
+function measureMomentLayers(args: {
+  readonly scene: Scene;
+  readonly layoutName: "landscape" | "portrait";
+  readonly lookId: string | undefined;
+  readonly transitionBaseLookId?: string | undefined;
+  readonly snapshot?: StageSnapshot | undefined;
+  readonly imageInfo?: ReadonlyMap<string, ImagePixelInfo> | undefined;
+  readonly options: ResolvedBudgetOptions;
+  readonly moment: string;
+  readonly activeMotionClips?: readonly {
+    readonly clipName: string;
+    readonly position?: { readonly column: number; readonly row: number };
+  }[];
+  readonly problems: Set<string>;
+  readonly drawnSizes?: Map<string, DrawnSizeTracker> | undefined;
+}): MomentBudgetReport {
+  const {
+    scene,
+    layoutName,
+    lookId,
+    transitionBaseLookId,
+    snapshot,
+    imageInfo,
+    options,
+    moment,
+    activeMotionClips = [],
+    problems,
+    drawnSizes,
+  } = args;
+  const recordDrawnSize = (
+    imageId: string,
+    layerName: string,
+    srcW: number,
+    srcH: number,
+    drawnW: number,
+    drawnH: number,
+  ) => {
+    if (!drawnSizes) return;
+    const prev = drawnSizes.get(imageId);
+    if (!prev) {
+      drawnSizes.set(imageId, {
+        layerName,
+        srcW,
+        srcH,
+        maxW: drawnW,
+        maxH: drawnH,
+      });
+    } else {
+      if (drawnW > prev.maxW) prev.maxW = drawnW;
+      if (drawnH > prev.maxH) prev.maxH = drawnH;
+    }
+  };
+  const layout = layoutFor(scene, layoutName, lookId);
+  const { width: canvasW, height: canvasH } = layout.size;
+  const parentMap = buildParentMap(layout.elements);
+  const layers: LayerEntry[] = [];
+
+  const pushLayer = (entry: LayerEntry | undefined) => {
+    if (entry) layers.push(entry);
+  };
+
+  // 1. Element artwork sprites (and look-transition blend overlays)
+  const baseLayout =
+    transitionBaseLookId !== undefined
+      ? layoutFor(
+          scene,
+          layoutName,
+          transitionBaseLookId === "normal" ? undefined : transitionBaseLookId,
+        )
+      : undefined;
+
+  walkElements(layout.elements, (el) => {
+    const visible = snapshotElementVisible(
+      layout,
+      snapshot,
+      scene.id,
+      el.id,
+      parentMap,
+    );
+    if (!visible) return;
+    const sprite = layout.elementSprites.get(el.id);
+    if (sprite) {
+      const empty = isEmptyImage(sprite.imageId, imageInfo);
+      if (!(empty && options.skipEmptyStandIns)) {
+        const worldBox = boxThrough(sprite.transform, {
+          x: 0,
+          y: 0,
+          width: sprite.size.width,
+          height: sprite.size.height,
+        });
+        pushLayer(
+          makeLayer(
+            `element:${el.id} (${sprite.imageId})`,
+            "sprite",
+            worldBox,
+            canvasW,
+            canvasH,
+            1,
+            empty ? "empty stand-in" : undefined,
+          ),
+        );
+
+        // Track largest drawn size per image across layouts (overscale checked once across all layouts).
+        const info = imageInfo?.get(sprite.imageId);
+        const srcW = info?.width ?? sprite.size.width;
+        const srcH = info?.height ?? sprite.size.height;
+        if (
+          !empty &&
+          srcW > 1 &&
+          srcH > 1 &&
+          worldBox.width > 0 &&
+          worldBox.height > 0
+        ) {
+          recordDrawnSize(
+            sprite.imageId,
+            `element:${el.id} (${sprite.imageId})`,
+            srcW,
+            srcH,
+            worldBox.width,
+            worldBox.height,
+          );
+        }
+
+        // Look-transition overlay when image differs from base look.
+        if (baseLayout) {
+          const baseSprite = baseLayout.elementSprites.get(el.id);
+          if (baseSprite && baseSprite.imageId !== sprite.imageId) {
+            pushLayer(
+              makeLayer(
+                `look-blend:${el.id} (${baseSprite.imageId}->${sprite.imageId})`,
+                "look-blend",
+                worldBox,
+                canvasW,
+                canvasH,
+                1,
+              ),
+            );
+          }
+        }
+      }
+    }
+
+    // 2. Reels + reel mask
+    if (el.kind === "reels") {
+      const reelsNode = layout.nodes.get(el.id);
+      const openingWorld = reelsNode
+        ? boxThrough(reelsNode.world, layout.grid.opening)
+        : layout.grid.opening;
+      let maskMultiplier: 1 | 2 = 1;
+      if (layout.reelClip?.imageId) {
+        maskMultiplier = 2;
+        const maskId = layout.reelClip.imageId;
+        const maskInfo = imageInfo?.get(maskId);
+        const maskBounds = maskInfo?.maskBox ?? maskInfo?.contentBox;
+        const localMaskBox: Box =
+          options.cropReelMask && maskBounds
+            ? maskBounds
+            : {
+                x: 0,
+                y: 0,
+                width: layout.reelClip.size.width,
+                height: layout.reelClip.size.height,
+              };
+        const maskWorld = boxThrough(layout.reelClip.transform, localMaskBox);
+        const maskLayer = makeLayer(
+          `reel-mask:${maskId}`,
+          "mask",
+          maskWorld,
+          canvasW,
+          canvasH,
+          1,
+          options.cropReelMask && maskBounds
+            ? "cropped image mask intermediate"
+            : "uncropped image mask intermediate",
+        );
+        pushLayer(maskLayer);
+        // Check if reel mask covers the whole screen (much larger than the reel opening).
+        const openingArea = Math.max(
+          1,
+          openingWorld.width * openingWorld.height,
+        );
+        const maskClamped = clampToCanvas(maskWorld, canvasW, canvasH);
+        const maskArea = maskClamped.width * maskClamped.height;
+        if (
+          maskArea > openingArea * 1.8 &&
+          maskArea / (canvasW * canvasH) > 0.5
+        ) {
+          problems.add(
+            `${layoutName}/${moment}: layer reel-mask:${maskId} masks ${((maskArea / (canvasW * canvasH)) * 100).toFixed(0)}% of the canvas (${(maskArea / openingArea).toFixed(1)}x the reel opening).`,
+          );
+        }
+      }
+
+      // Symbols & symbol shadows inside the reel opening
+      for (const cellSprite of layout.reelSprites) {
+        const rawBox = boxThrough(cellSprite.transform, {
+          x: 0,
+          y: 0,
+          width: cellSprite.size.width,
+          height: cellSprite.size.height,
+        });
+        // Clipped to reel opening
+        const clipped: Box = {
+          x: Math.max(rawBox.x, openingWorld.x),
+          y: Math.max(rawBox.y, openingWorld.y),
+          width: Math.max(
+            0,
+            Math.min(
+              rawBox.x + rawBox.width,
+              openingWorld.x + openingWorld.width,
+            ) - Math.max(rawBox.x, openingWorld.x),
+          ),
+          height: Math.max(
+            0,
+            Math.min(
+              rawBox.y + rawBox.height,
+              openingWorld.y + openingWorld.height,
+            ) - Math.max(rawBox.y, openingWorld.y),
+          ),
+        };
+        pushLayer(
+          makeLayer(
+            `symbol:${cellSprite.imageId}`,
+            "symbol",
+            clipped,
+            canvasW,
+            canvasH,
+            maskMultiplier,
+          ),
+        );
+        const info = imageInfo?.get(cellSprite.imageId);
+        const srcW = info?.width ?? cellSprite.size.width;
+        const srcH = info?.height ?? cellSprite.size.height;
+        if (srcW > 1 && srcH > 1 && rawBox.width > 0 && rawBox.height > 0) {
+          recordDrawnSize(
+            cellSprite.imageId,
+            `symbol:${cellSprite.imageId}`,
+            srcW,
+            srcH,
+            rawBox.width,
+            rawBox.height,
+          );
+        }
+      }
+      // Symbol shadows (drawn in shadowLayer inside the same masked container)
+      const shadowSprites = layout.sprites.filter(
+        (s) => s.kind === "symbolShadow" && !s.extra,
+      );
+      for (const sh of shadowSprites) {
+        const rawBox = boxThrough(sh.transform, {
+          x: 0,
+          y: 0,
+          width: sh.size.width,
+          height: sh.size.height,
+        });
+        const clipped: Box = {
+          x: Math.max(rawBox.x, openingWorld.x),
+          y: Math.max(rawBox.y, openingWorld.y),
+          width: Math.max(
+            0,
+            Math.min(
+              rawBox.x + rawBox.width,
+              openingWorld.x + openingWorld.width,
+            ) - Math.max(rawBox.x, openingWorld.x),
+          ),
+          height: Math.max(
+            0,
+            Math.min(
+              rawBox.y + rawBox.height,
+              openingWorld.y + openingWorld.height,
+            ) - Math.max(rawBox.y, openingWorld.y),
+          ),
+        };
+        pushLayer(
+          makeLayer(
+            `symbol-shadow:${sh.imageId}`,
+            "symbol-shadow",
+            clipped,
+            canvasW,
+            canvasH,
+            maskMultiplier,
+          ),
+        );
+        const shInfo = imageInfo?.get(sh.imageId);
+        const shSrcW = shInfo?.width ?? sh.size.width;
+        const shSrcH = shInfo?.height ?? sh.size.height;
+        if (
+          !isEmptyImage(sh.imageId, imageInfo) &&
+          shSrcW > 1 &&
+          shSrcH > 1 &&
+          rawBox.width > 0 &&
+          rawBox.height > 0
+        ) {
+          recordDrawnSize(
+            sh.imageId,
+            `symbol-shadow:${sh.imageId}`,
+            shSrcW,
+            shSrcH,
+            rawBox.width,
+            rawBox.height,
+          );
+        }
+      }
+    }
+
+    // 3. Attached drawings & text from headless snapshot
+    const snapEl = snapshot?.scenes[scene.id]?.elements[el.id];
+    const node = layout.nodes.get(el.id);
+    if (snapEl && node) {
+      for (const att of snapEl.attached) {
+        if ("text" in att && att.text !== "") {
+          const textBox = el.image?.box ?? snapEl.rest;
+          const worldText = boxThrough(node.world, textBox);
+          pushLayer(
+            makeLayer(
+              `text:${el.id}`,
+              "text",
+              worldText,
+              canvasW,
+              canvasH,
+              1,
+              att.text,
+            ),
+          );
+        } else if ("shapes" in att) {
+          for (let i = 0; i < att.shapes.length; i++) {
+            const shape = att.shapes[i]!;
+            const isDarkSheet =
+              shape.shape === "rectangle" && Boolean(shape.openings?.length);
+            const world = isDarkSheet
+              ? { x: 0, y: 0, width: canvasW, height: canvasH }
+              : boxThrough(node.world, shapeLocalBox(shape));
+            const shapeTag =
+              shape.shape === "stamp"
+                ? `shape:${el.id}:${shape.key.split(":")[0]}`
+                : isDarkSheet
+                  ? `shape:${el.id}:dark-sheet`
+                  : isPrebakedRunningLight(shape)
+                    ? `shape:${el.id}:running-light`
+                    : isPrebakedSheen(shape)
+                      ? `shape:${el.id}:sheen`
+                      : `shape:${el.id}:${shape.shape}#${i}`;
+            pushLayer(makeLayer(shapeTag, "shape", world, canvasW, canvasH, 1));
+
+            // Flag live soft shadow / blur on non-stamp shapes outside pre-baked running light.
+            if (
+              shape.shape !== "stamp" &&
+              shape.shadow &&
+              shape.shadow.blur > 0 &&
+              !isPrebakedRunningLight(shape)
+            ) {
+              problems.add(
+                `${layoutName}/${moment}: layer ${shapeTag} runs a live soft shadow (blur ${shape.shadow.blur}) during a round.`,
+              );
+            }
+          }
+        }
+      }
+    }
+  });
+
+  // 4. Active motion clips (glows, sheens/filters, particles, frames, multi-part AlphaFilter rigs)
+  const motion = scene.motion?.document;
+  if (motion) {
+    // Check multi-part AlphaFilter rigs (opacity < 1 on a rig with > 1 part)
+    for (const rig of motion.rigs) {
+      if (rig.parts.length > 1 && rig.target.kind === "element") {
+        const node = layout.nodes.get(rig.target.id);
+        const sprite = layout.elementSprites.get(rig.target.id);
+        if (
+          node &&
+          sprite &&
+          node.visible &&
+          node.opacity > 0 &&
+          node.opacity < 1
+        ) {
+          const box = boxThrough(sprite.transform, {
+            x: 0,
+            y: 0,
+            width: sprite.size.width,
+            height: sprite.size.height,
+          });
+          const filterLayer = makeLayer(
+            `filter:rig-alpha:${rig.target.id}`,
+            "filter",
+            box,
+            canvasW,
+            canvasH,
+            1,
+            "multi-part rig alpha filter intermediate",
+          );
+          pushLayer(filterLayer);
+          if (filterLayer && filterLayer.coverage > 0.75) {
+            problems.add(
+              `${layoutName}/${moment}: layer ${filterLayer.name} applies a filter over ${(filterLayer.coverage * 100).toFixed(0)}% of the screen.`,
+            );
+          }
+        }
+      }
+    }
+
+    const clipsById = new Map(motion.clips.map((c) => [c.id, c]));
+    const resolveClipBox = (
+      place: Extract<
+        (typeof motion.clips)[number],
+        { kind: "effect" | "frames" }
+      >["place"],
+      pos?: { readonly column: number; readonly row: number },
+    ): Box | undefined => {
+      if (place.kind === "element") {
+        const sp = layout.elementSprites.get(place.id);
+        if (sp) {
+          return boxThrough(sp.transform, {
+            x: 0,
+            y: 0,
+            width: sp.size.width,
+            height: sp.size.height,
+          });
+        }
+        return undefined;
+      }
+      if (place.kind === "reel" || (place.kind === "game" && pos)) {
+        const col = place.kind === "reel" ? place.column : pos!.column;
+        const row = place.kind === "reel" ? place.row : pos!.row;
+        const cell = layout.cells[row * layout.grid.columns + col];
+        if (cell) {
+          return boxThrough(cell.transform, {
+            x: 0,
+            y: 0,
+            width: cell.size.width,
+            height: cell.size.height,
+          });
+        }
+      }
+      if (place.kind === "game") return undefined;
+      return { x: 0, y: 0, width: canvasW, height: canvasH };
+    };
+
+    const countEffectClip = (
+      clip: (typeof motion.clips)[number],
+      pos?: { readonly column: number; readonly row: number },
+    ) => {
+      if (clip.kind === "sequence") {
+        for (const block of clip.blocks) {
+          const child = clipsById.get(block.clipId);
+          if (child) countEffectClip(child, pos);
+        }
+        return;
+      }
+      if (clip.kind === "frames") {
+        const box = resolveClipBox(clip.place, pos);
+        if (!box) return;
+        const sheetInfo = imageInfo?.get(clip.sheet);
+        const drawnBox =
+          sheetInfo && sheetInfo.width > 0 && sheetInfo.height > 0
+            ? fitFrameBox(
+                box,
+                sheetInfo.width / clip.columns,
+                sheetInfo.height / Math.ceil(clip.count / clip.columns),
+              )
+            : box;
+        pushLayer(
+          makeLayer(
+            `frames:${clip.name}`,
+            "frames",
+            drawnBox,
+            canvasW,
+            canvasH,
+            1,
+          ),
+        );
+        return;
+      }
+      if (clip.kind !== "effect") return;
+      const resolveArtBox = () => resolveClipBox(clip.place, pos);
+
+      if (clip.recipe.kind === "glow") {
+        const artBox = resolveArtBox();
+        if (!artBox) return;
+        const r = clip.recipe.radius;
+        // A lit place costs its picture's rectangle plus the reach on each side.
+        const glowBox: Box = {
+          x: artBox.x - r,
+          y: artBox.y - r,
+          width: artBox.width + 2 * r,
+          height: artBox.height + 2 * r,
+        };
+        pushLayer(
+          makeLayer(
+            `glow:${clip.name}`,
+            "glow",
+            glowBox,
+            canvasW,
+            canvasH,
+            1,
+            `radius=${r}`,
+          ),
+        );
+      } else if (clip.recipe.kind === "sheen") {
+        const artBox = resolveArtBox();
+        if (!artBox) return;
+        // Sheen uses a Pixi Filter (intermediate surface) -> adds an extra pass of the target box.
+        const filterLayer = makeLayer(
+          `filter:sheen:${clip.name}`,
+          "filter",
+          artBox,
+          canvasW,
+          canvasH,
+          1,
+          "sheen filter intermediate",
+        );
+        pushLayer(filterLayer);
+        if (filterLayer && filterLayer.coverage > 0.75) {
+          problems.add(
+            `${layoutName}/${moment}: layer ${filterLayer.name} applies a filter over ${(filterLayer.coverage * 100).toFixed(0)}% of the screen.`,
+          );
+        }
+      } else if (clip.recipe.kind === "particles") {
+        const count =
+          clip.recipe.emission.kind === "burst"
+            ? clip.recipe.emission.count
+            : Math.ceil(
+                (clip.recipe.emission.rate *
+                  (clip.recipe.life[1] ?? clip.length)) /
+                  1000,
+              );
+        const maxSize = Math.max(...clip.recipe.size.map(([, s]) => s), 1);
+        // Each particle draws a square of `maxSize x maxSize`.
+        const artBox = resolveArtBox();
+        if (!artBox) return;
+        const cx = artBox.x + artBox.width / 2;
+        const cy = artBox.y + artBox.height / 2;
+        const totalArea = count * maxSize * maxSize;
+        const side = Math.sqrt(totalArea);
+        pushLayer(
+          makeLayer(
+            `particles:${clip.name} (x${count})`,
+            "particles",
+            { x: cx - side / 2, y: cy - side / 2, width: side, height: side },
+            canvasW,
+            canvasH,
+            1,
+          ),
+        );
+      }
+    };
+
+    for (const active of activeMotionClips) {
+      const clip = motion.clips.find((c) => c.name === active.clipName);
+      if (clip) countEffectClip(clip, active.position);
+    }
+    // Also check any declared full-screen filter effect (e.g. a sheen placed on the
+    // whole screen or a background element) even if not active at this specific frame.
+    // A `place.kind === "game"` clip is bound to a single reel cell when given a position.
+    if (moment === "rest") {
+      for (const clip of motion.clips) {
+        if (clip.kind !== "effect" || clip.recipe.kind !== "sheen") continue;
+        if (clip.place.kind === "screen") {
+          problems.add(
+            `${layoutName}/rest: layer filter:sheen:${clip.name} applies a filter over 100% of the screen.`,
+          );
+        } else if (clip.place.kind === "element") {
+          const sp = layout.elementSprites.get(clip.place.id);
+          if (sp) {
+            const box = boxThrough(sp.transform, {
+              x: 0,
+              y: 0,
+              width: sp.size.width,
+              height: sp.size.height,
+            });
+            const clamped = clampToCanvas(box, canvasW, canvasH);
+            const cov = (clamped.width * clamped.height) / (canvasW * canvasH);
+            if (cov > 0.75) {
+              problems.add(
+                `${layoutName}/rest: layer filter:sheen:${clip.name} (${clip.place.id}) applies a filter over ${(cov * 100).toFixed(0)}% of the screen.`,
+              );
+            }
+          }
+        }
+      }
+    }
+  }
+
+  const totalCost = layers.reduce((sum, l) => sum + l.cost, 0);
+  const limit =
+    moment === "rest" || moment.startsWith("look:")
+      ? options.restLimit
+      : options.peakLimit;
+  if (totalCost > limit) {
+    const top = [...layers]
+      .sort((a, b) => b.cost - a.cost)
+      .slice(0, 6)
+      .map((l) => `${l.name}=${l.cost.toFixed(2)}x`)
+      .join(", ");
+    problems.add(
+      `${layoutName}/${lookId ?? "normal"}/${moment}: layer coverage ${totalCost.toFixed(2)}x exceeds ${limit.toFixed(2)}x limit (largest: ${top}).`,
+    );
+  }
+
+  return {
+    layout: layoutName,
+    look: lookId ?? "normal",
+    moment,
+    limit,
+    totalCost,
+    layers,
+  };
+}
+
+function inspectSpinButton(
+  game: Game,
+  scenes: Readonly<Record<string, Scene>>,
+  libraries: readonly Library[],
+) {
+  const systems = [stage, assets, audio, input, network, clock].map(
+    (s) => s.descriptor,
+  );
+  const { top } = resolveGraph(
+    game,
+    "frontend",
+    { libraries, systems, engineFields },
+    scenes,
+  );
+  const reelsCellsByScene = new Map<string, string>();
+  let spinButton: { scene: string; element: string } | undefined;
+  const walk = (group: ResolvedGroup) => {
+    for (const child of Object.values(group.children)) {
+      if (!("library" in child)) {
+        walk(child);
+        continue;
+      }
+      const lib = child.library.descriptor.name;
+      if (lib === "mechanaria-reels-frontend") {
+        const ref = child.references["cells"] ?? child.references["root"];
+        if (ref && "scene" in ref)
+          reelsCellsByScene.set(ref.scene, ref.element);
+      } else if (
+        lib === "mechanaria-button-frontend" &&
+        child.settings["step"] === "none" &&
+        !spinButton
+      ) {
+        const ref = child.references["root"];
+        if (ref && "scene" in ref) {
+          spinButton = { scene: ref.scene, element: ref.element };
+        }
+      }
+    }
+  };
+  walk(top);
+  const firstScene = game.stage[0] ?? Object.keys(scenes)[0] ?? "";
+  return {
+    reelsCellsByScene,
+    spinButton: spinButton ?? { scene: firstScene, element: "spin-button" },
+  };
+}
+
+function pickRepresentativeRounds(
+  rounds: ReadonlyMap<string, RecordedRound>,
+  mathRounds?: readonly RecordedRound[],
+): readonly { readonly label: string; readonly round: RecordedRound }[] {
+  const pool = [...rounds.values(), ...(mathRounds ?? [])];
+  const result: { readonly label: string; readonly round: RecordedRound }[] =
+    [];
+  const add = (label: string, found: RecordedRound | undefined) => {
+    if (found && !result.some((r) => r.label === label)) {
+      result.push({ label, round: found });
+    }
+  };
+  const multipleOf = (r: RecordedRound) => {
+    const w = Number(r.wager);
+    return w > 0 ? Number(r.total) / w : 0;
+  };
+  const hasFeature = (r: RecordedRound) =>
+    r.events.some(
+      (e) =>
+        e.payload.kind === "win-rules-evaluated" &&
+        e.payload.candidates.some(
+          (c) => c.ruleId === "feature" && c.disposition === "accepted",
+        ),
+    );
+
+  add("loss", rounds.get("loss") ?? pool.find((r) => BigInt(r.total) === 0n));
+  add(
+    "small-win",
+    rounds.get("small-win") ??
+      pool.find((r) => {
+        const m = multipleOf(r);
+        return m > 1 && m < 3 && !hasFeature(r);
+      }),
+  );
+  add(
+    "medium-win",
+    rounds.get("largest-win") ??
+      pool.find((r) => {
+        const m = multipleOf(r);
+        return m >= 3 && m < 8 && !hasFeature(r);
+      }),
+  );
+  add(
+    "big-win",
+    rounds.get("big-win") ??
+      pool.find((r) => multipleOf(r) >= 8 && !hasFeature(r)),
+  );
+  add("special-win", rounds.get("feature") ?? pool.find(hasFeature));
+  return result;
+}
+
+/**
+ * Counts every layer, coverage multiple, and picture-cost rule across rest, spin,
+ * every win size, special win, and alternate look (including transitions in and out),
+ * in both landscape and portrait layouts, without needing a browser.
+ */
+export async function checkBudget(
+  inputData: BudgetCheckInput,
+  rawOptions: BudgetCheckOptions = {},
+): Promise<BudgetCheckResult> {
+  const options: ResolvedBudgetOptions = {
+    skipEmptyStandIns: rawOptions.skipEmptyStandIns ?? true,
+    cropReelMask: rawOptions.cropReelMask ?? true,
+    restLimit: rawOptions.restLimit ?? 4,
+    peakLimit: rawOptions.peakLimit ?? 6,
+    maxOverscale: rawOptions.maxOverscale ?? 2.5,
+  };
+  const libraries = [...registry, ...(inputData.extraLibraries ?? [])];
+  const scenes = scenesOf({ scene: inputData.scene });
+  const { reelsCellsByScene, spinButton } = inspectSpinButton(
+    inputData.game,
+    scenes,
+    libraries,
+  );
+  const layouts: readonly ("landscape" | "portrait")[] = inputData.scene
+    .portrait
+    ? ["landscape", "portrait"]
+    : ["landscape"];
+  const lookIds = [...(inputData.scene.looks?.keys() ?? [])];
+  const selectedRounds = pickRepresentativeRounds(
+    inputData.rounds,
+    inputData.math?.rounds,
+  );
+
+  const moments: MomentBudgetReport[] = [];
+  const problems = new Set<string>();
+  const drawnSizes = new Map<string, DrawnSizeTracker>();
+
+  // 1. Static rest & alternate looks (including look transition in & out).
+  for (const layoutName of layouts) {
+    moments.push(
+      measureMomentLayers({
+        scene: inputData.scene,
+        layoutName,
+        lookId: undefined,
+        imageInfo: inputData.imageInfo,
+        options,
+        moment: "rest",
+        problems,
+        drawnSizes,
+      }),
+    );
+    for (const lookId of lookIds) {
+      moments.push(
+        measureMomentLayers({
+          scene: inputData.scene,
+          layoutName,
+          lookId,
+          imageInfo: inputData.imageInfo,
+          options,
+          moment: `look:${lookId}`,
+          problems,
+          drawnSizes,
+        }),
+      );
+      moments.push(
+        measureMomentLayers({
+          scene: inputData.scene,
+          layoutName,
+          lookId,
+          transitionBaseLookId: "normal",
+          imageInfo: inputData.imageInfo,
+          options,
+          moment: `look-transition-in:${lookId}`,
+          problems,
+          drawnSizes,
+        }),
+      );
+      moments.push(
+        measureMomentLayers({
+          scene: inputData.scene,
+          layoutName,
+          lookId: undefined,
+          transitionBaseLookId: lookId,
+          imageInfo: inputData.imageInfo,
+          options,
+          moment: `look-transition-out:${lookId}`,
+          problems,
+          drawnSizes,
+        }),
+      );
+    }
+  }
+
+  // 2. Simulate each representative round headlessly and measure worst frame per moment.
+  for (const { label, round } of selectedRounds) {
+    const betLevels = ["100", "200", "500", "1000"];
+    let balance = 100_000n;
+    const { network, engine, input, stage, clock, read } = openHeadlessGame({
+      game: inputData.game,
+      scenes,
+      libraries,
+      reelsCellsByScene,
+      post: (path, message) => {
+        if (path === "/api/session") {
+          return Promise.resolve({
+            sessionId: "b".repeat(32),
+            balance: String(balance),
+            currency: "EUR",
+            language: "en",
+            rules: {
+              betLevels,
+              minimumSpinMs: 0,
+              autoplay: false,
+              turbo: false,
+            },
+          });
+        }
+        const req = message as Readonly<Record<string, unknown>>;
+        const bet = typeof req["bet"] === "string" ? req["bet"] : "100";
+        const win = toMinorUnits(round.total, bet, round.wager) ?? "0";
+        balance = balance - BigInt(bet) + BigInt(win);
+        return Promise.resolve({
+          outcome: "settled",
+          requestId:
+            typeof req["requestId"] === "string" ? req["requestId"] : "",
+          bet,
+          balance: String(balance),
+          round,
+        });
+      },
+    });
+
+    network.start(engine);
+    for (let i = 0; i < 60; i++) {
+      await settleMicrotasks(20);
+      if (read("lifecycle") === "idle") break;
+      clock.advance(16);
+    }
+
+    const worstByLayout = new Map<
+      string,
+      { report: MomentBudgetReport; peakCost: number }
+    >();
+    const stampKeysPerElement = new Map<string, Set<string>>();
+    const nonDigitTextChanges = new Map<
+      string,
+      { last: string; changes: number }
+    >();
+    let lastLook: string | undefined;
+    let transitionBase: string | undefined;
+    let transitionUntilStep = -1;
+
+    input.press(spinButton);
+    for (let step = 0; step < 500; step++) {
+      await settleMicrotasks(20);
+      const snap = stage.snapshot();
+      const lifecycle = read("lifecycle");
+      const currentLook = snap.scenes[inputData.scene.id]?.look ?? undefined;
+      if (currentLook !== lastLook) {
+        transitionBase = lastLook ?? "normal";
+        // Timed look transitions take 600 ms (~38 steps of 16 ms).
+        transitionUntilStep = step + 38;
+        lastLook = currentLook;
+      }
+      const activeTransitionBase =
+        step <= transitionUntilStep ? transitionBase : undefined;
+
+      // Track dynamic per-frame stamp keys (catch live blur made in a round)
+      // and repeated non-digit text updates (catch amount drawn anew at each step).
+      for (const [elId, elSnap] of Object.entries(
+        snap.scenes[inputData.scene.id]?.elements ?? {},
+      )) {
+        for (const att of elSnap.attached) {
+          if ("shapes" in att) {
+            for (const shape of att.shapes) {
+              if (shape.shape === "stamp") {
+                let keys = stampKeysPerElement.get(elId);
+                if (!keys) {
+                  keys = new Set();
+                  stampKeysPerElement.set(elId, keys);
+                }
+                keys.add(shape.key);
+              }
+            }
+          } else if (
+            "text" in att &&
+            !(
+              "digits" in att.look &&
+              (att.look as { readonly digits?: boolean }).digits === true
+            )
+          ) {
+            const prev = nonDigitTextChanges.get(elId);
+            if (!prev) {
+              nonDigitTextChanges.set(elId, { last: att.text, changes: 0 });
+            } else if (prev.last !== att.text) {
+              prev.last = att.text;
+              prev.changes++;
+            }
+          }
+        }
+      }
+
+      // Collect active motion clips at this frame.
+      const activeClips = Array.isArray(snap.playing)
+        ? (
+            snap.playing as readonly {
+              readonly clip?: string;
+              readonly position?: {
+                readonly column?: number;
+                readonly row?: number;
+              };
+            }[]
+          )
+            .filter((p) => typeof p.clip === "string")
+            .map((p) => ({
+              clipName: p.clip!,
+              ...(p.position &&
+                typeof p.position.column === "number" &&
+                typeof p.position.row === "number" && {
+                  position: { column: p.position.column, row: p.position.row },
+                }),
+            }))
+        : [];
+
+      // Check every drawn 16 ms frame during spin/win so single-frame faults and
+      // round-only pictures (like win poses) are always measured.
+      const momentName = label === "loss" && step < 75 ? "spin" : label;
+      for (const layoutName of layouts) {
+        const stepProblems = new Set<string>();
+        const report = measureMomentLayers({
+          scene: inputData.scene,
+          layoutName,
+          lookId: currentLook,
+          ...(activeTransitionBase !== undefined && {
+            transitionBaseLookId: activeTransitionBase,
+          }),
+          snapshot: snap,
+          imageInfo: inputData.imageInfo,
+          options,
+          moment: momentName,
+          activeMotionClips: activeClips,
+          problems: stepProblems,
+          drawnSizes,
+        });
+        for (const p of stepProblems) problems.add(p);
+        const key = `${layoutName}:${momentName}`;
+        const prev = worstByLayout.get(key);
+        if (!prev || report.totalCost > prev.peakCost) {
+          worstByLayout.set(key, { report, peakCost: report.totalCost });
+        }
+      }
+
+      if (step > 5 && lifecycle === "idle") {
+        // Step a bit further to cover soft leaving too.
+        if (step > 120) break;
+      }
+      clock.advance(16);
+    }
+
+    for (const { report } of worstByLayout.values()) {
+      moments.push(report);
+    }
+    for (const [elId, keys] of stampKeysPerElement) {
+      // A stamp key should depend only on size/color/kind, never frame time (more than 12 distinct keys in one round = per-frame blur/stamp creation!).
+      if (keys.size > 12) {
+        problems.add(
+          `${label}: layer ${elId} generated ${keys.size} distinct stamp/blur textures during one round.`,
+        );
+      }
+    }
+    for (const [elId, info] of nonDigitTextChanges) {
+      if (info.changes > 3) {
+        problems.add(
+          `${label}: layer text:${elId} redrew non-digit text ${info.changes} times during one round (draw counting amounts from ready digits).`,
+        );
+      }
+    }
+    engine.stop();
+    network.stop();
+  }
+
+  // Check overscale against each image's largest displayed size across all layouts and looks.
+  for (const entry of drawnSizes.values()) {
+    const ratio = Math.max(entry.srcW / entry.maxW, entry.srcH / entry.maxH);
+    if (ratio > options.maxOverscale) {
+      problems.add(
+        `overscale: layer ${entry.layerName} draws ${entry.srcW}x${entry.srcH} into at most ${entry.maxW.toFixed(0)}x${entry.maxH.toFixed(0)} (${ratio.toFixed(2)}x > ${options.maxOverscale}x limit).`,
+      );
+    }
+  }
+
+  return { moments, problems: [...problems] };
+}
+
+/** Formats a readable summary table of every measured moment for pull requests and reports. */
+export function formatBudgetReport(result: BudgetCheckResult): string {
+  const lines: string[] = [];
+  for (const m of result.moments) {
+    lines.push(
+      `[${m.layout} / ${m.look} / ${m.moment}] total=${m.totalCost.toFixed(2)}x (limit ${m.limit.toFixed(2)}x, ${m.layers.length} layers)`,
+    );
+    const byName = new Map<
+      string,
+      { count: number; cost: number; mult: number; note?: string }
+    >();
+    for (const l of m.layers) {
+      const prev = byName.get(l.name);
+      if (prev) {
+        prev.count++;
+        prev.cost += l.cost;
+      } else {
+        byName.set(l.name, {
+          count: 1,
+          cost: l.cost,
+          mult: l.multiplier,
+          ...(l.note !== undefined && { note: l.note }),
+        });
+      }
+    }
+    const sorted = [...byName.entries()].sort((a, b) => b[1].cost - a[1].cost);
+    for (const [name, info] of sorted) {
+      lines.push(
+        `  - ${name}${info.count > 1 ? ` x${info.count}` : ""}: ${info.cost.toFixed(3)}x${info.mult === 2 ? " (2x intermediate)" : ""}${info.note ? ` [${info.note}]` : ""}`,
+      );
+    }
+  }
+  if (result.problems.length > 0) {
+    lines.push("\nProblems:");
+    for (const p of result.problems) lines.push(`  ! ${p}`);
+  }
+  return lines.join("\n");
+}

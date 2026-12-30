@@ -7,37 +7,51 @@ const glFragment = `
 in vec2 vTextureCoord;
 out vec4 finalColor;
 uniform sampler2D uTexture;
-uniform highp vec4 uInputSize;
-uniform highp vec4 uOutputFrame;
+uniform vec4 uInputSize;
+uniform vec4 uOutputFrame;
 uniform vec4 uColor;
 uniform vec4 uSweep;
 void main() {
   vec2 uv = vTextureCoord;
   vec4 art = texture(uTexture, uv);
-  highp vec2 position = uv / (uOutputFrame.zw * uInputSize.zw);
+  vec2 position = uv / (uOutputFrame.zw * uInputSize.zw);
   float amount = 1. - smoothstep(0., uSweep.w, abs(dot(position - .5, uSweep.xy) - uSweep.z));
   finalColor = vec4(mix(art.rgb, uColor.rgb * art.a, amount * uColor.a), art.a);
 }`;
 
+const pool: [Filter, Float32Array, Float32Array][] = [];
+
+export function warmSheenFilter() {
+  if (!pool.length) {
+    const c = new Float32Array(4);
+    const s = new Float32Array(4);
+    pool.push([
+      new Filter({
+        glProgram: GlProgram.from({
+          vertex: defaultFilterVert,
+          fragment: glFragment,
+          preferredFragmentPrecision: "highp",
+        }),
+        resources: {
+          outline: {
+            uColor: { value: c, type: "vec4<f32>" },
+            uSweep: { value: s, type: "vec4<f32>" },
+          },
+        },
+        resolution: "inherit",
+        antialias: "inherit",
+      }),
+      c,
+      s,
+    ]);
+  }
+  return pool[0]![0];
+}
+
 export function outlineDrawing() {
-  const color = new Float32Array(4);
-  const sweep = new Float32Array(4);
-  const filter = new Filter({
-    glProgram: GlProgram.from({
-      vertex: defaultFilterVert,
-      fragment: glFragment,
-      preferredVertexPrecision: "highp",
-      preferredFragmentPrecision: "highp",
-    }),
-    resources: {
-      outline: {
-        uColor: { value: color, type: "vec4<f32>" },
-        uSweep: { value: sweep, type: "vec4<f32>" },
-      },
-    },
-    resolution: "inherit",
-    antialias: "inherit",
-  });
+  warmSheenFilter();
+  const entry = pool.pop()!;
+  const [filter, color, sweep] = entry;
   let artwork: Container | undefined;
   function hide() {
     if (artwork) {
@@ -67,7 +81,7 @@ export function outlineDrawing() {
     },
     destroy() {
       hide();
-      filter.destroy();
+      pool.push(entry);
     },
   };
 }

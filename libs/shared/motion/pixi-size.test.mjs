@@ -58,7 +58,7 @@ async function pageBytes(withMotion, withReading = false) {
   };
 }
 
-test("the compiled Pixi player adds at most 13,700 bytes gzip", async (t) => {
+test("the compiled Pixi player adds at most 13,900 bytes gzip", async (t) => {
   const { bytes: base } = await pageBytes(false);
   const { bytes: player, schemas } = await pageBytes(true);
   const { bytes: reader } = await pageBytes(true, true);
@@ -69,9 +69,11 @@ test("the compiled Pixi player adds at most 13,700 bytes gzip", async (t) => {
   // Since Slice 12 the player loads only when a scene has animation.
   // Raised from 12,500 to 13,700 B (Dec 29, 2026; measured 13,494 B without the coin):
   // the glow that shines around its picture without a filter, and about 200 bytes for Studio 10's live coin.
+  // Raised from 13,700 to 13,900 B (Dec 29, 2026; measured 13,784 B): prebuilt sheet frames,
+  // particle shapes, and pooled sheen filter prepared while loading.
   assert.ok(
-    bytes > 0 && bytes <= 13700,
-    `Expected 1–13700 bytes, got ${bytes}`,
+    bytes > 0 && bytes <= 13900,
+    `Expected 1–13900 bytes, got ${bytes}`,
   );
   assert.deepEqual(schemas, [], "The player should tree-shake motion schemas");
 });

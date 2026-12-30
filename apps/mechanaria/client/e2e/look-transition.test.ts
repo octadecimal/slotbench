@@ -749,16 +749,29 @@ test("fourth look mid-transition plus snap and turn in both legs of a third-look
     { width: 300, height: 169 },
     "?mode=multi-look",
   );
-  // Capture portrait reference for third-bg first.
+  // Capture portrait references for normal, second, and third-bg first.
   await page.setViewportSize({ width: 150, height: 250 });
-  const portraitThirdBg = await page.evaluate(async () => {
-    const proof = window.lookProof;
-    await proof.stage.running.call("setLook", {
-      scene: proof.sceneId,
-      look: "third-bg",
+  const { portraitNormal, portraitSecond, portraitThirdBg } =
+    await page.evaluate(async () => {
+      const proof = window.lookProof;
+      await proof.stage.running.call("setLook", { scene: proof.sceneId });
+      const normal = proof.canvasPixels().data;
+      await proof.stage.running.call("setLook", {
+        scene: proof.sceneId,
+        look: "second",
+      });
+      const second = proof.canvasPixels().data;
+      await proof.stage.running.call("setLook", {
+        scene: proof.sceneId,
+        look: "third-bg",
+      });
+      const thirdBg = proof.canvasPixels().data;
+      return {
+        portraitNormal: normal,
+        portraitSecond: second,
+        portraitThirdBg: thirdBg,
+      };
     });
-    return proof.canvasPixels().data;
-  });
 
   await page.setViewportSize({ width: 300, height: 169 });
   const res = await page.evaluate(async () => {
@@ -911,29 +924,69 @@ test("fourth look mid-transition plus snap and turn in both legs of a third-look
       proof.advance(cut);
     }, atMs);
     await page.setViewportSize({ width: 150, height: 250 });
-    const turnCheck = await page.evaluate((expected) => {
-      const proof = window.lookProof;
-      const movingRightAfterTurn = proof.isMoving();
-      proof.advance(640);
-      const actual = proof.canvasPixels().data;
-      let max = 0;
-      for (let i = 0; i < actual.length; i += 4) {
-        for (let ch = 0; ch < 3; ch++) {
-          const d = Math.abs(actual[i + ch]! - expected[i + ch]!);
-          if (d > max) max = d;
+    const turnCheck = await page.evaluate(
+      ({ expected, normal, second, isLeg1 }) => {
+        const proof = window.lookProof;
+        const movingRightAfterTurn = proof.isMoving();
+        // Right after turning in leg 1, every pixel identical in normal & second (such as
+        // reel-board, which only changes in third-bg) must still show its normal/old picture!
+        let boardJump = 0;
+        let checkedUnchanged = 0;
+        if (isLeg1) {
+          const afterTurn = proof.canvasPixels();
+          for (let i = 0; i < afterTurn.data.length; i += 4) {
+            const sameInFirstTwo =
+              normal[i] === second[i] &&
+              normal[i + 1] === second[i + 1] &&
+              normal[i + 2] === second[i + 2];
+            if (!sameInFirstTwo) continue;
+            const differsInThird =
+              Math.abs(normal[i]! - expected[i]!) +
+                Math.abs(normal[i + 1]! - expected[i + 1]!) +
+                Math.abs(normal[i + 2]! - expected[i + 2]!) >
+              40;
+            if (!differsInThird) continue;
+            checkedUnchanged += 1;
+            const d = Math.max(
+              Math.abs(afterTurn.data[i]! - normal[i]!),
+              Math.abs(afterTurn.data[i + 1]! - normal[i + 1]!),
+              Math.abs(afterTurn.data[i + 2]! - normal[i + 2]!),
+            );
+            if (d > boardJump) boardJump = d;
+          }
         }
-      }
-      return {
-        movingRightAfterTurn,
-        max,
-        waiting: proof.waitingListeners(),
-      };
-    }, portraitThirdBg);
-    expect(turnCheck, `turn in leg ${leg}`).toEqual({
-      movingRightAfterTurn: true,
-      max: 0,
-      waiting: 0,
-    });
+        proof.advance(640);
+        const actual = proof.canvasPixels().data;
+        let max = 0;
+        for (let i = 0; i < actual.length; i += 4) {
+          for (let ch = 0; ch < 3; ch++) {
+            const d = Math.abs(actual[i + ch]! - expected[i + ch]!);
+            if (d > max) max = d;
+          }
+        }
+        return {
+          movingRightAfterTurn,
+          checkedUnchanged: isLeg1 ? checkedUnchanged > 50 : true,
+          boardJump,
+          max,
+          waiting: proof.waitingListeners(),
+        };
+      },
+      {
+        expected: portraitThirdBg,
+        normal: portraitNormal,
+        second: portraitSecond,
+        isLeg1: leg === 1,
+      },
+    );
+    expect(turnCheck.movingRightAfterTurn, `turn in leg ${leg}`).toBe(true);
+    expect(turnCheck.checkedUnchanged, `turn in leg ${leg}`).toBe(true);
+    expect(
+      turnCheck.boardJump,
+      `turn in leg ${leg} boardJump`,
+    ).toBeLessThanOrEqual(2);
+    expect(turnCheck.max, `turn in leg ${leg} end max`).toBe(0);
+    expect(turnCheck.waiting, `turn in leg ${leg} waiting`).toBe(0);
   }
   expect(errors).toEqual([]);
 });

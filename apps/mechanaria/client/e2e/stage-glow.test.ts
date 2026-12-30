@@ -1249,3 +1249,88 @@ for (const [modeName, sceneId] of [
     await context.close();
   });
 }
+
+test("orientation turn in both directions uploads zero scene textures in Pocket Lines and Sample Six", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await serveSceneJson(page);
+
+  for (const modeName of ["real-pocket-lines", "real-sample-six"] as const) {
+    // 1. Start in landscape, turn to portrait -> zero image/canvas uploads.
+    await page.setViewportSize({ width: 640, height: 360 });
+    await page.goto(`/e2e/pages/stage-glow.html?mode=${modeName}`);
+    await expect
+      .poll(async () => {
+        if (errors.length) throw new Error(errors.join("\n"));
+        return page.title();
+      })
+      .toBe("Ready");
+
+    await page.evaluate(() => window.stageGlowProof.resetCounters());
+    await page.setViewportSize({ width: 360, height: 640 });
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () =>
+            window.stageGlowProof.canvas.width <
+            window.stageGlowProof.canvas.height,
+        ),
+      )
+      .toBe(true);
+    const landToPort = await page.evaluate(() =>
+      window.stageGlowProof.counters(),
+    );
+    expect(
+      landToPort.imageUploads,
+      `${modeName} landscape->portrait imageUploads (${landToPort.uploads.join(", ")})`,
+    ).toBe(0);
+    expect(
+      landToPort.canvasUploads,
+      `${modeName} landscape->portrait canvasUploads`,
+    ).toBe(0);
+    expect(
+      landToPort.canvases,
+      `${modeName} landscape->portrait canvases`,
+    ).toBe(0);
+
+    // 2. Start fresh in portrait, turn to landscape -> zero image/canvas uploads.
+    await page.setViewportSize({ width: 360, height: 640 });
+    await page.goto(`/e2e/pages/stage-glow.html?mode=${modeName}`);
+    await expect
+      .poll(async () => {
+        if (errors.length) throw new Error(errors.join("\n"));
+        return page.title();
+      })
+      .toBe("Ready");
+
+    await page.evaluate(() => window.stageGlowProof.resetCounters());
+    await page.setViewportSize({ width: 640, height: 360 });
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () =>
+            window.stageGlowProof.canvas.width >
+            window.stageGlowProof.canvas.height,
+        ),
+      )
+      .toBe(true);
+    const portToLand = await page.evaluate(() =>
+      window.stageGlowProof.counters(),
+    );
+    expect(
+      portToLand.imageUploads,
+      `${modeName} portrait->landscape imageUploads (${portToLand.uploads.join(", ")})`,
+    ).toBe(0);
+    expect(
+      portToLand.canvasUploads,
+      `${modeName} portrait->landscape canvasUploads`,
+    ).toBe(0);
+    expect(
+      portToLand.canvases,
+      `${modeName} portrait->landscape canvases`,
+    ).toBe(0);
+  }
+  expect(errors).toEqual([]);
+});

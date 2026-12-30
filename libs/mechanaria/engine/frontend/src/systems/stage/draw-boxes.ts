@@ -3,6 +3,7 @@ import {
   type ColorStop,
   type Paint,
   type Shape,
+  type ShapeOpening,
 } from "mechanaria-engine-core/systems/frontend/stage";
 import {
   BufferImageSource,
@@ -21,7 +22,146 @@ const glowStampScale = 0.5;
 const ringSegments = 96;
 const maxSheenVerts = 24;
 const cornerArcSteps = 4;
+const openingArcSteps = 6;
+const openingFringeWidth = 1.0;
+const maxOpeningFringeQuads = 256;
+const maxStampCache = 64;
+const maxStampTextureSize = 4096;
 const additiveZBase = 1_000_000;
+
+type SimpleStampInput = Extract<
+  Shape,
+  { shape: "rectangle" | "ellipse" | "polygon" }
+>;
+
+function r2Key(n: number): number {
+  return Math.round(n * 100);
+}
+
+/**
+ * Converts curved or slanted simple shapes (rounded rectangles without openings, ellipses,
+ * polygons) into cached 2x Canvas2D stamps so they stay anti-aliased when WebGL MSAA is off.
+ * Position and opacity are kept on the sprite so moving or fading reuses one GPU texture.
+ */
+function asSimpleStamp(
+  shape: SimpleStampInput,
+): Extract<Shape, { shape: "stamp" }> | undefined {
+  if (typeof document === "undefined") return undefined;
+  const fill = typeof shape.fill === "string" ? shape.fill : "";
+  const line = typeof shape.line === "string" ? shape.line : "";
+  if (fill === "" && line === "") return undefined;
+  const lineWidth = line !== "" ? (shape.lineWidth ?? 1) : 0;
+  const pad = Math.ceil(lineWidth * 0.5) + 2;
+
+  if (shape.shape === "rectangle") {
+    if (shape.openings && shape.openings.length > 0) return undefined;
+    const corner = shape.corner ?? 0;
+    if (corner <= 0) return undefined;
+    if (shape.width <= 0 || shape.height <= 0) return undefined;
+    const sizeToken = `${shape.width.toFixed(2)}x${shape.height.toFixed(2)}`;
+    return {
+      shape: "stamp",
+      key: `simple-rect:${sizeToken}:${r2Key(corner)}:${fill}:${line}:${r2Key(lineWidth)}`,
+      bounds: {
+        x: -pad,
+        y: -pad,
+        width: shape.width + 2 * pad,
+        height: shape.height + 2 * pad,
+      },
+      x: shape.x,
+      y: shape.y,
+      ...(shape.opacity !== undefined && { opacity: shape.opacity }),
+      shapes: [
+        {
+          shape: "rectangle",
+          x: 0,
+          y: 0,
+          width: shape.width,
+          height: shape.height,
+          corner,
+          ...(fill !== "" && { fill }),
+          ...(line !== "" && { line, lineWidth }),
+          opacity: 1,
+        },
+      ],
+    };
+  }
+
+  if (shape.shape === "ellipse") {
+    if (shape.width <= 0 || shape.height <= 0) return undefined;
+    const sizeToken = `${shape.width.toFixed(2)}x${shape.height.toFixed(2)}`;
+    return {
+      shape: "stamp",
+      key: `simple-ellipse:${sizeToken}:${fill}:${line}:${r2Key(lineWidth)}`,
+      bounds: {
+        x: -pad,
+        y: -pad,
+        width: shape.width + 2 * pad,
+        height: shape.height + 2 * pad,
+      },
+      x: shape.x,
+      y: shape.y,
+      ...(shape.opacity !== undefined && { opacity: shape.opacity }),
+      shapes: [
+        {
+          shape: "ellipse",
+          x: 0,
+          y: 0,
+          width: shape.width,
+          height: shape.height,
+          ...(fill !== "" && { fill }),
+          ...(line !== "" && { line, lineWidth }),
+          opacity: 1,
+        },
+      ],
+    };
+  }
+
+  if (shape.points.length < 3) return undefined;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const p of shape.points) {
+    if (p.x < minX) minX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y > maxY) maxY = p.y;
+  }
+  const w = maxX - minX;
+  const h = maxY - minY;
+  if (w <= 0 || h <= 0) return undefined;
+  const localPoints = shape.points.map((p) => ({
+    x: p.x - minX,
+    y: p.y - minY,
+  }));
+  const ptsKey = localPoints
+    .map((p) => `${r2Key(p.x)},${r2Key(p.y)}`)
+    .join(";");
+  const sizeToken = `${w.toFixed(2)}x${h.toFixed(2)}`;
+  return {
+    shape: "stamp",
+    key: `simple-poly:${sizeToken}:${ptsKey}:${fill}:${line}:${r2Key(lineWidth)}`,
+    bounds: {
+      x: -pad,
+      y: -pad,
+      width: w + 2 * pad,
+      height: h + 2 * pad,
+    },
+    x: minX,
+    y: minY,
+    ...(shape.opacity !== undefined && { opacity: shape.opacity }),
+    shapes: [
+      {
+        shape: "polygon",
+        points: localPoints,
+        ...(fill !== "" && { fill }),
+        ...(line !== "" && { line, lineWidth }),
+        opacity: 1,
+      },
+    ],
+  };
+}
 
 interface RingSamples {
   readonly innerX: Float32Array;
@@ -114,12 +254,19 @@ export class BoxLayer {
   readonly #lightTextures = new Map<string, Texture>();
   readonly #sheenMeshes = new Pool<Mesh>();
   readonly #sheenTextures = new Map<string, Texture>();
+  readonly #openingFringeMeshes = new Pool<Mesh>();
+  #openingFringeTexture: Texture | undefined;
   readonly #drawSimple: (graphics: Graphics, shape: Shape) => void;
+  readonly #maxTextureSize: () => number;
   #lastSimple: readonly Shape[] = [];
   #destroyed = false;
 
-  constructor(drawSimple: (graphics: Graphics, shape: Shape) => void) {
+  constructor(
+    drawSimple: (graphics: Graphics, shape: Shape) => void,
+    maxTextureSize: () => number = () => maxStampTextureSize,
+  ) {
     this.#drawSimple = drawSimple;
+    this.#maxTextureSize = maxTextureSize;
     this.container.sortableChildren = true;
     this.#sheet.zIndex = 0;
     this.container.addChild(this.#sheet);
@@ -134,50 +281,76 @@ export class BoxLayer {
     this.#clippedSprites.reset();
     this.#lightMeshes.reset();
     this.#sheenMeshes.reset();
+    this.#openingFringeMeshes.reset();
     let zOrderDirty = false;
-    const prevStampCount = this.#stamps.size;
 
-    const usedStampSizes = new Set<string>();
+    const usedStampKeys = new Set<string>();
     const simpleShapes: Shape[] = [];
+    let normalOrder = 0;
+    let additiveOrder = 0;
 
     for (let shapeIndex = 0; shapeIndex < shapes.length; shapeIndex++) {
-      const shape = shapes[shapeIndex]!;
-      const order = shapeIndex + 1;
-      if (isSimpleShape(shape)) {
-        simpleShapes.push(shape);
-        continue;
+      const rawShape = shapes[shapeIndex]!;
+      let shape = rawShape;
+      let prebuiltStampTexture: Texture | undefined;
+      if (isSimpleShape(rawShape)) {
+        const stamped = asSimpleStamp(rawShape as SimpleStampInput);
+        if (stamped) {
+          prebuiltStampTexture = this.#getStampTexture(stamped, usedStampKeys);
+          if (prebuiltStampTexture) {
+            shape = stamped;
+          }
+        }
+        if (shape === rawShape) {
+          simpleShapes.push(rawShape);
+          if (
+            rawShape.shape === "rectangle" &&
+            typeof rawShape.fill === "string" &&
+            rawShape.openings &&
+            rawShape.openings.length > 0 &&
+            this.#drawOpeningFringe(
+              rawShape.openings,
+              rawShape.fill,
+              rawShape.opacity ?? 1,
+            )
+          ) {
+            zOrderDirty = true;
+          }
+          continue;
+        }
       }
       if (shape.shape === "stamp") {
-        usedStampSizes.add(shape.key.split(":")[1] ?? shape.key);
+        const isAdd = shape.blend === "add" || shape.key.startsWith("glow:");
+        const wantedZ = isAdd ? additiveZBase + ++additiveOrder : ++normalOrder;
         if (shape.reveal) {
           if (shape.reveal.kind === "corner") {
-            if (this.#drawCornerRevealMesh(shape, order)) {
+            if (this.#drawCornerRevealMesh(shape, wantedZ, usedStampKeys)) {
               zOrderDirty = true;
             }
             continue;
           }
           if (shape.reveal.progress < 1) {
-            if (this.#drawRevealMesh(shape, order)) {
+            if (this.#drawRevealMesh(shape, wantedZ, usedStampKeys)) {
               zOrderDirty = true;
             }
             continue;
           }
         }
         if (shape.clip) {
-          if (this.#drawClippedStampSprite(shape, order)) {
+          if (this.#drawClippedStampSprite(shape, wantedZ, usedStampKeys)) {
             zOrderDirty = true;
           }
           continue;
         }
+        const texture =
+          prebuiltStampTexture ?? this.#getStampTexture(shape, usedStampKeys);
+        if (!texture) continue;
         const { item: sprite, created } = this.#sprites.take(
           () => new Sprite(),
         );
-        const texture = this.#getStampTexture(shape);
         const res = stampScaleFor(shape);
         const sx = shape.scaleX ?? 1;
         const sy = shape.scaleY ?? 1;
-        const isAdd = shape.blend === "add" || shape.key.startsWith("glow:");
-        const wantedZ = isAdd ? additiveZBase + order : order;
         sprite.texture = texture;
         sprite.position.set(
           shape.x + shape.bounds.x * sx,
@@ -208,7 +381,7 @@ export class BoxLayer {
         shape.shadow &&
         typeof shape.line === "string"
       ) {
-        if (this.#drawLightMesh(shape, additiveZBase + order)) {
+        if (this.#drawLightMesh(shape, additiveZBase + ++additiveOrder)) {
           zOrderDirty = true;
         }
         continue;
@@ -219,7 +392,7 @@ export class BoxLayer {
         typeof shape.fill === "object" &&
         shape.fill.kind === "linear"
       ) {
-        if (this.#drawSheenMesh(shape, additiveZBase + order)) {
+        if (this.#drawSheenMesh(shape, additiveZBase + ++additiveOrder)) {
           zOrderDirty = true;
         }
       }
@@ -231,7 +404,21 @@ export class BoxLayer {
     if (!simpleUnchanged) {
       this.#lastSimple = simpleShapes;
       this.#sheet.clear();
-      for (const s of simpleShapes) this.#drawSimple(this.#sheet, s);
+      for (const s of simpleShapes) {
+        if (
+          s.shape === "rectangle" &&
+          typeof s.fill === "string" &&
+          s.openings &&
+          s.openings.length > 0
+        ) {
+          this.#drawSimple(this.#sheet, {
+            ...s,
+            openings: s.openings.map(normalizeOpeningOutline),
+          });
+        } else {
+          this.#drawSimple(this.#sheet, s);
+        }
+      }
     }
 
     this.#sprites.hideUnused((s) => {
@@ -252,31 +439,174 @@ export class BoxLayer {
     this.#sheenMeshes.hideUnused((m) => {
       m.visible = false;
     });
+    this.#openingFringeMeshes.hideUnused((m) => {
+      m.visible = false;
+    });
 
     if (zOrderDirty) {
       this.container.sortChildren();
     }
 
-    if (this.#stamps.size > prevStampCount && usedStampSizes.size > 0) {
+    // Evict least-recently-used stamps not currently on screen when cache exceeds the cap.
+    if (this.#stamps.size > maxStampCache) {
+      const evictedSources = new Set<Texture["source"]>();
       for (const [key, entry] of this.#stamps) {
-        if (!usedStampSizes.has(entry.sizeToken)) {
-          entry.texture.destroy(true);
-          this.#stamps.delete(key);
+        if (this.#stamps.size <= maxStampCache) break;
+        if (usedStampKeys.has(key)) continue;
+        evictedSources.add(entry.texture.source);
+        this.#stamps.delete(key);
+      }
+      if (evictedSources.size > 0) {
+        for (let i = this.#sprites.used; i < this.#sprites.items.length; i++) {
+          const sp = this.#sprites.items[i]!;
+          if (evictedSources.has(sp.texture.source)) sp.texture = Texture.EMPTY;
+        }
+        for (
+          let i = this.#revealMeshes.used;
+          i < this.#revealMeshes.items.length;
+          i++
+        ) {
+          const m = this.#revealMeshes.items[i]!;
+          if (evictedSources.has(m.texture.source)) m.texture = Texture.EMPTY;
+        }
+        for (
+          let i = this.#cornerRevealMeshes.used;
+          i < this.#cornerRevealMeshes.items.length;
+          i++
+        ) {
+          const m = this.#cornerRevealMeshes.items[i]!;
+          if (evictedSources.has(m.texture.source)) m.texture = Texture.EMPTY;
+        }
+        for (
+          let i = this.#clippedSprites.used;
+          i < this.#clippedSprites.items.length;
+          i++
+        ) {
+          const e = this.#clippedSprites.items[i]!;
+          if (evictedSources.has(e.source)) {
+            e.sprite.texture = Texture.EMPTY;
+            e.texture.destroy(false);
+            e.texture = Texture.EMPTY;
+            e.source = Texture.EMPTY.source;
+          }
+        }
+        for (const source of evictedSources) {
+          source.destroy();
         }
       }
     }
+  }
+
+  /**
+   * Prebuilds cached stamp, running-light, reveal-ring, and sheen textures/geometry
+   * for `shapes` without making anything visible. Returns every prepared texture so
+   * the stage can upload it.
+   */
+  prepare(shapes: readonly Shape[]): readonly Texture[] {
+    if (this.#destroyed) return [];
+    const prepared = new Set<Texture>();
+    for (const rawShape of shapes) {
+      const shape = isSimpleShape(rawShape)
+        ? (asSimpleStamp(rawShape as SimpleStampInput) ?? rawShape)
+        : rawShape;
+      if (
+        shape.shape === "rectangle" &&
+        shape.openings &&
+        shape.openings.length > 0
+      ) {
+        prepared.add(this.#getOpeningFringeTexture());
+        continue;
+      }
+      if (shape.shape === "stamp") {
+        const tex = this.#getStampTexture(shape);
+        if (tex) prepared.add(tex);
+        const rev = shape.reveal;
+        if (rev && rev.kind !== "corner") {
+          const outset = Math.max(0, -shape.bounds.x - rev.width / 2);
+          this.#getRevealRing(
+            rev.width,
+            rev.height,
+            rev.corner,
+            rev.inset,
+            outset,
+          );
+        }
+        continue;
+      }
+      if (
+        shape.shape === "rectangle" &&
+        shape.blend === "add" &&
+        shape.dash &&
+        shape.shadow &&
+        typeof shape.line === "string"
+      ) {
+        const tex = this.#getLightTexture(shape);
+        if (tex) prepared.add(tex);
+        if (shape.width > 0 && shape.height > 0) {
+          const r = Math.min(
+            shape.corner ?? 0,
+            shape.width / 2,
+            shape.height / 2,
+          );
+          const halfStrip = Math.max(
+            0.5,
+            (shape.lineWidth ?? 1) * 0.5 + shape.shadow.blur * 1.25,
+          );
+          this.#getLightStripBase(shape.width, shape.height, r, halfStrip);
+        }
+        continue;
+      }
+      if (
+        shape.shape === "rectangle" &&
+        shape.blend === "add" &&
+        typeof shape.fill === "object" &&
+        shape.fill.kind === "linear"
+      ) {
+        const tex = this.#getSheenTexture(shape.fill.stops);
+        if (tex) prepared.add(tex);
+      }
+    }
+    return [...prepared];
+  }
+
+  /** Returns every cached GPU texture currently owned by this layer (for context restore). */
+  textures(): readonly Texture[] {
+    if (this.#destroyed) return [];
+    return [
+      ...[...this.#stamps.values()].map((e) => e.texture),
+      ...this.#lightTextures.values(),
+      ...this.#sheenTextures.values(),
+      ...(this.#openingFringeTexture ? [this.#openingFringeTexture] : []),
+    ];
   }
 
   destroy(): void {
     if (this.#destroyed) return;
     this.#destroyed = true;
     this.#lastSimple = [];
-    this.#revealMeshes.clear((m) => m.geometry.destroy(true));
-    this.#cornerRevealMeshes.clear((m) => m.geometry.destroy(true));
-    this.#clippedSprites.clear((e) => e.texture.destroy(false));
-    this.#lightMeshes.clear((m) => m.geometry.destroy(true));
-    this.#sheenMeshes.clear((m) => m.geometry.destroy(true));
-    this.#sprites.clear();
+    // Detach textures from meshes and destroy children before destroying cached textures
+    // so no shader BindGroup keeps referencing a destroyed textureSource.
+    const detachMesh = (m: Mesh) => {
+      if (!m.destroyed) {
+        m.texture = Texture.EMPTY;
+      }
+      m.geometry.destroy(true);
+    };
+    this.#revealMeshes.clear(detachMesh);
+    this.#cornerRevealMeshes.clear(detachMesh);
+    this.#clippedSprites.clear((e) => {
+      if (!e.sprite.destroyed) e.sprite.texture = Texture.EMPTY;
+      e.texture.destroy(false);
+    });
+    this.#lightMeshes.clear(detachMesh);
+    this.#sheenMeshes.clear(detachMesh);
+    this.#openingFringeMeshes.clear(detachMesh);
+    this.#sprites.clear((s) => {
+      if (!s.destroyed) s.texture = Texture.EMPTY;
+    });
+    if (!this.container.destroyed) {
+      this.container.destroy({ children: true });
+    }
     for (const entry of this.#stamps.values()) {
       entry.texture.destroy(true);
     }
@@ -289,92 +619,226 @@ export class BoxLayer {
       texture.destroy(true);
     }
     this.#sheenTextures.clear();
+    this.#openingFringeTexture?.destroy(true);
+    this.#openingFringeTexture = undefined;
     this.#lightStripBases.clear();
     this.#revealRings.clear();
-    if (!this.container.destroyed) {
-      this.container.destroy({ children: true });
-    }
   }
 
-  #getStampTexture(stamp: Extract<Shape, { shape: "stamp" }>): Texture {
+  #getOpeningFringeTexture(): Texture {
+    if (!this.#openingFringeTexture) {
+      this.#openingFringeTexture = buildOpeningFringeTexture();
+    }
+    return this.#openingFringeTexture;
+  }
+
+  #drawOpeningFringe(
+    openings: readonly ShapeOpening[],
+    fill: string,
+    opacity: number,
+  ): boolean {
+    if (opacity <= 0) return false;
+    const quads: OpeningFringeQuad[] = [];
+    for (const opening of openings) {
+      collectSlantedOpeningQuads(opening, quads);
+      if (quads.length >= maxOpeningFringeQuads) break;
+    }
+    if (quads.length === 0) return false;
+
+    const texture = this.#getOpeningFringeTexture();
+    let added = false;
+    const { item: mesh, created } = this.#openingFringeMeshes.take(() => {
+      const indices = new Uint32Array(maxOpeningFringeQuads * 6);
+      for (let q = 0; q < maxOpeningFringeQuads; q++) {
+        const v = q * 4;
+        const t = q * 6;
+        indices[t] = v;
+        indices[t + 1] = v + 1;
+        indices[t + 2] = v + 2;
+        indices[t + 3] = v;
+        indices[t + 4] = v + 2;
+        indices[t + 5] = v + 3;
+      }
+      const geo = new MeshGeometry({
+        positions: new Float32Array(maxOpeningFringeQuads * 8),
+        uvs: new Float32Array(maxOpeningFringeQuads * 8),
+        indices,
+      });
+      const createdMesh = new Mesh({ geometry: geo, texture });
+      createdMesh.blendMode = "normal";
+      createdMesh.zIndex = 0;
+      return createdMesh;
+    });
+    if (created || mesh.parent !== this.container) {
+      this.container.addChild(mesh);
+      added = true;
+    } else if (mesh.texture !== texture) {
+      mesh.texture = texture;
+    }
+    const pos = mesh.geometry.positions;
+    const uvs = mesh.geometry.uvs;
+    const count = Math.min(quads.length, maxOpeningFringeQuads);
+    for (let q = 0; q < count; q++) {
+      const quad = quads[q]!;
+      const o = q * 8;
+      pos[o] = quad.ax;
+      pos[o + 1] = quad.ay;
+      pos[o + 2] = quad.bx;
+      pos[o + 3] = quad.by;
+      pos[o + 4] = quad.jx;
+      pos[o + 5] = quad.jy;
+      pos[o + 6] = quad.ix;
+      pos[o + 7] = quad.iy;
+      uvs[o] = 0;
+      uvs[o + 1] = 0.5;
+      uvs[o + 2] = 0;
+      uvs[o + 3] = 0.5;
+      uvs[o + 4] = 1;
+      uvs[o + 5] = 0.5;
+      uvs[o + 6] = 1;
+      uvs[o + 7] = 0.5;
+    }
+    for (let q = count; q < maxOpeningFringeQuads; q++) {
+      const o = q * 8;
+      pos.fill(0, o, o + 8);
+      uvs.fill(0, o, o + 8);
+    }
+    mesh.geometry.getBuffer("aPosition").update();
+    mesh.geometry.getBuffer("aUV").update();
+    const [r, g, b] = parseHexRgb(fill);
+    mesh.tint = (r << 16) | (g << 8) | b;
+    mesh.alpha = opacity;
+    mesh.visible = true;
+    return added;
+  }
+
+  #getStampTexture(
+    stamp: Extract<Shape, { shape: "stamp" }>,
+    usedStampKeys?: Set<string>,
+  ): Texture | undefined {
     const res = stampScaleFor(stamp);
-    const cacheKey = `${stamp.key}:${stamp.bounds.x},${stamp.bounds.y},${stamp.bounds.width},${stamp.bounds.height}:${res}`;
+    const r2 = (n: number) => Math.round(n * 100);
+    const cacheKey = `${stamp.key}:${r2(stamp.bounds.x)},${r2(stamp.bounds.y)},${r2(stamp.bounds.width)},${r2(stamp.bounds.height)}:${res}`;
     const existing = this.#stamps.get(cacheKey);
-    if (existing) return existing.texture;
+    if (existing) {
+      // Refresh LRU position by re-inserting at the end of the Map.
+      this.#stamps.delete(cacheKey);
+      this.#stamps.set(cacheKey, existing);
+      usedStampKeys?.add(cacheKey);
+      return existing.texture;
+    }
 
     const width = Math.max(1, Math.ceil(stamp.bounds.width * res));
     const height = Math.max(1, Math.ceil(stamp.bounds.height * res));
+    const limit = Math.min(maxStampTextureSize, this.#maxTextureSize());
+    if (width > limit || height > limit) return undefined;
+
     const canvas = document.createElement("canvas");
     canvas.width = width;
     canvas.height = height;
-    const ctx = canvas.getContext("2d");
-    if (ctx) {
-      ctx.save();
-      ctx.scale(res, res);
-      ctx.translate(-stamp.bounds.x, -stamp.bounds.y);
-      for (const child of stamp.shapes) {
-        drawCanvasShape(ctx, child, res);
-      }
-      ctx.restore();
+    const isGlow = stamp.key.startsWith("glow:");
+    const ctx = isGlow
+      ? canvas.getContext("2d", { willReadFrequently: true })
+      : canvas.getContext("2d");
+    if (!ctx) return undefined;
+    ctx.save();
+    ctx.scale(res, res);
+    ctx.translate(-stamp.bounds.x, -stamp.bounds.y);
+    for (const child of stamp.shapes) {
+      drawCanvasShape(ctx, child, res);
     }
-    const texture =
-      stamp.key.startsWith("glow:") && ctx
-        ? (() => {
-            const img = ctx.getImageData(0, 0, width, height);
-            const data = img.data;
-            for (let i = 0; i < data.length; i += 4) {
-              const a = data[i + 3]! / 255;
-              data[i] = Math.round(data[i]! * a);
-              data[i + 1] = Math.round(data[i + 1]! * a);
-              data[i + 2] = Math.round(data[i + 2]! * a);
-              data[i + 3] = 0;
-            }
-            return new Texture({
-              source: new BufferImageSource({
-                resource: new Uint8Array(data.buffer),
-                width,
-                height,
-                format: "rgba8unorm",
-                alphaMode: "premultiplied-alpha",
-              }),
-            });
-          })()
-        : new Texture({
-            source: new ImageSource({
-              resource: canvas,
-              autoGenerateMipmaps: false,
+    ctx.restore();
+    const texture = isGlow
+      ? (() => {
+          const img = ctx.getImageData(0, 0, width, height);
+          const data = img.data;
+          for (let i = 0; i < data.length; i += 4) {
+            const a = data[i + 3]! / 255;
+            data[i] = Math.round(data[i]! * a);
+            data[i + 1] = Math.round(data[i + 1]! * a);
+            data[i + 2] = Math.round(data[i + 2]! * a);
+            data[i + 3] = 0;
+          }
+          return new Texture({
+            source: new BufferImageSource({
+              resource: new Uint8Array(data.buffer),
+              width,
+              height,
+              format: "rgba8unorm",
+              alphaMode: "premultiplied-alpha",
             }),
           });
+        })()
+      : new Texture({
+          source: new ImageSource({
+            resource: canvas,
+            autoGenerateMipmaps: false,
+          }),
+        });
     this.#stamps.set(cacheKey, {
       texture,
       sizeToken: stamp.key.split(":")[1] ?? stamp.key,
     });
+    usedStampKeys?.add(cacheKey);
     return texture;
+  }
+
+  #getRevealRing(
+    width: number,
+    height: number,
+    corner: number,
+    inset: number,
+    outset: number,
+  ): RingSamples {
+    const ringKey = `${width}:${height}:${corner}:${inset}:${outset}`;
+    let ring = this.#revealRings.get(ringKey);
+    if (!ring) {
+      if (this.#revealRings.size >= 16) this.#revealRings.clear();
+      ring = buildRingSamples(width, height, corner, inset, outset);
+      this.#revealRings.set(ringKey, ring);
+    }
+    return ring;
+  }
+
+  #getLightStripBase(
+    w: number,
+    h: number,
+    r: number,
+    halfStrip: number,
+  ): RingSamples {
+    const aspect = h / w;
+    const rNorm = r / w;
+    const halfNorm = halfStrip / w;
+    // Normalize by width so uniform box arrival/leave scaling hits the prebuilt ring cache.
+    const stripKey = `${aspect.toFixed(6)}:${rNorm.toFixed(6)}:${halfNorm.toFixed(6)}`;
+    let base = this.#lightStripBases.get(stripKey);
+    if (!base) {
+      if (this.#lightStripBases.size >= 16) this.#lightStripBases.clear();
+      base = buildRingSamples(1, aspect, rNorm, halfNorm, halfNorm);
+      this.#lightStripBases.set(stripKey, base);
+    }
+    return base;
   }
 
   #drawRevealMesh(
     stamp: Extract<Shape, { shape: "stamp" }>,
     wantedZ: number,
+    usedStampKeys?: Set<string>,
   ): boolean {
     const rev = stamp.reveal;
     if (!rev || rev.kind === "corner" || rev.progress <= 0.001) {
       return false;
     }
-    const texture = this.#getStampTexture(stamp);
+    const texture = this.#getStampTexture(stamp, usedStampKeys);
+    if (!texture) return false;
     const outset = Math.max(0, -stamp.bounds.x - rev.width / 2);
-    const ringKey = `${rev.width}:${rev.height}:${rev.corner}:${rev.inset}:${outset}`;
-    let ring = this.#revealRings.get(ringKey);
-    if (!ring) {
-      if (this.#revealRings.size >= 8) this.#revealRings.clear();
-      ring = buildRingSamples(
-        rev.width,
-        rev.height,
-        rev.corner,
-        rev.inset,
-        outset,
-      );
-      this.#revealRings.set(ringKey, ring);
-    }
+    const ring = this.#getRevealRing(
+      rev.width,
+      rev.height,
+      rev.corner,
+      rev.inset,
+      outset,
+    );
 
     let added = false;
     const { item: mesh, created } = this.#revealMeshes.take(() => {
@@ -500,12 +964,14 @@ export class BoxLayer {
   #drawCornerRevealMesh(
     stamp: Extract<Shape, { shape: "stamp" }>,
     wantedZ: number,
+    usedStampKeys?: Set<string>,
   ): boolean {
     const rev = stamp.reveal;
     if (!rev || rev.kind !== "corner") {
       return false;
     }
-    const texture = this.#getStampTexture(stamp);
+    const texture = this.#getStampTexture(stamp, usedStampKeys);
+    if (!texture) return false;
     let added = false;
     const { item: mesh, created } = this.#cornerRevealMeshes.take(() => {
       // 5 quads (hub, horizontal body, horizontal cap, vertical body, vertical cap) = 20 verts, 10 tris
@@ -730,7 +1196,8 @@ export class BoxLayer {
 
   #drawClippedStampSprite(
     stamp: Extract<Shape, { shape: "stamp" }>,
-    order: number,
+    wantedZ: number,
+    usedStampKeys?: Set<string>,
   ): boolean {
     const clip = stamp.clip;
     if (!clip) return false;
@@ -748,7 +1215,8 @@ export class BoxLayer {
       return false;
     }
 
-    const baseTexture = this.#getStampTexture(stamp);
+    const baseTexture = this.#getStampTexture(stamp, usedStampKeys);
+    if (!baseTexture) return false;
     const res = stampScaleFor(stamp);
     const srcW = baseTexture.source.pixelWidth || baseTexture.width;
     const srcH = baseTexture.source.pixelHeight || baseTexture.height;
@@ -759,8 +1227,6 @@ export class BoxLayer {
     const fw = Math.max(0.01, fx1 - fx);
     const fh = Math.max(0.01, fy1 - fy);
 
-    const isAdd = stamp.blend === "add" || stamp.key.startsWith("glow:");
-    const wantedZ = isAdd ? additiveZBase + order : order;
     let added = false;
     const { item: entry, created } = this.#clippedSprites.take(() => {
       const texture = new Texture({
@@ -820,10 +1286,9 @@ export class BoxLayer {
     return added;
   }
 
-  #drawLightMesh(
+  #getLightTexture(
     shape: Extract<Shape, { shape: "rectangle" }>,
-    wantedZ: number,
-  ): boolean {
+  ): Texture | undefined {
     const w = shape.width;
     const h = shape.height;
     const r = Math.min(shape.corner ?? 0, w / 2, h / 2);
@@ -835,23 +1300,13 @@ export class BoxLayer {
       !shape.shadow ||
       typeof shape.line !== "string"
     ) {
-      return false;
+      return undefined;
     }
     const coreW = shape.lineWidth ?? 1;
     const blur = shape.shadow.blur;
     const halfStrip = Math.max(0.5, coreW * 0.5 + blur * 1.25);
     const endPad = blur * 0.9;
     const totalLen = Math.min(per, onLen + 2 * endPad);
-    const totalRatio = totalLen / per;
-    const padBefore = (totalLen - onLen) * 0.5;
-    const stripKey = `${w}:${h}:${r}:${halfStrip}`;
-    let base = this.#lightStripBases.get(stripKey);
-    if (!base) {
-      if (this.#lightStripBases.size >= 8) this.#lightStripBases.clear();
-      base = buildRingSamples(w, h, r, halfStrip, halfStrip);
-      this.#lightStripBases.set(stripKey, base);
-    }
-
     const coreRatio = coreW / halfStrip;
     const blurRatio = blur / halfStrip;
     const dashRatio = onLen / halfStrip;
@@ -873,6 +1328,53 @@ export class BoxLayer {
       );
       this.#lightTextures.set(texKey, texture);
     }
+    return texture;
+  }
+
+  #getSheenTexture(stops: readonly ColorStop[]): Texture | undefined {
+    const peakAlpha = stops.reduce(
+      (max, s) => Math.max(max, s.opacity ?? 1),
+      0,
+    );
+    if (peakAlpha <= 0) return undefined;
+    const texKey = stops
+      .map(
+        (s) =>
+          `${s.offset.toFixed(3)}:${s.color}:${((s.opacity ?? 1) / peakAlpha).toFixed(3)}`,
+      )
+      .join("|");
+    let texture = this.#sheenTextures.get(texKey);
+    if (!texture) {
+      if (this.#sheenTextures.size >= 8) {
+        for (const t of this.#sheenTextures.values()) t.destroy(true);
+        this.#sheenTextures.clear();
+      }
+      texture = buildSheenTexture(stops, peakAlpha);
+      this.#sheenTextures.set(texKey, texture);
+    }
+    return texture;
+  }
+
+  #drawLightMesh(
+    shape: Extract<Shape, { shape: "rectangle" }>,
+    wantedZ: number,
+  ): boolean {
+    const texture = this.#getLightTexture(shape);
+    if (!texture) return false;
+    const w = shape.width;
+    const h = shape.height;
+    if (w <= 0 || h <= 0) return false;
+    const r = Math.min(shape.corner ?? 0, w / 2, h / 2);
+    const per = roundedRectPerimeter(w, h, r);
+    const onLen = shape.dash?.[0] ?? 0;
+    const coreW = shape.lineWidth ?? 1;
+    const blur = shape.shadow!.blur;
+    const halfStrip = Math.max(0.5, coreW * 0.5 + blur * 1.25);
+    const endPad = blur * 0.9;
+    const totalLen = Math.min(per, onLen + 2 * endPad);
+    const totalRatio = totalLen / per;
+    const padBefore = (totalLen - onLen) * 0.5;
+    const base = this.#getLightStripBase(w, h, r, halfStrip);
 
     const span = Math.min(
       ringSegments,
@@ -955,6 +1457,7 @@ export class BoxLayer {
     mesh.geometry.getBuffer("aPosition").update();
     mesh.geometry.getBuffer("aUV").update();
     mesh.position.set(shape.x + w / 2, shape.y + h / 2);
+    mesh.scale.set(w, w);
     mesh.alpha = shape.opacity ?? 1;
     mesh.visible = true;
     if (mesh.parent !== this.container) {
@@ -1005,21 +1508,8 @@ export class BoxLayer {
       return false;
     }
 
-    const texKey = fill.stops
-      .map(
-        (s) =>
-          `${s.offset.toFixed(3)}:${s.color}:${((s.opacity ?? 1) / peakAlpha).toFixed(3)}`,
-      )
-      .join("|");
-    let texture = this.#sheenTextures.get(texKey);
-    if (!texture) {
-      if (this.#sheenTextures.size >= 8) {
-        for (const t of this.#sheenTextures.values()) t.destroy(true);
-        this.#sheenTextures.clear();
-      }
-      texture = buildSheenTexture(fill.stops, peakAlpha);
-      this.#sheenTextures.set(texKey, texture);
-    }
+    const texture = this.#getSheenTexture(fill.stops);
+    if (!texture) return false;
 
     let added = false;
     const { item: mesh, created } = this.#sheenMeshes.take(() => {
@@ -1475,6 +1965,168 @@ function buildSheenTexture(
       addressModeV: "clamp-to-edge",
     }),
   });
+}
+
+function buildOpeningFringeTexture(): Texture {
+  const width = 16;
+  const data = new Uint8Array(width * 4);
+  for (let x = 0; x < width; x++) {
+    const u = x / (width - 1);
+    const a = Math.round((1 - u) * 255);
+    const idx = x * 4;
+    data[idx] = a;
+    data[idx + 1] = a;
+    data[idx + 2] = a;
+    data[idx + 3] = a;
+  }
+  return new Texture({
+    source: new BufferImageSource({
+      resource: data,
+      width,
+      height: 1,
+      format: "rgba8unorm",
+      alphaMode: "premultiplied-alpha",
+      scaleMode: "linear",
+      addressModeU: "clamp-to-edge",
+      addressModeV: "clamp-to-edge",
+    }),
+  });
+}
+
+interface OpeningFringeQuad {
+  readonly ax: number;
+  readonly ay: number;
+  readonly bx: number;
+  readonly by: number;
+  readonly ix: number;
+  readonly iy: number;
+  readonly jx: number;
+  readonly jy: number;
+}
+
+function normalizeOpeningOutline(opening: ShapeOpening): ShapeOpening {
+  if (opening.shape === "rectangle") {
+    const r = Math.min(
+      opening.corner ?? 0,
+      opening.width / 2,
+      opening.height / 2,
+    );
+    if (r <= 0.5) return opening;
+    const { x, y, width: w, height: h } = opening;
+    const corners: readonly (readonly [number, number, number, number])[] = [
+      [x + w - r, y + r, -Math.PI / 2, 0],
+      [x + w - r, y + h - r, 0, Math.PI / 2],
+      [x + r, y + h - r, Math.PI / 2, Math.PI],
+      [x + r, y + r, Math.PI, (3 * Math.PI) / 2],
+    ];
+    const points: { readonly x: number; readonly y: number }[] = [];
+    for (const [cx, cy, a0, a1] of corners) {
+      for (let i = 0; i <= openingArcSteps; i++) {
+        const t = a0 + (i / openingArcSteps) * (a1 - a0);
+        const px = cx + Math.cos(t) * r;
+        const py = cy + Math.sin(t) * r;
+        const prev = points.at(-1);
+        if (!prev || Math.hypot(px - prev.x, py - prev.y) > 1e-4) {
+          points.push({ x: px, y: py });
+        }
+      }
+    }
+    while (
+      points.length > 2 &&
+      Math.hypot(
+        points[0]!.x - points.at(-1)!.x,
+        points[0]!.y - points.at(-1)!.y,
+      ) <= 1e-4
+    ) {
+      points.pop();
+    }
+    return { shape: "polygon", points };
+  }
+  const cleaned: { readonly x: number; readonly y: number }[] = [];
+  for (const pt of opening.points) {
+    const prev = cleaned.at(-1);
+    if (!prev || Math.hypot(pt.x - prev.x, pt.y - prev.y) > 1e-4) {
+      cleaned.push(pt);
+    }
+  }
+  while (
+    cleaned.length > 2 &&
+    Math.hypot(
+      cleaned[0]!.x - cleaned.at(-1)!.x,
+      cleaned[0]!.y - cleaned.at(-1)!.y,
+    ) <= 1e-4
+  ) {
+    cleaned.pop();
+  }
+  return { shape: "polygon", points: cleaned };
+}
+
+function collectSlantedOpeningQuads(
+  opening: ShapeOpening,
+  out: OpeningFringeQuad[],
+): void {
+  const normalized = normalizeOpeningOutline(opening);
+  if (normalized.shape !== "polygon") return;
+  const pts = normalized.points;
+  const n = pts.length;
+  if (n < 3) return;
+
+  // Compute one shared inward miter vertex per outline corner so the sheet cut and
+  // every neighboring fringe quad meet on identical shared vertices (no gaps, no overlap).
+  const inner: { readonly x: number; readonly y: number }[] = [];
+  for (let i = 0; i < n; i++) {
+    const prev = pts[(i - 1 + n) % n]!;
+    const curr = pts[i]!;
+    const next = pts[(i + 1) % n]!;
+    const dx1 = curr.x - prev.x;
+    const dy1 = curr.y - prev.y;
+    const len1 = Math.hypot(dx1, dy1);
+    const dx2 = next.x - curr.x;
+    const dy2 = next.y - curr.y;
+    const len2 = Math.hypot(dx2, dy2);
+    if (len1 <= 1e-4 || len2 <= 1e-4) {
+      inner.push(curr);
+      continue;
+    }
+    // Both CW openings and CCW inner islands place the hole on the right side of each edge
+    // in screen coordinates (y-down), so (-dy/len, dx/len) always points into the opening.
+    const nx1 = -dy1 / len1;
+    const ny1 = dx1 / len1;
+    const nx2 = -dy2 / len2;
+    const ny2 = dx2 / len2;
+    const bx = nx1 + nx2;
+    const by = ny1 + ny2;
+    const denom = 1 + nx1 * nx2 + ny1 * ny2;
+    const scale =
+      denom > 0.25 ? openingFringeWidth / denom : openingFringeWidth / 0.25;
+    const mx = bx * scale;
+    const my = by * scale;
+    const mLen = Math.hypot(mx, my);
+    const cap = Math.min(2 * openingFringeWidth, Math.min(len1, len2) * 0.45);
+    const k = mLen > cap && mLen > 1e-6 ? cap / mLen : 1;
+    inner.push({ x: curr.x + mx * k, y: curr.y + my * k });
+  }
+
+  for (let i = 0; i < n; i++) {
+    const a = pts[i]!;
+    const b = pts[(i + 1) % n]!;
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    // Skip axis-aligned segments so straight borders stay pixel-crisp.
+    if (Math.abs(dx) <= 0.05 || Math.abs(dy) <= 0.05) continue;
+    const ia = inner[i]!;
+    const ib = inner[(i + 1) % n]!;
+    out.push({
+      ax: a.x,
+      ay: a.y,
+      bx: b.x,
+      by: b.y,
+      ix: ia.x,
+      iy: ia.y,
+      jx: ib.x,
+      jy: ib.y,
+    });
+  }
 }
 
 function parseHexRgb(hex: string): readonly [number, number, number] {

@@ -1,6 +1,7 @@
 import {
   clipEnd,
   clipSubject,
+  fitFrameBox,
   motionChecksum,
   problems,
   readMotion,
@@ -21,7 +22,7 @@ import type {
   SceneWarning,
 } from "../scene/index.ts";
 
-export { motionChecksum, type MotionDocument };
+export { fitFrameBox, motionChecksum, type MotionDocument };
 
 /** Expected path of a scene's motion file inside a game folder. */
 export function motionFileName(checksum: string): string {

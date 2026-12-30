@@ -1283,33 +1283,75 @@ for (const [kind, delays] of (["corners", "gilded"] as const).flatMap((kind) =>
           for (let i = 0; i < spinSampleTimes.length; i++) {
             const t = spinSampleTimes[i]!;
             if (t === 192) {
-              // At 192 ms, r265's starting symbols are still leaving the reels; check the
-              // background outside the reels (no dark sheet) and the reel area for 0 gold/light.
+              // At 192 ms, r265's starting symbols are still leaving the reels; check both the
+              // background outside the reels (no dark sheet) AND the static frame/dividers &
+              // highlight range across the reel area (no leftover boxes, gold, or running light).
               const frameRaw = await sharp(frames[i])
                 .raw()
                 .toBuffer({ resolveWithObject: true });
               const cleanRaw = await sharp(cleanLossFrames[i])
                 .raw()
                 .toBuffer({ resolveWithObject: true });
-              // Background strip left of reels (x=0..90 inside checkClip) must match clean loss exactly.
+              const cleanNextA = await sharp(cleanLossFrames[1])
+                .raw()
+                .toBuffer({ resolveWithObject: true });
+              const cleanNextB = await sharp(cleanLossFrames[2])
+                .raw()
+                .toBuffer({ resolveWithObject: true });
               let bgDiff = 0;
+              let reelFrameDiff = 0;
+              let reelBrightHighlight = 0;
               for (let y = 0; y < frameRaw.info.height; y++) {
-                for (let x = 0; x < 90; x++) {
+                for (let x = 0; x < frameRaw.info.width; x++) {
                   const o =
                     (y * frameRaw.info.width + x) * frameRaw.info.channels;
+                  const r = frameRaw.data[o]!;
+                  const g = frameRaw.data[o + 1]!;
+                  const b = frameRaw.data[o + 2]!;
+                  const cr = cleanRaw.data[o]!;
+                  const cg = cleanRaw.data[o + 1]!;
+                  const cb = cleanRaw.data[o + 2]!;
+                  const differs =
+                    Math.abs(r - cr) > 2 ||
+                    Math.abs(g - cg) > 2 ||
+                    Math.abs(b - cb) > 2;
+                  if (x < 90) {
+                    if (differs) bgDiff++;
+                    continue;
+                  }
+                  // Inside the reel area (x >= 90): teal frame rim & 4 vertical dividers
+                  // (unchanged across spin frames and darker than the #88af9b board) must match.
+                  const isStaticFrame =
+                    cr < 90 &&
+                    cr === cleanNextA.data[o] &&
+                    cg === cleanNextA.data[o + 1] &&
+                    cb === cleanNextA.data[o + 2] &&
+                    cr === cleanNextB.data[o] &&
+                    cg === cleanNextB.data[o + 1] &&
+                    cb === cleanNextB.data[o + 2];
+                  if (isStaticFrame && differs) reelFrameDiff++;
+                  // No bright white/gold box rim, running light, or sheen over the spinning reels
+                  // (Sample Six symbols stay at b >= 120 for yellow/cream, never pure gold b < 90 or white b > 225).
                   if (
-                    Math.abs(frameRaw.data[o]! - cleanRaw.data[o]!) > 2 ||
-                    Math.abs(frameRaw.data[o + 1]! - cleanRaw.data[o + 1]!) >
-                      2 ||
-                    Math.abs(frameRaw.data[o + 2]! - cleanRaw.data[o + 2]!) > 2
+                    differs &&
+                    ((r > 245 && g > 240 && b > 225) ||
+                      (r > 220 && g > 165 && b < 90))
                   ) {
-                    bgDiff++;
+                    reelBrightHighlight++;
                   }
                 }
               }
               expect(
                 bgDiff,
                 `${kind} no dark sheet at 192ms into losing spin after 320ms skip`,
+              ).toBe(0);
+              expect(
+                reelFrameDiff,
+                `${kind} no box or light on reel frame/dividers at 192ms into losing spin after 320ms skip`,
+              ).toBe(0);
+              expect(
+                reelBrightHighlight,
+                `${kind} no bright running light or sheen in reel area at 192ms into losing spin after 320ms skip`,
               ).toBe(0);
               continue;
             }
