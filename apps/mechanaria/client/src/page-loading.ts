@@ -98,6 +98,7 @@ export interface PageLoader {
     onFadeStart?: () => void,
     canStartFade?: () => boolean,
   ) => Promise<boolean>;
+  readonly abortFade: () => void;
   readonly fail: (retry?: () => void) => void;
   readonly close: () => void;
 }
@@ -170,9 +171,24 @@ export function openPageLoader({
   let onReachedFull: (() => void) | undefined;
   let fadeStartAt: number | undefined;
   let fadeDuration = 0;
+  let fadeCheck: (() => boolean) | undefined;
   let onFadeDone: ((completed: boolean) => void) | undefined;
   let holdTimer: ReturnType<typeof setTimeout> | undefined;
   let onHoldDone: (() => void) | undefined;
+
+  const cancelFade = () => {
+    if (fadeStartAt === undefined && onFadeDone === undefined) return;
+    fadeStartAt = undefined;
+    fadeCheck = undefined;
+    if (!failed && alive) {
+      if (!root.isConnected) page.body.append(root);
+      root.style.opacity = "1";
+      root.style.pointerEvents = "auto";
+    }
+    const done = onFadeDone;
+    onFadeDone = undefined;
+    done?.(false);
+  };
 
   const stopLoop = () => {
     if (!alive) return;
@@ -239,17 +255,23 @@ export function openPageLoader({
     ).toFixed(3);
 
     if (fadeStartAt !== undefined) {
-      const u =
-        fadeDuration > 0 ? clamp01((now - fadeStartAt) / fadeDuration) : 1;
-      const opacity = 1 - easeInOut(u);
-      root.style.opacity = opacity.toFixed(4);
-      if (u >= 1) {
-        const done = onFadeDone;
-        onFadeDone = undefined;
-        stopLoop();
-        root.remove();
-        done?.(true);
-        return;
+      if (fadeCheck && !fadeCheck()) {
+        cancelFade();
+      } else {
+        const u =
+          fadeDuration > 0 ? clamp01((now - fadeStartAt) / fadeDuration) : 1;
+        const opacity = 1 - easeInOut(u);
+        root.style.opacity = opacity.toFixed(4);
+        if (u >= 1) {
+          fadeStartAt = undefined;
+          fadeCheck = undefined;
+          const done = onFadeDone;
+          onFadeDone = undefined;
+          stopLoop();
+          root.remove();
+          done?.(true);
+          return;
+        }
       }
     }
     rafId = scheduleFrame(tick);
@@ -287,16 +309,22 @@ export function openPageLoader({
       onFadeStart?.();
       root.style.pointerEvents = "none";
       fadeDuration = reducedMotion ? 200 : 600;
+      fadeCheck = canStartFade;
       fadeStartAt = nowMs();
       return await new Promise<boolean>((resolve) => {
         onFadeDone = resolve;
       });
     },
+    abortFade() {
+      cancelFade();
+    },
     fail(retry?: () => void) {
       if (failed) return;
       failed = true;
       fadeStartAt = undefined;
+      fadeCheck = undefined;
       stopLoop();
+      if (!root.isConnected) page.body.append(root);
       root.style.opacity = "1";
       root.style.pointerEvents = "auto";
       root.classList.add("sl-failed");

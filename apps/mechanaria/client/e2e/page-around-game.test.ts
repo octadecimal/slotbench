@@ -15,6 +15,7 @@ declare global {
     __pageTestGame?: Awaited<ReturnType<typeof openGame>>;
     __fadeSamples?: number[];
     __xss?: unknown;
+    __loseStartupContext?: () => void;
     __restoreStartupContext?: () => void;
     __borderToBlobCount?: () => number;
     __resetBorderToBlobCount?: () => void;
@@ -1875,6 +1876,133 @@ test.describe("page around a game", () => {
     await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled();
     await page.keyboard.press("Space");
     await expect.poll(() => spinRequests).toBe(1);
+  });
+
+  test("losing WebGL halfway through loading fade shows retry prompt if left lost and opens when restored after two seconds", async ({
+    browser,
+  }) => {
+    await startBackend(sampleWithPage, "loss");
+    const url = await startClient(sampleWithPage, "s6-page");
+
+    const hookLoseContext = () => {
+      let loseExt: WEBGL_lose_context | null = null;
+      const getContextDesc = Object.getOwnPropertyDescriptor(
+        HTMLCanvasElement.prototype,
+        "getContext",
+      );
+      const origGetContext =
+        typeof getContextDesc?.value === "function"
+          ? (getContextDesc.value as (
+              this: HTMLCanvasElement,
+              ...args: unknown[]
+            ) => RenderingContext | null)
+          : undefined;
+      HTMLCanvasElement.prototype.getContext = function (
+        this: HTMLCanvasElement,
+        contextId: string,
+        ...args: unknown[]
+      ) {
+        const ctx = origGetContext
+          ? origGetContext.apply(this, [contextId, ...args])
+          : null;
+        if (
+          this.isConnected &&
+          !loseExt &&
+          (ctx instanceof WebGL2RenderingContext ||
+            ctx instanceof WebGLRenderingContext)
+        ) {
+          loseExt = ctx.getExtension("WEBGL_lose_context");
+          if (loseExt) {
+            const ext = loseExt;
+            window.__loseStartupContext = () => ext.loseContext();
+            window.__restoreStartupContext = () => ext.restoreContext();
+          }
+        }
+        return ctx;
+      } as typeof HTMLCanvasElement.prototype.getContext;
+    };
+
+    const advanceIntoMidFade = async (page: Page) => {
+      await expect(page.locator(".sl")).toBeVisible();
+      await expect(page.getByRole("button", { name: "Spin" })).toBeAttached();
+      let sawMidFade = false;
+      for (let i = 0; i < 80; i += 1) {
+        const op = await page.evaluate(() => {
+          const el = document.querySelector<HTMLElement>(".sl");
+          return el ? Number.parseFloat(getComputedStyle(el).opacity) : -1;
+        });
+        if (op > 0.05 && op < 0.92) {
+          sawMidFade = true;
+          break;
+        }
+        if (op < 0) break;
+        await page.clock.runFor(60);
+      }
+      expect(sawMidFade, "must catch loading screen halfway through fade").toBe(
+        true,
+      );
+    };
+
+    // Case 1: lose WebGL halfway through the fade and leave it lost -> failure text + Try again.
+    const ctx1 = await browser.newContext({
+      viewport: { width: 480, height: 270 },
+    });
+    const page1 = await ctx1.newPage();
+    try {
+      await page1.addInitScript(hookLoseContext);
+      await page1.clock.install();
+      await page1.goto(url);
+      await advanceIntoMidFade(page1);
+      await page1.evaluate(() => window.__loseStartupContext?.());
+      for (let i = 0; i < 24; i += 1) {
+        await page1.clock.runFor(500);
+      }
+      await expect(
+        page1.getByRole("alert"),
+        "leaving WebGL lost after mid-fade loss must show visible failure text",
+      ).toBeVisible();
+      await expect(page1.getByRole("alert")).toContainText(
+        "The game didn't load.",
+      );
+      await expect(
+        page1.getByRole("button", { name: "Try again" }),
+        "must show Try again button when graphics stay lost",
+      ).toBeVisible();
+    } finally {
+      await ctx1.close();
+    }
+
+    // Case 2: lose WebGL halfway through the fade and restore after 2 s -> game opens cleanly.
+    const ctx2 = await browser.newContext({
+      viewport: { width: 480, height: 270 },
+    });
+    const page2 = await ctx2.newPage();
+    try {
+      await page2.addInitScript(hookLoseContext);
+      await page2.clock.install();
+      await page2.goto(url);
+      await advanceIntoMidFade(page2);
+      await page2.evaluate(() => window.__loseStartupContext?.());
+      for (let i = 0; i < 4; i += 1) {
+        await page2.clock.runFor(500);
+      }
+      await expect(
+        page2.getByRole("button", { name: "Spin", exact: true }),
+      ).toBeDisabled();
+      await page2.evaluate(() => window.__restoreStartupContext?.());
+      for (let i = 0; i < 10; i += 1) {
+        await page2.clock.runFor(400);
+      }
+      await expect(
+        page2.locator(".sl"),
+        "loading screen must clear once WebGL restores after mid-fade loss",
+      ).toHaveCount(0);
+      await expect(
+        page2.getByRole("button", { name: "Spin", exact: true }),
+      ).toBeEnabled();
+    } finally {
+      await ctx2.close();
+    }
   });
 
   test("wrong server fingerprint during start tears down borders and controls and shows retry prompt", async ({

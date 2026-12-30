@@ -271,6 +271,7 @@ export async function openPageGame(
       "webglcontextlost",
       () => {
         stageDrawn = false;
+        if (!loaderClosed) loader?.abortFade();
       },
       { signal },
     );
