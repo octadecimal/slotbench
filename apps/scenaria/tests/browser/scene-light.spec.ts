@@ -164,6 +164,26 @@ test('WebGL matches worker composite at night across hidden background, hidden r
   const night = { amount: 1, tint: '#263666', reels: 0.5 };
   const hiddenBg = structuredClone(doc);
   hiddenBg.layouts.landscape.placements[bgId]!.visible = false;
+  const hiddenBgVisibleReels = structuredClone(hiddenBg);
+  hiddenBgVisibleReels.layouts.landscape.placements[reelsId] = {
+    position: { x: 42, y: 111 },
+    rotation: 0,
+    scaleX: 3,
+    scaleY: 3,
+    visible: true,
+    opacity: 1,
+  };
+  const hbvLamp = hiddenBgVisibleReels.hierarchy.elements.find(e => e.id === 'lamp');
+  if (hbvLamp && 'reach' in hbvLamp && 'height' in hbvLamp) {
+    hbvLamp.reach = 90;
+    hbvLamp.height = 20;
+  }
+  const hbvParentId = hiddenBgVisibleReels.hierarchy.elements.find(e => 'children' in e && e.children.includes('lamp'))?.id;
+  const hbvParentWorld = hbvParentId ? drawScene(hiddenBgVisibleReels).nodes.get(hbvParentId)!.world : { tx: 0, ty: 0 };
+  hiddenBgVisibleReels.layouts.landscape.placements.lamp!.position = {
+    x: 24 - hbvParentWorld.tx,
+    y: 80 - hbvParentWorld.ty,
+  };
   const visibleReels = structuredClone(doc);
   visibleReels.layouts.landscape.placements[reelsId] = {
     position: { x: 24, y: 18 },
@@ -186,6 +206,7 @@ test('WebGL matches worker composite at night across hidden background, hidden r
     { name: 'full-night', scene: { ...doc, night }, options: undefined, offset: 0 },
     { name: 'half-night-sun-lamp', scene: { ...sunLamp, night: { amount: 0.5, tint: '#263666', reels: 0.5 } }, options: undefined, offset: 0 },
     { name: 'hidden-bg', scene: { ...hiddenBg, night }, options: undefined, offset: 0 },
+    { name: 'hidden-bg-visible-reels', scene: { ...hiddenBgVisibleReels, night }, options: undefined, offset: 0 },
     { name: 'visible-reels-landscape', scene: { ...visibleReels, night }, options: undefined, offset: 0 },
     { name: 'visible-reels-spinning', scene: { ...visibleReels, night }, options: undefined, offset: 0.4 },
     { name: 'visible-reels-portrait', scene: { ...visibleReels, night }, options: { layout: 'portrait' as const }, offset: 0 },

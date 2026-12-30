@@ -64,6 +64,7 @@ function buildLayer(view: View, images: Images, texture: TextureLookup,
   };
   for (const item of view.sprites) {
     const { elementId, imageId, size, transform: m, clip } = item;
+    if (item.blend !== 'lighten' && !item.nightShadow) flushNightShadows();
     const cell = item.kind === 'reels';
     const inReels = cell || item.kind === 'symbolShadow';
     if (inReels && !reels) {
@@ -89,7 +90,6 @@ function buildLayer(view: View, images: Images, texture: TextureLookup,
     }
     const sourceId = item.kind === 'lightEffect' ? lightEffectSource(item) : undefined;
     const source = sourceId === undefined ? (item.imageId === ':light:spot' ? null : undefined) : images.get(sourceId);
-    if (item.blend !== 'lighten' && !item.nightShadow) flushNightShadows();
     const parent = item.nightShadow && renderNightShadows
       ? (nightShadowGroup ??= new Container())
       : item.blend === 'lighten' && nightShadowGroup && renderNightShadows

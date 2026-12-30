@@ -684,6 +684,18 @@ void test('night matrix covers bright, dark, and painted-sun backgrounds across 
   base.layouts.landscape.placements[reelsId] = {
     position: { x: 0, y: 0 }, rotation: 0, scaleX: 1, scaleY: 1, visible: true, opacity: 1,
   };
+  // Move non-carrier props clear of the reel opening (960..1344, 520..808) so reels are genuinely unobstructed.
+  const carrierIdForMatrix = base.hierarchy.elements.find(e => 'children' in e && e.children.includes('lamp'))?.id;
+  let propSlot = 0;
+  for (const el of base.hierarchy.elements) {
+    if (el.kind === 'prop' && el.id !== carrierIdForMatrix) {
+      const pl = base.layouts.landscape.placements[el.id];
+      if (pl) {
+        pl.position = { x: propSlot === 0 ? 280 : 1960, y: 720 };
+        propSlot++;
+      }
+    }
+  }
   const bgId = base.hierarchy.elements.find(e => e.kind === 'background')!;
   const bgPic = drawScene(base).sprites.find(sp => sp.elementId === bgId.id)?.imageId;
   assert.ok(bgPic);
@@ -771,10 +783,47 @@ void test('night matrix covers bright, dark, and painted-sun backgrounds across 
           assert.ok(litLum > unlitLum, `${bgKind} ${amount} ${label} should brighten genuine ground (${gx},${groundY})`);
         }
         if (label === 'front') {
-          // Verify front lamp sits inside the visible reel opening (960..1344, 520..808) and prop sprite owns prop sample.
+          // Verify front lamp sits inside the visible reel opening (960..1344, 520..808) and no prop/frame covers it.
           assert.ok(world!.x >= 960 && world!.x <= 1344 && world!.y >= 520 && world!.y <= 808);
-          const propSprite = drawn.sprites.find(sp => sp.kind === 'artwork');
-          assert.ok(propSprite && coversPoint(propSprite, propSprite.transform.tx + 20, propSprite.transform.ty + 20));
+          const rx = Math.round(world!.x);
+          const ry = Math.round(world!.y);
+          const reelOccluding = drawn.sprites.filter(sp => (sp.kind === 'artwork' || sp.kind === 'frame') && coversPoint(sp, rx, ry));
+          assert.equal(reelOccluding.length, 0, `reel sample (${rx},${ry}) occluded by ${reelOccluding.map(b => b.elementId).join(',')}`);
+          // Real pixel ownership: hiding reels changes the rendered pixel at (rx, ry).
+          const noReels = structuredClone(s);
+          noReels.layouts.landscape.placements[reelsId]!.visible = false;
+          const noReelsRgba = composite(size, drawScene(noReels).sprites, imgs, true);
+          const rIdx = (ry * size.width + rx) * 4;
+          assert.ok(
+            rgba[rIdx] !== noReelsRgba[rIdx] || rgba[rIdx + 1] !== noReelsRgba[rIdx + 1] || rgba[rIdx + 2] !== noReelsRgba[rIdx + 2],
+            `reel sample (${rx},${ry}) did not change when reels hidden`,
+          );
+          // Real pixel ownership for opaque prop: find an opaque pixel (alpha === 255) and verify hiding that prop changes it.
+          const propSprite = drawn.sprites.find(sp => sp.kind === 'artwork' && sp.elementId !== carrierIdForMatrix);
+          assert.ok(propSprite);
+          const propPx = imgs.get(propSprite.imageId)!;
+          let opaqueSample: { x: number; y: number } | undefined;
+          for (let py = 0; py < propSprite.size.height && !opaqueSample; py++) {
+            for (let px = 0; px < propSprite.size.width; px++) {
+              if (propPx[(py * propSprite.size.width + px) * 4 + 3] === 255) {
+                const wx = Math.floor(propSprite.transform.tx + px * propSprite.transform.a);
+                const wy = Math.floor(propSprite.transform.ty + py * propSprite.transform.d);
+                if (wx >= 0 && wx < size.width && wy >= 0 && wy < size.height) {
+                  opaqueSample = { x: wx, y: wy };
+                  break;
+                }
+              }
+            }
+          }
+          assert.ok(opaqueSample, 'expected an opaque prop pixel');
+          const noProp = structuredClone(s);
+          noProp.layouts.landscape.placements[propSprite.elementId]!.visible = false;
+          const noPropRgba = composite(size, drawScene(noProp).sprites, imgs, true);
+          const pIdx = (opaqueSample.y * size.width + opaqueSample.x) * 4;
+          assert.ok(
+            rgba[pIdx] !== noPropRgba[pIdx] || rgba[pIdx + 1] !== noPropRgba[pIdx + 1] || rgba[pIdx + 2] !== noPropRgba[pIdx + 2],
+            `opaque prop sample (${opaqueSample.x},${opaqueSample.y}) did not change when ${propSprite.elementId} hidden`,
+          );
         }
         if (bgKind === 'painted-sun' && amount === 1 && label !== 'right') {
           const si = (150 * size.width + 1850) * 4;
