@@ -23,45 +23,46 @@ Captured from the isolated synthetic preview harness (`apps/scenaria/tests/whole
 
 Measured in [scene-light.spec.ts](../../../../../apps/scenaria/tests/browser/scene-light.spec.ts) on the synthetic measurement page (`apps/scenaria/tools/scene-light/index.html?night`, `2304×1344` synthetic benchmark scene, `390×844` viewport, headless Chromium SwiftShader software WebGL):
 
-- **Preparation (atlas + mipmap upload):** `278.40 ms`
-- **12-frame batch averages:** `lit 11.76 ms`, `unlit 0.71 ms`, `delta 11.05 ms`
-- **Observed peak:** `Worst frame: 13.30 ms. Largest light delta: 12.50 ms.`
+- **Preparation (atlas + mipmap upload):** `339.00 ms`
+- **12-frame batch averages:** `lit 16.89 ms`, `unlit 1.09 ms`, `delta 15.80 ms`
+- **Observed peak:** `Worst frame: 31.00 ms. Largest light delta: 30.00 ms.`
+- *(Historical pre-subdivision-alignment run: preparation `278.40 ms`, 12-frame avg `lit 11.76 ms`, `unlit 0.71 ms`, `delta 11.05 ms`, peak `13.30 ms`.)*
 
 Per-frame `#last` series after the 12-frame warmup (18 consecutive frame pairs, `lit` / `unlit` ms):
 
 | Frame | Lit (ms) | Unlit (ms) | Delta (ms) |
 | --- | --- | --- | --- |
-| 1 | 11.50 | 0.40 | 11.10 |
-| 2 | 11.00 | 1.00 | 10.00 |
-| 3 | 11.80 | 0.70 | 11.10 |
-| 4 | 11.30 | 0.80 | 10.50 |
-| 5 | 11.50 | 0.40 | 11.10 |
-| 6 | 10.60 | 0.80 | 9.80 |
-| 7 | 12.70 | 0.40 | 12.30 |
-| 8 | 12.20 | 1.20 | 11.00 |
-| 9 | 12.70 | 0.40 | 12.30 |
-| 10 | 10.60 | 0.90 | 9.70 |
-| 11 | 13.00 | 0.50 | 12.50 |
-| 12 | 12.20 | 1.00 | 11.20 |
-| 13 | 11.70 | 0.50 | 11.20 |
-| 14 | 10.90 | 0.60 | 10.30 |
-| 15 | 11.60 | 0.50 | 11.10 |
-| 16 | 13.30 | 0.80 | 12.50 |
-| 17 | 10.00 | 0.50 | 9.50 |
-| 18 | 12.40 | 0.90 | 11.50 |
+| 1 | 15.70 | 0.90 | 14.80 |
+| 2 | 14.80 | 1.60 | 13.20 |
+| 3 | 18.00 | 0.70 | 17.30 |
+| 4 | 16.20 | 1.10 | 15.10 |
+| 5 | 15.20 | 0.70 | 14.50 |
+| 6 | 31.00 | 1.00 | 30.00 |
+| 7 | 17.10 | 0.90 | 16.20 |
+| 8 | 14.00 | 1.00 | 13.00 |
+| 9 | 13.60 | 0.90 | 12.70 |
+| 10 | 17.30 | 1.60 | 15.70 |
+| 11 | 15.40 | 1.20 | 14.20 |
+| 12 | 14.40 | 1.50 | 12.90 |
+| 13 | 14.60 | 0.90 | 13.70 |
+| 14 | 13.70 | 0.90 | 12.80 |
+| 15 | 14.20 | 0.80 | 13.40 |
+| 16 | 12.30 | 1.20 | 11.10 |
+| 17 | 15.00 | 1.00 | 14.00 |
+| 18 | 14.20 | 1.40 | 12.80 |
 
 ## 1-Minute Night Slider + Lamp Drag WebGL Memory Check (Soft Shadows Enabled)
 
-Measured in [scene-night.spec.ts](../../../../../apps/scenaria/tests/browser/scene-night.spec.ts) (`1440×900`, `Soft shadows from the lamp` enabled before baseline so the grouped `shadowTarget` / `clampedTargets` render targets and `floorFilter` are exercised on every cycle, `176` full slider + lamp drag cycles over 60 seconds):
+Measured in [scene-night.spec.ts](../../../../../apps/scenaria/tests/browser/scene-night.spec.ts) (`1440×900`, `Soft shadows from the lamp` enabled before baseline so the grouped `shadowTarget` / `clampedTargets` render targets and `floorFilter` are exercised on every cycle, `102` full slider + lamp drag cycles over 60 seconds under 3-worker Playwright execution):
 
-- **Before enabling soft shadows:** `created: 24, deleted: 0, live: 24, liveBytes: 1149444, peakBytes: 1149444`
-- **Baseline (soft shadows enabled):** `created: 30, deleted: 2, live: 28, liveBytes: 1877044, peakBytes: 1888500`
-- **After 176 drag cycles (60s):** `created: 5838, deleted: 5810, live: 28, liveBytes: 1877044, peakBytes: 1888500`
+- **Before enabling soft shadows:** `created: 26, deleted: 0, live: 26, liveBytes: 1202264, peakBytes: 1202264`
+- **Baseline (soft shadows enabled):** `created: 34, deleted: 2, live: 32, liveBytes: 2192280, peakBytes: 2203736`
+- **After 102 drag cycles (60s):** `created: 5644, deleted: 5612, live: 32, liveBytes: 2192280, peakBytes: 2288152`
 
-**Caveats:** Measured under headless Chromium SwiftShader (software WebGL) by instrumenting `WebGLRenderingContext` / `WebGL2RenderingContext` `createTexture`, `bindTexture`, `texImage2D`, and `deleteTexture`. Live texture count (`28`) and live texture bytes (`1,877,044`) stayed unchanged across all 176 cycles. (A subsequent standalone `scene-night.spec.ts` run after the final test-only edit recorded `193` cycles with the same `beforeSoft`/`baseline` and `after: created: 6399, deleted: 6371, live: 28, liveBytes: 1877044, peakBytes: 1888500`.)
+**Caveats:** Measured under headless Chromium SwiftShader (software WebGL) by instrumenting `WebGLRenderingContext` / `WebGL2RenderingContext` `createTexture`, `bindTexture`, `texImage2D`, and `deleteTexture`. Live texture count (`32`) and live texture bytes (`2,192,280`) stayed unchanged across all 102 cycles. *(Historical pre-`bounds`-mask runs recorded `28` live textures / `1,877,044` live bytes across `176` cycles and `193` standalone cycles.)*
 
 ### Small-Reach Sheet Budget on `2304×1344` Benchmark
 
 Measured in [scene-light.test.ts](../../../../../apps/scenaria/tests/scene-light.test.ts) on `syntheticScene(true)` (`2304×1344`, `reach = 12`, full night):
-- **Total sheet pixel bytes:** `677,376` bytes (eighth-scale `288×168` `nightFront` and `nightShadowFloor` with localized `1px` `nightBack`/`nightFront`/`nightShadowFloor` lamp patch, bounded within ~3.5× single-sheet eighth-scale budget vs `37,158,912` bytes globally).
-- **CPU generation time:** `15.04 ms` sheet pixel generation (`15.88 ms` `drawScene` + sheet generation).
+- **Total sheet pixel bytes:** `620,976` bytes (eighth-scale `288×168` `nightFront` and `nightShadowFloor` with aligned odd-subdivision `nightBack`/`nightFront`/`nightShadowFloor` lamp patch, bounded within ~3.2× single-sheet eighth-scale budget vs `37,158,912` bytes globally). *(Historical pre-odd-subdivision-alignment localized `1px` patch measured `677,376` bytes and `15.04 ms`.)*
+- **CPU generation time:** `13.70 ms` sheet pixel generation (`14.51 ms` `drawScene` + sheet generation).

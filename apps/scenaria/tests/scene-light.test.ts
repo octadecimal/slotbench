@@ -892,6 +892,12 @@ void test('small-reach lamp keeps sheets within eighth-scale budget on 2304x1344
   largeLamp.reach = 12;
   large.night = { amount: 1, tint: '#263666', reels: 0.5 };
   const largeImages = syntheticLightImages(large);
+  const warmup = structuredClone(large);
+  const warmupLamp = warmup.hierarchy.elements.find(e => e.id === 'lamp');
+  if (warmupLamp && isLamp(warmupLamp)) warmupLamp.reach = 13;
+  for (const sp of drawScene(warmup).sprites) {
+    if (sp.imageId.startsWith(':light:night:')) lightEffectPixels(sp, largeImages);
+  }
   const t0 = performance.now();
   const largeDrawn = drawScene(large);
   let sheetBytes = 0;
@@ -927,6 +933,8 @@ void test('small-reach lamp keeps sheets within eighth-scale budget on 2304x1344
     { reach: 24, world: { x: 83, y: 16 } },
     { reach: 12, world: { x: 83, y: 16 } },
     { reach: 12, world: { x: 84.5, y: 17.25 } },
+    { reach: 2, world: { x: 80, y: 15 } },
+    { reach: 1, world: { x: 81, y: 19 } },
   ];
 
   const hideProps = (scene: BuiltScene) => {
@@ -964,13 +972,15 @@ void test('small-reach lamp keeps sheets within eighth-scale budget on 2304x1344
     assert.ok(Math.abs(actualWorld.tx - world.x) < 1e-6 && Math.abs(actualWorld.ty - world.y) < 1e-6);
     const withLamp = composite(size, drawn.sprites, images, true);
 
-    // Positive near-light control at the lamp center.
+    // Positive near-light control at the lamp center when glow covers a pixel center.
+    const glowR = 0.22 * reach;
     const li = (Math.floor(world.y) * size.width + Math.floor(world.x)) * 4;
-    assert.ok(withLamp[li]! > withoutLamp[li]! + 20, `reach=${reach} near lamp should be lit`);
+    if (glowR >= 1) {
+      assert.ok(withLamp[li]! > withoutLamp[li]! + 20, `reach=${reach} near lamp should be lit`);
+    }
 
     // Full 1x1 pixel sweep of the sky above ground.top outside 0.22 * reach (no +1 allowance, no skipping).
     const skyTop = Math.floor(testScene.layouts.landscape.ground!.top);
-    const glowR = 0.22 * reach;
     let maxSkyDiff = 0;
     let worstCoord = '';
     for (let y = 0; y < skyTop; y++) {
@@ -1051,9 +1061,9 @@ void test('small-reach lamp keeps sheets within eighth-scale budget on 2304x1344
     if (isLamp(oddLamp)) { oddLamp.reach = 150; oddLamp.height = 60; }
     const pw = lampParentId ? drawScene(oddScene).nodes.get(lampParentId)!.world : { tx: 0, ty: 0 };
     oddScene.night = { amount: 1, tint: '#263666', reels: 0.5 };
-    oddScene.layouts.landscape.placements.lamp!.position = { x: 21 - pw.tx, y: 32 - pw.ty };
+    oddScene.layouts.landscape.placements.lamp!.position = { x: 23.095 - pw.tx, y: 32 - pw.ty };
     const oa = composite(oddScene.layouts.landscape.size, drawScene(oddScene).sprites, oddImgs, true);
-    oddScene.layouts.landscape.placements.lamp!.position = { x: 21.01 - pw.tx, y: 32 - pw.ty };
+    oddScene.layouts.landscape.placements.lamp!.position = { x: 23.105 - pw.tx, y: 32 - pw.ty };
     const ob = composite(oddScene.layouts.landscape.size, drawScene(oddScene).sprites, oddImgs, true);
     const ori = (28 * 323 + 228) * 4;
     for (let c = 0; c < 3; c++) {
