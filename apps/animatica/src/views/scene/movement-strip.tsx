@@ -160,6 +160,7 @@ export function MovementStrip() {
     readonly owner: string;
     readonly key: string;
   } | null>(null);
+  const cancelledKeyRef = useRef<string | null>(null);
   const [trackWidthPx, setTrackWidthPx] = useState(0);
 
   // Track committed snapshots while this clip is open so the dashed line shows
@@ -358,13 +359,49 @@ export function MovementStrip() {
       dragRef.current = null;
       studio.cancelGesture(drag.owner);
     };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      const drag = dragRef.current;
+      if (drag) {
+        dragRef.current = null;
+        studio.cancelGesture(drag.owner);
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      const keyG = keyGestureRef.current;
+      if (keyG) {
+        cancelledKeyRef.current = keyG.key;
+        keyGestureRef.current = null;
+        studio.cancelGesture(keyG.owner);
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+    const onWindowBlur = () => {
+      const drag = dragRef.current;
+      if (drag) {
+        dragRef.current = null;
+        studio.cancelGesture(drag.owner);
+      }
+      const keyG = keyGestureRef.current;
+      if (keyG) {
+        cancelledKeyRef.current = keyG.key;
+        keyGestureRef.current = null;
+        studio.cancelGesture(keyG.owner);
+      }
+    };
     window.addEventListener("pointermove", onPointerMove);
     window.addEventListener("pointerup", onPointerUp, true);
     window.addEventListener("pointercancel", onPointerCancel, true);
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("blur", onWindowBlur);
     return () => {
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerUp, true);
       window.removeEventListener("pointercancel", onPointerCancel, true);
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("blur", onWindowBlur);
     };
   }, [movement, studio]);
 
@@ -435,14 +472,21 @@ export function MovementStrip() {
   ) => {
     if (!HANDLE_KEYS.has(e.key) || !isLooping) return;
     e.preventDefault();
-    const owner = `movement-loop-key:${movement.id}:${handle}:${e.key}`;
-    if (!e.repeat) {
-      if (studio.beginGesture(owner)) {
-        keyGestureRef.current = { handle, owner, key: e.key };
+    if (e.repeat) {
+      if (cancelledKeyRef.current === e.key) return;
+      const g = keyGestureRef.current;
+      if (!g || g.handle !== handle || g.key !== e.key) return;
+    } else {
+      if (cancelledKeyRef.current === e.key) {
+        cancelledKeyRef.current = null;
       }
+      const owner = `movement-loop-key:${movement.id}:${handle}:${e.key}`;
+      if (!studio.beginGesture(owner)) return;
+      keyGestureRef.current = { handle, owner, key: e.key };
     }
     const g = keyGestureRef.current;
-    const activeOwner = g && g.handle === handle ? g.owner : owner;
+    if (!g || g.handle !== handle) return;
+    const activeOwner = g.owner;
     const step =
       e.key === "PageUp" || e.key === "PageDown"
         ? MOVEMENT_LOOP_STEP_MS * 5
@@ -490,6 +534,10 @@ export function MovementStrip() {
     handle: "a" | "b",
     e: ReactKeyboardEvent<HTMLButtonElement>,
   ) => {
+    if (cancelledKeyRef.current === e.key) {
+      cancelledKeyRef.current = null;
+      return;
+    }
     const g = keyGestureRef.current;
     if (g && g.handle === handle && g.key === e.key) {
       keyGestureRef.current = null;

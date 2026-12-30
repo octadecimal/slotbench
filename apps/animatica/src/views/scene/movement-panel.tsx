@@ -10,31 +10,15 @@ import {
   movementKindSentence,
   movementLengthSliderRange,
   movementLoops,
-  type DocumentCommand,
 } from "@slotbench/animatica-document";
 import type { Movement } from "@slotbench/motion";
 import { Button, IconButton } from "@slotbench/ui/button";
-import {
-  useEffect,
-  useRef,
-  type KeyboardEvent as ReactKeyboardEvent,
-  type PointerEvent as ReactPointerEvent,
-} from "react";
+import { useEffect, useRef } from "react";
 import { StudioIcon } from "../../icons.tsx";
 import { selectionKey } from "../../scene-model.ts";
 import { useStudio } from "../../studio-context.tsx";
 import { formatClipRowKb } from "./format-sizes.ts";
-
-const SLIDER_KEYS = new Set([
-  "ArrowLeft",
-  "ArrowRight",
-  "ArrowUp",
-  "ArrowDown",
-  "Home",
-  "End",
-  "PageUp",
-  "PageDown",
-]);
+import { useSliderGesture } from "./use-slider-gesture.ts";
 
 const FEEL_OPTIONS: readonly (readonly [Movement["easing"], string])[] = [
   ["even", "Even"],
@@ -54,73 +38,15 @@ function formatMovementSec(ms: number): string {
 export function MovementPanel({ clip }: { readonly clip: Movement }) {
   const studio = useStudio();
   const headingRef = useRef<HTMLHeadingElement | null>(null);
-  const sliderGestureRef = useRef<{
-    readonly owner: string;
-    readonly sliderId: string;
-    readonly mode: "pointer" | "key";
-    readonly pointerId?: number;
-    readonly key?: string;
-  } | null>(null);
+  const { sliderHandlers, applySliderCommand } = useSliderGesture(
+    "movement",
+    clip.id,
+    studio,
+  );
 
   useEffect(() => {
     headingRef.current?.focus({ preventScroll: true });
   }, [clip.id]);
-
-  // Escape leaves the movement panel when no text input, select, or active gesture handles it.
-  useEffect(() => {
-    if (!studio) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      if (studio.hasActiveGesture()) return;
-      const target = event.target;
-      if (
-        target instanceof HTMLInputElement &&
-        target.type !== "range" &&
-        target.type !== "button"
-      ) {
-        return;
-      }
-      if (
-        target instanceof HTMLTextAreaElement ||
-        target instanceof HTMLSelectElement
-      ) {
-        return;
-      }
-      event.preventDefault();
-      if (studio.clipReturnTarget) {
-        studio.returnFromClipToSequence();
-      } else {
-        studio.closeMovement();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, [studio]);
-
-  // End or cancel any active slider gesture globally so releasing outside the input always settles.
-  useEffect(() => {
-    if (!studio) return;
-    const onPointerUp = (e: PointerEvent) => {
-      const g = sliderGestureRef.current;
-      if (!g || g.mode !== "pointer" || g.pointerId !== e.pointerId) return;
-      sliderGestureRef.current = null;
-      studio.endGesture(g.owner);
-    };
-    const onPointerCancel = (e: PointerEvent) => {
-      const g = sliderGestureRef.current;
-      if (!g || g.mode !== "pointer" || g.pointerId !== e.pointerId) return;
-      sliderGestureRef.current = null;
-      studio.cancelGesture(g.owner);
-    };
-    window.addEventListener("pointerup", onPointerUp, true);
-    window.addEventListener("pointercancel", onPointerCancel, true);
-    return () => {
-      window.removeEventListener("pointerup", onPointerUp, true);
-      window.removeEventListener("pointercancel", onPointerCancel, true);
-    };
-  }, [studio]);
 
   if (!studio) return null;
 
@@ -131,10 +57,6 @@ export function MovementPanel({ clip }: { readonly clip: Movement }) {
     clipReturnTarget,
     returnFromClipToSequence,
     runCommand,
-    beginGesture,
-    hasActiveGesture,
-    runGestureCommand,
-    endGesture,
     pictureErrors,
   } = studio;
 
@@ -167,124 +89,6 @@ export function MovementPanel({ clip }: { readonly clip: Movement }) {
     Math.round(MOVEMENT_STRENGTH_MIN * 100),
     Math.min(Math.round(MOVEMENT_STRENGTH_MAX * 100), strengthPct),
   );
-
-  const handleSliderPointerDown = (
-    sliderId: string,
-    e: ReactPointerEvent<HTMLInputElement>,
-  ) => {
-    if (e.button !== 0) return;
-    if (hasActiveGesture()) {
-      e.preventDefault();
-      return;
-    }
-    const owner = `movement:${clip.id}:ptr:${sliderId}:${e.pointerId.toString()}`;
-    if (beginGesture(owner)) {
-      sliderGestureRef.current = {
-        owner,
-        sliderId,
-        mode: "pointer",
-        pointerId: e.pointerId,
-      };
-    }
-  };
-
-  const handleSliderPointerUp = (
-    sliderId: string,
-    e: ReactPointerEvent<HTMLInputElement>,
-  ) => {
-    const g = sliderGestureRef.current;
-    if (
-      g &&
-      g.sliderId === sliderId &&
-      g.mode === "pointer" &&
-      g.pointerId === e.pointerId
-    ) {
-      sliderGestureRef.current = null;
-      endGesture(g.owner);
-    }
-  };
-
-  const handleSliderLostPointerCapture = (
-    sliderId: string,
-    e: ReactPointerEvent<HTMLInputElement>,
-  ) => {
-    const g = sliderGestureRef.current;
-    if (
-      g &&
-      g.sliderId === sliderId &&
-      g.mode === "pointer" &&
-      g.pointerId === e.pointerId
-    ) {
-      sliderGestureRef.current = null;
-      endGesture(g.owner);
-    }
-  };
-
-  const handleSliderKeyDown = (
-    sliderId: string,
-    e: ReactKeyboardEvent<HTMLInputElement>,
-  ) => {
-    if (!SLIDER_KEYS.has(e.key) || e.repeat) return;
-    const owner = `movement:${clip.id}:key:${sliderId}:${e.key}`;
-    if (beginGesture(owner)) {
-      sliderGestureRef.current = {
-        owner,
-        sliderId,
-        mode: "key",
-        key: e.key,
-      };
-    }
-  };
-
-  const handleSliderKeyUp = (
-    sliderId: string,
-    e: ReactKeyboardEvent<HTMLInputElement>,
-  ) => {
-    const g = sliderGestureRef.current;
-    if (g && g.sliderId === sliderId && g.mode === "key" && g.key === e.key) {
-      sliderGestureRef.current = null;
-      endGesture(g.owner);
-    }
-  };
-
-  const handleSliderBlur = (sliderId: string) => {
-    const g = sliderGestureRef.current;
-    if (g && g.sliderId === sliderId) {
-      sliderGestureRef.current = null;
-      endGesture(g.owner);
-    }
-  };
-
-  const sliderHandlers = (sliderId: string) => ({
-    onPointerDown: (e: ReactPointerEvent<HTMLInputElement>) => {
-      handleSliderPointerDown(sliderId, e);
-    },
-    onPointerUp: (e: ReactPointerEvent<HTMLInputElement>) => {
-      handleSliderPointerUp(sliderId, e);
-    },
-    onLostPointerCapture: (e: ReactPointerEvent<HTMLInputElement>) => {
-      handleSliderLostPointerCapture(sliderId, e);
-    },
-    onKeyDown: (e: ReactKeyboardEvent<HTMLInputElement>) => {
-      handleSliderKeyDown(sliderId, e);
-    },
-    onKeyUp: (e: ReactKeyboardEvent<HTMLInputElement>) => {
-      handleSliderKeyUp(sliderId, e);
-    },
-    onBlur: () => {
-      handleSliderBlur(sliderId);
-    },
-  });
-
-  const applySliderCommand = (sliderId: string, command: DocumentCommand) => {
-    const g = sliderGestureRef.current;
-    if (g && g.sliderId === sliderId) {
-      if (!hasActiveGesture()) return;
-      runGestureCommand(command, g.owner);
-    } else {
-      runCommand(command);
-    }
-  };
 
   const toggleRepeat = () => {
     if (isLooping) {

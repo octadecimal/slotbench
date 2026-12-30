@@ -947,10 +947,16 @@ export function StudioProvider({
           break;
         }
       }
-      if (row && typeof window !== "undefined") {
-        const rect = row.getBoundingClientRect();
-        if (rect.top < 0 || rect.bottom > window.innerHeight) {
-          row.scrollIntoView({ block: "center", behavior: "auto" });
+      if (row) {
+        const btn = row.querySelector<HTMLElement>("button.clip");
+        if (btn) {
+          btn.focus({ preventScroll: true });
+        }
+        if (typeof window !== "undefined") {
+          const rect = row.getBoundingClientRect();
+          if (rect.top < 0 || rect.bottom > window.innerHeight) {
+            row.scrollIntoView({ block: "center", behavior: "auto" });
+          }
         }
       }
     };
@@ -1058,6 +1064,16 @@ export function StudioProvider({
       blockId: target.blockId,
       timeMs: target.timeMs,
     });
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(() => {
+        const focusTarget =
+          document.querySelector<HTMLElement>(".seq-panel .panel-open-clip") ??
+          document.querySelector<HTMLElement>(
+            '.seq-strip .blk[aria-pressed="true"]',
+          );
+        focusTarget?.focus({ preventScroll: true });
+      });
+    }
   }, [clipReturnTarget, openSequenceView]);
 
   // Capture-phase Escape and window blur cancel any active gesture first, closing nothing else.
@@ -1111,6 +1127,10 @@ export function StudioProvider({
         closeEffect();
         return;
       }
+      if (openMovementId !== null) {
+        closeMovement();
+        return;
+      }
       if (openSequenceId !== null) {
         closeSequenceView();
         return;
@@ -1127,6 +1147,7 @@ export function StudioProvider({
     closeMovement,
     closeSequenceView,
     openEffectId,
+    openMovementId,
     openSequenceId,
     pickingMode,
     returnFromClipToSequence,
