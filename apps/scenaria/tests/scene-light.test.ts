@@ -676,11 +676,14 @@ void test('night keeps sky dark above horizon, lights piece and ground near lamp
   assert.throws(() => f.db.write(tx => splitAgain(tx, f.project, { requestId: 'again-night', method: 'combined' }, true)), /night/);
 });
 
-void test('night matrix covers bright, dark, and painted-sun backgrounds across left, right, front, and absent lamp at half and full night with genuine ground and visible reels', () => {
+void test('night matrix covers bright, dark, and painted-sun backgrounds across left, right, front, and absent lamp at half and full night with genuine ground, prop, and visible reels', () => {
   const base = syntheticScene(true);
   const { size } = base.layouts.landscape;
   const reelsId = base.hierarchy.elements.find(e => e.kind === 'reels')!.id;
-  base.layouts.landscape.placements[reelsId]!.visible = true;
+  base.grid.opening = { x: 960, y: 520, width: 384, height: 288 };
+  base.layouts.landscape.placements[reelsId] = {
+    position: { x: 0, y: 0 }, rotation: 0, scaleX: 1, scaleY: 1, visible: true, opacity: 1,
+  };
   const bgId = base.hierarchy.elements.find(e => e.kind === 'background')!;
   const bgPic = drawScene(base).sprites.find(sp => sp.elementId === bgId.id)?.imageId;
   assert.ok(bgPic);
@@ -715,7 +718,6 @@ void test('night matrix covers bright, dark, and painted-sun backgrounds across 
   delete withoutLamp.layouts.landscape.placements.lamp;
   if (withoutLamp.layouts.portrait) delete withoutLamp.layouts.portrait.placements.lamp;
 
-  // Parent-relative placement: set world coordinates directly by placing lamp as root or computing parent offset.
   const lampParentId = base.hierarchy.elements.find(e => 'children' in e && e.children.includes('lamp'))?.id;
   const setLampWorld = (s: BuiltScene, worldPos: { x: number; y: number }) => {
     const parentWorld = lampParentId ? drawScene(s).nodes.get(lampParentId)!.world : { tx: 0, ty: 0 };
@@ -725,12 +727,22 @@ void test('night matrix covers bright, dark, and painted-sun backgrounds across 
     };
   };
 
-  // Ground starts at y = 496 on 2304x1344; lamp height is 300 so floorY = max(496, y + 300).
+  const coversPoint = (s: ReturnType<typeof drawScene>['sprites'][number], x: number, y: number) => {
+    const m = s.transform;
+    const x0 = m.tx;
+    const y0 = m.ty;
+    const x1 = m.tx + s.size.width * m.a;
+    const y1 = m.ty + s.size.height * m.d;
+    return x >= Math.min(x0, x1) && x <= Math.max(x0, x1) && y >= Math.min(y0, y1) && y <= Math.max(y0, y1);
+  };
+
+  // Ground starts at y = 496; lamp height is 460 so floorY = max(496, y + 460).
+  // Sample genuine ground at y = 1150 (below all props) and verify ownership.
   const lamps: Array<{ label: string; scene: BuiltScene; world?: { x: number; y: number }; groundY: number }> = [
-    { label: 'left', scene: base, world: { x: 450, y: 450 }, groundY: 750 },
-    { label: 'right', scene: base, world: { x: 1850, y: 450 }, groundY: 750 },
-    { label: 'front', scene: base, world: { x: 1152, y: 650 }, groundY: 950 },
-    { label: 'absent', scene: withoutLamp, groundY: 750 },
+    { label: 'left', scene: base, world: { x: 450, y: 690 }, groundY: 1150 },
+    { label: 'right', scene: base, world: { x: 1850, y: 690 }, groundY: 1150 },
+    { label: 'front', scene: base, world: { x: 1152, y: 664 }, groundY: 1150 },
+    { label: 'absent', scene: withoutLamp, groundY: 1150 },
   ];
 
   for (const bgKind of ['bright', 'dark', 'painted-sun'] as const) {
@@ -748,10 +760,21 @@ void test('night matrix covers bright, dark, and painted-sun backgrounds across 
         if (world) {
           const actualWorld = drawn.nodes.get('lamp')!.world;
           assert.ok(Math.abs(actualWorld.tx - world.x) < 1e-6 && Math.abs(actualWorld.ty - world.y) < 1e-6);
-          const gi = (groundY * size.width + Math.round(world.x)) * 4;
+          const gx = Math.round(world.x);
+          assert.ok(groundY > s.layouts.landscape.ground!.top);
+          // Verify ground sample is not covered by any prop, frame, or reel sprite.
+          const blocking = drawn.sprites.filter(sp => (sp.kind === 'artwork' || sp.kind === 'frame' || sp.kind === 'reels') && coversPoint(sp, gx, groundY));
+          assert.equal(blocking.length, 0, `${label} ground (${gx},${groundY}) occluded by ${blocking.map(b => b.elementId).join(',')}`);
+          const gi = (groundY * size.width + gx) * 4;
           const litLum = rgba[gi]! + rgba[gi + 1]! + rgba[gi + 2]!;
           const unlitLum = noLampRgba[gi]! + noLampRgba[gi + 1]! + noLampRgba[gi + 2]!;
-          assert.ok(litLum > unlitLum, `${bgKind} ${amount} ${label} should brighten genuine ground y=${groundY}`);
+          assert.ok(litLum > unlitLum, `${bgKind} ${amount} ${label} should brighten genuine ground (${gx},${groundY})`);
+        }
+        if (label === 'front') {
+          // Verify front lamp sits inside the visible reel opening (960..1344, 520..808) and prop sprite owns prop sample.
+          assert.ok(world!.x >= 960 && world!.x <= 1344 && world!.y >= 520 && world!.y <= 808);
+          const propSprite = drawn.sprites.find(sp => sp.kind === 'artwork');
+          assert.ok(propSprite && coversPoint(propSprite, propSprite.transform.tx + 20, propSprite.transform.ty + 20));
         }
         if (bgKind === 'painted-sun' && amount === 1 && label !== 'right') {
           const si = (150 * size.width + 1850) * 4;
@@ -847,8 +870,12 @@ void test('small-reach lamp keeps sheets within eighth-scale budget on 2304x1344
 
   const lampParentId = s.hierarchy.elements.find(e => 'children' in e && e.children.includes('lamp'))?.id;
   const skyCases = [
+    { reach: 110, world: { x: 18, y: 18 } },
+    { reach: 109.99, world: { x: 18, y: 18 } },
     { reach: 75, world: { x: 84.5, y: 17 } },
     { reach: 64, world: { x: 83, y: 16 } },
+    { reach: 25, world: { x: 83, y: 16 } },
+    { reach: 24, world: { x: 83, y: 16 } },
     { reach: 12, world: { x: 83, y: 16 } },
     { reach: 12, world: { x: 84.5, y: 17.25 } },
   ];
@@ -892,13 +919,13 @@ void test('small-reach lamp keeps sheets within eighth-scale budget on 2304x1344
     const li = (Math.floor(world.y) * size.width + Math.floor(world.x)) * 4;
     assert.ok(withLamp[li]! > withoutLamp[li]! + 20, `reach=${reach} near lamp should be lit`);
 
-    // Sweep the sky above ground.top (0 <= y < ground.top) outside 0.22 * reach + 1, including top edge y=0.
+    // Full 1x1 pixel sweep of the sky above ground.top outside 0.22 * reach (no +1 allowance, no skipping).
     const skyTop = Math.floor(testScene.layouts.landscape.ground!.top);
-    const glowR = 0.22 * reach + 1;
+    const glowR = 0.22 * reach;
     let maxSkyDiff = 0;
     let worstCoord = '';
-    for (let y = 0; y < skyTop; y += 2) {
-      for (let x = 0; x < size.width; x += 2) {
+    for (let y = 0; y < skyTop; y++) {
+      for (let x = 0; x < size.width; x++) {
         if (Math.hypot(x + 0.5 - world.x, y + 0.5 - world.y) <= glowR) continue;
         const idx = (y * size.width + x) * 4;
         for (let c = 0; c < 3; c++) {
@@ -911,5 +938,49 @@ void test('small-reach lamp keeps sheets within eighth-scale budget on 2304x1344
       }
     }
     assert.ok(maxSkyDiff <= 8, `reach=${reach} world=(${world.x},${world.y}) maxSkyDiff=${maxSkyDiff} at ${worstCoord}`);
+  }
+
+  // 3) Finding #1 regression: shadow floor aligns with fine lamp sheets (reach 24, lamp (105,91), piece-0 at (110,105) scaled 0.4).
+  {
+    const floorScene = structuredClone(s);
+    const lampNode = floorScene.hierarchy.elements.find(e => e.id === 'lamp')!;
+    if (isLamp(lampNode)) { lampNode.reach = 24; lampNode.height = 10; }
+    floorScene.layouts.landscape.placements.lamp!.visible = true;
+    floorScene.layouts.landscape.placements.lamp!.opacity = 1;
+    const pw = lampParentId ? drawScene(floorScene).nodes.get(lampParentId)!.world : { tx: 0, ty: 0 };
+    floorScene.layouts.landscape.placements.lamp!.position = { x: 105 - pw.tx, y: 91 - pw.ty };
+    const props = floorScene.hierarchy.elements.filter(e => e.kind === 'prop' && e.id !== lampParentId);
+    props.forEach((p, idx) => {
+      const pl = floorScene.layouts.landscape.placements[p.id]!;
+      if (idx === 0) { pl.position = { x: 110, y: 105 }; pl.scaleX = 0.4; pl.scaleY = 0.4; }
+      else pl.visible = false;
+    });
+    floorScene.night = { amount: 1, tint: '#263666', reels: 0.5 };
+    const out = composite(size, drawScene(floorScene).sprites, images, true);
+    const i = (109 * size.width + 110) * 4;
+    assert.ok(out[i]! >= 38 && out[i + 1]! >= 54 && out[i + 2]! >= 102,
+      `projected shadow at (110,109) violated ambient floor [38,54,102]: [${out[i]},${out[i + 1]},${out[i + 2]}]`);
+  }
+
+  // 4) Finding #2 regression: reel sampling stays fixed in world space when small-reach lamp patch moves across reel edge.
+  {
+    const reelScene = structuredClone(s);
+    const reelsId = reelScene.hierarchy.elements.find(e => e.kind === 'reels')!.id;
+    reelScene.layouts.landscape.placements[reelsId] = {
+      position: { x: 88, y: 24 }, rotation: 0, scaleX: 1.5, scaleY: 1.5, visible: true, opacity: 1,
+    };
+    const lampNode = reelScene.hierarchy.elements.find(e => e.id === 'lamp')!;
+    if (isLamp(lampNode)) { lampNode.reach = 12; lampNode.height = 60; }
+    const pw = lampParentId ? drawScene(reelScene).nodes.get(lampParentId)!.world : { tx: 0, ty: 0 };
+    reelScene.night = { amount: 1, tint: '#263666', reels: 0.5 };
+    reelScene.layouts.landscape.placements.lamp!.position = { x: 64 - pw.tx, y: 32 - pw.ty };
+    const a = composite(size, drawScene(reelScene).sprites, images, true);
+    reelScene.layouts.landscape.placements.lamp!.position = { x: 64.01 - pw.tx, y: 32 - pw.ty };
+    const b = composite(size, drawScene(reelScene).sprites, images, true);
+    const ri = (28 * size.width + 88) * 4;
+    for (let c = 0; c < 3; c++) {
+      assert.ok(Math.abs(a[ri + c]! - b[ri + c]!) <= 1,
+        `reel pixel (88,28) jumped across patch boundary: [${a[ri]},${a[ri + 1]},${a[ri + 2]}] vs [${b[ri]},${b[ri + 1]},${b[ri + 2]}]`);
+    }
   }
 });

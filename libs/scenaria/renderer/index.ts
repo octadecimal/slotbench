@@ -38,7 +38,7 @@ function pointInCell(m: SceneMatrix) {
 
 function buildLayer(view: View, images: Images, texture: TextureLookup,
   symbols: Map<string, Uint8Array>, rasterize: Rasterize,
-  renderNightShadows?: (group: Container, floor: Texture, size: Dimensions) => Texture) {
+  renderNightShadows?: (group: Container, floor: Container | Texture, size: Dimensions) => Texture) {
   const layer = new Container();
   const targets: Hit[] = [];
   const smooth = Boolean(view.smooth);
@@ -46,6 +46,22 @@ function buildLayer(view: View, images: Images, texture: TextureLookup,
   let coverage: Uint8Array | undefined;
   let reelsHitAdded = false;
   let nightShadowGroup: Container | undefined;
+  let nightFloorGroup: Container | undefined;
+  const flushNightShadows = () => {
+    if (!nightShadowGroup || !nightFloorGroup || !renderNightShadows) return;
+    const single = nightFloorGroup.children[0];
+    const floorArg = nightFloorGroup.children.length === 1 && single instanceof Sprite
+      && single.position.x === 0 && single.position.y === 0
+      && single.width === view.size.width && single.height === view.size.height
+      ? single.texture
+      : nightFloorGroup;
+    const shadowSprite = layer.addChild(new Sprite({ texture: renderNightShadows(nightShadowGroup, floorArg, view.size) }));
+    shadowSprite.blendMode = 'multiply';
+    nightShadowGroup.destroy({ children: true });
+    nightShadowGroup = undefined;
+    nightFloorGroup.destroy({ children: true });
+    nightFloorGroup = undefined;
+  };
   for (const item of view.sprites) {
     const { elementId, imageId, size, transform: m, clip } = item;
     const cell = item.kind === 'reels';
@@ -73,17 +89,13 @@ function buildLayer(view: View, images: Images, texture: TextureLookup,
     }
     const sourceId = item.kind === 'lightEffect' ? lightEffectSource(item) : undefined;
     const source = sourceId === undefined ? (item.imageId === ':light:spot' ? null : undefined) : images.get(sourceId);
+    if (item.blend !== 'lighten' && !item.nightShadow) flushNightShadows();
     const parent = item.nightShadow && renderNightShadows
       ? (nightShadowGroup ??= new Container())
-      : inReels ? reels! : layer;
+      : item.blend === 'lighten' && nightShadowGroup && renderNightShadows
+        ? (nightFloorGroup ??= new Container())
+        : inReels ? reels! : layer;
     const tex = texture(pixels, size, smooth, source);
-    if (item.blend === 'lighten' && nightShadowGroup && renderNightShadows) {
-      const shadowSprite = layer.addChild(new Sprite({ texture: renderNightShadows(nightShadowGroup, tex, view.size) }));
-      shadowSprite.blendMode = 'multiply';
-      nightShadowGroup.destroy({ children: true });
-      nightShadowGroup = undefined;
-      continue;
-    }
     const sprite = parent.addChild(new Sprite({ texture: tex, label: inReels ? imageId : elementId }));
     const matrix = new Matrix(m.a, m.b, m.c, m.d, m.tx, m.ty);
     if (!smooth && cell && clip) {
@@ -95,7 +107,17 @@ function buildLayer(view: View, images: Images, texture: TextureLookup,
     sprite.alpha = item.opacity;
     sprite.tint = item.tint;
     if (item.kind === 'lightEffect') {
-      if (item.blend) sprite.blendMode = item.blend;
+      if (item.blend && item.blend !== 'lighten') sprite.blendMode = item.blend;
+      if (item.hole) {
+        const { x, y, width: hw, height: hh } = item.hole;
+        sprite.mask = parent.addChild(
+          new Graphics()
+            .rect(0, 0, view.size.width, view.size.height)
+            .fill(0xffffff)
+            .rect(x, y, hw, hh)
+            .cut(),
+        );
+      }
       continue;
     }
     if (item.kind === 'symbolShadow') continue;
@@ -124,6 +146,7 @@ function buildLayer(view: View, images: Images, texture: TextureLookup,
         && (!shown || !!shown[(Math.floor(point.y) * view.size.width + Math.floor(point.x)) * 4]);
     } });
   }
+  flushNightShadows();
 
   function hitTest(point: Point) {
     for (let i = targets.length - 1; i >= 0; i--) {
@@ -161,15 +184,27 @@ export async function createSceneRenderer(canvas: HTMLCanvasElement) {
   let rasters = new Map<string, { mask: Uint8Array | undefined; coverage: Uint8Array }>();
   let stage = new Container();
   let shadowTarget: RenderTexture | undefined;
+  let floorTarget: RenderTexture | undefined;
   const clampedTargets: RenderTexture[] = [];
   let clampedIndex = 0;
   let floorFilter: Filter | undefined;
   let destroyed = false;
 
-  function renderNightShadows(group: Container, floor: Texture, size: Dimensions) {
+  function renderNightShadows(group: Container, floor: Container | Texture, size: Dimensions) {
     if (!shadowTarget || shadowTarget.width !== size.width || shadowTarget.height !== size.height) {
       shadowTarget?.destroy(true);
       shadowTarget = RenderTexture.create({ width: size.width, height: size.height, resolution: 1 });
+    }
+    let floorTex: Texture;
+    if (floor instanceof Texture) {
+      floorTex = floor;
+    } else {
+      if (!floorTarget || floorTarget.width !== size.width || floorTarget.height !== size.height) {
+        floorTarget?.destroy(true);
+        floorTarget = RenderTexture.create({ width: size.width, height: size.height, resolution: 1 });
+      }
+      renderer.render({ container: floor, target: floorTarget, clear: true, clearColor: 0xffffff });
+      floorTex = floorTarget;
     }
     let clampedTarget = clampedTargets[clampedIndex];
     if (!clampedTarget || clampedTarget.width !== size.width || clampedTarget.height !== size.height) {
@@ -198,10 +233,10 @@ export async function createSceneRenderer(canvas: HTMLCanvasElement) {
             }
           `,
         }),
-        resources: { uFloor: floor.source },
+        resources: { uFloor: floorTex.source },
       });
     } else {
-      floorFilter.resources.uFloor = floor.source;
+      floorFilter.resources.uFloor = floorTex.source;
     }
     const clampedContainer = new Container();
     clampedContainer.addChild(new Sprite({ texture: shadowTarget }));
@@ -295,6 +330,8 @@ export async function createSceneRenderer(canvas: HTMLCanvasElement) {
     stage.destroy({ children: true });
     shadowTarget?.destroy(true);
     shadowTarget = undefined;
+    floorTarget?.destroy(true);
+    floorTarget = undefined;
     for (const target of clampedTargets) target.destroy(true);
     clampedTargets.length = 0;
     floorFilter?.destroy();

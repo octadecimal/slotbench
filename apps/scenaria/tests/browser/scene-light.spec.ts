@@ -243,14 +243,33 @@ test('phone-width spinning reels stay readable on distinct dark and light reels 
   visibleReels.layouts.landscape.placements[reelsId] = {
     position: { x: 24, y: 18 }, rotation: 0, scaleX: 1.5, scaleY: 1.5, visible: true, opacity: 1,
   };
+  const drawnReels = drawScene(visibleReels, 0.4);
+  const symbolSprites = drawnReels.sprites.filter(s => s.kind === 'reels');
+  const symIds = [...new Set(drawnReels.cells.map(c => c.symbol))];
+  const symSize = symbolSprites[0]!.size;
+  const bgAssetId = visibleReels.variants[0]!.assetId;
+  visibleReels.variants.push({
+    id: 'stored-reel-sym',
+    assetId: bgAssetId,
+    sourceId: 'stored-reel-sym-img',
+    pivot: { x: 0, y: 0 },
+    crop: { source: symSize, region: { x: 0, y: 0, ...symSize }, output: symSize },
+  });
+  visibleReels.symbols = symIds.map(id => ({ id, name: id, assetId: bgAssetId, variantId: 'stored-reel-sym' }));
+
+  const storedSprites = drawScene(visibleReels, 0.4).sprites.filter(s => s.kind === 'reels');
+  expect(storedSprites[0]?.stored).toBe(true);
+  expect(storedSprites[0]?.imageId).toBe('stored-reel-sym');
+
   const baseImages = syntheticLightImages(visibleReels);
-  const symbolSprites = drawScene(visibleReels, 0.4).sprites.filter(s => s.kind === 'reels');
   const makeSymbol = (size: { width: number; height: number }, bg: [number, number, number], fg: [number, number, number]) => {
     const px = new Uint8Array(size.width * size.height * 4);
+    const padX = Math.max(1, Math.floor(size.width / 4));
+    const padY = Math.max(1, Math.floor(size.height / 4));
     for (let y = 0; y < size.height; y++) {
       for (let x = 0; x < size.width; x++) {
         const i = (y * size.width + x) * 4;
-        const inCore = x >= 6 && x < size.width - 6 && y >= 6 && y < size.height - 6;
+        const inCore = x >= padX && x < size.width - padX && y >= padY && y < size.height - padY;
         const c = inCore ? fg : bg;
         px[i] = c[0]; px[i + 1] = c[1]; px[i + 2] = c[2]; px[i + 3] = 255;
       }
@@ -259,10 +278,8 @@ test('phone-width spinning reels stay readable on distinct dark and light reels 
   };
   const darkReelImages = new Map(baseImages);
   const lightReelImages = new Map(baseImages);
-  for (const { imageId, size } of symbolSprites) {
-    darkReelImages.set(imageId, makeSymbol(size, [24, 28, 38], [235, 225, 195]));
-    lightReelImages.set(imageId, makeSymbol(size, [235, 238, 244], [30, 36, 52]));
-  }
+  darkReelImages.set('stored-reel-sym', makeSymbol(symSize, [24, 28, 38], [235, 225, 195]));
+  lightReelImages.set('stored-reel-sym', makeSymbol(symSize, [235, 238, 244], [30, 36, 52]));
 
   const nightScene = { ...visibleReels, night: { amount: 1, tint: '#263666', reels: 0.5 } };
   const smallReachScene = structuredClone(nightScene);
@@ -332,4 +349,5 @@ test('phone-width spinning reels stay readable on distinct dark and light reels 
     expect(mean, name).toBeLessThanOrEqual(1);
     expect(contrast, name).toBeGreaterThanOrEqual(30);
   }
+  expect(Buffer.compare(Buffer.from(rendered[0]!), Buffer.from(rendered[1]!))).not.toBe(0);
 });

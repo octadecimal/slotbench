@@ -63,5 +63,5 @@ Measured in [scene-night.spec.ts](../../../../../apps/scenaria/tests/browser/sce
 ### Small-Reach Sheet Budget on `2304×1344` Benchmark
 
 Measured in [scene-light.test.ts](../../../../../apps/scenaria/tests/scene-light.test.ts) on `syntheticScene(true)` (`2304×1344`, `reach = 12`, full night):
-- **Total sheet pixel bytes:** `405,360` bytes (`shadowFloor` eighth-scale `288×168` + localized `1px` `nightBack`/`nightFront` lamp patch + outer eighth-scale `nightFront` strips, bounded within the eighth-scale budget).
-- **CPU generation time:** `7.05 ms` sheet pixel generation (`9.44 ms` `drawScene` + sheet generation).
+- **Total sheet pixel bytes:** `677,376` bytes (eighth-scale `288×168` `nightFront` and `nightShadowFloor` with localized `1px` `nightBack`/`nightFront`/`nightShadowFloor` lamp patch, bounded within ~3.5× single-sheet eighth-scale budget vs `37,158,912` bytes globally).
+- **CPU generation time:** `15.04 ms` sheet pixel generation (`15.88 ms` `drawScene` + sheet generation).

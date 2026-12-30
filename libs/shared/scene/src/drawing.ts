@@ -47,6 +47,8 @@ export type Sprite = {
   stored?: true;
   /** A lamp shadow clamped by a night shadow floor. */
   nightShadow?: true;
+  /** Optional layout-space rectangle excluded when a finer local patch covers it. */
+  hole?: Region;
 };
 /** Shows a sprite only inside this area: a whole rectangle, or a gray picture's coverage. */
 export type Clip = { transform: Matrix; size: Dimensions; imageId?: string };
@@ -898,7 +900,7 @@ function drawValidatedScene(
     drawn.push(...effects.ground);
     if (effects.nightShadows.length) {
       drawn.push(...effects.nightShadows);
-      if (effects.nightShadowFloor) drawn.push(effects.nightShadowFloor);
+      drawn.push(...effects.nightShadowFloor);
     }
   }
   for (const sprite of sprites) {
@@ -915,7 +917,7 @@ function drawValidatedScene(
       drawn.push(...effects.ground);
       if (effects.nightShadows.length) {
         drawn.push(...effects.nightShadows);
-        if (effects.nightShadowFloor) drawn.push(effects.nightShadowFloor);
+        drawn.push(...effects.nightShadowFloor);
       }
       drawn.push(...effects.nightBack);
     }

@@ -323,12 +323,18 @@ function renderNightSheet(spec: NightSheetSpec): Uint8Array {
         sx: number;
         sy: number;
         scale672: number;
+        gCols: number;
+        gRows: number;
+        dxCol: number;
+        dyRow: number;
       }
     | undefined;
   if (layer === "front" && reels > 0 && reelsBox) {
     const m = reelsBox.transform;
     const det = m.a * m.d - m.b * m.c;
     if (det && Number.isFinite(det)) {
+      const gCols = Math.max(1, Math.round(layoutWidth / 8));
+      const gRows = Math.max(1, Math.round(layoutHeight / 8));
       invReels = {
         det,
         m,
@@ -336,9 +342,36 @@ function renderNightSheet(spec: NightSheetSpec): Uint8Array {
         sx: Math.hypot(m.a, m.b),
         sy: Math.hypot(m.c, m.d),
         scale672: 672 / Math.min(layoutWidth, layoutHeight),
+        gCols,
+        gRows,
+        dxCol: layoutWidth / gCols,
+        dyRow: layoutHeight / gRows,
       };
     }
   }
+  const reelBoostAt = (px: number, py: number) => {
+    if (!invReels) return 0;
+    const { det, m, opening, sx, sy, scale672 } = invReels;
+    const dx = px - m.tx;
+    const dy = py - m.ty;
+    const u = (m.d * dx - m.c * dy) / det;
+    const v = (m.a * dy - m.b * dx) / det;
+    if (
+      u >= opening.x &&
+      u <= opening.x + opening.width &&
+      v >= opening.y &&
+      v <= opening.y + opening.height
+    ) {
+      const dist = Math.min(
+        (u - opening.x) * sx,
+        (opening.x + opening.width - u) * sx,
+        (v - opening.y) * sy,
+        (opening.y + opening.height - v) * sy,
+      );
+      return reels * fade((dist * scale672 + 6) / 16);
+    }
+    return 0;
+  };
   const rgba = new Uint8Array(columns * rows * 4);
   for (let j = 0; j < rows; j++) {
     const y = originY + ((j + 0.5) / rows) * height;
@@ -386,28 +419,31 @@ function renderNightSheet(spec: NightSheetSpec): Uint8Array {
         g = pc1;
         bl = pc2;
         if (invReels) {
-          const { det, m, opening, sx, sy, scale672 } = invReels;
-          const dx = x - m.tx;
-          const dy = y - m.ty;
-          const u = (m.d * dx - m.c * dy) / det;
-          const v = (m.a * dy - m.b * dx) / det;
-          if (
-            u >= opening.x &&
-            u <= opening.x + opening.width &&
-            v >= opening.y &&
-            v <= opening.y + opening.height
-          ) {
-            const dist = Math.min(
-              (u - opening.x) * sx,
-              (opening.x + opening.width - u) * sx,
-              (v - opening.y) * sy,
-              (opening.y + opening.height - v) * sy,
-            );
-            const boost = reels * fade((dist * scale672 + 6) / 16);
-            r = r + (1 - r) * boost;
-            g = g + (1 - g) * boost;
-            bl = bl + (1 - bl) * boost;
-          }
+          const { gCols, gRows, dxCol, dyRow } = invReels;
+          // Keep reel boost sampling fixed on the world-space eighth-scale grid
+          // so moving lamp patches never shift reel edges.
+          const fx = x / dxCol - 0.5;
+          const fy = y / dyRow - 0.5;
+          const i0 = Math.max(0, Math.min(gCols - 1, Math.floor(fx)));
+          const i1 = Math.max(0, Math.min(gCols - 1, i0 + 1));
+          const j0 = Math.max(0, Math.min(gRows - 1, Math.floor(fy)));
+          const j1 = Math.max(0, Math.min(gRows - 1, j0 + 1));
+          const tx = clamp(fx - i0);
+          const ty = clamp(fy - j0);
+          const xA = (i0 + 0.5) * dxCol;
+          const xB = (i1 + 0.5) * dxCol;
+          const yA = (j0 + 0.5) * dyRow;
+          const yB = (j1 + 0.5) * dyRow;
+          const b00 = reelBoostAt(xA, yA);
+          const b10 = reelBoostAt(xB, yA);
+          const b01 = reelBoostAt(xA, yB);
+          const b11 = reelBoostAt(xB, yB);
+          const boost =
+            (b00 * (1 - tx) + b10 * tx) * (1 - ty) +
+            (b01 * (1 - tx) + b11 * tx) * ty;
+          r = r + (1 - r) * boost;
+          g = g + (1 - g) * boost;
+          bl = bl + (1 - bl) * boost;
         }
       }
       const idx = (j * columns + i) * 4;
@@ -420,7 +456,7 @@ function renderNightSheet(spec: NightSheetSpec): Uint8Array {
   return rgba;
 }
 
-function nightSheetSprite(spec: NightSheetSpec): Sprite {
+function nightSheetSprite(spec: NightSheetSpec, hole?: Region): Sprite {
   const {
     columns,
     rows,
@@ -446,6 +482,7 @@ function nightSheetSprite(spec: NightSheetSpec): Sprite {
     opacity: 1,
     tint: "#ffffff",
     blend: layer === "shadowFloor" ? "lighten" : "multiply",
+    ...(hole && { hole }),
   };
 }
 
@@ -462,7 +499,7 @@ export function drawLight(
 ) {
   const ground: Sprite[] = [];
   const nightShadows: Sprite[] = [];
-  let nightShadowFloor: Sprite | undefined;
+  let nightShadowFloor: Sprite[] = [];
   let halo: Sprite | undefined;
   const nightBack: Sprite[] = [];
   const nightFront: Sprite[] = [];
@@ -500,6 +537,109 @@ export function drawLight(
       halo = spot(id, x, y, diameter, diameter, haloOpacity, tint, "screen");
     }
   }
+  const buildNightTiled = (
+    layer: "front" | "shadowFloor",
+    amount: number,
+    tint: string,
+    rValue: number,
+    includeReels: boolean,
+  ): Sprite[] => {
+    if (!night) return [];
+    const globalCols = Math.max(1, Math.round(night.size.width / 8));
+    const globalRows = Math.max(1, Math.round(night.size.height / 8));
+    const fineCell = nightLamp
+      ? Math.max(1, Math.min(8, Math.floor(0.03 * nightLamp.reach)))
+      : 8;
+    if (!nightLamp || fineCell >= 8) {
+      return [
+        nightSheetSprite({
+          layer,
+          columns: globalCols,
+          rows: globalRows,
+          width: night.size.width,
+          height: night.size.height,
+          amount,
+          tint,
+          reels: rValue,
+          ...(nightLamp && { lamp: nightLamp }),
+          ...(includeReels && night.reelsBox && { reelsBox: night.reelsBox }),
+        }),
+      ];
+    }
+    const rLocal = Math.ceil(1.3 * nightLamp.reach) + 8;
+    const rGroundV =
+      nightLamp.poolFade > 0
+        ? Math.ceil(1.3 * nightLamp.reach * nightLamp.depth) + 8
+        : 0;
+    const x0 = Math.max(0, Math.floor((nightLamp.x - rLocal) / 8) * 8);
+    const x1 = Math.min(
+      night.size.width,
+      Math.ceil((nightLamp.x + rLocal) / 8) * 8,
+    );
+    const lampY0 = Math.floor((nightLamp.y - rLocal) / 8) * 8;
+    const lampY1 = Math.ceil((nightLamp.y + rLocal) / 8) * 8;
+    const poolY0 =
+      rGroundV > 0 ? Math.floor((nightLamp.floorY - rGroundV) / 8) * 8 : lampY0;
+    const poolY1 =
+      rGroundV > 0 ? Math.ceil((nightLamp.floorY + rGroundV) / 8) * 8 : lampY1;
+    const y0 = Math.max(0, Math.min(lampY0, poolY0));
+    const y1 = Math.min(night.size.height, Math.max(lampY1, poolY1));
+    const lw = x1 - x0;
+    const lh = y1 - y0;
+    if (lw <= 0 || lh <= 0) {
+      return [
+        nightSheetSprite({
+          layer,
+          columns: globalCols,
+          rows: globalRows,
+          width: night.size.width,
+          height: night.size.height,
+          amount,
+          tint,
+          reels: rValue,
+          lamp: nightLamp,
+          ...(includeReels && night.reelsBox && { reelsBox: night.reelsBox }),
+        }),
+      ];
+    }
+    const fineCols = Math.max(1, Math.ceil(lw / fineCell));
+    const fineRows = Math.max(1, Math.ceil(lh / fineCell));
+    const hole: Region = { x: x0, y: y0, width: lw, height: lh };
+    return [
+      nightSheetSprite(
+        {
+          layer,
+          columns: globalCols,
+          rows: globalRows,
+          width: night.size.width,
+          height: night.size.height,
+          amount,
+          tint,
+          reels: rValue,
+          lamp: nightLamp,
+          ...(includeReels && night.reelsBox && { reelsBox: night.reelsBox }),
+        },
+        hole,
+      ),
+      nightSheetSprite({
+        layer,
+        columns: fineCols,
+        rows: fineRows,
+        width: lw,
+        height: lh,
+        originX: x0,
+        originY: y0,
+        layoutWidth: night.size.width,
+        layoutHeight: night.size.height,
+        amount,
+        tint,
+        reels: rValue,
+        lamp: nightLamp,
+        ...(includeReels && night.reelsBox && { reelsBox: night.reelsBox }),
+      }),
+    ];
+  };
+
   if (night) {
     const { amount, tint, reels } = night.night;
     const nightRgb = rgbChannels(tint);
@@ -510,106 +650,11 @@ export function drawLight(
     ];
     const globalCols = Math.max(1, Math.round(night.size.width / 8));
     const globalRows = Math.max(1, Math.round(night.size.height / 8));
-    if (nightLamp && nightLamp.reach < 110) {
-      const rLocal = Math.ceil(1.3 * nightLamp.reach) + 8;
-      const x0 = Math.max(0, Math.floor((nightLamp.x - rLocal) / 8) * 8);
-      const y0 = Math.max(0, Math.floor((nightLamp.y - rLocal) / 8) * 8);
-      const x1 = Math.min(
-        night.size.width,
-        Math.ceil((nightLamp.x + rLocal) / 8) * 8,
-      );
-      const y1 = Math.min(
-        night.size.height,
-        Math.ceil((nightLamp.y + rLocal) / 8) * 8,
-      );
-      const fineCell = nightLamp.reach <= 24 ? 1 : 2;
-      const lw = x1 - x0;
-      const lh = y1 - y0;
-      if (lw > 0 && lh > 0) {
-        const fineCols = Math.max(1, Math.ceil(lw / fineCell));
-        const fineRows = Math.max(1, Math.ceil(lh / fineCell));
-        if (night.hasBackground) {
-          nightBack.push(
-            nightSheetSprite({
-              layer: "back",
-              columns: fineCols,
-              rows: fineRows,
-              width: lw,
-              height: lh,
-              originX: x0,
-              originY: y0,
-              layoutWidth: night.size.width,
-              layoutHeight: night.size.height,
-              amount,
-              tint,
-              reels: 0,
-              lamp: nightLamp,
-            }),
-          );
-        }
-        const outerRects: Array<[number, number, number, number]> = [
-          [0, 0, night.size.width, y0],
-          [0, y1, night.size.width, night.size.height - y1],
-          [0, y0, x0, lh],
-          [x1, y0, night.size.width - x1, lh],
-        ];
-        for (const [ox, oy, rw, rh] of outerRects) {
-          if (rw <= 0 || rh <= 0) continue;
-          nightFront.push(
-            nightSheetSprite({
-              layer: "front",
-              columns: Math.max(1, Math.round(rw / 8)),
-              rows: Math.max(1, Math.round(rh / 8)),
-              width: rw,
-              height: rh,
-              originX: ox,
-              originY: oy,
-              layoutWidth: night.size.width,
-              layoutHeight: night.size.height,
-              amount,
-              tint,
-              reels,
-              lamp: nightLamp,
-              ...(night.reelsBox && { reelsBox: night.reelsBox }),
-            }),
-          );
-        }
-        nightFront.push(
-          nightSheetSprite({
-            layer: "front",
-            columns: fineCols,
-            rows: fineRows,
-            width: lw,
-            height: lh,
-            originX: x0,
-            originY: y0,
-            layoutWidth: night.size.width,
-            layoutHeight: night.size.height,
-            amount,
-            tint,
-            reels,
-            lamp: nightLamp,
-            ...(night.reelsBox && { reelsBox: night.reelsBox }),
-          }),
-        );
-      } else {
-        nightFront.push(
-          nightSheetSprite({
-            layer: "front",
-            columns: globalCols,
-            rows: globalRows,
-            width: night.size.width,
-            height: night.size.height,
-            amount,
-            tint,
-            reels,
-            lamp: nightLamp,
-            ...(night.reelsBox && { reelsBox: night.reelsBox }),
-          }),
-        );
-      }
-    } else {
-      if (night.hasBackground && nightLamp) {
+    const fineCell = nightLamp
+      ? Math.max(1, Math.min(8, Math.floor(0.03 * nightLamp.reach)))
+      : 8;
+    if (night.hasBackground && nightLamp) {
+      if (fineCell >= 8) {
         nightBack.push(
           nightSheetSprite({
             layer: "back",
@@ -623,22 +668,53 @@ export function drawLight(
             lamp: nightLamp,
           }),
         );
+      } else {
+        const rLocal = Math.ceil(1.3 * nightLamp.reach) + 8;
+        const rGroundV =
+          nightLamp.poolFade > 0
+            ? Math.ceil(1.3 * nightLamp.reach * nightLamp.depth) + 8
+            : 0;
+        const x0 = Math.max(0, Math.floor((nightLamp.x - rLocal) / 8) * 8);
+        const x1 = Math.min(
+          night.size.width,
+          Math.ceil((nightLamp.x + rLocal) / 8) * 8,
+        );
+        const lampY0 = Math.floor((nightLamp.y - rLocal) / 8) * 8;
+        const lampY1 = Math.ceil((nightLamp.y + rLocal) / 8) * 8;
+        const poolY0 =
+          rGroundV > 0
+            ? Math.floor((nightLamp.floorY - rGroundV) / 8) * 8
+            : lampY0;
+        const poolY1 =
+          rGroundV > 0
+            ? Math.ceil((nightLamp.floorY + rGroundV) / 8) * 8
+            : lampY1;
+        const y0 = Math.max(0, Math.min(lampY0, poolY0));
+        const y1 = Math.min(night.size.height, Math.max(lampY1, poolY1));
+        const lw = x1 - x0;
+        const lh = y1 - y0;
+        if (lw > 0 && lh > 0) {
+          nightBack.push(
+            nightSheetSprite({
+              layer: "back",
+              columns: Math.max(1, Math.ceil(lw / fineCell)),
+              rows: Math.max(1, Math.ceil(lh / fineCell)),
+              width: lw,
+              height: lh,
+              originX: x0,
+              originY: y0,
+              layoutWidth: night.size.width,
+              layoutHeight: night.size.height,
+              amount,
+              tint,
+              reels: 0,
+              lamp: nightLamp,
+            }),
+          );
+        }
       }
-      nightFront.push(
-        nightSheetSprite({
-          layer: "front",
-          columns: globalCols,
-          rows: globalRows,
-          width: night.size.width,
-          height: night.size.height,
-          amount,
-          tint,
-          reels,
-          ...(nightLamp && { lamp: nightLamp }),
-          ...(night.reelsBox && { reelsBox: night.reelsBox }),
-        }),
-      );
     }
+    nightFront.push(...buildNightTiled("front", amount, tint, reels, true));
   }
 
   const sunStrength = sun ? sun.strength * (1 - nightAmount) : 0;
@@ -834,19 +910,13 @@ export function drawLight(
     }
   }
   if (night && nightLamp && nightShadows.length) {
-    const columns = Math.max(1, Math.round(night.size.width / 8));
-    const rows = Math.max(1, Math.round(night.size.height / 8));
-    nightShadowFloor = nightSheetSprite({
-      layer: "shadowFloor",
-      columns,
-      rows,
-      width: night.size.width,
-      height: night.size.height,
-      amount: night.night.amount,
-      tint: night.night.tint,
-      reels: 0,
-      lamp: nightLamp,
-    });
+    nightShadowFloor = buildNightTiled(
+      "shadowFloor",
+      night.night.amount,
+      night.night.tint,
+      0,
+      false,
+    );
   }
   return {
     ground,

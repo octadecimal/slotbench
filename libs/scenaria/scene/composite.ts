@@ -215,8 +215,10 @@ export function composite(size: Dimensions, sprites: readonly Sprite[], images: 
     const frac = l0 === maxLevel ? 0 : lambda - l0;
     const level0 = chain.levels[l0]!;
     const level1 = chain.levels[l1]!;
+    const { hole } = sprite;
     for (let y = y0; y < y1; y++) {
       for (let x = x0; x < x1; x++) {
+        if (hole && x >= hole.x && x < hole.x + hole.width && y >= hole.y && y < hole.y + hole.height) continue;
         const point = { x: x + 0.5, y: y + 0.5 };
         const { u, v } = locate(point.x, point.y);
         if (u < 0 || v < 0 || u >= source.width || v >= source.height) continue;
@@ -245,7 +247,6 @@ export function composite(size: Dimensions, sprites: readonly Sprite[], images: 
         }
       }
     }
-    if (sprite.blend === 'lighten') flushNightShadows();
   }
   flushReels();
   flushNightShadows();
