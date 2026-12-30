@@ -134,9 +134,10 @@ export function createNetwork({
     data?: Readonly<Record<string, string>>,
   ) => void = () => {};
 
-  const pause = (tries: number) =>
+  let cancelLook: (() => void) | undefined;
+
+  const pause = (tries: number, signal = over.signal) =>
     new Promise<void>((resolve, reject) => {
-      const { signal } = over;
       signal.throwIfAborted();
       const end = () => {
         callOff();
@@ -154,6 +155,7 @@ export function createNetwork({
     path: string,
     message: object | undefined,
     checkAnswer: (json: unknown) => Checked<Answer>,
+    baseSignal = over.signal,
   ): Promise<
     Answer | WireError["error"] | "lost" | "old-server" | "check-unsupported"
   > => {
@@ -161,7 +163,7 @@ export function createNetwork({
     const callOff = clock.after(patience, () => late.abort());
     let json: unknown;
     try {
-      const signal = AbortSignal.any([over.signal, late.signal]);
+      const signal = AbortSignal.any([baseSignal, late.signal]);
       if (message === undefined) {
         const response = await (get
           ? get(path, signal)
@@ -283,6 +285,104 @@ export function createNetwork({
     if (outcome === "refused" || outcome === "voided") announce(outcome);
   };
 
+  const showSession = (session: Session, tellAskedEnd: boolean) => {
+    engine?.start(session);
+    const { lastRound } = session;
+    if (!lastRound) return;
+    engine?.resumeAt(lastRound);
+    announce("resumed", { bet: lastRound.bet });
+    if (tellAskedEnd) tellEnd(lastRound);
+  };
+
+  /** Quietly looks for a kept spin that had not landed when the page opened. */
+  const lookForAsked = (sessionId: string, asked: Asked) => {
+    cancelLook?.();
+    if (over.signal.aborted) return;
+    const lookOver = new AbortController();
+    const onOver = () => lookOver.abort();
+    over.signal.addEventListener("abort", onOver, { once: true });
+    const stopLook = () => {
+      lookOver.abort();
+      over.signal.removeEventListener("abort", onOver);
+    };
+    cancelLook = stopLook;
+    const { signal } = lookOver;
+
+    const finish = () => {
+      if (cancelLook === stopLook) cancelLook = undefined;
+      over.signal.removeEventListener("abort", onOver);
+    };
+
+    void (async () => {
+      try {
+        for (let tries = 1; tries < pauses.length; tries += 1) {
+          await pause(tries, signal);
+          let answer = await askOnce(
+            sessionPath,
+            { sessionId },
+            checkSession,
+            signal,
+          );
+          if (signal.aborted) return;
+          if (
+            answer === "check-unsupported" ||
+            answer === "old-server" ||
+            answer === "different-game"
+          ) {
+            return;
+          }
+          if (answer === "unknown-session" || answer === "bad-request") {
+            memory.write({ sessionId });
+            return;
+          }
+          if (typeof answer !== "object") continue;
+          if (answer.sessionId !== sessionId) {
+            memory.write({ sessionId: answer.sessionId });
+            return;
+          }
+          if (answer.lastRound?.requestId !== asked.requestId) continue;
+
+          if (isPending(answer)) {
+            engine?.start(answer);
+            if (answer.lastRound) engine?.resumeAt(answer.lastRound);
+            for (let pendingTries = 0; isPending(answer); pendingTries += 1) {
+              await pause(pendingTries, signal);
+              const next = await askOnce(
+                sessionPath,
+                { sessionId },
+                checkSession,
+                signal,
+              );
+              if (signal.aborted) return;
+              if (typeof next !== "object") {
+                if (next === "unknown-session" || next === "bad-request") {
+                  memory.write({ sessionId });
+                  return;
+                }
+                continue;
+              }
+              answer = next;
+              if (answer.lastRound?.requestId !== asked.requestId) {
+                memory.write({ sessionId: answer.sessionId });
+                return;
+              }
+            }
+          }
+
+          memory.write({ sessionId: answer.sessionId });
+          finish();
+          showSession(answer, true);
+          return;
+        }
+        if (!signal.aborted) memory.write({ sessionId });
+      } catch (error) {
+        if (!signal.aborted) report(error);
+      } finally {
+        finish();
+      }
+    })();
+  };
+
   /** Gets a session and shows how its last round ended. Gives what is to be done then. */
   const begin = async (): Promise<() => void> => {
     if (game) {
@@ -313,15 +413,17 @@ export function createNetwork({
       await pause(0);
       session = await openSession(isPending);
     }
-    // A spin that the session does not have never reached the server.
-    memory.write({ sessionId: session.sessionId });
+    const stillLooking =
+      asked !== undefined && session.sessionId === sessionId && !isAsked();
+    // A spin that the session does not have may still be on its way.
+    memory.write(
+      stillLooking
+        ? { sessionId: session.sessionId, asked }
+        : { sessionId: session.sessionId },
+    );
     return () => {
-      engine?.start(session);
-      const { lastRound } = session;
-      if (!lastRound) return;
-      engine?.resumeAt(lastRound);
-      announce("resumed", { bet: lastRound.bet });
-      if (isAsked()) tellEnd(lastRound);
+      showSession(session, isAsked());
+      if (stillLooking) lookForAsked(session.sessionId, asked);
     };
   };
 
@@ -387,6 +489,8 @@ export function createNetwork({
         requestRound: ({ bet }) =>
           ifFree(async () => {
             over.signal.throwIfAborted();
+            cancelLook?.();
+            cancelLook = undefined;
             const { sessionId } = memory.read();
             if (sessionId === undefined) {
               throw new Error("There is no session.");

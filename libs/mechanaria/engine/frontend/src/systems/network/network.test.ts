@@ -530,9 +530,16 @@ describe("a page that is loaded again", () => {
     expect(log).toEqual(["start 1000", "resumeAt refused", "resumed 200"]);
   });
 
-  it("looks twice for a spin that the server does not have, and drops it", async () => {
+  it("looks for a spin that the server does not have, then drops it", async () => {
     keep(asked);
-    const { begin, advance, sent, log } = open(session(), session());
+    const { begin, advance, sent, log } = open(
+      session(),
+      session(),
+      session(),
+      session(),
+      session(),
+      session(),
+    );
     await begin();
     expect(log).toEqual([]);
     await advance(250);
@@ -541,7 +548,158 @@ describe("a page that is loaded again", () => {
       "/api/session",
     ]);
     expect(log).toEqual(["start 1000"]);
+    expect(inMemory()).toEqual({ sessionId: id, asked });
+
+    for (const wait of [500, 1000, 2000, 4000]) {
+      await advance(wait);
+    }
+    expect(sent.map(({ path }) => path)).toEqual(
+      Array.from({ length: 6 }, () => "/api/session"),
+    );
+    expect(log).toEqual(["start 1000"]);
     expect(inMemory()).toEqual({ sessionId: id });
+  });
+
+  it("finds a delayed spin that lands after the page opened, without announcing trouble", async () => {
+    keep(asked);
+    const { begin, advance, sent, log, given } = open(
+      session(),
+      session(),
+      "lost",
+      session({
+        balance: "900",
+        ...lastRound(settled, "request-1", "500"),
+      }),
+    );
+    await begin();
+    await advance(250);
+    expect(log).toEqual(["start 1000"]);
+    expect(inMemory()).toEqual({ sessionId: id, asked });
+
+    await advance(500);
+    expect(sent).toHaveLength(3);
+    expect(log).toEqual(["start 1000"]);
+
+    await advance(1000);
+    expect(sent).toHaveLength(4);
+    expect(log).toEqual([
+      "start 1000",
+      "start 900",
+      "resumeAt settled",
+      "resumed 500",
+    ]);
+    expect(given).toHaveLength(1);
+    expect(inMemory()).toEqual({ sessionId: id });
+  });
+
+  it("lets a new spin win over quiet looking, even with a late look answer", async () => {
+    keep(asked);
+    let resolveLook: ((value: unknown) => void) | undefined;
+    const lookAnswer = {
+      ...session({
+        balance: "500",
+        ...lastRound(settled, "request-1", "500"),
+      }),
+    };
+    const { begin, advance, spin, add, sent, log } = open(
+      session(),
+      session(),
+      () =>
+        new Promise((resolve) => {
+          resolveLook = resolve;
+        }),
+    );
+    await begin();
+    await advance(250);
+    await advance(500);
+    expect(sent).toHaveLength(3);
+
+    // Player presses Spin while the 3rd look is in flight; new spin settles at 800.
+    add({ outcome: "settled", balance: "800", round });
+    await spin("200");
+    expect(inMemory()).toEqual({ sessionId: id });
+    expect(log).toContain("present settled");
+
+    // Late answer from the old look arrives after the new spin settled: ignored.
+    resolveLook?.(lookAnswer);
+    await settle();
+    await advance(10_000);
+    expect(sent.map(({ path }) => path)).toEqual([
+      "/api/session",
+      "/api/session",
+      "/api/session",
+      "/api/spin",
+    ]);
+    expect(log).not.toContain("start 500");
+    expect(log).not.toContain("resumeAt settled");
+    expect(inMemory()).toEqual({ sessionId: id });
+  });
+
+  it("lets a new spin win when a late look answer arrives before the new spin settles", async () => {
+    keep(asked);
+    let resolveLook: ((value: unknown) => void) | undefined;
+    let resolveSpin: ((value: unknown) => void) | undefined;
+    const { begin, advance, running, sent, log } = open(
+      session(),
+      session(),
+      () =>
+        new Promise((resolve) => {
+          resolveLook = resolve;
+        }),
+      (_path, message) =>
+        new Promise((resolve) => {
+          const req = message as { requestId: string; bet: string };
+          resolveSpin = (ans) =>
+            resolve({
+              requestId: req.requestId,
+              bet: req.bet,
+              ...(ans as object),
+            });
+        }),
+    );
+    await begin();
+    await advance(250);
+    await advance(500);
+
+    const spinDone = running.call("requestRound", { bet: "200" });
+    await settle();
+    const newAsked = inMemory()["asked"];
+    expect(newAsked).toBeDefined();
+
+    // Late look answer arrives while new spin is still pending: must not erase new asked or overwrite.
+    resolveLook?.(
+      session({
+        balance: "500",
+        ...lastRound(settled, "request-1", "500"),
+      }),
+    );
+    await settle();
+    expect(inMemory()["asked"]).toEqual(newAsked);
+    expect(log).not.toContain("start 500");
+
+    resolveSpin?.({ outcome: "settled", balance: "800", round });
+    await spinDone;
+    expect(sent.map(({ path }) => path)).toEqual([
+      "/api/session",
+      "/api/session",
+      "/api/session",
+      "/api/spin",
+    ]);
+    expect(log).toContain("present settled");
+    expect(inMemory()).toEqual({ sessionId: id });
+  });
+
+  it("stops quiet looking on stop()", async () => {
+    keep(asked);
+    const { begin, advance, stop, sent, log } = open(session(), session());
+    await begin();
+    await advance(250);
+    expect(log).toEqual(["start 1000"]);
+    stop();
+    await advance(20_000);
+    expect(sent).toHaveLength(2);
+    expect(log).toEqual(["start 1000"]);
+    expect(inMemory()).toEqual({ sessionId: id, asked });
   });
 
   it("finds a spin that reached the server just after the page did", async () => {
