@@ -82,6 +82,7 @@ A system has a folder in `engine/core/src/systems` with its contract and its sta
 - What crosses between the apps is plain JSON with a schema (25h).
 - Show nothing with a meaning in the game that the math did not record (25i).
 - Nothing is celebrated that is not won: read `settled.celebrates` before showing any celebration (win sounds, count-up, non-plain boxes, dark sheet, clips, pose, or special-win sign), so a round paying its bet or less is shown plainly.
+- Timed look changes (`stage.setLook` with `ms`) count the new look from the start of the change, reuse loaded pictures without allocating or leaving a second picture behind, and snap silently to the target look on skip, jump, or reload. Soft post-round look and sign way-outs run without blocking and are not cut by the next spin, and rounds without a special win start no look change or sign fade.
 - Wallet calls carry ids that are safe to repeat. Records are only added (25j).
 - Trying again belongs in the module that calls out. Its trigger finishes when there is an answer, so an orchestration needs no loop for it.
 - A module waits with the clock system, never with a timer of the platform, so that tests control time.

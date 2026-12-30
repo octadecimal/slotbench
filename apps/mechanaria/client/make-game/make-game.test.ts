@@ -29,6 +29,10 @@ import { createModel } from "mechanaria-engine-core/model";
 import { stepsOf } from "mechanaria-engine-core/orchestration";
 import { createStandInClock } from "mechanaria-engine-core/systems/clock";
 import {
+  audio,
+  createStandInAudio,
+} from "mechanaria-engine-core/systems/frontend/audio";
+import {
   createStandInStage,
   stage,
 } from "mechanaria-engine-core/systems/frontend/stage";
@@ -1454,26 +1458,39 @@ it("announces an accepted feature but ignores a lower award", async () => {
   );
   const clock = createStandInClock();
   const table = createStandInStage(clock.system, {});
+  const sound = createStandInAudio(clock.system, game.sounds);
   const scope = {
     orchestrations: game.frontend.orchestrations,
-    targets: { stage: { offer: stage.descriptor, running: table.running } },
+    targets: {
+      stage: { offer: stage.descriptor, running: table.running },
+      audio: { offer: audio.descriptor, running: sound.running },
+    },
   };
-  const first = (disposition: string) =>
-    stepsOf(
-      "announceFeature",
-      scope,
-      createModel({ "settled.celebrates": { type: "boolean", start: true } }),
-      {
-        event: {
-          payload: { candidates: [{ ruleId: "feature", disposition }] },
-        },
+  const steps = (disposition: string) => {
+    const model = createModel({
+      "settled.celebrates": { type: "boolean", start: true },
+      "specialWin.pending": { type: "boolean", start: false },
+      "specialWin.active": { type: "boolean", start: false },
+    });
+    const out: unknown[] = [];
+    for (const step of stepsOf("announceFeature", scope, model, {
+      event: {
+        payload: { candidates: [{ ruleId: "feature", disposition }] },
       },
-    ).next();
-  expect(first("accepted").value).toMatchObject({
-    do: "call",
-    trigger: "show",
-  });
-  expect(first("lower-award").done).toBe(true);
+    })) {
+      out.push(step);
+    }
+    return out;
+  };
+  const accepted = steps("accepted");
+  expect(accepted).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ do: "call", trigger: "show" }),
+      expect.objectContaining({ do: "call", trigger: "fade" }),
+      expect.objectContaining({ do: "call", trigger: "setLook" }),
+    ]),
+  );
+  expect(steps("lower-award")).toEqual([]);
 });
 
 it("retries a busy rename when installing the new folder", async () => {

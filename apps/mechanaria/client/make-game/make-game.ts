@@ -968,11 +968,16 @@ async function writeGame(
     trigger,
     with: { element: { value: { scene: sceneId, element } } },
   });
-  const switchLook = (look?: string) => ({
+  const switchLook = (look?: string, ms?: number, wait = true) => ({
     block: "call",
     target: "stage",
     trigger: "setLook",
-    with: { scene: { value: sceneId }, ...(look && { look: { value: look } }) },
+    ...(wait ? {} : { wait: false }),
+    with: {
+      scene: { value: sceneId },
+      ...(look && { look: { value: look } }),
+      ...(ms === undefined ? {} : { ms: { value: ms } }),
+    },
   });
   const secondLook = scene.looks?.[0]?.id;
   const fade = (element: string, to: number, ms?: number, wait = true) => ({
@@ -1086,7 +1091,10 @@ async function writeGame(
     },
     frontend: {
       ...pocketGame.frontend,
-      fields: { "specialWin.pending": { type: "boolean", start: false } },
+      fields: {
+        "specialWin.pending": { type: "boolean", start: false },
+        "specialWin.active": { type: "boolean", start: false },
+      },
       children: {
         ...pocketGame.frontend.children,
         winPresentation: {
@@ -1163,13 +1171,19 @@ async function writeGame(
                         right: { value: "accepted" },
                       },
                       then: [
-                        call("show", feature),
-                        ...(secondLook ? [switchLook(secondLook)] : []),
                         {
                           block: "set",
                           field: "specialWin.pending",
                           to: { value: true },
                         },
+                        {
+                          block: "set",
+                          field: "specialWin.active",
+                          to: { value: true },
+                        },
+                        fade(feature, 0),
+                        call("show", feature),
+                        fade(feature, 1, winRules.specialSignFadeMs, false),
                         {
                           block: "call",
                           target: "audio",
@@ -1177,6 +1191,14 @@ async function writeGame(
                           wait: false,
                           with: { sound: { value: feature } },
                         },
+                        ...(secondLook
+                          ? [switchLook(secondLook, winRules.specialLookMs)]
+                          : [
+                              {
+                                block: "wait-for-time",
+                                ms: winRules.specialLookMs,
+                              },
+                            ]),
                       ],
                     },
                   ],
@@ -1211,7 +1233,52 @@ async function writeGame(
           title: "Take the announcement away",
           on: { round: "round-completed" },
           phase: "after",
-          do: [call("hide", feature), ...(secondLook ? [switchLook()] : [])],
+          do: [
+            {
+              block: "if",
+              condition: {
+                left: { from: "specialWin.active" },
+                is: "equal",
+                right: { value: true },
+              },
+              then: [
+                {
+                  block: "set",
+                  field: "specialWin.active",
+                  to: { value: false },
+                },
+                fade(feature, 0, winRules.specialSignFadeMs, false),
+                ...(secondLook
+                  ? [switchLook(undefined, winRules.specialLookMs, false)]
+                  : []),
+              ],
+            },
+          ],
+        },
+        hideFeature: {
+          title: "Hide the announcement after it fades out",
+          on: { target: "stage", event: "faded" },
+          do: [
+            {
+              block: "if",
+              condition: {
+                left: { from: "event.element" },
+                is: "equal",
+                right: { value: { scene: sceneId, element: feature } },
+              },
+              then: [
+                {
+                  block: "if",
+                  condition: {
+                    left: { from: "specialWin.active" },
+                    is: "equal",
+                    right: { value: false },
+                  },
+                  then: [call("hide", feature)],
+                },
+              ],
+            },
+          ],
         },
       },
     },

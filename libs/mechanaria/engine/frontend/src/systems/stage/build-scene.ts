@@ -10,7 +10,7 @@ import {
   Rectangle,
   RenderLayer,
   Sprite,
-  type Texture,
+  Texture,
 } from "pixi.js";
 import {
   restBoxes,
@@ -29,6 +29,32 @@ import {
 
 const pixiMatrix = ({ a, b, c, d, tx, ty }: Matrix) =>
   new PixiMatrix(a, b, c, d, tx, ty);
+
+const sameMatrix = (a: PixiMatrix, b: PixiMatrix) =>
+  a.a === b.a &&
+  a.b === b.b &&
+  a.c === b.c &&
+  a.d === b.d &&
+  a.tx === b.tx &&
+  a.ty === b.ty;
+
+const smoothstep = (u: number) => u * u * (3 - 2 * u);
+
+function lerpHexTint(from: string, to: string, t: number): number {
+  const a = Number.parseInt(from.slice(1), 16);
+  const b = Number.parseInt(to.slice(1), 16);
+  const r = Math.round(
+    ((a >> 16) & 255) + (((b >> 16) & 255) - ((a >> 16) & 255)) * t,
+  );
+  const g = Math.round(
+    ((a >> 8) & 255) + (((b >> 8) & 255) - ((a >> 8) & 255)) * t,
+  );
+  const bl = Math.round((a & 255) + ((b & 255) - (a & 255)) * t);
+  return (r << 16) | (g << 8) | bl;
+}
+
+/** First two thirds fade the new picture in; last third fades the old one out below it. */
+const lookFadeSplit = 2 / 3;
 
 function invertible(m: Matrix) {
   const det = m.a * m.d - m.b * m.c;
@@ -173,7 +199,25 @@ export function buildScene(
     ]),
   );
   let look = normal;
+  type PreparedLook = typeof normal;
+  type ArtPicture =
+    PreparedLook["landscape"] extends Map<string, infer V> ? V : never;
+  interface LookTransition {
+    readonly base: PreparedLook;
+    readonly top: PreparedLook;
+    readonly startU: number;
+    readonly endU: number;
+    u: number;
+    readonly legStart: number;
+    readonly split?: number;
+    readonly nextTarget?: PreparedLook;
+    diffIds: readonly string[];
+    readonly touchedIds: Set<string>;
+  }
+  let lookTransition: LookTransition | undefined;
+  let instantLookIds: ReadonlySet<string> = new Set();
   const art = new Map<string, Sprite>();
+  const blendArt = new Map<string, Sprite>();
   const symbolLooks = () => look.symbols;
   const elements = new Map<string, DrawnElement>();
   const symbolSlots = new Map<string, SymbolCellSlot>();
@@ -451,14 +495,156 @@ export function buildScene(
     front.visible = true;
     front.setFromMatrix(pixiMatrix(node.world).invert());
   };
+  const detachBlend = (id: string) => {
+    const overlay = blendArt.get(id);
+    if (!overlay) return;
+    overlay.removeFromParent();
+    overlay.texture = Texture.EMPTY;
+  };
+  const applySpritePicture = (
+    id: string,
+    sprite: Sprite,
+    picture: ArtPicture | undefined,
+  ) => {
+    detachBlend(id);
+    sprite.visible = picture !== undefined;
+    sprite.alpha = 1;
+    if (!picture) return;
+    sprite.texture = picture.texture;
+    sprite.tint = picture.tint;
+    sprite.setFromMatrix(picture.matrix);
+  };
+  const pictureDiffers = (
+    a: ArtPicture | undefined,
+    b: ArtPicture | undefined,
+  ) => {
+    if (!a && !b) return false;
+    if (!a || !b) return true;
+    return (
+      a.texture !== b.texture ||
+      a.tint !== b.tint ||
+      !sameMatrix(a.matrix, b.matrix)
+    );
+  };
+  const computeDiffIds = (
+    base: PreparedLook,
+    top: PreparedLook,
+    layout: LayoutName,
+  ): string[] => {
+    const ids: string[] = [];
+    for (const id of art.keys()) {
+      if (instantLookIds.has(id)) continue;
+      if (pictureDiffers(base[layout].get(id), top[layout].get(id))) {
+        ids.push(id);
+      }
+    }
+    return ids;
+  };
+  const clearTransition = () => {
+    if (!lookTransition) return false;
+    lookTransition = undefined;
+    for (const id of blendArt.keys()) detachBlend(id);
+    return true;
+  };
+  const applyTransition = (layout: LayoutName) => {
+    const active = lookTransition;
+    if (!active) return;
+    const u = Math.min(1, Math.max(0, active.u));
+    const topAlpha = u >= lookFadeSplit ? 1 : smoothstep(u / lookFadeSplit);
+    const baseAlpha =
+      u <= lookFadeSplit
+        ? 1
+        : 1 - smoothstep((u - lookFadeSplit) / (1 - lookFadeSplit));
+    const tintShare = smoothstep(u);
+
+    for (const id of active.diffIds) {
+      const sprite = art.get(id);
+      if (!sprite) continue;
+      const basePic = active.base[layout].get(id);
+      const topPic = active.top[layout].get(id);
+      if (!basePic && !topPic) {
+        sprite.visible = false;
+        sprite.alpha = 1;
+        detachBlend(id);
+        continue;
+      }
+      if (basePic && !topPic) {
+        sprite.texture = basePic.texture;
+        sprite.tint = basePic.tint;
+        sprite.setFromMatrix(basePic.matrix);
+        sprite.alpha = 1 - tintShare;
+        sprite.visible = sprite.alpha > 0;
+        detachBlend(id);
+        continue;
+      }
+      if (!basePic && topPic) {
+        sprite.texture = topPic.texture;
+        sprite.tint = topPic.tint;
+        sprite.setFromMatrix(topPic.matrix);
+        sprite.alpha = tintShare;
+        sprite.visible = sprite.alpha > 0;
+        detachBlend(id);
+        continue;
+      }
+      if (
+        basePic!.texture === topPic!.texture &&
+        sameMatrix(basePic!.matrix, topPic!.matrix)
+      ) {
+        sprite.texture = basePic!.texture;
+        sprite.setFromMatrix(basePic!.matrix);
+        sprite.alpha = 1;
+        sprite.visible = true;
+        sprite.tint =
+          basePic!.tint === topPic!.tint
+            ? basePic!.tint
+            : lerpHexTint(basePic!.tint, topPic!.tint, tintShare);
+        detachBlend(id);
+        continue;
+      }
+      sprite.texture = basePic!.texture;
+      sprite.tint = basePic!.tint;
+      sprite.setFromMatrix(basePic!.matrix);
+      sprite.alpha = baseAlpha;
+      sprite.visible = baseAlpha > 0;
+      if (topAlpha <= 0) {
+        detachBlend(id);
+        continue;
+      }
+      let overlay = blendArt.get(id);
+      if (!overlay) {
+        overlay = new Sprite();
+        blendArt.set(id, overlay);
+      }
+      const parent = sprite.parent;
+      if (parent) {
+        const at = parent.getChildIndex(sprite) + 1;
+        if (overlay.parent !== parent) {
+          parent.addChildAt(overlay, at);
+        } else if (parent.getChildIndex(overlay) !== at) {
+          parent.setChildIndex(overlay, at);
+        }
+      }
+      overlay.texture = topPic!.texture;
+      overlay.tint = topPic!.tint;
+      overlay.setFromMatrix(topPic!.matrix);
+      overlay.alpha = topAlpha;
+      overlay.visible = true;
+      overlay.renderable = sprite.renderable;
+    }
+  };
   const applyLook = (layout: LayoutName) => {
     for (const [id, sprite] of art) {
-      const picture = look[layout].get(id);
-      sprite.visible = picture !== undefined;
-      if (!picture) continue;
-      sprite.texture = picture.texture;
-      sprite.tint = picture.tint;
-      sprite.setFromMatrix(picture.matrix);
+      applySpritePicture(id, sprite, look[layout].get(id));
+    }
+    if (lookTransition) {
+      const nextDiff = computeDiffIds(
+        lookTransition.base,
+        lookTransition.top,
+        layout,
+      );
+      lookTransition.diffIds = nextDiff;
+      for (const id of nextDiff) lookTransition.touchedIds.add(id);
+      applyTransition(layout);
     }
   };
   let current: LayoutName | undefined;
@@ -481,12 +667,197 @@ export function buildScene(
     turn,
     setLook(id: string | undefined) {
       const next = id === undefined ? normal : looks.get(id);
-      if (!next || next === look) return;
+      if (!next) return;
+      const wasTransitioning = clearTransition();
+      if (next === look && !wasTransitioning) return;
       look = next;
       lookId = id;
       applyLook(current!);
       for (const part of elements.values()) part.lookChanged();
       changed();
+    },
+    setInstantLookIds(ids: ReadonlySet<string>) {
+      instantLookIds = ids;
+    },
+    startLook(id: string | undefined) {
+      const target = id === undefined ? normal : looks.get(id);
+      if (!target) return;
+      const layout = current!;
+      const prevLook = look;
+      look = target;
+      lookId = id;
+
+      // Motion-driven pieces and their followers take their new picture, place, and tint at once.
+      for (const artId of instantLookIds) {
+        const sprite = art.get(artId);
+        if (sprite) applySpritePicture(artId, sprite, look[layout].get(artId));
+      }
+
+      if (lookTransition) {
+        const { base, top, u, diffIds, touchedIds } = lookTransition;
+        if (target === base) {
+          lookTransition = {
+            base,
+            top,
+            startU: u,
+            endU: 0,
+            u,
+            legStart: 0,
+            diffIds,
+            touchedIds,
+          };
+        } else if (target === top) {
+          lookTransition = {
+            base,
+            top,
+            startU: u,
+            endU: 1,
+            u,
+            legStart: 0,
+            diffIds,
+            touchedIds,
+          };
+        } else {
+          // Third (or fourth) look mid-change: finish to the nearer end first, then ease to target.
+          const nearEndU = u < 0.5 ? 0 : 1;
+          const remaining = nearEndU === 0 ? u : 1 - u;
+          if (remaining <= 0) {
+            const mid = nearEndU === 0 ? base : top;
+            for (const artId of diffIds) {
+              const sprite = art.get(artId);
+              if (sprite)
+                applySpritePicture(artId, sprite, mid[layout].get(artId));
+            }
+            const nextDiff = computeDiffIds(mid, target, layout);
+            for (const artId of nextDiff) touchedIds.add(artId);
+            lookTransition = {
+              base: mid,
+              top: target,
+              startU: 0,
+              endU: 1,
+              u: 0,
+              legStart: 0,
+              diffIds: nextDiff,
+              touchedIds,
+            };
+          } else {
+            const split = remaining / (remaining + 1);
+            lookTransition = {
+              base,
+              top,
+              startU: u,
+              endU: nearEndU,
+              u,
+              legStart: 0,
+              split,
+              nextTarget: target,
+              diffIds,
+              touchedIds,
+            };
+          }
+        }
+      } else if (target !== prevLook) {
+        const diffIds = computeDiffIds(prevLook, target, layout);
+        if (diffIds.length > 0) {
+          lookTransition = {
+            base: prevLook,
+            top: target,
+            startU: 0,
+            endU: 1,
+            u: 0,
+            legStart: 0,
+            diffIds,
+            touchedIds: new Set(diffIds),
+          };
+        }
+      }
+      if (lookTransition) applyTransition(layout);
+      for (const part of elements.values()) part.lookChanged();
+      changed();
+    },
+    stepLook(progress: number) {
+      if (!lookTransition) return;
+      const layout = current!;
+      if (progress >= 1) {
+        const touched = lookTransition.touchedIds;
+        clearTransition();
+        for (const id of touched) {
+          const sprite = art.get(id);
+          if (sprite) applySpritePicture(id, sprite, look[layout].get(id));
+        }
+        changed();
+        return;
+      }
+      if (
+        lookTransition.split !== undefined &&
+        lookTransition.nextTarget !== undefined
+      ) {
+        if (progress < lookTransition.split) {
+          const legProgress = progress / lookTransition.split;
+          lookTransition.u =
+            lookTransition.startU +
+            (lookTransition.endU - lookTransition.startU) * legProgress;
+        } else {
+          const mid =
+            lookTransition.endU === 0
+              ? lookTransition.base
+              : lookTransition.top;
+          for (const id of lookTransition.diffIds) {
+            const sprite = art.get(id);
+            if (sprite) applySpritePicture(id, sprite, mid[layout].get(id));
+          }
+          const nextDiff = computeDiffIds(
+            mid,
+            lookTransition.nextTarget,
+            layout,
+          );
+          for (const id of nextDiff) lookTransition.touchedIds.add(id);
+          const legStart = lookTransition.split;
+          const leg2Span = 1 - legStart;
+          const leg2Progress =
+            leg2Span > 0
+              ? Math.min(1, Math.max(0, (progress - legStart) / leg2Span))
+              : 1;
+          lookTransition = {
+            base: mid,
+            top: lookTransition.nextTarget,
+            startU: 0,
+            endU: 1,
+            u: leg2Progress,
+            legStart,
+            diffIds: nextDiff,
+            touchedIds: lookTransition.touchedIds,
+          };
+        }
+      } else {
+        const span = 1 - lookTransition.legStart;
+        const legProgress =
+          span > 0
+            ? Math.min(
+                1,
+                Math.max(0, (progress - lookTransition.legStart) / span),
+              )
+            : 1;
+        lookTransition.u =
+          lookTransition.startU +
+          (lookTransition.endU - lookTransition.startU) * legProgress;
+      }
+      applyTransition(layout);
+      changed();
+    },
+    activeBlendIds(): string[] {
+      const ids: string[] = [];
+      for (const [id, sprite] of blendArt) {
+        if (sprite.parent !== null) ids.push(id);
+      }
+      return ids;
+    },
+    dispose() {
+      clearTransition();
+      for (const sprite of blendArt.values()) {
+        if (!sprite.destroyed) sprite.destroy();
+      }
+      blendArt.clear();
     },
     /** Restores an artwork sprite's local transform to its current look/layout rest matrix. */
     resetArtTransform(id: string) {
