@@ -36,16 +36,21 @@ export async function loadTextures(scenes: readonly Scene[], assets: Assets) {
   // Several images may be one file.
   const decoded = new Map<Uint8Array, { texture: Texture; empty: boolean }>();
   const reelMasks = new Map<string, CroppedMask>();
+  let closed = false;
   const close = () => {
+    if (closed) return;
+    closed = true;
     for (const { texture } of decoded.values()) {
       const image = texture.source.resource as ImageBitmap;
       texture.destroy(true);
       // Pixi does not close it.
       image.close();
     }
+    decoded.clear();
     for (const mask of reelMasks.values()) {
       mask.texture.destroy(true);
     }
+    reelMasks.clear();
   };
   const textures = new Map<string, Texture>();
   const emptyImages = new Set<string>();
@@ -80,11 +85,13 @@ export async function loadTextures(scenes: readonly Scene[], assets: Assets) {
 
   /**
    * Loads and decodes optional animation-only pictures for one scene. If any fails to
-   * fetch or decode, newly created bitmaps are closed before rethrowing.
+   * fetch or decode, or if the preload is cancelled/closed before completion, newly
+   * created bitmaps are closed cleanly.
    */
   const decodeExtra = async (
     ids: Iterable<string>,
     fetchImage: (id: string) => Promise<Uint8Array<ArrayBuffer>>,
+    isCancelled: () => boolean = () => false,
   ) => {
     const addedDecoded = new Map<
       Uint8Array,
@@ -94,10 +101,27 @@ export async function loadTextures(scenes: readonly Scene[], assets: Assets) {
       string,
       { texture: Texture; empty: boolean }
     >();
+    const disposeAdded = () => {
+      for (const { texture } of addedDecoded.values()) {
+        const image = texture.source.resource as ImageBitmap;
+        texture.destroy(true);
+        image.close();
+      }
+      addedDecoded.clear();
+      addedTextures.clear();
+    };
     try {
       for (const id of ids) {
+        if (closed || isCancelled()) {
+          disposeAdded();
+          return;
+        }
         if (textures.has(id) || addedTextures.has(id)) continue;
         const bytes = await fetchImage(id);
+        if (closed || isCancelled()) {
+          disposeAdded();
+          return;
+        }
         let entry = decoded.get(bytes) ?? addedDecoded.get(bytes);
         if (!entry) {
           try {
@@ -112,17 +136,17 @@ export async function loadTextures(scenes: readonly Scene[], assets: Assets) {
         }
         addedTextures.set(id, entry);
       }
+      if (closed || isCancelled()) {
+        disposeAdded();
+        return;
+      }
       for (const [bytes, entry] of addedDecoded) decoded.set(bytes, entry);
       for (const [id, entry] of addedTextures) {
         textures.set(id, entry.texture);
         if (entry.empty) emptyImages.add(id);
       }
     } catch (error) {
-      for (const { texture } of addedDecoded.values()) {
-        const image = texture.source.resource as ImageBitmap;
-        texture.destroy(true);
-        image.close();
-      }
+      disposeAdded();
       throw error;
     }
   };

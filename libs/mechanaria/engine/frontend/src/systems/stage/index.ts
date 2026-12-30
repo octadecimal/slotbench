@@ -28,7 +28,11 @@ import { buildScene } from "./build-scene.ts";
 import { BoxLayer } from "./draw-boxes.ts";
 import type { CanvasCorners, DrawnPartGpuHooks } from "./drawn-part.ts";
 import type { StageMotion } from "./motion.ts";
-import { runPreloadStep, runSyncPreloadStep } from "./preload.ts";
+import {
+  preloadOptionalResource,
+  runPreloadStep,
+  runSyncPreloadStep,
+} from "./preload.ts";
 import {
   computeResolution,
   createSharpnessController,
@@ -455,32 +459,32 @@ async function openStage(
       ]);
       const ok = await runPreloadStep(
         `Animation disabled for scene "${id}"`,
-        async () => {
-          await decodeExtra(extraIds, fetchOptional);
-          return true;
-        },
-        { timeoutMs: preloadTimeoutMs },
-      );
-      if (ok) motionScenes[id] = scene;
-    }
-    if (Object.keys(motionScenes).length > 0) {
-      const loadedMotion = await runPreloadStep(
-        "Animation disabled",
-        async () => {
-          const { createStageMotion } = await import("./motion.ts");
-          return createStageMotion(motionScenes, built, textures, changed, () =>
-            clock.now(),
+        async (signal) => {
+          await decodeExtra(
+            extraIds,
+            fetchOptional,
+            () => signal.cancelled || stopped,
           );
+          return !signal.cancelled && !stopped;
         },
         { timeoutMs: preloadTimeoutMs },
       );
+      if (ok && !stopped) motionScenes[id] = scene;
+    }
+    if (Object.keys(motionScenes).length > 0 && !stopped) {
+      const loadedMotion = await preloadOptionalResource({
+        label: "Animation disabled",
+        load: () => import("./motion.ts"),
+        create: ({ createStageMotion }) =>
+          createStageMotion(motionScenes, built, textures, changed, () =>
+            clock.now(),
+          ),
+        isStopped: () => stopped,
+        timeoutMs: preloadTimeoutMs,
+      });
       if (loadedMotion) {
-        if (stopped) {
-          loadedMotion.destroy();
-        } else {
-          stageMotion = loadedMotion;
-          taken.push(() => stageMotion?.destroy());
-        }
+        stageMotion = loadedMotion;
+        taken.push(() => stageMotion?.destroy());
       }
     }
   }
