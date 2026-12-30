@@ -545,6 +545,21 @@ test('Keep current scene exits in one click after failed split apply and does no
     await button(page, 'Keep current scene').click();
     await expect(page.locator('.split-boards')).toHaveCount(0);
     await expect(button(page, 'Cancel apply')).toHaveCount(0);
+    await expect(page.locator('.workbench-bar .app-status')).toHaveText('Saved');
+
+    // Unrelated failed work (offline Lock Foreground) must not be abandoned when exiting Compare splits via Keep current scene.
+    await page.route('**/scene/commands', route => route.abort('failed'));
+    await button(page, 'Lock Foreground').click();
+    await expect(page.locator('.workbench-bar .app-status')).toHaveText('Offline · unsaved');
+
+    await button(page, 'Compare splits').click();
+    await expect(page.locator('.split-boards')).toBeVisible();
+    await button(page, 'Keep current scene').click();
+    await expect(page.locator('.split-boards')).toHaveCount(0);
+    await expect(page.locator('.workbench-bar .app-status')).toHaveText('Offline · unsaved');
+    await page.unroute('**/scene/commands');
+    await button(page, 'Retry').click();
+    await expect(page.locator('.workbench-bar .app-status')).toHaveText('Saved');
   } finally {
     await page.close();
     await stack.close();

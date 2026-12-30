@@ -995,6 +995,44 @@ test('session recovery keeps other unsaved directions when reopening an unsubmit
   expect(row.concepts.current!.frozen.approval.grid.opening.x).toBe(64);
 });
 
+test('session recovery protects recoverable alternate-direction edits across approval until saved', async ({ page }) => {
+  await create(page, 'directions-dirty');
+  await button(page, 'Explore variations').click();
+  await button(page, 'Concept 2').click();
+  await button(page, 'Edit').click();
+  await page.getByRole('spinbutton', { name: 'X', exact: true }).fill('64');
+  await button(page, 'Concept 1').click();
+  await confirmBuild(page);
+  await expect(button(page, 'Edit plan')).toBeVisible();
+
+  const dirtyUnload = await page.evaluate(() => {
+    const ev = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(ev);
+    return ev.defaultPrevented;
+  });
+  expect(dirtyUnload).toBe(true);
+
+  let prompted = false;
+  page.once('dialog', async dialog => {
+    prompted = true;
+    await dialog.dismiss();
+  });
+  await button(page, 'Sign out').click();
+  expect(prompted).toBe(true);
+
+  await button(page, 'Edit plan').click();
+  await button(page, 'Concept 2').click();
+  await confirmBuild(page);
+  await expect(button(page, 'Edit plan')).toBeVisible();
+
+  const cleanUnload = await page.evaluate(() => {
+    const ev = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(ev);
+    return ev.defaultPrevented;
+  });
+  expect(cleanUnload).toBe(false);
+});
+
 test('session recovery keeps an unfinished grid value on a same-direction conflict', async ({ page }) => {
   const row = await create(page, 'typing');
   await button(page, 'Edit').click();

@@ -1707,6 +1707,7 @@ test('cancelling an offline candidate apply ignores a delayed 409 lock override 
 
     let applyPosts = 0;
     const lockReply = Promise.withResolvers<void>();
+    const lockFulfilled = Promise.withResolvers<void>();
     await page.route('**/candidates/apply', async route => {
       applyPosts++;
       if (applyPosts === 1) {
@@ -1718,7 +1719,8 @@ test('cancelling an offline candidate apply ignores a delayed 409 lock override 
         status: 409,
         contentType: 'application/json',
         body: JSON.stringify({ code: 'locked', confirmation: 'override-token' }),
-      });
+      }).catch(() => {});
+      lockFulfilled.resolve();
     });
 
     let confirmCount = 0;
@@ -1729,13 +1731,17 @@ test('cancelling an offline candidate apply ignores a delayed 409 lock override 
 
     await button(page, 'Apply candidate').click();
     await expect(button(page, 'Cancel apply')).toBeVisible();
-    // Trigger retry so the 2nd POST is in flight, then cancel before the delayed 409 arrives.
+    // Trigger retry so the 2nd POST is in flight, force offline while pending, and cancel before timeout.
     await button(page, 'Retry').click();
     await expect.poll(() => applyPosts).toBe(2);
+    await page.evaluate(() => window.dispatchEvent(new Event('offline')));
+    await expect(button(page, 'Cancel apply')).toBeVisible();
     await button(page, 'Cancel apply').click();
+    await expect(button(page, 'Cancel apply')).toHaveCount(0);
 
     lockReply.resolve();
-    await page.waitForTimeout(150);
+    await lockFulfilled.promise;
+    await expect(page.locator('.workbench-bar .app-status')).toHaveText('Saved');
     expect(confirmCount).toBe(0);
     expect(applyPosts).toBe(2);
   });
