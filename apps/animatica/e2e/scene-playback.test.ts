@@ -2561,3 +2561,37 @@ test("figure blinks with a named picture in both faces, and a broken named pictu
   expect(guardianDiffPixels).toBe(0);
   expect(restDiffPixels).toBeGreaterThan(200);
 });
+
+test("Item M: stage labels re-layout after a late web font arrives so tags stay inside the scene", async ({
+  page,
+}) => {
+  const bundle = loadSampleBundle();
+  const longScene = structuredClone(bundle.scene);
+  const lanternEl = longScene.hierarchy.elements.find(
+    (e) => e.id === "lantern",
+  );
+  if (lanternEl) {
+    lanternEl.name =
+      "Extremely Long Ornamental Hanging Brass Meadow Lantern With Seven Enchanted Glass Panes";
+  }
+  const foxEl = longScene.hierarchy.elements.find((e) => e.id === "guardian");
+  if (foxEl) {
+    foxEl.name =
+      "Pip the Exceptionally Adventurous Starlight Meadow Fox Guardian";
+  }
+  await mountMockStore(page, {
+    ...bundle,
+    scene: longScene,
+    title: "Starlight Meadow",
+  });
+  await page.route(/\.woff2/, async (route) => {
+    await new Promise((r) => setTimeout(r, 700));
+    await route.continue();
+  });
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+  await page.waitForSelector(".stage-canvas canvas");
+  await page.evaluate(() => document.fonts.ready);
+  await assertNoTagOverlapAndInBounds(page);
+});
