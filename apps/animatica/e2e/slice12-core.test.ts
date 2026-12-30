@@ -310,4 +310,50 @@ test.describe("Studio Slice 12 core sequence flow", () => {
       beforeStart,
     );
   });
+
+  test("Item G: block inheriting game placement shows Where the game picks, displays the note, and lets Reel 1 row 1 be chosen on the first try", async ({
+    page,
+  }) => {
+    await mountSampleStore(page);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
+
+    await page.locator(".rail-row", { hasText: "The scene" }).click();
+    await page.locator(".clip", { hasText: "big win" }).click();
+    await expect(page.locator(".seq-strip .ruler")).toBeVisible();
+
+    await page.getByRole("button", { name: "Add clip" }).click();
+    const addDialog = page.getByRole("dialog", { name: "Add a clip" });
+    await expect(addDialog).toBeVisible();
+    await addDialog.getByRole("button", { name: /sheen/i }).click();
+    await expect(addDialog).toBeHidden();
+
+    await page
+      .getByRole("button", { name: "Open to adjust the clip itself" })
+      .click();
+    await expect(page.locator("#where")).toBeVisible();
+    await page.locator("#where").selectOption("game");
+    await page.getByRole("button", { name: /Back to big win/i }).click();
+
+    const bpl = page.locator("#bpl");
+    await expect(bpl).toHaveValue("game");
+    await expect(
+      page.getByText(/The game has to say where, or the whole sequence/),
+    ).toBeVisible();
+
+    // Selecting "game" again makes no Undo step (Undo still undoes the previous #where change)
+    await bpl.selectOption("game");
+    await expect(bpl).toHaveValue("game");
+
+    // Selecting "Reel 1, row 1" ("0.0") works on the first try and creates 1 Undo step
+    await bpl.selectOption("0.0");
+    await expect(bpl).toHaveValue("0.0");
+    await expect(
+      page.getByText(/The game has to say where, or the whole sequence/),
+    ).toBeHidden();
+
+    await page.keyboard.press("Control+z");
+    await expect(bpl).toHaveValue("game");
+  });
 });
