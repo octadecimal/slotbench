@@ -1,6 +1,5 @@
 import { Container, Matrix, Sprite, Texture, type RenderLayer } from "pixi.js";
 import type { MovementMoment } from "../moment.js";
-import type { Rig } from "../rig.js";
 
 export type GlowEntry = {
   texture: Texture;
@@ -107,7 +106,7 @@ export function glowDrawing() {
 }
 
 export function fitRigTransform(
-  rig: Rig,
+  rest: MovementMoment | undefined,
   moment: MovementMoment,
   out: Matrix,
 ): Matrix {
@@ -119,13 +118,13 @@ export function fitRigTransform(
     r2 = 0,
     dot = 0,
     cross = 0;
-  for (let i = 0; i < rig.parts.length; i++) {
-    const rest = rig.parts[i]!.mesh.vertices;
-    const pts = moment.parts[i]?.points;
-    if (pts?.length !== rest.length) continue;
-    for (let j = 0; j < rest.length; j++) {
-      const rx = rest[j]![0],
-        ry = rest[j]![1],
+  for (let i = 0; i < moment.parts.length; i++) {
+    const pts = moment.parts[i]!.points;
+    const base = rest?.parts[i]?.points;
+    if (base?.length !== pts.length) continue;
+    for (let j = 0; j < base.length; j++) {
+      const rx = base[j]![0],
+        ry = base[j]![1],
         px = pts[j]![0],
         py = pts[j]![1];
       sx0 += rx;
@@ -138,7 +137,8 @@ export function fitRigTransform(
       n++;
     }
   }
-  if (!n) return out.identity();
+  // Without points every sum is 0, which gives identity below.
+  n ||= 1;
   const cx0 = sx0 / n,
     cy0 = sy0 / n,
     cx1 = sx1 / n,
