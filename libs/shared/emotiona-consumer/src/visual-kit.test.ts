@@ -80,6 +80,13 @@ describe("PNG validator", () => {
       /trailing bytes/,
     ],
     ["APNG", png(ihdr(), ["acTL", []], IDAT, IEND), /animated/],
+    ["APNG fcTL", png(ihdr(), ["fcTL", [0]], IDAT, IEND), /animated/],
+    ["APNG fdAT", png(ihdr(), IDAT, ["fdAT", [0]], IEND), /animated/],
+    [
+      "non-empty IEND",
+      png(ihdr(), IDAT, ["IEND", [0]]),
+      /IEND chunk must have length 0/,
+    ],
     ["unknown critical chunk", png(ihdr(), ["ABCD", []], IDAT, IEND), /crit/],
     ["missing IHDR", png(IDAT, IEND), /IHDR/],
     ["missing IDAT", png(ihdr(), IEND), /IDAT/],
@@ -152,6 +159,10 @@ const ALPHA_FLAG = 0x10;
 describe("WebP validator", () => {
   it.each([
     ["lossy VP8", webp(vp8())],
+    [
+      "minimal VP8 keyframe control",
+      webp(["VP8 ", [0x00, 0x00, 0x00, 0x9d, 0x01, 0x2a, 16, 0, 8, 0]]),
+    ],
     ["lossless VP8L", webp(vp8l())],
     ["extended VP8", webp(vp8x(), vp8())],
     ["extended VP8 with alpha", webp(vp8x(ALPHA_FLAG), ALPH, vp8())],
@@ -167,17 +178,66 @@ describe("WebP validator", () => {
     ["ALPH with VP8L", webp(vp8x(ALPHA_FLAG), ALPH, vp8l()), /ALPH/],
     ["ALPH without the flag", webp(vp8x(), ALPH, vp8()), /alpha flag/],
     ["alpha flag without ALPH", webp(vp8x(ALPHA_FLAG), vp8()), /ALPH/],
+    [
+      "ALPH after VP8 bitstream",
+      webp(vp8x(ALPHA_FLAG), vp8(), ALPH),
+      /ALPH chunk must precede VP8 bitstream/,
+    ],
+    [
+      "non-adjacent ALPH before VP8",
+      webp(vp8x(ALPHA_FLAG), ALPH, ["EXIF", []], vp8()),
+      /ALPH chunk must immediately precede VP8 chunk/,
+    ],
     ["reserved flag bits", webp(vp8x(0x01), vp8()), /reserved/],
     ["canvas mismatch", webp(vp8x(0, 17), vp8()), /do not match/],
     ["two bitstreams", webp(vp8x(), vp8(), vp8l()), /multiple/],
     ["no bitstream", webp(vp8x()), /missing VP8/],
     ["extra chunk after VP8", webp(vp8(), ["EXIF", []]), /only one chunk/],
+    [
+      "VP8 non-keyframe",
+      webp(["VP8 ", [0x11, 0, 0, 0x9d, 0x01, 0x2a, 16, 0, 8, 0]]),
+      /not a keyframe/,
+    ],
+    [
+      "VP8 first partition overrun",
+      webp(["VP8 ", [0x20, 0, 0, 0x9d, 0x01, 0x2a, 16, 0, 8, 0]]),
+      /first partition exceeds chunk length/,
+    ],
+    [
+      "VP8 corrupted start code",
+      webp(["VP8 ", [0x10, 0, 0, 0x9d, 0x01, 0x2b, 16, 0, 8, 0]]),
+      /start code/,
+    ],
     ["unsupported VP8L version", webp(vp8l(16, 8, 1)), /version/],
     ["oversized width", webp(vp8(1025)), /dimensions/],
     ["trailing bytes", concat(webp(vp8()), [0]), /RIFF size/],
     ["wrong container", encodeUtf8("RIFFxxxxWAVE"), /header/],
   ])("rejects %s", (_name, bytes, message) => {
     expect(() => validateWebp(bytes)).toThrow(message);
+  });
+
+  it("rejects odd-sized WebP chunks with non-zero or missing alignment padding", () => {
+    const nonZeroPad = webp(["VP8 ", [...vp8()[1], 0]]);
+    nonZeroPad[nonZeroPad.length - 1] = 1;
+    expect(() => validateWebp(nonZeroPad)).toThrow(
+      /alignment padding byte must be zero/,
+    );
+
+    const oddBody = concat(
+      encodeUtf8("WEBP"),
+      encodeUtf8("VP8 "),
+      uint32(11, true),
+      vp8()[1],
+      [0],
+    );
+    const missingPad = concat(
+      encodeUtf8("RIFF"),
+      uint32(oddBody.length, true),
+      oddBody,
+    );
+    expect(() => validateWebp(missingPad)).toThrow(
+      /missing even-alignment padding byte/,
+    );
   });
 });
 
