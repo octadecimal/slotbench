@@ -735,7 +735,10 @@ export function ClipList({
                       openEffect(clip.id);
                     } else if (isSequence) {
                       openSequenceView(clip.id);
-                    } else if (clip.kind === "movement" && studio?.openMovement) {
+                    } else if (
+                      clip.kind === "movement" &&
+                      studio?.openMovement
+                    ) {
                       studio.openMovement(clip.id);
                     } else {
                       playOrToggleClip(clip.id);

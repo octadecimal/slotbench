@@ -24,7 +24,12 @@ function makeRig(): Rig {
     },
     bones: [
       { id: "root", name: "Body", joint: { x: 78, y: 78 } },
-      { id: "arm", name: "Right arm", parentId: "root", joint: { x: 100, y: 80 } },
+      {
+        id: "arm",
+        name: "Right arm",
+        parentId: "root",
+        joint: { x: 100, y: 80 },
+      },
       { id: "wing", name: "Wings", parentId: "root", joint: { x: 60, y: 50 } },
     ],
     parts: [
@@ -93,9 +98,21 @@ describe("buildMotionTrace", () => {
     expect(minY180).toBeCloseTo(10, 0);
 
     // Check five times against momentAt
-    const doc180: MotionDocument = { schemaVersion: 1, rigs: [rig], clips: [clip180] };
-    const doc100: MotionDocument = { schemaVersion: 1, rigs: [rig], clips: [clip] };
-    const wholePose = (doc: MotionDocument, targetClip: Movement, t: number): Pose => {
+    const doc180: MotionDocument = {
+      schemaVersion: 1,
+      rigs: [rig],
+      clips: [clip180],
+    };
+    const doc100: MotionDocument = {
+      schemaVersion: 1,
+      rigs: [rig],
+      clips: [clip],
+    };
+    const wholePose = (
+      doc: MotionDocument,
+      targetClip: Movement,
+      t: number,
+    ): Pose => {
       const m = momentAt(doc, targetClip, t, { blend: 0 });
       if (!m) return [0, 0, 0, 1, 1];
       const { a, b, c, d, tx, ty } = m.whole;
@@ -108,14 +125,17 @@ describe("buildMotionTrace", () => {
         Math.hypot(c, d),
       ];
     };
-    const maxSampled = Math.abs(poseTraceValue(wholePose(doc180, clip180, 500), 156));
+    const maxSampled = Math.abs(
+      poseTraceValue(wholePose(doc180, clip180, 500), 156),
+    );
     const scale = 24 / maxSampled;
     for (const t of [0, 250, 500, 750, 1000]) {
       const targetX = (t / 1200) * 1000;
       const nearest = pts100.reduce((best, p) =>
         Math.abs(p.x - targetX) < Math.abs(best.x - targetX) ? p : best,
       );
-      const expectedY = 34 - poseTraceValue(wholePose(doc100, clip, t), 156) * scale;
+      const expectedY =
+        34 - poseTraceValue(wholePose(doc100, clip, t), 156) * scale;
       expect(nearest.y).toBeCloseTo(expectedY, 0);
     }
   });

@@ -38,8 +38,7 @@ function isRestPose(pose: Pose): boolean {
  * with radians turned into degrees and pixels scaled to a 156px reference height.
  */
 export function poseTraceValue(pose: Pose, pictureHeightPx: number): number {
-  const scalePx =
-    REFERENCE_PICTURE_HEIGHT_PX / Math.max(1, pictureHeightPx);
+  const scalePx = REFERENCE_PICTURE_HEIGHT_PX / Math.max(1, pictureHeightPx);
   const dx = pose[0] * scalePx;
   const dy = pose[1] * scalePx;
   const deg = (pose[2] * 180) / Math.PI;
@@ -78,9 +77,7 @@ function pickTraceChannels(
     clip.whole !== undefined && clip.whole.some((k) => !isRestPose(k.pose));
 
   const bonesById = new Map(rig?.bones.map((b) => [b.id, b]) ?? []);
-  const boneOrderIndex = new Map(
-    rig?.bones.map((b, idx) => [b.id, idx]) ?? [],
-  );
+  const boneOrderIndex = new Map(rig?.bones.map((b, idx) => [b.id, idx]) ?? []);
 
   const movingBones = clip.bones
     .filter((b) => b.keys.some((k) => !isRestPose(k.pose)))
@@ -271,9 +268,7 @@ export function buildMotionTrace(
     let peak = 0;
     for (let i = 0; i <= THICK_SAMPLES; i += 1) {
       const t = (i / THICK_SAMPLES) * fullTimeMs;
-      const v = Math.abs(
-        sampleChannelAt(maxProbe, thick, t, pictureHeightPx),
-      );
+      const v = Math.abs(sampleChannelAt(maxProbe, thick, t, pictureHeightPx));
       if (v > peak) peak = v;
     }
     const scale = peak > 1e-6 ? THICK_HALF_SPAN / peak : 0;
@@ -345,9 +340,7 @@ export function buildMotionTrace(
     let peak = 0;
     for (let i = 0; i <= THIN_SAMPLES; i += 1) {
       const t = (i / THIN_SAMPLES) * fullTimeMs;
-      const v = Math.abs(
-        sampleChannelAt(maxProbe, thin, t, pictureHeightPx),
-      );
+      const v = Math.abs(sampleChannelAt(maxProbe, thin, t, pictureHeightPx));
       if (v > peak) peak = v;
     }
     const scale = peak > 1e-6 ? THIN_HALF_SPAN / peak : 0;

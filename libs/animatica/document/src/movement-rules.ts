@@ -69,7 +69,8 @@ export function fixMovementLoop(
   const baseLoop = baseline.loop;
   const baseFull = baseline.length + baseline.hold;
   const nextFull = nextLengthMs + nextHoldMs;
-  const endWasAtFull = Math.abs(Math.min(baseLoop.end, baseFull) - baseFull) <= 1;
+  const endWasAtFull =
+    Math.abs(Math.min(baseLoop.end, baseFull) - baseFull) <= 1;
   const nextEnd =
     endWasAtFull || baseLoop.end > nextFull ? nextFull : baseLoop.end;
   const nextStart =
@@ -87,10 +88,7 @@ export function defaultMovementLoop(
   return { start: 0, end: full };
 }
 
-export function clampMovementLoopStartMs(
-  rawMs: number,
-  endMs: number,
-): number {
+export function clampMovementLoopStartMs(rawMs: number, endMs: number): number {
   const maxStart = Math.max(0, endMs - MOVEMENT_LOOP_MIN_GAP_MS);
   return Math.max(0, Math.min(maxStart, roundToMovementStepMs(rawMs)));
 }

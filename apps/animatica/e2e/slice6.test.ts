@@ -137,7 +137,11 @@ async function mountMockStore(
     }
     const ext = (bundle.pictureFiles[id]?.file ?? "").split(".").pop();
     const contentType =
-      ext === "avif" ? "image/avif" : ext === "webp" ? "image/webp" : "image/png";
+      ext === "avif"
+        ? "image/avif"
+        : ext === "webp"
+          ? "image/webp"
+          : "image/png";
     await route.fulfill({ status: 200, contentType, body: bytes });
   });
 }
@@ -151,7 +155,9 @@ async function openMovementClip(
   if (!(await rail.isVisible())) {
     await page.getByRole("button", { name: "Elements" }).click();
   }
-  await rail.getByRole("button", { name: new RegExp(elementName, "i") }).click();
+  await rail
+    .getByRole("button", { name: new RegExp(elementName, "i") })
+    .click();
   await page
     .locator(".details .clip")
     .filter({ hasText: clipName })
@@ -280,7 +286,10 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     const putCountBefore = savedMotions.length;
     await page.mouse.move(aBox.x + aBox.width / 2, aBox.y + aBox.height / 2);
     await page.mouse.down();
-    await page.mouse.move(trackBox.x + trackBox.width * 0.25, aBox.y + aBox.height / 2);
+    await page.mouse.move(
+      trackBox.x + trackBox.width * 0.25,
+      aBox.y + aBox.height / 2,
+    );
     // Mid-drag must not save
     expect(savedMotions.length).toBe(putCountBefore);
     await page.mouse.up();
@@ -292,7 +301,10 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     if (!bBox) throw new Error("Missing handle B bounding box");
     await page.mouse.move(bBox.x + bBox.width / 2, bBox.y + bBox.height / 2);
     await page.mouse.down();
-    await page.mouse.move(trackBox.x + trackBox.width * 0.6, bBox.y + bBox.height / 2);
+    await page.mouse.move(
+      trackBox.x + trackBox.width * 0.6,
+      bBox.y + bBox.height / 2,
+    );
     await page.keyboard.press("Escape");
     await page.mouse.up();
     await expect(handleB).toHaveAttribute("aria-valuenow", "2.8");
@@ -407,15 +419,18 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     ).toBeVisible();
 
     // Keyboard-only path: open cheer, change Feel, Escape back
-    const cheerRow = page.locator(".details .clip", { hasText: "cheer" }).first();
+    const cheerRow = page
+      .locator(".details .clip", { hasText: "cheer" })
+      .first();
     await cheerRow.focus();
     await page.keyboard.press("Enter");
     await expect(page.locator(".mov-panel")).toBeVisible();
     await page.getByRole("button", { name: "Bouncy" }).focus();
     await page.keyboard.press("Enter");
-    await expect(
-      page.getByRole("button", { name: "Bouncy" }),
-    ).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByRole("button", { name: "Bouncy" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
     await page.keyboard.press("Escape");
     await expect(page.locator(".mov-panel")).toBeHidden();
   });
@@ -450,11 +465,7 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
       const height = width <= 760 ? 844 : 900;
       await page.setViewportSize({ width, height });
       await page.goto("/");
-      await openMovementClip(
-        page,
-        "Pip the fox",
-        "super long movement name",
-      );
+      await openMovementClip(page, "Pip the fox", "super long movement name");
 
       // No page wider than screen
       const overflow = await page.evaluate(
@@ -507,9 +518,8 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
       // Touch-action rules on phone
       if (width <= 760) {
         const touchActions = await page.evaluate(() => ({
-          track: getComputedStyle(
-            document.querySelector(".mov-strip .track")!,
-          ).touchAction,
+          track: getComputedStyle(document.querySelector(".mov-strip .track")!)
+            .touchAction,
           hd: getComputedStyle(document.querySelector(".mov-strip .hd.a")!)
             .touchAction,
           slider: getComputedStyle(document.querySelector("#s-strength")!)
@@ -537,7 +547,18 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
                     ...c.bones,
                     {
                       boneId: "missing-bone",
-                      keys: [{ at: 0, pose: [0, 0, 0, 1, 1] as [number, number, number, number, number] }],
+                      keys: [
+                        {
+                          at: 0,
+                          pose: [0, 0, 0, 1, 1] as [
+                            number,
+                            number,
+                            number,
+                            number,
+                            number,
+                          ],
+                        },
+                      ],
                     },
                   ],
                 }
@@ -573,13 +594,15 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
           const tick = () => {
             if (step >= 10) {
               const avg =
-                samples.reduce((a, b) => a + b, 0) / Math.max(1, samples.length);
+                samples.reduce((a, b) => a + b, 0) /
+                Math.max(1, samples.length);
               resolveMeasure(avg);
               return;
             }
             const t0 = performance.now();
             const x = x0 + ((x1 - x0) * step) / 10;
-            const input = document.querySelector<HTMLInputElement>("#s-strength");
+            const input =
+              document.querySelector<HTMLInputElement>("#s-strength");
             if (input) {
               input.dispatchEvent(
                 new PointerEvent("pointermove", {
@@ -599,7 +622,9 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
       { x0: box.x, x1: box.x + box.width, y: box.y + box.height / 2 },
     );
     await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
-    console.log(`Strength drag 4x CPU phone frame time: ${frameTimeMs.toFixed(2)} ms`);
+    console.log(
+      `Strength drag 4x CPU phone frame time: ${frameTimeMs.toFixed(2)} ms`,
+    );
     if (!process.env.CI) {
       expect(frameTimeMs).toBeLessThan(16.67);
     }

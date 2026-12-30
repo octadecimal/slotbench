@@ -180,7 +180,9 @@ function getMovement(
   return clip;
 }
 
-function bytesOf(doc: Awaited<ReturnType<typeof openWithMovement>>["doc"]): string {
+function bytesOf(
+  doc: Awaited<ReturnType<typeof openWithMovement>>["doc"],
+): string {
   const motion = doc.read().motion;
   if (!motion) throw new Error("Expected motion document");
   return JSON.stringify(motion);
@@ -351,25 +353,41 @@ describe("movement commands and loop rules", () => {
 
   it("follows full time when loop end stood at full time, keeps inner end, and moves both in when full time shrinks", async () => {
     // End at full time follows
-    const fullDoc = (await openWithMovement({
-      length: 1600,
-      hold: 400,
-      loop: { start: 900, end: 2000 },
-    })).doc;
-    fullDoc.run({ kind: "set-movement-length", clipId: "clip-win", length: 2000 });
+    const fullDoc = (
+      await openWithMovement({
+        length: 1600,
+        hold: 400,
+        loop: { start: 900, end: 2000 },
+      })
+    ).doc;
+    fullDoc.run({
+      kind: "set-movement-length",
+      clipId: "clip-win",
+      length: 2000,
+    });
     expect(getMovement(fullDoc).loop).toEqual({ start: 900, end: 2400 });
     fullDoc.run({ kind: "set-movement-hold", clipId: "clip-win", hold: 600 });
     expect(getMovement(fullDoc).loop).toEqual({ start: 900, end: 2600 });
 
     // Inner end stays when growing, moves in when shrinking
-    const innerDoc = (await openWithMovement({
-      length: 1600,
-      hold: 400,
-      loop: { start: 900, end: 1500 },
-    })).doc;
-    innerDoc.run({ kind: "set-movement-length", clipId: "clip-win", length: 2000 });
+    const innerDoc = (
+      await openWithMovement({
+        length: 1600,
+        hold: 400,
+        loop: { start: 900, end: 1500 },
+      })
+    ).doc;
+    innerDoc.run({
+      kind: "set-movement-length",
+      clipId: "clip-win",
+      length: 2000,
+    });
     expect(getMovement(innerDoc).loop).toEqual({ start: 900, end: 1500 });
-    innerDoc.run({ kind: "set-movement-length", clipId: "clip-win", length: 400 });
+    innerDoc.run({
+      kind: "set-movement-length",
+      clipId: "clip-win",
+      length: 400,
+    });
     expect(getMovement(innerDoc).loop).toEqual({ start: 600, end: 800 });
   });
 
@@ -465,7 +483,11 @@ describe("movement commands and loop rules", () => {
     expect(movementLoops(movement)).toBe(false);
 
     // Changing strength preserves off-step length, hold, and unreachable loop
-    doc.run({ kind: "set-movement-strength", clipId: "clip-win", strength: 0.5 });
+    doc.run({
+      kind: "set-movement-strength",
+      clipId: "clip-win",
+      strength: 0.5,
+    });
     const updated = getMovement(doc);
     expect(updated.length).toBe(5250);
     expect(updated.hold).toBe(2550);
@@ -492,7 +514,11 @@ describe("movement commands and loop rules", () => {
     const b1 = bytesOf(doc);
     expect(b1).not.toBe(b0);
 
-    doc.run({ kind: "set-movement-strength", clipId: "clip-win", strength: 1.5 });
+    doc.run({
+      kind: "set-movement-strength",
+      clipId: "clip-win",
+      strength: 1.5,
+    });
     const b2 = bytesOf(doc);
     expect(b2).not.toBe(b1);
 
@@ -500,7 +526,11 @@ describe("movement commands and loop rules", () => {
     const b3 = bytesOf(doc);
     expect(b3).not.toBe(b2);
 
-    doc.run({ kind: "set-movement-easing", clipId: "clip-win", easing: "bouncy" });
+    doc.run({
+      kind: "set-movement-easing",
+      clipId: "clip-win",
+      easing: "bouncy",
+    });
     const b4 = bytesOf(doc);
     expect(b4).not.toBe(b3);
 

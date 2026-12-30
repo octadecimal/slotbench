@@ -925,7 +925,10 @@ export function applyCommand(
         };
       }
       const nextLoop = fixMovementLoop(command.length, movement.hold, baseline);
-      const updated = withoutLoop({ ...movement, length: command.length }, nextLoop);
+      const updated = withoutLoop(
+        { ...movement, length: command.length },
+        nextLoop,
+      );
       return replaceMovementAt(current, base, index, movement, updated);
     }
 
@@ -949,7 +952,10 @@ export function applyCommand(
         };
       }
       const nextLoop = fixMovementLoop(movement.length, command.hold, baseline);
-      const updated = withoutLoop({ ...movement, hold: command.hold }, nextLoop);
+      const updated = withoutLoop(
+        { ...movement, hold: command.hold },
+        nextLoop,
+      );
       return replaceMovementAt(current, base, index, movement, updated);
     }
 

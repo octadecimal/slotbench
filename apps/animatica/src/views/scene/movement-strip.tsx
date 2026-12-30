@@ -167,7 +167,10 @@ export function MovementStrip() {
   const entries = committedHistoryRef.current.entries;
   const isGestureActive = studio?.hasActiveGesture() ?? false;
   const prevClip: Movement | undefined =
-    isGestureActive && committedClip && movement && JSON.stringify(movement) !== committedJson
+    isGestureActive &&
+    committedClip &&
+    movement &&
+    JSON.stringify(movement) !== committedJson
       ? committedClip
       : entries.length >= 2
         ? entries[entries.length - 2]?.clip
@@ -409,7 +412,11 @@ export function MovementStrip() {
         : MOVEMENT_LOOP_STEP_MS;
     const curVal = handle === "a" ? loopStart : loopEnd;
     let nextVal = curVal;
-    if (e.key === "ArrowLeft" || e.key === "ArrowDown" || e.key === "PageDown") {
+    if (
+      e.key === "ArrowLeft" ||
+      e.key === "ArrowDown" ||
+      e.key === "PageDown"
+    ) {
       nextVal = curVal - step;
     } else if (
       e.key === "ArrowRight" ||
@@ -462,7 +469,9 @@ export function MovementStrip() {
   };
 
   const showPrevThin =
-    prevTrace && prevTrace.thinPoints && prevTrace.thinPoints !== trace.thinPoints;
+    prevTrace &&
+    prevTrace.thinPoints &&
+    prevTrace.thinPoints !== trace.thinPoints;
 
   return (
     <div className="mov-strip">
