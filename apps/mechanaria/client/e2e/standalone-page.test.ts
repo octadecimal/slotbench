@@ -17,6 +17,7 @@ import {
 } from "mechanaria-engine-frontend/scene";
 import sharp from "sharp";
 import { listenToSpeakers, soundsInOrder } from "./speakers.ts";
+import { drawLess, holdTime } from "./time.ts";
 
 const clientRoot = fileURLToPath(new URL("../", import.meta.url));
 const sampleSixDir = fileURLToPath(
@@ -1153,11 +1154,26 @@ test.describe("standalone page without a server", () => {
       "page-host chunk must contain lifecycle subscription to hook live model reader",
     ).not.toBe(rawPageHost);
 
+    const baseStandalone = JSON.parse(
+      await readFile(join(standaloneOut, "game/standalone.json"), "utf8"),
+    ) as {
+      recordedRounds?: Record<string, unknown>;
+      weights: string[];
+      rounds: unknown[];
+    };
+    const lossRound = baseStandalone.recordedRounds?.["loss"];
+    expect(lossRound, "standalone data must include loss round").toBeDefined();
+
     const viewport = { width: 480, height: 270 } as const;
     const lossServer = await serveStatic(standaloneOut, {
       "game/page.json": JSON.stringify({
         ...basePage,
         recordedRounds: [{ round: "loss", label: "Quiet <loss>" }],
+      }),
+      "game/standalone.json": JSON.stringify({
+        ...baseStandalone,
+        weights: ["1"],
+        rounds: [lossRound],
       }),
       [pageHostRel!]: patchedPageHost,
     });
@@ -1165,31 +1181,90 @@ test.describe("standalone page without a server", () => {
       viewport,
       deviceScaleFactor: 1,
     });
+    const stepMs = 50;
+    const readModelOn = (targetPage: Page, field: string) =>
+      targetPage.evaluate(
+        (f) =>
+          (
+            Reflect.get(window, "__readStandaloneModel") as
+              ((k: string) => unknown) | undefined
+          )?.(f),
+        field,
+      );
+    const prepareQuietPage = async (targetPage: Page) => {
+      await targetPage.clock.install();
+      await targetPage.goto(lossServer.url);
+      await expect(
+        targetPage.getByRole("button", { name: "Spin", exact: true }),
+      ).toBeAttached({ timeout: 10_000 });
+      await holdTime(targetPage);
+      await drawLess(targetPage);
+      await targetPage.clock.runFor(4_000);
+      await expect(targetPage.locator(".sl")).toHaveCount(0);
+      await expect(
+        targetPage.getByRole("button", { name: "Spin", exact: true }),
+      ).toBeEnabled();
+    };
+
+    // Phase A: fresh page playing the exact same loss round as an ordinary Spin
+    // with exact 50 ms frames (drawLess) so every rendered frame is captured.
+    const ordinaryFrames: Buffer[] = [];
+    const refPage = await ctx.newPage();
+    try {
+      await prepareQuietPage(refPage);
+      await refPage.keyboard.press("Space");
+      await expect(
+        refPage.getByRole("button", { name: "Raise the bet" }),
+      ).toBeDisabled();
+      await expect(
+        refPage.getByRole("button", { name: "Spin", exact: true }),
+      ).toBeEnabled();
+      let refSawRunning = false;
+      let refPostRestMs = 0;
+      for (let elapsed = 0; elapsed <= 4000; elapsed += stepMs) {
+        const lifecycle = String(await readModelOn(refPage, "lifecycle"));
+        if (lifecycle !== "idle") refSawRunning = true;
+        ordinaryFrames.push(await refPage.screenshot());
+        if (refSawRunning && lifecycle === "idle") {
+          refPostRestMs += stepMs;
+          if (refPostRestMs >= 600) break;
+        }
+        await refPage.clock.runFor(stepMs);
+      }
+      expect(refSawRunning, "reference ordinary loss must run").toBe(true);
+      expect(ordinaryFrames.length).toBeGreaterThan(20);
+    } finally {
+      await refPage.close();
+    }
+
+    // Phase B: fresh page with identical starting reel phase, balance, and 50 ms frame clock.
     const page = await ctx.newPage();
     const watcher = watchErrors(page);
     try {
       await listenToSpeakers(page);
-      await page.clock.install();
-      await page.goto(lossServer.url);
-      await page.clock.runFor(4000);
-      await expect(page.locator(".sl")).toHaveCount(0);
-      await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled();
-
-      const readModel = (field: string) =>
-        page.evaluate(
-          (f) =>
-            (
-              Reflect.get(window, "__readStandaloneModel") as
-                ((k: string) => unknown) | undefined
-            )?.(f),
-          field,
-        );
+      await prepareQuietPage(page);
+      const raiseBet = page.getByRole("button", { name: "Raise the bet" });
+      const spinBtn = page.getByRole("button", { name: "Spin", exact: true });
+      const readModel = (field: string) => readModelOn(page, field);
       expect(await readModel("lifecycle")).toBe("idle");
 
+      // Wait for corner-button CSS fade-ins to settle before capturing baseline.
+      await page.waitForFunction(() => {
+        const fs = document.querySelector<HTMLElement>("#ds-fs");
+        const rounds = document.querySelector<HTMLElement>("#ds-rounds");
+        const fsReady =
+          !fs || Number.parseFloat(getComputedStyle(fs).opacity) >= 0.85;
+        const roundsReady =
+          !rounds ||
+          Boolean(rounds.closest("#ds-info-pop")) ||
+          Number.parseFloat(getComputedStyle(rounds).opacity) >= 0.99;
+        return fsReady && roundsReady;
+      });
+
       const quietBtn = page.locator("#ds-rounds .ds-round-btn").first();
-      // Label is plain text, never parsed as markup.
-      await expect(quietBtn).toHaveText("Quiet <loss>");
-      await expect(quietBtn).toBeEnabled();
+      const inInfo = await page.evaluate(() =>
+        Boolean(document.querySelector("#ds-info-pop #ds-rounds")),
+      );
 
       // Compute exact scene boxes on screen (win-readout is NOT excluded so any win display fails).
       const boxes = gameBoxesAt(sampleScene, viewport.width, viewport.height);
@@ -1209,72 +1284,68 @@ test.describe("standalone page without a server", () => {
       const spinBox = padRect("spin-button", 2);
       const betMinusBox = padRect("bet-minus", 2);
       const betPlusBox = padRect("bet-plus", 2);
-      const roundsRectRaw = await page.locator("#ds-rounds").boundingBox();
-      expect(roundsRectRaw).not.toBeNull();
-      const roundsBox: ScreenRect = {
-        x: Math.max(0, Math.floor(roundsRectRaw!.x - 4)),
-        y: Math.max(0, Math.floor(roundsRectRaw!.y - 4)),
-        width: Math.ceil(roundsRectRaw!.width + 8),
-        height: Math.ceil(roundsRectRaw!.height + 8),
-      };
-      const allowedSpinRegions: readonly ScreenRect[] = [
+      const allowedSpinRegions: ScreenRect[] = [
         openingBox,
         balanceBox,
         spinBox,
         betMinusBox,
         betPlusBox,
-        roundsBox,
       ];
+      if (inInfo) {
+        const infoBtnBox = await page.locator("#ds-info-btn").boundingBox();
+        if (infoBtnBox) {
+          allowedSpinRegions.push({
+            x: Math.max(0, Math.floor(infoBtnBox.x - 4)),
+            y: Math.max(0, Math.floor(infoBtnBox.y - 4)),
+            width: Math.ceil(infoBtnBox.width + 8),
+            height: Math.ceil(infoBtnBox.height + 8),
+          });
+        }
+      } else {
+        const roundsRectRaw = await page.locator("#ds-rounds").boundingBox();
+        expect(
+          roundsRectRaw,
+          "visible on-page #ds-rounds must have a bounding box",
+        ).not.toBeNull();
+        allowedSpinRegions.push({
+          x: Math.max(0, Math.floor(roundsRectRaw!.x - 4)),
+          y: Math.max(0, Math.floor(roundsRectRaw!.y - 4)),
+          width: Math.ceil(roundsRectRaw!.width + 8),
+          height: Math.ceil(roundsRectRaw!.height + 8),
+        });
+      }
 
-      // Capture calm baseline picture before press (and prove it is not black).
-      await page.clock.runFor(200);
+      // Capture calm baseline picture before Phase B (and prove it is not black).
       const baselinePagePng = await page.screenshot();
       const baseStats = await imageStats(baselinePagePng);
       expect(baseStats.meanLum).toBeGreaterThan(15);
       expect(baseStats.stdevLum).toBeGreaterThan(15);
 
+      // Open info window first when #ds-rounds lives inside it (e.g. wider fonts at 480x270).
+      if (inInfo) {
+        await page.locator("#ds-info-btn").click();
+        await expect(page.locator("#ds-info-pop.ds-open")).toBeVisible();
+      }
+      // Label is plain text, never parsed as markup.
+      await expect(quietBtn).toHaveText("Quiet <loss>");
+      await expect(quietBtn).toBeEnabled();
+
       const soundsBefore = (await soundsInOrder(page, manifest.sounds)).length;
 
-      // Press "Quiet <loss>" and inspect EVERY frame (picture + page + live engine) from press to rest + 600 ms.
-      await quietBtn.click();
-      let reelsRestPng: Buffer | undefined;
-      let sawRunning = false;
-      let postRestMs = 0;
-      let inspectedFrames = 0;
-      const stepMs = 32;
-
-      for (let elapsed = 0; elapsed <= 5000; elapsed += stepMs) {
-        const lifecycle = String(await readModel("lifecycle"));
-        const celebrates = await readModel("settled.celebrates");
-        const settledWin = String(await readModel("settled.win"));
-        const shownWin = String(await readModel("shown.win"));
-        const cursor = Number(await readModel("round.cursor")) || 0;
-
-        if (lifecycle !== "idle") sawRunning = true;
-
-        // 1. Engine's own celebration check on every single frame.
-        expect(
-          celebrates,
-          `settled.celebrates must stay false at t=${elapsed}ms`,
-        ).toBe(false);
-        expect(settledWin, `settled.win must stay "0" at t=${elapsed}ms`).toBe(
-          "0",
-        );
-        expect(shownWin, `shown.win must stay "0" at t=${elapsed}ms`).toBe("0");
-
-        // 2. Whole-page DOM check on every single frame (catches any HTML BIG WIN / celebration overlay).
-        const domCheck = await page.evaluate(() => {
-          const unexpectedEls: string[] = [];
-          const celebrationText: string[] = [];
-          const allowedIds = new Set([
-            "ds-bg",
-            "ds-fs",
-            "ds-info-btn",
-            "ds-info-pop",
-            "ds-rounds",
-            "ds-rounds-safe-probe",
-            "ds-chrome-safe-probe",
-          ]);
+      // Continuous DOM watcher (MutationObserver + per-rAF scan): catches even a 1-frame
+      // celebration overlay/text or second-look border inserted between Playwright steps.
+      await page.evaluate(() => {
+        const violations: string[] = [];
+        const allowedIds = new Set([
+          "ds-bg",
+          "ds-fs",
+          "ds-info-btn",
+          "ds-info-pop",
+          "ds-rounds",
+          "ds-rounds-safe-probe",
+          "ds-chrome-safe-probe",
+        ]);
+        const scanDom = (source: string) => {
           for (const el of document.body.querySelectorAll<HTMLElement>("*")) {
             if (
               el.tagName === "CANVAS" ||
@@ -1305,11 +1376,10 @@ test.describe("standalone page without a server", () => {
                 ),
               );
             if (!known) {
-              unexpectedEls.push(
-                `${el.tagName}#${el.id}.${String(el.className)}:"${(el.textContent ?? "").trim()}"`,
+              violations.push(
+                `${source}:unexpected:${el.tagName}#${el.id}.${String(el.className)}:"${(el.textContent ?? "").trim()}"`,
               );
             }
-            // Check direct text nodes of every visible element for celebration wording.
             let directText = "";
             for (const node of el.childNodes) {
               if (node.nodeType === Node.TEXT_NODE) {
@@ -1324,26 +1394,82 @@ test.describe("standalone page without a server", () => {
                 trimmed,
               )
             ) {
-              celebrationText.push(trimmed);
+              violations.push(`${source}:text:"${trimmed}"`);
             }
           }
-          const secondLookActive = document.querySelectorAll(
-            '#ds-bg .ds-bg-layer[data-look="second"].ds-bg-active',
-          ).length;
-          return { unexpectedEls, celebrationText, secondLookActive };
+          if (
+            document.querySelectorAll(
+              '#ds-bg .ds-bg-layer[data-look="second"].ds-bg-active',
+            ).length > 0
+          ) {
+            violations.push(`${source}:second-look-active`);
+          }
+        };
+        let active = true;
+        const observer = new MutationObserver(() => {
+          if (active) scanDom("mutation");
         });
-        expect(
-          domCheck,
-          `no celebration overlay, celebration text, or second-look border at t=${elapsed}ms`,
-        ).toEqual({
-          unexpectedEls: [],
-          celebrationText: [],
-          secondLookActive: 0,
+        observer.observe(document.body, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          characterData: true,
         });
+        const onFrame = () => {
+          if (!active) return;
+          scanDom("raf");
+          requestAnimationFrame(onFrame);
+        };
+        requestAnimationFrame(onFrame);
+        Reflect.set(window, "__quietLossDomWatch", {
+          violations,
+          scanNow: () => scanDom("step"),
+          stop: () => {
+            active = false;
+            observer.disconnect();
+          },
+        });
+      });
 
-        // 3. Full rendered page pixel check on every single frame (canvas + DOM).
+      // Phase B: press "Quiet <loss>" (closes info window immediately if inside it) and inspect every step.
+      await quietBtn.click();
+      if (inInfo) {
+        await expect(page.locator("#ds-info-pop")).toBeHidden();
+      }
+      await expect(raiseBet).toBeDisabled();
+      await expect(spinBtn).toBeEnabled();
+      let reelsRestPng: Buffer | undefined;
+      let sawRunning = false;
+
+      for (let i = 0; i < ordinaryFrames.length; i += 1) {
+        const elapsed = i * stepMs;
+        const lifecycle = String(await readModel("lifecycle"));
+        const celebrates = await readModel("settled.celebrates");
+        const settledWin = String(await readModel("settled.win"));
+        const shownWin = String(await readModel("shown.win"));
+        const cursor = Number(await readModel("round.cursor")) || 0;
+
+        if (lifecycle !== "idle") sawRunning = true;
+
+        // 1. Engine's own celebration check on every step.
+        expect(
+          celebrates,
+          `settled.celebrates must stay false at t=${elapsed}ms`,
+        ).toBe(false);
+        expect(settledWin, `settled.win must stay "0" at t=${elapsed}ms`).toBe(
+          "0",
+        );
+        expect(shownWin, `shown.win must stay "0" at t=${elapsed}ms`).toBe("0");
+
+        // 2. Full rendered page pixel comparison:
+        //    (a) Frame-for-frame identity of the reel opening against ordinary loss
+        //        (catches any canvas banner/overlay/glow drawn over the moving reels).
+        //    (b) Zero changes outside allowed spin regions and zero changes in win readout.
         const framePng = await page.screenshot();
-        inspectedFrames += 1;
+        expect(
+          await diffPixelsInsideRect(framePng, ordinaryFrames[i]!, openingBox),
+          `quiet loss reel opening must match ordinary loss frame-for-frame at t=${elapsed}ms`,
+        ).toBe(0);
         expect(
           await diffPixelsOutsideRects(
             framePng,
@@ -1367,24 +1493,37 @@ test.describe("standalone page without a server", () => {
           }
         }
 
-        if (sawRunning && lifecycle === "idle") {
-          postRestMs += stepMs;
-          if (postRestMs >= 600) break;
-        }
         await page.clock.runFor(stepMs);
       }
 
+      const domViolations = await page.evaluate(() => {
+        const w = Reflect.get(window, "__quietLossDomWatch") as
+          | {
+              violations: string[];
+              scanNow: () => void;
+              stop: () => void;
+            }
+          | undefined;
+        w?.scanNow();
+        w?.stop();
+        return w?.violations ?? [];
+      });
+      expect(
+        domViolations,
+        "MutationObserver + per-rAF DOM watcher must see zero celebration overlays, text, or second-look borders on any frame",
+      ).toEqual([]);
+
       expect(sawRunning, "quiet loss round must actually run").toBe(true);
-      expect(inspectedFrames).toBeGreaterThan(20);
       expect(reelsRestPng).toBeDefined();
       await expect(quietBtn).toBeEnabled();
 
       // 4. Reload to verify the calm settled grid matches what was shown at reels rest
-      //    (catches even a static canvas celebration drawn inside the reel opening).
+      //    (catches even a static canvas celebration drawn in both ordinary and quiet losses).
+      await page.clock.resume();
       await page.reload();
-      await page.clock.runFor(4000);
-      await expect(page.locator(".sl")).toHaveCount(0);
-      await expect(quietBtn).toBeEnabled();
+      await expect(page.locator(".sl")).toHaveCount(0, { timeout: 10_000 });
+      await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled();
+      await holdTime(page);
       await page.clock.runFor(200);
       const reloadedPng = await page.screenshot();
       expect(

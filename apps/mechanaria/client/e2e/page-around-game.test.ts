@@ -2043,7 +2043,9 @@ test.describe("page around a game", () => {
     const url = await startClient(sampleWithPage, "s6-page");
     await page.setViewportSize({ width: 640, height: 360 });
     await page.goto(`${url}?speed-probe`);
-    await expect(page.locator("#ds-rounds")).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator("#ds-rounds")).toHaveCount(1, {
+      timeout: 10_000,
+    });
     await expect(page.locator("#ds-info-btn")).toBeVisible();
     await expect(page.locator(".sl")).toHaveCount(0);
     await exposeGame(page);
