@@ -170,3 +170,118 @@ void test('abandoning a failed apply reconciles server truth before resuming and
   assert.equal(controller.scene.revisionId, 'v2-server');
   assert.equal(controller.edits, undoBeforeStale);
 });
+
+void test('abandonCandidate aborts in-flight signal, stays locked across invalidated second read failure, and invalidates incompatible redo history', async t => {
+  let saved = scene();
+  let openNext: (() => Promise<Response>) | undefined;
+  const api = revisions(() => {
+    if (openNext) return openNext();
+    return promiseOf(() => Response.json({ scene: saved }));
+  });
+  let failNextCommand = false;
+  let revSeq = 0;
+  const session: Session = {
+    ownerId: 'artist',
+    current: () => 'artist',
+    subscribe: () => () => {},
+    api: {
+      ...api,
+      save(write) {
+        return promiseOf(() => {
+          assert.equal(write.path, '/commands');
+          if (failNextCommand) throw new Error('HTTP 500');
+          saved = applyEdit(saved, write.body.command, { actor: 'artist', revisionId: `rev-${++revSeq}` }).scene;
+          return saved;
+        });
+      },
+    },
+  };
+  const controller = new SceneController(saved, session, () => true);
+  const close = controller.connect();
+  t.after(close);
+  await t.waitFor(() => assert.ok(controller.ready));
+
+  // Finding 1: applyCandidate passes an AbortSignal that aborts on abandonCandidate.
+  let receivedSignal: AbortSignal | undefined;
+  const pendingSend = Promise.withResolvers<{ scene: ReturnType<typeof scene>; inverse: { target: string; edit: { type: 'SetVisibility'; visible: boolean } } }>();
+  controller.applyCandidate('v1', (sig?: AbortSignal) => {
+    receivedSignal = sig;
+    return pendingSend.promise;
+  });
+  assert.ok(receivedSignal, 'applyCandidate should pass an AbortSignal to send');
+  assert.equal(receivedSignal.aborted, false);
+  controller.abandonCandidate();
+  assert.equal(receivedSignal.aborted, true);
+  pendingSend.reject(new Error('Aborted'));
+  await t.waitFor(() => assert.ok(controller.ready));
+
+  // Finding 4: Apply A, undo A (canRedo = true), then apply B with lost receipt + abandon:
+  // If server stayed unchanged, redo is preserved; if server advanced to B, redo is invalidated.
+  assert.ok(controller.edit({ target: 'left', edit: { type: 'SetVisibility', visible: false } }));
+  await t.waitFor(() => assert.ok(controller.ready));
+  controller.step('undo');
+  await t.waitFor(() => assert.ok(controller.ready));
+  assert.equal(controller.canRedo, true);
+
+  failNextCommand = true;
+  const applyB = controller.applyReviewed(controller.scene.revisionId, {
+    target: 'left',
+    edit: { type: 'SetVisibility', visible: false },
+  });
+  assert.ok(applyB);
+  await t.waitFor(() => assert.ok(controller.offline));
+  controller.abandonCandidate();
+  assert.equal(await applyB, false);
+  await t.waitFor(() => assert.ok(controller.ready));
+  // Unchanged server revision preserves valid redo history.
+  assert.equal(controller.canRedo, true);
+
+  // Now server advances during lost receipt -> redo history must be invalidated.
+  const applyB2 = controller.applyReviewed(controller.scene.revisionId, {
+    target: 'left',
+    edit: { type: 'SetVisibility', visible: false },
+  });
+  assert.ok(applyB2);
+  await t.waitFor(() => assert.ok(controller.offline));
+  saved = applyEdit(saved, {
+    commandId: 'b2-landed',
+    expectedRevision: saved.revisionId,
+    target: 'left',
+    edit: { type: 'SetVisibility', visible: false },
+  }, { actor: 'artist', revisionId: 'rev-b2' }).scene;
+  controller.abandonCandidate();
+  assert.equal(await applyB2, false);
+  await t.waitFor(() => assert.ok(controller.ready));
+  assert.equal(controller.scene.revisionId, 'rev-b2');
+  assert.equal(controller.canRedo, false);
+
+  // Finding 2: Invalidation during reconciliation + failed second read must keep editable === false.
+  const applyC = controller.applyReviewed('rev-b2', {
+    target: 'left',
+    edit: { type: 'SetVisibility', visible: true },
+  });
+  assert.ok(applyC);
+  await t.waitFor(() => assert.ok(controller.offline));
+
+  const read1 = Promise.withResolvers<Response>();
+  const read2 = Promise.withResolvers<Response>();
+  let seq = 0;
+  openNext = () => {
+    seq++;
+    return seq === 1 ? read1.promise : read2.promise;
+  };
+
+  controller.abandonCandidate();
+  assert.equal(await applyC, false);
+  // Trigger a second invalidation while read1 is in flight.
+  controller.retry();
+  read1.resolve(Response.json({ scene: saved }));
+  read2.reject(new Error('Read 2 failed'));
+  await t.waitFor(() => assert.ok(controller.offline));
+  assert.equal(controller.editable, false);
+
+  // Recover on third read.
+  openNext = undefined;
+  controller.retry();
+  await t.waitFor(() => assert.ok(controller.editable));
+});

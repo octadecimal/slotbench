@@ -1694,3 +1694,49 @@ test('phone Refine cutout exposes compact brush controls when Inspector is colla
     await expect(footer.getByRole('button', { name: 'Refine marked area', exact: true })).toBeEnabled();
   });
 });
+
+test('cancelling an offline candidate apply ignores a delayed 409 lock override without prompting or reposting', async ({ page }) => {
+  await withProject(page, async server => {
+    await button(page, 'Left lantern').click();
+    await page.getByLabel('Refinement prompt').fill('Make it warmer');
+    await button(page, 'Generate variant').click();
+    server.send('finish');
+    await button(page, 'Compare candidate 1').waitFor({ state: 'visible' });
+    await button(page, 'Compare candidate 1').click();
+    await button(page, 'Apply candidate').waitFor({ state: 'visible' });
+
+    let applyPosts = 0;
+    const lockReply = Promise.withResolvers<void>();
+    await page.route('**/candidates/apply', async route => {
+      applyPosts++;
+      if (applyPosts === 1) {
+        await route.abort('failed');
+        return;
+      }
+      await lockReply.promise;
+      await route.fulfill({
+        status: 409,
+        contentType: 'application/json',
+        body: JSON.stringify({ code: 'locked', confirmation: 'override-token' }),
+      });
+    });
+
+    let confirmCount = 0;
+    page.on('dialog', async dialog => {
+      confirmCount++;
+      await dialog.accept();
+    });
+
+    await button(page, 'Apply candidate').click();
+    await expect(button(page, 'Cancel apply')).toBeVisible();
+    // Trigger retry so the 2nd POST is in flight, then cancel before the delayed 409 arrives.
+    await button(page, 'Retry').click();
+    await expect.poll(() => applyPosts).toBe(2);
+    await button(page, 'Cancel apply').click();
+
+    lockReply.resolve();
+    await page.waitForTimeout(150);
+    expect(confirmCount).toBe(0);
+    expect(applyPosts).toBe(2);
+  });
+});

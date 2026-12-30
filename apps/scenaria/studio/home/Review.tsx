@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ConfirmPlan, type BuiltScene } from '../../../../libs/scenaria/contracts/index.ts';
 import { canChangePicture } from '../../../../libs/scenaria/scene/index.ts';
 import { MethodStatuses, SplitMethod, splitStageText } from '../../../../libs/scenaria/splits/saved.ts';
@@ -60,22 +60,11 @@ function ProjectReview({ session, signal, expire, status, tours, account, state,
   // Set when the artist leaves a stopped build to split the picture another way.
   const [rechoosing, rechoose] = useState<{ last: SplitMethod; conceptId: string }>();
   const [confirmations, setConfirmations] = useState(new Map<string, Confirmation>());
-  const unsavedConcept = useContext(UnsavedConcept);
+  const setConceptDirty = useContext(UnsavedConcept);
   const conceptDirty = !state.concepts.current && edits.size > 0;
   useLayoutEffect(() => {
-    if (!unsavedConcept) return;
-    unsavedConcept.current = conceptDirty;
-    return () => { unsavedConcept.current = false; };
-  }, [conceptDirty, unsavedConcept]);
-  useEffect(() => {
-    if (!conceptDirty) return;
-    const warn = (event: BeforeUnloadEvent) => {
-      event.preventDefault();
-      event.returnValue = true;
-    };
-    window.addEventListener('beforeunload', warn);
-    return () => window.removeEventListener('beforeunload', warn);
-  }, [conceptDirty]);
+    setConceptDirty?.(conceptDirty);
+  }, [conceptDirty, setConceptDirty]);
 
   // A committed save can arrive through the journal even if its HTTP reply was lost.
   useLayoutEffect(() => {

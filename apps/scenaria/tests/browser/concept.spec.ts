@@ -399,6 +399,41 @@ test('unsaved concept review edits are protected on unload and sign-out only whi
   }
 });
 
+test('starting a tour preserves dirty Concept Review unload protection', async ({ page }) => {
+  const stack = await journeyPreview(0);
+  try {
+    await page.goto(stack.origin);
+    await page.getByLabel('Username').fill('artist');
+    await page.getByLabel('Password').fill('test');
+    await button(page, 'Sign in').click();
+    await page.getByLabel('Scene prompt').fill('A lantern harbor at dusk');
+    await button(page, 'Generate concept').click();
+
+    await button(page, 'Edit').waitFor({ state: 'visible' });
+    await button(page, 'Edit').click();
+    const columns = field(page, 'Columns');
+    await columns.fill('7');
+    await columns.press('Enter');
+
+    await button(page, 'Tours').click();
+    await page.getByRole('button', { name: /Arrange the scene/i }).first().click();
+    await expect(button(page, 'Exit')).toBeVisible();
+
+    const unloadCancelledDuringTour = await page.evaluate(() => {
+      const ev = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(ev);
+      return ev.defaultPrevented;
+    });
+    expect(unloadCancelledDuringTour).toBe(true);
+
+    await button(page, 'Exit').click();
+    await expect(columns).toHaveValue('7');
+  } finally {
+    await page.close();
+    await stack.close();
+  }
+});
+
 test('HTTP 400 build refusal keeps confirmation open and shows the server reason', async ({ page }) => {
   const stack = await journeyPreview(0);
   try {

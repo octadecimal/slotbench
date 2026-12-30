@@ -525,3 +525,28 @@ test('an offline scene with one split keeps its project name visible in full at 
     await stack.close();
   }
 });
+
+test('Keep current scene exits in one click after failed split apply and does not abandon unrelated failed work', async ({ page }) => {
+  const stack = await journeyPreview(0, undefined, { split: {} });
+  try {
+    await builtScene(page, stack);
+    await splitAgain(page);
+    await expect(chat(page)).toContainText('The split with Combined is ready.', { timeout: 60_000 });
+
+    await button(page, 'Compare splits').click();
+    await expect(page.locator('.split-boards')).toBeVisible();
+    await page.getByRole('radio').last().check();
+    await expect(button(page, 'Apply')).toBeEnabled();
+
+    await page.route('**/scene/commands', route => route.abort('failed'), { times: 1 });
+    await button(page, 'Apply').click();
+    await expect(button(page, 'Cancel apply')).toBeVisible();
+
+    await button(page, 'Keep current scene').click();
+    await expect(page.locator('.split-boards')).toHaveCount(0);
+    await expect(button(page, 'Cancel apply')).toHaveCount(0);
+  } finally {
+    await page.close();
+    await stack.close();
+  }
+});

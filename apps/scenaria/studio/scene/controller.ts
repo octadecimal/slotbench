@@ -88,7 +88,11 @@ export class SceneController {
   private queue: Pending[] = [];
   private stacks: Record<Stack, Change[]> = { undo: [], redo: [] };
   private active: Save | undefined;
-  private candidate: { send: () => Promise<{ scene: BuiltScene; inverse: Change }>; abandon?: (() => void) | undefined } | undefined;
+  private candidate: {
+    send: (signal: AbortSignal) => Promise<{ scene: BuiltScene; inverse: Change }>;
+    abort: AbortController;
+    abandon?: (() => void) | undefined;
+  } | undefined;
   private candidateEpoch = 0;
   private reconciling = false;
   private running = false;
@@ -226,10 +230,14 @@ export class SceneController {
 
   // Apply is a separate guarded endpoint. Serialize its receipt with manual
   // writes so SSE cannot replace the reviewed base or lose the undo record.
-  applyCandidate(revision: string, send: () => Promise<{ scene: BuiltScene; inverse: Change }>, abandon?: () => void) {
+  applyCandidate(
+    revision: string,
+    send: (signal: AbortSignal) => Promise<{ scene: BuiltScene; inverse: Change }>,
+    abandon?: () => void,
+  ) {
     if (!this.ready || this.base.revisionId !== revision) return;
     this.candidateEpoch++;
-    this.candidate = { send, abandon };
+    this.candidate = { send, abort: new AbortController(), abandon };
     this.emit();
     void this.drain();
   }
@@ -241,11 +249,12 @@ export class SceneController {
    */
   abandonCandidate() {
     if (!this.candidate) return;
-    const { abandon } = this.candidate;
+    const { abort, abandon } = this.candidate;
     this.candidate = undefined;
     this.candidateEpoch++;
     this.reconciling = true;
     this.error = '';
+    abort.abort();
     abandon?.();
     this.offline = false;
     this.refresh = true;
@@ -299,7 +308,7 @@ export class SceneController {
 
   private async selectCandidate(entry: NonNullable<SceneController['candidate']>, epoch: number) {
     try {
-      const { scene, inverse } = await entry.send();
+      const { scene, inverse } = await entry.send(entry.abort.signal);
       if (!this.owner || !this.mounted || this.candidateEpoch !== epoch) return;
       this.acknowledged.add(scene.revisionId);
       this.base = this.scene = scene;
@@ -499,8 +508,11 @@ export class SceneController {
           if (!this.dirty && previous === this.base) {
             this.acknowledged.add(current.revisionId);
             this.base = this.scene = current;
+            if (this.reconciling && current.revisionId !== previous.revisionId) {
+              this.stacks = { undo: [], redo: [] };
+            }
           }
-          this.reconciling = false;
+          if (!this.refresh) this.reconciling = false;
           this.emit();
           continue;
         }

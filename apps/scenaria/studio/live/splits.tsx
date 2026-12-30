@@ -249,14 +249,19 @@ export function useSplits({ scene, controller, document, snapshot, entries, read
   const current = !!found && found.revision === scene.revisionId;
   // The server refuses it too. The layers of another split don't fit a corrected edge.
   const foreign = !!repair && repair.of !== inUse?.id;
+  const pendingApply = useRef<Promise<boolean> | undefined>(undefined);
   function finish(applied: Promise<boolean> | undefined) {
     if (!applied) return;
     leaving();
+    pendingApply.current = applied;
     saving.current = true;
     hold(true);
     void applied.then(done => {
-      saving.current = false;
-      hold(false);
+      if (pendingApply.current === applied) {
+        pendingApply.current = undefined;
+        saving.current = false;
+        hold(false);
+      }
       if (done && !signal.aborted) close();
     });
   }
@@ -346,8 +351,13 @@ export function useSplits({ scene, controller, document, snapshot, entries, read
         event.currentTarget.closest('.workbench')?.querySelector<HTMLElement>('.workbench-scene')?.focus({ preventScroll: true });
         apply();
       }}>Apply</Button>
-      <Button data-review-start disabled={applying && !(controller.offline && controller.hasCandidate)} onClick={() => {
-        if (controller.offline && controller.hasCandidate) controller.abandonCandidate();
+      <Button data-review-start disabled={applying && !controller.offline} onClick={() => {
+        if (applying && controller.offline && controller.hasCandidate) {
+          pendingApply.current = undefined;
+          saving.current = false;
+          hold(false);
+          controller.abandonCandidate();
+        }
         close();
       }}>Keep current scene</Button>
     </div>

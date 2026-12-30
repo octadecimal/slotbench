@@ -17,7 +17,7 @@ const ProjectReview = lazy(async () => {
   return import('./Review.tsx');
 });
 export const OpenScene = createContext<RefObject<Opened | null> | null>(null);
-export const UnsavedConcept = createContext<RefObject<boolean> | null>(null);
+export const UnsavedConcept = createContext<((dirty: boolean) => void) | null>(null);
 const route = Id.safeParse(/^\/project\/([^/]+)\/?$/.exec(location.pathname)?.[1]);
 const loading = <p className="panel-copy" role="status">Connecting to Scenaria…</p>;
 
@@ -78,7 +78,16 @@ function Home({ status, session, signal, expire }: {
 
 export function Editor() {
   const scene = useRef<Opened | null>(null);
-  const conceptDirty = useRef(false);
+  const [conceptDirty, setConceptDirty] = useState(false);
+  useEffect(() => {
+    if (!conceptDirty) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [conceptDirty]);
   // A tour plays over Home or the open project. Its count makes every start a new one.
   const [tour, setTour] = useState<{ listing: Listing; loaded: Loaded; count: number }>();
   const [session, setSession] = useState<Session>();
@@ -210,11 +219,12 @@ export function Editor() {
   const { username } = session.account;
   async function signOut() {
     if (!session || signal.aborted) return;
-    if ((scene.current?.dirty || conceptDirty.current) && !window.confirm(
+    if ((scene.current?.dirty || conceptDirty) && !window.confirm(
       scene.current?.dirty
         ? 'Sign out and discard unsaved scene changes?'
         : 'Sign out and discard unsaved concept edits?'
     )) return;
+    setConceptDirty(false);
     channel.postMessage('signing-out');
     scope.abort();
     setSession(undefined);
@@ -252,7 +262,7 @@ export function Editor() {
       <p role="status">Sign-out is unconfirmed. Your session is still active.</p>
       <Button onClick={privacy.resume}>Continue session</Button>
     </div> : loading}</Frame>}
-    <OpenScene.Provider value={scene}><UnsavedConcept.Provider value={conceptDirty}><Activity mode={privacy || tour ? 'hidden' : 'visible'}>
+    <OpenScene.Provider value={scene}><UnsavedConcept.Provider value={setConceptDirty}><Activity mode={privacy || tour ? 'hidden' : 'visible'}>
       {route.success
         ? <Suspense fallback={<Frame>{loading}</Frame>}><ProjectReview id={route.data} session={session}
             signal={signal} expire={expire} status={status()} tours={tours()} account={account} /></Suspense>

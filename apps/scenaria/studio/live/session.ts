@@ -159,8 +159,8 @@ export function openProject({ account, signal, expire, project, client }: Access
     const body = ApplyCandidate.parse({ requestId: crypto.randomUUID(), candidateId: item.artwork.variant.id,
       revisionId: item.currentRevision, elementId: item.elementId, variantId: item.current });
     let confirmation: string | undefined;
-    return async function send(): Promise<{ scene: BuiltScene; inverse: Change }> {
-      const active = AbortSignal.any([signal, AbortSignal.timeout(15000)]);
+    return async function send(cancelSignal?: AbortSignal): Promise<{ scene: BuiltScene; inverse: Change }> {
+      const active = AbortSignal.any([signal, AbortSignal.timeout(15000), ...(cancelSignal ? [cancelSignal] : [])]);
       const response = await fetch(path + '/candidates/apply', {
         method: 'POST', body: JSON.stringify({ ...body, confirmation }), mode: 'same-origin', signal: active,
         headers: { 'X-CSRF-Token': account.csrfToken, 'Content-Type': 'application/json' },
@@ -178,10 +178,12 @@ export function openProject({ account, signal, expire, project, client }: Access
       if (response.status === 409) {
         const error = z.object({ code: z.unknown().optional(), confirmation: z.unknown().optional() })
           .safeParse(await response.json()).data;
+        cancelSignal?.throwIfAborted();
         if (allowOverride && error?.code === 'locked' && !confirmation && typeof error.confirmation === 'string' &&
           window.confirm('Override protection for this replacement only? The lock will stay on.')) {
+          cancelSignal?.throwIfAborted();
           confirmation = error.confirmation;
-          return send();
+          return send(cancelSignal);
         }
         throw new Rejected('Replacement not applied. Check locks and compare the latest artwork.');
       }
