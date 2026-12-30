@@ -136,8 +136,13 @@ export function particleDrawing(
   const pool: Sprite[] = [];
   return {
     view,
-    draw(particles: Particles["particles"], { x, y, width, height }: PlaceBox) {
+    draw(
+      particles: Particles["particles"],
+      { x, y, width, height }: PlaceBox,
+      edge?: "top" | "bottom",
+    ) {
       view.position.set(x + width / 2, y + height / 2);
+      const edgeY = edge ? (edge === "top" ? -height : height) / 2 : 0;
       for (let index = 0; index < particles.length; index++) {
         const sample = particles[index]!;
         const frame = frames?.[sample.frame] ?? texture;
@@ -149,7 +154,10 @@ export function particleDrawing(
         }
         particle.visible = true;
         particle.texture = frame;
-        particle.position.set(sample.x, sample.y);
+        particle.position.set(
+          sample.x + (sample.edge ?? 0) * width,
+          sample.y + edgeY,
+        );
         const scale = sample.size / Math.max(frame.width, frame.height);
         particle.rotation = isCoin
           ? ((sample.id % 11) - 5) * 0.04

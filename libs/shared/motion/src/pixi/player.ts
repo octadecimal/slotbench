@@ -596,7 +596,7 @@ export function playMotion(
           if (!view) continue;
           visual = { kind: "particles", view };
         }
-        visual.view.draw(moment.recipe.particles, box);
+        visual.view.draw(moment.recipe.particles, box, moment.recipe.edge);
       } else if (moment.recipe.kind === "glow") {
         const rigEntry = animated.get(place);
         const rigArt = rigEntry?.view.drawing.artwork;

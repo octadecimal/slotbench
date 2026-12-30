@@ -57,6 +57,7 @@ export const Movement = z.strictObject({
   pictures: z
     .array(z.strictObject({ partId: Id, keys: pictureKeys }))
     .optional(),
+  keepPictures: z.boolean().optional(),
 });
 export type Movement = z.infer<typeof Movement>;
 

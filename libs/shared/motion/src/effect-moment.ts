@@ -6,6 +6,7 @@ export type Particle = {
   id: number;
   x: number;
   y: number;
+  edge?: number;
   angle: number;
   size: number;
   opacity: number;
@@ -21,6 +22,7 @@ export type EffectMoment = {
     | {
         kind: "particles";
         sprite: ParticleRecipe["sprite"];
+        edge?: "top" | "bottom";
         particles: Particle[];
       }
     | (Omit<Sheen, "period"> & { progress: number })
@@ -65,7 +67,18 @@ function particlesAt(
   seed: number,
   strength: number,
 ): Particle[] {
-  const { emission, life, speed, spin, angle, drag, gravity, sprite } = recipe;
+  const {
+    emission,
+    life,
+    speed,
+    spin,
+    angle,
+    drag,
+    gravity,
+    sprite,
+    edge,
+    sway,
+  } = recipe;
   const stream = emission.kind === "stream";
   const rate = stream ? emission.rate : 0;
   const end = stream ? Math.min(time, emission.duration ?? time) : time;
@@ -112,13 +125,18 @@ function particlesAt(
         : (seconds - travel) / drag;
     const velocity = between(speed, 2);
     const direction = between(angle, 3);
-    result.push({
+    const span = random(seed, id, 4) - 0.5;
+    const swayX = sway
+      ? sway[0] * Math.sin((age / sway[1] + random(seed, id, 7)) * Math.PI * 2)
+      : 0;
+    const particle: Particle = {
       id,
       x:
-        (random(seed, id, 4) - 0.5) * width +
-        velocity * Math.cos(direction) * travel,
+        (edge ? 0 : span * width) +
+        velocity * Math.cos(direction) * travel +
+        swayX,
       y:
-        (random(seed, id, 5) - 0.5) * height +
+        (edge ? 0 : (random(seed, id, 5) - 0.5) * height) +
         velocity * Math.sin(direction) * travel +
         gravity * fall,
       angle: between(spin, 6) * seconds,
@@ -126,7 +144,9 @@ function particlesAt(
       opacity: ramp(recipe.opacity, t) * strength,
       color: ramp(recipe.color, t, mixColor),
       frame: sprite.kind === "frames" ? frameIndex(sprite, age, true) : 0,
-    });
+    };
+    if (edge) particle.edge = span;
+    result.push(particle);
   }
   return result;
 }
@@ -158,13 +178,15 @@ export function effectAt(
       },
     };
   }
+  const out: Extract<EffectMoment["recipe"], { kind: "particles" }> = {
+    kind: "particles",
+    sprite: recipe.sprite,
+    particles: particlesAt(recipe, time, seed, strength),
+  };
+  if (recipe.edge) out.edge = recipe.edge;
   return {
     kind: "effect",
     place,
-    recipe: {
-      kind: "particles",
-      sprite: recipe.sprite,
-      particles: particlesAt(recipe, time, seed, strength),
-    },
+    recipe: out,
   };
 }

@@ -66,6 +66,8 @@ const particles = z
     gravity: signed, // pixels per second squared, along +Y
     spin: range(signed), // radians per second
     spread: z.tuple([nonnegative, nonnegative]).optional(), // output pixel width and height
+    edge: z.enum(["top", "bottom"]).optional(),
+    sway: z.tuple([nonnegative, duration.positive()]).optional(), // [amplitude in px, period in ms]
     size: ramp(nonnegative), // longer side in scene pixels
     opacity: ramp(opacity),
     color: ramp(color),
