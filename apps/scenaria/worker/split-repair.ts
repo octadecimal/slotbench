@@ -64,7 +64,7 @@ export function fillResolver(db: Database, root: string): JobLayerResolver {
 
 /**
  * Corrects the edge of a finished split's layer from the artist's marks, which needs no image model, or fills a
- * hidden area of it. `allowed` is the worker's split grant for a fill.
+ * hidden area of it. `allowed` is the worker's split grant for repairing a split.
  */
 export function repairHandler(db: Database, root: string, allowed: boolean, localTighterEdge = false): Handler {
   const store = artworkStore(db, root);

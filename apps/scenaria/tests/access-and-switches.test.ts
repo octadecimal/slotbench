@@ -206,11 +206,13 @@ void test('symbols/plan uses stored picture MIME type for non-PNG and PNG concep
   const { headers } = await signIn(app, origin, 'ada');
 
   const webpId = randomUUID();
+  const jpegId = randomUUID();
   const pngId = randomUUID();
   const webpBytes = await sharp({ create: { width: 64, height: 64, channels: 4, background: { r: 20, g: 40, b: 60, alpha: 1 } } }).webp().toBuffer();
+  const jpegBytes = await sharp({ create: { width: 64, height: 64, channels: 4, background: { r: 20, g: 40, b: 60, alpha: 1 } } }).jpeg().toBuffer();
   const pngBytes = await sharp({ create: { width: 64, height: 64, channels: 4, background: { r: 20, g: 40, b: 60, alpha: 1 } } }).png().toBuffer();
   const store = artworkStore(db, artworkRoot);
-  for (const [id, bytes] of [[webpId, webpBytes], [pngId, pngBytes]] as const) {
+  for (const [id, bytes] of [[webpId, webpBytes], [jpegId, jpegBytes], [pngId, pngBytes]] as const) {
     await store.publish(p1.projectId, {
       variant: {
         id, assetId: id, sourceId: id, pivot: { x: 0, y: 0 },
@@ -221,7 +223,7 @@ void test('symbols/plan uses stored picture MIME type for non-PNG and PNG concep
     }, [{ id, bytes }]);
   }
 
-  for (const [conceptId, expectedMime] of [[webpId, 'image/webp'], [pngId, 'image/png']] as const) {
+  for (const [conceptId, expectedMime] of [[webpId, 'image/webp'], [jpegId, 'image/jpeg'], [pngId, 'image/png']] as const) {
     const res = await app.inject({
       method: 'POST', url: `/projects/${p1.projectId}/symbols/plan`, headers,
       payload: { mode: 'look', conceptPrompt: 'Harbor', conceptId, source: 'openrouter' },
@@ -351,6 +353,14 @@ void test('hosted switches refuse split endpoints when off, tighter edge in host
     assert.equal((await onApp.inject({ method: 'POST', url: `/projects/${splitProjectId}/jobs/${tighterJob.id}/control`, headers, payload: { kind: 'resume' } })).statusCode, 403);
     db.write(tx => tx.run("UPDATE worker_jobs SET job = json_set(job, '$.state', 'interrupted') WHERE id = ?", tighterJob.id));
     assert.equal((await onApp.inject({ method: 'POST', url: `/projects/${splitProjectId}/jobs/${tighterJob.id}/control`, headers, payload: { kind: 'retry', attempt: 1, acknowledged: true } })).statusCode, 403);
+
+    const comparisonRepairJob = db.write(tx => {
+      const j = enqueue(tx, splitProjectId, 'comp-repair', { kind: 'repairSplit', revisionId: splitRevisionId, layer: 'foreground', marks: [{ mode: 'remove', radius: 5, points: [{ x: 60, y: 200 }, { x: 80, y: 200 }] }] });
+      controlJob(tx, splitProjectId, j.id, { kind: 'pause' });
+      tx.run("UPDATE worker_jobs SET job = json_set(job, '$.comparisonId', 'comp-1') WHERE id = ?", j.id);
+      return j;
+    });
+    assert.equal((await onApp.inject({ method: 'POST', url: `/projects/${splitProjectId}/jobs/${comparisonRepairJob.id}/control`, headers, payload: { kind: 'resume' } })).statusCode, 409);
   } finally {
     await onApp.close();
   }

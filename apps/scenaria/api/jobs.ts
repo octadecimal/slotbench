@@ -103,13 +103,13 @@ export function jobController(
         if (action.kind === 'retry' || action.kind === 'resume') {
           const current = getJob(tx, project, id);
           const payload = current ? JobPayload.safeParse(current.payload).data : undefined;
+          if (payload?.kind === 'repairSplit' && !splitConcepts) {
+            throw new ForbiddenException('This app can’t repair a split.');
+          }
           if (payload?.kind === 'step') {
             if (!wholeGame) throw new WholeGameDisabled('wholeGame is disabled');
-          } else if (payload?.kind === 'repairSplit') {
-            if (!splitConcepts) throw new ForbiddenException('This app can’t repair a split.');
-            if (payload.tighter && !localTighterEdge) {
-              throw new ForbiddenException('Trying a tighter edge is only available in the local app.');
-            }
+          } else if (payload?.kind === 'repairSplit' && payload.tighter) {
+            if (!localTighterEdge) throw new ForbiddenException('Trying a tighter edge is only available in the local app.');
           } else {
             const group = current?.comparisonId;
             if (group) authorizeComparison(tx, project, group, trial);
