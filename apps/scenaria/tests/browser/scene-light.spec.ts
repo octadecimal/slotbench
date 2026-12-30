@@ -202,8 +202,21 @@ test('WebGL matches worker composite at night across hidden background, hidden r
     opacity: 1,
   };
 
+  const disjointCoarse = structuredClone(doc);
+  const dcLamp = disjointCoarse.hierarchy.elements.find(e => e.id === 'lamp');
+  if (dcLamp && 'reach' in dcLamp && 'height' in dcLamp) {
+    dcLamp.reach = 35;
+    dcLamp.height = 150;
+  }
+  const dcParentId = disjointCoarse.hierarchy.elements.find(e => 'children' in e && e.children.includes('lamp'))?.id;
+  const dcParentWorld = dcParentId ? drawScene(disjointCoarse).nodes.get(dcParentId)!.world : { tx: 0, ty: 0 };
+  disjointCoarse.layouts.landscape.placements.lamp!.position = {
+    x: 160 - dcParentWorld.tx,
+    y: 10 - dcParentWorld.ty,
+  };
   const nightCases = [
     { name: 'full-night', scene: { ...doc, night }, options: undefined, offset: 0 },
+    { name: 'disjoint-coarse-bands', scene: { ...disjointCoarse, night }, options: undefined, offset: 0 },
     { name: 'half-night-sun-lamp', scene: { ...sunLamp, night: { amount: 0.5, tint: '#263666', reels: 0.5 } }, options: undefined, offset: 0 },
     { name: 'hidden-bg', scene: { ...hiddenBg, night }, options: undefined, offset: 0 },
     { name: 'hidden-bg-visible-reels', scene: { ...hiddenBgVisibleReels, night }, options: undefined, offset: 0 },

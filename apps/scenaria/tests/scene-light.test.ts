@@ -913,6 +913,45 @@ void test('small-reach lamp keeps sheets within eighth-scale budget on 2304x1344
   assert.ok(sheetBytes < 700_000, `expected bounded sheet bytes (<700 KB), got ${sheetBytes}`);
   assert.ok(sheetMs < 50, `expected fast small-reach sheet generation, got ${sheetMs.toFixed(2)} ms`);
 
+  // Disjoint coarse-snapped bands (reach=34, 64, 150), both-offscreen, one-visible, and overlapping bands.
+  const bandScene = syntheticScene(true);
+  const bandLamp = bandScene.hierarchy.elements.find(e => e.id === 'lamp');
+  assert.ok(bandLamp && isLamp(bandLamp));
+  const bandParentId = bandScene.hierarchy.elements.find(e => 'children' in e && e.children.includes('lamp'))?.id;
+  const bandParentWorld = bandParentId ? drawScene(bandScene).nodes.get(bandParentId)!.world : { tx: 0, ty: 0 };
+  const bandImgs = syntheticLightImages(bandScene);
+  bandScene.night = { amount: 1, tint: '#263666', reels: 0.5 };
+  const measureBands = (reach: number, wx: number, wy: number, height: number) => {
+    const sc = structuredClone(bandScene);
+    const ln = sc.hierarchy.elements.find(e => e.id === 'lamp')!;
+    if (isLamp(ln)) { ln.reach = reach; ln.height = height; }
+    sc.layouts.landscape.placements.lamp!.position = { x: wx - bandParentWorld.tx, y: wy - bandParentWorld.ty };
+    const dr = drawScene(sc);
+    const fineFront = dr.sprites.filter(sp => sp.imageId.includes('"layer":"front"') && sp.bounds);
+    let bytes = 0;
+    for (const sp of dr.sprites) {
+      if (sp.imageId.startsWith(':light:night:')) bytes += lightEffectPixels(sp, bandImgs)?.byteLength ?? 0;
+    }
+    return { fineCount: fineFront.length, bytes };
+  };
+  // Disjoint coarse-snapped (reach 34 and reach 64): 2 fine bands per layer, no wasted gap bytes.
+  const d33 = measureBands(33, 1120, 80, 1180);
+  const d34 = measureBands(34, 1120, 80, 1180);
+  const d64 = measureBands(64, 1120, 80, 1180);
+  assert.equal(d33.fineCount, 2, 'reach=33 should emit 2 disjoint fine bands');
+  assert.equal(d34.fineCount, 2, 'reach=34 should emit 2 disjoint coarse-snapped bands');
+  assert.ok(d34.bytes < 900_000, `reach=34 disjoint coarse-snapped bytes should be bounded (<900 KB), got ${d34.bytes}`);
+  assert.equal(d64.fineCount, 2, 'reach=64 should emit 2 disjoint coarse-snapped bands');
+  // Both offscreen: 0 fine bands and only global eighth-scale sheets.
+  const offBoth = measureBands(34, 1120, -100, 1600);
+  assert.equal(offBoth.fineCount, 0, 'both offscreen should emit 0 fine bands');
+  assert.ok(offBoth.bytes < 600_000, `both offscreen bytes should stay at global eighth-scale (<600 KB), got ${offBoth.bytes}`);
+  // One visible (pool offscreen, lamp visible) and overlapping (merged into 1).
+  const oneVis = measureBands(34, 1120, 80, 1500);
+  assert.equal(oneVis.fineCount, 1, 'lamp visible + pool offscreen should emit 1 fine band');
+  const merged = measureBands(150, 1120, 500, 100);
+  assert.equal(merged.fineCount, 1, 'overlapping lamp and pool bands should merge into 1');
+
   // 2) Finding #2: genuine world coordinates (parent-relative), visible lamp, positive near-light control, and full sky sweep.
   const s = syntheticScene();
   const { size } = s.layouts.landscape;

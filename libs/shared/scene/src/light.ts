@@ -624,50 +624,27 @@ export function drawLight(
       y0: number;
       y1: number;
     }> => {
-      if (pixelExact) {
-        const ly0 = Math.max(0, Math.floor(nightLamp.y - rLocal));
-        const ly1 = Math.min(
-          night.size.height,
-          Math.ceil(nightLamp.y + rLocal),
-        );
-        const bands: Array<{ r0: number; r1: number; y0: number; y1: number }> =
-          [];
-        if (ly1 > ly0) bands.push({ r0: ly0, r1: ly1, y0: ly0, y1: ly1 });
-        if (rGroundV > 0) {
-          const py0 = Math.max(0, Math.floor(nightLamp.floorY - rGroundV));
-          const py1 = Math.min(
-            night.size.height,
-            Math.ceil(nightLamp.floorY + rGroundV),
-          );
-          if (py1 > py0) {
-            const prev = bands[0];
-            if (prev && Math.max(prev.y0, py0) <= Math.min(prev.y1, py1)) {
-              prev.y0 = Math.min(prev.y0, py0);
-              prev.y1 = Math.max(prev.y1, py1);
-              prev.r0 = prev.y0;
-              prev.r1 = prev.y1;
-            } else {
-              bands.push({ r0: py0, r1: py1, y0: py0, y1: py1 });
-            }
-          }
+      const rowStep = pixelExact ? 1 : dyRow;
+      const maxRows = pixelExact ? night.size.height : globalRows;
+      const bands: Array<{ r0: number; r1: number; y0: number; y1: number }> =
+        [];
+      const addBand = (centerY: number, halfH: number) => {
+        const r0 = Math.max(0, Math.floor((centerY - halfH) / rowStep));
+        const r1 = Math.min(maxRows, Math.ceil((centerY + halfH) / rowStep));
+        if (r1 <= r0) return;
+        const prev = bands[0];
+        if (prev && Math.max(prev.r0, r0) <= Math.min(prev.r1, r1)) {
+          prev.r0 = Math.min(prev.r0, r0);
+          prev.r1 = Math.max(prev.r1, r1);
+          prev.y0 = prev.r0 * rowStep;
+          prev.y1 = prev.r1 * rowStep;
+        } else {
+          bands.push({ r0, r1, y0: r0 * rowStep, y1: r1 * rowStep });
         }
-        return bands;
-      }
-      const lampRow0 = Math.floor((nightLamp.y - rLocal) / dyRow);
-      const lampRow1 = Math.ceil((nightLamp.y + rLocal) / dyRow);
-      const poolRow0 =
-        rGroundV > 0
-          ? Math.floor((nightLamp.floorY - rGroundV) / dyRow)
-          : lampRow0;
-      const poolRow1 =
-        rGroundV > 0
-          ? Math.ceil((nightLamp.floorY + rGroundV) / dyRow)
-          : lampRow1;
-      const row0 = Math.max(0, Math.min(lampRow0, poolRow0));
-      const row1 = Math.min(globalRows, Math.max(lampRow1, poolRow1));
-      const y0 = row0 * dyRow;
-      const y1 = row1 * dyRow;
-      return y1 > y0 ? [{ r0: row0, r1: row1, y0, y1 }] : [];
+      };
+      addBand(nightLamp.y, rLocal);
+      if (rGroundV > 0) addBand(nightLamp.floorY, rGroundV);
+      return bands;
     })();
 
     if (yBands.length === 0) {
