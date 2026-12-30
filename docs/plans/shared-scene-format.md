@@ -246,6 +246,24 @@ type BuiltScene = { /* ... */ night?: { amount: number; tint: Color; reels: numb
 
 **Known limits.** The front sheet does not know how far in front a piece stands. So every piece is lit by its distance in the picture, as an area and not as a body. A thing that is painted in the background gets the background's light, such as a pole. A sun or a shadow that is painted in the picture stays. Everything in the scene gets darker, also a logo.
 
+### How a scene is drawn, in words
+
+A small picture that is made later, such as a coin or a splash, has to look as if it belonged to the scene. Scenaria already describes in words how a game's symbols are painted. So the scene can carry those words, and nobody has to write them again.
+
+```ts
+type BuiltScene = {
+  // ...after every field of today
+  art?: { style: string; line?: string; form?: string; material?: string; light?: string; colors?: string };
+};
+```
+
+- **The first five parts are those of Scenaria's symbols,** with the same names and the same limit of 240 characters each. `line` says whether things have an outline and which. `light` also holds the contrast. `colors` is the one of Scenaria's game plan.
+- **Only `style` is required,** because an older game may have only one short phrase such as "Soft felt applique". A part that nobody described is left out and never guessed.
+- **Parts and not one text,** because a reader may have to leave one out. A burst whose transparency comes from its brightness cannot have a dark outline.
+- **It is a description and not a rule.** Nothing is drawn from it, so a scene with and without it looks the same. A reader that makes no pictures ignores it.
+- **It names no artist, studio, game or film.** It goes into a game's folder with the scene, where players can read it.
+- **A sample picture needs no field.** The scene already holds its pictures.
+
 ### Drawing
 
 - `drawScene(scene, offset, { layout, look })` draws any combination. Without the last argument it gives today's result. A portrait layout or a look that the scene does not have is an error that names it.
@@ -562,6 +580,25 @@ The slice covers:
 - This opens the way for a lantern that swings in a bonus round. The clip for that is Animatica's.
 
 **Verify** The scenes of Slices 9 and 9b match their reference pictures within the [limit](#drawing). A piece and a light move at once, and a snap lands in the same picture as the way there. A turn of the screen and a change of look in the middle of it. In the game itself, the time for each frame on the owner's phone keeps the same limits, with a lamp and with a sun, and also at night if Slice 6d of Scenaria's plan is merged. Then the night's reference pictures count too. The pull request has a short clip.
+
+### Slice 11: A scene says how it is drawn
+
+- **Status:** proposed
+- **Merge:** on green
+- **Depends on:** scenaria-whole-game/21a, mechanaria-full-screen-demo/4
+- **Gates:** each reader in [the list](#compatibility-and-rollback) runs a release that reads the new field, before anything writes it
+- **Risk:** data
+- **Touches:** `libs/shared/scene/**`, `libs/scenaria/**`, `apps/scenaria/**`, `apps/animatica/**`, `docs/plans/shared-scene-format.md`
+
+**Outcome** Small pictures that Animatica makes for a scene start with the way that scene is drawn, without asking the person to describe it. **Changes for members** None on the live site while Scenaria's new symbols are only in the local app.
+
+[How a scene is drawn, in words](#how-a-scene-is-drawn-in-words) says what the field holds. The slice waits for the full screen work of January and disturbs nothing before it. It has two parts, one after the other:
+
+- **First everything reads it.** The shared format gets the field, last in its object. Scenaria keeps it through every edit, undo, copy into a game's folder, backup and recovery. Mechanaria needs no change but the shared format.
+- **Then Scenaria writes it,** in the edit that brings symbols into a scene, from the look that those symbols were painted with, and `colors` from the game plan if there is one. Undo takes it back with the symbols. A scene that has only a game plan gets its style and colors when it is next built. Stored scenes are not changed for it.
+- **Animatica uses it as the default.** Its box shows the parts joined into one text. If the person changes that text, theirs is used for the pictures made there, and the scene stays as it is. Pictures that exist keep the words they were made with. If the scene's words change after the person wrote their own, Animatica says so and changes nothing by itself. A scene without the field asks the person, as before.
+
+**Verify** A scene without the field is stored byte for byte as before, and every product opens it. One with only `style` and one with all parts go through Scenaria, a game's folder, Animatica and Mechanaria without a loss, and the picture of the scene is the same with and without. An empty part, one that is too long and an unknown one are refused by name. Each look that Scenaria allows for symbols is a valid `art`, held by a test. Bringing symbols in, bringing others in, undo and redo each leave the right words. A backup with such a scene is restored. In Animatica: the box with the scene's words, with the person's own, and after the scene changed. A burst for a scene with outlines asks for none. One coin and one burst made for two scenes that are drawn in different ways, laid beside them, for the owner to see.
 
 ## Later
 
