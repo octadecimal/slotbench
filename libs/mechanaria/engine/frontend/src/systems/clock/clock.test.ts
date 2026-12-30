@@ -267,3 +267,32 @@ it("limits frame listeners and afterFrame to maxFrameRate on a 144 Hz screen", (
     expect(runTicks[i]! - runTicks[i - 1]!).toBeLessThanOrEqual(3);
   }
 });
+
+it("stops moving when the last listener unsubscribes on a skipped frame", () => {
+  const queue: ((t: number) => void)[] = [];
+  vi.stubGlobal("requestAnimationFrame", (run: (t: number) => void) => {
+    queue.push(run);
+    return queue.length;
+  });
+  vi.stubGlobal("cancelAnimationFrame", (id: number) => {
+    queue[id - 1] = () => {};
+  });
+
+  const { system, stop } = createClock({ maxFrameRate: 60 });
+  const moving: boolean[] = [];
+  system.observeMoving?.((m) => moving.push(m));
+  const unsub = system.eachFrame(() => {});
+
+  // First frame at t = 0 sets due = 1000 / 60 (~16.67 ms).
+  const first = queue.splice(0);
+  for (const run of first) run(0);
+
+  // Second frame at t = 8 is skipped; unsubscribe before its after() runs.
+  const second = queue.splice(0);
+  second[0]?.(8);
+  unsub();
+  second[1]?.(8);
+
+  expect(moving).toEqual([true, false]);
+  stop();
+});
