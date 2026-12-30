@@ -758,7 +758,11 @@ test.describe("Studio Slice 12 review findings", () => {
     expect(timeAfterClose).toBeNull();
 
     // Come-Along 1: Back to sequence disappears when Undo removes the new sequence
-    await page.getByRole("button", { name: "New sequence" }).click();
+    await page.getByRole("button", { name: "New", exact: true }).click();
+    await page
+      .getByRole("dialog", { name: "New clip for the scene" })
+      .getByRole("button", { name: /^Sequence\b/ })
+      .click();
     await page.locator("#ren").press("Enter");
     await page.getByRole("button", { name: "Add clip" }).click();
     await page
@@ -1262,7 +1266,11 @@ test.describe("Studio Slice 12 review findings", () => {
       await p1.waitForSelector(".stage-canvas canvas");
       await pauseInitialScene(p1);
       await p1.locator(".rail-row", { hasText: "The scene" }).first().click();
-      await p1.getByRole("button", { name: "New sequence" }).click();
+      await p1.getByRole("button", { name: "New", exact: true }).click();
+      await p1
+        .getByRole("dialog", { name: "New clip for the scene" })
+        .getByRole("button", { name: /^Sequence\b/ })
+        .click();
       await p1.locator("#ren").fill("disk check");
       await p1.locator("#ren").press("Enter");
       await p1.getByRole("button", { name: "Add clip" }).click();

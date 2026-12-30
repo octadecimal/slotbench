@@ -8,6 +8,7 @@ import {
   ElementDownloadSummary,
   SceneDownloadSummary,
 } from "./download-summary.tsx";
+import { EffectPanel } from "./effect-panel.tsx";
 import { SequencePanel } from "./sequence-panel.tsx";
 
 export { clipKindMeta, clipSubtext };
@@ -49,6 +50,8 @@ export function DetailsPanel() {
     canSolo,
     setSolo,
     activeClipId,
+    openEffectId,
+    openEffect,
     playing,
     playOrToggleClip,
     openSequence,
@@ -65,6 +68,17 @@ export function DetailsPanel() {
     downloadSectionRef,
   } = studio;
   const { sizes } = docState;
+
+  const openEffectClip =
+    openEffectId !== null
+      ? docState.motion?.clips.find(
+          (c) => c.id === openEffectId && c.kind === "effect",
+        )
+      : undefined;
+
+  if (openEffectClip && openEffectClip.kind === "effect") {
+    return <EffectPanel clip={openEffectClip} />;
+  }
 
   if (openSequence) {
     return <SequencePanel sequence={openSequence} />;
@@ -267,6 +281,7 @@ export function DetailsPanel() {
           thumbnailUrl={thumbnailUrl}
           panelHeadingRef={panelHeadingRef}
           playOrToggleClip={playOrToggleClip}
+          openEffect={openEffect}
           openSequenceView={openSequenceView}
           createNewSequence={createNewSequence}
           checkCommand={checkCommand}

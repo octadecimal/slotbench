@@ -8,6 +8,7 @@
       "!{projectRoot}/trials/**/*",
       "!{projectRoot}/.copy/**/*",
       "!{projectRoot}/dist/**/*",
+      "!{projectRoot}/dist-bench/**/*",
       "!{projectRoot}/playwright-report/**/*",
       "!{projectRoot}/test-results/**/*",
       "{workspaceRoot}/tsconfig.base.json",
@@ -19,7 +20,7 @@
   },
   "targets": {
     "format": {
-      "command": "prettier --check --end-of-line auto . \"!trials/**\" \"!.copy/**\"",
+      "command": "prettier --check --end-of-line auto . \"!trials/**\" \"!.copy/**\" \"!dist-bench/**\"",
       "cache": true,
       "inputs": ["studio"],
       "outputs": [],

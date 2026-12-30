@@ -5,5 +5,7 @@ node_modules/
 /apps/emotiona/chat-worker/target/
 /apps/emotiona/studio/e2e/.auth/
 /apps/scenaria/dist/
+/apps/animatica/dist/
+/apps/animatica/dist-bench/
 /apps/scenaria/test-results/
 /apps/scenaria/playwright-report/

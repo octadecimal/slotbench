@@ -949,7 +949,7 @@ test.describe("Slice 5: one element and what everything costs", () => {
               "click",
               () => {
                 window.__clipPressedOnClick =
-                  el.getAttribute("aria-pressed") === "true";
+                  el.getAttribute("aria-pressed") === "true" || !el.isConnected;
                 const pauseBtn = document.querySelector<HTMLButtonElement>(
                   'button[aria-label="Pause everything"]',
                 );
@@ -969,6 +969,14 @@ test.describe("Slice 5: one element and what everything costs", () => {
           const duringImg = await snapCanvas();
           expect(duringImg).not.toBe(restImg);
           playedCount += 1;
+          if (
+            await page
+              .locator(".fx-panel")
+              .isVisible()
+              .catch(() => false)
+          ) {
+            await page.locator(".panel-back").click();
+          }
         }
       }
       expect(playedCount).toBeGreaterThan(0);

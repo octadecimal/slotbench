@@ -24,6 +24,8 @@ const ICON_PATHS = {
   flag: "M4 14V2h8l-2 3 2 3H4",
   bones:
     "M4 12L12 4M4 12m-2 0a2 2 0 1 0 4 0 2 2 0 1 0-4 0M12 4m-2 0a2 2 0 1 0 4 0 2 2 0 1 0-4 0",
+  pin: "M8 1.5a4.2 4.2 0 0 1 4.2 4.2c0 3-4.2 8.8-4.2 8.8S3.8 8.7 3.8 5.7A4.2 4.2 0 0 1 8 1.5zm0 2.5a1.7 1.7 0 1 0 0 3.4 1.7 1.7 0 0 0 0-3.4",
+  check: "M3 8.5l3.2 3.2L13 4.5",
 } as const;
 
 export type IconName = keyof typeof ICON_PATHS;
@@ -36,12 +38,10 @@ export function StudioIcon({
   readonly className?: string;
 }) {
   const filled = name === "play" || name === "pause";
+  const base = filled ? "frame-icon fill" : "frame-icon";
+  const classes = className === "frame-icon" ? base : `${base} ${className}`;
   return (
-    <svg
-      className={filled ? `${className} fill` : className}
-      viewBox="0 0 16 16"
-      aria-hidden="true"
-    >
+    <svg className={classes} viewBox="0 0 16 16" aria-hidden="true">
       <path d={ICON_PATHS[name]} />
     </svg>
   );

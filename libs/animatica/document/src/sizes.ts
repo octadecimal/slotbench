@@ -31,6 +31,8 @@ export interface ClipSizeEntry {
   readonly kind: Clip["kind"];
   /** Marginal byte cost, or "not-known" when a picture referenced by this clip or its rig is missing. */
   readonly bytes: number | "not-known";
+  /** Marginal gzipped motion JSON bytes of the clip alone, without its pictures. */
+  readonly recipeBytes: number;
   /** True when this clip references a picture that is also used elsewhere. */
   readonly sharesPicture: boolean;
 }
@@ -182,14 +184,17 @@ function knownContentBytes(
   artworkBytes: number,
 ): {
   readonly bytes: number;
+  readonly motionBytes: number;
   readonly animFiles: Set<string>;
   readonly animIds: Set<string>;
 } {
   const animIds = animationPictureIdsFor(scene, motion);
   const animOnlyIds = [...animIds].filter((id) => !artworkIds.has(id));
   const animPics = uniqueDeliveryBytes(animOnlyIds, pictureFiles, artworkFiles);
+  const motionBytes = motionGzipBytes(motion);
   return {
-    bytes: artworkBytes + animPics.bytes + motionGzipBytes(motion),
+    bytes: artworkBytes + animPics.bytes + motionBytes,
+    motionBytes,
     animFiles: animPics.files,
     animIds,
   };
@@ -328,6 +333,7 @@ export function computeSizes(
         artwork.bytes,
       );
       const clipDelta = Math.max(0, baseContentBytes - afterMetrics.bytes);
+      const recipeDelta = Math.max(0, motionBytes - afterMetrics.motionBytes);
 
       const thisClipIds = clipPictureIds(clip);
       const clipPicMissing = hasMissingPictures(thisClipIds, pictureFiles);
@@ -358,6 +364,7 @@ export function computeSizes(
         name: clip.name,
         kind: clip.kind,
         bytes: clipPicMissing || targetRigMissing ? "not-known" : clipDelta,
+        recipeBytes: recipeDelta,
         sharesPicture,
       });
     }
