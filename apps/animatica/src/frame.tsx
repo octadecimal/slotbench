@@ -153,6 +153,7 @@ export function Frame({
           className="elements-toggle"
           type="button"
           size="small"
+          aria-label="Elements"
           aria-controls="scene-elements"
           aria-expanded={railOpen}
           onClick={() => {
@@ -160,7 +161,7 @@ export function Frame({
           }}
         >
           <StudioIcon name="list" />
-          Elements
+          <span className="lng">Elements</span>
         </Button>
         <View region="toolbar" registry={registry} />
       </div>

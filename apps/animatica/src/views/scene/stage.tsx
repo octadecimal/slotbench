@@ -50,6 +50,12 @@ export function SceneStage() {
   const reportActiveClipChange = studio?.reportActiveClipChange;
   const reportActiveClipChangeRef = useRef(reportActiveClipChange);
   reportActiveClipChangeRef.current = reportActiveClipChange;
+  const reportMomentProgress = studio?.reportMomentProgress;
+  const reportMomentProgressRef = useRef(reportMomentProgress);
+  reportMomentProgressRef.current = reportMomentProgress;
+  const reportMomentDone = studio?.reportMomentDone;
+  const reportMomentDoneRef = useRef(reportMomentDone);
+  reportMomentDoneRef.current = reportMomentDone;
 
   // Keep latest values in refs for initial mount without tearing down the canvas on layout/play/clip changes.
   const latestRef = useRef({
@@ -62,6 +68,7 @@ export function SceneStage() {
     playing: studio?.playing ?? false,
     soloTarget: studio?.soloTarget ?? null,
     activeClipId: studio?.activeClipId ?? null,
+    activeMoment: studio?.activeMoment ?? null,
     examplePositionFor: studio?.examplePositionFor,
   });
   latestRef.current = {
@@ -74,6 +81,7 @@ export function SceneStage() {
     playing: studio?.playing ?? false,
     soloTarget: studio?.soloTarget ?? null,
     activeClipId: studio?.activeClipId ?? null,
+    activeMoment: studio?.activeMoment ?? null,
     examplePositionFor: studio?.examplePositionFor,
   };
 
@@ -117,6 +125,12 @@ export function SceneStage() {
       onActiveClipChange: (clipId) => {
         if (!cancelled) reportActiveClipChangeRef.current?.(clipId);
       },
+      onMomentProgress: (timeMs, done) => {
+        if (!cancelled) reportMomentProgressRef.current?.(timeMs, done);
+      },
+      onMomentDone: () => {
+        if (!cancelled) reportMomentDoneRef.current?.();
+      },
       onParticleCount: (count) => {
         if (!cancelled) reportParticleCount?.(count);
       },
@@ -151,6 +165,9 @@ export function SceneStage() {
           if (!started) {
             reportActiveClipChangeRef.current?.(null);
           }
+        }
+        if (latestRef.current.activeMoment !== null) {
+          created.setMoment(latestRef.current.activeMoment, true);
         }
       })
       .catch(() => {
@@ -200,7 +217,10 @@ export function SceneStage() {
 
   const analysis = studio?.analysis;
   const selection = studio?.selection ?? null;
-  const showMarks = (studio?.showMarks ?? true) && !studio?.openSequence;
+  const showMarks =
+    (studio?.showMarks ?? true) &&
+    !studio?.openSequence &&
+    (studio?.activeMoment === null || studio?.momentDone === true);
 
   const layoutVisibleTags = useCallback(() => {
     const stageBox = stageBoxRef.current;
@@ -494,7 +514,7 @@ export function SceneStage() {
   };
 
   let hereOverlay: HereOverlay | null = null;
-  if (openEffectClip && !studio.solo) {
+  if (openEffectClip && !studio.solo && studio.activeMoment === null) {
     if (pickingMode === null) {
       hereOverlay = buildHereOverlay(openEffectClip.place, false);
     } else if (pickingMode === "place" && hoverPick !== null) {
@@ -593,7 +613,11 @@ export function SceneStage() {
         ) : null}
         <div
           className={
-            showMarks && !openEffectClip ? "stage-hits" : "stage-hits nomarks"
+            showMarks &&
+            !openEffectClip &&
+            !(studio.activeMoment !== null && !studio.momentDone)
+              ? "stage-hits"
+              : "stage-hits nomarks"
           }
           hidden={studio.solo}
         >

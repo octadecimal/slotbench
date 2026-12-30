@@ -5,7 +5,14 @@ import {
   countVisibleRigDrawings,
   loopStartFor,
   resolvePreviewMotion,
+  restoreSoloTiming,
+  soloProgressMs,
 } from "./live-picture.ts";
+import {
+  applyColumnSpin,
+  buildColumnSpinGeometry,
+  resetColumnSpin,
+} from "./moment-playback.ts";
 
 describe("countVisibleRigDrawings", () => {
   it("counts only visible moving rig containers and ignores resting and glow Sprites in the cell", () => {
@@ -180,5 +187,98 @@ describe("loopStartFor", () => {
       originAt: 0,
       startAt: 0,
     });
+  });
+});
+
+describe("applyColumnSpin shadows", () => {
+  it("moves shadowContainer and shadowWrapContainer identically with symbol slots and resets them on stop", () => {
+    const slot0 = { y: 0 };
+    const slot1 = { y: 0 };
+    const wrap = { y: 0, visible: false };
+    const shadow = { y: 0 };
+    const shadowWrap = { y: 0, visible: false };
+    const cols = buildColumnSpinGeometry(
+      [
+        {
+          key: "0,0",
+          container: slot0,
+          box: { x: 0, y: 100, width: 100, height: 100 },
+        },
+        {
+          key: "0,1",
+          container: slot1,
+          box: { x: 0, y: 210, width: 100, height: 100 },
+        },
+      ],
+      new Map([[0, wrap]]),
+      new Map([[0, shadow]]),
+      new Map([[0, shadowWrap]]),
+    );
+
+    applyColumnSpin(cols, 480, [1100]);
+    expect(slot0.y).toBeGreaterThan(0);
+    expect(shadow.y).toBe(slot0.y);
+    expect(shadowWrap.y).toBe(wrap.y);
+    expect(shadowWrap.visible).toBe(true);
+
+    resetColumnSpin(cols);
+    expect(shadow.y).toBe(0);
+    expect(shadowWrap.y).toBe(0);
+    expect(shadowWrap.visible).toBe(false);
+  });
+});
+
+describe("soloProgressMs & restoreSoloTiming", () => {
+  it("preserves exact paused frame across arbitrary elapsed moment time for sequence, looping effect, and movement", () => {
+    const effectClip: MotionDocument["clips"][number] = {
+      kind: "effect",
+      id: "fx-sparkle",
+      name: "win-sparkle",
+      place: { kind: "game" },
+      length: 1000,
+      recipe: { kind: "glow", color: 0xffc53a, opacity: 0.6, radius: 60 },
+    };
+    const effectSolo = {
+      clip: effectClip,
+      loop: true,
+      originAt: 0,
+      startAt: 0,
+      endAt: 1000,
+      cycleEnded: false,
+    };
+    // Paused 350 ms into effect (cycle 1500 ms -> at clock 1850 ms, progress is 350 ms).
+    const pFx = soloProgressMs(effectSolo, 1850);
+    expect(pFx).toBe(350);
+    // Moment runs to clock 4800 ms, then restores.
+    restoreSoloTiming(effectSolo, pFx, 4800);
+    expect(effectSolo.startAt).toBe(4450);
+    expect(effectSolo.originAt).toBe(4450);
+    expect(loopStartFor(effectSolo.originAt, 1000, 4800)).toEqual({
+      originAt: 4450,
+      startAt: 4450,
+    });
+
+    const seqClip: MotionDocument["clips"][number] = {
+      kind: "sequence",
+      id: "seq-bw",
+      name: "big win",
+      length: 2600,
+      blocks: [],
+      markers: [],
+    };
+    const seqSolo = {
+      clip: seqClip,
+      loop: true,
+      originAt: 0,
+      startAt: 0,
+      endAt: Infinity,
+      cycleEnded: false,
+    };
+    const pSeq = soloProgressMs(seqSolo, 500);
+    expect(pSeq).toBe(500);
+    restoreSoloTiming(seqSolo, pSeq, 3900);
+    expect(seqSolo.startAt).toBe(3400);
+    expect(seqSolo.originAt).toBe(3400);
+    expect(soloProgressMs(seqSolo, 3900)).toBe(500);
   });
 });
