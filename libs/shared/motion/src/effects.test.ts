@@ -769,10 +769,23 @@ describe("fitRigTransform", () => {
   };
 
   it("returns identity at rest with a multi-bone stance and tracks whole-figure shifts and turns", () => {
+    const noStanceRig = makeRig(false);
+    const noStanceRest = drawMovement(
+      noStanceRig,
+      [],
+      0,
+      undefined,
+      undefined,
+      true,
+    )!;
+    expect(noStanceRest.parts[0]!.points).toEqual(
+      noStanceRig.parts[0]!.mesh.vertices.map(([x, y]) => [x, y]),
+    );
+
     for (const withStance of [false, true]) {
       const rig = makeRig(withStance);
       const rest = drawMovement(rig, [], 0, undefined, undefined, true)!;
-      expectMatrixClose(fitRigTransform(rig, rest, new Matrix()), {
+      expectMatrixClose(fitRigTransform(rest, rest, new Matrix()), {
         a: 1,
         b: 0,
         c: 0,
@@ -811,7 +824,7 @@ describe("fitRigTransform", () => {
         undefined,
         true,
       )!;
-      expectMatrixClose(fitRigTransform(rig, shifted, new Matrix()), {
+      expectMatrixClose(fitRigTransform(rest, shifted, new Matrix()), {
         a: 1,
         b: 0,
         c: 0,
@@ -850,7 +863,7 @@ describe("fitRigTransform", () => {
         undefined,
         true,
       )!;
-      expectMatrixClose(fitRigTransform(rig, turned, new Matrix()), {
+      expectMatrixClose(fitRigTransform(rest, turned, new Matrix()), {
         a: 0,
         b: 1,
         c: -1,

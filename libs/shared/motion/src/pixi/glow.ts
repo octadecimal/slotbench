@@ -1,6 +1,5 @@
 import { Container, Matrix, Sprite, Texture, type RenderLayer } from "pixi.js";
-import { drawMovement, type MovementMoment } from "../moment.js";
-import type { Rig } from "../rig.js";
+import type { MovementMoment } from "../moment.js";
 
 export type GlowEntry = {
   texture: Texture;
@@ -107,13 +106,11 @@ export function glowDrawing() {
 }
 
 export function fitRigTransform(
-  rig: Rig,
+  rest: MovementMoment | undefined,
   moment: MovementMoment,
   out: Matrix,
-  rest = rig.stance
-    ? drawMovement(rig, [], 0, undefined, undefined, true)
-    : undefined,
 ): Matrix {
+  if (!rest) return out.identity();
   let n = 0,
     sx0 = 0,
     sy0 = 0,
@@ -122,8 +119,8 @@ export function fitRigTransform(
     r2 = 0,
     dot = 0,
     cross = 0;
-  for (let i = 0; i < rig.parts.length; i++) {
-    const base = rest?.parts[i]?.points ?? rig.parts[i]!.mesh.vertices;
+  for (let i = 0; i < rest.parts.length; i++) {
+    const base = rest.parts[i]!.points;
     const pts = moment.parts[i]?.points;
     if (pts?.length !== base.length) continue;
     for (let j = 0; j < base.length; j++) {

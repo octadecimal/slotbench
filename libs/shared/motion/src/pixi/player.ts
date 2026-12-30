@@ -361,9 +361,7 @@ export function playMotion(
         binding.layers,
       ),
       rest: binding.rest,
-      restMoment: rig.stance
-        ? drawMovement(rig, [], 0, undefined, undefined, true)
-        : undefined,
+      restMoment: drawMovement(rig, [], 0, undefined, undefined, true),
       renderable: binding.rest.renderable,
       subjectBones: subjectBoneIds(motion, rig.target),
       followers: collectFollowers(rig),
@@ -619,10 +617,9 @@ export function playMotion(
         const { width: fw, height: fh } = restSprite.texture.frame;
         const base = rigArt
           ? fitRigTransform(
-              rigEntry.view.rig,
+              rigEntry.view.restMoment,
               rigEntry.moment,
               tmpMat,
-              rigEntry.view.restMoment,
             ).prepend(rigEntry.view.artTransform)
           : (restSprite.updateLocalTransform(), restSprite.localTransform);
         visual.view.draw(
