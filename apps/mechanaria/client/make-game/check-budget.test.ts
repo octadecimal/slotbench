@@ -758,21 +758,19 @@ describe("picture cost budget", () => {
   it("counts a screen-placed frames clip at its real full-screen rectangle instead of 4%", async () => {
     const baseScene = scenesOf(sampleSix)["pocket-table"]!;
     const clipName = "screen-sheet";
+    const clipFact = {
+      name: clipName,
+      subject: { kind: "scene" as const },
+      length: 500,
+      repeating: true,
+    };
     const brokenScene = {
       ...baseScene,
-      clips: [
-        ...(baseScene.clips ?? []),
-        {
-          name: clipName,
-          subject: { kind: "scene" as const },
-          length: 500,
-          repeating: true,
-        },
-      ],
+      clips: [...(baseScene.clips ?? []), clipFact],
       motion: {
         checksum: "0".repeat(64),
         pictures: ["game-background-1"],
-        clips: [clipName],
+        clips: [clipFact],
         document: {
           schemaVersion: 1 as const,
           rigs: [],
@@ -785,10 +783,9 @@ describe("picture cost budget", () => {
               place: { kind: "screen" as const },
               sheet: "game-background-1",
               columns: 1,
-              rows: 1,
               count: 1,
               fps: 2,
-              loop: true,
+              repeat: true,
             },
           ],
         },
