@@ -19,8 +19,9 @@ export interface PageInput extends RunningSystem<Input> {
   readonly triggerSpin: () => void;
 }
 
-/** What takes the keys itself, so that Space there is a space or a choice. */
-const typedIn = "input, textarea, select, [contenteditable]";
+/** Controls of the page that keep their own Space; only the game surface spins with it. */
+const pageControl =
+  'button, a[href], summary, input, textarea, select, [contenteditable], [role="button"], [role="link"], [role="checkbox"], [role="radio"], [role="switch"], [role="tab"], [role="menuitem"]';
 
 /**
  * The pointer and the keys of a page. A canvas gives nothing to the keyboard or to a
@@ -139,9 +140,14 @@ export function createInput({
       const isSpace = code === "Space";
       if (!isSpace && !(area && key === "Enter")) return;
       if (event.defaultPrevented) return;
-      if (target instanceof window.Element && target.closest(typedIn)) return;
-      // Neither scrolls the page nor presses the control that has the focus. The browser
-      // would press it only when Space goes up, when a press may mean something else.
+      if (
+        !area &&
+        target instanceof window.Element &&
+        target.closest(pageControl)
+      ) {
+        return;
+      }
+      // Neither scrolls the page nor triggers a second click on keyup for a game button.
       event.preventDefault();
       if (isSpace) isSpaceTaken = true;
       if (userInputBlocked) return;

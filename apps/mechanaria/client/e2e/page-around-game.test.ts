@@ -527,12 +527,41 @@ test.describe("page around a game", () => {
       await expect(page.locator(".sl")).toHaveCount(0);
       await exposeGame(page);
 
-      // Keyboard navigation & Escape focus return without accidentally spinning.
+      // Keyboard navigation: Space on page controls activates the control (never spins).
       const infoBtn = page.locator("#ds-info-btn");
+      await infoBtn.focus();
+      await page.keyboard.press("Space");
+      await expect(
+        page.locator("#ds-info-pop.ds-open"),
+        "Space on focused #ds-info-btn must open the info window",
+      ).toBeVisible();
+      const closeBtn = page.locator(".ds-info-close");
+      await expect(closeBtn).toBeFocused();
+      expect(
+        await page.evaluate(() =>
+          window.__pageTestGame?.model.read("lifecycle"),
+        ),
+        "Space on #ds-info-btn must not start a spin",
+      ).toBe("idle");
+
+      await page.keyboard.press("Space");
+      await expect(
+        page.locator("#ds-info-pop"),
+        "Space on focused .ds-info-close must close the info window",
+      ).toBeHidden();
+      await expect(infoBtn).toBeFocused();
+      expect(
+        await page.evaluate(() =>
+          window.__pageTestGame?.model.read("lifecycle"),
+        ),
+        "Space on .ds-info-close must not start a spin",
+      ).toBe("idle");
+
+      // Enter & Escape focus return still work without accidentally spinning.
       await infoBtn.focus();
       await page.keyboard.press("Enter");
       await expect(page.locator("#ds-info-pop.ds-open")).toBeVisible();
-      await expect(page.locator(".ds-info-close")).toBeFocused();
+      await expect(closeBtn).toBeFocused();
       expect(
         await page.evaluate(() =>
           window.__pageTestGame?.model.read("lifecycle"),
@@ -550,13 +579,23 @@ test.describe("page around a game", () => {
         "Built with Slotbench · © 2026 Dylan Heyes",
       );
 
-      // Full screen on and off, with a turn in each state.
+      // Full screen on and off via Space and click, with a turn in each state.
       const fsBtn = page.locator("#ds-fs");
       await expect(fsBtn).toHaveAttribute("aria-pressed", "false");
       await expect(fsBtn).toHaveAttribute("aria-label", "Enter full screen");
-      await fsBtn.click();
-      await expect(fsBtn).toHaveAttribute("aria-pressed", "true");
+      await fsBtn.focus();
+      await page.keyboard.press("Space");
+      await expect(
+        fsBtn,
+        "Space on focused #ds-fs must toggle fullscreen",
+      ).toHaveAttribute("aria-pressed", "true");
       await expect(fsBtn).toHaveAttribute("aria-label", "Exit full screen");
+      expect(
+        await page.evaluate(() =>
+          window.__pageTestGame?.model.read("lifecycle"),
+        ),
+        "Space on #ds-fs must not start a spin",
+      ).toBe("idle");
       const cdp = await page.context().newCDPSession(page);
       try {
         await cdp.send("Emulation.setDeviceMetricsOverride", {
@@ -570,7 +609,8 @@ test.describe("page around a game", () => {
         );
         await expect(fsBtn).toHaveAttribute("aria-pressed", "true");
         await expect(page.locator("#ds-bg")).toBeVisible();
-        await fsBtn.click();
+        await fsBtn.focus();
+        await page.keyboard.press("Space");
         await expect(fsBtn).toHaveAttribute("aria-pressed", "false");
         await expect(fsBtn).toHaveAttribute("aria-label", "Enter full screen");
       } finally {
@@ -583,15 +623,31 @@ test.describe("page around a game", () => {
       );
       await expect(fsBtn).toHaveAttribute("aria-pressed", "false");
 
-      // Second look changes the active pre-baked border layer (no new 2D blurs during round).
+      // Focused Spin button starts exactly ONE spin on Space (no double spin), and
+      // second look changes the active pre-baked border layer.
       await expect(
         page.locator('#ds-bg .ds-bg-layer[data-look="normal"].ds-bg-active'),
       ).toHaveCount(1);
-      await fsBtn.evaluate((el) => el.blur());
-      await page.keyboard.press("Space");
-      await expect(
-        page.locator('#ds-bg .ds-bg-layer[data-look="second"].ds-bg-active'),
-      ).toHaveCount(1, { timeout: 10_000 });
+      let spinRequests = 0;
+      const countSpin = (req: { url: () => string }) => {
+        if (new URL(req.url()).pathname === "/api/spin") spinRequests += 1;
+      };
+      page.on("request", countSpin);
+      try {
+        const spinBtn = page.getByRole("button", { name: "Spin" });
+        await spinBtn.focus();
+        await expect(spinBtn).toBeFocused();
+        await page.keyboard.press("Space");
+        await expect(
+          page.locator('#ds-bg .ds-bg-layer[data-look="second"].ds-bg-active'),
+        ).toHaveCount(1, { timeout: 10_000 });
+        expect(
+          spinRequests,
+          "Space on focused Spin button must send exactly one spin request",
+        ).toBe(1);
+      } finally {
+        page.off("request", countSpin);
+      }
       await page.keyboard.press("Space");
       await expect(
         page.locator('#ds-bg .ds-bg-layer[data-look="normal"].ds-bg-active'),

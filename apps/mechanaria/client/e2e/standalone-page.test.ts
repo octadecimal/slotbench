@@ -1326,18 +1326,23 @@ test.describe("standalone page without a server", () => {
         Boolean(document.querySelector("#ds-info-pop #ds-rounds")),
       );
 
-      // Keyboard workflow: open info window -> activate "Big win" -> window closes before
-      // round completes, focus returns to #ds-info-btn, and the exact recorded round pays.
+      // Keyboard workflow at 360x640: open info window -> focus "Big win" -> press Space.
+      // Space must activate the focused recorded-round button (closing the window and
+      // playing Big win), never steal Space to play an ordinary spin behind the open window.
+      await page.setViewportSize({ width: 360, height: 640 });
+      await page.waitForFunction(() =>
+        Boolean(document.querySelector("#ds-info-pop #ds-rounds")),
+      );
       const infoBtn = page.locator("#ds-info-btn");
       await infoBtn.focus();
-      await page.keyboard.press("Enter");
+      await page.keyboard.press("Space");
       await expect(page.locator("#ds-info-pop.ds-open")).toBeVisible();
       const bigWinInInfo = page.locator(
         '#ds-info-pop #ds-rounds button[data-round="big-win"]',
       );
       await bigWinInInfo.focus();
       await expect(bigWinInInfo).toBeFocused();
-      await page.keyboard.press("Enter");
+      await page.keyboard.press("Space");
 
       // Window closes immediately so the round can be seen, and focus returns to #ds-info-btn.
       await expect(page.locator("#ds-info-pop")).toBeHidden();
@@ -1373,6 +1378,35 @@ test.describe("standalone page without a server", () => {
       });
       expect(stateAfter?.balance).toBe("100700");
       expect(stateAfter?.lastRound?.round?.total).toBe("8000000");
+
+      // Also verify Enter at 320x568 closes the window and runs the chosen round.
+      await page.setViewportSize({ width: 320, height: 568 });
+      await page.waitForFunction(() =>
+        Boolean(document.querySelector("#ds-info-pop #ds-rounds")),
+      );
+      await infoBtn.focus();
+      await page.keyboard.press("Enter");
+      await expect(page.locator("#ds-info-pop.ds-open")).toBeVisible();
+      await bigWinInInfo.focus();
+      await page.keyboard.press("Enter");
+      await expect(page.locator("#ds-info-pop")).toBeHidden();
+      await expect(infoBtn).toBeFocused();
+      await infoBtn.evaluate((el) => el.blur());
+      await page.keyboard.press("Space");
+      await expect(bigWinInInfo).toBeEnabled({ timeout: 15_000 });
+      const stateAfterEnter = await page.evaluate(() => {
+        const key = Object.keys(sessionStorage).find((k) =>
+          k.startsWith("mechanaria:standalone:"),
+        );
+        return key
+          ? (JSON.parse(sessionStorage.getItem(key)!) as {
+              balance: string;
+              lastRound?: { round?: { total: string } };
+            })
+          : null;
+      });
+      expect(stateAfterEnter?.balance).toBe("101400");
+      expect(stateAfterEnter?.lastRound?.round?.total).toBe("8000000");
       expect(watcher.problems).toEqual([]);
     } finally {
       watcher.stop();
