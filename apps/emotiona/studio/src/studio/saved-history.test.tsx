@@ -3280,7 +3280,10 @@ describe("SavedHistory in-draft lifecycle and cross-tab recovery", () => {
 
       // Retry must replay op1 idempotently, then save Gem Two as v3
       await act(async () => {
-        await vi.advanceTimersByTimeAsync(3_000);
+        await vi.advanceTimersByTimeAsync(1_500);
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1_500);
       });
       expect(draft.dirty.get()).toBe(false);
       expect(server.games.get(GAME_1)?.draftVersion).toBe(3);
