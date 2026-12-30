@@ -433,6 +433,31 @@ test.describe("picture budget and preload", () => {
     expect(snap.canvasesCreated).toBe(0);
   });
 
+  test("plain box rounded corners are anti-aliased at density 1 without graphics card smoothing", async ({
+    page,
+  }) => {
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await installWebGLMeter(page);
+    await page.setViewportSize({ width: 400, height: 240 });
+    await page.goto("/e2e/pages/picture-budget.html?mode=digits");
+    await expect
+      .poll(() => {
+        if (errors.length) throw new Error(errors.join("\n"));
+        return page.title();
+      })
+      .toBe("Ready");
+
+    const check = await page.evaluate(() =>
+      window.pictureBudgetProof.checkPlainBoxCorners(),
+    );
+    expect(check.fullCount, "plain box stroke is drawn").toBeGreaterThan(20);
+    expect(
+      check.partialCount,
+      `plain box corner must have anti-aliased edge pixels, got full=${check.fullCount}, partial=${check.partialCount}`,
+    ).toBeGreaterThanOrEqual(12);
+  });
+
   test("detects high imageSmoothingQuality outside stored pictures and loads cleanly with reduced motion and without WebGL extras", async ({
     page,
   }) => {

@@ -21,6 +21,12 @@ interface DigitCompareRow {
   readonly inkCount: number;
 }
 
+interface PlainCornerCheck {
+  readonly fullCount: number;
+  readonly partialCount: number;
+  readonly cornerPixels: readonly number[];
+}
+
 declare global {
   interface Window {
     pictureBudgetProof: {
@@ -28,6 +34,7 @@ declare global {
       readonly playAllClips: () => Promise<void>;
       readonly compareDigits: () => readonly DigitCompareRow[];
       readonly countUpDigits: (steps: number) => void;
+      readonly checkPlainBoxCorners: () => PlainCornerCheck;
     };
   }
 }
@@ -561,6 +568,49 @@ async function main() {
         );
         stage.draw();
       }
+    },
+    checkPlainBoxCorners() {
+      const drawing = el.attachDrawing();
+      const lw = 5;
+      const shape = {
+        shape: "rectangle" as const,
+        x: 20,
+        y: 10,
+        width: 100,
+        height: 100,
+        corner: 2 * lw,
+        line: "#ffd34d",
+        lineWidth: lw,
+        opacity: 1,
+      };
+      drawing.prepare?.([shape]);
+      drawing.draw([shape]);
+      stage.draw();
+      const gl = canvas.getContext("webgl2") ?? canvas.getContext("webgl");
+      if (!gl) throw new Error("No WebGL context.");
+      const w = canvas.width;
+      const h = canvas.height;
+      const data = new Uint8Array(w * h * 4);
+      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, data);
+      drawing.remove();
+      stage.draw();
+
+      // Element "readout" is placed at (40, 60); top-left corner of the box is around (60, 70).
+      // Background is #101820 (R=16), stroke is #ffd34d (R=255). Intermediate reds (35..235)
+      // exist along the curved corner only when the box is anti-aliased.
+      const cornerPixels: number[] = [];
+      let fullCount = 0;
+      let partialCount = 0;
+      for (let y = 66; y < 86; y++) {
+        const srcY = h - 1 - y;
+        for (let x = 56; x < 76; x++) {
+          const r = data[(srcY * w + x) * 4]!;
+          cornerPixels.push(r);
+          if (r >= 240) fullCount++;
+          else if (r >= 35 && r <= 235) partialCount++;
+        }
+      }
+      return { fullCount, partialCount, cornerPixels };
     },
   };
 

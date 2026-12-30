@@ -84,16 +84,40 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
   const drawing = cells?.attachDrawing();
   const glowDrawing = glow?.attachDrawing();
 
-  // Prebuild box stamps, running-light, sheen, and cell glow textures across every layout
+  // Prebuild box stamps (including plain boxes used on <= bet returns), dark-sheet
+  // opening fringe, running-light, sheen, and cell glow textures across every layout
   // before the first spin so the first win creates and uploads zero GPU textures.
-  if (kind !== "plain") {
-    const prebuildBoxes = () => {
-      const grids = cells?.layoutGrids ?? (cells ? [cells.grid] : []);
-      const prepShapes: Shape[] = [];
-      for (const grid of grids) {
-        const cell = grid.cells[0]?.[0];
-        if (!cell) continue;
+  const prebuildBoxes = () => {
+    const grids = cells?.layoutGrids ?? (cells ? [cells.grid] : []);
+    const prepShapes: Shape[] = [];
+    for (const grid of grids) {
+      const cell = grid.cells[0]?.[0];
+      if (!cell) continue;
+      // Always prepare the plain box stamp too because <= bet returns draw plain boxes
+      // even when the game's celebratory kind is gilded or corners.
+      prepShapes.push(
+        ...boxShapes({
+          kind: "plain",
+          color,
+          cell,
+          reel: 0,
+          now: 100,
+          startedAt: -Infinity,
+          winStart: 0,
+          strength: 1,
+          sizeFactor: 1,
+          out: 1,
+          lineDim: 1,
+        }),
+      );
+      if (kind !== "plain") {
         prepShapes.push(
+          ...sheetShapes(
+            cells?.scene ?? grid.opening,
+            grid.cells,
+            [[0, 0]],
+            mediumSheet,
+          ),
           ...boxShapes({
             kind,
             color,
@@ -123,8 +147,10 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
           }),
         );
       }
-      if (prepShapes.length > 0) drawing?.prepare?.(prepShapes);
+    }
+    if (prepShapes.length > 0) drawing?.prepare?.(prepShapes);
 
+    if (kind !== "plain") {
       const glowGrids = glow?.layoutGrids ?? (glow ? [glow.grid] : []);
       const prepGlows: Shape[] = [];
       for (const grid of glowGrids) {
@@ -149,9 +175,9 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
         if (shape) prepGlows.push(shape);
       }
       if (prepGlows.length > 0) glowDrawing?.prepare?.(prepGlows);
-    };
-    prebuildBoxes();
-  }
+    }
+  };
+  prebuildBoxes();
 
   let marking: Active | undefined;
   let sheetTimer: (() => void) | undefined;

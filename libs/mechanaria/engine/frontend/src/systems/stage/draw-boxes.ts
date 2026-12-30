@@ -3,6 +3,7 @@ import {
   type ColorStop,
   type Paint,
   type Shape,
+  type ShapeOpening,
 } from "mechanaria-engine-core/systems/frontend/stage";
 import {
   BufferImageSource,
@@ -21,7 +22,144 @@ const glowStampScale = 0.5;
 const ringSegments = 96;
 const maxSheenVerts = 24;
 const cornerArcSteps = 4;
+const openingArcSteps = 6;
+const openingFringeWidth = 1.25;
+const maxOpeningFringeQuads = 256;
 const additiveZBase = 1_000_000;
+
+type SimpleStampInput = Extract<
+  Shape,
+  { shape: "rectangle" | "ellipse" | "polygon" }
+>;
+
+function r2Key(n: number): number {
+  return Math.round(n * 100);
+}
+
+/**
+ * Converts curved or slanted simple shapes (rounded rectangles without openings, ellipses,
+ * polygons) into cached 2x Canvas2D stamps so they stay anti-aliased when WebGL MSAA is off.
+ * Position and opacity are kept on the sprite so moving or fading reuses one GPU texture.
+ */
+function asSimpleStamp(
+  shape: SimpleStampInput,
+): Extract<Shape, { shape: "stamp" }> | undefined {
+  if (typeof document === "undefined") return undefined;
+  const fill = typeof shape.fill === "string" ? shape.fill : "";
+  const line = typeof shape.line === "string" ? shape.line : "";
+  if (fill === "" && line === "") return undefined;
+  const lineWidth = line !== "" ? (shape.lineWidth ?? 1) : 0;
+  const pad = Math.ceil(lineWidth * 0.5) + 2;
+
+  if (shape.shape === "rectangle") {
+    if (shape.openings && shape.openings.length > 0) return undefined;
+    const corner = shape.corner ?? 0;
+    if (corner <= 0) return undefined;
+    if (shape.width <= 0 || shape.height <= 0) return undefined;
+    const sizeToken = `${shape.width.toFixed(2)}x${shape.height.toFixed(2)}`;
+    return {
+      shape: "stamp",
+      key: `simple-rect:${sizeToken}:${r2Key(corner)}:${fill}:${line}:${r2Key(lineWidth)}`,
+      bounds: {
+        x: -pad,
+        y: -pad,
+        width: shape.width + 2 * pad,
+        height: shape.height + 2 * pad,
+      },
+      x: shape.x,
+      y: shape.y,
+      ...(shape.opacity !== undefined && { opacity: shape.opacity }),
+      shapes: [
+        {
+          shape: "rectangle",
+          x: 0,
+          y: 0,
+          width: shape.width,
+          height: shape.height,
+          corner,
+          ...(fill !== "" && { fill }),
+          ...(line !== "" && { line, lineWidth }),
+          opacity: 1,
+        },
+      ],
+    };
+  }
+
+  if (shape.shape === "ellipse") {
+    if (shape.width <= 0 || shape.height <= 0) return undefined;
+    const sizeToken = `${shape.width.toFixed(2)}x${shape.height.toFixed(2)}`;
+    return {
+      shape: "stamp",
+      key: `simple-ellipse:${sizeToken}:${fill}:${line}:${r2Key(lineWidth)}`,
+      bounds: {
+        x: -pad,
+        y: -pad,
+        width: shape.width + 2 * pad,
+        height: shape.height + 2 * pad,
+      },
+      x: shape.x,
+      y: shape.y,
+      ...(shape.opacity !== undefined && { opacity: shape.opacity }),
+      shapes: [
+        {
+          shape: "ellipse",
+          x: 0,
+          y: 0,
+          width: shape.width,
+          height: shape.height,
+          ...(fill !== "" && { fill }),
+          ...(line !== "" && { line, lineWidth }),
+          opacity: 1,
+        },
+      ],
+    };
+  }
+
+  if (shape.points.length < 3) return undefined;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const p of shape.points) {
+    if (p.x < minX) minX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y > maxY) maxY = p.y;
+  }
+  const w = maxX - minX;
+  const h = maxY - minY;
+  if (w <= 0 || h <= 0) return undefined;
+  const localPoints = shape.points.map((p) => ({
+    x: p.x - minX,
+    y: p.y - minY,
+  }));
+  const ptsKey = localPoints
+    .map((p) => `${r2Key(p.x)},${r2Key(p.y)}`)
+    .join(";");
+  const sizeToken = `${w.toFixed(2)}x${h.toFixed(2)}`;
+  return {
+    shape: "stamp",
+    key: `simple-poly:${sizeToken}:${ptsKey}:${fill}:${line}:${r2Key(lineWidth)}`,
+    bounds: {
+      x: -pad,
+      y: -pad,
+      width: w + 2 * pad,
+      height: h + 2 * pad,
+    },
+    x: minX,
+    y: minY,
+    ...(shape.opacity !== undefined && { opacity: shape.opacity }),
+    shapes: [
+      {
+        shape: "polygon",
+        points: localPoints,
+        ...(fill !== "" && { fill }),
+        ...(line !== "" && { line, lineWidth }),
+        opacity: 1,
+      },
+    ],
+  };
+}
 
 interface RingSamples {
   readonly innerX: Float32Array;
@@ -114,6 +252,8 @@ export class BoxLayer {
   readonly #lightTextures = new Map<string, Texture>();
   readonly #sheenMeshes = new Pool<Mesh>();
   readonly #sheenTextures = new Map<string, Texture>();
+  readonly #openingFringeMeshes = new Pool<Mesh>();
+  #openingFringeTexture: Texture | undefined;
   readonly #drawSimple: (graphics: Graphics, shape: Shape) => void;
   #lastSimple: readonly Shape[] = [];
   #destroyed = false;
@@ -134,6 +274,7 @@ export class BoxLayer {
     this.#clippedSprites.reset();
     this.#lightMeshes.reset();
     this.#sheenMeshes.reset();
+    this.#openingFringeMeshes.reset();
     let zOrderDirty = false;
     const prevStampCount = this.#stamps.size;
 
@@ -143,10 +284,28 @@ export class BoxLayer {
     let additiveOrder = 0;
 
     for (let shapeIndex = 0; shapeIndex < shapes.length; shapeIndex++) {
-      const shape = shapes[shapeIndex]!;
+      let shape = shapes[shapeIndex]!;
       if (isSimpleShape(shape)) {
-        simpleShapes.push(shape);
-        continue;
+        const stamped = asSimpleStamp(shape as SimpleStampInput);
+        if (stamped) {
+          shape = stamped;
+        } else {
+          simpleShapes.push(shape);
+          if (
+            shape.shape === "rectangle" &&
+            typeof shape.fill === "string" &&
+            shape.openings &&
+            shape.openings.length > 0 &&
+            this.#drawOpeningFringe(
+              shape.openings,
+              shape.fill,
+              shape.opacity ?? 1,
+            )
+          ) {
+            zOrderDirty = true;
+          }
+          continue;
+        }
       }
       if (shape.shape === "stamp") {
         usedStampSizes.add(shape.key.split(":")[1] ?? shape.key);
@@ -253,6 +412,9 @@ export class BoxLayer {
     this.#sheenMeshes.hideUnused((m) => {
       m.visible = false;
     });
+    this.#openingFringeMeshes.hideUnused((m) => {
+      m.visible = false;
+    });
 
     if (zOrderDirty) {
       this.container.sortChildren();
@@ -281,7 +443,18 @@ export class BoxLayer {
   prepare(shapes: readonly Shape[]): readonly Texture[] {
     if (this.#destroyed) return [];
     const prepared = new Set<Texture>();
-    for (const shape of shapes) {
+    for (const rawShape of shapes) {
+      const shape = isSimpleShape(rawShape)
+        ? (asSimpleStamp(rawShape as SimpleStampInput) ?? rawShape)
+        : rawShape;
+      if (
+        shape.shape === "rectangle" &&
+        shape.openings &&
+        shape.openings.length > 0
+      ) {
+        prepared.add(this.#getOpeningFringeTexture());
+        continue;
+      }
       if (shape.shape === "stamp") {
         prepared.add(this.#getStampTexture(shape));
         const rev = shape.reveal;
@@ -340,6 +513,7 @@ export class BoxLayer {
       ...[...this.#stamps.values()].map((e) => e.texture),
       ...this.#lightTextures.values(),
       ...this.#sheenTextures.values(),
+      ...(this.#openingFringeTexture ? [this.#openingFringeTexture] : []),
     ];
   }
 
@@ -363,6 +537,7 @@ export class BoxLayer {
     });
     this.#lightMeshes.clear(detachMesh);
     this.#sheenMeshes.clear(detachMesh);
+    this.#openingFringeMeshes.clear(detachMesh);
     this.#sprites.clear((s) => {
       if (!s.destroyed) s.texture = Texture.EMPTY;
     });
@@ -381,8 +556,104 @@ export class BoxLayer {
       texture.destroy(true);
     }
     this.#sheenTextures.clear();
+    this.#openingFringeTexture?.destroy(true);
+    this.#openingFringeTexture = undefined;
     this.#lightStripBases.clear();
     this.#revealRings.clear();
+  }
+
+  #getOpeningFringeTexture(): Texture {
+    if (!this.#openingFringeTexture) {
+      this.#openingFringeTexture = buildOpeningFringeTexture();
+    }
+    return this.#openingFringeTexture;
+  }
+
+  #drawOpeningFringe(
+    openings: readonly ShapeOpening[],
+    fill: string,
+    opacity: number,
+  ): boolean {
+    if (opacity <= 0) return false;
+    const segments: {
+      readonly ax: number;
+      readonly ay: number;
+      readonly bx: number;
+      readonly by: number;
+      readonly nx: number;
+      readonly ny: number;
+    }[] = [];
+    for (const opening of openings) {
+      collectSlantedOpeningSegments(opening, segments);
+      if (segments.length >= maxOpeningFringeQuads) break;
+    }
+    if (segments.length === 0) return false;
+
+    const texture = this.#getOpeningFringeTexture();
+    let added = false;
+    const { item: mesh, created } = this.#openingFringeMeshes.take(() => {
+      const indices = new Uint32Array(maxOpeningFringeQuads * 6);
+      for (let q = 0; q < maxOpeningFringeQuads; q++) {
+        const v = q * 4;
+        const t = q * 6;
+        indices[t] = v;
+        indices[t + 1] = v + 1;
+        indices[t + 2] = v + 2;
+        indices[t + 3] = v;
+        indices[t + 4] = v + 2;
+        indices[t + 5] = v + 3;
+      }
+      const geo = new MeshGeometry({
+        positions: new Float32Array(maxOpeningFringeQuads * 8),
+        uvs: new Float32Array(maxOpeningFringeQuads * 8),
+        indices,
+      });
+      const createdMesh = new Mesh({ geometry: geo, texture });
+      createdMesh.blendMode = "normal";
+      createdMesh.zIndex = 0;
+      return createdMesh;
+    });
+    if (created || mesh.parent !== this.container) {
+      this.container.addChild(mesh);
+      added = true;
+    } else if (mesh.texture !== texture) {
+      mesh.texture = texture;
+    }
+    const pos = mesh.geometry.positions;
+    const uvs = mesh.geometry.uvs;
+    const count = Math.min(segments.length, maxOpeningFringeQuads);
+    for (let q = 0; q < count; q++) {
+      const seg = segments[q]!;
+      const o = q * 8;
+      pos[o] = seg.ax;
+      pos[o + 1] = seg.ay;
+      pos[o + 2] = seg.bx;
+      pos[o + 3] = seg.by;
+      pos[o + 4] = seg.bx + seg.nx * openingFringeWidth;
+      pos[o + 5] = seg.by + seg.ny * openingFringeWidth;
+      pos[o + 6] = seg.ax + seg.nx * openingFringeWidth;
+      pos[o + 7] = seg.ay + seg.ny * openingFringeWidth;
+      uvs[o] = 0;
+      uvs[o + 1] = 0.5;
+      uvs[o + 2] = 0;
+      uvs[o + 3] = 0.5;
+      uvs[o + 4] = 1;
+      uvs[o + 5] = 0.5;
+      uvs[o + 6] = 1;
+      uvs[o + 7] = 0.5;
+    }
+    for (let q = count; q < maxOpeningFringeQuads; q++) {
+      const o = q * 8;
+      pos.fill(0, o, o + 8);
+      uvs.fill(0, o, o + 8);
+    }
+    mesh.geometry.getBuffer("aPosition").update();
+    mesh.geometry.getBuffer("aUV").update();
+    const [r, g, b] = parseHexRgb(fill);
+    mesh.tint = (r << 16) | (g << 8) | b;
+    mesh.alpha = opacity;
+    mesh.visible = true;
+    return added;
   }
 
   #getStampTexture(stamp: Extract<Shape, { shape: "stamp" }>): Texture {
@@ -397,7 +668,10 @@ export class BoxLayer {
     const canvas = document.createElement("canvas");
     canvas.width = width;
     canvas.height = height;
-    const ctx = canvas.getContext("2d");
+    const isGlow = stamp.key.startsWith("glow:");
+    const ctx = isGlow
+      ? canvas.getContext("2d", { willReadFrequently: true })
+      : canvas.getContext("2d");
     if (ctx) {
       ctx.save();
       ctx.scale(res, res);
@@ -1618,6 +1892,92 @@ function buildSheenTexture(
       addressModeV: "clamp-to-edge",
     }),
   });
+}
+
+function buildOpeningFringeTexture(): Texture {
+  const width = 16;
+  const data = new Uint8Array(width * 4);
+  for (let x = 0; x < width; x++) {
+    const u = x / (width - 1);
+    const a = Math.round((1 - u) * 255);
+    const idx = x * 4;
+    data[idx] = a;
+    data[idx + 1] = a;
+    data[idx + 2] = a;
+    data[idx + 3] = a;
+  }
+  return new Texture({
+    source: new BufferImageSource({
+      resource: data,
+      width,
+      height: 1,
+      format: "rgba8unorm",
+      alphaMode: "premultiplied-alpha",
+      scaleMode: "linear",
+      addressModeU: "clamp-to-edge",
+      addressModeV: "clamp-to-edge",
+    }),
+  });
+}
+
+function collectSlantedOpeningSegments(
+  opening: ShapeOpening,
+  out: {
+    readonly ax: number;
+    readonly ay: number;
+    readonly bx: number;
+    readonly by: number;
+    readonly nx: number;
+    readonly ny: number;
+  }[],
+): void {
+  const pushEdge = (ax: number, ay: number, bx: number, by: number) => {
+    const dx = bx - ax;
+    const dy = by - ay;
+    // Skip axis-aligned segments so straight borders stay pixel-crisp.
+    if (Math.abs(dx) <= 0.05 || Math.abs(dy) <= 0.05) return;
+    const len = Math.hypot(dx, dy);
+    if (len <= 1e-4) return;
+    // Both CW openings and CCW inner islands place the hole on the right side of the edge
+    // in screen coordinates (y-down), so (-dy/len, dx/len) always points into the hole.
+    out.push({ ax, ay, bx, by, nx: -dy / len, ny: dx / len });
+  };
+
+  if (opening.shape === "rectangle") {
+    const r = Math.min(
+      opening.corner ?? 0,
+      opening.width / 2,
+      opening.height / 2,
+    );
+    if (r <= 0.5) return;
+    const { x, y, width: w, height: h } = opening;
+    const corners: readonly (readonly [number, number, number, number])[] = [
+      [x + w - r, y + r, -Math.PI / 2, 0],
+      [x + w - r, y + h - r, 0, Math.PI / 2],
+      [x + r, y + h - r, Math.PI / 2, Math.PI],
+      [x + r, y + r, Math.PI, (3 * Math.PI) / 2],
+    ];
+    for (const [cx, cy, a0, a1] of corners) {
+      for (let i = 0; i < openingArcSteps; i++) {
+        const t0 = a0 + (i / openingArcSteps) * (a1 - a0);
+        const t1 = a0 + ((i + 1) / openingArcSteps) * (a1 - a0);
+        pushEdge(
+          cx + Math.cos(t0) * r,
+          cy + Math.sin(t0) * r,
+          cx + Math.cos(t1) * r,
+          cy + Math.sin(t1) * r,
+        );
+      }
+    }
+    return;
+  }
+
+  const pts = opening.points;
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i]!;
+    const b = pts[(i + 1) % pts.length]!;
+    pushEdge(a.x, a.y, b.x, b.y);
+  }
 }
 
 function parseHexRgb(hex: string): readonly [number, number, number] {
