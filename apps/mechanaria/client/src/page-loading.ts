@@ -44,6 +44,7 @@ export const LOADING_CSS = `
 .sl-oops button:focus-visible{outline:3px solid #a594ff;outline-offset:3px}
 .sl-failed .sl-oops{display:block}.sl-failed .sl-line{display:none}
 @media (orientation:landscape) and (max-height:520px){.sl{--m:clamp(76px,25vh,110px)}.sl-mid{transform:translateY(-6vh)}.sl-foot{bottom:max(var(--ds-safe-bottom,env(safe-area-inset-bottom,0px)),4px);gap:0}.sl-word{margin-top:calc(var(--m)*.22)}.sl-line{margin-top:calc(var(--m)*.2)}}
+@media (max-height:360px){.sl.sl-failed{--m:clamp(40px,16vh,72px)}.sl.sl-failed .sl-mid{transform:translateY(-28px)}.sl.sl-failed .sl-word{margin-top:calc(var(--m)*.18)}.sl.sl-failed .sl-oops{margin-top:10px}.sl.sl-failed .sl-oops p{margin:0 0 8px}}
 .sl-in{opacity:0;animation:sl-in .7s cubic-bezier(.16,.8,.24,1) forwards}
 @keyframes sl-in{from{opacity:0;transform:translateY(9px)}to{opacity:var(--to,1);transform:none}}
 @media (prefers-reduced-motion:reduce){.sl-in{animation-duration:.01s}}

@@ -220,10 +220,19 @@ test.describe("page around a game", () => {
     const oopsPlacement = await page.evaluate(() => {
       const word = document.querySelector(".sl-word")!.getBoundingClientRect();
       const oops = document.querySelector(".sl-oops")!.getBoundingClientRect();
-      return { wordBottom: word.bottom, oopsTop: oops.top };
+      const foot = document.querySelector(".sl-foot")!.getBoundingClientRect();
+      return {
+        wordBottom: word.bottom,
+        oopsTop: oops.top,
+        oopsBottom: oops.bottom,
+        footTop: foot.top,
+      };
     });
     expect(oopsPlacement.oopsTop).toBeGreaterThanOrEqual(
       oopsPlacement.wordBottom - 1,
+    );
+    expect(oopsPlacement.oopsBottom).toBeLessThanOrEqual(
+      oopsPlacement.footTop + 1,
     );
     const retry = page.locator(".sl-oops button");
     await expect(retry).toHaveText("Try again");
