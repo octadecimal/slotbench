@@ -89,7 +89,7 @@ export interface StudioDocument extends Readable<DocumentState> {
   run(command: Command, gesture?: string): readonly Problem[];
   undo(): void;
   redo(): void;
-  /** The result is in the state. */
+  /** The result is in the state. A call during a save runs one follow-up save if anything changed. */
   save(): Promise<void>;
   /** Drops unsaved changes and the undo list. */
   reload(): Promise<void>;
