@@ -446,7 +446,7 @@ test.describe("Studio Slice 12 core sequence flow", () => {
     await page.evaluate(async () => {
       const btn = [
         ...document.querySelectorAll<HTMLButtonElement>(".moments-seg button"),
-      ].find((el) => el.textContent?.trim() === "Spin");
+      ].find((el) => el.textContent.trim() === "Spin");
       btn?.click();
       for (let i = 0; i < 2; i += 1) {
         await new Promise((r) => setTimeout(r, 0));
@@ -582,7 +582,7 @@ test.describe("Studio Slice 12 core sequence flow", () => {
     await page.evaluate(async () => {
       const btn = [
         ...document.querySelectorAll<HTMLButtonElement>(".moments-seg button"),
-      ].find((el) => el.textContent?.trim() === "Spin");
+      ].find((el) => el.textContent.trim() === "Spin");
       btn?.click();
       for (let i = 0; i < 2; i += 1) {
         await new Promise((r) => setTimeout(r, 0));

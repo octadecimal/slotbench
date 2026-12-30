@@ -410,11 +410,13 @@ test("Item I: Elements on a phone opens with its first row under the top bar and
       await expect(rail).toHaveAttribute("data-open", "true");
       await page.waitForTimeout(50);
       const unScrolledPos = await page.evaluate(() => {
-        const bar = document.querySelector(".top-bar")!.getBoundingClientRect();
-        const row = document
-          .querySelector(".scene-rail .rail-row")!
-          .getBoundingClientRect();
-        return { barHeight: bar.height, rowTop: row.top };
+        const barEl = document.querySelector(".top-bar");
+        const rowEl = document.querySelector(".scene-rail .rail-row");
+        if (!barEl || !rowEl) throw new Error("Missing top-bar or rail-row");
+        return {
+          barHeight: barEl.getBoundingClientRect().height,
+          rowTop: rowEl.getBoundingClientRect().top,
+        };
       });
       expect(
         Math.abs(unScrolledPos.rowTop - unScrolledPos.barHeight),
@@ -425,7 +427,9 @@ test("Item I: Elements on a phone opens with its first row under the top bar and
       expect(await page.evaluate(() => window.scrollY)).toBeLessThanOrEqual(2);
 
       // 2. Scrolled down
-      await page.evaluate(() => window.scrollTo(0, 220));
+      await page.evaluate(() => {
+        window.scrollTo(0, 220);
+      });
       const scrollBefore = await page.evaluate(() => window.scrollY);
       expect(scrollBefore).toBeGreaterThan(100);
 
@@ -433,11 +437,13 @@ test("Item I: Elements on a phone opens with its first row under the top bar and
       await expect(rail).toHaveAttribute("data-open", "true");
       await page.waitForTimeout(50);
       const scrolledPos = await page.evaluate(() => {
-        const bar = document.querySelector(".top-bar")!.getBoundingClientRect();
-        const row = document
-          .querySelector(".scene-rail .rail-row")!
-          .getBoundingClientRect();
-        return { barHeight: bar.height, rowTop: row.top };
+        const barEl = document.querySelector(".top-bar");
+        const rowEl = document.querySelector(".scene-rail .rail-row");
+        if (!barEl || !rowEl) throw new Error("Missing top-bar or rail-row");
+        return {
+          barHeight: barEl.getBoundingClientRect().height,
+          rowTop: rowEl.getBoundingClientRect().top,
+        };
       });
       expect(
         Math.abs(scrolledPos.rowTop - scrolledPos.barHeight),

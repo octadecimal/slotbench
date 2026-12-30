@@ -676,16 +676,25 @@ describe("server startup, ports, copies, fs allowlist, and build exclusion", () 
     const { repository, gameFolder } = await makePocketLinesRepo();
     const store = await openSceneFolder(repository, gameFolder);
     const reported: Error[] = [];
-    const server = createHttpServer(
-      endpoint(store, (err) => {
-        reported.push(err);
-      }),
-    );
+    const handler = endpoint(store, (err) => {
+      reported.push(err);
+    });
+    const server = createHttpServer((req, res) => {
+      handler(req, res, () => {
+        res.statusCode = 404;
+        res.end();
+      });
+    });
     await new Promise<void>((resolve) =>
       server.listen(0, "127.0.0.1", resolve),
     );
     onTestFinished(
-      () => new Promise<void>((resolve) => server.close(() => resolve())),
+      () =>
+        new Promise<void>((resolve) => {
+          server.close(() => {
+            resolve();
+          });
+        }),
     );
     const address = server.address();
     if (!address || typeof address === "string") {
