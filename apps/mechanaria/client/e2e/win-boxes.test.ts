@@ -1473,11 +1473,22 @@ test("gilded and corners 15-cell wins keep a clear gap between every pair of nei
           'import { game } from "/src/index.ts"; window.__boxGapGame = game;',
       });
       await page.waitForFunction(
-        () =>
-          (window as unknown as { __boxGapGame?: unknown }).__boxGapGame !==
-          undefined,
+        () => Reflect.get(window, "__boxGapGame") !== undefined,
       );
       await holdTime(page);
+
+      interface BoxGapGame {
+        corners: (ref: {
+          scene: string;
+          element: string;
+        }) => readonly { x: number; y: number }[] | undefined;
+        stage: {
+          call: (
+            trigger: string,
+            data: Record<string, unknown>,
+          ) => Promise<unknown>;
+        };
+      }
 
       for (const [layout, viewport] of [
         ["landscape", { width: 640, height: 360 }],
@@ -1489,16 +1500,8 @@ test("gilded and corners 15-cell wins keep a clear gap between every pair of nei
         await expect
           .poll(async () =>
             page.evaluate(() => {
-              const c = (
-                window as unknown as {
-                  __boxGapGame: {
-                    corners: (ref: {
-                      scene: string;
-                      element: string;
-                    }) => readonly { x: number; y: number }[] | undefined;
-                  };
-                }
-              ).__boxGapGame.corners({
+              const g = Reflect.get(window, "__boxGapGame") as BoxGapGame;
+              const c = g.corners({
                 scene: "pocket-table",
                 element: "reel-cells",
               });
@@ -1511,16 +1514,8 @@ test("gilded and corners 15-cell wins keep a clear gap between every pair of nei
         await expect
           .poll(async () =>
             page.evaluate(() => {
-              const c = (
-                window as unknown as {
-                  __boxGapGame: {
-                    corners: (ref: {
-                      scene: string;
-                      element: string;
-                    }) => readonly { x: number; y: number }[] | undefined;
-                  };
-                }
-              ).__boxGapGame.corners({
+              const g = Reflect.get(window, "__boxGapGame") as BoxGapGame;
+              const c = g.corners({
                 scene: "pocket-table",
                 element: "reel-cells",
               });
@@ -1533,16 +1528,7 @@ test("gilded and corners 15-cell wins keep a clear gap between every pair of nei
         await page.clock.runFor(64);
 
         const opening = await page.evaluate(() => {
-          const g = (
-            window as unknown as {
-              __boxGapGame: {
-                corners: (ref: {
-                  scene: string;
-                  element: string;
-                }) => readonly { x: number; y: number }[] | undefined;
-              };
-            }
-          ).__boxGapGame;
+          const g = Reflect.get(window, "__boxGapGame") as BoxGapGame;
           const c = g.corners({ scene: "pocket-table", element: "reel-cells" });
           if (!c) throw new Error("Missing reel-cells corners");
           const xs = c.map((p) => p.x);
@@ -1579,36 +1565,14 @@ test("gilded and corners 15-cell wins keep a clear gap between every pair of nei
         const capturePair = async (label: string) => {
           const withBoxes = await page.screenshot({ clip });
           await page.evaluate(async () => {
-            const g = (
-              window as unknown as {
-                __boxGapGame: {
-                  stage: {
-                    call: (
-                      trigger: string,
-                      data: Record<string, unknown>,
-                    ) => Promise<unknown>;
-                  };
-                };
-              }
-            ).__boxGapGame;
+            const g = Reflect.get(window, "__boxGapGame") as BoxGapGame;
             await g.stage.call("hide", {
               element: { scene: "pocket-table", element: "win-outlines" },
             });
           });
           const withoutBoxes = await page.screenshot({ clip });
           await page.evaluate(async () => {
-            const g = (
-              window as unknown as {
-                __boxGapGame: {
-                  stage: {
-                    call: (
-                      trigger: string,
-                      data: Record<string, unknown>,
-                    ) => Promise<unknown>;
-                  };
-                };
-              }
-            ).__boxGapGame;
+            const g = Reflect.get(window, "__boxGapGame") as BoxGapGame;
             await g.stage.call("show", {
               element: { scene: "pocket-table", element: "win-outlines" },
             });
@@ -1887,6 +1851,10 @@ test("symbols style dims only the reel opening behind the frame, glows winners, 
   try {
     await holdTime(page);
     const restBg = await page.screenshot({ clip: bgClip });
+    expect(
+      await meanLuma(restBg),
+      "background outside reel opening must be drawn (not black/empty)",
+    ).toBeGreaterThan(20);
 
     // 1. Small win: darkens inside the reel opening while background outside stays identical.
     await startRound(page);
@@ -1956,6 +1924,15 @@ test("symbols style dims only the reel opening behind the frame, glows winners, 
     await startRound(page);
     await page.clock.runFor(2200);
     const steadyA = await page.screenshot({ clip: openingClip });
+    const steadyLuma = await meanLuma(steadyA);
+    expect(
+      steadyLuma,
+      "symbols reducedMotion opening must be drawn (not black/empty)",
+    ).toBeGreaterThan(20);
+    expect(
+      smallOpenAfter - steadyLuma,
+      "symbols reducedMotion must still show the dark sheet",
+    ).toBeGreaterThan(15);
     await page.clock.runFor(256);
     const steadyB = await page.screenshot({ clip: openingClip });
     const steadyDiff = await compare(page, steadyA, steadyB, zeroRect);
