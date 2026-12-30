@@ -866,6 +866,7 @@ body {
 .time-strip {
   grid-area: strip;
   min-width: 0;
+  overflow-x: clip;
   background: var(--color-chrome);
   border-top: 1px solid var(--color-line);
   padding: 8px 14px 10px;

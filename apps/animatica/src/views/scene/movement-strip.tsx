@@ -58,21 +58,34 @@ function computeLoopLabelPlacement(
   }
   const aX = (startMs / displayDurationMs) * trackWidthPx;
   const bX = (endMs / displayDurationMs) * trackWidthPx;
+  const offset = 5;
 
-  const canFromRight = aX + 13 + LABEL_FROM_WIDTH_PX <= trackWidthPx - 4;
-  const canFromLeft = aX - 13 - LABEL_FROM_WIDTH_PX >= 4;
-  const canUntilLeft = bX - 13 - LABEL_UNTIL_WIDTH_PX >= 4;
-  const canUntilRight = bX + 13 + LABEL_UNTIL_WIDTH_PX <= trackWidthPx - 4;
+  const canFromRight = aX + offset + LABEL_FROM_WIDTH_PX <= trackWidthPx - 4;
+  const canFromLeft = aX - offset - LABEL_FROM_WIDTH_PX >= 4;
+  const canUntilLeft = bX - offset - LABEL_UNTIL_WIDTH_PX >= 4;
+  const canUntilRight = bX + offset + LABEL_UNTIL_WIDTH_PX <= trackWidthPx - 4;
 
   let fromSide: "right" | "left" = canFromRight ? "right" : "left";
   let untilSide: "left" | "right" = canUntilLeft ? "left" : "right";
   let stackUntil = false;
 
-  // Check if default inward labels ("repeat from" to right of a, "until" to left of b) overlap.
-  if (fromSide === "right" && untilSide === "left") {
-    const fromRightEdge = aX + 13 + LABEL_FROM_WIDTH_PX;
-    const untilLeftEdge = bX - 13 - LABEL_UNTIL_WIDTH_PX;
-    if (fromRightEdge + LABEL_GAP_PX > untilLeftEdge) {
+  const fromRange = (side: "right" | "left"): [number, number] =>
+    side === "right"
+      ? [aX + offset, aX + offset + LABEL_FROM_WIDTH_PX]
+      : [aX - offset - LABEL_FROM_WIDTH_PX, aX - offset];
+
+  const untilRange = (side: "left" | "right"): [number, number] =>
+    side === "left"
+      ? [bX - offset - LABEL_UNTIL_WIDTH_PX, bX - offset]
+      : [bX + offset, bX + offset + LABEL_UNTIL_WIDTH_PX];
+
+  const overlaps = (
+    [l1, r1]: [number, number],
+    [l2, r2]: [number, number],
+  ): boolean => l1 < r2 + LABEL_GAP_PX && r1 + LABEL_GAP_PX > l2;
+
+  if (overlaps(fromRange(fromSide), untilRange(untilSide))) {
+    if (fromSide === "right" && untilSide === "left") {
       if (canUntilRight) {
         untilSide = "right";
       } else if (canFromLeft) {
@@ -80,13 +93,9 @@ function computeLoopLabelPlacement(
       } else {
         stackUntil = true;
       }
+    } else {
+      stackUntil = true;
     }
-  } else if (fromSide === "left" && untilSide === "left" && !canFromLeft) {
-    fromSide = "right";
-    stackUntil = true;
-  } else if (fromSide === "right" && untilSide === "right" && !canUntilRight) {
-    untilSide = "left";
-    stackUntil = true;
   }
 
   return { fromSide, untilSide, stackUntil };
