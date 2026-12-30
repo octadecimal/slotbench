@@ -1136,4 +1136,181 @@ describe("picture cost budget", () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+
+  it("counts fallback shape and name at live winner/loser scale with zero picture or glow when a shown symbol has no picture", async () => {
+    const root = await mkdtemp(join(tmpdir(), "mechanaria-budget-nopicture-"));
+    try {
+      const input = join(root, "pictures");
+      await samplePictures(input);
+      const listPath = join(input, "pictures.json");
+      const list = picturesSchema.parse(
+        JSON.parse(await readFile(listPath, "utf8")),
+      );
+      await writeFile(
+        listPath,
+        JSON.stringify({ ...list, wins: { style: "symbols" } }),
+      );
+      const symbolsDir = join(root, "symbols");
+      await makeGame(input, symbolsDir);
+
+      const opened = await readGameFolder(symbolsDir);
+      const imageInfo = await readGameImageInfo(symbolsDir, opened.manifest);
+      const baseScene = scenesOf(opened)["pocket-table"]!;
+
+      // Inspect big-win's landed grid so we know the exact losing symbols on rows 0 and 2.
+      const bigRound = opened.rounds.get("big-win")!;
+      const gridEvent = bigRound.events.find(
+        (e) => e.payload.kind === "grid-revealed",
+      );
+      if (!gridEvent || gridEvent.payload.kind !== "grid-revealed") {
+        throw new Error("Missing grid-revealed event in big-win");
+      }
+      const bigGrid = gridEvent.payload.columns;
+      const loserSymbolId = bigGrid[0]![0]!;
+      expect(loserSymbolId).not.toBe("high-1");
+
+      const renameSymbolInScene = (
+        doc: typeof baseScene.document,
+        renames: Readonly<Record<string, string>>,
+      ) => {
+        let raw = JSON.stringify(doc);
+        for (const [from, to] of Object.entries(renames)) {
+          raw = raw.replaceAll(`"${from}"`, `"${to}"`);
+        }
+        return readScene(JSON.parse(raw));
+      };
+
+      // Case 1: Only `high-1` (all 5 row-1 winners in big-win) has no picture.
+      const winnerOnlyScene = renameSymbolInScene(baseScene.document, {
+        "high-1": "unknown-picture-sym",
+      });
+      const winnerOnlyResult = await checkBudget({
+        game: opened.game,
+        scene: winnerOnlyScene,
+        rounds: opened.rounds,
+        math: opened.math,
+        imageInfo,
+      });
+      expect(winnerOnlyResult.problems).toEqual([]);
+
+      // Case 2: Both `high-1` (winners) and `loserSymbolId` (losers) have no picture.
+      const bothMissingScene = renameSymbolInScene(baseScene.document, {
+        "high-1": "unknown-picture-sym",
+        [loserSymbolId]: "unknown-loser-sym",
+      });
+      const bothMissingResult = await checkBudget({
+        game: opened.game,
+        scene: bothMissingScene,
+        rounds: opened.rounds,
+        math: opened.math,
+        imageInfo,
+      });
+      expect(bothMissingResult.problems).toEqual([]);
+
+      let loserCountInBig = 0;
+      for (let col = 0; col < 5; col++) {
+        for (const row of [0, 2]) {
+          if (bigGrid[col]![row] === loserSymbolId) loserCountInBig++;
+        }
+      }
+      expect(loserCountInBig).toBeGreaterThan(0);
+
+      for (const layoutName of ["landscape", "portrait"] as const) {
+        const layout =
+          layoutName === "portrait" && winnerOnlyScene.portrait
+            ? winnerOnlyScene.portrait
+            : winnerOnlyScene;
+        const reelsWorld = layout.nodes.get("reel-cells")!.world;
+        const scaleX = Math.hypot(reelsWorld.a, reelsWorld.b);
+        const landGrid = restBoxes(winnerOnlyScene).get("reel-cells")!.grid;
+        const cellWorldW = landGrid.cells[0]![0]!.width * scaleX;
+
+        // Case 1: 5 pictureless winners -> 0 glows, 10 pictured losers, 5 shapes + 5 names at winner scale.
+        const m1 = winnerOnlyResult.moments.find(
+          (m) => m.layout === layoutName && m.moment === "big-win",
+        )!;
+        const glows1 = m1.layers.filter((l) =>
+          l.name.startsWith("symbol-win-glow:"),
+        );
+        const pictures1 = m1.layers.filter((l) => l.kind === "symbol");
+        const shapes1 = m1.layers.filter((l) =>
+          l.name.startsWith("symbol-shape:"),
+        );
+        const texts1 = m1.layers.filter(
+          (l) => l.name.startsWith("symbol-text:") && l.note === "high-1",
+        );
+
+        expect(
+          glows1,
+          `${layoutName}: pictureless winners must draw 0 symbol-win glows`,
+        ).toHaveLength(0);
+        expect(
+          pictures1,
+          `${layoutName}: only the 10 pictured losing cells may count as symbol pictures`,
+        ).toHaveLength(10);
+        expect(
+          shapes1,
+          `${layoutName}: all 5 pictureless winners must count their drawn fallback shape`,
+        ).toHaveLength(5);
+        expect(
+          texts1,
+          `${layoutName}: all 5 pictureless winners must count their drawn fallback name`,
+        ).toHaveLength(5);
+
+        for (const sh of shapes1) {
+          const ratio = sh.box.width / (cellWorldW * 0.8);
+          expect(
+            ratio,
+            `${layoutName}: pictureless winner shape must be at winner scale (> 1.018)`,
+          ).toBeGreaterThan(1.018);
+          expect(ratio).toBeLessThan(1.035);
+        }
+        for (const tx of texts1) {
+          const ratio = tx.box.width / (cellWorldW * 0.66);
+          expect(
+            ratio,
+            `${layoutName}: pictureless winner name must be at winner scale (> 1.018)`,
+          ).toBeGreaterThan(1.018);
+          expect(ratio).toBeLessThan(1.035);
+        }
+
+        // Case 2: pictureless losers also count fallback shape + name at nonWinnerScale (0.95) and 0 pictures.
+        const m2 = bothMissingResult.moments.find(
+          (m) => m.layout === layoutName && m.moment === "big-win",
+        )!;
+        const glows2 = m2.layers.filter((l) =>
+          l.name.startsWith("symbol-win-glow:"),
+        );
+        const pictures2 = m2.layers.filter((l) => l.kind === "symbol");
+        const shapes2 = m2.layers.filter((l) =>
+          l.name.startsWith("symbol-shape:"),
+        );
+        const loserTexts2 = m2.layers.filter(
+          (l) => l.name.startsWith("symbol-text:") && l.note === loserSymbolId,
+        );
+        expect(glows2).toHaveLength(0);
+        expect(pictures2).toHaveLength(10 - loserCountInBig);
+        expect(shapes2).toHaveLength(5 + loserCountInBig);
+        expect(loserTexts2).toHaveLength(loserCountInBig);
+        for (const tx of loserTexts2) {
+          expect(
+            tx.box.width / (cellWorldW * 0.66),
+            `${layoutName}: pictureless loser name must be at nonWinnerScale (0.95)`,
+          ).toBeCloseTo(0.95, 3);
+        }
+        const loserShapes2 = shapes2.filter(
+          (sh) => sh.box.width / (cellWorldW * 0.8) < 1,
+        );
+        expect(loserShapes2).toHaveLength(loserCountInBig);
+        for (const sh of loserShapes2) {
+          expect(
+            sh.box.width / (cellWorldW * 0.8),
+            `${layoutName}: pictureless loser shape must be at nonWinnerScale (0.95)`,
+          ).toBeCloseTo(0.95, 3);
+        }
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 });

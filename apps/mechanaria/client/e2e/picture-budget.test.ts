@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -77,7 +77,6 @@ let workerTemp: string;
 let serverPort: string;
 let server: ReturnType<typeof createServer> | undefined;
 let s6Folder: string;
-let s6SymbolsFolder: string;
 let plFolder: string;
 const devServers = new Map<string, ViteDevServer>();
 
@@ -130,7 +129,28 @@ async function readMeter(page: Page): Promise<WebGLMeterSnapshot> {
   return page.evaluate(() => window.__mechanariaWebGLMeter!.snapshot());
 }
 
-async function playFastRound(page: Page, skipMs?: number) {
+async function drawEvery(page: Page, intervalMs: number) {
+  const slower = (ms: number) => {
+    const cancel = window.cancelAnimationFrame.bind(window);
+    const waiting = new Set<number>();
+    window.requestAnimationFrame = (draw) => {
+      const id = window.setTimeout(() => {
+        waiting.delete(id);
+        draw(performance.now());
+      }, ms);
+      waiting.add(id);
+      return id;
+    };
+    window.cancelAnimationFrame = (id) => {
+      if (waiting.delete(id)) window.clearTimeout(id);
+      else cancel(id);
+    };
+  };
+  await page.addInitScript(slower, intervalMs);
+  await page.evaluate(slower, intervalMs);
+}
+
+async function playFastRound(page: Page, skipMs?: number, fastRunMs?: number) {
   const raise = page.getByRole("button", {
     name: "Raise the bet",
     exact: true,
@@ -140,10 +160,13 @@ async function playFastRound(page: Page, skipMs?: number) {
   if (skipMs !== undefined) {
     await page.clock.runFor(skipMs);
     await page.keyboard.press("Space");
+    await page.clock.runFor(1000);
+  } else if (fastRunMs !== undefined) {
+    await page.clock.runFor(fastRunMs);
   }
-  for (let i = 0; i < 60; i++) {
-    await page.clock.runFor(250);
+  for (let i = 0; i < 16; i++) {
     if (await raise.isEnabled()) break;
+    await page.clock.runFor(1000);
   }
   await expect(raise).toBeEnabled();
 }
@@ -309,18 +332,6 @@ test.describe("picture budget and preload", () => {
     );
     serverPort = String(await freePort());
     s6Folder = await copyGame(workerTemp, "sample-six");
-    const symParent = join(workerTemp, "symbols-parent");
-    await mkdir(symParent);
-    s6SymbolsFolder = await copyGame(symParent, "sample-six");
-    const symGamePath = join(s6SymbolsFolder, "game.json");
-    const symGameDoc = JSON.parse(await readFile(symGamePath, "utf8")) as {
-      frontend: {
-        children: { winPresentation: { settings: Record<string, unknown> } };
-      };
-    };
-    symGameDoc.frontend.children.winPresentation.settings["highlight.style"] =
-      "symbols";
-    await writeFile(symGamePath, JSON.stringify(symGameDoc));
     plFolder = await copyGame(workerTemp, "pocket-lines");
   });
 
@@ -458,56 +469,81 @@ test.describe("picture budget and preload", () => {
       "feature",
       "loss",
     ].join(",");
-    await startGameServer(s6SymbolsFolder, rounds);
-    const url = await clientUrl(s6SymbolsFolder, "s6-symbols");
+    await startGameServer(s6Folder, rounds);
+    const url = await clientUrl(s6Folder, "s6");
+    let servedSymbolsStyle = false;
+    await page.route("**/game.json", async (route) => {
+      const response = await route.fetch();
+      const doc = (await response.json()) as {
+        frontend: {
+          children: { winPresentation: { settings: Record<string, unknown> } };
+        };
+      };
+      doc.frontend.children.winPresentation.settings["highlight.style"] =
+        "symbols";
+      servedSymbolsStyle = true;
+      await route.fulfill({
+        response,
+        contentType: "application/json",
+        body: JSON.stringify(doc),
+      });
+    });
     await page.clock.install();
     await installWebGLMeter(page);
     await page.setViewportSize(compactLand);
     await page.goto(url);
     await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled();
+    expect(servedSymbolsStyle).toBe(true);
     await holdTime(page);
-    await drawLess(page);
+    await drawEvery(page, 250);
     await resetMeter(page);
 
+    const roundList = rounds.split(",");
     const perRound: RoundAudit[] = [];
+    let prev = await readMeter(page);
     for (let i = 0; i < 20; i++) {
       if (i === 5) {
-        const before = await readMeter(page);
         await page.setViewportSize(compactPort);
-        await page.clock.runFor(64);
+        await page.clock.runFor(250);
         const after = await readMeter(page);
         perRound.push({
           round: i,
           phase: "turn-new-size",
-          texturesCreated: after.texturesCreated - before.texturesCreated,
-          uploads: after.uploads.slice(before.uploads.length),
+          texturesCreated: after.texturesCreated - prev.texturesCreated,
+          uploads: after.uploads.slice(prev.uploads.length),
         });
+        prev = after;
       } else if (i === 12) {
-        const before = await readMeter(page);
         await page.setViewportSize(compactLand);
-        await page.clock.runFor(64);
+        await page.clock.runFor(250);
         const after = await readMeter(page);
         perRound.push({
           round: i,
           phase: "turn-seen-size",
-          texturesCreated: after.texturesCreated - before.texturesCreated,
-          uploads: after.uploads.slice(before.uploads.length),
+          texturesCreated: after.texturesCreated - prev.texturesCreated,
+          uploads: after.uploads.slice(prev.uploads.length),
         });
+        prev = after;
       }
-      const before = await readMeter(page);
-      await playFastRound(page, i === 7 ? 1400 : undefined);
+      const kind = roundList[i];
+      const runMs =
+        kind === "loss"
+          ? 2000
+          : kind === "small-win" || kind === "line-win"
+            ? 4500
+            : 6500;
+      await playFastRound(page, i === 7 ? 1400 : undefined, runMs);
       const after = await readMeter(page);
       perRound.push({
         round: i,
         phase: "round",
-        texturesCreated: after.texturesCreated - before.texturesCreated,
-        uploads: after.uploads.slice(before.uploads.length),
+        texturesCreated: after.texturesCreated - prev.texturesCreated,
+        uploads: after.uploads.slice(prev.uploads.length),
       });
+      prev = after;
     }
 
-    const roundList = rounds.split(",");
-    const snap = await readMeter(page);
-    assertTwentyRoundBudget(snap, perRound, {
+    assertTwentyRoundBudget(prev, perRound, {
       maxCanvases: 2,
       maxTexturesCreated: 4,
       maxNullAllocations: 1,
