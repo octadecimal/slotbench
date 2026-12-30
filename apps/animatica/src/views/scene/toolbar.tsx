@@ -17,6 +17,7 @@ export function SceneToolbar() {
     setLayout,
     selectedItem,
     openEffectId,
+    openMovementId,
     pickingMode,
     setPickingMode,
     openSequence,
@@ -32,6 +33,13 @@ export function SceneToolbar() {
     openEffectId !== null
       ? docState.motion?.clips.find(
           (c) => c.id === openEffectId && c.kind === "effect",
+        )
+      : undefined;
+
+  const openMovementClip =
+    openMovementId !== null
+      ? docState.motion?.clips.find(
+          (c) => c.id === openMovementId && c.kind === "movement",
         )
       : undefined;
 
@@ -106,7 +114,7 @@ export function SceneToolbar() {
           },
         ]}
       />
-      {!solo && !openEffectClip && !openSequence ? (
+      {!solo && !openEffectClip && !openMovementClip && !openSequence ? (
         <Button
           type="button"
           size="small"
@@ -162,9 +170,11 @@ export function SceneToolbar() {
           <span className="selection-crumb">
             {openEffectClip
               ? `${selectedItem.name} › ${openEffectClip.name}`
-              : openSequence
-                ? `${selectedItem.name} › ${openSequence.name}`
-                : selectedItem.name}
+              : openMovementClip
+                ? `${selectedItem.name} › ${openMovementClip.name}`
+                : openSequence
+                  ? `${selectedItem.name} › ${openSequence.name}`
+                  : selectedItem.name}
           </span>
           <IconButton
             type="button"
