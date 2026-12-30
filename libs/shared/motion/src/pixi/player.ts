@@ -145,6 +145,7 @@ type RigView = {
   pictures: readonly [string, Texture | undefined][];
   drawing: ReturnType<typeof createRigDrawing>;
   rest: Container;
+  restMoment: MovementMoment | undefined;
   renderable: boolean;
   subjectBones: ReadonlySet<string>;
   followers: Follower[];
@@ -334,6 +335,9 @@ export function playMotion(
         binding.layers,
       ),
       rest: binding.rest,
+      restMoment: rig.stance
+        ? drawMovement(rig, [], 0, undefined, undefined, true)
+        : undefined,
       renderable: binding.rest.renderable,
       subjectBones: subjectBoneIds(motion, rig.target),
       followers: collectFollowers(rig),
@@ -598,9 +602,12 @@ export function playMotion(
           visual = { kind: "glow", view: glowDrawing() };
         const { width: fw, height: fh } = restSprite.texture.frame;
         const base = rigArt
-          ? fitRigTransform(rigEntry.view.rig, rigEntry.moment, tmpMat).prepend(
-              rigEntry.view.artTransform,
-            )
+          ? fitRigTransform(
+              rigEntry.view.rig,
+              rigEntry.moment,
+              tmpMat,
+              rigEntry.view.restMoment,
+            ).prepend(rigEntry.view.artTransform)
           : (restSprite.updateLocalTransform(), restSprite.localTransform);
         visual.view.draw(
           glowEntry,

@@ -1,5 +1,11 @@
 import { Application, CanvasSource, Container, Sprite, Texture } from "pixi.js";
-import type { MotionDocument, Movement, Pose, Rig } from "@slotbench/motion";
+import type {
+  LiveEffect,
+  MotionDocument,
+  Movement,
+  Pose,
+  Rig,
+} from "@slotbench/motion";
 import { playMotion, type MotionScene } from "@slotbench/motion/pixi";
 import type { BuiltScene } from "@slotbench/scene";
 import { demoScene } from "../demo/fixture.js";
@@ -913,4 +919,198 @@ export async function sheenAndGlowAndSeekAndStrength() {
   tex.destroy(true);
   app.destroy(true);
   return { seekMatch, bothFilter, outsideWithBoth, outsideStrength0 };
+}
+
+export async function stanceGlowCenter() {
+  const W = 280;
+  const H = 280;
+  const app = await makeApp(W, H);
+  const gl = app.canvas.getContext("webgl2")!;
+  const tex = makeShapeTexture(64, (ctx) => {
+    ctx.fillStyle = "#ff0000";
+    ctx.fillRect(16, 16, 32, 32);
+  });
+
+  const centroid = (pixels: Uint8Array, channel: number) => {
+    let sum = 0,
+      sx = 0,
+      sy = 0;
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const v = pixels[((H - 1 - y) * W + x) * 4 + channel]!;
+        if (v > 4) {
+          sum += v;
+          sx += x * v;
+          sy += y * v;
+        }
+      }
+    }
+    return sum > 0 ? ([sx / sum, sy / sum] as const) : undefined;
+  };
+
+  const measureOffset = (
+    target: Rig["target"],
+    place: LiveEffect["place"],
+    moveClip?: Movement,
+    position?: { column: number; row: number },
+  ) => {
+    const group = app.stage.addChild(new Container());
+    group.position.set(140, 140);
+    const art = group.addChild(new Sprite(tex));
+    art.position.set(-32, -32);
+    const rigParent = group.addChild(new Container());
+    const rig: Rig = {
+      target,
+      variant: {
+        id: "picture",
+        assetId: "kite",
+        sourceId: "source",
+        crop: {
+          source: { width: 64, height: 64 },
+          region: { x: 0, y: 0, width: 64, height: 64 },
+          output: { width: 64, height: 64 },
+        },
+        pivot: { x: 32, y: 32 },
+      },
+      stance: {
+        size: { width: 128, height: 128 },
+        offset: { x: -4, y: -4 },
+        scale: 0.5,
+        turns: { root: 0.4, child: -0.3 },
+      },
+      bones: [
+        { id: "root", name: "root", joint: { x: 72, y: 72 } },
+        {
+          id: "child",
+          name: "child",
+          parentId: "root",
+          joint: { x: 72, y: 56 },
+        },
+      ],
+      parts: [
+        {
+          id: "p1",
+          pictureId: "art",
+          region: { x: 0, y: 0, width: 128, height: 128 },
+          mesh: {
+            vertices: [
+              [40, 40, [["child", 1]]],
+              [104, 40, [["child", 1]]],
+              [104, 104, [["root", 1]]],
+              [40, 104, [["root", 1]]],
+            ],
+            indices: [0, 1, 2, 0, 2, 3],
+          },
+        },
+      ],
+    };
+    const motion: MotionDocument = {
+      schemaVersion: 1,
+      rigs: [rig],
+      clips: [
+        ...(moveClip ? [moveClip] : []),
+        {
+          kind: "effect",
+          id: "g",
+          name: "Glow",
+          place,
+          length: 1000,
+          recipe: { kind: "glow", color: 0x00ff00, opacity: 0.8, radius: 16 },
+        },
+      ],
+    };
+    const key =
+      target.kind === "element"
+        ? `element:${target.id}`
+        : `symbol:${target.id}`;
+    const scene: MotionScene = {
+      layout: baseScene(),
+      pictures: new Map([["art", tex]]),
+      front: () => app.stage,
+      artwork: () => art,
+      rig: (r) =>
+        (r.target.kind === "element"
+          ? `element:${r.target.id}`
+          : `symbol:${r.target.id}`) === key
+          ? {
+              parent: rigParent,
+              rest: art,
+              layers: [
+                {
+                  kind: "artwork",
+                  transform: { a: 1, b: 0, c: 0, d: 1, tx: -32, ty: -32 },
+                  opacity: 1,
+                  tint: "#ffffff",
+                },
+              ],
+            }
+          : undefined,
+    };
+    const player = playMotion(scene, motion);
+    if (moveClip) {
+      player.play(moveClip.name, 0, {
+        target: moveClip.target,
+        ...(position ? { position } : {}),
+      });
+    }
+    player.play("Glow", 0);
+    player.draw(200);
+    const root = rigParent.children[0];
+    const glowSp = root?.children.find(
+      (c): c is Sprite => c instanceof Sprite && c.blendMode === "add",
+    );
+    const artBand = root?.children.find((c) => c !== glowSp);
+    if (!glowSp || !artBand) {
+      throw new Error(
+        `Missing glow/art: root=${Boolean(root)} children=${root?.children.length ?? 0} glowSp=${Boolean(glowSp)} artBand=${Boolean(artBand)}`,
+      );
+    }
+    const buf = new Uint8Array(W * H * 4);
+    glowSp.visible = false;
+    artBand.visible = true;
+    app.render();
+    gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, buf);
+    const ac = centroid(buf, 0);
+
+    glowSp.visible = true;
+    artBand.visible = false;
+    app.render();
+    gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, buf);
+    const gc = centroid(buf, 1);
+
+    if (!ac || !gc) {
+      throw new Error(`Missing centroid: ac=${String(ac)} gc=${String(gc)}`);
+    }
+    const dist = Math.hypot(ac[0] - gc[0], ac[1] - gc[1]);
+    player.destroy();
+    group.destroy({ children: true });
+    return dist;
+  };
+
+  const restOffset = measureOffset(
+    { kind: "element", id: "kite" },
+    { kind: "element", id: "kite" },
+  );
+  const symbolMove: Movement = {
+    kind: "movement",
+    id: "sym-move",
+    name: "SymMove",
+    target: { kind: "symbol", id: "sun" },
+    length: 1000,
+    strength: 1,
+    hold: 0,
+    easing: "even",
+    whole: [{ at: 0, pose: [24, -18, 0.3, 1, 1] satisfies Pose }],
+    bones: [],
+  };
+  const movingSymbolOffset = measureOffset(
+    { kind: "symbol", id: "sun" },
+    { kind: "reel", column: 0, row: 0 },
+    symbolMove,
+    { column: 0, row: 0 },
+  );
+
+  tex.destroy(true);
+  app.destroy(true);
+  return { restOffset, movingSymbolOffset };
 }

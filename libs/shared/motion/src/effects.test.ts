@@ -1,5 +1,5 @@
 import { gzipSync } from "node:zlib";
-import { BlurFilter, Container, Texture } from "pixi.js";
+import { BlurFilter, Container, Matrix, Texture } from "pixi.js";
 import { describe, expect, it, vi } from "vitest";
 import {
   defaultSeed,
@@ -10,7 +10,11 @@ import {
   type LiveEffect,
   type Frames,
   type Sequence,
+  type Rig,
+  type Pose,
 } from "./index.js";
+import { drawMovement } from "./moment.js";
+import { fitRigTransform } from "./pixi/glow.js";
 import { playMotion } from "./pixi/index.js";
 
 it("resolves effect and frames game places and seeds standalone and block effects alike", () => {
@@ -683,6 +687,177 @@ describe("frames", () => {
       vi.restoreAllMocks();
       vi.unstubAllGlobals();
       void origFrom;
+    }
+  });
+});
+
+describe("fitRigTransform", () => {
+  const makeRig = (withStance: boolean): Rig => ({
+    target: { kind: "element", id: "hero" },
+    variant: {
+      id: "v1",
+      assetId: "a",
+      sourceId: "s",
+      crop: {
+        source: { width: 200, height: 200 },
+        region: { x: 0, y: 0, width: 200, height: 200 },
+        output: { width: 200, height: 200 },
+      },
+      pivot: { x: 100, y: 100 },
+    },
+    ...(withStance
+      ? {
+          stance: {
+            size: { width: 400, height: 400 },
+            offset: { x: 80, y: 40 },
+            scale: 0.5,
+            turns: { root: Math.PI / 6, child: -Math.PI / 8 },
+          },
+        }
+      : {}),
+    bones: [
+      { id: "root", name: "Root", joint: { x: 200, y: 200 } },
+      {
+        id: "child",
+        name: "Child",
+        parentId: "root",
+        joint: { x: 200, y: 140 },
+      },
+    ],
+    parts: [
+      {
+        id: "body",
+        pictureId: "p1",
+        region: { x: 0, y: 0, width: 200, height: 200 },
+        mesh: {
+          vertices: [
+            [100, 100, [["root", 1]]],
+            [300, 100, [["child", 1]]],
+            [
+              300,
+              300,
+              [
+                ["root", 0.5],
+                ["child", 0.5],
+              ],
+            ],
+            [100, 300, [["root", 1]]],
+          ],
+          indices: [0, 1, 2, 0, 2, 3],
+        },
+      },
+    ],
+  });
+
+  const expectMatrixClose = (
+    m: Matrix,
+    expected: {
+      a: number;
+      b: number;
+      c: number;
+      d: number;
+      tx: number;
+      ty: number;
+    },
+  ) => {
+    expect(m.a).toBeCloseTo(expected.a, 5);
+    expect(m.b).toBeCloseTo(expected.b, 5);
+    expect(m.c).toBeCloseTo(expected.c, 5);
+    expect(m.d).toBeCloseTo(expected.d, 5);
+    expect(m.tx).toBeCloseTo(expected.tx, 4);
+    expect(m.ty).toBeCloseTo(expected.ty, 4);
+  };
+
+  it("returns identity at rest with a multi-bone stance and tracks whole-figure shifts and turns", () => {
+    for (const withStance of [false, true]) {
+      const rig = makeRig(withStance);
+      const rest = drawMovement(rig, [], 0, undefined, undefined, true)!;
+      expectMatrixClose(fitRigTransform(rig, rest, new Matrix()), {
+        a: 1,
+        b: 0,
+        c: 0,
+        d: 1,
+        tx: 0,
+        ty: 0,
+      });
+
+      const shiftClip: Movement = {
+        kind: "movement",
+        id: "shift",
+        name: "Shift",
+        target: rig.target,
+        length: 1000,
+        strength: 1,
+        hold: 0,
+        easing: "even",
+        whole: [{ at: 0, pose: [25, -15, 0, 1, 1] satisfies Pose }],
+        bones: [],
+      };
+      const shifted = drawMovement(
+        rig,
+        [
+          {
+            clip: shiftClip,
+            start: 0,
+            end: 1000,
+            stop: false,
+            position: undefined,
+            blend: 0,
+            strength: 1,
+          },
+        ],
+        500,
+        undefined,
+        undefined,
+        true,
+      )!;
+      expectMatrixClose(fitRigTransform(rig, shifted, new Matrix()), {
+        a: 1,
+        b: 0,
+        c: 0,
+        d: 1,
+        tx: 25,
+        ty: -15,
+      });
+
+      const turnClip: Movement = {
+        kind: "movement",
+        id: "turn",
+        name: "Turn",
+        target: rig.target,
+        length: 1000,
+        strength: 1,
+        hold: 0,
+        easing: "even",
+        whole: [{ at: 0, pose: [0, 0, Math.PI / 2, 1, 1] satisfies Pose }],
+        bones: [],
+      };
+      const turned = drawMovement(
+        rig,
+        [
+          {
+            clip: turnClip,
+            start: 0,
+            end: 1000,
+            stop: false,
+            position: undefined,
+            blend: 0,
+            strength: 1,
+          },
+        ],
+        500,
+        undefined,
+        undefined,
+        true,
+      )!;
+      expectMatrixClose(fitRigTransform(rig, turned, new Matrix()), {
+        a: 0,
+        b: 1,
+        c: -1,
+        d: 0,
+        tx: 200,
+        ty: 0,
+      });
     }
   });
 });
