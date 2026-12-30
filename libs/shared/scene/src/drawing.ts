@@ -49,6 +49,8 @@ export type Sprite = {
   nightShadow?: true;
   /** Optional layout-space rectangle excluded when a finer local patch covers it. */
   hole?: Region;
+  /** Optional layout-space rectangle that clips a fine local patch (excluding its gutter). */
+  bounds?: Region;
 };
 /** Shows a sprite only inside this area: a whole rectangle, or a gray picture's coverage. */
 export type Clip = { transform: Matrix; size: Dimensions; imageId?: string };

@@ -117,6 +117,13 @@ function buildLayer(view: View, images: Images, texture: TextureLookup,
             .rect(x, y, hw, hh)
             .cut(),
         );
+      } else if (item.bounds) {
+        const { x, y, width: cw, height: ch } = item.bounds;
+        sprite.mask = parent.addChild(
+          new Graphics()
+            .rect(x, y, cw, ch)
+            .fill(0xffffff),
+        );
       }
       continue;
     }

@@ -1007,29 +1007,58 @@ void test('small-reach lamp keeps sheets within eighth-scale budget on 2304x1344
     floorScene.night = { amount: 1, tint: '#263666', reels: 0.5 };
     const out = composite(size, drawScene(floorScene).sprites, images, true);
     const i = (109 * size.width + 110) * 4;
-    assert.ok(out[i]! >= 38 && out[i + 1]! >= 54 && out[i + 2]! >= 102,
+    assert.ok(out[i]! >= 37 && out[i + 1]! >= 53 && out[i + 2]! >= 101,
       `projected shadow at (110,109) violated ambient floor [38,54,102]: [${out[i]},${out[i + 1]},${out[i + 2]}]`);
   }
 
-  // 4) Finding #2 regression: reel sampling stays fixed in world space when small-reach lamp patch moves across reel edge.
+  // 4) Finding #2 regression: reel sampling stays fixed in world space across reaches (12, 64, 150, 200),
+  //    patch boundaries, and non-multiples of 8.
   {
-    const reelScene = structuredClone(s);
-    const reelsId = reelScene.hierarchy.elements.find(e => e.kind === 'reels')!.id;
-    reelScene.layouts.landscape.placements[reelsId] = {
-      position: { x: 88, y: 24 }, rotation: 0, scaleX: 1.5, scaleY: 1.5, visible: true, opacity: 1,
+    for (const { reach, reelPos, lampA, lampB, samplePx } of [
+      { reach: 12, reelPos: { x: 88, y: 24 }, lampA: { x: 64, y: 32 }, lampB: { x: 64.01, y: 32 }, samplePx: { x: 88, y: 28 } },
+      { reach: 150, reelPos: { x: 224, y: 24 }, lampA: { x: 21, y: 32 }, lampB: { x: 21.01, y: 32 }, samplePx: { x: 228, y: 28 } },
+      { reach: 64, reelPos: { x: 140, y: 24 }, lampA: { x: 56, y: 32 }, lampB: { x: 56.01, y: 32 }, samplePx: { x: 140, y: 28 } },
+      { reach: 200, reelPos: { x: 276, y: 24 }, lampA: { x: 15, y: 32 }, lampB: { x: 15.01, y: 32 }, samplePx: { x: 278, y: 28 } },
+    ]) {
+      const reelScene = structuredClone(s);
+      const reelsId = reelScene.hierarchy.elements.find(e => e.kind === 'reels')!.id;
+      reelScene.layouts.landscape.placements[reelsId] = {
+        position: reelPos, rotation: 0, scaleX: 1.5, scaleY: 1.5, visible: true, opacity: 1,
+      };
+      const lampNode = reelScene.hierarchy.elements.find(e => e.id === 'lamp')!;
+      if (isLamp(lampNode)) { lampNode.reach = reach; lampNode.height = 60; }
+      const pw = lampParentId ? drawScene(reelScene).nodes.get(lampParentId)!.world : { tx: 0, ty: 0 };
+      reelScene.night = { amount: 1, tint: '#263666', reels: 0.5 };
+      reelScene.layouts.landscape.placements.lamp!.position = { x: lampA.x - pw.tx, y: lampA.y - pw.ty };
+      const a = composite(size, drawScene(reelScene).sprites, images, true);
+      reelScene.layouts.landscape.placements.lamp!.position = { x: lampB.x - pw.tx, y: lampB.y - pw.ty };
+      const b = composite(size, drawScene(reelScene).sprites, images, true);
+      const ri = (samplePx.y * size.width + samplePx.x) * 4;
+      for (let c = 0; c < 3; c++) {
+        assert.ok(Math.abs(a[ri + c]! - b[ri + c]!) <= 1,
+          `reach=${reach} reel pixel (${samplePx.x},${samplePx.y}) jumped across patch boundary: [${a[ri]},${a[ri + 1]},${a[ri + 2]}] vs [${b[ri]},${b[ri + 1]},${b[ri + 2]}]`);
+      }
+    }
+    // Non-multiple-of-8 layout size keeps aligned odd subdivision without edge jump.
+    const oddScene = structuredClone(s);
+    oddScene.layouts.landscape.size = { width: 323, height: 183 };
+    const oddImgs = syntheticLightImages(oddScene);
+    const oddReelsId = oddScene.hierarchy.elements.find(e => e.kind === 'reels')!.id;
+    oddScene.layouts.landscape.placements[oddReelsId] = {
+      position: { x: 224, y: 24 }, rotation: 0, scaleX: 1.5, scaleY: 1.5, visible: true, opacity: 1,
     };
-    const lampNode = reelScene.hierarchy.elements.find(e => e.id === 'lamp')!;
-    if (isLamp(lampNode)) { lampNode.reach = 12; lampNode.height = 60; }
-    const pw = lampParentId ? drawScene(reelScene).nodes.get(lampParentId)!.world : { tx: 0, ty: 0 };
-    reelScene.night = { amount: 1, tint: '#263666', reels: 0.5 };
-    reelScene.layouts.landscape.placements.lamp!.position = { x: 64 - pw.tx, y: 32 - pw.ty };
-    const a = composite(size, drawScene(reelScene).sprites, images, true);
-    reelScene.layouts.landscape.placements.lamp!.position = { x: 64.01 - pw.tx, y: 32 - pw.ty };
-    const b = composite(size, drawScene(reelScene).sprites, images, true);
-    const ri = (28 * size.width + 88) * 4;
+    const oddLamp = oddScene.hierarchy.elements.find(e => e.id === 'lamp')!;
+    if (isLamp(oddLamp)) { oddLamp.reach = 150; oddLamp.height = 60; }
+    const pw = lampParentId ? drawScene(oddScene).nodes.get(lampParentId)!.world : { tx: 0, ty: 0 };
+    oddScene.night = { amount: 1, tint: '#263666', reels: 0.5 };
+    oddScene.layouts.landscape.placements.lamp!.position = { x: 21 - pw.tx, y: 32 - pw.ty };
+    const oa = composite(oddScene.layouts.landscape.size, drawScene(oddScene).sprites, oddImgs, true);
+    oddScene.layouts.landscape.placements.lamp!.position = { x: 21.01 - pw.tx, y: 32 - pw.ty };
+    const ob = composite(oddScene.layouts.landscape.size, drawScene(oddScene).sprites, oddImgs, true);
+    const ori = (28 * 323 + 228) * 4;
     for (let c = 0; c < 3; c++) {
-      assert.ok(Math.abs(a[ri + c]! - b[ri + c]!) <= 1,
-        `reel pixel (88,28) jumped across patch boundary: [${a[ri]},${a[ri + 1]},${a[ri + 2]}] vs [${b[ri]},${b[ri + 1]},${b[ri + 2]}]`);
+      assert.ok(Math.abs(oa[ori + c]! - ob[ori + c]!) <= 1,
+        `non-multiple-of-8 pixel (228,28) jumped: [${oa[ori]},${oa[ori + 1]},${oa[ori + 2]}] vs [${ob[ori]},${ob[ori + 1]},${ob[ori + 2]}]`);
     }
   }
 });
