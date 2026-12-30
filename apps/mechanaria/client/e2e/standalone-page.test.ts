@@ -791,4 +791,137 @@ test.describe("standalone page without a server", () => {
       await staticServer.stop();
     }
   });
+
+  test("404 on any page part, standalone.json, or required image stops started systems, shows failure UI, and blocks spins", async ({
+    browser,
+  }) => {
+    const staticServer = await serveStatic(standaloneOut);
+    const ctx = await browser.newContext({
+      viewport: { width: 480, height: 270 },
+    });
+    const page = await ctx.newPage();
+    try {
+      const cases = [
+        {
+          name: "page-loading",
+          pattern: "**/page-loading*.js",
+          fallbackAlert: true,
+        },
+        {
+          name: "page-borders",
+          pattern: "**/page-borders*.js",
+          fallbackAlert: false,
+        },
+        {
+          name: "page-chrome",
+          pattern: "**/page-chrome*.js",
+          fallbackAlert: false,
+        },
+        {
+          name: "page-rounds",
+          pattern: "**/page-rounds*.js",
+          fallbackAlert: false,
+        },
+        {
+          name: "standalone-network",
+          pattern: "**/standalone-network*.js",
+          fallbackAlert: false,
+        },
+        {
+          name: "standalone.json",
+          pattern: "**/game/standalone.json",
+          fallbackAlert: false,
+        },
+        {
+          name: "required-image",
+          pattern: "**/images/pictures/landscape-background.webp",
+          fallbackAlert: false,
+        },
+      ] as const;
+
+      for (const item of cases) {
+        await page.route(item.pattern, async (route) => {
+          await route.fulfill({ status: 404, body: "missing" });
+        });
+        await page.goto(staticServer.url);
+        if (item.fallbackAlert) {
+          const alert = page.locator('body > [role="alert"]');
+          await expect(
+            alert,
+            `${item.name} must show fallback failure text`,
+          ).toBeVisible({ timeout: 5_000 });
+          await expect(alert).toContainText("The game cannot start.");
+        } else {
+          await expect(
+            page.locator(".sl.sl-failed"),
+            `${item.name} must show loading failure prompt`,
+          ).toBeVisible({ timeout: 5_000 });
+          await expect(page.locator(".sl-oops p")).toHaveText(
+            "The game didn't load.",
+          );
+          await expect(page.locator(".sl-oops button")).toHaveText("Try again");
+        }
+
+        // Everything started before the failure must be stopped: no chrome/borders/rounds
+        // left running and no enabled game buttons behind the failure screen.
+        expect(
+          await page
+            .locator("#ds-bg, #ds-fs, #ds-info-btn, #ds-rounds")
+            .count(),
+          `${item.name} must tear down page UI`,
+        ).toBe(0);
+        expect(
+          await page.locator(".page-buttons button").count(),
+          `${item.name} must stop input buttons`,
+        ).toBe(0);
+
+        // Pressing Space behind the failure screen must never start a paid spin.
+        const beforeState = await page.evaluate(() => {
+          const key = Object.keys(sessionStorage).find((k) =>
+            k.startsWith("mechanaria:standalone:"),
+          );
+          return key ? sessionStorage.getItem(key) : null;
+        });
+        await page.keyboard.press("Space");
+        await page.waitForTimeout(100);
+        const afterState = await page.evaluate(() => {
+          const key = Object.keys(sessionStorage).find((k) =>
+            k.startsWith("mechanaria:standalone:"),
+          );
+          return key ? sessionStorage.getItem(key) : null;
+        });
+        expect(
+          afterState,
+          `${item.name}: Space must not start a spin after failure`,
+        ).toBe(beforeState);
+
+        await page.unroute(item.pattern);
+      }
+
+      // Clicking "Try again" after unrouting recovers cleanly, blocks Space until loading
+      // finishes, and accepts Space once the loading screen has closed.
+      await page.locator(".sl-oops button").click();
+      await expect(page.locator(".sl")).toBeVisible({ timeout: 5_000 });
+      await page.keyboard.press("Space");
+      await expect(page.locator(".sl")).toHaveCount(0, { timeout: 10_000 });
+      await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled();
+      const afterLoad = await page.evaluate(() => {
+        const key = Object.keys(sessionStorage).find((k) =>
+          k.startsWith("mechanaria:standalone:"),
+        );
+        return key
+          ? (JSON.parse(sessionStorage.getItem(key)!) as {
+              lastRound?: unknown;
+            })
+          : null;
+      });
+      expect(
+        afterLoad?.lastRound,
+        "Space during loading must not start a spin",
+      ).toBeUndefined();
+    } finally {
+      await ctx.close();
+      await staticServer.stop();
+    }
+  });
 });

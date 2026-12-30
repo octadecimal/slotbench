@@ -98,86 +98,108 @@ export async function openGame(
   if (!line) throw new Error("The page has no status line.");
 
   let loader: PageLoader | undefined;
-  const bootStyle = page.querySelector<HTMLElement>("#mechanaria-page-boot");
-  if (bootStyle) {
-    const poweredBy = bootStyle.getAttribute("data-powered-by") !== "false";
-    const { openPageLoader } = await import("./page-loading.ts");
-    loader = openPageLoader({ page, poweredBy });
-  }
+  let stopped = false;
+  const cleanups: (() => void)[] = [];
 
-  let files;
-  let fingerprint;
+  const teardownStarted = () => {
+    let failure: unknown;
+    let failed = false;
+    for (const cleanup of cleanups.splice(0).toReversed()) {
+      try {
+        cleanup();
+      } catch (error) {
+        if (!failed) {
+          failed = true;
+          failure = error;
+        }
+      }
+    }
+    line.textContent = "";
+    if (failed) throw failure;
+  };
+
+  const failStartup = (error: unknown) => {
+    stopped = true;
+    try {
+      teardownStarted();
+    } catch (cleanupError) {
+      report(cleanupError);
+    }
+    if (loader) loader.fail();
+    else showFailure(page, error);
+  };
+
   try {
-    files = await loading;
+    const bootStyle = page.querySelector<HTMLElement>("#mechanaria-page-boot");
+    if (bootStyle) {
+      const poweredBy = bootStyle.getAttribute("data-powered-by") !== "false";
+      const { openPageLoader } = await import("./page-loading.ts");
+      loader = openPageLoader({ page, poweredBy });
+    }
+
+    const files = await loading;
     mustRun(files);
-    ({ fingerprint } = mustPass(
+    const { fingerprint } = mustPass(
       "The game's fingerprint",
       checkGameFingerprint({
         fingerprint: page.querySelector<HTMLMetaElement>(
           'meta[name="mechanaria-game"]',
         )?.content,
       }),
-    ));
-  } catch (error) {
-    if (loader) loader.fail();
-    else showFailure(page, error);
-    throw error;
-  }
+    );
 
-  const features = pageFeatures(files.page);
-  if (features.loading && !loader) {
-    const { openPageLoader } = await import("./page-loading.ts");
-    loader = openPageLoader({ page, poweredBy: features.loading.poweredBy });
-  }
-  loader?.progress(0.1);
-
-  const { game } = files;
-  page.title = game.title;
-  page.querySelector("canvas")?.setAttribute("aria-label", game.title);
-  const search = page.defaultView?.location.search ?? "";
-  const wantsFps = /[?&]fps\b/.test(search);
-  const wantsCheck = /[?&]check\b/.test(search);
-  const wantsProbe = /[?&]speed-probe\b/.test(search);
-  const wantsProbeCheck = /[?&]speed-probe=check\b/.test(search);
-  const useCheckEndpoints = wantsCheck || wantsProbeCheck;
-
-  let borders: PageBorders | undefined;
-  let chrome: PageChrome | undefined;
-  let roundsUi: PageRounds | undefined;
-  let standaloneResponder: StandaloneResponder | undefined;
-  const standaloneHref = page.querySelector<HTMLMetaElement>(
-    'meta[name="mechanaria-standalone"]',
-  )?.content;
-  const standaloneButtons =
-    Boolean(standaloneHref) && !wantsCheck && !wantsProbe
-      ? (features.recordedRounds ?? [])
-      : [];
-  const hasStandaloneRounds = standaloneButtons.length > 0;
-  let chosenRound: string | undefined;
-  let stageRef: PageStage | undefined;
-  let lastBorderLook: string | null = null;
-  const primarySceneId = Array.isArray(game.stage)
-    ? (game.stage[0] ?? files.scene?.id)
-    : files.scene?.id;
-  const syncBorderLook = () => {
-    if (!borders || !stageRef || !primarySceneId) return;
-    const look = stageRef.running.read("look", {
-      scene: primarySceneId,
-    }) as string | null;
-    if (look !== lastBorderLook) {
-      lastBorderLook = look;
-      borders.setLook(look);
+    const features = pageFeatures(files.page);
+    if (features.loading && !loader) {
+      const { openPageLoader } = await import("./page-loading.ts");
+      loader = openPageLoader({ page, poweredBy: features.loading.poweredBy });
     }
-  };
+    loader?.progress(0.1);
 
-  const onAfterDraw = () => {
-    syncBorderLook();
-    roundsUi?.onStageDraw();
-  };
+    const { game } = files;
+    page.title = game.title;
+    page.querySelector("canvas")?.setAttribute("aria-label", game.title);
+    const search = page.defaultView?.location.search ?? "";
+    const wantsFps = /[?&]fps\b/.test(search);
+    const wantsCheck = /[?&]check\b/.test(search);
+    const wantsProbe = /[?&]speed-probe\b/.test(search);
+    const wantsProbeCheck = /[?&]speed-probe=check\b/.test(search);
+    const useCheckEndpoints = wantsCheck || wantsProbeCheck;
 
-  let requestedCheckRound: string | undefined;
-  let systems;
-  try {
+    let borders: PageBorders | undefined;
+    let chrome: PageChrome | undefined;
+    let roundsUi: PageRounds | undefined;
+    let standaloneResponder: StandaloneResponder | undefined;
+    const standaloneHref = page.querySelector<HTMLMetaElement>(
+      'meta[name="mechanaria-standalone"]',
+    )?.content;
+    const standaloneButtons =
+      Boolean(standaloneHref) && !wantsCheck && !wantsProbe
+        ? (features.recordedRounds ?? [])
+        : [];
+    const hasStandaloneRounds = standaloneButtons.length > 0;
+    let chosenRound: string | undefined;
+    let stageRef: PageStage | undefined;
+    let lastBorderLook: string | null = null;
+    const primarySceneId = Array.isArray(game.stage)
+      ? (game.stage[0] ?? files.scene?.id)
+      : files.scene?.id;
+    const syncBorderLook = () => {
+      if (!borders || !stageRef || !primarySceneId) return;
+      const look = stageRef.running.read("look", {
+        scene: primarySceneId,
+      }) as string | null;
+      if (look !== lastBorderLook) {
+        lastBorderLook = look;
+        borders.setLook(look);
+      }
+    };
+
+    const onAfterDraw = () => {
+      syncBorderLook();
+      roundsUi?.onStageDraw();
+    };
+
+    let requestedCheckRound: string | undefined;
     const standalonePromise = standaloneHref
       ? import("./standalone-network.ts").then(async (mod) => ({
           mod,
@@ -186,18 +208,43 @@ export async function openGame(
           ),
         }))
       : undefined;
-    systems = await startSystems(page, files, {
-      bank: game.sounds,
-      onStage: game.stage,
-      plays: game.scenes,
-      hasLoader: Boolean(loader),
-      ...(loader && { onProgress: (value) => loader.progress(value) }),
-      ...((features.borders || hasStandaloneRounds) && {
-        afterDraw: onAfterDraw,
+
+    const activeLoader = loader;
+    const [systemsResult, standaloneResult] = await Promise.allSettled([
+      startSystems(page, files, {
+        bank: game.sounds,
+        onStage: game.stage,
+        plays: game.scenes,
+        hasLoader: Boolean(activeLoader),
+        ...(activeLoader && {
+          onProgress: (value) => activeLoader.progress(value),
+        }),
+        ...((features.borders || hasStandaloneRounds) && {
+          afterDraw: onAfterDraw,
+        }),
       }),
-    });
-    if (standalonePromise) {
-      const { mod, data } = await standalonePromise;
+      standalonePromise ?? Promise.resolve(undefined),
+    ]);
+
+    if (systemsResult.status === "fulfilled") {
+      const started = systemsResult.value;
+      cleanups.push(
+        () => started.clock.stop(),
+        () => started.stage.stop(),
+        () => started.audio.stop(),
+        () => started.input.stop(),
+      );
+      if (wantsCheck || Boolean(loader)) {
+        // Block human spins until loading completes (and throughout `?check`).
+        started.input.setUserInputBlocked(true);
+      }
+    }
+    if (systemsResult.status === "rejected") throw systemsResult.reason;
+    if (standaloneResult.status === "rejected") throw standaloneResult.reason;
+
+    const systems = systemsResult.value;
+    if (standaloneResult.value) {
+      const { mod, data } = standaloneResult.value;
       standaloneResponder = mod.createStandaloneResponder({
         data,
         storage: () => sessionStorage,
@@ -209,6 +256,7 @@ export async function openGame(
         },
       });
     }
+
     stageRef = systems.stage;
     if (features.borders) {
       const { startPageBorders } = await import("./page-borders.ts");
@@ -217,6 +265,7 @@ export async function openGame(
         scene: files.scene,
         assets: systems.assets.system,
       });
+      cleanups.push(() => borders?.stop());
       syncBorderLook();
     }
     if (
@@ -240,229 +289,207 @@ export async function openGame(
           hasStandaloneRounds && { chosenRoundNote: CHOSEN_ROUND_NOTE }),
         initiallyHidden: Boolean(loader),
       });
+      cleanups.push(() => chrome?.stop());
     }
+
+    const { stage, assets, audio, clock, input } = systems;
+    // `?check` and `?speed-probe` use an isolated in-memory store so every run starts a
+    // fresh session without mutating or clearing the user's `sessionStorage`.
+    const ephemeralStore = new Map<string, string>();
+    const ephemeralMemory = {
+      getItem: (key: string) => ephemeralStore.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        ephemeralStore.set(key, value);
+      },
+    };
+    let checkUnsupportedError: Error | undefined;
+    const checkUnsupportedListeners = new Set<(error: Error) => void>();
+    const notifyCheckUnsupported = (error: Error) => {
+      checkUnsupportedError = error;
+      for (const listener of [...checkUnsupportedListeners]) listener(error);
+    };
+    const onCheckUnsupported = (listener: (error: Error) => void) => {
+      if (checkUnsupportedError) {
+        listener(checkUnsupportedError);
+        return () => {};
+      }
+      checkUnsupportedListeners.add(listener);
+      return () => void checkUnsupportedListeners.delete(listener);
+    };
+
+    const network = createNetwork({
+      clock: clock.system,
+      storage: () =>
+        wantsCheck || wantsProbe ? ephemeralMemory : sessionStorage,
+      report,
+      ...(standaloneResponder && {
+        get: standaloneResponder.get,
+        post: standaloneResponder.post,
+      }),
+      ...(useCheckEndpoints && {
+        check: {
+          roundName: () => requestedCheckRound,
+          unsupported: notifyCheckUnsupported,
+        },
+      }),
+      game: {
+        fingerprint,
+        mathIdentity: game.math.identity,
+        base: page.baseURI,
+        failed(error) {
+          input.stop();
+          line.textContent = "";
+          showFailure(page, error);
+        },
+      },
+    });
+    cleanups.push(() => network.stop());
+
+    const graph = mustPass(
+      "The frontend of the game",
+      buildGraph({
+        game,
+        side: "frontend",
+        libraries: registry,
+        systems: [stage, assets, audio, clock, input, network],
+        engineFields,
+        scenes: scenesOf(files),
+        report,
+      }),
+    );
+    const engine = createEngine({ graph, clock: clock.system, report });
+    cleanups.push(() => engine.stop());
+
+    input.running.listen((event) => {
+      if (event === "skipPressed") engine.skip();
+    });
+    const model = graph.model.reader;
+    showStatus({
+      line,
+      network: network.running,
+      model,
+      word(key) {
+        // Before the first session, only the page knows a language.
+        const spoken = model.read("session.language") as string;
+        return game.text[spoken || page.documentElement.lang]?.[key] ?? key;
+      },
+    });
+
+    if (hasStandaloneRounds) {
+      const { startPageRounds } = await import("./page-rounds.ts");
+      const { backgroundRef, protectedRefs } = collectProtectedRefs(files);
+      roundsUi = startPageRounds({
+        page,
+        buttons: standaloneButtons,
+        model,
+        stage,
+        ...(backgroundRef !== undefined && { backgroundRef }),
+        protectedRefs,
+        queueRound: (round) => {
+          chosenRound = round;
+        },
+        clearQueuedRound: () => {
+          chosenRound = undefined;
+        },
+        triggerSpin: input.triggerSpin,
+        initiallyHidden: Boolean(loader),
+      });
+      cleanups.push(() => roundsUi?.stop());
+    }
+
+    network.start(engine);
+
+    const startLate = <Module>(
+      load: Promise<Module>,
+      start: (loaded: Module) => () => void,
+    ) => {
+      void load.then((loaded) => {
+        if (stopped) return;
+        cleanups.push(start(loaded));
+      });
+    };
+    const startOverlays = () => {
+      if (stopped) return;
+      if (wantsFps) {
+        startLate(import("./fps-overlay.ts"), ({ startFpsOverlay }) =>
+          startFpsOverlay({ page, stage }),
+        );
+      }
+      if (wantsCheck) {
+        startLate(import("./check-overlay.ts"), ({ startCheckOverlay }) =>
+          startCheckOverlay({
+            page,
+            model,
+            stage,
+            setCheckRound: (roundName) => {
+              requestedCheckRound = roundName;
+            },
+            triggerSpin: input.triggerSpin,
+            ...(standaloneResponder && {
+              fetchPlan: standaloneResponder.fetchCheckPlan,
+            }),
+            onCheckUnsupported,
+          }),
+        );
+      }
+      if (wantsProbe) {
+        startLate(import("./speed-probe.ts"), ({ attachSpeedProbe }) =>
+          attachSpeedProbe({
+            page,
+            model,
+            stage,
+            setCheckRound: (roundName) => {
+              requestedCheckRound = roundName;
+            },
+            triggerSpin: input.triggerSpin,
+          }),
+        );
+      }
+    };
+
+    if (loader) {
+      const activeLoader = loader;
+      // Wait until the first visible frame has painted behind the loader before fading it out.
+      void nextPaint(page)
+        .then(() => {
+          if (stopped) return;
+          return activeLoader.finish(() => {
+            if (!stopped) {
+              chrome?.show();
+              roundsUi?.show();
+            }
+          });
+        })
+        .then(() => {
+          if (stopped) return;
+          chrome?.show();
+          roundsUi?.show();
+          if (!wantsCheck) input.setUserInputBlocked(false);
+          startOverlays();
+        })
+        .catch((error: unknown) => {
+          if (!stopped) failStartup(error);
+        });
+    } else {
+      roundsUi?.show();
+      startOverlays();
+    }
+
+    return {
+      model,
+      stage: stage.running,
+      texts: () => stage.texts(),
+      corners: (ref: Parameters<typeof stage.corners>[0]) => stage.corners(ref),
+      /** Closes the game. Another one needs a new canvas. */
+      stop() {
+        if (stopped) return;
+        stopped = true;
+        loader?.close();
+        teardownStarted();
+      },
+    };
   } catch (error) {
-    borders?.stop();
-    chrome?.stop();
-    if (loader) loader.fail();
-    else if (standaloneHref) showFailure(page, error);
+    failStartup(error);
     throw error;
   }
-
-  const { stage, assets, audio, clock, input } = systems;
-  // `?check` and `?speed-probe` use an isolated in-memory store so every run starts a
-  // fresh session without mutating or clearing the user's `sessionStorage`.
-  const ephemeralStore = new Map<string, string>();
-  const ephemeralMemory = {
-    getItem: (key: string) => ephemeralStore.get(key) ?? null,
-    setItem: (key: string, value: string) => {
-      ephemeralStore.set(key, value);
-    },
-  };
-  let checkUnsupportedError: Error | undefined;
-  const checkUnsupportedListeners = new Set<(error: Error) => void>();
-  const notifyCheckUnsupported = (error: Error) => {
-    checkUnsupportedError = error;
-    for (const listener of [...checkUnsupportedListeners]) listener(error);
-  };
-  const onCheckUnsupported = (listener: (error: Error) => void) => {
-    if (checkUnsupportedError) {
-      listener(checkUnsupportedError);
-      return () => {};
-    }
-    checkUnsupportedListeners.add(listener);
-    return () => void checkUnsupportedListeners.delete(listener);
-  };
-  if (wantsCheck) {
-    // Human keyboard/pointer/button presses must do nothing during `?check`.
-    input.setUserInputBlocked(true);
-  }
-  const network = createNetwork({
-    clock: clock.system,
-    storage: () =>
-      wantsCheck || wantsProbe ? ephemeralMemory : sessionStorage,
-    report,
-    ...(standaloneResponder && {
-      get: standaloneResponder.get,
-      post: standaloneResponder.post,
-    }),
-    ...(useCheckEndpoints && {
-      check: {
-        roundName: () => requestedCheckRound,
-        unsupported: notifyCheckUnsupported,
-      },
-    }),
-    game: {
-      fingerprint,
-      mathIdentity: game.math.identity,
-      base: page.baseURI,
-      failed(error) {
-        input.stop();
-        line.textContent = "";
-        showFailure(page, error);
-      },
-    },
-  });
-  const graph = mustPass(
-    "The frontend of the game",
-    buildGraph({
-      game,
-      side: "frontend",
-      libraries: registry,
-      systems: [stage, assets, audio, clock, input, network],
-      engineFields,
-      scenes: scenesOf(files),
-      report,
-    }),
-  );
-  const engine = createEngine({ graph, clock: clock.system, report });
-  input.running.listen((event) => {
-    if (event === "skipPressed") engine.skip();
-  });
-  const model = graph.model.reader;
-  showStatus({
-    line,
-    network: network.running,
-    model,
-    word(key) {
-      // Before the first session, only the page knows a language.
-      const spoken = model.read("session.language") as string;
-      return game.text[spoken || page.documentElement.lang]?.[key] ?? key;
-    },
-  });
-  network.start(engine);
-
-  let stopped = false;
-  const cleanups: (() => void)[] = [];
-  if (borders) cleanups.push(() => borders.stop());
-  if (chrome) cleanups.push(() => chrome.stop());
-  if (loader) {
-    cleanups.push(() => loader.close());
-  }
-
-  if (hasStandaloneRounds) {
-    const { startPageRounds } = await import("./page-rounds.ts");
-    const { backgroundRef, protectedRefs } = collectProtectedRefs(files);
-    roundsUi = startPageRounds({
-      page,
-      buttons: standaloneButtons,
-      model,
-      stage,
-      ...(backgroundRef !== undefined && { backgroundRef }),
-      protectedRefs,
-      queueRound: (round) => {
-        chosenRound = round;
-      },
-      clearQueuedRound: () => {
-        chosenRound = undefined;
-      },
-      triggerSpin: input.triggerSpin,
-      initiallyHidden: Boolean(loader),
-    });
-    cleanups.push(() => roundsUi?.stop());
-  }
-
-  const startLate = <Module>(
-    load: Promise<Module>,
-    start: (loaded: Module) => () => void,
-  ) => {
-    void load.then((loaded) => {
-      if (stopped) return;
-      cleanups.push(start(loaded));
-    });
-  };
-  const startOverlays = () => {
-    if (stopped) return;
-    if (wantsFps) {
-      startLate(import("./fps-overlay.ts"), ({ startFpsOverlay }) =>
-        startFpsOverlay({ page, stage }),
-      );
-    }
-    if (wantsCheck) {
-      startLate(import("./check-overlay.ts"), ({ startCheckOverlay }) =>
-        startCheckOverlay({
-          page,
-          model,
-          stage,
-          setCheckRound: (roundName) => {
-            requestedCheckRound = roundName;
-          },
-          triggerSpin: input.triggerSpin,
-          ...(standaloneResponder && {
-            fetchPlan: standaloneResponder.fetchCheckPlan,
-          }),
-          onCheckUnsupported,
-        }),
-      );
-    }
-    if (wantsProbe) {
-      startLate(import("./speed-probe.ts"), ({ attachSpeedProbe }) =>
-        attachSpeedProbe({
-          page,
-          model,
-          stage,
-          setCheckRound: (roundName) => {
-            requestedCheckRound = roundName;
-          },
-          triggerSpin: input.triggerSpin,
-        }),
-      );
-    }
-  };
-
-  if (loader) {
-    // Wait until the first visible frame has painted behind the loader before fading it out.
-    void nextPaint(page)
-      .then(() => {
-        if (stopped) return;
-        return loader.finish(() => {
-          if (!stopped) {
-            chrome?.show();
-            roundsUi?.show();
-          }
-        });
-      })
-      .then(() => {
-        if (stopped) return;
-        chrome?.show();
-        roundsUi?.show();
-        startOverlays();
-      });
-  } else {
-    roundsUi?.show();
-    startOverlays();
-  }
-
-  return {
-    model,
-    stage: stage.running,
-    texts: () => stage.texts(),
-    corners: (ref: Parameters<typeof stage.corners>[0]) => stage.corners(ref),
-    /** Closes the game. Another one needs a new canvas. */
-    stop() {
-      if (stopped) return;
-      stopped = true;
-      let failure: unknown;
-      let failed = false;
-      for (const cleanup of cleanups) {
-        try {
-          cleanup();
-        } catch (error) {
-          if (!failed) {
-            failed = true;
-            failure = error;
-          }
-        }
-      }
-      cleanups.length = 0;
-      engine.stop();
-      network.stop();
-      input.stop();
-      audio.stop();
-      stage.stop();
-      clock.stop();
-      line.textContent = "";
-      if (failed) throw failure;
-    },
-  };
 }
