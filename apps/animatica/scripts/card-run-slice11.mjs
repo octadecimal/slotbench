@@ -333,10 +333,6 @@ export async function runCardScript(options) {
       });
     }
 
-    // Start the GPU card budget clock once the local workspace copy is ready.
-    const cardClockStartedAt = Date.now();
-    const deadlineMs = cardClockStartedAt + budgetMs;
-
     let origin;
     if (fake) {
       fakeMaker = await startFakePictureMaker({
@@ -366,6 +362,10 @@ export async function runCardScript(options) {
           }
         : {}),
     });
+
+    // Start the GPU card budget clock once local workspace setup is complete.
+    const cardClockStartedAt = Date.now();
+    const deadlineMs = cardClockStartedAt + budgetMs;
 
     const style =
       "Cartoon with dark outlines, bright even light, strong contrast.";

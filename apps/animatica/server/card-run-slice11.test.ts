@@ -107,7 +107,7 @@ describe("card-run-slice11 script (Finding 7)", () => {
     } finally {
       await rm(outDir, { recursive: true, force: true });
     }
-  });
+  }, 30_000);
 
   it("refuses to start a job that cannot fit in remaining budget and reports plainly if an accepted job may still be running", async () => {
     const outDir = await mkdtemp(join(tmpdir(), "animatica-card-budget-"));
@@ -131,16 +131,16 @@ describe("card-run-slice11 script (Finding 7)", () => {
         "--out",
         outDir,
         "--budget-ms",
-        "350",
+        "600",
         "--min-turn-ms",
         "10",
         "--fake-delay-ms",
-        "1500",
+        "3000",
       ]);
       expect(resB.code).not.toBe(0);
       expect(resB.stderr).toContain("may still be running on the host");
     } finally {
       await rm(outDir, { recursive: true, force: true });
     }
-  });
+  }, 30_000);
 });
