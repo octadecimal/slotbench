@@ -72,22 +72,46 @@ export function clipSubtext(clip: AnyClipLike): string {
   return "";
 }
 
-function formatSequenceUsageDescription(
-  usages: readonly SequenceUsage[],
+function formatRemoveUsageDescription(
+  seqUsages: readonly SequenceUsage[],
+  effectNames: readonly string[],
 ): ReactNode {
   const freqWord = (count: number) =>
     count === 1 ? "once" : count === 2 ? "twice" : `${count.toString()} times`;
+  const seqPart =
+    seqUsages.length > 0 ? (
+      <>
+        The sequence{" "}
+        {seqUsages.map((u, idx) => (
+          <span key={u.sequenceId}>
+            {idx > 0 ? (idx === seqUsages.length - 1 ? " and " : ", ") : null}
+            <b>{u.sequenceName}</b> plays it {freqWord(u.count)}
+          </span>
+        ))}
+        . Removing the clip takes it out of there too. The rest of the{" "}
+        {seqUsages.length === 1 ? "sequence" : "sequences"} stays as it is.
+      </>
+    ) : null;
+  const fxPart =
+    effectNames.length > 0 ? (
+      <>
+        {seqPart ? " " : null}
+        The {effectNames.length === 1 ? "effect" : "effects"}{" "}
+        {effectNames.map((name, idx) => (
+          <span key={name}>
+            {idx > 0 ? (idx === effectNames.length - 1 ? " and " : ", ") : null}
+            <b>{name}</b>
+          </span>
+        ))}{" "}
+        {effectNames.length === 1 ? "uses" : "use"} these pictures.{" "}
+        {effectNames.length === 1 ? "It keeps" : "They keep"} playing with them
+        as before; the pictures go away only when nothing uses them.
+      </>
+    ) : null;
   return (
     <>
-      The sequence{" "}
-      {usages.map((u, idx) => (
-        <span key={u.sequenceId}>
-          {idx > 0 ? (idx === usages.length - 1 ? " and " : ", ") : null}
-          <b>{u.sequenceName}</b> plays it {freqWord(u.count)}
-        </span>
-      ))}
-      . Removing the clip takes it out of there too. The rest of the{" "}
-      {usages.length === 1 ? "sequence" : "sequences"} stays as it is.
+      {seqPart}
+      {fxPart}
     </>
   );
 }
@@ -96,6 +120,7 @@ interface PendingRemove {
   readonly clipId: string;
   readonly clipName: string;
   readonly usages: readonly SequenceUsage[];
+  readonly effectNames: readonly string[];
 }
 
 type FocusTarget =
@@ -214,9 +239,31 @@ export function ClipList({
   const newButtonRef = useRef<HTMLButtonElement | null>(null);
   const newDialogRef = useRef<HTMLDivElement | null>(null);
   const moreButtonsRef = useRef<Map<string, HTMLButtonElement>>(new Map());
+  const clipButtonsRef = useRef<Map<string, HTMLButtonElement>>(new Map());
   const renameInputRef = useRef<HTMLInputElement | null>(null);
   const renameRowRef = useRef<HTMLDivElement | null>(null);
   const pendingFocusAfterCloseRef = useRef<FocusTarget | null>(null);
+
+  // Finding 14: restore focus to the clip's row or "New" button when returning from Frames or MakeFrames.
+  useEffect(() => {
+    const target = studio?.consumePendingReturnFocus();
+    if (!target) return;
+    requestAnimationFrame(() => {
+      const active = document.activeElement;
+      if (active !== null && active !== document.body) return;
+      if (target.kind === "clip") {
+        (
+          clipButtonsRef.current.get(target.clipId) ??
+          newButtonRef.current ??
+          panelHeadingRef.current
+        )?.focus({ preventScroll: true });
+      } else {
+        (newButtonRef.current ?? panelHeadingRef.current)?.focus({
+          preventScroll: true,
+        });
+      }
+    });
+  }, [panelHeadingRef, studio]);
 
   const selectedKey = selectedItem.key;
   useEffect(() => {
@@ -423,7 +470,11 @@ export function ClipList({
   const requestRemove = (clip: Clip) => {
     setMenuClipId(null);
     const usages = sequencesUsingClip(clip.id);
-    if (usages.length === 0) {
+    const effectNames =
+      clip.kind === "frames" && studio
+        ? studio.effectsUsingFramesClip(clip.id).map((fx) => fx.name)
+        : [];
+    if (usages.length === 0 && effectNames.length === 0) {
       const target = nextFocusAfterRemoval(clip.id);
       removeClipWithToast(clip.id, clip.name);
       applyFocusTarget(target);
@@ -433,6 +484,7 @@ export function ClipList({
         clipId: clip.id,
         clipName: clip.name,
         usages,
+        effectNames,
       });
     }
   };
@@ -596,6 +648,61 @@ export function ClipList({
                     </button>
                   ))}
                 </div>
+                <div className="addg" role="group" aria-label="Small pictures">
+                  <span className="eyebrow">Small pictures</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNewOpen(false);
+                      studio?.openMakeFrames("turn");
+                    }}
+                  >
+                    <svg
+                      viewBox="-60 -60 120 120"
+                      className="rp"
+                      aria-hidden="true"
+                    >
+                      <ellipse
+                        rx="36"
+                        ry="42"
+                        fill="#ffc53a"
+                        stroke="#8d5208"
+                        strokeWidth="5"
+                      />
+                      <path d="M0-24L18-12v24L0 24-18 12V-12z" fill="#fff0b0" />
+                    </svg>
+                    <span>
+                      <b>Something that turns</b>
+                      <small>A coin, a gem or a star. Also for effects</small>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNewOpen(false);
+                      studio?.openMakeFrames("burst");
+                    }}
+                  >
+                    <svg
+                      viewBox="-175 -175 350 350"
+                      className="rp"
+                      aria-hidden="true"
+                    >
+                      <circle cx="0" cy="0" r="56" fill="#ffb52e" />
+                      <circle cx="-78" cy="-58" r="24" fill="#ffd25e" />
+                      <circle cx="86" cy="-42" r="20" fill="#ffd25e" />
+                      <circle cx="64" cy="76" r="22" fill="#e88a1a" />
+                      <circle cx="-70" cy="72" r="18" fill="#ffb52e" />
+                    </svg>
+                    <span>
+                      <b>Burst or splash</b>
+                      <small>A few pictures, played once</small>
+                    </span>
+                  </button>
+                  <p className="note" style={{ padding: "2px 8px 4px" }}>
+                    These cost the most to download.
+                  </p>
+                </div>
                 <div className="addg" role="group" aria-label="Several clips">
                   <span className="eyebrow">Several clips</span>
                   <button
@@ -635,10 +742,12 @@ export function ClipList({
               : formatClipRowKb(sizeEntry.bytes);
             const isEffect = clip.kind === "effect";
             const isMovement = clip.kind === "movement";
+            const isFrames = clip.kind === "frames";
             const isSequence = clip.kind === "sequence";
             const canClickRow =
               isEffect ||
               isMovement ||
+              isFrames ||
               isSequence ||
               (status.playable && !status.stillInLayout);
             const detail = clipSubtext(clip);
@@ -725,9 +834,15 @@ export function ClipList({
             return (
               <div className="crow" key={clip.id} data-clip-id={clip.id}>
                 <button
+                  ref={(el) => {
+                    if (el) clipButtonsRef.current.set(clip.id, el);
+                    else clipButtonsRef.current.delete(clip.id);
+                  }}
                   type="button"
                   className="clip"
-                  aria-pressed={!isEffect && !isSequence && isPlayingThis}
+                  aria-pressed={
+                    !isEffect && !isFrames && !isSequence && isPlayingThis
+                  }
                   disabled={!canClickRow}
                   onClick={() => {
                     if (!canClickRow) return;
@@ -735,6 +850,8 @@ export function ClipList({
                       openEffect(clip.id);
                     } else if (isSequence) {
                       openSequenceView(clip.id);
+                    } else if (isFrames && studio?.openFrames) {
+                      studio.openFrames(clip.id);
                     } else if (
                       clip.kind === "movement" &&
                       studio?.openMovement
@@ -843,7 +960,10 @@ export function ClipList({
         title={pendingRemove ? `Remove “${pendingRemove.clipName}”?` : ""}
         description={
           pendingRemove
-            ? formatSequenceUsageDescription(pendingRemove.usages)
+            ? formatRemoveUsageDescription(
+                pendingRemove.usages,
+                pendingRemove.effectNames,
+              )
             : ""
         }
         dialogProps={{
@@ -878,9 +998,11 @@ export function ClipList({
               removeClipWithToast(clipId, clipName);
             }}
           >
-            {pendingRemove && pendingRemove.usages.length > 1
-              ? "Remove from all"
-              : "Remove from both"}
+            {pendingRemove && pendingRemove.usages.length === 0
+              ? "Remove"
+              : pendingRemove && pendingRemove.usages.length > 1
+                ? "Remove from all"
+                : "Remove from both"}
           </Button>
         </DialogActions>
       </Dialog>

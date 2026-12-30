@@ -1,13 +1,16 @@
 import {
+  effectsUsingSheet,
   freeSequenceClipId,
   freeSequenceName,
   momentPlan,
   openDocument,
+  readSceneArtStyle,
   SEQUENCE_DEFAULT_LENGTH_MS,
   type AnimaticaDocument,
   type CommandResult,
   type DocumentCommand,
   type DocumentState,
+  type FramesKind,
   type MomentPlan,
   type MomentPlayRow,
   type PreviewMoment,
@@ -17,6 +20,7 @@ import {
 import {
   clipSubject,
   type Clip,
+  type LiveEffect,
   type MotionDocument,
   type Place,
   type ReelPosition,
@@ -36,6 +40,7 @@ import {
 } from "react";
 import {
   effectiveSavedProgressMs,
+  type CandidateFramesPreview,
   type LivePictureController,
   type LivePictureStats,
   type LivePictureStatus,
@@ -54,12 +59,17 @@ import {
   type SelectionTarget,
 } from "./scene-model.ts";
 import {
+  buildFramesSheet,
+  keepPictureMakerVersion,
   loadExamplePosition,
   readStoredExamplePosition,
+  readStoredSceneArtStyle,
   removeExamplePosition,
   saveExamplePosition,
+  saveStoredSceneArtStyle,
   sceneStore,
 } from "./storage.ts";
+import { formatKb, formatMb } from "./views/scene/format-sizes.ts";
 import { getMotionTraceBuildCount } from "./views/scene/movement-trace.ts";
 
 export interface AnimaticaHarness {
@@ -96,6 +106,23 @@ export interface ClipReturnTarget {
   readonly returnSelection: SelectionTarget;
 }
 
+export interface MakeFramesTarget {
+  readonly kind: FramesKind;
+  readonly forEffectId?: string;
+  readonly forEffectName?: string;
+}
+
+export type RebuildFramesResult =
+  { readonly ok: true } | { readonly ok: false; readonly message: string };
+
+export type KeepCandidateResult =
+  | {
+      readonly ok: true;
+      readonly clipId: string;
+      readonly sheetId: string;
+    }
+  | { readonly ok: false; readonly message: string };
+
 export interface StudioContextValue {
   readonly sceneGeneration: number;
   readonly docState: DocumentState;
@@ -120,6 +147,44 @@ export interface StudioContextValue {
   readonly openMovement: (clipId: string) => void;
   readonly closeMovement: () => void;
   readonly getMovementTimeMs: () => number | null;
+  readonly openFramesId: string | null;
+  readonly openFrames: (clipId: string) => void;
+  readonly closeFrames: () => void;
+  readonly consumePendingReturnFocus: () =>
+    | { readonly kind: "clip"; readonly clipId: string }
+    | { readonly kind: "new" }
+    | null;
+  readonly getFramesFrameIndex: () => number | null;
+  readonly makeFramesTarget: MakeFramesTarget | null;
+  readonly openMakeFrames: (
+    kind: FramesKind,
+    options?: {
+      readonly forEffectId?: string;
+      readonly forEffectName?: string;
+    },
+  ) => void;
+  readonly closeMakeFrames: () => void;
+  readonly hasCandidatePreview: boolean;
+  readonly setCandidatePreview: (
+    preview: CandidateFramesPreview | null,
+  ) => void;
+  readonly rebuildFrames: (
+    clipId: string,
+    params: {
+      readonly count: number;
+      readonly size: number;
+      readonly fps?: number;
+    },
+  ) => Promise<RebuildFramesResult>;
+  readonly keepCandidateVersion: (params: {
+    readonly runId: string;
+    readonly index: number;
+    readonly clipName?: string;
+    readonly style?: string;
+  }) => Promise<KeepCandidateResult>;
+  readonly sceneArtStyle: string | undefined;
+  readonly saveSceneArtStyle: (style: string) => void;
+  readonly effectsUsingFramesClip: (clipId: string) => readonly LiveEffect[];
   readonly pickingMode: "place" | "example" | null;
   readonly setPickingMode: (mode: "place" | "example" | null) => void;
   readonly examplePositionFor: (clipId: string) => ReelPosition;
@@ -310,6 +375,8 @@ function computeDesiredPlayback(input: {
   readonly openSequenceId: string | null;
   readonly openEffectId: string | null;
   readonly openMovementId: string | null;
+  readonly openFramesId: string | null;
+  readonly makeFramesTarget: MakeFramesTarget | null;
   readonly activeClipId: string | null;
   readonly docState: DocumentState | null;
   readonly analysis: SceneAnalysis | null;
@@ -318,6 +385,9 @@ function computeDesiredPlayback(input: {
     return { kind: "moment", moment: input.activeMoment };
   }
   if (!input.docState || !input.analysis) {
+    return { kind: "idle" };
+  }
+  if (input.makeFramesTarget !== null) {
     return { kind: "idle" };
   }
   const clips = input.docState.motion?.clips;
@@ -345,6 +415,15 @@ function computeDesiredPlayback(input: {
       ? { kind: "clip", clipId: mov.id, loop: true }
       : { kind: "hidden" };
   }
+  if (input.openFramesId !== null) {
+    const fr = clips?.find(
+      (c) => c.id === input.openFramesId && c.kind === "frames",
+    );
+    if (!fr) return { kind: "idle" };
+    return canShowClipInLayout(input.analysis, fr)
+      ? { kind: "clip", clipId: fr.id, loop: true }
+      : { kind: "hidden" };
+  }
   if (input.activeClipId !== null) {
     const clip = clips?.find((c) => c.id === input.activeClipId);
     if (clip && canShowClipInLayout(input.analysis, clip)) {
@@ -370,6 +449,13 @@ export function StudioProvider({
   const [activeClipId, setActiveClipId] = useState<string | null>(null);
   const [openEffectId, setOpenEffectId] = useState<string | null>(null);
   const [openMovementId, setOpenMovementId] = useState<string | null>(null);
+  const [openFramesId, setOpenFramesId] = useState<string | null>(null);
+  const [makeFramesTarget, setMakeFramesTarget] =
+    useState<MakeFramesTarget | null>(null);
+  const [hasCandidatePreview, setHasCandidatePreview] = useState(false);
+  const [storedArtStyle, setStoredArtStyle] = useState<string | undefined>(
+    undefined,
+  );
   const [pickingMode, setPickingMode] = useState<"place" | "example" | null>(
     null,
   );
@@ -427,6 +513,21 @@ export function StudioProvider({
   openEffectIdRef.current = openEffectId;
   const openMovementIdRef = useRef<string | null>(null);
   openMovementIdRef.current = openMovementId;
+  const openFramesIdRef = useRef<string | null>(null);
+  openFramesIdRef.current = openFramesId;
+  const pendingReturnFocusRef = useRef<
+    | { readonly kind: "clip"; readonly clipId: string }
+    | { readonly kind: "new" }
+    | null
+  >(null);
+  const consumePendingReturnFocus = useCallback(() => {
+    const val = pendingReturnFocusRef.current;
+    pendingReturnFocusRef.current = null;
+    return val;
+  }, []);
+  const makeFramesTargetRef = useRef<MakeFramesTarget | null>(null);
+  makeFramesTargetRef.current = makeFramesTarget;
+  const candidatePreviewRef = useRef<CandidateFramesPreview | null>(null);
   const selectionRef = useRef<SelectionTarget | null>(null);
   selectionRef.current = selection;
   const playingBeforeMomentRef = useRef<boolean | null>(null);
@@ -503,6 +604,7 @@ export function StudioProvider({
   const openFromStore = useCallback(async () => {
     const nextGen = generationRef.current + 1;
     generationRef.current = nextGen;
+    docRef.current?.dispose();
     endMoment();
     pictureBytesRef.current.clear();
     revokeThumbUrls();
@@ -510,7 +612,10 @@ export function StudioProvider({
     setPhase({ kind: "loading" });
     try {
       const opened = await openDocument(store, { autoSave: true });
-      if (generationRef.current !== nextGen) return;
+      if (generationRef.current !== nextGen) {
+        opened.dispose();
+        return;
+      }
       docRef.current = opened;
       const state = opened.read();
       const initialLayout: LayoutName =
@@ -523,6 +628,12 @@ export function StudioProvider({
       setSoloState(false);
       setActiveClipId(null);
       setOpenEffectId(null);
+      setOpenMovementId(null);
+      setOpenFramesId(null);
+      setMakeFramesTarget(null);
+      candidatePreviewRef.current = null;
+      setHasCandidatePreview(false);
+      setStoredArtStyle(readStoredSceneArtStyle(state.title));
       setPickingMode(null);
       setOpenSequenceId(null);
       setSelectedBlockId(null);
@@ -572,7 +683,7 @@ export function StudioProvider({
         s.motion ?? null,
       ]);
     lastContentSigRef.current = contentSigOf(activeDoc.read());
-    return activeDoc.subscribe(() => {
+    const unsubscribe = activeDoc.subscribe(() => {
       const nextState = activeDoc.read();
       const nextSig = contentSigOf(nextState);
       const contentChanged = nextSig !== lastContentSigRef.current;
@@ -599,6 +710,10 @@ export function StudioProvider({
           : prev,
       );
     });
+    return () => {
+      unsubscribe();
+      activeDoc.dispose();
+    };
   }, [activeDoc]);
 
   const docState = phase.kind === "ready" ? phase.state : null;
@@ -669,8 +784,18 @@ export function StudioProvider({
           if (cancelled) return undefined;
           const copy = new Uint8Array(bytes.byteLength);
           copy.set(bytes);
+          const isWebp =
+            copy.byteLength >= 12 &&
+            copy[0] === 0x52 &&
+            copy[1] === 0x49 &&
+            copy[2] === 0x46 &&
+            copy[3] === 0x46 &&
+            copy[8] === 0x57 &&
+            copy[9] === 0x45 &&
+            copy[10] === 0x42 &&
+            copy[11] === 0x50;
           const url = URL.createObjectURL(
-            new Blob([copy], { type: "image/png" }),
+            new Blob([copy], { type: isWebp ? "image/webp" : "image/png" }),
           );
           return [id, url];
         } catch {
@@ -772,6 +897,8 @@ export function StudioProvider({
       openSequenceId,
       openEffectId,
       openMovementId,
+      openFramesId,
+      makeFramesTarget,
       activeClipId,
       docState,
       analysis,
@@ -819,6 +946,7 @@ export function StudioProvider({
           } else if (
             openEffectId === null &&
             openMovementId === null &&
+            openFramesId === null &&
             activeClipId === desired.clipId
           ) {
             activeClipIdRef.current = null;
@@ -854,17 +982,36 @@ export function StudioProvider({
     layout,
     liveVersion,
     openEffectId,
+    openFramesId,
     openMovementId,
     openSequenceId,
+    makeFramesTarget,
   ]);
 
-  // Single leave path for sequence, live-effect, and movement sub-views.
+  const setCandidatePreview = useCallback(
+    (preview: CandidateFramesPreview | null) => {
+      candidatePreviewRef.current = preview;
+      setHasCandidatePreview(preview !== null);
+      liveRef.current?.setCandidatePreview(preview);
+      if (preview !== null) {
+        syncPlaying(true);
+      }
+    },
+    [syncPlaying],
+  );
+
+  // Single leave path for sequence, live-effect, movement, frames, and make-frames sub-views.
   const leaveOpenViews = useCallback(() => {
     endMoment();
     docRef.current?.cancelGesture();
     setPickingMode(null);
     setOpenEffectId(null);
     setOpenMovementId(null);
+    setOpenFramesId(null);
+    setMakeFramesTarget(null);
+    candidatePreviewRef.current = null;
+    setHasCandidatePreview(false);
+    liveRef.current?.setCandidatePreview(null);
     setOpenSequenceId(null);
     setSelectedBlockId(null);
     setRenamingNewSequence(false);
@@ -886,7 +1033,9 @@ export function StudioProvider({
       const wasInView =
         openSequenceIdRef.current !== null ||
         openEffectIdRef.current !== null ||
-        openMovementIdRef.current !== null;
+        openMovementIdRef.current !== null ||
+        openFramesIdRef.current !== null ||
+        makeFramesTargetRef.current !== null;
       if (wasInView) {
         leaveOpenViews();
       }
@@ -980,10 +1129,20 @@ export function StudioProvider({
         leaveOpenViews();
       }
     }
+    if (openFramesId !== null) {
+      const stillExists =
+        docState?.motion?.clips.some(
+          (c) => c.id === openFramesId && c.kind === "frames",
+        ) ?? false;
+      if (!stillExists) {
+        leaveOpenViews();
+      }
+    }
   }, [
     docState?.motion?.clips,
     leaveOpenViews,
     openEffectId,
+    openFramesId,
     openMovementId,
     openSequence,
     openSequenceId,
@@ -1006,6 +1165,8 @@ export function StudioProvider({
     if (
       openEffectIdRef.current !== null ||
       openMovementIdRef.current !== null ||
+      openFramesIdRef.current !== null ||
+      makeFramesTargetRef.current !== null ||
       openSequenceIdRef.current !== null ||
       typeof window === "undefined"
     ) {
@@ -1034,6 +1195,11 @@ export function StudioProvider({
       setPickingMode(null);
       setOpenEffectId(null);
       setOpenMovementId(null);
+      setOpenFramesId(null);
+      setMakeFramesTarget(null);
+      candidatePreviewRef.current = null;
+      setHasCandidatePreview(false);
+      liveRef.current?.setCandidatePreview(null);
       setClipReturnTarget(null);
       setSoloState(false);
       setSelection({ kind: "scene" });
@@ -1073,6 +1239,12 @@ export function StudioProvider({
       docRef.current?.cancelGesture();
       setPickingMode(null);
       setOpenSequenceId(null);
+      setOpenMovementId(null);
+      setOpenFramesId(null);
+      setMakeFramesTarget(null);
+      candidatePreviewRef.current = null;
+      setHasCandidatePreview(false);
+      liveRef.current?.setCandidatePreview(null);
       setSelectedBlockId(null);
       setRenamingNewSequence(false);
       setClipReturnTarget(null);
@@ -1100,15 +1272,20 @@ export function StudioProvider({
 
   const openMovement = useCallback(
     (clipId: string) => {
-      const clip = docState?.motion?.clips.find(
-        (c) => c.id === clipId && c.kind === "movement",
-      );
+      const clip = docRef.current
+        ?.read()
+        .motion?.clips.find((c) => c.id === clipId && c.kind === "movement");
       if (!clip || clip.kind !== "movement") return;
       endMoment();
       rememberListScroll(clipId);
       docRef.current?.cancelGesture();
       setPickingMode(null);
       setOpenEffectId(null);
+      setOpenFramesId(null);
+      setMakeFramesTarget(null);
+      candidatePreviewRef.current = null;
+      setHasCandidatePreview(false);
+      liveRef.current?.setCandidatePreview(null);
       setOpenSequenceId(null);
       setSelectedBlockId(null);
       setRenamingNewSequence(false);
@@ -1141,6 +1318,119 @@ export function StudioProvider({
     leaveOpenViews();
   }, [leaveOpenViews]);
 
+  const openFrames = useCallback(
+    (clipId: string) => {
+      const clip = docRef.current
+        ?.read()
+        .motion?.clips.find((c) => c.id === clipId && c.kind === "frames");
+      if (!clip || clip.kind !== "frames") return;
+      endMoment();
+      rememberListScroll(clipId);
+      docRef.current?.cancelGesture();
+      setPickingMode(null);
+      setOpenEffectId(null);
+      setOpenMovementId(null);
+      setOpenSequenceId(null);
+      setMakeFramesTarget(null);
+      candidatePreviewRef.current = null;
+      setHasCandidatePreview(false);
+      liveRef.current?.setCandidatePreview(null);
+      setSelectedBlockId(null);
+      setRenamingNewSequence(false);
+      setClipReturnTarget(null);
+      setSoloState(false);
+      setSelection((prev) =>
+        prev?.kind === "scene" ? prev : { kind: "scene" },
+      );
+      setOpenFramesId(clipId);
+      setRecordClip(clipId, 0);
+      activeClipIdRef.current = clipId;
+      setActiveClipId(clipId);
+      syncPlaying(true);
+      if (typeof window !== "undefined" && window.scrollY > 0) {
+        window.scrollTo({ top: 0, behavior: "auto" });
+      }
+      onSelectItem?.();
+    },
+    [
+      docState?.motion?.clips,
+      endMoment,
+      onSelectItem,
+      rememberListScroll,
+      setRecordClip,
+      syncPlaying,
+    ],
+  );
+
+  const closeFrames = useCallback(() => {
+    const closedId = openFramesIdRef.current;
+    pendingReturnFocusRef.current =
+      closedId !== null ? { kind: "clip", clipId: closedId } : { kind: "new" };
+    pendingListScrollRestoreRef.current = savedListScrollRef.current;
+    leaveOpenViews();
+    setSelection({ kind: "scene" });
+  }, [leaveOpenViews]);
+
+  const openMakeFrames = useCallback(
+    (
+      kind: FramesKind,
+      options?: {
+        readonly forEffectId?: string;
+        readonly forEffectName?: string;
+      },
+    ) => {
+      endMoment();
+      docRef.current?.cancelGesture();
+      setPickingMode(null);
+      setOpenEffectId(null);
+      setOpenMovementId(null);
+      setOpenFramesId(null);
+      setOpenSequenceId(null);
+      setSelectedBlockId(null);
+      setRenamingNewSequence(false);
+      setClipReturnTarget(null);
+      setSoloState(false);
+      setSelection({ kind: "scene" });
+      setRecordClip(null, 0);
+      activeClipIdRef.current = null;
+      liveRef.current?.stopClip();
+      setActiveClipId(null);
+      setMakeFramesTarget({
+        kind,
+        ...(options?.forEffectId !== undefined
+          ? { forEffectId: options.forEffectId }
+          : {}),
+        ...(options?.forEffectName !== undefined
+          ? { forEffectName: options.forEffectName }
+          : {}),
+      });
+      if (typeof window !== "undefined" && window.scrollY > 0) {
+        window.scrollTo({ top: 0, behavior: "auto" });
+      }
+      onSelectItem?.();
+    },
+    [endMoment, onSelectItem, setRecordClip],
+  );
+
+  const closeMakeFrames = useCallback(() => {
+    const target = makeFramesTargetRef.current;
+    pendingReturnFocusRef.current = { kind: "new" };
+    leaveOpenViews();
+    if (target?.forEffectId) {
+      const fx = docRef.current
+        ?.read()
+        .motion?.clips.find(
+          (c) => c.id === target.forEffectId && c.kind === "effect",
+        );
+      if (fx) {
+        pendingReturnFocusRef.current = null;
+        openEffect(fx.id);
+        return;
+      }
+    }
+    setSelection({ kind: "scene" });
+  }, [leaveOpenViews, openEffect]);
+
   const closeSequenceView = useCallback(() => {
     pendingListScrollRestoreRef.current = savedListScrollRef.current;
     leaveOpenViews();
@@ -1153,6 +1443,8 @@ export function StudioProvider({
       activeMoment !== null ||
       openEffectId !== null ||
       openMovementId !== null ||
+      openFramesId !== null ||
+      makeFramesTarget !== null ||
       openSequenceId !== null ||
       selection === null
     ) {
@@ -1198,7 +1490,15 @@ export function StudioProvider({
     return () => {
       cancelAnimationFrame(raf);
     };
-  }, [activeMoment, openEffectId, openMovementId, openSequenceId, selection]);
+  }, [
+    activeMoment,
+    makeFramesTarget,
+    openEffectId,
+    openFramesId,
+    openMovementId,
+    openSequenceId,
+    selection,
+  ]);
 
   const clearRenamingNewSequence = useCallback(() => {
     setRenamingNewSequence(false);
@@ -1255,13 +1555,20 @@ export function StudioProvider({
       setSelection(nextTarget);
       if (targetClip.kind === "effect") {
         setOpenMovementId(null);
+        setOpenFramesId(null);
         setOpenEffectId(targetClip.id);
       } else if (targetClip.kind === "movement") {
         setOpenEffectId(null);
+        setOpenFramesId(null);
         setOpenMovementId(targetClip.id);
+      } else if (targetClip.kind === "frames") {
+        setOpenEffectId(null);
+        setOpenMovementId(null);
+        setOpenFramesId(targetClip.id);
       } else {
         setOpenEffectId(null);
         setOpenMovementId(null);
+        setOpenFramesId(null);
       }
       setRecordClip(targetClip.id, 0);
       activeClipIdRef.current = targetClip.id;
@@ -1269,6 +1576,7 @@ export function StudioProvider({
       if (
         targetClip.kind === "effect" ||
         targetClip.kind === "movement" ||
+        targetClip.kind === "frames" ||
         liveRef.current === null ||
         (analysisRef.current !== null &&
           canShowClipInLayout(analysisRef.current, targetClip))
@@ -1295,6 +1603,7 @@ export function StudioProvider({
     setPickingMode(null);
     setOpenEffectId(null);
     setOpenMovementId(null);
+    setOpenFramesId(null);
     setClipReturnTarget(null);
     openSequenceView(target.sequenceId, {
       blockId: target.blockId,
@@ -1375,9 +1684,13 @@ export function StudioProvider({
         openEffect(row.clip.id);
         return;
       }
+      if (row.clip.kind === "frames") {
+        openFrames(row.clip.id);
+        return;
+      }
       select(row.target, { playClipId: row.clip.id });
     },
-    [endMoment, openEffect, openSequenceView, select],
+    [endMoment, openEffect, openFrames, openSequenceView, select],
   );
 
   const registerMomentHighlightListener = useCallback(
@@ -1395,6 +1708,7 @@ export function StudioProvider({
     if (
       openEffectIdRef.current !== null ||
       openMovementIdRef.current !== null ||
+      openFramesIdRef.current !== null ||
       openSequenceIdRef.current !== null ||
       activeClipIdRef.current !== null
     ) {
@@ -1463,6 +1777,14 @@ export function StudioProvider({
         closeMovement();
         return;
       }
+      if (openFramesId !== null) {
+        closeFrames();
+        return;
+      }
+      if (makeFramesTarget !== null) {
+        closeMakeFrames();
+        return;
+      }
       if (openSequenceId !== null) {
         closeSequenceView();
         return;
@@ -1476,10 +1798,15 @@ export function StudioProvider({
   }, [
     clipReturnTarget,
     closeEffect,
+    closeFrames,
+    consumePendingReturnFocus,
+    closeMakeFrames,
     closeMovement,
     closeSequenceView,
     endMoment,
+    makeFramesTarget,
     openEffectId,
+    openFramesId,
     openMovementId,
     openSequenceId,
     pickingMode,
@@ -1604,7 +1931,8 @@ export function StudioProvider({
         clipId === null &&
         openSequenceIdRef.current === null &&
         openEffectIdRef.current === null &&
-        openMovementIdRef.current === null
+        openMovementIdRef.current === null &&
+        openFramesIdRef.current === null
       ) {
         setRecordClip(null, 0);
         if (
@@ -1721,6 +2049,164 @@ export function StudioProvider({
     return liveRef.current?.getMovementTimeMs() ?? null;
   }, []);
 
+  const getFramesFrameIndex = useCallback((): number | null => {
+    return liveRef.current?.getFramesFrameIndex() ?? null;
+  }, []);
+
+  const rebuildFrames = useCallback(
+    async (
+      clipId: string,
+      params: {
+        readonly count: number;
+        readonly size: number;
+      },
+    ): Promise<RebuildFramesResult> => {
+      const doc = docRef.current;
+      if (!doc) return { ok: false, message: "No scene is open." };
+      return doc.requestFramesRebuild({
+        clipId,
+        count: params.count,
+        size: params.size,
+        makeSheet: buildFramesSheet,
+      });
+    },
+    [],
+  );
+
+  const saveSceneArtStyle = useCallback((style: string) => {
+    const trimmed = style.trim();
+    if (!trimmed) return;
+    const title = docRef.current?.read().title;
+    if (title) saveStoredSceneArtStyle(title, trimmed);
+    setStoredArtStyle(trimmed);
+  }, []);
+
+  const keepCandidateVersion = useCallback(
+    async (params: {
+      readonly runId: string;
+      readonly index: number;
+      readonly clipName?: string;
+      readonly style?: string;
+    }): Promise<KeepCandidateResult> => {
+      const doc = docRef.current;
+      if (!doc) return { ok: false, message: "No scene is open." };
+      const beforeState = doc.read();
+      const beforeTotal =
+        beforeState.sizes.totalBytes === "not-known"
+          ? undefined
+          : beforeState.sizes.totalBytes;
+      let keptClipId: string | undefined;
+      let keptSheetId: string | undefined;
+      const writeRes = await doc.commitExternalStoreWrite(
+        async ({ revision, keepPictures, pageId }) => {
+          const kept = await keepPictureMakerVersion({
+            runId: params.runId,
+            index: params.index,
+            revision,
+            ...(params.clipName !== undefined
+              ? { clipName: params.clipName }
+              : {}),
+            keepPictures,
+            pageId,
+          });
+          if (!kept.ok) {
+            return {
+              ok: false,
+              why:
+                kept.why === "changed-on-disk" || kept.why === "picture-changed"
+                  ? kept.why
+                  : "refused",
+              message: kept.message,
+              ...(kept.revision !== undefined
+                ? { revision: kept.revision }
+                : {}),
+            };
+          }
+          keptClipId = kept.clipId;
+          keptSheetId = kept.sheetId;
+          return {
+            ok: true,
+            revision: kept.revision,
+            scene: kept.scene,
+            motion: kept.motion,
+            motionChecksum: kept.motionChecksum,
+            pictureFiles: kept.pictureFiles,
+            ...(kept.framesRecords !== undefined
+              ? { framesRecords: kept.framesRecords }
+              : {}),
+          };
+        },
+      );
+      if (!writeRes.ok || !keptClipId || !keptSheetId) {
+        return {
+          ok: false,
+          message: writeRes.ok
+            ? "Could not keep this version."
+            : writeRes.message,
+        };
+      }
+      if (params.style) {
+        saveSceneArtStyle(params.style);
+      }
+      const afterState = doc.read();
+      const keptClip = afterState.motion?.clips.find(
+        (c) => c.id === keptClipId,
+      );
+      const afterTotal =
+        afterState.sizes.totalBytes === "not-known"
+          ? undefined
+          : afterState.sizes.totalBytes;
+      const sheetBytes = afterState.pictureFiles[keptSheetId]?.bytes;
+      const addedBytes =
+        beforeTotal !== undefined && afterTotal !== undefined
+          ? Math.max(0, afterTotal - beforeTotal)
+          : (sheetBytes ?? 0);
+      const displayName = keptClip?.name ?? params.clipName ?? "Frames";
+      const totalLabel =
+        afterTotal !== undefined
+          ? `. The game is now ${formatMb(afterTotal)} MB`
+          : "";
+      showToast({
+        message: `${displayName} added ${formatKb(addedBytes)}${totalLabel}`,
+        status: "passed",
+      });
+      const target = makeFramesTargetRef.current;
+      candidatePreviewRef.current = null;
+      setHasCandidatePreview(false);
+      liveRef.current?.setCandidatePreview(null);
+      setMakeFramesTarget(null);
+      if (target?.forEffectId) {
+        openEffect(target.forEffectId);
+      } else {
+        openFrames(keptClipId);
+      }
+      return { ok: true, clipId: keptClipId, sheetId: keptSheetId };
+    },
+    [openEffect, openFrames, saveSceneArtStyle],
+  );
+
+  const effectsUsingFramesClip = useCallback(
+    (clipId: string): readonly LiveEffect[] => {
+      const motion = docRef.current?.read().motion;
+      const clip = motion?.clips.find(
+        (c) => c.id === clipId && c.kind === "frames",
+      );
+      if (!clip || clip.kind !== "frames") return [];
+      return effectsUsingSheet(motion, clip.sheet);
+    },
+    [],
+  );
+
+  const sceneArtStyle = useMemo(() => {
+    if (!docState) return storedArtStyle;
+    return readSceneArtStyle(
+      docState.scene,
+      docState.framesRecords,
+      docState.motion,
+      storedArtStyle,
+    );
+  }, [docState, storedArtStyle]);
+
   const retrySave = useCallback(async (): Promise<void> => {
     const doc = docRef.current;
     if (!doc) return;
@@ -1757,6 +2243,9 @@ export function StudioProvider({
         }
         if (openMovementIdRef.current === clipId) {
           setOpenMovementId(null);
+        }
+        if (openFramesIdRef.current === clipId) {
+          setOpenFramesId(null);
         }
         const toastId = showToast({
           message: `Removed ${clipName}`,
@@ -1877,6 +2366,9 @@ export function StudioProvider({
     (controller: LivePictureController | null) => {
       liveRef.current = controller;
       if (controller !== null) {
+        if (candidatePreviewRef.current !== null) {
+          controller.setCandidatePreview(candidatePreviewRef.current);
+        }
         setLiveVersion((v) => v + 1);
       }
     },
@@ -1898,6 +2390,8 @@ export function StudioProvider({
       openSequenceIdRef.current === null &&
       openEffectIdRef.current === null &&
       openMovementIdRef.current === null &&
+      openFramesIdRef.current === null &&
+      candidatePreviewRef.current === null &&
       analysisRef.current &&
       !analysisRef.current.hasAnyPlayableIdle
     ) {
@@ -2015,6 +2509,7 @@ export function StudioProvider({
       liveStatus.drawError === null &&
       (liveStatus.canPlay ||
         activeClipId !== null ||
+        hasCandidatePreview ||
         (activeMoment !== null && activeMoment !== "idle"));
     return {
       sceneGeneration: currentGeneration,
@@ -2037,6 +2532,21 @@ export function StudioProvider({
       openMovement,
       closeMovement,
       getMovementTimeMs,
+      openFramesId,
+      openFrames,
+      closeFrames,
+      consumePendingReturnFocus,
+      getFramesFrameIndex,
+      makeFramesTarget,
+      openMakeFrames,
+      closeMakeFrames,
+      hasCandidatePreview,
+      setCandidatePreview,
+      rebuildFrames,
+      keepCandidateVersion,
+      sceneArtStyle,
+      saveSceneArtStyle,
+      effectsUsingFramesClip,
       pickingMode,
       setPickingMode,
       examplePositionFor,
@@ -2117,6 +2627,9 @@ export function StudioProvider({
     clearRenamingNewSequence,
     clipReturnTarget,
     closeEffect,
+    closeFrames,
+    consumePendingReturnFocus,
+    closeMakeFrames,
     closeMovement,
     closeSequenceView,
     createBigWinSequence,
@@ -2124,20 +2637,28 @@ export function StudioProvider({
     currentGeneration,
     currentMomentPlan,
     docState,
+    effectsUsingFramesClip,
     endGesture,
     examplePositionFor,
     getClipTimeMs,
+    getFramesFrameIndex,
     getMovementTimeMs,
     getSequenceTimeMs,
     hasActiveGesture,
+    hasCandidatePreview,
+    keepCandidateVersion,
     lastSaveError,
     liveStatus,
     loadPicture,
+    makeFramesTarget,
     momentDone,
     onSelectItem,
     openBlockOwnClip,
     openEffect,
     openEffectId,
+    openFrames,
+    openFramesId,
+    openMakeFrames,
     openMomentClip,
     openMovement,
     openMovementId,
@@ -2148,6 +2669,7 @@ export function StudioProvider({
     pickingMode,
     playOrToggleClip,
     playing,
+    rebuildFrames,
     recordLiveClipTime,
     redo,
     registerLivePicture,
@@ -2163,6 +2685,9 @@ export function StudioProvider({
     retrySave,
     returnFromClipToSequence,
     runCommand,
+    saveSceneArtStyle,
+    sceneArtStyle,
+    setCandidatePreview,
     startMoment,
     stopMoment,
     runGestureCommand,

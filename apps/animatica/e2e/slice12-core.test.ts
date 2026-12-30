@@ -758,14 +758,15 @@ test.describe("Studio Slice 12 core sequence flow", () => {
     await page.locator(".rail-row", { hasText: "The scene" }).click();
     const coinRow = page.locator(".crow .clip", { hasText: "coin spin" });
     await coinRow.click();
-    await expect(coinRow).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator(".frames-panel")).toBeVisible();
+    await expect(page.locator(".panel-head h2")).toHaveText("coin spin");
 
     releasePictures();
     await expect(page.locator(".stage-canvas canvas")).toBeVisible();
     await page.clock.pauseAt(Date.now() + 10_000);
     await page.clock.runFor(192);
 
-    await expect(coinRow).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator(".frames-panel")).toBeVisible();
     const preLoadStats = await page.evaluate(() => {
       const s = window.__animatica?.getLiveStats();
       return s
@@ -783,16 +784,17 @@ test.describe("Studio Slice 12 core sequence flow", () => {
     expect(preLoadStats?.elapsed ?? -1).toBeGreaterThanOrEqual(120);
 
     // Path 2: open "big win" -> select coin spin block -> "Open to adjust the clip itself"
+    await page.getByRole("button", { name: "Back", exact: true }).click();
     await page.locator(".crow .clip", { hasText: "big win" }).click();
     await expect(page.locator(".seq-strip .ruler")).toBeVisible();
     await page.locator(".seq-strip .blk", { hasText: "coin spin" }).click();
     await page
       .getByRole("button", { name: /Open to adjust the clip itself/i })
       .click();
-    await expect(coinRow).toBeVisible();
+    await expect(page.locator(".frames-panel")).toBeVisible();
+    await expect(page.locator(".panel-head h2")).toHaveText("coin spin");
     await page.clock.runFor(192);
 
-    await expect(coinRow).toHaveAttribute("aria-pressed", "true");
     const fromSeqStats = await page.evaluate(() => {
       const s = window.__animatica?.getLiveStats();
       return s

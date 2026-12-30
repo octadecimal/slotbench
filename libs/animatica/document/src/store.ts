@@ -1,5 +1,6 @@
 import type { Clip, MotionDocument, Rig } from "@slotbench/motion";
 import type { BuiltScene, SceneAnimation, VariantRef } from "@slotbench/scene";
+import type { FramesKind, FramesSheetRecord } from "./frames-rules.js";
 
 export type StoreRefusalReason =
   "changed-on-disk" | "picture-changed" | "refused";
@@ -15,6 +16,9 @@ export interface StoreRefused {
 export interface PictureFile {
   readonly file: string;
   readonly bytes: number;
+  /** Real pixel dimensions of the stored picture when known (used for exact phone memory W × H × 4). */
+  readonly width?: number;
+  readonly height?: number;
 }
 
 export type PictureSubject =
@@ -26,10 +30,31 @@ export type ReplaceTarget =
   | { readonly kind: "element"; readonly id: string }
   | { readonly kind: "symbol"; readonly id: string };
 
+export interface NewFramesRecord {
+  readonly kind: FramesKind;
+  readonly subject: string;
+  readonly art: { readonly style: string };
+  readonly seed: number;
+  readonly count: number;
+  readonly size: number;
+  /** Full lossless source PNG bytes (required on first write; omit when reusing an existing source file). */
+  readonly sourcePng?: Uint8Array;
+  readonly source: {
+    readonly file?: string;
+    readonly frames: number;
+    readonly columns: number;
+    readonly frameWidth: number;
+    readonly frameHeight: number;
+    readonly maxVisibleSide: number;
+  };
+}
+
 export interface NewPicture {
   readonly subject: PictureSubject;
   readonly png: Uint8Array;
   readonly expectedSize?: { readonly width: number; readonly height: number };
+  readonly deliveryFormat?: "png" | "webp";
+  readonly framesRecord?: NewFramesRecord;
 }
 
 export type FittedEntry = SceneAnimation["fitted"][number];
@@ -47,6 +72,7 @@ export interface OpenedScene {
   readonly motionError?: string;
   readonly revision: string;
   readonly pictureFiles: Readonly<Record<string, PictureFile>>;
+  readonly framesRecords?: Readonly<Record<string, FramesSheetRecord>>;
   readonly clientSize?: ClientSize;
   readonly title?: string;
 }
@@ -57,6 +83,7 @@ export interface SaveAnimationsRequest {
   readonly pictures: readonly string[];
   readonly fitted: readonly FittedEntry[];
   readonly keepPictures?: readonly string[];
+  readonly pageId?: string;
 }
 
 export type SaveAnimationsResult =
@@ -67,6 +94,7 @@ export type SaveAnimationsResult =
       readonly motion: MotionDocument | undefined;
       readonly motionChecksum: string | undefined;
       readonly pictureFiles: Readonly<Record<string, PictureFile>>;
+      readonly framesRecords?: Readonly<Record<string, FramesSheetRecord>>;
     }
   | StoreRefused;
 
@@ -76,6 +104,7 @@ export interface AddPicturesRequest {
   readonly motion?: MotionDocument | undefined;
   readonly fitted?: readonly FittedEntry[];
   readonly keepPictures?: readonly string[];
+  readonly pageId?: string;
 }
 
 export interface AddedPicture {
@@ -95,6 +124,7 @@ export type AddPicturesResult =
       readonly motion: MotionDocument | undefined;
       readonly motionChecksum: string | undefined;
       readonly pictureFiles: Readonly<Record<string, PictureFile>>;
+      readonly framesRecords?: Readonly<Record<string, FramesSheetRecord>>;
     }
   | StoreRefused;
 
@@ -110,6 +140,7 @@ export interface ReplacePictureRequest {
   readonly png?: Uint8Array;
   readonly restore?: RestorePictureVariant;
   readonly keepPictures?: readonly string[];
+  readonly pageId?: string;
 }
 
 export type ReplacePictureResult =
@@ -120,6 +151,7 @@ export type ReplacePictureResult =
       readonly variant: VariantRef;
       readonly scene: BuiltScene;
       readonly pictureFiles: Readonly<Record<string, PictureFile>>;
+      readonly framesRecords?: Readonly<Record<string, FramesSheetRecord>>;
     }
   | StoreRefused;
 
@@ -129,6 +161,36 @@ export interface SceneStore {
   saveAnimations(request: SaveAnimationsRequest): Promise<SaveAnimationsResult>;
   addPictures(request: AddPicturesRequest): Promise<AddPicturesResult>;
   replacePicture(request: ReplacePictureRequest): Promise<ReplacePictureResult>;
+}
+
+/** Fixed format for per-page keep-list identifiers (32 lowercase hex chars). */
+export const KEEP_PAGE_ID_PATTERN = /^[0-9a-f]{32}$/;
+
+export function isValidKeepPageId(id: string): boolean {
+  return KEEP_PAGE_ID_PATTERN.test(id);
+}
+
+/** Generates a random 128-bit lowercase hex page identifier for per-page picture holds. */
+export function makeKeepPageId(): string {
+  const bytes = new Uint8Array(16);
+  const cryptoObj: unknown = Reflect.get(globalThis, "crypto");
+  if (
+    typeof cryptoObj === "object" &&
+    cryptoObj !== null &&
+    "getRandomValues" in cryptoObj &&
+    typeof cryptoObj.getRandomValues === "function"
+  ) {
+    Reflect.apply(cryptoObj.getRandomValues, cryptoObj, [bytes]);
+  } else {
+    for (let i = 0; i < bytes.length; i += 1) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  let out = "";
+  for (const b of bytes) {
+    out += b.toString(16).padStart(2, "0");
+  }
+  return out;
 }
 
 /** Pattern for picture IDs created by Animatica's game-folder store (8..64 hex chars). */

@@ -2910,6 +2910,12 @@ body {
   white-space: nowrap;
 }
 
+.fx-new .newl .addg button {
+  height: auto;
+  min-height: 48px;
+  padding: 5px 8px;
+}
+
 .fx-new .newl .addg button span b {
   display: block;
   color: var(--color-foreground);
@@ -3994,5 +4000,525 @@ body {
 
   .seq-add .addg button {
     height: 44px;
+  }
+}
+
+/* ---- Slice 11: Frames clips, Make Frames panel, Frames strip, Effect picture thumbnails ---- */
+.fx-new .newl {
+  max-height: min(620px, calc(100vh - 262px));
+}
+
+.fx-new .newl .addb {
+  overflow: auto;
+}
+
+.frames-panel .f {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr) 52px;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+  font-size: 12px;
+}
+
+.frames-panel .ctl:has(#s-fps) .f {
+  grid-template-columns: 84px minmax(0, 1fr) 78px;
+}
+
+.frames-panel .f > label,
+.frames-panel .f > .fl {
+  color: var(--color-secondary);
+}
+
+.frames-panel .f output {
+  font-weight: 550;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.frames-panel .f input[type="range"] {
+  accent-color: var(--tint);
+  width: 100%;
+  height: 20px;
+  margin: 0;
+  min-width: 0;
+}
+
+.frames-panel .note,
+.make-frames-panel .note {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--color-muted);
+}
+
+.frames-panel .note b,
+.make-frames-panel .note b {
+  color: var(--color-secondary);
+  font-weight: 550;
+}
+
+.make-frames-form {
+  display: grid;
+  gap: 8px;
+}
+
+.make-frames-form .make-label {
+  display: block;
+  margin-bottom: 4px;
+  font: 550 11px/16px var(--font-sans);
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--color-muted);
+}
+
+.make-frames-form .field {
+  width: 100%;
+  border: 1px solid var(--color-line-strong);
+  border-radius: 8px;
+  background: var(--color-input);
+  color: var(--color-foreground);
+  padding: 0 10px;
+  height: 32px;
+  font-weight: 550;
+}
+
+.make-frames-form textarea.field {
+  height: auto;
+  padding: 7px 10px;
+  resize: none;
+  display: block;
+  font-weight: 400;
+}
+
+.make-frames-form .mono {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.make-kind-note {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.make-kind-note .ic {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.make-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+/* Match 11-additions.html control metrics for Make Frames & New menu */
+.make-frames-panel .button:not(.button-small),
+.details .pfoot .button:not(.button-small) {
+  height: 32px;
+  padding: 0 12px;
+  font-size: 13px;
+}
+
+.make-frames-panel .button-small,
+.fx-new .button-small {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+
+.fx-new .button-small.button-icon {
+  width: 24px;
+  padding: 0;
+}
+
+.make-resume-btn {
+  margin-top: 6px;
+  display: flex;
+}
+
+.make-retry-btn {
+  margin-top: 6px;
+}
+
+.stl {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  border: 1px solid var(--color-line);
+  border-radius: 8px;
+  padding: 6px 6px 8px 10px;
+  font-size: 12px;
+  line-height: 17px;
+}
+
+.stl .eyebrow {
+  font: 550 11px/16px var(--font-sans);
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--color-muted);
+}
+
+.stl p {
+  grid-column: 1 / 3;
+  margin: 2px 4px 0 0;
+  color: var(--color-secondary);
+  overflow-wrap: anywhere;
+}
+
+.cands {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.cand {
+  border: 1px solid var(--color-line-strong);
+  border-radius: 8px;
+  background: var(--color-card);
+  color: var(--color-foreground);
+  padding: 0;
+  text-align: left;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+button.cand {
+  cursor: pointer;
+}
+
+button.cand:hover {
+  background: var(--color-raised);
+}
+
+.cand .pic {
+  height: 112px;
+  background: linear-gradient(var(--color-tile-top), var(--color-tile-bottom));
+  display: grid;
+  place-items: center;
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+}
+
+.cand .pic.none {
+  background: var(--color-input);
+}
+
+.cand-thumb {
+  width: 88px;
+  height: 88px;
+  position: relative;
+  overflow: hidden;
+  display: block;
+}
+
+.cand-thumb img {
+  position: absolute;
+  left: 0;
+  top: 0;
+  max-width: none;
+  object-fit: fill;
+  display: block;
+}
+
+.cand .cap {
+  padding: 6px 8px;
+  font-size: 12px;
+  line-height: 16px;
+  width: 100%;
+  min-width: 0;
+}
+
+.cand .cap b {
+  font-weight: 550;
+  display: block;
+}
+
+.cand .cap .muted {
+  color: var(--color-muted);
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.cand[aria-pressed="true"] {
+  border-color: var(--color-action);
+  box-shadow: 0 0 0 1px var(--color-action);
+}
+
+.cand[aria-pressed="true"] .pic::after {
+  content: attr(data-on);
+  position: absolute;
+  left: 6px;
+  top: 6px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--color-action);
+  color: var(--color-action-ink);
+  font: 700 10px/16px var(--font-sans);
+}
+
+.cand.fail {
+  border-color: color-mix(in srgb, var(--color-danger) 40%, var(--color-line));
+}
+
+.cand.fail .pic {
+  background: repeating-linear-gradient(
+    135deg,
+    var(--color-danger-soft) 0 9px,
+    color-mix(in srgb, var(--color-danger) 16%, var(--color-danger-soft)) 9px
+      18px
+  );
+  color: var(--color-danger);
+}
+
+.cand.fail .pic .ic {
+  width: 34px;
+  height: 34px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.cand .cap .bad {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  color: var(--color-danger);
+  font-weight: 700;
+}
+
+.cand .cap .bad .ic {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.skel {
+  background: var(--color-raised);
+  position: relative;
+  overflow: hidden;
+}
+
+.skel::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    100deg,
+    transparent 20%,
+    var(--color-skeleton-sheen) 50%,
+    transparent 80%
+  );
+  animation: sheen 1.4s infinite;
+}
+
+@keyframes sheen {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(100%);
+  }
+}
+
+.pfoot {
+  flex: none;
+  border-top: 1px solid var(--color-line);
+  padding: 10px 14px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.pfoot .note {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--color-muted);
+}
+
+.frames-strip .sh {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 12px;
+  color: var(--color-muted);
+  min-height: 20px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.frames-strip .sh b {
+  color: var(--color-foreground);
+  font-weight: 550;
+}
+
+.frs {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 4px;
+}
+
+.frs > div {
+  border: 1px solid var(--color-line);
+  border-radius: 6px;
+  background: var(--color-input);
+  aspect-ratio: 1;
+  max-height: 74px;
+  width: 100%;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+
+.frs > div.on {
+  border-color: var(--color-action);
+  box-shadow: inset 0 0 0 1px var(--color-action);
+}
+
+.frs-cell {
+  width: 80%;
+  height: 80%;
+  position: relative;
+  overflow: hidden;
+  display: block;
+}
+
+.frs-cell img {
+  position: absolute;
+  max-width: none;
+  object-fit: fill;
+  display: block;
+}
+
+.picks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.picks button {
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--color-line-strong);
+  border-radius: 999px;
+  background: none;
+  color: var(--color-secondary);
+  font: 550 12px/1 var(--font-sans);
+  cursor: pointer;
+}
+
+.picks button:hover {
+  background: var(--color-raised);
+  color: var(--color-foreground);
+}
+
+.picks button[aria-pressed="true"] {
+  border-color: var(--color-action);
+  color: var(--color-foreground);
+}
+
+.picks.pp button,
+.fx-panel .picks.pp button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px 0 6px;
+}
+
+.picks.pp svg,
+.picks.pp .pp-thumb {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  position: relative;
+  overflow: hidden;
+  display: inline-block;
+}
+
+.picks.pp .pp-thumb img {
+  position: absolute;
+  left: 0;
+  top: 0;
+  max-width: none;
+  object-fit: fill;
+  display: block;
+}
+
+.picks.pp .ic {
+  width: 14px;
+  height: 14px;
+}
+
+@media (max-width: 760px) {
+  .fx-new .newl {
+    max-height: 78dvh;
+  }
+
+  .frames-panel .f {
+    min-height: 44px;
+    font-size: 13px;
+  }
+
+  .frames-panel .f input[type="range"] {
+    height: 32px;
+  }
+
+  .frs {
+    grid-template-columns: repeat(4, 1fr);
+  }
+
+  .picks button,
+  .fx-panel .picks.pp button {
+    height: 36px;
+  }
+
+  .details .button-small,
+  .make-frames-panel .button-small,
+  .fx-new .button-small {
+    height: 36px;
+  }
+
+  .details .button-small.button-icon,
+  .fx-new .button-small.button-icon {
+    width: 36px;
+    height: 36px;
+    padding: 0;
+  }
+
+  .make-frames-panel .button:not(.button-small),
+  .details .pfoot .button:not(.button-small) {
+    height: 44px;
+    padding: 0 12px;
+    font-size: 13px;
+  }
+
+  .picks.pp svg,
+  .picks.pp .pp-thumb {
+    width: 22px;
+    height: 22px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skel::before {
+    animation: none;
   }
 }

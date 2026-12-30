@@ -213,6 +213,8 @@ export function SceneStage() {
     (studio?.showMarks ?? true) &&
     !studio?.openSequence &&
     studio?.openMovementId === null &&
+    studio.openFramesId === null &&
+    studio.makeFramesTarget === null &&
     (studio.activeMoment === null || studio.momentDone);
 
   const layoutVisibleTags = useCallback(() => {
@@ -650,7 +652,10 @@ export function SceneStage() {
                 On the whole screen
               </span>
             </div>
-          ) : selection?.kind === "scene" && !openEffectClip ? (
+          ) : selection?.kind === "scene" &&
+            !openEffectClip &&
+            studio.openFramesId === null &&
+            studio.makeFramesTarget === null ? (
             <div className="here all plain" aria-hidden="true" />
           ) : null}
           {hereOverlay ? (
