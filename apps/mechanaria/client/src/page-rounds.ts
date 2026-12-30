@@ -5,6 +5,7 @@ import type { PageStage } from "mechanaria-engine-frontend/systems/stage";
 export const ROUNDS_CSS = [
   "#ds-rounds{position:fixed;z-index:20;display:flex;flex-wrap:nowrap;align-items:center;gap:6px;padding:5px 6px;border-radius:13px;background:rgba(22,24,31,0.93);border:1px solid rgba(255,244,230,0.14);box-shadow:0 8px 22px rgba(0,0,0,0.48);font-family:system-ui,-apple-system,sans-serif;transition:opacity 0.35s ease;box-sizing:border-box}",
   "#ds-rounds.ds-rounds-col{flex-direction:column;align-items:stretch}",
+  "#ds-rounds.ds-rounds-in-info{position:static;inset:auto;display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:12px 0 0;padding:10px 0 0;border:0;border-top:1px solid rgb(255 244 230 / 0.13);border-radius:0;background:transparent;box-shadow:none;opacity:1!important}",
   "#ds-rounds.ds-rounds-entering{opacity:0!important;pointer-events:none!important}",
   "#ds-rounds.ds-fs-faded{opacity:0.14}",
   ".ds-round-btn{height:40px;min-height:40px;padding:0 11px;border-radius:9px;border:1px solid rgba(255,244,230,0.2);background:rgba(255,244,230,0.09);color:#fff4e6;font:600 12.5px/1 system-ui,-apple-system,sans-serif;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;box-shadow:none;touch-action:manipulation;white-space:nowrap;transition:background 120ms ease,border-color 120ms ease,color 120ms ease,opacity 120ms ease}",
@@ -30,6 +31,9 @@ export interface PageRoundsOptions {
   readonly queueRound: (round: string) => void;
   readonly clearQueuedRound: () => void;
   readonly triggerSpin: () => void;
+  readonly infoDialog?: HTMLDivElement;
+  readonly closeInfoDialog?: () => void;
+  readonly disabled?: boolean;
   readonly initiallyHidden?: boolean;
 }
 
@@ -128,6 +132,9 @@ export function startPageRounds({
   queueRound,
   clearQueuedRound,
   triggerSpin,
+  infoDialog,
+  closeInfoDialog,
+  disabled = false,
   initiallyHidden = false,
 }: PageRoundsOptions): PageRounds {
   injectRoundsStyle(page);
@@ -170,12 +177,12 @@ export function startPageRounds({
   };
 
   const syncBusy = () => {
-    const busy = inFlight || model.read("lifecycle") !== "idle";
+    const busy = disabled || inFlight || model.read("lifecycle") !== "idle";
     for (const item of btnElements) {
       item.el.disabled = busy;
       item.el.classList.toggle(
         "ds-round-active",
-        busy && activeRound === item.round,
+        !disabled && busy && activeRound === item.round,
       );
     }
   };
@@ -190,10 +197,14 @@ export function startPageRounds({
       "click",
       (event) => {
         event.stopPropagation();
-        if (inFlight || model.read("lifecycle") !== "idle") return;
+        if (disabled || inFlight || model.read("lifecycle") !== "idle") return;
         inFlight = true;
         activeRound = entry.round;
         syncBusy();
+        if (bar.classList.contains("ds-rounds-in-info")) {
+          // Close the info window before the round begins so the round is visible immediately.
+          closeInfoDialog?.();
+        }
         queueRound(entry.round);
         triggerSpin();
         // If triggerSpin did not leave idle immediately (e.g. blocked or not yet started),
@@ -260,12 +271,20 @@ export function startPageRounds({
   const measureBar = (
     column: boolean,
   ): { readonly w: number; readonly h: number } => {
+    if (bar.parentElement !== page.body) {
+      page.body.append(bar);
+    }
+    bar.classList.remove("ds-rounds-in-info");
     bar.classList.toggle("ds-rounds-col", column);
     const r = bar.getBoundingClientRect();
     return { w: Math.ceil(r.width), h: Math.ceil(r.height) };
   };
 
   const applyPlacement = (left: number, top: number, column: boolean) => {
+    if (bar.parentElement !== page.body) {
+      page.body.append(bar);
+    }
+    bar.classList.remove("ds-rounds-in-info");
     bar.classList.toggle("ds-rounds-col", column);
     bar.style.left = `${Math.round(left)}px`;
     bar.style.top = `${Math.round(top)}px`;
@@ -273,7 +292,26 @@ export function startPageRounds({
     bar.style.bottom = "auto";
   };
 
+  const mountInInfoDialog = () => {
+    if (!infoDialog) return false;
+    if (bar.parentElement !== infoDialog) {
+      infoDialog.append(bar);
+    }
+    bar.classList.remove("ds-rounds-col");
+    bar.classList.add("ds-rounds-in-info");
+    bar.style.left = "";
+    bar.style.top = "";
+    bar.style.right = "";
+    bar.style.bottom = "";
+    return true;
+  };
+
   const layout = () => {
+    const previouslyFocused =
+      page.activeElement instanceof HTMLElement &&
+      bar.contains(page.activeElement)
+        ? page.activeElement
+        : undefined;
     const vw = Math.max(
       1,
       win?.innerWidth || page.documentElement.clientWidth || 1,
@@ -416,27 +454,24 @@ export function startPageRounds({
     }
 
     let best: Candidate | undefined;
-    let bestOverlap = Infinity;
     for (const c of candidates) {
       if (!fitsSafe(c)) continue;
-      const ov = totalOverlap(c);
-      if (ov === 0) {
+      if (totalOverlap(c) === 0) {
         best = c;
         break;
-      }
-      if (ov < bestOverlap) {
-        bestOverlap = ov;
-        best = c;
       }
     }
 
     if (best) {
       applyPlacement(best.left, best.top, best.column);
-    } else {
-      // Last-resort clamp inside safe area.
+    } else if (!mountInInfoDialog()) {
+      // Only reached if no info dialog was provided; clamp inside safe area.
       const left = Math.max(safe.left, safe.right - rowSize.w);
       const top = Math.max(safe.top, safe.bottom - rowSize.h);
       applyPlacement(left, top, false);
+    }
+    if (previouslyFocused && page.activeElement !== previouslyFocused) {
+      previouslyFocused.focus();
     }
   };
 

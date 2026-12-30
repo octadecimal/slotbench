@@ -422,6 +422,7 @@ export async function openGame(
     if (hasStandaloneRounds) {
       const { startPageRounds } = await import("./page-rounds.ts");
       const { backgroundRef, protectedRefs } = collectProtectedRefs(files);
+      const activeChrome = chrome;
       roundsUi = startPageRounds({
         page,
         buttons: standaloneButtons,
@@ -436,6 +437,10 @@ export async function openGame(
           chosenRound = undefined;
         },
         triggerSpin: input.triggerSpin,
+        ...(activeChrome?.infoDialog && {
+          infoDialog: activeChrome.infoDialog,
+          closeInfoDialog: () => activeChrome.closeInfo(true, true),
+        }),
         initiallyHidden: Boolean(loader),
       });
       cleanups.push(() => roundsUi?.stop());

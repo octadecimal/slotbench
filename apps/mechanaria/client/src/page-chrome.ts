@@ -57,6 +57,8 @@ export interface PageChromeOptions {
 
 export interface PageChrome {
   readonly show: () => void;
+  readonly infoDialog: HTMLDivElement | undefined;
+  readonly closeInfo: (restoreFocus: boolean, immediate?: boolean) => void;
   readonly stop: () => void;
 }
 
@@ -180,16 +182,23 @@ export function startPageChrome({
     syncFS();
   }
 
-  const closeInfo = (restoreFocus: boolean) => {
+  const closeInfo = (restoreFocus: boolean, immediate = false) => {
     if (!popOpen || !pop) return;
     popOpen = false;
     pop.classList.remove("ds-open");
     infoBtn?.setAttribute("aria-expanded", "false");
-    if (hideTimer !== undefined) clearTimeout(hideTimer);
-    hideTimer = setTimeout(() => {
+    if (hideTimer !== undefined) {
+      clearTimeout(hideTimer);
       hideTimer = undefined;
-      if (!popOpen && pop) pop.setAttribute("hidden", "");
-    }, 190);
+    }
+    if (immediate) {
+      pop.setAttribute("hidden", "");
+    } else {
+      hideTimer = setTimeout(() => {
+        hideTimer = undefined;
+        if (!popOpen && pop) pop.setAttribute("hidden", "");
+      }, 190);
+    }
     if (restoreFocus) infoBtn?.focus();
     scheduleFade();
   };
@@ -338,6 +347,8 @@ export function startPageChrome({
         el.classList.remove("ds-corner-entering");
       }
     },
+    infoDialog: pop,
+    closeInfo,
     stop() {
       clearFade();
       if (hideTimer !== undefined) {

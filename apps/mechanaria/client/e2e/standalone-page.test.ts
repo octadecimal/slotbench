@@ -924,4 +924,305 @@ test.describe("standalone page without a server", () => {
       await staticServer.stop();
     }
   });
+
+  test("moves recorded-round buttons into the info window when no free space exists, works with keyboard, and stays open while busy", async ({
+    browser,
+  }) => {
+    // Build a 5-button standalone game with NO info field in page.json (info window must still exist).
+    const fiveRoot = join(temp, "five-btn-src");
+    await mkdir(fiveRoot, { recursive: true });
+    const fiveGame = await copyGame(fiveRoot, "sample-six");
+    await writeFile(
+      join(fiveGame, "page.json"),
+      JSON.stringify({
+        schemaVersion: 1,
+        loading: false,
+        borders: true,
+        fullscreen: true,
+        credit: true,
+        recordedRounds: [
+          { round: "big-win", label: "Big win" },
+          { round: "feature", label: "Special win" },
+          { round: "line-win", label: "Line win" },
+          { round: "small-win", label: "Small win" },
+          { round: "loss", label: "Quiet loss" },
+        ],
+      }),
+    );
+    const fiveOut = join(temp, "five-btn-out");
+    await runBuild(fiveGame, fiveOut, true);
+    const staticServer = await serveStatic(fiveOut);
+    const ctx = await browser.newContext({
+      viewport: { width: 480, height: 270 },
+    });
+    const page = await ctx.newPage();
+    const watcher = watchErrors(page);
+    try {
+      const sceneDoc = JSON.parse(
+        await readFile(join(sampleSixDir, "scene/scene.json"), "utf8"),
+      ) as unknown;
+      const sampleScene = readScene(sceneDoc);
+      const findElement = (
+        list: readonly SceneElement[],
+        id: string,
+      ): SceneElement | undefined => {
+        for (const el of list) {
+          if (el.id === id) return el;
+          const child = findElement(el.children, id);
+          if (child) return child;
+        }
+        return undefined;
+      };
+      const collectSpriteIds = (el: SceneElement, out: string[]) => {
+        out.push(el.id);
+        for (const c of el.children) collectSpriteIds(c, out);
+      };
+      const gameBoxesAt = (vw: number, vh: number) => {
+        const layout: SceneLayout =
+          vh > vw && sampleScene.portrait ? sampleScene.portrait : sampleScene;
+        const fit = fitScene({ width: vw, height: vh }, layout.size);
+        const toScreen = (x: number, y: number) => ({
+          x: fit.x + x * fit.scale,
+          y: fit.y + y * fit.scale,
+        });
+        const boxes: {
+          id: string;
+          left: number;
+          top: number;
+          right: number;
+          bottom: number;
+        }[] = [];
+        const g = layout.grid.opening;
+        const gTL = toScreen(g.x, g.y);
+        const gBR = toScreen(g.x + g.width, g.y + g.height);
+        boxes.push({
+          id: "reel-cells",
+          left: gTL.x,
+          top: gTL.y,
+          right: gBR.x,
+          bottom: gBR.y,
+        });
+        for (const id of [
+          "spin-button",
+          "bet-minus",
+          "bet-plus",
+          "balance-readout",
+          "bet-readout",
+          "win-readout",
+        ]) {
+          const el = findElement(layout.elements, id);
+          if (!el) continue;
+          const ids: string[] = [];
+          collectSpriteIds(el, ids);
+          let left = Infinity;
+          let top = Infinity;
+          let right = -Infinity;
+          let bottom = -Infinity;
+          for (const sid of ids) {
+            const sp = layout.elementSprites.get(sid);
+            if (!sp) continue;
+            const { a, b, c, d, tx, ty } = sp.transform;
+            const pts = [
+              [0, 0],
+              [sp.size.width, 0],
+              [sp.size.width, sp.size.height],
+              [0, sp.size.height],
+            ] as const;
+            for (const [px, py] of pts) {
+              const p = toScreen(a * px + c * py + tx, b * px + d * py + ty);
+              if (p.x < left) left = p.x;
+              if (p.y < top) top = p.y;
+              if (p.x > right) right = p.x;
+              if (p.y > bottom) bottom = p.y;
+            }
+          }
+          if (Number.isFinite(left)) {
+            boxes.push({ id, left, top, right, bottom });
+          }
+        }
+        return boxes;
+      };
+
+      await page.goto(staticServer.url);
+      await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled();
+      // Even with no `info` in page.json, info button & window must exist for recorded rounds.
+      await expect(page.locator("#ds-info-btn")).toBeVisible();
+
+      const cases = [
+        {
+          label: "480x270 notch",
+          width: 480,
+          height: 270,
+          insets: { top: 0, right: 59, bottom: 0, left: 59 },
+        },
+        {
+          label: "270x480 turned",
+          width: 270,
+          height: 480,
+          insets: { top: 59, right: 0, bottom: 34, left: 0 },
+        },
+        {
+          label: "320x568 five buttons",
+          width: 320,
+          height: 568,
+          insets: { top: 0, right: 0, bottom: 0, left: 0 },
+        },
+        {
+          label: "568x320 turned",
+          width: 568,
+          height: 320,
+          insets: { top: 0, right: 0, bottom: 0, left: 0 },
+        },
+        {
+          label: "768x1024",
+          width: 768,
+          height: 1024,
+          insets: { top: 0, right: 0, bottom: 0, left: 0 },
+        },
+        {
+          label: "1024x768 turned",
+          width: 1024,
+          height: 768,
+          insets: { top: 0, right: 0, bottom: 0, left: 0 },
+        },
+      ] as const;
+
+      for (const vp of cases) {
+        await page.setViewportSize({ width: vp.width, height: vp.height });
+        await page.evaluate((insets) => {
+          const root = document.documentElement.style;
+          root.setProperty("--ds-safe-top", `${insets.top}px`);
+          root.setProperty("--ds-safe-right", `${insets.right}px`);
+          root.setProperty("--ds-safe-bottom", `${insets.bottom}px`);
+          root.setProperty("--ds-safe-left", `${insets.left}px`);
+        }, vp.insets);
+        await page.waitForFunction(
+          ([w, h]) => window.innerWidth === w && window.innerHeight === h,
+          [vp.width, vp.height] as const,
+        );
+
+        const boxes = gameBoxesAt(vp.width, vp.height);
+        const result = await page.evaluate(
+          ({ insets, gameBoxes }) => {
+            const bar = document.querySelector<HTMLElement>("#ds-rounds")!;
+            const inInfo = Boolean(bar.closest("#ds-info-pop"));
+            if (inInfo) {
+              return { inInfo: true, outOfSafe: [] as string[], overlaps: [] as string[] };
+            }
+            const vw = window.innerWidth;
+            const vh = window.innerHeight;
+            const r = bar.getBoundingClientRect();
+            const outOfSafe: string[] = [];
+            if (r.top < insets.top - 1) outOfSafe.push(`top ${r.top}`);
+            if (r.left < insets.left - 1) outOfSafe.push(`left ${r.left}`);
+            if (r.right > vw - insets.right + 1)
+              outOfSafe.push(`right ${r.right}`);
+            if (r.bottom > vh - insets.bottom + 1)
+              outOfSafe.push(`bottom ${r.bottom}`);
+            const blocked = [...gameBoxes];
+            for (const sel of ["#ds-fs", "#ds-info-btn", ".sb-credit"]) {
+              const el = document.querySelector<HTMLElement>(sel);
+              if (!el) continue;
+              const cr = el.getBoundingClientRect();
+              blocked.push({
+                id: sel,
+                left: cr.left,
+                top: cr.top,
+                right: cr.right,
+                bottom: cr.bottom,
+              });
+            }
+            const overlaps: string[] = [];
+            for (const g of blocked) {
+              if (
+                r.left < g.right &&
+                r.right > g.left &&
+                r.top < g.bottom &&
+                r.bottom > g.top
+              ) {
+                overlaps.push(g.id);
+              }
+            }
+            return { inInfo: false, outOfSafe, overlaps };
+          },
+          { insets: vp.insets, gameBoxes: boxes },
+        );
+
+        expect(
+          result.outOfSafe,
+          `${vp.label}: outside safe area`,
+        ).toEqual([]);
+        expect(
+          result.overlaps,
+          `${vp.label}: overlaps game or chrome`,
+        ).toEqual([]);
+      }
+
+      // On smallest phone size (320x568 with 5 buttons), buttons live in #ds-info-pop.
+      await page.setViewportSize({ width: 320, height: 568 });
+      await page.evaluate(() => {
+        const root = document.documentElement.style;
+        root.removeProperty("--ds-safe-top");
+        root.removeProperty("--ds-safe-right");
+        root.removeProperty("--ds-safe-bottom");
+        root.removeProperty("--ds-safe-left");
+      });
+      await page.waitForFunction(() =>
+        Boolean(document.querySelector("#ds-info-pop #ds-rounds")),
+      );
+
+      // Keyboard workflow: open info window -> activate "Big win" -> window closes before
+      // round completes, focus returns to #ds-info-btn, and the exact recorded round pays.
+      const infoBtn = page.locator("#ds-info-btn");
+      await infoBtn.focus();
+      await page.keyboard.press("Enter");
+      await expect(page.locator("#ds-info-pop.ds-open")).toBeVisible();
+      const bigWinInInfo = page.locator(
+        '#ds-info-pop #ds-rounds button[data-round="big-win"]',
+      );
+      await bigWinInInfo.focus();
+      await expect(bigWinInInfo).toBeFocused();
+      await page.keyboard.press("Enter");
+
+      // Window closes immediately so the round can be seen, and focus returns to #ds-info-btn.
+      await expect(page.locator("#ds-info-pop")).toBeHidden();
+      await expect(infoBtn).toBeFocused();
+
+      // While the round is running, re-opening the info window shows disabled buttons;
+      // pressing one does nothing and leaves the info window open.
+      await infoBtn.click();
+      await expect(page.locator("#ds-info-pop.ds-open")).toBeVisible();
+      const featureInInfo = page.locator(
+        '#ds-info-pop #ds-rounds button[data-round="feature"]',
+      );
+      await expect(featureInInfo).toBeDisabled();
+      await featureInInfo.click({ force: true });
+      await expect(page.locator("#ds-info-pop.ds-open")).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(page.locator("#ds-info-pop")).toBeHidden();
+
+      // Finish the Big win round and confirm exact payout (8x = 800 on bet 100 -> 100700).
+      await infoBtn.evaluate((el) => el.blur());
+      await page.keyboard.press("Space");
+      await expect(bigWinInInfo).toBeEnabled({ timeout: 15_000 });
+      const stateAfter = await page.evaluate(() => {
+        const key = Object.keys(sessionStorage).find((k) =>
+          k.startsWith("mechanaria:standalone:"),
+        );
+        return key
+          ? (JSON.parse(sessionStorage.getItem(key)!) as {
+              balance: string;
+              lastRound?: { round?: { total: string } };
+            })
+          : null;
+      });
+      expect(stateAfter?.balance).toBe("100700");
+      expect(stateAfter?.lastRound?.round?.total).toBe("8000000");
+      expect(watcher.problems).toEqual([]);
+    } finally {
+      watcher.stop();
+      await ctx.close();
+      await staticServer.stop();
+    }
+  });
 });
