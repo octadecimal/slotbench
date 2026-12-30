@@ -90,6 +90,7 @@ const layoutSchema = z.strictObject({
 });
 
 const winsSchema = z.strictObject({
+  style: z.enum(["boxes", "symbols"]).optional(),
   strength: z.number().min(0).max(1).optional(),
   mediumLimit: z.number().positive().optional(),
   bigLimit: z.number().positive().optional(),
@@ -161,6 +162,20 @@ function picturesRules(doc: PicturesList): Problem[] {
         "wins/bigLimit",
         `bigLimit (${big}) must be greater than mediumLimit (${medium}).`,
       );
+    }
+    if (doc.wins.style === "symbols") {
+      if (doc.wins.boxKind !== undefined) {
+        fail(
+          "wins/boxKind",
+          'boxKind cannot be set when wins.style is "symbols".',
+        );
+      }
+      if (doc.wins.boxColor !== undefined) {
+        fail(
+          "wins/boxColor",
+          'boxColor cannot be set when wins.style is "symbols".',
+        );
+      }
     }
   }
 

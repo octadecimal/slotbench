@@ -4,7 +4,7 @@ import {
   elementFinder,
   runStage,
 } from "mechanaria-engine-core/systems/frontend/stage";
-import { Container, Graphics, Sprite, Texture } from "pixi.js";
+import { Container, Graphics, RenderLayer, Sprite, Texture } from "pixi.js";
 import { describe, expect, it } from "vitest";
 import { readScene } from "../../scene/index.ts";
 import { buildScene } from "./build-scene.ts";
@@ -1023,5 +1023,431 @@ describe("buildScene", () => {
     expect(frame.texture).toBe(textures.get("frame-1"));
 
     built.dispose();
+  });
+
+  it("hides the moving strip slot carrying each promoted winner across whole-cell steps, early stops, skips, jumps, turns, and look changes", () => {
+    const scene = readScene(wholeGame);
+    const textures = sceneTextures(scene);
+    const table = buildScene(scene, textures, () => {}, new Texture());
+    const reelsEl = table.elements.get("reels")!;
+    const { cells, opening, rows, stripPadding } = reelsEl.grid;
+    const cellH = opening.height / rows;
+    const above = Math.max(rows, stripPadding?.above ?? 1);
+    const below = Math.max(1, stripPadding?.below ?? 0);
+    const symbolIds = [...scene.symbols.keys()];
+    expect(symbolIds.length).toBeGreaterThanOrEqual(4);
+    const fillerId = symbolIds[0]!;
+    const win0Id = symbolIds[1]!;
+    const win1Id = symbolIds[2]!;
+    const win2Id = symbolIds[3]!;
+
+    // Mirror symbols/frontend strip attachment and slot shifting by Math.floor(distance).
+    const initialByCol = cells.map((_, col) =>
+      Array.from({ length: rows }, (_, r) =>
+        col === 0 && r === 0
+          ? win0Id
+          : col === 1 && r === 1
+            ? win1Id
+            : col === 2 && r === rows - 1
+              ? win2Id
+              : fillerId,
+      ),
+    );
+    const settledByCol = cells.map(() =>
+      Array.from({ length: rows }, () => fillerId),
+    );
+
+    const slotSpritesByCol = cells.map((own, col) => {
+      const part = reelsEl.reel(col);
+      const top = own[0]!;
+      const slotDefs = Array.from({ length: above + rows + below }, (_, i) => {
+        const gridRow = i - above;
+        const box = own[gridRow] ?? { ...top, y: top.y + gridRow * cellH };
+        const beforeCount = part.container.children[0]!.children.length;
+        const node = part.attachSymbol(
+          { x: box.x + box.width / 2, y: box.y + box.height / 2 },
+          gridRow >= 0 ? gridRow : undefined,
+        );
+        const added = part.container.children[0]!.children[beforeCount]!;
+        const sprite =
+          added instanceof Sprite
+            ? added
+            : (added.children[0]!.children[0] as Sprite);
+        return { gridRow, box, node, sprite };
+      });
+      const showAtRest = (grid: readonly string[]) => {
+        for (const s of slotDefs) {
+          s.node.show(
+            s.gridRow >= 0 && s.gridRow < rows ? grid[s.gridRow] : undefined,
+          );
+        }
+      };
+      showAtRest(initialByCol[col]!);
+      part.onRoll((frame) => {
+        if (!frame || frame === "move" || frame.settled) {
+          showAtRest(settledByCol[col]!);
+          return;
+        }
+        const whole = Math.floor(frame.distance);
+        for (const s of slotDefs) {
+          const srcRow = s.gridRow - whole;
+          if (srcRow >= 0 && srcRow < rows) {
+            s.node.show(initialByCol[col]![srcRow]);
+          } else {
+            s.node.show(fillerId);
+          }
+        }
+      });
+      return slotDefs;
+    });
+
+    const strips = reelsEl.container.children.find(
+      (child): child is Container =>
+        child instanceof Container && child.mask != null,
+    )!;
+    const findPromotedSprites = () => {
+      const winnerLayer = strips.children.at(-1);
+      if (!(winnerLayer instanceof Container) || !winnerLayer.visible)
+        return [];
+      const symGroup = winnerLayer.children[1];
+      if (!(symGroup instanceof Container)) return [];
+      return symGroup.children.filter(
+        (c): c is Sprite => c instanceof Sprite && c.visible && c.renderable,
+      );
+    };
+
+    const countRenderableAt = (col: number, tex: Texture) => {
+      const stripMatches = slotSpritesByCol[col]!.filter(
+        ({ sprite }) =>
+          sprite.visible && sprite.renderable && sprite.texture === tex,
+      );
+      const promoted = findPromotedSprites().filter((sp) => sp.texture === tex);
+      return {
+        strip: stripMatches.length,
+        promoted: promoted.length,
+        promotedSprites: promoted,
+      };
+    };
+
+    const winners = [
+      { reel: 0, row: 0, brightness: 1, glowOpacity: 0.9, scale: 1.025 },
+      { reel: 1, row: 1, brightness: 1, glowOpacity: 0.9, scale: 1.025 },
+      { reel: 2, row: rows - 1, brightness: 1, glowOpacity: 0.9, scale: 1.025 },
+    ];
+    const win0Tex = table.symbolLook(win0Id)!.symbol.texture;
+    const win1Tex = table.symbolLook(win1Id)!.symbol.texture;
+    const win2Tex = table.symbolLook(win2Id)!.symbol.texture;
+
+    // Rest win: strip slots hidden, promoted winners shown once each.
+    reelsEl.setSymbolWin({ sheetOpacity: 0.56, nonWinnerScale: 0.95, winners });
+    expect(countRenderableAt(0, win0Tex)).toMatchObject({
+      strip: 0,
+      promoted: 1,
+    });
+    expect(countRenderableAt(1, win1Tex)).toMatchObject({
+      strip: 0,
+      promoted: 1,
+    });
+    expect(countRenderableAt(2, win2Tex)).toMatchObject({
+      strip: 0,
+      promoted: 1,
+    });
+
+    // Early-spin fade begins (trackRoll: true). Roll through sub-cell and whole-cell distances.
+    reelsEl.setSymbolWin({
+      sheetOpacity: 0.4,
+      nonWinnerScale: 0.97,
+      winners,
+      trackRoll: true,
+    });
+
+    for (const distance of [0.25, 0.85, 1.2, 1.8]) {
+      const whole = Math.floor(distance);
+      const fracY = (distance % 1) * cellH;
+      for (let col = 0; col < cells.length; col++) {
+        reelsEl.reel(col).roll(fracY, { distance });
+      }
+      // Reel 0, row 0 stays inside the opening at all these distances: exactly 1 copy (promoted only).
+      const r0 = countRenderableAt(0, win0Tex);
+      expect(
+        r0.strip,
+        `distance=${distance}: strip slot ${0 + whole} carrying winner (0,0) must stay hidden`,
+      ).toBe(0);
+      expect(
+        r0.promoted,
+        `distance=${distance}: promoted winner (0,0) must be drawn once`,
+      ).toBe(1);
+      // Verify previous slot (row 0) is unhidden once whole >= 1.
+      if (whole >= 1) {
+        const oldSlot0 = slotSpritesByCol[0]!.find((s) => s.gridRow === 0)!;
+        expect(oldSlot0.sprite.renderable).toBe(true);
+      }
+      // Verify promoted winner Y tracks reel's own pose.y + whole * cellH.
+      const expectedY0 =
+        cells[0]![0]!.y +
+        cells[0]![0]!.height / 2 +
+        whole * cellH +
+        reelsEl.reel(0).pose.y +
+        table.symbolLook(win0Id)!.symbol.matrix.ty * 1.025;
+      expect(r0.promotedSprites[0]!.position.y).toBeCloseTo(expectedY0, 3);
+
+      // Reel 2 bottom row moves into the below-opening slot at whole === 1: must NEVER show twice.
+      const r2 = countRenderableAt(2, win2Tex);
+      expect(
+        r2.strip + r2.promoted,
+        `distance=${distance}: winner (2,${rows - 1}) must never draw twice`,
+      ).toBeLessThanOrEqual(1);
+    }
+
+    // Turn to portrait and change look mid-fade: still no duplicate and nothing wrongly hidden.
+    expect(table.turn(true)).toBe(true);
+    table.setLook("bonus");
+    const bonusWin0Tex = table.symbolLook(win0Id)!.symbol.texture;
+    expect(countRenderableAt(0, bonusWin0Tex)).toMatchObject({
+      strip: 0,
+      promoted: 1,
+    });
+    expect(table.turn(false)).toBe(true);
+    table.setLook(undefined);
+
+    // Reel 0 stops early (< 300 ms) while reel 1 is still rolling:
+    // reel 0's old promoted winner must vanish and ALL of reel 0's new strip slots must be visible.
+    reelsEl.reel(0).roll(0, { distance: 6, landsAt: 6, settled: true });
+    expect(countRenderableAt(0, win0Tex)).toMatchObject({
+      strip: 0,
+      promoted: 0,
+    });
+    for (const s of slotSpritesByCol[0]!) {
+      if (s.gridRow >= 0 && s.gridRow < rows) {
+        expect(s.sprite.renderable).toBe(true);
+      }
+    }
+    // Reel 1 (still at distance 1.8) keeps its single promoted winner.
+    const r1StillRolling = countRenderableAt(1, win1Tex);
+    expect(r1StillRolling.strip).toBe(0);
+    expect(r1StillRolling.promoted).toBeLessThanOrEqual(1);
+
+    // Jump (undefined frame) on reel 1 leaves nothing hidden and removes its promoted winner.
+    reelsEl.reel(1).roll(0, undefined);
+    expect(countRenderableAt(1, win1Tex)).toMatchObject({
+      strip: 0,
+      promoted: 0,
+    });
+    for (const s of slotSpritesByCol[1]!) {
+      if (s.gridRow >= 0 && s.gridRow < rows) {
+        expect(s.sprite.renderable).toBe(true);
+      }
+    }
+
+    // Sheet ends: every strip slot on every reel is unhidden and promoted layer is gone.
+    reelsEl.setSymbolWin(undefined);
+    expect(findPromotedSprites()).toHaveLength(0);
+    for (let col = 0; col < cells.length; col++) {
+      for (const s of slotSpritesByCol[col]!) {
+        expect(s.sprite.renderable).toBe(true);
+      }
+    }
+
+    table.dispose();
+  });
+
+  it("promotes pictureless winners above the dark sheet without duplicating drawings across mixed wins, rolls, early stops, jumps, turns, looks, and clears", () => {
+    const scene = readScene(wholeGame);
+    const textures = sceneTextures(scene);
+    const table = buildScene(scene, textures, () => {}, new Texture());
+    const reelsEl = table.elements.get("reels")!;
+    const { cells, opening, rows, stripPadding } = reelsEl.grid;
+    const cellH = opening.height / rows;
+    const above = Math.max(rows, stripPadding?.above ?? 1);
+    const below = Math.max(1, stripPadding?.below ?? 0);
+    const symbolIds = [...scene.symbols.keys()];
+    const picturedWinId = symbolIds[0]!;
+    const fillerId = symbolIds[1]!;
+
+    // Mirror symbols/frontend: attach drawing + symbol + text per strip slot.
+    const slotsByCol = cells.map((own, col) => {
+      const part = reelsEl.reel(col);
+      const top = own[0]!;
+      return Array.from({ length: above + rows + below }, (_, i) => {
+        const gridRow = i - above;
+        const box = own[gridRow] ?? { ...top, y: top.y + gridRow * cellH };
+        const center = {
+          x: box.x + box.width / 2,
+          y: box.y + box.height / 2,
+        };
+        const slot = { row: gridRow, center };
+        const drawing = part.attachDrawing(slot);
+        const picture = part.attachSymbol(
+          center,
+          gridRow >= 0 ? gridRow : undefined,
+        );
+        const word = part.attachText({
+          size: box.height / 5,
+          color: "#111827",
+          within: box,
+          slot,
+        });
+        const slotContainer = part.fallbackSlotAt(gridRow)!;
+        if (col === 0 && gridRow === 0) {
+          // Pictureless winner at (0, 0). Both drawing and text attach into slotContainer.
+          picture.show(undefined);
+          drawing.draw([
+            { shape: "rectangle", corner: 6, ...box, fill: "#ffb067" },
+          ]);
+        } else if (col === 1 && gridRow === 1) {
+          // Pictured winner at (1, 1).
+          picture.show(picturedWinId);
+        } else if (gridRow >= 0 && gridRow < rows) {
+          picture.show(fillerId);
+        }
+        return { gridRow, slotContainer, drawing, picture, word };
+      });
+    });
+
+    const strips = reelsEl.container.children.find(
+      (child): child is Container =>
+        child instanceof Container && child.mask != null,
+    )!;
+    const getWinLayers = () => {
+      const winnerLayer = strips.children.at(-1);
+      if (
+        !(winnerLayer instanceof Container) ||
+        !winnerLayer.visible ||
+        !(winnerLayer.children[2] instanceof RenderLayer)
+      ) {
+        return undefined;
+      }
+      const glowGroup = winnerLayer.children[0] as Container;
+      const symGroup = winnerLayer.children[1] as Container;
+      const fallbackLayer = winnerLayer.children[2];
+      return { winnerLayer, glowGroup, symGroup, fallbackLayer };
+    };
+
+    // 1. Pictureless-only win: no glow, no symbol sprite, fallback slot promoted above sheet with scale & tint.
+    reelsEl.setSymbolWin({
+      sheetOpacity: 0.56,
+      nonWinnerScale: 0.95,
+      winners: [
+        { reel: 0, row: 0, brightness: 1, glowOpacity: 0.9, scale: 1.025 },
+      ],
+    });
+    const layersOnly = getWinLayers()!;
+    expect(layersOnly).toBeDefined();
+    expect(layersOnly.fallbackLayer).toBeInstanceOf(RenderLayer);
+    const slot00 = slotsByCol[0]!.find((s) => s.gridRow === 0)!.slotContainer;
+    const slot01 = slotsByCol[0]!.find((s) => s.gridRow === 1)!.slotContainer;
+    expect(slot00.children).toHaveLength(2);
+    expect(layersOnly.fallbackLayer.renderLayerChildren).toEqual([slot00]);
+    expect(slot00.parentRenderLayer).toBe(layersOnly.fallbackLayer);
+    expect(slot00.scale.x).toBeCloseTo(1.025, 5);
+    expect(slot00.scale.y).toBeCloseTo(1.025, 5);
+    expect(slot00.tint).toBe(0xffffff);
+    // Loser slot stays detached under the sheet and scaled to nonWinnerScale.
+    expect(slot01.parentRenderLayer).toBeNull();
+    expect(slot01.scale.x).toBeCloseTo(0.95, 5);
+    // Zero glow and zero symbol sprites drawn for a pictureless-only win.
+    expect(layersOnly.glowGroup.children.filter((c) => c.visible)).toHaveLength(
+      0,
+    );
+    expect(layersOnly.symGroup.children.filter((c) => c.visible)).toHaveLength(
+      0,
+    );
+
+    // 2. Mixed win (pictureless at (0,0) + pictured at (1,1)) with dimmed brightness on pictureless winner.
+    reelsEl.setSymbolWin({
+      sheetOpacity: 0.56,
+      nonWinnerScale: 0.95,
+      winners: [
+        { reel: 0, row: 0, brightness: 0.8, glowOpacity: 0.9, scale: 1.025 },
+        { reel: 1, row: 1, brightness: 1, glowOpacity: 0.9, scale: 1.025 },
+      ],
+    });
+    const layersMixed = getWinLayers()!;
+    expect(layersMixed.fallbackLayer.renderLayerChildren).toEqual([slot00]);
+    expect(slot00.tint).toBe(0xcccccc);
+    expect(layersMixed.symGroup.children.filter((c) => c.visible)).toHaveLength(
+      1,
+    );
+
+    // 3. Early-spin roll tracks whole-cell shifts cleanly (0 -> 0.25 -> 1.2).
+    reelsEl.setSymbolWin({
+      sheetOpacity: 0.4,
+      nonWinnerScale: 0.97,
+      winners: [
+        { reel: 0, row: 0, brightness: 1, glowOpacity: 0.9, scale: 1.025 },
+        { reel: 1, row: 1, brightness: 1, glowOpacity: 0.9, scale: 1.025 },
+      ],
+      trackRoll: true,
+    });
+    reelsEl.reel(0).roll(0.25 * cellH, { distance: 0.25 });
+    expect(layersMixed.fallbackLayer.renderLayerChildren).toEqual([slot00]);
+    reelsEl.reel(0).roll(0.2 * cellH, { distance: 1.2 });
+    expect(layersMixed.fallbackLayer.renderLayerChildren).toEqual([slot01]);
+    expect(slot00.parentRenderLayer).toBeNull();
+    expect(slot00.scale.x).toBeCloseTo(0.97, 5);
+    expect(slot01.parentRenderLayer).toBe(layersMixed.fallbackLayer);
+    expect(slot01.scale.x).toBeCloseTo(1.025, 5);
+
+    // 4. Turn and look change keep the pictureless winner promoted cleanly.
+    expect(table.turn(true)).toBe(true);
+    table.setLook("bonus");
+    expect(layersMixed.fallbackLayer.renderLayerChildren).toEqual([slot01]);
+    expect(table.turn(false)).toBe(true);
+    table.setLook(undefined);
+
+    // 5. Early reel stop detaches reel 0's pictureless winner at once while reel 1 keeps its pictured winner.
+    reelsEl.reel(0).roll(0, { distance: 6, landsAt: 6, settled: true });
+    expect(layersMixed.fallbackLayer.renderLayerChildren).toEqual([]);
+    expect(slot01.parentRenderLayer).toBeNull();
+    expect(slot01.scale.x).toBeCloseTo(0.97, 5);
+    expect(layersMixed.symGroup.children.filter((c) => c.visible)).toHaveLength(
+      1,
+    );
+
+    // 6. Jump (undefined frame) and sheet clear restore every fallback slot to rest.
+    reelsEl.setSymbolWin({
+      sheetOpacity: 0.56,
+      nonWinnerScale: 0.95,
+      winners: [
+        { reel: 0, row: 0, brightness: 1, glowOpacity: 0.9, scale: 1.025 },
+      ],
+    });
+    reelsEl.setSymbolWin({
+      sheetOpacity: 0.56,
+      nonWinnerScale: 0.95,
+      winners: [
+        { reel: 0, row: 0, brightness: 1, glowOpacity: 0.9, scale: 1.025 },
+      ],
+      trackRoll: true,
+    });
+    expect(getWinLayers()!.fallbackLayer.renderLayerChildren).toEqual([slot00]);
+    reelsEl.reel(0).roll(0, undefined);
+    expect(slot00.parentRenderLayer).toBeNull();
+
+    reelsEl.setSymbolWin({
+      sheetOpacity: 0.56,
+      nonWinnerScale: 0.95,
+      winners: [
+        { reel: 0, row: 0, brightness: 0.8, glowOpacity: 0.9, scale: 1.025 },
+      ],
+    });
+    reelsEl.setSymbolWin(undefined);
+    expect(getWinLayers()).toBeUndefined();
+    expect(slot00.parentRenderLayer).toBeNull();
+    expect(slot00.scale.x).toBe(1);
+    expect(slot00.scale.y).toBe(1);
+    expect(slot00.tint).toBe(0xffffff);
+
+    // 7. Dispose while active cleanly detaches before destroying layers.
+    reelsEl.setSymbolWin({
+      sheetOpacity: 0.56,
+      nonWinnerScale: 0.95,
+      winners: [
+        { reel: 0, row: 0, brightness: 1, glowOpacity: 0.9, scale: 1.025 },
+      ],
+    });
+    expect(slot00.parentRenderLayer).not.toBeNull();
+    table.dispose();
+    expect(slot00.parentRenderLayer).toBeNull();
   });
 });

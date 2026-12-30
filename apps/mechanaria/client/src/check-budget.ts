@@ -9,6 +9,7 @@ import { input } from "mechanaria-engine-core/systems/frontend/input";
 import { network } from "mechanaria-engine-core/systems/frontend/network";
 import {
   stage,
+  symbolGlowDimensions,
   type Box,
   type Shape,
   type StageSnapshot,
@@ -16,11 +17,41 @@ import {
 import { toMinorUnits, type RecordedRound } from "mechanaria-engine-core/wire";
 import type { Matrix } from "@slotbench/scene";
 import { fitFrameBox } from "mechanaria-engine-frontend/motion";
-import type {
-  Scene,
-  SceneLayout,
-  SceneElement,
+import {
+  restBoxes,
+  type Scene,
+  type SceneLayout,
+  type SceneElement,
 } from "mechanaria-engine-frontend/scene";
+
+function multiplyMatrix(a: Matrix, b: Matrix): Matrix {
+  return {
+    a: a.a * b.a + a.c * b.b,
+    b: a.b * b.a + a.d * b.b,
+    c: a.a * b.c + a.c * b.d,
+    d: a.b * b.c + a.d * b.d,
+    tx: a.a * b.tx + a.c * b.ty + a.tx,
+    ty: a.b * b.tx + a.d * b.ty + a.ty,
+  };
+}
+
+function scaleBoxAround(
+  box: Box,
+  center: { readonly x: number; readonly y: number },
+  scale: number,
+): Box {
+  if (scale === 1) return box;
+  const x0 = center.x + (box.x - center.x) * scale;
+  const y0 = center.y + (box.y - center.y) * scale;
+  const x1 = center.x + (box.x + box.width - center.x) * scale;
+  const y1 = center.y + (box.y + box.height - center.y) * scale;
+  return {
+    x: Math.min(x0, x1),
+    y: Math.min(y0, y1),
+    width: Math.abs(x1 - x0),
+    height: Math.abs(y1 - y0),
+  };
+}
 
 function boxThrough(m: Matrix, box: Box): Box {
   const x0 = box.x;
@@ -462,9 +493,35 @@ function measureMomentLayers(args: {
     // 2. Reels + reel mask
     if (el.kind === "reels") {
       const reelsNode = layout.nodes.get(el.id);
-      const openingWorld = reelsNode
-        ? boxThrough(reelsNode.world, layout.grid.opening)
-        : layout.grid.opening;
+      const cellWorldBoxes = layout.cells.map((cell) =>
+        boxThrough(cell.transform, {
+          x: 0,
+          y: 0,
+          width: cell.size.width,
+          height: cell.size.height,
+        }),
+      );
+      const openingWorld: Box =
+        cellWorldBoxes.length > 0
+          ? (() => {
+              let minX = Infinity;
+              let minY = Infinity;
+              let maxX = -Infinity;
+              let maxY = -Infinity;
+              for (const b of cellWorldBoxes) {
+                if (b.x < minX) minX = b.x;
+                if (b.y < minY) minY = b.y;
+                if (b.x + b.width > maxX) maxX = b.x + b.width;
+                if (b.y + b.height > maxY) maxY = b.y + b.height;
+              }
+              return {
+                x: minX,
+                y: minY,
+                width: maxX - minX,
+                height: maxY - minY,
+              };
+            })()
+          : layout.grid.opening;
       let maskMultiplier: 1 | 2 = 1;
       if (layout.reelClip?.imageId) {
         maskMultiplier = 2;
@@ -511,112 +568,513 @@ function measureMomentLayers(args: {
       }
 
       // Symbols & symbol shadows inside the reel opening
-      for (const cellSprite of layout.reelSprites) {
-        const rawBox = boxThrough(cellSprite.transform, {
-          x: 0,
-          y: 0,
-          width: cellSprite.size.width,
-          height: cellSprite.size.height,
-        });
-        // Clipped to reel opening
-        const clipped: Box = {
-          x: Math.max(rawBox.x, openingWorld.x),
-          y: Math.max(rawBox.y, openingWorld.y),
-          width: Math.max(
-            0,
-            Math.min(
-              rawBox.x + rawBox.width,
-              openingWorld.x + openingWorld.width,
-            ) - Math.max(rawBox.x, openingWorld.x),
-          ),
-          height: Math.max(
-            0,
-            Math.min(
-              rawBox.y + rawBox.height,
-              openingWorld.y + openingWorld.height,
-            ) - Math.max(rawBox.y, openingWorld.y),
-          ),
-        };
-        pushLayer(
-          makeLayer(
-            `symbol:${cellSprite.imageId}`,
-            "symbol",
-            clipped,
-            canvasW,
-            canvasH,
-            maskMultiplier,
-          ),
-        );
-        const info = imageInfo?.get(cellSprite.imageId);
-        const srcW = info?.width ?? cellSprite.size.width;
-        const srcH = info?.height ?? cellSprite.size.height;
-        if (srcW > 1 && srcH > 1 && rawBox.width > 0 && rawBox.height > 0) {
-          recordDrawnSize(
-            cellSprite.imageId,
-            `symbol:${cellSprite.imageId}`,
-            srcW,
-            srcH,
-            rawBox.width,
-            rawBox.height,
+      const reelSnap = snapshot?.scenes[scene.id]?.elements[el.id];
+      const sw = reelSnap?.symbolWin;
+      const winnerByIdx = new Map<
+        number,
+        NonNullable<typeof sw>["winners"][number]
+      >();
+      if (sw) {
+        for (const winner of sw.winners) {
+          winnerByIdx.set(
+            winner.row * layout.grid.columns + winner.reel,
+            winner,
           );
         }
       }
-      // Symbol shadows (drawn in shadowLayer inside the same masked container)
-      const shadowSprites = layout.sprites.filter(
-        (s) => s.kind === "symbolShadow" && !s.extra,
-      );
-      for (const sh of shadowSprites) {
-        const rawBox = boxThrough(sh.transform, {
-          x: 0,
-          y: 0,
-          width: sh.size.width,
-          height: sh.size.height,
-        });
-        const clipped: Box = {
-          x: Math.max(rawBox.x, openingWorld.x),
-          y: Math.max(rawBox.y, openingWorld.y),
-          width: Math.max(
-            0,
-            Math.min(
-              rawBox.x + rawBox.width,
-              openingWorld.x + openingWorld.width,
-            ) - Math.max(rawBox.x, openingWorld.x),
-          ),
-          height: Math.max(
-            0,
-            Math.min(
-              rawBox.y + rawBox.height,
-              openingWorld.y + openingWorld.height,
-            ) - Math.max(rawBox.y, openingWorld.y),
-          ),
+      const firstGrid = restBoxes(scene).get(el.id)?.grid;
+      const clipToOpening = (rawBox: Box): Box => ({
+        x: Math.max(rawBox.x, openingWorld.x),
+        y: Math.max(rawBox.y, openingWorld.y),
+        width: Math.max(
+          0,
+          Math.min(
+            rawBox.x + rawBox.width,
+            openingWorld.x + openingWorld.width,
+          ) - Math.max(rawBox.x, openingWorld.x),
+        ),
+        height: Math.max(
+          0,
+          Math.min(
+            rawBox.y + rawBox.height,
+            openingWorld.y + openingWorld.height,
+          ) - Math.max(rawBox.y, openingWorld.y),
+        ),
+      });
+      const mapSnapBoxToLocal = (
+        snapBox: Box,
+        snapCell: Box,
+        cellLocal: Box,
+      ): Box => ({
+        x:
+          cellLocal.x +
+          ((snapBox.x - snapCell.x) / Math.max(1e-6, snapCell.width)) *
+            cellLocal.width,
+        y:
+          cellLocal.y +
+          ((snapBox.y - snapCell.y) / Math.max(1e-6, snapCell.height)) *
+            cellLocal.height,
+        width:
+          (snapBox.width / Math.max(1e-6, snapCell.width)) * cellLocal.width,
+        height:
+          (snapBox.height / Math.max(1e-6, snapCell.height)) * cellLocal.height,
+      });
+      const insideCell = (cell: Box, share: number): Box => ({
+        x: cell.x + (cell.width * (1 - share)) / 2,
+        y: cell.y + (cell.height * (1 - share)) / 2,
+        width: cell.width * share,
+        height: cell.height * share,
+      });
+      const liveCellAt = (
+        col: number,
+        row: number,
+        cellLocal: Box | undefined,
+      ): {
+        readonly hasLiveSnap: boolean;
+        readonly symbol: string | undefined;
+        readonly shapes: readonly {
+          readonly shape: Shape;
+          readonly box: Box;
+        }[];
+        readonly texts: readonly {
+          readonly text: string;
+          readonly box: Box;
+        }[];
+      } => {
+        const snapReel = reelSnap?.reels[col];
+        if (snapReel && layout.grid.rows > 0) {
+          const cellH = snapReel.rest.height / layout.grid.rows;
+          const snapCell: Box = {
+            x: snapReel.rest.x,
+            y: snapReel.rest.y + row * cellH,
+            width: snapReel.rest.width,
+            height: cellH,
+          };
+          const expectedY = snapCell.y + cellH * 0.5;
+          let foundSlot = false;
+          let symbol: string | undefined;
+          const shapes: { readonly shape: Shape; readonly box: Box }[] = [];
+          const texts: { readonly text: string; readonly box: Box }[] = [];
+          for (const att of snapReel.attached) {
+            if ("center" in att) {
+              if (Math.abs(att.center.y - expectedY) < cellH * 0.25) {
+                foundSlot = true;
+                symbol = att.symbol;
+              }
+            } else if ("shapes" in att) {
+              if (!cellLocal) continue;
+              for (const shape of att.shapes) {
+                const sb = shapeLocalBox(shape);
+                const cy = sb.y + sb.height / 2;
+                if (cy >= snapCell.y && cy < snapCell.y + snapCell.height) {
+                  shapes.push({
+                    shape,
+                    box: mapSnapBoxToLocal(sb, snapCell, cellLocal),
+                  });
+                }
+              }
+            } else if ("text" in att && att.text !== "") {
+              if (!cellLocal) continue;
+              const within =
+                typeof att.look.within === "object"
+                  ? att.look.within
+                  : undefined;
+              const matchesRow =
+                att.look.slot !== undefined
+                  ? att.look.slot.row === row
+                  : within !== undefined &&
+                    within.y + within.height / 2 >= snapCell.y &&
+                    within.y + within.height / 2 < snapCell.y + snapCell.height;
+              if (matchesRow) {
+                texts.push({
+                  text: att.text,
+                  box: mapSnapBoxToLocal(
+                    within ?? snapCell,
+                    snapCell,
+                    cellLocal,
+                  ),
+                });
+              }
+            }
+          }
+          if (foundSlot || shapes.length > 0 || texts.length > 0) {
+            return { hasLiveSnap: true, symbol, shapes, texts };
+          }
+        }
+        return {
+          hasLiveSnap: false,
+          symbol: layout.grid.rest[col]?.[row],
+          shapes: [],
+          texts: [],
         };
-        pushLayer(
-          makeLayer(
-            `symbol-shadow:${sh.imageId}`,
-            "symbol-shadow",
-            clipped,
-            canvasW,
-            canvasH,
-            maskMultiplier,
-          ),
+      };
+      const cellCenterAt = (idx: number, fallback: Box) => {
+        const ref = cellWorldBoxes[idx] ?? fallback;
+        return { x: ref.x + ref.width / 2, y: ref.y + ref.height / 2 };
+      };
+      const cellCount = layout.grid.columns * layout.grid.rows;
+      const hasLiveGrid =
+        firstGrid !== undefined && reelsNode !== undefined && cellCount > 0;
+      if (hasLiveGrid) {
+        const shadowJobs: {
+          readonly imageId: string;
+          readonly width: number;
+          readonly height: number;
+          readonly rawBox: Box;
+        }[] = [];
+        for (let row = 0; row < layout.grid.rows; row++) {
+          for (let col = 0; col < layout.grid.columns; col++) {
+            const idx = row * layout.grid.columns + col;
+            const winner = winnerByIdx.get(idx);
+            const cellLocal = firstGrid.cells[col]?.[row];
+            const live = liveCellAt(col, row, cellLocal);
+            const symbolId = winner?.symbol ?? live.symbol;
+            const symLook =
+              symbolId !== undefined ? layout.symbols.get(symbolId) : undefined;
+            const symbolScale = sw
+              ? winner
+                ? (winner.scale ?? 1)
+                : sw.nonWinnerScale
+              : 1;
+            if (symLook && cellLocal) {
+              const cxLocal = cellLocal.x + cellLocal.width / 2;
+              const cyLocal = cellLocal.y + cellLocal.height / 2;
+              const sm = symLook.symbol.transform;
+              const worldMatrix = multiplyMatrix(reelsNode.world, {
+                a: sm.a * symbolScale,
+                b: sm.b * symbolScale,
+                c: sm.c * symbolScale,
+                d: sm.d * symbolScale,
+                tx: cxLocal + sm.tx * symbolScale,
+                ty: cyLocal + sm.ty * symbolScale,
+              });
+              const rawBox = boxThrough(worldMatrix, {
+                x: 0,
+                y: 0,
+                width: symLook.symbol.width,
+                height: symLook.symbol.height,
+              });
+              pushLayer(
+                makeLayer(
+                  `symbol:${symLook.symbol.id}`,
+                  "symbol",
+                  clipToOpening(rawBox),
+                  canvasW,
+                  canvasH,
+                  maskMultiplier,
+                ),
+              );
+              const info = imageInfo?.get(symLook.symbol.id);
+              const srcW = info?.width ?? symLook.symbol.width;
+              const srcH = info?.height ?? symLook.symbol.height;
+              if (
+                srcW > 1 &&
+                srcH > 1 &&
+                rawBox.width > 0 &&
+                rawBox.height > 0
+              ) {
+                recordDrawnSize(
+                  symLook.symbol.id,
+                  `symbol:${symLook.symbol.id}`,
+                  srcW,
+                  srcH,
+                  rawBox.width,
+                  rawBox.height,
+                );
+              }
+              if (symLook.shadow) {
+                const shScale = sw ? sw.nonWinnerScale : 1;
+                const shm = symLook.shadow.transform;
+                const shWorld = multiplyMatrix(reelsNode.world, {
+                  a: shm.a * shScale,
+                  b: shm.b * shScale,
+                  c: shm.c * shScale,
+                  d: shm.d * shScale,
+                  tx: cxLocal + shm.tx * shScale,
+                  ty: cyLocal + shm.ty * shScale,
+                });
+                shadowJobs.push({
+                  imageId: symLook.shadow.id,
+                  width: symLook.shadow.width,
+                  height: symLook.shadow.height,
+                  rawBox: boxThrough(shWorld, {
+                    x: 0,
+                    y: 0,
+                    width: symLook.shadow.width,
+                    height: symLook.shadow.height,
+                  }),
+                });
+              }
+            } else if (cellLocal) {
+              const centerLocal = {
+                x: cellLocal.x + cellLocal.width / 2,
+                y: cellLocal.y + cellLocal.height / 2,
+              };
+              if (live.hasLiveSnap) {
+                for (const entry of live.shapes) {
+                  const scaled = scaleBoxAround(
+                    entry.box,
+                    centerLocal,
+                    symbolScale,
+                  );
+                  pushLayer(
+                    makeLayer(
+                      `symbol-shape:${el.id}:${entry.shape.shape}`,
+                      "shape",
+                      clipToOpening(boxThrough(reelsNode.world, scaled)),
+                      canvasW,
+                      canvasH,
+                      maskMultiplier,
+                    ),
+                  );
+                }
+                for (const entry of live.texts) {
+                  const scaled = scaleBoxAround(
+                    entry.box,
+                    centerLocal,
+                    symbolScale,
+                  );
+                  pushLayer(
+                    makeLayer(
+                      `symbol-text:${el.id}`,
+                      "text",
+                      clipToOpening(boxThrough(reelsNode.world, scaled)),
+                      canvasW,
+                      canvasH,
+                      maskMultiplier,
+                      entry.text,
+                    ),
+                  );
+                }
+              } else if (symbolId !== undefined) {
+                const shapeBox = scaleBoxAround(
+                  insideCell(cellLocal, 0.8),
+                  centerLocal,
+                  symbolScale,
+                );
+                pushLayer(
+                  makeLayer(
+                    `symbol-shape:${el.id}:fallback`,
+                    "shape",
+                    clipToOpening(boxThrough(reelsNode.world, shapeBox)),
+                    canvasW,
+                    canvasH,
+                    maskMultiplier,
+                  ),
+                );
+                const textBox = scaleBoxAround(
+                  insideCell(cellLocal, 0.66),
+                  centerLocal,
+                  symbolScale,
+                );
+                pushLayer(
+                  makeLayer(
+                    `symbol-text:${el.id}`,
+                    "text",
+                    clipToOpening(boxThrough(reelsNode.world, textBox)),
+                    canvasW,
+                    canvasH,
+                    maskMultiplier,
+                    symbolId,
+                  ),
+                );
+              }
+            }
+          }
+        }
+        for (const sh of shadowJobs) {
+          pushLayer(
+            makeLayer(
+              `symbol-shadow:${sh.imageId}`,
+              "symbol-shadow",
+              clipToOpening(sh.rawBox),
+              canvasW,
+              canvasH,
+              maskMultiplier,
+            ),
+          );
+          const shInfo = imageInfo?.get(sh.imageId);
+          const shSrcW = shInfo?.width ?? sh.width;
+          const shSrcH = shInfo?.height ?? sh.height;
+          if (
+            !isEmptyImage(sh.imageId, imageInfo) &&
+            shSrcW > 1 &&
+            shSrcH > 1 &&
+            sh.rawBox.width > 0 &&
+            sh.rawBox.height > 0
+          ) {
+            recordDrawnSize(
+              sh.imageId,
+              `symbol-shadow:${sh.imageId}`,
+              shSrcW,
+              shSrcH,
+              sh.rawBox.width,
+              sh.rawBox.height,
+            );
+          }
+        }
+      } else {
+        for (const [idx, cellSprite] of layout.reelSprites.entries()) {
+          const baseBox = boxThrough(cellSprite.transform, {
+            x: 0,
+            y: 0,
+            width: cellSprite.size.width,
+            height: cellSprite.size.height,
+          });
+          const winner = winnerByIdx.get(idx);
+          const symbolScale = sw
+            ? winner
+              ? (winner.scale ?? 1)
+              : sw.nonWinnerScale
+            : 1;
+          const rawBox = scaleBoxAround(
+            baseBox,
+            cellCenterAt(idx, baseBox),
+            symbolScale,
+          );
+          pushLayer(
+            makeLayer(
+              `symbol:${cellSprite.imageId}`,
+              "symbol",
+              clipToOpening(rawBox),
+              canvasW,
+              canvasH,
+              maskMultiplier,
+            ),
+          );
+          const info = imageInfo?.get(cellSprite.imageId);
+          const srcW = info?.width ?? cellSprite.size.width;
+          const srcH = info?.height ?? cellSprite.size.height;
+          if (srcW > 1 && srcH > 1 && rawBox.width > 0 && rawBox.height > 0) {
+            recordDrawnSize(
+              cellSprite.imageId,
+              `symbol:${cellSprite.imageId}`,
+              srcW,
+              srcH,
+              rawBox.width,
+              rawBox.height,
+            );
+          }
+        }
+        const shadowSprites = layout.sprites.filter(
+          (s) => s.kind === "symbolShadow" && !s.extra,
         );
-        const shInfo = imageInfo?.get(sh.imageId);
-        const shSrcW = shInfo?.width ?? sh.size.width;
-        const shSrcH = shInfo?.height ?? sh.size.height;
-        if (
-          !isEmptyImage(sh.imageId, imageInfo) &&
-          shSrcW > 1 &&
-          shSrcH > 1 &&
-          rawBox.width > 0 &&
-          rawBox.height > 0
-        ) {
-          recordDrawnSize(
-            sh.imageId,
-            `symbol-shadow:${sh.imageId}`,
-            shSrcW,
-            shSrcH,
-            rawBox.width,
-            rawBox.height,
+        const shadowHasCellIndex = shadowSprites.length === layout.cells.length;
+        for (const [idx, sh] of shadowSprites.entries()) {
+          const baseBox = boxThrough(sh.transform, {
+            x: 0,
+            y: 0,
+            width: sh.size.width,
+            height: sh.size.height,
+          });
+          const rawBox = sw
+            ? scaleBoxAround(
+                baseBox,
+                shadowHasCellIndex
+                  ? cellCenterAt(idx, baseBox)
+                  : {
+                      x: baseBox.x + baseBox.width / 2,
+                      y: baseBox.y + baseBox.height / 2,
+                    },
+                sw.nonWinnerScale,
+              )
+            : baseBox;
+          pushLayer(
+            makeLayer(
+              `symbol-shadow:${sh.imageId}`,
+              "symbol-shadow",
+              clipToOpening(rawBox),
+              canvasW,
+              canvasH,
+              maskMultiplier,
+            ),
+          );
+          const shInfo = imageInfo?.get(sh.imageId);
+          const shSrcW = shInfo?.width ?? sh.size.width;
+          const shSrcH = shInfo?.height ?? sh.size.height;
+          if (
+            !isEmptyImage(sh.imageId, imageInfo) &&
+            shSrcW > 1 &&
+            shSrcH > 1 &&
+            rawBox.width > 0 &&
+            rawBox.height > 0
+          ) {
+            recordDrawnSize(
+              sh.imageId,
+              `symbol-shadow:${sh.imageId}`,
+              shSrcW,
+              shSrcH,
+              rawBox.width,
+              rawBox.height,
+            );
+          }
+        }
+      }
+
+      // Symbol-win dark sheet and per-winner symbol glows inside the masked reel opening.
+      if (sw) {
+        if (sw.sheetOpacity > 0.001) {
+          pushLayer(
+            makeLayer(
+              `symbol-win-sheet:${el.id}`,
+              "shape",
+              openingWorld,
+              canvasW,
+              canvasH,
+              maskMultiplier,
+            ),
+          );
+        }
+        for (const winner of sw.winners) {
+          if (winner.glowOpacity <= 0.001) continue;
+          const cellLocal = firstGrid?.cells[winner.reel]?.[winner.row];
+          const live = liveCellAt(winner.reel, winner.row, cellLocal);
+          const symbolId = winner.symbol ?? live.symbol;
+          const symLook =
+            symbolId !== undefined ? layout.symbols.get(symbolId) : undefined;
+          if (!symLook || !cellLocal || !reelsNode) continue;
+          const info = imageInfo?.get(symLook.symbol.id);
+          const dims = symbolGlowDimensions(
+            info?.width ?? symLook.symbol.width,
+            info?.height ?? symLook.symbol.height,
+          );
+          const kx = symLook.symbol.width / dims.coreWidth;
+          const ky = symLook.symbol.height / dims.coreHeight;
+          const m = symLook.symbol.transform;
+          const s = winner.scale ?? 1;
+          const cxLocal = cellLocal.x + cellLocal.width / 2;
+          const cyLocal = cellLocal.y + cellLocal.height / 2;
+          const gm = {
+            a: m.a * kx,
+            b: m.b * kx,
+            c: m.c * ky,
+            d: m.d * ky,
+            tx: m.tx - m.a * dims.padX * kx - m.c * dims.padY * ky,
+            ty: m.ty - m.b * dims.padX * kx - m.d * dims.padY * ky,
+          };
+          const worldMatrix = multiplyMatrix(reelsNode.world, {
+            a: gm.a * s,
+            b: gm.b * s,
+            c: gm.c * s,
+            d: gm.d * s,
+            tx: cxLocal + gm.tx * s,
+            ty: cyLocal + gm.ty * s,
+          });
+          const rawBox = boxThrough(worldMatrix, {
+            x: 0,
+            y: 0,
+            width: dims.width,
+            height: dims.height,
+          });
+          pushLayer(
+            makeLayer(
+              `symbol-win-glow:${el.id}`,
+              "glow",
+              clipToOpening(rawBox),
+              canvasW,
+              canvasH,
+              maskMultiplier,
+            ),
           );
         }
       }

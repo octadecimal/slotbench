@@ -683,6 +683,51 @@ describe("checkPicturesList", () => {
       ]);
     }
   });
+
+  it("accepts wins.style boxes or symbols and refuses boxKind or boxColor beside symbols by name", () => {
+    const boxesDoc = pictureListExample();
+    boxesDoc["wins"] = {
+      style: "boxes",
+      boxKind: "corners",
+      boxColor: "#ffaa00",
+    };
+    expect(checkPicturesList(boxesDoc).ok).toBe(true);
+
+    const symbolsDoc = pictureListExample();
+    symbolsDoc["wins"] = { style: "symbols", strength: 0.8 };
+    expect(checkPicturesList(symbolsDoc).ok).toBe(true);
+
+    const badKind = pictureListExample();
+    badKind["wins"] = { style: "symbols", boxKind: "gilded" };
+    const badKindRes = checkPicturesList(badKind);
+    expect(badKindRes.ok).toBe(false);
+    if (!badKindRes.ok) {
+      expect(badKindRes.problems.map((p) => p.at)).toEqual(["wins/boxKind"]);
+    }
+
+    const badColor = pictureListExample();
+    badColor["wins"] = { style: "symbols", boxColor: "#ffc64a" };
+    const badColorRes = checkPicturesList(badColor);
+    expect(badColorRes.ok).toBe(false);
+    if (!badColorRes.ok) {
+      expect(badColorRes.problems.map((p) => p.at)).toEqual(["wins/boxColor"]);
+    }
+
+    const badBoth = pictureListExample();
+    badBoth["wins"] = {
+      style: "symbols",
+      boxKind: "corners",
+      boxColor: "#ffc64a",
+    };
+    const badBothRes = checkPicturesList(badBoth);
+    expect(badBothRes.ok).toBe(false);
+    if (!badBothRes.ok) {
+      expect(badBothRes.problems.map((p) => p.at)).toEqual([
+        "wins/boxKind",
+        "wins/boxColor",
+      ]);
+    }
+  });
 });
 
 describe("checkPicturesFolder", () => {

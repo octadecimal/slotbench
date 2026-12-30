@@ -1764,4 +1764,455 @@ describe("BoxLayer", () => {
       layer.destroy();
     }
   });
+
+  it("keeps clipped running-light mesh vertices strictly inside its clip box with transparent outer edge and zero extra textures across scaling", () => {
+    const layer = new BoxLayer(() => {});
+    try {
+      const cell = { x: 100, y: 50, width: 96, height: 97 };
+      const cx = cell.x + cell.width / 2;
+      const cy = cell.y + cell.height / 2;
+      const w0 = 84;
+      const h0 = 85;
+      const r0 = 11.76;
+      const pad = 4.5;
+      const clipBox = {
+        x: cx - w0 / 2 - pad,
+        y: cy - h0 / 2 - pad,
+        width: w0 + 2 * pad,
+        height: h0 + 2 * pad,
+      };
+      const makeLight = (s: number, phase: number): Shape => {
+        const bw = w0 * s;
+        const bh = h0 * s;
+        const br = r0 * s;
+        const per = roundedRectPerimeter(bw, bh, br);
+        return {
+          shape: "rectangle",
+          x: cx - bw / 2,
+          y: cy - bh / 2,
+          width: bw,
+          height: bh,
+          corner: br,
+          line: "#ffffff",
+          lineWidth: 3.2 * s,
+          dash: [0.13 * per, 0.87 * per],
+          dashOffset: -per * phase,
+          opacity: 0.95,
+          blend: "add",
+          shadow: { color: "#ffc64a", opacity: 1, blur: 12 * s },
+          clip: {
+            x: cx - (w0 / 2 + pad) * s,
+            y: cy - (h0 / 2 + pad) * s,
+            width: (w0 + 2 * pad) * s,
+            height: (h0 + 2 * pad) * s,
+          },
+        };
+      };
+
+      layer.prepare([makeLight(1, 0)]);
+      const preparedCount = layer.textures().length;
+      expect(preparedCount).toBe(1);
+
+      for (const s of [0.93, 0.96, 0.99, 1]) {
+        for (const phase of [0, 0.17, 0.42, 0.73, 0.95]) {
+          layer.draw([makeLight(s, phase)]);
+          const mesh = layer.container.children.find(
+            (c): c is Mesh => c instanceof Mesh && c.visible,
+          );
+          expect(mesh).toBeDefined();
+          const pos = mesh!.geometry.positions;
+          for (let i = 0; i < pos.length; i += 2) {
+            const wx = mesh!.position.x + pos[i]! * mesh!.scale.x;
+            const wy = mesh!.position.y + pos[i + 1]! * mesh!.scale.y;
+            expect(wx).toBeGreaterThanOrEqual(clipBox.x - 1e-3);
+            expect(wx).toBeLessThanOrEqual(clipBox.x + clipBox.width + 1e-3);
+            expect(wy).toBeGreaterThanOrEqual(clipBox.y - 1e-3);
+            expect(wy).toBeLessThanOrEqual(clipBox.y + clipBox.height + 1e-3);
+          }
+          // Outermost row of light texture (v = 1) must be strictly zero so outer edge never hard-clips.
+          const tex = mesh!.texture;
+          const res = tex.source.resource as Uint8Array;
+          const rowStart =
+            (tex.source.pixelHeight - 1) * tex.source.pixelWidth * 4;
+          for (let i = rowStart; i < res.length; i++) {
+            expect(res[i]).toBe(0);
+          }
+        }
+      }
+      // Uniform arrival scaling must hit the single prebuilt light texture with zero new allocations.
+      expect(layer.textures().length).toBe(preparedCount);
+    } finally {
+      layer.destroy();
+    }
+  });
+
+  it("keeps more than eight running-light and sheen textures alive in one draw call and detaches then destroys unused ones later", () => {
+    const layer = new BoxLayer(() => {});
+    try {
+      const makeLight = (i: number): Shape => {
+        const w = 2 + i * 0.25;
+        const h = 2;
+        const r = 0.2;
+        const per = roundedRectPerimeter(w, h, r);
+        const hex = `#${(0xffd000 + i * 17).toString(16).padStart(6, "0")}`;
+        return {
+          shape: "rectangle",
+          x: i * 10,
+          y: 0,
+          width: w,
+          height: h,
+          corner: r,
+          line: hex,
+          lineWidth: 1 + i * 0.1,
+          dash: [per * 0.2, per * 0.8],
+          dashOffset: -per * 0.1,
+          opacity: 0.9,
+          blend: "add",
+          shadow: { color: "#ffd34d", opacity: 1, blur: 2 + i * 0.2 },
+        };
+      };
+
+      const tenLights = Array.from({ length: 10 }, (_, i) => makeLight(i));
+      layer.draw(tenLights);
+      const visibleLightMeshes = layer.container.children.filter(
+        (c): c is Mesh => c instanceof Mesh && c.visible,
+      );
+      expect(visibleLightMeshes).toHaveLength(10);
+      const firstBatchTextures = visibleLightMeshes.map((m) => m.texture);
+      for (const [i, mesh] of visibleLightMeshes.entries()) {
+        expect(
+          mesh.texture.destroyed,
+          `running light mesh ${i} must not have its texture destroyed during the same draw()`,
+        ).toBe(false);
+        expect(
+          mesh.texture.source,
+          `running light mesh ${i} must keep a live texture source`,
+        ).not.toBeNull();
+        expect(mesh.texture.source.destroyed).toBe(false);
+      }
+      expect(layer.textures().length).toBe(10);
+
+      // In a later draw using only one light, excess unused textures above cap 8 are evicted,
+      // detached from hidden meshes, and destroyed.
+      layer.draw([tenLights[9]!]);
+      expect(layer.textures().length).toBeLessThanOrEqual(8);
+      expect(firstBatchTextures[0]!.destroyed).toBe(true);
+      expect(firstBatchTextures[1]!.destroyed).toBe(true);
+      for (const child of layer.container.children) {
+        if (child instanceof Mesh) {
+          expect(
+            child.texture.destroyed,
+            "no mesh (visible or hidden) may retain a destroyed light texture",
+          ).toBe(false);
+        }
+      }
+
+      // Repeated frames with new lights stay bounded (no growing store).
+      for (let i = 10; i < 30; i++) {
+        layer.draw([makeLight(i)]);
+      }
+      expect(layer.textures().length).toBeLessThanOrEqual(8);
+
+      // Same guarantee for more than eight distinct linear sheens in a single draw call.
+      const makeSheen = (i: number): Shape => ({
+        shape: "rectangle",
+        x: i * 20,
+        y: 20,
+        width: 40,
+        height: 40,
+        corner: 4,
+        opacity: 0.8,
+        blend: "add",
+        fill: {
+          kind: "linear",
+          x0: i * 20,
+          y0: 20,
+          x1: i * 20 + 40,
+          y1: 60,
+          stops: [
+            { offset: 0, color: "#ffffff", opacity: 0 },
+            {
+              offset: 0.25 + i * 0.04,
+              color: `#${(0xfff000 + i * 11).toString(16).padStart(6, "0")}`,
+              opacity: 1,
+            },
+            { offset: 1, color: "#ffffff", opacity: 0 },
+          ],
+        },
+      });
+      const tenSheens = Array.from({ length: 10 }, (_, i) => makeSheen(i));
+      layer.draw(tenSheens);
+      const visibleSheenMeshes = layer.container.children.filter(
+        (c): c is Mesh => c instanceof Mesh && c.visible,
+      );
+      expect(visibleSheenMeshes).toHaveLength(10);
+      const firstSheenTextures = visibleSheenMeshes.map((m) => m.texture);
+      for (const [i, mesh] of visibleSheenMeshes.entries()) {
+        expect(
+          mesh.texture.destroyed,
+          `sheen mesh ${i} must not have its texture destroyed during the same draw()`,
+        ).toBe(false);
+        expect(mesh.texture.source).not.toBeNull();
+        expect(mesh.texture.source.destroyed).toBe(false);
+      }
+
+      layer.draw([tenSheens[9]!]);
+      expect(firstSheenTextures[0]!.destroyed).toBe(true);
+      expect(firstSheenTextures[1]!.destroyed).toBe(true);
+      for (const child of layer.container.children) {
+        if (child instanceof Mesh) {
+          expect(
+            child.texture.destroyed,
+            "no mesh (visible or hidden) may retain a destroyed sheen texture",
+          ).toBe(false);
+        }
+      }
+    } finally {
+      layer.destroy();
+    }
+  });
+
+  it("creates zero new light, sheen, or stamp textures during three rounds of 2x2 arriving cells after prepare", () => {
+    const ctx = {
+      save: vi.fn(),
+      restore: vi.fn(),
+      scale: vi.fn(),
+      translate: vi.fn(),
+      beginPath: vi.fn(),
+      roundRect: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      closePath: vi.fn(),
+      fill: vi.fn(),
+      stroke: vi.fn(),
+      createLinearGradient: () => ({ addColorStop: vi.fn() }),
+      fillStyle: "",
+      strokeStyle: "",
+      lineWidth: 1,
+      globalAlpha: 1,
+      globalCompositeOperation: "source-over",
+      shadowColor: "",
+      shadowBlur: 0,
+      shadowOffsetX: 0,
+      shadowOffsetY: 0,
+    };
+    vi.stubGlobal("document", {
+      createElement: () => ({
+        width: 0,
+        height: 0,
+        getContext: () => ctx,
+      }),
+    });
+
+    const cells = [
+      { x: 0, y: 0, width: 2, height: 2 },
+      { x: 2, y: 0, width: 2, height: 2 },
+      { x: 4, y: 0, width: 2, height: 2 },
+    ] as const;
+
+    const scale = 2 / 96;
+    const pad = 4.5 * scale;
+    const w0 = 1.75;
+    const h0 = 1.75;
+    const r0 = 0.245;
+
+    const makeShapesForKind = (
+      kind: "plain" | "gilded" | "corners",
+      cell: (typeof cells)[number],
+      reel: number,
+      now: number,
+      startedAt: number,
+    ): Shape[] => {
+      const cx = cell.x + cell.width / 2;
+      const cy = cell.y + cell.height / 2;
+      if (kind === "plain") {
+        const lw = Math.min(cell.width, cell.height) * 0.05;
+        return [
+          {
+            shape: "rectangle",
+            x: cell.x + lw,
+            y: cell.y + lw,
+            width: cell.width - 2 * lw,
+            height: cell.height - 2 * lw,
+            corner: 2 * lw,
+            line: "#ffd34d",
+            lineWidth: lw,
+            opacity: 1,
+          },
+        ];
+      }
+      const raw =
+        startedAt === -Infinity
+          ? 1
+          : Math.min(1, Math.max(0, (now - startedAt) / 560));
+      const a = 1 - Math.pow(1 - raw, 3);
+      if (a <= 0) return [];
+      const s = 1 - 0.07 * (1 - a);
+      const on = Math.min(1, 1.65 * a);
+      if (kind === "gilded") {
+        const shapes: Shape[] = [
+          {
+            shape: "stamp",
+            key: `gilded:${w0.toFixed(2)}x${h0.toFixed(2)}:#ffd34d`,
+            bounds: {
+              x: -w0 / 2 - pad,
+              y: -h0 / 2 - pad,
+              width: w0 + 2 * pad,
+              height: h0 + 2 * pad,
+            },
+            x: cx,
+            y: cy,
+            scaleX: s,
+            scaleY: s,
+            opacity: a,
+            shapes: [
+              {
+                shape: "rectangle",
+                x: -w0 / 2,
+                y: -h0 / 2,
+                width: w0,
+                height: h0,
+                corner: r0,
+                line: "#ffd34d",
+                lineWidth: 2 * scale,
+              },
+            ],
+          },
+        ];
+        if (on >= 1) {
+          const bw = w0 * s;
+          const bh = h0 * s;
+          const br = r0 * s;
+          const bx = cx - bw / 2;
+          const by = cy - bh / 2;
+          const scaledPad = pad * s;
+          const per = roundedRectPerimeter(bw, bh, br);
+          const lapShare = (((now / 1500 + 0.19 * reel) % 1) + 1) % 1;
+          shapes.push({
+            shape: "rectangle",
+            x: bx,
+            y: by,
+            width: bw,
+            height: bh,
+            corner: br,
+            line: "#ffffff",
+            lineWidth: 3.2 * scale * s,
+            lineCap: "round",
+            dash: [0.13 * per, 0.87 * per],
+            dashOffset: -per * lapShare,
+            opacity: 0.95 * a,
+            blend: "add",
+            shadow: {
+              color: "#ffd34d",
+              opacity: a,
+              blur: 12 * scale * s,
+            },
+            clip: {
+              x: bx - scaledPad,
+              y: by - scaledPad,
+              width: bw + 2 * scaledPad,
+              height: bh + 2 * scaledPad,
+            },
+          });
+        }
+        return shapes;
+      }
+
+      // corners + sheen
+      const bw = w0 * s;
+      const bh = h0 * s;
+      const bx = cx - bw / 2;
+      const by = cy - bh / 2;
+      const clipInset = 2 * scale * s;
+      const phase = (((now + 140 * reel) % 1200) + 1200) % 1200;
+      const shapes: Shape[] = [
+        {
+          shape: "stamp",
+          key: `corners-tl:${w0.toFixed(2)}x${h0.toFixed(2)}:#ffd34d`,
+          bounds: {
+            x: -w0 / 2 - pad,
+            y: -h0 / 2 - pad,
+            width: w0 + 2 * pad,
+            height: h0 + 2 * pad,
+          },
+          x: cx,
+          y: cy,
+          scaleX: s,
+          scaleY: s,
+          opacity: a,
+          shapes: [
+            {
+              shape: "rectangle",
+              x: -w0 / 2,
+              y: -h0 / 2,
+              width: w0,
+              height: h0,
+              corner: r0,
+              line: "#ffd34d",
+              lineWidth: 2 * scale,
+            },
+          ],
+        },
+      ];
+      if (phase < 420) {
+        const u = phase / 420;
+        const left = bx + (-0.3 + 1.6 * u) * bw;
+        shapes.push({
+          shape: "rectangle",
+          x: bx + clipInset,
+          y: by + clipInset,
+          width: Math.max(0, bw - 2 * clipInset),
+          height: Math.max(0, bh - 2 * clipInset),
+          corner: Math.max(0, r0 * s - clipInset),
+          fill: {
+            kind: "linear",
+            x0: left,
+            y0: by,
+            x1: left + 0.35 * bw,
+            y1: by + 0.35 * bh,
+            stops: [
+              { offset: 0, color: "#ffffff", opacity: 0 },
+              { offset: 0.5, color: "#ffffff", opacity: 0.55 },
+              { offset: 1, color: "#ffffff", opacity: 0 },
+            ],
+          },
+          opacity: a,
+          blend: "add",
+        });
+      }
+      return shapes;
+    };
+
+    for (const kind of ["plain", "gilded", "corners"] as const) {
+      const layer = new BoxLayer(() => {});
+      try {
+        const prepared = layer.prepare(
+          makeShapesForKind(kind, cells[0], 0, 100, -Infinity),
+        );
+        const known = new Set(prepared);
+        let newTextures = 0;
+        for (let round = 1; round <= 3; round++) {
+          for (let now = 0; now <= 900; now += 16) {
+            const frameShapes = cells.flatMap((cell, reel) =>
+              makeShapesForKind(kind, cell, reel, now, reel * 110),
+            );
+            layer.draw(frameShapes);
+            for (const tex of layer.textures()) {
+              if (!known.has(tex)) {
+                known.add(tex);
+                newTextures += 1;
+              }
+            }
+          }
+          layer.draw([]);
+        }
+        expect(
+          newTextures,
+          `${kind}: 3 rounds of 2x2 arriving cells must create 0 new textures after prepare`,
+        ).toBe(0);
+      } finally {
+        layer.destroy();
+      }
+    }
+  });
 });

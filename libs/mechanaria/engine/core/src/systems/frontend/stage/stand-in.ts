@@ -13,6 +13,7 @@ import type {
   StagePart,
   SymbolClipResult,
   SymbolNode,
+  SymbolWinState,
   TextLook,
   TextNode,
 } from "./contract.ts";
@@ -41,11 +42,18 @@ export interface StandInScene {
     readonly rest?: readonly (readonly string[])[];
     readonly stripPadding?: ReelGrid["stripPadding"];
   };
+  /** Optional named descendant parts per element id (such as `"reel-area": { cells: "reel-cells" }`). */
+  readonly parts?: Readonly<Record<string, Readonly<Record<string, string>>>>;
 }
 
 /** A text node, a drawing node, or a symbol node, as it is now. */
 export type Attached =
-  | { readonly look: TextLook; readonly text: string; readonly scale?: number }
+  | {
+      readonly look: TextLook;
+      readonly text: string;
+      readonly scale?: number;
+      readonly opacity?: number;
+    }
   | { readonly shapes: readonly Shape[] }
   | {
       readonly center: { readonly x: number; readonly y: number };
@@ -64,6 +72,8 @@ export interface PartSnapshot {
 /** Snapshot of one scene element, including its reels when it is a reel area. */
 export interface ElementSnapshot extends PartSnapshot {
   readonly reels: readonly PartSnapshot[];
+  readonly symbolWin?: SymbolWinState;
+  readonly symbolGlowsPrepared?: true;
 }
 
 /** Snapshot of one scene on the stand-in stage. */
@@ -112,17 +122,30 @@ export function createStandInStage(
     Map<string, { readonly column: number; readonly row: number }>
   >();
   const built = new Map(
-    Object.entries(scenes).map(([id, { elements, reels, size }]) => {
+    Object.entries(scenes).map(([id, { elements, reels, size, parts }]) => {
       const bounds = size ?? sceneBounds(elements);
-      return [
-        id,
-        new Map(
-          Object.entries(elements).map(([name, element]) => [
+      const sceneMap = new Map<string, RecordedElement>();
+      for (const [name, element] of Object.entries(elements)) {
+        const namedParts = parts?.[name];
+        sceneMap.set(
+          name,
+          new RecordedElement(
+            id,
             name,
-            new RecordedElement(id, name, element, reels, bounds, host),
-          ]),
-        ),
-      ];
+            element,
+            reels,
+            bounds,
+            host,
+            namedParts
+              ? (partName) => {
+                  const target = namedParts[partName];
+                  return target ? sceneMap.get(target) : undefined;
+                }
+              : undefined,
+          ),
+        );
+      }
+      return [id, sceneMap] as const;
     }),
   );
   const turns = Object.entries(scenes).flatMap(
@@ -306,6 +329,7 @@ class RecordedPart implements StagePart {
   readonly #symbols: ReadonlySet<string>;
   readonly #sceneId: string;
   readonly #column: number | undefined;
+  readonly #rows: number | undefined;
   readonly #symbolHost: () => SymbolClipHost | undefined;
   pose: Pose;
 
@@ -317,6 +341,7 @@ class RecordedPart implements StagePart {
     sceneId = "",
     column?: number,
     symbolHost: () => SymbolClipHost | undefined = () => undefined,
+    rows?: number,
   ) {
     this.rest = rest;
     this.scene = scene;
@@ -324,6 +349,7 @@ class RecordedPart implements StagePart {
     this.#symbols = symbols;
     this.#sceneId = sceneId;
     this.#column = column;
+    this.#rows = rows;
     this.#symbolHost = symbolHost;
     this.pose = { x: 0, y: 0, opacity: 1, visible };
   }
@@ -361,10 +387,12 @@ class RecordedPart implements StagePart {
   attachText(look: TextLook): TextNode {
     let words = "";
     let factor = 1;
+    let opacity = 1;
     const entry = () => ({
       look,
       text: words,
       ...(factor !== 1 && { scale: factor }),
+      ...(opacity !== 1 && { opacity }),
     });
     const { set, remove } = this.#attach("text", entry());
     const update = () => set(entry());
@@ -375,6 +403,10 @@ class RecordedPart implements StagePart {
       },
       scale: (next) => {
         factor = next;
+        update();
+      },
+      fade: (next) => {
+        opacity = next;
         update();
       },
       maxScale: (words, room) => {
@@ -430,7 +462,8 @@ class RecordedPart implements StagePart {
       this.#column !== undefined &&
       row !== undefined &&
       Number.isInteger(row) &&
-      row >= 0
+      row >= 0 &&
+      (this.#rows === undefined || row < this.#rows)
         ? { column: this.#column, row }
         : undefined;
     const slotKey = position ? `${position.column}:${position.row}` : undefined;
@@ -570,6 +603,9 @@ class RecordedElement extends RecordedPart implements StageElement {
   readonly #name: string;
   readonly #reels: readonly RecordedReel[];
   readonly #symbolHost: () => SymbolClipHost | undefined;
+  readonly #part: ((name: string) => StagePart | undefined) | undefined;
+  #symbolWin: SymbolWinState | undefined;
+  #symbolGlowsPrepared = false;
 
   constructor(
     sceneId: string,
@@ -578,12 +614,14 @@ class RecordedElement extends RecordedPart implements StageElement {
     reels: StandInScene["reels"],
     bounds: Box,
     symbolHost: () => SymbolClipHost | undefined,
+    part?: (name: string) => StagePart | undefined,
   ) {
     const { rest, grid, visible, scene } = measure(element, reels, bounds);
     super(rest, visible, grid.symbols, scene, sceneId, undefined, symbolHost);
     this.#sceneId = sceneId;
     this.#name = name;
     this.#symbolHost = symbolHost;
+    this.#part = part;
     this.grid = grid;
     this.#reels =
       reels?.element === name
@@ -597,9 +635,24 @@ class RecordedElement extends RecordedPart implements StageElement {
                 sceneId,
                 column,
                 symbolHost,
+                grid.rows,
               ),
           )
         : [];
+  }
+  part(name: string) {
+    return this.#part?.(name);
+  }
+  setSymbolWin(state: SymbolWinState | undefined) {
+    this.#symbolWin = state
+      ? {
+          ...state,
+          winners: state.winners.map((w) => ({ ...w })),
+        }
+      : undefined;
+  }
+  prepareSymbolGlows() {
+    this.#symbolGlowsPrepared = true;
   }
   endSymbolClip(request: {
     readonly clip: string;
@@ -649,6 +702,13 @@ class RecordedElement extends RecordedPart implements StageElement {
     return {
       ...this.partSnapshot(attachedOf),
       reels: this.#reels.map((reel) => reel.partSnapshot(attachedOf)),
+      ...(this.#symbolWin !== undefined && {
+        symbolWin: {
+          ...this.#symbolWin,
+          winners: this.#symbolWin.winners.map((w) => ({ ...w })),
+        },
+      }),
+      ...(this.#symbolGlowsPrepared && { symbolGlowsPrepared: true as const }),
     };
   }
   reel(column: number) {

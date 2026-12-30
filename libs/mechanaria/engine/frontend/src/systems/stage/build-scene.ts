@@ -2,6 +2,7 @@ import type { Matrix } from "@slotbench/scene";
 import {
   reelBoxes,
   type SymbolClipHost,
+  type SymbolWinState,
 } from "mechanaria-engine-core/systems/frontend/stage";
 import {
   Container,
@@ -25,9 +26,11 @@ import {
   DrawnReel,
   type DrawnPartGpuHooks,
   type SymbolCellSlot,
+  type SymbolImageLook,
   type SymbolLook,
 } from "./drawn-part.ts";
-import type { CroppedMask } from "./textures.ts";
+import { runSyncPreloadStep } from "./preload.ts";
+import type { CroppedMask, SymbolGlow } from "./textures.ts";
 
 const pixiMatrix = ({ a, b, c, d, tx, ty }: Matrix) =>
   new PixiMatrix(a, b, c, d, tx, ty);
@@ -53,6 +56,15 @@ function lerpHexTint(from: string, to: string, t: number): number {
   );
   const bl = Math.round((a & 255) + ((b & 255) - (a & 255)) * t);
   return (r << 16) | (g << 8) | bl;
+}
+
+function scaleHexTint(hex: string, factor: number): number {
+  const f = Math.min(1, Math.max(0, factor));
+  const value = Number.parseInt(hex.slice(1), 16);
+  const r = Math.round(((value >> 16) & 255) * f);
+  const g = Math.round(((value >> 8) & 255) * f);
+  const b = Math.round((value & 255) * f);
+  return (r << 16) | (g << 8) | b;
 }
 
 /** First two thirds fade the new picture in; last third fades the old one out below it. */
@@ -133,6 +145,9 @@ export function buildScene(
   symbolHost: () => SymbolClipHost | undefined = () => undefined,
   gpuHooks?: DrawnPartGpuHooks,
   emptyImages?: ReadonlySet<string>,
+  prepareSymbolGlows?: (
+    imageIds: Iterable<string>,
+  ) => ReadonlyMap<string, SymbolGlow>,
 ) {
   const maskTexture =
     reelMask === undefined
@@ -215,6 +230,7 @@ export function buildScene(
     return {
       landscape: pictures(wide),
       portrait: pictures(tall ?? wide),
+      symbolSpecs: wide.symbols,
       symbols: new Map<string, SymbolLook>(
         [...wide.symbols].map(([id, { symbol, shadow }]) => [
           id,
@@ -226,6 +242,31 @@ export function buildScene(
       ),
     };
   }
+  const glowLookOf = (
+    { id, width, height, transform }: SceneSymbolImage,
+    glows: ReadonlyMap<string, SymbolGlow>,
+  ): SymbolImageLook | undefined => {
+    const glow = glows.get(id);
+    if (!glow) return undefined;
+    const kx = width / glow.coreWidth;
+    const ky = height / glow.coreHeight;
+    return {
+      texture: glow.texture,
+      tint: "#ffffff",
+      matrix: new PixiMatrix(
+        transform.a * kx,
+        transform.b * kx,
+        transform.c * ky,
+        transform.d * ky,
+        transform.tx -
+          transform.a * glow.padX * kx -
+          transform.c * glow.padY * ky,
+        transform.ty -
+          transform.b * glow.padX * kx -
+          transform.d * glow.padY * ky,
+      ),
+    };
+  };
   const normal = prepareLook(scene, scene.portrait);
   const looks = new Map(
     [...(scene.looks ?? [])].map(([id, { landscape, portrait }]) => [
@@ -233,6 +274,42 @@ export function buildScene(
       prepareLook(landscape, portrait),
     ]),
   );
+  const cleanupCallbacks: (() => void)[] = [];
+  let glowsAttempted = false;
+  const ensureSymbolGlows = () => {
+    if (glowsAttempted) return;
+    glowsAttempted = true;
+    if (!prepareSymbolGlows) return;
+    runSyncPreloadStep("Symbol glow preload", () => {
+      const allLooks = [normal, ...looks.values()];
+      const imageIds = new Set<string>();
+      for (const entry of allLooks) {
+        for (const { symbol } of entry.symbolSpecs.values()) {
+          if (!emptyImages?.has(symbol.id)) imageIds.add(symbol.id);
+        }
+      }
+      if (imageIds.size === 0) return;
+      const builtGlows = prepareSymbolGlows(imageIds);
+      if (builtGlows.size === 0) return;
+      for (const entry of allLooks) {
+        for (const [symId, { symbol }] of entry.symbolSpecs) {
+          const glow = glowLookOf(symbol, builtGlows);
+          const existing = entry.symbols.get(symId);
+          if (glow && existing) {
+            entry.symbols.set(symId, { ...existing, glow });
+          }
+        }
+      }
+      const glowTextures = [
+        ...new Set([...builtGlows.values()].map((g) => g.texture)),
+      ];
+      if (glowTextures.length > 0) {
+        const unregister = gpuHooks?.registerTextures?.(() => glowTextures);
+        if (unregister) cleanupCallbacks.push(unregister);
+        gpuHooks?.uploadTextures?.(glowTextures);
+      }
+    });
+  };
   let look = normal;
   type PreparedLook = typeof normal;
   type ArtPicture =
@@ -293,6 +370,7 @@ export function buildScene(
   })();
   let liftedLayer: Container | undefined;
   let reelGlowLayer: RenderLayer | undefined;
+  const detachedDisposables: Container[] = [];
   const slotKey = (column: number, row: number) => `${column}:${row}`;
   const updates = {
     landscape: [] as (() => void)[],
@@ -404,6 +482,7 @@ export function buildScene(
               {
                 sceneId,
                 column,
+                rows: first.grid.rows,
                 symbolHost,
                 ...(registerCell && { registerCell }),
               },
@@ -432,13 +511,288 @@ export function buildScene(
         ? maskContentBox(maskTexture)
         : undefined;
     let strips: Container | undefined;
+    let winSheetLayer: Graphics | undefined;
+    let symbolWinHooks:
+      | {
+          readonly setSymbolWin: (state: SymbolWinState | undefined) => void;
+          readonly prepareSymbolGlows: () => void;
+          readonly onLookChanged: () => void;
+        }
+      | undefined;
+    const drawWinSheetRect = (rect: LocalBox) => {
+      if (!winSheetLayer) return;
+      winSheetLayer
+        .clear()
+        .rect(rect.x - 2, rect.y - 2, rect.width + 4, rect.height + 4)
+        .fill("#000000");
+    };
     if (mask) {
       strips = new Container({ mask });
       if (mask instanceof Sprite) container.addChild(mask);
       else strips.addChild(mask);
       if (glowLayer) strips.addChild(shadowLayer, glowLayer, reelLayer);
       else strips.addChild(shadowLayer, reelLayer);
+      winSheetLayer = new Graphics({ visible: false });
+      drawWinSheetRect(first.grid.opening);
+      const winWinnerLayer = new Container({ visible: false });
+      const winGlowGroup = new Container();
+      const winSymbolGroup = new Container();
+      const winFallbackLayer = new RenderLayer();
+      winWinnerLayer.addChild(winGlowGroup, winSymbolGroup, winFallbackLayer);
+      detachedDisposables.push(winSheetLayer, winWinnerLayer);
       container.addChild(strips);
+
+      const emptyHidden = new Set<number>();
+      const glowPool: Sprite[] = [];
+      const symbolPool: Sprite[] = [];
+      const attachedFallbacks = new Set<Container>();
+      const detachAllFallbacks = () => {
+        for (const slot of attachedFallbacks) {
+          if (!slot.destroyed) winFallbackLayer.detach(slot);
+        }
+        attachedFallbacks.clear();
+      };
+      cleanupCallbacks.push(detachAllFallbacks);
+      const reelLive = reels.map(() => ({
+        rolling: false,
+        whole: 0,
+        offsetX: 0,
+        offsetY: 0,
+      }));
+      const stoppedDuringFade = reels.map(() => false);
+      const capturedSymbols = new Map<string, string>();
+      let activeSymbolWin: SymbolWinState | undefined;
+
+      const renderSymbolWin = () => {
+        const state = activeSymbolWin;
+        if (
+          !state ||
+          (state.sheetOpacity <= 0.001 && state.winners.length === 0)
+        ) {
+          winSheetLayer!.visible = false;
+          winWinnerLayer.visible = false;
+          winSheetLayer!.removeFromParent();
+          winWinnerLayer.removeFromParent();
+          detachAllFallbacks();
+          capturedSymbols.clear();
+          stoppedDuringFade.fill(false);
+          for (const sp of glowPool) sp.visible = false;
+          for (const sp of symbolPool) sp.visible = false;
+          for (const reel of reels) reel.setSymbolPresentation(1, emptyHidden);
+          changed();
+          return;
+        }
+
+        if (!state.trackRoll) stoppedDuringFade.fill(false);
+        if (winSheetLayer!.parent !== strips) strips!.addChild(winSheetLayer!);
+        if (winWinnerLayer.parent !== strips) strips!.addChild(winWinnerLayer);
+        winSheetLayer!.visible = state.sheetOpacity > 0.001;
+        winSheetLayer!.alpha = state.sheetOpacity;
+
+        const hiddenByReel = reels.map(() => new Set<number>());
+        const promotedFallbacksByReel = reels.map(
+          () =>
+            new Map<
+              number,
+              { readonly scale: number; readonly tint: number }
+            >(),
+        );
+        const nextFallbacks = new Set<Container>();
+        const opening = first.grid.opening;
+        const cellH = opening.height / Math.max(1, first.grid.rows);
+        const openingBottom = opening.y + opening.height;
+        const looksMap = symbolLooks();
+        let usedGlow = 0;
+        let usedSym = 0;
+
+        for (const winner of state.winners) {
+          const cell = first.grid.cells[winner.reel]?.[winner.row];
+          const live = reelLive[winner.reel];
+          if (!cell || !live) continue;
+          if (state.trackRoll && stoppedDuringFade[winner.reel]) continue;
+
+          const whole = state.trackRoll ? live.whole : 0;
+          const cx =
+            cell.x + cell.width / 2 + (state.trackRoll ? live.offsetX : 0);
+          const cy =
+            cell.y +
+            cell.height / 2 +
+            whole * cellH +
+            (state.trackRoll ? live.offsetY : 0);
+          if (state.trackRoll && cy - cellH > openingBottom) continue;
+
+          const key = `${winner.reel}:${winner.row}`;
+          if (
+            !state.trackRoll ||
+            (!capturedSymbols.has(key) && !live.rolling)
+          ) {
+            const shown =
+              winner.symbol ?? reels[winner.reel]?.shownAt(winner.row);
+            if (shown !== undefined) capturedSymbols.set(key, shown);
+          }
+
+          const symbolId =
+            winner.symbol ??
+            capturedSymbols.get(key) ??
+            (!live.rolling
+              ? reels[winner.reel]?.shownAt(winner.row)
+              : undefined);
+          const symLook =
+            symbolId !== undefined ? looksMap.get(symbolId) : undefined;
+          const s = winner.scale ?? 1;
+
+          if (!symLook) {
+            const slotRow = winner.row + whole;
+            const fallbackSlot = reels[winner.reel]?.fallbackSlotAt(slotRow);
+            if (fallbackSlot && !fallbackSlot.destroyed) {
+              nextFallbacks.add(fallbackSlot);
+              promotedFallbacksByReel[winner.reel]!.set(slotRow, {
+                scale: s,
+                tint: scaleHexTint("#ffffff", winner.brightness),
+              });
+            }
+            continue;
+          }
+
+          hiddenByReel[winner.reel]?.add(winner.row + whole);
+
+          if (symLook.glow && winner.glowOpacity > 0.001) {
+            let glowSprite = glowPool[usedGlow];
+            if (!glowSprite) {
+              glowSprite = new Sprite();
+              winGlowGroup.addChild(glowSprite);
+              glowPool.push(glowSprite);
+            }
+            const gm = symLook.glow.matrix;
+            glowSprite.texture = symLook.glow.texture;
+            glowSprite.tint = 0xffffff;
+            glowSprite.alpha = winner.glowOpacity;
+            glowSprite.setFromMatrix(
+              new PixiMatrix(
+                gm.a * s,
+                gm.b * s,
+                gm.c * s,
+                gm.d * s,
+                cx + gm.tx * s,
+                cy + gm.ty * s,
+              ),
+            );
+            glowSprite.visible = true;
+            usedGlow++;
+          }
+
+          let symSprite = symbolPool[usedSym];
+          if (!symSprite) {
+            symSprite = new Sprite();
+            winSymbolGroup.addChild(symSprite);
+            symbolPool.push(symSprite);
+          }
+          const sm = symLook.symbol.matrix;
+          symSprite.texture = symLook.symbol.texture;
+          symSprite.tint = scaleHexTint(symLook.symbol.tint, winner.brightness);
+          symSprite.alpha = 1;
+          symSprite.setFromMatrix(
+            new PixiMatrix(
+              sm.a * s,
+              sm.b * s,
+              sm.c * s,
+              sm.d * s,
+              cx + sm.tx * s,
+              cy + sm.ty * s,
+            ),
+          );
+          symSprite.visible = true;
+          usedSym++;
+        }
+
+        for (const slot of attachedFallbacks) {
+          if (!nextFallbacks.has(slot)) {
+            if (!slot.destroyed) winFallbackLayer.detach(slot);
+            attachedFallbacks.delete(slot);
+          }
+        }
+        for (const slot of nextFallbacks) {
+          if (!attachedFallbacks.has(slot)) {
+            winFallbackLayer.attach(slot);
+            attachedFallbacks.add(slot);
+          }
+        }
+
+        for (let col = 0; col < reels.length; col++) {
+          reels[col]!.setSymbolPresentation(
+            state.nonWinnerScale,
+            hiddenByReel[col]!,
+            promotedFallbacksByReel[col],
+          );
+        }
+
+        for (let i = usedGlow; i < glowPool.length; i++) {
+          glowPool[i]!.visible = false;
+        }
+        for (let i = usedSym; i < symbolPool.length; i++) {
+          symbolPool[i]!.visible = false;
+        }
+        winWinnerLayer.visible =
+          usedGlow > 0 || usedSym > 0 || attachedFallbacks.size > 0;
+        changed();
+      };
+
+      for (const [col, reel] of reels.entries()) {
+        reel.onRoll((frame) => {
+          const live = reelLive[col]!;
+          const prevRolling = live.rolling;
+          const prevWhole = live.whole;
+          const prevOffsetX = live.offsetX;
+          const prevOffsetY = live.offsetY;
+          const prevStopped = stoppedDuringFade[col]!;
+
+          if (frame && frame !== "move" && !frame.settled) {
+            live.rolling = true;
+            live.whole = Math.floor(frame.distance);
+            live.offsetX = reel.pose.x;
+            live.offsetY = reel.pose.y;
+          } else if (frame === "move") {
+            live.rolling = reel.pose.x !== 0 || reel.pose.y !== 0;
+            live.whole = 0;
+            live.offsetX = reel.pose.x;
+            live.offsetY = reel.pose.y;
+          } else {
+            live.rolling = false;
+            live.whole = 0;
+            live.offsetX = reel.pose.x;
+            live.offsetY = reel.pose.y;
+            if (activeSymbolWin?.trackRoll) {
+              stoppedDuringFade[col] = true;
+            }
+          }
+
+          if (
+            !activeSymbolWin?.trackRoll ||
+            (live.rolling === prevRolling &&
+              live.whole === prevWhole &&
+              live.offsetX === prevOffsetX &&
+              live.offsetY === prevOffsetY &&
+              stoppedDuringFade[col] === prevStopped)
+          ) {
+            return;
+          }
+          renderSymbolWin();
+        });
+      }
+
+      symbolWinHooks = {
+        setSymbolWin(next) {
+          activeSymbolWin = next;
+          renderSymbolWin();
+        },
+        prepareSymbolGlows() {
+          ensureSymbolGlows();
+          if (activeSymbolWin) renderSymbolWin();
+        },
+        onLookChanged() {
+          if (activeSymbolWin) renderSymbolWin();
+        },
+      };
     }
 
     const findPart = (name: string) => {
@@ -472,6 +826,7 @@ export function buildScene(
       findPart,
       layoutGrids,
       gpuHooks,
+      symbolWinHooks,
     );
     if (liftLayer) container.addChild(liftLayer);
     elements.set(id, part);
@@ -516,12 +871,14 @@ export function buildScene(
             );
             const x0 = Math.floor(box.x) - 1;
             const y0 = Math.floor(box.y) - 1;
-            strips.boundsArea = new Rectangle(
+            const bounds = new Rectangle(
               x0,
               y0,
               Math.ceil(box.x + box.width) - x0 + 1,
               Math.ceil(box.y + box.height) - y0 + 1,
             );
+            strips.boundsArea = bounds;
+            drawWinSheetRect(bounds);
           }
         }
         // The reels and their mask keep their own landscape coordinates.
@@ -944,10 +1301,15 @@ export function buildScene(
     },
     dispose() {
       clearTransition();
+      for (const cleanup of cleanupCallbacks.splice(0)) cleanup();
       for (const sprite of blendArt.values()) {
         if (!sprite.destroyed) sprite.destroy();
       }
       blendArt.clear();
+      for (const node of detachedDisposables) {
+        if (!node.destroyed) node.destroy({ children: true });
+      }
+      detachedDisposables.length = 0;
     },
     /** Restores an artwork sprite's local transform to its current look/layout rest matrix. */
     resetArtTransform(id: string) {

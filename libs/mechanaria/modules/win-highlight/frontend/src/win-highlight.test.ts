@@ -10,7 +10,13 @@ import {
   type Shape,
 } from "mechanaria-engine-core/systems/frontend/stage";
 import { describe, expect, it } from "vitest";
-import { arrivalProgress, boxRules, boxShapes, glowShape } from "./boxes.ts";
+import {
+  arrivalProgress,
+  boxMetrics,
+  boxRules,
+  boxShapes,
+  glowShape,
+} from "./boxes.ts";
 import json from "./descriptor.json" with { type: "json" };
 import { defaultBoxColor, winHighlight } from "./index.ts";
 
@@ -24,6 +30,7 @@ function open({
   mediumLimit = 3,
   bigLimit = 8,
   strength = 1,
+  style = "boxes",
   kind = "plain",
   color = defaultBoxColor,
   references = { cells, sound: chime },
@@ -34,6 +41,7 @@ function open({
   mediumLimit?: number;
   bigLimit?: number;
   strength?: number;
+  style?: "boxes" | "symbols";
   kind?: "gilded" | "corners" | "plain";
   color?: string;
   references?: Record<string, typeof cells | typeof chime>;
@@ -77,7 +85,16 @@ function open({
     model.write("settled.celebrates", true);
   }
   const running = winHighlight.create({
-    settings: { time, maxTime, mediumLimit, bigLimit, strength, kind, color },
+    settings: {
+      time,
+      maxTime,
+      mediumLimit,
+      bigLimit,
+      strength,
+      style,
+      kind,
+      color,
+    },
     references,
     model: model.reader,
     word: (key) => key,
@@ -710,7 +727,7 @@ describe("win sizes, dark sheet, and soft leaving", () => {
 describe("gilded and corners boxes", () => {
   const glowRef = { scene: "table", element: "reels" };
 
-  it("uses gilded by default, staggers columns by 110 ms, and settles from 7% too large", async () => {
+  it("uses gilded by default, staggers columns by 110 ms, and settles from 93% of its size", async () => {
     const { clock, stage, mark, running, shapes } = open({
       kind: "gilded",
       time: 600,
@@ -742,11 +759,12 @@ describe("gilded and corners boxes", () => {
     await running.call("hold");
     expect(glowShapes()).toHaveLength(3);
     const stampsAt600 = shapes().filter((s) => s.shape === "stamp");
-    // Reels 0 and 1 have on >= 1 (stamps), reel 2 is at 380/560 ms (u=0.678, a=0.967, on=1 -> stamp too, scale > 1).
+    // Reels 0 and 1 have on >= 1 (stamps), reel 2 is at 380/560 ms (u=0.678, a=0.967, on=1 -> stamp too, scale < 1 settling from below).
     expect(stampsAt600.length).toBeGreaterThanOrEqual(2);
     const reel2Stamp = stampsAt600.at(-1);
     if (reel2Stamp?.shape === "stamp") {
-      expect(reel2Stamp.scaleX).toBeGreaterThan(1);
+      expect(reel2Stamp.scaleX).toBeGreaterThan(0.93);
+      expect(reel2Stamp.scaleX).toBeLessThan(1);
     }
 
     // By 800 ms, all reels have settled to scale 1 and running light is active.
@@ -814,7 +832,7 @@ describe("gilded and corners boxes", () => {
     ).toBe(false);
   });
 
-  it("stands still at strength 0 and widens by 5% when leaving at strength 1", async () => {
+  it("stands still at strength 0 and leaves without widening at strength 1", async () => {
     const still = open({
       kind: "gilded",
       strength: 0,
@@ -848,8 +866,9 @@ describe("gilded and corners boxes", () => {
     const leavingStamp = moving.shapes().find((s) => s.shape === "stamp");
     expect(leavingStamp?.shape).toBe("stamp");
     if (leavingStamp?.shape === "stamp") {
-      expect(leavingStamp.scaleX).toBeGreaterThan(1.02);
-      expect(leavingStamp.scaleX).toBeLessThan(1.03);
+      expect(leavingStamp.scaleX).toBeCloseTo(1, 5);
+      expect(leavingStamp.opacity).toBeGreaterThan(0.1);
+      expect(leavingStamp.opacity).toBeLessThan(0.9);
     }
     moving.clock.advance(366);
     expect(moving.shapes()).toEqual([]);
@@ -1021,20 +1040,9 @@ describe("gilded and corners boxes", () => {
       // Over two laps in 16 ms steps: dash[0] + dash[1] matches roundedRectPerimeter,
       // and dashOffset only steps forward evenly.
       let prevOffset = 0;
+      const { w0, h0, r0 } = boxMetrics(cell);
       const expectedStep = -(
-        roundedRectPerimeter(
-          cell.width -
-            boxRules.inset * Math.min(cell.width / 96, cell.height / 97),
-          cell.height -
-            boxRules.inset * Math.min(cell.width / 96, cell.height / 97),
-          Math.min(
-            boxRules.cornerRadiusMax *
-              Math.min(cell.width / 96, cell.height / 97),
-            boxRules.cornerRadiusPerWidth *
-              (cell.width -
-                boxRules.inset * Math.min(cell.width / 96, cell.height / 97)),
-          ),
-        ) *
+        roundedRectPerimeter(w0, h0, r0) *
         (16 / boxRules.gilded.runningLight.lapMs)
       );
       for (
@@ -1287,14 +1295,14 @@ describe("gilded and corners boxes", () => {
     const beforeToggleScale =
       a.shapes().find((s) => s.shape === "stamp")?.scaleX ?? 0;
     const beforeToggleGlow = glowA().length;
-    expect(beforeToggleScale).toBeGreaterThan(1);
+    expect(beforeToggleScale).toBeCloseTo(1, 5);
     expect(beforeToggleGlow).toBeGreaterThan(0);
-    // Toggle reducedMotion on mid-leave: box keeps widening and light/glow stay active (no jump to 1.0 or 0 light).
+    // Toggle reducedMotion on mid-leave: light and glow stay active (no jump to 0 light).
     a.stage.setReducedMotion(true);
     a.clock.advance(16);
     const afterToggleScale =
       a.shapes().find((s) => s.shape === "stamp")?.scaleX ?? 0;
-    expect(afterToggleScale).toBeGreaterThanOrEqual(beforeToggleScale);
+    expect(afterToggleScale).toBeCloseTo(1, 5);
     expect(glowA().length).toBe(beforeToggleGlow);
     expect(
       a.shapes().some((s) => s.shape === "rectangle" && s.blend === "add"),
@@ -1892,5 +1900,616 @@ describe("gilded and corners boxes", () => {
     expect(JSON.stringify(customShapes())).not.toContain("#ffc64a");
     customClock.advance(500);
     await customDone;
+  });
+
+  describe("box containment inside cell", () => {
+    const testCells = [
+      { label: "60px strip", x: 120, y: 60, width: 60, height: 60 },
+      { label: "96px ref", x: 96, y: 97, width: 96, height: 97 },
+      { label: "140px strip", x: 140, y: 140, width: 140, height: 140 },
+      { label: "wider cell", x: 140, y: 80, width: 140, height: 80 },
+      { label: "higher cell", x: 80, y: 140, width: 80, height: 140 },
+    ] as const;
+
+    const assertShapeInside = (
+      shape: Shape,
+      cell: {
+        readonly x: number;
+        readonly y: number;
+        readonly width: number;
+        readonly height: number;
+      },
+      context: string,
+    ) => {
+      const minX = cell.x + cell.width * 0.01 - 1e-4;
+      const maxX = cell.x + cell.width * 0.99 + 1e-4;
+      const minY = cell.y + cell.height * 0.01 - 1e-4;
+      const maxY = cell.y + cell.height * 0.99 + 1e-4;
+
+      if (shape.shape === "stamp") {
+        const sx = shape.scaleX ?? 1;
+        const sy = shape.scaleY ?? 1;
+        expect(sx, `${context}: stamp scaleX <= 1`).toBeLessThanOrEqual(
+          1 + 1e-6,
+        );
+        expect(sy, `${context}: stamp scaleY <= 1`).toBeLessThanOrEqual(
+          1 + 1e-6,
+        );
+        const texW = Math.ceil(shape.bounds.width * 2) / 2;
+        const texH = Math.ceil(shape.bounds.height * 2) / 2;
+        expect(
+          shape.x + shape.bounds.x * sx,
+          `${context}: stamp left`,
+        ).toBeGreaterThanOrEqual(minX);
+        expect(
+          shape.x + (shape.bounds.x + texW) * sx,
+          `${context}: stamp right`,
+        ).toBeLessThanOrEqual(maxX);
+        expect(
+          shape.y + shape.bounds.y * sy,
+          `${context}: stamp top`,
+        ).toBeGreaterThanOrEqual(minY);
+        expect(
+          shape.y + (shape.bounds.y + texH) * sy,
+          `${context}: stamp bottom`,
+        ).toBeLessThanOrEqual(maxY);
+
+        for (const child of shape.shapes) {
+          const halfLw =
+            child.line !== undefined ? (child.lineWidth ?? 1) * 0.5 : 0;
+          if (child.shape === "rectangle" || child.shape === "corners") {
+            expect(
+              shape.x + (child.x - halfLw) * sx,
+              `${context}: child ${child.shape} left`,
+            ).toBeGreaterThanOrEqual(minX);
+            expect(
+              shape.x + (child.x + child.width + halfLw) * sx,
+              `${context}: child ${child.shape} right`,
+            ).toBeLessThanOrEqual(maxX);
+            expect(
+              shape.y + (child.y - halfLw) * sy,
+              `${context}: child ${child.shape} top`,
+            ).toBeGreaterThanOrEqual(minY);
+            expect(
+              shape.y + (child.y + child.height + halfLw) * sy,
+              `${context}: child ${child.shape} bottom`,
+            ).toBeLessThanOrEqual(maxY);
+          } else if (child.shape === "ellipse") {
+            expect(
+              shape.x + child.x * sx,
+              `${context}: child ellipse left`,
+            ).toBeGreaterThanOrEqual(minX);
+            expect(
+              shape.x + (child.x + child.width) * sx,
+              `${context}: child ellipse right`,
+            ).toBeLessThanOrEqual(maxX);
+            expect(
+              shape.y + child.y * sy,
+              `${context}: child ellipse top`,
+            ).toBeGreaterThanOrEqual(minY);
+            expect(
+              shape.y + (child.y + child.height) * sy,
+              `${context}: child ellipse bottom`,
+            ).toBeLessThanOrEqual(maxY);
+          }
+        }
+        if (shape.reveal && shape.reveal.kind !== "corner") {
+          const outset = Math.max(0, -shape.bounds.x - shape.reveal.width / 2);
+          expect(
+            shape.x - (shape.reveal.width / 2 + outset) * sx,
+            `${context}: reveal left`,
+          ).toBeGreaterThanOrEqual(minX);
+          expect(
+            shape.x + (shape.reveal.width / 2 + outset) * sx,
+            `${context}: reveal right`,
+          ).toBeLessThanOrEqual(maxX);
+          expect(
+            shape.y - (shape.reveal.height / 2 + outset) * sy,
+            `${context}: reveal top`,
+          ).toBeGreaterThanOrEqual(minY);
+          expect(
+            shape.y + (shape.reveal.height / 2 + outset) * sy,
+            `${context}: reveal bottom`,
+          ).toBeLessThanOrEqual(maxY);
+        }
+        return;
+      }
+
+      if (shape.shape === "rectangle") {
+        if (shape.blend === "add" && shape.dash && shape.shadow) {
+          const lw = shape.lineWidth ?? 1;
+          const halfStrip = Math.max(0.5, lw * 0.5 + shape.shadow.blur * 1.25);
+          if (shape.clip) {
+            expect(
+              shape.clip.x,
+              `${context}: running light clip left`,
+            ).toBeGreaterThanOrEqual(minX);
+            expect(
+              shape.clip.x + shape.clip.width,
+              `${context}: running light clip right`,
+            ).toBeLessThanOrEqual(maxX);
+            expect(
+              shape.clip.y,
+              `${context}: running light clip top`,
+            ).toBeGreaterThanOrEqual(minY);
+            expect(
+              shape.clip.y + shape.clip.height,
+              `${context}: running light clip bottom`,
+            ).toBeLessThanOrEqual(maxY);
+          } else {
+            expect(
+              shape.x - halfStrip,
+              `${context}: running light outer left`,
+            ).toBeGreaterThanOrEqual(minX);
+            expect(
+              shape.x + shape.width + halfStrip,
+              `${context}: running light outer right`,
+            ).toBeLessThanOrEqual(maxX);
+            expect(
+              shape.y - halfStrip,
+              `${context}: running light outer top`,
+            ).toBeGreaterThanOrEqual(minY);
+            expect(
+              shape.y + shape.height + halfStrip,
+              `${context}: running light outer bottom`,
+            ).toBeLessThanOrEqual(maxY);
+          }
+          expect(
+            shape.x - lw * 0.5,
+            `${context}: running light core left`,
+          ).toBeGreaterThanOrEqual(minX);
+          expect(
+            shape.x + shape.width + lw * 0.5,
+            `${context}: running light core right`,
+          ).toBeLessThanOrEqual(maxX);
+          expect(
+            shape.y - lw * 0.5,
+            `${context}: running light core top`,
+          ).toBeGreaterThanOrEqual(minY);
+          expect(
+            shape.y + shape.height + lw * 0.5,
+            `${context}: running light core bottom`,
+          ).toBeLessThanOrEqual(maxY);
+          return;
+        }
+        const halfLw =
+          shape.line !== undefined ? (shape.lineWidth ?? 1) * 0.5 : 0;
+        expect(
+          shape.x - halfLw,
+          `${context}: rect left`,
+        ).toBeGreaterThanOrEqual(minX);
+        expect(
+          shape.x + shape.width + halfLw,
+          `${context}: rect right`,
+        ).toBeLessThanOrEqual(maxX);
+        expect(shape.y - halfLw, `${context}: rect top`).toBeGreaterThanOrEqual(
+          minY,
+        );
+        expect(
+          shape.y + shape.height + halfLw,
+          `${context}: rect bottom`,
+        ).toBeLessThanOrEqual(maxY);
+      }
+    };
+
+    for (const kind of ["plain", "gilded", "corners"] as const) {
+      it(`${kind} stays inside its cell with >= 1% free on every side at every 16 ms step of arrival, pulse, light, and leaving`, () => {
+        for (const cell of testCells) {
+          // Arrival (0..560 ms) and settled pulse / running light / sheen (560..2160 ms).
+          for (let t = 16; t <= boxRules.arrivalMs + 1600; t += 16) {
+            const shapes = boxShapes({
+              kind,
+              color: defaultBoxColor,
+              cell,
+              reel: 0,
+              now: t,
+              startedAt: 0,
+              winStart: 0,
+              strength: 1,
+              sizeFactor: 1,
+              out: 1,
+              lineDim: 1,
+            });
+            for (const s of shapes) {
+              assertShapeInside(s, cell, `${kind} ${cell.label} t=${t}`);
+            }
+          }
+          // Leaving (700 ms).
+          for (let t = 0; t < boxRules.leaveMs; t += 16) {
+            const u = t / boxRules.leaveMs;
+            const out = 1 - u * u * (3 - 2 * u);
+            const shapes = boxShapes({
+              kind,
+              color: defaultBoxColor,
+              cell,
+              reel: 0,
+              now: boxRules.arrivalMs + t,
+              startedAt: 0,
+              winStart: 0,
+              strength: 1,
+              sizeFactor: 1,
+              out,
+              lineDim: 1,
+            });
+            for (const s of shapes) {
+              assertShapeInside(s, cell, `${kind} ${cell.label} leave=${t}`);
+            }
+          }
+        }
+      });
+    }
+  });
+
+  describe("soft clear shortening on early spin", () => {
+    it.each([100, 350, 550])(
+      "shortens an active soft leave at %i ms so sheet, boxes, and glow fade within 300 ms with <= 1/6 step per 16 ms",
+      async (startAtMs) => {
+        const glowRef = { scene: "table", element: "reels" };
+        const { model, running, clock, stage, shapes } = open({
+          time: 600,
+          maxTime: 1200,
+          mediumLimit: 3,
+          bigLimit: 8,
+          kind: "gilded",
+          references: { cells, glow: glowRef, sound: chime },
+        });
+        const glowEl = stage.system.element(glowRef);
+        const glowShapes = () => {
+          const [first] = stage.attached(glowEl);
+          return first && "shapes" in first ? first.shapes : [];
+        };
+        model.write("settled.winMultiple", {
+          numerator: "8",
+          denominator: "1",
+        });
+        model.write("settled.celebrates", true);
+
+        const done = running.call("mark", { positions: [[0, 0]] });
+        clock.advance(608);
+        await done;
+        await running.call("hold");
+        clock.advance(16);
+
+        const readLevels = () => {
+          const list = shapes();
+          const sheet =
+            list.find((s) => s.shape === "rectangle" && s.fill === "#000000")
+              ?.opacity ?? 0;
+          const box = list.find((s) => s.shape === "stamp")?.opacity ?? 0;
+          const glow = glowShapes()[0]?.opacity ?? 0;
+          return { sheet, box, glow };
+        };
+
+        const full = readLevels();
+        // Round completes: normal 700 ms soft leave starts.
+        await running.call("clear", { soft: true });
+        for (let t = 0; t < startAtMs; t += 16) clock.advance(16);
+
+        const before = readLevels();
+        expect(before.sheet).toBeGreaterThan(0);
+        expect(before.box).toBeGreaterThan(0);
+        expect(before.glow).toBeGreaterThan(0);
+
+        // Early spin shortens the leave to at most 300 ms without jumping.
+        await running.call("clear", { soft: true, maxMs: 300 });
+        const rightAfter = readLevels();
+        expect(rightAfter.sheet).toBeCloseTo(before.sheet, 5);
+        expect(rightAfter.box).toBeCloseTo(before.box, 5);
+        expect(rightAfter.glow).toBeCloseTo(before.glow, 5);
+
+        let prev = rightAfter;
+        const maxElapsed = Math.min(300, boxRules.leaveMs - startAtMs) + 32;
+        for (let t = 16; t <= maxElapsed; t += 16) {
+          clock.advance(16);
+          const now = readLevels();
+          expect(now.sheet).toBeLessThanOrEqual(prev.sheet + 1e-6);
+          expect(now.box).toBeLessThanOrEqual(prev.box + 1e-6);
+          expect(now.glow).toBeLessThanOrEqual(prev.glow + 1e-6);
+          expect(prev.sheet - now.sheet).toBeLessThanOrEqual(
+            full.sheet / 6 + 1e-4,
+          );
+          expect(prev.box - now.box).toBeLessThanOrEqual(full.box / 6 + 1e-4);
+          expect(prev.glow - now.glow).toBeLessThanOrEqual(
+            full.glow / 6 + 1e-4,
+          );
+          prev = now;
+        }
+        expect(prev).toEqual({ sheet: 0, box: 0, glow: 0 });
+        expect(shapes()).toEqual([]);
+        expect(glowShapes()).toEqual([]);
+      },
+    );
+
+    it("hard clear and snap still end a leaving win in one frame", async () => {
+      const { model, running, clock, shapes } = open({
+        time: 600,
+        kind: "gilded",
+      });
+      model.write("settled.winMultiple", { numerator: "8", denominator: "1" });
+      model.write("settled.celebrates", true);
+      const done = running.call("mark", { positions: [[0, 0]] });
+      clock.advance(608);
+      await done;
+      await running.call("clear", { soft: true });
+      clock.advance(100);
+      expect(shapes().length).toBeGreaterThan(0);
+
+      await running.call("clear");
+      expect(shapes()).toEqual([]);
+
+      const done2 = running.call("mark", { positions: [[0, 0]] });
+      clock.advance(608);
+      await done2;
+      await running.call("clear", { soft: true });
+      clock.advance(100);
+      expect(shapes().length).toBeGreaterThan(0);
+      running.snap();
+      expect(shapes()).toEqual([]);
+    });
+  });
+
+  describe("symbols win style", () => {
+    const rootRef = { scene: "table", element: "reels" };
+
+    it("dims to 0.56 in 320 ms for all celebrated sizes, scales non-winners to 0.95, staggers winners by 85 ms over 260 ms, and draws no boxes", async () => {
+      const { model, running, clock, stage, shapes } = open({
+        time: 600,
+        maxTime: 1200,
+        mediumLimit: 3,
+        bigLimit: 8,
+        strength: 1,
+        style: "symbols",
+        kind: "gilded",
+        references: { root: rootRef, cells, glow: rootRef, sound: chime },
+      });
+      const readSymbolWin = () =>
+        stage.snapshot().scenes["table"]?.elements["reels"]?.symbolWin;
+      const glowShapes = () => {
+        const [first] = stage.attached(stage.system.element(rootRef));
+        return first && "shapes" in first ? first.shapes : [];
+      };
+
+      // Even a small win (2x bet, below mediumLimit=3) gets the full 0.56 dark sheet in symbols style.
+      model.write("settled.winMultiple", { numerator: "2", denominator: "1" });
+      model.write("settled.celebrates", true);
+
+      const done = running.call("mark", {
+        positions: [
+          [0, 0],
+          [1, 0],
+          [2, 0],
+        ],
+      });
+      // Immediately at t=0: no boxes, no reel-board glow.
+      expect(shapes()).toEqual([]);
+      expect(glowShapes()).toEqual([]);
+
+      // At 80 ms: cell 0 is lighting up, cell 1 has not started (starts at 85 ms), cell 2 has not started (170 ms).
+      clock.advance(80);
+      const at80 = readSymbolWin();
+      expect(at80).toBeDefined();
+      expect(at80!.sheetOpacity).toBeGreaterThan(0);
+      expect(at80!.sheetOpacity).toBeLessThan(0.56);
+      expect(at80!.nonWinnerScale).toBeLessThan(1);
+      expect(at80!.nonWinnerScale).toBeGreaterThan(0.95);
+      expect(at80!.winners[0]!.glowOpacity).toBeGreaterThan(0);
+      expect(at80!.winners[1]!.glowOpacity).toBe(0);
+      expect(at80!.winners[2]!.glowOpacity).toBe(0);
+
+      // At 160 ms: cell 0 brighter, cell 1 lighting up, cell 2 still 0.
+      clock.advance(80);
+      const at160 = readSymbolWin()!;
+      expect(at160.winners[1]!.glowOpacity).toBeGreaterThan(0);
+      expect(at160.winners[2]!.glowOpacity).toBe(0);
+
+      // At 320 ms: dark sheet reaches 0.56 and non-winners reach 0.95.
+      clock.advance(160);
+      const at320 = readSymbolWin()!;
+      expect(at320.sheetOpacity).toBeCloseTo(0.56, 4);
+      expect(at320.nonWinnerScale).toBeCloseTo(0.95, 4);
+      expect(at320.winners[0]!.brightness).toBeCloseTo(1, 4);
+      expect(at320.winners[2]!.glowOpacity).toBeGreaterThan(0);
+
+      // By 448 ms (> 170 + 260 = 430 ms): all three winners are fully lit.
+      clock.advance(128);
+      const at448 = readSymbolWin()!;
+      expect(at448.winners.every((w) => w.brightness >= 0.999)).toBe(true);
+      expect(shapes()).toEqual([]);
+      expect(glowShapes()).toEqual([]);
+
+      clock.advance(200);
+      await done;
+      await running.call("hold");
+      expect(readSymbolWin()!.sheetOpacity).toBeCloseTo(0.56, 4);
+    });
+
+    it("keeps all winning cells above the sheet in multi-line wins with earlier lines dimmed softly", async () => {
+      const { model, running, clock, stage } = open({
+        time: 600,
+        maxTime: 1200,
+        style: "symbols",
+        references: { root: rootRef, cells, sound: chime },
+      });
+      const readSymbolWin = () =>
+        stage.snapshot().scenes["table"]?.elements["reels"]?.symbolWin;
+      model.write("settled.winMultiple", { numerator: "4", denominator: "1" });
+      model.write("settled.celebrates", true);
+
+      const m1 = running.call("mark", {
+        positions: [
+          [0, 0],
+          [1, 0],
+          [2, 0],
+        ],
+      });
+      clock.advance(608);
+      await m1;
+
+      const m2 = running.call("mark", {
+        positions: [
+          [0, 1],
+          [1, 1],
+          [2, 1],
+        ],
+      });
+      // Advance 400 ms so line 2 is lit and line 1 has dimmed softly.
+      clock.advance(400);
+      const mid = readSymbolWin()!;
+      expect(mid.winners).toHaveLength(6);
+      const line1 = mid.winners.filter((w) => w.row === 0);
+      const line2 = mid.winners.filter((w) => w.row === 1);
+      // Earlier line stays above the dark sheet (brighter than 1 - 0.56 = 0.44) but dimmed below line 2.
+      for (const w of line1) {
+        expect(w.brightness).toBeGreaterThan(0.65);
+        expect(w.brightness).toBeLessThan(0.85);
+      }
+      for (const w of line2) {
+        expect(w.brightness).toBeGreaterThan(0.95);
+      }
+      clock.advance(256);
+      await m2;
+
+      await running.call("hold");
+      clock.advance(200);
+      const held = readSymbolWin()!;
+      expect(held.winners).toHaveLength(6);
+      expect(held.winners.every((w) => w.brightness >= 0.999)).toBe(true);
+    });
+
+    it("keeps sheet and steady glow without pulse or size change at strength 0 and reducedMotion", async () => {
+      for (const mode of ["strength0", "reducedMotion"] as const) {
+        const { model, running, clock, stage } = open({
+          time: 600,
+          strength: mode === "strength0" ? 0 : 1,
+          style: "symbols",
+          references: { root: rootRef, cells, sound: chime },
+        });
+        if (mode === "reducedMotion") stage.setReducedMotion(true);
+        const readSymbolWin = () =>
+          stage.snapshot().scenes["table"]?.elements["reels"]?.symbolWin;
+        model.write("settled.winMultiple", {
+          numerator: "8",
+          denominator: "1",
+        });
+        model.write("settled.celebrates", true);
+
+        const done = running.call("mark", { positions: [[0, 0]] });
+        clock.advance(608);
+        await done;
+        await running.call("hold");
+        clock.advance(200);
+        const steady1 = readSymbolWin()!;
+        expect(steady1.sheetOpacity).toBeCloseTo(0.56, 4);
+        expect(steady1.nonWinnerScale).toBe(1);
+        expect(steady1.winners[0]!.scale).toBeUndefined();
+        expect(steady1.winners[0]!.glowOpacity).toBeGreaterThan(0.8);
+
+        // Glow stays completely steady (no pulse) and clock has no idle animation timers left.
+        clock.advance(300);
+        const steady2 = readSymbolWin()!;
+        expect(steady2.winners[0]!.glowOpacity).toBeCloseTo(
+          steady1.winners[0]!.glowOpacity,
+          6,
+        );
+        expect(clock.waiting()).toBe(0);
+      }
+    });
+
+    it("uses only plain boxes (no sheet, glow, or scale) for quiet <= bet returns and clears on loss", async () => {
+      const { model, running, clock, stage, shapes } = open({
+        time: 600,
+        style: "symbols",
+        references: { root: rootRef, cells, sound: chime },
+      });
+      const readSymbolWin = () =>
+        stage.snapshot().scenes["table"]?.elements["reels"]?.symbolWin;
+
+      // Quiet return (<= bet): settled.celebrates === false
+      model.write("settled.winMultiple", { numerator: "1", denominator: "1" });
+      model.write("settled.celebrates", false);
+      const done = running.call("mark", { positions: [[0, 0]] });
+      clock.advance(200);
+      expect(readSymbolWin()).toBeUndefined();
+      expect(shapes()).toHaveLength(1);
+      expect(shapes()[0]!.shape).toBe("rectangle");
+      clock.advance(500);
+      await done;
+
+      // Loss (0): nothing at all.
+      model.write("settled.winMultiple", { numerator: "0", denominator: "1" });
+      await running.call("mark", { positions: [[0, 0]] });
+      expect(readSymbolWin()).toBeUndefined();
+      expect(shapes()).toEqual([]);
+    });
+
+    it("shortens soft leave within 300 ms with trackRoll enabled for early spin and clears on snap", async () => {
+      const { model, running, clock, stage } = open({
+        time: 600,
+        style: "symbols",
+        references: { root: rootRef, cells, sound: chime },
+      });
+      const readSymbolWin = () =>
+        stage.snapshot().scenes["table"]?.elements["reels"]?.symbolWin;
+      model.write("settled.winMultiple", { numerator: "8", denominator: "1" });
+      model.write("settled.celebrates", true);
+
+      const done = running.call("mark", {
+        positions: [
+          [0, 0],
+          [1, 0],
+          [2, 0],
+        ],
+      });
+      clock.advance(608);
+      await done;
+      await running.call("hold");
+      await running.call("clear", { soft: true });
+      clock.advance(96);
+
+      const before = readSymbolWin()!;
+      expect(before.trackRoll).toBe(true);
+      expect(before.sheetOpacity).toBeGreaterThan(0.4);
+
+      await running.call("clear", { soft: true, maxMs: 300 });
+      let prevSheet = readSymbolWin()!.sheetOpacity;
+      expect(prevSheet).toBeCloseTo(before.sheetOpacity, 5);
+      for (let t = 16; t <= 320; t += 16) {
+        clock.advance(16);
+        const cur = readSymbolWin()?.sheetOpacity ?? 0;
+        expect(cur).toBeLessThanOrEqual(prevSheet + 1e-6);
+        expect(prevSheet - cur).toBeLessThanOrEqual(0.56 / 6 + 1e-4);
+        prevSheet = cur;
+      }
+      expect(readSymbolWin()).toBeUndefined();
+
+      // Snap mid-mark clears symbols win in one step.
+      void running.call("mark", { positions: [[0, 0]] });
+      clock.advance(320);
+      expect(readSymbolWin()).toBeDefined();
+      running.snap();
+      expect(readSymbolWin()).toBeUndefined();
+    });
+
+    it("prepares symbol glows on startup only for symbols style, never for boxes", () => {
+      const boxesRun = open({
+        time: 600,
+        style: "boxes",
+        references: { root: rootRef, cells, sound: chime },
+      });
+      expect(
+        boxesRun.stage.snapshot().scenes["table"]?.elements["reels"]
+          ?.symbolGlowsPrepared,
+      ).toBeUndefined();
+
+      const symbolsRun = open({
+        time: 600,
+        style: "symbols",
+        references: { root: rootRef, cells, sound: chime },
+      });
+      expect(
+        symbolsRun.stage.snapshot().scenes["table"]?.elements["reels"]
+          ?.symbolGlowsPrepared,
+      ).toBe(true);
+    });
   });
 });
