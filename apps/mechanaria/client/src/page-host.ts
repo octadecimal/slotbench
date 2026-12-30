@@ -282,6 +282,7 @@ export async function openPageGame(
         done?.();
       }
       syncBorderLook();
+      chrome?.onStageDraw();
       roundsUi?.onStageDraw();
     };
 
@@ -330,6 +331,9 @@ export async function openPageGame(
         }),
         ...((Boolean(activeLoader) ||
           features.borders ||
+          features.fullscreen ||
+          features.credit ||
+          features.info ||
           hasStandaloneRounds) && {
           afterDraw: onAfterDraw,
         }),
@@ -378,6 +382,7 @@ export async function openPageGame(
       cleanups.push(() => borders?.stop());
       syncBorderLook();
     }
+    const { backgroundRef, protectedRefs } = collectProtectedRefs(files);
     if (
       features.fullscreen ||
       features.credit ||
@@ -395,9 +400,14 @@ export async function openPageGame(
         fullscreen: features.fullscreen,
         credit: features.credit,
         ...(effectiveInfo !== undefined && { info: effectiveInfo }),
+        fallbackTitle: game.title,
         ...(features.info !== undefined &&
           hasStandaloneRounds && { chosenRoundNote: CHOSEN_ROUND_NOTE }),
         initiallyHidden: Boolean(loader),
+        stage: systems.stage,
+        ...(backgroundRef !== undefined && { backgroundRef }),
+        protectedRefs,
+        onLayout: () => roundsUi?.layout(),
       });
       cleanups.push(() => chrome?.stop());
     }
@@ -489,7 +499,6 @@ export async function openPageGame(
 
     if (hasStandaloneRounds) {
       const { startPageRounds } = await import("./page-rounds.ts");
-      const { backgroundRef, protectedRefs } = collectProtectedRefs(files);
       const activeChrome = chrome;
       roundsUi = startPageRounds({
         page,

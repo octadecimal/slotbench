@@ -429,6 +429,7 @@ test.describe("page around a game", () => {
                   ".sb-credit",
                 ];
                 const gameIds = [
+                  "game-logo",
                   "reel-cells",
                   "spin-button",
                   "bet-minus",
@@ -509,6 +510,199 @@ test.describe("page around a game", () => {
             outOfSafe: [],
           });
       }
+
+      expect(watcher.problems).toEqual([]);
+    } finally {
+      watcher.stop();
+    }
+  });
+
+  test("corner controls never overlap logo, reels, buttons, readouts, or each other across sizes and 0/24/47/59 px insets", async ({
+    page,
+  }) => {
+    const watcher = watchErrors(page);
+    try {
+      await startBackend(sampleWithPage, "loss");
+      const url = await startClient(sampleWithPage, "s6-page");
+      await page.setViewportSize({ width: 480, height: 270 });
+      await page.goto(url);
+      await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled({
+        timeout: 10_000,
+      });
+      await expect(page.locator(".sl")).toHaveCount(0);
+      await exposeGame(page);
+
+      const sizes = [
+        [360, 640],
+        [390, 844],
+        [892, 412],
+        [1280, 720],
+        [1920, 1080],
+        [480, 270],
+        [270, 480],
+        [320, 568],
+        [568, 320],
+        [768, 1024],
+        [1024, 768],
+      ] as const;
+
+      type Insets = { top: number; right: number; bottom: number; left: number };
+      const insetCases = (w: number, h: number): readonly Insets[] => {
+        const list: Insets[] = [{ top: 0, right: 0, bottom: 0, left: 0 }];
+        for (const px of [24, 47, 59]) {
+          list.push(
+            { top: px, right: 0, bottom: 0, left: 0 },
+            { top: 0, right: px, bottom: 0, left: 0 },
+            { top: 0, right: 0, bottom: px, left: 0 },
+            { top: 0, right: 0, bottom: 0, left: px },
+          );
+        }
+        if (w > h) {
+          list.push({ top: 0, right: 59, bottom: 21, left: 59 });
+        } else {
+          list.push({ top: 59, right: 0, bottom: 34, left: 0 });
+        }
+        return list;
+      };
+
+      for (const [w, h] of sizes) {
+        await page.setViewportSize({ width: w, height: h });
+        await page.waitForFunction(
+          ([vw, vh]) => window.innerWidth === vw && window.innerHeight === vh,
+          [w, h] as const,
+        );
+        for (const insets of insetCases(w, h)) {
+          await page.evaluate((ins) => {
+            const root = document.documentElement.style;
+            root.setProperty("--ds-safe-top", `${ins.top}px`);
+            root.setProperty("--ds-safe-right", `${ins.right}px`);
+            root.setProperty("--ds-safe-bottom", `${ins.bottom}px`);
+            root.setProperty("--ds-safe-left", `${ins.left}px`);
+          }, insets);
+
+          await expect
+            .poll(
+              () =>
+                page.evaluate((ins) => {
+                  const vw = window.innerWidth;
+                  const vh = window.innerHeight;
+                  const gameIds = [
+                    "game-logo",
+                    "reel-cells",
+                    "spin-button",
+                    "bet-minus",
+                    "bet-plus",
+                    "balance-readout",
+                    "bet-readout",
+                    "win-readout",
+                  ];
+                  const gameBoxes = gameIds
+                    .map((id) => {
+                      const corners = window.__pageTestGame?.corners({
+                        scene: "pocket-table",
+                        element: id,
+                      });
+                      if (!corners) return undefined;
+                      const xs = corners.map((p) => p.x);
+                      const ys = corners.map((p) => p.y);
+                      return {
+                        id,
+                        left: Math.min(...xs),
+                        top: Math.min(...ys),
+                        right: Math.max(...xs),
+                        bottom: Math.max(...ys),
+                      };
+                    })
+                    .filter((b): b is NonNullable<typeof b> => b !== undefined);
+
+                  const cornerSelectors = [
+                    "#ds-fs",
+                    "#ds-info-btn",
+                    ".sb-credit",
+                  ];
+                  const onScreen: {
+                    id: string;
+                    left: number;
+                    top: number;
+                    right: number;
+                    bottom: number;
+                  }[] = [];
+                  const outOfSafe: string[] = [];
+                  for (const sel of cornerSelectors) {
+                    const el = document.querySelector<HTMLElement>(sel);
+                    if (!el || el.closest("#ds-info-pop")) continue;
+                    const r = el.getBoundingClientRect();
+                    if (r.top < ins.top - 1)
+                      outOfSafe.push(`${sel} top ${r.top.toFixed(1)} < ${ins.top}`);
+                    if (r.left < ins.left - 1)
+                      outOfSafe.push(`${sel} left ${r.left.toFixed(1)} < ${ins.left}`);
+                    if (r.right > vw - ins.right + 1)
+                      outOfSafe.push(
+                        `${sel} right ${r.right.toFixed(1)} > ${vw - ins.right}`,
+                      );
+                    if (r.bottom > vh - ins.bottom + 1)
+                      outOfSafe.push(
+                        `${sel} bottom ${r.bottom.toFixed(1)} > ${vh - ins.bottom}`,
+                      );
+                    onScreen.push({
+                      id: sel,
+                      left: r.left,
+                      top: r.top,
+                      right: r.right,
+                      bottom: r.bottom,
+                    });
+                  }
+
+                  const overlaps: string[] = [];
+                  for (let i = 0; i < onScreen.length; i += 1) {
+                    const a = onScreen[i]!;
+                    for (const g of gameBoxes) {
+                      if (
+                        a.left < g.right &&
+                        a.right > g.left &&
+                        a.top < g.bottom &&
+                        a.bottom > g.top
+                      ) {
+                        overlaps.push(`${a.id} overlaps ${g.id}`);
+                      }
+                    }
+                    for (let j = i + 1; j < onScreen.length; j += 1) {
+                      const b = onScreen[j]!;
+                      if (
+                        a.left < b.right &&
+                        a.right > b.left &&
+                        a.top < b.bottom &&
+                        a.bottom > b.top
+                      ) {
+                        overlaps.push(`${a.id} overlaps ${b.id}`);
+                      }
+                    }
+                  }
+                  return { outOfSafe, overlaps };
+                }, insets),
+              {
+                message: `${w}x${h} insets=${JSON.stringify(insets)}`,
+              },
+            )
+            .toEqual({ outOfSafe: [], overlaps: [] });
+        }
+      }
+
+      // Verify any stowed credit/fullscreen remains reachable inside the open info window.
+      await page.setViewportSize({ width: 270, height: 480 });
+      await page.evaluate(() => {
+        const root = document.documentElement.style;
+        root.setProperty("--ds-safe-top", "59px");
+        root.setProperty("--ds-safe-right", "0px");
+        root.setProperty("--ds-safe-bottom", "34px");
+        root.setProperty("--ds-safe-left", "0px");
+      });
+      await page.locator("#ds-info-btn").click();
+      await expect(page.locator("#ds-info-pop.ds-open")).toBeVisible();
+      await expect(page.locator(".sb-credit")).toBeVisible();
+      await expect(page.locator("#ds-fs")).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(page.locator("#ds-info-pop")).toBeHidden();
 
       expect(watcher.problems).toEqual([]);
     } finally {
