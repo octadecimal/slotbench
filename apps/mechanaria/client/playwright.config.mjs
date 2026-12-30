@@ -13,7 +13,11 @@ const withServer = [
   "**/symbol-motion.test.ts",
 ];
 // Each of these starts a page and a server of its own, on per-worker ports.
-const folderTests = ["**/folder-play.test.ts", "**/special-win.test.ts"];
+const folderTests = [
+  "**/folder-play.test.ts",
+  "**/special-win.test.ts",
+  "**/page-icon.test.ts",
+];
 const winTests = ["**/win-sizes.test.ts"];
 const boxTests = ["**/win-boxes.test.ts"];
 // The same file has the tests that skip a win. They are a group of their own, so that both stay short in CI.
