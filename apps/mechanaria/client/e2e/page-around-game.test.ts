@@ -8,6 +8,7 @@ import { createServer as vite, type ViteDevServer } from "vite";
 import type { openGame } from "../src/open-game.ts";
 import { copyGame } from "./game-folder.ts";
 import { createServer, freePort } from "./server.ts";
+import { drawLess, holdTime, startRound } from "./time.ts";
 
 declare global {
   interface Window {
@@ -40,6 +41,7 @@ let workerTemp: string;
 let serverPort: string;
 let server: ReturnType<typeof createServer> | undefined;
 let sampleWithPage: string;
+let sampleSymbolsPage: string;
 let pocketWithoutPage: string;
 const devServers = new Map<string, ViteDevServer>();
 
@@ -154,6 +156,25 @@ test.describe("page around a game", () => {
     serverPort = String(await freePort());
     sampleWithPage = await copyGame(workerTemp, "sample-six");
     await copyFile(sampleSixPageJson, join(sampleWithPage, "page.json"));
+    sampleSymbolsPage = await copyGame(
+      await mkdtemp(join(workerTemp, "symbols-")),
+      "sample-six",
+    );
+    await copyFile(sampleSixPageJson, join(sampleSymbolsPage, "page.json"));
+    const symbolsGamePath = join(sampleSymbolsPage, "game.json");
+    const symbolsGame = JSON.parse(await readFile(symbolsGamePath, "utf8")) as {
+      frontend: {
+        children: {
+          winPresentation: { settings: Record<string, unknown> };
+        };
+      };
+    };
+    symbolsGame.frontend.children.winPresentation.settings["highlight.style"] =
+      "symbols";
+    symbolsGame.frontend.children.winPresentation.settings[
+      "highlight.strength"
+    ] = 1;
+    await writeFile(symbolsGamePath, JSON.stringify(symbolsGame, null, 2));
     pocketWithoutPage = await copyGame(workerTemp, "pocket-lines");
   });
 
@@ -1844,4 +1865,174 @@ test.describe("page around a game", () => {
       "chrome and borders must stay removed after stop() right after resize",
     ).toBe(0);
   });
+
+  for (const layout of [
+    { name: "landscape", viewport: { width: 760, height: 360 } },
+    { name: "portrait", viewport: { width: 390, height: 844 } },
+  ] as const) {
+    test(`wins.style symbols keeps the page intact, dims only the reels, handles early spin, and stays clean on loss in ${layout.name}`, async ({
+      page,
+    }) => {
+      const watcher = watchErrors(page);
+      try {
+        await startBackend(sampleSymbolsPage, "small-win,big-win,loss");
+        const url = await startClient(sampleSymbolsPage, "s6-symbols-page");
+        await page.setViewportSize(layout.viewport);
+        await page.clock.install();
+        await page.goto(url);
+        await expect(page.locator(".sl")).toBeVisible();
+        await page.clock.runFor(4000);
+        await expect(page.locator(".sl")).toHaveCount(0);
+        const raise = page.getByRole("button", {
+          name: "Raise the bet",
+          exact: true,
+        });
+        await expect(raise).toBeEnabled();
+        await expect(page.locator("#ds-bg")).toBeVisible();
+        await expect(page.locator("#ds-fs")).toBeVisible();
+        await expect(page.locator("#ds-info-btn")).toBeVisible();
+        await expect(page.locator(".sb-credit")).toBeVisible();
+        await holdTime(page);
+        await drawLess(page);
+        await exposeGame(page);
+
+        const meanLuma = async (png: Buffer) => {
+          const { data, info } = await sharp(png)
+            .ensureAlpha()
+            .raw()
+            .toBuffer({ resolveWithObject: true });
+          let sum = 0;
+          for (let i = 0; i < data.length; i += 4) {
+            sum +=
+              0.299 * data[i]! + 0.587 * data[i + 1]! + 0.114 * data[i + 2]!;
+          }
+          return sum / (info.width * info.height);
+        };
+        const diffPixels = async (a: Buffer, b: Buffer) => {
+          const ra = await sharp(a).ensureAlpha().raw().toBuffer();
+          const rb = await sharp(b).ensureAlpha().raw().toBuffer();
+          let diff = 0;
+          for (let i = 0; i < Math.min(ra.length, rb.length); i += 4) {
+            if (
+              Math.abs(ra[i]! - rb[i]!) > 14 ||
+              Math.abs(ra[i + 1]! - rb[i + 1]!) > 14 ||
+              Math.abs(ra[i + 2]! - rb[i + 2]!) > 14
+            ) {
+              diff += 1;
+            }
+          }
+          return diff;
+        };
+
+        const openingClip = await page.evaluate(() => {
+          const c = window.__pageTestGame?.corners({
+            scene: "pocket-table",
+            element: "reel-cells",
+          });
+          if (!c) throw new Error("Missing reel-cells corners");
+          const xs = c.map((p) => p.x);
+          const ys = c.map((p) => p.y);
+          const x = Math.max(0, Math.floor(Math.min(...xs)));
+          const y = Math.max(0, Math.floor(Math.min(...ys)));
+          return {
+            x,
+            y,
+            width: Math.ceil(Math.max(...xs)) - x,
+            height: Math.ceil(Math.max(...ys)) - y,
+          };
+        });
+        // Sample the page border + corner chrome region strictly outside the reel opening.
+        const pageRegionClip =
+          layout.name === "landscape"
+            ? { x: 0, y: 0, width: 80, height: 360 }
+            : { x: 0, y: 0, width: 390, height: 80 };
+        const restPageRegion = await page.screenshot({ clip: pageRegionClip });
+        expect(
+          await meanLuma(restPageRegion),
+          `${layout.name} border/chrome region must be visible (not black)`,
+        ).toBeGreaterThan(10);
+
+        // 1. Win round: dark sheet dims the reel opening while keeping the page around it untouched.
+        await startRound(page);
+        await page.clock.runFor(1950);
+        const duringWinPage = await page.screenshot({ clip: pageRegionClip });
+        expect(
+          await diffPixels(restPageRegion, duringWinPage),
+          `${layout.name} dark sheet must not cover borders or chrome outside reels`,
+        ).toBe(0);
+        const duringWinOpenLuma = await meanLuma(
+          await page.screenshot({ clip: openingClip }),
+        );
+        for (let i = 0; i < 40; i += 1) {
+          if (await raise.isEnabled()) break;
+          await page.clock.runFor(150);
+        }
+        await expect(raise).toBeEnabled();
+        await page.clock.runFor(800);
+        const calmAfterWinOpenLuma = await meanLuma(
+          await page.screenshot({ clip: openingClip }),
+        );
+        expect(
+          calmAfterWinOpenLuma - duringWinOpenLuma,
+          `${layout.name} symbols-style win must dim the reel opening noticeably`,
+        ).toBeGreaterThan(15);
+
+        // 2. Big win interrupted by early spin -> starts the following loss cleanly.
+        await startRound(page);
+        await page.clock.runFor(1950);
+        const duringBigWinOpenLuma = await meanLuma(
+          await page.screenshot({ clip: openingClip }),
+        );
+        expect(
+          calmAfterWinOpenLuma - duringBigWinOpenLuma,
+          `${layout.name} big-win must dim the reel opening before early spin`,
+        ).toBeGreaterThan(15);
+        // Skip count-up, then start early spin (loss) while the win is still leaving.
+        await page.keyboard.press("Space");
+        await page.clock.runFor(50);
+        await expect(raise).toBeEnabled();
+        await startRound(page);
+        await expect(raise).toBeDisabled();
+
+        // 3. Loss round: advance past reels rest and settle -> nothing of a win shows, page intact.
+        for (let i = 0; i < 30; i += 1) {
+          if (await raise.isEnabled()) break;
+          await page.clock.runFor(100);
+        }
+        await expect(raise).toBeEnabled();
+        const lossSettledOpen = await page.screenshot({ clip: openingClip });
+        await page.clock.runFor(500);
+        const lossPostRestOpen = await page.screenshot({ clip: openingClip });
+        expect(
+          await diffPixels(lossSettledOpen, lossPostRestOpen),
+          `${layout.name} loss reel opening must stay still with no win presentation`,
+        ).toBe(0);
+        expect(
+          calmAfterWinOpenLuma - (await meanLuma(lossPostRestOpen)),
+          `${layout.name} loss must not draw a dark sheet over the reels`,
+        ).toBeLessThan(12);
+        expect(
+          await page.evaluate(() => ({
+            celebrates: window.__pageTestGame?.model.read("settled.celebrates"),
+            settledWin: window.__pageTestGame?.model.read("settled.win"),
+            shownWin: window.__pageTestGame?.model.read("shown.win"),
+          })),
+        ).toEqual({ celebrates: false, settledWin: "0", shownWin: "0" });
+
+        // Page borders and corner chrome stayed untouched through win, early spin, and loss.
+        const finalPageRegion = await page.screenshot({ clip: pageRegionClip });
+        expect(
+          await diffPixels(restPageRegion, finalPageRegion),
+          `${layout.name} borders and chrome must remain identical after win, early spin, and loss`,
+        ).toBe(0);
+        await expect(page.locator("#ds-bg")).toBeVisible();
+        await expect(page.locator("#ds-fs")).toBeVisible();
+        await expect(page.locator("#ds-info-btn")).toBeVisible();
+        await expect(page.locator(".sb-credit")).toBeVisible();
+        expect(watcher.problems).toEqual([]);
+      } finally {
+        watcher.stop();
+      }
+    });
+  }
 });
