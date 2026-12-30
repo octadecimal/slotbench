@@ -182,10 +182,10 @@ async function setSliderToValue(
   const slider = page.locator(selector);
   const box = await slider.boundingBox();
   if (!box) throw new Error(`Missing bounding box for ${selector}`);
-  const { min, max } = await slider.evaluate((el) => {
-    const input = el as HTMLInputElement;
-    return { min: Number(input.min), max: Number(input.max) };
-  });
+  const { min, max } = await slider.evaluate((el) => ({
+    min: Number(el.getAttribute("min")),
+    max: Number(el.getAttribute("max")),
+  }));
   const ratio = Math.max(0, Math.min(1, (targetValue - min) / (max - min)));
   const inset = Math.min(8, box.width * 0.1);
   const x = box.x + inset + ratio * Math.max(1, box.width - inset * 2);
@@ -473,7 +473,9 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
           document.documentElement.scrollWidth >
           document.documentElement.clientWidth,
       );
-      expect(overflow, `horizontal overflow at ${width}px`).toBe(false);
+      expect(overflow, `horizontal overflow at ${width.toString()}px`).toBe(
+        false,
+      );
 
       // All expected controls are visible
       for (const locator of [
@@ -513,18 +515,23 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
           fromSpan.bottom > untilSpan.top;
         return { ok: insideTrack && !overlap, insideTrack, overlap };
       });
-      expect(labelCheck.ok, `label check at ${width}px`).toBe(true);
+      expect(labelCheck.ok, `label check at ${width.toString()}px`).toBe(true);
 
       // Touch-action rules on phone
       if (width <= 760) {
-        const touchActions = await page.evaluate(() => ({
-          track: getComputedStyle(document.querySelector(".mov-strip .track")!)
-            .touchAction,
-          hd: getComputedStyle(document.querySelector(".mov-strip .hd.a")!)
-            .touchAction,
-          slider: getComputedStyle(document.querySelector("#s-strength")!)
-            .touchAction,
-        }));
+        const touchActions = await page.evaluate(() => {
+          const track = document.querySelector(".mov-strip .track");
+          const hd = document.querySelector(".mov-strip .hd.a");
+          const slider = document.querySelector("#s-strength");
+          if (!track || !hd || !slider) {
+            throw new Error("Missing strip/slider elements");
+          }
+          return {
+            track: getComputedStyle(track).touchAction,
+            hd: getComputedStyle(hd).touchAction,
+            slider: getComputedStyle(slider).touchAction,
+          };
+        });
         expect(touchActions.track).toBe("pan-y");
         expect(touchActions.hd).toBe("none");
         expect(touchActions.slider).toBe("none");
@@ -651,9 +658,7 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     );
 
     // 4. "What moves" button and scene marks are hidden, selection outline kept
-    await expect(
-      page.getByRole("button", { name: "What moves" }),
-    ).toBeHidden();
+    await expect(page.getByRole("button", { name: "What moves" })).toBeHidden();
     await expect(page.locator(".stage-hits")).toHaveClass(/nomarks/);
     await expect(page.locator(".stage-hits .hit.sel").first()).toBeVisible();
 
@@ -748,13 +753,13 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
       if (target === "a") {
         expect(
           afterA,
-          `a should move at offset ${offsetPx} (${startMs}..${endMs})`,
+          `a should move at offset ${offsetPx.toString()} (${startMs.toString()}..${endMs.toString()})`,
         ).not.toBe(beforeA);
         expect(afterB).toBe(beforeB);
       } else {
         expect(
           afterB,
-          `b should move at offset ${offsetPx} (${startMs}..${endMs})`,
+          `b should move at offset ${offsetPx.toString()} (${startMs.toString()}..${endMs.toString()})`,
         ).not.toBe(beforeB);
         expect(afterA).toBe(beforeA);
       }
@@ -850,7 +855,7 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
         });
         expect(
           check.ok,
-          `DOM loop labels at ${width}px (${startMs}..${endMs}): ${JSON.stringify(check)}`,
+          `DOM loop labels at ${width.toString()}px (${startMs.toString()}..${endMs.toString()}): ${JSON.stringify(check)}`,
         ).toBe(true);
       }
 
@@ -876,9 +881,9 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
           for (let e = s + 200; e <= durationMs; e += 100) {
             const aX = (s / durationMs) * trackW;
             const bX = (e / durationMs) * trackW;
-            let fL = 0;
-            let fT = 2;
-            let uL = 0;
+            let fL: number;
+            const fT = 2;
+            let uL: number;
             let uT = 2;
             if (bX - aX >= lineClear + fromW + labelGap + untilW + lineClear) {
               fL = aX + lineClear;
@@ -908,10 +913,10 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
             const fR = fL + fromW;
             const uR = uL + untilW;
             if (fL < 0 || fR > trackW || uL < 0 || uR > trackW) {
-              failures.push(`${s}..${e} out of bounds`);
+              failures.push(`${s.toString()}..${e.toString()} out of bounds`);
             }
             if (fT === uT && fL < uR + 1 && fR + 1 > uL) {
-              failures.push(`${s}..${e} labels overlap`);
+              failures.push(`${s.toString()}..${e.toString()} labels overlap`);
             }
             if (
               (fL < aX + 2 && fR > aX - 2) ||
@@ -919,13 +924,15 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
               (uL < aX + 2 && uR > aX - 2) ||
               (uL < bX + 2 && uR > bX - 2)
             ) {
-              failures.push(`${s}..${e} label crosses line`);
+              failures.push(
+                `${s.toString()}..${e.toString()} label crosses line`,
+              );
             }
           }
         }
         return failures;
       });
-      expect(sweepFailures, `0.1s sweep at ${width}px`).toEqual([]);
+      expect(sweepFailures, `0.1s sweep at ${width.toString()}px`).toEqual([]);
     }
   });
 });
