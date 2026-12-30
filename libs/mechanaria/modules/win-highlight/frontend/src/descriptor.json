@@ -38,6 +38,12 @@
       "min": 0,
       "max": 1
     },
+    "style": {
+      "type": "choice",
+      "title": "Win style",
+      "options": ["boxes", "symbols"],
+      "default": "boxes"
+    },
     "kind": {
       "type": "choice",
       "title": "Box style",

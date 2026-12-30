@@ -16,6 +16,7 @@ import {
   type SymbolClipResult,
   type SymbolClipHost,
   type SymbolNode,
+  type SymbolWinState,
   type TextLook,
   type TextNode,
   type TextRoom,
@@ -42,6 +43,7 @@ export interface SymbolImageLook {
 export interface SymbolLook {
   readonly symbol: SymbolImageLook;
   readonly shadow?: SymbolImageLook;
+  readonly glow?: SymbolImageLook;
 }
 
 interface CanvasPoint {
@@ -114,6 +116,9 @@ export class DrawnPart implements StagePart {
   readonly #changed: () => void;
   readonly #symbols: () => ReadonlyMap<string, SymbolLook>;
   readonly #symbolNodes = new Set<() => void>();
+  readonly #shownByRow = new Map<number, () => string | undefined>();
+  #symbolScale = 1;
+  #hiddenRows = new Set<number>();
   readonly #liftedSync = new Set<() => void>();
   readonly #shadowContainer: Container | undefined;
   readonly #reelOptions: DrawnReelOptions | undefined;
@@ -182,6 +187,26 @@ export class DrawnPart implements StagePart {
   }
   lookChanged() {
     for (const refresh of this.#symbolNodes) refresh();
+  }
+  shownAt(row: number): string | undefined {
+    return this.#shownByRow.get(row)?.();
+  }
+  setSymbolPresentation(scale: number, hiddenRows: ReadonlySet<number>) {
+    let same =
+      this.#symbolScale === scale && this.#hiddenRows.size === hiddenRows.size;
+    if (same) {
+      for (const r of hiddenRows) {
+        if (!this.#hiddenRows.has(r)) {
+          same = false;
+          break;
+        }
+      }
+    }
+    if (same) return;
+    this.#symbolScale = scale;
+    this.#hiddenRows = new Set(hiddenRows);
+    this.lookChanged();
+    this.#changed();
   }
 
   move(x: number, y: number) {
@@ -519,16 +544,17 @@ export class DrawnPart implements StagePart {
       });
     }
     const place = (sprite: Sprite, look: SymbolImageLook) => {
+      const s = this.#symbolScale;
       sprite.texture = look.texture;
       sprite.tint = look.tint;
       sprite.setFromMatrix(
         new Matrix(
-          look.matrix.a,
-          look.matrix.b,
-          look.matrix.c,
-          look.matrix.d,
-          center.x + look.matrix.tx,
-          center.y + look.matrix.ty,
+          look.matrix.a * s,
+          look.matrix.b * s,
+          look.matrix.c * s,
+          look.matrix.d * s,
+          center.x + look.matrix.tx * s,
+          center.y + look.matrix.ty * s,
         ),
       );
       sprite.visible = true;
@@ -540,10 +566,16 @@ export class DrawnPart implements StagePart {
       } else {
         const look = this.#symbols().get(shown)!;
         place(symbolSprite, look.symbol);
+        symbolSprite.renderable =
+          row === undefined || !this.#hiddenRows.has(row);
         if (look.shadow) place(shadowSprite, look.shadow);
         else shadowSprite.visible = false;
       }
     };
+    const readShown = () => shown;
+    if (row !== undefined && Number.isInteger(row) && row >= 0) {
+      this.#shownByRow.set(row, readShown);
+    }
     this.#symbolNodes.add(refresh);
     return {
       show: (id) => {
@@ -622,6 +654,9 @@ export class DrawnPart implements StagePart {
         if (isRemoved) return;
         isRemoved = true;
         this.#symbolNodes.delete(refresh);
+        if (row !== undefined && this.#shownByRow.get(row) === readShown) {
+          this.#shownByRow.delete(row);
+        }
         unregisterCell?.();
         if (slot) slot.destroy({ children: true });
         else if (homeSlot && cellContainer) {
@@ -700,6 +735,9 @@ export class DrawnElement extends DrawnPart implements StageElement {
   readonly #reels: readonly DrawnReel[];
   readonly #symbolHost: () => SymbolClipHost | undefined;
   readonly #part: ((name: string) => StagePart | undefined) | undefined;
+  readonly #setSymbolWin:
+    ((state: SymbolWinState | undefined) => void) | undefined;
+  readonly #onLookChanged: (() => void) | undefined;
 
   constructor(
     sceneId: string,
@@ -715,6 +753,10 @@ export class DrawnElement extends DrawnPart implements StageElement {
     part?: (name: string) => StagePart | undefined,
     layoutGrids: readonly ReelGrid[] = [grid],
     gpuHooks?: DrawnPartGpuHooks,
+    symbolWinHooks?: {
+      readonly setSymbolWin: (state: SymbolWinState | undefined) => void;
+      readonly onLookChanged: () => void;
+    },
   ) {
     super(
       container,
@@ -736,12 +778,17 @@ export class DrawnElement extends DrawnPart implements StageElement {
     this.#reels = reels;
     this.pickable = pickable;
     this.#part = part;
+    this.#setSymbolWin = symbolWinHooks?.setSymbolWin;
+    this.#onLookChanged = symbolWinHooks?.onLookChanged;
   }
   reel(column: number) {
     return reelOf(this.#id, this.#reels, column);
   }
   part(name: string) {
     return this.#part?.(name);
+  }
+  setSymbolWin(state: SymbolWinState | undefined) {
+    this.#setSymbolWin?.(state);
   }
   endSymbolClip(request: {
     readonly clip: string;
@@ -779,6 +826,7 @@ export class DrawnElement extends DrawnPart implements StageElement {
   override lookChanged() {
     super.lookChanged();
     for (const reel of this.#reels) reel.lookChanged();
+    this.#onLookChanged?.();
   }
 }
 

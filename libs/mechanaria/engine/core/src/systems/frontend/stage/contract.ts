@@ -36,6 +36,32 @@ export interface Pose {
   readonly visible: boolean;
 }
 
+/** One winning symbol shown above the reel-opening dark sheet in `symbols` win style. */
+export interface SymbolWinCell {
+  readonly reel: number;
+  readonly row: number;
+  /** Brightness multiplier `0..1` for the symbol above the sheet (`1` = full brightness). */
+  readonly brightness: number;
+  /** Opacity `0..1` for the soft pre-baked glow behind this symbol. */
+  readonly glowOpacity: number;
+  /** Scale factor around this cell's center (`1` when still or with reduced motion). */
+  readonly scale?: number;
+  /** Symbol id captured when leaving across a new spin so it travels with its strip. */
+  readonly symbol?: string;
+}
+
+/** Reel-opening symbol-win presentation state (dark sheet, promoted winners, and non-winner scale). */
+export interface SymbolWinState {
+  /** Dark sheet opacity `0..1` over the reel opening, behind winning symbols and the reel frame. */
+  readonly sheetOpacity: number;
+  /** Scale factor around each non-winning symbol's cell center (`1` when still or with reduced motion). */
+  readonly nonWinnerScale: number;
+  /** Winning cells standing above the dark sheet. */
+  readonly winners: readonly SymbolWinCell[];
+  /** When true, winners track reel strip travel during a new spin until the sheet fades out. */
+  readonly trackRoll?: boolean;
+}
+
 /**
  * An element of a scene, or one reel of its reel area. Every box and every place that
  * is given to it is in its own coordinates, so what is attached moves with it.
@@ -55,6 +81,8 @@ export interface StagePart {
   fade(opacity: number): void;
   /** Overrides the layout's visibility, through turns and snaps, until a trigger does. */
   show(visible: boolean): void;
+  /** Sets or clears symbol-win presentation inside a reel area (dark sheet + promoted winners). */
+  setSymbolWin?(state: SymbolWinState | undefined): void;
   /** In front of its art and of what was attached before. */
   attachText(look: TextLook): TextNode;
   attachDrawing(): DrawingNode;

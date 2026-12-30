@@ -13,6 +13,7 @@ import type {
   StagePart,
   SymbolClipResult,
   SymbolNode,
+  SymbolWinState,
   TextLook,
   TextNode,
 } from "./contract.ts";
@@ -41,6 +42,8 @@ export interface StandInScene {
     readonly rest?: readonly (readonly string[])[];
     readonly stripPadding?: ReelGrid["stripPadding"];
   };
+  /** Optional named descendant parts per element id (such as `"reel-area": { cells: "reel-cells" }`). */
+  readonly parts?: Readonly<Record<string, Readonly<Record<string, string>>>>;
 }
 
 /** A text node, a drawing node, or a symbol node, as it is now. */
@@ -69,6 +72,7 @@ export interface PartSnapshot {
 /** Snapshot of one scene element, including its reels when it is a reel area. */
 export interface ElementSnapshot extends PartSnapshot {
   readonly reels: readonly PartSnapshot[];
+  readonly symbolWin?: SymbolWinState;
 }
 
 /** Snapshot of one scene on the stand-in stage. */
@@ -117,17 +121,30 @@ export function createStandInStage(
     Map<string, { readonly column: number; readonly row: number }>
   >();
   const built = new Map(
-    Object.entries(scenes).map(([id, { elements, reels, size }]) => {
+    Object.entries(scenes).map(([id, { elements, reels, size, parts }]) => {
       const bounds = size ?? sceneBounds(elements);
-      return [
-        id,
-        new Map(
-          Object.entries(elements).map(([name, element]) => [
+      const sceneMap = new Map<string, RecordedElement>();
+      for (const [name, element] of Object.entries(elements)) {
+        const namedParts = parts?.[name];
+        sceneMap.set(
+          name,
+          new RecordedElement(
+            id,
             name,
-            new RecordedElement(id, name, element, reels, bounds, host),
-          ]),
-        ),
-      ];
+            element,
+            reels,
+            bounds,
+            host,
+            namedParts
+              ? (partName) => {
+                  const target = namedParts[partName];
+                  return target ? sceneMap.get(target) : undefined;
+                }
+              : undefined,
+          ),
+        );
+      }
+      return [id, sceneMap] as const;
     }),
   );
   const turns = Object.entries(scenes).flatMap(
@@ -581,6 +598,8 @@ class RecordedElement extends RecordedPart implements StageElement {
   readonly #name: string;
   readonly #reels: readonly RecordedReel[];
   readonly #symbolHost: () => SymbolClipHost | undefined;
+  readonly #part: ((name: string) => StagePart | undefined) | undefined;
+  #symbolWin: SymbolWinState | undefined;
 
   constructor(
     sceneId: string,
@@ -589,12 +608,14 @@ class RecordedElement extends RecordedPart implements StageElement {
     reels: StandInScene["reels"],
     bounds: Box,
     symbolHost: () => SymbolClipHost | undefined,
+    part?: (name: string) => StagePart | undefined,
   ) {
     const { rest, grid, visible, scene } = measure(element, reels, bounds);
     super(rest, visible, grid.symbols, scene, sceneId, undefined, symbolHost);
     this.#sceneId = sceneId;
     this.#name = name;
     this.#symbolHost = symbolHost;
+    this.#part = part;
     this.grid = grid;
     this.#reels =
       reels?.element === name
@@ -611,6 +632,17 @@ class RecordedElement extends RecordedPart implements StageElement {
               ),
           )
         : [];
+  }
+  part(name: string) {
+    return this.#part?.(name);
+  }
+  setSymbolWin(state: SymbolWinState | undefined) {
+    this.#symbolWin = state
+      ? {
+          ...state,
+          winners: state.winners.map((w) => ({ ...w })),
+        }
+      : undefined;
   }
   endSymbolClip(request: {
     readonly clip: string;
@@ -660,6 +692,12 @@ class RecordedElement extends RecordedPart implements StageElement {
     return {
       ...this.partSnapshot(attachedOf),
       reels: this.#reels.map((reel) => reel.partSnapshot(attachedOf)),
+      ...(this.#symbolWin !== undefined && {
+        symbolWin: {
+          ...this.#symbolWin,
+          winners: this.#symbolWin.winners.map((w) => ({ ...w })),
+        },
+      }),
     };
   }
   reel(column: number) {

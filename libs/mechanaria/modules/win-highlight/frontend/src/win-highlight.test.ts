@@ -30,6 +30,7 @@ function open({
   mediumLimit = 3,
   bigLimit = 8,
   strength = 1,
+  style = "boxes",
   kind = "plain",
   color = defaultBoxColor,
   references = { cells, sound: chime },
@@ -40,6 +41,7 @@ function open({
   mediumLimit?: number;
   bigLimit?: number;
   strength?: number;
+  style?: "boxes" | "symbols";
   kind?: "gilded" | "corners" | "plain";
   color?: string;
   references?: Record<string, typeof cells | typeof chime>;
@@ -83,7 +85,16 @@ function open({
     model.write("settled.celebrates", true);
   }
   const running = winHighlight.create({
-    settings: { time, maxTime, mediumLimit, bigLimit, strength, kind, color },
+    settings: {
+      time,
+      maxTime,
+      mediumLimit,
+      bigLimit,
+      strength,
+      style,
+      kind,
+      color,
+    },
     references,
     model: model.reader,
     word: (key) => key,
@@ -2234,6 +2245,249 @@ describe("gilded and corners boxes", () => {
       expect(shapes().length).toBeGreaterThan(0);
       running.snap();
       expect(shapes()).toEqual([]);
+    });
+  });
+
+  describe("symbols win style", () => {
+    const rootRef = { scene: "table", element: "reels" };
+
+    it("dims to 0.56 in 320 ms for all celebrated sizes, scales non-winners to 0.95, staggers winners by 85 ms over 260 ms, and draws no boxes", async () => {
+      const { model, running, clock, stage, shapes } = open({
+        time: 600,
+        maxTime: 1200,
+        mediumLimit: 3,
+        bigLimit: 8,
+        strength: 1,
+        style: "symbols",
+        kind: "gilded",
+        references: { root: rootRef, cells, glow: rootRef, sound: chime },
+      });
+      const readSymbolWin = () =>
+        stage.snapshot().scenes["table"]?.elements["reels"]?.symbolWin;
+      const glowShapes = () => {
+        const [first] = stage.attached(stage.system.element(rootRef));
+        return first && "shapes" in first ? first.shapes : [];
+      };
+
+      // Even a small win (2x bet, below mediumLimit=3) gets the full 0.56 dark sheet in symbols style.
+      model.write("settled.winMultiple", { numerator: "2", denominator: "1" });
+      model.write("settled.celebrates", true);
+
+      const done = running.call("mark", {
+        positions: [
+          [0, 0],
+          [1, 0],
+          [2, 0],
+        ],
+      });
+      // Immediately at t=0: no boxes, no reel-board glow.
+      expect(shapes()).toEqual([]);
+      expect(glowShapes()).toEqual([]);
+
+      // At 80 ms: cell 0 is lighting up, cell 1 has not started (starts at 85 ms), cell 2 has not started (170 ms).
+      clock.advance(80);
+      const at80 = readSymbolWin();
+      expect(at80).toBeDefined();
+      expect(at80!.sheetOpacity).toBeGreaterThan(0);
+      expect(at80!.sheetOpacity).toBeLessThan(0.56);
+      expect(at80!.nonWinnerScale).toBeLessThan(1);
+      expect(at80!.nonWinnerScale).toBeGreaterThan(0.95);
+      expect(at80!.winners[0]!.glowOpacity).toBeGreaterThan(0);
+      expect(at80!.winners[1]!.glowOpacity).toBe(0);
+      expect(at80!.winners[2]!.glowOpacity).toBe(0);
+
+      // At 160 ms: cell 0 brighter, cell 1 lighting up, cell 2 still 0.
+      clock.advance(80);
+      const at160 = readSymbolWin()!;
+      expect(at160.winners[1]!.glowOpacity).toBeGreaterThan(0);
+      expect(at160.winners[2]!.glowOpacity).toBe(0);
+
+      // At 320 ms: dark sheet reaches 0.56 and non-winners reach 0.95.
+      clock.advance(160);
+      const at320 = readSymbolWin()!;
+      expect(at320.sheetOpacity).toBeCloseTo(0.56, 4);
+      expect(at320.nonWinnerScale).toBeCloseTo(0.95, 4);
+      expect(at320.winners[0]!.brightness).toBeCloseTo(1, 4);
+      expect(at320.winners[2]!.glowOpacity).toBeGreaterThan(0);
+
+      // By 448 ms (> 170 + 260 = 430 ms): all three winners are fully lit.
+      clock.advance(128);
+      const at448 = readSymbolWin()!;
+      expect(at448.winners.every((w) => w.brightness >= 0.999)).toBe(true);
+      expect(shapes()).toEqual([]);
+      expect(glowShapes()).toEqual([]);
+
+      clock.advance(200);
+      await done;
+      await running.call("hold");
+      expect(readSymbolWin()!.sheetOpacity).toBeCloseTo(0.56, 4);
+    });
+
+    it("keeps all winning cells above the sheet in multi-line wins with earlier lines dimmed softly", async () => {
+      const { model, running, clock, stage } = open({
+        time: 600,
+        maxTime: 1200,
+        style: "symbols",
+        references: { root: rootRef, cells, sound: chime },
+      });
+      const readSymbolWin = () =>
+        stage.snapshot().scenes["table"]?.elements["reels"]?.symbolWin;
+      model.write("settled.winMultiple", { numerator: "4", denominator: "1" });
+      model.write("settled.celebrates", true);
+
+      const m1 = running.call("mark", {
+        positions: [
+          [0, 0],
+          [1, 0],
+          [2, 0],
+        ],
+      });
+      clock.advance(608);
+      await m1;
+
+      const m2 = running.call("mark", {
+        positions: [
+          [0, 1],
+          [1, 1],
+          [2, 1],
+        ],
+      });
+      // Advance 400 ms so line 2 is lit and line 1 has dimmed softly.
+      clock.advance(400);
+      const mid = readSymbolWin()!;
+      expect(mid.winners).toHaveLength(6);
+      const line1 = mid.winners.filter((w) => w.row === 0);
+      const line2 = mid.winners.filter((w) => w.row === 1);
+      // Earlier line stays above the dark sheet (brighter than 1 - 0.56 = 0.44) but dimmed below line 2.
+      for (const w of line1) {
+        expect(w.brightness).toBeGreaterThan(0.65);
+        expect(w.brightness).toBeLessThan(0.85);
+      }
+      for (const w of line2) {
+        expect(w.brightness).toBeGreaterThan(0.95);
+      }
+      clock.advance(256);
+      await m2;
+
+      await running.call("hold");
+      clock.advance(200);
+      const held = readSymbolWin()!;
+      expect(held.winners).toHaveLength(6);
+      expect(held.winners.every((w) => w.brightness >= 0.999)).toBe(true);
+    });
+
+    it("keeps sheet and steady glow without pulse or size change at strength 0 and reducedMotion", async () => {
+      for (const mode of ["strength0", "reducedMotion"] as const) {
+        const { model, running, clock, stage } = open({
+          time: 600,
+          strength: mode === "strength0" ? 0 : 1,
+          style: "symbols",
+          references: { root: rootRef, cells, sound: chime },
+        });
+        if (mode === "reducedMotion") stage.setReducedMotion(true);
+        const readSymbolWin = () =>
+          stage.snapshot().scenes["table"]?.elements["reels"]?.symbolWin;
+        model.write("settled.winMultiple", {
+          numerator: "8",
+          denominator: "1",
+        });
+        model.write("settled.celebrates", true);
+
+        const done = running.call("mark", { positions: [[0, 0]] });
+        clock.advance(608);
+        await done;
+        await running.call("hold");
+        clock.advance(200);
+        const steady1 = readSymbolWin()!;
+        expect(steady1.sheetOpacity).toBeCloseTo(0.56, 4);
+        expect(steady1.nonWinnerScale).toBe(1);
+        expect(steady1.winners[0]!.scale).toBeUndefined();
+        expect(steady1.winners[0]!.glowOpacity).toBeGreaterThan(0.8);
+
+        // Glow stays completely steady (no pulse) and clock has no idle animation timers left.
+        clock.advance(300);
+        const steady2 = readSymbolWin()!;
+        expect(steady2.winners[0]!.glowOpacity).toBeCloseTo(
+          steady1.winners[0]!.glowOpacity,
+          6,
+        );
+        expect(clock.waiting()).toBe(0);
+      }
+    });
+
+    it("uses only plain boxes (no sheet, glow, or scale) for quiet <= bet returns and clears on loss", async () => {
+      const { model, running, clock, stage, shapes } = open({
+        time: 600,
+        style: "symbols",
+        references: { root: rootRef, cells, sound: chime },
+      });
+      const readSymbolWin = () =>
+        stage.snapshot().scenes["table"]?.elements["reels"]?.symbolWin;
+
+      // Quiet return (<= bet): settled.celebrates === false
+      model.write("settled.winMultiple", { numerator: "1", denominator: "1" });
+      model.write("settled.celebrates", false);
+      const done = running.call("mark", { positions: [[0, 0]] });
+      clock.advance(200);
+      expect(readSymbolWin()).toBeUndefined();
+      expect(shapes()).toHaveLength(1);
+      expect(shapes()[0]!.shape).toBe("rectangle");
+      clock.advance(500);
+      await done;
+
+      // Loss (0): nothing at all.
+      model.write("settled.winMultiple", { numerator: "0", denominator: "1" });
+      await running.call("mark", { positions: [[0, 0]] });
+      expect(readSymbolWin()).toBeUndefined();
+      expect(shapes()).toEqual([]);
+    });
+
+    it("shortens soft leave within 300 ms with trackRoll enabled for early spin and clears on snap", async () => {
+      const { model, running, clock, stage } = open({
+        time: 600,
+        style: "symbols",
+        references: { root: rootRef, cells, sound: chime },
+      });
+      const readSymbolWin = () =>
+        stage.snapshot().scenes["table"]?.elements["reels"]?.symbolWin;
+      model.write("settled.winMultiple", { numerator: "8", denominator: "1" });
+      model.write("settled.celebrates", true);
+
+      const done = running.call("mark", {
+        positions: [
+          [0, 0],
+          [1, 0],
+          [2, 0],
+        ],
+      });
+      clock.advance(608);
+      await done;
+      await running.call("hold");
+      await running.call("clear", { soft: true });
+      clock.advance(96);
+
+      const before = readSymbolWin()!;
+      expect(before.trackRoll).toBe(true);
+      expect(before.sheetOpacity).toBeGreaterThan(0.4);
+
+      await running.call("clear", { soft: true, maxMs: 300 });
+      let prevSheet = readSymbolWin()!.sheetOpacity;
+      expect(prevSheet).toBeCloseTo(before.sheetOpacity, 5);
+      for (let t = 16; t <= 320; t += 16) {
+        clock.advance(16);
+        const cur = readSymbolWin()?.sheetOpacity ?? 0;
+        expect(cur).toBeLessThanOrEqual(prevSheet + 1e-6);
+        expect(prevSheet - cur).toBeLessThanOrEqual(0.56 / 6 + 1e-4);
+        prevSheet = cur;
+      }
+      expect(readSymbolWin()).toBeUndefined();
+
+      // Snap mid-mark clears symbols win in one step.
+      void running.call("mark", { positions: [[0, 0]] });
+      clock.advance(320);
+      expect(readSymbolWin()).toBeDefined();
+      running.snap();
+      expect(readSymbolWin()).toBeUndefined();
     });
   });
 });

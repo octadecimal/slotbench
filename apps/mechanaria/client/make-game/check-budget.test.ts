@@ -849,4 +849,88 @@ describe("picture cost budget", () => {
       `portrait 1200x675 frames clip keeps aspect ratio (33.75% of 600x1000), got ${(portFrames!.coverage * 100).toFixed(2)}%`,
     ).toBeCloseTo(0.3375, 2);
   });
+
+  it("holds for a made game with wins.style symbols even when all 15 cells win, and keeps omitted wins.style byte-for-byte identical", async () => {
+    const root = await mkdtemp(join(tmpdir(), "mechanaria-symbols-budget-"));
+    try {
+      const input = join(root, "pictures");
+      await samplePictures(input);
+      const plainDir = join(root, "plain");
+      await makeGame(input, plainDir);
+      // Verify game.json without wins.style matches committed Sample Six byte-for-byte.
+      const plainGameJson = await readFile(join(plainDir, "game.json"), "utf8");
+      const sampleGameJson = await readFile(
+        join(gamesDir, "sample-six/game.json"),
+        "utf8",
+      );
+      expect(plainGameJson).toBe(sampleGameJson);
+
+      const listPath = join(input, "pictures.json");
+      const list = picturesSchema.parse(
+        JSON.parse(await readFile(listPath, "utf8")),
+      );
+      await writeFile(
+        listPath,
+        JSON.stringify({ ...list, wins: { style: "symbols" } }),
+      );
+      const symbolsDir = join(root, "symbols");
+      await makeGame(input, symbolsDir);
+
+      const opened = await readGameFolder(symbolsDir);
+      const imageInfo = await readGameImageInfo(symbolsDir, opened.manifest);
+      const scene = scenesOf(opened)["pocket-table"]!;
+
+      // Construct a 15-winning-symbol round to verify worst-case symbols-style budget <= 6x.
+      const big = opened.rounds.get("big-win")!;
+      const all15: [number, number][] = [];
+      for (let col = 0; col < 5; col++) {
+        for (let row = 0; row < 3; row++) all15.push([col, row]);
+      }
+      const all15Round = {
+        ...big,
+        events: big.events.map((e) =>
+          e.payload.kind === "win-rules-evaluated"
+            ? {
+                ...e,
+                payload: {
+                  ...e.payload,
+                  candidates: [
+                    {
+                      ...e.payload.candidates[0]!,
+                      disposition: "accepted" as const,
+                      positions: all15,
+                    },
+                  ],
+                },
+              }
+            : e,
+        ),
+      };
+      const roundsWith15 = new Map(opened.rounds);
+      roundsWith15.set("big-win", all15Round);
+
+      const result = await checkBudget({
+        game: opened.game,
+        scene,
+        rounds: roundsWith15,
+        math: opened.math,
+        imageInfo,
+      });
+      expect(result.problems).toEqual([]);
+      // Confirm checkBudget actually observed the symbol-win dark sheet and all 15 glows.
+      const bigMoment = result.moments.find(
+        (m) => m.layout === "landscape" && m.moment === "big-win",
+      );
+      expect(bigMoment).toBeDefined();
+      expect(
+        bigMoment!.layers.some((l) => l.name.startsWith("symbol-win-sheet:")),
+      ).toBe(true);
+      expect(
+        bigMoment!.layers.filter((l) => l.name.startsWith("symbol-win-glow:"))
+          .length,
+      ).toBe(15);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 });

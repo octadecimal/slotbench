@@ -1395,6 +1395,9 @@ async function writeGame(
             "highlight.mediumLimit": mediumLimit,
             "highlight.bigLimit": bigLimit,
             "highlight.strength": strength,
+            ...(list.wins?.style !== undefined && {
+              "highlight.style": list.wins.style,
+            }),
             "highlight.kind": list.wins?.boxKind ?? winRules.boxKind,
             "highlight.color": list.wins?.boxColor ?? winRules.boxColor,
             "counter.countUpTime": winRules.lengths.small - winRules.boxTime,

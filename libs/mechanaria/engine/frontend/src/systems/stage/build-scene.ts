@@ -2,6 +2,7 @@ import type { Matrix } from "@slotbench/scene";
 import {
   reelBoxes,
   type SymbolClipHost,
+  type SymbolWinState,
 } from "mechanaria-engine-core/systems/frontend/stage";
 import {
   Container,
@@ -27,7 +28,7 @@ import {
   type SymbolCellSlot,
   type SymbolLook,
 } from "./drawn-part.ts";
-import type { CroppedMask } from "./textures.ts";
+import type { CroppedMask, SymbolGlow } from "./textures.ts";
 
 const pixiMatrix = ({ a, b, c, d, tx, ty }: Matrix) =>
   new PixiMatrix(a, b, c, d, tx, ty);
@@ -53,6 +54,15 @@ function lerpHexTint(from: string, to: string, t: number): number {
   );
   const bl = Math.round((a & 255) + ((b & 255) - (a & 255)) * t);
   return (r << 16) | (g << 8) | bl;
+}
+
+function scaleHexTint(hex: string, factor: number): number {
+  const f = Math.min(1, Math.max(0, factor));
+  const value = Number.parseInt(hex.slice(1), 16);
+  const r = Math.round(((value >> 16) & 255) * f);
+  const g = Math.round(((value >> 8) & 255) * f);
+  const b = Math.round((value & 255) * f);
+  return (r << 16) | (g << 8) | b;
 }
 
 /** First two thirds fade the new picture in; last third fades the old one out below it. */
@@ -133,6 +143,7 @@ export function buildScene(
   symbolHost: () => SymbolClipHost | undefined = () => undefined,
   gpuHooks?: DrawnPartGpuHooks,
   emptyImages?: ReadonlySet<string>,
+  symbolGlows?: ReadonlyMap<string, SymbolGlow>,
 ) {
   const maskTexture =
     reelMask === undefined
@@ -212,17 +223,43 @@ export function buildScene(
       if (!texture) throw new Error(`"${id}" was not decoded.`);
       return { texture, tint, matrix: pixiMatrix(transform) };
     };
+    const glowOf = ({ id, width, height, transform }: SceneSymbolImage) => {
+      const glow = symbolGlows?.get(id);
+      if (!glow) return undefined;
+      const kx = width / glow.coreWidth;
+      const ky = height / glow.coreHeight;
+      return {
+        texture: glow.texture,
+        tint: "#ffffff",
+        matrix: new PixiMatrix(
+          transform.a * kx,
+          transform.b * kx,
+          transform.c * ky,
+          transform.d * ky,
+          transform.tx -
+            transform.a * glow.padX * kx -
+            transform.c * glow.padY * ky,
+          transform.ty -
+            transform.b * glow.padX * kx -
+            transform.d * glow.padY * ky,
+        ),
+      };
+    };
     return {
       landscape: pictures(wide),
       portrait: pictures(tall ?? wide),
       symbols: new Map<string, SymbolLook>(
-        [...wide.symbols].map(([id, { symbol, shadow }]) => [
-          id,
-          {
-            symbol: image(symbol),
-            ...(shadow && { shadow: image(shadow) }),
-          },
-        ]),
+        [...wide.symbols].map(([id, { symbol, shadow }]) => {
+          const glow = glowOf(symbol);
+          return [
+            id,
+            {
+              symbol: image(symbol),
+              ...(shadow && { shadow: image(shadow) }),
+              ...(glow && { glow }),
+            },
+          ];
+        }),
       ),
     };
   }
@@ -293,6 +330,7 @@ export function buildScene(
   })();
   let liftedLayer: Container | undefined;
   let reelGlowLayer: RenderLayer | undefined;
+  const detachedDisposables: Container[] = [];
   const slotKey = (column: number, row: number) => `${column}:${row}`;
   const updates = {
     landscape: [] as (() => void)[],
@@ -432,13 +470,187 @@ export function buildScene(
         ? maskContentBox(maskTexture)
         : undefined;
     let strips: Container | undefined;
+    let winSheetLayer: Graphics | undefined;
+    let symbolWinHooks:
+      | {
+          readonly setSymbolWin: (state: SymbolWinState | undefined) => void;
+          readonly onLookChanged: () => void;
+        }
+      | undefined;
+    const drawWinSheetRect = (rect: LocalBox) => {
+      if (!winSheetLayer) return;
+      winSheetLayer
+        .clear()
+        .rect(rect.x - 2, rect.y - 2, rect.width + 4, rect.height + 4)
+        .fill("#000000");
+    };
     if (mask) {
       strips = new Container({ mask });
       if (mask instanceof Sprite) container.addChild(mask);
       else strips.addChild(mask);
       if (glowLayer) strips.addChild(shadowLayer, glowLayer, reelLayer);
       else strips.addChild(shadowLayer, reelLayer);
+      winSheetLayer = new Graphics({ visible: false });
+      drawWinSheetRect(first.grid.opening);
+      const winWinnerLayer = new Container({ visible: false });
+      const winGlowGroup = new Container();
+      const winSymbolGroup = new Container();
+      winWinnerLayer.addChild(winGlowGroup, winSymbolGroup);
+      detachedDisposables.push(winSheetLayer, winWinnerLayer);
       container.addChild(strips);
+
+      const emptyHidden = new Set<number>();
+      const glowPool: Sprite[] = [];
+      const symbolPool: Sprite[] = [];
+      const reelDistances = reels.map(() => 0);
+      const capturedSymbols = new Map<string, string>();
+      let activeSymbolWin: SymbolWinState | undefined;
+
+      const renderSymbolWin = () => {
+        const state = activeSymbolWin;
+        if (
+          !state ||
+          (state.sheetOpacity <= 0.001 && state.winners.length === 0)
+        ) {
+          winSheetLayer!.visible = false;
+          winWinnerLayer.visible = false;
+          winSheetLayer!.removeFromParent();
+          winWinnerLayer.removeFromParent();
+          capturedSymbols.clear();
+          for (const sp of glowPool) sp.visible = false;
+          for (const sp of symbolPool) sp.visible = false;
+          for (const reel of reels) reel.setSymbolPresentation(1, emptyHidden);
+          changed();
+          return;
+        }
+
+        if (winSheetLayer!.parent !== strips) strips!.addChild(winSheetLayer!);
+        if (winWinnerLayer.parent !== strips) strips!.addChild(winWinnerLayer);
+        winSheetLayer!.visible = state.sheetOpacity > 0.001;
+        winSheetLayer!.alpha = state.sheetOpacity;
+
+        const hiddenByReel = reels.map(() => new Set<number>());
+        for (const winner of state.winners) {
+          const key = `${winner.reel}:${winner.row}`;
+          const dist = state.trackRoll ? (reelDistances[winner.reel] ?? 0) : 0;
+          if (dist === 0) {
+            hiddenByReel[winner.reel]?.add(winner.row);
+            const live =
+              winner.symbol ?? reels[winner.reel]?.shownAt(winner.row);
+            if (live !== undefined) capturedSymbols.set(key, live);
+          }
+        }
+        for (let col = 0; col < reels.length; col++) {
+          reels[col]!.setSymbolPresentation(
+            state.nonWinnerScale,
+            hiddenByReel[col]!,
+          );
+        }
+
+        const opening = first.grid.opening;
+        const cellH = opening.height / Math.max(1, first.grid.rows);
+        const openingBottom = opening.y + opening.height;
+        const looksMap = symbolLooks();
+        let usedGlow = 0;
+        let usedSym = 0;
+
+        for (const winner of state.winners) {
+          const cell = first.grid.cells[winner.reel]?.[winner.row];
+          if (!cell) continue;
+          const key = `${winner.reel}:${winner.row}`;
+          const symbolId =
+            winner.symbol ??
+            capturedSymbols.get(key) ??
+            reels[winner.reel]?.shownAt(winner.row);
+          if (symbolId === undefined) continue;
+          const symLook = looksMap.get(symbolId);
+          if (!symLook) continue;
+          const travel = state.trackRoll
+            ? (reelDistances[winner.reel] ?? 0) * cellH
+            : 0;
+          const cx = cell.x + cell.width / 2;
+          const cy = cell.y + cell.height / 2 + travel;
+          if (state.trackRoll && cy - cellH > openingBottom) continue;
+
+          const s = winner.scale ?? 1;
+          if (symLook.glow && winner.glowOpacity > 0.001) {
+            let glowSprite = glowPool[usedGlow];
+            if (!glowSprite) {
+              glowSprite = new Sprite();
+              winGlowGroup.addChild(glowSprite);
+              glowPool.push(glowSprite);
+            }
+            const gm = symLook.glow.matrix;
+            glowSprite.texture = symLook.glow.texture;
+            glowSprite.tint = 0xffffff;
+            glowSprite.alpha = winner.glowOpacity;
+            glowSprite.setFromMatrix(
+              new PixiMatrix(
+                gm.a * s,
+                gm.b * s,
+                gm.c * s,
+                gm.d * s,
+                cx + gm.tx * s,
+                cy + gm.ty * s,
+              ),
+            );
+            glowSprite.visible = true;
+            usedGlow++;
+          }
+
+          let symSprite = symbolPool[usedSym];
+          if (!symSprite) {
+            symSprite = new Sprite();
+            winSymbolGroup.addChild(symSprite);
+            symbolPool.push(symSprite);
+          }
+          const sm = symLook.symbol.matrix;
+          symSprite.texture = symLook.symbol.texture;
+          symSprite.tint = scaleHexTint(symLook.symbol.tint, winner.brightness);
+          symSprite.alpha = 1;
+          symSprite.setFromMatrix(
+            new PixiMatrix(
+              sm.a * s,
+              sm.b * s,
+              sm.c * s,
+              sm.d * s,
+              cx + sm.tx * s,
+              cy + sm.ty * s,
+            ),
+          );
+          symSprite.visible = true;
+          usedSym++;
+        }
+
+        for (let i = usedGlow; i < glowPool.length; i++) {
+          glowPool[i]!.visible = false;
+        }
+        for (let i = usedSym; i < symbolPool.length; i++) {
+          symbolPool[i]!.visible = false;
+        }
+        winWinnerLayer.visible = usedGlow > 0 || usedSym > 0;
+        changed();
+      };
+
+      for (const [col, reel] of reels.entries()) {
+        reel.onRoll((frame) => {
+          const next =
+            !frame || frame === "move" || frame.settled ? 0 : frame.distance;
+          if (reelDistances[col] === next) return;
+          reelDistances[col] = next;
+          if (activeSymbolWin?.trackRoll) renderSymbolWin();
+        });
+      }
+
+      symbolWinHooks = {
+        setSymbolWin(next) {
+          activeSymbolWin = next;
+          renderSymbolWin();
+        },
+        onLookChanged() {
+          if (activeSymbolWin) renderSymbolWin();
+        },
+      };
     }
 
     const findPart = (name: string) => {
@@ -472,6 +684,7 @@ export function buildScene(
       findPart,
       layoutGrids,
       gpuHooks,
+      symbolWinHooks,
     );
     if (liftLayer) container.addChild(liftLayer);
     elements.set(id, part);
@@ -516,12 +729,14 @@ export function buildScene(
             );
             const x0 = Math.floor(box.x) - 1;
             const y0 = Math.floor(box.y) - 1;
-            strips.boundsArea = new Rectangle(
+            const bounds = new Rectangle(
               x0,
               y0,
               Math.ceil(box.x + box.width) - x0 + 1,
               Math.ceil(box.y + box.height) - y0 + 1,
             );
+            strips.boundsArea = bounds;
+            drawWinSheetRect(bounds);
           }
         }
         // The reels and their mask keep their own landscape coordinates.
@@ -948,6 +1163,10 @@ export function buildScene(
         if (!sprite.destroyed) sprite.destroy();
       }
       blendArt.clear();
+      for (const node of detachedDisposables) {
+        if (!node.destroyed) node.destroy({ children: true });
+      }
+      detachedDisposables.length = 0;
     },
     /** Restores an artwork sprite's local transform to its current look/layout rest matrix. */
     resetArtTransform(id: string) {

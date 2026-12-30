@@ -620,6 +620,75 @@ function measureMomentLayers(args: {
           );
         }
       }
+
+      // Symbol-win dark sheet and per-winner symbol glows inside the masked reel opening.
+      const reelSnap = snapshot?.scenes[scene.id]?.elements[el.id];
+      if (reelSnap?.symbolWin) {
+        const sw = reelSnap.symbolWin;
+        if (sw.sheetOpacity > 0.001) {
+          pushLayer(
+            makeLayer(
+              `symbol-win-sheet:${el.id}`,
+              "shape",
+              openingWorld,
+              canvasW,
+              canvasH,
+              maskMultiplier,
+            ),
+          );
+        }
+        const glowPadRatio = 0.16;
+        for (const winner of sw.winners) {
+          if (winner.glowOpacity <= 0.001) continue;
+          const idx = winner.row * layout.grid.columns + winner.reel;
+          const cellSprite = layout.reelSprites[idx];
+          const cell = layout.cells[idx];
+          const rawBox = cellSprite
+            ? boxThrough(cellSprite.transform, {
+                x: -cellSprite.size.width * glowPadRatio,
+                y: -cellSprite.size.height * glowPadRatio,
+                width: cellSprite.size.width * (1 + 2 * glowPadRatio),
+                height: cellSprite.size.height * (1 + 2 * glowPadRatio),
+              })
+            : cell
+              ? boxThrough(cell.transform, {
+                  x: 0,
+                  y: 0,
+                  width: cell.size.width,
+                  height: cell.size.height,
+                })
+              : undefined;
+          if (!rawBox) continue;
+          const clipped: Box = {
+            x: Math.max(rawBox.x, openingWorld.x),
+            y: Math.max(rawBox.y, openingWorld.y),
+            width: Math.max(
+              0,
+              Math.min(
+                rawBox.x + rawBox.width,
+                openingWorld.x + openingWorld.width,
+              ) - Math.max(rawBox.x, openingWorld.x),
+            ),
+            height: Math.max(
+              0,
+              Math.min(
+                rawBox.y + rawBox.height,
+                openingWorld.y + openingWorld.height,
+              ) - Math.max(rawBox.y, openingWorld.y),
+            ),
+          };
+          pushLayer(
+            makeLayer(
+              `symbol-win-glow:${el.id}`,
+              "glow",
+              clipped,
+              canvasW,
+              canvasH,
+              maskMultiplier,
+            ),
+          );
+        }
+      }
     }
 
     // 3. Attached drawings & text from headless snapshot
