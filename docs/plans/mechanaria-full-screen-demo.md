@@ -340,7 +340,7 @@ On Dec 28, twelve slices of Mechanaria were merged. So the code fits into this t
 - **Status:** authorized on Dec 29, 2026
 - **Merge:** after testing
 - **Depends on:** Slice 2, Slice 3, mechanaria-play-a-game/5e, mechanaria-play-a-game/7, mechanaria-play-a-game/7a
-- **Gates:** the demo's pictures are ready with their list and checksums, as [below](#the-pictures-of-slice-4); the symbols are the final ones that the coordinator sent; someone who did not cut the frames has marked their inner edges
+- **Gates:** the demo's pictures are ready with their list and checksums, as [below](#the-pictures-of-slice-4); the symbols are the final ones that the coordinator sent
 - **Touches:** `apps/mechanaria/**`, `libs/mechanaria/games/sample-six/**`, `docs/plans/mechanaria-full-screen-demo.md`
 
 **Outcome** The owner plays the demo on the engine, on a phone in both directions and on a computer. **Changes for members** None in the repository but mended faults, and what this plan learned.
@@ -370,12 +370,20 @@ They are made outside this repository, where the demo was made, and stay there. 
 | Symbols | three kinds in portrait, other ones in landscape | six separate pictures, one set for both, which the coordinator sends. For each with a light of its own also that light alone, the symbol with its light dimmed, and the point that the light wakes from |
 | For the throw, if Slice 3b is merged | made for the trial's page: the live figure with its picture, the stone with its light, the pieces, cracks and mark of the special symbol | the same, made from the resting drawing and the special symbol that the game has. Both layouts use the same resting drawing |
 
-- **The pictures are there since Dec 29, 2026,** but for the six symbols and one part of the landscape layout.
-- **Landscape gets another frame:** the carved stone frame of portrait in place of the board of wood, with empty reels and a light on the ground of its own. The pictures come later. So nothing about the board of wood is fixed here, neither its look nor its measures.
-- **The frame, the empty reels and the light on the ground can be replaced in each layout.** The list names the pictures and the opening. The command finds the places of the reels from them, and no code, test or clip holds a number of a certain frame. Other pictures take a new list and one run of the command.
+- **All pictures are there since Dec 29, 2026,** the six symbols included.
+- **Landscape has another frame than the page made by hand:** the carved stone frame of portrait in place of the board of wood, with empty reels, stone feet and a light on the ground of its own. The feet are a piece behind the frame.
+- **The inner edges of both frames are checked** by someone who did not cut them and did not know the numbers. All edges agree within 1 pixel. In pixels of each scene, right and bottom are the first pixel of the frame again:
+
+| Layout | Scene | Hole in the frame: left, top, right, bottom | Grid of the reels: place and size |
+| --- | --- | --- | --- |
+| Portrait | 672 × 1152 | 73, 321, 599, 637 | 70, 318 and 532 × 322 |
+| Landscape | 1152 × 672 | 346, 175, 852, 494 | 343, 175 and 515 × 318 |
+
+- **The painted corners of the wide frame are round** and the hole is not. A symbol that passes a corner covers 2 to 3 pixels of stone there. That is accepted.
+- **The frame, the empty reels and the light on the ground can be replaced in each layout.** The list names the pictures and the opening. The command finds the places of the reels from them, and no code, test or clip holds a number of a certain frame, also not those above. Other pictures take a new list and one run of the command.
 - **Each layout keeps its own opening, and one grid serves both.** The wide frame was painted a little higher for its width, so the proportions of the two openings differ by about 2%. No frame is stretched and none is scaled for both. By today's measures the command accepts the pair as it is: the grid follows the landscape opening, and in portrait it reaches about 3 pixels under the frame above and below. The reels go on there, so no gap shows, and each symbol has a margin of more than that.
 - **The light on the ground** belongs to the night: the figure's light falls on the ground around it, stronger and weaker with it. If Slice 3's light cannot show it with little work, it is painted into the night scene and stays still.
-- **The six symbols** (Decision 5): three carved stones, a lantern, a nugget and a crystal. The stones and the lantern have a light. They can be painted and cut with Scenaria's own steps, which can already match symbols to a scene. That needs the graphics card for about an hour.
+- **The six symbols** (Decision 5): three carved stones, a lantern, a nugget and a crystal. The stones and the lantern have a light.
 
 ## What stays out
 
