@@ -47,6 +47,7 @@ interface ActivePageGesture {
     ((e: PointerEvent) => DocumentCommand | null) | undefined;
   lastClientX?: number | undefined;
   resumeAnchor?: ResumeAnchor | undefined;
+  expectKeyInput?: boolean | undefined;
 }
 
 interface BlockedPointer {
@@ -117,10 +118,15 @@ function syncAllControlInputs() {
   }
 }
 
-function isControlCancelled(key: string): boolean {
+function hasCancelledPointer(key: string): boolean {
   for (const cancelledKey of pageGesture.cancelledPointers.values()) {
     if (cancelledKey === key) return true;
   }
+  return false;
+}
+
+function isControlCancelled(key: string): boolean {
+  if (hasCancelledPointer(key)) return true;
   for (const cancelledKey of pageGesture.cancelledKeys.values()) {
     if (cancelledKey === key) return true;
   }
@@ -254,6 +260,14 @@ function handleWindowPointerMove(e: PointerEvent) {
     pageGesture.cancelledPointers.delete(e.pointerId);
   }
   const g = livePageGesture();
+  if (
+    g &&
+    g.mode === "key" &&
+    pageGesture.cancelledPointers.get(e.pointerId) ===
+      controlKey(g.instanceId, g.controlId)
+  ) {
+    g.expectKeyInput = false;
+  }
   if (!g || g.mode !== "pointer" || g.pointerId !== e.pointerId) return;
   g.lastClientX = e.clientX;
   if (g.onPointerMove) {
@@ -315,6 +329,14 @@ function handleWindowPointerCancel(e: PointerEvent) {
 
 function handleWindowLostPointerCapture(e: PointerEvent) {
   const g = livePageGesture();
+  if (
+    g &&
+    g.mode === "key" &&
+    pageGesture.cancelledPointers.get(e.pointerId) ===
+      controlKey(g.instanceId, g.controlId)
+  ) {
+    g.expectKeyInput = false;
+  }
   if (!g || g.mode !== "pointer" || g.pointerId !== e.pointerId) return;
   if (g.captureTarget !== undefined && e.target !== g.captureTarget) return;
   cancelActivePageGesture(true);
@@ -540,7 +562,9 @@ export function useSliderGesture(
           return;
         }
         if (e.repeat || sameActiveKey) {
-          if (!sameActiveKey) {
+          if (sameActiveKey) {
+            g.expectKeyInput = true;
+          } else {
             e.preventDefault();
           }
           return;
@@ -560,6 +584,7 @@ export function useSliderGesture(
             mode: "key",
             startInputValue: realValue ?? e.currentTarget.value,
             key: e.key,
+            expectKeyInput: true,
           };
         }
       },
@@ -617,11 +642,15 @@ export function useSliderGesture(
       if (
         active.instanceId !== instanceId ||
         active.controlId !== sliderId ||
-        isControlBlockedByPointer(instanceId, sliderId)
+        isControlBlockedByPointer(instanceId, sliderId) ||
+        (active.mode === "key" &&
+          hasCancelledPointer(key) &&
+          !active.expectKeyInput)
       ) {
         syncBack();
         return false;
       }
+      if (active.mode === "key") active.expectKeyInput = false;
       runWithOwner(active.owner);
       return true;
     }
