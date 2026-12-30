@@ -1620,6 +1620,8 @@ test.describe("Pocket Lines animations and lazy motion loading", () => {
   });
 
   for (const mode of ["served", "built"] as const) {
+    const clockedPages = new WeakSet<Page>();
+    const slowerPages = new WeakSet<Page>();
     const playBrokenCheck = async (
       page: Page,
       url: string,
@@ -1632,6 +1634,10 @@ test.describe("Pocket Lines animations and lazy motion loading", () => {
           warnings.push(msg.text());
         }
       };
+      if (!clockedPages.has(page)) {
+        await page.clock.install();
+        clockedPages.add(page);
+      }
       page.on("console", onConsole);
       try {
         const ready = session(page);
@@ -1644,21 +1650,22 @@ test.describe("Pocket Lines animations and lazy motion loading", () => {
           warnings.some((text) => expectedWarning.test(text)),
           `expected warning matching ${String(expectedWarning)}, got: ${warnings.join(" | ")}`,
         ).toBe(true);
-        const spin = page.waitForResponse(
-          (response) => new URL(response.url()).pathname === "/api/spin",
-        );
-        await page.keyboard.press("Space");
-        await spin;
-        // Skip the win presentation once the round has started so each check finishes quickly.
-        await expect(
-          page.getByRole("button", { name: "Spin", exact: true }),
-        ).toBeEnabled();
-        await page.keyboard.press("Space");
+        await holdTime(page);
+        if (!slowerPages.has(page)) {
+          await drawLess(page);
+          slowerPages.add(page);
+        }
+        await startRound(page);
+        // Let the win round finish naturally by advancing the held clock without skipping.
+        for (let i = 0; i < 64 && !(await up.isEnabled()); i += 1) {
+          await page.clock.runFor(250);
+        }
         await expect(up).toBeEnabled();
         await expect.poll(() => server.closed()).toHaveLength(roundCount);
         return warnings;
       } finally {
         page.off("console", onConsole);
+        await page.clock.resume();
       }
     };
 

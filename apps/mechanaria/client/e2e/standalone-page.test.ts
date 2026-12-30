@@ -1517,12 +1517,27 @@ test.describe("standalone page without a server", () => {
       expect(reelsRestPng).toBeDefined();
       await expect(quietBtn).toBeEnabled();
 
-      // 4. Reload to verify the calm settled grid matches what was shown at reels rest
+      // 4. Audio check (before reload, since speakers.ts clears window.startedSounds on navigation):
+      //    record actual round audio and verify zero win or celebration sounds started during the round.
+      const roundSounds = (await soundsInOrder(page, manifest.sounds)).slice(
+        soundsBefore,
+      );
+      expect(
+        roundSounds,
+        "quiet loss must record its own spin audio before reload",
+      ).toContain("reel-stop");
+      expect(
+        roundSounds.filter((s) => /win|tick|fanfare|celebrat/i.test(s)),
+        `quiet loss must play zero celebratory sounds (played: ${roundSounds.join(", ")})`,
+      ).toEqual([]);
+
+      // 5. Reload to verify the calm settled grid matches what was shown at reels rest
       //    (catches even a static canvas celebration drawn in both ordinary and quiet losses).
       await page.clock.resume();
       await page.reload();
       await expect(page.locator(".sl")).toHaveCount(0, { timeout: 10_000 });
       await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled();
+      await expect(quietBtn).toBeEnabled();
       await holdTime(page);
       await page.clock.runFor(200);
       const reloadedPng = await page.screenshot();
@@ -1530,15 +1545,6 @@ test.describe("standalone page without a server", () => {
         await diffPixelsInsideRect(reloadedPng, reelsRestPng!, openingBox),
         "quiet loss reel opening at rest must match calm reloaded grid with no celebration banner",
       ).toBe(0);
-
-      // 5. Audio check: zero win or celebration sounds started during the round.
-      const roundSounds = (await soundsInOrder(page, manifest.sounds)).slice(
-        soundsBefore,
-      );
-      expect(
-        roundSounds.filter((s) => /win|tick|fanfare|celebrat/i.test(s)),
-        `quiet loss must play zero celebratory sounds (played: ${roundSounds.join(", ")})`,
-      ).toEqual([]);
 
       // 6. Stored round accounting & engine's settledOfRound check.
       const afterLoss = await page.evaluate(() => {
