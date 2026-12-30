@@ -1238,4 +1238,163 @@ test.describe("Studio Slice 12 core sequence flow", () => {
       }
     }
   });
+
+  test("Round 4: opening an empty, newly created, or layout-hidden sequence while paused stays paused with zero draws; opening a playable sequence plays", async ({
+    page,
+  }) => {
+    const payload = loadSampleBundle();
+    const sceneWithHiddenFox = structuredClone(payload.scene);
+    if (sceneWithHiddenFox.layouts.portrait?.placements.guardian) {
+      sceneWithHiddenFox.layouts.portrait.placements.guardian.visible = false;
+    }
+    const motionWithExtraSeqs = {
+      ...payload.motion,
+      clips: [
+        ...payload.motion.clips,
+        {
+          kind: "sequence" as const,
+          id: "empty-seq",
+          name: "empty seq",
+          length: 5000,
+          blocks: [],
+          markers: [],
+        },
+        {
+          kind: "sequence" as const,
+          id: "hidden-fox-seq",
+          name: "fox only",
+          length: 5000,
+          blocks: [
+            {
+              id: "b-cheer",
+              clipId: "guardian-cheer",
+              start: 0,
+              length: 1400,
+            },
+          ],
+          markers: [],
+        },
+      ],
+    };
+
+    await page.route("**/scene-store", async (route) => {
+      if (route.request().method() === "PUT") {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({ revision: "rev-2" }),
+        });
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          scene: sceneWithHiddenFox,
+          motion: motionWithExtraSeqs,
+          motionChecksum: payload.motionChecksum,
+          revision: "rev-1",
+          pictureFiles: payload.pictureFiles,
+          clientSize: payload.clientSize,
+          title: "Starlight Meadow",
+        }),
+      });
+    });
+    await page.route("**/scene-store/pictures/*", async (route) => {
+      const id = route.request().url().split("/").at(-1) ?? "";
+      const bytes = payload.pictureBytes.get(id);
+      if (!bytes) {
+        await route.fulfill({ status: 404, body: "not found" });
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: "image/png",
+        body: bytes,
+      });
+    });
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.clock.install();
+    await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
+    await page.clock.pauseAt(Date.now() + 10_000);
+    await page.clock.runFor(64);
+
+    // Pause everything
+    await page.getByRole("button", { name: "Pause everything" }).click();
+    await expect(
+      page.getByRole("button", { name: "Play everything" }),
+    ).toBeVisible();
+    await page.locator(".rail-row", { hasText: "The scene" }).click();
+
+    const assertStillPausedWithZeroDraws = async (label: string) => {
+      await expect(
+        page.getByRole("button", { name: "Play everything" }),
+        `${label}: Play button must stay shown`,
+      ).toBeVisible();
+      expect(
+        await page.evaluate(() => window.__animatica?.getLiveStats()?.playing),
+        `${label}: live playing must stay false`,
+      ).toBe(false);
+      // Flush any single frame drawn on view open, then verify 0 draws over a full second.
+      await page.clock.runFor(16);
+      const drawsBefore = await page.evaluate(
+        () => window.__animatica?.getLiveStats()?.drawCount ?? -1,
+      );
+      await page.clock.runFor(1000);
+      const drawsAfter = await page.evaluate(
+        () => window.__animatica?.getLiveStats()?.drawCount ?? -1,
+      );
+      expect(drawsAfter, `${label}: zero draws during 1 s paused`).toBe(
+        drawsBefore,
+      );
+    };
+
+    // 1. Open an empty sequence
+    await page.locator(".crow .clip", { hasText: "empty seq" }).click();
+    await expect(page.locator(".seq-strip .ruler")).toBeVisible();
+    await assertStillPausedWithZeroDraws("empty sequence");
+    await page.locator(".panel-back").click();
+
+    // 2. Make a new sequence ("New" -> "Sequence")
+    await page.getByRole("button", { name: "New", exact: true }).click();
+    await page
+      .getByRole("dialog", { name: "New clip for the scene" })
+      .getByRole("button", { name: /Sequence/i })
+      .click();
+    await expect(page.locator(".seq-strip .ruler")).toBeVisible();
+    await assertStillPausedWithZeroDraws("new sequence");
+    await page.locator(".panel-back").click();
+
+    // 3. Open a sequence whose blocks are all hidden in Portrait
+    await page.getByRole("radio", { name: "Portrait" }).click();
+    await page.locator(".crow .clip", { hasText: "fox only" }).click();
+    await expect(page.locator(".seq-strip .ruler")).toBeVisible();
+    await assertStillPausedWithZeroDraws("all-hidden in Portrait");
+    await page.locator(".panel-back").click();
+
+    // 4. Open a sequence that can play -> it plays
+    await page.getByRole("radio", { name: "Landscape" }).click();
+    await page.locator(".crow .clip", { hasText: "big win" }).click();
+    await expect(page.locator(".seq-strip .ruler")).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "Pause everything" }),
+    ).toBeVisible();
+    expect(
+      await page.evaluate(() => window.__animatica?.getLiveStats()?.playing),
+    ).toBe(true);
+    const drawsBeforePlay = await page.evaluate(
+      () => window.__animatica?.getLiveStats()?.drawCount ?? 0,
+    );
+    await page.clock.runFor(160);
+    expect(
+      await page.evaluate(
+        () => window.__animatica?.getLiveStats()?.drawCount ?? 0,
+      ),
+    ).toBeGreaterThan(drawsBeforePlay);
+    expect(
+      await page.evaluate(() => window.__animatica?.getSequenceTimeMs() ?? 0),
+    ).toBeGreaterThan(0);
+  });
 });

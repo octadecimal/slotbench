@@ -277,16 +277,31 @@ type DesiredPlayback =
   | { readonly kind: "hidden" }
   | { readonly kind: "idle" };
 
-function canShowClipInLayout(analysis: SceneAnalysis, clip: Clip): boolean {
-  if (!analysis.playableClipIds.has(clip.id)) return false;
+function canShowClipInLayout(
+  analysis: SceneAnalysis,
+  clip: Clip,
+  clips?: readonly Clip[],
+): boolean {
   const subject = clipSubject(clip);
   const key = subject.kind === "scene" ? "scene" : selectionKey(subject);
   const clipStatus = analysis
     .itemByKey(key)
     ?.clips.find((c) => c.clip.id === clip.id);
-  return (
-    clipStatus !== undefined && clipStatus.playable && !clipStatus.stillInLayout
-  );
+  if (clipStatus?.playable && analysis.playableClipIds.has(clip.id)) {
+    return !clipStatus.stillInLayout;
+  }
+  // A sequence with a faulty or cyclic block still plays its remaining valid blocks.
+  if (clip.kind === "sequence" && clips) {
+    return clip.blocks.some((block) => {
+      const child = clips.find((c) => c.id === block.clipId);
+      return (
+        child !== undefined &&
+        child.kind !== "sequence" &&
+        canShowClipInLayout(analysis, child)
+      );
+    });
+  }
+  return false;
 }
 
 /** Single decision for what the stage should play right now given moment, open view, list clip, and layout. */
@@ -1029,7 +1044,20 @@ export function StudioProvider({
       setRecordClip(clipId, startTime);
       activeClipIdRef.current = clipId;
       setActiveClipId(clipId);
-      syncPlaying(true);
+      const clips = docRef.current?.read().motion?.clips;
+      const found = clips?.find(
+        (c) => c.id === clipId && c.kind === "sequence",
+      );
+      const seq = found?.kind === "sequence" ? found : undefined;
+      const canPlayNow =
+        liveRef.current === null
+          ? seq === undefined || seq.blocks.length > 0
+          : seq !== undefined &&
+            analysisRef.current !== null &&
+            canShowClipInLayout(analysisRef.current, seq, clips);
+      if (canPlayNow) {
+        syncPlaying(true);
+      }
       if (typeof window !== "undefined" && window.scrollY > 0) {
         window.scrollTo({ top: 0, behavior: "auto" });
       }
@@ -1238,7 +1266,15 @@ export function StudioProvider({
       setRecordClip(targetClip.id, 0);
       activeClipIdRef.current = targetClip.id;
       setActiveClipId(targetClip.id);
-      syncPlaying(true);
+      if (
+        targetClip.kind === "effect" ||
+        targetClip.kind === "movement" ||
+        liveRef.current === null ||
+        (analysisRef.current !== null &&
+          canShowClipInLayout(analysisRef.current, targetClip))
+      ) {
+        syncPlaying(true);
+      }
       if (typeof window !== "undefined" && window.scrollY > 0) {
         window.scrollTo({ top: 0, behavior: "auto" });
       }
@@ -1530,10 +1566,18 @@ export function StudioProvider({
       setRecordClip(clipId, 0);
       activeClipIdRef.current = clipId;
       setActiveClipId(clipId);
-      syncPlaying(true);
+      if (
+        liveRef.current === null ||
+        (clip !== undefined &&
+          analysis !== null &&
+          canShowClipInLayout(analysis, clip, docState?.motion?.clips))
+      ) {
+        syncPlaying(true);
+      }
     },
     [
       activeClipId,
+      analysis,
       docState?.motion?.clips,
       endMoment,
       playing,
