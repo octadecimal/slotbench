@@ -9,6 +9,7 @@ import {
   formatHexColor,
   parseHexColor,
   readEffectControls,
+  repeatingFramesClips,
   type EffectBase,
   type EffectControlValues,
 } from "@slotbench/animatica-document";
@@ -262,6 +263,9 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
     docState,
     analysis,
     closeEffect,
+    openFrames,
+    openMakeFrames,
+    thumbnailUrl,
     clipReturnTarget,
     returnFromClipToSequence,
     pickingMode,
@@ -338,38 +342,46 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
     });
   };
 
-  // Scene pictures available for particle sprite selection: sheets from frames clips + pictures used by effects.
+  // Scene pictures available for particle sprite selection: ONLY repeating frames clips + pictures already used by effects.
   const sceneAnimationPictures = useMemo(() => {
     const list: Array<{
       readonly key: string;
       readonly label: string;
       readonly sprite: ParticleRecipe["sprite"];
       readonly active: boolean;
+      readonly pictureId: string;
+      readonly count?: number;
+      readonly columns?: number;
     }> = [];
     const seen = new Set<string>();
     const currentSprite =
       clip.recipe.kind === "particles" ? clip.recipe.sprite : undefined;
 
+    for (const c of repeatingFramesClips(motion)) {
+      const key = `frames:${c.sheet}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const active =
+        currentSprite?.kind === "frames" && currentSprite.sheet === c.sheet;
+      list.push({
+        key,
+        label: c.name,
+        sprite: {
+          kind: "frames",
+          sheet: c.sheet,
+          count: c.count,
+          columns: c.columns,
+          fps: c.fps,
+        },
+        active,
+        pictureId: c.sheet,
+        count: c.count,
+        columns: c.columns,
+      });
+    }
+
     for (const c of motion?.clips ?? []) {
-      if (c.kind === "frames") {
-        const key = `frames:${c.sheet}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        const active =
-          currentSprite?.kind === "frames" && currentSprite.sheet === c.sheet;
-        list.push({
-          key,
-          label: c.name,
-          sprite: {
-            kind: "frames",
-            sheet: c.sheet,
-            count: c.count,
-            columns: c.columns,
-            fps: c.fps,
-          },
-          active,
-        });
-      } else if (c.kind === "effect" && c.recipe.kind === "particles") {
+      if (c.kind === "effect" && c.recipe.kind === "particles") {
         const sp = c.recipe.sprite;
         if (sp.kind === "picture") {
           const key = `picture:${sp.pictureId}`;
@@ -382,6 +394,7 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
             active:
               currentSprite?.kind === "picture" &&
               currentSprite.pictureId === sp.pictureId,
+            pictureId: sp.pictureId,
           });
         } else if (sp.kind === "frames") {
           const key = `frames:${sp.sheet}`;
@@ -394,12 +407,30 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
             active:
               currentSprite?.kind === "frames" &&
               currentSprite.sheet === sp.sheet,
+            pictureId: sp.sheet,
+            count: sp.count,
+            columns: sp.columns,
           });
         }
       }
     }
     return list;
-  }, [analysis.pictureLabels, clip.recipe, motion?.clips]);
+  }, [analysis.pictureLabels, clip.recipe, motion]);
+
+  const activeFramesSprite =
+    clip.recipe.kind === "particles" && clip.recipe.sprite.kind === "frames"
+      ? clip.recipe.sprite
+      : undefined;
+  const matchingFramesClip =
+    activeFramesSprite !== undefined
+      ? motion?.clips.find(
+          (c) => c.kind === "frames" && c.sheet === activeFramesSprite.sheet,
+        )
+      : undefined;
+  const activeFramesSheetBytes =
+    activeFramesSprite !== undefined
+      ? docState.pictureFiles[activeFramesSprite.sheet]?.bytes
+      : undefined;
 
   const appearsAt = effectUsesAppearsAt(clip);
   const elements = analysis.realItems.filter(
@@ -896,13 +927,88 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
           <section className="panel-sec">
             <div className="panel-sec-h">
               <h3>Picture</h3>
+              {activeFramesSprite ? (
+                <>
+                  <span className="spacer" />
+                  <span className="chip">Frames clip</span>
+                </>
+              ) : null}
             </div>
-            <div className="picks">
-              {(["coin", "circle", "star"] as const).map((shape) => {
+            {activeFramesSprite
+              ? (() => {
+                  const sheetUrl = thumbnailUrl(activeFramesSprite.sheet);
+                  const cols = Math.max(1, activeFramesSprite.columns);
+                  const rows = Math.max(
+                    1,
+                    Math.ceil(activeFramesSprite.count / cols),
+                  );
+                  const framesKb =
+                    activeFramesSheetBytes !== undefined
+                      ? formatClipRowKb(activeFramesSheetBytes).text
+                      : "not known";
+                  const cardLabel =
+                    matchingFramesClip?.name ??
+                    analysis.pictureLabels.get(activeFramesSprite.sheet) ??
+                    activeFramesSprite.sheet;
+                  const inner = (
+                    <>
+                      <span className="pic pic-frame" aria-hidden="true">
+                        {sheetUrl ? (
+                          <img
+                            src={sheetUrl}
+                            alt=""
+                            style={{
+                              width: `${(cols * 100).toString()}%`,
+                              height: `${(rows * 100).toString()}%`,
+                              maxWidth: "none",
+                              objectFit: "fill",
+                              objectPosition: "0 0",
+                              display: "block",
+                            }}
+                          />
+                        ) : (
+                          <StudioIcon name="frames" className="ic" />
+                        )}
+                      </span>
+                      <span className="tx">
+                        <b>{cardLabel}</b>
+                        <small>
+                          <StudioIcon name="frames" className="ic" />
+                          {activeFramesSprite.count.toString()} pictures
+                        </small>
+                      </span>
+                      <span className="kb">{framesKb}</span>
+                    </>
+                  );
+                  return matchingFramesClip ? (
+                    <button
+                      type="button"
+                      className="clip fx-frames-card"
+                      onClick={() => {
+                        openFrames(matchingFramesClip.id);
+                      }}
+                    >
+                      {inner}
+                    </button>
+                  ) : (
+                    <div className="clip fx-frames-card">{inner}</div>
+                  );
+                })()
+              : null}
+            <div
+              className="picks pp"
+              style={activeFramesSprite ? { marginTop: "8px" } : undefined}
+              role="group"
+              aria-label="Picture of each piece"
+            >
+              {(["circle", "star", "coin"] as const).map((shape) => {
                 const active =
                   clip.recipe.kind === "particles" &&
                   clip.recipe.sprite.kind === "shape" &&
                   clip.recipe.sprite.shape === shape;
+                const shapeColor = formatHexColor(
+                  controls.kind === "particles" ? controls.color : 0xffc53a,
+                );
                 return (
                   <button
                     key={shape}
@@ -912,37 +1018,112 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
                       changeSprite({ kind: "shape", shape });
                     }}
                   >
+                    <svg viewBox="-50 -50 100 100" aria-hidden="true">
+                      {shape === "circle" ? (
+                        <circle r="34" fill={shapeColor} />
+                      ) : shape === "star" ? (
+                        <path
+                          d="M0-44l12 28 31 3-24 20 8 30L0 21l-27 16 8-30-24-20 31-3z"
+                          fill={shapeColor}
+                        />
+                      ) : (
+                        <>
+                          <ellipse
+                            rx="32"
+                            ry="38"
+                            fill="#ffc53a"
+                            stroke="#8d5208"
+                            strokeWidth="6"
+                          />
+                          <path
+                            d="M0-22L16-11v22L0 22-16 11V-11z"
+                            fill="#fff0b0"
+                          />
+                        </>
+                      )}
+                    </svg>
                     {shape}
                   </button>
                 );
               })}
-              {sceneAnimationPictures.map((pic) => (
-                <button
-                  key={pic.key}
-                  type="button"
-                  aria-pressed={pic.active}
-                  onClick={() => {
-                    changeSprite(pic.sprite);
-                  }}
-                >
-                  {pic.label}
-                </button>
-              ))}
+              {sceneAnimationPictures.map((pic) => {
+                const url = thumbnailUrl(pic.pictureId);
+                const cols = Math.max(1, pic.columns ?? 1);
+                const rows = Math.max(1, Math.ceil((pic.count ?? 1) / cols));
+                return (
+                  <button
+                    key={pic.key}
+                    type="button"
+                    aria-pressed={pic.active}
+                    onClick={() => {
+                      changeSprite(pic.sprite);
+                    }}
+                  >
+                    {url ? (
+                      <span className="pp-thumb" aria-hidden="true">
+                        <img
+                          src={url}
+                          alt=""
+                          style={
+                            pic.count !== undefined
+                              ? {
+                                  width: `${(cols * 100).toString()}%`,
+                                  height: `${(rows * 100).toString()}%`,
+                                }
+                              : {
+                                  width: "100%",
+                                  height: "100%",
+                                  objectFit: "contain",
+                                }
+                          }
+                        />
+                      </span>
+                    ) : (
+                      <StudioIcon name="frames" className="ic" />
+                    )}
+                    {pic.label}
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                onClick={() => {
+                  openMakeFrames("turn", {
+                    forEffectId: clip.id,
+                    forEffectName: clip.name,
+                  });
+                }}
+              >
+                <StudioIcon name="plus" className="ic" />
+                New picture
+              </button>
             </div>
-            <div style={{ height: "8px" }} />
-            <ColorRow
-              color={controls.kind === "particles" ? controls.color : 0xffc53a}
-              onSelect={(nextColor) => {
-                applyValues({ color: nextColor });
-              }}
-            />
-            <p className="note fx-size-note" style={{ marginTop: "6px" }}>
+            {clip.recipe.sprite.kind === "shape" ? (
+              <>
+                <div style={{ height: "8px" }} />
+                <ColorRow
+                  color={
+                    controls.kind === "particles" ? controls.color : 0xffc53a
+                  }
+                  onSelect={(nextColor) => {
+                    applyValues({ color: nextColor });
+                  }}
+                />
+              </>
+            ) : null}
+            <p className="note fx-size-note" style={{ marginTop: "8px" }}>
               {clip.recipe.sprite.kind === "shape" ? (
                 <>
                   <b className="fx-size-lead">Adds {recipeBadge}.</b>{" "}
                   {clip.recipe.sprite.shape === "coin"
                     ? "The coins are drawn live, so there are no pictures to send."
                     : "Circles and stars are drawn live, so there are no pictures to send."}
+                </>
+              ) : matchingFramesClip ? (
+                <>
+                  <b className="fx-size-lead">The recipe adds {recipeBadge}.</b>{" "}
+                  The pictures are a clip of their own and are sent once,
+                  however many pieces fall.
                 </>
               ) : (
                 <>

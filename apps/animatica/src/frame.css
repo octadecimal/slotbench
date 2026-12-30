@@ -4409,7 +4409,8 @@ button.cand:hover {
   color: var(--color-foreground);
 }
 
-.picks.pp button {
+.picks.pp button,
+.fx-panel .picks.pp button {
   display: inline-flex;
   align-items: center;
   gap: 6px;
