@@ -321,3 +321,65 @@ test("breakpoints, fonts, titles, touch-action, rail scroll, time strip, header 
   });
   await expect(strip).toBeHidden();
 });
+
+test("movement strip header lets description give way to zero before cutting name at 768, 390, and 360 px", async ({
+  page,
+}) => {
+  await serveSample(page);
+  await page.setViewportSize({ width: 768, height: 900 });
+  await page.goto("/");
+  await expect(page.locator(".stage-canvas canvas")).toBeVisible();
+
+  await page.locator(".rail-row", { hasText: "Pip the fox" }).click();
+  await page.locator(".clip", { hasText: "idle" }).click();
+  const title = page.locator(".mov-strip .sh b");
+  await expect(title).toHaveText("idle");
+
+  for (const [width, height] of [
+    [768, 900],
+    [390, 844],
+    [360, 640],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    const shortMetrics = await title.evaluate((el) => ({
+      scrollWidth: el.scrollWidth,
+      clientWidth: el.clientWidth,
+    }));
+    expect(shortMetrics.scrollWidth).toBeLessThanOrEqual(
+      shortMetrics.clientWidth + 1,
+    );
+  }
+
+  // Long name: at 768 px description shrinks to 0 before name is cut with ellipsis;
+  // at 390 and 360 px description is hidden and long name is cut cleanly.
+  await page.setViewportSize({ width: 768, height: 900 });
+  const longName =
+    "very long movement clip name that must truncate with ellipsis when space runs out";
+  await page.locator(".panel-back").click();
+  await page.getByRole("button", { name: "More for idle" }).click();
+  await page.getByRole("menuitem", { name: "Rename" }).click();
+  const nameInput = page.getByRole("textbox").first();
+  await nameInput.fill(longName);
+  await nameInput.press("Enter");
+  await page.locator(".clip", { hasText: longName }).click();
+  await expect(title).toHaveText(longName);
+
+  for (const [width, height] of [
+    [768, 900],
+    [390, 844],
+    [360, 640],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    const metrics = await page.evaluate(() => {
+      const b = document.querySelector(".mov-strip .sh b");
+      const o = document.querySelector(".mov-strip .sh .opt");
+      return {
+        bScroll: b?.scrollWidth ?? 0,
+        bClient: b?.clientWidth ?? 0,
+        oClient: o?.clientWidth ?? 0,
+      };
+    });
+    expect(metrics.oClient).toBe(0);
+    expect(metrics.bScroll).toBeGreaterThan(metrics.bClient);
+  }
+});
