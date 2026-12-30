@@ -1453,48 +1453,47 @@ async function makeAll15Round(folder: string) {
   );
 }
 
-test("gilded and corners 15-cell wins keep a clear gap between every pair of neighbors in landscape and portrait", async ({
-  page,
-}) => {
-  for (const kind of ["gilded", "corners"] as const) {
-    const sub = join(temp, `gap-${kind}`);
-    await mkdir(sub, { recursive: true });
-    const folder = await copyGame(sub, "sample-six");
-    await setBoxKind(folder, kind, 1);
-    await makeAll15Round(folder);
+for (const kind of ["gilded", "corners"] as const) {
+  for (const [layout, viewport] of [
+    ["landscape", { width: 640, height: 360 }],
+    ["portrait", { width: 360, height: 640 }],
+  ] as const) {
+    test(`${kind} 15-cell win draws a box in every cell with clear gaps in ${layout}`, async ({
+      page,
+    }) => {
+      const sub = join(temp, `gap-${kind}-${layout}`);
+      await mkdir(sub, { recursive: true });
+      const folder = await copyGame(sub, "sample-six");
+      await setBoxKind(folder, kind, 1);
+      await makeAll15Round(folder);
 
-    await page.setViewportSize({ width: 640, height: 360 });
-    await page.clock.install();
-    const dev = await openGame(page, folder, "all15,all15");
-    try {
-      await page.addScriptTag({
-        type: "module",
-        content:
-          'import { game } from "/src/index.ts"; window.__boxGapGame = game;',
-      });
-      await page.waitForFunction(
-        () => Reflect.get(window, "__boxGapGame") !== undefined,
-      );
-      await holdTime(page);
+      await page.setViewportSize(viewport);
+      await page.clock.install();
+      const dev = await openGame(page, folder, "all15");
+      try {
+        await page.addScriptTag({
+          type: "module",
+          content:
+            'import { game } from "/src/index.ts"; window.__boxGapGame = game;',
+        });
+        await page.waitForFunction(
+          () => Reflect.get(window, "__boxGapGame") !== undefined,
+        );
+        await holdTime(page);
 
-      interface BoxGapGame {
-        corners: (ref: {
-          scene: string;
-          element: string;
-        }) => readonly { x: number; y: number }[] | undefined;
-        stage: {
-          call: (
-            trigger: string,
-            data: Record<string, unknown>,
-          ) => Promise<unknown>;
-        };
-      }
+        interface BoxGapGame {
+          corners: (ref: {
+            scene: string;
+            element: string;
+          }) => readonly { x: number; y: number }[] | undefined;
+          stage: {
+            call: (
+              trigger: string,
+              data: Record<string, unknown>,
+            ) => Promise<unknown>;
+          };
+        }
 
-      for (const [layout, viewport] of [
-        ["landscape", { width: 640, height: 360 }],
-        ["portrait", { width: 360, height: 640 }],
-      ] as const) {
-        await page.setViewportSize(viewport);
         const expectedMinW = layout === "portrait" ? 290 : 255;
         const expectedMaxW = layout === "portrait" ? 315 : 280;
         await expect
@@ -1559,10 +1558,14 @@ test("gilded and corners 15-cell wins keep a clear gap between every pair of nei
 
         const samples: {
           readonly label: string;
+          readonly allReelsExpected: boolean;
           readonly withBoxes: Buffer;
           readonly withoutBoxes: Buffer;
         }[] = [];
-        const capturePair = async (label: string) => {
+        const capturePair = async (
+          label: string,
+          allReelsExpected: boolean,
+        ) => {
           const withBoxes = await page.screenshot({ clip });
           await page.evaluate(async () => {
             const g = Reflect.get(window, "__boxGapGame") as BoxGapGame;
@@ -1577,33 +1580,29 @@ test("gilded and corners 15-cell wins keep a clear gap between every pair of nei
               element: { scene: "pocket-table", element: "win-outlines" },
             });
           });
-          samples.push({ label, withBoxes, withoutBoxes });
+          samples.push({ label, allReelsExpected, withBoxes, withoutBoxes });
         };
 
         await startRound(page);
         await page.clock.runFor(1360);
-        // Sample across arrival, settled pulse/running light, and leaving.
-        for (const [delta, label] of [
-          [160, "arrival-early"],
-          [240, "arrival-late"],
-          [400, "settled-1"],
-          [480, "settled-2"],
-          [1280, "leaving"],
+        // Sample across early arrival, full-board arrival (reel 5 mid-arrival), settled pulse/light, and leaving.
+        for (const [delta, label, allReelsExpected] of [
+          [160, "arrival-early", false],
+          [400, "arrival-all", true],
+          [360, "settled-1", true],
+          [480, "settled-2", true],
+          [1160, "leaving", true],
         ] as const) {
           await page.clock.runFor(delta);
-          await capturePair(`${kind} ${layout} ${label}`);
+          await capturePair(`${kind} ${layout} ${label}`, allReelsExpected);
         }
-        const raise = page.getByRole("button", {
-          name: "Raise the bet",
-          exact: true,
-        });
-        for (let i = 0; i < 40; i++) {
-          if (await raise.isEnabled()) break;
-          await page.clock.runFor(120);
-        }
-        await page.clock.runFor(800);
 
-        for (const { label, withBoxes, withoutBoxes } of samples) {
+        for (const {
+          label,
+          allReelsExpected,
+          withBoxes,
+          withoutBoxes,
+        } of samples) {
           const curRaw = await sharp(withBoxes)
             .ensureAlpha()
             .raw()
@@ -1613,34 +1612,46 @@ test("gilded and corners 15-cell wins keep a clear gap between every pair of nei
             .raw()
             .toBuffer({ resolveWithObject: true });
           const { width: w, height: h } = cleanRaw.info;
-          // Internal boundaries: 4 vertical seams (between 5 reels) and 2 horizontal seams (between 3 rows),
-          // computed from exact unrounded opening coordinates so integer clip padding never shifts a seam into a cell.
-          const vSeams = [1, 2, 3, 4].map(
+          const colBounds = [0, 1, 2, 3, 4, 5].map(
             (c) =>
               Math.floor(
                 opening.minX + (c * (opening.maxX - opening.minX)) / 5,
               ) - opening.x,
           );
-          const hSeams = [1, 2].map(
+          const rowBounds = [0, 1, 2, 3].map(
             (r) =>
               Math.floor(
                 opening.minY + (r * (opening.maxY - opening.minY)) / 3,
               ) - opening.y,
           );
+          const vSeams = colBounds.slice(1, 5);
+          const hSeams = rowBounds.slice(1, 3);
 
-          // Verify boxes are actually visible inside cells.
-          let insideChanged = 0;
-          for (let i = 0; i < curRaw.data.length; i += 4) {
-            const d =
-              Math.abs(curRaw.data[i]! - cleanRaw.data[i]!) +
-              Math.abs(curRaw.data[i + 1]! - cleanRaw.data[i + 1]!) +
-              Math.abs(curRaw.data[i + 2]! - cleanRaw.data[i + 2]!);
-            if (d > 40) insideChanged++;
+          // Verify every expected cell individually draws visible box pixels.
+          const colsToCheck = allReelsExpected ? [0, 1, 2, 3, 4] : [0];
+          for (const col of colsToCheck) {
+            const x0 = Math.max(0, colBounds[col]! + 1);
+            const x1 = Math.min(w, colBounds[col + 1]!);
+            for (let row = 0; row < 3; row++) {
+              const y0 = Math.max(0, rowBounds[row]! + 1);
+              const y1 = Math.min(h, rowBounds[row + 1]!);
+              let cellChanged = 0;
+              for (let y = y0; y < y1; y++) {
+                for (let x = x0; x < x1; x++) {
+                  const o = (y * w + x) * 4;
+                  const d =
+                    Math.abs(curRaw.data[o]! - cleanRaw.data[o]!) +
+                    Math.abs(curRaw.data[o + 1]! - cleanRaw.data[o + 1]!) +
+                    Math.abs(curRaw.data[o + 2]! - cleanRaw.data[o + 2]!);
+                  if (d > 40) cellChanged++;
+                }
+              }
+              expect(
+                cellChanged,
+                `${label}: reel ${col + 1} row ${row + 1} must draw a visible box`,
+              ).toBeGreaterThanOrEqual(25);
+            }
           }
-          expect(
-            insideChanged,
-            `${label} must draw visible boxes`,
-          ).toBeGreaterThan(100);
 
           // Every pixel directly on the horizontal seam between adjacent rows must be untouched
           // by win-outlines (no box stroke, drop shadow, or running light spilling across rows).
@@ -1695,24 +1706,54 @@ test("gilded and corners 15-cell wins keep a clear gap between every pair of nei
             `${label}: vertical seam between side-by-side boxes must stay clear (w=${w} h=${h} seams=${vSeams.join(",")} sample=${vFirst.join(" ")})`,
           ).toBe(0);
         }
+      } finally {
+        await dev.close();
       }
-    } finally {
-      await dev.close();
-      await server.end();
-      serverPort = await freePort();
-      server = createServer(serverPort);
-    }
+    });
   }
-});
+}
 
-test("early spin at 100 ms and 350 ms after a finished big win fades both styles within 300 ms without delaying reels", async ({
-  page,
-}) => {
-  for (const style of ["boxes", "symbols"] as const) {
+for (const style of ["boxes", "symbols"] as const) {
+  test(`early spin at 100 ms and 350 ms after a finished big win fades ${style} within 300 ms without delaying reels`, async ({
+    page,
+  }) => {
     const sub = join(temp, `early-${style}`);
     await mkdir(sub, { recursive: true });
     const folder = await copyGame(sub, "sample-six");
     await setWinStyle(folder, style, 1);
+
+    if (style === "symbols") {
+      // Count WebGL quads rendered per frame so duplicate strip symbols behind promoted winners fail.
+      await page.addInitScript(() => {
+        let frameQuads = 0;
+        const wrap = (
+          proto: Pick<WebGLRenderingContext, "drawElements"> | undefined,
+        ) => {
+          if (!proto?.drawElements) return;
+          const orig = proto.drawElements;
+          proto.drawElements = function (
+            this: WebGLRenderingContext,
+            mode: number,
+            count: number,
+            type: number,
+            offset: number,
+          ) {
+            if (mode === 4) frameQuads += count / 6;
+            orig.call(this, mode, count, type, offset);
+          };
+        };
+        if (typeof WebGL2RenderingContext !== "undefined") {
+          wrap(WebGL2RenderingContext.prototype);
+        }
+        if (typeof WebGLRenderingContext !== "undefined") {
+          wrap(WebGLRenderingContext.prototype);
+        }
+        Reflect.set(window, "__resetQuadCount", () => {
+          frameQuads = 0;
+        });
+        Reflect.set(window, "__readQuadCount", () => frameQuads);
+      });
+    }
 
     await page.setViewportSize({ width: 480, height: 270 });
     await page.clock.install();
@@ -1721,11 +1762,64 @@ test("early spin at 100 ms and 350 ms after a finished big win fades both styles
       name: "Raise the bet",
       exact: true,
     });
-    // Win readout ink area (bottom right beside spin button at 480x270) and top-left background/reel region.
+    // Win readout ink area (bottom right beside spin button at 480x270) and reel region.
     const winReadoutClip = { x: 292, y: 230, width: 52, height: 34 };
     const reelClip = { x: 138, y: 55, width: 204, height: 120 };
     try {
+      let openingBox:
+        | {
+            readonly x: number;
+            readonly y: number;
+            readonly width: number;
+            readonly height: number;
+            readonly minX: number;
+            readonly maxX: number;
+            readonly minY: number;
+            readonly maxY: number;
+          }
+        | undefined;
+      if (style === "symbols") {
+        await page.addScriptTag({
+          type: "module",
+          content:
+            'import { game } from "/src/index.ts"; window.__earlySpinGame = game;',
+        });
+        await page.waitForFunction(
+          () => Reflect.get(window, "__earlySpinGame") !== undefined,
+        );
+      }
       await holdTime(page);
+      if (style === "symbols") {
+        openingBox = await page.evaluate(() => {
+          const g = Reflect.get(window, "__earlySpinGame") as {
+            corners: (ref: {
+              scene: string;
+              element: string;
+            }) => readonly { x: number; y: number }[] | undefined;
+          };
+          const c = g.corners({ scene: "pocket-table", element: "reel-cells" });
+          if (!c) throw new Error("Missing reel-cells corners");
+          const xs = c.map((p) => p.x);
+          const ys = c.map((p) => p.y);
+          const minX = Math.min(...xs);
+          const maxX = Math.max(...xs);
+          const minY = Math.min(...ys);
+          const maxY = Math.max(...ys);
+          const x = Math.floor(minX);
+          const y = Math.floor(minY);
+          return {
+            x,
+            y,
+            width: Math.ceil(maxX) - x,
+            height: Math.ceil(maxY) - y,
+            minX,
+            maxX,
+            minY,
+            maxY,
+          };
+        });
+      }
+
       const meanLuma = async (clip: {
         x: number;
         y: number;
@@ -1743,6 +1837,49 @@ test("early spin at 100 ms and 350 ms after a finished big win fades both styles
         return sum / (info.width * info.height);
       };
 
+      const bestVerticalShift = (
+        beforeData: Buffer,
+        afterData: Buffer,
+        w: number,
+        h: number,
+        colBounds: readonly number[],
+        rowBounds: readonly number[],
+        col: number,
+        row: number,
+      ) => {
+        const x0 = Math.max(0, colBounds[col]! + 4);
+        const x1 = Math.min(w, colBounds[col + 1]! - 4);
+        const y0 = Math.max(0, rowBounds[row]! + 4);
+        const y1 = Math.min(h, rowBounds[row + 1]! - 4);
+        const cellH = rowBounds[row + 1]! - rowBounds[row]!;
+        const maxDy = Math.min(Math.round(cellH), h - y1);
+        let bestDy = 0;
+        let bestMad = Infinity;
+        let madAt0 = Infinity;
+        for (let dy = 0; dy <= maxDy; dy++) {
+          let sum = 0;
+          let n = 0;
+          for (let y = y0; y < y1; y++) {
+            for (let x = x0; x < x1; x++) {
+              const o0 = (y * w + x) * 4;
+              const o1 = ((y + dy) * w + x) * 4;
+              sum +=
+                Math.abs(beforeData[o0]! - afterData[o1]!) +
+                Math.abs(beforeData[o0 + 1]! - afterData[o1 + 1]!) +
+                Math.abs(beforeData[o0 + 2]! - afterData[o1 + 2]!);
+              n++;
+            }
+          }
+          const mad = n > 0 ? sum / n : Infinity;
+          if (dy === 0) madAt0 = mad;
+          if (mad < bestMad) {
+            bestMad = mad;
+            bestDy = dy;
+          }
+        }
+        return { bestDy, bestMad, madAt0, cellH };
+      };
+
       // Measure baseline empty win readout luma before any win.
       const emptyReadoutLuma = await meanLuma(winReadoutClip);
 
@@ -1755,9 +1892,37 @@ test("early spin at 100 ms and 350 ms after a finished big win fades both styles
         await expect(raise).toBeEnabled();
 
         // Advance `waitMs` into the finished win's 700 ms leaving phase.
-        await page.clock.runFor(waitMs);
+        await page.clock.runFor(waitMs - 16);
+        if (style === "symbols") {
+          await page.evaluate(() =>
+            (Reflect.get(window, "__resetQuadCount") as () => void)(),
+          );
+        }
+        await page.clock.runFor(16);
+        const restQuads =
+          style === "symbols"
+            ? await page.evaluate(() =>
+                (Reflect.get(window, "__readQuadCount") as () => number)(),
+              )
+            : 0;
         const beforeReadout = await meanLuma(winReadoutClip);
         const beforeReel = await page.screenshot({ clip: reelClip });
+        const beforeOpeningRaw =
+          style === "symbols" && openingBox
+            ? await sharp(
+                await page.screenshot({
+                  clip: {
+                    x: openingBox.x,
+                    y: openingBox.y,
+                    width: openingBox.width,
+                    height: openingBox.height,
+                  },
+                }),
+              )
+                .ensureAlpha()
+                .raw()
+                .toBuffer({ resolveWithObject: true })
+            : undefined;
         expect(
           beforeReadout - emptyReadoutLuma,
           `${style} wait=${waitMs}ms: win amount must still be visible before early spin`,
@@ -1766,21 +1931,111 @@ test("early spin at 100 ms and 350 ms after a finished big win fades both styles
         // Start a new losing spin while the finished win is still leaving.
         await startRound(page);
         const readoutSteps: number[] = [await meanLuma(winReadoutClip)];
-        // Check that reels actually begin moving right away (within 64 ms).
         let reelMovedAt64 = false;
+        let at96OpeningRaw:
+          | {
+              readonly data: Buffer;
+              readonly info: {
+                readonly width: number;
+                readonly height: number;
+              };
+            }
+          | undefined;
         for (let t = 16; t <= 336; t += 16) {
+          if (style === "symbols" && (t === 16 || t === 128 || t === 160)) {
+            await page.evaluate(() =>
+              (Reflect.get(window, "__resetQuadCount") as () => void)(),
+            );
+          }
           await page.clock.runFor(16);
+          if (style === "symbols" && (t === 16 || t === 128 || t === 160)) {
+            const rollingQuads = await page.evaluate(() =>
+              (Reflect.get(window, "__readQuadCount") as () => number)(),
+            );
+            expect(
+              rollingQuads,
+              `${style} wait=${waitMs}ms t=${t}ms: rolling frame drew ${rollingQuads} quads vs ${restQuads} at rest (duplicate winning symbol drawn behind promoted winner)`,
+            ).toBeLessThanOrEqual(restQuads);
+          }
           readoutSteps.push(await meanLuma(winReadoutClip));
           if (t === 64) {
             const at64 = await page.screenshot({ clip: reelClip });
             const d = await compare(page, beforeReel, at64, zeroRect);
             reelMovedAt64 = d.different > 200;
           }
+          if (t === 96 && style === "symbols" && openingBox) {
+            at96OpeningRaw = await sharp(
+              await page.screenshot({
+                clip: {
+                  x: openingBox.x,
+                  y: openingBox.y,
+                  width: openingBox.width,
+                  height: openingBox.height,
+                },
+              }),
+            )
+              .ensureAlpha()
+              .raw()
+              .toBuffer({ resolveWithObject: true });
+          }
         }
         expect(
           reelMovedAt64,
           `${style} wait=${waitMs}ms: reels must start moving immediately`,
         ).toBe(true);
+
+        // In symbols style, every big-win winner (middle row 1 across all 5 reels) must travel
+        // downward with its reel (~0.52 cells at 96 ms) rather than standing still at dy = 0.
+        if (
+          style === "symbols" &&
+          openingBox &&
+          beforeOpeningRaw &&
+          at96OpeningRaw
+        ) {
+          const { width: ow, height: oh } = beforeOpeningRaw.info;
+          const colBounds = [0, 1, 2, 3, 4, 5].map(
+            (c) =>
+              Math.floor(
+                openingBox.minX + (c * (openingBox.maxX - openingBox.minX)) / 5,
+              ) - openingBox.x,
+          );
+          const rowBounds = [0, 1, 2, 3].map(
+            (r) =>
+              Math.floor(
+                openingBox.minY + (r * (openingBox.maxY - openingBox.minY)) / 3,
+              ) - openingBox.y,
+          );
+          const matchedDys: number[] = [];
+          for (let col = 0; col < 5; col++) {
+            const match = bestVerticalShift(
+              beforeOpeningRaw.data,
+              at96OpeningRaw.data,
+              ow,
+              oh,
+              colBounds,
+              rowBounds,
+              col,
+              1,
+            );
+            matchedDys.push(match.bestDy);
+            expect(
+              match.bestDy,
+              `${style} wait=${waitMs}ms reel ${col + 1}: promoted winner matched at dy=${match.bestDy}px instead of moving downward with its reel (mad@${match.bestDy}=${match.bestMad.toFixed(1)} vs mad@0=${match.madAt0.toFixed(1)})`,
+            ).toBeGreaterThanOrEqual(Math.round(match.cellH * 0.25));
+            expect(
+              match.bestDy,
+              `${style} wait=${waitMs}ms reel ${col + 1}: promoted winner shift dy=${match.bestDy}px exceeded expected roll travel`,
+            ).toBeLessThanOrEqual(Math.round(match.cellH * 0.7));
+            expect(
+              match.madAt0 - match.bestMad,
+              `${style} wait=${waitMs}ms reel ${col + 1}: winner patch must move off dy=0 rather than standing still`,
+            ).toBeGreaterThan(20);
+          }
+          expect(
+            Math.max(...matchedDys) - Math.min(...matchedDys),
+            `${style} wait=${waitMs}ms: all 5 promoted winners must travel together with their reels (dys=${matchedDys.join(",")})`,
+          ).toBeLessThanOrEqual(2);
+        }
 
         // Amount must not vanish in frame 1 and must fade smoothly within 300 ms (<= 1/6 step per 16 ms).
         const startExcess = readoutSteps[0]! - emptyReadoutLuma;
@@ -1809,12 +2064,9 @@ test("early spin at 100 ms and 350 ms after a finished big win fades both styles
       }
     } finally {
       await dev.close();
-      await server.end();
-      serverPort = await freePort();
-      server = createServer(serverPort);
     }
-  }
-});
+  });
+}
 
 test("symbols style dims only the reel opening behind the frame, glows winners, holds steady under reducedMotion, and keeps quiet returns plain", async ({
   page,
@@ -1836,7 +2088,6 @@ test("symbols style dims only the reel opening behind the frame, glows winners, 
     exact: true,
   });
   const bgClip = { x: 10, y: 10, width: 60, height: 60 };
-  const openingClip = { x: 140, y: 56, width: 200, height: 118 };
   const meanLuma = async (shot: Buffer) => {
     const { data, info } = await sharp(shot)
       .ensureAlpha()
@@ -1849,37 +2100,167 @@ test("symbols style dims only the reel opening behind the frame, glows winners, 
     return sum / (info.width * info.height);
   };
   try {
+    await page.addScriptTag({
+      type: "module",
+      content:
+        'import { game } from "/src/index.ts"; window.__symbolsGame = game;',
+    });
+    await page.waitForFunction(
+      () => Reflect.get(window, "__symbolsGame") !== undefined,
+    );
     await holdTime(page);
+    const opening = await page.evaluate(() => {
+      const g = Reflect.get(window, "__symbolsGame") as {
+        corners: (ref: {
+          scene: string;
+          element: string;
+        }) => readonly { x: number; y: number }[] | undefined;
+      };
+      const c = g.corners({ scene: "pocket-table", element: "reel-cells" });
+      if (!c) throw new Error("Missing reel-cells corners");
+      const xs = c.map((p) => p.x);
+      const ys = c.map((p) => p.y);
+      const minX = Math.min(...xs);
+      const maxX = Math.max(...xs);
+      const minY = Math.min(...ys);
+      const maxY = Math.max(...ys);
+      const x = Math.floor(minX);
+      const y = Math.floor(minY);
+      return {
+        x,
+        y,
+        width: Math.ceil(maxX) - x,
+        height: Math.ceil(maxY) - y,
+        minX,
+        maxX,
+        minY,
+        maxY,
+      };
+    });
+    const openingClip = {
+      x: opening.x,
+      y: opening.y,
+      width: opening.width,
+      height: opening.height,
+    };
     const restBg = await page.screenshot({ clip: bgClip });
     expect(
       await meanLuma(restBg),
       "background outside reel opening must be drawn (not black/empty)",
     ).toBeGreaterThan(20);
 
-    // 1. Small win: darkens inside the reel opening while background outside stays identical.
+    // 1. Small win (winners on row 2, reels 0..2): darkens non-winners inside the reel opening
+    // while keeping background outside untouched, every winning symbol bright above the dark
+    // sheet, and a warm glow halo visible in the border ring around every winning symbol.
     await startRound(page);
-    await page.clock.runFor(1650);
+    await page.clock.runFor(1950);
     const smallBg = await page.screenshot({ clip: bgClip });
     const smallBgDiff = await compare(page, restBg, smallBg, zeroRect);
     expect(
       smallBgDiff.different,
       "symbols small-win must not darken background outside reel opening",
     ).toBe(0);
-    const smallOpenDuring = await meanLuma(
-      await page.screenshot({ clip: openingClip }),
-    );
+    const smallOpenDuringShot = await page.screenshot({ clip: openingClip });
+    const smallOpenDuring = await meanLuma(smallOpenDuringShot);
     for (let i = 0; i < 40; i++) {
       if (await raise.isEnabled()) break;
       await page.clock.runFor(100);
     }
     await page.clock.runFor(800);
-    const smallOpenAfter = await meanLuma(
-      await page.screenshot({ clip: openingClip }),
-    );
+    const smallOpenAfterShot = await page.screenshot({ clip: openingClip });
+    const smallOpenAfter = await meanLuma(smallOpenAfterShot);
     expect(
       smallOpenAfter - smallOpenDuring,
       "symbols small-win must dim the reel opening noticeably",
     ).toBeGreaterThan(20);
+
+    const duringRaw = await sharp(smallOpenDuringShot)
+      .ensureAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    const afterRaw = await sharp(smallOpenAfterShot)
+      .ensureAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    const { width: ow, height: oh } = afterRaw.info;
+    const colBounds = [0, 1, 2, 3, 4, 5].map(
+      (c) =>
+        Math.floor(opening.minX + (c * (opening.maxX - opening.minX)) / 5) -
+        opening.x,
+    );
+    const rowBounds = [0, 1, 2, 3].map(
+      (r) =>
+        Math.floor(opening.minY + (r * (opening.maxY - opening.minY)) / 3) -
+        opening.y,
+    );
+    const measureCell = (col: number, row: number) => {
+      const x0 = Math.max(0, colBounds[col]! + 1);
+      const x1 = Math.min(ow, colBounds[col + 1]! - 1);
+      const y0 = Math.max(0, rowBounds[row]! + 1);
+      const y1 = Math.min(oh, rowBounds[row + 1]! - 1);
+      const cw = x1 - x0;
+      const ch = y1 - y0;
+      const ix0 = x0 + Math.round(cw * 0.22);
+      const ix1 = x1 - Math.round(cw * 0.22);
+      const iy0 = y0 + Math.round(ch * 0.22);
+      const iy1 = y1 - Math.round(ch * 0.22);
+      let cDuring = 0;
+      let cAfter = 0;
+      let warmHaloPixels = 0;
+      for (let y = y0; y < y1; y++) {
+        for (let x = x0; x < x1; x++) {
+          const o = (y * ow + x) * 4;
+          const rd = duringRaw.data[o]!;
+          const gd = duringRaw.data[o + 1]!;
+          const bd = duringRaw.data[o + 2]!;
+          const ra = afterRaw.data[o]!;
+          const ga = afterRaw.data[o + 1]!;
+          const ba = afterRaw.data[o + 2]!;
+          const ld = rd * 0.299 + gd * 0.587 + bd * 0.114;
+          const la = ra * 0.299 + ga * 0.587 + ba * 0.114;
+          if (x >= ix0 && x < ix1 && y >= iy0 && y < iy1) {
+            cDuring += ld;
+            cAfter += la;
+          }
+          // Additive warm glow illuminates pixels around the symbol brighter than their resting state.
+          if (rd - ra > 10 && gd - ga > 6) {
+            warmHaloPixels++;
+          }
+        }
+      }
+      return {
+        centerRatio: cAfter > 0 ? cDuring / cAfter : 0,
+        warmHaloPixels,
+      };
+    };
+
+    for (let col = 0; col < 5; col++) {
+      for (let row = 0; row < 3; row++) {
+        const isWinner = row === 2 && col < 3;
+        if (isWinner) continue;
+        const m = measureCell(col, row);
+        expect(
+          m.centerRatio,
+          `non-winning cell (reel ${col + 1}, row ${row + 1}) must be dimmed by the dark sheet`,
+        ).toBeLessThan(0.65);
+        expect(
+          m.warmHaloPixels,
+          `non-winning cell (reel ${col + 1}, row ${row + 1}) must have no glow halo`,
+        ).toBe(0);
+      }
+    }
+
+    for (const col of [0, 1, 2]) {
+      const m = measureCell(col, 2);
+      expect(
+        m.centerRatio,
+        `winning cell (reel ${col + 1}, row 3) must remain bright above the dark sheet (got ${(m.centerRatio * 100).toFixed(1)}% of rest)`,
+      ).toBeGreaterThan(0.85);
+      expect(
+        m.warmHaloPixels,
+        `winning cell (reel ${col + 1}, row 3) must show a warm glow halo brighter than rest around its symbol`,
+      ).toBeGreaterThanOrEqual(25);
+    }
 
     // 2. Big win + skip + layout turn cleanly.
     await startRound(page);
