@@ -61,9 +61,9 @@ function ProjectReview({ session, signal, expire, status, tours, account, state,
   const [rechoosing, rechoose] = useState<{ last: SplitMethod; conceptId: string }>();
   const [confirmations, setConfirmations] = useState(new Map<string, Confirmation>());
   const setConceptDirty = useContext(UnsavedConcept);
-  const conceptDirty = !state.concepts.current?.job &&
-    !state.snapshot.jobs.some(job => job.result?.kind === 'build') &&
-    edits.size > 0;
+  const assembled = state.concepts.current?.job?.result?.kind === 'build' ||
+    state.snapshot.jobs.some(job => job.result?.kind === 'build');
+  const conceptDirty = !assembled && edits.size > 0;
   useLayoutEffect(() => {
     setConceptDirty?.(conceptDirty);
   }, [conceptDirty, setConceptDirty]);

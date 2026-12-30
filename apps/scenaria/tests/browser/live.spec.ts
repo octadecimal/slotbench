@@ -1706,8 +1706,8 @@ test('cancelling an offline candidate apply ignores a delayed 409 lock override 
     await button(page, 'Apply candidate').waitFor({ state: 'visible' });
 
     let applyPosts = 0;
+    let postAborted = false;
     const lockReply = Promise.withResolvers<void>();
-    const lockFulfilled = Promise.withResolvers<void>();
     await page.route('**/candidates/apply', async route => {
       applyPosts++;
       if (applyPosts === 1) {
@@ -1715,12 +1715,15 @@ test('cancelling an offline candidate apply ignores a delayed 409 lock override 
         return;
       }
       await lockReply.promise;
+      if (postAborted) {
+        await route.abort('aborted');
+        return;
+      }
       await route.fulfill({
         status: 409,
         contentType: 'application/json',
         body: JSON.stringify({ code: 'locked', confirmation: 'override-token' }),
-      }).catch(() => {});
-      lockFulfilled.resolve();
+      });
     });
 
     let confirmCount = 0;
@@ -1736,11 +1739,16 @@ test('cancelling an offline candidate apply ignores a delayed 409 lock override 
     await expect.poll(() => applyPosts).toBe(2);
     await page.evaluate(() => window.dispatchEvent(new Event('offline')));
     await expect(button(page, 'Cancel apply')).toBeVisible();
+    const cancelledPost = page.waitForEvent('requestfailed', req =>
+      req.url().includes('/candidates/apply') && req.method() === 'POST');
+    const reread = page.waitForResponse(r =>
+      r.url().includes('/scene') && r.request().method() === 'GET' && r.status() === 200);
     await button(page, 'Cancel apply').click();
     await expect(button(page, 'Cancel apply')).toHaveCount(0);
-
+    await reread;
+    postAborted = true;
     lockReply.resolve();
-    await lockFulfilled.promise;
+    await cancelledPost;
     await expect(page.locator('.workbench-bar .app-status')).toHaveText('Saved');
     expect(confirmCount).toBe(0);
     expect(applyPosts).toBe(2);
