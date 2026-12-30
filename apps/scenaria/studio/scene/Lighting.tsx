@@ -96,11 +96,7 @@ export function SceneNightFields({ scene, disabled, edit, preview, draft }: {
   }, [disabled, bgArtworkLocked, scene.night]);
 
   useEffect(() => () => {
-    const active = dragRef.current;
-    if (!active) return;
-    dragRef.current = undefined;
-    active.cleanup();
-    preview();
+    cancelDrag();
   }, []);
 
   const activeDraft = draft && 'night' in draft ? draft.night

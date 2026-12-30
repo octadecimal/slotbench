@@ -82,3 +82,67 @@ test('unmounting Night panel mid-drag clears uncommitted preview and non-primary
     expect((await readScene()).night!.reels).toBeGreaterThan(beforeReels);
   });
 });
+
+test('hiding and revealing Activity mid-drag clears localNight and preview on both sliders', async ({ page }) => {
+  test.setTimeout(90_000);
+  await withNightEditor(page, async readScene => {
+    const hideActivity = async () => {
+      await page.evaluate(() => {
+        const ch = new BroadcastChannel('scenaria-session');
+        ch.postMessage('signing-out');
+        ch.close();
+      });
+      await expect(page.getByRole('slider', { name: 'Day to night' })).toBeHidden();
+    };
+    const revealActivity = async () => {
+      await page.evaluate(() => {
+        const ch = new BroadcastChannel('scenaria-session');
+        ch.postMessage('changed');
+        ch.close();
+      });
+      await page.getByRole('button', { name: 'Continue session', exact: true }).click();
+      await expect(page.getByRole('slider', { name: 'Day to night' })).toBeVisible();
+    };
+
+    // 1) Day to night slider: drag to ~70%, hide Activity, release, reveal -> stays Day.
+    const nightSlider = page.getByRole('slider', { name: 'Day to night' });
+    const nightBox = (await nightSlider.boundingBox())!;
+    await page.mouse.move(nightBox.x + nightBox.width * 0.1, nightBox.y + nightBox.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(nightBox.x + nightBox.width * 0.7, nightBox.y + nightBox.height / 2, { steps: 5 });
+    await expect(page.locator('.la-time output').first()).not.toHaveText('Day');
+
+    await hideActivity();
+    await page.mouse.up();
+    await revealActivity();
+
+    await expect(page.locator('.la-time output').first()).toHaveText('Day', { timeout: 3000 });
+    expect((await readScene()).night).toBeUndefined();
+
+    // Turn Night on so Keep the reels bright is visible (default reels: 50%).
+    const commitNight = page.waitForResponse(
+      res => res.url().endsWith('/commands') && res.request().method() === 'POST',
+      { timeout: 5000 },
+    );
+    await nightSlider.focus();
+    await page.keyboard.press('ArrowRight');
+    expect((await commitNight).ok()).toBe(true);
+    await expect(page.getByRole('status').filter({ hasText: 'Saved' })).toBeVisible();
+    expect((await readScene()).night!.reels).toBe(0.5);
+
+    // 2) Keep the reels bright slider: drag to ~85%, hide Activity, release, reveal -> stays 50%.
+    const reelsSlider = page.getByRole('slider', { name: 'Keep the reels bright' });
+    await reelsSlider.dispatchEvent('pointerdown', { button: 0, pointerId: 21 });
+    await reelsSlider.fill('85');
+    await expect(page.locator('.la-time output').nth(1)).toHaveText('85%');
+
+    await hideActivity();
+    await page.evaluate(() => {
+      window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 21, bubbles: true }));
+    });
+    await revealActivity();
+
+    expect((await readScene()).night!.reels).toBe(0.5);
+    await expect(page.locator('.la-time output').nth(1)).toHaveText('50%', { timeout: 3000 });
+  });
+});
