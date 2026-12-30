@@ -2203,6 +2203,81 @@ test.describe("page around a game", () => {
     });
   });
 
+  test("if border toBlob throws during startup, resize listener and borders clean up behind the failure screen", async ({
+    page,
+  }) => {
+    await startBackend(sampleWithPage, "loss");
+    const url = await startClient(sampleWithPage, "s6-page");
+    await page.setViewportSize({ width: 480, height: 270 });
+
+    await page.addInitScript(() => {
+      let count = 0;
+      let threwOnce = false;
+      const toBlobDesc = Object.getOwnPropertyDescriptor(
+        HTMLCanvasElement.prototype,
+        "toBlob",
+      );
+      const origToBlob =
+        typeof toBlobDesc?.value === "function"
+          ? (toBlobDesc.value as (
+              this: HTMLCanvasElement,
+              cb: BlobCallback,
+              type?: string,
+              quality?: number,
+            ) => void)
+          : undefined;
+      HTMLCanvasElement.prototype.toBlob = function (
+        this: HTMLCanvasElement,
+        cb: BlobCallback,
+        type?: string,
+        quality?: number,
+      ) {
+        count += 1;
+        if (!threwOnce) {
+          threwOnce = true;
+          throw new Error("simulated toBlob failure");
+        }
+        origToBlob?.call(this, cb, type, quality);
+      };
+      window.__borderToBlobCount = () => count;
+      window.__resetBorderToBlobCount = () => {
+        count = 0;
+      };
+    });
+
+    await page.goto(url);
+    await expect(
+      page.locator(".sl.sl-failed"),
+      "toBlob throw during border startup must show loading failure prompt",
+    ).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator(".sl-oops button")).toHaveText("Try again");
+    expect(
+      await page.locator("#ds-bg").count(),
+      "#ds-bg must be removed when border startup fails",
+    ).toBe(0);
+    expect(
+      await page.evaluate(() =>
+        document.body.classList.contains("ds-has-borders"),
+      ),
+      "ds-has-borders class must be removed when border startup fails",
+    ).toBe(false);
+
+    // Resize behind the failure screen must NOT trigger any more border bakes.
+    await page.evaluate(() => window.__resetBorderToBlobCount?.());
+    await page.setViewportSize({ width: 640, height: 360 });
+    await page.waitForFunction(() => window.innerWidth === 640);
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
+    expect(
+      await page.evaluate(() => window.__borderToBlobCount?.() ?? -1),
+      "resize listener must not survive a border startup failure",
+    ).toBe(0);
+  });
+
   test("wrong server fingerprint during start tears down borders and controls and shows retry prompt", async ({
     page,
   }) => {

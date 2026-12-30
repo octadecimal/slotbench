@@ -380,6 +380,7 @@ export async function openPageGame(
         page,
         scene: files.scene,
         assets: systems.assets.system,
+        signal,
       });
       cleanups.push(() => borders?.stop());
       syncBorderLook();
