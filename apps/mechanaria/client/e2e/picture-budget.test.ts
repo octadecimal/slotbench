@@ -98,7 +98,8 @@ async function playFastRound(page: Page, skipMs?: number) {
 }
 
 test.describe("picture budget and preload", () => {
-  test.beforeAll(async (_fixtures, info) => {
+  test.beforeAll(async ({ browserName }, info) => {
+    void browserName;
     workerTemp = await mkdtemp(
       join(tmpdir(), `mechanaria-budget-w${info.workerIndex}-`),
     );
