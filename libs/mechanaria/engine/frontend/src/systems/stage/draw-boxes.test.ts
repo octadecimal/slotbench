@@ -1971,4 +1971,248 @@ describe("BoxLayer", () => {
       layer.destroy();
     }
   });
+
+  it("creates zero new light, sheen, or stamp textures during three rounds of 2x2 arriving cells after prepare", () => {
+    const ctx = {
+      save: vi.fn(),
+      restore: vi.fn(),
+      scale: vi.fn(),
+      translate: vi.fn(),
+      beginPath: vi.fn(),
+      roundRect: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      closePath: vi.fn(),
+      fill: vi.fn(),
+      stroke: vi.fn(),
+      createLinearGradient: () => ({ addColorStop: vi.fn() }),
+      fillStyle: "",
+      strokeStyle: "",
+      lineWidth: 1,
+      globalAlpha: 1,
+      globalCompositeOperation: "source-over",
+      shadowColor: "",
+      shadowBlur: 0,
+      shadowOffsetX: 0,
+      shadowOffsetY: 0,
+    };
+    vi.stubGlobal("document", {
+      createElement: () => ({
+        width: 0,
+        height: 0,
+        getContext: () => ctx,
+      }),
+    });
+
+    const cells = [
+      { x: 0, y: 0, width: 2, height: 2 },
+      { x: 2, y: 0, width: 2, height: 2 },
+      { x: 4, y: 0, width: 2, height: 2 },
+    ] as const;
+
+    const scale = 2 / 96;
+    const pad = 4.5 * scale;
+    const w0 = 1.75;
+    const h0 = 1.75;
+    const r0 = 0.245;
+
+    const makeShapesForKind = (
+      kind: "plain" | "gilded" | "corners",
+      cell: (typeof cells)[number],
+      reel: number,
+      now: number,
+      startedAt: number,
+    ): Shape[] => {
+      const cx = cell.x + cell.width / 2;
+      const cy = cell.y + cell.height / 2;
+      if (kind === "plain") {
+        const lw = Math.min(cell.width, cell.height) * 0.05;
+        return [
+          {
+            shape: "rectangle",
+            x: cell.x + lw,
+            y: cell.y + lw,
+            width: cell.width - 2 * lw,
+            height: cell.height - 2 * lw,
+            corner: 2 * lw,
+            line: "#ffd34d",
+            lineWidth: lw,
+            opacity: 1,
+          },
+        ];
+      }
+      const raw =
+        startedAt === -Infinity
+          ? 1
+          : Math.min(1, Math.max(0, (now - startedAt) / 560));
+      const a = 1 - Math.pow(1 - raw, 3);
+      if (a <= 0) return [];
+      const s = 1 - 0.07 * (1 - a);
+      const on = Math.min(1, 1.65 * a);
+      if (kind === "gilded") {
+        const shapes: Shape[] = [
+          {
+            shape: "stamp",
+            key: `gilded:${w0.toFixed(2)}x${h0.toFixed(2)}:#ffd34d`,
+            bounds: {
+              x: -w0 / 2 - pad,
+              y: -h0 / 2 - pad,
+              width: w0 + 2 * pad,
+              height: h0 + 2 * pad,
+            },
+            x: cx,
+            y: cy,
+            scaleX: s,
+            scaleY: s,
+            opacity: a,
+            shapes: [
+              {
+                shape: "rectangle",
+                x: -w0 / 2,
+                y: -h0 / 2,
+                width: w0,
+                height: h0,
+                corner: r0,
+                line: "#ffd34d",
+                lineWidth: 2 * scale,
+              },
+            ],
+          },
+        ];
+        if (on >= 1) {
+          const bw = w0 * s;
+          const bh = h0 * s;
+          const br = r0 * s;
+          const bx = cx - bw / 2;
+          const by = cy - bh / 2;
+          const scaledPad = pad * s;
+          const per = roundedRectPerimeter(bw, bh, br);
+          const lapShare = (((now / 1500 + 0.19 * reel) % 1) + 1) % 1;
+          shapes.push({
+            shape: "rectangle",
+            x: bx,
+            y: by,
+            width: bw,
+            height: bh,
+            corner: br,
+            line: "#ffffff",
+            lineWidth: 3.2 * scale * s,
+            lineCap: "round",
+            dash: [0.13 * per, 0.87 * per],
+            dashOffset: -per * lapShare,
+            opacity: 0.95 * a,
+            blend: "add",
+            shadow: {
+              color: "#ffd34d",
+              opacity: a,
+              blur: 12 * scale * s,
+            },
+            clip: {
+              x: bx - scaledPad,
+              y: by - scaledPad,
+              width: bw + 2 * scaledPad,
+              height: bh + 2 * scaledPad,
+            },
+          });
+        }
+        return shapes;
+      }
+
+      // corners + sheen
+      const bw = w0 * s;
+      const bh = h0 * s;
+      const bx = cx - bw / 2;
+      const by = cy - bh / 2;
+      const clipInset = 2 * scale * s;
+      const phase = (((now + 140 * reel) % 1200) + 1200) % 1200;
+      const shapes: Shape[] = [
+        {
+          shape: "stamp",
+          key: `corners-tl:${w0.toFixed(2)}x${h0.toFixed(2)}:#ffd34d`,
+          bounds: {
+            x: -w0 / 2 - pad,
+            y: -h0 / 2 - pad,
+            width: w0 + 2 * pad,
+            height: h0 + 2 * pad,
+          },
+          x: cx,
+          y: cy,
+          scaleX: s,
+          scaleY: s,
+          opacity: a,
+          shapes: [
+            {
+              shape: "rectangle",
+              x: -w0 / 2,
+              y: -h0 / 2,
+              width: w0,
+              height: h0,
+              corner: r0,
+              line: "#ffd34d",
+              lineWidth: 2 * scale,
+            },
+          ],
+        },
+      ];
+      if (phase < 420) {
+        const u = phase / 420;
+        const left = bx + (-0.3 + 1.6 * u) * bw;
+        shapes.push({
+          shape: "rectangle",
+          x: bx + clipInset,
+          y: by + clipInset,
+          width: Math.max(0, bw - 2 * clipInset),
+          height: Math.max(0, bh - 2 * clipInset),
+          corner: Math.max(0, r0 * s - clipInset),
+          fill: {
+            kind: "linear",
+            x0: left,
+            y0: by,
+            x1: left + 0.35 * bw,
+            y1: by + 0.35 * bh,
+            stops: [
+              { offset: 0, color: "#ffffff", opacity: 0 },
+              { offset: 0.5, color: "#ffffff", opacity: 0.55 },
+              { offset: 1, color: "#ffffff", opacity: 0 },
+            ],
+          },
+          opacity: a,
+          blend: "add",
+        });
+      }
+      return shapes;
+    };
+
+    for (const kind of ["plain", "gilded", "corners"] as const) {
+      const layer = new BoxLayer(() => {});
+      try {
+        const prepared = layer.prepare(
+          makeShapesForKind(kind, cells[0], 0, 100, -Infinity),
+        );
+        const known = new Set(prepared);
+        let newTextures = 0;
+        for (let round = 1; round <= 3; round++) {
+          for (let now = 0; now <= 900; now += 16) {
+            const frameShapes = cells.flatMap((cell, reel) =>
+              makeShapesForKind(kind, cell, reel, now, reel * 110),
+            );
+            layer.draw(frameShapes);
+            for (const tex of layer.textures()) {
+              if (!known.has(tex)) {
+                known.add(tex);
+                newTextures += 1;
+              }
+            }
+          }
+          layer.draw([]);
+        }
+        expect(
+          newTextures,
+          `${kind}: 3 rounds of 2x2 arriving cells must create 0 new textures after prepare`,
+        ).toBe(0);
+      } finally {
+        layer.destroy();
+      }
+    }
+  });
 });

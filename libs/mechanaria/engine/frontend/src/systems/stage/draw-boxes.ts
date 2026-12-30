@@ -1391,14 +1391,15 @@ export class BoxLayer {
     }
     const coreW = shape.lineWidth ?? 1;
     const blur = shape.shadow.blur;
-    const { halfIn, halfOut } = lightHalfStrips(shape);
+    const { rawHalfIn, rawHalfOut } = lightHalfStrips(shape);
+    if (rawHalfIn <= 0) return undefined;
     const endPad = blur * 0.9;
     const totalLen = Math.min(per, onLen + 2 * endPad);
-    const coreRatio = coreW / halfIn;
-    const blurRatio = blur / halfIn;
-    const outRatio = halfOut / halfIn;
-    const dashRatio = onLen / halfIn;
-    const totalRatioOfHalf = totalLen / halfIn;
+    const coreRatio = coreW / rawHalfIn;
+    const blurRatio = blur / rawHalfIn;
+    const outRatio = rawHalfOut / rawHalfIn;
+    const dashRatio = onLen / rawHalfIn;
+    const totalRatioOfHalf = totalLen / rawHalfIn;
     const texKey = `${shape.line}:${shape.shadow.color}:${coreRatio.toFixed(3)}:${blurRatio.toFixed(3)}:${outRatio.toFixed(3)}:${dashRatio.toFixed(2)}:${totalRatioOfHalf.toFixed(2)}`;
     usedLightKeys?.add(texKey);
     let texture = this.#lightTextures.get(texKey);
@@ -1923,21 +1924,32 @@ function erf(x: number): number {
 }
 
 function lightHalfStrips(shape: Extract<Shape, { shape: "rectangle" }>): {
+  readonly rawHalfIn: number;
+  readonly rawHalfOut: number;
   readonly halfIn: number;
   readonly halfOut: number;
 } {
   const coreW = shape.lineWidth ?? 1;
   const blur = shape.shadow?.blur ?? 0;
-  const halfIn = Math.max(0.5, coreW * 0.5 + blur * 1.25);
-  if (!shape.clip) return { halfIn, halfOut: halfIn };
+  const rawHalfIn = coreW * 0.5 + blur * 1.25;
+  const halfIn = Math.max(0.5, rawHalfIn);
+  if (!shape.clip) {
+    return {
+      rawHalfIn,
+      rawHalfOut: rawHalfIn,
+      halfIn,
+      halfOut: halfIn,
+    };
+  }
   const avail = Math.min(
     shape.x - shape.clip.x,
     shape.clip.x + shape.clip.width - (shape.x + shape.width),
     shape.y - shape.clip.y,
     shape.clip.y + shape.clip.height - (shape.y + shape.height),
   );
+  const rawHalfOut = Math.max(coreW * 0.5, Math.min(rawHalfIn, avail));
   const halfOut = Math.max(coreW * 0.5, Math.min(halfIn, avail));
-  return { halfIn, halfOut };
+  return { rawHalfIn, rawHalfOut, halfIn, halfOut };
 }
 
 function buildLightTexture(
