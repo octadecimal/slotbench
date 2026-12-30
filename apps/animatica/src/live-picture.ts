@@ -2834,10 +2834,25 @@ export async function createLivePicture(
     });
   }
 
+  function supportsPausedSoloAnchor(clip: Clip): boolean {
+    return clip.kind === "movement" || clip.kind === "effect";
+  }
+
+  function setPausedAnchorFromSaved(
+    clip: Clip,
+    wasPlaying: boolean,
+    progressMs: number,
+  ) {
+    pausedSoloAnchor =
+      !wasPlaying && supportsPausedSoloAnchor(clip)
+        ? { clipId: clip.id, clockMs, progressMs }
+        : undefined;
+  }
+
   function saveSoloState(solo: ActiveSoloClip) {
     const preservedProgress =
       !playing &&
-      solo.clip.kind === "movement" &&
+      supportsPausedSoloAnchor(solo.clip) &&
       pausedSoloAnchor !== undefined &&
       pausedSoloAnchor.clipId === solo.clip.id &&
       pausedSoloAnchor.clockMs === clockMs
@@ -3301,8 +3316,7 @@ export async function createLivePicture(
         if (
           activeMomentState === undefined &&
           activeSoloClip &&
-          (activeSoloClip.clip.kind === "movement" ||
-            activeSoloClip.clip.kind === "effect")
+          supportsPausedSoloAnchor(activeSoloClip.clip)
         ) {
           pausedSoloAnchor = {
             clipId: activeSoloClip.clip.id,
@@ -3373,14 +3387,11 @@ export async function createLivePicture(
             );
             restoreSoloTiming(activeSoloClip, effective, clockMs);
             playing = saved.wasPlaying;
-            pausedSoloAnchor =
-              !saved.wasPlaying && activeSoloClip.clip.kind === "movement"
-                ? {
-                    clipId: activeSoloClip.clip.id,
-                    clockMs,
-                    progressMs: saved.progressMs,
-                  }
-                : undefined;
+            setPausedAnchorFromSaved(
+              activeSoloClip.clip,
+              saved.wasPlaying,
+              saved.progressMs,
+            );
           }
           if (player && currentMotion && currentPlayableClipIds.size > 0) {
             const nextPreview = buildPreviewMotion(
@@ -3503,6 +3514,7 @@ export async function createLivePicture(
       pausedSoloAnchor = undefined;
       if (saved && activeSoloClip) {
         restoreSoloTiming(activeSoloClip, effective, clockMs);
+        setPausedAnchorFromSaved(clip, saved.wasPlaying, saved.progressMs);
       }
       playing = nextPlaying;
       if (saved) {
@@ -3640,7 +3652,7 @@ export async function createLivePicture(
               const activePausedAnchor =
                 activeMomentState === undefined &&
                 !playing &&
-                (updated.kind === "movement" || updated.kind === "effect") &&
+                supportsPausedSoloAnchor(updated) &&
                 pausedSoloAnchor !== undefined &&
                 pausedSoloAnchor.clipId === updated.id &&
                 pausedSoloAnchor.clockMs === clockMs
@@ -3799,8 +3811,7 @@ export async function createLivePicture(
         activeMomentState === undefined &&
         !playing &&
         activeSoloClip &&
-        (activeSoloClip.clip.kind === "movement" ||
-          activeSoloClip.clip.kind === "effect")
+        supportsPausedSoloAnchor(activeSoloClip.clip)
       ) {
         pausedSoloAnchor = {
           clipId: activeSoloClip.clip.id,

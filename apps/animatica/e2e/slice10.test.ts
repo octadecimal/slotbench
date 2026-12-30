@@ -3820,4 +3820,113 @@ test.describe("Slice 10: live effects", () => {
       ),
     ).toBe(0);
   });
+
+  test("Item K / Finding 4: paused effect keeps exact picture and time after Spin (This clip and auto-finish) when shortening Lasts is cancelled or undone", async ({
+    page,
+  }) => {
+    await page.clock.install();
+    const bundle = loadBundle(sampleRoot, false);
+    await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
+    await page.clock.pauseAt(Date.now() + 10_000);
+    await page.clock.runFor(64);
+
+    await page
+      .getByRole("navigation", { name: "Scene elements" })
+      .getByRole("button", { name: /^The scene/ })
+      .click();
+    await page.locator(".crow .clip", { hasText: "sheen" }).click();
+    const lasts = page.locator("#fx-lasts");
+    await expect(lasts).toBeVisible();
+    const originalLasts = await lasts.inputValue();
+    expect(Number(originalLasts)).toBeGreaterThanOrEqual(3);
+    await pauseIfPlaying(page);
+
+    await page.evaluate(() => {
+      window.__animatica?.seek(0);
+      window.__animatica?.seek(2800);
+    });
+    const getElapsed = () =>
+      page.evaluate(() => {
+        const s = window.__animatica?.getLiveStats();
+        if (!s || s.activeSoloStartAt === null) return null;
+        return s.clockMs - s.activeSoloStartAt;
+      });
+    expect(await getElapsed()).toBe(2800);
+
+    const verifyShortenCancelAndUndo = async () => {
+      expect(await getElapsed()).toBe(2800);
+      expect(
+        await page.evaluate(() => window.__animatica?.getLiveStats()?.playing),
+      ).toBe(false);
+      const shotBefore = await page
+        .locator(".stage-canvas canvas")
+        .screenshot();
+
+      // Drag Lasts to 1.3 s (< 2.8 - 0.5) and cancel with Escape
+      await lasts.dispatchEvent("pointerdown", {
+        pointerId: 1,
+        pointerType: "mouse",
+        button: 0,
+      });
+      await lasts.evaluate((el) => {
+        if (!(el instanceof HTMLInputElement)) return;
+        Reflect.set(HTMLInputElement.prototype, "value", "1.3", el);
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await expect(lasts).toHaveValue("1.3");
+      await page.keyboard.press("Escape");
+      await lasts.dispatchEvent("pointerup", {
+        pointerId: 1,
+        pointerType: "mouse",
+        button: 0,
+      });
+      await expect(lasts).toHaveValue(originalLasts);
+      expect(await getElapsed()).toBe(2800);
+      expect(
+        Buffer.compare(
+          shotBefore,
+          await page.locator(".stage-canvas canvas").screenshot(),
+        ),
+      ).toBe(0);
+
+      // Commit 1.3 s and Undo with Ctrl+Z
+      await lasts.fill("1.3");
+      await expect(lasts).toHaveValue("1.3");
+      await page.keyboard.press("Control+z");
+      await expect(lasts).toHaveValue(originalLasts);
+      expect(await getElapsed()).toBe(2800);
+      expect(
+        Buffer.compare(
+          shotBefore,
+          await page.locator(".stage-canvas canvas").screenshot(),
+        ),
+      ).toBe(0);
+    };
+
+    // 1. Run Spin and return via "This clip"
+    await page.locator(".moments-seg button", { hasText: "Spin" }).click();
+    await page.clock.runFor(200);
+    await page.locator(".moments-seg button", { hasText: "This clip" }).click();
+    await verifyShortenCancelAndUndo();
+
+    // 2. Run Spin and let it auto-finish
+    await page.locator(".moments-seg button", { hasText: "Spin" }).click();
+    const spinDuration = await page.evaluate(
+      () => window.__animatica?.getLiveStats()?.momentDurationMs ?? null,
+    );
+    expect(spinDuration).not.toBeNull();
+    if (spinDuration === null) throw new Error("Missing spin duration");
+    await page.clock.runFor(spinDuration + 200);
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () => window.__animatica?.getLiveStats()?.momentDurationMs ?? null,
+        ),
+      )
+      .toBeNull();
+    await verifyShortenCancelAndUndo();
+  });
 });
