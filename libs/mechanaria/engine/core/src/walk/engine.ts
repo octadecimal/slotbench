@@ -251,6 +251,7 @@ export function createEngine({
     writeMany({
       "settled.win": "0",
       "settled.winMultiple": winMultiple("0", "1"),
+      "settled.celebrates": false,
       "settled.balance": balance,
       "shown.win": "0",
       "shown.balance": balance,

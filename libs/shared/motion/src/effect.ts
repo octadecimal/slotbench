@@ -5,6 +5,21 @@ import { columnsFit, sheetFields } from "./frames.js";
 import { Place } from "./place.js";
 
 export const particleLimit = 400;
+
+export function streamParticleWindowMs(
+  maxLifeMs: number,
+  emissionDurationMs?: number,
+): number {
+  return Math.min(maxLifeMs, emissionDurationMs ?? Infinity);
+}
+
+export function peakStreamParticles(
+  rate: number,
+  maxLifeMs: number,
+  emissionDurationMs?: number,
+): number {
+  return (streamParticleWindowMs(maxLifeMs, emissionDurationMs) * rate) / 1000;
+}
 const opacity = z.number().min(0).max(1); // fraction
 const color = z.int().min(0).max(0xffffff); // packed RGB
 const duration = z.number().max(maxDuration);
@@ -57,7 +72,7 @@ const particles = z
     sprite: z.discriminatedUnion("kind", [
       z.strictObject({
         kind: z.literal("shape"),
-        shape: z.enum(["circle", "star"]),
+        shape: z.enum(["circle", "star", "coin"]),
       }),
       z.strictObject({ kind: z.literal("picture"), pictureId: Id }),
       z
@@ -71,8 +86,7 @@ const particles = z
   .refine(
     ({ emission, life }) =>
       emission.kind === "burst" ||
-      (Math.min(life[1], emission.duration ?? Infinity) * emission.rate) /
-        1000 <=
+      peakStreamParticles(emission.rate, life[1], emission.duration) <=
         particleLimit,
     {
       path: ["emission"],

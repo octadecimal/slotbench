@@ -24,6 +24,7 @@ export function MomentsBar() {
     playing,
     togglePlaying,
     activeClipId,
+    openEffectId,
     openSequence,
     activeMoment,
     momentDone,
@@ -31,7 +32,8 @@ export function MomentsBar() {
     stopMoment,
   } = studio;
   const isPlaying = canPlay && playing && !momentDone;
-  const inClip = openSequence !== undefined || activeClipId !== null;
+  const inClip =
+    openEffectId !== null || openSequence !== undefined || activeClipId !== null;
   const currentValue: BarMomentValue =
     activeMoment ?? (inClip ? "clip" : "idle");
 

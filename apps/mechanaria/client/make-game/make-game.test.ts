@@ -45,6 +45,9 @@ import type { Raster, LayoutName } from "./reel-pictures.ts";
 import { sampleOpening, samplePictures } from "./sample-pictures.ts";
 import { filesIn, replaceTarget } from "./target.ts";
 
+// Each made game is also played by the celebration check, which takes a slow machine a while.
+vi.setConfig({ testTimeout: 90_000 });
+
 const sample = join(
   import.meta.dirname,
   "../../../../libs/mechanaria/games/sample-six",
@@ -734,40 +737,50 @@ it("regenerates Sample Six from its carved frame, including both looks", async (
       phase: "main",
       do: [
         {
-          block: "call",
-          trigger: "fade",
-          with: {
-            element: { value: { element: "win-pose" } },
-            to: { value: 0 },
+          block: "if",
+          condition: {
+            left: { from: "settled.celebrates" },
+            is: "equal",
+            right: { value: true },
           },
-        },
-        {
-          block: "call",
-          trigger: "show",
-          with: { element: { value: { element: "win-pose" } } },
-        },
-        {
-          block: "call",
-          trigger: "fade",
-          with: {
-            element: { value: { element: "win-pose" } },
-            to: { value: 1 },
-            ms: { value: 150 },
-          },
-        },
-        {
-          block: "call",
-          trigger: "fade",
-          with: {
-            element: { value: { element: "piece-gardener" } },
-            to: { value: 0 },
-            ms: { value: 150 },
-          },
-        },
-        {
-          block: "call",
-          trigger: "hide",
-          with: { element: { value: { element: "piece-gardener" } } },
+          then: [
+            {
+              block: "call",
+              trigger: "fade",
+              with: {
+                element: { value: { element: "win-pose" } },
+                to: { value: 0 },
+              },
+            },
+            {
+              block: "call",
+              trigger: "show",
+              with: { element: { value: { element: "win-pose" } } },
+            },
+            {
+              block: "call",
+              trigger: "fade",
+              with: {
+                element: { value: { element: "win-pose" } },
+                to: { value: 1 },
+                ms: { value: 150 },
+              },
+            },
+            {
+              block: "call",
+              trigger: "fade",
+              with: {
+                element: { value: { element: "piece-gardener" } },
+                to: { value: 0 },
+                ms: { value: 150 },
+              },
+            },
+            {
+              block: "call",
+              trigger: "hide",
+              with: { element: { value: { element: "piece-gardener" } } },
+            },
+          ],
         },
       ],
     });
@@ -833,7 +846,7 @@ it("regenerates Sample Six from its carved frame, including both looks", async (
   } finally {
     await rm(root, { recursive: true, force: true });
   }
-}, 30_000);
+});
 
 it("keeps the earlier background-only scene and assets byte for byte", async () => {
   const root = await mkdtemp(join(tmpdir(), "mechanaria-legacy-look-"));
@@ -1446,9 +1459,16 @@ it("announces an accepted feature but ignores a lower award", async () => {
     targets: { stage: { offer: stage.descriptor, running: table.running } },
   };
   const first = (disposition: string) =>
-    stepsOf("announceFeature", scope, createModel({}), {
-      event: { payload: { candidates: [{ ruleId: "feature", disposition }] } },
-    }).next();
+    stepsOf(
+      "announceFeature",
+      scope,
+      createModel({ "settled.celebrates": { type: "boolean", start: true } }),
+      {
+        event: {
+          payload: { candidates: [{ ruleId: "feature", disposition }] },
+        },
+      },
+    ).next();
   expect(first("accepted").value).toMatchObject({
     do: "call",
     trigger: "show",
@@ -2796,5 +2816,22 @@ describe("special-win sign placement", () => {
     } finally {
       await rm(root, { recursive: true, force: true });
     }
-  }, 30_000);
+  });
+
+  it("refuses a picture list whose mediumLimit is not above 1", async () => {
+    const root = await mkdtemp(join(tmpdir(), "medium-limit-"));
+    try {
+      await cp(join(sample, "pictures"), root, { recursive: true });
+      const list = JSON.parse(
+        await readFile(join(root, "pictures.json"), "utf8"),
+      ) as { wins?: { mediumLimit?: number; bigLimit?: number } };
+      list.wins = { mediumLimit: 1, bigLimit: 8 };
+      await writeFile(join(root, "pictures.json"), JSON.stringify(list));
+      await expect(makeGame(root, join(root, "game"))).rejects.toThrow(
+        /mediumLimit.*greater than 1/,
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 });

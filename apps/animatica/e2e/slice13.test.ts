@@ -68,10 +68,23 @@ function loadSampleBundle() {
 
 async function mountSampleStore(
   page: Page,
-  options: { readonly stripBigWin?: boolean; readonly longNames?: boolean } = {},
+  options: {
+    readonly stripBigWin?: boolean;
+    readonly longNames?: boolean;
+    readonly noReels?: boolean;
+  } = {},
 ) {
   const payload = loadSampleBundle();
   let savedScene: BuiltScene = structuredClone(payload.scene);
+  if (options.noReels) {
+    const reelsId = savedScene.hierarchy.elements.find((e) => e.kind === "reels")?.id;
+    if (reelsId) {
+      const landEl = savedScene.layouts.landscape.placements[reelsId];
+      if (landEl) landEl.visible = false;
+      const portEl = savedScene.layouts.portrait?.placements[reelsId];
+      if (portEl) portEl.visible = false;
+    }
+  }
   let baseMotion = structuredClone(payload.motion);
   if (options.stripBigWin) {
     baseMotion = {
@@ -543,5 +556,179 @@ test.describe("Studio Slice 13: Preview a moment", () => {
     }
 
     await client.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+  });
+
+  test("recomputes moment plan when a clip changes length while its moment plays", async ({
+    page,
+  }) => {
+    await mountSampleStore(page);
+    await page.goto("/");
+    await page.waitForSelector(".stage-canvas canvas");
+
+    await clickMoment(page, "Win");
+    await expect(page.getByRole("heading", { name: "Moment: win" })).toBeVisible();
+    await page.evaluate(() => {
+      window.__animatica?.seek(100);
+    });
+
+    // Open "big win" sequence from The scene, lengthen it, then Undo while Big win plays.
+    await page.locator(".rail-row").filter({ hasText: "The scene" }).click();
+    await page.locator(".crow").filter({ hasText: "big win" }).first().click();
+    await expect(page.locator(".seq-strip")).toBeVisible();
+    await page.locator("#s-q-len").focus();
+    await page.locator("#s-q-len").press("ArrowRight");
+
+    await clickMoment(page, "Big win");
+    await expect(page.getByRole("heading", { name: "Moment: big win" })).toBeVisible();
+    await page.getByRole("button", { name: "Undo" }).click();
+    await expect(page.getByRole("heading", { name: "Moment: big win" })).toBeVisible();
+    await expect(page.locator(".pvnote")).toContainText("Big win", {
+      ignoreCase: true,
+    });
+  });
+
+  test("moment with effect or sequence open returns to This clip, and opening an effect from Plays works", async ({
+    page,
+  }) => {
+    await mountSampleStore(page);
+    await page.goto("/");
+    await page.waitForSelector(".stage-canvas canvas");
+
+    // Open "big win" sequence from The scene, start a moment, then return via This clip.
+    await page.locator(".rail-row").filter({ hasText: "The scene" }).click();
+    await page.locator(".crow").filter({ hasText: "big win" }).first().click();
+    await expect(page.locator(".seq-strip")).toBeVisible();
+
+    await clickMoment(page, "Win");
+    await expect(page.getByRole("heading", { name: "Moment: win" })).toBeVisible();
+    const thisClipBtn = page
+      .getByRole("radiogroup", { name: "Game moments" })
+      .getByRole("radio", { name: "This clip" });
+    await expect(thisClipBtn).toBeVisible();
+    await thisClipBtn.click();
+    await expect(page.locator(".seq-strip")).toBeVisible();
+
+    // Open an effect directly from Plays in Big win, start a moment, and return via This clip.
+    await clickMoment(page, "Big win");
+    await page
+      .locator(".when li button")
+      .filter({ hasText: "sheen" })
+      .first()
+      .click();
+    await expect(page.getByRole("heading", { name: /sheen/i })).toBeVisible();
+
+    await clickMoment(page, "Win");
+    await expect(page.getByRole("heading", { name: "Moment: win" })).toBeVisible();
+    await expect(thisClipBtn).toBeVisible();
+    await thisClipBtn.click();
+    await expect(page.getByRole("heading", { name: /sheen/i })).toBeVisible();
+  });
+
+  test("Solo hides moment panel and note; second click and Again restart; reduced motion works", async ({
+    page,
+  }) => {
+    await mountSampleStore(page);
+    await page.goto("/");
+    await page.waitForSelector(".stage-canvas canvas");
+
+    await clickMoment(page, "Win");
+    await expect(page.locator(".pvnote")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Moment: win" })).toBeVisible();
+
+    // Wait until finished, then test Again.
+    await expect(page.locator(".pvnote")).toContainText("finished");
+    await page.getByRole("button", { name: "Again" }).click();
+    await expect(page.locator(".pvnote")).not.toContainText("finished");
+
+    // Second click on active moment restarts it.
+    await clickMoment(page, "Win");
+    await expect(page.getByRole("heading", { name: "Moment: win" })).toBeVisible();
+
+    // Select an element and switch to Solo: hides moment note/panel.
+    await page.locator(".rail-row").filter({ hasText: "Pip the fox" }).click();
+    await page
+      .getByRole("radiogroup", { name: "View" })
+      .getByRole("radio", { name: "Solo" })
+      .click();
+    await expect(page.locator(".pvnote")).toBeHidden();
+    await page
+      .getByRole("radiogroup", { name: "View" })
+      .getByRole("radio", { name: "Whole scene" })
+      .click();
+
+    // Reduced motion ("less motion") plays cleanly without throwing or double-drawing.
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await clickMoment(page, "Spin");
+    await page.evaluate(() => {
+      window.__animatica?.seek(350);
+    });
+    const drawn = await page.evaluate(() => {
+      return window.__animatica?.getLiveStats()?.reelCellDrawnCount ?? {};
+    });
+    for (const count of Object.values(drawn)) {
+      expect(count).toBe(1);
+    }
+  });
+
+  test("disables Spin and Land with titles when scene has no reels", async ({
+    page,
+  }) => {
+    await mountSampleStore(page, { noReels: true });
+    await page.goto("/");
+    await page.waitForSelector(".stage-canvas canvas");
+
+    const bar = page.getByRole("radiogroup", { name: "Game moments" });
+    for (const name of ["Spin", "Land"] as const) {
+      const btn = bar.getByRole("radio", { name, exact: true });
+      await expect(btn).toBeDisabled();
+      await expect(btn).toHaveAttribute("title", "This scene has no reels");
+    }
+    for (const name of ["Idle", "Win", "Big win"] as const) {
+      await expect(bar.getByRole("radio", { name, exact: true })).toBeEnabled();
+    }
+  });
+
+  test("after a moment finishes, scene matches resting scene at that time picture against picture", async ({
+    browser,
+  }) => {
+    const ctx1 = await browser.newContext();
+    const ctx2 = await browser.newContext();
+    const p1 = await ctx1.newPage();
+    const p2 = await ctx2.newPage();
+    try {
+      const now = Date.now();
+      await p1.clock.install({ time: now });
+      await p2.clock.install({ time: now });
+      await mountSampleStore(p1);
+      await mountSampleStore(p2);
+      await p1.goto("/");
+      await p2.goto("/");
+      await p1.waitForSelector(".stage-canvas canvas");
+      await p2.waitForSelector(".stage-canvas canvas");
+      await p1.clock.pauseAt(now + 5000);
+      await p2.clock.pauseAt(now + 5000);
+
+      // On p1, play Win to completion using virtual clock.
+      await clickMoment(p1, "Win");
+      for (let i = 0; i < 40; i += 1) {
+        await p1.clock.fastForward(100);
+      }
+      await expect(p1.locator(".pvnote")).toContainText("finished");
+      const clockMs = await p1.evaluate(() => {
+        return window.__animatica?.getLiveStats()?.clockMs ?? 0;
+      });
+      const afterWinPng = await p1.locator(".stage-canvas canvas").screenshot();
+
+      // On p2 (clean resting scene with marks hidden), seek to the exact same clockMs and compare pixel-for-pixel.
+      await p2.getByRole("button", { name: "What moves" }).click();
+      await p2.evaluate((t) => {
+        window.__animatica?.seek(t);
+      }, clockMs);
+      const restPng = await p2.locator(".stage-canvas canvas").screenshot();
+      expect(Buffer.compare(afterWinPng, restPng)).toBe(0);
+    } finally {
+      await ctx1.close();
+      await ctx2.close();
+    }
   });
 });

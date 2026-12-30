@@ -11,10 +11,14 @@ export function SceneToolbar() {
   if (!studio) return null;
 
   const {
+    docState,
     analysis,
     layout,
     setLayout,
     selectedItem,
+    openEffectId,
+    pickingMode,
+    setPickingMode,
     openSequence,
     select,
     solo,
@@ -25,6 +29,44 @@ export function SceneToolbar() {
     activeMoment,
     momentDone,
   } = studio;
+
+  const openEffectClip =
+    openEffectId !== null
+      ? docState.motion?.clips.find(
+          (c) => c.id === openEffectId && c.kind === "effect",
+        )
+      : undefined;
+
+  if (pickingMode !== null && openEffectClip) {
+    return (
+      <>
+        <span className="pick-prompt">
+          <StudioIcon name="pin" className="ic" />
+          <b>
+            {pickingMode === "example"
+              ? "Click a place for the example"
+              : `Click where ${openEffectClip.name} appears`}
+          </b>
+        </span>
+        {pickingMode === "example" ? (
+          <span className="pick-sub muted long">
+            The game still picks the real one
+          </span>
+        ) : null}
+        <span className="pick-spacer" />
+        <Button
+          type="button"
+          size="small"
+          variant="secondary"
+          onClick={() => {
+            setPickingMode(null);
+          }}
+        >
+          Cancel
+        </Button>
+      </>
+    );
+  }
 
   const soloTitle = !selectedItem
     ? "Select something first"
@@ -79,7 +121,7 @@ export function SceneToolbar() {
             {momentDone ? ", finished" : ""}
           </span>
         </div>
-      ) : !solo && !openSequence ? (
+      ) : !solo && !openEffectClip && !openSequence ? (
         <Button
           type="button"
           size="small"
@@ -133,9 +175,11 @@ export function SceneToolbar() {
       {selectedItem ? (
         <>
           <span className="selection-crumb">
-            {openSequence
-              ? `${selectedItem.name} › ${openSequence.name}`
-              : selectedItem.name}
+            {openEffectClip
+              ? `${selectedItem.name} › ${openEffectClip.name}`
+              : openSequence
+                ? `${selectedItem.name} › ${openSequence.name}`
+                : selectedItem.name}
           </span>
           <IconButton
             type="button"

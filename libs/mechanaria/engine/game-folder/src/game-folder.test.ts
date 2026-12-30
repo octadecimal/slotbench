@@ -160,6 +160,7 @@ it("accepts the Sample Six folder copied by hand", async () => {
     "feature",
     "line-win",
     "loss",
+    "small-win",
   ]);
 });
 

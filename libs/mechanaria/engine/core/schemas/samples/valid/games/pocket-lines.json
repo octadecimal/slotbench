@@ -189,61 +189,75 @@
         "phase": "after",
         "do": [
           {
-            "block": "for-each",
-            "item": "win",
-            "in": {
-              "from": "event.payload.candidates"
+            "block": "if",
+            "condition": {
+              "left": {
+                "from": "settled.celebrates"
+              },
+              "is": "equal",
+              "right": {
+                "value": true
+              }
             },
-            "do": [
+            "then": [
               {
-                "block": "if",
-                "condition": {
-                  "left": {
-                    "from": "win.disposition"
-                  },
-                  "is": "equal",
-                  "right": {
-                    "value": "accepted"
-                  }
+                "block": "for-each",
+                "item": "win",
+                "in": {
+                  "from": "event.payload.candidates"
                 },
-                "then": [
+                "do": [
                   {
-                    "block": "call",
-                    "target": "reelSet",
-                    "trigger": "playClip",
-                    "wait": false,
-                    "with": {
-                      "clip": {
-                        "value": "win"
+                    "block": "if",
+                    "condition": {
+                      "left": {
+                        "from": "win.disposition"
                       },
-                      "positions": {
-                        "from": "win.positions"
+                      "is": "equal",
+                      "right": {
+                        "value": "accepted"
                       }
-                    }
-                  },
-                  {
-                    "block": "for-each",
-                    "item": "cell",
-                    "in": {
-                      "from": "win.positions"
                     },
-                    "do": [
+                    "then": [
                       {
                         "block": "call",
-                        "target": "stage",
-                        "trigger": "playSceneClip",
+                        "target": "reelSet",
+                        "trigger": "playClip",
                         "wait": false,
                         "with": {
-                          "scene": {
-                            "value": "pocket-table"
-                          },
                           "clip": {
-                            "value": "win-sparkle"
+                            "value": "win"
                           },
-                          "position": {
-                            "from": "cell"
+                          "positions": {
+                            "from": "win.positions"
                           }
                         }
+                      },
+                      {
+                        "block": "for-each",
+                        "item": "cell",
+                        "in": {
+                          "from": "win.positions"
+                        },
+                        "do": [
+                          {
+                            "block": "call",
+                            "target": "stage",
+                            "trigger": "playSceneClip",
+                            "wait": false,
+                            "with": {
+                              "scene": {
+                                "value": "pocket-table"
+                              },
+                              "clip": {
+                                "value": "win-sparkle"
+                              },
+                              "position": {
+                                "from": "cell"
+                              }
+                            }
+                          }
+                        ]
                       }
                     ]
                   }
@@ -261,18 +275,32 @@
         "phase": "after",
         "do": [
           {
-            "block": "call",
-            "target": "stage",
-            "trigger": "playSceneClip",
-            "wait": false,
-            "with": {
-              "scene": {
-                "value": "pocket-table"
+            "block": "if",
+            "condition": {
+              "left": {
+                "from": "settled.celebrates"
               },
-              "clip": {
-                "value": "win-flourish"
+              "is": "equal",
+              "right": {
+                "value": true
               }
-            }
+            },
+            "then": [
+              {
+                "block": "call",
+                "target": "stage",
+                "trigger": "playSceneClip",
+                "wait": false,
+                "with": {
+                  "scene": {
+                    "value": "pocket-table"
+                  },
+                  "clip": {
+                    "value": "win-flourish"
+                  }
+                }
+              }
+            ]
           }
         ]
       },

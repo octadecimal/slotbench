@@ -25,6 +25,7 @@ import { readGameFolder } from "mechanaria-game-folder";
 import pocketGame from "mechanaria-pocket-lines/game.json" with { type: "json" };
 import { format } from "prettier";
 import sharp from "sharp";
+import { checkCelebration } from "../src/check-celebration.ts";
 import { checkFrontend } from "../src/check-frontend.ts";
 import { checkPicturesFolder } from "./check-pictures.ts";
 import {
@@ -985,19 +986,30 @@ async function writeGame(
       ...(ms === undefined ? {} : { ms: { value: ms } }),
     },
   });
+  const whenCelebrates = (then: readonly unknown[]) => [
+    {
+      block: "if",
+      condition: {
+        left: { from: "settled.celebrates" },
+        is: "equal",
+        right: { value: true },
+      },
+      then,
+    },
+  ];
   const orchestrations = pose
     ? {
         poseOnWin: {
           title: "Show the winning pose",
           on: { round: "award-applied" },
           phase: "main",
-          do: [
+          do: whenCelebrates([
             fade("win-pose", 0),
             call("show", "win-pose"),
             fade("win-pose", 1, 150),
             fade("piece-" + pose.insteadOf, 0, 150),
             call("hide", "piece-" + pose.insteadOf),
-          ],
+          ]),
         },
         restorePose: {
           title: "Restore the figure",
@@ -1129,7 +1141,7 @@ async function writeGame(
           title: "Announce a special win",
           on: { round: "win-rules-evaluated" },
           phase: "before",
-          do: [
+          do: whenCelebrates([
             {
               block: "for-each",
               item: "win",
@@ -1171,7 +1183,7 @@ async function writeGame(
                 },
               ],
             },
-          ],
+          ]),
         },
         holdFeature: {
           title: "Keep the announcement during the award",
@@ -1217,11 +1229,15 @@ async function writeGame(
   await writeJson(join(folder, "assets/manifest.json"), manifest);
   const stagedMath = join(folder, "math");
   await cp(join(sample, "math"), stagedMath, { recursive: true });
-  const { errors } = checkFrontend(await readGameFolder(folder));
+  const opened = await readGameFolder(folder);
+  const { errors } = checkFrontend(opened);
   if (errors.length)
     throw new Error(
       errors.map(({ at, message }) => `game.json ${at}: ${message}`).join("\n"),
     );
+  const celebrationProblems = await checkCelebration(opened);
+  if (celebrationProblems.length)
+    throw new Error(celebrationProblems.join("\n"));
   if (inSample) await rm(stagedMath, { recursive: true });
   await writeJson(join(folder, "made.json"), {
     files: [...(await filesIn(folder)), "made.json"].sort(),

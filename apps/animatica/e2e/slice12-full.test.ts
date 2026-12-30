@@ -243,8 +243,14 @@ test.describe("Studio Slice 12 full sequence suite", () => {
     await tabTo(page, theSceneBtn);
     await page.keyboard.press("Enter");
 
-    const newSeqBtn = page.getByRole("button", { name: "New sequence" });
-    await tabTo(page, newSeqBtn);
+    const newBtn = page.getByRole("button", { name: "New", exact: true });
+    await tabTo(page, newBtn);
+    await page.keyboard.press("Enter");
+    const seqChoice = page
+      .getByRole("dialog", { name: "New clip for the scene" })
+      .getByRole("button", { name: /^Sequence\b/ });
+    await expect(seqChoice).toBeVisible();
+    await tabTo(page, seqChoice);
     await page.keyboard.press("Enter");
 
     const renameInput = page.locator("#ren");
@@ -448,7 +454,11 @@ test.describe("Studio Slice 12 full sequence suite", () => {
       .getByRole("button", { name: /The scene/i })
       .first()
       .click();
-    await page.getByRole("button", { name: "New sequence" }).click();
+    await page.getByRole("button", { name: "New", exact: true }).click();
+    await page
+      .getByRole("dialog", { name: "New clip for the scene" })
+      .getByRole("button", { name: /^Sequence\b/ })
+      .click();
     await page.locator("#ren").press("Enter");
 
     // Add a block and a marker at 2.00 s
@@ -615,7 +625,11 @@ test.describe("Studio Slice 12 full sequence suite", () => {
       .getByRole("button", { name: /The scene/i })
       .first()
       .click();
-    await page.getByRole("button", { name: "New sequence" }).click();
+    await page.getByRole("button", { name: "New", exact: true }).click();
+    await page
+      .getByRole("dialog", { name: "New clip for the scene" })
+      .getByRole("button", { name: /^Sequence\b/ })
+      .click();
     await page.locator("#ren").press("Enter");
 
     // Add 7 blocks for perf & multi-row check

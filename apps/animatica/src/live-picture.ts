@@ -89,11 +89,13 @@ export interface LivePictureOptions {
   readonly layout: LayoutName;
   readonly look?: string | undefined;
   readonly playing: boolean;
+  readonly examplePositionFor?: (clipId: string) => ReelPosition;
   readonly loadPicture: (pictureId: string) => Promise<Uint8Array>;
   readonly onStatus?: (status: LivePictureStatus) => void;
   readonly onActiveClipChange?: (clipId: string | null) => void;
   readonly onMomentProgress?: (timeMs: number, done: boolean) => void;
   readonly onMomentDone?: () => void;
+  readonly onParticleCount?: (count: number) => void;
   readonly preserveDrawingBuffer?: boolean;
 }
 
@@ -103,6 +105,9 @@ export interface LivePictureStats {
   readonly playing: boolean;
   readonly rafScheduled: boolean;
   readonly activeInstances: number;
+  readonly particleCount: number;
+  readonly activeSoloStartAt: number | null;
+  readonly particleCountSamples: readonly number[];
   readonly frameIntervalsMs: readonly number[];
   readonly drawDurationsMs: readonly number[];
   readonly frontChildren: number;
@@ -137,16 +142,23 @@ export function countVisibleRigDrawings(
   return count;
 }
 
-export const cellRigTestPrimitives = { Container, Sprite, Texture };
-
 export interface LivePictureController {
   setPlaying(playing: boolean): void;
   setLayout(layout: LayoutName): void;
   setSoloTarget(target: SoloTarget): void;
   setMoment(moment: PreviewMoment | null, restart?: boolean): void;
-  playClip(clipId: string): boolean;
+  playClip(
+    clipId: string,
+    options?: { readonly loop?: boolean; readonly keepPaused?: boolean },
+  ): boolean;
   mountSequence(clipId: string, timeMs: number, shouldPlay: boolean): boolean;
   stopClip(): void;
+  getActiveSoloClipId(): string | null;
+  pickPlaceAt(
+    sceneX: number,
+    sceneY: number,
+    mode: "place" | "example",
+  ): Place | null;
   update(
     motion: MotionDocument | undefined,
     playableClipIds: ReadonlySet<string>,
@@ -184,10 +196,58 @@ interface IdleScheduleEntry {
 interface ActiveSoloClip {
   clip: Clip;
   readonly targetKey: string;
+  originAt: number;
   startAt: number;
   endAt: number;
+  readonly loop: boolean;
   readonly activeIds: number[];
   cycleEnded?: boolean;
+}
+
+interface AlphaMap {
+  readonly width: number;
+  readonly height: number;
+  readonly alpha: Uint8Array;
+}
+
+interface PickSpriteEntry {
+  readonly kind: "element" | "reel";
+  readonly place: Place;
+  readonly imageId: string;
+  readonly stored: boolean;
+  readonly opacity: number;
+  readonly size: { readonly width: number; readonly height: number };
+  readonly transform: SceneSprite["transform"];
+  readonly cellBox?: Box | undefined;
+  readonly clip?: SceneClip | undefined;
+}
+
+const SOLO_LOOP_PAUSE_MS = 500;
+const PICK_ALPHA_THRESHOLD = 16;
+
+const PICKABLE_ELEMENT_KINDS = new Set([
+  "background",
+  "foreground",
+  "frame",
+  "panel",
+  "overlay",
+  "prop",
+]);
+
+function inverseTransformPoint(
+  transform: SceneSprite["transform"],
+  x: number,
+  y: number,
+): { readonly u: number; readonly v: number } | undefined {
+  const { a, b, c, d, tx, ty } = transform;
+  const det = a * d - b * c;
+  if (Math.abs(det) < 1e-9) return undefined;
+  const dx = x - tx;
+  const dy = y - ty;
+  return {
+    u: (d * dx - c * dy) / det,
+    v: (-b * dx + a * dy) / det,
+  };
 }
 
 interface Box {
@@ -360,6 +420,107 @@ async function buildMaskTexture(
   });
 }
 
+/**
+ * Builds a preview-only copy of a motion document where every "game" place
+ * is resolved to a fixed reel cell:
+ * - Leaf effects and frames with place.kind === "game" get their clip's own
+ *   stored example position (or the middle of the reels).
+ * - Sequence blocks that explicitly choose place.kind === "game" get the
+ *   middle of the reels.
+ * - Sequence blocks that inherit "game" from their clip (block.place === undefined)
+ *   get that clip's own stored example position (or the middle of the reels).
+ * - Sequence blocks targeting a symbol movement clip without a fixed reel place
+ *   get the middle of the reels.
+ * The original document and stored examples are never mutated.
+ */
+export function resolvePreviewMotion(
+  motion: MotionDocument,
+  middle: ReelPosition,
+  examplePositionFor?: (clipId: string) => ReelPosition,
+): MotionDocument {
+  const exampleOf = (clipId: string): ReelPosition => {
+    const pos = examplePositionFor?.(clipId) ?? middle;
+    return { column: pos.column, row: pos.row };
+  };
+  const rawById = new Map<string, Clip>();
+  for (const clip of motion.clips) {
+    rawById.set(clip.id, clip);
+  }
+  const clips: Clip[] = motion.clips.map((clip) => {
+    if (clip.kind === "effect" || clip.kind === "frames") {
+      if (clip.place.kind === "game") {
+        return {
+          ...clip,
+          place: { kind: "reel", ...exampleOf(clip.id) },
+        };
+      }
+      return clip;
+    }
+    if (clip.kind === "sequence") {
+      const blocks = clip.blocks.map((block) => {
+        const child = rawById.get(block.clipId);
+        if (!child || child.kind === "sequence") return block;
+        if (block.place !== undefined) {
+          if (block.place.kind === "game") {
+            return {
+              ...block,
+              place: {
+                kind: "reel" as const,
+                column: middle.column,
+                row: middle.row,
+              },
+            };
+          }
+          return block;
+        }
+        if (
+          (child.kind === "effect" || child.kind === "frames") &&
+          child.place.kind === "game"
+        ) {
+          return {
+            ...block,
+            place: { kind: "reel" as const, ...exampleOf(child.id) },
+          };
+        }
+        if (clipSubject(child).kind === "symbol") {
+          return {
+            ...block,
+            place: {
+              kind: "reel" as const,
+              column: middle.column,
+              row: middle.row,
+            },
+          };
+        }
+        return block;
+      });
+      return { ...clip, blocks };
+    }
+    return clip;
+  });
+  return {
+    schemaVersion: motion.schemaVersion,
+    rigs: motion.rigs,
+    clips,
+  };
+}
+
+export function loopStartFor(
+  originAt: number,
+  duration: number,
+  nowMs: number,
+): { readonly originAt: number; readonly startAt: number } {
+  const anchor = nowMs < originAt ? 0 : originAt;
+  if (!Number.isFinite(duration)) {
+    return { originAt: anchor, startAt: anchor };
+  }
+  const cycle = duration + SOLO_LOOP_PAUSE_MS;
+  return {
+    originAt: anchor,
+    startAt: anchor + Math.floor((nowMs - anchor) / cycle) * cycle,
+  };
+}
+
 function prefersReducedMotion(): boolean {
   return (
     typeof window !== "undefined" &&
@@ -384,6 +545,7 @@ export async function createLivePicture(
     onActiveClipChange,
     onMomentProgress,
     onMomentDone,
+    onParticleCount,
   } = options;
   let currentLayout: LayoutName =
     options.layout === "portrait" && scene.layouts.portrait
@@ -391,8 +553,10 @@ export async function createLivePicture(
       : "landscape";
   const currentLook = options.look;
   let currentMotion = options.motion;
+  let previewMotion: MotionDocument | undefined;
   let currentPlayableClipIds = new Set(options.playableClipIds);
   let currentPlayableIdleIds = new Set(options.playableIdleClipIds);
+  const examplePositionFor = options.examplePositionFor;
   let playing = options.playing;
   let soloTarget: SoloTarget = null;
   let activeSoloClip: ActiveSoloClip | undefined;
@@ -421,6 +585,8 @@ export async function createLivePicture(
   let currentFronts: readonly Container[] = [];
   let destroyed = false;
   let contextLost = false;
+  let lastReportedParticles = -1;
+  let lastDrawnParticles = 0;
 
   const expectedVariantSize = new Map(
     scene.variants.map((v) => [v.id, v.crop.output] as const),
@@ -446,10 +612,66 @@ export async function createLivePicture(
   // Track owned GPU/bitmap resources so destroy() releases every single one.
   const textures = new Map<string, Texture>();
   const bitmaps: ImageBitmap[] = [];
+  const bitmapByImageId = new Map<string, ImageBitmap>();
+  const alphaCache = new Map<string, AlphaMap>();
+  const maskAlphaCache = new Map<string, AlphaMap>();
   const rawBytesCache = new Map<string, Uint8Array>();
   const rawRgbaCache = new Map<string, Uint8Array>();
   const maskTextures = new Map<string, Texture>();
   const generatedTextures = new Map<string, Texture>();
+  let pickCanvas: HTMLCanvasElement | undefined;
+
+  const extractAlphaFromRgba = (
+    width: number,
+    height: number,
+    rgba: Uint8Array,
+  ): AlphaMap => {
+    const alpha = new Uint8Array(width * height);
+    for (let i = 0; i < alpha.length; i += 1) {
+      alpha[i] = rgba[i * 4 + 3] ?? 0;
+    }
+    return { width, height, alpha };
+  };
+
+  const alphaForImage = (
+    imageId: string,
+    stored: boolean,
+  ): AlphaMap | undefined => {
+    const key = stored ? imageId : `:provisional:${imageId}`;
+    const cached = alphaCache.get(key);
+    if (cached) return cached;
+    if (!stored) {
+      try {
+        const { width, height, rgba } = symbolImage(imageId);
+        const map = extractAlphaFromRgba(width, height, rgba);
+        alphaCache.set(key, map);
+        return map;
+      } catch {
+        return undefined;
+      }
+    }
+    const bmp = bitmapByImageId.get(imageId);
+    if (!bmp) return undefined;
+    try {
+      if (!pickCanvas) pickCanvas = document.createElement("canvas");
+      pickCanvas.width = bmp.width;
+      pickCanvas.height = bmp.height;
+      const ctx = pickCanvas.getContext("2d", { willReadFrequently: true });
+      if (!ctx) return undefined;
+      ctx.clearRect(0, 0, bmp.width, bmp.height);
+      ctx.drawImage(bmp, 0, 0);
+      const { data } = ctx.getImageData(0, 0, bmp.width, bmp.height);
+      const alpha = new Uint8Array(bmp.width * bmp.height);
+      for (let i = 0; i < alpha.length; i += 1) {
+        alpha[i] = data[i * 4 + 3] ?? 0;
+      }
+      const map: AlphaMap = { width: bmp.width, height: bmp.height, alpha };
+      alphaCache.set(key, map);
+      return map;
+    } catch {
+      return undefined;
+    }
+  };
 
   const releaseAllTextures = () => {
     for (const tex of textures.values()) tex.destroy(true);
@@ -459,8 +681,12 @@ export async function createLivePicture(
     for (const tex of generatedTextures.values()) tex.destroy(true);
     generatedTextures.clear();
     for (const bmp of bitmaps.splice(0)) bmp.close();
+    bitmapByImageId.clear();
+    alphaCache.clear();
+    maskAlphaCache.clear();
     rawBytesCache.clear();
     rawRgbaCache.clear();
+    pickCanvas = undefined;
   };
 
   // Load every referenced picture once; one bad picture costs only itself and is recorded.
@@ -484,6 +710,7 @@ export async function createLivePicture(
             expectedVariantSize.get(id),
           );
           textures.set(id, texture);
+          bitmapByImageId.set(id, bitmap);
           bitmaps.push(bitmap);
         } catch {
           recordPictureError(id);
@@ -509,6 +736,16 @@ export async function createLivePicture(
           };
           const maskTex = await buildMaskTexture(clip, maskBytes);
           maskTextures.set(maskId, maskTex);
+          const decodedMask = await decodeRawRgba(maskBytes);
+          const cov = coveragePicture(
+            { ...clip, transform: IDENTITY_MATRIX },
+            clip.size,
+            new Map([[maskId, decodedMask.rgba]]),
+          );
+          maskAlphaCache.set(
+            maskId,
+            extractAlphaFromRgba(clip.size.width, clip.size.height, cov),
+          );
         } catch {
           recordPictureError(maskId);
         }
@@ -660,15 +897,18 @@ export async function createLivePicture(
   let elementBounds = new Map<string, Box>();
   let symbolPrimaryBounds = new Map<string, Box>();
   let screenFrontRef: Container | undefined;
+  let frontByElementRef = new Map<string, Container>();
   let idleSchedule: IdleScheduleEntry[] = [];
   let drawnCells: readonly { column: number; row: number; symbol: string }[] =
     [];
+  let pickEntries: PickSpriteEntry[] = [];
   let clockMs = 0;
   let lastFrameAt: number | undefined;
   let rafId: number | undefined;
   let drawCount = 0;
   const frameIntervalsMs: number[] = [];
   const drawDurationsMs: number[] = [];
+  const particleCountSamples: number[] = [];
   let lastMeasuredFrameAt: number | undefined;
 
   const propOwnerOfChild = new Map<string, string>();
@@ -732,11 +972,16 @@ export async function createLivePicture(
     }));
 
     drawnElementIds = new Set<string>();
+    for (const [id, node] of drawn.nodes) {
+      if (node.visible) drawnElementIds.add(id);
+    }
     wrapperByElementId = new Map<string, Container>();
     lightEffectSprites = [];
     reelsBandInfo = undefined;
     elementBounds = new Map<string, Box>();
     symbolPrimaryBounds = new Map<string, Box>();
+    const pickBackToFront: PickSpriteEntry[] = [];
+    const layoutSize = activeLayoutSize(scene, layout);
     const drawnWrappers: { order: number; container: Container }[] = [];
     const recordDrawn = (elId: string, container: Container) => {
       drawnElementIds.add(elId);
@@ -765,6 +1010,7 @@ export async function createLivePicture(
     currentReelCellSlots = reelCellSlots;
     const screenFront = new Container();
     screenFrontRef = screenFront;
+    frontByElementRef = frontByElement;
 
     const sprites = drawn.sprites;
     let index = 0;
@@ -931,6 +1177,21 @@ export async function createLivePicture(
                 symbolPrimaryBounds.set(matchedCell.symbol, cellBox);
               }
               artworkByKey.set(`reel:${key}`, display);
+              pickBackToFront.push({
+                kind: "reel",
+                place: {
+                  kind: "reel",
+                  column: matchedCell.column,
+                  row: matchedCell.row,
+                },
+                imageId: item.imageId,
+                stored: Boolean(item.stored),
+                opacity: item.opacity,
+                size: item.size,
+                transform: item.transform,
+                cellBox,
+                clip: item.clip,
+              });
             }
           } else {
             (item.kind === "symbolShadow" ? shadowBand : symbolBand).addChild(
@@ -1029,6 +1290,16 @@ export async function createLivePicture(
                 computeSpriteBox(sprite.size, sprite.transform),
               ),
             );
+            pickBackToFront.push({
+              kind: "element",
+              place: { kind: "element", id: propId },
+              imageId: sprite.imageId,
+              stored: true,
+              opacity: sprite.opacity,
+              size: sprite.size,
+              transform: sprite.transform,
+              clip: sprite.clip,
+            });
           }
         }
         index += 1;
@@ -1064,13 +1335,28 @@ export async function createLivePicture(
           },
         ],
       });
-      elementBounds.set(
-        elId,
-        unionBox(
-          elementBounds.get(elId),
-          computeSpriteBox(sprite.size, sprite.transform),
-        ),
-      );
+      const spriteBounds = computeSpriteBox(sprite.size, sprite.transform);
+      elementBounds.set(elId, unionBox(elementBounds.get(elId), spriteBounds));
+      if (rawEl && PICKABLE_ELEMENT_KINDS.has(rawEl.kind)) {
+        const coversWholeScene =
+          rawEl.kind === "background" &&
+          spriteBounds.x <= 1 &&
+          spriteBounds.y <= 1 &&
+          spriteBounds.x + spriteBounds.width >= layoutSize.width - 1 &&
+          spriteBounds.y + spriteBounds.height >= layoutSize.height - 1;
+        pickBackToFront.push({
+          kind: "element",
+          place: coversWholeScene
+            ? { kind: "screen" }
+            : { kind: "element", id: elId },
+          imageId: sprite.imageId,
+          stored: true,
+          opacity: sprite.opacity,
+          size: sprite.size,
+          transform: sprite.transform,
+          clip: sprite.clip,
+        });
+      }
       registerFront(elId, front);
       index += 1;
     }
@@ -1099,6 +1385,7 @@ export async function createLivePicture(
       frontByElement.set(el.id, groupFront);
     }
 
+    pickEntries = pickBackToFront.reverse();
     sceneRoot.addChild(screenFront);
     currentElementSlots = elementSlots;
     currentFronts = [...new Set([screenFront, ...frontByElement.values()])];
@@ -1315,7 +1602,7 @@ export async function createLivePicture(
     timeMs: number,
   ): Set<string> {
     const occupied = new Set<string>();
-    if (!solo || solo.clip.kind !== "sequence" || !currentMotion) {
+    if (!solo || solo.clip.kind !== "sequence" || !previewMotion) {
       return occupied;
     }
     const seq = solo.clip;
@@ -1323,17 +1610,17 @@ export async function createLivePicture(
     if (seqElapsed < 0 || seqElapsed >= seq.length) {
       return occupied;
     }
-    const mid = middleOfReels();
     for (const { block, clip: targetClip } of playableSequenceBlocks(
-      currentMotion,
+      previewMotion,
       seq,
     )) {
       const bEnd = Math.min(block.start + block.length, seq.length);
       if (seqElapsed < block.start || seqElapsed >= bEnd) continue;
       const subject = clipSubject(targetClip);
-      if (subject.kind === "symbol") {
-        const pos = block.place?.kind === "reel" ? block.place : mid;
-        occupied.add(`${pos.column.toString()},${pos.row.toString()}`);
+      if (subject.kind === "symbol" && block.place?.kind === "reel") {
+        occupied.add(
+          `${block.place.column.toString()},${block.place.row.toString()}`,
+        );
       }
     }
     return occupied;
@@ -1498,7 +1785,36 @@ export async function createLivePicture(
     );
   }
 
-  function sanitizeMotionForPlayer(
+  const MOMENT_SEQUENCE_ID = "__moment__";
+
+  function momentSequenceFromPlan(plan: MomentPlan): Sequence {
+    return {
+      kind: "sequence",
+      id: MOMENT_SEQUENCE_ID,
+      name: MOMENT_SEQUENCE_ID,
+      length: plan.durationMs ?? 0,
+      markers: [],
+      blocks: plan.plays.map((entry, idx) => ({
+        id: `__moment_block_${String(idx)}`,
+        clipId: entry.clip.id,
+        start: entry.startMs,
+        length: entry.lengthMs,
+        ...(entry.place !== undefined
+          ? {
+              place: {
+                kind: "reel" as const,
+                column: entry.place.column,
+                row: entry.place.row,
+              },
+            }
+          : entry.target.kind === "element"
+            ? { place: { kind: "element" as const, id: entry.target.id } }
+            : {}),
+      })),
+    };
+  }
+
+  function buildPreviewMotion(
     motion: MotionDocument,
     playableClipIds: ReadonlySet<string>,
   ): MotionDocument {
@@ -1521,30 +1837,31 @@ export async function createLivePicture(
       if (validBlocks.length === 0) continue;
       safeSequences.push({ ...clip, blocks: validBlocks });
     }
-    return {
-      schemaVersion: motion.schemaVersion,
-      rigs: safeRigs,
-      clips: [...leafClips, ...safeSequences],
-    };
-  }
-
-  function clipNeedsGamePosition(clip: Clip, motion: MotionDocument): boolean {
-    if (clip.kind === "effect" || clip.kind === "frames") {
-      return clip.place.kind === "game";
-    }
-    if (clip.kind === "sequence") {
-      return playableSequenceBlocks(motion, clip).some(
-        ({ block, clip: child }) => {
-          const place =
-            block.place ??
-            (child.kind === "effect" || child.kind === "frames"
-              ? child.place
-              : undefined);
-          return place?.kind === "game";
+    if (activeMomentState) {
+      const momentSeq = momentSequenceFromPlan(activeMomentState.plan);
+      const validBlocks = playableSequenceBlocks(
+        {
+          schemaVersion: motion.schemaVersion,
+          rigs: safeRigs,
+          clips: [...leafClips, momentSeq],
         },
-      );
+        momentSeq,
+        playableClipIds,
+        safeRigTargets,
+      ).map((entry) => entry.block);
+      if (validBlocks.length > 0) {
+        safeSequences.push({ ...momentSeq, blocks: validBlocks });
+      }
     }
-    return false;
+    return resolvePreviewMotion(
+      {
+        schemaVersion: motion.schemaVersion,
+        rigs: safeRigs,
+        clips: [...leafClips, ...safeSequences],
+      },
+      middleOfReels(),
+      examplePositionFor,
+    );
   }
 
   function middleOfReels(): ReelPosition {
@@ -1573,25 +1890,26 @@ export async function createLivePicture(
       }
       return result;
     }
-    if (clip.kind !== "sequence" || !currentMotion) return [];
+    if (clip.kind !== "sequence" || !previewMotion) return [];
     const result: {
       readonly target: RigTarget;
       readonly position?: ReelPosition;
     }[] = [];
-    const mid = middleOfReels();
     for (const { block, clip: child } of playableSequenceBlocks(
-      currentMotion,
+      previewMotion,
       clip,
     )) {
       const childSubject = clipSubject(child);
       if (childSubject.kind === "element") {
         result.push({ target: childSubject });
-      } else if (childSubject.kind === "symbol") {
-        const pos =
-          block.place?.kind === "reel"
-            ? { column: block.place.column, row: block.place.row }
-            : mid;
-        result.push({ target: childSubject, position: pos });
+      } else if (
+        childSubject.kind === "symbol" &&
+        block.place?.kind === "reel"
+      ) {
+        result.push({
+          target: childSubject,
+          position: { column: block.place.column, row: block.place.row },
+        });
       }
     }
     return result;
@@ -1633,14 +1951,28 @@ export async function createLivePicture(
     if (activeSoloClip) {
       const prev = activeSoloClip;
       activeSoloClip = undefined;
-      if (!Number.isFinite(prev.endAt) || clockMs < prev.endAt) {
+      if (!Number.isFinite(prev.endAt) || prev.loop || clockMs < prev.endAt) {
+        const dur =
+          prev.clip.kind === "sequence" ? Infinity : clipEnd(prev.clip);
+        const loopTiming = prev.loop
+          ? loopStartFor(prev.originAt, dur, clockMs)
+          : { originAt: prev.originAt, startAt: prev.startAt };
+        const restartAt = loopTiming.startAt;
+        const restartEndAt = Number.isFinite(dur) ? restartAt + dur : Infinity;
         const activeIds = playSoloIds(
           prev.clip,
-          prev.startAt,
+          restartAt,
           prefersReducedMotion(),
         );
         if (activeIds.length > 0) {
-          activeSoloClip = { ...prev, activeIds, cycleEnded: false };
+          activeSoloClip = {
+            ...prev,
+            originAt: loopTiming.originAt,
+            startAt: restartAt,
+            endAt: restartEndAt,
+            activeIds,
+            cycleEnded: false,
+          };
         } else {
           emitStatus();
           onActiveClipChange?.(null);
@@ -1812,6 +2144,61 @@ export async function createLivePicture(
     const reduced = prefersReducedMotion();
     const blendOpt = reduced ? { blend: 0 } : {};
 
+    const resolvedMoment = previewMotion?.clips.find(
+      (c): c is Sequence => c.kind === "sequence" && c.id === MOMENT_SEQUENCE_ID,
+    );
+    if (previewMotion && resolvedMoment) {
+      for (const { block, clip } of playableSequenceBlocks(
+        previewMotion,
+        resolvedMoment,
+      )) {
+        const subject = clipSubject(clip);
+        if (subject.kind === "scene") {
+          suppressedTargetKeys.add("scene");
+        } else if (subject.kind === "element") {
+          suppressedTargetKeys.add(`element:${subject.id}`);
+        }
+        const playStart = startClockMs + block.start;
+        const lengthMs = block.length;
+        const playEnd = playStart + lengthMs;
+        if (clockMs >= playEnd) continue;
+        const pos =
+          block.place?.kind === "reel"
+            ? { column: block.place.column, row: block.place.row }
+            : undefined;
+        if (clip.kind === "movement") {
+          const target = clip.target;
+          const id = player.play(clip.name, playStart, {
+            target,
+            ...(pos !== undefined ? { position: pos } : {}),
+            ...blendOpt,
+          });
+          if (id !== undefined) {
+            activeIds.push(id);
+            activeTargets.push({
+              target,
+              ...(pos !== undefined ? { position: pos } : {}),
+            });
+            if (lengthMs < clipEnd(clip)) {
+              player.stop(id, playEnd, false);
+            }
+          }
+        } else {
+          const id = player.play(clip.name, playStart, {
+            ...(pos !== undefined ? { position: pos } : {}),
+            ...blendOpt,
+          });
+          if (id !== undefined) {
+            activeIds.push(id);
+            if (lengthMs < clipEnd(clip)) {
+              player.stop(id, playEnd, false);
+            }
+          }
+        }
+      }
+      return { activeIds, activeTargets, suppressedTargetKeys };
+    }
+
     for (const entry of plan.plays) {
       if (entry.target.kind === "scene") {
         suppressedTargetKeys.add("scene");
@@ -1943,7 +2330,7 @@ export async function createLivePicture(
   }
 
   function playSoloIds(clip: Clip, startAt: number, blendZero: boolean) {
-    if (!player || !currentMotion) return [];
+    if (!player || !previewMotion) return [];
     const activeIds: number[] = [];
     const subject = clipSubject(clip);
     const blendOpt = blendZero ? { blend: 0 } : {};
@@ -1964,25 +2351,118 @@ export async function createLivePicture(
         if (id !== undefined) activeIds.push(id);
       }
     } else {
-      const needsGamePos = clipNeedsGamePosition(clip, currentMotion);
-      const id = player.play(clip.name, startAt, {
-        ...(needsGamePos ? { position: middleOfReels() } : {}),
-        ...blendOpt,
-      });
+      const id = player.play(clip.name, startAt, blendOpt);
       if (id !== undefined) activeIds.push(id);
     }
     return activeIds;
   }
 
+  function isInsideClip(
+    clip: SceneClip,
+    sceneX: number,
+    sceneY: number,
+  ): boolean {
+    const local = inverseTransformPoint(clip.transform, sceneX, sceneY);
+    if (!local) return false;
+    if (
+      local.u < 0 ||
+      local.v < 0 ||
+      local.u >= clip.size.width ||
+      local.v >= clip.size.height
+    ) {
+      return false;
+    }
+    if (clip.imageId) {
+      const mask = maskAlphaCache.get(clip.imageId);
+      if (mask) {
+        const mx = Math.min(
+          mask.width - 1,
+          Math.max(0, Math.floor((local.u / clip.size.width) * mask.width)),
+        );
+        const my = Math.min(
+          mask.height - 1,
+          Math.max(0, Math.floor((local.v / clip.size.height) * mask.height)),
+        );
+        if ((mask.alpha[my * mask.width + mx] ?? 0) < PICK_ALPHA_THRESHOLD) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  function pickPlaceAt(
+    sceneX: number,
+    sceneY: number,
+    mode: "place" | "example",
+  ): Place | null {
+    const layoutSize = activeLayoutSize(scene, currentLayout);
+    if (
+      sceneX < 0 ||
+      sceneY < 0 ||
+      sceneX > layoutSize.width ||
+      sceneY > layoutSize.height
+    ) {
+      return null;
+    }
+    for (const entry of pickEntries) {
+      if (mode === "example" && entry.kind !== "reel") continue;
+      if (entry.clip && !isInsideClip(entry.clip, sceneX, sceneY)) continue;
+      if (entry.kind === "reel") {
+        const b = entry.cellBox;
+        if (
+          b &&
+          sceneX >= b.x &&
+          sceneX <= b.x + b.width &&
+          sceneY >= b.y &&
+          sceneY <= b.y + b.height
+        ) {
+          return entry.place;
+        }
+        continue;
+      }
+      const local = inverseTransformPoint(entry.transform, sceneX, sceneY);
+      if (!local) continue;
+      if (
+        local.u < 0 ||
+        local.v < 0 ||
+        local.u >= entry.size.width ||
+        local.v >= entry.size.height
+      ) {
+        continue;
+      }
+      const alphaMap = alphaForImage(entry.imageId, entry.stored);
+      if (!alphaMap) continue;
+      const px = Math.min(
+        alphaMap.width - 1,
+        Math.max(0, Math.floor((local.u / entry.size.width) * alphaMap.width)),
+      );
+      const py = Math.min(
+        alphaMap.height - 1,
+        Math.max(
+          0,
+          Math.floor((local.v / entry.size.height) * alphaMap.height),
+        ),
+      );
+      const a = alphaMap.alpha[py * alphaMap.width + px] ?? 0;
+      if (a * entry.opacity >= PICK_ALPHA_THRESHOLD) {
+        return entry.place;
+      }
+    }
+    return mode === "example" ? null : { kind: "screen" };
+  }
+
   function startSoloClipOnPlayer(
     clip: Clip,
     startAt: number = clockMs,
+    loop = false,
+    originAt: number = startAt,
   ): boolean {
-    if (!player || !currentMotion) return false;
+    if (!player || !previewMotion) return false;
     const isSequence = clip.kind === "sequence";
     let clipForStillnessCheck: Clip = clip;
     if (isSequence) {
-      const validBlocks = playableSequenceBlocks(currentMotion, clip).map(
+      const validBlocks = playableSequenceBlocks(previewMotion, clip).map(
         (entry) => entry.block,
       );
       if (validBlocks.length === 0) {
@@ -1992,13 +2472,20 @@ export async function createLivePicture(
     } else if (!currentPlayableClipIds.has(clip.id)) {
       return false;
     }
-    if (isClipCertainlyStill(currentMotion, clipForStillnessCheck)) {
+    if (isClipCertainlyStill(previewMotion, clipForStillnessCheck)) {
       return false;
     }
     const duration = isSequence ? Infinity : clipEnd(clip);
     if (duration <= 0) return false;
-    const endAt = Number.isFinite(duration) ? startAt + duration : Infinity;
-    if (Number.isFinite(endAt) && clockMs >= endAt) return false;
+    const loopTiming = loop
+      ? loopStartFor(originAt, duration, clockMs)
+      : { originAt, startAt };
+    const effectiveOriginAt = loopTiming.originAt;
+    const effectiveStartAt = loopTiming.startAt;
+    const endAt = Number.isFinite(duration)
+      ? effectiveStartAt + duration
+      : Infinity;
+    if (!loop && Number.isFinite(endAt) && clockMs >= endAt) return false;
 
     const reduced = prefersReducedMotion();
     const shouldEase = !reduced && playing && !contextLost;
@@ -2014,7 +2501,7 @@ export async function createLivePicture(
           ? "scene"
           : `${subject.kind}:${subject.id}`;
 
-    const activeIds = playSoloIds(clip, startAt, reduced);
+    const activeIds = playSoloIds(clip, effectiveStartAt, reduced);
     if (activeIds.length === 0) {
       activeSoloClip = prevSolo;
       return false;
@@ -2032,8 +2519,10 @@ export async function createLivePicture(
     activeSoloClip = {
       clip,
       targetKey: tKey,
-      startAt,
+      originAt: effectiveOriginAt,
+      startAt: effectiveStartAt,
       endAt,
+      loop,
       activeIds,
     };
 
@@ -2086,19 +2575,29 @@ export async function createLivePicture(
     forgottenAt = undefined;
     const prevSolo = activeSoloClip;
     activeSoloClip = undefined;
+    previewMotion = undefined;
     if (currentMotion && currentPlayableClipIds.size > 0) {
-      const safeMotion = sanitizeMotionForPlayer(
+      const nextPreview = buildPreviewMotion(
         currentMotion,
         currentPlayableClipIds,
       );
-      if (safeMotion.clips.length > 0) {
-        player = playMotion(motionScene, safeMotion);
-        idleSchedule = buildIdleSchedule(safeMotion, currentPlayableIdleIds);
+      if (nextPreview.clips.length > 0) {
+        previewMotion = nextPreview;
+        player = playMotion(motionScene, nextPreview);
+        idleSchedule = buildIdleSchedule(nextPreview, currentPlayableIdleIds);
         if (prevSolo !== undefined) {
-          const prevClip = safeMotion.clips.find(
+          const prevClip = nextPreview.clips.find(
             (c) => c.id === prevSolo.clip.id,
           );
-          if (!prevClip || !startSoloClipOnPlayer(prevClip, prevSolo.startAt)) {
+          if (
+            !prevClip ||
+            !startSoloClipOnPlayer(
+              prevClip,
+              prevSolo.startAt,
+              prevSolo.loop,
+              prevSolo.originAt,
+            )
+          ) {
             emitStatus();
             onActiveClipChange?.(null);
           }
@@ -2133,6 +2632,46 @@ export async function createLivePicture(
     }
   }
 
+  function countParticlesInFront(front: Container | undefined): number {
+    if (!front) return 0;
+    let total = 0;
+    for (const child of front.children) {
+      if (!child.visible) continue;
+      for (const sprite of child.children) {
+        if (sprite.visible) total += 1;
+      }
+    }
+    return total;
+  }
+
+  function countDrawnParticles(): number {
+    if (!activeSoloClip) return 0;
+    if (activeSoloClip.clip.kind === "effect") {
+      if (activeSoloClip.clip.recipe.kind !== "particles") return 0;
+      const place = activeSoloClip.clip.place;
+      let front: Container | undefined;
+      if (place.kind === "screen") {
+        front = screenFrontRef;
+      } else if (place.kind === "element") {
+        front = frontByElementRef.get(place.id);
+      } else {
+        const reelsId = scene.hierarchy.elements.find(
+          (e) => e.kind === "reels",
+        )?.id;
+        front = reelsId ? frontByElementRef.get(reelsId) : screenFrontRef;
+      }
+      return countParticlesInFront(front);
+    }
+    if (activeSoloClip.clip.kind === "sequence") {
+      let total = countParticlesInFront(screenFrontRef);
+      for (const front of frontByElementRef.values()) {
+        total += countParticlesInFront(front);
+      }
+      return total;
+    }
+    return 0;
+  }
+
   let drawScheduled = false;
 
   function renderNow(recordDuration = false) {
@@ -2146,6 +2685,7 @@ export async function createLivePicture(
         activeMomentState.done = true;
         stopMomentPlaysOnPlayer();
         resetMomentVisuals();
+        syncIdlesAt(clockMs);
         onMomentProgress?.(durationMs, true);
         onMomentDone?.();
       } else {
@@ -2175,16 +2715,28 @@ export async function createLivePicture(
         }
         forgetAt(clockMs);
       }
-    } else if (
-      activeSoloClip &&
-      Number.isFinite(activeSoloClip.endAt) &&
-      clockMs >= activeSoloClip.endAt
-    ) {
-      activeSoloClip = undefined;
-      // Forget the ended clip before restarting idles so a natural end cuts back to idle and drops ended plays.
-      forgetAt(clockMs);
-      emitStatus();
-      onActiveClipChange?.(null);
+    } else if (activeSoloClip) {
+      if (activeSoloClip.loop) {
+        const dur = clipEnd(activeSoloClip.clip);
+        const timing = loopStartFor(activeSoloClip.originAt, dur, clockMs);
+        if (timing.startAt !== activeSoloClip.startAt) {
+          startSoloClipOnPlayer(
+            activeSoloClip.clip,
+            timing.startAt,
+            true,
+            timing.originAt,
+          );
+        }
+      } else if (
+        Number.isFinite(activeSoloClip.endAt) &&
+        clockMs >= activeSoloClip.endAt
+      ) {
+        activeSoloClip = undefined;
+        // Forget the ended clip before restarting idles so a natural end cuts back to idle and drops ended plays.
+        forgetAt(clockMs);
+        emitStatus();
+        onActiveClipChange?.(null);
+      }
     }
     if (player) {
       syncIdlesAt(clockMs);
@@ -2206,11 +2758,19 @@ export async function createLivePicture(
         slot.rest.renderable = countVisibleRigsAtCell(key) === 0;
       }
     }
+    const drawnParticles = countDrawnParticles();
+    lastDrawnParticles = drawnParticles;
+    if (onParticleCount && drawnParticles !== lastReportedParticles) {
+      lastReportedParticles = drawnParticles;
+      onParticleCount(drawnParticles);
+    }
     app.render();
     drawCount += 1;
     if (recordDuration) {
       drawDurationsMs.push(performance.now() - t0);
       if (drawDurationsMs.length > 600) drawDurationsMs.shift();
+      particleCountSamples.push(drawnParticles);
+      if (particleCountSamples.length > 600) particleCountSamples.shift();
     }
     if (openEaseUntil !== undefined && clockMs >= openEaseUntil) {
       clearOpenEaseState();
@@ -2396,7 +2956,7 @@ export async function createLivePicture(
       const nextMotionScene = buildSceneGraph(currentLayout);
       mountPlayer(nextMotionScene);
       syncRendererSize();
-      requestDraw();
+      renderNow(false);
       emitStatus();
       if (shouldRun()) scheduleNext();
       else stopLoop();
@@ -2434,7 +2994,13 @@ export async function createLivePicture(
           stopMomentPlaysOnPlayer();
           activeMomentState = undefined;
           resetMomentVisuals();
-          if (player) {
+          if (player && currentMotion && currentPlayableClipIds.size > 0) {
+            const nextPreview = buildPreviewMotion(
+              currentMotion,
+              currentPlayableClipIds,
+            );
+            previewMotion = nextPreview;
+            player.update(nextPreview);
             if (activeSoloClip) {
               settlePlayer();
             } else {
@@ -2472,16 +3038,27 @@ export async function createLivePicture(
       });
       prepareWinFramesForPlan(plan);
       const startClockMs = clockMs;
-      const scheduled = scheduleMomentOnPlayer(plan, startClockMs);
       activeMomentState = {
         moment,
         plan,
         startClockMs,
-        activeIds: scheduled.activeIds,
-        activeTargets: scheduled.activeTargets,
-        suppressedTargetKeys: scheduled.suppressedTargetKeys,
+        activeIds: [],
+        activeTargets: [],
+        suppressedTargetKeys: new Set<string>(),
         done: false,
       };
+      if (player && currentMotion && currentPlayableClipIds.size > 0) {
+        const nextPreview = buildPreviewMotion(
+          currentMotion,
+          currentPlayableClipIds,
+        );
+        previewMotion = nextPreview;
+        player.update(nextPreview);
+      }
+      const scheduled = scheduleMomentOnPlayer(plan, startClockMs);
+      activeMomentState.activeIds = scheduled.activeIds;
+      activeMomentState.activeTargets = scheduled.activeTargets;
+      activeMomentState.suppressedTargetKeys = scheduled.suppressedTargetKeys;
       if (player) {
         syncIdlesAt(clockMs);
       }
@@ -2494,21 +3071,25 @@ export async function createLivePicture(
       else stopLoop();
     },
 
-    playClip(clipId) {
-      if (destroyed || !player || !currentMotion) return false;
-      const clip = currentMotion.clips.find((c) => c.id === clipId);
+    playClip(clipId, playOptions) {
+      if (destroyed || !player || !previewMotion) return false;
+      const clip = previewMotion.clips.find((c) => c.id === clipId);
       if (!clip) return false;
-      if (!startSoloClipOnPlayer(clip)) return false;
-      playing = true;
+      if (!startSoloClipOnPlayer(clip, clockMs, playOptions?.loop ?? false)) {
+        return false;
+      }
+      if (!playOptions?.keepPaused) {
+        playing = true;
+      }
       requestDraw();
       emitStatus();
-      scheduleNext();
+      if (shouldRun()) scheduleNext();
       return true;
     },
 
     mountSequence(clipId, timeMs, shouldPlay) {
-      if (destroyed || !player || !currentMotion) return false;
-      const clip = currentMotion.clips.find(
+      if (destroyed || !player || !previewMotion) return false;
+      const clip = previewMotion.clips.find(
         (c) => c.id === clipId && c.kind === "sequence",
       );
       if (!clip || clip.kind !== "sequence") return false;
@@ -2536,81 +3117,124 @@ export async function createLivePicture(
       else stopLoop();
     },
 
+    getActiveSoloClipId() {
+      return activeSoloClip?.clip.id ?? null;
+    },
+
+    pickPlaceAt,
+
     update(nextMotion, nextPlayableClipIds, nextPlayableIdleIds) {
       if (destroyed) return;
       currentMotion = nextMotion;
       currentPlayableClipIds = new Set(nextPlayableClipIds);
       currentPlayableIdleIds = new Set(nextPlayableIdleIds);
-      if (player && nextMotion && currentPlayableClipIds.size > 0) {
-        const safeMotion = sanitizeMotionForPlayer(
-          nextMotion,
-          currentPlayableClipIds,
-        );
-        player.update(safeMotion);
+      const applyUpdate = () => {
+        if (destroyed) return;
         let soloRemoved = false;
-        if (activeSoloClip) {
-          const updated = safeMotion.clips.find(
-            (c) => c.id === activeSoloClip?.clip.id,
+        if (player && currentMotion && currentPlayableClipIds.size > 0) {
+          let nextMomentPlan: MomentPlan | undefined;
+          if (activeMomentState && !activeMomentState.done) {
+            const momentElapsedMs = Math.max(
+              0,
+              clockMs - activeMomentState.startClockMs,
+            );
+            stopMomentPlaysOnPlayer();
+            nextMomentPlan = momentPlan(
+              scene,
+              currentMotion,
+              currentLayout,
+              activeMomentState.moment,
+              { playableClipIds: currentPlayableClipIds },
+            );
+            activeMomentState.plan = nextMomentPlan;
+            activeMomentState.startClockMs = clockMs - momentElapsedMs;
+          }
+          const nextPreview = buildPreviewMotion(
+            currentMotion,
+            currentPlayableClipIds,
           );
-          if (!updated || isClipCertainlyStill(safeMotion, updated)) {
-            activeSoloClip = undefined;
-            soloRemoved = true;
-          } else {
-            activeSoloClip.clip = updated;
-            const isSequence = updated.kind === "sequence";
-            const dur = isSequence ? Infinity : clipEnd(updated);
-            activeSoloClip.endAt = Number.isFinite(dur)
-              ? activeSoloClip.startAt + dur
-              : Infinity;
+          previewMotion = nextPreview;
+          player.update(nextPreview);
+          if (activeSoloClip) {
+            const updated = nextPreview.clips.find(
+              (c) => c.id === activeSoloClip?.clip.id,
+            );
+            if (!updated || isClipCertainlyStill(nextPreview, updated)) {
+              activeSoloClip = undefined;
+              soloRemoved = true;
+            } else {
+              const oldDur =
+                activeSoloClip.clip.kind === "sequence"
+                  ? Infinity
+                  : clipEnd(activeSoloClip.clip);
+              const isSequence = updated.kind === "sequence";
+              const dur = isSequence ? Infinity : clipEnd(updated);
+              if (activeSoloClip.loop && dur !== oldDur) {
+                activeSoloClip.originAt = loopStartFor(
+                  activeSoloClip.originAt,
+                  oldDur,
+                  clockMs,
+                ).startAt;
+              }
+              activeSoloClip.clip = updated;
+              activeSoloClip.endAt = Number.isFinite(dur)
+                ? activeSoloClip.startAt + dur
+                : Infinity;
+            }
+          }
+          idleSchedule = buildIdleSchedule(nextPreview, currentPlayableIdleIds);
+          if (activeMomentState && !activeMomentState.done && nextMomentPlan) {
+            prepareWinFramesForPlan(nextMomentPlan);
+            const scheduled = scheduleMomentOnPlayer(
+              nextMomentPlan,
+              activeMomentState.startClockMs,
+            );
+            activeMomentState.activeIds = scheduled.activeIds;
+            activeMomentState.activeTargets = scheduled.activeTargets;
+            activeMomentState.suppressedTargetKeys =
+              scheduled.suppressedTargetKeys;
+          }
+          settlePlayer();
+        } else if (currentMotion && currentPlayableClipIds.size > 0) {
+          const nextMotionScene = buildSceneGraph(currentLayout);
+          mountPlayer(nextMotionScene);
+        } else {
+          clearActiveSoloClip(true, false);
+          clearOpenEaseState();
+          previewMotion = undefined;
+          if (player) {
+            player.destroy();
+            player = undefined;
+            idleSchedule = [];
+            forgottenAt = undefined;
           }
         }
-        idleSchedule = buildIdleSchedule(safeMotion, currentPlayableIdleIds);
-        if (activeMomentState && !activeMomentState.done) {
-          const elapsedMs = Math.max(
-            0,
-            clockMs - activeMomentState.startClockMs,
-          );
-          stopMomentPlaysOnPlayer();
-          const nextPlan = momentPlan(
-            scene,
-            nextMotion,
-            currentLayout,
-            activeMomentState.moment,
-            { playableClipIds: currentPlayableClipIds },
-          );
-          activeMomentState.plan = nextPlan;
-          activeMomentState.startClockMs = clockMs - elapsedMs;
-          prepareWinFramesForPlan(nextPlan);
-          const scheduled = scheduleMomentOnPlayer(
-            nextPlan,
-            activeMomentState.startClockMs,
-          );
-          activeMomentState.activeIds = scheduled.activeIds;
-          activeMomentState.activeTargets = scheduled.activeTargets;
-          activeMomentState.suppressedTargetKeys =
-            scheduled.suppressedTargetKeys;
-        }
-        settlePlayer();
         if (soloRemoved) {
           onActiveClipChange?.(null);
         }
-      } else if (nextMotion && currentPlayableClipIds.size > 0) {
-        const nextMotionScene = buildSceneGraph(currentLayout);
-        mountPlayer(nextMotionScene);
-      } else {
-        clearActiveSoloClip(true, false);
-        clearOpenEaseState();
-        if (player) {
-          player.destroy();
-          player = undefined;
-          idleSchedule = [];
-          forgottenAt = undefined;
+        requestDraw();
+        emitStatus();
+        if (shouldRun()) scheduleNext();
+        else stopLoop();
+      };
+
+      // If newly playable clips reference pictures not decoded yet (e.g. after repair), load them.
+      if (nextMotion) {
+        const needed = collectRequiredPictureIds(scene, nextMotion);
+        let hasUnloaded = false;
+        for (const id of needed) {
+          if (!textures.has(id) && id !== scene.grid.maskId) {
+            pictureErrors.delete(id);
+            hasUnloaded = true;
+          }
+        }
+        if (hasUnloaded) {
+          void ensurePicturesLoaded(nextMotion).then(() => {
+            applyUpdate();
+          });
         }
       }
-      requestDraw();
-      emitStatus();
-      if (shouldRun()) scheduleNext();
-      else stopLoop();
+      applyUpdate();
     },
 
     seek(timeMs) {
@@ -2718,6 +3342,9 @@ export async function createLivePicture(
         playing,
         rafScheduled: rafId !== undefined,
         activeInstances: activeLivePictureInstances,
+        particleCount: lastDrawnParticles,
+        activeSoloStartAt: activeSoloClip?.startAt ?? null,
+        particleCountSamples: [...particleCountSamples],
         frameIntervalsMs: [...frameIntervalsMs],
         drawDurationsMs: [...drawDurationsMs],
         frontChildren,
@@ -2729,6 +3356,7 @@ export async function createLivePicture(
     resetStats() {
       frameIntervalsMs.length = 0;
       drawDurationsMs.length = 0;
+      particleCountSamples.length = 0;
     },
 
     getCanvas() {

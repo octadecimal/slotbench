@@ -2,7 +2,13 @@ export { Clip } from "./clip.js";
 export { clipEnd } from "./clip-end.js";
 export { clipSubject, type ClipSubject } from "./clip-subject.js";
 export { MotionDocument, motionChecksum, readMotion } from "./document.js";
-export { LiveEffect, type ParticleRecipe } from "./effect.js";
+export {
+  LiveEffect,
+  particleLimit,
+  peakStreamParticles,
+  streamParticleWindowMs,
+  type ParticleRecipe,
+} from "./effect.js";
 export { type EffectMoment, type Particle } from "./effect-moment.js";
 export { Frames, type FramesMoment } from "./frames.js";
 export {
