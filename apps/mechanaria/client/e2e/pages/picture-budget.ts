@@ -44,6 +44,9 @@ declare global {
       readonly checkOpeningCorners: () => OpeningCornerCheck;
       readonly sampleHeroPixel: () => readonly [number, number, number, number];
     };
+    __decodeExtraGate?: {
+      readonly onHit: (id: string) => Promise<void>;
+    };
   }
 }
 
@@ -432,9 +435,17 @@ async function main() {
     assets,
     scenes: { proof: scene },
     onStage: ["proof"],
-    loadImage: (id: string) => Promise.resolve(assets.image(id)),
+    loadImage: async (id: string) => {
+      if (window.__decodeExtraGate) {
+        await window.__decodeExtraGate.onHit(id);
+      }
+      return assets.image(id);
+    },
   });
-  stage.draw();
+  const glNow = canvas.getContext("webgl2") ?? canvas.getContext("webgl");
+  if (!glNow?.isContextLost()) {
+    stage.draw();
+  }
 
   const el = stage.system.element({ scene: "proof", element: "readout" });
   const sampleDigitNode = el.attachText({
@@ -447,7 +458,9 @@ async function main() {
     "en",
   );
   sampleDigitNode.write("");
-  stage.draw();
+  if (!glNow?.isContextLost()) {
+    stage.draw();
+  }
 
   const captureBox = () => {
     stage.draw();

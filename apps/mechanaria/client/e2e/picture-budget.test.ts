@@ -12,9 +12,24 @@ import { listenToSpeakers, soundsInOrder } from "./speakers.ts";
 import { drawLess, holdTime, startRound } from "./time.ts";
 import { installWebGLMeter, type WebGLMeterSnapshot } from "./webgl-meter.ts";
 
+interface VisibleFrameCapture {
+  readonly index: number;
+  readonly reason: string;
+  readonly width: number;
+  readonly height: number;
+  readonly gridW: number;
+  readonly gridH: number;
+  readonly gridRgba: readonly number[];
+}
+
 declare global {
   interface Window {
-    __gameGl?: WebGLRenderingContext;
+    __gameGl?: WebGLRenderingContext | WebGL2RenderingContext;
+    __loseExt?: WEBGL_lose_context | null;
+    __visibleCanvasAudit?: {
+      readonly frames: () => readonly VisibleFrameCapture[];
+      readonly flush: () => void;
+    };
   }
 }
 
@@ -508,9 +523,171 @@ test.describe("picture budget and preload", () => {
     await startGameServer(plFolder, "loss");
     const url = await clientUrl(plFolder, "pl");
 
-    const runStep = async (
-      step: "decode-extra" | "motion-import" | "prepare-gpu",
-    ) => {
+    // First capture a healthy reference canvas of Pocket Lines at rest to compare real colors against.
+    const refCtx = await browser.newContext({ viewport: compactLand });
+    const refPage = await refCtx.newPage();
+    let refCanvasRaw!: {
+      data: Buffer;
+      width: number;
+      height: number;
+      channels: number;
+    };
+    try {
+      await refPage.goto(url);
+      await expect(refPage.getByRole("button", { name: "Spin" })).toBeEnabled({
+        timeout: 15_000,
+      });
+      await new Promise((r) => setTimeout(r, 150));
+      const shot = await refPage.locator("canvas").screenshot();
+      const parsed = await sharp(shot)
+        .resize(48, 27)
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      refCanvasRaw = {
+        data: parsed.data,
+        width: parsed.info.width,
+        height: parsed.info.height,
+        channels: parsed.info.channels,
+      };
+    } finally {
+      await refCtx.close();
+    }
+
+    const assertMatchesReference = async (page: Page, step: string) => {
+      const shot = await page.locator("canvas").screenshot();
+      const { data, info } = await sharp(shot)
+        .resize(refCanvasRaw.width, refCanvasRaw.height)
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      let diffPx = 0;
+      const totalPx = info.width * info.height;
+      for (let i = 0; i < data.length; i += info.channels) {
+        const dr = Math.abs(data[i]! - refCanvasRaw.data[i]!);
+        const dg = Math.abs(data[i + 1]! - refCanvasRaw.data[i + 1]!);
+        const db = Math.abs(data[i + 2]! - refCanvasRaw.data[i + 2]!);
+        if (Math.max(dr, dg, db) > 24) diffPx++;
+      }
+      expect(
+        diffPx / totalPx,
+        `step=${step} restored canvas must match healthy game colors (diffPx=${diffPx}/${totalPx})`,
+      ).toBeLessThan(0.05);
+    };
+
+    // Step 1: decode-extra (uses picture-budget.html?mode=clips, which fetches extra animation PNGs
+    // via decodeExtra AFTER createRenderer has already initialized WebGL).
+    {
+      const context = await browser.newContext({
+        viewport: { width: 400, height: 240 },
+      });
+      const page = await context.newPage();
+      try {
+        const errors: string[] = [];
+        page.on("pageerror", (e) => errors.push(e.message));
+        page.on("console", (msg) => {
+          if (msg.type() === "error") errors.push(msg.text());
+        });
+        await page.addInitScript(() => {
+          const origDesc = Object.getOwnPropertyDescriptor(
+            HTMLCanvasElement.prototype,
+            "getContext",
+          );
+          const orig: unknown = origDesc?.value;
+          if (typeof orig !== "function") return;
+          Object.defineProperty(HTMLCanvasElement.prototype, "getContext", {
+            configurable: true,
+            writable: true,
+            value(
+              this: HTMLCanvasElement,
+              type: string,
+              attrs?: unknown,
+            ): unknown {
+              const ctx: unknown = Reflect.apply(orig, this, [type, attrs]);
+              if (
+                (type === "webgl2" || type === "webgl") &&
+                this.isConnected &&
+                (ctx instanceof WebGLRenderingContext ||
+                  (typeof WebGL2RenderingContext !== "undefined" &&
+                    ctx instanceof WebGL2RenderingContext))
+              ) {
+                window.__gameGl = ctx;
+                // Acquire and keep WEBGL_lose_context BEFORE loss (never overwrite with null after loss).
+                if (!window.__loseExt) {
+                  window.__loseExt = ctx.getExtension("WEBGL_lose_context");
+                }
+              }
+              return ctx;
+            },
+          });
+        });
+
+        let releaseExtra!: () => void;
+        const extraReleased = new Promise<void>((resolve) => {
+          releaseExtra = resolve;
+        });
+        let hitExtra!: () => void;
+        const extraHit = new Promise<void>((resolve) => {
+          hitExtra = resolve;
+        });
+        let intercepted = false;
+        await page.exposeFunction("__notifyDecodeExtra", async () => {
+          if (!intercepted) {
+            intercepted = true;
+            hitExtra();
+            await extraReleased;
+          }
+        });
+        await page.addInitScript(() => {
+          window.__decodeExtraGate = {
+            onHit: () =>
+              (
+                window as unknown as {
+                  __notifyDecodeExtra: () => Promise<void>;
+                }
+              ).__notifyDecodeExtra(),
+          };
+        });
+
+        await page.goto("/e2e/pages/picture-budget.html?mode=clips", {
+          waitUntil: "commit",
+        });
+        await extraHit;
+        const lostOk = await page.evaluate(() => {
+          if (!window.__gameGl || !window.__loseExt) return false;
+          window.__loseExt.loseContext();
+          return window.__gameGl.isContextLost();
+        });
+        expect(lostOk, "decode-extra must lose a live WebGL context").toBe(
+          true,
+        );
+        releaseExtra();
+        await new Promise((r) => setTimeout(r, 650));
+        await page.evaluate(() => {
+          window.__loseExt?.restoreContext();
+        });
+        await expect
+          .poll(() => page.evaluate(() => window.__gameGl?.isContextLost()))
+          .toBe(false);
+        await expect
+          .poll(() => page.title(), { timeout: 15_000 })
+          .toBe("Ready");
+        await new Promise((r) => setTimeout(r, 150));
+
+        const [r, g, b, a] = await page.evaluate(() =>
+          window.pictureBudgetProof.sampleHeroPixel(),
+        );
+        expect(errors, `decode-extra errors: ${errors.join("\n")}`).toEqual([]);
+        expect(a, "decode-extra hero alpha").toBeGreaterThan(200);
+        expect(
+          b - r,
+          `decode-extra restored hero pixel expected blue (~51,102,170), got (${r},${g},${b},${a})`,
+        ).toBeGreaterThan(80);
+      } finally {
+        await context.close();
+      }
+    }
+
+    // Steps 2 & 3: motion-import and prepare-gpu on full Pocket Lines game.
+    const runGameStep = async (step: "motion-import" | "prepare-gpu") => {
       const context = await browser.newContext({ viewport: compactLand });
       const page = await context.newPage();
       try {
@@ -543,15 +720,18 @@ test.describe("picture budget and preload", () => {
                     ctx instanceof WebGL2RenderingContext))
               ) {
                 window.__gameGl = ctx;
+                // Acquire and keep WEBGL_lose_context BEFORE loss (never overwrite with null after loss).
+                if (!window.__loseExt) {
+                  window.__loseExt = ctx.getExtension("WEBGL_lose_context");
+                }
                 if (mode === "prepare-gpu") {
-                  // Lose context right after the first texture upload during prepareGpu().
                   const origTex = ctx.texImage2D.bind(ctx);
                   let tripped = false;
                   ctx.texImage2D = function (...args: unknown[]) {
                     Reflect.apply(origTex, ctx, args);
                     if (!tripped) {
                       tripped = true;
-                      ctx.getExtension("WEBGL_lose_context")?.loseContext();
+                      window.__loseExt?.loseContext();
                     }
                   };
                 }
@@ -569,13 +749,9 @@ test.describe("picture budget and preload", () => {
         const released = new Promise<void>((resolve) => {
           release = resolve;
         });
-        if (step === "motion-import" || step === "decode-extra") {
-          const pattern =
-            step === "motion-import"
-              ? /stage\/motion\.ts/
-              : /\/assets\/.*\.png/;
+        if (step === "motion-import") {
           let intercepted = false;
-          await page.route(pattern, async (route) => {
+          await page.route(/stage\/motion\.ts/, async (route) => {
             if (!intercepted) {
               intercepted = true;
               hitGate();
@@ -586,49 +762,51 @@ test.describe("picture budget and preload", () => {
         }
 
         await page.goto(url, { waitUntil: "commit" });
-        if (step === "motion-import" || step === "decode-extra") {
+        if (step === "motion-import") {
           await hit;
-          await page.evaluate(() => {
-            window.__gameGl?.getExtension("WEBGL_lose_context")?.loseContext();
+          const lostOk = await page.evaluate(() => {
+            if (!window.__gameGl || !window.__loseExt) return false;
+            window.__loseExt.loseContext();
+            return window.__gameGl.isContextLost();
           });
+          expect(lostOk, "motion-import must lose a live WebGL context").toBe(
+            true,
+          );
           release();
+        } else {
+          await expect
+            .poll(() => page.evaluate(() => window.__gameGl?.isContextLost()), {
+              timeout: 15_000,
+            })
+            .toBe(true);
         }
+
         await new Promise((r) => setTimeout(r, 650));
         await page.evaluate(() => {
-          window.__gameGl?.getExtension("WEBGL_lose_context")?.restoreContext();
+          window.__loseExt?.restoreContext();
         });
+        await expect
+          .poll(() => page.evaluate(() => window.__gameGl?.isContextLost()), {
+            timeout: 15_000,
+          })
+          .toBe(false);
         await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled({
           timeout: 15_000,
         });
-        await new Promise((r) => setTimeout(r, 150));
+        await new Promise((r) => setTimeout(r, 200));
 
-        const shot = await page.screenshot();
-        const { data, info } = await sharp(shot)
-          .resize(48, 27)
-          .raw()
-          .toBuffer({ resolveWithObject: true });
-        let nonEmpty = 0;
-        for (let i = 0; i < data.length; i += info.channels) {
-          if (data[i]! > 20 || data[i + 1]! > 20 || data[i + 2]! > 20) {
-            nonEmpty++;
-          }
-        }
         expect(
           errors,
           `step=${step} console/page errors: ${errors.join("\n")}`,
         ).toEqual([]);
-        expect(
-          nonEmpty,
-          `step=${step} restored canvas must not be blank`,
-        ).toBeGreaterThan(200);
+        await assertMatchesReference(page, step);
       } finally {
         await context.close();
       }
     };
 
-    await runStep("decode-extra");
-    await runStep("motion-import");
-    await runStep("prepare-gpu");
+    await runGameStep("motion-import");
+    await runGameStep("prepare-gpu");
   });
 
   test("single failed texture upload during preload is discarded so first use draws the picture whole", async ({
@@ -671,6 +849,171 @@ test.describe("picture budget and preload", () => {
     const url = await clientUrl(s6Folder, "s6");
     await listenToSpeakers(page);
 
+    // Inspect EVERY single frame ever drawn onto the visible canvas (default framebuffer === null)
+    // from page start until the first spin, capturing both before any gl.clear() wipes a frame
+    // and on requestAnimationFrame so even a 0.1 ms synchronous warmup draw on the visible canvas
+    // is caught and compared against the clean resting frame.
+    await page.addInitScript(() => {
+      const gridW = 48;
+      const gridH = 27;
+      const frames: VisibleFrameCapture[] = [];
+      let visibleGl: WebGLRenderingContext | WebGL2RenderingContext | undefined;
+      let currentFb: WebGLFramebuffer | null = null;
+      let visibleDirty = false;
+      let rafScheduled = false;
+
+      const captureNow = (reason: string) => {
+        if (!visibleGl || !visibleDirty || visibleGl.isContextLost()) return;
+        visibleDirty = false;
+        const w = visibleGl.drawingBufferWidth;
+        const h = visibleGl.drawingBufferHeight;
+        if (w <= 0 || h <= 0) return;
+        const prevFb = currentFb;
+        if (prevFb !== null) {
+          visibleGl.bindFramebuffer(visibleGl.FRAMEBUFFER, null);
+        }
+        const raw = new Uint8Array(w * h * 4);
+        visibleGl.readPixels(
+          0,
+          0,
+          w,
+          h,
+          visibleGl.RGBA,
+          visibleGl.UNSIGNED_BYTE,
+          raw,
+        );
+        if (prevFb !== null) {
+          visibleGl.bindFramebuffer(visibleGl.FRAMEBUFFER, prevFb);
+        }
+        const gridRgba: number[] = [];
+        for (let gy = 0; gy < gridH; gy++) {
+          const sy = Math.min(
+            h - 1,
+            Math.floor(((gridH - 1 - gy) * h) / gridH),
+          );
+          for (let gx = 0; gx < gridW; gx++) {
+            const sx = Math.min(w - 1, Math.floor((gx * w) / gridW));
+            const o = (sy * w + sx) * 4;
+            gridRgba.push(raw[o]!, raw[o + 1]!, raw[o + 2]!, raw[o + 3]!);
+          }
+        }
+        frames.push({
+          index: frames.length,
+          reason,
+          width: w,
+          height: h,
+          gridW,
+          gridH,
+          gridRgba,
+        });
+      };
+
+      const scheduleRafCapture = () => {
+        if (rafScheduled) return;
+        rafScheduled = true;
+        requestAnimationFrame(() => {
+          rafScheduled = false;
+          captureNow("raf");
+        });
+      };
+
+      const origDesc = Object.getOwnPropertyDescriptor(
+        HTMLCanvasElement.prototype,
+        "getContext",
+      );
+      const origGetContext: unknown = origDesc?.value;
+      if (typeof origGetContext === "function") {
+        Object.defineProperty(HTMLCanvasElement.prototype, "getContext", {
+          configurable: true,
+          writable: true,
+          value(
+            this: HTMLCanvasElement,
+            type: string,
+            attrs?: unknown,
+          ): unknown {
+            const ctx: unknown = Reflect.apply(origGetContext, this, [
+              type,
+              attrs,
+            ]);
+            if (
+              (type === "webgl2" || type === "webgl") &&
+              this.isConnected &&
+              (ctx instanceof WebGLRenderingContext ||
+                (typeof WebGL2RenderingContext !== "undefined" &&
+                  ctx instanceof WebGL2RenderingContext))
+            ) {
+              visibleGl = ctx;
+              for (const prop of ["width", "height"] as const) {
+                const desc = Object.getOwnPropertyDescriptor(
+                  HTMLCanvasElement.prototype,
+                  prop,
+                );
+                if (desc?.get && desc.set) {
+                  Object.defineProperty(this, prop, {
+                    configurable: true,
+                    get() {
+                      return desc.get?.call(this) as number;
+                    },
+                    set(v: number) {
+                      if (visibleDirty) captureNow("before-resize");
+                      desc.set?.call(this, v);
+                    },
+                  });
+                }
+              }
+              const origBindFb = ctx.bindFramebuffer.bind(ctx);
+              ctx.bindFramebuffer = function (
+                target: number,
+                fb: WebGLFramebuffer | null,
+              ) {
+                if (
+                  target === ctx.FRAMEBUFFER ||
+                  target === 0x8ca9 /* DRAW_FRAMEBUFFER */
+                ) {
+                  currentFb = fb;
+                }
+                origBindFb(target, fb);
+              };
+              const origClear = ctx.clear.bind(ctx);
+              ctx.clear = function (mask: number) {
+                if (currentFb === null && visibleDirty) {
+                  captureNow("before-clear");
+                }
+                origClear(mask);
+              };
+              const wrapDraw = (
+                name:
+                  | "drawElements"
+                  | "drawArrays"
+                  | "drawElementsInstanced"
+                  | "drawArraysInstanced",
+              ) => {
+                const origFn: unknown = Reflect.get(ctx, name);
+                if (typeof origFn !== "function") return;
+                Reflect.set(ctx, name, function (...args: unknown[]) {
+                  Reflect.apply(origFn, ctx, args);
+                  if (currentFb === null) {
+                    visibleDirty = true;
+                    scheduleRafCapture();
+                  }
+                });
+              };
+              wrapDraw("drawElements");
+              wrapDraw("drawArrays");
+              wrapDraw("drawElementsInstanced");
+              wrapDraw("drawArraysInstanced");
+            }
+            return ctx;
+          },
+        });
+      }
+
+      window.__visibleCanvasAudit = {
+        frames: () => [...frames],
+        flush: () => captureNow("flush"),
+      };
+    });
+
     // Delay one picture so the viewport can turn while loading is still underway.
     let delayedOnce = false;
     await page.route("**/assets/images/pictures/frame.png", async (route) => {
@@ -687,6 +1030,68 @@ test.describe("picture budget and preload", () => {
     await page.setViewportSize(compactLand);
     await gotoPromise;
     await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled();
+    await new Promise((r) => setTimeout(r, 100));
+
+    const captured = await page.evaluate(() => {
+      window.__visibleCanvasAudit?.flush();
+      return window.__visibleCanvasAudit?.frames() ?? [];
+    });
+    expect(
+      captured.length,
+      "must capture at least one drawn visible canvas frame before first spin",
+    ).toBeGreaterThanOrEqual(1);
+
+    // Every single visible canvas frame drawn before the first spin must be a clean
+    // resting frame (exact resting size, fully opaque scene background, no dark-sheet
+    // dimming, and no leaked warmup scene or celebration overlay — only the expected
+    // disabled->enabled control/readout update when /api/session arrives).
+    const finalRest = captured.at(-1)!;
+    for (const f of captured) {
+      expect(
+        `${f.width}x${f.height}`,
+        `visible frame #${f.index} (${f.reason}) drew onto the visible canvas before rest at size ${f.width}x${f.height} (expected resting ${finalRest.width}x${finalRest.height})`,
+      ).toBe(`${finalRest.width}x${finalRest.height}`);
+      let diffPx = 0;
+      let transparentPx = 0;
+      let darkenedPx = 0;
+      const totalPx = f.gridW * f.gridH;
+      for (let i = 0; i < f.gridRgba.length; i += 4) {
+        const r = f.gridRgba[i]!;
+        const g = f.gridRgba[i + 1]!;
+        const b = f.gridRgba[i + 2]!;
+        const a = f.gridRgba[i + 3]!;
+        if (a < 240) transparentPx++;
+        const rr = finalRest.gridRgba[i]!;
+        const rg = finalRest.gridRgba[i + 1]!;
+        const rb = finalRest.gridRgba[i + 2]!;
+        const ra = finalRest.gridRgba[i + 3]!;
+        if (
+          Math.max(
+            Math.abs(r - rr),
+            Math.abs(g - rg),
+            Math.abs(b - rb),
+            Math.abs(a - ra),
+          ) > 24
+        ) {
+          diffPx++;
+        }
+        const lum = (r + g + b) / 3;
+        const refLum = (rr + rg + rb) / 3;
+        if (refLum - lum > 40) darkenedPx++;
+      }
+      expect(
+        transparentPx,
+        `visible frame #${f.index} (${f.reason}, ${f.width}x${f.height}) had ${transparentPx}/${totalPx} transparent grid pixels — warmup drew onto the visible canvas`,
+      ).toBe(0);
+      expect(
+        darkenedPx,
+        `visible frame #${f.index} (${f.reason}, ${f.width}x${f.height}) had ${darkenedPx}/${totalPx} darkened grid pixels vs rest — possible dark sheet or dim celebration before a win`,
+      ).toBeLessThanOrEqual(80);
+      expect(
+        diffPx,
+        `visible frame #${f.index} (${f.reason}, ${f.width}x${f.height}) differed from clean resting frame by ${diffPx}/${totalPx} grid pixels — something of a win drew onto the visible canvas before rest`,
+      ).toBeLessThanOrEqual(120);
+    }
 
     // Unseen big-win warmup must never play a sound.
     expect(await soundsInOrder(page)).toEqual([]);
