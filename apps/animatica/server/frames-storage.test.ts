@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { access, readFile, rm, writeFile } from "node:fs/promises";
+import { access, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   FramesSheetRecordSchema,
@@ -859,5 +859,410 @@ describe("frames source, record and WebP sheet in SceneFolderStore", () => {
       standaloneId,
       sheet64Id,
     ]);
+  });
+
+  it("Finding 4: after a stop at each step or clean restart, one normal save sweeps all self-describing leftovers and never touches recordless or mismatched files", async () => {
+    const sourcePng = await makePng(64, 64, {
+      r: 230,
+      g: 180,
+      b: 30,
+      alpha: 1,
+    });
+    const sheetPng = await makePng(136, 136, {
+      r: 230,
+      g: 180,
+      b: 30,
+      alpha: 1,
+    });
+
+    const countAnimaticaLeftovers = async (gameFolder: string) => {
+      const artFiles = (await readdir(join(gameFolder, "scene", "art"))).filter(
+        (f) => f.startsWith("animatica-"),
+      );
+      const deliveryFiles = (
+        await readdir(join(gameFolder, "assets", "images"))
+      ).filter((f) => f.startsWith("animatica-"));
+      const manifestRaw = z
+        .looseObject({ images: z.record(z.string(), z.unknown()) })
+        .parse(
+          JSON.parse(
+            await readFile(join(gameFolder, "assets", "manifest.json"), "utf8"),
+          ),
+        );
+      const manifestEntries = Object.keys(manifestRaw.images).filter((id) =>
+        id.startsWith("animatica-"),
+      );
+      return { artFiles, deliveryFiles, manifestEntries };
+    };
+
+    const addSteps: SaveStep[] = [
+      "write-frames-source",
+      "write-frames-record",
+      "write-stored-picture",
+      "write-delivery-picture",
+      "write-manifest-add",
+      "write-motion",
+      "swap-scene",
+    ];
+    for (const stopAt of addSteps) {
+      const { repository, gameFolder } = await makePocketLinesRepo({
+        withoutAnimation: true,
+      });
+      const store = await openSceneFolder(repository, gameFolder, {
+        afterStep: (step) => {
+          if (step === stopAt) throw new SimulatedStopError(step);
+        },
+      });
+      const opened = await store.open();
+      await expect(
+        store.addPictures({
+          revision: opened.revision,
+          pictures: [
+            {
+              subject: { kind: "scene" },
+              png: sheetPng,
+              deliveryFormat: "webp",
+              framesRecord: {
+                kind: "turn",
+                subject: "Coin",
+                art: { style: "Flat shapes." },
+                seed: 1,
+                count: 4,
+                size: 64,
+                sourcePng,
+                source: {
+                  frames: 1,
+                  columns: 1,
+                  frameWidth: 64,
+                  frameHeight: 64,
+                  maxVisibleSide: 64,
+                },
+              },
+            },
+          ],
+        }),
+      ).rejects.toThrow(SimulatedStopError);
+
+      await verifyFolderConsistency(repository, gameFolder);
+      // Fresh store (restart): open NEVER deletes anything, then one normal save sweeps leftovers.
+      const restarted = await openSceneFolder(repository, gameFolder);
+      const reopened = await restarted.open();
+      const saved = await restarted.saveAnimations({
+        revision: reopened.revision,
+        motion: reopened.motion,
+        pictures: reopened.scene.animation?.pictures ?? [],
+        fitted: reopened.scene.animation?.fitted ?? [],
+        keepPictures: [],
+      });
+      expect(saved.ok).toBe(true);
+      await verifyFolderConsistency(repository, gameFolder);
+
+      const left = await countAnimaticaLeftovers(gameFolder);
+      if (stopAt === "swap-scene") {
+        expect(reopened.scene.animation?.pictures.length).toBe(1);
+        expect(left.artFiles.length).toBe(3);
+        expect(left.manifestEntries.length).toBe(1);
+      } else {
+        expect(left.artFiles, `stopAt=${stopAt} artFiles`).toEqual([]);
+        expect(left.deliveryFiles, `stopAt=${stopAt} deliveryFiles`).toEqual(
+          [],
+        );
+        expect(left.manifestEntries, `stopAt=${stopAt} manifest`).toEqual([]);
+      }
+    }
+
+    const cleanSteps: SaveStep[] = [
+      "swap-scene",
+      "write-manifest-cleanup",
+      "remove-old-motion",
+      "remove-old-delivery-picture",
+      "remove-old-stored-picture",
+      "remove-old-frames-record",
+      "remove-old-frames-source",
+    ];
+    for (const stopAt of cleanSteps) {
+      const { repository, gameFolder } = await makePocketLinesRepo({
+        withoutAnimation: true,
+      });
+      const hook: { onStep?: (step: SaveStep) => void } = {};
+      const store = await openSceneFolder(repository, gameFolder, {
+        afterStep: (step) => {
+          hook.onStep?.(step);
+        },
+      });
+      const o0 = await store.open();
+      const a0 = await store.addPictures({
+        revision: o0.revision,
+        pictures: [
+          {
+            subject: { kind: "scene" },
+            png: sheetPng,
+            deliveryFormat: "webp",
+            framesRecord: {
+              kind: "turn",
+              subject: "Coin",
+              art: { style: "Flat shapes." },
+              seed: 1,
+              count: 4,
+              size: 64,
+              sourcePng,
+              source: {
+                frames: 1,
+                columns: 1,
+                frameWidth: 64,
+                frameHeight: 64,
+                maxVisibleSide: 64,
+              },
+            },
+          },
+        ],
+      });
+      if (!a0.ok) throw new Error(a0.message);
+      hook.onStep = (step) => {
+        if (step === stopAt) throw new SimulatedStopError(step);
+      };
+      await expect(
+        store.saveAnimations({
+          revision: a0.revision,
+          motion: undefined,
+          pictures: [],
+          fitted: [],
+          keepPictures: [],
+        }),
+      ).rejects.toThrow(SimulatedStopError);
+
+      await verifyFolderConsistency(repository, gameFolder);
+      const restarted = await openSceneFolder(repository, gameFolder);
+      const reopened = await restarted.open();
+      const saved = await restarted.saveAnimations({
+        revision: reopened.revision,
+        motion: reopened.motion,
+        pictures: reopened.scene.animation?.pictures ?? [],
+        fitted: reopened.scene.animation?.fitted ?? [],
+        keepPictures: [],
+      });
+      expect(saved.ok).toBe(true);
+      await verifyFolderConsistency(repository, gameFolder);
+
+      const left = await countAnimaticaLeftovers(gameFolder);
+      expect(left.artFiles, `remove stopAt=${stopAt} artFiles`).toEqual([]);
+      expect(
+        left.deliveryFiles,
+        `remove stopAt=${stopAt} deliveryFiles`,
+      ).toEqual([]);
+      expect(left.manifestEntries, `remove stopAt=${stopAt} manifest`).toEqual(
+        [],
+      );
+    }
+
+    // Clean restart between add and last removal also removes all files + manifest entries.
+    {
+      const { repository, gameFolder } = await makePocketLinesRepo({
+        withoutAnimation: true,
+      });
+      const s1 = await openSceneFolder(repository, gameFolder);
+      const o1 = await s1.open();
+      const a1 = await s1.addPictures({
+        revision: o1.revision,
+        pictures: [
+          {
+            subject: { kind: "scene" },
+            png: sheetPng,
+            deliveryFormat: "webp",
+            framesRecord: {
+              kind: "turn",
+              subject: "Coin",
+              art: { style: "Flat shapes." },
+              seed: 1,
+              count: 4,
+              size: 64,
+              sourcePng,
+              source: {
+                frames: 1,
+                columns: 1,
+                frameWidth: 64,
+                frameHeight: 64,
+                maxVisibleSide: 64,
+              },
+            },
+          },
+        ],
+      });
+      expect(a1.ok).toBe(true);
+
+      // Also drop an unrelated recordless PNG and a mismatched source PNG in scene/art -> must stay untouched!
+      const recordlessPath = join(
+        gameFolder,
+        "scene",
+        "art",
+        "animatica-scene-12345678.png",
+      );
+      const badSourcePath = join(
+        gameFolder,
+        "scene",
+        "art",
+        "animatica-source-12345678.png",
+      );
+      await writeFile(recordlessPath, sheetPng);
+      await writeFile(badSourcePath, sourcePng);
+
+      // Fresh store after restart removes the added frames clip cleanly.
+      const s2 = await openSceneFolder(repository, gameFolder);
+      const o2 = await s2.open();
+      const dropped = await s2.saveAnimations({
+        revision: o2.revision,
+        motion: undefined,
+        pictures: [],
+        fitted: [],
+        keepPictures: [],
+      });
+      expect(dropped.ok).toBe(true);
+
+      const left = await countAnimaticaLeftovers(gameFolder);
+      expect(left.manifestEntries).toEqual([]);
+      expect(left.deliveryFiles).toEqual([]);
+      // Only the two protected foreign/mismatched files remain untouched.
+      expect(left.artFiles.sort()).toEqual([
+        "animatica-scene-12345678.png",
+        "animatica-source-12345678.png",
+      ]);
+    }
+  }, 45_000);
+
+  it("Finding 5: verifies sheet and source byte hashes and record-to-sheet match on open and under lock; same-size replacement or swapped valid record counts as missing", async () => {
+    const { repository, gameFolder } = await makePocketLinesRepo({
+      withoutAnimation: true,
+    });
+    const store = await openSceneFolder(repository, gameFolder);
+    const o0 = await store.open();
+
+    const sourceA = await makePng(64, 64, { r: 230, g: 180, b: 30, alpha: 1 });
+    const replacementSameSize = await makePng(64, 64, {
+      r: 30,
+      g: 100,
+      b: 240,
+      alpha: 1,
+    });
+    const sheetA = await makePng(136, 136, { r: 230, g: 180, b: 30, alpha: 1 });
+    const sourceB = await makePng(64, 64, { r: 90, g: 210, b: 90, alpha: 1 });
+    const sheetB = await makePng(136, 136, { r: 90, g: 210, b: 90, alpha: 1 });
+
+    const added = await store.addPictures({
+      revision: o0.revision,
+      pictures: [
+        {
+          subject: { kind: "scene" },
+          png: sheetA,
+          deliveryFormat: "webp",
+          framesRecord: {
+            kind: "turn",
+            subject: "Gold coin",
+            art: { style: "Flat shapes." },
+            seed: 11,
+            count: 8,
+            size: 64,
+            sourcePng: sourceA,
+            source: {
+              frames: 1,
+              columns: 1,
+              frameWidth: 64,
+              frameHeight: 64,
+              maxVisibleSide: 64,
+            },
+          },
+        },
+        {
+          subject: { kind: "scene" },
+          png: sheetB,
+          deliveryFormat: "webp",
+          framesRecord: {
+            kind: "turn",
+            subject: "Green gem",
+            art: { style: "Flat shapes." },
+            seed: 22,
+            count: 6,
+            size: 64,
+            sourcePng: sourceB,
+            source: {
+              frames: 1,
+              columns: 1,
+              frameWidth: 64,
+              frameHeight: 64,
+              maxVisibleSide: 64,
+            },
+          },
+        },
+      ],
+    });
+    expect(added.ok).toBe(true);
+    if (!added.ok) return;
+    const idA = added.added[0]?.id ?? "";
+    const idB = added.added[1]?.id ?? "";
+    const recA = added.framesRecords?.[idA];
+    expect(recA).toBeDefined();
+    if (!recA) return;
+
+    const artDir = join(gameFolder, "scene", "art");
+    const sourceAPath = join(artDir, recA.source.file);
+    const recAPath = join(artDir, `${idA}.json`);
+    const recBPath = join(artDir, `${idB}.json`);
+    const origRecAText = await readFile(recAPath, "utf8");
+
+    // 1. Replace sourceA with a DIFFERENT 64x64 PNG of the exact same dimensions!
+    await writeFile(sourceAPath, replacementSameSize);
+    const reopened1 = await store.open();
+    expect(reopened1.pictureFiles[idA]).toBeDefined(); // sheet still plays
+    expect(reopened1.framesRecords?.[idA]).toBeUndefined(); // counts as missing
+    expect(await store.readFramesSource(idA)).toBeUndefined(); // refused under lock
+    // Reusing the tampered source file in addPictures must also be refused.
+    const reuseTampered = await store.addPictures({
+      revision: reopened1.revision,
+      pictures: [
+        {
+          subject: { kind: "scene" },
+          png: await makePng(120, 120, { r: 200, g: 150, b: 20, alpha: 1 }),
+          deliveryFormat: "webp",
+          framesRecord: {
+            kind: "turn",
+            subject: "Gold coin",
+            art: { style: "Flat shapes." },
+            seed: 11,
+            count: 5,
+            size: 64,
+            source: {
+              file: recA.source.file,
+              frames: 1,
+              columns: 1,
+              frameWidth: 64,
+              frameHeight: 64,
+              maxVisibleSide: 64,
+            },
+          },
+        },
+      ],
+    });
+    expect(reuseTampered.ok).toBe(false);
+
+    // 2. Restore sourceA, then overwrite sheetA's record with sheetB's valid record!
+    await writeFile(sourceAPath, sourceA);
+    const validRecBText = await readFile(recBPath, "utf8");
+    await writeFile(recAPath, validRecBText, "utf8");
+    const reopened2 = await store.open();
+    expect(reopened2.pictureFiles[idA]).toBeDefined();
+    expect(reopened2.framesRecords?.[idA]).toBeUndefined();
+    expect(await store.readFramesSource(idA)).toBeUndefined();
+    expect(reopened2.framesRecords?.[idB]?.subject).toBe("Green gem");
+
+    // 3. Restore recA, then replace sheetA's stored PNG with a different same-size PNG!
+    await writeFile(recAPath, origRecAText, "utf8");
+    const sheetAPath = join(artDir, `${idA}.png`);
+    await writeFile(
+      sheetAPath,
+      await makePng(136, 136, { r: 10, g: 20, b: 30, alpha: 1 }),
+    );
+    const reopened3 = await store.open();
+    expect(reopened3.pictureFiles[idA]).toBeDefined();
+    expect(reopened3.framesRecords?.[idA]).toBeUndefined();
+    expect(await store.readFramesSource(idA)).toBeUndefined();
   });
 });

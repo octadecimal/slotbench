@@ -154,6 +154,7 @@ function makeRecord(
 ): FramesSheetRecord {
   return {
     schemaVersion: 1,
+    sheet: "animatica-scene-12345678",
     kind: "turn",
     subject: "A gold coin with a honeycomb on it",
     art: { style: "Soft painting without outlines." },

@@ -1,5 +1,5 @@
 import type { Frames, LiveEffect, MotionDocument } from "@slotbench/motion";
-import type { BuiltScene } from "@slotbench/scene";
+import { Id, type BuiltScene } from "@slotbench/scene";
 import { z } from "zod";
 
 export const FRAMES_COUNT_MIN = 4;
@@ -86,6 +86,7 @@ export type FramesSourceMeta = z.infer<typeof FramesSourceSchema>;
 
 export const FramesSheetRecordSchema = z.strictObject({
   schemaVersion: z.literal(1),
+  sheet: Id,
   kind: FramesKindSchema,
   subject: z.string().trim().min(1).max(FRAMES_SUBJECT_MAX_CHARS),
   art: z.strictObject({
