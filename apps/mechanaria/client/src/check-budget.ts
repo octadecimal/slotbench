@@ -733,7 +733,7 @@ function measureMomentLayers(args: {
       }
       if (clip.kind !== "effect") return;
       const place = clip.place;
-      const resolveArtBox = (): Box => {
+      const resolveArtBox = (): Box | undefined => {
         if (place.kind === "element") {
           const sp = layout.elementSprites.get(place.id);
           if (sp) {
@@ -744,6 +744,7 @@ function measureMomentLayers(args: {
               height: sp.size.height,
             });
           }
+          return undefined;
         }
         if (place.kind === "reel" || (place.kind === "game" && pos)) {
           const col = place.kind === "reel" ? place.column : pos!.column;
@@ -758,11 +759,13 @@ function measureMomentLayers(args: {
             });
           }
         }
+        if (place.kind === "game") return undefined;
         return { x: 0, y: 0, width: canvasW, height: canvasH };
       };
 
       if (clip.recipe.kind === "glow") {
         const artBox = resolveArtBox();
+        if (!artBox) return;
         const r = clip.recipe.radius;
         // A lit place costs its picture's rectangle plus the reach on each side.
         const glowBox: Box = {
@@ -784,6 +787,7 @@ function measureMomentLayers(args: {
         );
       } else if (clip.recipe.kind === "sheen") {
         const artBox = resolveArtBox();
+        if (!artBox) return;
         // Sheen uses a Pixi Filter (intermediate surface) -> adds an extra pass of the target box.
         const filterLayer = makeLayer(
           `filter:sheen:${clip.name}`,
@@ -812,6 +816,7 @@ function measureMomentLayers(args: {
         const maxSize = Math.max(...clip.recipe.size.map(([, s]) => s), 1);
         // Each particle draws a square of `maxSize x maxSize`.
         const artBox = resolveArtBox();
+        if (!artBox) return;
         const cx = artBox.x + artBox.width / 2;
         const cy = artBox.y + artBox.height / 2;
         const totalArea = count * maxSize * maxSize;
@@ -833,12 +838,13 @@ function measureMomentLayers(args: {
       const clip = motion.clips.find((c) => c.name === active.clipName);
       if (clip) countEffectClip(clip, active.position);
     }
-    // Also check any declared full-screen filter effect (e.g. a sheen/outline placed on the
-    // whole scene or a background element) even if not active at this specific frame.
+    // Also check any declared full-screen filter effect (e.g. a sheen placed on the
+    // whole screen or a background element) even if not active at this specific frame.
+    // A `place.kind === "game"` clip is bound to a single reel cell when given a position.
     if (moment === "rest") {
       for (const clip of motion.clips) {
         if (clip.kind !== "effect" || clip.recipe.kind !== "sheen") continue;
-        if (clip.place.kind === "game") {
+        if (clip.place.kind === "screen") {
           problems.add(
             `${layoutName}/rest: layer filter:sheen:${clip.name} applies a filter over 100% of the screen.`,
           );
@@ -1209,31 +1215,31 @@ export async function checkBudget(
             }))
         : [];
 
-      // Sample every 4th frame (64 ms) during spin/win to keep headless check fast while catching peaks.
-      if (step % 4 === 0) {
-        const momentName = label === "loss" && step < 75 ? "spin" : label;
-        for (const layoutName of layouts) {
-          const stepProblems = new Set<string>();
-          const report = measureMomentLayers({
-            scene: inputData.scene,
-            layoutName,
-            lookId: currentLook,
-            ...(activeTransitionBase !== undefined && {
-              transitionBaseLookId: activeTransitionBase,
-            }),
-            snapshot: snap,
-            imageInfo: inputData.imageInfo,
-            options,
-            moment: momentName,
-            activeMotionClips: activeClips,
-            problems: stepProblems,
-          });
-          for (const p of stepProblems) problems.add(p);
-          const key = `${layoutName}:${momentName}`;
-          const prev = worstByLayout.get(key);
-          if (!prev || report.totalCost > prev.peakCost) {
-            worstByLayout.set(key, { report, peakCost: report.totalCost });
-          }
+      // Check every drawn 16 ms frame during spin/win so single-frame faults and
+      // round-only pictures (like win poses) are always measured.
+      const momentName = label === "loss" && step < 75 ? "spin" : label;
+      for (const layoutName of layouts) {
+        const stepProblems = new Set<string>();
+        const report = measureMomentLayers({
+          scene: inputData.scene,
+          layoutName,
+          lookId: currentLook,
+          ...(activeTransitionBase !== undefined && {
+            transitionBaseLookId: activeTransitionBase,
+          }),
+          snapshot: snap,
+          imageInfo: inputData.imageInfo,
+          options,
+          moment: momentName,
+          activeMotionClips: activeClips,
+          problems: stepProblems,
+          drawnSizes,
+        });
+        for (const p of stepProblems) problems.add(p);
+        const key = `${layoutName}:${momentName}`;
+        const prev = worstByLayout.get(key);
+        if (!prev || report.totalCost > prev.peakCost) {
+          worstByLayout.set(key, { report, peakCost: report.totalCost });
         }
       }
 

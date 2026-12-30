@@ -159,7 +159,7 @@ describe("picture cost budget", () => {
     expect(logoInfo!.width).toBeLessThan(920);
   });
 
-  it("rejects a game with a filter over the whole screen and names the layer", async () => {
+  it("rejects a game with a filter over the whole screen and names the layer, while allowing a cell-placed game sheen", async () => {
     const baseScene = scenesOf(sampleSix)["pocket-table"]!;
     const brokenScene = {
       ...baseScene,
@@ -176,7 +176,7 @@ describe("picture cost budget", () => {
               name: "full-screen-sheen",
               kind: "effect" as const,
               length: 500,
-              place: { kind: "game" as const },
+              place: { kind: "element" as const, id: "game-background" },
               recipe: {
                 kind: "sheen" as const,
                 color: 0xffffff,
@@ -201,6 +201,91 @@ describe("picture cost budget", () => {
       result.problems.some((p) => p.includes("filter:sheen:full-screen-sheen")),
       result.problems.join("\n"),
     ).toBe(true);
+
+    const screenSheenScene = {
+      ...baseScene,
+      motion: {
+        checksum: "0".repeat(64),
+        pictures: [],
+        clips: [],
+        document: {
+          schemaVersion: 1 as const,
+          rigs: [],
+          clips: [
+            {
+              id: "screen-sheen",
+              name: "screen-sheen",
+              kind: "effect" as const,
+              length: 500,
+              place: { kind: "screen" as const },
+              recipe: {
+                kind: "sheen" as const,
+                color: 0xffffff,
+                width: 0.3,
+                angle: 0.4,
+                opacity: 0.7,
+                period: 500,
+              },
+            },
+          ],
+        },
+      },
+    };
+    const screenResult = await checkBudget({
+      game: sampleSix.game,
+      scene: screenSheenScene,
+      rounds: sampleSix.rounds,
+      math: sampleSix.math,
+      imageInfo: sampleSixInfo,
+    });
+    expect(
+      screenResult.problems.some((p) =>
+        p.includes("filter:sheen:screen-sheen"),
+      ),
+      screenResult.problems.join("\n"),
+    ).toBe(true);
+
+    // A game-placed sheen is bound to a single reel cell when given a position, not full screen.
+    const cellSheenScene = {
+      ...baseScene,
+      motion: {
+        checksum: "0".repeat(64),
+        pictures: [],
+        clips: [],
+        document: {
+          schemaVersion: 1 as const,
+          rigs: [],
+          clips: [
+            {
+              id: "cell-sheen",
+              name: "cell-sheen",
+              kind: "effect" as const,
+              length: 500,
+              place: { kind: "game" as const },
+              recipe: {
+                kind: "sheen" as const,
+                color: 0xffffff,
+                width: 0.3,
+                angle: 0.4,
+                opacity: 0.7,
+                period: 500,
+              },
+            },
+          ],
+        },
+      },
+    };
+    const cellResult = await checkBudget({
+      game: sampleSix.game,
+      scene: cellSheenScene,
+      rounds: sampleSix.rounds,
+      math: sampleSix.math,
+      imageInfo: sampleSixInfo,
+    });
+    expect(
+      cellResult.problems,
+      "cell-placed game sheen must not be flagged as full-screen",
+    ).toEqual([]);
   });
 
   it("rejects a game whose reels are masked over the whole screen and names the mask", async () => {
@@ -286,6 +371,127 @@ describe("picture cost budget", () => {
         (p) => p.includes("win-outlines") && p.includes("live soft shadow"),
       ),
       result.problems.join("\n"),
+    ).toBe(true);
+  });
+
+  it("rejects a live soft shadow that appears for a single frame at 1,760 ms", async () => {
+    const oneFrameShadowLib: Library = defineModule(
+      {
+        name: "test-one-frame-shadow",
+        version: "0.1.0",
+        title: "Test one-frame shadow",
+        about: "Draws a live soft shadow for a single frame at 1,760 ms.",
+        references: { root: { kind: "element", title: "Target" } },
+        settings: {},
+        events: { done: {} },
+        triggers: { run: { finishes: "done" } },
+      },
+      (context, descriptor) => {
+        const drawing = context
+          .system(stage)
+          .element(context.references["root"])
+          ?.attachDrawing();
+        const timer = context.system(clock);
+        return createRunning(descriptor, () => ({
+          triggers: {
+            run() {
+              // 1760 ms after round start is step 110 (110 % 4 === 2), missed by any every-4th-frame sampler.
+              timer.after(1760, () => {
+                drawing?.draw([
+                  {
+                    shape: "rectangle",
+                    x: 10,
+                    y: 10,
+                    width: 100,
+                    height: 100,
+                    fill: "#ffd700",
+                    shadow: { color: "#000000", blur: 14 },
+                  },
+                ]);
+                timer.after(16, () => {
+                  drawing?.draw([]);
+                });
+              });
+            },
+          },
+        }));
+      },
+    );
+    const brokenGame = {
+      ...sampleSix.game,
+      frontend: {
+        ...sampleSix.game.frontend,
+        children: {
+          ...sampleSix.game.frontend.children,
+          oneFrameShadow: {
+            library: "test-one-frame-shadow",
+            version: "0.1.0",
+            settings: {},
+            references: {
+              root: { scene: "pocket-table", element: "win-outlines" },
+            },
+            orchestrations: {},
+            replaces: {},
+            removes: [],
+            reads: {},
+            writes: {},
+          },
+        },
+        orchestrations: {
+          ...sampleSix.game.frontend.orchestrations,
+          fault_oneFrameShadow: {
+            title: "Fault one-frame shadow",
+            on: { round: "spin-started" as const },
+            phase: "main" as const,
+            do: [
+              {
+                block: "call" as const,
+                target: "oneFrameShadow",
+                trigger: "run",
+                wait: false,
+                with: {},
+              },
+            ],
+          },
+        },
+      },
+    };
+    const result = await checkBudget({
+      game: brokenGame,
+      scene: scenesOf(sampleSix)["pocket-table"]!,
+      rounds: sampleSix.rounds,
+      math: sampleSix.math,
+      imageInfo: sampleSixInfo,
+      extraLibraries: [oneFrameShadowLib],
+    });
+    expect(
+      result.problems.some(
+        (p) => p.includes("win-outlines") && p.includes("live soft shadow"),
+      ),
+      `expected 1-frame shadow at 1760 ms to be caught, got: ${JSON.stringify(result.problems)}`,
+    ).toBe(true);
+  });
+
+  it("rejects a win-only picture (win-pose-1) at four times its drawn size during played rounds", async () => {
+    const brokenInfo = new Map(sampleSixInfo);
+    const winPose = sampleSixInfo.get("win-pose-1")!;
+    brokenInfo.set("win-pose-1", {
+      ...winPose,
+      width: winPose.width * 4,
+      height: winPose.height * 4,
+    });
+    const result = await checkBudget({
+      game: sampleSix.game,
+      scene: scenesOf(sampleSix)["pocket-table"]!,
+      rounds: sampleSix.rounds,
+      math: sampleSix.math,
+      imageInfo: brokenInfo,
+    });
+    expect(
+      result.problems.some(
+        (p) => p.includes("win-pose-1") && p.includes("overscale"),
+      ),
+      `expected win-pose-1 4x overscale to be caught, got: ${JSON.stringify(result.problems)}`,
     ).toBe(true);
   });
 

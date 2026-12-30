@@ -9,7 +9,7 @@ import { copyGame } from "./game-folder.ts";
 import type {} from "./pages/picture-budget.ts";
 import { createServer, freePort } from "./server.ts";
 import { listenToSpeakers, soundsInOrder } from "./speakers.ts";
-import { holdTime, startRound } from "./time.ts";
+import { drawLess, holdTime, startRound } from "./time.ts";
 import { installWebGLMeter, type WebGLMeterSnapshot } from "./webgl-meter.ts";
 
 declare global {
@@ -98,6 +98,117 @@ async function playFastRound(page: Page, skipMs?: number) {
   await expect(raise).toBeEnabled();
 }
 
+interface RoundAudit {
+  readonly round: number;
+  readonly phase: "round" | "turn-new-size" | "turn-seen-size";
+  readonly texturesCreated: number;
+  readonly uploads: WebGLMeterSnapshot["uploads"];
+}
+
+function isPowerOfTwo(n: number): boolean {
+  return n > 0 && (n & (n - 1)) === 0;
+}
+
+function assertTwentyRoundBudget(
+  snap: WebGLMeterSnapshot,
+  perRound: readonly RoundAudit[],
+  limits: {
+    readonly maxCanvases: number;
+    readonly maxTexturesCreated: number;
+    readonly maxNullAllocations: number;
+    readonly maxCanvasUploads: number;
+    readonly allowedNullRounds: ReadonlySet<number>;
+    readonly allowedNewTextureRounds: ReadonlySet<number>;
+  },
+) {
+  expect(
+    snap.shadersCompiled,
+    `shaders: ${JSON.stringify(snap.shaderEvents)}`,
+  ).toBe(0);
+  expect(snap.programsLinked, "programs linked during 20 rounds").toBe(0);
+  expect(
+    snap.canvasesCreated,
+    "canvases created during 20 rounds",
+  ).toBeLessThanOrEqual(limits.maxCanvases);
+  expect(snap.highSmoothingCalls, "high smoothing during 20 rounds").toEqual(
+    [],
+  );
+
+  // 1. No non-label, non-null GPU uploads (no ImageBitmap / typed-array / OffscreenCanvas uploads).
+  const nonLabelUploads = snap.uploads.filter(
+    (u) => u.sourceKind !== "HTMLCanvas" && u.sourceKind !== "null",
+  );
+  expect(nonLabelUploads, "unexpected non-label GPU uploads").toEqual([]);
+
+  // 2. Empty (null) GPU allocations: only allowed for named one-time pooled render targets
+  //    (power-of-two size, only on initial/new-size rounds, never in steady-state rounds like round 7).
+  const nullUploads = snap.uploads.filter((u) => u.sourceKind === "null");
+  expect(
+    nullUploads.length,
+    `unexpected empty (null) GPU allocations: ${JSON.stringify(nullUploads)}`,
+  ).toBeLessThanOrEqual(limits.maxNullAllocations);
+  for (const u of nullUploads) {
+    expect(
+      isPowerOfTwo(u.width) && isPowerOfTwo(u.height),
+      `empty (null) allocation ${u.width}x${u.height} (texId=${u.texId}) is not a pooled power-of-two target`,
+    ).toBe(true);
+  }
+  for (const entry of perRound) {
+    const roundNulls = entry.uploads.filter((u) => u.sourceKind === "null");
+    if (
+      roundNulls.length > 0 &&
+      entry.phase !== "turn-new-size" &&
+      !limits.allowedNullRounds.has(entry.round)
+    ) {
+      expect(
+        roundNulls,
+        `round ${entry.round} (${entry.phase}) made unexpected empty (null) allocation(s): ${roundNulls.map((u) => `${u.width}x${u.height}`).join(", ")}`,
+      ).toEqual([]);
+    }
+  }
+
+  // 3. Total and per-round WebGL textures created: only changing-word label textures and
+  //    allowed one-time new-size targets may create a texture; steady-state rounds must create 0.
+  expect(
+    snap.texturesCreated,
+    `textures created during 20 rounds (${snap.texturesCreated} > ${limits.maxTexturesCreated}); per-round non-zero: ${JSON.stringify(
+      perRound
+        .filter((r) => r.texturesCreated > 0)
+        .map((r) => ({
+          round: r.round,
+          phase: r.phase,
+          texturesCreated: r.texturesCreated,
+          uploads: r.uploads.map(
+            (u) => `${u.sourceKind}:${u.width}x${u.height}`,
+          ),
+        })),
+    )}`,
+  ).toBeLessThanOrEqual(limits.maxTexturesCreated);
+  const uploadedTexIds = new Set(snap.uploads.map((u) => u.texId));
+  expect(
+    snap.texturesCreated,
+    "texturesCreated must not exceed uploaded texture count (no stray unuploaded createTexture calls)",
+  ).toBeLessThanOrEqual(uploadedTexIds.size);
+  for (const entry of perRound) {
+    if (
+      entry.texturesCreated > 0 &&
+      entry.phase !== "turn-new-size" &&
+      !limits.allowedNewTextureRounds.has(entry.round)
+    ) {
+      expect(
+        entry.texturesCreated,
+        `round ${entry.round} (${entry.phase}) unexpectedly created ${entry.texturesCreated} texture(s): ${entry.uploads.map((u) => `${u.sourceKind}:${u.width}x${u.height}`).join(", ")}`,
+      ).toBe(0);
+    }
+  }
+
+  // 4. Changing balance / special-win label updates (HTMLCanvas) only.
+  const canvasUploads = snap.uploads.filter(
+    (u) => u.sourceKind === "HTMLCanvas",
+  );
+  expect(canvasUploads.length).toBeLessThanOrEqual(limits.maxCanvasUploads);
+}
+
 test.describe("picture budget and preload", () => {
   test.beforeAll(async ({ browserName }, info) => {
     void browserName;
@@ -154,44 +265,57 @@ test.describe("picture budget and preload", () => {
     await page.goto(url);
     await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled();
     await holdTime(page);
+    await drawLess(page);
     await resetMeter(page);
 
+    const perRound: RoundAudit[] = [];
     for (let i = 0; i < 20; i++) {
       if (i === 5) {
+        const before = await readMeter(page);
         await page.setViewportSize(compactPort);
         await page.clock.runFor(64);
+        const after = await readMeter(page);
+        perRound.push({
+          round: i,
+          phase: "turn-new-size",
+          texturesCreated: after.texturesCreated - before.texturesCreated,
+          uploads: after.uploads.slice(before.uploads.length),
+        });
       } else if (i === 12) {
+        const before = await readMeter(page);
         await page.setViewportSize(compactLand);
         await page.clock.runFor(64);
+        const after = await readMeter(page);
+        perRound.push({
+          round: i,
+          phase: "turn-seen-size",
+          texturesCreated: after.texturesCreated - before.texturesCreated,
+          uploads: after.uploads.slice(before.uploads.length),
+        });
       }
+      const before = await readMeter(page);
       // Skip one big win (round 7) to cover skip handling in the audit too.
       await playFastRound(page, i === 7 ? 1400 : undefined);
+      const after = await readMeter(page);
+      perRound.push({
+        round: i,
+        phase: "round",
+        texturesCreated: after.texturesCreated - before.texturesCreated,
+        uploads: after.uploads.slice(before.uploads.length),
+      });
     }
 
     const snap = await readMeter(page);
-    expect(
-      snap.shadersCompiled,
-      `shaders: ${JSON.stringify(snap.shaderEvents)}`,
-    ).toBe(0);
-    expect(snap.programsLinked, "programs linked during 20 rounds").toBe(0);
-    // At most 2 pooled Canvas2D created for changing balance/special-win labels (0 for counting digits).
-    expect(
-      snap.canvasesCreated,
-      "canvases created during 20 rounds",
-    ).toBeLessThanOrEqual(2);
-    expect(snap.highSmoothingCalls, "high smoothing during 20 rounds").toEqual(
-      [],
-    );
-    const nonLabelUploads = snap.uploads.filter(
-      (u) => u.sourceKind !== "HTMLCanvas" && u.sourceKind !== "null",
-    );
-    expect(nonLabelUploads, "unexpected non-label GPU uploads").toEqual([]);
-    // At most 2 balance label updates per round (bet deducted + win paid) = <= 40.
-    // Counting amounts upload 0 times (previously ~63 uploads per win!).
-    const canvasUploads = snap.uploads.filter(
-      (u) => u.sourceKind === "HTMLCanvas",
-    );
-    expect(canvasUploads.length).toBeLessThanOrEqual(40);
+    assertTwentyRoundBudget(snap, perRound, {
+      maxCanvases: 2,
+      maxTexturesCreated: 4,
+      maxNullAllocations: 1,
+      maxCanvasUploads: 40,
+      allowedNullRounds: new Set([0, 5]),
+      // Round 0: first balance-width change + one pooled target; round 4: first special-win word;
+      // round 5 & 12: first balance update after viewport turn.
+      allowedNewTextureRounds: new Set([0, 4, 5, 12]),
+    });
   });
 
   test("20 rounds of Pocket Lines with turns and skip compile no shaders and upload only changing balance labels", async ({
@@ -208,32 +332,55 @@ test.describe("picture budget and preload", () => {
     await page.goto(url);
     await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled();
     await holdTime(page);
+    await drawLess(page);
     await resetMeter(page);
 
+    const perRound: RoundAudit[] = [];
     for (let i = 0; i < 20; i++) {
       if (i === 6) {
+        const before = await readMeter(page);
         await page.setViewportSize(compactLand);
         await page.clock.runFor(64);
+        const after = await readMeter(page);
+        perRound.push({
+          round: i,
+          phase: "turn-new-size",
+          texturesCreated: after.texturesCreated - before.texturesCreated,
+          uploads: after.uploads.slice(before.uploads.length),
+        });
       } else if (i === 13) {
+        const before = await readMeter(page);
         await page.setViewportSize(compactPort);
         await page.clock.runFor(64);
+        const after = await readMeter(page);
+        perRound.push({
+          round: i,
+          phase: "turn-seen-size",
+          texturesCreated: after.texturesCreated - before.texturesCreated,
+          uploads: after.uploads.slice(before.uploads.length),
+        });
       }
+      const before = await readMeter(page);
       await playFastRound(page, i === 9 ? 1300 : undefined);
+      const after = await readMeter(page);
+      perRound.push({
+        round: i,
+        phase: "round",
+        texturesCreated: after.texturesCreated - before.texturesCreated,
+        uploads: after.uploads.slice(before.uploads.length),
+      });
     }
 
     const snap = await readMeter(page);
-    expect(snap.shadersCompiled).toBe(0);
-    expect(snap.programsLinked).toBe(0);
-    expect(snap.canvasesCreated).toBeLessThanOrEqual(1);
-    expect(snap.highSmoothingCalls).toEqual([]);
-    const nonLabelUploads = snap.uploads.filter(
-      (u) => u.sourceKind !== "HTMLCanvas" && u.sourceKind !== "null",
-    );
-    expect(nonLabelUploads).toEqual([]);
-    const canvasUploads = snap.uploads.filter(
-      (u) => u.sourceKind === "HTMLCanvas",
-    );
-    expect(canvasUploads.length).toBeLessThanOrEqual(40);
+    assertTwentyRoundBudget(snap, perRound, {
+      maxCanvases: 1,
+      maxTexturesCreated: 3,
+      maxNullAllocations: 0,
+      maxCanvasUploads: 40,
+      allowedNullRounds: new Set(),
+      // Round 0: first balance-width change; rounds 6 & 13: first balance update after viewport turn.
+      allowedNewTextureRounds: new Set([0, 6, 13]),
+    });
   });
 
   test("context loss and restore rebuilds every texture and program before the first restored win", async ({
@@ -360,13 +507,12 @@ test.describe("picture budget and preload", () => {
                   const origTex = ctx.texImage2D.bind(ctx);
                   let tripped = false;
                   ctx.texImage2D = function (...args: unknown[]) {
-                    const out = Reflect.apply(origTex, ctx, args);
+                    Reflect.apply(origTex, ctx, args);
                     if (!tripped) {
                       tripped = true;
                       ctx.getExtension("WEBGL_lose_context")?.loseContext();
                     }
-                    return out;
-                  } as typeof ctx.texImage2D;
+                  };
                 }
               }
               return ctx;
