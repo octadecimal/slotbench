@@ -1,3 +1,4 @@
+import { gold, goldEntry, goldMetadata } from "./gold.ts";
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
 import { belong, belongEntry, belongMetadata } from "./belong.ts";
@@ -245,6 +246,7 @@ function blog() {
   <div class="posts wrap">
     <h1>Notes from the bench</h1>
     <p class="lede">${blogDescription}</p>
+    ${goldEntry()}
     ${belongEntry()}
     ${calmOrWildEntry()}
     ${onePictureEntry()}
@@ -332,6 +334,7 @@ const pages: [string, string][] = [
   ...products.map((product, index): [string, string] => [product.id, page(productPage(product, index), { product })]),
   ["blog", page(blog(), { blogIndex: true })],
   [calmOrWildMetadata.path, page(calmOrWild(card(emotiona)), { post: calmOrWildMetadata })],
+  [goldMetadata.path, page(gold(card(scenaria)), { post: goldMetadata })],
   [belongMetadata.path, page(belong(card(scenaria)), { post: belongMetadata })],
   [onePictureMetadata.path, page(onePicture(card(scenaria)), { post: onePictureMetadata })],
   [breedMetadata.path, page(breed(card(emotiona)), { post: breedMetadata })],
