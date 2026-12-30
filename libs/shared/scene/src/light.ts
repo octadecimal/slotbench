@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { type Matrix, type SceneNode, type Sprite } from "./drawing.js";
 import type { Dimensions, Point, Region } from "./geometry.js";
 import type { isLamp, isSun, Layout, Look, Placement, SceneNight } from "./scene.js";
@@ -156,30 +157,50 @@ function sunTint(share: number, weight = 1) {
   ]);
 }
 
-type NightLampSpec = {
-  x: number;
-  y: number;
-  floorY: number;
-  depth: number;
-  top: number;
-  reach: number;
-  strength: number;
-  tint: string;
-  poolFade: number;
-};
+const NightLampSpecSchema = z.object({
+  x: z.number(),
+  y: z.number(),
+  floorY: z.number(),
+  depth: z.number(),
+  top: z.number(),
+  reach: z.number(),
+  strength: z.number(),
+  tint: z.string(),
+  poolFade: z.number(),
+});
 
-type NightSheetSpec = {
-  layer: "front" | "back" | "shadowFloor";
-  columns: number;
-  rows: number;
-  width: number;
-  height: number;
-  amount: number;
-  tint: string;
-  reels: number;
-  lamp?: NightLampSpec | undefined;
-  reelsBox?: { transform: Matrix; opening: Region } | undefined;
-};
+const NightSheetSpecSchema = z.object({
+  layer: z.enum(["front", "back", "shadowFloor"]),
+  columns: z.number(),
+  rows: z.number(),
+  width: z.number(),
+  height: z.number(),
+  amount: z.number(),
+  tint: z.string(),
+  reels: z.number(),
+  lamp: NightLampSpecSchema.optional(),
+  reelsBox: z
+    .object({
+      transform: z.object({
+        a: z.number(),
+        b: z.number(),
+        c: z.number(),
+        d: z.number(),
+        tx: z.number(),
+        ty: z.number(),
+      }),
+      opening: z.object({
+        x: z.number(),
+        y: z.number(),
+        width: z.number(),
+        height: z.number(),
+      }),
+    })
+    .optional(),
+});
+
+type NightLampSpec = z.infer<typeof NightLampSpecSchema>;
+type NightSheetSpec = z.infer<typeof NightSheetSpecSchema>;
 
 function nightLightAt(
   x: number,
@@ -189,11 +210,10 @@ function nightLightAt(
   lamp?: NightLampSpec,
 ) {
   if (!lamp) return { bg: b, piece: b };
-  const w = rgbChannels(lamp.tint).map((c) => 0.1 + 0.9 * c) as [
-    number,
-    number,
-    number,
-  ];
+  const [wr, wg, wb] = rgbChannels(lamp.tint);
+  const w0 = 0.1 + 0.9 * wr;
+  const w1 = 0.1 + 0.9 * wg;
+  const w2 = 0.1 + 0.9 * wb;
   const dist = Math.hypot(x - lamp.x, y - lamp.y);
   const pieceShare = 1 - fade(dist / (1.3 * lamp.reach));
   const glowShare = 0.55 * (1 - fade(dist / (0.22 * lamp.reach)));
@@ -211,17 +231,18 @@ function nightLightAt(
   }
   const bgShare = Math.max(groundShare, glowShare);
   const pieceMaxShare = Math.max(pieceShare, groundShare, glowShare);
-  const bg: [number, number, number] = [
-    Math.min(1, b[0] + (1 - b[0]) * bgShare * lamp.strength * w[0]),
-    Math.min(1, b[1] + (1 - b[1]) * bgShare * lamp.strength * w[1]),
-    Math.min(1, b[2] + (1 - b[2]) * bgShare * lamp.strength * w[2]),
-  ];
-  const piece: [number, number, number] = [
-    Math.min(1, b[0] + (1 - b[0]) * pieceMaxShare * lamp.strength * w[0]),
-    Math.min(1, b[1] + (1 - b[1]) * pieceMaxShare * lamp.strength * w[1]),
-    Math.min(1, b[2] + (1 - b[2]) * pieceMaxShare * lamp.strength * w[2]),
-  ];
-  return { bg, piece };
+  return {
+    bg: [
+      Math.min(1, b[0] + (1 - b[0]) * bgShare * lamp.strength * w0),
+      Math.min(1, b[1] + (1 - b[1]) * bgShare * lamp.strength * w1),
+      Math.min(1, b[2] + (1 - b[2]) * bgShare * lamp.strength * w2),
+    ] as const,
+    piece: [
+      Math.min(1, b[0] + (1 - b[0]) * pieceMaxShare * lamp.strength * w0),
+      Math.min(1, b[1] + (1 - b[1]) * pieceMaxShare * lamp.strength * w1),
+      Math.min(1, b[2] + (1 - b[2]) * pieceMaxShare * lamp.strength * w2),
+    ] as const,
+  };
 }
 
 const nightSheetIdPrefix = ":light:night:";
@@ -231,11 +252,44 @@ function renderNightSheet(spec: NightSheetSpec): Uint8Array {
   const { layer, columns, rows, width, height, amount, tint, reels, lamp, reelsBox } =
     spec;
   const nightRgb = rgbChannels(tint);
-  const b: [number, number, number] = [
-    1 - amount * (1 - nightRgb[0]),
-    1 - amount * (1 - nightRgb[1]),
-    1 - amount * (1 - nightRgb[2]),
-  ];
+  const b0 = 1 - amount * (1 - nightRgb[0]);
+  const b1 = 1 - amount * (1 - nightRgb[1]);
+  const b2 = 1 - amount * (1 - nightRgb[2]);
+  const floor0 = amount * b0;
+  const floor1 = amount * b1;
+  const floor2 = amount * b2;
+
+  let lampX = 0;
+  let lampY = 0;
+  let lampFloorY = 0;
+  let lampTop = 0;
+  let poolFade = 0;
+  let invReach = 0;
+  let invPieceReach = 0;
+  let invGlowReach = 0;
+  let invTopBand = 0;
+  let rBelow = 0;
+  let sw0 = 0;
+  let sw1 = 0;
+  let sw2 = 0;
+  if (lamp) {
+    lampX = lamp.x;
+    lampY = lamp.y;
+    lampFloorY = lamp.floorY;
+    lampTop = lamp.top;
+    poolFade = lamp.poolFade;
+    invReach = 1 / lamp.reach;
+    invPieceReach = 1 / (1.3 * lamp.reach);
+    invGlowReach = 1 / (0.22 * lamp.reach);
+    invTopBand = 1 / (0.1 * height);
+    rBelow = lamp.reach * lamp.depth;
+    const [wr, wg, wb] = rgbChannels(lamp.tint);
+    sw0 = lamp.strength * (0.1 + 0.9 * wr);
+    sw1 = lamp.strength * (0.1 + 0.9 * wg);
+    sw2 = lamp.strength * (0.1 + 0.9 * wb);
+  }
+  const rAbove = lamp ? Math.min(rBelow, lampFloorY - lampTop) : 0;
+
   let invReels:
     | {
         det: number;
@@ -265,22 +319,49 @@ function renderNightSheet(spec: NightSheetSpec): Uint8Array {
     const y = ((j + 0.5) / rows) * height;
     for (let i = 0; i < columns; i++) {
       const x = ((i + 0.5) / columns) * width;
-      const { bg, piece } = nightLightAt(x, y, b, height, lamp);
+      let bg0 = b0;
+      let bg1 = b1;
+      let bg2 = b2;
+      let pc0 = b0;
+      let pc1 = b1;
+      let pc2 = b2;
+      if (lamp) {
+        const dist = Math.hypot(x - lampX, y - lampY);
+        const pieceShare = 1 - fade(dist * invPieceReach);
+        const glowShare = 0.55 * (1 - fade(dist * invGlowReach));
+        let groundShare = 0;
+        if (y > lampTop && poolFade > 0) {
+          const r = y >= lampFloorY ? rBelow : rAbove;
+          const d = Math.hypot((x - lampX) * invReach, (y - lampFloorY) / r);
+          groundShare =
+            fade((y - lampTop) * invTopBand) *
+            (1 - fade(d / 1.3)) *
+            poolFade;
+        }
+        const bgShare = groundShare > glowShare ? groundShare : glowShare;
+        const pieceMaxShare = pieceShare > bgShare ? pieceShare : bgShare;
+        bg0 = Math.min(1, b0 + (1 - b0) * bgShare * sw0);
+        bg1 = Math.min(1, b1 + (1 - b1) * bgShare * sw1);
+        bg2 = Math.min(1, b2 + (1 - b2) * bgShare * sw2);
+        pc0 = Math.min(1, b0 + (1 - b0) * pieceMaxShare * sw0);
+        pc1 = Math.min(1, b1 + (1 - b1) * pieceMaxShare * sw1);
+        pc2 = Math.min(1, b2 + (1 - b2) * pieceMaxShare * sw2);
+      }
       let r: number;
       let g: number;
       let bl: number;
       if (layer === "shadowFloor") {
-        r = bg[0] > 0 ? Math.min(1, (amount * b[0]) / bg[0]) : 1;
-        g = bg[1] > 0 ? Math.min(1, (amount * b[1]) / bg[1]) : 1;
-        bl = bg[2] > 0 ? Math.min(1, (amount * b[2]) / bg[2]) : 1;
+        r = bg0 > 0 ? Math.min(1, floor0 / bg0) : 1;
+        g = bg1 > 0 ? Math.min(1, floor1 / bg1) : 1;
+        bl = bg2 > 0 ? Math.min(1, floor2 / bg2) : 1;
       } else if (layer === "back") {
-        r = piece[0] > 0 ? Math.min(1, bg[0] / piece[0]) : 1;
-        g = piece[1] > 0 ? Math.min(1, bg[1] / piece[1]) : 1;
-        bl = piece[2] > 0 ? Math.min(1, bg[2] / piece[2]) : 1;
+        r = pc0 > 0 ? Math.min(1, bg0 / pc0) : 1;
+        g = pc1 > 0 ? Math.min(1, bg1 / pc1) : 1;
+        bl = pc2 > 0 ? Math.min(1, bg2 / pc2) : 1;
       } else {
-        r = piece[0];
-        g = piece[1];
-        bl = piece[2];
+        r = pc0;
+        g = pc1;
+        bl = pc2;
         if (invReels) {
           const { det, m, opening, sx, sy, scale672 } = invReels;
           const dx = x - m.tx;
@@ -396,8 +477,11 @@ export function drawLight(
       1 - amount * (1 - nightRgb[1]),
       1 - amount * (1 - nightRgb[2]),
     ];
-    const columns = Math.max(1, Math.round(night.size.width / 8));
-    const rows = Math.max(1, Math.round(night.size.height / 8));
+    const cellSize = nightLamp
+      ? Math.max(1, Math.min(8, Math.floor((0.22 * nightLamp.reach) / 2)))
+      : 8;
+    const columns = Math.max(1, Math.round(night.size.width / cellSize));
+    const rows = Math.max(1, Math.round(night.size.height / cellSize));
     if (night.hasBackground && nightLamp) {
       nightBack = nightSheetSprite({
         layer: "back",
@@ -615,8 +699,11 @@ export function drawLight(
     }
   }
   if (night && nightLamp && nightShadows.length) {
-    const columns = Math.max(1, Math.round(night.size.width / 8));
-    const rows = Math.max(1, Math.round(night.size.height / 8));
+    const cellSize = nightLamp
+      ? Math.max(1, Math.min(8, Math.floor((0.22 * nightLamp.reach) / 2)))
+      : 8;
+    const columns = Math.max(1, Math.round(night.size.width / cellSize));
+    const rows = Math.max(1, Math.round(night.size.height / cellSize));
     nightShadowFloor = nightSheetSprite({
       layer: "shadowFloor",
       columns,
@@ -768,9 +855,9 @@ export function lightEffectPixels(
       nightSheetCache.set(sprite.imageId, rgba);
       return rgba;
     }
-    const spec = JSON.parse(
-      sprite.imageId.slice(nightSheetIdPrefix.length),
-    ) as NightSheetSpec;
+    const spec = NightSheetSpecSchema.parse(
+      JSON.parse(sprite.imageId.slice(nightSheetIdPrefix.length)),
+    );
     rgba = renderNightSheet(spec);
     if (nightSheetCache.size >= 16) {
       const oldest = nightSheetCache.keys().next().value;

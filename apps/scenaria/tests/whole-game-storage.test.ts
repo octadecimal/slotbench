@@ -1399,6 +1399,23 @@ void test('SetSceneNight persists, rebases across concurrent piece move, rejects
     commandId: 'restore-off', expectedRevision: rebased.scene.revisionId, revisionId: initial.revisionId,
   }, { wholeGame: true, sceneLighting: false })), /night|lighting/i);
 
+  // Restore while enabled succeeds, idempotent replay while enabled succeeds, replay with lighting off is refused.
+  const restoreReq = {
+    commandId: 'restore-night-on', expectedRevision: rebased.scene.revisionId, revisionId: initial.revisionId,
+  };
+  const restoredDay = db.write(tx => restore(tx, scope, restoreReq, { wholeGame: true, sceneLighting: true }));
+  assert.equal(restoredDay.scene.night, undefined);
+  const replayedOn = db.write(tx => restore(tx, scope, restoreReq, { wholeGame: true, sceneLighting: true }));
+  assert.equal(replayedOn.scene.revisionId, restoredDay.scene.revisionId);
+  assert.throws(() => db.write(tx => restore(tx, scope, restoreReq, { wholeGame: true, sceneLighting: false })), /night|lighting|wholeGame/i);
+  assert.throws(() => db.write(tx => restore(tx, scope, restoreReq, { wholeGame: false, sceneLighting: false })), /night|lighting|wholeGame/i);
+
+  // Restore back to Night so backup/recovery below still exercises a stored Night scene.
+  const restoredNight = db.write(tx => restore(tx, scope, {
+    commandId: 'restore-back-to-night', expectedRevision: restoredDay.scene.revisionId, revisionId: rebased.scene.revisionId,
+  }, { wholeGame: true, sceneLighting: true }));
+  assert.deepEqual(restoredNight.scene.night, night);
+
   const remote = memoryStore();
   const point = await backupPoint(dir, remote);
   const recovered = mkdtempSync(join(tmpdir(), 'wg-6d-night-'));
@@ -1406,7 +1423,7 @@ void test('SetSceneNight persists, rebases across concurrent piece move, rejects
   await restorePoint(point, recovered, remote);
   const recoveredDb = openDatabase(join(recovered, 'scenaria.sqlite'));
   try {
-    assert.deepEqual(recoveredDb.read(tx => openScene(tx, scope)).scene, rebased.scene);
+    assert.deepEqual(recoveredDb.read(tx => openScene(tx, scope)).scene, restoredNight.scene);
   } finally {
     recoveredDb.close();
   }

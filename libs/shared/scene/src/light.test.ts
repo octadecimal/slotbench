@@ -276,7 +276,9 @@ it("validates night, rejects it in frozen schema, and draws front/back multiply 
       roots: ["sun", ...scene().hierarchy.roots],
       elements: [
         ...scene().hierarchy.elements.map((e) =>
-          e.kind === "prop" && e.id !== "lamp" && !e.children.includes("lamp")
+          e.kind === "prop" &&
+          e.id !== "lamp" &&
+          (!("children" in e) || !e.children.includes("lamp"))
             ? { ...e, lit: { amount: 1 } }
             : e,
         ),

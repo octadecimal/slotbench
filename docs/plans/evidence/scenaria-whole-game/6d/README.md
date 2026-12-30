@@ -15,6 +15,47 @@ Captured from the isolated synthetic preview harness (`apps/scenaria/tests/whole
 ## Observed Differences
 
 - **Existing editor shell:** Live captures show the full editor shell (`Tools`, `Tours`, `test` account, `Sign out`, and the `Chat` timeline/rail), while the mockup renders the top review header above a standalone shell.
-- **Synthetic fixture vs mockup scene:** The live preview uses the synthetic `Whole Game` fixture (`320×180`, 16 layers) rather than the mockup's `Winter lake` illustration (`1152×672`, 7 layers). Because live `Layers` has 16 rows, at `390×844` `Layers` fills the visible Inspector fold above `Night`, whereas at `1440×900` and `768×1024` both `Layers` and `Night` (`85%` / `50%`) are visible together without scrolling `Layers` away.
-- **Soft shadows state:** Both mockup and live captures have `Soft shadows from the lamp` applied (`The pieces cast soft shadows from the lamp...`) so the Night group matches Screen 3's lit state; in the live `1440×900` capture the `Lamp` row is selected (showing its ground ring), whereas `768×1024` and `390×844` have no selection (`Nothing selected`), matching the mockup.
-- **390px picture strip:** At `390×844` with the Inspector open, the live app keeps the `44px` collapsed `Chat` rail on the left and fits the `320×180` board cleanly above the Inspector; the mockup scrolls the iframe down to `Night` when `.fill('85')` focuses the slider.
+- **Synthetic fixture vs mockup scene:** The live preview uses the synthetic `Whole Game` fixture (`320×180`, 16 layers) rather than the mockup's `Winter lake` illustration (`1152×672`, 7 layers). At `1440×900` and `768×1024` both `Layers` and `Night` (`85%` / `50%`) are visible together without scrolling `Layers` away; at `390×844` the live Inspector is scrolled to show the complete `Night` group (`Day to night 85%`, `Keep the reels bright 50%`, `Color of the night`, soft shadows text, `Back to day`) matching the `390×844` mockup capture.
+- **Soft shadows state:** Both mockup and live captures have `Soft shadows from the lamp` applied (`The pieces cast soft shadows from the lamp...`) so the Night group matches Screen 3's lit state; in the live `1440×900` and `390×844` captures `Lamp` is selected (showing its ground ring), whereas `768×1024` has no selection (`Nothing selected`).
+- **390px picture strip:** At `390×844` with the Inspector open, the live app keeps the `44px` collapsed `Chat` rail on the left and fits the `320×180` board cleanly above the Inspector.
+
+## Measuring Page (`?night` at `390×844`) Per-Frame Timings
+
+Measured in [scene-light.spec.ts](../../../../apps/scenaria/tests/browser/scene-light.spec.ts) on the synthetic measurement page (`apps/scenaria/tools/scene-light/index.html?night`, `1152×672` synthetic scene, `390×844` viewport, headless Chromium SwiftShader software WebGL):
+
+- **Preparation (atlas + mipmap upload):** `278.40 ms`
+- **12-frame batch averages:** `lit 11.76 ms`, `unlit 0.71 ms`, `delta 11.05 ms`
+- **Observed peak:** `Worst frame: 13.30 ms. Largest light delta: 12.50 ms.`
+
+Per-frame `#last` series after the 12-frame warmup (18 consecutive frame pairs, `lit` / `unlit` ms):
+
+| Frame | Lit (ms) | Unlit (ms) | Delta (ms) |
+| --- | --- | --- | --- |
+| 1 | 11.50 | 0.40 | 11.10 |
+| 2 | 11.00 | 1.00 | 10.00 |
+| 3 | 11.80 | 0.70 | 11.10 |
+| 4 | 11.30 | 0.80 | 10.50 |
+| 5 | 11.50 | 0.40 | 11.10 |
+| 6 | 10.60 | 0.80 | 9.80 |
+| 7 | 12.70 | 0.40 | 12.30 |
+| 8 | 12.20 | 1.20 | 11.00 |
+| 9 | 12.70 | 0.40 | 12.30 |
+| 10 | 10.60 | 0.90 | 9.70 |
+| 11 | 13.00 | 0.50 | 12.50 |
+| 12 | 12.20 | 1.00 | 11.20 |
+| 13 | 11.70 | 0.50 | 11.20 |
+| 14 | 10.90 | 0.60 | 10.30 |
+| 15 | 11.60 | 0.50 | 11.10 |
+| 16 | 13.30 | 0.80 | 12.50 |
+| 17 | 10.00 | 0.50 | 9.50 |
+| 18 | 12.40 | 0.90 | 11.50 |
+
+## 1-Minute Night Slider + Lamp Drag WebGL Memory Check (Soft Shadows Enabled)
+
+Measured in [scene-night.spec.ts](../../../../apps/scenaria/tests/browser/scene-night.spec.ts) (`1440×900`, `Soft shadows from the lamp` enabled before baseline so the grouped `shadowTarget` / `clampedTargets` render targets and `floorFilter` are exercised on every cycle, `176` full slider + lamp drag cycles over 60 seconds):
+
+- **Before enabling soft shadows:** `created: 24, deleted: 0, live: 24, liveBytes: 1149444, peakBytes: 1149444`
+- **Baseline (soft shadows enabled):** `created: 30, deleted: 2, live: 28, liveBytes: 1877044, peakBytes: 1888500`
+- **After 176 drag cycles (60s):** `created: 5838, deleted: 5810, live: 28, liveBytes: 1877044, peakBytes: 1888500`
+
+**Caveats:** Measured under headless Chromium SwiftShader (software WebGL) by instrumenting `WebGLRenderingContext` / `WebGL2RenderingContext` `createTexture`, `bindTexture`, `texImage2D`, and `deleteTexture`. Live texture count (`28`) and live texture bytes (`1,877,044`) stayed unchanged across all 176 cycles.

@@ -682,7 +682,17 @@ export function restore(tx: Transaction, scope: Scope, input: z.infer<typeof Res
   const request = RestoreCommand.parse(input);
   const { commandId, expectedRevision, revisionId } = request;
   const prior = replay(tx, project, scope, commandId, request);
-  if (prior) return prior.result;
+  if (prior) {
+    const lighting = Boolean(options?.wholeGame && options.sceneLighting);
+    const baseRevId = parentRevision(tx, project.sceneId, prior.result.scene.revisionId)?.id ?? expectedRevision;
+    const base = load(tx, project, baseRevId);
+    const restored = prior.result.scene;
+    if (!lighting) checked(base, () => checkLightRestore(base, restored, isDeepStrictEqual));
+    if (!options?.wholeGame && (hasWholeGameParts(base) || hasWholeGameParts(restored))) {
+      throw new WholeGameDisabled('wholeGame is disabled');
+    }
+    return prior.result;
+  }
   const current = load(tx, project);
   if (current.revisionId !== expectedRevision) throw new RevisionConflict(current);
   const target = load(tx, project, revisionId);

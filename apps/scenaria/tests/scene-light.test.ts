@@ -675,3 +675,157 @@ void test('night keeps sky dark above horizon, lights piece and ground near lamp
   assert.throws(() => f.db.read(tx => markedLayers(tx, scope, { revisionId: nightScene.revisionId, layer: 'foreground' })), /night/);
   assert.throws(() => f.db.write(tx => splitAgain(tx, f.project, { requestId: 'again-night', method: 'combined' }, true)), /night/);
 });
+
+void test('night matrix covers bright, dark, and painted-sun backgrounds across left, right, front, and absent lamp at half and full night', () => {
+  const base = syntheticScene(true);
+  const { size } = base.layouts.landscape;
+  const bgId = base.hierarchy.elements.find(e => e.kind === 'background')!;
+  const bgPic = drawScene(base).sprites.find(sp => sp.elementId === bgId.id)?.imageId;
+  assert.ok(bgPic);
+  const baseImages = syntheticLightImages(base);
+
+  const makeBg = (kind: 'bright' | 'dark' | 'painted-sun') => {
+    const px = new Uint8ClampedArray(size.width * size.height * 4);
+    for (let y = 0; y < size.height; y++) {
+      for (let x = 0; x < size.width; x++) {
+        const i = (y * size.width + x) * 4;
+        if (kind === 'bright') {
+          px[i] = 225; px[i + 1] = 232; px[i + 2] = 242; px[i + 3] = 255;
+        } else if (kind === 'dark') {
+          px[i] = 28; px[i + 1] = 34; px[i + 2] = 48; px[i + 3] = 255;
+        } else {
+          const inSun = Math.hypot(x - 260, y - 35) <= 18;
+          px[i] = inSun ? 255 : 185;
+          px[i + 1] = inSun ? 245 : 210;
+          px[i + 2] = inSun ? 180 : 240;
+          px[i + 3] = 255;
+        }
+      }
+    }
+    return new Uint8Array(px.buffer);
+  };
+
+  const withoutLamp = structuredClone(base);
+  withoutLamp.hierarchy.roots = withoutLamp.hierarchy.roots.filter(id => id !== 'lamp');
+  withoutLamp.hierarchy.elements = withoutLamp.hierarchy.elements.map(e =>
+    'children' in e ? { ...e, children: e.children.filter(c => c !== 'lamp') } : e,
+  ).filter(e => e.id !== 'lamp');
+  delete withoutLamp.layouts.landscape.placements.lamp;
+  if (withoutLamp.layouts.portrait) delete withoutLamp.layouts.portrait.placements.lamp;
+
+  const lamps: Array<{ label: string; scene: BuiltScene; pos?: { x: number; y: number } }> = [
+    { label: 'left', scene: base, pos: { x: 60, y: 115 } },
+    { label: 'right', scene: base, pos: { x: 260, y: 115 } },
+    { label: 'front', scene: base, pos: { x: 160, y: 155 } },
+    { label: 'absent', scene: withoutLamp },
+  ];
+
+  for (const bgKind of ['bright', 'dark', 'painted-sun'] as const) {
+    const imgs = new Map(baseImages);
+    imgs.set(bgPic, makeBg(bgKind));
+    for (const amount of [0.5, 1]) {
+      const noLampRgba = composite(size, drawScene({ ...withoutLamp, night: { amount, tint: '#263666', reels: 0.5 } }).sprites, imgs, true);
+      for (const { label, scene: target, pos } of lamps) {
+        const s = structuredClone(target);
+        if (pos) s.layouts.landscape.placements.lamp!.position = pos;
+        s.night = { amount, tint: '#263666', reels: 0.5 };
+        const rgba = composite(size, drawScene(s).sprites, imgs, true);
+        assert.equal(rgba.length, size.width * size.height * 4, `${bgKind} ${amount} ${label}`);
+        if (pos) {
+          // Ground under the lamp is brighter than when the lamp is absent.
+          const gi = (Math.min(size.height - 1, pos.y + 15) * size.width + pos.x) * 4;
+          const litLum = rgba[gi]! + rgba[gi + 1]! + rgba[gi + 2]!;
+          const unlitLum = noLampRgba[gi]! + noLampRgba[gi + 1]! + noLampRgba[gi + 2]!;
+          assert.ok(litLum > unlitLum, `${bgKind} ${amount} ${label} should brighten ground under lamp`);
+        }
+        if (bgKind === 'painted-sun' && amount === 1) {
+          // Painted sun in the sky (260, 35) stays darkened at full night when lamp is not right on top of it.
+          if (label !== 'right') {
+            const si = (35 * size.width + 260) * 4;
+            assert.ok(rgba[si]! < 120, `painted sun at full night (${label}) should stay darkened: R=${rgba[si]}`);
+          }
+        }
+      }
+    }
+  }
+});
+
+void test('sun-only and sun+lamp shadow continuity from day to night without painted shadow return or floor violation', () => {
+  const withSun = withDaylight(syntheticScene(true), 1, true);
+  const sunOnly = structuredClone(withSun);
+  sunOnly.hierarchy.roots = sunOnly.hierarchy.roots.filter(id => id !== 'lamp');
+  sunOnly.hierarchy.elements = sunOnly.hierarchy.elements.map(e =>
+    'children' in e ? { ...e, children: e.children.filter(c => c !== 'lamp') } : e,
+  ).filter(e => e.id !== 'lamp');
+  delete sunOnly.layouts.landscape.placements.lamp;
+  if (sunOnly.layouts.portrait) delete sunOnly.layouts.portrait.placements.lamp;
+
+  const { size } = withSun.layouts.landscape;
+  const images = syntheticLightImages(withSun);
+  const steps = [0, 0.2, 0.4, 0.6, 0.8, 1];
+
+  for (const [label, base] of [['sun-only', sunOnly], ['sun-and-lamp', withSun]] as const) {
+    let prev: Uint8Array | undefined;
+    for (const amount of steps) {
+      const s = amount === 0 ? base : { ...base, night: { amount, tint: '#263666', reels: 0.5 } };
+      const drawn = drawScene(s);
+      // No painted artwork shadow sprite returns for lit pieces.
+      assert.equal(drawn.sprites.some(sp => sp.kind === 'shadow'), false, `${label} amount=${amount}`);
+      const rgba = composite(size, drawn.sprites, images, drawn.smooth);
+      if (prev) {
+        let maxStepDiff = 0;
+        for (let i = 0; i < rgba.length; i += 4) {
+          for (let c = 0; c < 3; c++) {
+            maxStepDiff = Math.max(maxStepDiff, Math.abs(rgba[i + c]! - prev[i + c]!));
+          }
+        }
+        // Smooth transition across 0.2 night steps (no sudden full-strength jump).
+        assert.ok(maxStepDiff <= 70, `${label} step to ${amount} maxStepDiff=${maxStepDiff}`);
+      }
+      prev = rgba;
+    }
+    // At full night without a lamp (or outside reach), shadow never darkens below ambient floor (38, 54, 102) on white plate.
+    if (label === 'sun-only') {
+      const noPieces = structuredClone(sunOnly);
+      for (const el of noPieces.hierarchy.elements) {
+        if (el.kind === 'prop' && noPieces.layouts.landscape.placements[el.id]) {
+          noPieces.layouts.landscape.placements[el.id]!.visible = false;
+        }
+      }
+      const floorRgba = composite(size, drawScene({ ...noPieces, night: { amount: 1, tint: '#263666', reels: 0.5 } }).sprites, images, true);
+      const gi = (150 * size.width + 160) * 4;
+      assert.ok(prev![gi]! >= floorRgba[gi]! - 1 && prev![gi + 1]! >= floorRgba[gi + 1]! - 1,
+        `sun-only full night darkened below floor: [${prev![gi]},${prev![gi + 1]}] vs [${floorRgba[gi]},${floorRgba[gi + 1]}]`);
+    }
+  }
+});
+
+void test('small-reach lamp sky at full night stays within 8/255 of lamp-hidden ambient floor', () => {
+  const s = syntheticScene();
+  const { size } = s.layouts.landscape;
+  const images = syntheticLightImages(s);
+  const bgId = s.hierarchy.elements.find(e => e.kind === 'background')!;
+  const bgPic = drawScene(s).sprites.find(sp => sp.elementId === bgId.id)!.imageId;
+  const whiteBg = new Uint8Array(size.width * size.height * 4);
+  whiteBg.fill(255);
+  images.set(bgPic, whiteBg);
+
+  const lampNode = s.hierarchy.elements.find(e => e.id === 'lamp');
+  assert.ok(lampNode && isLamp(lampNode));
+  lampNode.height = 60;
+  lampNode.reach = 12;
+  s.layouts.landscape.placements.lamp!.position = { x: 83, y: 16 };
+  s.night = { amount: 1, tint: '#263666', reels: 0.5 };
+
+  const withLamp = composite(size, drawScene(s).sprites, images, true);
+  const hiddenLamp = structuredClone(s);
+  hiddenLamp.layouts.landscape.placements.lamp!.visible = false;
+  const withoutLamp = composite(size, drawScene(hiddenLamp).sprites, images, true);
+
+  // (73, 16) is 10 px from (83, 16), well outside the 2.64 px sky glow.
+  const idx = (16 * size.width + 73) * 4;
+  for (let c = 0; c < 3; c++) {
+    assert.ok(Math.abs(withLamp[idx + c]! - withoutLamp[idx + c]!) <= 8,
+      `channel ${c} at (73,16): withLamp=${withLamp[idx + c]}, withoutLamp=${withoutLamp[idx + c]}`);
+  }
+});

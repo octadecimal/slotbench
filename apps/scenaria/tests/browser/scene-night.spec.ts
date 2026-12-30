@@ -44,6 +44,7 @@ async function saveCommand(page: Page, action: () => Promise<unknown>) {
 }
 
 test('Night order, pointer/touch/keyboard commits, soft shadows, undo/redo, and restore', async ({ browser }) => {
+  test.setTimeout(90_000);
   const context = await browser.newContext({ hasTouch: true, viewport: { width: 1440, height: 900 } });
   const page = await context.newPage();
   const edit = (action: () => Promise<unknown>) => saveCommand(page, action);
@@ -122,14 +123,29 @@ test('Night order, pointer/touch/keyboard commits, soft shadows, undo/redo, and 
       expect(afterDaySweep.night?.tint).toBe('#1a2b4c');
       expect(afterDaySweep.night?.reels).toBe(0.75);
 
-      // 5) Escape cancels an active Night drag without committing.
+      // 5) Escape cancels an active Night drag without committing, and further movement before release does not commit.
       const escBox = (await nightSlider.boundingBox())!;
       await page.mouse.move(escBox.x + escBox.width * 0.6, escBox.y + escBox.height / 2);
       await page.mouse.down();
       await page.mouse.move(escBox.x + escBox.width * 0.2, escBox.y + escBox.height / 2, { steps: 3 });
       await page.keyboard.press('Escape');
+      await page.mouse.move(escBox.x + escBox.width * 0.9, escBox.y + escBox.height / 2, { steps: 3 });
       await page.mouse.up();
       expect((await readScene()).night?.amount).toBe(afterDaySweep.night?.amount);
+
+      // 5b) pointercancel on touch drag followed by releasing another pointer does not commit cancelled draft.
+      const cancelBox = (await reelsSlider.boundingBox())!;
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchStart',
+        touchPoints: [{ x: Math.round(cancelBox.x + cancelBox.width * 0.75), y: Math.round(cancelBox.y + cancelBox.height / 2) }],
+      });
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [{ x: Math.round(cancelBox.x + cancelBox.width * 0.3), y: Math.round(cancelBox.y + cancelBox.height / 2) }],
+      });
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] });
+      await page.mouse.up();
+      expect((await readScene()).night?.reels).toBe(0.75);
 
       // 6) Finding 3: unrelated piece move during an active Night drag retains the draft and commits on release.
       const beforeRemoteMove = await readScene();
@@ -155,7 +171,7 @@ test('Night order, pointer/touch/keyboard commits, soft shadows, undo/redo, and 
         },
       );
       expect(remoteMove.ok()).toBe(true);
-      await page.waitForTimeout(300);
+      await expect.poll(async () => (await readScene()).revisionId).not.toBe(beforeRemoteMove.revisionId);
       await edit(() => page.mouse.up());
       const afterRemoteMove = await readScene();
       expect(afterRemoteMove.layouts.landscape.placements.host!.position).toEqual({ x: 115, y: 125 });
@@ -176,6 +192,96 @@ test('Night order, pointer/touch/keyboard commits, soft shadows, undo/redo, and 
       expect((await readScene()).night).toBeDefined();
       await edit(() => page.getByRole('button', { name: 'Redo' }).click());
       expect((await readScene()).night).toBeUndefined();
+
+      // 9) Active Night drag interrupted by remote SetSceneNight edit (observable revision, no fixed sleep).
+      await edit(() => nightSlider.fill('50'));
+      const beforeRemoteNight = await readScene();
+      const bgId = beforeRemoteNight.hierarchy.elements.find(e => e.kind === 'background')!.id;
+      const dragInterruptBox = (await nightSlider.boundingBox())!;
+      await page.mouse.move(dragInterruptBox.x + dragInterruptBox.width * 0.5, dragInterruptBox.y + dragInterruptBox.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(dragInterruptBox.x + dragInterruptBox.width * 0.9, dragInterruptBox.y + dragInterruptBox.height / 2, { steps: 3 });
+      const remoteNight = await page.request.post(
+        new URL('/projects/' + beforeRemoteNight.projectId + '/scene/commands', page.url()).href,
+        {
+          headers: { 'x-csrf-token': token },
+          data: {
+            command: {
+              commandId: 'remote-night-interrupt',
+              expectedRevision: beforeRemoteNight.revisionId,
+              target: bgId,
+              edit: { type: 'SetSceneNight', night: { amount: 0.25, tint: '#263666', reels: 0.5 } },
+            },
+          },
+        },
+      );
+      expect(remoteNight.ok()).toBe(true);
+      await expect(page.locator('.la-time output').first()).toHaveText('25%');
+      await page.mouse.up();
+      expect((await readScene()).night?.amount).toBe(0.25);
+
+      // 10) Active Night drag interrupted by remote background artwork lock (observable disabled state, no fixed sleep).
+      const beforeLock = await readScene();
+      const lockDragBox = (await nightSlider.boundingBox())!;
+      await page.mouse.move(lockDragBox.x + lockDragBox.width * 0.25, lockDragBox.y + lockDragBox.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(lockDragBox.x + lockDragBox.width * 0.75, lockDragBox.y + lockDragBox.height / 2, { steps: 3 });
+      const remoteLock = await page.request.post(
+        new URL('/projects/' + beforeLock.projectId + '/scene/commands', page.url()).href,
+        {
+          headers: { 'x-csrf-token': token },
+          data: {
+            command: {
+              commandId: 'remote-bg-artwork-lock',
+              expectedRevision: beforeLock.revisionId,
+              target: bgId,
+              edit: { type: 'SetLock', lock: 'artwork' },
+            },
+          },
+        },
+      );
+      expect(remoteLock.ok()).toBe(true);
+      await expect(nightSlider).toBeDisabled();
+      await page.mouse.up();
+      expect((await readScene()).night?.amount).toBe(0.25);
+
+      // Unlock background so History restore can run.
+      const lockedRev = (await readScene()).revisionId;
+      const remoteUnlock = await page.request.post(
+        new URL('/projects/' + beforeLock.projectId + '/scene/commands', page.url()).href,
+        {
+          headers: { 'x-csrf-token': token },
+          data: {
+            command: {
+              commandId: 'remote-bg-unlock',
+              expectedRevision: lockedRev,
+              target: bgId,
+              edit: { type: 'SetLock', lock: null },
+            },
+          },
+        },
+      );
+      expect(remoteUnlock.ok()).toBe(true);
+      await expect(nightSlider).toBeEnabled();
+
+      // 11) Actual History restore separate from Undo/Redo.
+      await page.getByRole('button', { name: 'History' }).click();
+      await page.getByLabel('Snapshot name').fill('Quarter night');
+      await page.getByRole('button', { name: 'Save snapshot' }).click();
+      await expect(page.getByRole('button', { name: /Quarter night/ })).toBeVisible();
+      await page.getByRole('button', { name: 'History' }).click();
+      await edit(() => page.getByRole('button', { name: 'Back to day' }).click());
+      expect((await readScene()).night).toBeUndefined();
+      await page.getByRole('button', { name: 'History' }).click();
+      await page.getByRole('button', { name: /Quarter night/ }).click();
+      const restoreBtn = page.getByRole('button', { name: 'Restore scene' });
+      await expect(restoreBtn).toBeVisible();
+      page.once('dialog', dialog => dialog.accept());
+      await restoreBtn.click();
+      await expect(page.getByText('Whole scene restored')).toBeVisible();
+      await expect(page.getByRole('status').filter({ hasText: 'Saved' })).toBeVisible();
+      await page.getByRole('button', { name: 'History' }).click();
+      expect((await readScene()).night?.amount).toBe(0.25);
     });
   } finally {
     await context.close();
@@ -255,6 +361,9 @@ test('dragging Night slider and lamp for one minute does not leak WebGL textures
       created: z.number(), deleted: z.number(), live: z.number(), liveBytes: z.number(), peakBytes: z.number(),
     });
     const stats = async () => Stats.parse(await page.evaluate(() => Reflect.get(window, 'webglMemStats') as unknown));
+    const beforeSoft = await stats();
+    await saveCommand(page, () => page.getByRole('button', { name: 'Soft shadows from the lamp' }).click());
+    await expect(page.getByText('The pieces cast soft shadows from the lamp. By day they are hard. Add a sun, and it takes over by day.')).toBeVisible();
     const baseline = await stats();
 
     const sliderBox = (await nightSlider.boundingBox())!;
@@ -277,7 +386,7 @@ test('dragging Night slider and lamp for one minute does not leak WebGL textures
       cycles++;
     }
     const after = await stats();
-    console.log('1-minute drag WebGL stats:', { cycles, baseline, after });
+    console.log('1-minute drag WebGL stats (soft shadows enabled):', { cycles, beforeSoft, baseline, after });
     expect(cycles).toBeGreaterThanOrEqual(5);
     expect(after.created).toBeGreaterThan(baseline.created);
     expect(after.deleted).toBeGreaterThan(baseline.deleted);

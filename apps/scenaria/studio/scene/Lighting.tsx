@@ -67,8 +67,9 @@ export function SceneNightFields({ scene, disabled, edit, preview, draft }: {
     baseNight: SceneNight | undefined; value: SceneNight | false;
   }>();
   const sliderRef = useRef<HTMLInputElement>(null);
+  const cancelledGestureRef = useRef(false);
   const dragRef = useRef<{
-    baseNight: SceneNight | undefined; tint: string; reels: number; latest: SceneNight | null;
+    pointerId: number; baseNight: SceneNight | undefined; tint: string; reels: number; latest: SceneNight | null;
     cleanup: () => void;
   } | undefined>(undefined);
   const background = scene.hierarchy.elements.find(node => node.kind === 'background');
@@ -80,6 +81,7 @@ export function SceneNightFields({ scene, disabled, edit, preview, draft }: {
     const active = dragRef.current;
     if (!active) return;
     dragRef.current = undefined;
+    cancelledGestureRef.current = true;
     active.cleanup();
     setLocalNight(undefined);
     preview();
@@ -123,11 +125,20 @@ export function SceneNightFields({ scene, disabled, edit, preview, draft }: {
     commitNight(active.latest);
   };
 
-  const startDrag = (trackSlider = false) => {
+  const startDrag = (pointerId: number, trackSlider = false) => {
+    cancelledGestureRef.current = false;
     if (dragRef.current) return;
-    const onPointerUp = () => endDrag();
+    const onPointerUp = (event: globalThis.PointerEvent) => {
+      if (event.pointerId !== pointerId) return;
+      endDrag();
+    };
+    const onPointerCancel = (event: globalThis.PointerEvent) => {
+      if (event.pointerId !== pointerId) return;
+      cancelDrag();
+    };
     const onPointerMove = (event: globalThis.PointerEvent) => {
       if (!trackSlider || !dragRef.current || !sliderRef.current) return;
+      if (event.pointerId !== pointerId) return;
       if (event.pointerType === 'mouse' && (event.buttons & 1) === 0) return;
       const rect = sliderRef.current.getBoundingClientRect();
       const pct = Math.max(0, Math.min(100, Math.round(((event.clientX - rect.left) / Math.max(1, rect.width)) * 100)));
@@ -139,16 +150,19 @@ export function SceneNightFields({ scene, disabled, edit, preview, draft }: {
         cancelDrag();
       }
     };
-    window.addEventListener('pointerup', onPointerUp, { once: true });
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerCancel);
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('keydown', onKeyDown);
     dragRef.current = {
+      pointerId,
       baseNight: scene.night,
       tint: night?.tint ?? defaultNightTint,
       reels: night?.reels ?? 0.5,
       latest: night ?? null,
       cleanup: () => {
         window.removeEventListener('pointerup', onPointerUp);
+        window.removeEventListener('pointercancel', onPointerCancel);
         window.removeEventListener('pointermove', onPointerMove);
         window.removeEventListener('keydown', onKeyDown);
       },
@@ -162,7 +176,7 @@ export function SceneNightFields({ scene, disabled, edit, preview, draft }: {
       const value = next ?? false;
       setLocalNight({ baseNight: active.baseNight, value });
       preview({ night: value });
-    } else {
+    } else if (!cancelledGestureRef.current) {
       commitNight(next);
     }
   };
@@ -182,19 +196,21 @@ export function SceneNightFields({ scene, disabled, edit, preview, draft }: {
   const pieces = props.filter(node => !carries(scene, node));
   const allLit = pieces.length > 0 && pieces.every(piece => Boolean(piece.lit));
 
-  return <fieldset className="scene-fields la-time" disabled={disabled}>
+  return <fieldset className="scene-fields la-time" disabled={disabled || bgArtworkLocked}>
     <strong>Night</strong>
     <label className="wg-slide">
       <span>Day to night<output>{amountPct ? amountPct + '%' : 'Day'}</output></span>
       <input ref={sliderRef} type="range" min={0} max={100} value={amountPct} aria-label="Day to night"
-        onPointerDown={() => startDrag(true)}
+        onPointerDown={event => startDrag(event.pointerId, true)}
+        onKeyDown={() => { cancelledGestureRef.current = false; }}
         onChange={event => applyAmountPct(Number(event.target.value))} />
     </label>
     {amountPct > 0 ? <>
       <label className="wg-slide">
         <span>Keep the reels bright<output>{reelsPct}%</output></span>
         <input type="range" min={0} max={100} value={reelsPct} aria-label="Keep the reels bright"
-          onPointerDown={() => startDrag(false)}
+          onPointerDown={event => startDrag(event.pointerId, false)}
+          onKeyDown={() => { cancelledGestureRef.current = false; }}
           onChange={event => {
             const pct = Number(event.target.value);
             const active = dragRef.current;
