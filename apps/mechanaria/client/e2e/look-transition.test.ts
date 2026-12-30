@@ -240,8 +240,10 @@ async function measureTransition(
   }, options);
 }
 
+// Small canvases, because a machine without a graphics card draws every picture on its processor.
+// Portrait is larger here: on a smaller one a hard change at the frame's thin edge blurs away.
 for (const [layout, viewport] of [
-  ["landscape", { width: 600, height: 338 }],
+  ["landscape", { width: 300, height: 169 }],
   ["portrait", { width: 300, height: 500 }],
 ] as const) {
   test(`Sample Six timed look passes smoothly in and out in ${layout}`, async ({
@@ -297,7 +299,7 @@ for (const mode of ["tint-only", "bg-only"] as const) {
   test(`${mode} look eases in and out within bounds`, async ({ page }) => {
     const errors = await openProof(
       page,
-      { width: 600, height: 338 },
+      { width: 300, height: 169 },
       `?mode=${mode}`,
     );
     for (const toLook of ["second", undefined] as const) {
@@ -331,7 +333,7 @@ for (const mode of ["tint-only", "bg-only"] as const) {
 test("60 Hz (16.67 ms) and 120 Hz (8.33 ms) clocks match at 300 ms and reverse cleanly at 100 ms and 500 ms", async ({
   page,
 }) => {
-  const errors = await openProof(page, { width: 600, height: 338 });
+  const errors = await openProof(page, { width: 300, height: 169 });
   const result = await page.evaluate(async () => {
     const proof = window.lookProof;
     const { stage, sceneId } = proof;
@@ -425,10 +427,10 @@ test("60 Hz (16.67 ms) and 120 Hz (8.33 ms) clocks match at 300 ms and reverse c
 test("turn, lost graphics, snap, stop, and 200 rounds leave no second picture or leak behind", async ({
   page,
 }) => {
-  const errors = await openProof(page, { width: 600, height: 338 });
+  const errors = await openProof(page, { width: 300, height: 169 });
 
   // Reference portrait second look
-  await page.setViewportSize({ width: 300, height: 500 });
+  await page.setViewportSize({ width: 150, height: 250 });
   const portraitSecond = await page.evaluate(async () => {
     const { stage, sceneId } = window.lookProof;
     await stage.running.call("setLook", { scene: sceneId, look: "second" });
@@ -438,7 +440,7 @@ test("turn, lost graphics, snap, stop, and 200 rounds leave no second picture or
   });
 
   // 1. Turn mid-transition (at 300 ms of way in)
-  await page.setViewportSize({ width: 600, height: 338 });
+  await page.setViewportSize({ width: 300, height: 169 });
   const beforeTurn = await page.evaluate(() => {
     const { stage, sceneId } = window.lookProof;
     void stage.running.call("setLook", {
@@ -453,7 +455,7 @@ test("turn, lost graphics, snap, stop, and 200 rounds leave no second picture or
     };
   });
   expect(beforeTurn).toEqual({ moving: true, waiting: 1 });
-  await page.setViewportSize({ width: 300, height: 500 });
+  await page.setViewportSize({ width: 150, height: 250 });
   const afterTurnDiff = await page.evaluate((expected) => {
     const movingRightAfterTurn = window.lookProof.isMoving();
     window.lookProof.advance(320);
@@ -476,7 +478,7 @@ test("turn, lost graphics, snap, stop, and 200 rounds leave no second picture or
   });
 
   // 2. Lost graphics mid-transition (at 300 ms of way out)
-  await page.setViewportSize({ width: 600, height: 338 });
+  await page.setViewportSize({ width: 300, height: 169 });
   const lostResult = await page.evaluate(async () => {
     const proof = window.lookProof;
     const { stage, sceneId } = proof;
@@ -618,57 +620,57 @@ test("turn, lost graphics, snap, stop, and 200 rounds leave no second picture or
 });
 
 for (const [layout, viewport] of [
-  ["landscape", { width: 600, height: 338 }],
-  ["portrait", { width: 300, height: 500 }],
+  ["landscape", { width: 300, height: 169 }],
+  ["portrait", { width: 150, height: 250 }],
 ] as const) {
-  test(`third look mid-transition (tint and background) has no jump at 100, 299 and 450 ms in ${layout}`, async ({
-    page,
-  }) => {
-    const errors = await openProof(page, viewport, "?mode=multi-look");
-    const results = await page.evaluate(async () => {
-      const proof = window.lookProof;
-      const { stage, sceneId } = proof;
-      const snap = () => {
-        stage.draw();
-        const c = document.querySelector("canvas")!;
-        const off = new OffscreenCanvas(c.width, c.height);
-        const ctx = off.getContext("2d")!;
-        ctx.drawImage(c, 0, 0);
-        return ctx.getImageData(0, 0, c.width, c.height);
-      };
-      const maxDiff = (a: Uint8ClampedArray, b: Uint8ClampedArray) => {
-        let max = 0;
-        for (let i = 0; i < a.length; i += 4) {
-          for (let ch = 0; ch < 3; ch++) {
-            const d = Math.abs(a[i + ch]! - b[i + ch]!);
-            if (d > max) max = d;
+  for (const thirdLook of ["third-tint", "third-bg"] as const)
+    test(`${thirdLook} mid-transition has no jump at 100, 299 and 450 ms in ${layout}`, async ({
+      page,
+    }) => {
+      const errors = await openProof(page, viewport, "?mode=multi-look");
+      const results = await page.evaluate(async (thirdLook) => {
+        const proof = window.lookProof;
+        const { stage, sceneId } = proof;
+        const snap = () => {
+          stage.draw();
+          const c = document.querySelector("canvas")!;
+          const off = new OffscreenCanvas(c.width, c.height);
+          const ctx = off.getContext("2d")!;
+          ctx.drawImage(c, 0, 0);
+          return ctx.getImageData(0, 0, c.width, c.height);
+        };
+        const maxDiff = (a: Uint8ClampedArray, b: Uint8ClampedArray) => {
+          let max = 0;
+          for (let i = 0; i < a.length; i += 4) {
+            for (let ch = 0; ch < 3; ch++) {
+              const d = Math.abs(a[i + ch]! - b[i + ch]!);
+              if (d > max) max = d;
+            }
           }
+          return max;
+        };
+
+        const refs = new Map<string, Uint8ClampedArray>();
+        for (const look of ["normal", "second", thirdLook]) {
+          await stage.running.call("setLook", {
+            scene: sceneId,
+            ...(look !== "normal" && { look }),
+          });
+          refs.set(look, snap().data);
         }
-        return max;
-      };
 
-      const refs = new Map<string, Uint8ClampedArray>();
-      for (const look of ["normal", "second", "third-tint", "third-bg"]) {
-        await stage.running.call("setLook", {
-          scene: sceneId,
-          ...(look !== "normal" && { look }),
-        });
-        refs.set(look, snap().data);
-      }
+        const out: {
+          readonly thirdLook: string;
+          readonly switchAt: number;
+          readonly lookAtStart: unknown;
+          readonly turnaroundJump: number;
+          readonly maxStepPx: number;
+          readonly maxStepAtMs: number;
+          readonly endDiff: number;
+          readonly movingAtEnd: boolean;
+          readonly waitingAtEnd: number;
+        }[] = [];
 
-      const out: {
-        readonly thirdLook: string;
-        readonly switchAt: number;
-        readonly lookAtStart: unknown;
-        readonly turnaroundJump: number;
-        readonly maxStepPx: number;
-        readonly maxStepAtMs: number;
-        readonly endDiff: number;
-        readonly movingAtEnd: boolean;
-        readonly waitingAtEnd: number;
-      }[] = [];
-
-      for (const thirdLook of ["third-tint", "third-bg"] as const) {
         const endRef = refs.get(thirdLook)!;
         for (const switchAt of [100, 299, 450] as const) {
           await stage.running.call("setLook", { scene: sceneId });
@@ -717,26 +719,26 @@ for (const [layout, viewport] of [
             waitingAtEnd: proof.waitingListeners(),
           });
         }
-      }
-      return out;
-    });
+        return out;
+      }, thirdLook);
 
-    for (const r of results) {
-      const label = `${layout} ${r.thirdLook} @${r.switchAt}ms`;
-      expect(r.lookAtStart, label).toBe(r.thirdLook);
-      expect(r.turnaroundJump, `${label} turnaround jump`).toBeLessThanOrEqual(
-        2,
-      );
-      expect(
-        r.maxStepPx,
-        `${label} max 16ms step at ${r.maxStepAtMs}ms`,
-      ).toBeLessThanOrEqual(255 / 6);
-      expect(r.endDiff, `${label} end diff`).toBeLessThanOrEqual(2);
-      expect(r.movingAtEnd, label).toBe(false);
-      expect(r.waitingAtEnd, label).toBe(0);
-    }
-    expect(errors).toEqual([]);
-  });
+      for (const r of results) {
+        const label = `${layout} ${r.thirdLook} @${r.switchAt}ms`;
+        expect(r.lookAtStart, label).toBe(r.thirdLook);
+        expect(
+          r.turnaroundJump,
+          `${label} turnaround jump`,
+        ).toBeLessThanOrEqual(2);
+        expect(
+          r.maxStepPx,
+          `${label} max 16ms step at ${r.maxStepAtMs}ms`,
+        ).toBeLessThanOrEqual(255 / 6);
+        expect(r.endDiff, `${label} end diff`).toBeLessThanOrEqual(2);
+        expect(r.movingAtEnd, label).toBe(false);
+        expect(r.waitingAtEnd, label).toBe(0);
+      }
+      expect(errors).toEqual([]);
+    });
 }
 
 test("fourth look mid-transition plus snap and turn in both legs of a third-look change", async ({
@@ -744,11 +746,11 @@ test("fourth look mid-transition plus snap and turn in both legs of a third-look
 }) => {
   const errors = await openProof(
     page,
-    { width: 600, height: 338 },
+    { width: 300, height: 169 },
     "?mode=multi-look",
   );
   // Capture portrait reference for third-bg first.
-  await page.setViewportSize({ width: 300, height: 500 });
+  await page.setViewportSize({ width: 150, height: 250 });
   const portraitThirdBg = await page.evaluate(async () => {
     const proof = window.lookProof;
     await proof.stage.running.call("setLook", {
@@ -758,7 +760,7 @@ test("fourth look mid-transition plus snap and turn in both legs of a third-look
     return proof.canvasPixels().data;
   });
 
-  await page.setViewportSize({ width: 600, height: 338 });
+  await page.setViewportSize({ width: 300, height: 169 });
   const res = await page.evaluate(async () => {
     const proof = window.lookProof;
     const { stage, sceneId } = proof;
@@ -891,7 +893,7 @@ test("fourth look mid-transition plus snap and turn in both legs of a third-look
     [1, 60],
     [2, 350],
   ] as const) {
-    await page.setViewportSize({ width: 600, height: 338 });
+    await page.setViewportSize({ width: 300, height: 169 });
     await page.evaluate(async (cut) => {
       const proof = window.lookProof;
       await proof.stage.running.call("setLook", { scene: proof.sceneId });
@@ -908,7 +910,7 @@ test("fourth look mid-transition plus snap and turn in both legs of a third-look
       });
       proof.advance(cut);
     }, atMs);
-    await page.setViewportSize({ width: 300, height: 500 });
+    await page.setViewportSize({ width: 150, height: 250 });
     const turnCheck = await page.evaluate((expected) => {
       const proof = window.lookProof;
       const movingRightAfterTurn = proof.isMoving();
