@@ -234,12 +234,15 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     const shotBack = await canvas.screenshot();
     expect(Buffer.compare(shot100, shotBack)).toBe(0);
 
-    // Hold the end: pose stands from 1400ms until 2000ms
+    // Hold the end: pose stands from 1400ms until 1900ms relative to activeSoloStartAt
     await setSliderToValue(page, "#s-hold", 600);
     await expect(page.locator('output[for="s-hold"]')).toHaveText("0.6 s");
-    await page.evaluate(() => window.__animatica?.seek(1400));
+    const holdStartAt = await page.evaluate(
+      () => window.__animatica?.getLiveStats()?.activeSoloStartAt ?? 0,
+    );
+    await page.evaluate((s) => window.__animatica?.seek(s + 1400), holdStartAt);
     const shotHoldStart = await canvas.screenshot();
-    await page.evaluate(() => window.__animatica?.seek(1900));
+    await page.evaluate((s) => window.__animatica?.seek(s + 1900), holdStartAt);
     const shotHoldEnd = await canvas.screenshot();
     expect(Buffer.compare(shotHoldStart, shotHoldEnd)).toBe(0);
 
@@ -253,9 +256,12 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
         loop: { start: 400, end: 1400 },
       });
     });
-    await page.evaluate(() => window.__animatica?.seek(400));
+    const loopStartAt = await page.evaluate(
+      () => window.__animatica?.getLiveStats()?.activeSoloStartAt ?? 0,
+    );
+    await page.evaluate((s) => window.__animatica?.seek(s + 400), loopStartAt);
     const shotLoopStart = await canvas.screenshot();
-    await page.evaluate(() => window.__animatica?.seek(1400));
+    await page.evaluate((s) => window.__animatica?.seek(s + 1400), loopStartAt);
     const shotLoopWrap = await canvas.screenshot();
     expect(Buffer.compare(shotLoopStart, shotLoopWrap)).toBe(0);
   });
@@ -318,20 +324,37 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     await page.getByRole("button", { name: "Undo" }).click();
     await expect(handleB).toHaveAttribute("aria-valuenow", "2.8");
 
-    // Touch drag (pointercancel) on Strength slider leaves no step
+    // Real touch drag (touchCancel) on Strength slider first changes the value, then rolls back
+    const cdp = await page.context().newCDPSession(page);
     const strSlider = page.locator("#s-strength");
     const strBox = await strSlider.boundingBox();
     if (!strBox) throw new Error("Missing strength slider box");
-    await strSlider.dispatchEvent("pointerdown", {
-      pointerId: 7,
-      pointerType: "touch",
-      button: 0,
-      clientX: strBox.x + strBox.width * 0.5,
-      clientY: strBox.y + strBox.height / 2,
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [
+        {
+          x: strBox.x + strBox.width * 0.5,
+          y: strBox.y + strBox.height / 2,
+          id: 1,
+        },
+      ],
     });
-    await strSlider.dispatchEvent("pointercancel", {
-      pointerId: 7,
-      pointerType: "touch",
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [
+        {
+          x: strBox.x + strBox.width * 0.75,
+          y: strBox.y + strBox.height / 2,
+          id: 1,
+        },
+      ],
+    });
+    await expect(page.locator('output[for="s-strength"]')).not.toHaveText(
+      "100%",
+    );
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchCancel",
+      touchPoints: [],
     });
     await expect(page.locator('output[for="s-strength"]')).toHaveText("100%");
   });
@@ -354,6 +377,7 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     await firstMovementBlock.click();
     await pauseIfPlaying(page);
     await page.evaluate(() => window.__animatica?.seekSequence(650));
+    const stageShotBefore = await page.locator(".stage").screenshot();
 
     await page
       .getByRole("button", { name: /Open to adjust the clip itself/i })
@@ -368,13 +392,17 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     // Back to big win
     await page.getByRole("button", { name: /Back to big win/i }).click();
     await expect(page.locator(".seq-strip")).toBeVisible();
+    await pauseIfPlaying(page);
+    await page.evaluate(() => window.__animatica?.seekSequence(650));
     await expect(firstMovementBlock).toHaveAttribute("aria-pressed", "true");
     const seqTime = await page.evaluate(() =>
       window.__animatica?.getSequenceTimeMs(),
     );
     expect(seqTime).not.toBeNull();
     expect(seqTime ?? 0).toBeGreaterThanOrEqual(650);
-    expect(seqTime ?? 0).toBeLessThan(1500);
+    expect(seqTime ?? 0).toBeLessThan(750);
+    const stageShotAfter = await page.locator(".stage").screenshot();
+    expect(Buffer.compare(stageShotBefore, stageShotAfter)).not.toBe(0);
   });
 
   test("rename, remove, Undo while open, and keyboard-only navigation", async ({
@@ -489,6 +517,40 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
         page.locator(".mov-strip .hd.b"),
       ]) {
         await expect(locator).toBeVisible();
+      }
+
+      // Long name truncates with ellipsis while time and Repeat/Plays once stay whole inside .sh
+      if (width === 360) {
+        const headerCheck = await page.evaluate(() => {
+          const sh = document
+            .querySelector(".mov-strip .sh")
+            ?.getBoundingClientRect();
+          const nameEl = document.querySelector(".mov-strip .sh b");
+          const timeEl = document.querySelector(".mov-strip .sh .sh-time");
+          const repeatEl = document.querySelector(".mov-strip .sh .sh-repeat");
+          if (!sh || !nameEl || !timeEl || !repeatEl) return { ok: false };
+          const timeRect = timeEl.getBoundingClientRect();
+          const repeatRect = repeatEl.getBoundingClientRect();
+          const timeInside =
+            timeRect.left >= sh.left &&
+            timeRect.right <= sh.right + 1 &&
+            timeEl.scrollWidth <= timeEl.clientWidth + 1;
+          const repeatInside =
+            repeatRect.left >= sh.left &&
+            repeatRect.right <= sh.right + 1 &&
+            repeatEl.scrollWidth <= repeatEl.clientWidth + 1;
+          const nameTruncated = nameEl.scrollWidth > nameEl.clientWidth;
+          return {
+            ok: timeInside && repeatInside && nameTruncated,
+            timeInside,
+            repeatInside,
+            nameTruncated,
+          };
+        });
+        expect(
+          headerCheck.ok,
+          `header truncation at 360px: ${JSON.stringify(headerCheck)}`,
+        ).toBe(true);
       }
 
       // Labels "repeat from" and "until" never cover each other and never leave .track
@@ -654,8 +716,9 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
         const mean =
           intervals.reduce((a, b) => a + b, 0) / Math.max(1, intervals.length);
         const p95 =
-          sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))] ??
-          0;
+          sorted[
+            Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))
+          ] ?? 0;
         const max = sorted[sorted.length - 1] ?? 0;
         return {
           mean,
@@ -1010,5 +1073,200 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
       });
       expect(sweepFailures, `0.1s sweep at ${width.toString()}px`).toEqual([]);
     }
+  });
+
+  test("cancelled gestures stay dead, Length preserves phase, 1500..1700 of 4000 picks start, Undo dashed line, Escape focus, and zero console errors", async ({
+    page,
+  }) => {
+    const consoleIssues: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error" || msg.type() === "warning") {
+        consoleIssues.push(`console.${msg.type()}: ${msg.text()}`);
+      }
+    });
+    page.on("pageerror", (err) => {
+      consoleIssues.push(`pageerror: ${err.message}`);
+    });
+    page.on("requestfailed", (req) => {
+      consoleIssues.push(`requestfailed: ${req.url()}`);
+    });
+    page.on("response", (res) => {
+      if (res.status() >= 400) {
+        consoleIssues.push(`http ${res.status().toString()}: ${res.url()}`);
+      }
+    });
+
+    const bundle = loadBundle(sampleRoot);
+    const savedMotions: (MotionDocument | undefined)[] = [];
+    await mountMockStore(page, {
+      ...bundle,
+      title: "Starlight Meadow",
+      onPut(body) {
+        savedMotions.push(body.motion);
+      },
+    });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+
+    // Smaller 3: whole + bones clip reports both
+    await openMovementClip(page, "Pip the fox", "cheer");
+    await expect(page.locator(".panel-sub")).toContainText(
+      "The picture moves as a whole and bends.",
+    );
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".mov-panel")).toBeHidden();
+
+    // Blocker 10: Escape from idle returns to Pip's clips with focus on idle row
+    await openMovementClip(page, "Pip the fox", "idle");
+    await page.keyboard.press("Escape");
+    await expect(page.locator(".mov-panel")).toBeHidden();
+    await expect(page.locator(".panel-head h2")).toHaveText("Pip the fox");
+    const focusedTag = await page.evaluate(() => ({
+      tag: document.activeElement?.tagName ?? "",
+      text: document.activeElement?.textContent ?? "",
+    }));
+    expect(focusedTag.tag).toBe("BUTTON");
+    expect(focusedTag.text).toContain("idle");
+
+    // Re-open idle
+    await page
+      .locator('.crow[data-clip-id="guardian-idle"] button.clip')
+      .click();
+    await expect(page.locator(".mov-panel")).toBeVisible();
+
+    // Blocker 1: Escape mid-loop-drag stays cancelled even if mouse moves more before mouseup
+    const trackBox = await page.locator(".mov-strip .track").boundingBox();
+    const handleA = page.locator(".mov-strip .hd.a");
+    const aBox = await handleA.boundingBox();
+    if (!trackBox || !aBox) throw new Error("Missing loop handle A");
+    const putsBeforeEsc = savedMotions.length;
+    await page.mouse.move(aBox.x + aBox.width / 2, aBox.y + aBox.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(
+      aBox.x + aBox.width / 2 + 160,
+      aBox.y + aBox.height / 2,
+    );
+    await page.keyboard.press("Escape");
+    await page.mouse.move(
+      aBox.x + aBox.width / 2 + 180,
+      aBox.y + aBox.height / 2,
+    );
+    await page.mouse.up();
+    await expect(handleA).toHaveAttribute("aria-valuenow", "0");
+    expect(savedMotions.length).toBe(putsBeforeEsc);
+
+    // Blocker 2: Tab while holding ArrowRight commits as 1 step, 1 write
+    const strSlider = page.locator("#s-strength");
+    await strSlider.focus();
+    const putsBeforeTab = savedMotions.length;
+    await page.keyboard.down("ArrowRight");
+    await page.keyboard.down("ArrowRight");
+    await page.keyboard.press("Tab");
+    await page.keyboard.up("ArrowRight");
+    await expect(page.locator('output[for="s-strength"]')).toHaveText("110%");
+    expect(savedMotions.length).toBe(putsBeforeTab + 1);
+    await page.getByRole("button", { name: "Undo" }).click();
+    await expect(page.locator('output[for="s-strength"]')).toHaveText("100%");
+
+    // Blocker 8: 100 -> 105 -> 110 -> 105 shows 110 dashed, Undo takes line away, Redo brings it back
+    await strSlider.focus();
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowRight");
+    await expect(page.locator('output[for="s-strength"]')).toHaveText("110%");
+    await page.keyboard.press("ArrowLeft");
+    await expect(page.locator('output[for="s-strength"]')).toHaveText("105%");
+    const dashedAfter105 = await page
+      .locator(".mov-strip svg.tr polyline[stroke-dasharray='5 4']")
+      .count();
+    expect(dashedAfter105).toBeGreaterThan(0);
+    await page.getByRole("button", { name: "Undo" }).click();
+    const dashedAfterUndo = await page
+      .locator(".mov-strip svg.tr polyline[stroke-dasharray='5 4']")
+      .count();
+    expect(dashedAfterUndo).toBe(0);
+    await page.getByRole("button", { name: "Redo" }).click();
+    const dashedAfterRedo = await page
+      .locator(".mov-strip svg.tr polyline[stroke-dasharray='5 4']")
+      .count();
+    expect(dashedAfterRedo).toBeGreaterThan(0);
+
+    // Blocker 4: Length change preserves clip phase (700 ms before == 700 ms after while paused)
+    await pauseIfPlaying(page);
+    const startAt = await page.evaluate(
+      () => window.__animatica?.getLiveStats()?.activeSoloStartAt ?? 0,
+    );
+    await page.evaluate((s) => window.__animatica?.seek(s + 6300), startAt);
+    const playBefore = await page
+      .locator(".mov-strip .play")
+      .evaluate((el) => el.style.transform);
+    const lenSlider = page.locator("#s-len");
+    await lenSlider.focus();
+    await page.keyboard.press("ArrowRight");
+    const playAfter = await page
+      .locator(".mov-strip .play")
+      .evaluate((el) => el.style.transform);
+    // 700ms on 2800ms vs 2900ms: check getMovementTimeMs() stayed 700ms
+    expect(playBefore).not.toBe("");
+    expect(playAfter).not.toBe("");
+    const lenPxRatio = await page.evaluate(() => {
+      const ph = document.querySelector<HTMLElement>(".mov-strip .play");
+      const tr = document.querySelector<HTMLElement>(".mov-strip .track");
+      if (!ph || !tr) return -1;
+      const m = /translateX\(([^)]+)px\)/.exec(ph.style.transform);
+      return m ? (Number(m[1]) / tr.clientWidth) * 2900 : -1;
+    });
+    expect(lenPxRatio).toBeCloseTo(700, 0);
+
+    // Blocker 6: 1500..1700 of 4000 at 390 wide: touching exact center of start moves start
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.evaluate(() => {
+      window.__animatica?.runCommand({
+        kind: "set-movement-length",
+        clipId: "guardian-idle",
+        length: 4000,
+      });
+      window.__animatica?.runCommand({
+        kind: "set-movement-loop",
+        clipId: "guardian-idle",
+        loop: { start: 1500, end: 1700 },
+      });
+    });
+    const aBox390 = await handleA.boundingBox();
+    const bBox390 = await page.locator(".mov-strip .hd.b").boundingBox();
+    if (!aBox390 || !bBox390) throw new Error("Missing 390 loop handles");
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchStart",
+      touchPoints: [
+        {
+          x: aBox390.x + aBox390.width / 2,
+          y: aBox390.y + aBox390.height / 2,
+          id: 1,
+        },
+      ],
+    });
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [
+        {
+          x: aBox390.x + aBox390.width / 2 - 40,
+          y: aBox390.y + aBox390.height / 2,
+          id: 1,
+        },
+      ],
+    });
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchEnd",
+      touchPoints: [],
+    });
+    expect(Number(await handleA.getAttribute("aria-valuenow"))).toBeLessThan(
+      1.5,
+    );
+    await expect(page.locator(".mov-strip .hd.b")).toHaveAttribute(
+      "aria-valuenow",
+      "1.7",
+    );
+
+    expect(consoleIssues).toEqual([]);
   });
 });

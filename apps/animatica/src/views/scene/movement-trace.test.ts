@@ -99,6 +99,11 @@ describe("buildMotionTrace", () => {
 
     // Check radians -> degrees weight (90 deg * 0.7 = 63)
     expect(poseTraceValue([0, 0, Math.PI / 2, 1, 1], 156)).toBeCloseTo(63, 4);
+    // Check picture-height scaling (height 100 -> -34.32; height 400 -> -8.58)
+    expect(poseTraceValue([0, 20, 0, 1, 1], 100)).toBeCloseTo(-34.32, 4);
+    expect(poseTraceValue([0, 20, 0, 1, 1], 400)).toBeCloseTo(-8.58, 4);
+    // Check sideways X translation weight (40 * (156 / 200) * 1.5 = 46.8)
+    expect(poseTraceValue([40, 0, 0, 1, 1], 200)).toBeCloseTo(46.8, 4);
 
     // Check five times against momentAt
     const doc180: MotionDocument = {
@@ -181,8 +186,12 @@ describe("buildMotionTrace", () => {
 
     const trace = buildMotionTrace(clip, rig, 1000);
     expect(trace.legend).toBe("Thick: body. Thin: wings.");
-    expect(parsePoints(trace.thickPoints).length).toBeGreaterThan(10);
-    expect(parsePoints(trace.thinPoints).length).toBeGreaterThan(10);
+    const thickPts = parsePoints(trace.thickPoints);
+    const thinPts = parsePoints(trace.thinPoints);
+    expect(thickPts.length).toBeGreaterThan(10);
+    expect(thinPts.length).toBeGreaterThan(10);
+    expect(thickPts[thickPts.length - 1]?.y).toBeCloseTo(20.7, 1);
+    expect(thinPts[thinPts.length - 1]?.y).toBeCloseTo(44.0, 1);
   });
 
   it("draws a stepped line with 'Steps: the picture changes.' for picture-swap-only clips", () => {
@@ -255,5 +264,102 @@ describe("buildMotionTrace", () => {
     const swapPts = pts.filter((p) => p.x === 500);
     expect(swapPts.length).toBe(2);
     expect(swapPts[0]?.y).not.toBe(swapPts[1]?.y);
+  });
+
+  it("omits picture steps at strength 0, samples closely spaced keys, unwraps 0..2pi rotation, and draws a straight line for a single rest key", () => {
+    const rig = makeRig();
+
+    // Strength 0 omits picture steps
+    const picZero: Movement = {
+      kind: "movement",
+      id: "pic-zero",
+      name: "blink",
+      target: rig.target,
+      length: 1000,
+      strength: 0,
+      hold: 0,
+      easing: "even",
+      bones: [],
+      pictures: [
+        {
+          partId: "body",
+          keys: [
+            { at: 0, picture: null },
+            { at: 0.5, picture: "alt" },
+          ],
+        },
+      ],
+    };
+    const zeroTrace = buildMotionTrace(picZero, rig, 1000);
+    expect(zeroTrace.legend).toBe("");
+    expect(zeroTrace.thickPoints).toBe("0.0,34.0 1000.0,34.0");
+
+    // Closely spaced keys are sampled
+    const closeKeys: Movement = {
+      kind: "movement",
+      id: "close-keys",
+      name: "spike",
+      target: rig.target,
+      length: 600000,
+      strength: 1,
+      hold: 0,
+      easing: "even",
+      whole: [
+        { at: 0, pose: [0, 0, 0, 1, 1] },
+        { at: 0.501, pose: [0, 0, 0, 1, 1] },
+        { at: 0.502, pose: [0, -30, 0, 1, 1] },
+        { at: 0.503, pose: [0, 0, 0, 1, 1] },
+        { at: 1, pose: [0, 0, 0, 1, 1] },
+      ],
+      bones: [],
+    };
+    const closePts = parsePoints(
+      buildMotionTrace(closeKeys, rig, 600000).thickPoints,
+    );
+    expect(Math.min(...closePts.map((p) => p.y))).toBeLessThan(25);
+
+    // 0 -> 2pi rotation is monotonic without wraparound jump
+    const fullTurn: Movement = {
+      kind: "movement",
+      id: "full-turn",
+      name: "spin",
+      target: rig.target,
+      length: 1000,
+      strength: 1,
+      hold: 0,
+      easing: "even",
+      whole: [
+        { at: 0, pose: [0, 0, 0, 1, 1] },
+        { at: 1, pose: [0, 0, Math.PI * 2, 1, 1] },
+      ],
+      bones: [],
+    };
+    const turnPts = parsePoints(
+      buildMotionTrace(fullTurn, rig, 1000).thickPoints,
+    );
+    for (let i = 1; i < turnPts.length; i += 1) {
+      const prev = turnPts[i - 1];
+      const cur = turnPts[i];
+      if (prev && cur) {
+        expect(cur.y).toBeLessThanOrEqual(prev.y + 0.2);
+      }
+    }
+
+    // Single rest key draws a straight horizontal line
+    const singleRest: Movement = {
+      kind: "movement",
+      id: "single-rest",
+      name: "still",
+      target: rig.target,
+      length: 1000,
+      strength: 1,
+      hold: 0,
+      easing: "even",
+      whole: [{ at: 0, pose: [0, 0, 0, 1, 1] }],
+      bones: [],
+    };
+    expect(buildMotionTrace(singleRest, rig, 1000).thickPoints).toBe(
+      "0.0,34.0 1000.0,34.0",
+    );
   });
 });

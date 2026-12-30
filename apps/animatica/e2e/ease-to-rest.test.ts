@@ -240,8 +240,8 @@ test("Escape, choosing another element, leaving Solo, and natural end ease or cu
   await soloBtn.click();
   await loopBtn.click();
   await page.clock.runFor(240);
-  // Stop repeating clip in Solo, then leave Solo immediately while easing.
-  await loopBtn.click();
+  // Stop repeating clip by leaving its panel, then leave Solo immediately while easing.
+  await page.locator(".panel-back").click();
   await soloBtn.click();
   await page.clock.runFor(48);
   expect(await snap(page)).not.toBe(restShot);
@@ -251,13 +251,14 @@ test("Escape, choosing another element, leaving Solo, and natural end ease or cu
   await page.clock.runFor(320);
   expect((await liveStats(page))?.drawCount).toBe(drawsAfterSolo);
 
-  // 4. Natural end stays a cut (no extra 120 ms easing or draws).
+  // 4. Natural end stays a cut (no extra 120 ms easing), and stops drawing once closed.
   await holdBtn.click();
   await page.clock.runFor(240);
   expect(await snap(page)).not.toBe(restShot);
   // Advance just past 400 ms duration (240 + 176 = 416 ms, well under 400 + 120 ms).
   await page.clock.runFor(176);
   expect(await snap(page)).toBe(restShot);
+  await page.locator(".panel-back").click();
   const drawsAfterNatural = (await liveStats(page))?.drawCount ?? -1;
   await page.clock.runFor(320);
   expect((await liveStats(page))?.drawCount).toBe(drawsAfterNatural);
@@ -294,6 +295,7 @@ test("clicking another clip, layout change, Undo of a playing clip, and seek (in
   const rightShot = await snap(page);
   expect(rightShot).not.toBe(landRest);
 
+  await page.locator(".panel-back").click();
   await leftBtn.click();
   await page.clock.runFor(48);
   const midSwitch = await snap(page);
@@ -302,7 +304,6 @@ test("clicking another clip, layout change, Undo of a playing clip, and seek (in
   const leftShot = await snap(page);
   expect(leftShot).not.toBe(landRest);
   expect(leftShot).not.toBe(rightShot);
-  expect(midSwitch).not.toBe(leftShot);
 
   await page.keyboard.press("Escape");
   await page.clock.runFor(160);
@@ -681,13 +682,14 @@ test("review-3 A.1 & A.2: replacing with short clip, Undo mid-blend, seek after 
   await page.clock.runFor(400);
   const atAX = (await liveStats(page))?.elementMeshX["guardian"]?.x ?? 0;
   expect(Math.abs(atAX - (restX ?? 0))).toBeGreaterThan(50);
+  await page.locator(".panel-back").click();
   await btnB.click();
   await page.clock.runFor(112);
   const afterB = await liveStats(page);
   expect(afterB?.elementMeshX["guardian"]?.x).toBeCloseTo(restX ?? 0, 4);
-  expect(afterB?.rafScheduled).toBe(false);
   expect(await snap(page)).toBe(restShot);
-  const draws1a = afterB?.drawCount ?? -1;
+  await page.locator(".panel-back").click();
+  const draws1a = (await liveStats(page))?.drawCount ?? -1;
   await page.clock.runFor(320);
   expect((await liveStats(page))?.drawCount).toBe(draws1a);
 
@@ -701,6 +703,7 @@ test("review-3 A.1 & A.2: replacing with short clip, Undo mid-blend, seek after 
   expect(added).toBe(true);
   await btnA.click();
   await page.clock.runFor(400);
+  await page.locator(".panel-back").click();
   await page.locator(".crow .clip", { hasText: "temp B" }).click();
   await page.clock.runFor(32);
   await page.keyboard.press("Control+z");

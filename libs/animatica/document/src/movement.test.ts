@@ -341,12 +341,18 @@ describe("movement commands and loop rules", () => {
     const initialBytes = bytesOf(doc);
 
     doc.beginGesture("g1");
-    doc.run({ kind: "set-movement-length", clipId: "clip-win", length: 2200 });
+    doc.run(
+      { kind: "set-movement-length", clipId: "clip-win", length: 2200 },
+      { gesture: "g1" },
+    );
     doc.endGesture("g1");
     expect(getMovement(doc).loop).toEqual({ start: 500, end: 1500 });
 
     doc.beginGesture("g2");
-    doc.run({ kind: "set-movement-length", clipId: "clip-win", length: 1600 });
+    doc.run(
+      { kind: "set-movement-length", clipId: "clip-win", length: 1600 },
+      { gesture: "g2" },
+    );
     doc.endGesture("g2");
     expect(bytesOf(doc)).toBe(initialBytes);
   });
@@ -367,6 +373,7 @@ describe("movement commands and loop rules", () => {
     });
     expect(getMovement(fullDoc).loop).toEqual({ start: 900, end: 2400 });
     fullDoc.run({ kind: "set-movement-hold", clipId: "clip-win", hold: 600 });
+    expect(getMovement(fullDoc).hold).toBe(600);
     expect(getMovement(fullDoc).loop).toEqual({ start: 900, end: 2600 });
 
     // Inner end stays when growing, moves in when shrinking

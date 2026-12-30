@@ -2297,11 +2297,18 @@ export async function createLivePicture(
             timing.originAt,
           );
         } else if (
+          activeSoloClip.clip.kind === "movement" &&
           Number.isFinite(activeSoloClip.endAt) &&
           clockMs >= activeSoloClip.endAt &&
           !activeSoloClip.cycleEnded
         ) {
           activeSoloClip.cycleEnded = true;
+          if (player) {
+            for (const id of activeSoloClip.activeIds) {
+              player.stop(id);
+            }
+          }
+          activeSoloClip.activeIds.length = 0;
           forgetAt(clockMs);
         }
       } else if (
