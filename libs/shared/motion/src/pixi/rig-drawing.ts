@@ -14,6 +14,11 @@ export type RigLayer = Pick<Sprite, "transform" | "opacity" | "tint"> & {
   kind: "shadow" | "glow" | "artwork";
 };
 
+/** A Pixi copy of a scene matrix. */
+export function pixiMatrix({ a, b, c, d, tx, ty }: Sprite["transform"]) {
+  return new Matrix(a, b, c, d, tx, ty);
+}
+
 function writeUvs(
   uvs: Float32Array,
   { region, mesh }: Rig["parts"][number],
@@ -129,13 +134,12 @@ export function createRigDrawing(
     for (const [i, view] of views.entries()) {
       if (!view) continue;
       const { layer, texture } = view;
-      const { a, b, c, d, tx, ty } = layer.transform;
       const isArt = layer.kind === "artwork";
       const mesh = new Mesh({
         geometry: isArt ? geos.at(-1)! : geometry,
         texture,
       });
-      mesh.setFromMatrix(new Matrix(a, b, c, d, tx, ty));
+      mesh.setFromMatrix(pixiMatrix(layer.transform));
       mesh.tint = layer.tint;
       bands[i]!.addChild(mesh);
       if (isArt && hasAlts) artMeshes.push(mesh);

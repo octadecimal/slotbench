@@ -3097,6 +3097,505 @@ describe("SavedHistory in-draft lifecycle and cross-tab recovery", () => {
     expect(server.games.get(GAME_1)?.archivedAt).not.toBeNull();
   });
 
+  describe("autosave recovery", () => {
+    let activeUnmount: (() => void) | undefined;
+
+    afterEach(() => {
+      activeUnmount?.();
+      activeUnmount = undefined;
+      vi.clearAllTimers();
+      vi.useRealTimers();
+    });
+
+    it("recovers automatically after a transient failure with no further edits", async () => {
+      vi.useFakeTimers();
+      const server = createMockGamesServer([makeGame(GAME_1, "My Slot")]);
+      let failFirst = true;
+      server.setIntercept((op) => {
+        if (op.type === "saveVersionedDraft" && failFirst) {
+          failFirst = false;
+          return Response.json(
+            {
+              error: {
+                code: "internal_error",
+                message: "502 Bad Gateway",
+                path: null,
+              },
+            },
+            { status: 502 },
+          );
+        }
+        return undefined;
+      });
+      const { draft, view } = renderHistory();
+      activeUnmount = view.unmount;
+      act(() => {
+        draft.edit("Edit 1", (value) => ({
+          ...value,
+          symbols: value.symbols.map((s, i) =>
+            i === 0 ? { ...s, name: "Recovered Gem" } : s,
+          ),
+        }));
+      });
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(800);
+      });
+      expect(
+        server.operations.filter((op) => op.type === "saveVersionedDraft"),
+      ).toHaveLength(1);
+      expect(draft.dirty.get()).toBe(true);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2_000);
+      });
+      const saves = server.operations.filter(
+        (op) => op.type === "saveVersionedDraft",
+      );
+      expect(saves).toHaveLength(2);
+      expect(saves[1]?.operationId).toBe(saves[0]?.operationId);
+      expect(draft.dirty.get()).toBe(false);
+      expect(server.games.get(GAME_1)?.editor).toContain("Recovered Gem");
+      expect(server.games.get(GAME_1)?.draftVersion).toBe(2);
+    });
+
+    it("recovers automatically after a transient failure followed by more edits", async () => {
+      vi.useFakeTimers();
+      const server = createMockGamesServer([makeGame(GAME_1, "My Slot")]);
+      let failFirst = true;
+      server.setIntercept((op) => {
+        if (op.type === "saveVersionedDraft" && failFirst) {
+          failFirst = false;
+          return Response.json(
+            {
+              error: {
+                code: "internal_error",
+                message: "502 Bad Gateway",
+                path: null,
+              },
+            },
+            { status: 502 },
+          );
+        }
+        return undefined;
+      });
+      const { draft, view } = renderHistory();
+      activeUnmount = view.unmount;
+      act(() => {
+        draft.edit("Edit 1", (value) => ({
+          ...value,
+          symbols: value.symbols.map((s, i) =>
+            i === 0 ? { ...s, name: "First Gem" } : s,
+          ),
+        }));
+      });
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(800);
+      });
+      expect(
+        server.operations.filter((op) => op.type === "saveVersionedDraft"),
+      ).toHaveLength(1);
+
+      act(() => {
+        draft.edit("Edit 2", (value) => ({
+          ...value,
+          symbols: value.symbols.map((s, i) =>
+            i === 0 ? { ...s, name: "Second Gem" } : s,
+          ),
+        }));
+      });
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2_000);
+      });
+      expect(draft.dirty.get()).toBe(false);
+      expect(server.games.get(GAME_1)?.editor).toContain("Second Gem");
+    });
+
+    it("handles a lost save answer without duplicating, false-conflicting, or marking newer edits saved", async () => {
+      vi.useFakeTimers();
+      const server = createMockGamesServer([makeGame(GAME_1, "My Slot")]);
+      const seenOps = new Map<string, number>();
+      let loseFirstAnswer = true;
+      server.setIntercept((op) => {
+        if (op.type !== "saveVersionedDraft") return undefined;
+        const opId = String(op.operationId);
+        const cached = seenOps.get(opId);
+        if (cached !== undefined) {
+          return Response.json({
+            gameId: String(op.gameId),
+            draftVersion: cached,
+          });
+        }
+        const item = server.games.get(String(op.gameId));
+        if (item && Number(op.expectedDraftVersion) !== item.draftVersion) {
+          return Response.json(
+            {
+              error: {
+                code: "game_revision_conflict",
+                message: "Version conflict.",
+                path: null,
+              },
+            },
+            { status: 409 },
+          );
+        }
+        const res = server.handleOperation(op);
+        if (item) seenOps.set(opId, item.draftVersion);
+        if (loseFirstAnswer) {
+          loseFirstAnswer = false;
+          throw new TypeError("Lost save response");
+        }
+        return res;
+      });
+
+      const { draft, view } = renderHistory();
+      activeUnmount = view.unmount;
+      act(() => {
+        draft.edit("Edit 1", (value) => ({
+          ...value,
+          symbols: value.symbols.map((s, i) =>
+            i === 0 ? { ...s, name: "Gem One" } : s,
+          ),
+        }));
+      });
+
+      // 1st autosave succeeds on server (v2) but answer is lost
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(800);
+      });
+      expect(server.games.get(GAME_1)?.draftVersion).toBe(2);
+      expect(draft.dirty.get()).toBe(true);
+
+      // Newer edit arrives before retry
+      act(() => {
+        draft.edit("Edit 2", (value) => ({
+          ...value,
+          symbols: value.symbols.map((s, i) =>
+            i === 0 ? { ...s, name: "Gem Two" } : s,
+          ),
+        }));
+      });
+
+      // Retry must replay op1 idempotently, then save Gem Two as v3
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3_000);
+      });
+      expect(draft.dirty.get()).toBe(false);
+      expect(server.games.get(GAME_1)?.draftVersion).toBe(3);
+      expect(server.games.get(GAME_1)?.editor).toContain("Gem Two");
+      const saves = server.operations.filter(
+        (op) => op.type === "saveVersionedDraft",
+      );
+      expect(saves).toHaveLength(3);
+      expect(saves[1]?.operationId).toBe(saves[0]?.operationId);
+      expect(saves[2]?.operationId).not.toBe(saves[0]?.operationId);
+      expect(saves[2]?.expectedDraftVersion).toBe(2);
+    });
+
+    it("stops autosave on a real revision conflict", async () => {
+      vi.useFakeTimers();
+      const server = createMockGamesServer([makeGame(GAME_1, "My Slot")]);
+      server.setIntercept((op) => {
+        if (op.type !== "saveVersionedDraft") return undefined;
+        return Response.json(
+          {
+            error: {
+              code: "game_revision_conflict",
+              message: "Saved in another tab.",
+              path: null,
+            },
+          },
+          { status: 409 },
+        );
+      });
+      const { draft, view } = renderHistory();
+      activeUnmount = view.unmount;
+      act(() => {
+        draft.edit("Edit 1", (value) => ({
+          ...value,
+          symbols: value.symbols.map((s, i) =>
+            i === 0 ? { ...s, name: "Conflict Gem" } : s,
+          ),
+        }));
+      });
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(800);
+      });
+      expect(
+        server.operations.filter((op) => op.type === "saveVersionedDraft"),
+      ).toHaveLength(1);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000);
+      });
+      expect(
+        server.operations.filter((op) => op.type === "saveVersionedDraft"),
+      ).toHaveLength(1);
+    });
+
+    it("backs off on repeated failures without flooding and retries when connection returns", async () => {
+      vi.useFakeTimers();
+      const server = createMockGamesServer([makeGame(GAME_1, "My Slot")]);
+      let failSaves = true;
+      server.setIntercept((op) => {
+        if (op.type === "saveVersionedDraft" && failSaves) {
+          return Response.json(
+            {
+              error: {
+                code: "internal_error",
+                message: "502 Bad Gateway",
+                path: null,
+              },
+            },
+            { status: 502 },
+          );
+        }
+        return undefined;
+      });
+      const { draft, view } = renderHistory();
+      activeUnmount = view.unmount;
+      act(() => {
+        draft.edit("Edit 1", (value) => ({
+          ...value,
+          symbols: value.symbols.map((s, i) =>
+            i === 0 ? { ...s, name: "Backoff Gem" } : s,
+          ),
+        }));
+      });
+
+      // 1st attempt at 750ms
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(800);
+      });
+      expect(
+        server.operations.filter((op) => op.type === "saveVersionedDraft"),
+      ).toHaveLength(1);
+
+      // Should not fire again at 750ms (must back off)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(800);
+      });
+      expect(
+        server.operations.filter((op) => op.type === "saveVersionedDraft"),
+      ).toHaveLength(1);
+
+      // 2nd attempt fires by 1.5s
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(800);
+      });
+      expect(
+        server.operations.filter((op) => op.type === "saveVersionedDraft"),
+      ).toHaveLength(2);
+
+      // 3rd attempt backs off further (>= 3s, so not at 1.6s)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1_600);
+      });
+      expect(
+        server.operations.filter((op) => op.type === "saveVersionedDraft"),
+      ).toHaveLength(2);
+
+      // Connection returns -> recovers promptly
+      failSaves = false;
+      act(() => {
+        window.dispatchEvent(new Event("online"));
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1_000);
+      });
+      expect(
+        server.operations.filter((op) => op.type === "saveVersionedDraft"),
+      ).toHaveLength(3);
+      expect(draft.dirty.get()).toBe(false);
+    });
+
+    it("reconciles a lost save answer even after undoing back to the saved state", async () => {
+      const server = createMockGamesServer([makeGame(GAME_1, "My Slot")]);
+      const seenOps = new Map<string, number>();
+      let loseFirstAnswer = true;
+      server.setIntercept((op) => {
+        if (op.type !== "saveVersionedDraft") return undefined;
+        const opId = String(op.operationId);
+        const cached = seenOps.get(opId);
+        if (cached !== undefined) {
+          return Response.json({
+            gameId: String(op.gameId),
+            draftVersion: cached,
+          });
+        }
+        const res = server.handleOperation(op);
+        const item = server.games.get(String(op.gameId));
+        if (item) seenOps.set(opId, item.draftVersion);
+        if (loseFirstAnswer) {
+          loseFirstAnswer = false;
+          throw new TypeError("Lost save response");
+        }
+        return res;
+      });
+
+      const { draft, view } = renderHistory();
+      activeUnmount = view.unmount;
+      act(() => {
+        draft.edit("Edit 1", (value) => ({
+          ...value,
+          symbols: value.symbols.map((s, i) =>
+            i === 0 ? { ...s, name: "Undone Gem" } : s,
+          ),
+        }));
+      });
+      await waitFor(() =>
+        expect(server.games.get(GAME_1)?.draftVersion).toBe(2),
+      );
+
+      // Undo back to original saved value (draft looks clean locally)
+      act(() => {
+        draft.undo();
+      });
+      expect(draft.dirty.get()).toBe(false);
+
+      // Recovery still replays op1 idempotently and saves the undone state as v3
+      await waitFor(
+        () => {
+          expect(server.games.get(GAME_1)?.draftVersion).toBe(3);
+          expect(draft.dirty.get()).toBe(false);
+        },
+        { timeout: 4_000 },
+      );
+      expect(server.games.get(GAME_1)?.editor).not.toContain("Undone Gem");
+    });
+
+    it("does not replay a definitively rejected payload after the user edits", async () => {
+      const server = createMockGamesServer([makeGame(GAME_1, "My Slot")]);
+      server.setIntercept((op) => {
+        if (op.type !== "saveVersionedDraft") return undefined;
+        if (String(op.editor).includes("Invalid Gem")) {
+          return Response.json(
+            {
+              error: {
+                code: "invalid_game_request",
+                message: "Invalid symbol name.",
+                path: null,
+              },
+            },
+            { status: 400 },
+          );
+        }
+        return undefined;
+      });
+      const { draft, view } = renderHistory();
+      activeUnmount = view.unmount;
+      act(() => {
+        draft.edit("Bad edit", (value) => ({
+          ...value,
+          symbols: value.symbols.map((s, i) =>
+            i === 0 ? { ...s, name: "Invalid Gem" } : s,
+          ),
+        }));
+      });
+      await waitFor(() =>
+        expect(
+          server.operations.filter((op) => op.type === "saveVersionedDraft"),
+        ).toHaveLength(1),
+      );
+
+      act(() => {
+        draft.edit("Fix edit", (value) => ({
+          ...value,
+          symbols: value.symbols.map((s, i) =>
+            i === 0 ? { ...s, name: "Valid Gem" } : s,
+          ),
+        }));
+      });
+      await waitFor(
+        () => {
+          expect(draft.dirty.get()).toBe(false);
+          expect(
+            server.operations.filter((op) => op.type === "saveVersionedDraft"),
+          ).toHaveLength(2);
+        },
+        { timeout: 4_000 },
+      );
+      expect(server.games.get(GAME_1)?.editor).toContain("Valid Gem");
+    });
+
+    it("keeps a second replacement held when replaying an earlier failed replacement", async () => {
+      const server = createMockGamesServer([makeGame(GAME_1, "My Slot")]);
+      const replayGate = deferred<Response>();
+      let saveCalls = 0;
+      server.setIntercept((op) => {
+        if (op.type !== "saveVersionedDraft") return undefined;
+        saveCalls += 1;
+        if (saveCalls === 1) {
+          return Response.json(
+            {
+              error: {
+                code: "internal_error",
+                message: "502 Bad Gateway",
+                path: null,
+              },
+            },
+            { status: 502 },
+          );
+        }
+        if (saveCalls === 2) return replayGate.promise;
+        return undefined;
+      });
+      const { draft, view } = renderHistory();
+      activeUnmount = view.unmount;
+
+      // First replacement fails on manual save
+      act(() => {
+        draft.edit("Replace 1", (value) => ({
+          ...value,
+          symbols: value.symbols.map((s, i) =>
+            i === 0 ? { ...s, name: "Replacement 1" } : s,
+          ),
+        }));
+        draft.holdSaving("replaced");
+      });
+      const user = userEvent.setup();
+      await user.click(screen.getByRole("button", { name: "Save draft" }));
+      await waitFor(() => expect(saveCalls).toBe(1));
+
+      // Edit again and trigger manual save to replay Replacement 1
+      act(() => {
+        draft.edit("Edit after R1", (value) => ({
+          ...value,
+          symbols: value.symbols.map((s, i) =>
+            i === 0 ? { ...s, name: "Between R1 and R2" } : s,
+          ),
+        }));
+      });
+      const retryClick = user.click(
+        screen.getByRole("button", { name: "Retry save" }),
+      );
+      await waitFor(() => expect(saveCalls).toBe(2));
+
+      // While Replacement 1 replay is in flight, Replacement 2 arrives
+      act(() => {
+        draft.edit("Replace 2", (value) => ({
+          ...value,
+          symbols: value.symbols.map((s, i) =>
+            i === 0 ? { ...s, name: "Replacement 2" } : s,
+          ),
+        }));
+        draft.holdSaving("replaced");
+      });
+
+      replayGate.settle(Response.json({ gameId: GAME_1, draftVersion: 2 }));
+      await retryClick;
+
+      // Replacement 2 must still be held, dirty, and never auto-saved
+      expect(draft.savingHeld.get()).toBe("replaced");
+      expect(draft.dirty.get()).toBe(true);
+      await new Promise((resolve) => window.setTimeout(resolve, 900));
+      expect(saveCalls).toBe(2);
+    });
+  });
+
   describe("after the whole game was replaced", () => {
     const hint =
       "Ask Studio replaced this game, so your changes wait until you save.";

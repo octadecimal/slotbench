@@ -42,6 +42,7 @@ import { frameDrawing, particleDrawing } from "./pictures.js";
 import {
   checkRigPictures,
   createRigDrawing,
+  pixiMatrix,
   rigPictureIds,
   type RigLayer,
 } from "./rig-drawing.js";
@@ -127,8 +128,6 @@ type Started = {
 };
 type Follower = {
   container: Container;
-  rigParent: Container;
-  layerMatrix: Matrix;
   originalLocal: Matrix;
   origPos: { x: number; y: number };
   origScale: { x: number; y: number };
@@ -167,20 +166,9 @@ function matrixToAncestor(
   node: Container | null,
   ancestor: Container | null,
 ): Matrix {
-  const chain: Container[] = [];
-  for (
-    let cur: Container | null = node;
-    cur && cur !== ancestor;
-    cur = cur.parent
-  ) {
-    chain.push(cur);
-  }
-  const m = new Matrix();
-  for (let i = chain.length - 1; i >= 0; i--) {
-    chain[i]!.updateLocalTransform();
-    m.append(chain[i]!.localTransform);
-  }
-  return m;
+  if (!node || node === ancestor) return new Matrix();
+  node.updateLocalTransform();
+  return matrixToAncestor(node.parent, ancestor).append(node.localTransform);
 }
 
 function checkTime(time: number) {
@@ -268,11 +256,7 @@ export function playMotion(
     return chooseRig(motion.rigs, target, scene.shownPictures);
   }
 
-  function collectFollowers(
-    rig: Rig,
-    rigParent: Container,
-    layers: readonly RigLayer[],
-  ): Follower[] {
+  function collectFollowers(rig: Rig): Follower[] {
     if (rig.target.kind !== "element") return [];
     const elements = scene.layout.hierarchy.elements;
     const propOf = new Map<string, string>();
@@ -281,10 +265,6 @@ export function playMotion(
         for (const childId of e.children) propOf.set(childId, e.id);
       }
     }
-    const artLayer = layers.find((l) => l.kind === "artwork") ?? layers[0];
-    if (!artLayer) return [];
-    const { a, b, c, d, tx, ty } = artLayer.transform;
-    const layerMatrix = new Matrix(a, b, c, d, tx, ty);
     const result: Follower[] = [];
     for (const el of elements) {
       if (
@@ -303,8 +283,6 @@ export function playMotion(
       container.updateLocalTransform();
       result.push({
         container,
-        rigParent,
-        layerMatrix,
         originalLocal: container.localTransform.clone(),
         origPos: { x: container.position.x, y: container.position.y },
         origScale: { x: container.scale.x, y: container.scale.y },
@@ -336,24 +314,15 @@ export function playMotion(
       rig.target.kind === "element"
         ? targetKey(rig.target)
         : position && placeKey({ kind: "reel", ...position });
-    const artLayer = binding.layers.find((l) => l.kind === "artwork");
-    const artTransform = artLayer
-      ? new Matrix(
-          artLayer.transform.a,
-          artLayer.transform.b,
-          artLayer.transform.c,
-          artLayer.transform.d,
-          artLayer.transform.tx,
-          artLayer.transform.ty,
-        )
-      : new Matrix();
+    const artLayer =
+      binding.layers.find((l) => l.kind === "artwork") ?? binding.layers[0]!;
     const view: RigView = {
       rig,
       position,
       place,
       parent: binding.parent,
       layers: JSON.stringify(binding.layers),
-      artTransform,
+      artTransform: pixiMatrix(artLayer.transform),
       pictures: [...rigPictureIds(rig)].map((id) => [
         id,
         scene.pictures.get(id),
@@ -367,7 +336,7 @@ export function playMotion(
       rest: binding.rest,
       renderable: binding.rest.renderable,
       subjectBones: subjectBoneIds(motion, rig.target),
-      followers: collectFollowers(rig, binding.parent, binding.layers),
+      followers: collectFollowers(rig),
     };
     rigs.set(key, view);
     return view;
@@ -430,13 +399,11 @@ export function playMotion(
     const moveWhole = moment !== undefined && !isIdentity(moment.whole);
     for (const follower of view.followers) {
       if (moveWhole) {
-        const { a, b, c, d, tx, ty } = moment.whole;
-        const whole = new Matrix(a, b, c, d, tx, ty);
         const anc = follower.container.parent
-          ? commonAncestor(follower.rigParent, follower.container.parent)
+          ? commonAncestor(view.parent, follower.container.parent)
           : null;
-        const cMat = matrixToAncestor(follower.rigParent, anc).append(
-          follower.layerMatrix,
+        const cMat = matrixToAncestor(view.parent, anc).append(
+          view.artTransform,
         );
         const pMat = matrixToAncestor(follower.container.parent, anc);
         if (!invertible(cMat) || !invertible(pMat)) {
@@ -447,7 +414,7 @@ export function playMotion(
           .clone()
           .invert()
           .append(cMat)
-          .append(whole)
+          .append(pixiMatrix(moment.whole))
           .append(cMat.clone().invert())
           .append(pMat)
           .append(follower.originalLocal);
@@ -780,11 +747,7 @@ export function playMotion(
           for (const follower of view.followers) {
             if (follower.active) restoreFollower(follower);
           }
-          view.followers = collectFollowers(
-            view.rig,
-            binding.parent,
-            binding.layers,
-          );
+          view.followers = collectFollowers(view.rig);
           view.subjectBones = subjectBoneIds(motion, view.rig.target);
           continue;
         }

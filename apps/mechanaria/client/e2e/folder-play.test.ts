@@ -522,16 +522,17 @@ for (const start of [
         await drawLess(page);
         await startRound(page);
         await advanceUntil("620 ms", 1);
-        await page.clock.runFor(650);
+        await page.clock.runFor(1050);
         expect(await hasPlate("feature.png")).toBe(true);
         expect(await hasSecondBackground()).toBe(true);
         await page.setViewportSize(portrait ? wide : tall);
         expect(await hasPlate("turned.png")).toBe(true);
         expect(await hasSecondBackground()).toBe(true);
-        await page.clock.runFor(1850);
+        await page.clock.runFor(1450);
         expect(await hasPlate()).toBe(true);
-        await page.clock.runFor(800);
+        await page.clock.runFor(1300);
         await expect(up).toBeEnabled();
+        await page.clock.runFor(650);
         expect(await hasPlate()).toBe(false);
         expect(await hasSecondBackground()).toBe(false);
         await page.setViewportSize(start);
@@ -546,6 +547,7 @@ for (const start of [
 
         await startRound(page);
         await advanceUntil("620 ms", 2);
+        await page.clock.runFor(320);
         expect(await hasPlate()).toBe(true);
         await expect(spin).toBeEnabled();
         await page.keyboard.press("Space");
@@ -555,6 +557,7 @@ for (const start of [
 
         await startRound(page);
         await advanceUntil("620 ms", 3);
+        await page.clock.runFor(320);
         expect(await hasPlate()).toBe(true);
         const resumed = session(page);
         await page.reload();
@@ -565,6 +568,7 @@ for (const start of [
 
         await startRound(page);
         await advanceUntil("620 ms", 1);
+        await page.clock.runFor(320);
         expect(await hasPlate()).toBe(true);
         await page.evaluate(() => {
           const jump = Reflect.get(window, "jumpInRound") as (

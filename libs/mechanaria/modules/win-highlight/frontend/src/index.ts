@@ -12,6 +12,9 @@ import descriptor from "./descriptor.json" with { type: "json" };
 import { mergedOpenings } from "./openings.ts";
 export { mergedOpenings };
 
+/** Default gold color for win boxes when a game does not name one. */
+export const defaultBoxColor = descriptor.settings.color.default;
+
 /** A reel and a row, both from 0. */
 type Position = readonly [reel: number, row: number];
 
@@ -71,7 +74,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
   const bigLimit = settings["bigLimit"] as number;
   const configuredStrength = settings["strength"] as number;
   const kind = (settings["kind"] as BoxKind | undefined) ?? "gilded";
-  const color = (settings["color"] as string | undefined) ?? "#ffe9b0";
+  const color = (settings["color"] as string | undefined) ?? defaultBoxColor;
 
   const timer = context.system(clock);
   const sound = context.system(audio).sound(references["sound"]);

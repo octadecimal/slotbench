@@ -307,6 +307,27 @@ export function createStageMotion(
       }
       return ids;
     };
+    // Pieces moved by any clip of this scene and their followers switch looks at once
+    // rather than easing softly, so the motion player always records their target rest place.
+    const instantLookIds = new Set<string>();
+    const addSubtree = (id: string) => {
+      if (instantLookIds.has(id)) return;
+      instantLookIds.add(id);
+      const el = elementsById.get(id);
+      if (el && "children" in el) {
+        for (const childId of el.children) addSubtree(childId);
+      }
+      for (const followerId of followersOf(id)) addSubtree(followerId);
+    };
+    for (const clip of motion.clips) {
+      if (clip.kind === "movement" && clip.target.kind === "element") {
+        addSubtree(clip.target.id);
+      }
+    }
+    for (const rig of motion.rigs) {
+      if (rig.target.kind === "element") addSubtree(rig.target.id);
+    }
+    built.setInstantLookIds(instantLookIds);
     const restGroups: RestGroup[] = [];
     const boundRigs = new Map<string, BoundRig>();
     const suppressed = new Set<string>();

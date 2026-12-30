@@ -22,8 +22,6 @@ import { useReducedMotion } from "../preferences/motion";
 import { toggleStageSoundCategory, usePreference } from "../preferences/store";
 import {
   baseWager,
-  composedMathTag,
-  readCanonicalComposedWagerMode,
   wagerModeCost,
   type WagerMode,
 } from "../round-contract/composed";
@@ -36,9 +34,9 @@ import { inkOn, themeKitStage } from "../model/theme-kit";
 import type { VisualThemeKit } from "../model/theme-kit";
 import "../stage-kit/theme-kit.css";
 import {
-  activeWagerMicros,
   activeWagerMode,
   enabledWagerModes,
+  extractSnapshotWagerMode,
   formatWagerModeName,
   type DraftAnteBetMode,
   type DraftBuyBonusMode,
@@ -91,25 +89,6 @@ import "./playtest.css";
 const autoBatchSize = 10;
 const lockedRunTooltip =
   "Retained pool runs are bound to their recorded wager mode. Switch to Natural to toggle Ante Bet or Buy Bonus.";
-
-function extractSnapshotWagerMode(data: unknown): WagerMode | undefined {
-  if (typeof data !== "object" || data === null || Array.isArray(data)) {
-    return undefined;
-  }
-  const snapshot = (data as Record<string, unknown>).snapshot;
-  let tuple: unknown = snapshot;
-  if (Array.isArray(tuple) && tuple[0] === "emotiona-maximum-return-math") {
-    tuple = tuple[1];
-  }
-  if (!Array.isArray(tuple) || tuple[0] !== composedMathTag) {
-    return undefined;
-  }
-  try {
-    return readCanonicalComposedWagerMode(snapshot);
-  } catch {
-    return undefined;
-  }
-}
 
 export interface PlaytestSessionSnapshot {
   readonly source: PlaytestSource;
@@ -363,7 +342,13 @@ export function PlaytestView({
         if (controller.signal.aborted) return;
         const mode =
           artifact.digest === selectedRun.inputDigest
-            ? extractSnapshotWagerMode(artifact.data)
+            ? (() => {
+                try {
+                  return extractSnapshotWagerMode(artifact.data);
+                } catch {
+                  return undefined;
+                }
+              })()
             : undefined;
         setRunWagerCache({ key: runWagerKey, mode });
       })
@@ -387,7 +372,9 @@ export function PlaytestView({
 
   const naturalRefWagerMicros =
     activeSource === "natural-draft"
-      ? activeWagerMicros(draftValue)
+      ? effectiveAnteActive && anteMode
+        ? BigInt(anteMode.cost)
+        : baseWager
       : lockedRunWagerMicros;
   const naturalRefWagerReady =
     activeSource === "natural-draft" ||
@@ -938,7 +925,8 @@ export function PlaytestView({
           if (!canAnimate()) break;
           const entryBanner = step.featureEntryBanner;
           if (entryBanner) {
-            if (audioEnabledRef.current) playFeatureEntryChime();
+            if (audioEnabledRef.current && round.payout > roundCost)
+              playFeatureEntryChime();
             const gridKey = gridKeyRef.current;
             showFrame((fmt) => {
               const banner =
@@ -1054,14 +1042,15 @@ export function PlaytestView({
             });
             if (audioEnabledRef.current) {
               if (beat.cue) beat.cue(motionAudio.signal);
-              else if (step.isWin) playFeatureStepChime();
+              else if (step.isWin && round.payout > roundCost)
+                playFeatureStepChime();
             }
             await waitDelay(beat.waitMs);
           }
         }
       } else if (
         audioEnabledRef.current &&
-        round.payout > 0n &&
+        round.payout > roundCost &&
         !skipRequestedRef.current
       ) {
         if (choreography.hasAnyFeature) {
@@ -1326,6 +1315,26 @@ export function PlaytestView({
     (activeSource === "final" && !sourceResolution.finalAvailable) ||
     (activeSource === "natural" && !sourceResolution.showFrozenNatural);
 
+  const sessionDraft = useMemo(() => {
+    if (activeSource === "natural-draft") {
+      const modeId =
+        effectiveAnteActive && anteMode ? anteMode.id : linesMode.id;
+      return draftValue.activeWagerModeId === modeId
+        ? draftValue
+        : { ...draftValue, activeWagerModeId: modeId };
+    }
+    const modeId = lockedRunWagerMode ? lockedRunWagerMode.id : linesMode.id;
+    return draftValue.activeWagerModeId === modeId
+      ? draftValue
+      : { ...draftValue, activeWagerModeId: modeId };
+  }, [
+    activeSource,
+    anteMode,
+    draftValue,
+    effectiveAnteActive,
+    lockedRunWagerMode,
+  ]);
+
   const sessionSnapshot: PlaytestSessionSnapshot = useMemo(
     () => ({
       source: activeSource,
@@ -1336,7 +1345,7 @@ export function PlaytestView({
       history,
       selectedRun,
       runReport,
-      draft: draftValue,
+      draft: sessionDraft,
       spinning,
       onChangeStartBankroll: handleChangeStartBankroll,
       onResetSession: () => resetSession(),
@@ -1344,7 +1353,7 @@ export function PlaytestView({
     [
       activeSource,
       balanceMicros,
-      draftValue,
+      sessionDraft,
       handleChangeStartBankroll,
       history,
       resetSession,
