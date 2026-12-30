@@ -66,8 +66,14 @@ export function createInput({
     button.textContent = area.name;
     button.hidden = area.name === "";
     // One that is `disabled` would lose the focus at every spin.
-    button.ariaDisabled = String(!area.on);
+    button.ariaDisabled = String(userInputBlocked || !area.on);
   });
+
+  const syncButtons = () => {
+    for (const [area, button] of buttons) {
+      button.ariaDisabled = String(userInputBlocked || !area.on);
+    }
+  };
 
   let press: { readonly area: PressArea; readonly pointer: number } | undefined;
   const end = (counts: boolean) => {
@@ -166,6 +172,7 @@ export function createInput({
     setUserInputBlocked(blocked: boolean) {
       userInputBlocked = blocked;
       if (blocked) end(false);
+      syncButtons();
     },
     triggerSpin() {
       announce("spinPressed");

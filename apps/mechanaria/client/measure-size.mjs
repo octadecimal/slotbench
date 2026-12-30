@@ -44,6 +44,15 @@ async function measure(files) {
 const base = await measure(baseFiles);
 const motion = await measure(motionFiles);
 const pageParts = await measure(pagePartFiles);
+const indexHtml = await readFile(join(dist, "index.html"), "utf8");
+const firstJsNames = [
+  ...new Set(
+    [...indexHtml.matchAll(/(?:src|href)="\.\/assets\/([^"]+\.js)"/g)].map(
+      (match) => match[1],
+    ),
+  ),
+].sort();
+const firstJs = await measure(firstJsNames);
 const commit = execFileSync("git", ["rev-parse", "HEAD"], {
   cwd: resolve(root, "../../.."),
   encoding: "utf8",
@@ -51,6 +60,11 @@ const commit = execFileSync("git", ["rev-parse", "HEAD"], {
 
 const report = {
   commit,
+  firstJs: {
+    raw: firstJs.raw,
+    gzip: firstJs.gzip,
+    files: firstJs.files,
+  },
   base: {
     raw: base.raw,
     gzip: base.gzip,
@@ -74,5 +88,5 @@ const report = {
 
 await writeFile(outputFile, JSON.stringify(report, null, 2) + "\n");
 console.log(
-  `Wrote client-size.json (commit ${commit.slice(0, 8)}): base ${base.gzip} B gzip (${base.raw} B raw), motion player +${motion.gzip} B gzip, page parts +${pageParts.gzip} B gzip, total ${report.total.gzip} B gzip.`,
+  `Wrote client-size.json (commit ${commit.slice(0, 8)}): firstJs ${firstJs.gzip} B gzip (${firstJs.raw} B raw), base ${base.gzip} B gzip (${base.raw} B raw), motion player +${motion.gzip} B gzip, page parts +${pageParts.gzip} B gzip, total ${report.total.gzip} B gzip.`,
 );

@@ -5,9 +5,9 @@ export const BORDERS_CSS = `
 html.ds-has-borders{background:#0b0f14}
 body.game.ds-has-borders{background:transparent;position:relative;z-index:0}
 #ds-bg{position:fixed;inset:0;width:100%;height:100%;z-index:-1;pointer-events:none;overflow:hidden;background:#0b0f14}
-.ds-bg-layer{position:absolute;inset:0;width:100%;height:100%;display:block;object-fit:fill;opacity:0;z-index:1;transition:opacity 600ms ease-in-out}
-.ds-bg-layer[data-look="normal"]{opacity:1;z-index:0;transition:none}
-.ds-bg-layer.ds-bg-active{opacity:1}
+.ds-bg-layer{position:absolute;inset:0;width:100%;height:100%;display:block;object-fit:fill;opacity:0;visibility:hidden;z-index:1;transition:opacity 600ms ease-in-out,visibility 0s linear 600ms}
+.ds-bg-layer[data-look="normal"]{opacity:1;visibility:visible;z-index:0;transition:none}
+.ds-bg-layer.ds-bg-active{opacity:1;visibility:visible;transition:opacity 600ms ease-in-out,visibility 0s}
 @media (prefers-reduced-motion:reduce){.ds-bg-layer{transition:none}}
 `;
 

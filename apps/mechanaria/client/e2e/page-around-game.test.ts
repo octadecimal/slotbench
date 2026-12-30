@@ -220,6 +220,7 @@ test.describe("page around a game", () => {
     );
     await page.goto(url);
     await expect(page.locator(".sl.sl-failed")).toBeVisible();
+    await expect(page.getByRole("alert")).toHaveCount(1);
     await expect(page.locator(".sl-oops p")).toHaveText(
       "The game didn't load.",
     );
@@ -547,6 +548,16 @@ test.describe("page around a game", () => {
         injectedBold: document.querySelectorAll("#ds-info-pop b").length,
       })),
     ).toEqual({ xss: undefined, injectedImgs: 0, injectedBold: 0 });
+
+    // With page.json loading: false, a missing required image shows exactly one alert (never two).
+    await page.route("**/images/pictures/portrait-background.png", (route) =>
+      route.fulfill({ status: 404, body: "missing" }),
+    );
+    await page.goto(url);
+    await expect(page.getByRole("alert")).toHaveCount(1);
+    await expect(page.getByRole("alert")).toContainText(
+      "portrait-background.png",
+    );
   });
 
   test("a game without page.json loads no page parts and keeps zero console or HTTP errors", async ({
@@ -562,6 +573,12 @@ test.describe("page around a game", () => {
       await page.goto(url);
       await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled();
 
+      // A game without page.json must not get viewport-fit=cover.
+      const viewportMeta = await page
+        .locator('meta[name="viewport"]')
+        .getAttribute("content");
+      expect(viewportMeta).toBe("width=device-width, initial-scale=1");
+
       expect(
         await page
           .locator(
@@ -571,7 +588,7 @@ test.describe("page around a game", () => {
       ).toBe(0);
       expect(
         requestedUrls.filter((u) =>
-          /page\.json|page-loading|page-borders|page-chrome|page-rounds|standalone-/.test(
+          /page\.json|page-host|page-loading|page-borders|page-chrome|page-rounds|standalone-/.test(
             u,
           ),
         ),
@@ -592,16 +609,25 @@ test.describe("page around a game", () => {
       let loseExt: WEBGL_lose_context | null = null;
       let lostOnce = false;
       let restoredListeners = 0;
-      const origGetContext = HTMLCanvasElement.prototype.getContext;
+      const getContextDesc = Object.getOwnPropertyDescriptor(
+        HTMLCanvasElement.prototype,
+        "getContext",
+      );
+      const origGetContext =
+        typeof getContextDesc?.value === "function"
+          ? (getContextDesc.value as (
+              this: HTMLCanvasElement,
+              ...args: unknown[]
+            ) => RenderingContext | null)
+          : undefined;
       HTMLCanvasElement.prototype.getContext = function (
         this: HTMLCanvasElement,
         contextId: string,
         ...args: unknown[]
       ) {
-        const ctx = origGetContext.apply(
-          this,
-          [contextId, ...args] as Parameters<typeof origGetContext>,
-        );
+        const ctx = origGetContext
+          ? origGetContext.apply(this, [contextId, ...args])
+          : null;
         if (
           this.isConnected &&
           !loseExt &&
@@ -617,14 +643,26 @@ test.describe("page around a game", () => {
         return ctx;
       } as typeof HTMLCanvasElement.prototype.getContext;
 
-      const origAdd = HTMLCanvasElement.prototype.addEventListener;
+      const addDesc = Object.getOwnPropertyDescriptor(
+        EventTarget.prototype,
+        "addEventListener",
+      );
+      const origAdd =
+        typeof addDesc?.value === "function"
+          ? (addDesc.value as (
+              this: EventTarget,
+              type: string,
+              listener: EventListenerOrEventListenerObject | null,
+              options?: boolean | AddEventListenerOptions,
+            ) => void)
+          : undefined;
       HTMLCanvasElement.prototype.addEventListener = function (
         this: HTMLCanvasElement,
         type: string,
         listener: EventListenerOrEventListenerObject,
         options?: boolean | AddEventListenerOptions,
       ) {
-        origAdd.call(this, type, listener, options);
+        origAdd?.call(this, type, listener, options);
         if (this.isConnected && type === "webglcontextrestored") {
           restoredListeners += 1;
           // Lose the context right after the stage attaches its restore listener, before first draw.
@@ -675,9 +713,11 @@ test.describe("page around a game", () => {
     const url = await startClient(sampleWithPage, "s6-page");
     await page.setViewportSize({ width: 1280, height: 720 });
     await page.goto(url);
-    await expect(page.locator(".sl")).toHaveCount(0, { timeout: 10_000 });
+    await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled({
+      timeout: 10_000,
+    });
+    await expect(page.locator(".sl")).toHaveCount(0);
     await expect(page.locator("#ds-bg")).toBeVisible();
-    await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled();
 
     const countChangedPixels = async (a: Buffer, b: Buffer) => {
       const ra = await sharp(a).ensureAlpha().raw().toBuffer();
@@ -759,7 +799,19 @@ test.describe("page around a game", () => {
         set: () => {},
       });
       let count = 0;
-      const origToBlob = HTMLCanvasElement.prototype.toBlob;
+      const toBlobDesc = Object.getOwnPropertyDescriptor(
+        HTMLCanvasElement.prototype,
+        "toBlob",
+      );
+      const origToBlob =
+        typeof toBlobDesc?.value === "function"
+          ? (toBlobDesc.value as (
+              this: HTMLCanvasElement,
+              cb: BlobCallback,
+              type?: string,
+              quality?: number,
+            ) => void)
+          : undefined;
       HTMLCanvasElement.prototype.toBlob = function (
         this: HTMLCanvasElement,
         cb: BlobCallback,
@@ -771,7 +823,7 @@ test.describe("page around a game", () => {
         if (delay > 0) {
           window.__delayNextToBlobMs = 0;
           window.__delayedToBlobSettled = false;
-          origToBlob.call(
+          origToBlob?.call(
             this,
             (blob) => {
               setTimeout(() => {
@@ -786,7 +838,7 @@ test.describe("page around a game", () => {
           );
           return;
         }
-        origToBlob.call(this, cb, type, quality);
+        origToBlob?.call(this, cb, type, quality);
       };
       window.__borderToBlobCount = () => count;
       window.__resetBorderToBlobCount = () => {
@@ -795,8 +847,10 @@ test.describe("page around a game", () => {
     });
 
     await page.goto(url);
-    await expect(page.locator(".sl")).toHaveCount(0, { timeout: 10_000 });
-    await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled();
+    await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled({
+      timeout: 10_000,
+    });
+    await expect(page.locator(".sl")).toHaveCount(0);
     await exposeGame(page);
 
     // 1. Measure blur and darkness on the baked border vs the scene's own raw background.
@@ -838,7 +892,8 @@ test.describe("page around a game", () => {
           const l = lum(x, y);
           lumSum += l;
           if (x + 1 < w && y + 1 < h) {
-            edgeSum += Math.abs(l - lum(x + 1, y)) + Math.abs(l - lum(x, y + 1));
+            edgeSum +=
+              Math.abs(l - lum(x + 1, y)) + Math.abs(l - lum(x, y + 1));
             edgeCount += 1;
           }
         }

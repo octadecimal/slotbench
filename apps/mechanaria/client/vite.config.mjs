@@ -62,7 +62,7 @@ export async function clientConfig({
                 name: "engine",
                 test(id) {
                   if (
-                    /[\\/]libs[\\/](shared[\\/]motion|mechanaria[\\/]engine[\\/](frontend[\\/]src[\\/](motion[\\/]|systems[\\/]stage[\\/](motion|yardstick))|core[\\/]src[\\/](systems[\\/]frontend[\\/]stage[\\/]clips[\\/]|wire[\\/](weighted-draw|standalone|check-plan)\.ts)))/.test(
+                    /[\\/]libs[\\/](shared[\\/]motion|mechanaria[\\/]engine[\\/](frontend[\\/]src[\\/](motion[\\/]|systems[\\/]stage[\\/](motion|yardstick))|core[\\/]src[\\/](document[\\/]page\.ts|systems[\\/]frontend[\\/]stage[\\/]clips[\\/]|wire[\\/](weighted-draw|standalone|check-plan)\.ts)))/.test(
                       id,
                     )
                   ) {

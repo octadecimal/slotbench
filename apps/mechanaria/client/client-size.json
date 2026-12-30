@@ -1,33 +1,59 @@
 {
-  "commit": "545cee04d28ae836548f8f67c5becf4fce9acdae",
-  "base": {
-    "raw": 860004,
-    "gzip": 265281,
+  "commit": "e5fc8b017f1ccb175f41257568d496c56c8673f8",
+  "firstJs": {
+    "raw": 837452,
+    "gzip": 255458,
     "files": [
       {
-        "file": "browserAll-DeQBZ1Oz.js",
+        "file": "engine-BigSDOLk.js",
+        "raw": 825734,
+        "gzip": 249972
+      },
+      {
+        "file": "index-DoQtgwsi.js",
+        "raw": 7443,
+        "gzip": 3358
+      },
+      {
+        "file": "rolldown-runtime-BLXQ4ufn.js",
+        "raw": 779,
+        "gzip": 448
+      },
+      {
+        "file": "start-systems-BWQipsSZ.js",
+        "raw": 3496,
+        "gzip": 1680
+      }
+    ]
+  },
+  "base": {
+    "raw": 854445,
+    "gzip": 263360,
+    "files": [
+      {
+        "file": "browserAll-C88EMpdy.js",
         "raw": 29,
         "gzip": 49
       },
       {
-        "file": "check-overlay-ZXIle5o_.js",
+        "file": "check-overlay-GhRLYcKi.js",
         "raw": 4321,
         "gzip": 1970
       },
       {
-        "file": "engine-Gzxn5vUm.js",
-        "raw": 828124,
-        "gzip": 250745
+        "file": "engine-BigSDOLk.js",
+        "raw": 825734,
+        "gzip": 249972
       },
       {
-        "file": "fps-overlay-BQBJCiHj.js",
+        "file": "fps-overlay-DuEiNtiq.js",
         "raw": 1858,
-        "gzip": 1053
+        "gzip": 1054
       },
       {
-        "file": "index-DbJdWPAJ.js",
-        "raw": 10544,
-        "gzip": 4475
+        "file": "index-DoQtgwsi.js",
+        "raw": 7443,
+        "gzip": 3358
       },
       {
         "file": "rolldown-runtime-BLXQ4ufn.js",
@@ -45,9 +71,9 @@
         "gzip": 1379
       },
       {
-        "file": "start-systems-BfFHOYE5.js",
-        "raw": 3564,
-        "gzip": 1712
+        "file": "start-systems-BWQipsSZ.js",
+        "raw": 3496,
+        "gzip": 1680
       },
       {
         "file": "start-systems-C9FHvadi.css",
@@ -55,71 +81,76 @@
         "gzip": 1374
       },
       {
-        "file": "webworkerAll-DeQBZ1Oz.js",
+        "file": "webworkerAll-C88EMpdy.js",
         "raw": 29,
         "gzip": 49
       },
       {
-        "file": "yardstick-page-BrrC6ej7.js",
+        "file": "yardstick-page-Sd_1_i0h.js",
         "raw": 1853,
         "gzip": 1007
       }
     ]
   },
   "motionPlayer": {
-    "raw": 75498,
-    "gzip": 26318,
+    "raw": 75499,
+    "gzip": 26315,
     "files": [
       {
-        "file": "motion-BMQpvesX.js",
-        "raw": 22066,
-        "gzip": 7298
+        "file": "motion-CWJKt4-8.js",
+        "raw": 22067,
+        "gzip": 7296
       },
       {
-        "file": "motion-BO7yptmr.js",
+        "file": "motion-Ymgppf4z.js",
         "raw": 53348,
-        "gzip": 18933
+        "gzip": 18931
       },
       {
-        "file": "motion-BaMm4u0Q.js",
+        "file": "motion-nlt3PI9v.js",
         "raw": 84,
-        "gzip": 87
+        "gzip": 88
       }
     ]
   },
   "pageParts": {
-    "raw": 45620,
-    "gzip": 18313,
+    "raw": 59650,
+    "gzip": 24026,
     "files": [
       {
-        "file": "page-borders-BX1G0roq.js",
-        "raw": 4151,
-        "gzip": 1916
+        "file": "page-borders-DS9ukeUW.js",
+        "raw": 6353,
+        "gzip": 2751
       },
       {
-        "file": "page-chrome-DGdACe-p.js",
-        "raw": 9302,
-        "gzip": 3223
+        "file": "page-chrome-CXAPXN2M.js",
+        "raw": 9369,
+        "gzip": 3247
       },
       {
-        "file": "page-loading-DNUplWGf.js",
-        "raw": 18277,
-        "gzip": 7664
+        "file": "page-host-DrqNyp3L.js",
+        "raw": 9879,
+        "gzip": 4171
       },
       {
-        "file": "page-rounds-CB20ljob.js",
-        "raw": 7352,
-        "gzip": 2918
+        "file": "page-loading-UMqUbv_-.js",
+        "raw": 18452,
+        "gzip": 7758
       },
       {
-        "file": "standalone-network-DStoA2VT.js",
-        "raw": 6538,
-        "gzip": 2592
+        "file": "page-rounds-CSNoaY8L.js",
+        "raw": 8279,
+        "gzip": 3215
+      },
+      {
+        "file": "standalone-network-vfgWW2gf.js",
+        "raw": 7318,
+        "gzip": 2884
       }
     ]
   },
   "total": {
-    "raw": 981122,
-    "gzip": 309912
+    "raw": 989594,
+    "gzip": 313701
   }
 }

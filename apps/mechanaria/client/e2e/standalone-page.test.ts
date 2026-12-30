@@ -194,13 +194,21 @@ test.describe("standalone page without a server", () => {
       expect(code).not.toContain("verifyArchive");
     }
 
-    // Standalone index.html carries noindex by default.
+    // Standalone index.html carries noindex and viewport-fit=cover (Sample Six enables page parts).
     const standaloneHtml = await readFile(
       join(standaloneOut, "index.html"),
       "utf8",
     );
     expect(standaloneHtml).toContain('<meta name="robots" content="noindex">');
     expect(standaloneHtml).toContain('name="mechanaria-standalone"');
+    expect(standaloneHtml).toContain("viewport-fit=cover");
+
+    // Pocket Lines (no page.json) built index.html must NOT carry viewport-fit=cover.
+    const pocketHtml = await readFile(
+      join(clientRoot, "dist/index.html"),
+      "utf8",
+    );
+    expect(pocketHtml).not.toContain("viewport-fit=cover");
 
     // Server build: holds no standalone.json, no pool rounds, no .tar, no noindex.
     expect(serverFiles).not.toContain("game/standalone.json");
@@ -327,9 +335,11 @@ test.describe("standalone page without a server", () => {
     try {
       await page.clock.install();
       await page.goto(staticServer.url);
-      await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled();
+      await expect(page.locator(".sl")).toBeVisible();
+      await expect(page.getByRole("button", { name: "Spin" })).toBeDisabled();
       await page.clock.runFor(4000);
       await expect(page.locator(".sl")).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled();
 
       // Switch the browser offline and play 50 rounds with zero network requests and zero errors.
       await ctx.setOffline(true);
@@ -367,9 +377,11 @@ test.describe("standalone page without a server", () => {
       // Re-enable static file serving (still NO API server) and reload: balance and last round stay.
       await ctx.setOffline(false);
       await page.reload();
-      await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled();
+      await expect(page.locator(".sl")).toBeVisible();
+      await expect(page.getByRole("button", { name: "Spin" })).toBeDisabled();
       await page.clock.runFor(4000);
       await expect(page.locator(".sl")).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled();
 
       const afterReload = await page.evaluate(() => {
         const key = Object.keys(sessionStorage).find((k) =>
@@ -388,8 +400,11 @@ test.describe("standalone page without a server", () => {
         }
       });
       await page.reload();
-      await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled();
+      await expect(page.locator(".sl")).toBeVisible();
+      await expect(page.getByRole("button", { name: "Spin" })).toBeDisabled();
       await page.clock.runFor(4000);
+      await expect(page.locator(".sl")).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled();
       const recovered = await page.evaluate(() => {
         const key = Object.keys(sessionStorage).find((k) =>
           k.startsWith("mechanaria:standalone:"),
@@ -433,6 +448,12 @@ test.describe("standalone page without a server", () => {
         }
         await expect(box).toBeVisible();
         await expect(box).toContainText("Play the game");
+        // Recorded-round buttons stay mounted and disabled during ?check so all page parts are active.
+        const roundBtns = page.locator("#ds-rounds .ds-round-btn");
+        expect(await roundBtns.count()).toBeGreaterThan(0);
+        for (let b = 0; b < (await roundBtns.count()); b += 1) {
+          await expect(roundBtns.nth(b)).toBeDisabled();
+        }
         const text = (await box.textContent()) ?? "";
         expect(text).toContain("spin:");
         expect(text).toContain("big-win:");
@@ -459,8 +480,10 @@ test.describe("standalone page without a server", () => {
     const watcher = watchErrors(page);
     try {
       await page.goto(staticServer.url);
-      await expect(page.locator(".sl")).toHaveCount(0, { timeout: 10_000 });
-      await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled();
+      await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled({
+        timeout: 10_000,
+      });
+      await expect(page.locator(".sl")).toHaveCount(0);
 
       const roundsBar = page.locator("#ds-rounds");
       await expect(roundsBar).toBeVisible();
@@ -803,6 +826,11 @@ test.describe("standalone page without a server", () => {
     try {
       const cases = [
         {
+          name: "page-host",
+          pattern: "**/page-host*.js",
+          fallbackAlert: true,
+        },
+        {
           name: "page-loading",
           pattern: "**/page-loading*.js",
           fallbackAlert: true,
@@ -1044,7 +1072,9 @@ test.describe("standalone page without a server", () => {
       };
 
       await page.goto(staticServer.url);
-      await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled();
+      await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled({
+        timeout: 10_000,
+      });
       // Even with no `info` in page.json, info button & window must exist for recorded rounds.
       await expect(page.locator("#ds-info-btn")).toBeVisible();
 
@@ -1102,60 +1132,62 @@ test.describe("standalone page without a server", () => {
         );
 
         const boxes = gameBoxesAt(vp.width, vp.height);
-        const result = await page.evaluate(
-          ({ insets, gameBoxes }) => {
-            const bar = document.querySelector<HTMLElement>("#ds-rounds")!;
-            const inInfo = Boolean(bar.closest("#ds-info-pop"));
-            if (inInfo) {
-              return { inInfo: true, outOfSafe: [] as string[], overlaps: [] as string[] };
-            }
-            const vw = window.innerWidth;
-            const vh = window.innerHeight;
-            const r = bar.getBoundingClientRect();
-            const outOfSafe: string[] = [];
-            if (r.top < insets.top - 1) outOfSafe.push(`top ${r.top}`);
-            if (r.left < insets.left - 1) outOfSafe.push(`left ${r.left}`);
-            if (r.right > vw - insets.right + 1)
-              outOfSafe.push(`right ${r.right}`);
-            if (r.bottom > vh - insets.bottom + 1)
-              outOfSafe.push(`bottom ${r.bottom}`);
-            const blocked = [...gameBoxes];
-            for (const sel of ["#ds-fs", "#ds-info-btn", ".sb-credit"]) {
-              const el = document.querySelector<HTMLElement>(sel);
-              if (!el) continue;
-              const cr = el.getBoundingClientRect();
-              blocked.push({
-                id: sel,
-                left: cr.left,
-                top: cr.top,
-                right: cr.right,
-                bottom: cr.bottom,
-              });
-            }
-            const overlaps: string[] = [];
-            for (const g of blocked) {
-              if (
-                r.left < g.right &&
-                r.right > g.left &&
-                r.top < g.bottom &&
-                r.bottom > g.top
-              ) {
-                overlaps.push(g.id);
-              }
-            }
-            return { inInfo: false, outOfSafe, overlaps };
-          },
-          { insets: vp.insets, gameBoxes: boxes },
-        );
-
-        expect(
-          result.outOfSafe,
-          `${vp.label}: outside safe area`,
-        ).toEqual([]);
-        expect(
-          result.overlaps,
-          `${vp.label}: overlaps game or chrome`,
-        ).toEqual([]);
+        await expect
+          .poll(
+            () =>
+              page.evaluate(
+                ({ insets, gameBoxes }) => {
+                  const bar =
+                    document.querySelector<HTMLElement>("#ds-rounds")!;
+                  const inInfo = Boolean(bar.closest("#ds-info-pop"));
+                  if (inInfo) {
+                    return {
+                      outOfSafe: [] as string[],
+                      overlaps: [] as string[],
+                    };
+                  }
+                  const vw = window.innerWidth;
+                  const vh = window.innerHeight;
+                  const r = bar.getBoundingClientRect();
+                  const outOfSafe: string[] = [];
+                  if (r.top < insets.top - 1) outOfSafe.push(`top ${r.top}`);
+                  if (r.left < insets.left - 1)
+                    outOfSafe.push(`left ${r.left}`);
+                  if (r.right > vw - insets.right + 1)
+                    outOfSafe.push(`right ${r.right}`);
+                  if (r.bottom > vh - insets.bottom + 1)
+                    outOfSafe.push(`bottom ${r.bottom}`);
+                  const blocked = [...gameBoxes];
+                  for (const sel of ["#ds-fs", "#ds-info-btn", ".sb-credit"]) {
+                    const el = document.querySelector<HTMLElement>(sel);
+                    if (!el) continue;
+                    const cr = el.getBoundingClientRect();
+                    blocked.push({
+                      id: sel,
+                      left: cr.left,
+                      top: cr.top,
+                      right: cr.right,
+                      bottom: cr.bottom,
+                    });
+                  }
+                  const overlaps: string[] = [];
+                  for (const g of blocked) {
+                    if (
+                      r.left < g.right &&
+                      r.right > g.left &&
+                      r.top < g.bottom &&
+                      r.bottom > g.top
+                    ) {
+                      overlaps.push(g.id);
+                    }
+                  }
+                  return { outOfSafe, overlaps };
+                },
+                { insets: vp.insets, gameBoxes: boxes },
+              ),
+            { message: `${vp.label}: must fit safe area with no overlaps` },
+          )
+          .toEqual({ outOfSafe: [], overlaps: [] });
       }
 
       // On smallest phone size (320x568 with 5 buttons), buttons live in #ds-info-pop.

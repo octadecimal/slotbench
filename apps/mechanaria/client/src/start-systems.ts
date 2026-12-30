@@ -28,10 +28,10 @@ interface Given {
   readonly onStage?: readonly string[];
   /** Optional loading progress callback (0 to 1). */
   readonly onProgress?: (value: number) => void;
+  /** Whether `startSystems` itself renders failure text on error (default true). */
+  readonly handleFailure?: boolean;
   /** Called after the stage renders a frame. */
   readonly afterDraw?: () => void;
-  /** When true, a page loading screen handles progress and failure UI. */
-  readonly hasLoader?: boolean;
 }
 
 /** Tells the player why there is no game. */
@@ -58,13 +58,13 @@ export async function startSystems(
     plays = {},
     onStage = [scene.id],
     onProgress,
+    handleFailure = true,
     afterDraw,
-    hasLoader = false,
   }: Given = {},
 ) {
   const canvas = page.querySelector("canvas");
   const progress = page.querySelector("progress");
-  if (!canvas || (!hasLoader && !progress)) {
+  if (!canvas || (!onProgress && !progress)) {
     throw new Error("The page has no canvas.");
   }
   for (const warning of scene.warnings ?? []) console.warn(warning.message);
@@ -73,9 +73,9 @@ export async function startSystems(
     optionalImages: animationOnlyImages(scene),
   });
   const stopShowing = clock.system.eachFrame(() => {
-    const assetProgress = assets.running.read("progress") as number;
-    if (progress) progress.value = assetProgress;
-    onProgress?.(0.1 + assetProgress * 0.45);
+    const p = assets.running.read("progress") as number;
+    if (progress) progress.value = p;
+    onProgress?.(0.1 + p * 0.45);
   });
   try {
     await assets.load();
@@ -95,9 +95,8 @@ export async function startSystems(
       ...(idle.size > 0 && { idle }),
       ...(afterDraw && { afterDraw }),
       ...(onProgress && {
-        onProgress: (done, total) => {
-          onProgress(0.55 + (total > 0 ? done / total : 1) * 0.35);
-        },
+        onProgress: (done, total) =>
+          onProgress(0.55 + (total > 0 ? done / total : 1) * 0.35),
       }),
       ...(pageConfig?.maxFrameRate !== undefined && {
         maxFrameRate: pageConfig.maxFrameRate,
@@ -119,7 +118,7 @@ export async function startSystems(
     const input = createInput({ canvas, stage });
     return { stage, assets, audio, clock, input };
   } catch (error) {
-    if (!hasLoader) showFailure(page, error);
+    if (handleFailure) showFailure(page, error);
     throw error;
   } finally {
     stopShowing();

@@ -34,11 +34,13 @@ export interface PageRoundsOptions {
   readonly infoDialog?: HTMLDivElement;
   readonly closeInfoDialog?: () => void;
   readonly disabled?: boolean;
+  readonly blocked?: boolean;
   readonly initiallyHidden?: boolean;
 }
 
 export interface PageRounds {
   readonly show: () => void;
+  readonly setBlocked: (blocked: boolean) => void;
   readonly layout: () => void;
   /** Called after the stage draws; re-lays out only if viewport or canvas size changed. */
   readonly onStageDraw: () => void;
@@ -135,6 +137,7 @@ export function startPageRounds({
   infoDialog,
   closeInfoDialog,
   disabled = false,
+  blocked = false,
   initiallyHidden = false,
 }: PageRoundsOptions): PageRounds {
   injectRoundsStyle(page);
@@ -154,6 +157,7 @@ export function startPageRounds({
     readonly round: string;
   }[] = [];
 
+  let isBlocked = blocked;
   let inFlight = false;
   let activeRound: string | undefined;
   let fadeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -177,12 +181,13 @@ export function startPageRounds({
   };
 
   const syncBusy = () => {
-    const busy = disabled || inFlight || model.read("lifecycle") !== "idle";
+    const busy =
+      disabled || isBlocked || inFlight || model.read("lifecycle") !== "idle";
     for (const item of btnElements) {
       item.el.disabled = busy;
       item.el.classList.toggle(
         "ds-round-active",
-        !disabled && busy && activeRound === item.round,
+        !disabled && !isBlocked && busy && activeRound === item.round,
       );
     }
   };
@@ -197,7 +202,14 @@ export function startPageRounds({
       "click",
       (event) => {
         event.stopPropagation();
-        if (disabled || inFlight || model.read("lifecycle") !== "idle") return;
+        if (
+          disabled ||
+          isBlocked ||
+          inFlight ||
+          model.read("lifecycle") !== "idle"
+        ) {
+          return;
+        }
         inFlight = true;
         activeRound = entry.round;
         syncBusy();
@@ -485,12 +497,13 @@ export function startPageRounds({
       1,
       win?.innerHeight || page.documentElement.clientHeight || 1,
     );
+    const insets = readSafeInsets(page);
     const bg = backgroundRef ? stage.corners(backgroundRef) : undefined;
     const bgSig =
       bg?.[0] && bg[2]
         ? `${Math.round(bg[0].x)},${Math.round(bg[0].y)},${Math.round(bg[2].x)},${Math.round(bg[2].y)}`
         : "";
-    return `${vw}x${vh}:${bgSig}`;
+    return `${vw}x${vh}:${insets.top},${insets.right},${insets.bottom},${insets.left}:${bgSig}`;
   };
 
   layout();
@@ -537,6 +550,10 @@ export function startPageRounds({
       bar.classList.remove("ds-rounds-entering");
       layout();
       lastLayoutKey = layoutKey();
+    },
+    setBlocked(next: boolean) {
+      isBlocked = next;
+      syncBusy();
     },
     layout,
     onStageDraw() {

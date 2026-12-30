@@ -331,7 +331,7 @@ export async function gameFiles({ folder, preview, standalone = false }) {
       const out = resolve(server.config.root, server.config.build.outDir);
       mount(server, "/game/", await builtFiles(out), await previewPaths(out));
     },
-    transformIndexHtml(_html, { path }) {
+    transformIndexHtml(html, { path }) {
       if (!opened || path.startsWith("/e2e/")) return;
       const preloaded = [
         ...publicDocs,
@@ -353,49 +353,66 @@ export async function gameFiles({ folder, preview, standalone = false }) {
       }));
       if (!path.endsWith("/workbench.html")) {
         const features = pageFeatures(opened.page);
-        return [
-          ...preload,
-          {
-            tag: "meta",
-            attrs: { name: "mechanaria-game", content: opened.fingerprint },
-            injectTo: "head",
-          },
-          ...(standalone
-            ? [
-                {
-                  tag: "meta",
-                  attrs: {
-                    name: "mechanaria-standalone",
-                    content: "./game/standalone.json",
+        const hasPagePart = Boolean(
+          features.loading ||
+          features.borders ||
+          features.fullscreen ||
+          features.credit ||
+          features.info ||
+          (standalone && features.recordedRounds?.length),
+        );
+        const nextHtml = hasPagePart
+          ? html.replace(
+              'content="width=device-width, initial-scale=1"',
+              'content="width=device-width, initial-scale=1, viewport-fit=cover"',
+            )
+          : html;
+        return {
+          html: nextHtml,
+          tags: [
+            ...preload,
+            {
+              tag: "meta",
+              attrs: { name: "mechanaria-game", content: opened.fingerprint },
+              injectTo: "head",
+            },
+            ...(standalone
+              ? [
+                  {
+                    tag: "meta",
+                    attrs: {
+                      name: "mechanaria-standalone",
+                      content: "./game/standalone.json",
+                    },
+                    injectTo: "head",
                   },
-                  injectTo: "head",
-                },
-                ...(features.noIndex
-                  ? [
-                      {
-                        tag: "meta",
-                        attrs: { name: "robots", content: "noindex" },
-                        injectTo: "head",
-                      },
-                    ]
-                  : []),
-              ]
-            : []),
-          ...(features.loading
-            ? [
-                {
-                  tag: "style",
-                  attrs: {
-                    id: "mechanaria-page-boot",
-                    "data-powered-by": String(features.loading.poweredBy),
+                  ...(features.noIndex
+                    ? [
+                        {
+                          tag: "meta",
+                          attrs: { name: "robots", content: "noindex" },
+                          injectTo: "head",
+                        },
+                      ]
+                    : []),
+                ]
+              : []),
+            ...(features.loading
+              ? [
+                  {
+                    tag: "style",
+                    attrs: {
+                      id: "mechanaria-page-boot",
+                      "data-powered-by": String(features.loading.poweredBy),
+                    },
+                    children:
+                      "body.game>progress{display:none}body.game{background:#0b0f14}",
+                    injectTo: "head",
                   },
-                  children:
-                    "body.game>progress{display:none}body.game{background:#0b0f14}",
-                  injectTo: "head",
-                },
-              ]
-            : []),
-        ];
+                ]
+              : []),
+          ],
+        };
       }
       return [
         ...preload,
