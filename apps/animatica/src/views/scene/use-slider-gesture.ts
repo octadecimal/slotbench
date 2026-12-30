@@ -21,6 +21,7 @@ interface ActiveSliderGesture {
   readonly owner: string;
   readonly sliderId: string;
   readonly mode: "pointer" | "key";
+  readonly startInputValue: string;
   readonly pointerId?: number;
   readonly key?: string;
 }
@@ -120,6 +121,7 @@ export function useSliderGesture(
           owner,
           sliderId,
           mode: "pointer",
+          startInputValue: e.currentTarget.value,
           pointerId: e.pointerId,
         };
       }
@@ -172,6 +174,7 @@ export function useSliderGesture(
           owner,
           sliderId,
           mode: "key",
+          startInputValue: e.currentTarget.value,
           key: e.key,
         };
       }
@@ -215,5 +218,10 @@ export function useSliderGesture(
     }
   };
 
-  return { sliderHandlers, applySliderCommand };
+  const isAtGestureStart = (sliderId: string, inputValue: string): boolean => {
+    const g = gestureRef.current;
+    return Boolean(g && g.sliderId === sliderId && g.startInputValue === inputValue);
+  };
+
+  return { sliderHandlers, applySliderCommand, isAtGestureStart };
 }

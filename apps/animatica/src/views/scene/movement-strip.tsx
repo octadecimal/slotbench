@@ -331,12 +331,24 @@ export function MovementStrip() {
       const nextLoop =
         drag.handle === "a"
           ? {
-              start: clampMovementLoopStartMs(rawMs, curEnd),
+              start:
+                clampMovementLoopStartMs(rawMs, curEnd) ===
+                clampMovementLoopStartMs(drag.startValueMs, curEnd)
+                  ? drag.startValueMs
+                  : clampMovementLoopStartMs(rawMs, curEnd),
               end: curEnd,
             }
           : {
               start: curLoop.start,
-              end: clampMovementLoopEndMs(rawMs, curLoop.start, curFull),
+              end:
+                clampMovementLoopEndMs(rawMs, curLoop.start, curFull) ===
+                clampMovementLoopEndMs(
+                  drag.startValueMs,
+                  curLoop.start,
+                  curFull,
+                )
+                  ? drag.startValueMs
+                  : clampMovementLoopEndMs(rawMs, curLoop.start, curFull),
             };
       studio.runGestureCommand(
         {

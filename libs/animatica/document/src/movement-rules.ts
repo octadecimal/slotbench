@@ -63,6 +63,9 @@ export function fixMovementLoop(
   nextHoldMs: number,
   baseline: Movement,
 ): Movement["loop"] | undefined {
+  if (nextLengthMs === baseline.length && nextHoldMs === baseline.hold) {
+    return baseline.loop;
+  }
   if (!movementLoops(baseline) || !baseline.loop) {
     return baseline.loop;
   }

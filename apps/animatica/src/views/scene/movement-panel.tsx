@@ -38,11 +38,8 @@ function formatMovementSec(ms: number): string {
 export function MovementPanel({ clip }: { readonly clip: Movement }) {
   const studio = useStudio();
   const headingRef = useRef<HTMLHeadingElement | null>(null);
-  const { sliderHandlers, applySliderCommand } = useSliderGesture(
-    "movement",
-    clip.id,
-    studio,
-  );
+  const { sliderHandlers, applySliderCommand, isAtGestureStart } =
+    useSliderGesture("movement", clip.id, studio);
 
   useEffect(() => {
     headingRef.current?.focus({ preventScroll: true });
@@ -84,10 +81,10 @@ export function MovementPanel({ clip }: { readonly clip: Movement }) {
 
   const fullTime = clip.length + clip.hold;
   const isLooping = movementLoops(clip);
-  const strengthPct = Math.round(clip.strength * 100);
+  const strengthPctLabel = Number((clip.strength * 100).toFixed(1)).toString();
   const clampedStrengthPct = Math.max(
     Math.round(MOVEMENT_STRENGTH_MIN * 100),
-    Math.min(Math.round(MOVEMENT_STRENGTH_MAX * 100), strengthPct),
+    Math.min(Math.round(MOVEMENT_STRENGTH_MAX * 100), Math.round(clip.strength * 100)),
   );
 
   const toggleRepeat = () => {
@@ -192,10 +189,13 @@ export function MovementPanel({ clip }: { readonly clip: Movement }) {
               step={MOVEMENT_LENGTH_STEP_MS}
               value={clip.length}
               onChange={(e) => {
+                const rawVal = e.currentTarget.value;
                 applySliderCommand("len", {
                   kind: "set-movement-length",
                   clipId: clip.id,
-                  length: Number(e.currentTarget.value),
+                  length: isAtGestureStart("len", rawVal)
+                    ? committedClip.length
+                    : Number(rawVal),
                 });
               }}
               {...sliderHandlers("len")}
@@ -213,15 +213,18 @@ export function MovementPanel({ clip }: { readonly clip: Movement }) {
               step={Math.round(MOVEMENT_STRENGTH_STEP * 100)}
               value={clampedStrengthPct}
               onChange={(e) => {
+                const rawVal = e.currentTarget.value;
                 applySliderCommand("strength", {
                   kind: "set-movement-strength",
                   clipId: clip.id,
-                  strength: Number(e.currentTarget.value) / 100,
+                  strength: isAtGestureStart("strength", rawVal)
+                    ? committedClip.strength
+                    : Number(rawVal) / 100,
                 });
               }}
               {...sliderHandlers("strength")}
             />
-            <output htmlFor="s-strength">{strengthPct}%</output>
+            <output htmlFor="s-strength">{strengthPctLabel}%</output>
           </div>
 
           <div className="f">
@@ -257,10 +260,13 @@ export function MovementPanel({ clip }: { readonly clip: Movement }) {
               step={MOVEMENT_HOLD_STEP_MS}
               value={clip.hold}
               onChange={(e) => {
+                const rawVal = e.currentTarget.value;
                 applySliderCommand("hold", {
                   kind: "set-movement-hold",
                   clipId: clip.id,
-                  hold: Number(e.currentTarget.value),
+                  hold: isAtGestureStart("hold", rawVal)
+                    ? committedClip.hold
+                    : Number(rawVal),
                 });
               }}
               {...sliderHandlers("hold")}
