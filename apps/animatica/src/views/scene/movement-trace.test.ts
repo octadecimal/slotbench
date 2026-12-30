@@ -97,6 +97,9 @@ describe("buildMotionTrace", () => {
     const minY180 = Math.min(...pts180.map((p) => p.y));
     expect(minY180).toBeCloseTo(10, 0);
 
+    // Check radians -> degrees weight (90 deg * 0.7 = 63)
+    expect(poseTraceValue([0, 0, Math.PI / 2, 1, 1], 156)).toBeCloseTo(63, 4);
+
     // Check five times against momentAt
     const doc180: MotionDocument = {
       schemaVersion: 1,
