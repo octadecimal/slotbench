@@ -3849,4 +3849,295 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
       await page.evaluate(() => window.__animatica?.getSequenceTimeMs() ?? -1),
     ).toBeCloseTo(1800, 0);
   });
+
+  test("Fifth-review Test 2 (1440 & 390): paused cheer in its 0.5 s pause stays at right edge during Spin, returns to 1400 ms with identical pixels, and finishes remaining pause on Play", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot);
+    const singleCheer: MotionDocument | undefined = bundle.motion
+      ? {
+          ...bundle.motion,
+          clips: bundle.motion.clips.filter((c) => c.id === "guardian-cheer"),
+        }
+      : undefined;
+
+    for (const vp of [
+      { width: 1440, height: 900 },
+      { width: 390, height: 844 },
+    ]) {
+      await page.clock.install();
+      await mountMockStore(page, {
+        ...bundle,
+        motion: singleCheer,
+        title: "Starlight Meadow",
+      });
+      await page.setViewportSize(vp);
+      await page.goto("/");
+
+      if (vp.width < 600) {
+        await page.getByRole("radio", { name: "Landscape" }).click();
+        await page.getByRole("button", { name: "Elements" }).click();
+      }
+      await openMovementClip(page, "Pip the fox", "cheer");
+      await pauseIfPlaying(page);
+      await page.clock.pauseAt(Date.now() + 1000);
+
+      const startAt = await page.evaluate(
+        () => window.__animatica?.getLiveStats()?.activeSoloStartAt ?? 0,
+      );
+      // 150 ms into the 500 ms pause after 1400 ms cheer -> 350 ms of pause remain
+      await page.evaluate((t) => window.__animatica?.seek(t), startAt + 1550);
+      await page.clock.runFor(32);
+
+      expect(
+        await page.evaluate(
+          () => window.__animatica?.getMovementTimeMs() ?? -1,
+        ),
+      ).toBeCloseTo(1400, 0);
+      const readPlayhead = () =>
+        page.evaluate(() => {
+          const track =
+            document.querySelector<HTMLElement>(".mov-strip .track");
+          const play = document.querySelector<HTMLElement>(".mov-strip .play");
+          const match = play?.style.transform.match(
+            /translateX\(([-0-9.]+)px\)/,
+          );
+          return {
+            width: track?.getBoundingClientRect().width ?? 0,
+            x: match ? Number(match[1]) : -1,
+          };
+        });
+      const headBefore = await readPlayhead();
+      expect(headBefore.width).toBeGreaterThan(200);
+      expect(Math.abs(headBefore.x - headBefore.width)).toBeLessThanOrEqual(2);
+
+      const shotBefore = await page.locator(".stage canvas").screenshot();
+
+      // Spin: playhead stays at the right edge while Spin runs
+      await page
+        .locator(".moments-seg button")
+        .filter({ hasText: "Spin" })
+        .click();
+      await page.clock.runFor(32);
+      const clockDuringSpin = await page.evaluate(
+        () => window.__animatica?.getLiveStats()?.clockMs ?? 0,
+      );
+      await page.evaluate(
+        (t) => window.__animatica?.seek(t),
+        clockDuringSpin + 400,
+      );
+      await page.clock.runFor(32);
+
+      expect(
+        await page.evaluate(
+          () => window.__animatica?.getMovementTimeMs() ?? -1,
+        ),
+      ).toBeCloseTo(1400, 0);
+      const headDuringSpin = await readPlayhead();
+      expect(Math.abs(headDuringSpin.x - headBefore.x)).toBeLessThanOrEqual(2);
+
+      // Back to This clip: 1400 ms, paused, pixel-identical canvas
+      await page
+        .locator(".moments-seg button")
+        .filter({ hasText: "This clip" })
+        .click();
+      await page.clock.runFor(32);
+
+      expect(
+        await page.evaluate(
+          () => window.__animatica?.getMovementTimeMs() ?? -1,
+        ),
+      ).toBeCloseTo(1400, 0);
+      await expect(
+        page.getByRole("button", { name: "Play everything" }),
+      ).toBeVisible();
+      const headAfter = await readPlayhead();
+      expect(Math.abs(headAfter.x - headBefore.x)).toBeLessThanOrEqual(2);
+      const shotAfter = await page.locator(".stage canvas").screenshot();
+      expect(Buffer.compare(shotBefore, shotAfter)).toBe(0);
+
+      // Play: remaining 350 ms of pause pass before the next round starts
+      await page.getByRole("button", { name: "Play everything" }).click();
+      const clockAtPlay = await page.evaluate(
+        () => window.__animatica?.getLiveStats()?.clockMs ?? 0,
+      );
+      await page.evaluate(
+        (t) => window.__animatica?.seek(t),
+        clockAtPlay + 200,
+      );
+      expect(
+        await page.evaluate(
+          () => window.__animatica?.getMovementTimeMs() ?? -1,
+        ),
+      ).toBeCloseTo(1400, 0);
+      await page.evaluate(
+        (t) => window.__animatica?.seek(t),
+        clockAtPlay + 349,
+      );
+      expect(
+        await page.evaluate(
+          () => window.__animatica?.getMovementTimeMs() ?? -1,
+        ),
+      ).toBeCloseTo(1400, 0);
+      await page.evaluate(
+        (t) => window.__animatica?.seek(t),
+        clockAtPlay + 350,
+      );
+      expect(
+        await page.evaluate(
+          () => window.__animatica?.getMovementTimeMs() ?? -1,
+        ),
+      ).toBeCloseTo(0, 0);
+      await page.evaluate(
+        (t) => window.__animatica?.seek(t),
+        clockAtPlay + 450,
+      );
+      expect(
+        await page.evaluate(
+          () => window.__animatica?.getMovementTimeMs() ?? -1,
+        ),
+      ).toBeCloseTo(100, 0);
+    }
+  });
+
+  test("Fifth-review Test 3: playing inside the 0.5 s pause across Spin and cancelled Length change without a moment preserve the remaining pause", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot);
+    const singleCheer: MotionDocument | undefined = bundle.motion
+      ? {
+          ...bundle.motion,
+          clips: bundle.motion.clips.filter((c) => c.id === "guardian-cheer"),
+        }
+      : undefined;
+
+    await page.clock.install();
+    await mountMockStore(page, {
+      ...bundle,
+      motion: singleCheer,
+      title: "Starlight Meadow",
+    });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+
+    await openMovementClip(page, "Pip the fox", "cheer");
+    await page.clock.pauseAt(Date.now() + 1000);
+    await expect(
+      page.getByRole("button", { name: "Pause everything" }),
+    ).toBeVisible();
+
+    const startAt = await page.evaluate(
+      () => window.__animatica?.getLiveStats()?.activeSoloStartAt ?? 0,
+    );
+    // 1. Playing inside the pause (150 ms in, 350 ms left) -> Spin -> This clip
+    await page.evaluate((t) => window.__animatica?.seek(t), startAt + 1550);
+    await page.clock.runFor(32);
+    expect(
+      await page.evaluate(() => window.__animatica?.getMovementTimeMs() ?? -1),
+    ).toBeCloseTo(1400, 0);
+
+    await page
+      .locator(".moments-seg button")
+      .filter({ hasText: "Spin" })
+      .click();
+    await page.clock.runFor(32);
+    expect(
+      await page.evaluate(() => window.__animatica?.getMovementTimeMs() ?? -1),
+    ).toBeCloseTo(1400, 0);
+
+    await page
+      .locator(".moments-seg button")
+      .filter({ hasText: "This clip" })
+      .click();
+    await page.clock.runFor(32);
+    await expect(
+      page.getByRole("button", { name: "Pause everything" }),
+    ).toBeVisible();
+    expect(
+      await page.evaluate(() => window.__animatica?.getMovementTimeMs() ?? -1),
+    ).toBeCloseTo(1400, 0);
+
+    const afterPlayStats = await page.evaluate(() => {
+      const s = window.__animatica?.getLiveStats();
+      return {
+        clockMs: s?.clockMs ?? 0,
+        startAt: s?.activeSoloStartAt ?? 0,
+      };
+    });
+    const remainingMs =
+      1900 - (afterPlayStats.clockMs - afterPlayStats.startAt);
+    expect(remainingMs).toBeGreaterThan(250);
+    expect(remainingMs).toBeLessThanOrEqual(350);
+    // 1 ms before pause ends: still at 1400
+    await page.evaluate(
+      (t) => window.__animatica?.seek(t),
+      afterPlayStats.clockMs + remainingMs - 1,
+    );
+    expect(
+      await page.evaluate(() => window.__animatica?.getMovementTimeMs() ?? -1),
+    ).toBeCloseTo(1400, 0);
+    // Exact pause end: next round starts at 0, then 100 ms later at 100
+    await page.evaluate(
+      (t) => window.__animatica?.seek(t),
+      afterPlayStats.clockMs + remainingMs,
+    );
+    expect(
+      await page.evaluate(() => window.__animatica?.getMovementTimeMs() ?? -1),
+    ).toBeCloseTo(0, 0);
+    await page.evaluate(
+      (t) => window.__animatica?.seek(t),
+      afterPlayStats.clockMs + remainingMs + 100,
+    );
+    expect(
+      await page.evaluate(() => window.__animatica?.getMovementTimeMs() ?? -1),
+    ).toBeCloseTo(100, 0);
+
+    // 2. Cancelled Length change without a moment while paused inside the pause
+    await pauseIfPlaying(page);
+    const startAt2 = await page.evaluate(
+      () => window.__animatica?.getLiveStats()?.activeSoloStartAt ?? 0,
+    );
+    await page.evaluate((t) => window.__animatica?.seek(t), startAt2 + 1550);
+    await page.clock.runFor(32);
+    expect(
+      await page.evaluate(() => window.__animatica?.getMovementTimeMs() ?? -1),
+    ).toBeCloseTo(1400, 0);
+    const shotBeforeEsc = await page.locator(".stage canvas").screenshot();
+
+    const lenBox = await page.locator("#s-len").boundingBox();
+    if (!lenBox) throw new Error("Missing #s-len box");
+    await page.mouse.move(lenBox.x + 2, lenBox.y + lenBox.height / 2);
+    await page.mouse.down();
+    await expect(page.locator('output[for="s-len"]')).toHaveText("0.3 s");
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+    await expect(page.locator('output[for="s-len"]')).toHaveText("1.4 s");
+    await page.clock.runFor(32);
+
+    expect(
+      await page.evaluate(() => window.__animatica?.getMovementTimeMs() ?? -1),
+    ).toBeCloseTo(1400, 0);
+    const shotAfterEsc = await page.locator(".stage canvas").screenshot();
+    expect(Buffer.compare(shotBeforeEsc, shotAfterEsc)).toBe(0);
+
+    // Play after Escape: remaining 350 ms of pause still pass before next round starts
+    await page.getByRole("button", { name: "Play everything" }).click();
+    const clockAfterEsc = await page.evaluate(
+      () => window.__animatica?.getLiveStats()?.clockMs ?? 0,
+    );
+    await page.evaluate(
+      (t) => window.__animatica?.seek(t),
+      clockAfterEsc + 200,
+    );
+    expect(
+      await page.evaluate(() => window.__animatica?.getMovementTimeMs() ?? -1),
+    ).toBeCloseTo(1400, 0);
+    await page.evaluate(
+      (t) => window.__animatica?.seek(t),
+      clockAfterEsc + 350,
+    );
+    expect(
+      await page.evaluate(() => window.__animatica?.getMovementTimeMs() ?? -1),
+    ).toBeCloseTo(0, 0);
+  });
 });

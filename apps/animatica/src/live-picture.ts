@@ -525,6 +525,22 @@ export function loopStartFor(
   };
 }
 
+/** Full repeat round (ms) of a solo clip, including the 0.5 s pause where applicable. */
+export function soloRoundMs(clip: Clip): number {
+  if (clip.kind === "sequence") {
+    return clip.length + SOLO_LOOP_PAUSE_MS;
+  }
+  if (clip.kind === "movement") {
+    const full = clip.length + clip.hold;
+    if (clip.loop && clip.loop.start < Math.min(clip.loop.end, full)) {
+      return Math.min(clip.loop.end, full);
+    }
+    return full + SOLO_LOOP_PAUSE_MS;
+  }
+  const end = clipEnd(clip);
+  return Number.isFinite(end) ? end + SOLO_LOOP_PAUSE_MS : Infinity;
+}
+
 /** Single progress calculation (ms) for pausing/freezing/timing any open sequence, effect, or movement clip. */
 export function soloProgressMs(
   solo: {
@@ -536,8 +552,7 @@ export function soloProgressMs(
   clockMs: number,
 ): number {
   if (solo.clip.kind === "sequence") {
-    const period = solo.clip.length + SOLO_LOOP_PAUSE_MS;
-    return Math.max(0, clockMs - solo.startAt) % period;
+    return Math.max(0, clockMs - solo.startAt) % soloRoundMs(solo.clip);
   }
   if (solo.clip.kind === "movement") {
     const mov = solo.clip;
@@ -567,21 +582,7 @@ export function effectiveSavedProgressMs(
   clip: Clip,
   savedProgressMs: number,
 ): number {
-  if (clip.kind === "sequence") {
-    return savedProgressMs < clip.length + SOLO_LOOP_PAUSE_MS
-      ? savedProgressMs
-      : 0;
-  }
-  if (clip.kind === "movement") {
-    const full = clip.length + clip.hold;
-    const end =
-      clip.loop && clip.loop.start < Math.min(clip.loop.end, full)
-        ? Math.min(clip.loop.end, full)
-        : full;
-    return savedProgressMs < end ? savedProgressMs : 0;
-  }
-  const dur = clipEnd(clip);
-  return !Number.isFinite(dur) || savedProgressMs < dur ? savedProgressMs : 0;
+  return savedProgressMs < soloRoundMs(clip) ? savedProgressMs : 0;
 }
 
 /** Restores startAt, originAt, endAt, and cycleEnded from a single saved progressMs for any clip kind. */
@@ -2165,19 +2166,32 @@ export async function createLivePicture(
           : { originAt: prev.originAt, startAt: prev.startAt };
         const restartAt = loopTiming.startAt;
         const restartEndAt = Number.isFinite(dur) ? restartAt + dur : Infinity;
+        const cycleEnded =
+          prev.clip.kind === "sequence"
+            ? clockMs - restartAt >= prev.clip.length
+            : Number.isFinite(restartEndAt) && clockMs >= restartEndAt;
         const activeIds = playSoloIds(
           prev.clip,
           restartAt,
           prefersReducedMotion(),
         );
         if (activeIds.length > 0) {
+          if (
+            cycleEnded &&
+            (prev.clip.kind === "movement" || prev.clip.kind === "sequence")
+          ) {
+            for (const id of activeIds) {
+              player.stop(id);
+            }
+            activeIds.length = 0;
+          }
           activeSoloClip = {
             ...prev,
             originAt: loopTiming.originAt,
             startAt: restartAt,
             endAt: restartEndAt,
             activeIds,
-            cycleEnded: false,
+            cycleEnded,
           };
         } else {
           emitStatus();
@@ -2960,7 +2974,7 @@ export async function createLivePicture(
         }
       }
     } else if (activeSoloClip?.clip.kind === "sequence" && player) {
-      const period = activeSoloClip.clip.length + 500;
+      const period = soloRoundMs(activeSoloClip.clip);
       const elapsed = clockMs - activeSoloClip.startAt;
       if (elapsed >= period) {
         const cycles = Math.floor(elapsed / period);
@@ -3560,26 +3574,35 @@ export async function createLivePicture(
                   const baseProgress = activePausedAnchor
                     ? activePausedAnchor.progressMs
                     : soloProgressMs(activeSoloClip, clockMs);
-                  const nextStart =
-                    clockMs - effectiveSavedProgressMs(updated, baseProgress);
-                  activeSoloClip.startAt = nextStart;
-                  activeSoloClip.originAt = nextStart;
+                  activeSoloClip.clip = updated;
+                  restoreSoloTiming(
+                    activeSoloClip,
+                    effectiveSavedProgressMs(updated, baseProgress),
+                    clockMs,
+                  );
+                } else {
+                  activeSoloClip.clip = updated;
+                  activeSoloClip.endAt = Number.isFinite(dur)
+                    ? activeSoloClip.startAt + dur
+                    : Infinity;
                 }
-              } else if (
-                activeMomentState === undefined &&
-                activeSoloClip.loop &&
-                dur !== oldDur
-              ) {
-                activeSoloClip.originAt = loopStartFor(
-                  activeSoloClip.originAt,
-                  oldDur,
-                  clockMs,
-                ).startAt;
+              } else {
+                if (
+                  activeMomentState === undefined &&
+                  activeSoloClip.loop &&
+                  dur !== oldDur
+                ) {
+                  activeSoloClip.originAt = loopStartFor(
+                    activeSoloClip.originAt,
+                    oldDur,
+                    clockMs,
+                  ).startAt;
+                }
+                activeSoloClip.clip = updated;
+                activeSoloClip.endAt = Number.isFinite(dur)
+                  ? activeSoloClip.startAt + dur
+                  : Infinity;
               }
-              activeSoloClip.clip = updated;
-              activeSoloClip.endAt = Number.isFinite(dur)
-                ? activeSoloClip.startAt + dur
-                : Infinity;
             }
           }
           idleSchedule = buildIdleSchedule(nextPreview, currentPlayableIdleIds);
@@ -3701,7 +3724,7 @@ export async function createLivePicture(
       if (activeMomentState !== undefined && savedSoloBeforeMoment) {
         return savedSoloBeforeMoment.progressMs;
       }
-      const period = activeSoloClip.clip.length + 500;
+      const period = soloRoundMs(activeSoloClip.clip);
       const elapsed = Math.max(0, clockMs - activeSoloClip.startAt);
       return elapsed % period;
     },

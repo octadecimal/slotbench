@@ -3,10 +3,12 @@ import { Container, Sprite, Texture } from "pixi.js";
 import { describe, expect, it } from "vitest";
 import {
   countVisibleRigDrawings,
+  effectiveSavedProgressMs,
   loopStartFor,
   resolvePreviewMotion,
   restoreSoloTiming,
   soloProgressMs,
+  soloRoundMs,
 } from "./live-picture.ts";
 import {
   applyColumnSpin,
@@ -307,5 +309,194 @@ describe("soloProgressMs & restoreSoloTiming", () => {
     restoreSoloTiming(loopMovSolo, pMov, 6000);
     expect(loopMovSolo.startAt).toBe(5300);
     expect(soloProgressMs(loopMovSolo, 6000)).toBe(700);
+  });
+
+  it("checks soloRoundMs, effectiveSavedProgressMs, and restoreSoloTiming across all five clip table rows", () => {
+    const clockMs = 10_000;
+
+    // 1. Movement with a repeat part (length 2000, hold 800, loop 900..2000 -> round 2000, no pause)
+    const movRepeat: MotionDocument["clips"][number] = {
+      kind: "movement",
+      id: "mov-repeat",
+      name: "repeat",
+      target: { kind: "element", id: "guardian" },
+      length: 2000,
+      strength: 1,
+      hold: 800,
+      easing: "even",
+      loop: { start: 900, end: 2000 },
+      bones: [],
+    };
+    expect(soloRoundMs(movRepeat)).toBe(2000);
+    for (const [saved, expectedTime, expectedEnded] of [
+      [0, 0, false],
+      [1000, 1000, false],
+      [1999, 1999, false],
+      [2000, 0, false],
+      [2500, 0, false],
+    ] as const) {
+      const effective = effectiveSavedProgressMs(movRepeat, saved);
+      expect(effective).toBe(expectedTime);
+      const solo = {
+        clip: movRepeat,
+        loop: true,
+        originAt: 0,
+        startAt: 0,
+        endAt: Infinity,
+        cycleEnded: false,
+      };
+      restoreSoloTiming(solo, effective, clockMs);
+      expect(solo.startAt).toBe(clockMs - expectedTime);
+      expect(solo.originAt).toBe(clockMs - expectedTime);
+      expect(solo.endAt).toBe(Infinity);
+      expect(solo.cycleEnded).toBe(expectedEnded);
+      expect(soloProgressMs(solo, clockMs)).toBe(expectedTime);
+    }
+
+    // 2. Movement without a repeat part (length 1400, hold 300 -> end 1700, round 2200)
+    const movNoRepeat: MotionDocument["clips"][number] = {
+      kind: "movement",
+      id: "mov-plain",
+      name: "cheer",
+      target: { kind: "element", id: "guardian" },
+      length: 1400,
+      strength: 1,
+      hold: 300,
+      easing: "even",
+      bones: [],
+    };
+    expect(soloRoundMs(movNoRepeat)).toBe(2200);
+    for (const [saved, expectedTime, expectedEnded] of [
+      [0, 0, false],
+      [850, 850, false],
+      [1699, 1699, false],
+      [1700, 1700, true],
+      [1950, 1950, true],
+      [2199, 2199, true],
+      [2200, 0, false],
+      [2600, 0, false],
+    ] as const) {
+      const effective = effectiveSavedProgressMs(movNoRepeat, saved);
+      expect(effective).toBe(expectedTime);
+      const solo = {
+        clip: movNoRepeat,
+        loop: true,
+        originAt: 0,
+        startAt: 0,
+        endAt: 1700,
+        cycleEnded: false,
+      };
+      restoreSoloTiming(solo, effective, clockMs);
+      expect(solo.startAt).toBe(clockMs - expectedTime);
+      expect(solo.originAt).toBe(clockMs - expectedTime);
+      expect(solo.endAt).toBe(clockMs - expectedTime + 1700);
+      expect(solo.cycleEnded).toBe(expectedEnded);
+      expect(soloProgressMs(solo, clockMs)).toBe(expectedTime);
+    }
+
+    // 3. Effect with an end (length 2000 -> end 2000, round 2500)
+    const fxFinite: MotionDocument["clips"][number] = {
+      kind: "effect",
+      id: "fx-finite",
+      name: "burst",
+      place: { kind: "game" },
+      length: 2000,
+      recipe: { kind: "glow", color: 0xffc53a, opacity: 0.6, radius: 60 },
+    };
+    expect(soloRoundMs(fxFinite)).toBe(2500);
+    for (const [saved, expectedTime, expectedEnded] of [
+      [0, 0, false],
+      [1000, 1000, false],
+      [1999, 1999, false],
+      [2000, 2000, true],
+      [2250, 2250, true],
+      [2499, 2499, true],
+      [2500, 0, false],
+      [3100, 0, false],
+    ] as const) {
+      const effective = effectiveSavedProgressMs(fxFinite, saved);
+      expect(effective).toBe(expectedTime);
+      const solo = {
+        clip: fxFinite,
+        loop: true,
+        originAt: 0,
+        startAt: 0,
+        endAt: 2000,
+        cycleEnded: false,
+      };
+      restoreSoloTiming(solo, effective, clockMs);
+      expect(solo.startAt).toBe(clockMs - expectedTime);
+      expect(solo.originAt).toBe(clockMs - expectedTime);
+      expect(solo.endAt).toBe(clockMs - expectedTime + 2000);
+      expect(solo.cycleEnded).toBe(expectedEnded);
+      expect(soloProgressMs(solo, clockMs)).toBe(expectedTime);
+    }
+
+    // 4. Sequence (length 3000 -> end 3000, round 3500)
+    const seq: MotionDocument["clips"][number] = {
+      kind: "sequence",
+      id: "seq-row",
+      name: "big win",
+      length: 3000,
+      blocks: [],
+      markers: [],
+    };
+    expect(soloRoundMs(seq)).toBe(3500);
+    for (const [saved, expectedTime, expectedEnded] of [
+      [0, 0, false],
+      [1500, 1500, false],
+      [2999, 2999, false],
+      [3000, 3000, true],
+      [3250, 3250, true],
+      [3499, 3499, true],
+      [3500, 0, false],
+      [4200, 0, false],
+    ] as const) {
+      const effective = effectiveSavedProgressMs(seq, saved);
+      expect(effective).toBe(expectedTime);
+      const solo = {
+        clip: seq,
+        loop: true,
+        originAt: 0,
+        startAt: 0,
+        endAt: Infinity,
+        cycleEnded: false,
+      };
+      restoreSoloTiming(solo, effective, clockMs);
+      expect(solo.startAt).toBe(clockMs - expectedTime);
+      expect(solo.originAt).toBe(clockMs - expectedTime);
+      expect(solo.endAt).toBe(Infinity);
+      expect(solo.cycleEnded).toBe(expectedEnded);
+      expect(soloProgressMs(solo, clockMs)).toBe(expectedTime);
+    }
+
+    // 5. Effect without an end (always fits -> round Infinity)
+    const fxEndless: MotionDocument["clips"][number] = {
+      kind: "effect",
+      id: "fx-endless",
+      name: "ambient",
+      place: { kind: "game" },
+      length: null,
+      recipe: { kind: "glow", color: 0x7fdcf0, opacity: 0.4, radius: 40 },
+    };
+    expect(soloRoundMs(fxEndless)).toBe(Infinity);
+    for (const saved of [0, 1000, 10_000, 999_999] as const) {
+      const effective = effectiveSavedProgressMs(fxEndless, saved);
+      expect(effective).toBe(saved);
+      const solo = {
+        clip: fxEndless,
+        loop: true,
+        originAt: 0,
+        startAt: 0,
+        endAt: Infinity,
+        cycleEnded: false,
+      };
+      restoreSoloTiming(solo, effective, clockMs);
+      expect(solo.startAt).toBe(clockMs - saved);
+      expect(solo.originAt).toBe(clockMs - saved);
+      expect(solo.endAt).toBe(Infinity);
+      expect(solo.cycleEnded).toBe(false);
+      expect(soloProgressMs(solo, clockMs)).toBe(saved);
+    }
   });
 });
