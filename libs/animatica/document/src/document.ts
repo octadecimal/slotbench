@@ -988,13 +988,12 @@ function createDocumentFromOpened(
       committedMotion: committedSnapshot().motion,
       ...(subjectName !== undefined ? { subjectName } : {}),
     });
-    if (!outcome.ok) {
+    if (!outcome.ok || !outcome.changed) {
       if (startedImplicitly) {
         activeGesture = undefined;
       }
-      return outcome;
+      return outcome.ok ? { ok: true, changed: false } : outcome;
     }
-    if (!outcome.changed) return { ok: true, changed: false };
 
     const nextMotion = shouldCollapseEmptyMotion(
       current.scene,

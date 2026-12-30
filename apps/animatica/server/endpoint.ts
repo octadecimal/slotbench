@@ -265,7 +265,7 @@ async function answer(
       const bytes = await store.readPicture(pictureId);
       return { kind: "png", status: 200, body: bytes };
     } catch (error) {
-      if (error instanceof Unavailable && error.message.includes("not found")) {
+      if (error instanceof Unavailable && error.reason === "not-found") {
         return refused(404, error.message);
       }
       throw error;

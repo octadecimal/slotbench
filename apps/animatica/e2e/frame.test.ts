@@ -321,3 +321,147 @@ test("breakpoints, fonts, titles, touch-action, rail scroll, time strip, header 
   });
   await expect(strip).toBeHidden();
 });
+
+test("movement strip header lets description give way to zero before cutting name at 768, 390, and 360 px", async ({
+  page,
+}) => {
+  await serveSample(page);
+  await page.setViewportSize({ width: 768, height: 900 });
+  await page.goto("/");
+  await expect(page.locator(".stage-canvas canvas")).toBeVisible();
+
+  await page.locator(".rail-row", { hasText: "Pip the fox" }).click();
+  await page.locator(".clip", { hasText: "idle" }).click();
+  const title = page.locator(".mov-strip .sh b");
+  await expect(title).toHaveText("idle");
+
+  for (const [width, height] of [
+    [768, 900],
+    [390, 844],
+    [360, 640],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    const shortMetrics = await title.evaluate((el) => ({
+      scrollWidth: el.scrollWidth,
+      clientWidth: el.clientWidth,
+    }));
+    expect(shortMetrics.scrollWidth).toBeLessThanOrEqual(
+      shortMetrics.clientWidth + 1,
+    );
+  }
+
+  // Long name: at 768 px description shrinks to 0 before name is cut with ellipsis;
+  // at 390 and 360 px description is hidden and long name is cut cleanly.
+  await page.setViewportSize({ width: 768, height: 900 });
+  const longName =
+    "very long movement clip name that must truncate with ellipsis when space runs out";
+  await page.locator(".panel-back").click();
+  await page.getByRole("button", { name: "More for idle" }).click();
+  await page.getByRole("menuitem", { name: "Rename" }).click();
+  const nameInput = page.getByRole("textbox").first();
+  await nameInput.fill(longName);
+  await nameInput.press("Enter");
+  await page.locator(".clip", { hasText: longName }).click();
+  await expect(title).toHaveText(longName);
+
+  for (const [width, height] of [
+    [768, 900],
+    [390, 844],
+    [360, 640],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    const metrics = await page.evaluate(() => {
+      const b = document.querySelector(".mov-strip .sh b");
+      const o = document.querySelector(".mov-strip .sh .opt");
+      return {
+        bScroll: b?.scrollWidth ?? 0,
+        bClient: b?.clientWidth ?? 0,
+        oClient: o?.clientWidth ?? 0,
+      };
+    });
+    expect(metrics.oClient).toBe(0);
+    expect(metrics.bScroll).toBeGreaterThan(metrics.bClient);
+  }
+});
+
+test("Item I: Elements on a phone scrolls to the top at once so top bar and first rows are visible, and restores scroll on close without choice", async ({
+  browser,
+}) => {
+  for (const [width, height] of [
+    [390, 844],
+    [360, 640],
+  ] as const) {
+    const context = await browser.newContext({
+      viewport: { width, height },
+      hasTouch: true,
+    });
+    const page = await context.newPage();
+    try {
+      await serveSample(page);
+      await page.goto("/");
+      await expect(page.locator(".stage-canvas canvas")).toBeVisible();
+
+      const elementsBtn = page.locator(".elements-toggle");
+      const rail = page.locator(".scene-rail");
+      const firstRow = page.locator(".scene-rail .rail-row").first();
+
+      const checkVisibleAtTop = async () => {
+        const pos = await page.evaluate(() => {
+          const barEl = document.querySelector(".top-bar");
+          const rowEl = document.querySelector(".scene-rail .rail-row");
+          if (!barEl || !rowEl) throw new Error("Missing top-bar or rail-row");
+          const bar = barEl.getBoundingClientRect();
+          const row = rowEl.getBoundingClientRect();
+          return {
+            scrollY: window.scrollY,
+            innerHeight: window.innerHeight,
+            barTop: bar.top,
+            barBottom: bar.bottom,
+            rowTop: row.top,
+            rowBottom: row.bottom,
+          };
+        });
+        expect(pos.scrollY).toBe(0);
+        expect(pos.barTop).toBeGreaterThanOrEqual(0);
+        expect(pos.rowTop).toBeGreaterThanOrEqual(pos.barBottom - 0.5);
+        expect(pos.rowBottom).toBeLessThanOrEqual(pos.innerHeight);
+      };
+
+      // 1. Not scrolled (scrollY === 0)
+      await elementsBtn.tap();
+      await expect(rail).toHaveAttribute("data-open", "true");
+      await checkVisibleAtTop();
+
+      await elementsBtn.tap();
+      await expect(rail).toHaveAttribute("data-open", "false");
+      expect(await page.evaluate(() => window.scrollY)).toBe(0);
+
+      // 2. Scrolled down
+      await page.evaluate(() => {
+        window.scrollTo(0, 220);
+      });
+      const scrollBefore = await page.evaluate(() => window.scrollY);
+      expect(scrollBefore).toBeGreaterThan(100);
+
+      await elementsBtn.tap();
+      await expect(rail).toHaveAttribute("data-open", "true");
+      await checkVisibleAtTop();
+
+      // Closing without a choice restores scroll position
+      await elementsBtn.tap();
+      await expect(rail).toHaveAttribute("data-open", "false");
+      const scrollAfterClose = await page.evaluate(() => window.scrollY);
+      expect(Math.abs(scrollAfterClose - scrollBefore)).toBeLessThanOrEqual(2);
+
+      // Choosing an element closes rail and selects the element
+      await elementsBtn.tap();
+      await expect(rail).toHaveAttribute("data-open", "true");
+      await checkVisibleAtTop();
+      await firstRow.tap();
+      await expect(rail).toHaveAttribute("data-open", "false");
+      await expect(page.locator(".studio-frame")).toHaveClass(/has-selection/);
+    } finally {
+      await context.close();
+    }
+  }
+});

@@ -8,7 +8,12 @@ import {
   roundToSequenceStepMs,
   sequenceLengthSliderRange,
 } from "@slotbench/animatica-document";
-import type { Clip, Place, Sequence } from "@slotbench/motion";
+import {
+  blockPlace,
+  type Clip,
+  type Place,
+  type Sequence,
+} from "@slotbench/motion";
 import { Button, IconButton } from "@slotbench/ui/button";
 import { Chip } from "@slotbench/ui/chip";
 import {
@@ -210,7 +215,7 @@ export function SequencePanel({ sequence }: { readonly sequence: Sequence }) {
     selectBlock,
     openBlockOwnClip,
     getSequenceTimeMs,
-    sequenceTimeMsRef,
+    getClipTimeMs,
     thumbnailUrl,
   } = studio;
 
@@ -366,6 +371,10 @@ export function SequencePanel({ sequence }: { readonly sequence: Sequence }) {
     : undefined;
   const showPlaceSelect =
     targetClip !== undefined && clipNeedsBlockPlace(targetClip);
+  const effectivePlace =
+    selectedBlock && targetClip && targetClip.kind !== "sequence"
+      ? blockPlace(targetClip, selectedBlock.place)
+      : selectedBlock?.place;
   const matchingMarker = selectedBlock
     ? sequence.markers.find((m) => m.at === selectedBlock.start)
     : undefined;
@@ -588,13 +597,20 @@ export function SequencePanel({ sequence }: { readonly sequence: Sequence }) {
                     <select
                       id="bpl"
                       className="field bsel"
-                      value={encodePlaceValue(selectedBlock.place)}
+                      value={encodePlaceValue(effectivePlace)}
                       onChange={(e) => {
+                        const nextPlace = decodePlaceValue(e.target.value);
+                        if (
+                          encodePlaceValue(nextPlace) ===
+                          encodePlaceValue(effectivePlace)
+                        ) {
+                          return;
+                        }
                         runCommand({
                           kind: "set-sequence-block-place",
                           clipId: sequence.id,
                           blockId: selectedBlock.id,
-                          place: decodePlaceValue(e.target.value),
+                          place: nextPlace,
                         });
                       }}
                     >
@@ -612,7 +628,7 @@ export function SequencePanel({ sequence }: { readonly sequence: Sequence }) {
                       <option value="game">Where the game picks</option>
                     </select>
                   </div>
-                  {selectedBlock.place?.kind === "game" ? (
+                  {effectivePlace?.kind === "game" ? (
                     <p className="panel-note">
                       The game has to say where, or the whole sequence doesn’t
                       play. Here it plays at an example place.
@@ -681,8 +697,7 @@ export function SequencePanel({ sequence }: { readonly sequence: Sequence }) {
               size="small"
               onClick={() => {
                 const liveMs = getSequenceTimeMs();
-                const tMs =
-                  liveMs !== null ? liveMs : sequenceTimeMsRef.current;
+                const tMs = liveMs !== null ? liveMs : getClipTimeMs();
                 const at = Math.max(
                   0,
                   Math.min(sequence.length, roundToSequenceStepMs(tMs)),

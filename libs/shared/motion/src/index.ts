@@ -35,4 +35,4 @@ export {
 export { Rig, RigTarget, rigPictureKey, targetKey } from "./rig.js";
 export { scenePictures } from "./scene-pictures.js";
 export { Sequence, type SequenceMoment } from "./sequence.js";
-export { markersBetween } from "./sequence-sample.js";
+export { blockPlace, markersBetween } from "./sequence-sample.js";
