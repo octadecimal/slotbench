@@ -1640,15 +1640,19 @@ test.describe("Studio Slice 13: Preview a moment", () => {
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
+    await page.clock.install();
     await mountSampleStore(page, { stripBigWin: true });
     await page.goto("/");
     await page.waitForSelector(".stage-canvas canvas");
 
+    // The clip ends by itself and focus moves one frame later, so the test drives the clock.
+    await page.clock.pauseAt(Date.now() + 10_000);
     // 1) Open Win, press Enter on Golden crown · win -> opens Golden crown with win pressed, activeSoloStartAt non-null, focus on clip button (NOT BODY).
     await clickMoment(page, "Win");
     const firstPlayRow = page.locator("#when button").first();
     await firstPlayRow.focus();
     await page.keyboard.press("Enter");
+    await page.clock.runFor(48);
     await expect(
       page
         .getByRole("complementary", { name: "Details" })
@@ -1660,10 +1664,7 @@ test.describe("Studio Slice 13: Preview a moment", () => {
       () => window.__animatica?.getLiveStats()?.activeSoloStartAt ?? null,
     );
     expect(startAt).not.toBeNull();
-    const focusAfterRow = await page.evaluate(
-      () => document.activeElement?.tagName ?? "",
-    );
-    expect(focusAfterRow).toBe("BUTTON");
+    await expect(winClipBtn).toBeFocused();
 
     // 2) Idle -> Show all N -> focus lands on the 5th missing row (NOT BODY).
     await page.keyboard.press("Escape");
@@ -1671,19 +1672,19 @@ test.describe("Studio Slice 13: Preview a moment", () => {
     const showAllBtn = page.locator("button.allm");
     await showAllBtn.focus();
     await page.keyboard.press("Enter");
-    const focusAfterShowAll = await page.evaluate(
-      () => document.activeElement?.tagName ?? "",
-    );
-    expect(focusAfterShowAll).toBe("BUTTON");
+    await page.clock.runFor(48);
+    await expect(page.locator(".clip.sug").nth(4)).toBeFocused();
 
     // 3) Show it -> focus lands on element heading (NOT BODY).
     const showItBtn = page.locator(".clip.sug").first();
     await showItBtn.focus();
     await page.keyboard.press("Enter");
-    const focusAfterShowIt = await page.evaluate(
-      () => document.activeElement?.tagName ?? "",
-    );
-    expect(focusAfterShowIt).toBe("H2");
+    await page.clock.runFor(48);
+    await expect(
+      page
+        .getByRole("complementary", { name: "Details" })
+        .getByRole("heading", { level: 2 }),
+    ).toBeFocused();
   });
 
   for (const [width, height, momentList, partTag] of [
@@ -2125,6 +2126,7 @@ test.describe("Studio Slice 13: Preview a moment", () => {
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
+    await page.clock.install();
     await mountSampleStore(page, {
       mutate: (scene, motion) => ({
         scene,
@@ -2147,6 +2149,8 @@ test.describe("Studio Slice 13: Preview a moment", () => {
     });
     const beforePng = await page.locator(".stage-canvas canvas").screenshot();
 
+    // Spin must still run at the seek below, however slow the computer is.
+    await page.clock.pauseAt(Date.now() + 10_000);
     await clickMoment(page, "Spin");
     await page
       .getByRole("radiogroup", { name: "Layout" })
@@ -2397,6 +2401,7 @@ test.describe("Studio Slice 13: Preview a moment", () => {
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     let gridSymbols: string[] = [];
+    await page.clock.install();
     await mountSampleStore(page, {
       mutate: (scene, motion) => {
         gridSymbols = [...scene.grid.symbols];
@@ -2432,6 +2437,8 @@ test.describe("Studio Slice 13: Preview a moment", () => {
     });
     const baseline = await captureAll15Baseline(page, cells, gridSymbols);
 
+    // Land ends by itself, so the clock stands still until the seeks below.
+    await page.clock.pauseAt(Date.now() + 10_000);
     await clickMoment(page, "Land");
     await pauseIfPlaying(page);
     await page.evaluate(() => {

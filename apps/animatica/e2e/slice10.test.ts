@@ -1477,7 +1477,7 @@ test.describe("Slice 10: live effects", () => {
 
       // Each case lasts a few seconds and "off" looks like the picture before the
       // run, so the test drives the clock instead of racing a slow computer.
-      await page.clock.pauseAt(Date.now() + 1000);
+      await page.clock.pauseAt(Date.now() + 10_000);
       await page.getByRole("button", { name: "Run benchmark" }).click();
       await expect(status).toContainText("Measuring screen rate");
       await expect(async () => {
@@ -2132,23 +2132,32 @@ test.describe("Slice 10: live effects", () => {
     await page.keyboard.press("ArrowLeft");
     await expect(lasts).toHaveValue("3.5");
     await expect(lastsOut).toHaveText("3.5 s");
-    expect(
-      savedMotions.at(-1)?.clips.find((c) => c.name === "coins")?.length,
-    ).toBe(3500);
+    await expect
+      .poll(
+        () =>
+          savedMotions.at(-1)?.clips.find((c) => c.name === "coins")?.length,
+      )
+      .toBe(3500);
 
     await page.keyboard.press("End");
     await expect(lasts).toHaveValue("8");
     await expect(lastsOut).toHaveText("8.0 s");
-    expect(
-      savedMotions.at(-1)?.clips.find((c) => c.name === "coins")?.length,
-    ).toBe(8000);
+    await expect
+      .poll(
+        () =>
+          savedMotions.at(-1)?.clips.find((c) => c.name === "coins")?.length,
+      )
+      .toBe(8000);
 
     await page.keyboard.press("Home");
     await expect(lasts).toHaveValue("2.1");
     await expect(lastsOut).toHaveText("2.1 s");
-    expect(
-      savedMotions.at(-1)?.clips.find((c) => c.name === "coins")?.length,
-    ).toBe(2100);
+    await expect
+      .poll(
+        () =>
+          savedMotions.at(-1)?.clips.find((c) => c.name === "coins")?.length,
+      )
+      .toBe(2100);
 
     const speed = page.locator("#fx-speed");
     await speed.focus();
@@ -2157,9 +2166,12 @@ test.describe("Slice 10: live effects", () => {
     await expect(speed).toHaveValue("45");
     await expect(lasts).toHaveValue("4.6");
     await expect(lastsOut).toHaveText("4.6 s");
-    expect(
-      savedMotions.at(-1)?.clips.find((c) => c.name === "coins")?.length,
-    ).toBe(4600);
+    await expect
+      .poll(
+        () =>
+          savedMotions.at(-1)?.clips.find((c) => c.name === "coins")?.length,
+      )
+      .toBe(4600);
     await lasts.focus();
     await page.keyboard.press("End");
     await expect(lasts).toHaveValue("8");
@@ -2447,7 +2459,7 @@ test.describe("Slice 10: live effects", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
     await expect(page.locator(".stage-canvas canvas")).toBeVisible();
-    await page.clock.pauseAt(Date.now() + 1000);
+    await page.clock.pauseAt(Date.now() + 10_000);
     await page.clock.runFor(64);
 
     await page
@@ -2576,7 +2588,7 @@ test.describe("Slice 10: live effects", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
     await expect(page.locator(".stage-canvas canvas")).toBeVisible();
-    await page.clock.pauseAt(Date.now() + 1000);
+    await page.clock.pauseAt(Date.now() + 10_000);
     await page.clock.runFor(64);
 
     // Move Coins example to reel 2, row 1 (column 1, row 0 = Firefly jar, which has its own jar-idle)
@@ -3008,7 +3020,7 @@ test.describe("Slice 10: live effects", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
     await expect(page.locator(".stage-canvas canvas")).toBeVisible();
-    await page.clock.pauseAt(Date.now() + 1000);
+    await page.clock.pauseAt(Date.now() + 10_000);
     await page.clock.runFor(64);
 
     await page

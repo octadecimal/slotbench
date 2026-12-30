@@ -183,7 +183,7 @@ test("Escape, choosing another element, leaving Solo, and natural end ease or cu
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/");
   await page.waitForSelector(".stage-canvas canvas");
-  await page.clock.pauseAt(Date.now() + 1000);
+  await page.clock.pauseAt(Date.now() + 10_000);
   await page.clock.runFor(64);
 
   const restShot = await snap(page);
@@ -275,7 +275,7 @@ test("clicking another clip, layout change, Undo of a playing clip, and seek (in
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/");
   await page.waitForSelector(".stage-canvas canvas");
-  await page.clock.pauseAt(Date.now() + 1000);
+  await page.clock.pauseAt(Date.now() + 10_000);
   await page.clock.runFor(64);
 
   const landRest = await snap(page);
@@ -374,7 +374,7 @@ test("reduced motion never eases; Pause, hidden page, and lost WebGL context pau
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/");
   await page.waitForSelector(".stage-canvas canvas");
-  await page.clock.pauseAt(Date.now() + 1000);
+  await page.clock.pauseAt(Date.now() + 10_000);
   await page.clock.runFor(64);
 
   const restShot = await snap(page);
@@ -528,7 +528,7 @@ test("seeking backward before forget rebuilds idle history to the exact same pic
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/");
   await page.waitForSelector(".stage-canvas canvas");
-  await page.clock.pauseAt(Date.now() + 1000);
+  await page.clock.pauseAt(Date.now() + 10_000);
   await page.getByRole("button", { name: "Pause everything" }).click();
   await page.evaluate(() => window.__animatica?.seek(300));
   const at300Before = await snap(page);
@@ -663,7 +663,7 @@ test("review-3 A.1 & A.2: replacing with short clip, Undo mid-blend, seek after 
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/");
   await page.waitForSelector(".stage-canvas canvas");
-  await page.clock.pauseAt(Date.now() + 1000);
+  await page.clock.pauseAt(Date.now() + 10_000);
   await page.clock.runFor(64);
 
   const restShot = await snap(page);
@@ -885,7 +885,7 @@ async function mountCustomMotionFixture(page: Page, clips: readonly Clip[]) {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/");
   await page.waitForSelector(".stage-canvas canvas");
-  await page.clock.pauseAt(Date.now() + 1000);
+  await page.clock.pauseAt(Date.now() + 10_000);
   await page.clock.runFor(64);
   await page.clock.fastForward(16);
 }

@@ -392,7 +392,7 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
 
     // Back to big win (no corrective seek: sequence must stay near 650 ms on its own).
     // The test drives the clock: the sequence plays on, however slow the computer is.
-    await page.clock.pauseAt(Date.now() + 1000);
+    await page.clock.pauseAt(Date.now() + 10_000);
     await page.getByRole("button", { name: /Back to big win/i }).click();
     await expect(page.locator(".seq-strip")).toBeVisible();
     await page.clock.runFor(48);
@@ -1406,7 +1406,7 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     await page.keyboard.press("Tab");
     await page.keyboard.up("ArrowRight");
     await expect(page.locator('output[for="s-strength"]')).toHaveText("110%");
-    expect(savedMotions.length).toBe(putsBeforeTab + 1);
+    await expect.poll(() => savedMotions.length).toBe(putsBeforeTab + 1);
     await page.getByRole("button", { name: "Undo" }).click();
     await expect(page.locator('output[for="s-strength"]')).toHaveText("100%");
     expect(consoleIssues).toEqual([]);
@@ -2699,7 +2699,7 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     await openMovementClip(page, "Pip the fox", "idle");
     await pauseIfPlaying(page);
     // Spin ends on its own and brings this clip back, so the test drives the clock.
-    await page.clock.pauseAt(Date.now() + 1000);
+    await page.clock.pauseAt(Date.now() + 10_000);
     const startAt = await page.evaluate(
       () => window.__animatica?.getLiveStats()?.activeSoloStartAt ?? 0,
     );
@@ -2758,11 +2758,14 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     page,
   }) => {
     const bundle = loadBundle(sampleRoot);
+    await page.clock.install();
     await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
 
     await openMovementClip(page, "Pip the fox", "idle");
+    // Spin ends by itself, so the test drives the clock.
+    await page.clock.pauseAt(Date.now() + 10_000);
     const startAt = await page.evaluate(
       () => window.__animatica?.getLiveStats()?.activeSoloStartAt ?? 0,
     );
@@ -2802,7 +2805,7 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
       () => window.__animatica?.getMovementTimeMs() ?? -1,
     );
     expect(resumedTime).toBeGreaterThanOrEqual(frozenTime - 5);
-    await page.waitForTimeout(200);
+    await page.clock.runFor(200);
     const laterTime = await page.evaluate(
       () => window.__animatica?.getMovementTimeMs() ?? -1,
     );
@@ -3884,7 +3887,7 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
       }
       await openMovementClip(page, "Pip the fox", "cheer");
       await pauseIfPlaying(page);
-      await page.clock.pauseAt(Date.now() + 1000);
+      await page.clock.pauseAt(Date.now() + 10_000);
 
       const startAt = await page.evaluate(
         () => window.__animatica?.getLiveStats()?.activeSoloStartAt ?? 0,
@@ -4025,7 +4028,7 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     await page.goto("/");
 
     await openMovementClip(page, "Pip the fox", "cheer");
-    await page.clock.pauseAt(Date.now() + 1000);
+    await page.clock.pauseAt(Date.now() + 10_000);
     await expect(
       page.getByRole("button", { name: "Pause everything" }),
     ).toBeVisible();
