@@ -27,7 +27,18 @@ const clientSizeSchema = z.object({
   motionPlayer: z.object({ gzip: z.number().int().nonnegative() }),
 });
 
-function loadGameBundle(root: string) {
+type LoadedGameBundle = ReturnType<typeof loadGameBundleUncached>;
+const gameBundleCache = new Map<string, LoadedGameBundle>();
+
+function loadGameBundle(root: string): LoadedGameBundle {
+  const cached = gameBundleCache.get(root);
+  if (cached) return cached;
+  const loaded = loadGameBundleUncached(root);
+  gameBundleCache.set(root, loaded);
+  return loaded;
+}
+
+function loadGameBundleUncached(root: string) {
   const scene = BuiltScene.parse(
     JSON.parse(readFileSync(resolve(root, "scene/scene.json"), "utf8")),
   );
@@ -355,7 +366,472 @@ function topFrameStrip(r: RectFrac): RectFrac {
   };
 }
 
+interface CellPatch {
+  readonly rgb: readonly number[];
+  readonly luma: number;
+  readonly brightPixels: number;
+}
+
+interface All15Baseline {
+  readonly patches: Readonly<Record<string, CellPatch>>;
+  readonly symbolTemplates: Readonly<Record<string, readonly number[]>>;
+}
+
+interface InspectedCell {
+  readonly key: string;
+  readonly column: number;
+  readonly row: number;
+  readonly symbol: string;
+  readonly luma: number;
+  readonly lumaRatio: number;
+  readonly bright: boolean;
+  readonly dim: boolean;
+  readonly visible: boolean;
+  readonly framed: boolean;
+  readonly moved: boolean;
+  readonly patchDiff: number;
+  readonly brightPixels: number;
+}
+
+/** Captures 16x16 RGB patches and per-symbol reference templates across all 15 cells at rest. */
+async function captureAll15Baseline(
+  page: Page,
+  cells: Readonly<Record<string, RectFrac>>,
+  gridSymbols: readonly string[],
+  columns = 5,
+  rows = 3,
+): Promise<All15Baseline> {
+  const png = await page.locator(".stage-canvas canvas").screenshot();
+  const b64 = png.toString("base64");
+  const patches = await page.evaluate(
+    async ({ base64, cellMap }) => {
+      const img = new Image();
+      img.src = `data:image/png;base64,${base64}`;
+      await img.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = img.width;
+      canvas.height = img.height;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("no 2d context");
+      ctx.drawImage(img, 0, 0);
+
+      const patchCanvas = document.createElement("canvas");
+      patchCanvas.width = 16;
+      patchCanvas.height = 16;
+      const pCtx = patchCanvas.getContext("2d");
+      if (!pCtx) throw new Error("no patch 2d context");
+
+      const out: Record<string, CellPatch> = {};
+      for (const [key, box] of Object.entries(cellMap)) {
+        const sx = Math.max(0, Math.floor((box.x + box.w * 0.14) * img.width));
+        const sy = Math.max(0, Math.floor((box.y + box.h * 0.14) * img.height));
+        const sw = Math.max(1, Math.floor(box.w * 0.72 * img.width));
+        const sh = Math.max(1, Math.floor(box.h * 0.72 * img.height));
+        pCtx.clearRect(0, 0, 16, 16);
+        pCtx.drawImage(img, sx, sy, sw, sh, 0, 0, 16, 16);
+        const pData = pCtx.getImageData(0, 0, 16, 16).data;
+        const rgb: number[] = [];
+        let lumaSum = 0;
+        let brightPixels = 0;
+        for (let i = 0; i < pData.length; i += 4) {
+          const r = pData[i] ?? 0;
+          const g = pData[i + 1] ?? 0;
+          const b = pData[i + 2] ?? 0;
+          rgb.push(r, g, b);
+          lumaSum += 0.299 * r + 0.587 * g + 0.114 * b;
+          if (r + g + b >= 240) brightPixels += 1;
+        }
+        out[key] = {
+          rgb,
+          luma: lumaSum / 256,
+          brightPixels,
+        };
+      }
+      return out;
+    },
+    { base64: b64, cellMap: cells },
+  );
+
+  // Average resting patches per symbol ID so symbol classification works strictly from canvas pixels.
+  const sums = new Map<string, { acc: number[]; count: number }>();
+  for (let row = 0; row < rows; row++) {
+    for (let col = 0; col < columns; col++) {
+      const sym = gridSymbols[row * columns + col];
+      const patch = patches[`${String(col)},${String(row)}`];
+      if (!sym || !patch) continue;
+      const entry = sums.get(sym);
+      if (entry) {
+        for (let i = 0; i < patch.rgb.length; i++) {
+          entry.acc[i] = (entry.acc[i] ?? 0) + (patch.rgb[i] ?? 0);
+        }
+        entry.count += 1;
+      } else {
+        sums.set(sym, { acc: [...patch.rgb], count: 1 });
+      }
+    }
+  }
+  const symbolTemplates: Record<string, number[]> = {};
+  for (const [sym, { acc, count }] of sums) {
+    symbolTemplates[sym] = acc.map((v) => v / count);
+  }
+  return { patches, symbolTemplates };
+}
+
+/**
+ * Inspects all 15 reel cells from canvas pixels alone: returns classified symbol,
+ * brightness/dimming, gold frame border, and pixel motion against baseline.
+ */
+async function inspectAll15Cells(
+  page: Page,
+  cells: Readonly<Record<string, RectFrac>>,
+  baseline: All15Baseline,
+): Promise<Record<string, InspectedCell>> {
+  const png = await page.locator(".stage-canvas canvas").screenshot();
+  const b64 = png.toString("base64");
+  const measured = await page.evaluate(
+    async ({ base64, cellMap }) => {
+      const img = new Image();
+      img.src = `data:image/png;base64,${base64}`;
+      await img.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = img.width;
+      canvas.height = img.height;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new Error("no 2d context");
+      ctx.drawImage(img, 0, 0);
+
+      const patchCanvas = document.createElement("canvas");
+      patchCanvas.width = 16;
+      patchCanvas.height = 16;
+      const pCtx = patchCanvas.getContext("2d");
+      if (!pCtx) throw new Error("no patch 2d context");
+
+      const out: Record<
+        string,
+        {
+          readonly rgb: number[];
+          readonly luma: number;
+          readonly brightPixels: number;
+          readonly frameGold: number;
+        }
+      > = {};
+      for (const [key, box] of Object.entries(cellMap)) {
+        const sx = Math.max(0, Math.floor((box.x + box.w * 0.14) * img.width));
+        const sy = Math.max(0, Math.floor((box.y + box.h * 0.14) * img.height));
+        const sw = Math.max(1, Math.floor(box.w * 0.72 * img.width));
+        const sh = Math.max(1, Math.floor(box.h * 0.72 * img.height));
+        pCtx.clearRect(0, 0, 16, 16);
+        pCtx.drawImage(img, sx, sy, sw, sh, 0, 0, 16, 16);
+        const pData = pCtx.getImageData(0, 0, 16, 16).data;
+        const rgb: number[] = [];
+        let lumaSum = 0;
+        let brightPixels = 0;
+        for (let i = 0; i < pData.length; i += 4) {
+          const r = pData[i] ?? 0;
+          const g = pData[i + 1] ?? 0;
+          const b = pData[i + 2] ?? 0;
+          rgb.push(r, g, b);
+          lumaSum += 0.299 * r + 0.587 * g + 0.114 * b;
+          if (r + g + b >= 240) brightPixels += 1;
+        }
+
+        // Top AND bottom border strips to detect this cell's own #ffd25e gold frame
+        // (requiring both avoids mistaking an adjacent winning row's bottom border for this cell's top border).
+        const countGoldStrip = (yFrac: number) => {
+          const fx = Math.max(
+            0,
+            Math.floor((box.x + box.w * 0.15) * img.width),
+          );
+          const fy = Math.max(0, Math.floor(yFrac * img.height));
+          const fw = Math.max(1, Math.floor(box.w * 0.7 * img.width));
+          const fh = Math.max(1, Math.floor(box.h * 0.09 * img.height));
+          const fData = ctx.getImageData(
+            fx,
+            fy,
+            Math.min(fw, img.width - fx),
+            Math.min(fh, img.height - fy),
+          ).data;
+          let count = 0;
+          for (let i = 0; i < fData.length; i += 4) {
+            const r = fData[i] ?? 0;
+            const g = fData[i + 1] ?? 0;
+            const b = fData[i + 2] ?? 0;
+            if (r >= 220 && g >= 180 && b <= 130) count += 1;
+          }
+          return count;
+        };
+        const topGold = countGoldStrip(box.y - box.h * 0.04);
+        const bottomGold = countGoldStrip(box.y + box.h * 0.95);
+        out[key] = {
+          rgb,
+          luma: lumaSum / 256,
+          brightPixels,
+          frameGold: Math.min(topGold, bottomGold),
+        };
+      }
+      return out;
+    },
+    { base64: b64, cellMap: cells },
+  );
+
+  const result: Record<string, InspectedCell> = {};
+  for (const [key, m] of Object.entries(measured)) {
+    const [colStr, rowStr] = key.split(",");
+    const column = Number(colStr);
+    const row = Number(rowStr);
+    const base = baseline.patches[key];
+    let patchDiff = 0;
+    if (base) {
+      let sum = 0;
+      for (let i = 0; i < m.rgb.length; i++) {
+        sum += Math.abs((m.rgb[i] ?? 0) - (base.rgb[i] ?? 0));
+      }
+      patchDiff = sum / Math.max(1, m.rgb.length);
+    }
+    const baseLuma = Math.max(1, base?.luma ?? 1);
+    const lumaRatio = m.luma / baseLuma;
+
+    // Classify symbol against resting templates (only scaling down for dimmed cells, never scaling a dark symbol up to match a bright one,
+    // and allowing small vertical shift for bouncing win clips).
+    let bestSym = "unknown";
+    let bestErr = Infinity;
+    for (const [sym, tmpl] of Object.entries(baseline.symbolTemplates)) {
+      let tmplLumaSum = 0;
+      for (let i = 0; i < tmpl.length; i += 3) {
+        tmplLumaSum +=
+          0.299 * (tmpl[i] ?? 0) +
+          0.587 * (tmpl[i + 1] ?? 0) +
+          0.114 * (tmpl[i + 2] ?? 0);
+      }
+      const tmplLuma = Math.max(1, tmplLumaSum / Math.max(1, tmpl.length / 3));
+      const scale = Math.min(1, Math.max(0.35, m.luma / tmplLuma));
+      for (const dy of [-2, -1, 0, 1, 2]) {
+        let err = 0;
+        let samples = 0;
+        for (let py = 0; py < 16; py++) {
+          const sy = py + dy;
+          if (sy < 0 || sy >= 16) continue;
+          for (let px = 0; px < 16; px++) {
+            const mi = (py * 16 + px) * 3;
+            const ti = (sy * 16 + px) * 3;
+            err +=
+              Math.abs((m.rgb[mi] ?? 0) - (tmpl[ti] ?? 0) * scale) +
+              Math.abs((m.rgb[mi + 1] ?? 0) - (tmpl[ti + 1] ?? 0) * scale) +
+              Math.abs((m.rgb[mi + 2] ?? 0) - (tmpl[ti + 2] ?? 0) * scale);
+            samples += 3;
+          }
+        }
+        err /= Math.max(1, samples);
+        if (err < bestErr) {
+          bestErr = err;
+          bestSym = sym;
+        }
+      }
+    }
+
+    result[key] = {
+      key,
+      column,
+      row,
+      symbol: bestSym,
+      luma: m.luma,
+      lumaRatio,
+      bright: lumaRatio >= 0.78,
+      dim: lumaRatio < 0.72,
+      visible: m.brightPixels >= 10,
+      framed: m.frameGold > 20,
+      moved: patchDiff > 8,
+      patchDiff,
+      brightPixels: m.brightPixels,
+    };
+  }
+  return result;
+}
+
+/**
+ * Verifies a spinning column shifted DOWNWARD (positive Y) rather than upward (negative Y)
+ * by comparing resting middle-row artwork against +dy vs -dy slices of the live column.
+ */
+async function measureColumnShiftDirection(
+  page: Page,
+  restPngB64: string,
+  cells: Readonly<Record<string, RectFrac>>,
+  column: number,
+  shiftFracOfCell: number,
+): Promise<{ readonly downErr: number; readonly upErr: number }> {
+  const livePng = await page.locator(".stage-canvas canvas").screenshot();
+  const liveB64 = livePng.toString("base64");
+  const mid = cells[`${String(column)},1`];
+  if (!mid) throw new Error(`Missing cell ${String(column)},1`);
+  return page.evaluate(
+    async ({ r64, l64, box, dyFrac }) => {
+      const load = async (b64: string) => {
+        const im = new Image();
+        im.src = `data:image/png;base64,${b64}`;
+        await im.decode();
+        const c = document.createElement("canvas");
+        c.width = im.width;
+        c.height = im.height;
+        const ctx = c.getContext("2d");
+        if (!ctx) throw new Error("no 2d");
+        ctx.drawImage(im, 0, 0);
+        return { ctx, w: im.width, h: im.height };
+      };
+      const rest = await load(r64);
+      const live = await load(l64);
+      const x = Math.max(0, Math.floor((box.x + box.w * 0.15) * rest.w));
+      const y = Math.max(0, Math.floor((box.y + box.h * 0.15) * rest.h));
+      const w = Math.max(4, Math.floor(box.w * 0.7 * rest.w));
+      const h = Math.max(4, Math.floor(box.h * 0.7 * rest.h));
+      const dy = Math.max(2, Math.round(box.h * dyFrac * rest.h));
+      const ref = rest.ctx.getImageData(x, y, w, h).data;
+      const down = live.ctx.getImageData(
+        x,
+        Math.min(live.h - h, y + dy),
+        w,
+        h,
+      ).data;
+      const up = live.ctx.getImageData(x, Math.max(0, y - dy), w, h).data;
+      let downSum = 0;
+      let upSum = 0;
+      for (let i = 0; i < ref.length; i += 4) {
+        downSum +=
+          Math.abs((ref[i] ?? 0) - (down[i] ?? 0)) +
+          Math.abs((ref[i + 1] ?? 0) - (down[i + 1] ?? 0)) +
+          Math.abs((ref[i + 2] ?? 0) - (down[i + 2] ?? 0));
+        upSum +=
+          Math.abs((ref[i] ?? 0) - (up[i] ?? 0)) +
+          Math.abs((ref[i + 1] ?? 0) - (up[i + 1] ?? 0)) +
+          Math.abs((ref[i + 2] ?? 0) - (up[i + 2] ?? 0));
+      }
+      const px = Math.max(1, ref.length / 4);
+      return { downErr: downSum / px, upErr: upSum / px };
+    },
+    { r64: restPngB64, l64: liveB64, box: mid, dyFrac: shiftFracOfCell },
+  );
+}
+
+/**
+ * Measures the actual rendered text via Range.getBoundingClientRect() against EVERY
+ * clipping ancestor (overflow !== 'visible') and the viewport, ensuring no text is clipped.
+ */
+async function assertTextNodesNotClipped(
+  page: Page,
+  selector: string,
+  expectedSubstrings: string | readonly string[],
+  contextLabel: string,
+) {
+  const check = await page.evaluate(
+    ({ sel }) => {
+      const root = document.querySelector<HTMLElement>(sel);
+      if (!root) {
+        return { found: false, text: "", failures: [`Missing ${sel}`] };
+      }
+      const isHidden = (el: HTMLElement | null): boolean => {
+        let cur: HTMLElement | null = el;
+        while (cur) {
+          const cs = getComputedStyle(cur);
+          if (cs.display === "none" || cs.visibility === "hidden") return true;
+          cur = cur.parentElement;
+        }
+        return false;
+      };
+      const clipAncestors = (el: HTMLElement): DOMRect[] => {
+        const rects: DOMRect[] = [];
+        let cur: HTMLElement | null = el;
+        while (cur && cur !== document.documentElement) {
+          const cs = getComputedStyle(cur);
+          if (
+            cs.overflowX !== "visible" ||
+            cs.overflowY !== "visible" ||
+            cs.overflow !== "visible"
+          ) {
+            rects.push(cur.getBoundingClientRect());
+          }
+          cur = cur.parentElement;
+        }
+        return rects;
+      };
+
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      const failures: string[] = [];
+      let combined = "";
+      let node: Node | null = walker.nextNode();
+      while (node) {
+        const parent = node.parentElement;
+        const txt = node.textContent ?? "";
+        if (parent && txt.trim().length > 0 && !isHidden(parent)) {
+          combined += txt;
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          const rect = range.getBoundingClientRect();
+          if (rect.width <= 0 || rect.height <= 0) {
+            failures.push(`Zero-size text "${txt.trim()}"`);
+          }
+          if (rect.left < -1 || rect.right > window.innerWidth + 1) {
+            failures.push(
+              `Viewport clip "${txt.trim()}": [${rect.left.toFixed(1)}, ${rect.right.toFixed(1)}] vs ${String(window.innerWidth)}`,
+            );
+          }
+          for (const clip of clipAncestors(parent)) {
+            if (
+              rect.left < clip.left - 1.5 ||
+              rect.right > clip.right + 1.5 ||
+              rect.top < clip.top - 1.5 ||
+              rect.bottom > clip.bottom + 1.5
+            ) {
+              failures.push(
+                `Clipped "${txt.trim()}": text(${rect.left.toFixed(1)},${rect.top.toFixed(1)},${rect.right.toFixed(1)},${rect.bottom.toFixed(1)}) vs box(${clip.left.toFixed(1)},${clip.top.toFixed(1)},${clip.right.toFixed(1)},${clip.bottom.toFixed(1)})`,
+              );
+            }
+          }
+          // Also ensure no line-clamp or ellipsis cut the parent element's scroll box.
+          const pCs = getComputedStyle(parent);
+          if (
+            pCs.overflowX !== "visible" &&
+            parent.scrollWidth > parent.clientWidth + 1
+          ) {
+            failures.push(
+              `Parent X overflow "${txt.trim()}": sw=${String(parent.scrollWidth)} > cw=${String(parent.clientWidth)}`,
+            );
+          }
+          if (
+            pCs.overflowY !== "visible" &&
+            parent.scrollHeight > parent.clientHeight + 1
+          ) {
+            failures.push(
+              `Parent Y overflow "${txt.trim()}": sh=${String(parent.scrollHeight)} > ch=${String(parent.clientHeight)}`,
+            );
+          }
+        }
+        node = walker.nextNode();
+      }
+      return { found: true, text: combined.toLowerCase(), failures };
+    },
+    { sel: selector },
+  );
+  expect(check.found, `${contextLabel}: element ${selector} exists`).toBe(true);
+  const subs: readonly string[] =
+    typeof expectedSubstrings === "string"
+      ? [expectedSubstrings]
+      : expectedSubstrings;
+  for (const sub of subs) {
+    expect(check.text, `${contextLabel}: visible text`).toContain(
+      sub.toLowerCase(),
+    );
+  }
+  expect(check.failures, `${contextLabel}: text range clipping`).toEqual([]);
+}
+
 test.describe("Studio Slice 13: Preview a moment", () => {
+  test.beforeEach(async ({ page }) => {
+    const rate = Number(process.env.ANIMATICA_E2E_CPU_RATE ?? "1");
+    if (Number.isFinite(rate) && rate > 1) {
+      const client = await page.context().newCDPSession(page);
+      await client.send("Emulation.setCPUThrottlingRate", { rate });
+    }
+  });
+
   test("disables Spin and Land with titles when scene has no reels", async ({
     page,
   }) => {
@@ -545,10 +1021,11 @@ test.describe("Studio Slice 13: Preview a moment", () => {
     expect(samples.ex?.greenPixels ?? 0).toBe(0);
   });
 
-  test("Blocker 2 & 7: non-winner winning cells show winner identity from start to end, with gold frames and dimmed non-winners", async ({
+  test("Blocker 2 & 7: all 15 places show winner identity on winners, gold frames, and ALL 12 non-winners dimmed & visible", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
+    let mutatedGrid: string[] = [];
     await mountSampleStore(page, {
       mutate: (scene, motion) => {
         // Put jar, crystal, jar in the three middle-row winning cells (0,1), (1,1), (2,1)
@@ -556,6 +1033,7 @@ test.describe("Studio Slice 13: Preview a moment", () => {
         const nextSymbols = [...scene.grid.symbols];
         nextSymbols[0] = "jar";
         nextSymbols.splice(5, 3, "jar", "crystal", "jar");
+        mutatedGrid = nextSymbols;
         return {
           scene: {
             ...scene,
@@ -571,83 +1049,59 @@ test.describe("Studio Slice 13: Preview a moment", () => {
     await page.goto("/");
     await page.waitForSelector(".stage-canvas canvas");
     const cells = await getCellRectsOnCanvas(page);
+    expect(Object.keys(cells)).toHaveLength(15);
     const pauseBtn = page.getByRole("button", { name: "Pause everything" });
     if (await pauseBtn.isVisible()) await pauseBtn.click();
-
-    const w0 = cells["0,1"];
-    const w1 = cells["1,1"];
-    const w2 = cells["2,1"];
-    const nonWin = cells["0,0"];
-    expect(w0 && w1 && w2 && nonWin).toBeTruthy();
-    if (!w0 || !w1 || !w2 || !nonWin) return;
-
-    // Baseline at rest: normal resting sprites visible (catches hiding normalSprite).
-    const restSamples = await sampleCanvasRegions(page, {
-      w0: insetRect(w0, 0.2),
-      w1: insetRect(w1, 0.2),
-      w2: insetRect(w2, 0.2),
-      nonWin: insetRect(nonWin, 0.2),
+    await page.evaluate(() => {
+      window.__animatica?.seek(0);
     });
-    expect(restSamples.nonWin?.brightPixels ?? 0).toBeGreaterThan(100);
 
-    // Click Win and inspect at 50 ms (before col 1/2 clips), 500 ms (mid-clip), and 1350 ms (after clips, before 1500 ms end).
+    const baseline = await captureAll15Baseline(page, cells, mutatedGrid);
+    const restNonWin = baseline.patches["0,0"];
+    expect(restNonWin?.brightPixels ?? 0).toBeGreaterThan(20);
+
+    // Click Win and inspect ALL 15 places at 50 ms, 500 ms, and 1350 ms.
     await clickMoment(page, "Win");
     if (await pauseBtn.isVisible()) await pauseBtn.click();
 
+    const winKeys = new Set(["0,1", "1,1", "2,1"]);
     for (const t of [50, 500, 1350]) {
       await page.evaluate((ms) => {
         window.__animatica?.seek(ms);
       }, t);
       await assertOneSymbolPerCell(page);
 
-      const s = await sampleCanvasRegions(page, {
-        w0: insetRect(w0, 0.2),
-        w1: insetRect(w1, 0.2),
-        w2: insetRect(w2, 0.2),
-        f0: topFrameStrip(w0),
-        f1: topFrameStrip(w1),
-        f2: topFrameStrip(w2),
-        nonWin: insetRect(nonWin, 0.2),
-      });
+      const inspected = await inspectAll15Cells(page, cells, baseline);
+      expect(Object.keys(inspected)).toHaveLength(15);
 
-      // Gold frame border strip above each winning cell (outside crown interior; catches hiding frames).
-      expect(
-        s.f0?.goldPixels ?? 0,
-        `frame 0 border at ${String(t)}ms`,
-      ).toBeGreaterThan(20);
-      expect(
-        s.f1?.goldPixels ?? 0,
-        `frame 1 border at ${String(t)}ms`,
-      ).toBeGreaterThan(20);
-      expect(
-        s.f2?.goldPixels ?? 0,
-        `frame 2 border at ${String(t)}ms`,
-      ).toBeGreaterThan(20);
-
-      // Winning cells show warm golden crown (R > B + 40), NOT blue jar or purple crystal!
-      expect(
-        (s.w0?.avgR ?? 0) - (s.w0?.avgB ?? 0),
-        `w0 crown color at ${String(t)}ms`,
-      ).toBeGreaterThan(30);
-      expect(
-        (s.w1?.avgR ?? 0) - (s.w1?.avgB ?? 0),
-        `w1 crown color at ${String(t)}ms`,
-      ).toBeGreaterThan(30);
-      expect(
-        (s.w2?.avgR ?? 0) - (s.w2?.avgB ?? 0),
-        `w2 crown color at ${String(t)}ms`,
-      ).toBeGreaterThan(30);
-
-      // Non-winner cell is measurably dimmed compared to rest (catches leaving nonwinners at full opacity)
-      // AND still visibly rendered (catches forcing normal resting sprites invisible).
-      expect(
-        s.nonWin?.luma ?? 255,
-        `nonWin dimmed at ${String(t)}ms`,
-      ).toBeLessThan((restSamples.nonWin?.luma ?? 0) * 0.75);
-      expect(
-        s.nonWin?.brightPixels ?? 0,
-        `nonWin still visible at ${String(t)}ms`,
-      ).toBeGreaterThan(20);
+      for (const [key, cell] of Object.entries(inspected)) {
+        if (winKeys.has(key)) {
+          expect(cell.framed, `winner ${key} framed at ${String(t)}ms`).toBe(
+            true,
+          );
+          expect(cell.bright, `winner ${key} bright at ${String(t)}ms`).toBe(
+            true,
+          );
+          expect(cell.symbol, `winner ${key} is crown at ${String(t)}ms`).toBe(
+            "crown",
+          );
+        } else {
+          // Checks EVERY non-winning cell across ALL 5 columns (including middle column 2,0 and 2,2!).
+          expect(
+            cell.framed,
+            `non-winner ${key} unframed at ${String(t)}ms`,
+          ).toBe(false);
+          expect(cell.dim, `non-winner ${key} dimmed at ${String(t)}ms`).toBe(
+            true,
+          );
+          if (key === "0,0") {
+            expect(
+              cell.visible,
+              `resting non-winner 0,0 still visible at ${String(t)}ms`,
+            ).toBe(true);
+          }
+        }
+      }
     }
   });
 
@@ -826,53 +1280,100 @@ test.describe("Studio Slice 13: Preview a moment", () => {
     expect(playingAfter).toBe(false);
   });
 
-  test("Blocker 7 & Smaller 5: Spin turns reel columns, wraps without a gap, and stops in order", async ({
+  test("Blocker 7 & Smaller 5: Spin turns all 5 reel columns downward, wraps without a gap, and stops each column in order", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await mountSampleStore(page);
+    let gridSymbols: string[] = [];
+    await mountSampleStore(page, {
+      mutate: (scene, motion) => {
+        gridSymbols = [...scene.grid.symbols];
+        // Strip idles so rest baseline at t=0 is completely still across all 15 cells.
+        return { scene, motion: { ...motion, clips: [] } };
+      },
+    });
     await page.goto("/");
     await page.waitForSelector(".stage-canvas canvas");
     const cells = await getCellRectsOnCanvas(page);
-    const c00 = cells["0,0"];
-    const c01 = cells["0,1"];
-    expect(c00 && c01).toBeTruthy();
-    if (!c00 || !c01) return;
+    expect(Object.keys(cells)).toHaveLength(15);
 
-    await clickMoment(page, "Spin");
     const pauseBtn = page.getByRole("button", { name: "Pause everything" });
     if (await pauseBtn.isVisible()) await pauseBtn.click();
-
     await page.evaluate(() => {
       window.__animatica?.seek(0);
     });
-    const at0 = await sampleCanvasRegions(page, {
-      top: insetRect(c00, 0.15),
-      mid: insetRect(c01, 0.15),
-    });
+    const baseline = await captureAll15Baseline(page, cells, gridSymbols);
+    const restPngB64 = (
+      await page.locator(".stage-canvas canvas").screenshot()
+    ).toString("base64");
 
-    // At 540ms column 0 offset is ~0.55 * cycleHeight (> 1.5 rows down), so top cell (0,0)
-    // is covered exclusively by the wrap copy (catches hiding wrap copies AND resetting columns).
+    await clickMoment(page, "Spin");
+    if (await pauseBtn.isVisible()) await pauseBtn.click();
+
+    // 1) At t=15 ms every column 0..4 (including 4th reel col 3) has shifted ~0.24 rows DOWNWARD (never upward, never stationary).
+    await page.evaluate(() => {
+      window.__animatica?.seek(15);
+    });
+    const at15 = await inspectAll15Cells(page, cells, baseline);
+    for (let col = 0; col < 5; col++) {
+      const colMoved = [0, 1, 2].some(
+        (row) => at15[`${String(col)},${String(row)}`]?.moved === true,
+      );
+      expect(colMoved, `column ${String(col)} moves at 15ms`).toBe(true);
+      const dir = await measureColumnShiftDirection(
+        page,
+        restPngB64,
+        cells,
+        col,
+        0.24,
+      );
+      expect(
+        dir.downErr,
+        `column ${String(col)} moves DOWN (downErr=${dir.downErr.toFixed(1)} < upErr=${dir.upErr.toFixed(1)})`,
+      ).toBeLessThan(dir.upErr);
+    }
+
+    // 2) At 540 ms column 0 offset is ~0.55 * cycleHeight (> 1.5 rows down), so top cell (0,0)
+    // is covered exclusively by the wrap copy (catches hiding wrap copies).
     await page.evaluate(() => {
       window.__animatica?.seek(540);
     });
-    const at540 = await sampleCanvasRegions(page, {
-      top: insetRect(c00, 0.15),
-      mid: insetRect(c01, 0.15),
-    });
-    const delta =
-      Math.abs((at540.top?.avgR ?? 0) - (at0.top?.avgR ?? 0)) +
-      Math.abs((at540.top?.avgG ?? 0) - (at0.top?.avgG ?? 0)) +
-      Math.abs((at540.top?.avgB ?? 0) - (at0.top?.avgB ?? 0)) +
-      Math.abs((at540.mid?.avgR ?? 0) - (at0.mid?.avgR ?? 0));
-    // Catches "Reset every column instead of turning".
-    expect(delta).toBeGreaterThan(15);
-    // Catches "Hide wrap copies": top of column 0 has bright symbol artwork from the wrap copy, not blank reel background.
-    expect(at540.top?.brightPixels ?? 0).toBeGreaterThan(80);
+    const at540 = await inspectAll15Cells(page, cells, baseline);
+    expect(at540["0,0"]?.brightPixels ?? 0).toBeGreaterThan(25);
+    expect(at540["0,0"]?.moved).toBe(true);
+
+    // 3) Columns stop strictly in order: 1100, 1380, 1660, 1940, 2220 ms.
+    const stops = [1100, 1380, 1660, 1940, 2220];
+    for (let c = 0; c < stops.length; c++) {
+      const stopT = stops[c];
+      if (stopT === undefined) continue;
+      // Check at stopT + 10ms: columns 0..c are stopped (moved === false), while c+1 (if any) is still turning!
+      await page.evaluate((ms) => {
+        window.__animatica?.seek(ms);
+      }, stopT);
+      const snap = await inspectAll15Cells(page, cells, baseline);
+      for (let prev = 0; prev <= c; prev++) {
+        for (let r = 0; r < 3; r++) {
+          expect(
+            snap[`${String(prev)},${String(r)}`]?.moved,
+            `col ${String(prev)} row ${String(r)} stopped at ${String(stopT)}ms`,
+          ).toBe(false);
+        }
+      }
+      if (c + 1 < 5) {
+        const nextColMoved = [0, 1, 2].some(
+          (r) => snap[`${String(c + 1)},${String(r)}`]?.moved === true,
+        );
+        expect(
+          nextColMoved,
+          `col ${String(c + 1)} still moving at ${String(stopT)}ms`,
+        ).toBe(true);
+      }
+    }
     await assertOneSymbolPerCell(page);
   });
 
-  test("Look 7 & Smaller 5: Pocket Lines uses full list names (Spin button, face) and moves reel shadows with symbols", async ({
+  test("Look 7 & Smaller 5: Pocket Lines uses full list names (Spin button, face) and moves reel shadows & shadow wrap copies", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -891,8 +1392,10 @@ test.describe("Studio Slice 13: Preview a moment", () => {
     expect(joined).toContain("Bet plus, face");
     expect(idleTexts.some((t) => /^\s*face\s*·/i.test(t))).toBe(false);
 
-    // Smaller 5: In Pocket Lines, verify shadows are attached to moving shadow columns during Spin
-    // by comparing the dark shadow strip at the bottom of cell (0,0) when symbols shift half a row.
+    // Smaller 5: In Pocket Lines column 0 holds cherry at (0,0) and cherry at (0,2), each with a cherry-shadow-1 sprite.
+    // At exact t = 1100 * (1 - cbrt(4/9)) (~260.54 ms), column 0 offset is exactly 1/3 cycleHeight (1 full row down),
+    // so wrapped (0,2) cherry AND its wrapped shadow land at the exact pixels of resting (0,0).
+    // If shadowWrapContainer is hidden, the shadow pixels in (0,0) become measurably brighter!
     const cells = await getCellRectsOnCanvas(page);
     const c00 = cells["0,0"];
     expect(c00).toBeDefined();
@@ -902,16 +1405,59 @@ test.describe("Studio Slice 13: Preview a moment", () => {
     const pauseBtn = page.getByRole("button", { name: "Pause everything" });
     if (await pauseBtn.isVisible()) await pauseBtn.click();
     await page.evaluate(() => {
-      window.__animatica?.seek(480);
+      window.__animatica?.seek(0);
     });
-    await assertOneSymbolPerCell(page);
-
-    // Also verify Spin button, face works in Win/Big win and Pocket Lines has 3 cherry win effects.
-    await clickMoment(page, "Win");
-    if (await pauseBtn.isVisible()) await pauseBtn.click();
-    await page.evaluate(() => {
-      window.__animatica?.seek(500);
-    });
+    const restB64 = (
+      await page.locator(".stage-canvas canvas").screenshot()
+    ).toString("base64");
+    const exactOneRowMs = 1100 * (1 - Math.cbrt(4 / 9));
+    await page.evaluate((ms) => {
+      window.__animatica?.seek(ms);
+    }, exactOneRowMs);
+    const wrapB64 = (
+      await page.locator(".stage-canvas canvas").screenshot()
+    ).toString("base64");
+    const diffMetrics = await page.evaluate(
+      async ({ r64, w64, box }) => {
+        const load = async (b64: string) => {
+          const im = new Image();
+          im.src = `data:image/png;base64,${b64}`;
+          await im.decode();
+          const c = document.createElement("canvas");
+          c.width = im.width;
+          c.height = im.height;
+          const ctx = c.getContext("2d");
+          if (!ctx) throw new Error("no 2d");
+          ctx.drawImage(im, 0, 0);
+          return { ctx, w: im.width, h: im.height };
+        };
+        const rest = await load(r64);
+        const wrap = await load(w64);
+        const x = Math.max(0, Math.floor(box.x * rest.w));
+        const y = Math.max(0, Math.floor(box.y * rest.h));
+        const w = Math.max(1, Math.floor(box.w * rest.w));
+        const h = Math.max(1, Math.floor(box.h * rest.h));
+        const rd = rest.ctx.getImageData(x, y, w, h).data;
+        const wd = wrap.ctx.getImageData(x, y, w, h).data;
+        let diffPixels = 0;
+        let maxDiff = 0;
+        for (let i = 0; i < rd.length; i += 4) {
+          const d = Math.max(
+            Math.abs((rd[i] ?? 0) - (wd[i] ?? 0)),
+            Math.abs((rd[i + 1] ?? 0) - (wd[i + 1] ?? 0)),
+            Math.abs((rd[i + 2] ?? 0) - (wd[i + 2] ?? 0)),
+          );
+          if (d > maxDiff) maxDiff = d;
+          if (d > 2) diffPixels += 1;
+        }
+        return { diffPixels, maxDiff };
+      },
+      { r64: restB64, w64: wrapB64, box: c00 },
+    );
+    expect(
+      diffMetrics.diffPixels,
+      `wrapped (0,2) cherry+shadow at ${exactOneRowMs.toFixed(2)}ms must match resting (0,0) (diffPixels=${String(diffMetrics.diffPixels)}, maxDiff=${String(diffMetrics.maxDiff)})`,
+    ).toBeLessThanOrEqual(5);
     await assertOneSymbolPerCell(page);
   });
 
@@ -998,6 +1544,8 @@ test.describe("Studio Slice 13: Preview a moment", () => {
     await page.waitForSelector(".stage-canvas canvas");
 
     await clickMoment(page, "Big win");
+    const pauseBtn = page.getByRole("button", { name: "Pause everything" });
+    if (await pauseBtn.isVisible()) await pauseBtn.click();
     const extended = await page.evaluate(() =>
       window.__animatica?.runCommand({
         kind: "set-sequence-length",
@@ -1006,6 +1554,14 @@ test.describe("Studio Slice 13: Preview a moment", () => {
       }),
     );
     expect(extended).toBe(true);
+    // Synchronize on the live player receiving the new 5000 ms duration before seeking.
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () => window.__animatica?.getLiveStats()?.momentDurationMs ?? null,
+        ),
+      )
+      .toBe(5000);
     await page.evaluate(() => {
       window.__animatica?.seek(3200);
     });
@@ -1272,6 +1828,8 @@ test.describe("Studio Slice 13: Preview a moment", () => {
 
     // Win with 1 missing row has "No clip yet, so they stay still", dashed sug, hides marks while running, restores marks when finished.
     await clickMoment(page, "Win");
+    const winPause = page.getByRole("button", { name: "Pause everything" });
+    if (await winPause.isVisible()) await winPause.click();
     await expect(
       page.getByRole("heading", { name: "No clip yet, so they stay still" }),
     ).toBeVisible();
@@ -1395,7 +1953,7 @@ test.describe("Studio Slice 13: Preview a moment", () => {
     });
   }
 
-  test("Solo hides moment note; second click and Again restart; reduced motion works; no reels disables Spin/Land", async ({
+  test("Solo hides moment note; second click and Again restart", async ({
     page,
   }) => {
     await mountSampleStore(page);
@@ -1425,14 +1983,550 @@ test.describe("Studio Slice 13: Preview a moment", () => {
       .getByRole("radiogroup", { name: "View" })
       .getByRole("radio", { name: "Whole scene" })
       .click();
+  });
 
-    // Reduced motion plays cleanly.
+  test("Reduced motion: Spin keeps all 15 places still at 200 ms and 540 ms", async ({
+    page,
+  }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
+    await mountSampleStore(page, {
+      mutate: (scene, motion) => ({
+        scene,
+        motion: { ...motion, clips: [] },
+      }),
+    });
+    await page.goto("/");
+    await page.waitForSelector(".stage-canvas canvas");
+    const cells = await getCellRectsOnCanvas(page);
     await clickMoment(page, "Spin");
+    const pauseBtn = page.getByRole("button", { name: "Pause everything" });
+    if (await pauseBtn.isVisible()) await pauseBtn.click();
+    await page.evaluate(() => {
+      window.__animatica?.seek(0);
+    });
+    const baseline = await captureAll15Baseline(page, cells, []);
+
+    for (const t of [200, 540]) {
+      await page.evaluate((ms) => {
+        window.__animatica?.seek(ms);
+      }, t);
+      const snap = await inspectAll15Cells(page, cells, baseline);
+      expect(Object.keys(snap)).toHaveLength(15);
+      for (const [key, cell] of Object.entries(snap)) {
+        expect(
+          cell.moved,
+          `reduced-motion Spin cell ${key} stays still at ${String(t)}ms (diff=${cell.patchDiff.toFixed(1)})`,
+        ).toBe(false);
+      }
+      await assertOneSymbolPerCell(page);
+    }
+  });
+
+  test("Round 3 Point 2a: paused Pocket Lines effect (win-sparkle) returns to exact paused frame after Spin", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await mountSampleStore(page, { root: pocketRoot });
+    await page.goto("/");
+    await page.waitForSelector(".stage-canvas canvas");
+
+    await page.locator(".rail-row").filter({ hasText: "The scene" }).click();
+    await page
+      .locator(".crow")
+      .filter({ hasText: "win-sparkle" })
+      .first()
+      .click();
+    await expect(
+      page.getByRole("heading", { name: /win-sparkle/i }),
+    ).toBeVisible();
+    const pauseBtn = page.getByRole("button", { name: "Pause everything" });
+    if (await pauseBtn.isVisible()) await pauseBtn.click();
     await page.evaluate(() => {
       window.__animatica?.seek(350);
     });
+    const beforePng = await page.locator(".stage-canvas canvas").screenshot();
+
+    await clickMoment(page, "Spin");
+    await page.waitForTimeout(400);
+    await page
+      .getByRole("radiogroup", { name: "Game moments" })
+      .getByRole("radio", { name: "This clip", exact: true })
+      .click();
+    const playingAfter = await page.evaluate(
+      () => window.__animatica?.getLiveStats()?.playing ?? true,
+    );
+    expect(playingAfter).toBe(false);
+    const afterPng = await page.locator(".stage-canvas canvas").screenshot();
+    expect(
+      Buffer.compare(afterPng, beforePng),
+      "win-sparkle must return pixel-for-pixel on its paused 350 ms frame",
+    ).toBe(0);
+  });
+
+  test("Round 3 Point 2b: paused Starlight Meadow effect (sheen) returns to exact paused frame after Spin + layout round-trip + auto-finish", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await mountSampleStore(page, {
+      mutate: (scene, motion) => ({
+        scene,
+        motion: {
+          ...motion,
+          // Keep only sheen so full-canvas pixel comparison isolates the open effect's exact frame across clock advance.
+          clips: motion.clips.filter((c) => c.id === "frame-sheen"),
+        },
+      }),
+    });
+    await page.goto("/");
+    await page.waitForSelector(".stage-canvas canvas");
+
+    await page.locator(".rail-row").filter({ hasText: "The scene" }).click();
+    await page.locator(".crow").filter({ hasText: "sheen" }).first().click();
+    await expect(page.getByRole("heading", { name: /sheen/i })).toBeVisible();
+    const pauseBtn = page.getByRole("button", { name: "Pause everything" });
+    if (await pauseBtn.isVisible()) await pauseBtn.click();
+    await page.evaluate(() => {
+      window.__animatica?.seek(400);
+    });
+    const beforePng = await page.locator(".stage-canvas canvas").screenshot();
+
+    await clickMoment(page, "Spin");
+    await page
+      .getByRole("radiogroup", { name: "Layout" })
+      .getByRole("radio", { name: "Portrait" })
+      .click();
+    await page
+      .getByRole("radiogroup", { name: "Layout" })
+      .getByRole("radio", { name: "Landscape" })
+      .click();
+    // Let Spin finish -> auto-returns to This clip while staying paused on exact 400 ms sheen frame.
+    await page.evaluate(() => {
+      window.__animatica?.seek(5000);
+    });
+    await expect(page.locator(".pvnote")).toBeHidden();
+    const playingAfter = await page.evaluate(
+      () => window.__animatica?.getLiveStats()?.playing ?? true,
+    );
+    expect(playingAfter).toBe(false);
+    const afterPng = await page.locator(".stage-canvas canvas").screenshot();
+    expect(
+      Buffer.compare(afterPng, beforePng),
+      "sheen must return pixel-for-pixel on its paused 400 ms frame after layout round-trip and auto-finish",
+    ).toBe(0);
+  });
+
+  test("Round 3 Point 3: renaming a document effect to __moment_fx_2__ mid-Big win never hides the coin", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await mountSampleStore(page);
+    await page.goto("/");
+    await page.waitForSelector(".stage-canvas canvas");
+    const cells = await getCellRectsOnCanvas(page);
+    const c21 = cells["2,1"];
+    expect(c21).toBeDefined();
+    if (!c21) return;
+
+    await clickMoment(page, "Big win");
+    const pauseBtn = page.getByRole("button", { name: "Pause everything" });
+    if (await pauseBtn.isVisible()) await pauseBtn.click();
+    await page.evaluate(() => {
+      window.__animatica?.seek(600);
+    });
+    const beforeFront = await page.evaluate(
+      () => window.__animatica?.getLiveStats()?.frontChildren ?? 0,
+    );
+    const beforeSample = await sampleCanvasRegions(page, {
+      coin: insetRect(c21, 0.1),
+    });
+    expect(beforeFront).toBeGreaterThanOrEqual(2);
+
+    const renamed = await page.evaluate(() =>
+      window.__animatica?.runCommand({
+        kind: "rename-clip",
+        clipId: "frame-sheen",
+        name: "__moment_fx_2__",
+      }),
+    );
+    expect(renamed).toBe(true);
+    await expect(page.locator("#when")).toContainText("__moment_fx_2__");
+    await page.evaluate(() => {
+      window.__animatica?.seek(600);
+    });
+    const afterFront = await page.evaluate(
+      () => window.__animatica?.getLiveStats()?.frontChildren ?? 0,
+    );
+    const afterSample = await sampleCanvasRegions(page, {
+      coin: insetRect(c21, 0.1),
+    });
+    expect(afterFront).toBe(beforeFront);
+    expect(
+      Math.abs((afterSample.coin?.luma ?? 0) - (beforeSample.coin?.luma ?? 0)),
+    ).toBeLessThan(3);
+  });
+
+  test("Round 3 Point 5: dashed Example box hides while a moment runs or finishes and returns with the open effect", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await mountSampleStore(page, { root: pocketRoot });
+    await page.goto("/");
+    await page.waitForSelector(".stage-canvas canvas");
+
+    await page.locator(".rail-row").filter({ hasText: "The scene" }).click();
+    await page
+      .locator(".crow")
+      .filter({ hasText: "win-sparkle" })
+      .first()
+      .click();
+    await page.getByLabel("Example", { exact: true }).selectOption("4,2");
+    const exampleGuide = page.getByText(
+      "Example. The game picks the real place",
+    );
+    await expect(exampleGuide).toBeVisible();
+
+    // Start Win -> Example guide hidden while running.
+    await clickMoment(page, "Win");
+    const pauseBtn = page.getByRole("button", { name: "Pause everything" });
+    if (await pauseBtn.isVisible()) await pauseBtn.click();
+    await page.evaluate(() => {
+      window.__animatica?.seek(500);
+    });
+    await expect(exampleGuide).toBeHidden();
+
+    // Return to This clip -> Example guide comes back.
+    await page
+      .getByRole("radiogroup", { name: "Game moments" })
+      .getByRole("radio", { name: "This clip", exact: true })
+      .click();
+    await expect(exampleGuide).toBeVisible();
+  });
+
+  test("Round 3 Decision (Blocker 2): foreign symbol block in Big win shows that symbol while playing and winner before & after", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    let gridSymbols: string[] = [];
+    await mountSampleStore(page, {
+      mutate: (scene, motion) => {
+        gridSymbols = [...scene.grid.symbols];
+        return {
+          scene,
+          motion: {
+            ...motion,
+            clips: motion.clips.map((c) =>
+              c.kind === "sequence" && c.id === "big-win"
+                ? {
+                    ...c,
+                    length: 1600,
+                    markers: [],
+                    blocks: [
+                      {
+                        id: "b-jar-foreign",
+                        clipId: "jar-idle",
+                        start: 200,
+                        length: 600,
+                        place: { kind: "reel", column: 2, row: 1 },
+                      },
+                    ],
+                  }
+                : c,
+            ),
+          },
+        };
+      },
+    });
+    await page.goto("/");
+    await page.waitForSelector(".stage-canvas canvas");
+    const cells = await getCellRectsOnCanvas(page);
+    const pauseBtn = page.getByRole("button", { name: "Pause everything" });
+    if (await pauseBtn.isVisible()) await pauseBtn.click();
+    await page.evaluate(() => {
+      window.__animatica?.seek(0);
+    });
+    const baseline = await captureAll15Baseline(page, cells, gridSymbols);
+
+    await clickMoment(page, "Big win");
+    if (await pauseBtn.isVisible()) await pauseBtn.click();
+
+    // Before block (50 ms): winner (crown) stands at (2,1).
+    await page.evaluate(() => {
+      window.__animatica?.seek(50);
+    });
+    const at50 = await inspectAll15Cells(page, cells, baseline);
+    expect(at50["0,1"]?.symbol).toBe("crown");
+    expect(at50["1,1"]?.symbol).toBe("crown");
+    expect(at50["2,1"]?.symbol).toBe("crown");
+
+    // During block (500 ms): jar plays at (2,1) while (0,1) and (1,1) keep crown.
+    await page.evaluate(() => {
+      window.__animatica?.seek(500);
+    });
+    const at500 = await inspectAll15Cells(page, cells, baseline);
+    expect(at500["0,1"]?.symbol).toBe("crown");
+    expect(at500["1,1"]?.symbol).toBe("crown");
+    expect(at500["2,1"]?.symbol).toBe("jar");
+
+    // After block (1000 ms): winner (crown) stands at (2,1) again.
+    await page.evaluate(() => {
+      window.__animatica?.seek(1000);
+    });
+    const at1000 = await inspectAll15Cells(page, cells, baseline);
+    expect(at1000["2,1"]?.symbol).toBe("crown");
     await assertOneSymbolPerCell(page);
+  });
+
+  test("Round 3 Point 7 (Land): all 15 places stay unframed/undimmed and land clips stagger by column", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    let gridSymbols: string[] = [];
+    await mountSampleStore(page, {
+      mutate: (scene, motion) => {
+        gridSymbols = [...scene.grid.symbols];
+        const crownWin = motion.clips.find((c) => c.id === "crown-win");
+        const extra =
+          crownWin && crownWin.kind === "movement"
+            ? [{ ...crownWin, id: "crown-land", name: "land", length: 500 }]
+            : [];
+        return {
+          scene,
+          motion: {
+            ...motion,
+            clips: [
+              ...motion.clips.filter(
+                (c) =>
+                  c.id !== "scene-fireflies" &&
+                  c.id !== "crown-idle" &&
+                  c.id !== "jar-idle" &&
+                  c.id !== "crystal-idle",
+              ),
+              ...extra,
+            ],
+          },
+        };
+      },
+    });
+    await page.goto("/");
+    await page.waitForSelector(".stage-canvas canvas");
+    const cells = await getCellRectsOnCanvas(page);
+    const pauseBtn = page.getByRole("button", { name: "Pause everything" });
+    if (await pauseBtn.isVisible()) await pauseBtn.click();
+    await page.evaluate(() => {
+      window.__animatica?.seek(0);
+    });
+    const baseline = await captureAll15Baseline(page, cells, gridSymbols);
+
+    await clickMoment(page, "Land");
+    if (await pauseBtn.isVisible()) await pauseBtn.click();
+    await page.evaluate(() => {
+      window.__animatica?.seek(200);
+    });
+    const snap = await inspectAll15Cells(page, cells, baseline);
+    expect(Object.keys(snap)).toHaveLength(15);
+    for (const [key, cell] of Object.entries(snap)) {
+      expect(cell.framed, `Land ${key} unframed`).toBe(false);
+      expect(cell.dim, `Land ${key} undimmed`).toBe(false);
+    }
+    await assertOneSymbolPerCell(page);
+  });
+
+  for (const [width, height] of [
+    [1440, 900],
+    [1280, 800],
+    [1024, 768],
+    [800, 600],
+    [390, 844],
+    [360, 800],
+  ] as const) {
+    test(`Round 3 Point 4 (open sequence): 90-char name, note & This clip text never clip (Range) across all 5 moments at ${String(width)}px`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height });
+      await mountSampleStore(page, {
+        longBigWinName: true,
+        mutate: (scene, motion) => {
+          const crownWin = motion.clips.find((c) => c.id === "crown-win");
+          const landClip =
+            crownWin && crownWin.kind === "movement"
+              ? [{ ...crownWin, id: "crown-land", name: "land", length: 2000 }]
+              : [];
+          return {
+            scene,
+            motion: {
+              ...motion,
+              clips: [...motion.clips, ...landClip],
+            },
+          };
+        },
+      });
+      await page.goto("/");
+      await page.waitForSelector(".stage-canvas canvas");
+
+      if (width <= 760) {
+        await page.getByRole("button", { name: "Elements" }).click();
+      }
+      await page.locator(".rail-row").filter({ hasText: "The scene" }).click();
+      await page
+        .locator(".crow")
+        .filter({ hasText: "big win" })
+        .first()
+        .click();
+      await expect(page.locator(".seq-strip")).toBeVisible();
+
+      const pauseBtn = page.getByRole("button", { name: "Pause everything" });
+      for (const [label, expectedName] of [
+        ["Idle", "idle"],
+        ["Spin", "spin"],
+        ["Land", "land"],
+        ["Win", "win"],
+        ["Big win", "big win"],
+      ] as const) {
+        await clickMoment(page, label);
+        if (label !== "Idle" && (await pauseBtn.isVisible())) {
+          await pauseBtn.click();
+        }
+        const overflow = await page.evaluate(() => ({
+          sw: document.documentElement.scrollWidth,
+          iw: window.innerWidth,
+        }));
+        expect(
+          overflow.sw,
+          `page overflow at ${String(width)} ${label} open-seq`,
+        ).toBeLessThanOrEqual(overflow.iw);
+        await assertTextNodesNotClipped(
+          page,
+          ".pvnote",
+          expectedName,
+          `${String(width)} ${label} open-seq .pvnote`,
+        );
+        await assertTextNodesNotClipped(
+          page,
+          ".moments-bar .moments-seg button[aria-checked]",
+          "this clip",
+          `${String(width)} ${label} open-seq This clip`,
+        );
+      }
+    });
+
+    test(`Round 3 Point 4 (finished): 90-char selected element, note never clips (Range) running & finished at ${String(width)}px`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height });
+      await mountSampleStore(page, {
+        longBigWinName: true,
+        mutate: (scene, motion) => ({
+          scene: {
+            ...scene,
+            hierarchy: {
+              ...scene.hierarchy,
+              elements: scene.hierarchy.elements.map((el) =>
+                el.id === "guardian"
+                  ? {
+                      ...el,
+                      name: "Very long guardian element name that spans ninety characters for narrow bar check ninetych",
+                    }
+                  : el,
+              ),
+            },
+          },
+          motion,
+        }),
+      });
+      await page.goto("/");
+      await page.waitForSelector(".stage-canvas canvas");
+
+      if (width <= 760) {
+        await page.getByRole("button", { name: "Elements" }).click();
+      }
+      await page
+        .locator(".rail-row")
+        .filter({ hasText: "Very long guardian" })
+        .click();
+      for (const [label, expectedName] of [
+        ["Spin", "spin"],
+        ["Land", "land"],
+        ["Win", "win"],
+        ["Big win", "big win"],
+      ] as const) {
+        await clickMoment(page, label);
+        await page.evaluate(() => {
+          window.__animatica?.seek(10_000);
+        });
+        await expect(page.locator(".pvnote")).toContainText("finished");
+        const overflow = await page.evaluate(() => ({
+          sw: document.documentElement.scrollWidth,
+          iw: window.innerWidth,
+        }));
+        expect(
+          overflow.sw,
+          `page overflow at ${String(width)} ${label} finished`,
+        ).toBeLessThanOrEqual(overflow.iw);
+        await assertTextNodesNotClipped(
+          page,
+          ".pvnote",
+          [expectedName, "finished"],
+          `${String(width)} ${label} finished .pvnote`,
+        );
+      }
+    });
+  }
+
+  test("Round 3 Point 1: Idle preview matches normal scene pixel-for-pixel at 500 ms and 1200 ms and keeps symbols moving", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    // Remove scene-fireflies so only deterministic rig movements (fox, lantern, crowns, jars, crystals) draw.
+    await mountSampleStore(page, {
+      mutate: (scene, motion) => ({
+        scene,
+        motion: {
+          ...motion,
+          clips: motion.clips.filter((c) => c.id !== "scene-fireflies"),
+        },
+      }),
+    });
+    await page.goto("/");
+    await page.waitForSelector(".stage-canvas canvas");
+    await page.getByRole("button", { name: "What moves" }).click();
+    const pauseBtn = page.getByRole("button", { name: "Pause everything" });
+    if (await pauseBtn.isVisible()) await pauseBtn.click();
+
+    await page.evaluate(() => {
+      window.__animatica?.seek(500);
+    });
+    const normalAt500 = await page.locator(".stage-canvas canvas").screenshot();
+    await page.evaluate(() => {
+      window.__animatica?.seek(1200);
+    });
+    const normalAt1200 = await page
+      .locator(".stage-canvas canvas")
+      .screenshot();
+    expect(Buffer.compare(normalAt500, normalAt1200)).not.toBe(0);
+
+    await clickMoment(page, "Idle");
+    if (await pauseBtn.isVisible()) await pauseBtn.click();
+    await page.evaluate(() => {
+      window.__animatica?.seek(500);
+    });
+    const idleAt500 = await page.locator(".stage-canvas canvas").screenshot();
+    await page.evaluate(() => {
+      window.__animatica?.seek(1200);
+    });
+    const idleAt1200 = await page.locator(".stage-canvas canvas").screenshot();
+
+    expect(
+      Buffer.compare(idleAt500, normalAt500),
+      "Idle at 500 ms must match normal scene pixel-for-pixel",
+    ).toBe(0);
+    expect(
+      Buffer.compare(idleAt1200, normalAt1200),
+      "Idle at 1200 ms must match normal scene pixel-for-pixel",
+    ).toBe(0);
+    expect(
+      Buffer.compare(idleAt500, idleAt1200),
+      "Idle must keep moving symbols animating between 500 ms and 1200 ms",
+    ).not.toBe(0);
   });
 
   test("Blocker 8: after Win and Big win finish, scene matches resting scene at that time picture against picture (no startup clock race)", async ({
@@ -1443,6 +2537,13 @@ test.describe("Studio Slice 13: Preview a moment", () => {
     const p1 = await ctx1.newPage();
     const p2 = await ctx2.newPage();
     try {
+      const rate = Number(process.env.ANIMATICA_E2E_CPU_RATE ?? "1");
+      if (Number.isFinite(rate) && rate > 1) {
+        const c1 = await ctx1.newCDPSession(p1);
+        await c1.send("Emulation.setCPUThrottlingRate", { rate });
+        const c2 = await ctx2.newCDPSession(p2);
+        await c2.send("Emulation.setCPUThrottlingRate", { rate });
+      }
       await p1.clock.install();
       await p2.clock.install();
       await mountSampleStore(p1);
@@ -1453,10 +2554,11 @@ test.describe("Studio Slice 13: Preview a moment", () => {
       await p1.waitForSelector(".stage-canvas canvas");
       await p2.waitForSelector(".stage-canvas canvas");
 
+      // Pause each page using its own fresh Date.now() + 10 s headroom so slow CI never races into the past.
       const t1 = await p1.evaluate(() => Date.now());
+      await p1.clock.pauseAt(t1 + 10_000);
       const t2 = await p2.evaluate(() => Date.now());
-      await p1.clock.pauseAt(t1 + 500);
-      await p2.clock.pauseAt(t2 + 500);
+      await p2.clock.pauseAt(t2 + 10_000);
 
       for (const moment of ["Win", "Big win"] as const) {
         await clickMoment(p1, moment);
