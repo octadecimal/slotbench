@@ -151,6 +151,14 @@ void test('files endpoint strips embedded metadata from concept drafts and enfor
     conceptSymbols: ['s1', 's2', 's3', 's4', 's5', 's6'],
   });
   assert.equal((await app.inject({
+    method: 'POST', url: `/projects/${p1.projectId}/symbols/plan`, headers: guestHeaders,
+    payload: {},
+  })).statusCode, 401);
+  assert.equal((await app.inject({
+    method: 'POST', url: `/projects/${p1.projectId}/symbols/plan`, headers: bo,
+    payload: {},
+  })).statusCode, 404);
+  assert.equal((await app.inject({
     method: 'POST', url: `/projects/${p2.projectId}/symbols/plan`, headers: ada,
     payload: { mode: 'look', conceptPrompt: 'Harbor', conceptId, source: 'subscription' },
   })).statusCode, 400);
@@ -159,12 +167,68 @@ void test('files endpoint strips embedded metadata from concept drafts and enfor
     payload: { mode: 'look', conceptPrompt: 'Harbor', source: 'subscription' },
   })).statusCode, 404);
   assert.equal((await app.inject({
+    method: 'POST', url: `/projects/${p1.projectId}/symbols/plan`, headers: ada,
+    payload: {},
+  })).statusCode, 400);
+  assert.equal((await app.inject({
     method: 'POST', url: `/projects/${p2.projectId}/tries/symbol-sheet`, headers: ada,
     payload: {
       requestId: randomUUID(), sourceId: conceptId, plan: plan6,
       look: { style: 'Painted', line: 'Bold and dark', form: 'Flat', material: 'Wood', light: 'Warm' },
     },
   })).statusCode, 404);
+});
+
+void test('symbols/plan uses stored picture MIME type for non-PNG and PNG concept artwork', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'scenaria-plan-mime-'));
+  const db = openDatabase(join(dir, 'db.sqlite'));
+  const origin = 'http://127.0.0.1:4192';
+  const artworkRoot = join(dir, 'art');
+  const seenMimeTypes: string[] = [];
+  const planSources = {
+    subscription: {
+      model: 'sub-model', enabled: false, installed: () => false, supportsImages: false,
+      ask: () => Promise.reject(new Error('unused')),
+    },
+    openrouter: {
+      model: 'or-model', estimatedCostUsd: 0.001, hasKey: () => true, supportsImages: true,
+      ask: (_data: string, _signal: AbortSignal, image?: { mimeType: string; bytes: Buffer }) => {
+        if (image) seenMimeTypes.push(image.mimeType);
+        return Promise.resolve(JSON.stringify({ style: 'Painted', line: 'Bold and dark', form: 'Flat', material: 'Wood', light: 'Warm' }));
+      },
+    },
+  };
+  const app = await createApi({ db, origin, key: randomBytes(32), artworkRoot, wholeGame: true, planSources });
+  t.after(async () => { await app.close(); db.close(); rmSync(dir, { recursive: true, force: true }); });
+  const pw = await hash('test');
+  const adaId = db.write(tx => insertAccount(tx, 'ada', pw));
+  const p1 = db.write(tx => createProject(tx, adaId, { name: 'Mime', requestId: 'p1' }).project);
+  const { headers } = await signIn(app, origin, 'ada');
+
+  const webpId = randomUUID();
+  const pngId = randomUUID();
+  const webpBytes = await sharp({ create: { width: 64, height: 64, channels: 4, background: { r: 20, g: 40, b: 60, alpha: 1 } } }).webp().toBuffer();
+  const pngBytes = await sharp({ create: { width: 64, height: 64, channels: 4, background: { r: 20, g: 40, b: 60, alpha: 1 } } }).png().toBuffer();
+  const store = artworkStore(db, artworkRoot);
+  for (const [id, bytes] of [[webpId, webpBytes], [pngId, pngBytes]] as const) {
+    await store.publish(p1.projectId, {
+      variant: {
+        id, assetId: id, sourceId: id, pivot: { x: 0, y: 0 },
+        crop: { source: { width: 64, height: 64 }, output: { width: 64, height: 64 }, region: { x: 0, y: 0, width: 64, height: 64 } },
+      },
+      prompt: 'Harbor', provider: 'test', model: 'test', workflow: { id: 'flux-concept', version: 'v2' },
+      references: [], derivatives: [], settings: {},
+    }, [{ id, bytes }]);
+  }
+
+  for (const [conceptId, expectedMime] of [[webpId, 'image/webp'], [pngId, 'image/png']] as const) {
+    const res = await app.inject({
+      method: 'POST', url: `/projects/${p1.projectId}/symbols/plan`, headers,
+      payload: { mode: 'look', conceptPrompt: 'Harbor', conceptId, source: 'openrouter' },
+    });
+    assert.equal(res.statusCode, 200);
+    assert.equal(seenMimeTypes.at(-1), expectedMime);
+  }
 });
 
 void test('scene commands block unapplied refinement candidates and unrecorded companion variants', async t => {
@@ -253,14 +317,25 @@ void test('hosted switches refuse split endpoints when off, tighter edge in host
       method: 'POST', url: `/projects/${splitProjectId}/splits`, headers,
       payload: { requestId: 'on-split-again', method: 'one-pass' },
     })).statusCode, 201);
-    assert.equal((await onApp.inject({
+    const onEdgeRes = await onApp.inject({
       method: 'POST', url: `/projects/${splitProjectId}/splits/repairs`, headers,
       payload: { requestId: 'on-edge', revisionId: splitRevisionId, layer: 'foreground', marks: [{ mode: 'remove', radius: 5, points: [{ x: 60, y: 200 }, { x: 80, y: 200 }] }] },
-    })).statusCode, 201);
-    assert.equal((await onApp.inject({
+    });
+    assert.equal(onEdgeRes.statusCode, 201);
+    const onEdgeJobId = z.object({ id: z.string() }).parse(onEdgeRes.json()).id;
+    assert.equal((await onApp.inject({ method: 'POST', url: `/projects/${splitProjectId}/jobs/${onEdgeJobId}/control`, headers, payload: { kind: 'pause' } })).statusCode, 200);
+    assert.equal((await onApp.inject({ method: 'POST', url: `/projects/${splitProjectId}/jobs/${onEdgeJobId}/control`, headers, payload: { kind: 'resume' } })).statusCode, 200);
+    assert.equal((await onApp.inject({ method: 'POST', url: `/projects/${splitProjectId}/jobs/${onEdgeJobId}/control`, headers, payload: { kind: 'cancel' } })).statusCode, 200);
+
+    const onFillRes = await onApp.inject({
       method: 'POST', url: `/projects/${splitProjectId}/splits/repairs`, headers,
       payload: { requestId: 'on-fill', revisionId: splitRevisionId, layer: 'frame', fill: true, marks: [{ mode: 'keep', radius: 5, points: [{ x: 122, y: 200 }, { x: 122, y: 240 }] }] },
-    })).statusCode, 201);
+    });
+    assert.equal(onFillRes.statusCode, 201);
+    const onFillJobId = z.object({ id: z.string() }).parse(onFillRes.json()).id;
+    assert.equal((await onApp.inject({ method: 'POST', url: `/projects/${splitProjectId}/jobs/${onFillJobId}/control`, headers, payload: { kind: 'pause' } })).statusCode, 200);
+    assert.equal((await onApp.inject({ method: 'POST', url: `/projects/${splitProjectId}/jobs/${onFillJobId}/control`, headers, payload: { kind: 'resume' } })).statusCode, 200);
+    assert.equal((await onApp.inject({ method: 'POST', url: `/projects/${splitProjectId}/jobs/${onFillJobId}/control`, headers, payload: { kind: 'cancel' } })).statusCode, 200);
 
     const tighterPost = await onApp.inject({
       method: 'POST', url: `/projects/${splitProjectId}/splits/repairs`, headers,
@@ -280,7 +355,9 @@ void test('hosted switches refuse split endpoints when off, tighter edge in host
     await onApp.close();
   }
 
-  // Now run the exact same saved-split project with splitConcepts: false -> all split endpoints are refused (400).
+  // Now run the exact same saved-split project with splitConcepts: false -> all split endpoints are refused (400),
+  // paused/interrupted split repairs refuse resume/retry (403) while pause/cancel/dismiss remain possible,
+  // and the worker blocks queued split repairs (edge, fill, tighter) before work.
   const offApp = await createApi({
     db, origin, key: randomBytes(32), privateDevRoot: devRoot,
     privateDevGenerationUser: 'ada', splitConcepts: false, artworkRoot: join(devRoot, 'art'),
@@ -298,6 +375,35 @@ void test('hosted switches refuse split endpoints when off, tighter edge in host
       [`/projects/${splitProjectId}/splits/repairs`, { requestId: 'off-fill', revisionId: splitRevisionId, layer: 'frame', fill: true, marks: [{ mode: 'keep', radius: 5, points: [{ x: 122, y: 200 }, { x: 122, y: 240 }] }] }],
     ] as const) {
       assert.equal((await offApp.inject({ method: 'POST', url, headers, payload })).statusCode, 400, url);
+    }
+    const repairCases: [string, Parameters<typeof enqueue>[3]][] = [
+      ['edge', { kind: 'repairSplit', revisionId: splitRevisionId, layer: 'foreground', marks: [{ mode: 'remove', radius: 5, points: [{ x: 60, y: 200 }, { x: 80, y: 200 }] }] }],
+      ['fill', { kind: 'repairSplit', revisionId: splitRevisionId, layer: 'frame', fill: true, marks: [{ mode: 'keep', radius: 5, points: [{ x: 122, y: 200 }, { x: 122, y: 240 }] }] }],
+      ['tighter', { kind: 'repairSplit', revisionId: splitRevisionId, layer: 'reels', tighter: true }],
+    ];
+    for (const [kind, payload] of repairCases) {
+      const paused = db.write(tx => {
+        const j = enqueue(tx, splitProjectId, `off-paused-${kind}`, payload);
+        controlJob(tx, splitProjectId, j.id, { kind: 'pause' });
+        return j;
+      });
+      assert.equal((await offApp.inject({ method: 'POST', url: `/projects/${splitProjectId}/jobs/${paused.id}/control`, headers, payload: { kind: 'resume' } })).statusCode, 403, `resume ${kind}`);
+      assert.equal((await offApp.inject({ method: 'POST', url: `/projects/${splitProjectId}/jobs/${paused.id}/control`, headers, payload: { kind: 'cancel' } })).statusCode, 200, `cancel ${kind}`);
+
+      const interrupted = db.write(tx => {
+        const j = enqueue(tx, splitProjectId, `off-interrupted-${kind}`, payload);
+        tx.run("UPDATE worker_jobs SET job = json_set(job, '$.state', 'interrupted') WHERE id = ?", j.id);
+        return j;
+      });
+      assert.equal((await offApp.inject({ method: 'POST', url: `/projects/${splitProjectId}/jobs/${interrupted.id}/control`, headers, payload: { kind: 'retry', attempt: 1, acknowledged: true } })).statusCode, 403, `retry ${kind}`);
+      assert.equal((await offApp.inject({ method: 'POST', url: `/projects/${splitProjectId}/jobs/${interrupted.id}/control`, headers, payload: { kind: 'dismiss', attempt: 1 } })).statusCode, 200, `dismiss ${kind}`);
+
+      const queued = db.write(tx => enqueue(tx, splitProjectId, `off-worker-${kind}`, payload));
+      const offWorker = creativeWorker(db, join(devRoot, 'art'), { splitConcepts: false, localTighterEdge: true });
+      const { provider, calls } = splitModel(db, offWorker.resolve);
+      assert.equal(await runTurn(db, provider, offWorker.handler, { jobId: queued.id }), true);
+      assert.equal(db.read(tx => getJob(tx, splitProjectId, queued.id))!.state, 'blocked', `worker blocks ${kind}`);
+      assert.equal(calls.length, 0, `worker makes no model calls for ${kind}`);
     }
     for (const [method, url] of [
       ['GET', '/plan-idea'], ['POST', '/plan-idea'], ['POST', `/projects/${splitProjectId}/symbols/plan`],
