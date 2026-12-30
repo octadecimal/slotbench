@@ -1443,10 +1443,21 @@ test.describe("graphics context loss recovery", () => {
       await drawLess(page);
       await exposeGame(page);
 
-      // Open the info window, wait for its 180 ms ease-in to settle, and verify context loss keeps borders, chrome, and dialog intact.
+      // Open the info window, wait for its ease-in transition to settle, and verify context loss keeps borders, chrome, and dialog intact.
       await page.locator("#ds-info-btn").click();
       await expect(page.locator("#ds-info-pop.ds-open")).toBeVisible();
-      await page.waitForTimeout(250);
+      await expect
+        .poll(() =>
+          page.locator("#ds-info-pop.ds-open").evaluate((el) => {
+            const style = getComputedStyle(el);
+            return (
+              style.opacity === "1" &&
+              (style.transform === "none" ||
+                style.transform === "matrix(1, 0, 0, 1, 0, 0)")
+            );
+          }),
+        )
+        .toBe(true);
       await loseAndRestoreAtMoment(page);
       await expect(page.locator("#ds-bg")).toBeVisible();
       await expect(page.locator("#ds-info-pop.ds-open")).toBeVisible();
@@ -1462,8 +1473,14 @@ test.describe("graphics context loss recovery", () => {
       await expect(
         page.locator('#ds-bg .ds-bg-layer[data-look="second"].ds-bg-active'),
       ).toHaveCount(1);
-      // Let the CSS opacity ease-in of the second-look border finish before exact pixel comparison.
-      await page.waitForTimeout(650);
+      // Wait for the CSS opacity ease-in of the second-look border to finish before exact pixel comparison.
+      await expect
+        .poll(() =>
+          page
+            .locator('#ds-bg .ds-bg-layer[data-look="second"].ds-bg-active')
+            .evaluate((el) => getComputedStyle(el).opacity),
+        )
+        .toBe("1");
       await loseAndRestoreAtMoment(page);
       await expect(
         page.locator('#ds-bg .ds-bg-layer[data-look="second"].ds-bg-active'),
