@@ -1602,7 +1602,8 @@ export async function createLivePicture(
       const soloBlockingTarget =
         activeSoloClip !== undefined &&
         activeSoloClip.targetKey === idleEntryTargetKey(entry) &&
-        (!Number.isFinite(activeSoloClip.endAt) ||
+        (activeSoloClip.clip.kind !== "movement" ||
+          !Number.isFinite(activeSoloClip.endAt) ||
           timeMs < activeSoloClip.endAt);
       if (soloBlockingTarget || cellOccupied) {
         if (entry.activeId !== undefined) {
@@ -1837,10 +1838,16 @@ export async function createLivePicture(
     syncIdlesAt(clockMs);
   }
 
-  function settleOpenEase() {
+  function settleOpenEase(preserveTargetKeys?: ReadonlySet<string>) {
     if (player && openEaseTargets.length > 0) {
-      const lastIndex = openEaseTargets.length - 1;
-      for (const [i, item] of openEaseTargets.entries()) {
+      const toCut = preserveTargetKeys
+        ? openEaseTargets.filter(
+            (item) =>
+              !preserveTargetKeys.has(`${item.target.kind}:${item.target.id}`),
+          )
+        : openEaseTargets;
+      const lastIndex = toCut.length - 1;
+      for (const [i, item] of toCut.entries()) {
         player.cut(item.target, clockMs, item.position, i === lastIndex);
       }
     }
@@ -2092,7 +2099,15 @@ export async function createLivePicture(
 
     const reduced = prefersReducedMotion();
     const shouldEase = !reduced && playing && !contextLost;
-    settleOpenEase();
+    const preserveTargets =
+      shouldEase && (clip.kind === "movement" || clip.kind === "sequence")
+        ? new Set(
+            clipEaseTargets(clip).map(
+              (item) => `${item.target.kind}:${item.target.id}`,
+            ),
+          )
+        : undefined;
+    settleOpenEase(preserveTargets);
 
     const prevSolo = activeSoloClip;
     activeSoloClip = undefined;
@@ -2306,6 +2321,9 @@ export async function createLivePicture(
           if (player) {
             for (const id of activeSoloClip.activeIds) {
               player.stop(id);
+            }
+            for (const item of clipEaseTargets(activeSoloClip.clip)) {
+              player.cut(item.target, clockMs, item.position, false);
             }
           }
           activeSoloClip.activeIds.length = 0;

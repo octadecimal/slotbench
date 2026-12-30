@@ -1669,6 +1669,9 @@ test.describe("Slice 5: one element and what everything costs", () => {
     await page.evaluate(() => window.__animatica?.seek(2000));
     await winBtn.click();
     await expect(page.locator(".mov-panel")).toBeVisible();
+    if ((await playBtn.getAttribute("aria-label")) === "Pause everything") {
+      await playBtn.click();
+    }
     await page.evaluate(() => window.__animatica?.seek(2300));
     // Prove win is genuinely playing on canvas before pressing Escape.
     const winAt2300 = await snapCanvas();

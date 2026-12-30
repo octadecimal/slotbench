@@ -304,6 +304,7 @@ test("clicking another clip, layout change, Undo of a playing clip, and seek (in
   const leftShot = await snap(page);
   expect(leftShot).not.toBe(landRest);
   expect(leftShot).not.toBe(rightShot);
+  expect(midSwitch).not.toBe(leftShot);
 
   await page.keyboard.press("Escape");
   await page.clock.runFor(160);
