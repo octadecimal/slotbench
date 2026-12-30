@@ -357,7 +357,7 @@ test.describe("Studio Slice 12 core sequence flow", () => {
     await expect(bpl).toHaveValue("game");
   });
 
-  test("Item E: Landscape -> Portrait -> Landscape restores open sequence (paused/playing, after moment, partial/all hidden) and open movement/effect", async ({
+  test("Item E: Landscape -> Portrait -> Landscape keeps literal time and play state for sequences (all hidden, gap, partial), effect, and movement", async ({
     page,
   }) => {
     const payload = loadSampleBundle();
@@ -394,10 +394,26 @@ test.describe("Studio Slice 12 core sequence flow", () => {
       });
     });
     await page.setViewportSize({ width: 1280, height: 800 });
+    await page.clock.install();
     await page.goto("/");
     await expect(page.locator(".stage-canvas canvas")).toBeVisible();
+    await page.clock.pauseAt(Date.now() + 10_000);
+    await page.clock.runFor(64);
 
-    // Create a sequence whose only block targets Portrait-hidden Pip the fox ("cheer")
+    const getSoloElapsed = () =>
+      page.evaluate(() => {
+        const s = window.__animatica?.getLiveStats();
+        if (!s || s.activeSoloStartAt === null) return null;
+        return s.clockMs - s.activeSoloStartAt;
+      });
+    const setPaused = async (wantPaused: boolean) => {
+      const btn = page.getByRole("button", {
+        name: wantPaused ? "Pause everything" : "Play everything",
+      });
+      if (await btn.isVisible()) await btn.click();
+    };
+
+    // 1. All-hidden sequence (only Portrait-hidden Pip "cheer", length 2600 ms)
     await page.locator(".rail-row", { hasText: "The scene" }).click();
     await page.getByRole("button", { name: "New", exact: true }).click();
     await page
@@ -410,73 +426,357 @@ test.describe("Studio Slice 12 core sequence flow", () => {
     await addDialog.getByRole("button", { name: /cheer/i }).click();
     await expect(addDialog).toBeHidden();
 
-    // 1. Paused at 800 ms -> Portrait -> Landscape restores paused at ~800 ms
-    const pauseBtn = page.getByRole("button", { name: "Pause everything" });
-    if (await pauseBtn.isVisible()) await pauseBtn.click();
-    const ruler = page.locator(".seq-strip .ruler");
-    const rulerBox = await ruler.boundingBox();
-    if (!rulerBox) throw new Error("Missing ruler box");
-    await page.mouse.click(
-      rulerBox.x + rulerBox.width * 0.2,
-      rulerBox.y + rulerBox.height / 2,
-    );
-    const seqTimeBefore = await page.evaluate(
-      () => window.__animatica?.getSequenceTimeMs() ?? null,
-    );
-    expect(seqTimeBefore).not.toBeNull();
-
+    // 1a. Paused at literal 800 ms -> Portrait (hidden, clock advances 400 ms) -> Landscape stays paused at 800 ms
+    await setPaused(true);
+    await page.evaluate(() => window.__animatica?.seekSequence(800));
+    expect(
+      await page.evaluate(() => window.__animatica?.getSequenceTimeMs()),
+    ).toBe(800);
     await page.getByRole("radio", { name: "Portrait" }).click();
     await expect
       .poll(() =>
         page.evaluate(() => window.__animatica?.getSequenceTimeMs() ?? null),
       )
       .toBeNull();
-
+    await page.clock.runFor(400);
     await page.getByRole("radio", { name: "Landscape" }).click();
     await expect
       .poll(() =>
         page.evaluate(() => window.__animatica?.getSequenceTimeMs() ?? null),
       )
-      .toBe(seqTimeBefore);
+      .toBe(800);
     expect(
       await page.evaluate(() => window.__animatica?.getLiveStats()?.playing),
     ).toBe(false);
 
-    // 2. Turn happens during a moment -> Landscape -> "This clip" brings sequence back
-    await page.evaluate(async () => {
-      const btn = [
-        ...document.querySelectorAll<HTMLButtonElement>(".moments-seg button"),
-      ].find((el) => el.textContent.trim() === "Spin");
-      btn?.click();
-      for (let i = 0; i < 2; i += 1) {
-        await new Promise((r) => setTimeout(r, 0));
-      }
-      document
-        .querySelector<HTMLButtonElement>(
-          'button[aria-label="Pause everything"]',
-        )
-        ?.click();
-    });
+    // 1b. Paused inside the 0.5 s gap (> 2600 ms, < 3100 ms) -> Portrait -> Landscape keeps exact gap time
+    await page.evaluate(() => window.__animatica?.seekSequence(2560));
+    await setPaused(false);
+    await page.clock.runFor(192);
+    await setPaused(true);
+    const gapTimeBefore = await page.evaluate(
+      () => window.__animatica?.getSequenceTimeMs() ?? null,
+    );
+    expect(gapTimeBefore).not.toBeNull();
+    if (gapTimeBefore === null) throw new Error("Missing gap time");
+    expect(gapTimeBefore).toBeGreaterThan(2600);
+    expect(gapTimeBefore).toBeLessThan(3100);
     await page.getByRole("radio", { name: "Portrait" }).click();
+    await expect
+      .poll(() =>
+        page.evaluate(() => window.__animatica?.getSequenceTimeMs() ?? null),
+      )
+      .toBeNull();
+    await page.clock.runFor(400);
+    await page.getByRole("radio", { name: "Landscape" }).click();
+    await expect
+      .poll(() =>
+        page.evaluate(() => window.__animatica?.getSequenceTimeMs() ?? null),
+      )
+      .toBe(gapTimeBefore);
+    expect(
+      await page.evaluate(() => window.__animatica?.getLiveStats()?.playing),
+    ).toBe(false);
+
+    // 1c. Playing all-hidden sequence -> Portrait (stands still during 400 ms) -> Landscape resumes playing at same time
+    await page.evaluate(() => window.__animatica?.seekSequence(800));
+    await setPaused(false);
+    await page.clock.runFor(160);
+    const playSeqBefore = await page.evaluate(
+      () => window.__animatica?.getSequenceTimeMs() ?? null,
+    );
+    expect(playSeqBefore).not.toBeNull();
+    if (playSeqBefore === null)
+      throw new Error("Missing playing sequence time");
+    expect(playSeqBefore).toBeGreaterThanOrEqual(928);
+    expect(playSeqBefore).toBeLessThanOrEqual(976);
+    await page.getByRole("radio", { name: "Portrait" }).click();
+    await expect
+      .poll(() =>
+        page.evaluate(() => window.__animatica?.getSequenceTimeMs() ?? null),
+      )
+      .toBeNull();
+    await page.clock.runFor(400);
+    await page.getByRole("radio", { name: "Landscape" }).click();
+    await expect
+      .poll(() =>
+        page.evaluate(() => window.__animatica?.getSequenceTimeMs() ?? null),
+      )
+      .toBe(playSeqBefore);
+    expect(
+      await page.evaluate(() => window.__animatica?.getLiveStats()?.playing),
+    ).toBe(true);
+    await page.clock.runFor(160);
+    const playSeqAfter = await page.evaluate(
+      () => window.__animatica?.getSequenceTimeMs() ?? null,
+    );
+    expect(playSeqAfter ?? -1).toBeGreaterThanOrEqual(playSeqBefore + 128);
+
+    // 1d. Turn during Spin -> Landscape -> "This clip" restores exact saved paused time (800 ms)
+    await setPaused(true);
+    await page.evaluate(() => window.__animatica?.seekSequence(800));
+    await page.locator(".moments-seg button", { hasText: "Spin" }).click();
+    await setPaused(true);
+    await page.getByRole("radio", { name: "Portrait" }).click();
+    await page.clock.runFor(200);
     await page.getByRole("radio", { name: "Landscape" }).click();
     await page.locator(".moments-seg button", { hasText: "This clip" }).click();
     await expect
       .poll(() =>
         page.evaluate(() => window.__animatica?.getSequenceTimeMs() ?? null),
       )
-      .toBe(seqTimeBefore);
+      .toBe(800);
+    expect(
+      await page.evaluate(() => window.__animatica?.getLiveStats()?.playing),
+    ).toBe(false);
 
-    // 3. Open movement on Portrait-hidden Pip -> Portrait -> Landscape restores it
+    // 2. Partial-hidden sequence (add Portrait-visible "coin spin" block)
+    await page.getByRole("button", { name: "Add clip" }).click();
+    await addDialog.getByRole("button", { name: /coin spin/i }).click();
+    await expect(addDialog).toBeHidden();
+    // 2a. Paused at 800 ms stays 800 ms across Portrait -> Landscape
+    await setPaused(true);
+    await page.evaluate(() => window.__animatica?.seekSequence(800));
+    await page.getByRole("radio", { name: "Portrait" }).click();
+    await expect
+      .poll(() =>
+        page.evaluate(() => window.__animatica?.getSequenceTimeMs() ?? null),
+      )
+      .toBe(800);
+    await page.getByRole("radio", { name: "Landscape" }).click();
+    await expect
+      .poll(() =>
+        page.evaluate(() => window.__animatica?.getSequenceTimeMs() ?? null),
+      )
+      .toBe(800);
+    expect(
+      await page.evaluate(() => window.__animatica?.getLiveStats()?.playing),
+    ).toBe(false);
+    // 2b. Playing keeps running across Portrait -> Landscape without resetting to 0
+    await setPaused(false);
+    await page.clock.runFor(160);
+    const partialPlayBefore = await page.evaluate(
+      () => window.__animatica?.getSequenceTimeMs() ?? null,
+    );
+    if (partialPlayBefore === null) {
+      throw new Error("Missing partial sequence time");
+    }
+    expect(partialPlayBefore).toBeGreaterThanOrEqual(928);
+    await page.getByRole("radio", { name: "Portrait" }).click();
+    await expect
+      .poll(() =>
+        page.evaluate(() => window.__animatica?.getSequenceTimeMs() ?? null),
+      )
+      .toBe(partialPlayBefore);
+    await page.clock.runFor(160);
+    const partialPlayPortrait = await page.evaluate(
+      () => window.__animatica?.getSequenceTimeMs() ?? null,
+    );
+    expect(partialPlayPortrait ?? -1).toBeGreaterThanOrEqual(
+      partialPlayBefore + 128,
+    );
+    await page.getByRole("radio", { name: "Landscape" }).click();
+    await expect
+      .poll(() =>
+        page.evaluate(() => window.__animatica?.getSequenceTimeMs() ?? null),
+      )
+      .toBe(partialPlayPortrait);
+    expect(
+      await page.evaluate(() => window.__animatica?.getLiveStats()?.playing),
+    ).toBe(true);
+
+    // 3. Open effect ("sheen" on Portrait-hidden "Stone signpost")
+    await page.locator(".panel-back").click();
+    await page.locator(".clip", { hasText: "sheen" }).click();
+    await page.locator("#where").selectOption("element:signpost");
+    // 3a. Paused at 800 ms -> Portrait (400 ms) -> Landscape stays paused at 800 ms
+    await setPaused(true);
+    await page.evaluate(() => window.__animatica?.seek(800));
+    expect(await getSoloElapsed()).toBe(800);
+    await page.getByRole("radio", { name: "Portrait" }).click();
+    await expect.poll(getSoloElapsed).toBeNull();
+    await page.clock.runFor(400);
+    await page.getByRole("radio", { name: "Landscape" }).click();
+    await expect.poll(getSoloElapsed).toBe(800);
+    expect(
+      await page.evaluate(() => window.__animatica?.getLiveStats()?.playing),
+    ).toBe(false);
+    // 3b. Playing (~800 ms) -> Portrait (400 ms, stands still) -> Landscape resumes playing at same time
+    await setPaused(false);
+    await page.clock.runFor(160);
+    const fxPlayBefore = await getSoloElapsed();
+    expect(fxPlayBefore).not.toBeNull();
+    if (fxPlayBefore === null) throw new Error("Missing effect time");
+    expect(fxPlayBefore).toBeGreaterThanOrEqual(928);
+    expect(fxPlayBefore).toBeLessThanOrEqual(976);
+    await page.getByRole("radio", { name: "Portrait" }).click();
+    await expect.poll(getSoloElapsed).toBeNull();
+    await page.clock.runFor(400);
+    await page.getByRole("radio", { name: "Landscape" }).click();
+    await expect.poll(getSoloElapsed).toBe(fxPlayBefore);
+    expect(
+      await page.evaluate(() => window.__animatica?.getLiveStats()?.playing),
+    ).toBe(true);
+    await page.clock.runFor(160);
+    expect((await getSoloElapsed()) ?? -1).toBeGreaterThanOrEqual(
+      fxPlayBefore + 128,
+    );
+
+    // 4. Open movement ("cheer" on Portrait-hidden "Pip the fox")
     await page.locator(".panel-back").click();
     await page.locator(".rail-row", { hasText: "Pip the fox" }).click();
     await page.locator(".clip", { hasText: "cheer" }).click();
+    // 4a. Paused at 800 ms -> Portrait (400 ms) -> Landscape stays paused at 800 ms
+    await setPaused(true);
+    await page.evaluate(() => window.__animatica?.seek(800));
+    expect(
+      await page.evaluate(() => window.__animatica?.getMovementTimeMs()),
+    ).toBe(800);
     await page.getByRole("radio", { name: "Portrait" }).click();
+    await expect
+      .poll(() =>
+        page.evaluate(() => window.__animatica?.getMovementTimeMs() ?? null),
+      )
+      .toBeNull();
+    await page.clock.runFor(400);
     await page.getByRole("radio", { name: "Landscape" }).click();
     await expect
       .poll(() =>
         page.evaluate(() => window.__animatica?.getMovementTimeMs() ?? null),
       )
-      .not.toBeNull();
+      .toBe(800);
+    expect(
+      await page.evaluate(() => window.__animatica?.getLiveStats()?.playing),
+    ).toBe(false);
+    // 4b. Playing -> Portrait (400 ms, stands still) -> Landscape resumes playing at same time
+    await setPaused(false);
+    await page.clock.runFor(160);
+    const movPlayBefore = await page.evaluate(
+      () => window.__animatica?.getMovementTimeMs() ?? null,
+    );
+    expect(movPlayBefore).not.toBeNull();
+    if (movPlayBefore === null) throw new Error("Missing movement time");
+    expect(movPlayBefore).toBeGreaterThanOrEqual(928);
+    expect(movPlayBefore).toBeLessThanOrEqual(976);
+    await page.getByRole("radio", { name: "Portrait" }).click();
+    await expect
+      .poll(() =>
+        page.evaluate(() => window.__animatica?.getMovementTimeMs() ?? null),
+      )
+      .toBeNull();
+    await page.clock.runFor(400);
+    await page.getByRole("radio", { name: "Landscape" }).click();
+    await expect
+      .poll(() =>
+        page.evaluate(() => window.__animatica?.getMovementTimeMs() ?? null),
+      )
+      .toBe(movPlayBefore);
+    expect(
+      await page.evaluate(() => window.__animatica?.getLiveStats()?.playing),
+    ).toBe(true);
+    await page.clock.runFor(160);
+    const movPlayAfter = await page.evaluate(
+      () => window.__animatica?.getMovementTimeMs() ?? null,
+    );
+    expect(movPlayAfter ?? -1).toBeGreaterThanOrEqual(movPlayBefore + 128);
+  });
+
+  test("Finding 2: frames clip (coin spin) plays when chosen before pictures arrive and when opened from a sequence block", async ({
+    page,
+  }) => {
+    const payload = loadSampleBundle();
+    let releasePictures!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releasePictures = resolve;
+    });
+    await page.route("**/scene-store", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          scene: payload.scene,
+          motion: payload.motion,
+          motionChecksum: payload.motionChecksum,
+          revision: "rev-1",
+          pictureFiles: payload.pictureFiles,
+          clientSize: payload.clientSize,
+          title: "Starlight Meadow",
+        }),
+      });
+    });
+    await page.route("**/scene-store/pictures/*", async (route) => {
+      await gate;
+      const id = route.request().url().split("/").at(-1) ?? "";
+      const bytes = payload.pictureBytes.get(id);
+      if (!bytes) {
+        await route.fulfill({ status: 404, body: "not found" });
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: "image/png",
+        body: bytes,
+      });
+    });
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.clock.install();
+    await page.goto("/");
+
+    // Path 1: choose "coin spin" before pictures finish loading
+    await page.locator(".rail-row", { hasText: "The scene" }).click();
+    const coinRow = page.locator(".crow .clip", { hasText: "coin spin" });
+    await coinRow.click();
+    await expect(coinRow).toHaveAttribute("aria-pressed", "true");
+
+    releasePictures();
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
+    await page.clock.pauseAt(Date.now() + 10_000);
+    await page.clock.runFor(192);
+
+    await expect(coinRow).toHaveAttribute("aria-pressed", "true");
+    const preLoadStats = await page.evaluate(() => {
+      const s = window.__animatica?.getLiveStats();
+      return s
+        ? {
+            playing: s.playing,
+            elapsed:
+              s.activeSoloStartAt === null
+                ? null
+                : s.clockMs - s.activeSoloStartAt,
+          }
+        : null;
+    });
+    expect(preLoadStats?.playing).toBe(true);
+    expect(preLoadStats?.elapsed).not.toBeNull();
+    expect(preLoadStats?.elapsed ?? -1).toBeGreaterThanOrEqual(120);
+
+    // Path 2: open "big win" -> select coin spin block -> "Open to adjust the clip itself"
+    await page.locator(".crow .clip", { hasText: "big win" }).click();
+    await expect(page.locator(".seq-strip .ruler")).toBeVisible();
+    await page.locator(".seq-strip .blk", { hasText: "coin spin" }).click();
+    await page
+      .getByRole("button", { name: /Open to adjust the clip itself/i })
+      .click();
+    await expect(coinRow).toBeVisible();
+    await page.clock.runFor(192);
+
+    await expect(coinRow).toHaveAttribute("aria-pressed", "true");
+    const fromSeqStats = await page.evaluate(() => {
+      const s = window.__animatica?.getLiveStats();
+      return s
+        ? {
+            playing: s.playing,
+            elapsed:
+              s.activeSoloStartAt === null
+                ? null
+                : s.clockMs - s.activeSoloStartAt,
+          }
+        : null;
+    });
+    expect(fromSeqStats?.playing).toBe(true);
+    expect(fromSeqStats?.elapsed).not.toBeNull();
+    expect(fromSeqStats?.elapsed ?? -1).toBeGreaterThanOrEqual(120);
   });
 
   test("Item F: initial picture load preserves open sequence scrubbed time and paused moment state", async ({

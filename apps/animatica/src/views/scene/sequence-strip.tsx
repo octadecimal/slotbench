@@ -381,8 +381,10 @@ export function SequenceStrip() {
       if (ph && track) {
         const liveMs = studio.getSequenceTimeMs();
         const tMs = liveMs !== null ? liveMs : studio.sequenceTimeMsRef.current;
+        if (liveMs !== null) {
+          studio.sequenceTimeMsRef.current = liveMs;
+        }
         if (tMs <= sequence.length) {
-          studio.sequenceTimeMsRef.current = tMs;
           const x = (tMs / sequence.length) * track.clientWidth;
           ph.style.display = "";
           ph.style.transform = `translateX(${x.toFixed(2)}px)`;

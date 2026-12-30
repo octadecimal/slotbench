@@ -143,9 +143,9 @@ export function SceneStage() {
         }
         instance = created;
         controllerRef.current = created;
-        registerLivePicture(created);
-        // Apply any layout/playing/motion/solo/moment changes that happened while textures decoded.
-        // Open clip/sequence playback is synced by StudioProvider via liveVersion.
+        // Apply any layout/playing/motion/solo changes that happened while textures decoded
+        // before handing the controller to StudioProvider, whose single playback effect starts
+        // any waiting moment, open editor clip/sequence, or selected list clip.
         created.setLayout(latestRef.current.layout);
         created.update(
           latestRef.current.motion,
@@ -153,10 +153,8 @@ export function SceneStage() {
           latestRef.current.playableIdleClipIds ?? new Set<string>(),
         );
         created.setSoloTarget(latestRef.current.soloTarget);
-        if (latestRef.current.activeMoment !== null) {
-          created.setMoment(latestRef.current.activeMoment, true);
-        }
         created.setPlaying(latestRef.current.playing);
+        registerLivePicture(created);
       })
       .catch(() => {
         if (cancelled) return;
