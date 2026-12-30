@@ -34,6 +34,7 @@ import {
 import {
   currentTargetPictureId,
   isAnimaticaPictureId,
+  makeKeepPageId,
   replaceTargetVariant,
   type AddPicturesResult,
   type FittedEntry,
@@ -68,6 +69,7 @@ export type DocumentProblem = MotionProblem | StoreProblem;
 
 export interface PendingFramesRebuild {
   readonly clipId: string;
+  readonly sheetId: string;
   readonly targetCount: number;
   readonly targetSize: number;
 }
@@ -156,6 +158,7 @@ export interface AnimaticaDocument {
       readonly scene: BuiltScene;
       readonly motion: MotionDocument | undefined;
       readonly keepPictures: readonly string[];
+      readonly pageId: string;
     }) => Promise<ExternalStoreWriteResult | StoreRefused>,
   ): Promise<ExternalStoreWriteResult | StoreRefused>;
   replacePicture(request: {
@@ -496,6 +499,7 @@ function createDocumentFromOpened(
 ): AnimaticaDocument {
   const autoSave = options?.autoSave ?? false;
   const budgetBytes = options?.budgetBytes ?? DEFAULT_BUDGET_BYTES;
+  const pageId = makeKeepPageId();
 
   let current: Snapshot = {
     scene: cloneScene(initial.scene),
@@ -544,12 +548,12 @@ function createDocumentFromOpened(
 
   const prunePendingRebuildsForCurrent = (): void => {
     if (pendingRebuilds.length === 0) return;
-    const liveIds = new Set(
+    const liveSheets = new Set(
       (current.motion?.clips ?? [])
         .filter((c) => c.kind === "frames")
-        .map((c) => c.id),
+        .map((c) => c.sheet),
     );
-    const next = pendingRebuilds.filter((p) => liveIds.has(p.clipId));
+    const next = pendingRebuilds.filter((p) => liveSheets.has(p.sheetId));
     if (next.length !== pendingRebuilds.length) {
       pendingRebuilds = next;
     }
@@ -738,6 +742,7 @@ function createDocumentFromOpened(
       framesRecords: snap.framesRecords,
       pendingRebuilds: pendingRebuilds.map((p) => ({
         clipId: p.clipId,
+        sheetId: p.sheetId,
         targetCount: p.targetCount,
         targetSize: p.targetSize,
       })),
@@ -811,6 +816,7 @@ function createDocumentFromOpened(
             ...(known !== undefined ? { png: copyBytes(known.png) } : {}),
           },
           keepPictures,
+          pageId,
         });
         if (!res.ok) {
           if (res.why === "refused" && res.revision !== undefined) {
@@ -864,6 +870,7 @@ function createDocumentFromOpened(
         pictures: targetPictures,
         fitted: targetFitted,
         keepPictures,
+        pageId,
       });
       if (!res.ok) {
         if (res.why === "refused" && res.revision !== undefined) {
@@ -1268,6 +1275,7 @@ function createDocumentFromOpened(
           motion: diskMotion,
           fitted: diskScene.animation?.fitted ?? [],
           keepPictures: collectKeepPictures(),
+          pageId,
         });
         if (!result.ok) {
           if (result.why === "refused" && result.revision !== undefined) {
@@ -1365,14 +1373,14 @@ function createDocumentFromOpened(
       };
     }
 
-    const existing = pendingRebuilds.find((p) => p.clipId === params.clipId);
+    const existing = pendingRebuilds.find((p) => p.sheetId === clip.sheet);
     const baseCount = existing ? existing.baseCount : clip.count;
     const baseSize = existing ? existing.baseSize : record.size;
     const savedRedoStack = existing ? existing.savedRedoStack : redoStack;
 
     const applySheetToSnapshot = (
       snap: Snapshot,
-      clipId: string,
+      sourceSheetId: string,
       builtSheet: Extract<BuiltFramesSheetForApply, { readonly ok: true }>,
       resultPictureFiles: Readonly<Record<string, PictureFile>>,
       resultFramesRecords:
@@ -1380,7 +1388,7 @@ function createDocumentFromOpened(
       fallbackChecksum: string | undefined,
     ): Snapshot => {
       const curClip = snap.motion?.clips.find(
-        (c) => c.id === clipId && c.kind === "frames",
+        (c) => c.kind === "frames" && c.sheet === sourceSheetId,
       );
       let nextMotion: MotionDocument | undefined = snap.motion;
       if (curClip && curClip.kind === "frames") {
@@ -1466,8 +1474,10 @@ function createDocumentFromOpened(
       targetSize: params.size,
       savedRedoStack,
     };
+    // Pending count/size belongs to the sheet, so a newer request on the same sheet
+    // replaces the earlier one whichever clip or panel it came from.
     pendingRebuilds = [
-      ...pendingRebuilds.filter((p) => p.clipId !== params.clipId),
+      ...pendingRebuilds.filter((p) => p.sheetId !== clip.sheet),
       entry,
     ];
     redoStack = [];
@@ -1477,7 +1487,7 @@ function createDocumentFromOpened(
       !disposed &&
       pendingRebuilds.some((p) => p.id === entry.id) &&
       committedSnapshot().motion?.clips.some(
-        (c) => c.id === entry.clipId && c.kind === "frames",
+        (c) => c.kind === "frames" && c.sheet === entry.sheetId,
       ) === true;
 
     let built: BuiltFramesSheetForApply;
@@ -1536,7 +1546,7 @@ function createDocumentFromOpened(
         }
         const liveSnap = committedSnapshot();
         const liveClip = liveSnap.motion?.clips.find(
-          (c) => c.id === entry.clipId && c.kind === "frames",
+          (c) => c.kind === "frames" && c.sheet === entry.sheetId,
         );
         if (!liveClip || liveClip.kind !== "frames") {
           pendingRebuilds = pendingRebuilds.filter((p) => p.id !== entry.id);
@@ -1579,6 +1589,7 @@ function createDocumentFromOpened(
           motion: cmdRes.motion,
           fitted: diskScene.animation?.fitted ?? [],
           keepPictures: collectKeepPictures(),
+          pageId,
         });
         if (!result.ok) {
           if (result.why === "refused" && result.revision !== undefined) {
@@ -1614,7 +1625,7 @@ function createDocumentFromOpened(
           const beforeApply = current;
           const afterApply = applySheetToSnapshot(
             beforeApply,
-            entry.clipId,
+            entry.sheetId,
             built,
             result.pictureFiles,
             result.framesRecords,
@@ -1630,7 +1641,7 @@ function createDocumentFromOpened(
           const baseSnap = newerEntries[0]?.before ?? current;
           const sheetAfterBase = applySheetToSnapshot(
             baseSnap,
-            entry.clipId,
+            entry.sheetId,
             built,
             result.pictureFiles,
             result.framesRecords,
@@ -1640,7 +1651,7 @@ function createDocumentFromOpened(
             stepSeq: h.stepSeq,
             before: applySheetToSnapshot(
               h.before,
-              entry.clipId,
+              entry.sheetId,
               built,
               result.pictureFiles,
               result.framesRecords,
@@ -1648,7 +1659,7 @@ function createDocumentFromOpened(
             ),
             after: applySheetToSnapshot(
               h.after,
-              entry.clipId,
+              entry.sheetId,
               built,
               result.pictureFiles,
               result.framesRecords,
@@ -1664,7 +1675,7 @@ function createDocumentFromOpened(
             rebasedTail.at(-1)?.after ??
             applySheetToSnapshot(
               current,
-              entry.clipId,
+              entry.sheetId,
               built,
               result.pictureFiles,
               result.framesRecords,
@@ -1677,7 +1688,7 @@ function createDocumentFromOpened(
             stepSeq: h.stepSeq,
             before: applySheetToSnapshot(
               h.before,
-              entry.clipId,
+              entry.sheetId,
               built,
               result.pictureFiles,
               result.framesRecords,
@@ -1685,7 +1696,7 @@ function createDocumentFromOpened(
             ),
             after: applySheetToSnapshot(
               h.after,
-              entry.clipId,
+              entry.sheetId,
               built,
               result.pictureFiles,
               result.framesRecords,
@@ -1716,6 +1727,7 @@ function createDocumentFromOpened(
       readonly scene: BuiltScene;
       readonly motion: MotionDocument | undefined;
       readonly keepPictures: readonly string[];
+      readonly pageId: string;
     }) => Promise<ExternalStoreWriteResult | StoreRefused>,
   ): Promise<ExternalStoreWriteResult | StoreRefused> => {
     if (activeGesture !== undefined) {
@@ -1744,6 +1756,7 @@ function createDocumentFromOpened(
           scene: cloneScene(diskScene),
           motion: cloneMotion(diskMotion),
           keepPictures: collectKeepPictures(),
+          pageId,
         });
         if (!result.ok) {
           if (result.why === "refused" && result.revision !== undefined) {
@@ -1855,6 +1868,7 @@ function createDocumentFromOpened(
           keepPictures: [
             ...new Set([...collectKeepPictures(), expectedPictureId]),
           ],
+          pageId,
         });
         if (!result.ok) {
           if (result.why === "refused" && result.revision !== undefined) {

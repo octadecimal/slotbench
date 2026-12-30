@@ -870,4 +870,306 @@ test.describe("Slice 11: Frames panel, sliders, phone memory, and Used by", () =
       await studio.close();
     }
   });
+
+  test("Fault 2: Page A removes its sheet, Page B saves something else, all 5 files stay, and Page A Undo shows the sheet without a failed picture request", async ({
+    page,
+    context,
+  }) => {
+    const studio = await startSlice11Studio({
+      game: "sample",
+      withPictureMaker: false,
+      seedFrames: [{ id: "fault2-coin", name: "coin f2", kind: "turn" }],
+    });
+    const pageErrorsA: string[] = [];
+    const consoleErrorsA: string[] = [];
+    const pictureStatusesA: {
+      readonly url: string;
+      readonly status: number;
+    }[] = [];
+    const unexpectedFailedA: string[] = [];
+    const pageIdsA = new Set<string>();
+    const pageIdsB = new Set<string>();
+
+    page.on("pageerror", (err) => {
+      pageErrorsA.push(err.message);
+    });
+    page.on("console", (msg) => {
+      if (msg.type() === "error") {
+        consoleErrorsA.push(msg.text());
+      }
+    });
+    page.on("request", (req) => {
+      if (req.method() === "PUT" && req.url().endsWith("/scene-store")) {
+        const post = req.postData();
+        if (post) {
+          const parsed = z
+            .looseObject({ pageId: z.string().optional() })
+            .safeParse(JSON.parse(post));
+          if (parsed.success && parsed.data.pageId) {
+            pageIdsA.add(parsed.data.pageId);
+          }
+        }
+      }
+    });
+    page.on("response", (res) => {
+      const u = res.url();
+      if (u.includes("/scene-store/pictures/")) {
+        pictureStatusesA.push({ url: u, status: res.status() });
+      }
+      if (res.status() >= 400) {
+        const isExpectedConflict =
+          res.status() === 409 &&
+          res.request().method() === "PUT" &&
+          u.endsWith("/scene-store");
+        if (!isExpectedConflict) {
+          unexpectedFailedA.push(`${res.status().toString()} ${u}`);
+        }
+      }
+    });
+    page.on("requestfailed", (req) => {
+      unexpectedFailedA.push(
+        `requestfailed ${req.method()} ${req.url()} (${req.failure()?.errorText ?? "failed"})`,
+      );
+    });
+
+    const pageB = await context.newPage();
+    const guardB = attachConsoleGuard(pageB);
+    pageB.on("request", (req) => {
+      if (req.method() === "PUT" && req.url().endsWith("/scene-store")) {
+        const post = req.postData();
+        if (post) {
+          const parsed = z
+            .looseObject({ pageId: z.string().optional() })
+            .safeParse(JSON.parse(post));
+          if (parsed.success && parsed.data.pageId) {
+            pageIdsB.add(parsed.data.pageId);
+          }
+        }
+      }
+    });
+
+    try {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto(studio.url);
+      await openScenePanel(page);
+
+      const initialStore = await fetchSceneStore(page);
+      const sheetId =
+        initialStore.motion?.clips.find((c) => c.id === "fault2-coin")?.sheet ??
+        "";
+      const sourceFile =
+        initialStore.framesRecords?.[sheetId]?.source.file ?? "";
+      expect(sheetId).toMatch(/^animatica-/);
+      expect(sourceFile).toMatch(/^animatica-source-/);
+
+      // Page A removes its only recorded sheet; Undo holds it for Page A.
+      await page.getByRole("button", { name: "More for coin f2" }).click();
+      await page.getByRole("menuitem", { name: "Remove" }).click();
+      await expect(
+        page.locator(".crow .clip", { hasText: "coin f2" }),
+      ).toHaveCount(0);
+      await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
+
+      // Page B opens and saves an unrelated change (Speed on coin spin).
+      await pageB.setViewportSize({ width: 1440, height: 900 });
+      await pageB.goto(studio.url);
+      await openScenePanel(pageB);
+      await pageB.locator(".crow .clip", { hasText: "coin spin" }).click();
+      await expect(pageB.locator(".frames-panel")).toBeVisible();
+      await pageB.locator("#s-fps").focus();
+      await pageB.keyboard.press("End");
+      await expect(pageB.locator(".top-bar .saved")).toHaveText("Saved");
+
+      // Distinct 32-hex pageIds sent by Page A and Page B.
+      expect([...pageIdsA]).toHaveLength(1);
+      expect([...pageIdsB]).toHaveLength(1);
+      expect([...pageIdsA][0]).not.toBe([...pageIdsB][0]);
+
+      // All 5 items of Page A's removed sheet must STILL exist on disk!
+      const manifestRaw = z
+        .looseObject({ images: z.record(z.string(), z.unknown()) })
+        .parse(
+          JSON.parse(
+            await readFile(
+              join(studio.gameFolder, "assets", "manifest.json"),
+              "utf8",
+            ),
+          ),
+        );
+      expect(Object.hasOwn(manifestRaw.images, sheetId)).toBe(true);
+      expect(
+        await fileExists(
+          join(studio.gameFolder, "assets", "images", `${sheetId}.webp`),
+        ),
+      ).toBe(true);
+      expect(
+        await fileExists(
+          join(studio.gameFolder, "scene", "art", `${sheetId}.png`),
+        ),
+      ).toBe(true);
+      expect(
+        await fileExists(
+          join(studio.gameFolder, "scene", "art", `${sheetId}.json`),
+        ),
+      ).toBe(true);
+      expect(
+        await fileExists(join(studio.gameFolder, "scene", "art", sourceFile)),
+      ).toBe(true);
+
+      // Page A clicks Undo -> coin f2 returns and renders its sheet cleanly (HTTP 200, never 404!).
+      pictureStatusesA.length = 0;
+      await page
+        .locator(".top-bar")
+        .getByRole("button", { name: "Undo", exact: true })
+        .click();
+      await expect(
+        page.locator(".crow .clip", { hasText: "coin f2" }),
+      ).toBeVisible();
+      await page.locator(".crow .clip", { hasText: "coin f2" }).click();
+      await expect(page.locator(".frames-panel")).toBeVisible();
+      await expect(page.locator(".frames-strip .frs > div")).toHaveCount(8);
+
+      // Verify the frames strip rendered real pictures AND a fresh fetch for the sheet returns 200 (never 404)!
+      await expect
+        .poll(() =>
+          page.evaluate(() => {
+            const imgs = [
+              ...document.querySelectorAll<HTMLImageElement>(
+                ".frames-strip .frs img",
+              ),
+            ];
+            return (
+              imgs.length === 8 &&
+              imgs.every((img) => img.complete && img.naturalWidth > 0)
+            );
+          }),
+        )
+        .toBe(true);
+      const freshFetchStatus = await page.evaluate(async (id) => {
+        const res = await fetch(`/scene-store/pictures/${id}`, {
+          cache: "no-store",
+        });
+        return res.status;
+      }, sheetId);
+      expect(freshFetchStatus).toBe(200);
+      expect(pictureStatusesA.filter((p) => p.status >= 400)).toEqual([]);
+      expect(unexpectedFailedA).toEqual([]);
+      expect(pageErrorsA).toEqual([]);
+      // Only the expected 409 conflict console entry on PUT /scene-store (if any); zero 404 or app errors!
+      const non409Console = consoleErrorsA.filter(
+        (m) => !m.includes("409 (Conflict)"),
+      );
+      expect(non409Console).toEqual([]);
+      guardB.assertClean();
+    } finally {
+      await pageB.close();
+      await studio.close();
+    }
+  });
+
+  test("11d Repair 2: two clips sharing one sheet replace each other's pending rebuild in both completion orders (Undo -> 8, Redo -> 4)", async ({
+    page,
+  }) => {
+    for (const order of ["A-then-B", "B-then-A"] as const) {
+      const studio = await startSlice11Studio({
+        game: "sample",
+        withPictureMaker: false,
+        // Both turn clips default to size 64, so they share the exact same 8-picture sheet.
+        seedFrames: [
+          { id: "shared-a", name: "coin A", kind: "turn" },
+          { id: "shared-b", name: "coin B", kind: "turn" },
+        ],
+      });
+      const guard = attachConsoleGuard(page);
+      try {
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await page.goto(studio.url);
+        await openScenePanel(page);
+
+        const heldReleases: (() => void)[] = [];
+        const arrivalWaiters: (() => void)[] = [];
+        await page.route("**/scene-store/frames/rebuild", async (route) => {
+          const response = await route.fetch();
+          const body = await response.body();
+          const status = response.status();
+          const headers = response.headers();
+          await new Promise<void>((resolve) => {
+            heldReleases.push(resolve);
+            arrivalWaiters.shift()?.();
+          });
+          await route.fulfill({ status, headers, body });
+        });
+        const waitForHeld = async (target: number) => {
+          while (heldReleases.length < target) {
+            await new Promise<void>((resolve) => {
+              arrivalWaiters.push(resolve);
+            });
+          }
+        };
+
+        const readCounts = async () => {
+          const s = await fetchSceneStore(page);
+          return [
+            s.motion?.clips.find((c) => c.id === "shared-a")?.count,
+            s.motion?.clips.find((c) => c.id === "shared-b")?.count,
+          ];
+        };
+
+        // Clip A requests 7 (held).
+        await page.locator(".crow .clip", { hasText: "coin A" }).click();
+        await expect(page.locator(".frames-panel")).toBeVisible();
+        await page.locator("#s-count").focus();
+        await page.keyboard.press("ArrowLeft");
+        await waitForHeld(1);
+
+        // Back -> open Clip B (same sheet -> immediately shows pending 7!) -> Home requests 4 (held, replaces 7!).
+        await page.getByRole("button", { name: "Back", exact: true }).click();
+        await page.locator(".crow .clip", { hasText: "coin B" }).click();
+        await expect(page.locator("#o-count")).toHaveText("7");
+        await page.locator("#s-count").focus();
+        await page.keyboard.press("Home");
+        await waitForHeld(2);
+        await expect(page.locator("#o-count")).toHaveText("4");
+
+        if (order === "A-then-B") {
+          heldReleases[0]?.();
+          await page.waitForTimeout(100);
+          expect(await readCounts(), order).toEqual([8, 8]);
+          heldReleases[1]?.();
+        } else {
+          heldReleases[1]?.();
+          await expect.poll(readCounts).toEqual([4, 4]);
+          heldReleases[0]?.();
+        }
+
+        await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
+        await expect.poll(readCounts).toEqual([4, 4]);
+        await expect(page.locator("#o-count")).toHaveText("4");
+
+        // ONE Undo gives (8, 8); Redo gives (4, 4)!
+        await page
+          .locator(".top-bar")
+          .getByRole("button", { name: "Undo", exact: true })
+          .click();
+        await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
+        await expect.poll(readCounts).toEqual([8, 8]);
+        await expect(
+          page
+            .locator(".top-bar")
+            .getByRole("button", { name: "Undo", exact: true }),
+        ).toBeDisabled();
+
+        await page
+          .locator(".top-bar")
+          .getByRole("button", { name: "Redo", exact: true })
+          .click();
+        await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
+        await expect.poll(readCounts).toEqual([4, 4]);
+
+        guard.assertClean();
+      } finally {
+        await studio.close();
+      }
+    }
+  });
 });

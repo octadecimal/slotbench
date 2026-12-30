@@ -2098,7 +2098,7 @@ export function StudioProvider({
       let keptClipId: string | undefined;
       let keptSheetId: string | undefined;
       const writeRes = await doc.commitExternalStoreWrite(
-        async ({ revision, keepPictures }) => {
+        async ({ revision, keepPictures, pageId }) => {
           const kept = await keepPictureMakerVersion({
             runId: params.runId,
             index: params.index,
@@ -2107,6 +2107,7 @@ export function StudioProvider({
               ? { clipName: params.clipName }
               : {}),
             keepPictures,
+            pageId,
           });
           if (!kept.ok) {
             return {

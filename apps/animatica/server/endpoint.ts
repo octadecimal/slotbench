@@ -7,6 +7,7 @@ import {
   FRAMES_SIZE_MIN,
   FRAMES_SUBJECT_MAX_CHARS,
   FramesKindSchema,
+  KEEP_PAGE_ID_PATTERN,
   makePictureId,
   SCENE_ART_FIELD_MAX_CHARS,
   type PictureSubject,
@@ -73,6 +74,7 @@ const replaceTargetSchema = z.discriminatedUnion("kind", [
 ]);
 
 const fittedSchema = SceneAnimation.shape.fitted;
+const pageIdSchema = z.string().regex(KEEP_PAGE_ID_PATTERN);
 
 const saveAnimationsSchema = z.strictObject({
   revision: z.string().min(1),
@@ -80,6 +82,7 @@ const saveAnimationsSchema = z.strictObject({
   pictures: z.array(Id),
   fitted: fittedSchema,
   keepPictures: z.array(Id).optional(),
+  pageId: pageIdSchema.optional(),
 });
 
 const base64String = z
@@ -129,6 +132,7 @@ const addPicturesJsonSchema = z.strictObject({
   motion: MotionDocument.optional(),
   fitted: fittedSchema.optional(),
   keepPictures: z.array(Id).optional(),
+  pageId: pageIdSchema.optional(),
 });
 
 const replacePictureJsonSchema = z.strictObject({
@@ -143,6 +147,7 @@ const replacePictureJsonSchema = z.strictObject({
     })
     .optional(),
   keepPictures: z.array(Id).optional(),
+  pageId: pageIdSchema.optional(),
 });
 
 const rebuildFramesJsonSchema = z.strictObject({
@@ -174,6 +179,7 @@ const pmKeepSchema = z.strictObject({
   revision: z.string().min(1),
   clipName: z.string().max(120).optional(),
   keepPictures: z.array(Id).optional(),
+  pageId: pageIdSchema.optional(),
 });
 
 const pmPreviewRoute = new RegExp(
@@ -338,6 +344,9 @@ async function answer(
       ...(parsed.data.keepPictures !== undefined
         ? { keepPictures: parsed.data.keepPictures }
         : {}),
+      ...(parsed.data.pageId !== undefined
+        ? { pageId: parsed.data.pageId }
+        : {}),
     });
     if (saved.ok) return { kind: "json", status: 200, body: saved };
     return { kind: "json", status: refusalStatus(saved.why), body: saved };
@@ -435,6 +444,9 @@ async function answer(
       ...(parsed.data.keepPictures !== undefined
         ? { keepPictures: parsed.data.keepPictures }
         : {}),
+      ...(parsed.data.pageId !== undefined
+        ? { pageId: parsed.data.pageId }
+        : {}),
     });
     if (result.ok) return { kind: "json", status: 200, body: result };
     return { kind: "json", status: refusalStatus(result.why), body: result };
@@ -482,6 +494,9 @@ async function answer(
         : {}),
       ...(parsed.data.keepPictures !== undefined
         ? { keepPictures: parsed.data.keepPictures }
+        : {}),
+      ...(parsed.data.pageId !== undefined
+        ? { pageId: parsed.data.pageId }
         : {}),
     });
     if (result.ok) return { kind: "json", status: 200, body: result };
@@ -712,6 +727,9 @@ async function answerPictureMaker(
       ...(parsed.data.keepPictures !== undefined
         ? { keepPictures: parsed.data.keepPictures }
         : {}),
+      ...(parsed.data.pageId !== undefined
+        ? { pageId: parsed.data.pageId }
+        : {}),
     });
     if (res.ok) return { kind: "json", status: 200, body: res };
     const status =
@@ -738,12 +756,16 @@ async function handleRawAddPicture(
   const keepPictures = parseKeepPicturesHeader(
     singleHeader(request, "x-animatica-keep-pictures"),
   );
+  const rawPageId = singleHeader(request, "x-animatica-page-id");
+  const parsedPageId =
+    rawPageId === undefined ? undefined : pageIdSchema.safeParse(rawPageId);
   if (
     !revision ||
     expectedWidth === "invalid" ||
     expectedHeight === "invalid" ||
     (expectedWidth === undefined) !== (expectedHeight === undefined) ||
-    keepPictures === "invalid"
+    keepPictures === "invalid" ||
+    (parsedPageId !== undefined && !parsedPageId.success)
   ) {
     return refused(400, "Invalid picture upload headers.");
   }
@@ -772,6 +794,7 @@ async function handleRawAddPicture(
       },
     ],
     ...(keepPictures !== undefined ? { keepPictures } : {}),
+    ...(parsedPageId?.success ? { pageId: parsedPageId.data } : {}),
   });
   if (result.ok) return { kind: "json", status: 200, body: result };
   return { kind: "json", status: refusalStatus(result.why), body: result };
@@ -791,11 +814,15 @@ async function handleRawReplacePicture(
   const keepPictures = parseKeepPicturesHeader(
     singleHeader(request, "x-animatica-keep-pictures"),
   );
+  const rawPageId = singleHeader(request, "x-animatica-page-id");
+  const parsedPageId =
+    rawPageId === undefined ? undefined : pageIdSchema.safeParse(rawPageId);
   if (
     !revision ||
     !expectedPictureId ||
     !Id.safeParse(expectedPictureId).success ||
-    keepPictures === "invalid"
+    keepPictures === "invalid" ||
+    (parsedPageId !== undefined && !parsedPageId.success)
   ) {
     return refused(400, "Invalid picture replacement headers.");
   }
@@ -817,6 +844,7 @@ async function handleRawReplacePicture(
     expectedPictureId,
     png: new Uint8Array(received.bytes),
     ...(keepPictures !== undefined ? { keepPictures } : {}),
+    ...(parsedPageId?.success ? { pageId: parsedPageId.data } : {}),
   });
   if (result.ok) return { kind: "json", status: 200, body: result };
   return { kind: "json", status: refusalStatus(result.why), body: result };

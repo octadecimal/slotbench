@@ -83,6 +83,7 @@ export interface SaveAnimationsRequest {
   readonly pictures: readonly string[];
   readonly fitted: readonly FittedEntry[];
   readonly keepPictures?: readonly string[];
+  readonly pageId?: string;
 }
 
 export type SaveAnimationsResult =
@@ -103,6 +104,7 @@ export interface AddPicturesRequest {
   readonly motion?: MotionDocument | undefined;
   readonly fitted?: readonly FittedEntry[];
   readonly keepPictures?: readonly string[];
+  readonly pageId?: string;
 }
 
 export interface AddedPicture {
@@ -138,6 +140,7 @@ export interface ReplacePictureRequest {
   readonly png?: Uint8Array;
   readonly restore?: RestorePictureVariant;
   readonly keepPictures?: readonly string[];
+  readonly pageId?: string;
 }
 
 export type ReplacePictureResult =
@@ -158,6 +161,36 @@ export interface SceneStore {
   saveAnimations(request: SaveAnimationsRequest): Promise<SaveAnimationsResult>;
   addPictures(request: AddPicturesRequest): Promise<AddPicturesResult>;
   replacePicture(request: ReplacePictureRequest): Promise<ReplacePictureResult>;
+}
+
+/** Fixed format for per-page keep-list identifiers (32 lowercase hex chars). */
+export const KEEP_PAGE_ID_PATTERN = /^[0-9a-f]{32}$/;
+
+export function isValidKeepPageId(id: string): boolean {
+  return KEEP_PAGE_ID_PATTERN.test(id);
+}
+
+/** Generates a random 128-bit lowercase hex page identifier for per-page picture holds. */
+export function makeKeepPageId(): string {
+  const bytes = new Uint8Array(16);
+  const cryptoObj: unknown = Reflect.get(globalThis, "crypto");
+  if (
+    typeof cryptoObj === "object" &&
+    cryptoObj !== null &&
+    "getRandomValues" in cryptoObj &&
+    typeof cryptoObj.getRandomValues === "function"
+  ) {
+    Reflect.apply(cryptoObj.getRandomValues, cryptoObj, [bytes]);
+  } else {
+    for (let i = 0; i < bytes.length; i += 1) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  let out = "";
+  for (const b of bytes) {
+    out += b.toString(16).padStart(2, "0");
+  }
+  return out;
 }
 
 /** Pattern for picture IDs created by Animatica's game-folder store (8..64 hex chars). */

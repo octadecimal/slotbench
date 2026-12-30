@@ -1156,4 +1156,316 @@ describe("frames-rules", () => {
       });
     }
   });
+
+  it("11d Repair 2: pending rebuild belongs to the sheet (not clip), so two clips on one sheet keep only the last choice in both completion orders (Undo -> 8, Redo -> 4), while different sheets keep issue-order Undo", async () => {
+    const sharedSheet = "animatica-scene-1111aaaa";
+    const sheet7 = "animatica-scene-7777aaaa";
+    const sheet4 = "animatica-scene-4444aaaa";
+    const otherSheet = "animatica-scene-2222bbbb";
+    const otherSheet5 = "animatica-scene-5555bbbb";
+
+    const createHarness = async (sameSheet: boolean) => {
+      const clipA = makeFramesClip("clip-a", "A", sharedSheet, {
+        count: 8,
+        columns: 3,
+        fps: 16,
+        length: 500,
+      });
+      const clipB = makeFramesClip(
+        "clip-b",
+        "B",
+        sameSheet ? sharedSheet : otherSheet,
+        {
+          count: sameSheet ? 8 : 6,
+          columns: 3,
+          fps: sameSheet ? 16 : 12,
+          length: 500,
+        },
+      );
+      let storedMotion: MotionDocument | undefined = {
+        schemaVersion: 1,
+        rigs: [],
+        clips: [clipA, clipB],
+      };
+      let rev = 1;
+      const revHex = (n: number): string => n.toString(16).padStart(64, "0");
+      const initialPics = sameSheet ? [sharedSheet] : [sharedSheet, otherSheet];
+      let storedScene: BuiltScene = {
+        ...makeBaseScene(),
+        animation: {
+          motion: revHex(1),
+          pictures: initialPics,
+          fitted: [],
+        },
+      };
+      const pictureFiles: Record<string, PictureFile> = {
+        [sharedSheet]: {
+          file: `images/${sharedSheet}.webp`,
+          bytes: 8000,
+          width: 192,
+          height: 192,
+        },
+        ...(sameSheet
+          ? {}
+          : {
+              [otherSheet]: {
+                file: `images/${otherSheet}.webp`,
+                bytes: 6000,
+                width: 192,
+                height: 128,
+              },
+            }),
+      };
+      const framesRecords: Record<string, FramesSheetRecord> = {
+        [sharedSheet]: makeRecord({ sheet: sharedSheet, count: 8, size: 64 }),
+        ...(sameSheet
+          ? {}
+          : {
+              [otherSheet]: makeRecord({
+                sheet: otherSheet,
+                count: 6,
+                size: 64,
+              }),
+            }),
+      };
+
+      const store: SceneStore = {
+        open: () =>
+          Promise.resolve({
+            scene: storedScene,
+            motion: storedMotion,
+            motionChecksum: revHex(1),
+            revision: `rev-${rev.toString()}`,
+            pictureFiles: { ...pictureFiles },
+            framesRecords: { ...framesRecords },
+            title: "Test",
+          }),
+        saveAnimations: (req) => {
+          rev += 1;
+          storedMotion = req.motion;
+          storedScene = {
+            ...makeBaseScene(),
+            ...(req.motion !== undefined
+              ? {
+                  animation: {
+                    motion: revHex(rev),
+                    pictures: [...req.pictures],
+                    fitted: [...req.fitted],
+                  },
+                }
+              : {}),
+          };
+          return Promise.resolve({
+            ok: true,
+            revision: `rev-${rev.toString()}`,
+            scene: storedScene,
+            motion: storedMotion,
+            motionChecksum: revHex(rev),
+            pictureFiles: { ...pictureFiles },
+            framesRecords: { ...framesRecords },
+          });
+        },
+        addPictures: (req) => {
+          rev += 1;
+          const addedClip = req.motion?.clips.find(
+            (c): c is Frames =>
+              c.kind === "frames" &&
+              c.sheet !== sharedSheet &&
+              c.sheet !== otherSheet &&
+              !Object.hasOwn(pictureFiles, c.sheet),
+          );
+          const addedId = addedClip?.sheet ?? sheet7;
+          const count = req.pictures[0]?.framesRecord?.count ?? 7;
+          pictureFiles[addedId] = {
+            file: `images/${addedId}.webp`,
+            bytes: count * 1000,
+            width: 192,
+            height: 192,
+          };
+          framesRecords[addedId] = makeRecord({
+            sheet: addedId,
+            count,
+            size: 64,
+          });
+          storedMotion = req.motion;
+          storedScene = {
+            ...makeBaseScene(),
+            animation: {
+              motion: revHex(rev),
+              pictures: [
+                ...new Set([
+                  ...(storedScene.animation?.pictures ?? []),
+                  addedId,
+                ]),
+              ],
+              fitted: [],
+            },
+          };
+          return Promise.resolve({
+            ok: true,
+            revision: `rev-${rev.toString()}`,
+            scene: storedScene,
+            motion: storedMotion,
+            motionChecksum: revHex(rev),
+            added: [
+              {
+                id: addedId,
+                file: `scene/art/${addedId}.png`,
+                bytes: count * 1000,
+                width: 192,
+                height: 192,
+                deliveryFile: `images/${addedId}.webp`,
+                deliveryBytes: count * 1000,
+              },
+            ],
+            pictureFiles: { ...pictureFiles },
+            framesRecords: { ...framesRecords },
+          });
+        },
+        replacePicture: () =>
+          Promise.resolve({ ok: false, why: "refused", message: "unused" }),
+        readPicture: () => Promise.resolve(new Uint8Array()),
+      };
+
+      const doc = await openDocument(store, { autoSave: false });
+      const makeBuilt = (
+        newSheet: string,
+        count: number,
+      ): BuiltFramesSheetForApply => ({
+        ok: true,
+        sheetId: newSheet,
+        png: new Uint8Array([count]),
+        count,
+        columns: framesColumnsForCount(count),
+        effectiveSize: 64,
+        framesRecord: {
+          kind: "turn",
+          subject: "Coin",
+          art: { style: "Flat shapes." },
+          seed: 1,
+          count,
+          size: 64,
+          source: {
+            file: "animatica-source-12345678.png",
+            frames: 1,
+            columns: 1,
+            frameWidth: 512,
+            frameHeight: 512,
+            maxVisibleSide: 320,
+          },
+        },
+      });
+      return {
+        doc,
+        makeBuilt,
+        counts: (): readonly [number | undefined, number | undefined] => [
+          doc
+            .read()
+            .motion?.clips.find(
+              (c): c is Frames => c.id === "clip-a" && c.kind === "frames",
+            )?.count,
+          doc
+            .read()
+            .motion?.clips.find(
+              (c): c is Frames => c.id === "clip-b" && c.kind === "frames",
+            )?.count,
+        ],
+      };
+    };
+
+    // Review timeline in BOTH orders for two clips sharing ONE sheet: A requests 7, B requests 4.
+    for (const order of ["A-then-B", "B-then-A"] as const) {
+      const h = await createHarness(true);
+      let releaseA!: () => void;
+      let releaseB!: () => void;
+      const pA = h.doc.requestFramesRebuild({
+        clipId: "clip-a",
+        count: 7,
+        size: 64,
+        makeSheet: () =>
+          new Promise((resolve) => {
+            releaseA = () => {
+              resolve(h.makeBuilt(sheet7, 7));
+            };
+          }),
+      });
+      const pB = h.doc.requestFramesRebuild({
+        clipId: "clip-b",
+        count: 4,
+        size: 64,
+        makeSheet: () =>
+          new Promise((resolve) => {
+            releaseB = () => {
+              resolve(h.makeBuilt(sheet4, 4));
+            };
+          }),
+      });
+      // Only one pending rebuild exists for the shared sheet (the newest request: 4).
+      expect(h.doc.read().pendingRebuilds, order).toHaveLength(1);
+      expect(h.doc.read().pendingRebuilds[0]?.targetCount, order).toBe(4);
+
+      if (order === "A-then-B") {
+        releaseA();
+        await pA;
+        expect(h.counts(), order).toEqual([8, 8]);
+        releaseB();
+        await pB;
+      } else {
+        releaseB();
+        await pB;
+        expect(h.counts(), order).toEqual([4, 4]);
+        releaseA();
+        await pA;
+      }
+
+      // Final choice is always (4, 4); ONE Undo gives (8, 8); Redo gives (4, 4)!
+      expect(h.counts(), order).toEqual([4, 4]);
+      expect(h.doc.undo(), order).toBe(true);
+      expect(h.counts(), order).toEqual([8, 8]);
+      expect(h.doc.read().canUndo, order).toBe(false);
+      expect(h.doc.redo(), order).toBe(true);
+      expect(h.counts(), order).toEqual([4, 4]);
+    }
+
+    // Different sheets (sheetA vs sheetB) finishing out of order (B before A) still need stepSeq insertion so Undo reverses B first, then A!
+    {
+      const h = await createHarness(false);
+      let releaseA!: () => void;
+      let releaseB!: () => void;
+      const pA = h.doc.requestFramesRebuild({
+        clipId: "clip-a",
+        count: 7,
+        size: 64,
+        makeSheet: () =>
+          new Promise((resolve) => {
+            releaseA = () => {
+              resolve(h.makeBuilt(sheet7, 7));
+            };
+          }),
+      });
+      const pB = h.doc.requestFramesRebuild({
+        clipId: "clip-b",
+        count: 5,
+        size: 64,
+        makeSheet: () =>
+          new Promise((resolve) => {
+            releaseB = () => {
+              resolve(h.makeBuilt(otherSheet5, 5));
+            };
+          }),
+      });
+      expect(h.doc.read().pendingRebuilds).toHaveLength(2);
+      releaseB();
+      await pB;
+      expect(h.counts()).toEqual([8, 5]);
+      releaseA();
+      await pA;
+      expect(h.counts()).toEqual([7, 5]);
+      // Undo #1 reverses B (requested second), Undo #2 reverses A (requested first)!
+      expect(h.doc.undo()).toBe(true);
+      expect(h.counts()).toEqual([7, 6]);
+      expect(h.doc.undo()).toBe(true);
+      expect(h.counts()).toEqual([8, 6]);
+    }
+  });
 });

@@ -5,6 +5,7 @@ import {
   framesRecordDigestInput,
   FramesSheetRecordSchema,
   isAnimaticaPictureId,
+  isValidKeepPageId,
   makeFramesSourceFileName,
   makePictureId,
   motionPictureIds,
@@ -82,6 +83,8 @@ export interface FolderStoreOptions {
   readonly lockWaitMs?: number;
   /** Optional override path for Mechanaria's client-size.json (used in tests). */
   readonly clientSizeFile?: string;
+  /** Maximum distinct pages whose keepPictures lists are tracked before disabling deletion. */
+  readonly maxKeepPages?: number;
 }
 
 export interface SceneFolderStore extends SceneStore {
@@ -1129,6 +1132,9 @@ async function readFolderSnapshot(root: string): Promise<FolderSnapshot> {
   };
 }
 
+/** Default maximum number of distinct page keep-lists remembered per store session. */
+export const DEFAULT_MAX_KEEP_PAGES = 64;
+
 /**
  * Opens a game folder as an atomic SceneStore.
  * Rejects folders outside the repository, symlinks, or unreadable scene/manifest files.
@@ -1151,15 +1157,58 @@ export async function openSceneFolder(
   // Validate immediately on startup so broken folders fail fast.
   await readFolderSnapshot(root);
 
-  // Clean-up ownership: filename -> SHA-256 of the exact bytes THIS store wrote,
-  // and manifest ID -> exact JSON of the entry THIS store added.
-  // Anything replaced or remapped by another store or external writer is relinquished.
+  // Clean-up ownership for ordinary (non-recorded) pictures and motion files:
+  // filename -> SHA-256 of the exact bytes THIS store wrote, and manifest ID -> exact JSON.
+  // Recorded frames sheets (manifest entry, WebP, PNG, record, source) are cleaned up ONLY by
+  // their verified record (`discoverSelfDescribingLeftovers`) in both same-session and restart.
   const ownedStoredFiles = new Map<string, string>();
   const ownedDeliveryFiles = new Map<string, string>();
-  const ownedRecordFiles = new Map<string, string>();
-  const ownedSourceFiles = new Map<string, string>();
   const ownedMotionFiles = new Map<string, string>();
   const ownedManifestEntries = new Map<string, string>();
+
+  // Fault 2 (one rule in one place): per-page keepPictures holds for the life of this store.
+  // Each page's latest list replaces its own old one; requests without a pageId share one slot.
+  // Only pictures named by NO page's latest list (and not referenced by the scene/motion) may be
+  // deleted. Beyond maxKeepPages distinct pages, delete nothing instead of forgetting a page.
+  const maxKeepPages = Math.max(
+    1,
+    options?.maxKeepPages ?? DEFAULT_MAX_KEEP_PAGES,
+  );
+  const SHARED_PAGE_KEY = "__shared__";
+  const pageKeepLists = new Map<string, ReadonlySet<string>>();
+  let pageHoldLimitExceeded = false;
+
+  const resolvePageHolds = (
+    pageId: string | undefined,
+    keepPictures: readonly string[],
+    commit: boolean,
+  ): {
+    readonly allowDelete: boolean;
+    readonly heldIds: ReadonlySet<string>;
+  } => {
+    const key = pageId ?? SHARED_PAGE_KEY;
+    const alreadyKnown = pageKeepLists.has(key);
+    const wouldExceed =
+      pageHoldLimitExceeded ||
+      (!alreadyKnown && pageKeepLists.size >= maxKeepPages);
+    if (commit) {
+      if (wouldExceed) {
+        pageHoldLimitExceeded = true;
+      } else {
+        pageKeepLists.set(key, new Set(keepPictures));
+      }
+    }
+    if (wouldExceed) {
+      return { allowDelete: false, heldIds: new Set() };
+    }
+    const union = new Set<string>();
+    for (const [k, list] of pageKeepLists) {
+      if (k === key) continue;
+      for (const id of list) union.add(id);
+    }
+    for (const id of keepPictures) union.add(id);
+    return { allowDelete: true, heldIds: union };
+  };
 
   let last: Promise<unknown> = Promise.resolve();
   /** One operation at a time in one server. */
@@ -1250,34 +1299,6 @@ export async function openSceneFolder(
         ownedStoredFiles.delete(fileName);
       }
     }
-    for (const [fileName, expectedSha] of [...ownedRecordFiles]) {
-      const id = stripPictureExt(fileName);
-      if (!keep.has(id) && !Object.hasOwn(before.manifest.images, id)) {
-        const bytes = await readIfThere(join(root, "scene", "art", fileName));
-        if (bytes !== undefined && sha256Buffer(bytes) === expectedSha) {
-          return true;
-        }
-        ownedRecordFiles.delete(fileName);
-      }
-    }
-    if (ownedSourceFiles.size > 0) {
-      const activeSources = new Set<string>();
-      for (const id of new Set([
-        ...keep,
-        ...Object.keys(before.manifest.images),
-      ])) {
-        const rec = before.framesRecords[id];
-        if (rec) activeSources.add(rec.source.file);
-      }
-      for (const [fileName, expectedSha] of [...ownedSourceFiles]) {
-        if (activeSources.has(fileName)) continue;
-        const bytes = await readIfThere(join(root, "scene", "art", fileName));
-        if (bytes !== undefined && sha256Buffer(bytes) === expectedSha) {
-          return true;
-        }
-        ownedSourceFiles.delete(fileName);
-      }
-    }
     const selfDescribing = await discoverSelfDescribingLeftovers(
       root,
       before.manifest,
@@ -1307,6 +1328,7 @@ export async function openSceneFolder(
     readonly nextMotionCompact: string | undefined;
     readonly stagedPictures: readonly StagedPicture[];
     readonly keepPictures: readonly string[];
+    readonly pageId: string | undefined;
   }): Promise<
     { readonly ok: true; readonly snapshot: FolderSnapshot } | StoreRefused
   > {
@@ -1317,6 +1339,7 @@ export async function openSceneFolder(
       nextMotionCompact,
       stagedPictures,
       keepPictures,
+      pageId,
     } = params;
 
     const sceneDir = join(root, "scene");
@@ -1331,6 +1354,7 @@ export async function openSceneFolder(
     const newlyAddedManifestEntries: {
       readonly id: string;
       readonly json: string;
+      readonly hasFramesRecord: boolean;
     }[] = [];
     for (const pic of stagedPictures) {
       if (!Object.hasOwn(addedImages, pic.id)) {
@@ -1341,6 +1365,7 @@ export async function openSceneFolder(
         newlyAddedManifestEntries.push({
           id: pic.id,
           json: JSON.stringify(entry),
+          hasFramesRecord: pic.parsedRecord !== undefined,
         });
       }
     }
@@ -1649,7 +1674,9 @@ export async function openSceneFolder(
       const state = await inspectDiskState();
       if (state === "after") {
         for (const item of newlyAddedManifestEntries) {
-          ownedManifestEntries.set(item.id, item.json);
+          if (!item.hasFramesRecord) {
+            ownedManifestEntries.set(item.id, item.json);
+          }
         }
         return "committed";
       }
@@ -1715,7 +1742,7 @@ export async function openSceneFolder(
 
     const writeStagedFiles = async (
       dir: string,
-      owned: Map<string, string>,
+      owned: Map<string, string> | undefined,
       label: string,
       step: SaveStep,
       select: (pic: StagedPicture) =>
@@ -1738,7 +1765,13 @@ export async function openSceneFolder(
           label,
         });
         if (!outcome.ok) return handlePreSwapDoorFailure(outcome);
-        if (outcome.owned) owned.set(fileName, sha256Buffer(bytes));
+        if (
+          outcome.owned &&
+          owned !== undefined &&
+          pic.parsedRecord === undefined
+        ) {
+          owned.set(fileName, sha256Buffer(bytes));
+        }
         if (outcome.changed) wroteAny = true;
       }
       if (wroteAny) await options?.afterStep?.(step);
@@ -1750,7 +1783,7 @@ export async function openSceneFolder(
       // Step 1a: Write new frames source pictures (scene/art/animatica-source-<hash>.png).
       const sourceErr = await writeStagedFiles(
         artDir,
-        ownedSourceFiles,
+        undefined,
         "a frames source picture",
         "write-frames-source",
         (pic) =>
@@ -1767,7 +1800,7 @@ export async function openSceneFolder(
       // Step 1b: Write new frames records (scene/art/<id>.json).
       const recordErr = await writeStagedFiles(
         artDir,
-        ownedRecordFiles,
+        undefined,
         "a frames record",
         "write-frames-record",
         (pic) =>
@@ -1822,7 +1855,9 @@ export async function openSceneFolder(
           if (err) return err;
         } else {
           for (const item of newlyAddedManifestEntries) {
-            ownedManifestEntries.set(item.id, item.json);
+            if (!item.hasFramesRecord) {
+              ownedManifestEntries.set(item.id, item.json);
+            }
           }
           await options?.afterStep?.("write-manifest-add");
         }
@@ -1897,225 +1932,14 @@ export async function openSceneFolder(
     // Steps 6-11: every cleanup change goes through `changeDisk`.
     // The first unexpected disk state stops cleanup immediately and returns `changed-on-disk` without a revision;
     // disk errors (ENOSPC/EIO/in-use) leave the leftover harmlessly because the save has already happened.
+    const holdPolicy = resolvePageHolds(pageId, keepPictures, true);
     const keep = referencedPictureIds(nextScene, nextMotion);
-    for (const id of keepPictures) keep.add(id);
+    for (const id of holdPolicy.heldIds) keep.add(id);
 
-    // Self-describing leftovers (survive restart & crashes without a transaction log).
-    const selfLeftovers = await discoverSelfDescribingLeftovers(
-      root,
-      afterManifest,
-      keep,
-    );
-
-    // Step 6: Remove unused owned and self-describing entries from manifest BEFORE deleting files on disk.
     let manifestAfterCleanup = afterManifest;
     let finalManifestText = afterManifestText;
     let finalManifestBytes = afterManifestBytes;
     const removedManifestIds = new Set<string>();
-    const unusedManifestKeySet = new Set<string>();
-    for (const [id, expectedEntryJson] of [...ownedManifestEntries]) {
-      const currentEntry = afterManifest.images[id];
-      if (
-        currentEntry === undefined ||
-        JSON.stringify(currentEntry) !== expectedEntryJson
-      ) {
-        ownedManifestEntries.delete(id);
-        continue;
-      }
-      if (!keep.has(id)) unusedManifestKeySet.add(id);
-    }
-    for (const id of selfLeftovers.manifestIds) {
-      if (!keep.has(id) && Object.hasOwn(afterManifest.images, id)) {
-        unusedManifestKeySet.add(id);
-      }
-    }
-    const unusedManifestKeys = [...unusedManifestKeySet];
-    if (unusedManifestKeys.length > 0) {
-      const removeSet = new Set(unusedManifestKeys);
-      let cleanedManifest: AssetManifest | undefined;
-      let cleanedText: string | undefined;
-      let cleanedBuf: Buffer | undefined;
-      const adoptCleanedManifest = () => {
-        if (!cleanedManifest || !cleanedText || !cleanedBuf) return;
-        manifestAfterCleanup = cleanedManifest;
-        finalManifestText = cleanedText;
-        finalManifestBytes = cleanedBuf;
-        cleanedManifestBytes = cleanedBuf;
-        committedState = "after-cleaned";
-        for (const id of unusedManifestKeys) {
-          ownedManifestEntries.delete(id);
-          removedManifestIds.add(id);
-        }
-      };
-      try {
-        const cleanedImages = Object.fromEntries(
-          Object.entries(afterManifest.images).filter(
-            ([id]) => !removeSet.has(id),
-          ),
-        );
-        cleanedManifest = {
-          ...afterManifest,
-          images: cleanedImages,
-        };
-        cleanedText = await inTheFormOf(
-          manifestPath,
-          afterManifestText,
-          cleanedManifest,
-        );
-        cleanedBuf = Buffer.from(cleanedText, "utf8");
-        const outcome = await changeDisk(
-          "write-manifest-cleanup",
-          committedState,
-          {
-            kind: "replace",
-            path: manifestPath,
-            bytes: cleanedBuf,
-            label: "the asset manifest",
-          },
-        );
-        if (outcome.ok) {
-          adoptCleanedManifest();
-        } else if (outcome.why === "aborted") {
-          return changedOnDisk;
-        }
-      } catch (error) {
-        if (error instanceof SimulatedStopError) throw error;
-        console.error(
-          "Failed to clean up unused entries in asset manifest.",
-          error,
-        );
-        if (
-          cleanedBuf !== undefined &&
-          (await readIfThere(manifestPath))?.equals(cleanedBuf)
-        ) {
-          adoptCleanedManifest();
-        }
-      }
-      await options?.afterStep?.("write-manifest-cleanup");
-    }
-
-    const referencedManifestFiles = manifestFileSet(manifestAfterCleanup);
-
-    // Step 7: Remove unused owned motion files (only if bytes still match) and the replaced motion file.
-    const motionToRemove = new Map<string, string>();
-    for (const [name, expectedSha] of ownedMotionFiles) {
-      if (name !== afterMotionFileName) motionToRemove.set(name, expectedSha);
-    }
-    if (
-      before.motionFileName !== undefined &&
-      before.motionBytes !== undefined &&
-      before.motionFileName !== afterMotionFileName
-    ) {
-      motionToRemove.set(
-        before.motionFileName,
-        sha256Buffer(before.motionBytes),
-      );
-    }
-    if (motionToRemove.size > 0) {
-      let removedAnyMotion = false;
-      for (const [name, expectedSha] of motionToRemove) {
-        try {
-          const outcome = await changeDisk(
-            "remove-old-motion",
-            committedState,
-            {
-              kind: "delete",
-              path: join(sceneDir, name),
-              expectedSha256: expectedSha,
-            },
-          );
-          if (!outcome.ok) return changedOnDisk;
-          ownedMotionFiles.delete(name);
-          if (outcome.changed) removedAnyMotion = true;
-        } catch (error) {
-          if (error instanceof SimulatedStopError) throw error;
-          console.error("Failed to remove old motion document.", error);
-        }
-      }
-      if (removedAnyMotion) {
-        await options?.afterStep?.("remove-old-motion");
-      }
-    }
-
-    // Steps 8–11: Remove unused owned delivery, stored picture, frames record, and frames source files.
-    const stripOwnedExt = (fileName: string): string =>
-      fileName.endsWith(".png")
-        ? fileName.slice(0, -4)
-        : fileName.endsWith(".webp")
-          ? fileName.slice(0, -5)
-          : fileName.endsWith(".json")
-            ? fileName.slice(0, -5)
-            : fileName;
-
-    const cleanOwnedPictures = async (
-      dir: string,
-      owned: Map<string, string>,
-      extra: ReadonlyMap<string, string>,
-      label: string,
-      step: SaveStep,
-      checkManifestFile: boolean,
-    ): Promise<StoreRefused | undefined> => {
-      const targets = new Map<string, string>(owned);
-      for (const [fileName, sha] of extra) {
-        if (!targets.has(fileName)) targets.set(fileName, sha);
-      }
-      if (targets.size === 0) return undefined;
-      let removedAny = false;
-      for (const [fileName, expectedSha] of targets) {
-        const id = stripOwnedExt(fileName);
-        if (
-          keep.has(id) ||
-          (checkManifestFile
-            ? referencedManifestFiles.has(`images/${fileName}`)
-            : Object.hasOwn(manifestAfterCleanup.images, id))
-        ) {
-          continue;
-        }
-        try {
-          const outcome = await changeDisk(step, committedState, {
-            kind: "delete",
-            path: join(dir, fileName),
-            expectedSha256: expectedSha,
-          });
-          if (!outcome.ok) return changedOnDisk;
-          owned.delete(fileName);
-          if (outcome.changed) removedAny = true;
-        } catch (error) {
-          if (error instanceof SimulatedStopError) throw error;
-          console.error(`Failed to remove old ${label}.`, error);
-        }
-      }
-      if (removedAny) await options?.afterStep?.(step);
-      return undefined;
-    };
-    const deliveryCleanupErr = await cleanOwnedPictures(
-      imagesDir,
-      ownedDeliveryFiles,
-      selfLeftovers.deliveryFiles,
-      "delivery picture",
-      "remove-old-delivery-picture",
-      true,
-    );
-    if (deliveryCleanupErr) return deliveryCleanupErr;
-    const storedCleanupErr = await cleanOwnedPictures(
-      artDir,
-      ownedStoredFiles,
-      selfLeftovers.storedFiles,
-      "stored picture",
-      "remove-old-stored-picture",
-      false,
-    );
-    if (storedCleanupErr) return storedCleanupErr;
-    const recordCleanupErr = await cleanOwnedPictures(
-      artDir,
-      ownedRecordFiles,
-      selfLeftovers.recordFiles,
-      "frames record",
-      "remove-old-frames-record",
-      false,
-    );
-    if (recordCleanupErr) return recordCleanupErr;
-
     const committedFramesRecords: Record<string, FramesSheetRecord> = {
       ...before.framesRecords,
     };
@@ -2124,54 +1948,264 @@ export async function openSceneFolder(
         committedFramesRecords[pic.id] = pic.parsedRecord;
       }
     }
-    for (const id of removedManifestIds) {
-      Reflect.deleteProperty(committedFramesRecords, id);
-    }
 
-    const sourceTargets = new Map<string, string>(ownedSourceFiles);
-    for (const [fileName, sha] of selfLeftovers.sourceFiles) {
-      if (!sourceTargets.has(fileName)) sourceTargets.set(fileName, sha);
-    }
-    if (sourceTargets.size > 0) {
-      const survivingIds = new Set<string>([
-        ...keep,
-        ...Object.keys(manifestAfterCleanup.images),
-      ]);
-      const activeSourceFiles = new Set<string>();
-      for (const id of survivingIds) {
-        const known = committedFramesRecords[id];
-        if (known !== undefined) {
-          activeSourceFiles.add(known.source.file);
+    if (holdPolicy.allowDelete) {
+      // Self-describing leftovers (survive restart & crashes without a transaction log).
+      const selfLeftovers = await discoverSelfDescribingLeftovers(
+        root,
+        afterManifest,
+        keep,
+      );
+
+      // Step 6: Remove unused owned and self-describing entries from manifest BEFORE deleting files on disk.
+      const unusedManifestKeySet = new Set<string>();
+      for (const [id, expectedEntryJson] of [...ownedManifestEntries]) {
+        const currentEntry = afterManifest.images[id];
+        if (
+          currentEntry === undefined ||
+          JSON.stringify(currentEntry) !== expectedEntryJson
+        ) {
+          ownedManifestEntries.delete(id);
           continue;
         }
-        const validated = await readValidatedFramesRecord(root, id);
-        if (validated !== undefined) {
-          activeSourceFiles.add(validated.record.source.file);
+        if (!keep.has(id)) unusedManifestKeySet.add(id);
+      }
+      for (const id of selfLeftovers.manifestIds) {
+        if (!keep.has(id) && Object.hasOwn(afterManifest.images, id)) {
+          unusedManifestKeySet.add(id);
         }
       }
-      let removedAnySource = false;
-      for (const [fileName, expectedSha] of sourceTargets) {
-        if (activeSourceFiles.has(fileName)) continue;
+      const unusedManifestKeys = [...unusedManifestKeySet];
+      if (unusedManifestKeys.length > 0) {
+        const removeSet = new Set(unusedManifestKeys);
+        let cleanedManifest: AssetManifest | undefined;
+        let cleanedText: string | undefined;
+        let cleanedBuf: Buffer | undefined;
+        const adoptCleanedManifest = () => {
+          if (!cleanedManifest || !cleanedText || !cleanedBuf) return;
+          manifestAfterCleanup = cleanedManifest;
+          finalManifestText = cleanedText;
+          finalManifestBytes = cleanedBuf;
+          cleanedManifestBytes = cleanedBuf;
+          committedState = "after-cleaned";
+          for (const id of unusedManifestKeys) {
+            ownedManifestEntries.delete(id);
+            removedManifestIds.add(id);
+          }
+        };
         try {
+          const cleanedImages = Object.fromEntries(
+            Object.entries(afterManifest.images).filter(
+              ([id]) => !removeSet.has(id),
+            ),
+          );
+          cleanedManifest = {
+            ...afterManifest,
+            images: cleanedImages,
+          };
+          cleanedText = await inTheFormOf(
+            manifestPath,
+            afterManifestText,
+            cleanedManifest,
+          );
+          cleanedBuf = Buffer.from(cleanedText, "utf8");
           const outcome = await changeDisk(
-            "remove-old-frames-source",
+            "write-manifest-cleanup",
             committedState,
             {
-              kind: "delete",
-              path: join(artDir, fileName),
-              expectedSha256: expectedSha,
+              kind: "replace",
+              path: manifestPath,
+              bytes: cleanedBuf,
+              label: "the asset manifest",
             },
           );
-          if (!outcome.ok) return changedOnDisk;
-          ownedSourceFiles.delete(fileName);
-          if (outcome.changed) removedAnySource = true;
+          if (outcome.ok) {
+            adoptCleanedManifest();
+          } else if (outcome.why === "aborted") {
+            return changedOnDisk;
+          }
         } catch (error) {
           if (error instanceof SimulatedStopError) throw error;
-          console.error("Failed to remove old frames source picture.", error);
+          console.error(
+            "Failed to clean up unused entries in asset manifest.",
+            error,
+          );
+          if (
+            cleanedBuf !== undefined &&
+            (await readIfThere(manifestPath))?.equals(cleanedBuf)
+          ) {
+            adoptCleanedManifest();
+          }
+        }
+        await options?.afterStep?.("write-manifest-cleanup");
+      }
+
+      const referencedManifestFiles = manifestFileSet(manifestAfterCleanup);
+
+      // Step 7: Remove unused owned motion files (only if bytes still match) and the replaced motion file.
+      const motionToRemove = new Map<string, string>();
+      for (const [name, expectedSha] of ownedMotionFiles) {
+        if (name !== afterMotionFileName) motionToRemove.set(name, expectedSha);
+      }
+      if (
+        before.motionFileName !== undefined &&
+        before.motionBytes !== undefined &&
+        before.motionFileName !== afterMotionFileName
+      ) {
+        motionToRemove.set(
+          before.motionFileName,
+          sha256Buffer(before.motionBytes),
+        );
+      }
+      if (motionToRemove.size > 0) {
+        let removedAnyMotion = false;
+        for (const [name, expectedSha] of motionToRemove) {
+          try {
+            const outcome = await changeDisk(
+              "remove-old-motion",
+              committedState,
+              {
+                kind: "delete",
+                path: join(sceneDir, name),
+                expectedSha256: expectedSha,
+              },
+            );
+            if (!outcome.ok) return changedOnDisk;
+            ownedMotionFiles.delete(name);
+            if (outcome.changed) removedAnyMotion = true;
+          } catch (error) {
+            if (error instanceof SimulatedStopError) throw error;
+            console.error("Failed to remove old motion document.", error);
+          }
+        }
+        if (removedAnyMotion) {
+          await options?.afterStep?.("remove-old-motion");
         }
       }
-      if (removedAnySource) {
-        await options?.afterStep?.("remove-old-frames-source");
+
+      // Steps 8–11: Remove unused owned delivery, stored picture, frames record, and frames source files.
+      const stripOwnedExt = (fileName: string): string =>
+        fileName.endsWith(".png")
+          ? fileName.slice(0, -4)
+          : fileName.endsWith(".webp")
+            ? fileName.slice(0, -5)
+            : fileName.endsWith(".json")
+              ? fileName.slice(0, -5)
+              : fileName;
+
+      const cleanOwnedPictures = async (
+        dir: string,
+        owned: Map<string, string> | undefined,
+        extra: ReadonlyMap<string, string>,
+        label: string,
+        step: SaveStep,
+        checkManifestFile: boolean,
+      ): Promise<StoreRefused | undefined> => {
+        const targets = new Map<string, string>(owned);
+        for (const [fileName, sha] of extra) {
+          if (!targets.has(fileName)) targets.set(fileName, sha);
+        }
+        if (targets.size === 0) return undefined;
+        let removedAny = false;
+        for (const [fileName, expectedSha] of targets) {
+          const id = stripOwnedExt(fileName);
+          if (
+            keep.has(id) ||
+            (checkManifestFile
+              ? referencedManifestFiles.has(`images/${fileName}`)
+              : Object.hasOwn(manifestAfterCleanup.images, id))
+          ) {
+            continue;
+          }
+          try {
+            const outcome = await changeDisk(step, committedState, {
+              kind: "delete",
+              path: join(dir, fileName),
+              expectedSha256: expectedSha,
+            });
+            if (!outcome.ok) return changedOnDisk;
+            owned?.delete(fileName);
+            if (outcome.changed) removedAny = true;
+          } catch (error) {
+            if (error instanceof SimulatedStopError) throw error;
+            console.error(`Failed to remove old ${label}.`, error);
+          }
+        }
+        if (removedAny) await options?.afterStep?.(step);
+        return undefined;
+      };
+      const deliveryCleanupErr = await cleanOwnedPictures(
+        imagesDir,
+        ownedDeliveryFiles,
+        selfLeftovers.deliveryFiles,
+        "delivery picture",
+        "remove-old-delivery-picture",
+        true,
+      );
+      if (deliveryCleanupErr) return deliveryCleanupErr;
+      const storedCleanupErr = await cleanOwnedPictures(
+        artDir,
+        ownedStoredFiles,
+        selfLeftovers.storedFiles,
+        "stored picture",
+        "remove-old-stored-picture",
+        false,
+      );
+      if (storedCleanupErr) return storedCleanupErr;
+      const recordCleanupErr = await cleanOwnedPictures(
+        artDir,
+        undefined,
+        selfLeftovers.recordFiles,
+        "frames record",
+        "remove-old-frames-record",
+        false,
+      );
+      if (recordCleanupErr) return recordCleanupErr;
+
+      for (const id of removedManifestIds) {
+        Reflect.deleteProperty(committedFramesRecords, id);
+      }
+
+      if (selfLeftovers.sourceFiles.size > 0) {
+        const survivingIds = new Set<string>([
+          ...keep,
+          ...Object.keys(manifestAfterCleanup.images),
+        ]);
+        const activeSourceFiles = new Set<string>();
+        for (const id of survivingIds) {
+          const known = committedFramesRecords[id];
+          if (known !== undefined) {
+            activeSourceFiles.add(known.source.file);
+            continue;
+          }
+          const validated = await readValidatedFramesRecord(root, id);
+          if (validated !== undefined) {
+            activeSourceFiles.add(validated.record.source.file);
+          }
+        }
+        let removedAnySource = false;
+        for (const [fileName, expectedSha] of selfLeftovers.sourceFiles) {
+          if (activeSourceFiles.has(fileName)) continue;
+          try {
+            const outcome = await changeDisk(
+              "remove-old-frames-source",
+              committedState,
+              {
+                kind: "delete",
+                path: join(artDir, fileName),
+                expectedSha256: expectedSha,
+              },
+            );
+            if (!outcome.ok) return changedOnDisk;
+            if (outcome.changed) removedAnySource = true;
+          } catch (error) {
+            if (error instanceof SimulatedStopError) throw error;
+            console.error("Failed to remove old frames source picture.", error);
+          }
+        }
+        if (removedAnySource) {
+          await options?.afterStep?.("remove-old-frames-source");
+        }
       }
     }
 
@@ -2299,6 +2333,12 @@ export async function openSceneFolder(
     saveAnimations: (request: SaveAnimationsRequest) =>
       inTurn(() =>
         withFolderLock(async (): Promise<SaveAnimationsResult> => {
+          if (
+            request.pageId !== undefined &&
+            !isValidKeepPageId(request.pageId)
+          ) {
+            return refused("Invalid page id.");
+          }
           const before = await readFolderSnapshot(root);
           if (request.revision !== before.revision) return changedOnDisk;
 
@@ -2358,8 +2398,13 @@ export async function openSceneFolder(
 
           // No-op check: preserve every byte of every file untouched when nothing changed
           // (including formatted / CRLF motion files).
+          const previewHolds = resolvePageHolds(
+            request.pageId,
+            request.keepPictures ?? [],
+            false,
+          );
           const keep = referencedPictureIds(nextScene, nextMotion);
-          for (const id of request.keepPictures ?? []) keep.add(id);
+          for (const id of previewHolds.heldIds) keep.add(id);
           const motionUnchanged =
             (before.motion === undefined && nextMotion === undefined) ||
             (before.motion !== undefined &&
@@ -2372,8 +2417,12 @@ export async function openSceneFolder(
           if (
             sceneUnchanged &&
             motionUnchanged &&
-            !(await hasPendingOwnedCleanup(before, nextScene, keep))
+            !(
+              previewHolds.allowDelete &&
+              (await hasPendingOwnedCleanup(before, nextScene, keep))
+            )
           ) {
+            resolvePageHolds(request.pageId, request.keepPictures ?? [], true);
             return {
               ok: true,
               revision: before.revision,
@@ -2392,6 +2441,7 @@ export async function openSceneFolder(
             nextMotionCompact,
             stagedPictures: [],
             keepPictures: request.keepPictures ?? [],
+            pageId: request.pageId,
           });
           if (!committed.ok) return committed;
 
@@ -2410,6 +2460,12 @@ export async function openSceneFolder(
     addPictures: (request: AddPicturesRequest) =>
       inTurn(() =>
         withFolderLock(async (): Promise<AddPicturesResult> => {
+          if (
+            request.pageId !== undefined &&
+            !isValidKeepPageId(request.pageId)
+          ) {
+            return refused("Invalid page id.");
+          }
           const before = await readFolderSnapshot(root);
           if (request.revision !== before.revision) return changedOnDisk;
           if (request.pictures.length === 0) {
@@ -2664,6 +2720,7 @@ export async function openSceneFolder(
             nextMotionCompact,
             stagedPictures: staged,
             keepPictures: request.keepPictures ?? [],
+            pageId: request.pageId,
           });
           if (!committed.ok) return committed;
 
@@ -2683,6 +2740,12 @@ export async function openSceneFolder(
     replacePicture: (request: ReplacePictureRequest) =>
       inTurn(() =>
         withFolderLock(async (): Promise<ReplacePictureResult> => {
+          if (
+            request.pageId !== undefined &&
+            !isValidKeepPageId(request.pageId)
+          ) {
+            return refused("Invalid page id.");
+          }
           const before = await readFolderSnapshot(root);
           if (request.revision !== before.revision) return changedOnDisk;
 
@@ -2849,6 +2912,7 @@ export async function openSceneFolder(
               : undefined,
             stagedPictures: staged,
             keepPictures: request.keepPictures ?? [],
+            pageId: request.pageId,
           });
           if (!committed.ok) return committed;
 

@@ -43,7 +43,7 @@ export function FramesPanel({ clip }: { readonly clip: Frames }) {
   const realCount = clip.count;
   const realSize = record?.size ?? FRAMES_SIZE_MIN;
   const pending = studio?.docState.pendingRebuilds.find(
-    (p) => p.clipId === clip.id,
+    (p) => p.sheetId === clip.sheet,
   );
   const effectiveCount = pending?.targetCount ?? realCount;
   const effectiveSize = pending?.targetSize ?? realSize;

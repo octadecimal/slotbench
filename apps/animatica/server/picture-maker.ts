@@ -126,6 +126,7 @@ export interface KeepPictureMakerRequest {
   readonly revision: string;
   readonly clipName?: string;
   readonly keepPictures?: readonly string[];
+  readonly pageId?: string;
 }
 
 export type KeepPictureMakerResult =
@@ -1328,6 +1329,7 @@ export function createPictureMakerService(
         ...(request.keepPictures !== undefined
           ? { keepPictures: request.keepPictures }
           : {}),
+        ...(request.pageId !== undefined ? { pageId: request.pageId } : {}),
       });
       if (!added.ok) return added;
 

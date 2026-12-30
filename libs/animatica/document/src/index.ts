@@ -179,10 +179,13 @@ export {
 } from "./sequence-rules.js";
 export {
   ANIMATICA_PICTURE_ID_PATTERN,
+  KEEP_PAGE_ID_PATTERN,
   clipPictureIds,
   currentTargetPictureId,
   isAnimaticaPictureId,
+  isValidKeepPageId,
   isVariantStillReferenced,
+  makeKeepPageId,
   makePictureId,
   motionPictureIds,
   referencedPictureIds,

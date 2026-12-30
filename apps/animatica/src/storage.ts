@@ -341,6 +341,7 @@ export const sceneStore: SceneStore = {
       ...(request.keepPictures !== undefined
         ? { keepPictures: [...request.keepPictures] }
         : {}),
+      ...(request.pageId !== undefined ? { pageId: request.pageId } : {}),
     };
     const parsed = parseServerAnswer(
       savedAnimationsSchema,
@@ -411,6 +412,7 @@ export const sceneStore: SceneStore = {
       ...(request.keepPictures !== undefined
         ? { keepPictures: [...request.keepPictures] }
         : {}),
+      ...(request.pageId !== undefined ? { pageId: request.pageId } : {}),
     };
     const parsed = parseServerAnswer(
       addPicturesSchema,
@@ -458,6 +460,7 @@ export const sceneStore: SceneStore = {
       ...(request.keepPictures !== undefined
         ? { keepPictures: [...request.keepPictures] }
         : {}),
+      ...(request.pageId !== undefined ? { pageId: request.pageId } : {}),
     };
     const parsed = parseServerAnswer(
       replacePictureSchema,
@@ -739,6 +742,7 @@ export async function keepPictureMakerVersion(params: {
   readonly revision: string;
   readonly clipName?: string;
   readonly keepPictures?: readonly string[];
+  readonly pageId?: string;
 }): Promise<KeepPictureMakerClientResult> {
   const body = {
     runId: params.runId,
@@ -748,6 +752,7 @@ export async function keepPictureMakerVersion(params: {
     ...(params.keepPictures !== undefined
       ? { keepPictures: [...params.keepPictures] }
       : {}),
+    ...(params.pageId !== undefined ? { pageId: params.pageId } : {}),
   };
   const parsed = parseServerAnswer(
     pmKeepResponseSchema,

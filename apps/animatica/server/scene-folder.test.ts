@@ -322,9 +322,16 @@ describe("scene-folder store", () => {
       "cherry.png",
     );
 
-    // Simulate closing the document and reopening fresh: next save cleans up unused id1 & id2!
-    const reopenedDoc = await openDocument(store);
-    expect(await reopenedDoc.save()).toEqual({ status: "saved" });
+    // A second page opening and saving must NOT delete the first page's Redo pictures (Fault 2).
+    const secondPage = await openDocument(store);
+    expect(await secondPage.save()).toEqual({ status: "saved" });
+    expect(await readdir(join(gameFolder, "scene", "art"))).toContain(
+      `${id1}.png`,
+    );
+
+    // Reloading the first page clears its own Undo/Redo holds; its next save cleans up unused id1 & id2!
+    expect(await doc.reload()).toEqual({ status: "saved" });
+    expect(await doc.save()).toEqual({ status: "saved" });
     const artAfterClose = await readdir(join(gameFolder, "scene", "art"));
     const imagesAfterClose = await readdir(
       join(gameFolder, "assets", "images"),
