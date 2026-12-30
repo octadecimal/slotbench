@@ -633,6 +633,7 @@ test.describe("Studio Slice 12 review findings", () => {
   test("Findings 6, 8, missing clip, marker equality, and clip-and-back time", async ({
     page,
   }) => {
+    await page.clock.install();
     await mountSampleStore(page, (m) => {
       const longSeq: Sequence = {
         kind: "sequence",
@@ -704,17 +705,20 @@ test.describe("Studio Slice 12 review findings", () => {
     await expect(page.getByText("Starts on the marker impact.")).toBeVisible();
 
     // Show the clip itself at 1350ms -> Back to long sixty restores block AND time (~1350ms)!
-    await page.getByText("Show the clip itself").click();
+    // The sequence plays on after Back, so the test drives the clock from here.
+    await page.clock.pauseAt(Date.now() + 10_000);
+    await page.getByText("Open to adjust the clip itself").click();
     await expect(
       page.getByRole("button", { name: "Back to long sixty" }),
     ).toBeVisible();
     await page.getByRole("button", { name: "Back to long sixty" }).click();
     await expect(cheerBlk).toHaveAttribute("aria-pressed", "true");
+    await page.clock.runFor(48);
     const restoredTime = await page.evaluate(
       () => window.__animatica?.getSequenceTimeMs() ?? -1,
     );
     expect(restoredTime).toBeGreaterThanOrEqual(1350);
-    expect(restoredTime).toBeLessThan(2500);
+    expect(restoredTime).toBeLessThanOrEqual(1450);
   });
 
   test("Finding 10 and Come-Along 1-2: Add clip keyboard focus trap, scene click stops playback, and Undo clears Back to sequence", async ({
@@ -770,7 +774,7 @@ test.describe("Studio Slice 12 review findings", () => {
       .locator(".addb button")
       .first()
       .click();
-    await page.getByText("Show the clip itself").click();
+    await page.getByText("Open to adjust the clip itself").click();
     await expect(page.getByRole("button", { name: /^Back to / })).toBeVisible();
     // Undo add block, then Undo create sequence
     await page.keyboard.press("Control+z");
@@ -2027,7 +2031,7 @@ test.describe("Studio Slice 12 review findings", () => {
       );
       await page.goto("/");
       await page.waitForSelector(".stage-canvas canvas");
-      await page.clock.pauseAt(Date.now() + 1000);
+      await page.clock.pauseAt(Date.now() + 10_000);
       await page.clock.runFor(64);
       return { ctx, page };
     };
@@ -2127,7 +2131,7 @@ test.describe("Studio Slice 12 review findings", () => {
     }));
     await page.goto("/");
     await page.waitForSelector(".stage-canvas canvas");
-    await page.clock.pauseAt(Date.now() + 1000);
+    await page.clock.pauseAt(Date.now() + 10_000);
     await page.clock.runFor(64);
 
     const sampleJarCell = () =>
@@ -2235,7 +2239,7 @@ test.describe("Studio Slice 12 review findings", () => {
     }));
     await page.goto("/");
     await page.waitForSelector(".stage-canvas canvas");
-    await page.clock.pauseAt(Date.now() + 1000);
+    await page.clock.pauseAt(Date.now() + 10_000);
     await page.clock.runFor(64);
 
     const sampleCell = (ariaLabelPart: string) =>
@@ -2470,7 +2474,7 @@ test.describe("Studio Slice 12 review findings", () => {
     }));
     await page.goto("/");
     await page.waitForSelector(".stage-canvas canvas");
-    await page.clock.pauseAt(Date.now() + 1000);
+    await page.clock.pauseAt(Date.now() + 10_000);
     await page.clock.runFor(64);
 
     const assertEveryCellHasOneSymbol = async (label: string) => {
@@ -2681,7 +2685,7 @@ test.describe("Studio Slice 12 review findings", () => {
       );
       await page.goto("/");
       await page.waitForSelector(".stage-canvas canvas");
-      await page.clock.pauseAt(Date.now() + 1000);
+      await page.clock.pauseAt(Date.now() + 10_000);
       await page.clock.runFor(64);
       return { ctx, page };
     };

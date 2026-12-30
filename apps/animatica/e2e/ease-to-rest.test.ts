@@ -183,7 +183,7 @@ test("Escape, choosing another element, leaving Solo, and natural end ease or cu
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/");
   await page.waitForSelector(".stage-canvas canvas");
-  await page.clock.pauseAt(Date.now() + 1000);
+  await page.clock.pauseAt(Date.now() + 10_000);
   await page.clock.runFor(64);
 
   const restShot = await snap(page);
@@ -240,8 +240,8 @@ test("Escape, choosing another element, leaving Solo, and natural end ease or cu
   await soloBtn.click();
   await loopBtn.click();
   await page.clock.runFor(240);
-  // Stop repeating clip in Solo, then leave Solo immediately while easing.
-  await loopBtn.click();
+  // Stop repeating clip by leaving its panel, then leave Solo immediately while easing.
+  await page.locator(".panel-back").click();
   await soloBtn.click();
   await page.clock.runFor(48);
   expect(await snap(page)).not.toBe(restShot);
@@ -251,13 +251,17 @@ test("Escape, choosing another element, leaving Solo, and natural end ease or cu
   await page.clock.runFor(320);
   expect((await liveStats(page))?.drawCount).toBe(drawsAfterSolo);
 
-  // 4. Natural end stays a cut (no extra 120 ms easing or draws).
+  // 4. Natural end stays a cut (no extra 120 ms easing) and draws 0 frames during the 0.5 s pause.
   await holdBtn.click();
   await page.clock.runFor(240);
   expect(await snap(page)).not.toBe(restShot);
   // Advance just past 400 ms duration (240 + 176 = 416 ms, well under 400 + 120 ms).
   await page.clock.runFor(176);
   expect(await snap(page)).toBe(restShot);
+  const drawsDuringPauseStart = (await liveStats(page))?.drawCount ?? -1;
+  await page.clock.runFor(320);
+  expect((await liveStats(page))?.drawCount).toBe(drawsDuringPauseStart);
+  await page.locator(".panel-back").click();
   const drawsAfterNatural = (await liveStats(page))?.drawCount ?? -1;
   await page.clock.runFor(320);
   expect((await liveStats(page))?.drawCount).toBe(drawsAfterNatural);
@@ -271,7 +275,7 @@ test("clicking another clip, layout change, Undo of a playing clip, and seek (in
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/");
   await page.waitForSelector(".stage-canvas canvas");
-  await page.clock.pauseAt(Date.now() + 1000);
+  await page.clock.pauseAt(Date.now() + 10_000);
   await page.clock.runFor(64);
 
   const landRest = await snap(page);
@@ -294,6 +298,7 @@ test("clicking another clip, layout change, Undo of a playing clip, and seek (in
   const rightShot = await snap(page);
   expect(rightShot).not.toBe(landRest);
 
+  await page.locator(".panel-back").click();
   await leftBtn.click();
   await page.clock.runFor(48);
   const midSwitch = await snap(page);
@@ -369,7 +374,7 @@ test("reduced motion never eases; Pause, hidden page, and lost WebGL context pau
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/");
   await page.waitForSelector(".stage-canvas canvas");
-  await page.clock.pauseAt(Date.now() + 1000);
+  await page.clock.pauseAt(Date.now() + 10_000);
   await page.clock.runFor(64);
 
   const restShot = await snap(page);
@@ -523,7 +528,7 @@ test("seeking backward before forget rebuilds idle history to the exact same pic
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/");
   await page.waitForSelector(".stage-canvas canvas");
-  await page.clock.pauseAt(Date.now() + 1000);
+  await page.clock.pauseAt(Date.now() + 10_000);
   await page.getByRole("button", { name: "Pause everything" }).click();
   await page.evaluate(() => window.__animatica?.seek(300));
   const at300Before = await snap(page);
@@ -658,7 +663,7 @@ test("review-3 A.1 & A.2: replacing with short clip, Undo mid-blend, seek after 
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/");
   await page.waitForSelector(".stage-canvas canvas");
-  await page.clock.pauseAt(Date.now() + 1000);
+  await page.clock.pauseAt(Date.now() + 10_000);
   await page.clock.runFor(64);
 
   const restShot = await snap(page);
@@ -681,13 +686,18 @@ test("review-3 A.1 & A.2: replacing with short clip, Undo mid-blend, seek after 
   await page.clock.runFor(400);
   const atAX = (await liveStats(page))?.elementMeshX["guardian"]?.x ?? 0;
   expect(Math.abs(atAX - (restX ?? 0))).toBeGreaterThan(50);
+  await page.locator(".panel-back").click();
   await btnB.click();
   await page.clock.runFor(112);
   const afterB = await liveStats(page);
   expect(afterB?.elementMeshX["guardian"]?.x).toBeCloseTo(restX ?? 0, 4);
-  expect(afterB?.rafScheduled).toBe(false);
   expect(await snap(page)).toBe(restShot);
-  const draws1a = afterB?.drawCount ?? -1;
+  // Still open in the 0.5 s pause gap: scene stands still, so zero draws occur over 320 ms.
+  const drawsDuringPause = afterB?.drawCount ?? -1;
+  await page.clock.runFor(320);
+  expect((await liveStats(page))?.drawCount).toBe(drawsDuringPause);
+  await page.locator(".panel-back").click();
+  const draws1a = (await liveStats(page))?.drawCount ?? -1;
   await page.clock.runFor(320);
   expect((await liveStats(page))?.drawCount).toBe(draws1a);
 
@@ -701,6 +711,7 @@ test("review-3 A.1 & A.2: replacing with short clip, Undo mid-blend, seek after 
   expect(added).toBe(true);
   await btnA.click();
   await page.clock.runFor(400);
+  await page.locator(".panel-back").click();
   await page.locator(".crow .clip", { hasText: "temp B" }).click();
   await page.clock.runFor(32);
   await page.keyboard.press("Control+z");
@@ -874,7 +885,7 @@ async function mountCustomMotionFixture(page: Page, clips: readonly Clip[]) {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/");
   await page.waitForSelector(".stage-canvas canvas");
-  await page.clock.pauseAt(Date.now() + 1000);
+  await page.clock.pauseAt(Date.now() + 10_000);
   await page.clock.runFor(64);
   await page.clock.fastForward(16);
 }
@@ -1085,4 +1096,54 @@ test("sequence natural end over an idle cuts back to the idle at 199, 200 and 26
   const at260Fwd = await liveStats(page);
   expect(at260Fwd?.clockMs).toBe(360);
   expect(at260Fwd?.elementMeshX["guardian"]?.x).toBeCloseTo(idleX ?? 0, 4);
+});
+
+test("opening an effect during an element exit keeps its ease-to-rest running without cutting", async ({
+  page,
+}) => {
+  await page.clock.install();
+  const bundle = loadSampleBundle();
+  const shiftRight = makeShiftClip("guardian-right", "shift right", 90, 1200);
+  const sheen = bundle.motion.clips.find(
+    (c) => c.kind === "effect" && c.recipe.kind === "sheen",
+  );
+  expect(sheen).toBeDefined();
+  if (!sheen) return;
+  await mountCustomMotionFixture(page, [shiftRight, sheen]);
+
+  const foxRow = page
+    .locator(".rail-list button.rail-row", { hasText: "Pip the fox" })
+    .first();
+  const sceneRow = page
+    .locator(".rail-list button.rail-row", { hasText: "The scene" })
+    .first();
+
+  await foxRow.click();
+  await page.locator(".crow .clip", { hasText: "shift right" }).click();
+  await page.clock.runFor(192);
+  const atShift = (await liveStats(page))?.elementMeshX["guardian"]?.x ?? 0;
+  expect(atShift).toBeGreaterThan(80);
+
+  // Leave via Back, advance 16 ms (~+78 px mid-ease), then open sheen without advancing clock.
+  await page.locator(".panel-back").click();
+  await page.clock.fastForward(16);
+  const beforeEffectX =
+    (await liveStats(page))?.elementMeshX["guardian"]?.x ?? 0;
+  expect(beforeEffectX).toBeGreaterThan(65);
+  expect(beforeEffectX).toBeLessThan(atShift);
+
+  await sceneRow.click();
+  await page.locator(".crow .clip", { hasText: sheen.name }).click();
+  await expect(page.locator(".fx-panel")).toBeVisible();
+
+  // Opening the effect must NOT cut guardian to rest (0) at the same timestamp.
+  const atSameTimestampX =
+    (await liveStats(page))?.elementMeshX["guardian"]?.x ?? 0;
+  expect(atSameTimestampX).toBeCloseTo(beforeEffectX, 1);
+
+  // Next frame continues easing smoothly toward rest.
+  await page.clock.fastForward(16);
+  const nextFrameX = (await liveStats(page))?.elementMeshX["guardian"]?.x ?? 0;
+  expect(nextFrameX).toBeGreaterThan(45);
+  expect(nextFrameX).toBeLessThan(atSameTimestampX);
 });

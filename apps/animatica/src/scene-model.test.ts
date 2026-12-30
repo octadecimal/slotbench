@@ -104,6 +104,8 @@ async function loadSampleState(options?: {
     scene: nextScene,
     motion,
     committedMotion: motion,
+    previousMotion: undefined,
+    undoDepth: 0,
     motionChecksum: checksum,
     revision: "rev-test",
     title: "Starlight Meadow",
@@ -249,6 +251,8 @@ describe("scene-model", () => {
       scene: pocketScene,
       motion: pocketMotion,
       committedMotion: pocketMotion,
+      previousMotion: undefined,
+      undoDepth: 0,
       motionChecksum: motionSha,
       revision: "rev-pocket",
       title: "Pocket Lines",
@@ -549,6 +553,42 @@ describe("scene-model", () => {
         seqB,
       ),
     ).toBe(true);
+  });
+
+  test("invalidates rest scene cache when shallow-copied scene swaps symbol definitions", async () => {
+    const state1 = await loadSampleState();
+    const analysis1 = analyzeScene(state1, "landscape");
+    const symbols = state1.scene.symbols;
+    expect(symbols).toBeDefined();
+    if (!symbols) return;
+    const firstSym = symbols[0];
+    const secondSym = symbols[1];
+    expect(firstSym).toBeDefined();
+    expect(secondSym).toBeDefined();
+    if (!firstSym || !secondSym) return;
+    const beforeThumb = analysis1.itemByKey(
+      `symbol:${firstSym.id}`,
+    )?.thumbnailId;
+    const secondThumb = analysis1.itemByKey(
+      `symbol:${secondSym.id}`,
+    )?.thumbnailId;
+    expect(beforeThumb).toBeDefined();
+    expect(secondThumb).toBeDefined();
+    expect(beforeThumb).not.toBe(secondThumb);
+
+    const swappedSymbols = [
+      { ...secondSym, id: firstSym.id, name: firstSym.name },
+      { ...firstSym, id: secondSym.id, name: secondSym.name },
+      ...symbols.slice(2),
+    ];
+    const state2: DocumentState = {
+      ...state1,
+      scene: { ...state1.scene, symbols: swappedSymbols },
+    };
+    const analysis2 = analyzeScene(state2, "landscape");
+    expect(analysis2.itemByKey(`symbol:${firstSym.id}`)?.thumbnailId).toBe(
+      secondThumb,
+    );
   });
 });
 
