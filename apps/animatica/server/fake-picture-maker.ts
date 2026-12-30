@@ -42,6 +42,9 @@ export interface FakePictureMakerOptions {
   /** Number of GET /queue reads before an externally queued item drains by 1 (0 = manual only). */
   readonly queueDrainAfterPolls?: number;
   readonly failMode?: FakePictureMakerFailMode;
+  readonly burstVariants?: readonly (
+    "ok" | "blank" | "still" | "edge" | "no-spread"
+  )[];
 }
 
 export interface FakePictureMakerHandle {
@@ -222,7 +225,7 @@ async function renderFakeBurstFrames(
   height: number,
   count: number,
   seed: number,
-  variant: "ok" | "blank" | "still",
+  variant: NonNullable<FakePictureMakerOptions["burstVariants"]>[number],
 ): Promise<readonly Buffer[]> {
   const frames: Buffer[] = [];
   const cx = width / 2;
@@ -230,6 +233,7 @@ async function renderFakeBurstFrames(
   const hue = (24 + ((seed * 53) % 320)) % 360;
   const [cr, cg, cb] = hslToRgb(hue, 0.95, 0.62);
   const rays = 5 + (seed % 5);
+  const side = Math.min(width, height);
 
   for (let f = 0; f < count; f += 1) {
     const data = new Uint8Array(width * height * 4);
@@ -237,6 +241,8 @@ async function renderFakeBurstFrames(
     if (variant !== "blank") {
       // Wan 2.1 drops first 3 frames, so advance meaningfully from frame 3..count-1.
       const t = f < 3 ? 0.05 : (f - 3) / Math.max(1, count - 4);
+      const growth = Math.min(1, t / 0.52);
+      const fade = Math.min(1, (1 - t) / 0.48);
       for (let y = 0; y < height; y += 1) {
         for (let x = 0; x < width; x += 1) {
           const dx = x + 0.5 - cx;
@@ -245,23 +251,28 @@ async function renderFakeBurstFrames(
           const ang = Math.atan2(dy, dx);
           const idx = (y * width + x) * 4;
           if (variant === "still") {
-            const r =
-              Math.min(width, height) * (0.18 + 0.004 * Math.sin(t * 6));
+            const r = side * (0.18 + 0.004 * Math.sin(t * 6));
             if (d <= r) {
               const s = 1 - d / Math.max(1, r);
               data[idx] = Math.round(cr * s);
               data[idx + 1] = Math.round(cg * s);
               data[idx + 2] = Math.round(cb * s);
             }
+          } else if (variant === "no-spread") {
+            if (d <= side * 0.35) {
+              const brightness = Math.round(255 * (1 - t));
+              data.fill(brightness, idx, idx + 3);
+            }
           } else {
-            const lobe = 1 + 0.25 * Math.cos(ang * rays + seed);
-            const outer = Math.min(width, height) * (0.12 + 0.36 * t) * lobe;
-            const inner =
-              Math.min(width, height) * Math.max(0, 0.28 * t - 0.04);
+            const lobe = 1 + 0.08 * Math.cos(ang * rays + seed);
+            const peak = variant === "edge" ? 0.6 : 0.34;
+            const outer = side * (0.1 + (peak - 0.1) * growth) * lobe;
+            const inner = side * Math.max(0, 0.32 * t - 0.12);
             if (d <= outer && d >= inner) {
               const band = Math.max(1, (outer - inner) / 2);
               const mid = (outer + inner) / 2;
-              const strength = Math.max(0.3, 1 - Math.abs(d - mid) / band);
+              const strength =
+                fade * Math.max(0.65, 1 - Math.abs(d - mid) / band);
               data[idx] = Math.min(255, Math.round(cr * strength));
               data[idx + 1] = Math.min(255, Math.round(cg * strength));
               data[idx + 2] = Math.min(255, Math.round(cb * strength));
@@ -721,12 +732,16 @@ export async function startFakePictureMaker(
             failMode === "wrong-picture" && genIndex === 2
               ? Math.max(16, height - 32)
               : height;
+          const burstIndex =
+            generationSubmissions.filter((entry) => entry.jobKind === "burst")
+              .length - 1;
           const variant =
-            failMode === "blank-version-3" && genIndex === 2
+            options.burstVariants?.[burstIndex] ??
+            (failMode === "blank-version-3" && genIndex === 2
               ? "blank"
               : failMode === "still-version-3" && genIndex === 2
                 ? "still"
-                : "ok";
+                : "ok");
           const pngs = await renderFakeBurstFrames(
             outW,
             outH,

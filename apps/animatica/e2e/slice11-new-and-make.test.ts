@@ -217,6 +217,37 @@ test.describe("Slice 11: New menu and Make Frames flows", () => {
     }
   });
 
+  test("Bugfix: a clipped burst and a burst that only fades show their reasons", async ({
+    page,
+  }) => {
+    const studio = await startSlice11Studio({
+      game: "sample",
+      fakeMakerOptions: { delayMs: 0, burstVariants: ["edge", "no-spread"] },
+    });
+    try {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await page.goto(studio.url);
+      await openScenePanel(page);
+      await page.getByRole("button", { name: "New", exact: true }).click();
+      await page
+        .getByRole("dialog", { name: "New clip for the scene" })
+        .getByRole("button", { name: /^Burst or splash/ })
+        .click();
+      await page.locator("#g-text").fill("Honey splashing out from the middle");
+      await page.getByRole("button", { name: "Soft painting" }).click();
+      await page.getByRole("button", { name: "Make 4 versions" }).click();
+
+      const finished = page.locator("button.cand, .cand.fail");
+      await expect(finished).toHaveCount(4);
+      expect(await page.locator(".cand.fail .muted").allTextContents()).toEqual(
+        ["It was cut off at the edge.", "It didn't spread out."],
+      );
+    } finally {
+      await studio.close();
+    }
+  });
+
   test("burst failed version 3 retry submits once per click", async ({
     page,
   }) => {

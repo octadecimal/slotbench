@@ -18,6 +18,7 @@ import {
   ImageHostError,
   removeBackground,
   type ImageHost,
+  type ImageHostPicture,
   type ImageSize,
 } from "@slotbench/image-host";
 import type { Frames, LiveEffect, MotionDocument } from "@slotbench/motion";
@@ -189,6 +190,13 @@ export interface PictureMakerServiceOptions {
   readonly turnGenSize?: ImageSize;
   readonly burstGenSize?: ImageSize;
   readonly maxCandidateBytes?: number;
+  /** Optional raw output capture for the card run script, before quality checks. */
+  readonly captureRawPicture?: (
+    kind: "turn" | "turn-mask" | "burst",
+    version: number,
+    frame: number,
+    picture: Pick<ImageHostPicture, "bytes" | "format">,
+  ) => Promise<void>;
 }
 
 export interface PictureMakerService {
@@ -385,6 +393,7 @@ export function createPictureMakerService(
     turnGenSize = DEFAULT_TURN_GEN_SIZE,
     burstGenSize = DEFAULT_BURST_GEN_SIZE,
     maxCandidateBytes = MAX_CANDIDATE_MEMORY_BYTES,
+    captureRawPicture,
   } = options;
 
   const host: ImageHost | undefined = origin
@@ -558,6 +567,14 @@ export function createPictureMakerService(
         run.submittedToHost = true;
         const generated = await host.run(job, stepSignal());
         if (!isStillMine()) return "aborted";
+        if (captureRawPicture) {
+          await Promise.all(
+            generated.pictures.map((picture, i) =>
+              captureRawPicture("turn", slot.index, i, picture),
+            ),
+          );
+          if (!isStillMine()) return "aborted";
+        }
         if (isDeadlineExpired(run.deadlineMs)) return "deadline";
         const pic = generated.pictures[0];
         if (!pic || generated.pictures.length !== 1) {
@@ -578,6 +595,13 @@ export function createPictureMakerService(
           stepSignal(),
         );
         if (!isStillMine()) return "aborted";
+        if (captureRawPicture) {
+          await captureRawPicture("turn-mask", slot.index, 0, {
+            bytes: cutout.maskPng,
+            format: "png",
+          });
+          if (!isStillMine()) return "aborted";
+        }
         if (isDeadlineExpired(run.deadlineMs)) return "deadline";
         const cutoutPic: PixelPicture = {
           width: cutout.size.width,
@@ -658,6 +682,14 @@ export function createPictureMakerService(
       run.submittedToHost = true;
       const generated = await host.run(job, stepSignal());
       if (!isStillMine()) return "aborted";
+      if (captureRawPicture) {
+        await Promise.all(
+          generated.pictures.map((picture, i) =>
+            captureRawPicture("burst", slot.index, i, picture),
+          ),
+        );
+        if (!isStillMine()) return "aborted";
+      }
       if (isDeadlineExpired(run.deadlineMs)) return "deadline";
       // Drop the first 3 white-flash Wan 2.1 frames and keep all remaining full-size frames.
       const keptRaw: PixelPicture[] = generated.pictures.slice(3).map((p) => ({

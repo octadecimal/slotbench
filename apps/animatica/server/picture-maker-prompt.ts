@@ -27,7 +27,14 @@ export type BuildFramesPromptResult =
 export const BURST_NO_OUTLINES_SENTENCE =
   "Everything is made of light and color, without outlines.";
 
-export const BURST_NEGATIVE_PROMPT = `${DEFAULT_BURST_NEGATIVE_PROMPT}, outlines, dark outlines, black outlines`;
+const BURST_NEGATIVE_PROMPT = [
+  ...DEFAULT_BURST_NEGATIVE_PROMPT.split(", ").filter(
+    (phrase) => phrase !== "flat decal" && phrase !== "cartoon shape",
+  ),
+  "outlines",
+  "dark outlines",
+  "black outlines",
+].join(", ");
 
 /**
  * Strips outline phrases (positive or negative, with describing words and "with"/"without"/"no"/"in black")
@@ -110,22 +117,39 @@ export function buildFramesPrompt(
     };
   }
 
+  const subjectSentence = /[.!?]$/.test(subject) ? subject : `${subject}.`;
   if (input.kind === "turn") {
+    // Look for literal lettering words and common requests for a different view.
+    const wantsText =
+      /\b(?:letter|letters|lettering|word|text|number|digit)\b/i.test(subject);
+    const wantsOtherView =
+      /\b(?:profile|overhead|three[- ]quarter|isometric|tilted|(?:side|back|rear|top|bottom) view|from (?:the )?(?:side|back|rear|top|bottom|above|below))\b/i.test(
+        subject,
+      );
+    const view = wantsOtherView ? "" : " in a straight front view";
+    const textRule = wantsText ? "" : " No letters or numbers, no text.";
     return {
       ok: true,
       subject,
       style,
-      prompt: `A single ${subject}, centered in the middle, whole, with clear room around it on all sides, seen straight from the front, isolated on a plain flat cool gray background (#82898c), no floor, no cast shadow, no text. Style: ${style}`,
+      prompt: `One object: ${subjectSentence} Center it${view}, fully visible with clear room around it on all sides. Isolate it on a plain flat cool gray background (#82898c), with no floor or cast shadow.${textRule} Style: ${style}`,
     };
   }
 
   const burstStyle = stripOutlinesForBurst(style);
   const styleClause = burstStyle.length > 0 ? ` Style: ${burstStyle}` : "";
+  const excludedEffects = [];
+  if (!/\b(?:fire|flames?)\b/i.test(subject)) excludedEffects.push("fire");
+  if (!/\b(?:smoke|dust|ash|ashes)\b/i.test(subject)) {
+    excludedEffects.push("gray smoke", "ashes");
+  }
+  const effectsRule =
+    excludedEffects.length > 0 ? ` No ${excludedEffects.join(", no ")}.` : "";
   return {
     ok: true,
     subject,
     style,
-    prompt: `One sudden radial burst of ${subject}, centered in the middle, whole, with clear room around it on all sides, expanding quickly from the center and fading out at the end, fixed camera, isolated on a plain uniform pure black background, no floor, no text.${styleClause} ${BURST_NO_OUTLINES_SENTENCE}`,
+    prompt: `One burst: ${subjectSentence} The center is empty black at first. Then the burst starts small and opens quickly outward in all directions. Pieces fly apart, then thin out and go out like light, leaving pure black. Fixed camera. At its largest the burst fills about two thirds of the picture, with wide empty black space on all four sides. Keep the entire burst inside the frame on a pure black background with no floor or horizon.${effectsRule} No text.${styleClause} ${BURST_NO_OUTLINES_SENTENCE}`,
     negativePrompt: BURST_NEGATIVE_PROMPT,
   };
 }

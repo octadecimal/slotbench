@@ -7,7 +7,7 @@ import {
   type Rig,
 } from "@slotbench/motion";
 import { BuiltScene } from "@slotbench/scene";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { motionGzipBytes } from "./sizes.js";
 import {
   MOVEMENT_HOLD_MAX_MS,
@@ -152,7 +152,10 @@ function makeMovement(overrides: Partial<Movement> = {}): Movement {
   };
 }
 
-async function openWithMovement(movementOverrides: Partial<Movement> = {}) {
+async function openWithMovement(
+  movementOverrides: Partial<Movement> = {},
+  autoSave = false,
+) {
   const scene = loadWholeGameScene();
   const rig = makeSampleRig(scene);
   const movement = makeMovement({
@@ -164,10 +167,9 @@ async function openWithMovement(movementOverrides: Partial<Movement> = {}) {
     rigs: [rig],
     clips: [movement],
   });
-  const doc = await openDocument(makeMemoryStore(scene, motion), {
-    autoSave: false,
-  });
-  return { doc, movement };
+  const store = makeMemoryStore(scene, motion);
+  const doc = await openDocument(store, { autoSave });
+  return { doc, movement, store };
 }
 
 function getMovement(
@@ -190,6 +192,168 @@ function bytesOf(
 }
 
 describe("movement commands and loop rules", () => {
+  function releaseAtOriginalStrength(
+    doc: Awaited<ReturnType<typeof openWithMovement>>["doc"],
+  ) {
+    const strength = getMovement(doc).strength;
+    expect(doc.beginGesture("strength")).toBe(true);
+    for (const value of [1.75, strength]) {
+      expect(
+        doc.run(
+          {
+            kind: "set-movement-strength",
+            clipId: "clip-win",
+            strength: value,
+          },
+          { gesture: "strength" },
+        ),
+      ).toEqual({ ok: true, changed: true });
+    }
+    doc.endGesture("strength");
+  }
+
+  it("restores the saved scene and both history stacks after a no-op Strength release", async () => {
+    const { doc, store } = await openWithMovement({}, true);
+    const save = vi.spyOn(store, "saveAnimations");
+    const initial = doc.read();
+    const initialSizes = initial.sizes;
+    releaseAtOriginalStrength(doc);
+    expect(doc.read().motionChecksum).toBe(initial.motionChecksum);
+    expect(doc.read().scene.animation?.motion).toBe(initial.motionChecksum);
+    expect(BuiltScene.parse(doc.read().scene)).toEqual(initial.scene);
+    expect(doc.read().sizes).toBe(initialSizes);
+    expect(doc.read()).toMatchObject({ canUndo: false, canRedo: false });
+    expect(save).not.toHaveBeenCalled();
+
+    for (const strength of [1.25, 1.5]) {
+      doc.run({ kind: "set-movement-strength", clipId: "clip-win", strength });
+      await doc.save();
+    }
+    doc.undo();
+    await doc.save();
+    const savedSizes = doc.read().sizes;
+    releaseAtOriginalStrength(doc);
+    expect(doc.read().sizes).toBe(savedSizes);
+    expect(doc.read()).toMatchObject({ canUndo: true, canRedo: true });
+    expect(save).toHaveBeenCalledTimes(3);
+    doc.redo();
+    expect(getMovement(doc).strength).toBe(1.5);
+    await doc.save();
+    doc.undo();
+    expect(getMovement(doc).strength).toBe(1.25);
+    await doc.save();
+    doc.undo();
+    expect(getMovement(doc).strength).toBe(1);
+    expect(doc.read().canUndo).toBe(false);
+    await doc.save();
+  });
+
+  it("retries a refused autosave exactly once after a no-op Strength release", async () => {
+    const { doc, store } = await openWithMovement({}, true);
+    const save = vi.spyOn(store, "saveAnimations").mockResolvedValueOnce({
+      ok: false,
+      why: "refused",
+      message: "Store refused the first write.",
+    });
+    doc.run({
+      kind: "set-movement-strength",
+      clipId: "clip-win",
+      strength: 1.25,
+    });
+    await expect(doc.save()).resolves.toMatchObject({
+      status: "not-saved",
+      why: "refused",
+    });
+    expect(save).toHaveBeenCalledTimes(1);
+    releaseAtOriginalStrength(doc);
+    expect(doc.read().saveState.status, "release starts the retry").toBe(
+      "saving",
+    );
+    await expect(doc.save()).resolves.toEqual({ status: "saved" });
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(getMovement(doc).strength).toBe(1.25);
+  });
+
+  it("keeps the changed-on-disk failure after a no-op Strength release", async () => {
+    const { doc, store } = await openWithMovement({}, true);
+    const conflict = {
+      why: "changed-on-disk",
+      message: "The file changed on disk.",
+    } as const;
+    const save = vi.spyOn(store, "saveAnimations").mockResolvedValueOnce({
+      ok: false,
+      ...conflict,
+    });
+    doc.run({
+      kind: "set-movement-strength",
+      clipId: "clip-win",
+      strength: 1.25,
+    });
+    const failed = { status: "not-saved", ...conflict };
+    await expect(doc.save()).resolves.toEqual(failed);
+    const { motion } = doc.read();
+    if (!motion) throw new Error("Expected the edited movement");
+    const checksum = await motionChecksum(motion);
+    releaseAtOriginalStrength(doc);
+    expect(doc.read().saveState).toEqual(failed);
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(doc.read().motionChecksum).toBe(checksum);
+  });
+
+  it("uses the checksum of a save that finishes during a no-op Strength gesture", async () => {
+    const { doc, store } = await openWithMovement({}, true);
+    const originalSave = store.saveAnimations.bind(store);
+    let markStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      markStarted = resolve;
+    });
+    let finishSave!: () => void;
+    const finish = new Promise<void>((resolve) => {
+      finishSave = resolve;
+    });
+    const save = vi
+      .spyOn(store, "saveAnimations")
+      .mockImplementation(async (request) => {
+        markStarted();
+        await finish;
+        return originalSave(request);
+      });
+    doc.run({
+      kind: "set-movement-strength",
+      clipId: "clip-win",
+      strength: 1.25,
+    });
+    const saving = doc.save();
+    await started;
+    expect(doc.beginGesture("strength")).toBe(true);
+    expect(
+      doc.run(
+        { kind: "set-movement-strength", clipId: "clip-win", strength: 1.75 },
+        { gesture: "strength" },
+      ),
+    ).toEqual({ ok: true, changed: true });
+    finishSave();
+    await saving;
+    expect(
+      doc.run(
+        { kind: "set-movement-strength", clipId: "clip-win", strength: 1.25 },
+        { gesture: "strength" },
+      ),
+    ).toEqual({ ok: true, changed: true });
+    doc.endGesture("strength");
+    const settled = doc.read();
+    if (!settled.motion) throw new Error("Expected the saved movement");
+    expect(settled.motionChecksum).toBe(await motionChecksum(settled.motion));
+    expect(BuiltScene.parse(settled.scene).animation?.motion).toBe(
+      settled.motionChecksum,
+    );
+    expect(settled.saveState).toEqual({ status: "saved" });
+    expect(save).toHaveBeenCalledTimes(1);
+    doc.undo();
+    expect(getMovement(doc).strength).toBe(1);
+    await doc.save();
+  });
+
   it("keeps the exact same bytes when each control moves to both ends and back in one gesture", async () => {
     const { doc } = await openWithMovement();
     const initialBytes = bytesOf(doc);

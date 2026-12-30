@@ -58,6 +58,19 @@ function makeSyntheticTurnCutout(
   return { width: side, height: side, data };
 }
 
+function drawBurstDisk(radius: number, brightness = 255): PixelPicture {
+  const side = 101;
+  const data = new Uint8Array(side * side * 4);
+  for (let y = 0; y < side; y += 1) {
+    for (let x = 0; x < side; x += 1) {
+      if (Math.hypot(x - 50, y - 50) <= radius) {
+        data[(y * side + x) * 4] = brightness;
+      }
+    }
+  }
+  return { width: side, height: side, data };
+}
+
 function makeSyntheticBurstFrames(
   side: number,
   frameCount: number,
@@ -109,6 +122,61 @@ function makeSyntheticBurstFrames(
 }
 
 describe("frames-sheet deterministic build, fades, and failure limits", () => {
+  it("refuses more than 1% of bright edge pixels even in a frame outside the motion sample", () => {
+    function qualityWithEdge(count: number) {
+      const frames = [16, 23, 30, 37, 27, 17, 0].map((radius) =>
+        drawBurstDisk(radius),
+      );
+      const frame = frames[3];
+      if (!frame)
+        throw new Error("Expected the frame omitted by the motion sample");
+      for (let x = 0; x < 20; x += 1) {
+        // With the default brightness floor of 12, these become alpha 64 and 63.
+        frame.data[x * 4] = x < count ? 76 : 75;
+      }
+      return checkBurstSourceQuality(frames);
+    }
+
+    // A 101x101 image has 400 perimeter pixels, with corners counted once.
+    expect(qualityWithEdge(3).ok).toBe(true);
+    expect(qualityWithEdge(4).ok).toBe(true);
+    expect(qualityWithEdge(5)).toMatchObject({
+      ok: false,
+      reason: "It was cut off at the edge.",
+    });
+  });
+
+  it("requires 30% radial growth, ignoring black and very faint frames before the burst", () => {
+    const burst = (peak: number) =>
+      [30, peak, 18, 0].map((radius) => drawBurstDisk(radius));
+    // For uniformly lit disks the 90% radii are about 28.4, 36.0, and 37.9 pixels.
+    expect(checkBurstSourceQuality(burst(38))).toMatchObject({
+      ok: false,
+      reason: "It didn't spread out.",
+    });
+    expect(checkBurstSourceQuality(burst(40)).ok).toBe(true);
+    expect(
+      checkBurstSourceQuality([
+        drawBurstDisk(0, 0),
+        drawBurstDisk(40, 13),
+        drawBurstDisk(16),
+        drawBurstDisk(35),
+        drawBurstDisk(5),
+        drawBurstDisk(0, 0),
+      ]).ok,
+    ).toBe(true);
+  });
+
+  it("refuses a burst that only gets dimmer", () => {
+    const frames = [255, 176, 92, 0].map((brightness) =>
+      drawBurstDisk(35, brightness),
+    );
+    expect(checkBurstSourceQuality(frames)).toMatchObject({
+      ok: false,
+      reason: "It didn't spread out.",
+    });
+  });
+
   it("rebuilds turn and burst sheets 8 -> 5 -> 8 and 160 -> 64 -> 160 byte-for-byte identical in PNG and WebP", async () => {
     const turnCutout = makeSyntheticTurnCutout(256, 0.38);
     const { sourcePng: turnSrc, sourceMeta: turnMeta } =
@@ -605,8 +673,8 @@ describe("frames-sheet deterministic build, fades, and failure limits", () => {
             data[idx + 2] = 100;
           }
         }
-        // Alternating region on even frames so |curr - prev| alpha is ~243/255 per toggled pixel.
-        if (f % 2 === 0) {
+        // Start with the core alone. The alternating region then changes alpha by ~243/255 per pixel.
+        if (f % 2 === 1) {
           let placed = 0;
           for (let y = 12; y < 88 && placed < togglePixels; y += 1) {
             for (let x = 12; x < 88 && placed < togglePixels; x += 1) {
@@ -686,9 +754,9 @@ describe("frames-sheet deterministic build, fades, and failure limits", () => {
     expect(badQ.ok).toBe(false);
     expect(badQ.code).toBe("hardly-differs");
 
-    // 3. Trial good burst take 2 (explosion-2-10-*.png) passes and shrinks with WebP.
+    // 3. The new checks reject the clipped trial burst. Its saved source still rebuilds.
     const goodFrames: PixelPicture[] = [];
-    for (let i = 0; i < 10; i += 1) {
+    for (let i = 3; i < 25; i += 1) {
       goodFrames.push(
         await decodePngToPixels(
           await readFile(
@@ -698,7 +766,7 @@ describe("frames-sheet deterministic build, fades, and failure limits", () => {
       );
     }
     const goodQ = checkBurstSourceQuality(goodFrames);
-    expect(goodQ.ok).toBe(true);
+    expect(goodQ.code).toBe("touches-edge");
     const { sourcePng: burstSrc, sourceMeta: burstMeta } =
       await packBurstSource(goodFrames);
     const burstSheet6 = await buildSheetFromSource({

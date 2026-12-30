@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -72,6 +73,75 @@ function runCli(
 }
 
 describe("card-run-slice11 script (Finding 7)", () => {
+  it.each([1, 2])(
+    "keeps the coin and records the failed first burst when asked for %i version(s)",
+    async (count) => {
+      const outDir = await mkdtemp(join(tmpdir(), "animatica-card-burst-"));
+      const fake = await startFakePictureMaker({
+        delayMs: 5,
+        burstVariants: ["still"],
+      });
+      try {
+        let coinReadyAtBurstStart = false;
+        fake.onGenerationSubmit((submissions) => {
+          if (submissions === 2) {
+            coinReadyAtBurstStart =
+              existsSync(join(outDir, "coin-turn.png")) &&
+              existsSync(join(outDir, "coin-turn.webp"));
+          }
+        });
+        const res = await runCli(
+          ["--out", outDir, "--bursts", count.toString()],
+          { ANIMATICA_PICTURE_MAKER: fake.origin },
+        );
+        expect(res.stderr).toContain("Burst version 1: It hardly moved.");
+        expect(res.code).toBe(count === 1 ? 1 : 0);
+        expect(coinReadyAtBurstStart).toBe(true);
+        const raw = join(outDir, "raw");
+        expect(
+          (await readFile(join(raw, "turn.png"))).byteLength,
+        ).toBeGreaterThan(0);
+        expect(
+          (await readFile(join(raw, "turn-mask.png"))).byteLength,
+        ).toBeGreaterThan(0);
+        for (let i = 1; i <= count; i += 1) {
+          expect(
+            await readdir(join(raw, `burst-${i.toString()}`)),
+          ).toHaveLength(25);
+        }
+        const recorded = z
+          .object({
+            coin: z.object({ pngBytes: z.number().positive() }),
+            burstVersions: z.array(
+              z.object({
+                index: z.number(),
+                status: z.string(),
+                error: z.string().optional(),
+              }),
+            ),
+            selectedBurstIndex: z.number().optional(),
+            error: z.string().optional(),
+          })
+          .parse(
+            JSON.parse(await readFile(join(outDir, "results.json"), "utf8")),
+          );
+        expect(recorded.burstVersions).toEqual([
+          { index: 0, status: "failed", error: "It hardly moved." },
+          ...(count === 2 ? [{ index: 1, status: "ready" }] : []),
+        ]);
+        expect(recorded.selectedBurstIndex).toBe(count === 2 ? 1 : undefined);
+        expect(existsSync(join(outDir, "burst-compare.html"))).toBe(
+          count === 2,
+        );
+        if (count === 1) expect(recorded.error).toContain("It hardly moved.");
+      } finally {
+        await fake.close();
+        await rm(outDir, { recursive: true, force: true });
+      }
+    },
+    30_000,
+  );
+
   it("submits exactly 1 turn and 1 burst generation, never interrupts host, and builds equal-duration 12/24 fps comparison with symbols", async () => {
     const outDir = await mkdtemp(join(tmpdir(), "animatica-card-test-"));
     try {

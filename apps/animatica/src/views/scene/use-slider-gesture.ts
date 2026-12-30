@@ -401,6 +401,13 @@ function handleWindowBlur() {
   pageGesture.blockedKeys.clear();
 }
 
+function clearKeyMarksOnFreshPress({ key, repeat }: ReactKeyboardEvent) {
+  if (!repeat) {
+    pageGesture.cancelledKeys.delete(key);
+    pageGesture.blockedKeys.delete(key);
+  }
+}
+
 function attachPageListeners() {
   if (pageGesture.listenerCount === 0) {
     window.addEventListener("pointermove", handleWindowPointerMove);
@@ -594,10 +601,7 @@ export function useSliderGesture(
       onKeyDown: (e: ReactKeyboardEvent<HTMLInputElement>) => {
         registerControlValue(instanceId, sliderId, realValue, e.currentTarget);
         if (!studio || !GESTURE_SLIDER_KEYS.has(e.key)) return;
-        if (!e.repeat) {
-          pageGesture.cancelledKeys.delete(e.key);
-          pageGesture.blockedKeys.delete(e.key);
-        }
+        clearKeyMarksOnFreshPress(e);
         const g = livePageGesture();
         const sameActiveKey =
           g !== null &&
@@ -804,6 +808,7 @@ export function useSliderGesture(
     onKeyDown: (e: ReactKeyboardEvent<HTMLElement>) => {
       if (!studio || !GESTURE_SLIDER_KEYS.has(e.key)) return;
       e.preventDefault();
+      clearKeyMarksOnFreshPress(e);
       const g = livePageGesture();
       const sameActiveKey =
         g !== null &&

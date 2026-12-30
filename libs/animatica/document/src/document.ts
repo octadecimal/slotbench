@@ -1084,28 +1084,28 @@ function createDocumentFromOpened(
     if (activeGesture === undefined) return;
     if (owner !== undefined && activeGesture.owner !== owner) return;
     const saved = activeGesture;
-    activeGesture = undefined;
-    const changed =
-      semanticSignature(current.scene, current.motion) !==
-      semanticSignature(saved.savedCurrent.scene, saved.savedCurrent.motion);
-    if (changed) {
-      undoStack = [
-        ...undoStack,
-        {
-          stepSeq: allocateStepSeq(),
-          before: saved.savedCurrent,
-          after: current,
-        },
-      ];
-      redoStack = [];
-      if (saveFailure?.why !== "changed-on-disk") {
-        saveFailure = undefined;
-      }
-      publish();
-      triggerAutoSave();
-    } else {
-      publish();
+    if (
+      semanticSignature(current.scene, current.motion) ===
+      semanticSignature(saved.savedCurrent.scene, saved.savedCurrent.motion)
+    ) {
+      cancelGesture(owner);
+      return;
     }
+    activeGesture = undefined;
+    undoStack = [
+      ...undoStack,
+      {
+        stepSeq: allocateStepSeq(),
+        before: saved.savedCurrent,
+        after: current,
+      },
+    ];
+    redoStack = [];
+    if (saveFailure?.why !== "changed-on-disk") {
+      saveFailure = undefined;
+    }
+    publish();
+    triggerAutoSave();
     notifyGestureEnded();
   };
 
