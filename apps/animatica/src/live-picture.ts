@@ -14,7 +14,6 @@ import {
   scenePictures,
   type Clip,
   type MotionDocument,
-  type Movement,
   type Place,
   type ReelPosition,
   type Rig,

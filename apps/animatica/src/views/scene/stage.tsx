@@ -220,7 +220,7 @@ export function SceneStage() {
     (studio?.showMarks ?? true) &&
     !studio?.openSequence &&
     studio?.openMovementId === null &&
-    (studio?.activeMoment === null || studio?.momentDone === true);
+    (studio.activeMoment === null || studio.momentDone);
 
   const layoutVisibleTags = useCallback(() => {
     const stageBox = stageBoxRef.current;
