@@ -104,6 +104,7 @@ export interface DigitTextLayer {
   readonly style: TextStyle;
   readonly write: (words: string) => void;
   readonly prepare: (sample: string, locale?: string) => void;
+  readonly restore: () => void;
   readonly size: () => { readonly width: number; readonly height: number };
   readonly textures: () => readonly Texture[];
   readonly destroy: () => void;
@@ -120,11 +121,15 @@ export function createDigitText(options: {
   readonly size: number;
   readonly color: string;
   readonly side: number;
-  readonly maxTextureSize?: number | undefined;
+  readonly maxTextureSize?: number | (() => number) | undefined;
   readonly onTextureBuilt?: (textures: readonly Texture[]) => boolean | void;
 }): DigitTextLayer {
   const { size, color, side, onTextureBuilt } = options;
-  const maxTextureSize = options.maxTextureSize ?? 4096;
+  const maxTextureSizeOption = options.maxTextureSize;
+  const getMaxTextureSize: () => number =
+    typeof maxTextureSizeOption === "function"
+      ? maxTextureSizeOption
+      : () => maxTextureSizeOption ?? 4096;
   const style = new TextStyle({
     fontFamily: "system-ui, sans-serif",
     fontWeight: "bold",
@@ -152,6 +157,9 @@ export function createDigitText(options: {
   let currentWidth = 1;
   let currentHeight = size;
   let lastWords = "";
+  let preparedArgs:
+    | { readonly sample: string; readonly locale: string | undefined }
+    | undefined;
   let destroyed = false;
 
   const clearAtlas = () => {
@@ -265,6 +273,7 @@ export function createDigitText(options: {
     const atlasW = Math.max(1, Math.ceil(totalAtlasW));
     const pixelW = atlasW * atlasResolution;
     const pixelH = (cellH + 1) * atlasResolution;
+    const maxTextureSize = getMaxTextureSize();
     if (pixelW > maxTextureSize || pixelH > maxTextureSize) {
       clearAtlas();
       return;
@@ -490,11 +499,20 @@ export function createDigitText(options: {
     prepare(sample: string, locale?: string) {
       if (destroyed) return;
       if (sample === "" || complexScriptRe.test(sample)) {
+        preparedArgs = undefined;
         clearAtlas();
         if (lastWords !== "") renderWords(lastWords);
         return;
       }
+      preparedArgs = { sample, locale };
       replaceTokens(collectSampleTokens(sample, locale));
+      if (lastWords !== "") renderWords(lastWords);
+    },
+    restore() {
+      if (destroyed || atlasTexture || !preparedArgs) return;
+      replaceTokens(
+        collectSampleTokens(preparedArgs.sample, preparedArgs.locale),
+      );
       if (lastWords !== "") renderWords(lastWords);
     },
     write: renderWords,
@@ -511,6 +529,7 @@ export function createDigitText(options: {
     destroy() {
       if (destroyed) return;
       destroyed = true;
+      preparedArgs = undefined;
       for (const entry of glyphs.values()) {
         entry.texture?.destroy(false);
       }

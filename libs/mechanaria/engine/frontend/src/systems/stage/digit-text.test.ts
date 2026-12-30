@@ -395,4 +395,83 @@ describe("createDigitText", () => {
     expect(midCount.size().width).toBeGreaterThanOrEqual(6 * 14);
     midCount.destroy();
   });
+
+  it("rebuilds a ready atlas on restore() when initial upload failed during lost graphics, without rebuilding twice", () => {
+    const ctx = {
+      font: "",
+      fillStyle: "",
+      textBaseline: "",
+      scale: vi.fn(),
+      save: vi.fn(),
+      beginPath: vi.fn(),
+      rect: vi.fn(),
+      clip: vi.fn(),
+      restore: vi.fn(),
+      fillText: vi.fn(),
+      clearRect: vi.fn(),
+      measureText: (text: string) => ({
+        width: [...text].length * 16,
+        actualBoundingBoxLeft: 0,
+        actualBoundingBoxRight: [...text].length * 16,
+        actualBoundingBoxAscent: 24,
+        actualBoundingBoxDescent: 6,
+        fontBoundingBoxAscent: 28,
+        fontBoundingBoxDescent: 8,
+      }),
+      getImageData: () => ({ data: new Uint8ClampedArray(18 * 48 * 4) }),
+    };
+    vi.stubGlobal("CanvasRenderingContext2D", { prototype: {} });
+    vi.stubGlobal("document", {
+      createElement: () => ({
+        width: 0,
+        height: 0,
+        getContext: () => ctx,
+      }),
+    });
+
+    let contextLost = true;
+    let limit = 128;
+    let uploadAttempts = 0;
+    const layer = createDigitText({
+      size: 34,
+      color: "#ffffff",
+      side: 0.5,
+      maxTextureSize: () => limit,
+      onTextureBuilt: () => {
+        uploadAttempts += 1;
+        return !contextLost;
+      },
+    });
+
+    // Prepare while limit is small or context is lost -> atlas discarded, fallback renders amount.
+    limit = 4096;
+    layer.prepare("$1,234,567,890.00", "en-US");
+    expect(uploadAttempts).toBe(1);
+    expect(layer.textures()).toHaveLength(0);
+    layer.write("$88.50");
+    const fallback = layer.container.children.find(
+      (c): c is Text => c instanceof Text,
+    );
+    expect(fallback?.visible).toBe(true);
+
+    // Context restores -> restore() builds and uploads the atlas once and switches off fallback.
+    contextLost = false;
+    layer.restore();
+    expect(uploadAttempts).toBe(2);
+    expect(layer.textures()).toHaveLength(1);
+    expect(fallback?.visible).toBe(false);
+    expect(layer.container.visible).toBe(true);
+
+    // A second restore() while the atlas is already present is a no-op (no double upload).
+    layer.restore();
+    expect(uploadAttempts).toBe(2);
+
+    // Clearing via prepare("") forgets remembered args so restore() stays empty.
+    layer.prepare("");
+    expect(layer.textures()).toHaveLength(0);
+    layer.restore();
+    expect(uploadAttempts).toBe(2);
+    expect(layer.textures()).toHaveLength(0);
+    layer.destroy();
+  });
 });
