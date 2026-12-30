@@ -46,6 +46,11 @@ describe("createDigitText", () => {
       fillStyle: "",
       textBaseline: "",
       scale: vi.fn(),
+      save: vi.fn(),
+      beginPath: vi.fn(),
+      rect: vi.fn(),
+      clip: vi.fn(),
+      restore: vi.fn(),
       fillText: vi.fn(),
       clearRect: vi.fn(),
       measureText: (text: string) => ({

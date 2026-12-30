@@ -261,10 +261,16 @@ export function createDigitText(options: {
     const atlasW = Math.max(1, Math.ceil(totalAtlasW));
     const canvas = document.createElement("canvas");
     canvas.width = atlasW * atlasResolution;
-    canvas.height = cellH * atlasResolution;
+    // Keep one transparent guard row below the glyph frames so linear sampling at the
+    // bottom edge blends to zero instead of repeating the last row via CLAMP_TO_EDGE.
+    canvas.height = (cellH + 1) * atlasResolution;
     const ctx = canvas.getContext("2d");
     if (ctx) {
       ctx.scale(atlasResolution, atlasResolution);
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, 0, atlasW, cellH);
+      ctx.clip();
       ctx.font = fontString;
       ctx.fillStyle = color;
       ctx.textBaseline = "alphabetic";
@@ -274,6 +280,7 @@ export function createDigitText(options: {
         ctx.fillText(item.token, cursorX + item.left, glyphPadTop + baselineY);
         cursorX += item.cellW;
       }
+      ctx.restore();
     }
 
     const source = new ImageSource({
