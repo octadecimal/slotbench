@@ -37,7 +37,7 @@ interface Given {
 /** Tells the player why there is no game. */
 export function showFailure(page: Document, error: unknown) {
   page.querySelector("progress")?.remove();
-  page.getElementById("mechanaria-page-boot")?.remove();
+  page.querySelector("#mechanaria-page-boot")?.remove();
   const message = page.createElement("p");
   message.role = "alert";
   message.textContent = `The game cannot start. ${error instanceof Error ? error.message : String(error)}`;

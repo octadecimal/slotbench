@@ -178,7 +178,8 @@ export function startPageRounds({
     if (page.fullscreenElement) {
       fadeTimer = setTimeout(() => {
         fadeTimer = undefined;
-        if (!stopped && page.fullscreenElement) bar.classList.add("ds-fs-faded");
+        if (!stopped && page.fullscreenElement)
+          bar.classList.add("ds-fs-faded");
       }, 3000);
     }
   };

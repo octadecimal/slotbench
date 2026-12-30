@@ -561,7 +561,12 @@ test.describe("page around a game", () => {
         [1024, 768],
       ] as const;
 
-      type Insets = { top: number; right: number; bottom: number; left: number };
+      type Insets = {
+        top: number;
+        right: number;
+        bottom: number;
+        left: number;
+      };
       const insetCases = (w: number, h: number): readonly Insets[] => {
         const list: Insets[] = [{ top: 0, right: 0, bottom: 0, left: 0 }];
         for (const px of [24, 47, 59]) {
@@ -648,9 +653,13 @@ test.describe("page around a game", () => {
                     if (!el || el.closest("#ds-info-pop")) continue;
                     const r = el.getBoundingClientRect();
                     if (r.top < ins.top - 1)
-                      outOfSafe.push(`${sel} top ${r.top.toFixed(1)} < ${ins.top}`);
+                      outOfSafe.push(
+                        `${sel} top ${r.top.toFixed(1)} < ${ins.top}`,
+                      );
                     if (r.left < ins.left - 1)
-                      outOfSafe.push(`${sel} left ${r.left.toFixed(1)} < ${ins.left}`);
+                      outOfSafe.push(
+                        `${sel} left ${r.left.toFixed(1)} < ${ins.left}`,
+                      );
                     if (r.right > vw - ins.right + 1)
                       outOfSafe.push(
                         `${sel} right ${r.right.toFixed(1)} > ${vw - ins.right}`,
@@ -1378,7 +1387,10 @@ test.describe("page around a game", () => {
       const imgs = [
         ...document.querySelectorAll<HTMLImageElement>("#ds-bg .ds-bg-layer"),
       ];
-      return imgs.length >= 2 && imgs.every((img) => img.complete && img.naturalWidth > 0);
+      return (
+        imgs.length >= 2 &&
+        imgs.every((img) => img.complete && img.naturalWidth > 0)
+      );
     });
     await page.evaluate(
       () =>
@@ -1387,13 +1399,13 @@ test.describe("page around a game", () => {
         ),
     );
     const afterRaceLayers = await page.evaluate(() =>
-      [...document.querySelectorAll<HTMLImageElement>("#ds-bg .ds-bg-layer")].map(
-        (img) => ({
-          look: img.dataset["look"],
-          w: img.naturalWidth,
-          h: img.naturalHeight,
-        }),
-      ),
+      [
+        ...document.querySelectorAll<HTMLImageElement>("#ds-bg .ds-bg-layer"),
+      ].map((img) => ({
+        look: img.dataset["look"],
+        w: img.naturalWidth,
+        h: img.naturalHeight,
+      })),
     );
     for (const layer of afterRaceLayers) {
       expect(
@@ -1418,7 +1430,9 @@ test.describe("page around a game", () => {
       ];
       return (
         imgs.length >= 2 &&
-        imgs.every((img) => img.complete && img.naturalWidth > img.naturalHeight)
+        imgs.every(
+          (img) => img.complete && img.naturalWidth > img.naturalHeight,
+        )
       );
     });
     await page.evaluate(
@@ -1576,13 +1590,13 @@ test.describe("page around a game", () => {
     await page.waitForFunction(() => (window.__inFlightToBlobs?.() ?? 0) === 0);
 
     const afterLoadLayers = await page.evaluate(() =>
-      [...document.querySelectorAll<HTMLImageElement>("#ds-bg .ds-bg-layer")].map(
-        (img) => ({
-          look: img.dataset["look"],
-          w: img.naturalWidth,
-          h: img.naturalHeight,
-        }),
-      ),
+      [
+        ...document.querySelectorAll<HTMLImageElement>("#ds-bg .ds-bg-layer"),
+      ].map((img) => ({
+        look: img.dataset["look"],
+        w: img.naturalWidth,
+        h: img.naturalHeight,
+      })),
     );
     expect(afterLoadLayers.length).toBeGreaterThanOrEqual(2);
     for (const layer of afterLoadLayers) {
@@ -1627,13 +1641,13 @@ test.describe("page around a game", () => {
       "second look of an interrupted resize must not bake during a running round",
     ).toBe(1);
     const midRoundLayers = await page.evaluate(() =>
-      [...document.querySelectorAll<HTMLImageElement>("#ds-bg .ds-bg-layer")].map(
-        (img) => ({
-          look: img.dataset["look"],
-          w: img.naturalWidth,
-          h: img.naturalHeight,
-        }),
-      ),
+      [
+        ...document.querySelectorAll<HTMLImageElement>("#ds-bg .ds-bg-layer"),
+      ].map((img) => ({
+        look: img.dataset["look"],
+        w: img.naturalWidth,
+        h: img.naturalHeight,
+      })),
     );
     for (const layer of midRoundLayers) {
       expect(
@@ -1815,9 +1829,7 @@ test.describe("page around a game", () => {
       () =>
         new Promise<void>((resolve) =>
           requestAnimationFrame(() =>
-            requestAnimationFrame(() =>
-              requestAnimationFrame(() => resolve()),
-            ),
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
           ),
         ),
     );

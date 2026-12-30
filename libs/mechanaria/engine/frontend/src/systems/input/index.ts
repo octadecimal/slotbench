@@ -21,7 +21,7 @@ export interface PageInput extends RunningSystem<Input> {
 
 /** Controls of the page that keep their own Space; only the game surface spins with it. */
 const pageControl =
-  'button, a[href], summary, input, textarea, select, [contenteditable], [role="button"], [role="link"], [role="checkbox"], [role="radio"], [role="switch"], [role="tab"], [role="menuitem"]';
+  "button,a[href],summary,input,textarea,select,[contenteditable],[role][tabindex]";
 
 /**
  * The pointer and the keys of a page. A canvas gives nothing to the keyboard or to a
@@ -69,12 +69,6 @@ export function createInput({
     // One that is `disabled` would lose the focus at every spin.
     button.ariaDisabled = String(userInputBlocked || !area.on);
   });
-
-  const syncButtons = () => {
-    for (const [area, button] of buttons) {
-      button.ariaDisabled = String(userInputBlocked || !area.on);
-    }
-  };
 
   let press: { readonly area: PressArea; readonly pointer: number } | undefined;
   const end = (counts: boolean) => {
@@ -139,11 +133,11 @@ export function createInput({
       const [area] = [...buttons].find(([, one]) => one === target) ?? [];
       const isSpace = code === "Space";
       if (!isSpace && !(area && key === "Enter")) return;
-      if (event.defaultPrevented) return;
       if (
-        !area &&
-        target instanceof window.Element &&
-        target.closest(pageControl)
+        event.defaultPrevented ||
+        (!area &&
+          target instanceof window.Element &&
+          target.closest(pageControl))
       ) {
         return;
       }
@@ -178,7 +172,9 @@ export function createInput({
     setUserInputBlocked(blocked: boolean) {
       userInputBlocked = blocked;
       if (blocked) end(false);
-      syncButtons();
+      for (const [area, button] of buttons) {
+        button.ariaDisabled = String(blocked || !area.on);
+      }
     },
     triggerSpin() {
       announce("spinPressed");

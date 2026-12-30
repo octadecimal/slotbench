@@ -292,8 +292,14 @@ async function diffPixelsOutsideRects(
   excluded: readonly ScreenRect[],
   tolerance = 14,
 ): Promise<number> {
-  const ia = await sharp(a).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
-  const ib = await sharp(b).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const ia = await sharp(a)
+    .ensureAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  const ib = await sharp(b)
+    .ensureAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
   const w = Math.min(ia.info.width, ib.info.width);
   const h = Math.min(ia.info.height, ib.info.height);
   let diff = 0;
@@ -327,12 +333,26 @@ async function diffPixelsInsideRect(
   rect: ScreenRect,
   tolerance = 14,
 ): Promise<number> {
-  const ia = await sharp(a).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
-  const ib = await sharp(b).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const ia = await sharp(a)
+    .ensureAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  const ib = await sharp(b)
+    .ensureAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
   const x0 = Math.max(0, Math.floor(rect.x));
   const y0 = Math.max(0, Math.floor(rect.y));
-  const x1 = Math.min(ia.info.width, ib.info.width, Math.ceil(rect.x + rect.width));
-  const y1 = Math.min(ia.info.height, ib.info.height, Math.ceil(rect.y + rect.height));
+  const x1 = Math.min(
+    ia.info.width,
+    ib.info.width,
+    Math.ceil(rect.x + rect.width),
+  );
+  const y1 = Math.min(
+    ia.info.height,
+    ib.info.height,
+    Math.ceil(rect.y + rect.height),
+  );
   let diff = 0;
   for (let y = y0; y < y1; y += 1) {
     for (let x = x0; x < x1; x += 1) {
@@ -1116,8 +1136,14 @@ test.describe("standalone page without a server", () => {
     const pageHostRel = standaloneFiles.find(
       (f) => f.startsWith("assets/page-host") && f.endsWith(".js"),
     );
-    expect(pageHostRel, "standalone build must emit a page-host chunk").toBeDefined();
-    const rawPageHost = await readFile(join(standaloneOut, pageHostRel!), "utf8");
+    expect(
+      pageHostRel,
+      "standalone build must emit a page-host chunk",
+    ).toBeDefined();
+    const rawPageHost = await readFile(
+      join(standaloneOut, pageHostRel!),
+      "utf8",
+    );
     const patchedPageHost = rawPageHost.replace(
       /([A-Za-z_$][\w$]*)\.subscribe\(\[["'`]lifecycle["'`]\]/,
       '(window.__readStandaloneModel=(f)=>$1.read(f),$1).subscribe(["lifecycle"]',
@@ -1154,8 +1180,7 @@ test.describe("standalone page without a server", () => {
           (f) =>
             (
               Reflect.get(window, "__readStandaloneModel") as
-                | ((k: string) => unknown)
-                | undefined
+                ((k: string) => unknown) | undefined
             )?.(f),
           field,
         );
@@ -1208,9 +1233,7 @@ test.describe("standalone page without a server", () => {
       expect(baseStats.meanLum).toBeGreaterThan(15);
       expect(baseStats.stdevLum).toBeGreaterThan(15);
 
-      const soundsBefore = (
-        await soundsInOrder(page, manifest.sounds)
-      ).length;
+      const soundsBefore = (await soundsInOrder(page, manifest.sounds)).length;
 
       // Press "Quiet <loss>" and inspect EVERY frame (picture + page + live engine) from press to rest + 600 ms.
       await quietBtn.click();
@@ -1234,14 +1257,10 @@ test.describe("standalone page without a server", () => {
           celebrates,
           `settled.celebrates must stay false at t=${elapsed}ms`,
         ).toBe(false);
-        expect(
-          settledWin,
-          `settled.win must stay "0" at t=${elapsed}ms`,
-        ).toBe("0");
-        expect(
-          shownWin,
-          `shown.win must stay "0" at t=${elapsed}ms`,
-        ).toBe("0");
+        expect(settledWin, `settled.win must stay "0" at t=${elapsed}ms`).toBe(
+          "0",
+        );
+        expect(shownWin, `shown.win must stay "0" at t=${elapsed}ms`).toBe("0");
 
         // 2. Whole-page DOM check on every single frame (catches any HTML BIG WIN / celebration overlay).
         const domCheck = await page.evaluate(() => {
@@ -1326,7 +1345,11 @@ test.describe("standalone page without a server", () => {
         const framePng = await page.screenshot();
         inspectedFrames += 1;
         expect(
-          await diffPixelsOutsideRects(framePng, baselinePagePng, allowedSpinRegions),
+          await diffPixelsOutsideRects(
+            framePng,
+            baselinePagePng,
+            allowedSpinRegions,
+          ),
           `no rendered celebration/win/glow pixels outside reels, balance, and buttons at t=${elapsed}ms`,
         ).toBe(0);
         expect(
@@ -1370,9 +1393,9 @@ test.describe("standalone page without a server", () => {
       ).toBe(0);
 
       // 5. Audio check: zero win or celebration sounds started during the round.
-      const roundSounds = (
-        await soundsInOrder(page, manifest.sounds)
-      ).slice(soundsBefore);
+      const roundSounds = (await soundsInOrder(page, manifest.sounds)).slice(
+        soundsBefore,
+      );
       expect(
         roundSounds.filter((s) => /win|tick|fanfare|celebrat/i.test(s)),
         `quiet loss must play zero celebratory sounds (played: ${roundSounds.join(", ")})`,
@@ -1874,14 +1897,28 @@ test.describe("standalone page without a server", () => {
               }
             }
           });
-          obs.observe(pop, { attributes: true, attributeFilter: ["hidden", "class"] });
+          obs.observe(pop, {
+            attributes: true,
+            attributeFilter: ["hidden", "class"],
+          });
           if (betUpBtn) {
             obs.observe(betUpBtn, {
               attributes: true,
               attributeFilter: ["aria-disabled"],
             });
           }
-          const origSetItem = Storage.prototype.setItem;
+          const setItemDesc = Object.getOwnPropertyDescriptor(
+            Storage.prototype,
+            "setItem",
+          );
+          const origSetItem =
+            typeof setItemDesc?.value === "function"
+              ? (setItemDesc.value as (
+                  this: Storage,
+                  k: string,
+                  v: string,
+                ) => void)
+              : undefined;
           Storage.prototype.setItem = function (
             this: Storage,
             k: string,
@@ -1895,11 +1932,11 @@ test.describe("standalone page without a server", () => {
               infoClosedAtRoundSave =
                 pop.hidden && !pop.classList.contains("ds-open");
             }
-            return origSetItem.call(this, k, v);
+            origSetItem?.call(this, k, v);
           };
           Reflect.set(window, "__stopOrderRecorder", () => {
             obs.disconnect();
-            Storage.prototype.setItem = origSetItem;
+            if (origSetItem) Storage.prototype.setItem = origSetItem;
             return {
               domOrder: [...events],
               infoClosedAtRoundSave,
@@ -1908,14 +1945,13 @@ test.describe("standalone page without a server", () => {
         });
 
       const stopOrderRecorder = () =>
-        page.evaluate(
-          () =>
-            (
-              Reflect.get(window, "__stopOrderRecorder") as () => {
-                readonly domOrder: readonly string[];
-                readonly infoClosedAtRoundSave: boolean | undefined;
-              }
-            )(),
+        page.evaluate(() =>
+          (
+            Reflect.get(window, "__stopOrderRecorder") as () => {
+              readonly domOrder: readonly string[];
+              readonly infoClosedAtRoundSave: boolean | undefined;
+            }
+          )(),
         );
 
       // Keyboard workflow at 360x640: open info window -> focus "Big win" -> press Space.
@@ -2060,10 +2096,7 @@ test.describe("standalone page without a server", () => {
     try {
       await page.addInitScript(() => {
         Storage.prototype.setItem = function () {
-          throw new DOMException(
-            "QuotaExceededError",
-            "QuotaExceededError",
-          );
+          throw new DOMException("QuotaExceededError", "QuotaExceededError");
         };
       });
       await page.clock.install();

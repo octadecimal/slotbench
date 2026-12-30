@@ -1906,7 +1906,10 @@ test.describe("picture budget and preload", () => {
       const imgs = [
         ...document.querySelectorAll<HTMLImageElement>("#ds-bg .ds-bg-layer"),
       ];
-      return imgs.length >= 2 && imgs.every((img) => img.complete && img.naturalWidth > 0);
+      return (
+        imgs.length >= 2 &&
+        imgs.every((img) => img.complete && img.naturalWidth > 0)
+      );
     });
     await expect(page.locator("#ds-info-btn")).toBeVisible();
     await expect(page.locator(".sb-credit")).toBeVisible();
