@@ -14,12 +14,15 @@ import { extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { expect, test, type Page } from "@playwright/test";
+import { toMinorUnits } from "mechanaria-engine-core/wire";
 import {
   fitScene,
   readScene,
+  type Scene,
   type SceneElement,
   type SceneLayout,
 } from "mechanaria-engine-frontend/scene";
+import sharp from "sharp";
 import { copyGame } from "./game-folder.ts";
 
 const clientRoot = fileURLToPath(new URL("../", import.meta.url));
@@ -109,6 +112,134 @@ async function serveStatic(dir: string): Promise<{
       await new Promise<void>((res) => server.close(() => res()));
     },
   };
+}
+
+function findSceneElement(
+  list: readonly SceneElement[],
+  id: string,
+): SceneElement | undefined {
+  for (const el of list) {
+    if (el.id === id) return el;
+    const child = findSceneElement(el.children, id);
+    if (child) return child;
+  }
+  return undefined;
+}
+
+function collectSpriteIds(el: SceneElement, out: string[]) {
+  out.push(el.id);
+  for (const c of el.children) collectSpriteIds(c, out);
+}
+
+function gameBoxesAt(sampleScene: Scene, vw: number, vh: number) {
+  const layout: SceneLayout =
+    vh > vw && sampleScene.portrait ? sampleScene.portrait : sampleScene;
+  const fit = fitScene({ width: vw, height: vh }, layout.size);
+  const toScreen = (x: number, y: number) => ({
+    x: fit.x + x * fit.scale,
+    y: fit.y + y * fit.scale,
+  });
+  const boxes: {
+    id: string;
+    left: number;
+    top: number;
+    right: number;
+    bottom: number;
+  }[] = [];
+  const g = layout.grid.opening;
+  const gTL = toScreen(g.x, g.y);
+  const gBR = toScreen(g.x + g.width, g.y + g.height);
+  boxes.push({
+    id: "reel-cells",
+    left: gTL.x,
+    top: gTL.y,
+    right: gBR.x,
+    bottom: gBR.y,
+  });
+  for (const id of [
+    "spin-button",
+    "bet-minus",
+    "bet-plus",
+    "balance-readout",
+    "bet-readout",
+    "win-readout",
+  ]) {
+    const el = findSceneElement(layout.elements, id);
+    if (!el) continue;
+    const ids: string[] = [];
+    collectSpriteIds(el, ids);
+    let left = Infinity;
+    let top = Infinity;
+    let right = -Infinity;
+    let bottom = -Infinity;
+    for (const sid of ids) {
+      const sp = layout.elementSprites.get(sid);
+      if (!sp) continue;
+      const { a, b, c, d, tx, ty } = sp.transform;
+      const pts = [
+        [0, 0],
+        [sp.size.width, 0],
+        [sp.size.width, sp.size.height],
+        [0, sp.size.height],
+      ] as const;
+      for (const [px, py] of pts) {
+        const sx = a * px + c * py + tx;
+        const sy = b * px + d * py + ty;
+        const p = toScreen(sx, sy);
+        if (p.x < left) left = p.x;
+        if (p.y < top) top = p.y;
+        if (p.x > right) right = p.x;
+        if (p.y > bottom) bottom = p.y;
+      }
+    }
+    if (Number.isFinite(left)) {
+      boxes.push({ id, left, top, right, bottom });
+    }
+  }
+  return boxes;
+}
+
+async function assertNoBackdropFilterOverCanvas(page: Page, state: string) {
+  const violations = await page.evaluate(() => {
+    const bad: string[] = [];
+    for (const el of document.querySelectorAll("*")) {
+      if (el.id === "ds-bg" || el.closest("#ds-bg")) continue;
+      for (const pseudo of [null, "::before", "::after"] as const) {
+        const cs = getComputedStyle(el, pseudo);
+        const bf =
+          cs.getPropertyValue("backdrop-filter") ||
+          cs.getPropertyValue("-webkit-backdrop-filter");
+        if (bf && bf !== "none") {
+          bad.push(
+            `${el.tagName}#${el.id}.${String(el.className)}${pseudo ?? ""}: ${bf}`,
+          );
+        }
+      }
+    }
+    return bad;
+  });
+  expect(
+    violations,
+    `backdrop-filter forbidden over canvas (${state})`,
+  ).toEqual([]);
+}
+
+async function pixelDiffFraction(a: Buffer, b: Buffer): Promise<number> {
+  const ra = await sharp(a).ensureAlpha().raw().toBuffer();
+  const rb = await sharp(b).ensureAlpha().raw().toBuffer();
+  const len = Math.min(ra.length, rb.length);
+  const pixels = len / 4;
+  let diff = 0;
+  for (let i = 0; i < len; i += 4) {
+    if (
+      Math.abs(ra[i]! - rb[i]!) > 12 ||
+      Math.abs(ra[i + 1]! - rb[i + 1]!) > 12 ||
+      Math.abs(ra[i + 2]! - rb[i + 2]!) > 12
+    ) {
+      diff += 1;
+    }
+  }
+  return pixels > 0 ? diff / pixels : 1;
 }
 
 function watchErrors(page: Page) {
@@ -323,9 +454,27 @@ test.describe("standalone page without a server", () => {
     ).rejects.toThrow(/damaged/i);
   });
 
-  test("plays 50 rounds offline, keeps balance and last grid on reload, recovers from corrupt tab state, and runs ?check without a server", async ({
+  test("plays 50 rounds offline, keeps balance and last grid on the rendered page across reload, and recovers from corrupt tab state", async ({
     browser,
   }) => {
+    const sampleScene = readScene(
+      JSON.parse(
+        await readFile(join(sampleSixDir, "scene/scene.json"), "utf8"),
+      ) as unknown,
+    );
+    const boxes480 = gameBoxesAt(sampleScene, 480, 270);
+    const toClip = (id: string, inset = 0) => {
+      const b = boxes480.find((box) => box.id === id);
+      if (!b) throw new Error(`Missing box ${id}`);
+      const x = Math.max(0, Math.floor(b.left) + inset);
+      const y = Math.max(0, Math.floor(b.top) + inset);
+      const width = Math.max(4, Math.ceil(b.right) - x - inset);
+      const height = Math.max(4, Math.ceil(b.bottom) - y - inset);
+      return { x, y, width, height };
+    };
+    const gridClip = toClip("reel-cells", 2);
+    const balanceClip = toClip("balance-readout", 0);
+
     const staticServer = await serveStatic(standaloneOut);
     const ctx = await browser.newContext({
       viewport: { width: 480, height: 270 },
@@ -341,12 +490,42 @@ test.describe("standalone page without a server", () => {
       await expect(page.locator(".sl")).toHaveCount(0);
       await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled();
 
-      // Switch the browser offline and play 50 rounds with zero network requests and zero errors.
+      type StoredTabState = {
+        balance: string;
+        lastRound?: {
+          outcome: string;
+          requestId: string;
+          bet: string;
+          balance: string;
+          round?: { wager: string; total: string; events: unknown[] };
+        };
+      };
+      const readTab = () =>
+        page.evaluate(() => {
+          const key = Object.keys(sessionStorage).find((k) =>
+            k.startsWith("mechanaria:standalone:"),
+          );
+          const raw = key ? sessionStorage.getItem(key) : null;
+          return raw ? (JSON.parse(raw) as StoredTabState) : null;
+        });
+
+      const initialState = await readTab();
+      expect(initialState?.balance).toBe("100000");
+      const startBalance = BigInt(initialState!.balance);
+
+      // Switch the browser offline and play 50 distinct rounds, counting every started
+      // and settled spin and checking exact bet/win accounting on every round.
       await ctx.setOffline(true);
       const raise = page.getByRole("button", {
         name: "Raise the bet",
         exact: true,
       });
+      const seenRequestIds = new Set<string>();
+      let prevRequestId: string | undefined;
+      let prevBalance = startBalance;
+      let totalBet = 0n;
+      let totalWon = 0n;
+
       for (let i = 0; i < 50; i += 1) {
         await page.keyboard.press("Space");
         await page.clock.runFor(100);
@@ -357,9 +536,52 @@ test.describe("standalone page without a server", () => {
           await page.clock.runFor(200);
         }
         await expect(raise).toBeEnabled();
+
+        const current = await readTab();
+        expect(current?.lastRound?.outcome, `round ${i + 1} must settle`).toBe(
+          "settled",
+        );
+        const reqId = current!.lastRound!.requestId;
+        expect(
+          reqId,
+          `round ${i + 1} must start a new spin with a distinct requestId`,
+        ).not.toBe(prevRequestId);
+        expect(
+          seenRequestIds.has(reqId),
+          `round ${i + 1} requestId must not repeat`,
+        ).toBe(false);
+        seenRequestIds.add(reqId);
+        prevRequestId = reqId;
+
+        const bet = BigInt(current!.lastRound!.bet);
+        const round = current!.lastRound!.round!;
+        const winStr = toMinorUnits(
+          round.total,
+          current!.lastRound!.bet,
+          round.wager,
+        );
+        expect(
+          winStr,
+          `round ${i + 1} payout must be whole minor units`,
+        ).toBeDefined();
+        const won = BigInt(winStr!);
+        const nextBalance = BigInt(current!.balance);
+        expect(
+          nextBalance,
+          `round ${i + 1} balance must equal previous - bet + won`,
+        ).toBe(prevBalance - bet + won);
+        totalBet += bet;
+        totalWon += won;
+        prevBalance = nextBalance;
       }
+      expect(seenRequestIds.size).toBe(50);
+      expect(prevBalance).toBe(startBalance - totalBet + totalWon);
       expect(watcher.problems).toEqual([]);
 
+      // Let idle animations settle and capture the ACTUAL rendered reel grid and balance readout.
+      await page.clock.runFor(500);
+      const beforeGridPng = await page.screenshot({ clip: gridClip });
+      const beforeBalancePng = await page.screenshot({ clip: balanceClip });
       const beforeReload = await page.evaluate(() => {
         const key = Object.keys(sessionStorage).find((k) =>
           k.startsWith("mechanaria:standalone:"),
@@ -367,14 +589,9 @@ test.describe("standalone page without a server", () => {
         return key ? sessionStorage.getItem(key) : null;
       });
       expect(beforeReload).not.toBeNull();
-      const savedBefore = JSON.parse(beforeReload!) as {
-        balance: string;
-        lastRound?: { outcome: string; round?: { events: unknown[] } };
-      };
-      expect(savedBefore.balance).toMatch(/^[0-9]+$/);
-      expect(savedBefore.lastRound?.outcome).toBe("settled");
 
-      // Re-enable static file serving (still NO API server) and reload: balance and last round stay.
+      // Re-enable static file serving (still NO API server) and reload:
+      // both stored state AND the actual rendered last grid & balance on the page must match.
       await ctx.setOffline(false);
       await page.reload();
       await expect(page.locator(".sl")).toBeVisible();
@@ -382,6 +599,7 @@ test.describe("standalone page without a server", () => {
       await page.clock.runFor(4000);
       await expect(page.locator(".sl")).toHaveCount(0);
       await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled();
+      await page.clock.runFor(500);
 
       const afterReload = await page.evaluate(() => {
         const key = Object.keys(sessionStorage).find((k) =>
@@ -391,7 +609,18 @@ test.describe("standalone page without a server", () => {
       });
       expect(afterReload).toBe(beforeReload);
 
-      // Corrupt tab storage -> reloads cleanly with startBalance and zero errors.
+      const afterGridPng = await page.screenshot({ clip: gridClip });
+      const afterBalancePng = await page.screenshot({ clip: balanceClip });
+      expect(
+        await pixelDiffFraction(beforeGridPng, afterGridPng),
+        "rendered last reel grid on the page must match across reload",
+      ).toBeLessThan(0.01);
+      expect(
+        await pixelDiffFraction(beforeBalancePng, afterBalancePng),
+        "rendered balance readout on the page must match across reload",
+      ).toBeLessThan(0.01);
+
+      // Corrupt tab storage -> reloads cleanly with startBalance, fresh rendered state, and zero errors.
       await page.evaluate(() => {
         for (const k of Object.keys(sessionStorage)) {
           if (k.startsWith("mechanaria:standalone:")) {
@@ -405,15 +634,16 @@ test.describe("standalone page without a server", () => {
       await page.clock.runFor(4000);
       await expect(page.locator(".sl")).toHaveCount(0);
       await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled();
-      const recovered = await page.evaluate(() => {
-        const key = Object.keys(sessionStorage).find((k) =>
-          k.startsWith("mechanaria:standalone:"),
-        );
-        return key
-          ? (JSON.parse(sessionStorage.getItem(key)!) as { balance: string })
-          : null;
-      });
+      await page.clock.runFor(500);
+      const recovered = await readTab();
       expect(recovered?.balance).toBe("100000");
+      if (prevBalance !== startBalance) {
+        const resetBalancePng = await page.screenshot({ clip: balanceClip });
+        expect(
+          await pixelDiffFraction(beforeBalancePng, resetBalancePng),
+          "rendered balance clip must visibly change when balance resets to startBalance",
+        ).toBeGreaterThan(0.005);
+      }
       expect(watcher.problems).toEqual([]);
     } finally {
       watcher.stop();
@@ -427,7 +657,7 @@ test.describe("standalone page without a server", () => {
   }) => {
     const staticServer = await serveStatic(standaloneOut);
     const ctx = await browser.newContext({
-      viewport: { width: 480, height: 270 },
+      viewport: { width: 225, height: 400 },
     });
     const page = await ctx.newPage();
     const watcher = watchErrors(page);
@@ -436,8 +666,8 @@ test.describe("standalone page without a server", () => {
       for (let run = 0; run < 2; run += 1) {
         await page.goto(`${staticServer.url}?check`);
         const box = page.locator("#mechanaria-check-result");
-        for (let step = 0; step < 260; step += 1) {
-          await page.clock.runFor(200);
+        for (let step = 0; step < 140; step += 1) {
+          await page.clock.runFor(500);
           const text = (await box.textContent().catch(() => "")) ?? "";
           if (
             text.includes("Play the game") ||
@@ -469,7 +699,7 @@ test.describe("standalone page without a server", () => {
     }
   });
 
-  test("recorded-round buttons appear only on standalone pages, fit safe areas without overlaps across all 5 sizes, pay exact records, ignore clicks while running, and respect quiet losses", async ({
+  test("recorded-round buttons fit safe areas without overlaps across all 5 sizes, explain chosen results, and use no backdrop-filter in any state", async ({
     browser,
   }) => {
     const staticServer = await serveStatic(standaloneOut);
@@ -479,11 +709,31 @@ test.describe("standalone page without a server", () => {
     const page = await ctx.newPage();
     const watcher = watchErrors(page);
     try {
+      // Hold one image briefly so we can verify no backdrop-filter during the loading state.
+      let releaseHold: (() => void) | undefined;
+      let heldOnce = false;
+      await page.route(
+        "**/images/pictures/landscape-background.webp",
+        async (route) => {
+          if (!heldOnce) {
+            heldOnce = true;
+            await new Promise<void>((resolve) => {
+              releaseHold = resolve;
+            });
+          }
+          await route.continue();
+        },
+      );
       await page.goto(staticServer.url);
+      await expect(page.locator(".sl")).toBeVisible();
+      await assertNoBackdropFilterOverCanvas(page, "loading");
+      releaseHold?.();
+
       await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled({
         timeout: 10_000,
       });
       await expect(page.locator(".sl")).toHaveCount(0);
+      await assertNoBackdropFilterOverCanvas(page, "playing");
 
       const roundsBar = page.locator("#ds-rounds");
       await expect(roundsBar).toBeVisible();
@@ -494,116 +744,44 @@ test.describe("standalone page without a server", () => {
 
       // Info dialog explains that the round buttons play an ordinary round with a chosen result.
       await page.locator("#ds-info-btn").click();
+      await expect(page.locator("#ds-info-pop.ds-open")).toBeVisible();
       await expect(page.locator("#ds-info-pop")).toContainText(
         "The round buttons play an ordinary round with a chosen result.",
       );
+      await assertNoBackdropFilterOverCanvas(page, "window open");
       await page.keyboard.press("Escape");
       await expect(page.locator("#ds-info-pop")).toBeHidden();
 
-      // No backdrop-filter on #ds-rounds or its buttons.
-      const backdropViolations = await page.evaluate(() => {
-        const bad: string[] = [];
-        for (const el of document.querySelectorAll(
-          "#ds-rounds, #ds-rounds *",
-        )) {
-          const cs = getComputedStyle(el);
-          const bf =
-            cs.getPropertyValue("backdrop-filter") ||
-            cs.getPropertyValue("-webkit-backdrop-filter");
-          if (bf && bf !== "none")
-            bad.push(`${el.tagName}.${el.className}: ${bf}`);
+      // Check every element and pseudo-element over the canvas while buttons are actively pressed (:active).
+      for (const target of [
+        { label: "info button", locator: page.locator("#ds-info-btn") },
+        { label: "fullscreen button", locator: page.locator("#ds-fs") },
+        { label: "recorded-round button", locator: bigWinBtn },
+      ]) {
+        const box = await target.locator.boundingBox();
+        expect(box, `${target.label} must have a bounding box`).not.toBeNull();
+        await page.mouse.move(
+          box!.x + box!.width / 2,
+          box!.y + box!.height / 2,
+        );
+        await page.mouse.down();
+        try {
+          await assertNoBackdropFilterOverCanvas(
+            page,
+            `button pressed: ${target.label}`,
+          );
+        } finally {
+          // Move away before releasing so the probe press doesn't trigger a click/spin.
+          await page.mouse.move(0, 0);
+          await page.mouse.up();
         }
-        return bad;
-      });
-      expect(backdropViolations).toEqual([]);
+      }
 
-      // Read Sample Six's scene to compute exact viewport boxes for reels, buttons, and readouts.
-      const sceneDoc = JSON.parse(
-        await readFile(join(sampleSixDir, "scene/scene.json"), "utf8"),
-      ) as unknown;
-      const sampleScene = readScene(sceneDoc);
-      const findElement = (
-        list: readonly SceneElement[],
-        id: string,
-      ): SceneElement | undefined => {
-        for (const el of list) {
-          if (el.id === id) return el;
-          const child = findElement(el.children, id);
-          if (child) return child;
-        }
-        return undefined;
-      };
-      const collectSpriteIds = (el: SceneElement, out: string[]) => {
-        out.push(el.id);
-        for (const c of el.children) collectSpriteIds(c, out);
-      };
-      const gameBoxesAt = (vw: number, vh: number) => {
-        const layout: SceneLayout =
-          vh > vw && sampleScene.portrait ? sampleScene.portrait : sampleScene;
-        const fit = fitScene({ width: vw, height: vh }, layout.size);
-        const toScreen = (x: number, y: number) => ({
-          x: fit.x + x * fit.scale,
-          y: fit.y + y * fit.scale,
-        });
-        const boxes: {
-          id: string;
-          left: number;
-          top: number;
-          right: number;
-          bottom: number;
-        }[] = [];
-        const g = layout.grid.opening;
-        const gTL = toScreen(g.x, g.y);
-        const gBR = toScreen(g.x + g.width, g.y + g.height);
-        boxes.push({
-          id: "reel-cells",
-          left: gTL.x,
-          top: gTL.y,
-          right: gBR.x,
-          bottom: gBR.y,
-        });
-        for (const id of [
-          "spin-button",
-          "bet-minus",
-          "bet-plus",
-          "balance-readout",
-          "bet-readout",
-          "win-readout",
-        ]) {
-          const el = findElement(layout.elements, id);
-          if (!el) continue;
-          const ids: string[] = [];
-          collectSpriteIds(el, ids);
-          let left = Infinity;
-          let top = Infinity;
-          let right = -Infinity;
-          let bottom = -Infinity;
-          for (const sid of ids) {
-            const sp = layout.elementSprites.get(sid);
-            if (!sp) continue;
-            const { a, b, c, d, tx, ty } = sp.transform;
-            const pts = [
-              [0, 0],
-              [sp.size.width, 0],
-              [sp.size.width, sp.size.height],
-              [0, sp.size.height],
-            ] as const;
-            for (const [px, py] of pts) {
-              const sx = a * px + c * py + tx;
-              const sy = b * px + d * py + ty;
-              const p = toScreen(sx, sy);
-              if (p.x < left) left = p.x;
-              if (p.y < top) top = p.y;
-              if (p.x > right) right = p.x;
-              if (p.y > bottom) bottom = p.y;
-            }
-          }
-          if (Number.isFinite(left)) {
-            boxes.push({ id, left, top, right, bottom });
-          }
-        }
-        return boxes;
-      };
+      const sampleScene = readScene(
+        JSON.parse(
+          await readFile(join(sampleSixDir, "scene/scene.json"), "utf8"),
+        ) as unknown,
+      );
 
       // Check all 5 Verify viewports plus realistic notch safe-area insets.
       const viewports = [
@@ -643,74 +821,98 @@ test.describe("standalone page without a server", () => {
           root.setProperty("--ds-safe-bottom", `${insets.bottom}px`);
           root.setProperty("--ds-safe-left", `${insets.left}px`);
         }, vp.insets);
-        await page.waitForTimeout(100);
-
-        const gameBoxes = gameBoxesAt(vp.width, vp.height);
-        const check = await page.evaluate(
-          ({ insets, boxes }) => {
-            const vw = window.innerWidth;
-            const vh = window.innerHeight;
-            const bar = document
-              .querySelector<HTMLElement>("#ds-rounds")!
-              .getBoundingClientRect();
-            const blocked = [...boxes];
-            for (const sel of ["#ds-fs", "#ds-info-btn", ".sb-credit"]) {
-              const el = document.querySelector<HTMLElement>(sel);
-              if (!el) continue;
-              const r = el.getBoundingClientRect();
-              blocked.push({
-                id: sel,
-                left: r.left,
-                top: r.top,
-                right: r.right,
-                bottom: r.bottom,
-              });
-            }
-            const outOfSafe: string[] = [];
-            if (bar.top < insets.top - 1)
-              outOfSafe.push(`top ${bar.top} < ${insets.top}`);
-            if (bar.left < insets.left - 1)
-              outOfSafe.push(`left ${bar.left} < ${insets.left}`);
-            if (bar.right > vw - insets.right + 1)
-              outOfSafe.push(`right ${bar.right} > ${vw - insets.right}`);
-            if (bar.bottom > vh - insets.bottom + 1)
-              outOfSafe.push(`bottom ${bar.bottom} > ${vh - insets.bottom}`);
-
-            const overlaps: string[] = [];
-            for (const g of blocked) {
-              if (
-                bar.left < g.right &&
-                bar.right > g.left &&
-                bar.top < g.bottom &&
-                bar.bottom > g.top
-              ) {
-                overlaps.push(g.id);
-              }
-            }
-            return { outOfSafe, overlaps };
-          },
-          { insets: vp.insets, boxes: gameBoxes },
+        await page.waitForFunction(
+          ([w, h]) => window.innerWidth === w && window.innerHeight === h,
+          [vp.width, vp.height] as const,
         );
 
-        expect(
-          check.outOfSafe,
-          `rounds bar outside safe area at ${vp.width}x${vp.height}`,
-        ).toEqual([]);
-        expect(
-          check.overlaps,
-          `rounds bar overlaps game/chrome at ${vp.width}x${vp.height}`,
-        ).toEqual([]);
+        const gameBoxes = gameBoxesAt(sampleScene, vp.width, vp.height);
+        await expect
+          .poll(
+            () =>
+              page.evaluate(
+                ({ insets, boxes }) => {
+                  const vw = window.innerWidth;
+                  const vh = window.innerHeight;
+                  const bar = document
+                    .querySelector<HTMLElement>("#ds-rounds")!
+                    .getBoundingClientRect();
+                  const blocked = [...boxes];
+                  for (const sel of ["#ds-fs", "#ds-info-btn", ".sb-credit"]) {
+                    const el = document.querySelector<HTMLElement>(sel);
+                    if (!el) continue;
+                    const r = el.getBoundingClientRect();
+                    blocked.push({
+                      id: sel,
+                      left: r.left,
+                      top: r.top,
+                      right: r.right,
+                      bottom: r.bottom,
+                    });
+                  }
+                  const outOfSafe: string[] = [];
+                  if (bar.top < insets.top - 1)
+                    outOfSafe.push(`top ${bar.top} < ${insets.top}`);
+                  if (bar.left < insets.left - 1)
+                    outOfSafe.push(`left ${bar.left} < ${insets.left}`);
+                  if (bar.right > vw - insets.right + 1)
+                    outOfSafe.push(`right ${bar.right} > ${vw - insets.right}`);
+                  if (bar.bottom > vh - insets.bottom + 1)
+                    outOfSafe.push(
+                      `bottom ${bar.bottom} > ${vh - insets.bottom}`,
+                    );
+
+                  const overlaps: string[] = [];
+                  for (const g of blocked) {
+                    if (
+                      bar.left < g.right &&
+                      bar.right > g.left &&
+                      bar.top < g.bottom &&
+                      bar.bottom > g.top
+                    ) {
+                      overlaps.push(g.id);
+                    }
+                  }
+                  return { outOfSafe, overlaps };
+                },
+                { insets: vp.insets, boxes: gameBoxes },
+              ),
+            {
+              message: `rounds bar must fit safe area with no overlaps at ${vp.width}x${vp.height}`,
+            },
+          )
+          .toEqual({ outOfSafe: [], overlaps: [] });
       }
 
-      // Reset to desktop size and test gameplay behavior.
-      await page.setViewportSize({ width: 1280, height: 720 });
-      await page.evaluate(() => {
-        const root = document.documentElement.style;
-        root.removeProperty("--ds-safe-top");
-        root.removeProperty("--ds-safe-right");
-        root.removeProperty("--ds-safe-bottom");
-        root.removeProperty("--ds-safe-left");
+      expect(watcher.problems).toEqual([]);
+    } finally {
+      watcher.stop();
+      await ctx.close();
+      await staticServer.stop();
+    }
+  });
+
+  test("recorded-round buttons pay exact records, ignore clicks while running, and support keyboard", async ({
+    browser,
+  }) => {
+    const staticServer = await serveStatic(standaloneOut);
+    const ctx = await browser.newContext({
+      viewport: { width: 1280, height: 720 },
+    });
+    const page = await ctx.newPage();
+    const watcher = watchErrors(page);
+    try {
+      await page.goto(staticServer.url);
+      await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled({
+        timeout: 10_000,
       });
+      await expect(page.locator(".sl")).toHaveCount(0);
+
+      const roundsBar = page.locator("#ds-rounds");
+      const bigWinBtn = roundsBar.getByRole("button", { name: "Big win" });
+      const specialBtn = roundsBar.getByRole("button", { name: "Special win" });
+      await expect(bigWinBtn).toBeEnabled();
+      await expect(specialBtn).toBeEnabled();
 
       const readTabState = () =>
         page.evaluate(() => {
@@ -765,53 +967,76 @@ test.describe("standalone page without a server", () => {
       await expect(specialBtn).toBeEnabled({ timeout: 15_000 });
       const afterFeature = await readTabState();
       expect(BigInt(afterFeature?.balance ?? "0")).toBeGreaterThan(100_700n);
-
-      // A recorded losing round button pays 0 and never triggers celebration/second look (legal rule).
-      const lossRoot = join(temp, "loss-btn-src");
-      await mkdir(lossRoot, { recursive: true });
-      const lossGame = await copyGame(lossRoot, "sample-six");
-      const basePage = JSON.parse(
-        await readFile(join(sampleSixDir, "page.json"), "utf8"),
-      ) as Record<string, unknown>;
-      await writeFile(
-        join(lossGame, "page.json"),
-        JSON.stringify({
-          ...basePage,
-          recordedRounds: [{ round: "loss", label: "Quiet <loss>" }],
-        }),
-      );
-      const lossOut = join(temp, "loss-btn-out");
-      await runBuild(lossGame, lossOut, true);
-      const lossServer = await serveStatic(lossOut);
-      try {
-        await page.goto(lossServer.url);
-        await expect(page.locator(".sl")).toHaveCount(0, { timeout: 10_000 });
-        const quietBtn = page.locator("#ds-rounds .ds-round-btn").first();
-        // Label is plain text, never parsed as markup.
-        await expect(quietBtn).toHaveText("Quiet <loss>");
-        await quietBtn.click();
-        await page.evaluate(() => {
-          if (document.activeElement instanceof HTMLElement) {
-            document.activeElement.blur();
-          }
-        });
-        await page.keyboard.press("Space");
-        await expect(quietBtn).toBeEnabled({ timeout: 15_000 });
-        const afterLoss = await readTabState();
-        expect(afterLoss?.balance).toBe("99900");
-        expect(afterLoss?.lastRound?.round?.total).toBe("0");
-        await expect(
-          page.locator('#ds-bg .ds-bg-layer[data-look="second"].ds-bg-active'),
-        ).toHaveCount(0);
-      } finally {
-        await lossServer.stop();
-      }
-
       expect(watcher.problems).toEqual([]);
     } finally {
       watcher.stop();
       await ctx.close();
       await staticServer.stop();
+    }
+  });
+
+  test("recorded-round quiet loss button renders plain text, pays 0, and triggers no celebration", async ({
+    browser,
+  }) => {
+    const lossRoot = join(temp, "loss-btn-src");
+    await mkdir(lossRoot, { recursive: true });
+    const lossGame = await copyGame(lossRoot, "sample-six");
+    const basePage = JSON.parse(
+      await readFile(join(sampleSixDir, "page.json"), "utf8"),
+    ) as Record<string, unknown>;
+    await writeFile(
+      join(lossGame, "page.json"),
+      JSON.stringify({
+        ...basePage,
+        recordedRounds: [{ round: "loss", label: "Quiet <loss>" }],
+      }),
+    );
+    const lossOut = join(temp, "loss-btn-out");
+    await runBuild(lossGame, lossOut, true);
+    const lossServer = await serveStatic(lossOut);
+    const ctx = await browser.newContext({
+      viewport: { width: 1280, height: 720 },
+    });
+    const page = await ctx.newPage();
+    const watcher = watchErrors(page);
+    try {
+      await page.goto(lossServer.url);
+      await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled({
+        timeout: 10_000,
+      });
+      await expect(page.locator(".sl")).toHaveCount(0);
+      const quietBtn = page.locator("#ds-rounds .ds-round-btn").first();
+      // Label is plain text, never parsed as markup.
+      await expect(quietBtn).toHaveText("Quiet <loss>");
+      await quietBtn.click();
+      await page.evaluate(() => {
+        if (document.activeElement instanceof HTMLElement) {
+          document.activeElement.blur();
+        }
+      });
+      await page.keyboard.press("Space");
+      await expect(quietBtn).toBeEnabled({ timeout: 15_000 });
+      const afterLoss = await page.evaluate(() => {
+        const key = Object.keys(sessionStorage).find((k) =>
+          k.startsWith("mechanaria:standalone:"),
+        );
+        return key
+          ? (JSON.parse(sessionStorage.getItem(key)!) as {
+              balance: string;
+              lastRound?: { round?: { total: string } };
+            })
+          : null;
+      });
+      expect(afterLoss?.balance).toBe("99900");
+      expect(afterLoss?.lastRound?.round?.total).toBe("0");
+      await expect(
+        page.locator('#ds-bg .ds-bg-layer[data-look="second"].ds-bg-active'),
+      ).toHaveCount(0);
+      expect(watcher.problems).toEqual([]);
+    } finally {
+      watcher.stop();
+      await ctx.close();
+      await lossServer.stop();
     }
   });
 
@@ -911,7 +1136,14 @@ test.describe("standalone page without a server", () => {
           return key ? sessionStorage.getItem(key) : null;
         });
         await page.keyboard.press("Space");
-        await page.waitForTimeout(100);
+        await page.evaluate(
+          () =>
+            new Promise<void>((resolve) =>
+              requestAnimationFrame(() =>
+                requestAnimationFrame(() => resolve()),
+              ),
+            ),
+        );
         const afterState = await page.evaluate(() => {
           const key = Object.keys(sessionStorage).find((k) =>
             k.startsWith("mechanaria:standalone:"),

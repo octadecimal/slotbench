@@ -105,6 +105,31 @@ function watchErrors(page: Page) {
   };
 }
 
+async function assertNoBackdropFilterOverCanvas(page: Page, state: string) {
+  const violations = await page.evaluate(() => {
+    const bad: string[] = [];
+    for (const el of document.querySelectorAll("*")) {
+      if (el.id === "ds-bg" || el.closest("#ds-bg")) continue;
+      for (const pseudo of [null, "::before", "::after"] as const) {
+        const cs = getComputedStyle(el, pseudo);
+        const bf =
+          cs.getPropertyValue("backdrop-filter") ||
+          cs.getPropertyValue("-webkit-backdrop-filter");
+        if (bf && bf !== "none") {
+          bad.push(
+            `${el.tagName}#${el.id}.${String(el.className)}${pseudo ?? ""}: ${bf}`,
+          );
+        }
+      }
+    }
+    return bad;
+  });
+  expect(
+    violations,
+    `backdrop-filter forbidden over canvas (${state})`,
+  ).toEqual([]);
+}
+
 async function exposeGame(page: Page) {
   await page.addScriptTag({
     type: "module",
@@ -138,7 +163,7 @@ test.describe("page around a game", () => {
     if (workerTemp) await rm(workerTemp, { recursive: true, force: true });
   });
 
-  test("loading screen follows real progress, waits for late images, eases out smoothly, and shows retry on missing image", async ({
+  test("loading screen follows real progress, waits for late images, eases out smoothly, and uses no backdrop-filter", async ({
     page,
   }) => {
     await startBackend(sampleWithPage, "loss");
@@ -147,11 +172,14 @@ test.describe("page around a game", () => {
 
     // Delay one required image so we can observe the loading screen mid-load.
     let releaseImage: (() => void) | undefined;
-    let imageRequested = false;
+    let markRequested: (() => void) | undefined;
+    const imageRequested = new Promise<void>((resolve) => {
+      markRequested = resolve;
+    });
     await page.route(
       "**/images/pictures/landscape-background.png",
       async (route) => {
-        imageRequested = true;
+        markRequested?.();
         await new Promise<void>((resolve) => {
           releaseImage = resolve;
         });
@@ -167,11 +195,16 @@ test.describe("page around a game", () => {
       "href",
       "https://slotbench.com/",
     );
-    await page.waitForFunction(() => true);
-    expect(imageRequested).toBe(true);
-    // Loader must stay visible while a required image is still in flight.
-    await page.waitForTimeout(200);
+    await imageRequested;
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
+    // Loader must stay visible while a required image is still in flight, and use no backdrop-filter.
     await expect(page.locator(".sl")).toBeVisible();
+    await assertNoBackdropFilterOverCanvas(page, "loading");
     const midValue = Number(
       await page
         .locator('.sl [role="progressbar"]')
@@ -194,7 +227,10 @@ test.describe("page around a game", () => {
     });
 
     releaseImage?.();
-    await expect(page.locator(".sl")).toHaveCount(0, { timeout: 10_000 });
+    await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled({
+      timeout: 10_000,
+    });
+    await expect(page.locator(".sl")).toHaveCount(0);
     await expect(page.locator("#ds-info-btn")).toBeVisible();
     await expect(page.locator(".sb-credit")).toBeVisible();
 
@@ -203,9 +239,41 @@ test.describe("page around a game", () => {
       fadeSamples.length,
       "loading screen must fade smoothly through intermediate opacities",
     ).toBeGreaterThanOrEqual(2);
+  });
 
-    // Missing required image keeps the loading screen visible with failure words and Try again.
-    await page.unroute("**/images/pictures/landscape-background.png");
+  test("keeps Spin disabled until loading ends and starts a spin on Space under 6x CPU throttle", async ({
+    page,
+  }) => {
+    await startBackend(sampleWithPage, "loss");
+    const url = await startClient(sampleWithPage, "s6-page");
+    await page.setViewportSize({ width: 480, height: 270 });
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 6 });
+    let spinRequests = 0;
+    page.on("request", (req) => {
+      if (new URL(req.url()).pathname === "/api/spin") spinRequests += 1;
+    });
+    try {
+      await page.goto(url);
+      await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled({
+        timeout: 15_000,
+      });
+      await expect(page.locator(".sl")).toHaveCount(0);
+      await page.keyboard.press("Space");
+      await expect.poll(() => spinRequests).toBe(1);
+    } finally {
+      await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+      await cdp.detach();
+    }
+  });
+
+  test("loading screen shows a single retry prompt on missing image and recovers on Try again", async ({
+    page,
+  }) => {
+    await startBackend(sampleWithPage, "loss");
+    const url = await startClient(sampleWithPage, "s6-page");
+    await page.setViewportSize({ width: 480, height: 270 });
+
     let failOnce = true;
     await page.route(
       "**/images/pictures/landscape-background.png",
@@ -244,21 +312,25 @@ test.describe("page around a game", () => {
     const retry = page.locator(".sl-oops button");
     await expect(retry).toHaveText("Try again");
     await retry.click();
-    await expect(page.locator(".sl")).toHaveCount(0, { timeout: 10_000 });
-    await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled();
+    await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled({
+      timeout: 10_000,
+    });
+    await expect(page.locator(".sl")).toHaveCount(0);
   });
 
-  test("corner controls have plain dark grounds, stay clear of game elements across all 5 sizes and notch safe areas, and respond to keyboard and fullscreen", async ({
+  test("corner controls have plain dark grounds, stay clear of game elements across all 5 sizes and notch safe areas, and use no backdrop-filter in any state", async ({
     page,
   }) => {
     const watcher = watchErrors(page);
     try {
-      await startBackend(sampleWithPage, "feature,loss");
+      await startBackend(sampleWithPage, "loss");
       const url = await startClient(sampleWithPage, "s6-page");
       await page.setViewportSize({ width: 1280, height: 720 });
       await page.goto(url);
-      await expect(page.locator(".sl")).toHaveCount(0, { timeout: 10_000 });
-      await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled();
+      await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled({
+        timeout: 10_000,
+      });
+      await expect(page.locator(".sl")).toHaveCount(0);
       await exposeGame(page);
 
       // Only one <canvas> in the DOM (borders use pre-baked <img> layers).
@@ -266,26 +338,29 @@ test.describe("page around a game", () => {
       // Recorded-round buttons exist ONLY on standalone pages, never on a server page.
       await expect(page.locator("#ds-rounds")).toHaveCount(0);
 
-      // No element over the canvas may use backdrop-filter.
-      const backdropViolations = await page.evaluate(() => {
-        const bad: string[] = [];
-        for (const el of document.querySelectorAll("*")) {
-          if (el.id === "ds-bg" || el.closest("#ds-bg")) continue;
-          for (const pseudo of [null, "::before", "::after"] as const) {
-            const cs = getComputedStyle(el, pseudo);
-            const bf =
-              cs.getPropertyValue("backdrop-filter") ||
-              cs.getPropertyValue("-webkit-backdrop-filter");
-            if (bf && bf !== "none") {
-              bad.push(
-                `${el.tagName}#${el.id}.${el.className}${pseudo ?? ""}: ${bf}`,
-              );
-            }
-          }
+      // No element or pseudo-element over the canvas may use backdrop-filter in any state.
+      await assertNoBackdropFilterOverCanvas(page, "playing");
+      await page.locator("#ds-info-btn").click();
+      await expect(page.locator("#ds-info-pop.ds-open")).toBeVisible();
+      await assertNoBackdropFilterOverCanvas(page, "window open");
+      await page.keyboard.press("Escape");
+      await expect(page.locator("#ds-info-pop")).toBeHidden();
+
+      for (const sel of ["#ds-info-btn", "#ds-fs"] as const) {
+        const box = await page.locator(sel).boundingBox();
+        expect(box).not.toBeNull();
+        await page.mouse.move(
+          box!.x + box!.width / 2,
+          box!.y + box!.height / 2,
+        );
+        await page.mouse.down();
+        try {
+          await assertNoBackdropFilterOverCanvas(page, `pressed ${sel}`);
+        } finally {
+          await page.mouse.move(0, 0);
+          await page.mouse.up();
         }
-        return bad;
-      });
-      expect(backdropViolations).toEqual([]);
+      }
 
       // Check all 5 Verify viewports plus realistic phone notch safe-area insets.
       const viewports = [
@@ -325,106 +400,132 @@ test.describe("page around a game", () => {
           root.setProperty("--ds-safe-bottom", `${insets.bottom}px`);
           root.setProperty("--ds-safe-left", `${insets.left}px`);
         }, vp.insets);
-        await page.waitForTimeout(80);
-
-        const check = await page.evaluate((insets) => {
-          const vw = window.innerWidth;
-          const vh = window.innerHeight;
-          const canvasRect = document
-            .querySelector("canvas")!
-            .getBoundingClientRect();
-          const bgRect = document
-            .querySelector("#ds-bg")!
-            .getBoundingClientRect();
-          const cornerSelectors = ["#ds-fs", "#ds-info-btn", ".sb-credit"];
-          const gameIds = [
-            "reel-cells",
-            "spin-button",
-            "bet-minus",
-            "bet-plus",
-            "balance-readout",
-            "bet-readout",
-            "win-readout",
-          ];
-          const gameBoxes = gameIds
-            .map((id) => {
-              const corners = window.__pageTestGame?.corners({
-                scene: "pocket-table",
-                element: id,
-              });
-              if (!corners) return undefined;
-              const xs = corners.map((p) => p.x);
-              const ys = corners.map((p) => p.y);
-              return {
-                id,
-                left: Math.min(...xs),
-                top: Math.min(...ys),
-                right: Math.max(...xs),
-                bottom: Math.max(...ys),
-              };
-            })
-            .filter((b): b is NonNullable<typeof b> => b !== undefined);
-
-          const overlaps: string[] = [];
-          const outOfSafe: string[] = [];
-          for (const sel of cornerSelectors) {
-            const el = document.querySelector<HTMLElement>(sel);
-            if (!el) continue;
-            const r = el.getBoundingClientRect();
-            if (r.top < insets.top - 1)
-              outOfSafe.push(`${sel} top ${r.top} < ${insets.top}`);
-            if (r.left < insets.left - 1)
-              outOfSafe.push(`${sel} left ${r.left} < ${insets.left}`);
-            if (r.right > vw - insets.right + 1)
-              outOfSafe.push(`${sel} right ${r.right} > ${vw - insets.right}`);
-            if (r.bottom > vh - insets.bottom + 1)
-              outOfSafe.push(
-                `${sel} bottom ${r.bottom} > ${vh - insets.bottom}`,
-              );
-            for (const g of gameBoxes) {
-              const hit =
-                r.left < g.right &&
-                r.right > g.left &&
-                r.top < g.bottom &&
-                r.bottom > g.top;
-              if (hit) overlaps.push(`${sel} overlaps ${g.id}`);
-            }
-          }
-          return {
-            canvasFullBleed:
-              canvasRect.left === 0 &&
-              canvasRect.top === 0 &&
-              Math.abs(canvasRect.width - vw) <= 1 &&
-              Math.abs(canvasRect.height - vh) <= 1,
-            bgFullBleed:
-              bgRect.left === 0 &&
-              bgRect.top === 0 &&
-              Math.abs(bgRect.width - vw) <= 1 &&
-              Math.abs(bgRect.height - vh) <= 1,
-            overlaps,
-            outOfSafe,
-          };
-        }, vp.insets);
-
-        expect(
-          check.canvasFullBleed,
-          `${vp.width}x${vp.height} canvas full bleed`,
-        ).toBe(true);
-        expect(
-          check.bgFullBleed,
-          `${vp.width}x${vp.height} borders full bleed`,
-        ).toBe(true);
-        expect(
-          check.outOfSafe,
-          `${vp.width}x${vp.height} inside safe area`,
-        ).toEqual([]);
-        expect(check.overlaps, `${vp.width}x${vp.height} no overlap`).toEqual(
-          [],
+        await page.waitForFunction(
+          ([w, h]) => window.innerWidth === w && window.innerHeight === h,
+          [vp.width, vp.height] as const,
         );
+
+        await expect
+          .poll(
+            () =>
+              page.evaluate((insets) => {
+                const vw = window.innerWidth;
+                const vh = window.innerHeight;
+                const canvasRect = document
+                  .querySelector("canvas")!
+                  .getBoundingClientRect();
+                const bgRect = document
+                  .querySelector("#ds-bg")!
+                  .getBoundingClientRect();
+                const cornerSelectors = [
+                  "#ds-fs",
+                  "#ds-info-btn",
+                  ".sb-credit",
+                ];
+                const gameIds = [
+                  "reel-cells",
+                  "spin-button",
+                  "bet-minus",
+                  "bet-plus",
+                  "balance-readout",
+                  "bet-readout",
+                  "win-readout",
+                ];
+                const gameBoxes = gameIds
+                  .map((id) => {
+                    const corners = window.__pageTestGame?.corners({
+                      scene: "pocket-table",
+                      element: id,
+                    });
+                    if (!corners) return undefined;
+                    const xs = corners.map((p) => p.x);
+                    const ys = corners.map((p) => p.y);
+                    return {
+                      id,
+                      left: Math.min(...xs),
+                      top: Math.min(...ys),
+                      right: Math.max(...xs),
+                      bottom: Math.max(...ys),
+                    };
+                  })
+                  .filter((b): b is NonNullable<typeof b> => b !== undefined);
+
+                const overlaps: string[] = [];
+                const outOfSafe: string[] = [];
+                for (const sel of cornerSelectors) {
+                  const el = document.querySelector<HTMLElement>(sel);
+                  if (!el) continue;
+                  const r = el.getBoundingClientRect();
+                  if (r.top < insets.top - 1)
+                    outOfSafe.push(`${sel} top ${r.top} < ${insets.top}`);
+                  if (r.left < insets.left - 1)
+                    outOfSafe.push(`${sel} left ${r.left} < ${insets.left}`);
+                  if (r.right > vw - insets.right + 1)
+                    outOfSafe.push(
+                      `${sel} right ${r.right} > ${vw - insets.right}`,
+                    );
+                  if (r.bottom > vh - insets.bottom + 1)
+                    outOfSafe.push(
+                      `${sel} bottom ${r.bottom} > ${vh - insets.bottom}`,
+                    );
+                  for (const g of gameBoxes) {
+                    const hit =
+                      r.left < g.right &&
+                      r.right > g.left &&
+                      r.top < g.bottom &&
+                      r.bottom > g.top;
+                    if (hit) overlaps.push(`${sel} overlaps ${g.id}`);
+                  }
+                }
+                return {
+                  canvasFullBleed:
+                    canvasRect.left === 0 &&
+                    canvasRect.top === 0 &&
+                    Math.abs(canvasRect.width - vw) <= 1 &&
+                    Math.abs(canvasRect.height - vh) <= 1,
+                  bgFullBleed:
+                    bgRect.left === 0 &&
+                    bgRect.top === 0 &&
+                    Math.abs(bgRect.width - vw) <= 1 &&
+                    Math.abs(bgRect.height - vh) <= 1,
+                  overlaps,
+                  outOfSafe,
+                };
+              }, vp.insets),
+            {
+              message: `${vp.width}x${vp.height} full bleed, safe area, no overlap`,
+            },
+          )
+          .toEqual({
+            canvasFullBleed: true,
+            bgFullBleed: true,
+            overlaps: [],
+            outOfSafe: [],
+          });
       }
 
-      // Keyboard navigation & Escape focus return without accidentally spinning.
+      expect(watcher.problems).toEqual([]);
+    } finally {
+      watcher.stop();
+    }
+  });
+
+  test("corner controls respond to keyboard, toggle fullscreen across turns, and swap pre-baked borders on second look", async ({
+    page,
+  }) => {
+    const watcher = watchErrors(page);
+    try {
+      await startBackend(sampleWithPage, "feature,loss");
+      const url = await startClient(sampleWithPage, "s6-page");
       await page.setViewportSize({ width: 892, height: 412 });
+      await page.goto(url);
+      await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled({
+        timeout: 10_000,
+      });
+      await expect(page.locator(".sl")).toHaveCount(0);
+      await exposeGame(page);
+
+      // Keyboard navigation & Escape focus return without accidentally spinning.
       const infoBtn = page.locator("#ds-info-btn");
       await infoBtn.focus();
       await page.keyboard.press("Enter");
@@ -462,7 +563,9 @@ test.describe("page around a game", () => {
           deviceScaleFactor: 1,
           mobile: true,
         });
-        await page.waitForTimeout(80);
+        await page.waitForFunction(
+          () => window.innerWidth === 390 && window.innerHeight === 844,
+        );
         await expect(fsBtn).toHaveAttribute("aria-pressed", "true");
         await expect(page.locator("#ds-bg")).toBeVisible();
         await fsBtn.click();
@@ -473,7 +576,9 @@ test.describe("page around a game", () => {
         await cdp.detach();
       }
       await page.setViewportSize({ width: 892, height: 412 });
-      await page.waitForTimeout(80);
+      await page.waitForFunction(
+        () => window.innerWidth === 892 && window.innerHeight === 412,
+      );
       await expect(fsBtn).toHaveAttribute("aria-pressed", "false");
 
       // Second look changes the active pre-baked border layer (no new 2D blurs during round).
@@ -485,6 +590,7 @@ test.describe("page around a game", () => {
       await expect(
         page.locator('#ds-bg .ds-bg-layer[data-look="second"].ds-bg-active'),
       ).toHaveCount(1, { timeout: 10_000 });
+      await page.keyboard.press("Space");
       await expect(
         page.locator('#ds-bg .ds-bg-layer[data-look="normal"].ds-bg-active'),
       ).toHaveCount(1, { timeout: 15_000 });
