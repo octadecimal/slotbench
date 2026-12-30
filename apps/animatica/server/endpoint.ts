@@ -1,12 +1,18 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   ANIMATICA_SOURCE_FILE_PATTERN,
+  applyCommand,
   FRAMES_COUNT_MAX,
   FRAMES_COUNT_MIN,
   FRAMES_SIZE_MAX,
   FRAMES_SIZE_MIN,
+  FRAMES_SPEED_MAX,
+  FRAMES_SPEED_MIN,
   FRAMES_SUBJECT_MAX_CHARS,
   FramesKindSchema,
+  framesLengthMs,
+  framesTimingForCount,
+  makePictureId,
   SCENE_ART_FIELD_MAX_CHARS,
   type PictureSubject,
   type ReplaceTarget,
@@ -17,8 +23,18 @@ import { Id, SceneAnimation, SymbolId, VariantRef } from "@slotbench/scene";
 import type { Connect } from "vite";
 import { z } from "zod";
 import { sceneStoreAddress } from "../src/storage.ts";
-import { jsonOf, Unavailable } from "./json-file.ts";
+import { buildSheetFromSource } from "./frames-sheet.ts";
+import { jsonOf, sha256Buffer, Unavailable } from "./json-file.ts";
 import { sniffPictureMediaType } from "./pictures.ts";
+import type { SceneFolderStore } from "./scene-folder.ts";
+
+function hasFramesSource(
+  store: SceneStore,
+): store is Pick<SceneFolderStore, "readFramesSource"> & SceneStore {
+  return (
+    "readFramesSource" in store && typeof store.readFramesSource === "function"
+  );
+}
 
 type Answer =
   | {
@@ -125,6 +141,15 @@ const replacePictureJsonSchema = z.strictObject({
       pngBase64: base64String.optional(),
     })
     .optional(),
+  keepPictures: z.array(Id).optional(),
+});
+
+const rebuildFramesJsonSchema = z.strictObject({
+  revision: z.string().min(1),
+  clipId: Id,
+  count: z.number().int().min(FRAMES_COUNT_MIN).max(FRAMES_COUNT_MAX),
+  size: z.number().int().min(FRAMES_SIZE_MIN).max(FRAMES_SIZE_MAX),
+  fps: z.number().int().min(FRAMES_SPEED_MIN).max(FRAMES_SPEED_MAX).optional(),
   keepPictures: z.array(Id).optional(),
 });
 
@@ -420,6 +445,114 @@ async function answer(
             },
           }
         : {}),
+      ...(parsed.data.keepPictures !== undefined
+        ? { keepPictures: parsed.data.keepPictures }
+        : {}),
+    });
+    if (result.ok) return { kind: "json", status: 200, body: result };
+    return { kind: "json", status: refusalStatus(result.why), body: result };
+  }
+
+  // Route 5: POST /scene-store/frames/rebuild (rebuilds a frames sheet from its saved source)
+  if (url === `${sceneStoreAddress}/frames/rebuild`) {
+    if (request.method !== "POST") {
+      return refused(405, "Rebuild a frames sheet with POST.");
+    }
+    if (mediaType(request) !== "application/json") {
+      return refused(415, "Send the frames rebuild settings as JSON.");
+    }
+    if (!hasFramesSource(store)) {
+      return refused(501, "This scene store does not keep frames sources.");
+    }
+    const received = await bodyBytesOf(request);
+    if (!("bytes" in received)) return received;
+    const parsed = rebuildFramesJsonSchema.safeParse(
+      jsonOf(received.bytes.toString("utf8")),
+    );
+    if (!parsed.success) {
+      return refused(
+        400,
+        "Send the revision, clipId, count and size, and nothing else.",
+      );
+    }
+    const opened = await store.open();
+    if (opened.revision !== parsed.data.revision) {
+      return {
+        kind: "json",
+        status: 409,
+        body: {
+          ok: false,
+          why: "changed-on-disk",
+          message:
+            "The scene changed on disk while Animatica was open. Reload to see it.",
+        },
+      };
+    }
+    const clip = opened.motion?.clips.find(
+      (c) => c.id === parsed.data.clipId && c.kind === "frames",
+    );
+    if (!clip || clip.kind !== "frames") {
+      return refused(422, "That frames clip was not found.");
+    }
+    const source = await store.readFramesSource(clip.sheet);
+    if (!source) {
+      return refused(
+        422,
+        "This clip's original pictures are missing, so only Speed can be changed.",
+      );
+    }
+    const timing =
+      parsed.data.count !== clip.count
+        ? framesTimingForCount(clip, parsed.data.count)
+        : {
+            count: clip.count,
+            fps: parsed.data.fps ?? clip.fps,
+            length: framesLengthMs(clip.count, parsed.data.fps ?? clip.fps),
+          };
+    const built = await buildSheetFromSource({
+      kind: source.record.kind,
+      sourcePng: source.sourcePng,
+      sourceMeta: source.record.source,
+      count: timing.count,
+      size: parsed.data.size,
+      fps: timing.fps,
+    });
+    const nextSheetId = makePictureId(
+      { kind: "scene" },
+      sha256Buffer(built.storedPng),
+    );
+    const updated = applyCommand(opened.motion, {
+      kind: "update-frames-clip",
+      clipId: clip.id,
+      sheet: nextSheetId,
+      count: built.count,
+      columns: built.columns,
+      fps: built.fps,
+      length: timing.length,
+    });
+    if (!updated.ok) {
+      return refused(422, updated.message);
+    }
+    const result = await store.addPictures({
+      revision: parsed.data.revision,
+      pictures: [
+        {
+          subject: { kind: "scene" },
+          png: built.storedPng,
+          deliveryFormat: "webp",
+          framesRecord: {
+            kind: source.record.kind,
+            subject: source.record.subject,
+            art: source.record.art,
+            seed: source.record.seed,
+            count: built.count,
+            size: built.effectiveSize,
+            source: source.record.source,
+          },
+        },
+      ],
+      motion: updated.motion,
+      fitted: opened.scene.animation?.fitted ?? [],
       ...(parsed.data.keepPictures !== undefined
         ? { keepPictures: parsed.data.keepPictures }
         : {}),

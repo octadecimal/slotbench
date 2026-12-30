@@ -441,3 +441,48 @@ export const sceneStore: SceneStore = {
     };
   },
 };
+
+export interface RebuildFramesClipRequest {
+  readonly revision: string;
+  readonly clipId: string;
+  readonly count: number;
+  readonly size: number;
+  readonly fps?: number;
+  readonly keepPictures?: readonly string[];
+}
+
+export async function rebuildFramesClip(
+  request: RebuildFramesClipRequest,
+): Promise<AddPicturesResult> {
+  const body = {
+    revision: request.revision,
+    clipId: request.clipId,
+    count: request.count,
+    size: request.size,
+    ...(request.fps !== undefined ? { fps: request.fps } : {}),
+    ...(request.keepPictures !== undefined
+      ? { keepPictures: [...request.keepPictures] }
+      : {}),
+  };
+  const parsed = parseServerAnswer(
+    addPicturesSchema,
+    await askJson(`${sceneStoreAddress}/frames/rebuild`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  );
+  if (!parsed.ok) return toRefused(parsed);
+  return {
+    ok: true,
+    revision: parsed.revision,
+    added: parsed.added,
+    scene: parsed.scene,
+    motion: parsed.motion,
+    motionChecksum: parsed.motionChecksum,
+    pictureFiles: normalizePictureFiles(parsed.pictureFiles),
+    ...(parsed.framesRecords !== undefined
+      ? { framesRecords: parsed.framesRecords }
+      : {}),
+  };
+}
