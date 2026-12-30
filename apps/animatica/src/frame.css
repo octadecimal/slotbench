@@ -19,6 +19,11 @@ body,
   height: 100%;
 }
 
+html,
+body {
+  overscroll-behavior-x: none;
+}
+
 body {
   background: var(--color-canvas);
   color: var(--color-foreground);
