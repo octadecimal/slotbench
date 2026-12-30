@@ -819,21 +819,29 @@ test.describe("Studio Slice 12 core sequence flow", () => {
     });
 
     await page.setViewportSize({ width: 1280, height: 800 });
+    await page.clock.install();
     await page.goto("/");
 
     // Open big win sequence, pause, and scrub BEFORE pictures finish loading
     await page.locator(".rail-row", { hasText: "The scene" }).click();
     await page.locator(".clip", { hasText: "big win" }).click();
     const pauseBtn = page.getByRole("button", { name: "Pause everything" });
-    if (await pauseBtn.isVisible()) await pauseBtn.click();
+    await expect(pauseBtn).toBeVisible();
+    await pauseBtn.click();
+    await expect(
+      page.getByRole("button", { name: "Play everything" }),
+    ).toBeVisible();
 
     const slider = page.locator(".seq-strip .seq-time-slider");
     await slider.fill("1300");
     await expect(slider).toHaveValue("1300");
+    await expect(page.locator(".stage-canvas canvas")).toHaveCount(0);
 
     // Now let pictures finish loading
     releasePictures();
     await expect(page.locator(".stage-canvas canvas")).toBeVisible();
+    await page.clock.pauseAt(Date.now() + 10_000);
+    await page.clock.runFor(160);
     await expect
       .poll(() =>
         page.evaluate(() => window.__animatica?.getSequenceTimeMs() ?? null),
@@ -842,8 +850,15 @@ test.describe("Studio Slice 12 core sequence flow", () => {
     expect(
       await page.evaluate(() => window.__animatica?.getLiveStats()?.playing),
     ).toBe(false);
+    await page.clock.runFor(320);
+    expect(
+      await page.evaluate(
+        () => window.__animatica?.getSequenceTimeMs() ?? null,
+      ),
+    ).toBe(1300);
 
-    // Also check a moment started and paused before loading ends
+    // Also check a moment started and paused while pictures are still held back
+    await page.clock.resume();
     await page.unrouteAll();
     let releasePictures2!: () => void;
     const gate2 = new Promise<void>((resolve) => {
@@ -879,26 +894,53 @@ test.describe("Studio Slice 12 core sequence flow", () => {
       });
     });
     await page.goto("/");
-    await page.evaluate(async () => {
-      const btn = [
-        ...document.querySelectorAll<HTMLButtonElement>(".moments-seg button"),
-      ].find((el) => el.textContent.trim() === "Spin");
-      btn?.click();
-      for (let i = 0; i < 2; i += 1) {
-        await new Promise((r) => setTimeout(r, 0));
-      }
-      document
-        .querySelector<HTMLButtonElement>(
-          'button[aria-label="Pause everything"]',
-        )
-        ?.click();
-    });
+
+    const spinBtn = page.locator(".moments-seg button", { hasText: "Spin" });
+    await expect(spinBtn).toBeVisible();
+    await spinBtn.click();
+    await expect(spinBtn).toHaveAttribute("aria-checked", "true");
+    const pauseBtn2 = page.getByRole("button", { name: "Pause everything" });
+    await expect(pauseBtn2).toBeVisible();
+    await pauseBtn2.click();
+    await expect(
+      page.getByRole("button", { name: "Play everything" }),
+    ).toBeVisible();
+    await expect(page.locator(".stage-canvas canvas")).toHaveCount(0);
+
     releasePictures2();
     await expect(page.locator(".stage-canvas canvas")).toBeVisible();
-    await expect
-      .poll(() =>
-        page.evaluate(() => window.__animatica?.getLiveStats()?.playing),
-      )
-      .toBe(false);
+    await page.clock.pauseAt(Date.now() + 20_000);
+    await page.clock.runFor(160);
+    await expect(spinBtn).toHaveAttribute("aria-checked", "true");
+
+    const stats1 = await page.evaluate(() => {
+      const s = window.__animatica?.getLiveStats();
+      return s
+        ? {
+            playing: s.playing,
+            momentDurationMs: s.momentDurationMs,
+            clockMs: s.clockMs,
+          }
+        : null;
+    });
+    expect(stats1?.momentDurationMs).not.toBeNull();
+    expect(stats1?.momentDurationMs ?? 0).toBeGreaterThan(0);
+    expect(stats1?.playing).toBe(false);
+
+    // Advance clock: Spin stays active and paused without advancing
+    await page.clock.runFor(400);
+    const stats2 = await page.evaluate(() => {
+      const s = window.__animatica?.getLiveStats();
+      return s
+        ? {
+            playing: s.playing,
+            momentDurationMs: s.momentDurationMs,
+            clockMs: s.clockMs,
+          }
+        : null;
+    });
+    expect(stats2?.momentDurationMs).toBe(stats1?.momentDurationMs);
+    expect(stats2?.playing).toBe(false);
+    expect(stats2?.clockMs).toBe(stats1?.clockMs);
   });
 });
