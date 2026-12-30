@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -77,6 +77,7 @@ let workerTemp: string;
 let serverPort: string;
 let server: ReturnType<typeof createServer> | undefined;
 let s6Folder: string;
+let s6SymbolsFolder: string;
 let plFolder: string;
 const devServers = new Map<string, ViteDevServer>();
 
@@ -308,6 +309,18 @@ test.describe("picture budget and preload", () => {
     );
     serverPort = String(await freePort());
     s6Folder = await copyGame(workerTemp, "sample-six");
+    const symParent = join(workerTemp, "symbols-parent");
+    await mkdir(symParent);
+    s6SymbolsFolder = await copyGame(symParent, "sample-six");
+    const symGamePath = join(s6SymbolsFolder, "game.json");
+    const symGameDoc = JSON.parse(await readFile(symGamePath, "utf8")) as {
+      frontend: {
+        children: { winPresentation: { settings: Record<string, unknown> } };
+      };
+    };
+    symGameDoc.frontend.children.winPresentation.settings["highlight.style"] =
+      "symbols";
+    await writeFile(symGamePath, JSON.stringify(symGameDoc));
     plFolder = await copyGame(workerTemp, "pocket-lines");
   });
 
@@ -416,6 +429,100 @@ test.describe("picture budget and preload", () => {
       allowedNullRounds: new Set([0, 5]),
       // Round 0: first balance-width change + one pooled target; round 4: first special-win word;
       // round 5 & 12: first balance update after viewport turn.
+      allowedNewTextureRounds: new Set([0, 4, 5, 12]),
+    });
+  });
+
+  test("20 rounds of Sample Six with symbols win style compile no shaders and upload only changing balance labels", async ({
+    page,
+  }) => {
+    const rounds = [
+      "loss",
+      "small-win",
+      "line-win",
+      "big-win",
+      "feature",
+      "loss",
+      "small-win",
+      "big-win",
+      "feature",
+      "line-win",
+      "loss",
+      "small-win",
+      "line-win",
+      "big-win",
+      "feature",
+      "loss",
+      "small-win",
+      "big-win",
+      "feature",
+      "loss",
+    ].join(",");
+    await startGameServer(s6SymbolsFolder, rounds);
+    const url = await clientUrl(s6SymbolsFolder, "s6-symbols");
+    await page.clock.install();
+    await installWebGLMeter(page);
+    await page.setViewportSize(compactLand);
+    await page.goto(url);
+    await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled();
+    await holdTime(page);
+    await drawLess(page);
+    await resetMeter(page);
+
+    const perRound: RoundAudit[] = [];
+    for (let i = 0; i < 20; i++) {
+      if (i === 5) {
+        const before = await readMeter(page);
+        await page.setViewportSize(compactPort);
+        await page.clock.runFor(64);
+        const after = await readMeter(page);
+        perRound.push({
+          round: i,
+          phase: "turn-new-size",
+          texturesCreated: after.texturesCreated - before.texturesCreated,
+          uploads: after.uploads.slice(before.uploads.length),
+        });
+      } else if (i === 12) {
+        const before = await readMeter(page);
+        await page.setViewportSize(compactLand);
+        await page.clock.runFor(64);
+        const after = await readMeter(page);
+        perRound.push({
+          round: i,
+          phase: "turn-seen-size",
+          texturesCreated: after.texturesCreated - before.texturesCreated,
+          uploads: after.uploads.slice(before.uploads.length),
+        });
+      }
+      const before = await readMeter(page);
+      await playFastRound(page, i === 7 ? 1400 : undefined);
+      const after = await readMeter(page);
+      perRound.push({
+        round: i,
+        phase: "round",
+        texturesCreated: after.texturesCreated - before.texturesCreated,
+        uploads: after.uploads.slice(before.uploads.length),
+      });
+    }
+
+    const roundList = rounds.split(",");
+    const snap = await readMeter(page);
+    assertTwentyRoundBudget(snap, perRound, {
+      maxCanvases: 2,
+      maxTexturesCreated: 4,
+      maxNullAllocations: 1,
+      maxCanvasUploads: 40,
+      maxLabelCanvasHeight: 128,
+      maxDistinctTextTexIds: 5,
+      allowedWordPattern: /^(?:€[\d,.]+|[A-Za-z][A-Za-z0-9 !+-]*)$/,
+      maxCanvasUploadsForRound: (round, phase) => {
+        if (phase !== "round") return 2;
+        const kind = roundList[round];
+        if (kind === "loss") return 1;
+        if (kind === "feature") return 3;
+        return 2;
+      },
+      allowedNullRounds: new Set([0, 5]),
       allowedNewTextureRounds: new Set([0, 4, 5, 12]),
     });
   });

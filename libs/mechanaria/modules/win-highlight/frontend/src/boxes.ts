@@ -16,7 +16,7 @@ export const boxRules = {
   refWidth: 96,
   refHeight: 97,
   inset: 8,
-  cellMarginShare: 0.012,
+  cellMarginShare: 0.015,
   outerPad: 4.5,
   cornerRadiusMax: 14,
   cornerRadiusPerWidth: 0.14,

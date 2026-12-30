@@ -1396,3 +1396,574 @@ for (const [kind, delays] of (["corners", "gilded"] as const).flatMap((kind) =>
     }
   });
 }
+
+async function setWinStyle(
+  folder: string,
+  style: "boxes" | "symbols",
+  strength?: number,
+) {
+  const gamePath = join(folder, "game.json");
+  const game = JSON.parse(await readFile(gamePath, "utf8")) as {
+    frontend: {
+      children: {
+        winPresentation: { settings: Record<string, unknown> };
+      };
+    };
+  };
+  game.frontend.children.winPresentation.settings["highlight.style"] = style;
+  if (strength !== undefined) {
+    game.frontend.children.winPresentation.settings["highlight.strength"] =
+      strength;
+  }
+  await writeFile(gamePath, JSON.stringify(game, null, 2));
+}
+
+async function makeAll15Round(folder: string) {
+  const big = await findSampleSixRound(
+    folder,
+    (r) => Number(r.total) / Number(r.wager) >= 8,
+  );
+  const all15: [number, number][] = [];
+  for (let reel = 0; reel < 5; reel++) {
+    for (let row = 0; row < 3; row++) all15.push([reel, row]);
+  }
+  const patched: RecordedRound = {
+    ...big,
+    events: big.events.map((ev) =>
+      ev.payload.kind === "win-rules-evaluated"
+        ? {
+            ...ev,
+            payload: {
+              ...ev.payload,
+              candidates: [
+                {
+                  ...ev.payload.candidates[0]!,
+                  disposition: "accepted",
+                  positions: all15,
+                },
+              ],
+            },
+          }
+        : ev,
+    ),
+  };
+  await writeFile(
+    join(folder, "math/rounds/all15.json"),
+    JSON.stringify(patched),
+  );
+}
+
+test("gilded and corners 15-cell wins keep a clear gap between every pair of neighbors in landscape and portrait", async ({
+  page,
+}) => {
+  for (const kind of ["gilded", "corners"] as const) {
+    const sub = join(temp, `gap-${kind}`);
+    await mkdir(sub, { recursive: true });
+    const folder = await copyGame(sub, "sample-six");
+    await setBoxKind(folder, kind, 1);
+    await makeAll15Round(folder);
+
+    await page.setViewportSize({ width: 640, height: 360 });
+    await page.clock.install();
+    const dev = await openGame(page, folder, "all15,all15");
+    try {
+      await page.addScriptTag({
+        type: "module",
+        content:
+          'import { game } from "/src/index.ts"; window.__boxGapGame = game;',
+      });
+      await page.waitForFunction(
+        () =>
+          (window as unknown as { __boxGapGame?: unknown }).__boxGapGame !==
+          undefined,
+      );
+      await holdTime(page);
+
+      for (const [layout, viewport] of [
+        ["landscape", { width: 640, height: 360 }],
+        ["portrait", { width: 360, height: 640 }],
+      ] as const) {
+        await page.setViewportSize(viewport);
+        const expectedMinW = layout === "portrait" ? 290 : 255;
+        const expectedMaxW = layout === "portrait" ? 315 : 280;
+        await expect
+          .poll(async () =>
+            page.evaluate(() => {
+              const c = (
+                window as unknown as {
+                  __boxGapGame: {
+                    corners: (ref: {
+                      scene: string;
+                      element: string;
+                    }) => readonly { x: number; y: number }[] | undefined;
+                  };
+                }
+              ).__boxGapGame.corners({
+                scene: "pocket-table",
+                element: "reel-cells",
+              });
+              if (!c) return 0;
+              const xs = c.map((p) => p.x);
+              return Math.max(...xs) - Math.min(...xs);
+            }),
+          )
+          .toBeGreaterThanOrEqual(expectedMinW);
+        await expect
+          .poll(async () =>
+            page.evaluate(() => {
+              const c = (
+                window as unknown as {
+                  __boxGapGame: {
+                    corners: (ref: {
+                      scene: string;
+                      element: string;
+                    }) => readonly { x: number; y: number }[] | undefined;
+                  };
+                }
+              ).__boxGapGame.corners({
+                scene: "pocket-table",
+                element: "reel-cells",
+              });
+              if (!c) return 9999;
+              const xs = c.map((p) => p.x);
+              return Math.max(...xs) - Math.min(...xs);
+            }),
+          )
+          .toBeLessThanOrEqual(expectedMaxW);
+        await page.clock.runFor(64);
+
+        const opening = await page.evaluate(() => {
+          const g = (
+            window as unknown as {
+              __boxGapGame: {
+                corners: (ref: {
+                  scene: string;
+                  element: string;
+                }) => readonly { x: number; y: number }[] | undefined;
+              };
+            }
+          ).__boxGapGame;
+          const c = g.corners({ scene: "pocket-table", element: "reel-cells" });
+          if (!c) throw new Error("Missing reel-cells corners");
+          const xs = c.map((p) => p.x);
+          const ys = c.map((p) => p.y);
+          const minX = Math.min(...xs);
+          const maxX = Math.max(...xs);
+          const minY = Math.min(...ys);
+          const maxY = Math.max(...ys);
+          const x = Math.floor(minX);
+          const y = Math.floor(minY);
+          return {
+            x,
+            y,
+            width: Math.ceil(maxX) - x,
+            height: Math.ceil(maxY) - y,
+            minX,
+            maxX,
+            minY,
+            maxY,
+          };
+        });
+        const clip = {
+          x: opening.x,
+          y: opening.y,
+          width: opening.width,
+          height: opening.height,
+        };
+
+        const samples: {
+          readonly label: string;
+          readonly withBoxes: Buffer;
+          readonly withoutBoxes: Buffer;
+        }[] = [];
+        const capturePair = async (label: string) => {
+          const withBoxes = await page.screenshot({ clip });
+          await page.evaluate(async () => {
+            const g = (
+              window as unknown as {
+                __boxGapGame: {
+                  stage: {
+                    call: (
+                      trigger: string,
+                      data: Record<string, unknown>,
+                    ) => Promise<unknown>;
+                  };
+                };
+              }
+            ).__boxGapGame;
+            await g.stage.call("hide", {
+              element: { scene: "pocket-table", element: "win-outlines" },
+            });
+          });
+          const withoutBoxes = await page.screenshot({ clip });
+          await page.evaluate(async () => {
+            const g = (
+              window as unknown as {
+                __boxGapGame: {
+                  stage: {
+                    call: (
+                      trigger: string,
+                      data: Record<string, unknown>,
+                    ) => Promise<unknown>;
+                  };
+                };
+              }
+            ).__boxGapGame;
+            await g.stage.call("show", {
+              element: { scene: "pocket-table", element: "win-outlines" },
+            });
+          });
+          samples.push({ label, withBoxes, withoutBoxes });
+        };
+
+        await startRound(page);
+        await page.clock.runFor(1360);
+        // Sample across arrival, settled pulse/running light, and leaving.
+        for (const [delta, label] of [
+          [160, "arrival-early"],
+          [240, "arrival-late"],
+          [400, "settled-1"],
+          [480, "settled-2"],
+          [1280, "leaving"],
+        ] as const) {
+          await page.clock.runFor(delta);
+          await capturePair(`${kind} ${layout} ${label}`);
+        }
+        const raise = page.getByRole("button", {
+          name: "Raise the bet",
+          exact: true,
+        });
+        for (let i = 0; i < 40; i++) {
+          if (await raise.isEnabled()) break;
+          await page.clock.runFor(120);
+        }
+        await page.clock.runFor(800);
+
+        for (const { label, withBoxes, withoutBoxes } of samples) {
+          const curRaw = await sharp(withBoxes)
+            .ensureAlpha()
+            .raw()
+            .toBuffer({ resolveWithObject: true });
+          const cleanRaw = await sharp(withoutBoxes)
+            .ensureAlpha()
+            .raw()
+            .toBuffer({ resolveWithObject: true });
+          const { width: w, height: h } = cleanRaw.info;
+          // Internal boundaries: 4 vertical seams (between 5 reels) and 2 horizontal seams (between 3 rows),
+          // computed from exact unrounded opening coordinates so integer clip padding never shifts a seam into a cell.
+          const vSeams = [1, 2, 3, 4].map(
+            (c) =>
+              Math.floor(
+                opening.minX + (c * (opening.maxX - opening.minX)) / 5,
+              ) - opening.x,
+          );
+          const hSeams = [1, 2].map(
+            (r) =>
+              Math.floor(
+                opening.minY + (r * (opening.maxY - opening.minY)) / 3,
+              ) - opening.y,
+          );
+
+          // Verify boxes are actually visible inside cells.
+          let insideChanged = 0;
+          for (let i = 0; i < curRaw.data.length; i += 4) {
+            const d =
+              Math.abs(curRaw.data[i]! - cleanRaw.data[i]!) +
+              Math.abs(curRaw.data[i + 1]! - cleanRaw.data[i + 1]!) +
+              Math.abs(curRaw.data[i + 2]! - cleanRaw.data[i + 2]!);
+            if (d > 40) insideChanged++;
+          }
+          expect(
+            insideChanged,
+            `${label} must draw visible boxes`,
+          ).toBeGreaterThan(100);
+
+          // Every pixel directly on the horizontal seam between adjacent rows must be untouched
+          // by win-outlines (no box stroke, drop shadow, or running light spilling across rows).
+          let hSpill = 0;
+          const hFirst: string[] = [];
+          for (const sy of hSeams) {
+            for (let x = 2; x < w - 2; x++) {
+              const o = (sy * w + x) * 4;
+              const d = Math.max(
+                Math.abs(curRaw.data[o]! - cleanRaw.data[o]!),
+                Math.abs(curRaw.data[o + 1]! - cleanRaw.data[o + 1]!),
+                Math.abs(curRaw.data[o + 2]! - cleanRaw.data[o + 2]!),
+              );
+              if (d > 4) {
+                hSpill++;
+                if (hFirst.length < 5) {
+                  hFirst.push(
+                    `(${x},${sy}):[${curRaw.data[o]},${curRaw.data[o + 1]},${curRaw.data[o + 2]}]vs[${cleanRaw.data[o]},${cleanRaw.data[o + 1]},${cleanRaw.data[o + 2]}]`,
+                  );
+                }
+              }
+            }
+          }
+          expect(
+            hSpill,
+            `${label}: horizontal seam between stacked boxes must stay clear (w=${w} h=${h} seams=${hSeams.join(",")} sample=${hFirst.join(" ")})`,
+          ).toBe(0);
+
+          // Every pixel directly on the vertical seam between adjacent reels must also be untouched.
+          let vSpill = 0;
+          const vFirst: string[] = [];
+          for (const sx of vSeams) {
+            for (let y = 2; y < h - 2; y++) {
+              const o = (y * w + sx) * 4;
+              const d = Math.max(
+                Math.abs(curRaw.data[o]! - cleanRaw.data[o]!),
+                Math.abs(curRaw.data[o + 1]! - cleanRaw.data[o + 1]!),
+                Math.abs(curRaw.data[o + 2]! - cleanRaw.data[o + 2]!),
+              );
+              if (d > 4) {
+                vSpill++;
+                if (vFirst.length < 5) {
+                  vFirst.push(
+                    `(${sx},${y}):[${curRaw.data[o]},${curRaw.data[o + 1]},${curRaw.data[o + 2]}]vs[${cleanRaw.data[o]},${cleanRaw.data[o + 1]},${cleanRaw.data[o + 2]}]`,
+                  );
+                }
+              }
+            }
+          }
+          expect(
+            vSpill,
+            `${label}: vertical seam between side-by-side boxes must stay clear (w=${w} h=${h} seams=${vSeams.join(",")} sample=${vFirst.join(" ")})`,
+          ).toBe(0);
+        }
+      }
+    } finally {
+      await dev.close();
+      await server.end();
+      serverPort = await freePort();
+      server = createServer(serverPort);
+    }
+  }
+});
+
+test("early spin at 100 ms and 350 ms after a finished big win fades both styles within 300 ms without delaying reels", async ({
+  page,
+}) => {
+  for (const style of ["boxes", "symbols"] as const) {
+    const sub = join(temp, `early-${style}`);
+    await mkdir(sub, { recursive: true });
+    const folder = await copyGame(sub, "sample-six");
+    await setWinStyle(folder, style, 1);
+
+    await page.setViewportSize({ width: 480, height: 270 });
+    await page.clock.install();
+    const dev = await openGame(page, folder, "big-win,loss,big-win,loss");
+    const raise = page.getByRole("button", {
+      name: "Raise the bet",
+      exact: true,
+    });
+    // Win readout ink area (bottom right beside spin button at 480x270) and top-left background/reel region.
+    const winReadoutClip = { x: 292, y: 230, width: 52, height: 34 };
+    const reelClip = { x: 138, y: 55, width: 204, height: 120 };
+    try {
+      await holdTime(page);
+      const meanLuma = async (clip: {
+        x: number;
+        y: number;
+        width: number;
+        height: number;
+      }) => {
+        const { data, info } = await sharp(await page.screenshot({ clip }))
+          .ensureAlpha()
+          .raw()
+          .toBuffer({ resolveWithObject: true });
+        let sum = 0;
+        for (let i = 0; i < data.length; i += 4) {
+          sum += data[i]! * 0.299 + data[i + 1]! * 0.587 + data[i + 2]! * 0.114;
+        }
+        return sum / (info.width * info.height);
+      };
+
+      // Measure baseline empty win readout luma before any win.
+      const emptyReadoutLuma = await meanLuma(winReadoutClip);
+
+      for (const waitMs of [96, 352] as const) {
+        await startRound(page);
+        for (let i = 0; i < 60; i++) {
+          if (await raise.isEnabled()) break;
+          await page.clock.runFor(100);
+        }
+        await expect(raise).toBeEnabled();
+
+        // Advance `waitMs` into the finished win's 700 ms leaving phase.
+        await page.clock.runFor(waitMs);
+        const beforeReadout = await meanLuma(winReadoutClip);
+        const beforeReel = await page.screenshot({ clip: reelClip });
+        expect(
+          beforeReadout - emptyReadoutLuma,
+          `${style} wait=${waitMs}ms: win amount must still be visible before early spin`,
+        ).toBeGreaterThan(8);
+
+        // Start a new losing spin while the finished win is still leaving.
+        await startRound(page);
+        const readoutSteps: number[] = [await meanLuma(winReadoutClip)];
+        // Check that reels actually begin moving right away (within 64 ms).
+        let reelMovedAt64 = false;
+        for (let t = 16; t <= 336; t += 16) {
+          await page.clock.runFor(16);
+          readoutSteps.push(await meanLuma(winReadoutClip));
+          if (t === 64) {
+            const at64 = await page.screenshot({ clip: reelClip });
+            const d = await compare(page, beforeReel, at64, zeroRect);
+            reelMovedAt64 = d.different > 200;
+          }
+        }
+        expect(
+          reelMovedAt64,
+          `${style} wait=${waitMs}ms: reels must start moving immediately`,
+        ).toBe(true);
+
+        // Amount must not vanish in frame 1 and must fade smoothly within 300 ms (<= 1/6 step per 16 ms).
+        const startExcess = readoutSteps[0]! - emptyReadoutLuma;
+        expect(
+          readoutSteps[1]! - emptyReadoutLuma,
+          `${style} wait=${waitMs}ms: amount must not vanish in one frame`,
+        ).toBeGreaterThan(startExcess * 0.7);
+        for (let i = 1; i < readoutSteps.length; i++) {
+          const drop = readoutSteps[i - 1]! - readoutSteps[i]!;
+          expect(
+            drop,
+            `${style} wait=${waitMs}ms step ${i}: drop ${drop.toFixed(2)} exceeded 1/6 of ${startExcess.toFixed(2)}`,
+          ).toBeLessThanOrEqual(startExcess / 6 + 1.5);
+        }
+        expect(
+          Math.abs(readoutSteps.at(-1)! - emptyReadoutLuma),
+          `${style} wait=${waitMs}ms: amount must finish fading within 300 ms`,
+        ).toBeLessThan(1.5);
+
+        // Finish losing spin cleanly.
+        for (let i = 0; i < 40; i++) {
+          if (await raise.isEnabled()) break;
+          await page.clock.runFor(100);
+        }
+        await expect(raise).toBeEnabled();
+      }
+    } finally {
+      await dev.close();
+      await server.end();
+      serverPort = await freePort();
+      server = createServer(serverPort);
+    }
+  }
+});
+
+test("symbols style dims only the reel opening behind the frame, glows winners, holds steady under reducedMotion, and keeps quiet returns plain", async ({
+  page,
+}) => {
+  const sub = join(temp, "symbols-browser");
+  await mkdir(sub, { recursive: true });
+  const folder = await copyGame(sub, "sample-six");
+  await setWinStyle(folder, "symbols", 1);
+
+  await page.setViewportSize({ width: 480, height: 270 });
+  await page.clock.install();
+  const dev = await openGame(
+    page,
+    folder,
+    "small-win,big-win,line-win,loss,big-win",
+  );
+  const raise = page.getByRole("button", {
+    name: "Raise the bet",
+    exact: true,
+  });
+  const bgClip = { x: 10, y: 10, width: 60, height: 60 };
+  const openingClip = { x: 140, y: 56, width: 200, height: 118 };
+  const meanLuma = async (shot: Buffer) => {
+    const { data, info } = await sharp(shot)
+      .ensureAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true });
+    let sum = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      sum += data[i]! * 0.299 + data[i + 1]! * 0.587 + data[i + 2]! * 0.114;
+    }
+    return sum / (info.width * info.height);
+  };
+  try {
+    await holdTime(page);
+    const restBg = await page.screenshot({ clip: bgClip });
+
+    // 1. Small win: darkens inside the reel opening while background outside stays identical.
+    await startRound(page);
+    await page.clock.runFor(1650);
+    const smallBg = await page.screenshot({ clip: bgClip });
+    const smallBgDiff = await compare(page, restBg, smallBg, zeroRect);
+    expect(
+      smallBgDiff.different,
+      "symbols small-win must not darken background outside reel opening",
+    ).toBe(0);
+    const smallOpenDuring = await meanLuma(
+      await page.screenshot({ clip: openingClip }),
+    );
+    for (let i = 0; i < 40; i++) {
+      if (await raise.isEnabled()) break;
+      await page.clock.runFor(100);
+    }
+    await page.clock.runFor(800);
+    const smallOpenAfter = await meanLuma(
+      await page.screenshot({ clip: openingClip }),
+    );
+    expect(
+      smallOpenAfter - smallOpenDuring,
+      "symbols small-win must dim the reel opening noticeably",
+    ).toBeGreaterThan(20);
+
+    // 2. Big win + skip + layout turn cleanly.
+    await startRound(page);
+    await page.clock.runFor(1700);
+    await page.setViewportSize({ width: 270, height: 480 });
+    await page.clock.runFor(64);
+    await page.keyboard.press("Space");
+    await page.clock.runFor(128);
+    await expect(raise).toBeEnabled();
+    await page.setViewportSize({ width: 480, height: 270 });
+    await page.clock.runFor(64);
+
+    // 3. Quiet return <= bet (line-win): plain box only, no dark sheet dimming inside opening.
+    await startRound(page);
+    await page.clock.runFor(1300);
+    const quietDuring = await meanLuma(
+      await page.screenshot({ clip: openingClip }),
+    );
+    for (let i = 0; i < 30; i++) {
+      if (await raise.isEnabled()) break;
+      await page.clock.runFor(100);
+    }
+    await page.clock.runFor(800);
+    const quietAfter = await meanLuma(
+      await page.screenshot({ clip: openingClip }),
+    );
+    expect(
+      quietAfter - quietDuring,
+      "quiet <= bet return in symbols style must not draw a dark sheet",
+    ).toBeLessThan(3);
+
+    // 4. Loss: settles cleanly with zero dimming.
+    await startRound(page);
+    for (let i = 0; i < 30; i++) {
+      if (await raise.isEnabled()) break;
+      await page.clock.runFor(100);
+    }
+    await expect(raise).toBeEnabled();
+
+    // 5. reducedMotion: sheet and steady glow stay completely still once lit.
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await startRound(page);
+    await page.clock.runFor(2200);
+    const steadyA = await page.screenshot({ clip: openingClip });
+    await page.clock.runFor(256);
+    const steadyB = await page.screenshot({ clip: openingClip });
+    const steadyDiff = await compare(page, steadyA, steadyB, zeroRect);
+    expect(
+      steadyDiff.different,
+      "symbols style under reducedMotion must hold steady without pulsing",
+    ).toBe(0);
+  } finally {
+    await dev.close();
+  }
+});
