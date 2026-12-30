@@ -48,6 +48,7 @@ export const LOADING_CSS = `
 .sl-in{opacity:0;animation:sl-in .7s cubic-bezier(.16,.8,.24,1) forwards}
 @keyframes sl-in{from{opacity:0;transform:translateY(9px)}to{opacity:var(--to,1);transform:none}}
 @media (prefers-reduced-motion:reduce){.sl-in{animation-duration:.01s}}
+.sl[hidden]{display:none!important}
 `;
 
 const BODY_MARKUP = `

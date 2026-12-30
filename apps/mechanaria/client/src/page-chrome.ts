@@ -50,6 +50,7 @@ export const CHROME_CSS = [
   ".sb-credit svg{width:7px;height:9px;flex:none;filter:drop-shadow(0 1px 2px rgb(0 0 0/.55))}",
   ".sb-credit:hover,.sb-credit:focus-visible{opacity:1}",
   ".sb-credit:focus-visible{outline:2px solid #a594ff;outline-offset:3px}",
+  ".ds-corner-btn[hidden],#ds-info-pop[hidden],.sb-credit[hidden]{display:none!important}",
 ].join("");
 
 interface Box {
@@ -309,8 +310,11 @@ export function startPageChrome({
     infoBtn.setAttribute("aria-expanded", "false");
     infoBtn.setAttribute("aria-controls", "ds-info-pop");
     infoBtn.innerHTML = ICON_INFO;
-    if (infoForcedOnlyForStowed) infoBtn.hidden = true;
-    page.body.append(infoBtn);
+    if (infoForcedOnlyForStowed) {
+      infoBtn.hidden = true;
+    } else {
+      page.body.append(infoBtn);
+    }
     created.push(infoBtn);
     cornerElements.push(infoBtn);
     fadeButtons.push(infoBtn);
@@ -361,7 +365,9 @@ export function startPageChrome({
       pop.append(noteEl);
     }
 
-    page.body.append(pop);
+    if (!infoForcedOnlyForStowed) {
+      page.body.append(pop);
+    }
     created.push(pop);
 
     const openPop = () => {
@@ -689,7 +695,7 @@ export function startPageChrome({
       }
     }
 
-    // If info button was created only as a container for stowed controls, show/hide it as needed.
+    // If info button was created only as a container for stowed controls, attach it only while needed.
     if (infoBtn && infoForcedOnlyForStowed) {
       if (stowedAny) {
         const spot = findSpot(
@@ -701,12 +707,16 @@ export function startPageChrome({
           ],
           placed,
         );
+        if (!infoBtn.isConnected) page.body.append(infoBtn);
+        if (pop && !pop.isConnected) page.body.append(pop);
         infoBtn.hidden = false;
         placeAt(infoBtn, spot?.box ?? fsDefault, false);
         placed.push(spot?.box ?? fsDefault);
       } else {
-        infoBtn.hidden = true;
         if (popOpen) closeInfo(false, true);
+        infoBtn.hidden = true;
+        infoBtn.remove();
+        pop?.remove();
       }
     }
 

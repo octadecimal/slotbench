@@ -2005,6 +2005,204 @@ test.describe("page around a game", () => {
     }
   });
 
+  test("empty page.json, loading alone, and borders alone add only their own part", async ({
+    page,
+  }) => {
+    await startBackend(sampleWithPage, "loss");
+    const url = await startClient(sampleWithPage, "s6-page");
+    await page.setViewportSize({ width: 760, height: 360 });
+
+    let currentPageJson: Record<string, unknown> = { schemaVersion: 1 };
+    let stripBoot = true;
+    await page.route("**/game/page.json", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(currentPageJson),
+      });
+    });
+    await page.route(
+      (u) => u.pathname === "/" || u.pathname === "/index.html",
+      async (route) => {
+        const res = await route.fetch();
+        let html = await res.text();
+        if (stripBoot) {
+          html = html.replace(
+            /<style id="mechanaria-page-boot"[^>]*>[\s\S]*?<\/style>/,
+            "",
+          );
+        }
+        await route.fulfill({ response: res, body: html });
+      },
+    );
+
+    const openWith = async (config: Record<string, unknown>) => {
+      currentPageJson = config;
+      stripBoot = !config["loading"];
+      await page.goto(url);
+      await expect(
+        page.getByRole("button", { name: "Spin", exact: true }),
+      ).toBeEnabled({ timeout: 10_000 });
+      await expect(page.locator(".sl")).toHaveCount(0);
+    };
+
+    const countOf = (selector: string) => page.locator(selector).count();
+
+    // 1. None ({ schemaVersion: 1 }): adds nothing at all.
+    await openWith({ schemaVersion: 1 });
+    expect(await countOf("#ds-bg")).toBe(0);
+    expect(await countOf("#ds-fs")).toBe(0);
+    expect(await countOf("#ds-info-btn")).toBe(0);
+    expect(await countOf("#ds-info-pop")).toBe(0);
+    expect(await countOf(".sb-credit")).toBe(0);
+    expect(await countOf("#ds-rounds")).toBe(0);
+
+    // 2. loading alone.
+    await openWith({ schemaVersion: 1, loading: true });
+    expect(await countOf("#ds-bg")).toBe(0);
+    expect(await countOf("#ds-fs")).toBe(0);
+    expect(await countOf("#ds-info-btn")).toBe(0);
+    expect(await countOf("#ds-info-pop")).toBe(0);
+    expect(await countOf(".sb-credit")).toBe(0);
+    expect(await countOf("#ds-rounds")).toBe(0);
+
+    // 3. borders alone.
+    await openWith({ schemaVersion: 1, borders: true });
+    await expect(page.locator("#ds-bg")).toBeVisible();
+    expect(await countOf("#ds-fs")).toBe(0);
+    expect(await countOf("#ds-info-btn")).toBe(0);
+    expect(await countOf("#ds-info-pop")).toBe(0);
+    expect(await countOf(".sb-credit")).toBe(0);
+    expect(await countOf("#ds-rounds")).toBe(0);
+  });
+
+  test("fullscreen, credit, info, and recordedRounds each work alone without an unasked info button or window", async ({
+    page,
+  }) => {
+    await startBackend(sampleWithPage, "loss");
+    const url = await startClient(sampleWithPage, "s6-page");
+    await page.setViewportSize({ width: 760, height: 360 });
+
+    let currentPageJson: Record<string, unknown> = { schemaVersion: 1 };
+    await page.route("**/game/page.json", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(currentPageJson),
+      });
+    });
+    await page.route(
+      (u) => u.pathname === "/" || u.pathname === "/index.html",
+      async (route) => {
+        const res = await route.fetch();
+        const html = (await res.text()).replace(
+          /<style id="mechanaria-page-boot"[^>]*>[\s\S]*?<\/style>/,
+          "",
+        );
+        await route.fulfill({ response: res, body: html });
+      },
+    );
+
+    const openWith = async (config: Record<string, unknown>, query = "") => {
+      currentPageJson = config;
+      await page.goto(`${url}${query}`);
+      await expect(
+        page.getByRole("button", { name: "Spin", exact: true }),
+      ).toBeEnabled({ timeout: 10_000 });
+      await expect(page.locator(".sl")).toHaveCount(0);
+    };
+
+    const countOf = (selector: string) => page.locator(selector).count();
+
+    // 4. fullscreen alone: no unasked info button or window.
+    await openWith({ schemaVersion: 1, fullscreen: true });
+    await expect(page.locator("#ds-fs")).toBeVisible();
+    expect(await countOf("#ds-bg")).toBe(0);
+    expect(await countOf("#ds-info-btn")).toBe(0);
+    expect(await countOf("#ds-info-pop")).toBe(0);
+    expect(await countOf(".sb-credit")).toBe(0);
+    expect(await countOf("#ds-rounds")).toBe(0);
+
+    // 5. credit alone: no unasked info button or window when credit fits in its corner.
+    await openWith({ schemaVersion: 1, credit: true });
+    await expect(page.locator(".sb-credit")).toBeVisible();
+    expect(await countOf("#ds-bg")).toBe(0);
+    expect(await countOf("#ds-fs")).toBe(0);
+    expect(
+      await countOf("#ds-info-btn"),
+      "credit alone must not create an unasked info button",
+    ).toBe(0);
+    expect(
+      await countOf("#ds-info-pop"),
+      "credit alone must not create an empty info window",
+    ).toBe(0);
+    expect(await countOf("#ds-rounds")).toBe(0);
+
+    // When credit has no free corner (huge safe insets), info window appears to hold it,
+    // and disappears again when space returns.
+    await page.evaluate(() => {
+      const root = document.documentElement.style;
+      root.setProperty("--ds-safe-left", "360px");
+      root.setProperty("--ds-safe-right", "360px");
+    });
+    await expect(page.locator("#ds-info-btn")).toBeVisible();
+    await expect(page.locator("#ds-info-pop .sb-credit")).toHaveCount(1);
+    await page.evaluate(() => {
+      const root = document.documentElement.style;
+      root.removeProperty("--ds-safe-left");
+      root.removeProperty("--ds-safe-right");
+    });
+    await expect(page.locator("#ds-info-btn")).toHaveCount(0);
+    await expect(page.locator("#ds-info-pop")).toHaveCount(0);
+
+    // 6. info alone.
+    await openWith({
+      schemaVersion: 1,
+      info: { title: "Only info", summary: "Just words." },
+    });
+    await expect(page.locator("#ds-info-btn")).toBeVisible();
+    await page.locator("#ds-info-btn").click();
+    await expect(page.locator("#ds-info-pop.ds-open")).toBeVisible();
+    await expect(page.locator("#ds-info-pop")).toContainText("Only info");
+    await expect(page.locator("#ds-info-pop")).toContainText("Just words.");
+    expect(await countOf("#ds-bg")).toBe(0);
+    expect(await countOf("#ds-fs")).toBe(0);
+    expect(await countOf(".sb-credit")).toBe(0);
+    expect(await countOf("#ds-rounds")).toBe(0);
+
+    // 7. recordedRounds alone (?speed-probe): info window exists for chosen-round note; no borders/fs/credit.
+    await openWith(
+      {
+        schemaVersion: 1,
+        recordedRounds: [{ round: "big-win", label: "Big win" }],
+      },
+      "?speed-probe",
+    );
+    expect(await countOf("#ds-rounds")).toBe(1);
+    await expect(page.locator("#ds-info-btn")).toBeVisible();
+    expect(await countOf("#ds-info-pop")).toBe(1);
+    expect(await countOf("#ds-bg")).toBe(0);
+    expect(await countOf("#ds-fs")).toBe(0);
+    expect(await countOf(".sb-credit")).toBe(0);
+
+    // 8. Any page element with the hidden attribute must compute display: none (never overridden by display: flex).
+    const hiddenDisplays = await page.evaluate(() => {
+      const results: Record<string, string> = {};
+      for (const sel of ["#ds-info-btn", "#ds-info-pop", "#ds-rounds"]) {
+        const el = document.querySelector<HTMLElement>(sel);
+        if (!el) continue;
+        el.hidden = true;
+        results[sel] = getComputedStyle(el).display;
+      }
+      return results;
+    });
+    expect(hiddenDisplays).toEqual({
+      "#ds-info-btn": "none",
+      "#ds-info-pop": "none",
+      "#ds-rounds": "none",
+    });
+  });
+
   test("wrong server fingerprint during start tears down borders and controls and shows retry prompt", async ({
     page,
   }) => {

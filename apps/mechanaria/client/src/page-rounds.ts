@@ -14,6 +14,7 @@ export const ROUNDS_CSS = [
   ".ds-round-btn:disabled{opacity:0.48;cursor:default}",
   ".ds-round-btn.ds-round-active{background:rgba(28,74,98,0.75);border-color:rgba(103,220,255,0.75);color:#67dcff}",
   "@media (prefers-reduced-motion:reduce){#ds-rounds,.ds-round-btn{transition:none}}",
+  "#ds-rounds[hidden],.ds-round-btn[hidden]{display:none!important}",
 ].join("");
 
 export interface ElementRef {
