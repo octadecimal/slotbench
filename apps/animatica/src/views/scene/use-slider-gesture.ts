@@ -168,10 +168,9 @@ export function cancelActivePageGesture(keepPointerUntilUp: boolean): boolean {
   return true;
 }
 
-const nativeInputValueSetter =
-  typeof HTMLInputElement !== "undefined"
-    ? Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set
-    : undefined;
+function setNativeRangeValue(el: HTMLInputElement, nextStr: string) {
+  Reflect.set(HTMLInputElement.prototype, "value", nextStr, el);
+}
 
 function driveRangeInputFromClientX(el: HTMLInputElement, clientX: number) {
   const rect = el.getBoundingClientRect();
@@ -196,11 +195,7 @@ function driveRangeInputFromClientX(el: HTMLInputElement, clientX: number) {
   const decimals = (el.step.split(".")[1] ?? "").length;
   const nextStr = decimals > 0 ? stepped.toFixed(decimals) : stepped.toString();
   if (el.value === nextStr) return;
-  if (nativeInputValueSetter) {
-    nativeInputValueSetter.call(el, nextStr);
-  } else {
-    el.value = nextStr;
-  }
+  setNativeRangeValue(el, nextStr);
   el.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
