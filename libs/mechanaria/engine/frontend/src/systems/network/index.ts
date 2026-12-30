@@ -145,7 +145,8 @@ export function createNetwork({
       };
       const callOff = clock.after(pauses[tries] ?? pauses[4], () => {
         signal.removeEventListener("abort", end);
-        resolve();
+        if (signal.aborted) reject(new Error("The network was stopped."));
+        else resolve();
       });
       signal.addEventListener("abort", end, { once: true });
     });
@@ -206,6 +207,7 @@ export function createNetwork({
     if (refused.ok) return refused.value.error;
     const checked = checkAnswer(json);
     if (checked.ok) return checked.value;
+    if (baseSignal.aborted) return "lost";
     // Only the places, because what is there may be the session's id.
     const places = checked.problems.map(({ at }) => at || "the top").join(", ");
     report(new Error(`The answer from ${path} is not valid, at ${places}.`));
@@ -312,12 +314,35 @@ export function createNetwork({
       if (cancelLook === stopLook) cancelLook = undefined;
       over.signal.removeEventListener("abort", onOver);
     };
+    const forgetThisAsked = (nextSessionId: string) => {
+      if (memory.read().asked?.requestId !== asked.requestId) return;
+      try {
+        const key =
+          game?.mathIdentity === undefined
+            ? "mechanaria"
+            : `mechanaria:${game.mathIdentity}`;
+        const raw = storage().getItem(key);
+        if (raw !== null) {
+          const parsed = JSON.parse(raw) as { asked?: { requestId?: string } };
+          if (
+            parsed.asked !== undefined &&
+            parsed.asked.requestId !== asked.requestId
+          ) {
+            return;
+          }
+        }
+      } catch {
+        // Ignore unreadable storage.
+      }
+      memory.write({ sessionId: nextSessionId });
+    };
 
     void (async () => {
       try {
-        for (let tries = 1; tries < pauses.length; tries += 1) {
+        for (let tries = 1; tries < pauses.length;) {
           await pause(tries, signal);
-          let answer = await askOnce(
+          if (signal.aborted) return;
+          const answer = await askOnce(
             sessionPath,
             { sessionId },
             checkSession,
@@ -329,52 +354,37 @@ export function createNetwork({
             answer === "old-server" ||
             answer === "different-game"
           ) {
+            // Keep asked; this page cannot use this server.
             return;
           }
           if (answer === "unknown-session" || answer === "bad-request") {
-            memory.write({ sessionId });
+            forgetThisAsked(sessionId);
             return;
           }
-          if (typeof answer !== "object") continue;
+          if (typeof answer !== "object") {
+            tries += 1;
+            continue;
+          }
           if (answer.sessionId !== sessionId) {
-            memory.write({ sessionId: answer.sessionId });
+            forgetThisAsked(answer.sessionId);
             return;
           }
-          if (answer.lastRound?.requestId !== asked.requestId) continue;
-
-          if (isPending(answer)) {
-            engine?.start(answer);
-            if (answer.lastRound) engine?.resumeAt(answer.lastRound);
-            for (let pendingTries = 0; isPending(answer); pendingTries += 1) {
-              await pause(pendingTries, signal);
-              const next = await askOnce(
-                sessionPath,
-                { sessionId },
-                checkSession,
-                signal,
-              );
-              if (signal.aborted) return;
-              if (typeof next !== "object") {
-                if (next === "unknown-session" || next === "bad-request") {
-                  memory.write({ sessionId });
-                  return;
-                }
-                continue;
-              }
-              answer = next;
-              if (answer.lastRound?.requestId !== asked.requestId) {
-                memory.write({ sessionId: answer.sessionId });
-                return;
-              }
-            }
+          if (answer.lastRound?.requestId !== asked.requestId) {
+            tries += 1;
+            continue;
           }
+          if (isPending(answer)) continue;
 
-          memory.write({ sessionId: answer.sessionId });
+          forgetThisAsked(answer.sessionId);
           finish();
-          showSession(answer, true);
+          engine?.start(answer);
+          if (answer.lastRound) {
+            engine?.resumeAt(answer.lastRound);
+            tellEnd(answer.lastRound);
+          }
           return;
         }
-        if (!signal.aborted) memory.write({ sessionId });
+        if (!signal.aborted) forgetThisAsked(sessionId);
       } catch (error) {
         if (!signal.aborted) report(error);
       } finally {
@@ -422,8 +432,8 @@ export function createNetwork({
         : { sessionId: session.sessionId },
     );
     return () => {
-      showSession(session, isAsked());
       if (stillLooking) lookForAsked(session.sessionId, asked);
+      showSession(session, isAsked());
     };
   };
 
