@@ -242,3 +242,180 @@ fn actions_compose_in_order_and_topology_keeps_inactive_cells_fixed() {
         ]
     );
 }
+
+#[test]
+fn cascade_gravity_drops_surviving_symbols_and_respects_sticky_and_inactive_barriers() {
+    let input = json!({
+        "version": 1,
+        "evaluatorVersion": 7,
+        "streamVersion": 1,
+        "id": "cascade-barrier-physics",
+        "modeId": "base",
+        "modes": [{
+            "id": "base",
+            "symbols": ["a", "b", "c", "star"],
+            "strips": [
+                ["a", "star", "b"],
+                ["a", "star", "b"],
+                ["a", "star", "b"],
+                ["b"],
+                ["b"]
+            ],
+            "lines": [
+                { "id": "bottom", "rows": [2, 2, 2, 2, 2] },
+                { "id": "post-drop", "rows": [0, 0, 1, 0, 0] }
+            ],
+            "awards": [
+                { "symbolId": "b", "count": 5, "amount": ["2"], "quantize": "exact" },
+                { "symbolId": "a", "count": 3, "amount": ["5"], "quantize": "exact" }
+            ]
+        }],
+        "winRules": {
+            "layout": { "heights": [3, 3, 3, 3, 3], "inactive": [[1, 1]] },
+            "between": "sum",
+            "stack": "highest",
+            "wilds": [],
+            "multipliers": [],
+            "rules": [{
+                "id": "paylines",
+                "kind": "line",
+                "direction": "left-to-right",
+                "minimum": 3,
+                "priority": 10,
+                "exclusive": false,
+                "overlap": true,
+                "within": "highest-per-path",
+                "symbols": [],
+                "awards": []
+            }]
+        },
+        "gridEffects": {
+            "repeat": "cascade",
+            "limit": 2,
+            "refill": [["c", 1]],
+            "actions": [
+                { "id": "sticky-mid", "kind": "hold", "select": { "kind": "position", "column": 0, "row": 1 } }
+            ]
+        }
+    });
+    let snapshot = resolve_lines(&input.to_string()).unwrap();
+
+    // Find a deterministic seed where reels 0..3 all land at stop 0: ["a", "star", "b"].
+    let (replay, ledger) = (0_u32..512)
+        .find_map(|s| {
+            let mut seed = [0_u8; 32];
+            seed[..4].copy_from_slice(&s.to_be_bytes());
+            let round = play_resolved_round(&snapshot, seed, Rules::default()).unwrap();
+            let value = to_value(&round).unwrap();
+            let revealed = value["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|ev| ev["payload"]["kind"] == "grid-revealed")
+                .unwrap();
+            if revealed["payload"]["stops"] == json!([0, 0, 0, 0, 0]) {
+                Some((round, value))
+            } else {
+                None
+            }
+        })
+        .expect("found seed landing stop 0 on reels 0..3");
+
+    let cascade = ledger["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|ev| ev["payload"]["action"] == "cascade")
+        .expect("cascade event");
+
+    // Reel 0: [0,1] is sticky "star", so [0,0]="a" cannot fall past it; [0,2] refills with "c".
+    assert_eq!(cascade["payload"]["after"][0], json!(["a", "star", "c"]));
+    // Reel 1: [1,1] is inactive (keeps its underlying strip symbol "star" as an immovable barrier),
+    // so [1,0]="a" cannot fall past it; [1,2] refills with "c".
+    assert_eq!(cascade["payload"]["after"][1], json!(["a", "star", "c"]));
+    // Reel 2: no barrier, so "a" drops 0->1, "star" drops 1->2, and [2,0] refills with "c".
+    assert_eq!(cascade["payload"]["after"][2], json!(["c", "a", "star"]));
+
+    // Bottom line (5x "b" = 2M) triggers cascade; post-drop line [0,0,1,0,0] now has 3x "a" (5M).
+    assert_eq!(replay.total(), Amount(7_000_000).into());
+}
+
+#[test]
+fn collect_sums_every_selected_coin_cell_into_one_credit() {
+    let mut input = draft(
+        "respin",
+        "a",
+        json!([
+            {
+                "id": "multi-coin",
+                "kind": "collect",
+                "select": { "kind": "symbol", "id": "star" },
+                "values": [["3000000", 1], ["5000000", 3]]
+            }
+        ]),
+    );
+    // Exactly 3 "star" cells on reel 0; all other reels land "a" (no line/scatter wins).
+    input["modes"][0]["strips"] = json!([["star"], ["a"], ["a"], ["a"], ["a"]]);
+    input["winRules"]["rules"] = json!([{
+        "id": "never-wins",
+        "kind": "scatter",
+        "direction": "left-to-right",
+        "minimum": 15,
+        "priority": 0,
+        "exclusive": false,
+        "overlap": true,
+        "within": "highest",
+        "symbols": ["star"],
+        "awards": [{ "count": 15, "amount": "1000000" }]
+    }]);
+    let snapshot = resolve_lines(&input.to_string()).unwrap();
+    let replay = play_resolved_round(&snapshot, [7; 32], Rules::default()).unwrap();
+    let ledger = to_value(&replay).unwrap();
+    let events = ledger["events"].as_array().unwrap();
+
+    let collect = events
+        .iter()
+        .find(|ev| ev["payload"]["action"] == "multi-coin")
+        .expect("collect transform event");
+    let draws = collect["payload"]["drawSequences"].as_array().unwrap();
+    let draw_sequences: Vec<usize> = draws
+        .iter()
+        .map(|seq| seq.as_u64().unwrap() as usize)
+        .collect();
+    assert_eq!(
+        draw_sequences.len(),
+        3,
+        "must draw one coin for each of the 3 star cells"
+    );
+    let distinct_draws: std::collections::BTreeSet<usize> =
+        draw_sequences.iter().copied().collect();
+    assert_eq!(
+        distinct_draws.len(),
+        3,
+        "all 3 coin draws must reference distinct draw events"
+    );
+
+    let expected_sum: u64 = draw_sequences
+        .iter()
+        .map(|&seq| {
+            let payload = &events[seq]["payload"];
+            assert_eq!(payload["kind"], "drawn");
+            let ticket = payload["value"].as_u64().unwrap();
+            if ticket == 0 { 3_000_000 } else { 5_000_000 }
+        })
+        .sum();
+    let expected_str = expected_sum.to_string();
+    assert_eq!(collect["payload"]["collected"], json!(expected_str));
+
+    let awards: Vec<&Value> = events
+        .iter()
+        .filter(|ev| ev["payload"]["kind"] == "award-applied")
+        .collect();
+    assert_eq!(
+        awards.len(),
+        1,
+        "multi-coin collect must emit exactly one combined award-applied event"
+    );
+    assert_eq!(awards[0]["delta"], json!(expected_str));
+    assert_eq!(replay.total(), Amount(expected_sum).into());
+}

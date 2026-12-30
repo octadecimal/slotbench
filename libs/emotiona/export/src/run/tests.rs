@@ -3426,3 +3426,52 @@ fn version_nine_also_wraps_core_and_wager_free_archives() {
     assert_eq!(package.version, 9);
     assert_eq!(package.visual_kit, Some(kit));
 }
+
+#[test]
+fn rejects_tampered_manifest_odds_alone_when_pool_and_events_are_intact() {
+    let bytes = make(Kind::Verified, 1).unwrap();
+    // Untampered repack passes, so each failure below has a single cause.
+    read_run_package(repack(unpack(&bytes), |_, _| {}).as_slice(), None).unwrap();
+
+    for (label, mutate) in [
+        (
+            "rtp",
+            Box::new(|manifest: &mut Value| {
+                manifest["odds"]["rtp"] = json!(share(99, 100));
+            }) as Box<dyn FnOnce(&mut Value)>,
+        ),
+        (
+            "hitRate",
+            Box::new(|manifest: &mut Value| {
+                manifest["odds"]["hitRate"] = json!(share(1, 2));
+            }),
+        ),
+        (
+            "totalMass",
+            Box::new(|manifest: &mut Value| {
+                manifest["odds"]["totalMass"] = json!(share(99, 100));
+            }),
+        ),
+        (
+            "roundCount",
+            Box::new(|manifest: &mut Value| {
+                let count = manifest["odds"]["roundCount"].as_u64().unwrap();
+                manifest["odds"]["roundCount"] = json!(count + 1);
+            }),
+        ),
+        (
+            "eventCount",
+            Box::new(|manifest: &mut Value| {
+                let count = manifest["odds"]["eventCount"].as_u64().unwrap();
+                manifest["odds"]["eventCount"] = json!(count + 1);
+            }),
+        ),
+    ] {
+        let forged = repack(unpack(&bytes), |manifest, _| mutate(manifest));
+        let err = read_run_package(forged.as_slice(), None).unwrap_err();
+        assert!(
+            err.to_string().contains("delivered odds differ"),
+            "{label}: unexpected error {err}"
+        );
+    }
+}
