@@ -63,7 +63,9 @@ function collectProtectedRefs(files: PageGame): {
   let backgroundRef: ElementRef | undefined;
   if (files.scene) {
     for (const element of files.scene.elements) {
-      if (element.kind === "reels") add(files.scene.id, element.id);
+      if (element.kind === "reels" || element.id === "game-logo") {
+        add(files.scene.id, element.id);
+      }
       if (element.kind === "background" && !backgroundRef) {
         backgroundRef = { scene: files.scene.id, element: element.id };
       }

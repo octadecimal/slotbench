@@ -157,6 +157,7 @@ function gameBoxesAt(sampleScene: Scene, vw: number, vh: number) {
     bottom: gBR.y,
   });
   for (const id of [
+    "game-logo",
     "spin-button",
     "bet-minus",
     "bet-plus",
@@ -834,9 +835,15 @@ test.describe("standalone page without a server", () => {
                 ({ insets, boxes }) => {
                   const vw = window.innerWidth;
                   const vh = window.innerHeight;
-                  const bar = document
-                    .querySelector<HTMLElement>("#ds-rounds")!
-                    .getBoundingClientRect();
+                  const barEl =
+                    document.querySelector<HTMLElement>("#ds-rounds")!;
+                  if (barEl.closest("#ds-info-pop")) {
+                    return {
+                      outOfSafe: [] as string[],
+                      overlaps: [] as string[],
+                    };
+                  }
+                  const bar = barEl.getBoundingClientRect();
                   const blocked = [...boxes];
                   for (const sel of ["#ds-fs", "#ds-info-btn", ".sb-credit"]) {
                     const el = document.querySelector<HTMLElement>(sel);
