@@ -50,6 +50,16 @@ export interface FakePictureMakerHandle {
   setDelayMs(ms: number): void;
   setQueueDepth(depth: number): void;
   setFailMode(mode: FakePictureMakerFailMode): void;
+  /** Holds incoming GET /queue responses until `releaseQueue()` is called. */
+  holdQueue(): void;
+  /** Resolves once at least `minCount` GET /queue requests are waiting at the gate. */
+  waitForHeldQueue(minCount?: number): Promise<void>;
+  /** Releases all held GET /queue responses and clears the gate. */
+  releaseQueue(): void;
+  /** Overrides the raw JSON body returned by GET /queue (pass null to restore normal response). */
+  setRawQueueBody(raw: string | null): void;
+  /** Optional callback invoked synchronously when a generation job is submitted to POST /prompt. */
+  onGenerationSubmit(cb: ((count: number) => void) | null): void;
   getStats(): {
     readonly totalPromptPosts: number;
     readonly generationSubmissions: readonly RecordedPromptSubmission[];
@@ -434,6 +444,15 @@ export async function startFakePictureMaker(
     }
   >();
 
+  let queueGateHeld = false;
+  const queueWaiters: (() => void)[] = [];
+  let heldQueueNotify: {
+    readonly minCount: number;
+    readonly resolve: () => void;
+  } | null = null;
+  let rawQueueBody: string | null = null;
+  let onGenSubmitCb: ((count: number) => void) | null = null;
+
   const isAwayNow = (): boolean => {
     if (failMode === "away-start") return true;
     if (failMode === "away-mid" && completedGenerations >= 1) {
@@ -461,8 +480,31 @@ export async function startFakePictureMaker(
           return;
         }
         queueReads += 1;
+        if (queueGateHeld) {
+          await new Promise<void>((resolve) => {
+            queueWaiters.push(resolve);
+            if (
+              heldQueueNotify !== null &&
+              queueWaiters.length >= heldQueueNotify.minCount
+            ) {
+              const notify = heldQueueNotify;
+              heldQueueNotify = null;
+              notify.resolve();
+            }
+          });
+        }
+        if (res.destroyed || req.destroyed) return;
         if (isAwayNow()) {
           res.destroy();
+          return;
+        }
+        if (rawQueueBody !== null) {
+          const buf = Buffer.from(rawQueueBody, "utf8");
+          res.writeHead(200, {
+            "content-type": "application/json",
+            "content-length": buf.byteLength.toString(),
+          });
+          res.end(buf);
           return;
         }
         const running =
@@ -627,6 +669,7 @@ export async function startFakePictureMaker(
           ...(negativeText !== undefined ? { negativeText } : {}),
           seed,
         });
+        onGenSubmitCb?.(generationSubmissions.length);
 
         if (failMode === "lost-answer" && genIndex === 1) {
           jobs.set(promptId, {
@@ -861,6 +904,26 @@ export async function startFakePictureMaker(
     setFailMode(mode) {
       failMode = mode;
     },
+    holdQueue() {
+      queueGateHeld = true;
+    },
+    waitForHeldQueue(minCount = 1) {
+      if (queueWaiters.length >= minCount) return Promise.resolve();
+      return new Promise<void>((resolve) => {
+        heldQueueNotify = { minCount, resolve };
+      });
+    },
+    releaseQueue() {
+      queueGateHeld = false;
+      const toWake = queueWaiters.splice(0);
+      for (const fn of toWake) fn();
+    },
+    setRawQueueBody(raw) {
+      rawQueueBody = raw;
+    },
+    onGenerationSubmit(cb) {
+      onGenSubmitCb = cb;
+    },
     getStats() {
       return {
         totalPromptPosts,
@@ -882,6 +945,8 @@ export async function startFakePictureMaker(
       uploadRequests = 0;
     },
     async close() {
+      queueGateHeld = false;
+      for (const fn of queueWaiters.splice(0)) fn();
       await new Promise<void>((resolveClose) => {
         server.close(() => {
           resolveClose();

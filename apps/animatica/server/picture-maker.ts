@@ -14,6 +14,7 @@ import {
 import {
   backgroundRemovalRequirements,
   createImageHost,
+  IMAGE_HOST_LIMITS,
   ImageHostError,
   removeBackground,
   type ImageHost,
@@ -94,6 +95,8 @@ export interface StartPictureMakerRequest {
   readonly subject: string;
   readonly style: string;
   readonly forEffectId?: string;
+  /** Number of versions to generate (defaults to PICTURE_MAKER_VERSION_COUNT = 4). */
+  readonly versionCount?: number;
 }
 
 export type StartPictureMakerResult =
@@ -193,10 +196,66 @@ export interface PictureMakerService {
   dispose(): void;
 }
 
+const queueItemSchema = z
+  .tuple([z.number(), z.string().min(1)])
+  .rest(z.unknown());
+
 const queueResponseSchema = z.object({
-  queue_running: z.array(z.unknown()),
-  queue_pending: z.array(z.unknown()),
+  queue_running: z.array(queueItemSchema),
+  queue_pending: z.array(queueItemSchema),
 });
+
+/**
+ * Reads a JSON HTTP response while enforcing `maxBytes` during streaming (never buffering
+ * an unbounded reply before checking size). Uses `IMAGE_HOST_LIMITS.maxJsonBytes`.
+ * (`libs/shared/image-host/src/client.ts`'s internal `readJson`/`bounded` is not exported.)
+ */
+async function readBoundedJson(
+  response: Response,
+  maxBytes: number,
+): Promise<
+  { readonly ok: true; readonly value: unknown } | { readonly ok: false }
+> {
+  if (!response.ok || !response.body) {
+    await response.body?.cancel();
+    return { ok: false };
+  }
+  const cl = response.headers.get("content-length");
+  if (cl !== null && Number(cl) > maxBytes) {
+    await response.body.cancel();
+    return { ok: false };
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const next = await reader.read();
+      if (next.done) break;
+      const chunk: unknown = next.value;
+      if (!(chunk instanceof Uint8Array)) {
+        await reader.cancel();
+        return { ok: false };
+      }
+      total += chunk.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel();
+        return { ok: false };
+      }
+      chunks.push(chunk);
+    }
+  } catch {
+    return { ok: false };
+  } finally {
+    reader.releaseLock();
+  }
+  try {
+    const text = Buffer.concat(chunks, total).toString("utf8");
+    return { ok: true, value: JSON.parse(text) as unknown };
+  } catch {
+    return { ok: false };
+  }
+}
 
 function pickDistinctSeeds(
   count: number,
@@ -343,12 +402,12 @@ export function createPictureMakerService(
         signal: combined,
         redirect: "error",
       });
-      if (!response.ok) {
-        await response.body?.cancel();
-        return "away";
-      }
-      const raw: unknown = await response.json();
-      const parsed = queueResponseSchema.safeParse(raw);
+      const read = await readBoundedJson(
+        response,
+        IMAGE_HOST_LIMITS.maxJsonBytes,
+      );
+      if (!read.ok) return "away";
+      const parsed = queueResponseSchema.safeParse(read.value);
       if (!parsed.success) return "away";
       const busy =
         parsed.data.queue_running.length > 0 ||
@@ -384,16 +443,24 @@ export function createPictureMakerService(
           makeFramesTurnRequirements,
           signal,
         );
-        if (isCancelled(signal)) return "aborted";
+        if (isCancelled(signal)) {
+          slot.status = "pending";
+          return "aborted";
+        }
         if (depsTurn.status !== "ready") {
+          slot.status = "pending";
           return "connection-lost";
         }
         const depsBg = await host.checkDependencies(
           backgroundRemovalRequirements,
           signal,
         );
-        if (isCancelled(signal)) return "aborted";
+        if (isCancelled(signal)) {
+          slot.status = "pending";
+          return "aborted";
+        }
         if (depsBg.status !== "ready") {
+          slot.status = "pending";
           return "connection-lost";
         }
 
@@ -481,8 +548,12 @@ export function createPictureMakerService(
         makeFramesBurstRequirements,
         signal,
       );
-      if (isCancelled(signal)) return "aborted";
+      if (isCancelled(signal)) {
+        slot.status = "pending";
+        return "aborted";
+      }
       if (depsBurst.status !== "ready") {
+        slot.status = "pending";
         return "connection-lost";
       }
       const defaults = FRAMES_DEFAULTS.burst;
@@ -565,8 +636,8 @@ export function createPictureMakerService(
   function launchWorkLoop(
     run: InternalRun,
     slotIndices: readonly number[],
+    controller: AbortController,
   ): void {
-    const controller = new AbortController();
     run.abortController = controller;
     run.stopReason = undefined;
 
@@ -574,45 +645,69 @@ export function createPictureMakerService(
     work = (async () => {
       const { signal } = controller;
       try {
-        // Wait for host queue to be empty using read-only GET /queue checks.
-        for (;;) {
-          if (isCancelled(signal)) return;
-          const qState = await probeQueue(signal);
-          if (isCancelled(signal)) return;
-          if (qState === "away") {
-            run.status = "stopped";
-            run.stopReason = "connection-lost";
-            return;
-          }
-          if (qState === "free") break;
-          run.status = "waiting-queue";
-          try {
-            await delay(pollQueueMs, undefined, { signal });
-          } catch {
-            return;
-          }
-        }
-
-        run.status = "running";
         for (const idx of slotIndices) {
           if (isCancelled(signal)) return;
           const slot = run.slots[idx];
           if (!slot) continue;
+
+          // Check host queue read-only before EACH version (Finding 8).
+          for (;;) {
+            if (isCancelled(signal)) return;
+            const qState = await probeQueue(signal);
+            if (isCancelled(signal)) return;
+            if (qState === "away") {
+              run.status = "stopped";
+              run.stopReason = "connection-lost";
+              return;
+            }
+            if (qState === "free") break;
+            run.status = "waiting-queue";
+            try {
+              await delay(pollQueueMs, undefined, { signal });
+            } catch {
+              return;
+            }
+          }
+
+          if (isCancelled(signal)) return;
+          run.status = "running";
           const outcome = await generateOneSlot(run, slot, signal);
           if (outcome === "aborted") {
-            if (slot.status === "working") slot.status = "pending";
+            if (slot.status === "working") {
+              slot.status = "pending";
+              slot.error = undefined;
+            }
             return;
           }
           if (outcome === "connection-lost") {
+            if (slot.status === "working") {
+              slot.status = "pending";
+              slot.error = undefined;
+            }
             run.status = "stopped";
             run.stopReason = "connection-lost";
             return;
           }
         }
         if (!isCancelled(signal)) {
-          run.status = "ready";
+          // A set is NEVER marked ready while any version is neither ready nor failed.
+          const allSettled = run.slots.every(
+            (s) => s.status === "ready" || s.status === "failed",
+          );
+          if (allSettled) {
+            run.status = "ready";
+            run.stopReason = undefined;
+          } else {
+            run.status = "stopped";
+          }
         }
       } finally {
+        for (const s of run.slots) {
+          if (s.status === "working") {
+            s.status = "pending";
+            s.error = undefined;
+          }
+        }
         if (run.abortController === controller) {
           run.abortController = null;
         }
@@ -690,18 +785,19 @@ export function createPictureMakerService(
         };
       }
 
-      const q = await probeQueue();
-      if (q === "away") {
-        return {
-          ok: false,
-          why: "away",
-          message: "The picture maker doesn't answer.",
-        };
-      }
-
-      const seeds = pickDistinctSeeds(PICTURE_MAKER_VERSION_COUNT);
+      // Reserve the run synchronously BEFORE awaiting /queue so concurrent calls see busy
+      // and Stop/discard/dispose work from the very first moment (Finding 2).
+      const versionCount = Math.max(
+        1,
+        Math.min(
+          PICTURE_MAKER_VERSION_COUNT,
+          Math.round(request.versionCount ?? PICTURE_MAKER_VERSION_COUNT),
+        ),
+      );
+      const seeds = pickDistinctSeeds(versionCount);
       const clipName =
         request.clipName.trim() || FRAMES_DEFAULTS[request.kind].defaultName;
+      const controller = new AbortController();
       const run: InternalRun = {
         runId: randomUUID(),
         kind: request.kind,
@@ -711,17 +807,52 @@ export function createPictureMakerService(
         prompt: builtPrompt.prompt,
         negativePrompt: builtPrompt.negativePrompt,
         forEffectId: request.forEffectId,
-        status: q === "busy" ? "waiting-queue" : "running",
+        status: "running",
         slots: seeds.map((seed, index) => ({
           index,
           seed,
           status: "pending",
         })),
-        abortController: null,
+        abortController: controller,
         activePromise: null,
       };
       currentRun = run;
-      launchWorkLoop(run, [0, 1, 2, 3]);
+
+      let q: "free" | "busy" | "away";
+      try {
+        q = await probeQueue(controller.signal);
+      } catch {
+        q = "away";
+      }
+
+      // Re-check run identity and cancellation after awaiting the queue probe.
+      if (
+        disposed ||
+        currentRun !== run ||
+        run.abortController !== controller ||
+        controller.signal.aborted
+      ) {
+        if (run.abortController === controller) {
+          run.abortController = null;
+        }
+        return { ok: true, run: summarizeRun(run) };
+      }
+
+      if (q === "away") {
+        if (currentRun === run) {
+          currentRun = null;
+        }
+        run.abortController = null;
+        return {
+          ok: false,
+          why: "away",
+          message: "The picture maker doesn't answer.",
+        };
+      }
+
+      run.status = q === "busy" ? "waiting-queue" : "running";
+      const indices = Array.from({ length: versionCount }, (_, i) => i);
+      launchWorkLoop(run, indices, controller);
       return { ok: true, run: summarizeRun(run) };
     },
 
@@ -739,7 +870,10 @@ export function createPictureMakerService(
         run.abortController = null;
       }
       for (const slot of run.slots) {
-        if (slot.status === "working") slot.status = "pending";
+        if (slot.status === "working") {
+          slot.status = "pending";
+          slot.error = undefined;
+        }
       }
       run.status = "stopped";
       run.stopReason = "user";
@@ -768,26 +902,63 @@ export function createPictureMakerService(
           message: "The picture maker doesn't answer.",
         };
       }
-      const pendingIndices = currentRun.slots
-        .filter((s) => s.status === "pending")
+      const run = currentRun;
+      const pendingIndices = run.slots
+        .filter((s) => s.status === "pending" || s.status === "working")
         .map((s) => s.index);
       if (pendingIndices.length === 0) {
-        currentRun.status = "ready";
-        currentRun.stopReason = undefined;
-        return { ok: true, run: summarizeRun(currentRun) };
+        const allSettled = run.slots.every(
+          (s) => s.status === "ready" || s.status === "failed",
+        );
+        if (allSettled) {
+          run.status = "ready";
+          run.stopReason = undefined;
+        }
+        return { ok: true, run: summarizeRun(run) };
       }
-      const q = await probeQueue();
+
+      // Reserve synchronously before awaiting /queue (Finding 2).
+      const prevStatus = run.status;
+      const prevStopReason = run.stopReason;
+      const controller = new AbortController();
+      run.status = "running";
+      run.stopReason = undefined;
+      run.abortController = controller;
+
+      let q: "free" | "busy" | "away";
+      try {
+        q = await probeQueue(controller.signal);
+      } catch {
+        q = "away";
+      }
+
+      if (
+        disposed ||
+        currentRun !== run ||
+        run.abortController !== controller ||
+        controller.signal.aborted
+      ) {
+        if (run.abortController === controller) {
+          run.abortController = null;
+        }
+        return { ok: true, run: summarizeRun(run) };
+      }
+
       if (q === "away") {
+        run.status = prevStatus;
+        run.stopReason = prevStopReason;
+        run.abortController = null;
         return {
           ok: false,
           why: "away",
           message: "The picture maker doesn't answer.",
         };
       }
-      currentRun.status = q === "busy" ? "waiting-queue" : "running";
-      currentRun.stopReason = undefined;
-      launchWorkLoop(currentRun, pendingIndices);
-      return { ok: true, run: summarizeRun(currentRun) };
+
+      run.status = q === "busy" ? "waiting-queue" : "running";
+      run.stopReason = undefined;
+      launchWorkLoop(run, pendingIndices, controller);
+      return { ok: true, run: summarizeRun(run) };
     },
 
     async retry(
@@ -801,11 +972,12 @@ export function createPictureMakerService(
           message: "That set was not found.",
         };
       }
-      const slot = currentRun.slots[index];
+      const run = currentRun;
+      const slot = run.slots[index];
       if (!slot) {
         return { ok: false, why: "invalid", message: "Invalid version index." };
       }
-      if (isRunActive(currentRun)) {
+      if (isRunActive(run)) {
         return {
           ok: false,
           why: "busy",
@@ -819,24 +991,55 @@ export function createPictureMakerService(
           message: "The picture maker doesn't answer.",
         };
       }
-      const q = await probeQueue();
+
+      // Reserve synchronously before awaiting /queue (Finding 2).
+      const prevStatus = run.status;
+      const prevStopReason = run.stopReason;
+      const controller = new AbortController();
+      run.status = "running";
+      run.stopReason = undefined;
+      run.abortController = controller;
+
+      let q: "free" | "busy" | "away";
+      try {
+        q = await probeQueue(controller.signal);
+      } catch {
+        q = "away";
+      }
+
+      if (
+        disposed ||
+        currentRun !== run ||
+        run.abortController !== controller ||
+        controller.signal.aborted
+      ) {
+        if (run.abortController === controller) {
+          run.abortController = null;
+        }
+        return { ok: true, run: summarizeRun(run) };
+      }
+
       if (q === "away") {
+        run.status = prevStatus;
+        run.stopReason = prevStopReason;
+        run.abortController = null;
         return {
           ok: false,
           why: "away",
           message: "The picture maker doesn't answer.",
         };
       }
-      const usedSeeds = new Set(currentRun.slots.map((s) => s.seed));
+
+      const usedSeeds = new Set(run.slots.map((s) => s.seed));
       const [nextSeed] = pickDistinctSeeds(1, usedSeeds);
       if (nextSeed !== undefined) slot.seed = nextSeed;
       slot.status = "pending";
       slot.error = undefined;
       slot.candidate = undefined;
-      currentRun.status = q === "busy" ? "waiting-queue" : "running";
-      currentRun.stopReason = undefined;
-      launchWorkLoop(currentRun, [index]);
-      return { ok: true, run: summarizeRun(currentRun) };
+      run.status = q === "busy" ? "waiting-queue" : "running";
+      run.stopReason = undefined;
+      launchWorkLoop(run, [index], controller);
+      return { ok: true, run: summarizeRun(run) };
     },
 
     discard(runId?: string): { readonly ok: true } {

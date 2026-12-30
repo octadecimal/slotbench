@@ -24,29 +24,58 @@ export type BuildFramesPromptResult =
       readonly message: string;
     };
 
+export const BURST_NO_OUTLINES_SENTENCE =
+  "Everything is made of light and color, without outlines.";
+
+export const BURST_NEGATIVE_PROMPT = `${DEFAULT_BURST_NEGATIVE_PROMPT}, outlines, dark outlines, black outlines`;
+
 /**
- * Strips outline promises from the scene's drawing description before building a burst request.
- * A burst is made on pure black and its transparency comes from brightness, so dark outlines
- * cannot survive there.
+ * Strips outline phrases (positive or negative, with describing words and "with"/"without"/"no"/"in black")
+ * from the scene's drawing description before building a burst request, preserving adjacent light and color
+ * instructions and leaving no loose dangling words behind.
+ * A burst is made on pure black and its transparency comes from brightness, so dark outlines cannot survive.
  */
 export function stripOutlinesForBurst(style: string): string {
-  return style
-    .replace(
-      /\b(?:with|and)\s+(?:(?:bold|thick|thin|crisp|dark|black|ink)\s+)*(?:outlines?|linework|line art)\b/gi,
-      "",
-    )
-    .replace(
-      /\b(?:bold|thick|thin|crisp|dark|black|ink)\s+(?:outlines?|linework|line art)\b/gi,
-      "",
-    )
-    .replace(/\bwithout\s+outlines?(?:\s+or\s+shading)?\b/gi, (match) =>
-      /shading/i.test(match) ? "without shading" : "",
-    )
-    .replace(/\s*,\s*,+/g, ",")
-    .replace(/\s+([,.;])/g, "$1")
-    .replace(/^\s*[,;]\s*|\s*[,;]\s*$/g, "")
-    .replace(/\s{2,}/g, " ")
-    .trim();
+  const adj =
+    "(?:heavy|bold|thick|thin|crisp|sharp|clean|fine|strong|dark|black|ink|inked|drawn|painted|hand-drawn|comic|cartoon|cel|solid|colored|coloured|hard|soft|visible|distinct|deep|charcoal)";
+  const noun =
+    "(?:outlines?|linework|line\\s+art|ink\\s+lines?|contour\\s+lines?|contours?)";
+  const inColor = `(?:\\s+in\\s+(?:${adj}\\s+)*(?:black|ink|charcoal|brown|dark|color|colour)(?:\\s+ink)?)`;
+
+  return (
+    style
+      // Preserve "without shading" in "without outlines or shading".
+      .replace(
+        new RegExp(
+          `\\bwithout\\s+(?:${adj}\\s+)*${noun}\\s+or\\s+shading\\b`,
+          "gi",
+        ),
+        "without shading",
+      )
+      // Remove "outlined in <color/adjectives>" (with optional leading with/without/no/and/adverbs).
+      .replace(
+        new RegExp(
+          `\\b(?:(?:with|without|no|and)\\s+)?(?:(?:heavily|boldly|thickly|thinly|darkly|crisply|clearly|strongly|cleanly)\\s+)?outlined(?:${inColor})?\\b`,
+          "gi",
+        ),
+        "",
+      )
+      // Remove "[with|without|no|and] <adjectives>* <outline-noun> [in black/ink]".
+      .replace(
+        new RegExp(
+          `\\b(?:(?:with|without|no|and)\\s+)?(?:${adj}\\s+)*${noun}(?:${inColor})?\\b`,
+          "gi",
+        ),
+        "",
+      )
+      // Remove any dangling connector left before punctuation or end of text.
+      .replace(/\b(?:with|without|no|and)\s*(?=[,.;]|$)/gi, "")
+      .replace(/\s*,\s*,+/g, ",")
+      .replace(/\s+([,.;])/g, "$1")
+      .replace(/^\s*[,;.]\s*|\s*[,;]\s*$/g, "")
+      .replace(/\s{2,}/g, " ")
+      .trim()
+  );
 }
 
 /**
@@ -96,7 +125,7 @@ export function buildFramesPrompt(
     ok: true,
     subject,
     style,
-    prompt: `One sudden radial burst of ${subject}, centered in the middle, whole, with clear room around it on all sides, expanding quickly from the center and fading out at the end, fixed camera, isolated on a plain uniform pure black background, no floor, no text.${styleClause}`,
-    negativePrompt: DEFAULT_BURST_NEGATIVE_PROMPT,
+    prompt: `One sudden radial burst of ${subject}, centered in the middle, whole, with clear room around it on all sides, expanding quickly from the center and fading out at the end, fixed camera, isolated on a plain uniform pure black background, no floor, no text.${styleClause} ${BURST_NO_OUTLINES_SENTENCE}`,
+    negativePrompt: BURST_NEGATIVE_PROMPT,
   };
 }

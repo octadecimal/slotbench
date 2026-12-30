@@ -1,7 +1,6 @@
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { Frames, LiveEffect, MotionDocument } from "@slotbench/motion";
-import { DEFAULT_BURST_NEGATIVE_PROMPT } from "@slotbench/pictures";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { z } from "zod";
 import {
@@ -10,9 +9,15 @@ import {
 } from "./fake-picture-maker.ts";
 import {
   buildFramesPrompt,
+  BURST_NEGATIVE_PROMPT,
+  BURST_NO_OUTLINES_SENTENCE,
   stripOutlinesForBurst,
 } from "./picture-maker-prompt.ts";
-import type { PictureMakerStateResponse } from "./picture-maker.ts";
+import {
+  createPictureMakerService,
+  type PictureMakerStateResponse,
+} from "./picture-maker.ts";
+import { openSceneFolder } from "./scene-folder.ts";
 import { configuredPictureMaker } from "./settings.ts";
 import {
   ask,
@@ -184,12 +189,13 @@ describe("buildFramesPrompt word-for-word", () => {
       ok: true,
       subject: "A splash of warm honey",
       style: "Cartoon with dark outlines, bright even light, strong contrast.",
-      prompt:
-        "One sudden radial burst of A splash of warm honey, centered in the middle, whole, with clear room around it on all sides, expanding quickly from the center and fading out at the end, fixed camera, isolated on a plain uniform pure black background, no floor, no text. Style: Cartoon, bright even light, strong contrast.",
-      negativePrompt: DEFAULT_BURST_NEGATIVE_PROMPT,
+      prompt: `One sudden radial burst of A splash of warm honey, centered in the middle, whole, with clear room around it on all sides, expanding quickly from the center and fading out at the end, fixed camera, isolated on a plain uniform pure black background, no floor, no text. Style: Cartoon, bright even light, strong contrast. ${BURST_NO_OUTLINES_SENTENCE}`,
+      negativePrompt: BURST_NEGATIVE_PROMPT,
     });
     if (built.ok) {
-      expect(built.prompt.toLowerCase()).not.toContain("outline");
+      expect(
+        built.prompt.replace(BURST_NO_OUTLINES_SENTENCE, "").toLowerCase(),
+      ).not.toContain("outline");
     }
   });
 
@@ -684,5 +690,251 @@ describe("picture maker server state machine and fake host scenarios", () => {
     expect(state.run).toBeNull();
     expect(state.restarted).toBe(true);
     expect(fake.getStats().generationSubmissions.length).toBe(subsAfterStop);
+  });
+
+  it("Finding 2: reserves start, retry, and resume synchronously before awaiting /queue, and Stop works during initial queue probe", async () => {
+    const fake = await startFakePictureMaker({ delayMs: 5 });
+    onTestFinished(() => fake.close());
+    const { repository, gameFolder } = await makePocketLinesRepo();
+    const store = await openSceneFolder(repository, gameFolder);
+    const service = createPictureMakerService({
+      store,
+      origin: fake.origin,
+      ...FAST_MAKER_OPTIONS,
+    });
+    onTestFinished(() => {
+      service.dispose();
+    });
+
+    // 2a. Concurrent Promise.all of two starts while /queue is gated: only one succeeds, 4 total submissions.
+    fake.holdQueue();
+    const startP1 = service.start({
+      kind: "turn",
+      clipName: "coin 1",
+      subject: "A gold coin",
+      style: "Flat shapes.",
+    });
+    const startP2 = service.start({
+      kind: "turn",
+      clipName: "coin 2",
+      subject: "A silver coin",
+      style: "Flat shapes.",
+    });
+    await fake.waitForHeldQueue(1);
+    fake.releaseQueue();
+    const [r1, r2] = await Promise.all([startP1, startP2]);
+    expect([r1.ok, r2.ok]).toEqual([true, false]);
+    expect(!r2.ok ? r2.why : undefined).toBe("busy");
+    if (!r1.ok) return;
+    const runId = r1.run.runId;
+
+    // Wait for all 4 slots to settle.
+    for (let i = 0; i < 200; i += 1) {
+      const st = await service.getState(runId);
+      if (st.run?.status === "ready") break;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    expect(fake.getStats().generationSubmissions).toHaveLength(4);
+
+    // 2b. Concurrent Promise.all of two retries on slot 0 while /queue is gated: only one succeeds, +1 submission.
+    fake.holdQueue();
+    const retryP1 = service.retry(runId, 0);
+    const retryP2 = service.retry(runId, 0);
+    await fake.waitForHeldQueue(1);
+    fake.releaseQueue();
+    const [rt1, rt2] = await Promise.all([retryP1, retryP2]);
+    expect([rt1.ok, rt2.ok]).toEqual([true, false]);
+    expect(!rt2.ok ? rt2.why : undefined).toBe("busy");
+    for (let i = 0; i < 200; i += 1) {
+      const st = await service.getState(runId);
+      if (st.run?.status === "ready") break;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    expect(fake.getStats().generationSubmissions).toHaveLength(5);
+
+    // 2c. Stop works immediately during the initial /queue probe, leaving 0 new submissions.
+    service.discard(runId);
+    fake.resetStats();
+    fake.holdQueue();
+    const startP3 = service.start({
+      kind: "turn",
+      clipName: "stop early",
+      subject: "A gold coin",
+      style: "Flat shapes.",
+    });
+    await fake.waitForHeldQueue(1);
+    const stateDuringProbe = await service.getState();
+    expect(stateDuringProbe.run).not.toBeNull();
+    const earlyRunId = stateDuringProbe.run?.runId ?? "";
+    const stoppedEarly = service.stop(earlyRunId);
+    expect(stoppedEarly.ok).toBe(true);
+    fake.releaseQueue();
+    await startP3;
+    const afterEarlyStop = await service.getState(earlyRunId);
+    expect(afterEarlyStop.run?.status).toBe("stopped");
+    expect(fake.getStats().generationSubmissions).toHaveLength(0);
+
+    // 2d. Concurrent Promise.all of two resumes while /queue is gated: only one succeeds, 4 total submissions.
+    fake.holdQueue();
+    const resumeP1 = service.resume(earlyRunId);
+    const resumeP2 = service.resume(earlyRunId);
+    await fake.waitForHeldQueue(1);
+    fake.releaseQueue();
+    const [res1, res2] = await Promise.all([resumeP1, resumeP2]);
+    expect([res1.ok, res2.ok]).toEqual([true, false]);
+    expect(!res2.ok ? res2.why : undefined).toBe("busy");
+    for (let i = 0; i < 200; i += 1) {
+      const st = await service.getState(earlyRunId);
+      if (st.run?.status === "ready") break;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    expect(fake.getStats().generationSubmissions).toHaveLength(4);
+  }, 20_000);
+
+  it("Finding 8: away-mid resets slot to pending (never stuck working) and resume finishes all 4; queue is checked before each version", async () => {
+    const fake = await startFakePictureMaker({
+      delayMs: 5,
+      failMode: "away-mid",
+    });
+    onTestFinished(() => fake.close());
+    const { repository, gameFolder } = await makePocketLinesRepo();
+    const store = await openSceneFolder(repository, gameFolder);
+    const service = createPictureMakerService({
+      store,
+      origin: fake.origin,
+      ...FAST_MAKER_OPTIONS,
+    });
+    onTestFinished(() => {
+      service.dispose();
+    });
+
+    const started = await service.start({
+      kind: "burst",
+      clipName: "splash",
+      subject: "A splash of warm honey",
+      style: "Flat shapes.",
+    });
+    expect(started.ok).toBe(true);
+    if (!started.ok) return;
+    const runId = started.run.runId;
+
+    // Wait for away-mid stop.
+    let stoppedState = await service.getState(runId);
+    for (let i = 0; i < 200; i += 1) {
+      stoppedState = await service.getState(runId);
+      if (stoppedState.run?.status === "stopped") break;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    expect(stoppedState.run?.status).toBe("stopped");
+    expect(stoppedState.run?.versions.map((v) => v.status)).toEqual([
+      "ready",
+      "pending",
+      "pending",
+      "pending",
+    ]);
+
+    // Host comes back -> resume finishes all 4 slots (never leaves slot 1 stuck working).
+    fake.setFailMode("none");
+    // Also set queue busy right after submission 2 so version 3 MUST wait on the queue!
+    let sawWaitingBetweenVersions = false;
+    fake.onGenerationSubmit((count) => {
+      if (count === 2) {
+        fake.setQueueDepth(1);
+      }
+    });
+    const resumed = await service.resume(runId);
+    expect(resumed.ok).toBe(true);
+
+    for (let i = 0; i < 200; i += 1) {
+      const st = await service.getState(runId);
+      if (st.run?.status === "waiting-queue") {
+        sawWaitingBetweenVersions = true;
+        fake.setQueueDepth(0);
+      }
+      if (st.run?.status === "ready") break;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    expect(sawWaitingBetweenVersions).toBe(true);
+    const finalState = await service.getState(runId);
+    expect(finalState.run?.status).toBe("ready");
+    expect(finalState.run?.versions.map((v) => v.status)).toEqual([
+      "ready",
+      "ready",
+      "ready",
+      "ready",
+    ]);
+    expect(fake.getStats().generationSubmissions).toHaveLength(4);
+  });
+
+  it("Finding 12: enforces streaming byte cap and strict entry shape on /queue answers", async () => {
+    const fake = await startFakePictureMaker({ delayMs: 5 });
+    onTestFinished(() => fake.close());
+    const { repository, gameFolder } = await makePocketLinesRepo();
+    const store = await openSceneFolder(repository, gameFolder);
+    const service = createPictureMakerService({
+      store,
+      origin: fake.origin,
+      ...FAST_MAKER_OPTIONS,
+    });
+    onTestFinished(() => {
+      service.dispose();
+    });
+
+    // 1 MiB padded queue reply exceeds IMAGE_HOST_LIMITS.maxJsonBytes (512 KiB) -> refused as away.
+    const oversized = JSON.stringify({
+      queue_running: [],
+      queue_pending: [],
+      pad: "x".repeat(1024 * 1024),
+    });
+    fake.setRawQueueBody(oversized);
+    const stOversized = await service.getState();
+    expect(stOversized.hostState).toBe("away");
+
+    // Malformed queue_pending entry [null] -> refused as away (never busy).
+    fake.setRawQueueBody(
+      JSON.stringify({ queue_running: [], queue_pending: [null] }),
+    );
+    const stMalformed = await service.getState();
+    expect(stMalformed.hostState).toBe("away");
+  });
+
+  it("Finding 13: strips all burst outline forms, keeps light and color words, ends with fixed no-outlines sentence, names outlines in negative prompt, and preserves record style", () => {
+    // All four review wordings leave no outline clause behind.
+    for (const style of [
+      "heavy outlines",
+      "outlined in black",
+      "no outlines",
+      "bold outlines",
+    ]) {
+      expect(stripOutlinesForBurst(style), style).toBe("");
+      const built = buildFramesPrompt({
+        kind: "burst",
+        subject: "sparks",
+        style,
+      });
+      expect(built.ok).toBe(true);
+      if (!built.ok) continue;
+      // Record keeps person's own text.
+      expect(built.style).toBe(style);
+      // Prompt omits Style clause when nothing remains, and ends with fixed light-and-color sentence.
+      expect(built.prompt).not.toContain("Style:");
+      expect(
+        built.prompt.endsWith(
+          "Everything is made of light and color, without outlines.",
+        ),
+      ).toBe(true);
+      expect(built.negativePrompt?.toLowerCase()).toContain("outlines");
+    }
+
+    // Two wordings with light and color words around outline phrases keep light/color intact with no loose words.
+    const kept1 = stripOutlinesForBurst(
+      "Cartoon with heavy dark outlines, warm golden light, vibrant colors.",
+    );
+    expect(kept1).toBe("Cartoon, warm golden light, vibrant colors.");
+
+    const kept2 = stripOutlinesForBurst(
+      "Soft watercolor, outlined in thick black ink, bright rim light, rich amber colors.",
+    );
+    expect(kept2).toBe("Soft watercolor, bright rim light, rich amber colors.");
   });
 });
