@@ -51,6 +51,19 @@ describe("celebration check across all games", async () => {
     expect(problems).toEqual([]);
   });
 
+  it("sample-six with wins.style symbols celebrates only what is won", async () => {
+    const sample = await readGameFolder(join(gamesRoot, "sample-six"));
+    const symbolsSample = withGame(sample, (game) => {
+      const fe = game["frontend"] as {
+        children: {
+          winPresentation: { settings: Record<string, unknown> };
+        };
+      };
+      fe.children.winPresentation.settings["highlight.style"] = "symbols";
+    });
+    expect(await checkCelebration(symbolsSample)).toEqual([]);
+  });
+
   it("checks a newly added game folder without naming it anywhere", async () => {
     const temp = await mkdtemp(join(tmpdir(), "celebration-extra-"));
     try {

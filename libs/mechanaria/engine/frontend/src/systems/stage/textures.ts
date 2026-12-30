@@ -1,13 +1,27 @@
 import { coveragePicture, type Clip } from "@slotbench/scene";
 import type { Assets } from "mechanaria-engine-core/systems/frontend/assets";
+import {
+  symbolGlowDimensions,
+  symbolGlowPadRatio,
+} from "mechanaria-engine-core/systems/frontend/stage";
 import { BufferImageSource, ImageSource, Texture } from "pixi.js";
 import type { Scene, SceneElement, SceneImage } from "../../scene/index.ts";
 import { identity } from "../../scene/matrix.ts";
+
+export { symbolGlowDimensions, symbolGlowPadRatio };
 
 export interface CroppedMask {
   readonly texture: Texture;
   readonly offset: { readonly x: number; readonly y: number };
   readonly fullSize: { readonly width: number; readonly height: number };
+}
+
+export interface SymbolGlow {
+  readonly texture: Texture;
+  readonly coreWidth: number;
+  readonly coreHeight: number;
+  readonly padX: number;
+  readonly padY: number;
 }
 
 /**
@@ -53,6 +67,9 @@ export async function loadTextures(scenes: readonly Scene[], assets: Assets) {
     return entry;
   };
   const reelMasks = new Map<string, CroppedMask>();
+  const symbolGlows = new Map<string, SymbolGlow>();
+  const ownedGlows = new Set<SymbolGlow>();
+  const glowsByTexture = new Map<Texture, SymbolGlow>();
   let closed = false;
   const close = () => {
     if (closed) return;
@@ -65,6 +82,12 @@ export async function loadTextures(scenes: readonly Scene[], assets: Assets) {
       mask.texture.destroy(true);
     }
     reelMasks.clear();
+    for (const glow of ownedGlows) {
+      glow.texture.destroy(true);
+    }
+    ownedGlows.clear();
+    glowsByTexture.clear();
+    symbolGlows.clear();
   };
   const textures = new Map<string, Texture>();
   const emptyImages = new Set<string>();
@@ -193,12 +216,191 @@ export async function loadTextures(scenes: readonly Scene[], assets: Assets) {
     }
   };
 
+  /**
+   * Lazily builds pre-baked symbol glow textures for the given symbol image ids (only
+   * called when a game uses `symbols` win presentation). Destroys any newly built glow
+   * textures if a later symbol throws, and leaves `close()` owning every committed glow.
+   */
+  const prepareSymbolGlows = (
+    imageIds: Iterable<string>,
+  ): ReadonlyMap<string, SymbolGlow> => {
+    const result = new Map<string, SymbolGlow>();
+    if (closed) return result;
+    const newlyBuilt = new Map<Texture, SymbolGlow>();
+    const newlyMapped = new Map<string, SymbolGlow>();
+    try {
+      for (const id of imageIds) {
+        const existing = symbolGlows.get(id) ?? newlyMapped.get(id);
+        if (existing) {
+          result.set(id, existing);
+          continue;
+        }
+        const texture = textures.get(id);
+        if (!texture || texture.destroyed || emptyImages.has(id)) continue;
+        let glow = glowsByTexture.get(texture) ?? newlyBuilt.get(texture);
+        if (!glow) {
+          const built = buildSymbolGlow(texture.source.resource as ImageBitmap);
+          if (built) {
+            newlyBuilt.set(texture, built);
+            glow = built;
+          }
+        }
+        if (glow) {
+          newlyMapped.set(id, glow);
+          result.set(id, glow);
+        }
+      }
+    } catch (error) {
+      for (const glow of newlyBuilt.values()) {
+        glow.texture.destroy(true);
+      }
+      throw error;
+    }
+    for (const [texture, glow] of newlyBuilt) {
+      ownedGlows.add(glow);
+      glowsByTexture.set(texture, glow);
+    }
+    for (const [id, glow] of newlyMapped) {
+      symbolGlows.set(id, glow);
+    }
+    return result;
+  };
+
   return {
     textures,
     emptyImages: emptyImages as ReadonlySet<string>,
     reelMasks,
+    prepareSymbolGlows,
     close,
     decodeExtra,
+  };
+}
+
+/**
+ * Builds one pre-baked premultiplied additive halo texture (`A = 0`) from a decoded
+ * symbol bitmap so `symbols` win presentation draws soft glows in the normal sprite batch
+ * without creating canvases, shaders, or textures during a round.
+ */
+function buildSymbolGlow(bitmap: ImageBitmap): SymbolGlow | undefined {
+  if (
+    bitmap.width <= 0 ||
+    bitmap.height <= 0 ||
+    (typeof OffscreenCanvas === "undefined" && typeof document === "undefined")
+  ) {
+    return undefined;
+  }
+  const { coreWidth, coreHeight, padX, padY, width, height } =
+    symbolGlowDimensions(bitmap.width, bitmap.height);
+
+  const ctx =
+    typeof OffscreenCanvas !== "undefined"
+      ? new OffscreenCanvas(width, height).getContext("2d")
+      : (() => {
+          const canvas = document.createElement("canvas");
+          canvas.width = width;
+          canvas.height = height;
+          return canvas.getContext("2d");
+        })();
+  if (!ctx) return undefined;
+  ctx.clearRect(0, 0, width, height);
+  ctx.drawImage(bitmap, padX, padY, coreWidth, coreHeight);
+  const { data } = ctx.getImageData(0, 0, width, height);
+
+  const count = width * height;
+  const src = new Float32Array(count * 3);
+  for (let i = 0; i < count; i++) {
+    const a = data[i * 4 + 3]! / 255;
+    if (a <= 0) continue;
+    const r = data[i * 4]!;
+    const g = data[i * 4 + 1]!;
+    const b = data[i * 4 + 2]!;
+    // Blend symbol hue with warm sunlit gold so dark symbols also emit a clear soft halo.
+    const hr = Math.min(255, (r * 0.5 + 255 * 0.5) * 1.12 + 24);
+    const hg = Math.min(255, (g * 0.5 + 224 * 0.5) * 1.12 + 20);
+    const hb = Math.min(255, (b * 0.5 + 148 * 0.5) * 1.12 + 12);
+    src[i * 3] = hr * a;
+    src[i * 3 + 1] = hg * a;
+    src[i * 3 + 2] = hb * a;
+  }
+
+  const radius = Math.max(3, Math.min(padX, padY) - 2);
+  const sigma = Math.max(1.5, radius * 0.48);
+  const kernel = new Float32Array(radius * 2 + 1);
+  let kSum = 0;
+  for (let d = -radius; d <= radius; d++) {
+    const w = Math.exp(-(d * d) / (2 * sigma * sigma));
+    kernel[d + radius] = w;
+    kSum += w;
+  }
+  for (let i = 0; i < kernel.length; i++) kernel[i]! /= kSum;
+
+  const tmp = new Float32Array(count * 3);
+  for (let y = 0; y < height; y++) {
+    const row = y * width;
+    for (let x = 0; x < width; x++) {
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      for (let d = -radius; d <= radius; d++) {
+        const sx = Math.min(width - 1, Math.max(0, x + d));
+        const w = kernel[d + radius]!;
+        const idx = (row + sx) * 3;
+        r += src[idx]! * w;
+        g += src[idx + 1]! * w;
+        b += src[idx + 2]! * w;
+      }
+      const out = (row + x) * 3;
+      tmp[out] = r;
+      tmp[out + 1] = g;
+      tmp[out + 2] = b;
+    }
+  }
+
+  const rgba = new Uint8Array(count * 4);
+  const gain = 1.15;
+  for (let y = 0; y < height; y++) {
+    const edgeY = Math.min(1, y / 2, (height - 1 - y) / 2);
+    for (let x = 0; x < width; x++) {
+      const edgeX = Math.min(1, x / 2, (width - 1 - x) / 2);
+      const edge = Math.min(edgeX, edgeY);
+      if (edge <= 0) continue;
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      for (let d = -radius; d <= radius; d++) {
+        const sy = Math.min(height - 1, Math.max(0, y + d));
+        const w = kernel[d + radius]!;
+        const idx = (sy * width + x) * 3;
+        r += tmp[idx]! * w;
+        g += tmp[idx + 1]! * w;
+        b += tmp[idx + 2]! * w;
+      }
+      const out = (y * width + x) * 4;
+      const factor = gain * edge;
+      rgba[out] = Math.min(255, Math.round(r * factor));
+      rgba[out + 1] = Math.min(255, Math.round(g * factor));
+      rgba[out + 2] = Math.min(255, Math.round(b * factor));
+      // A = 0 with premultiplied-alpha blends additively under normal blend mode.
+      rgba[out + 3] = 0;
+    }
+  }
+
+  return {
+    texture: new Texture({
+      source: new BufferImageSource({
+        width,
+        height,
+        resource: rgba,
+        format: "rgba8unorm",
+        alphaMode: "premultiplied-alpha",
+        scaleMode: "linear",
+        autoGenerateMipmaps: false,
+      }),
+    }),
+    coreWidth,
+    coreHeight,
+    padX,
+    padY,
   };
 }
 

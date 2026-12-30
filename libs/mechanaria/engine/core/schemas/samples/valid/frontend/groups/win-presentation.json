@@ -135,7 +135,12 @@
         {
           "block": "call",
           "target": "counter",
-          "trigger": "reset"
+          "trigger": "reset",
+          "with": {
+            "soft": {
+              "value": true
+            }
+          }
         }
       ]
     },
@@ -149,7 +154,15 @@
         {
           "block": "call",
           "target": "highlight",
-          "trigger": "clear"
+          "trigger": "clear",
+          "with": {
+            "soft": {
+              "value": true
+            },
+            "maxMs": {
+              "value": 300
+            }
+          }
         }
       ]
     },

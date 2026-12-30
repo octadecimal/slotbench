@@ -38,8 +38,13 @@ import {
   createSharpnessController,
   type MaxSharpness,
 } from "./sharpness.ts";
-import { loadTextures } from "./textures.ts";
+import {
+  loadTextures,
+  symbolGlowDimensions,
+  symbolGlowPadRatio,
+} from "./textures.ts";
 
+export { symbolGlowDimensions, symbolGlowPadRatio };
 export type { CanvasCorners, MaxSharpness };
 
 export interface StageOptions {
@@ -145,8 +150,14 @@ async function openStage(
   }: StageOptions,
   taken: (() => void)[],
 ): Promise<Omit<PageStage, "stop">> {
-  const { textures, emptyImages, reelMasks, close, decodeExtra } =
-    await loadTextures(Object.values(scenes), assets);
+  const {
+    textures,
+    emptyImages,
+    reelMasks,
+    prepareSymbolGlows,
+    close,
+    decodeExtra,
+  } = await loadTextures(Object.values(scenes), assets);
   taken.push(close);
   if (used.has(canvas)) {
     throw new Error(
@@ -494,6 +505,7 @@ async function openStage(
             host,
             gpuHooks,
             emptyImages,
+            prepareSymbolGlows,
           ),
         },
       ] as const;
@@ -964,6 +976,7 @@ function warmWinProgramsOffscreen(
         dashOffset: 0,
         blend: "add",
         shadow: { color: "#ffd700", blur: 6 },
+        clip: { x: 14, y: 14, width: 36, height: 36 },
       },
       {
         shape: "rectangle",

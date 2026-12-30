@@ -46,7 +46,7 @@ export function jobController(
   db: ReturnType<typeof openDatabase>, artworkRoot: string | undefined,
   requireAccount: (tx: Snapshot, req: FastifyRequest) => { id: string }, local?: LocalDesign, trial?: Trial,
   defaultMaterialRouting = false, wholeGame = false, guidedConcepts = false, localConceptDefault?: Workflow,
-  localTighterEdge = false,
+  localTighterEdge = false, splitConcepts = false,
 ) {
   const store = artworkRoot && artworkStore(db, artworkRoot);
   const streams = new Set<() => void>();
@@ -103,6 +103,9 @@ export function jobController(
         if (action.kind === 'retry' || action.kind === 'resume') {
           const current = getJob(tx, project, id);
           const payload = current ? JobPayload.safeParse(current.payload).data : undefined;
+          if (payload?.kind === 'repairSplit' && !splitConcepts) {
+            throw new ForbiddenException('This app can’t repair a split.');
+          }
           if (payload?.kind === 'step') {
             if (!wholeGame) throw new WholeGameDisabled('wholeGame is disabled');
           } else if (payload?.kind === 'repairSplit' && payload.tighter) {

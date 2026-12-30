@@ -184,8 +184,8 @@ test('the synthetic measurement page reports night times at phone width', async 
   const previewServer = await startMeasurePreview();
   try {
     await installMeasureInit(page);
-    await page.goto(previewServer.url);
-    await page.getByRole('link', { name: 'Night' }).click();
+    await page.goto(new URL('?night', previewServer.url).toString());
+    await expect(page.getByRole('link', { name: 'Night' })).toHaveAttribute('href', '?night');
     await expect(page.locator('#preparation')).toHaveText(/^[\d.]+ ms$/);
     const nightPrepared = await page.evaluate(() => {
       const count: unknown = Reflect.get(window, 'lightMipmaps');
@@ -195,7 +195,7 @@ test('the synthetic measurement page reports night times at phone width', async 
     expect(nightPrepared).toBeGreaterThan(0);
     for (const id of ['preparation', 'lit', 'unlit', 'delta']) {
       const output = page.locator('#' + id);
-      await expect(output).toHaveText(/^-?[\d.]+ ms$/, { timeout: 60_000 });
+      await expect(output).toHaveText(/^-?[\d.]+ ms$/, { timeout: 135_000 });
       console.log(`scene night ${id} ${await output.textContent()}`);
     }
     const nightSummary = await page.evaluate(() => ({

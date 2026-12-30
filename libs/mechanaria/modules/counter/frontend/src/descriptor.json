@@ -64,6 +64,13 @@
     },
     "reset": {
       "about": "Shows nothing, until it counts or the model's amount changes.",
+      "with": {
+        "soft": {
+          "type": "boolean",
+          "optional": true,
+          "about": "When true, lets a finished win amount fade out softly instead of disappearing in one frame."
+        }
+      },
       "finishes": "wasReset"
     }
   },

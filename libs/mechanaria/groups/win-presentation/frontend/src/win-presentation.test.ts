@@ -1,5 +1,9 @@
 import { readFileSync } from "node:fs";
-import { mustPass } from "mechanaria-engine-core/contract";
+import {
+  createRunning,
+  defineModule,
+  mustPass,
+} from "mechanaria-engine-core/contract";
 import {
   checkGame,
   libraryGroupProblems,
@@ -9,7 +13,10 @@ import { engineFields } from "mechanaria-engine-core/engine";
 import { gameCheck } from "mechanaria-engine-core/game-check";
 import { buildGraph } from "mechanaria-engine-core/graph";
 import { checkMathFacts } from "mechanaria-engine-core/math";
-import { createStandInClock } from "mechanaria-engine-core/systems/clock";
+import {
+  clock as clockSystem,
+  createStandInClock,
+} from "mechanaria-engine-core/systems/clock";
 import { createStandInAudio } from "mechanaria-engine-core/systems/frontend/audio";
 import { createStandInStage } from "mechanaria-engine-core/systems/frontend/stage";
 import { createEngine } from "mechanaria-engine-core/walk";
@@ -596,4 +603,181 @@ it("preserves the grown amount size when jumping to an award-applied step", asyn
   engine.jumpTo(awardStep);
   expect(read("shown.win")).toBe("600");
   expect(scale()).toBeGreaterThan(1.05);
+});
+
+it("fades a finished win's marks and amount within 300 ms when a new spin starts while leaving", async () => {
+  const spinTimer = defineModule(
+    {
+      name: "test-spin-timer",
+      version: "0.1.0",
+      title: "Spin timer",
+      about: "Waits for a spin.",
+      triggers: { wait: { finishes: "waited" } },
+      events: { waited: {} },
+    },
+    (context, descriptor) => {
+      const timer = context.system(clockSystem);
+      return createRunning(descriptor, () => ({
+        triggers: {
+          wait: () =>
+            new Promise<void>((resolve) => {
+              timer.after(500, resolve);
+            }),
+        },
+      }));
+    },
+  );
+  // Add a spin-started delay so the second round stays presenting during the 300 ms fade.
+  const delayedGame = mustPass(
+    "The delayed game",
+    checkGame({
+      ...game,
+      frontend: {
+        ...game.frontend,
+        children: {
+          ...game.frontend.children,
+          spinWait: {
+            library: spinTimer.descriptor.name,
+            version: spinTimer.descriptor.version,
+          },
+        },
+        orchestrations: {
+          ...game.frontend.orchestrations,
+          spinStarted: {
+            title: "spin",
+            on: { round: "spin-started" },
+            do: [{ block: "call", target: "spinWait", trigger: "wait" }],
+          },
+        },
+      },
+    }),
+  );
+  const clock = createStandInClock();
+  const stage = createStandInStage(clock.system, {
+    [table]: {
+      elements: {
+        outlines: box,
+        "reel-area": box,
+        cells: box,
+        readout: box,
+        amount: box,
+      },
+      reels: { element: "reel-area", opening: box, columns: 5, rows: 3 },
+    },
+  });
+  const audio = createStandInAudio(clock.system, delayedGame.sounds);
+  const reported: unknown[] = [];
+  const graph = mustPass(
+    "The graph",
+    buildGraph({
+      game: delayedGame,
+      side: "frontend",
+      libraries: [...libraries, spinTimer],
+      systems: [clock, stage, audio],
+      engineFields,
+      scenes,
+      report: (f) => reported.push(f),
+    }),
+  );
+  const engine = createEngine({
+    graph,
+    clock: clock.system,
+    report: (f) => reported.push(f),
+  });
+  engine.start({
+    balance: "5000",
+    currency: "USD",
+    language: "en",
+    rules: {
+      betLevels: ["200"],
+      minimumSpinMs: 0,
+      autoplay: false,
+      turbo: false,
+    },
+  });
+  const read = (field: string) => graph.model.reader.read(field);
+  const step = async (ms: number) => {
+    for (let passed = 0; passed < ms; passed += 16) {
+      await new Promise((r) => setImmediate(r));
+      clock.advance(16);
+    }
+    await new Promise((r) => setImmediate(r));
+  };
+  const presentRound = (recorded: RecordedRound) =>
+    engine.present({
+      outcome: "settled",
+      requestId: "req",
+      bet: "200",
+      balance: "5000",
+      round: recorded,
+    });
+
+  // Finish a winning round completely so soft leave (700 ms) starts.
+  presentRound(rounds.win);
+  for (let i = 0; i < 200 && read("lifecycle") !== "idle"; i++) {
+    await step(16);
+  }
+  expect(read("lifecycle")).toBe("idle");
+
+  // Wait 96 ms into the 700 ms leave, then start a new (losing) spin.
+  await step(96);
+  const readLevels = () => {
+    const outlines = stage.attached(stage.system.element(at("outlines")))[0];
+    const amount = stage.attached(stage.system.element(at("amount")))[0];
+    const boxOpacity =
+      outlines && "shapes" in outlines
+        ? Math.max(0, ...outlines.shapes.map((s) => s.opacity ?? 1))
+        : 0;
+    const amountText = amount && "text" in amount ? amount.text : "";
+    const amountOpacity =
+      amount && "text" in amount
+        ? amount.text === ""
+          ? 0
+          : (amount.opacity ?? 1)
+        : 0;
+    return { boxOpacity, amountText, amountOpacity };
+  };
+
+  const beforeSpin = readLevels();
+  expect(beforeSpin.boxOpacity).toBeGreaterThan(0.5);
+  expect(beforeSpin.amountText).toBe("$6.00");
+  expect(beforeSpin.amountOpacity).toBe(1);
+
+  presentRound(rounds.loss);
+  await new Promise((r) => setImmediate(r));
+  const atSpinStart = readLevels();
+  // Neither boxes nor amount vanish in one frame.
+  expect(atSpinStart.boxOpacity).toBeCloseTo(beforeSpin.boxOpacity, 4);
+  expect(atSpinStart.amountText).toBe("$6.00");
+  expect(atSpinStart.amountOpacity).toBe(1);
+
+  let prev = atSpinStart;
+  for (let t = 16; t <= 320; t += 16) {
+    await step(16);
+    const now = readLevels();
+    expect(now.boxOpacity).toBeLessThanOrEqual(prev.boxOpacity + 1e-6);
+    expect(now.amountOpacity).toBeLessThanOrEqual(prev.amountOpacity + 1e-6);
+    expect(prev.boxOpacity - now.boxOpacity).toBeLessThanOrEqual(
+      beforeSpin.boxOpacity / 6 + 1e-4,
+    );
+    expect(prev.amountOpacity - now.amountOpacity).toBeLessThanOrEqual(
+      1 / 6 + 1e-4,
+    );
+    prev = now;
+  }
+  expect(prev.boxOpacity).toBe(0);
+  expect(prev.amountOpacity).toBe(0);
+  expect(prev.amountText).toBe("");
+
+  // Let the losing spin finish cleanly.
+  for (let i = 0; i < 100 && read("lifecycle") !== "idle"; i++) {
+    await step(16);
+  }
+  expect(read("lifecycle")).toBe("idle");
+  expect(readLevels()).toEqual({
+    boxOpacity: 0,
+    amountText: "",
+    amountOpacity: 0,
+  });
+  expect(reported).toEqual([]);
 });

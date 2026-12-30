@@ -64,7 +64,7 @@ export function fillResolver(db: Database, root: string): JobLayerResolver {
 
 /**
  * Corrects the edge of a finished split's layer from the artist's marks, which needs no image model, or fills a
- * hidden area of it. `allowed` is the worker's split grant for a fill.
+ * hidden area of it. `allowed` is the worker's split grant for repairing a split.
  */
 export function repairHandler(db: Database, root: string, allowed: boolean, localTighterEdge = false): Handler {
   const store = artworkStore(db, root);
@@ -183,13 +183,15 @@ export function repairHandler(db: Database, root: string, allowed: boolean, loca
   return {
     input(job) {
       const asked = RepairSplit.parse(job.payload);
+      if (!allowed) {
+        return { local: () => Promise.resolve({ kind: 'blocked', message: 'Splitting a concept isn’t enabled on this worker.' }) };
+      }
       if ('tighter' in asked && asked.tighter) {
         return localTighterEdge
           ? { local: () => tighterEdge(job) }
           : { local: () => Promise.resolve({ kind: 'blocked', message: 'Trying a tighter edge isn’t enabled on this worker.' }) };
       }
       if (!asked.fill) return { local: () => repair(job) };
-      if (!allowed) return { local: () => Promise.resolve({ kind: 'blocked', message: 'Local fill of a split isn’t enabled on this worker.' }) };
       const step = FillStep.safeParse(job.checkpoint);
       return step.success ? { ...step.data, seed: layerSeed(job, 'split-fill') } : { local: () => startFill(job) };
     },

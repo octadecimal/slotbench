@@ -17,6 +17,29 @@ export function roundedRectPerimeter(
   return 2 * (straightW + straightH) + 2 * Math.PI * r;
 }
 
+/** Maximum core dimension (px) for pre-baked symbol glow textures. */
+export const symbolGlowMaxCore = 64;
+
+/** Fractional padding on each side of a pre-baked symbol glow texture. */
+export const symbolGlowPadRatio = 0.16;
+
+/** Pixel dimensions of a pre-baked symbol glow texture for a symbol of `width` × `height`. */
+export function symbolGlowDimensions(width: number, height: number) {
+  const scale = Math.min(1, symbolGlowMaxCore / Math.max(1, width, height));
+  const coreWidth = Math.max(1, Math.round(width * scale));
+  const coreHeight = Math.max(1, Math.round(height * scale));
+  const padX = Math.max(4, Math.round(coreWidth * symbolGlowPadRatio));
+  const padY = Math.max(4, Math.round(coreHeight * symbolGlowPadRatio));
+  return {
+    coreWidth,
+    coreHeight,
+    padX,
+    padY,
+    width: coreWidth + padX * 2,
+    height: coreHeight + padY * 2,
+  };
+}
+
 /** A rectangle, in scene pixels. */
 export interface Box {
   readonly x: number;
@@ -34,6 +57,32 @@ export interface Pose {
   /** 1 is as at rest, and 0 cannot be seen. */
   readonly opacity: number;
   readonly visible: boolean;
+}
+
+/** One winning symbol shown above the reel-opening dark sheet in `symbols` win style. */
+export interface SymbolWinCell {
+  readonly reel: number;
+  readonly row: number;
+  /** Brightness multiplier `0..1` for the symbol above the sheet (`1` = full brightness). */
+  readonly brightness: number;
+  /** Opacity `0..1` for the soft pre-baked glow behind this symbol. */
+  readonly glowOpacity: number;
+  /** Scale factor around this cell's center (`1` when still or with reduced motion). */
+  readonly scale?: number;
+  /** Symbol id captured when leaving across a new spin so it travels with its strip. */
+  readonly symbol?: string;
+}
+
+/** Reel-opening symbol-win presentation state (dark sheet, promoted winners, and non-winner scale). */
+export interface SymbolWinState {
+  /** Dark sheet opacity `0..1` over the reel opening, behind winning symbols and the reel frame. */
+  readonly sheetOpacity: number;
+  /** Scale factor around each non-winning symbol's cell center (`1` when still or with reduced motion). */
+  readonly nonWinnerScale: number;
+  /** Winning cells standing above the dark sheet. */
+  readonly winners: readonly SymbolWinCell[];
+  /** When true, winners track reel strip travel during a new spin until the sheet fades out. */
+  readonly trackRoll?: boolean;
 }
 
 /**
@@ -55,9 +104,13 @@ export interface StagePart {
   fade(opacity: number): void;
   /** Overrides the layout's visibility, through turns and snaps, until a trigger does. */
   show(visible: boolean): void;
+  /** Sets or clears symbol-win presentation inside a reel area (dark sheet + promoted winners). */
+  setSymbolWin?(state: SymbolWinState | undefined): void;
+  /** Prebuilds and uploads symbol glow textures for `symbols` win presentation. */
+  prepareSymbolGlows?(): void;
   /** In front of its art and of what was attached before. */
   attachText(look: TextLook): TextNode;
-  attachDrawing(): DrawingNode;
+  attachDrawing(slot?: CellSlotRef): DrawingNode;
   attachSymbol(
     center: { readonly x: number; readonly y: number },
     row?: number,
@@ -130,6 +183,12 @@ export interface ReelGrid {
   readonly stripPadding?: { readonly above: number; readonly below: number };
 }
 
+/** Identifies one strip slot on a reel so fallback drawing and text can scale and lift with their cell. */
+export interface CellSlotRef {
+  readonly row: number;
+  readonly center: { readonly x: number; readonly y: number };
+}
+
 export interface TextLook {
   /** The height of the letters, in scene pixels. Text that does not fit is smaller. */
   readonly size: number;
@@ -140,6 +199,8 @@ export interface TextLook {
   readonly within?: Box | ((rest: Box) => Box);
   /** When true, builds digits and currency affixes once onto an atlas so count-up steps upload nothing. */
   readonly digits?: boolean;
+  /** Optional strip slot on a reel so pictureless symbol labels scale and promote with their cell. */
+  readonly slot?: CellSlotRef;
 }
 
 export interface TextRoom {
@@ -152,6 +213,8 @@ export interface TextRoom {
 export interface TextNode {
   write(text: string): void;
   scale(factor: number): void;
+  /** Fades the text without affecting the rest of its element. 1 is full, 0 is hidden. */
+  fade?(opacity: number): void;
   /** Largest scale factor that keeps `words` inside its box and optional surrounding room. */
   maxScale(words: string, room?: number | TextRoom): number;
   /** Prebuilds and uploads ready digit/affix textures for a formatted sample string. */

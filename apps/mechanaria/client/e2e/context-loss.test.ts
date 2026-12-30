@@ -40,6 +40,7 @@ let serverPort: string;
 let server: ReturnType<typeof createServer> | undefined;
 let s6Folder: string;
 let s6CornersFolder: string;
+let s6SymbolsFolder: string;
 let plFolder: string;
 let s6Sounds: Readonly<Record<string, { readonly seconds: number }>>;
 const devServers = new Map<string, ViteDevServer>();
@@ -588,6 +589,24 @@ test.describe("graphics context loss recovery", () => {
       "corners";
     await writeFile(gameJsonPath, JSON.stringify(gameDoc));
 
+    // Third Sample Six copy configured with `symbols` win style.
+    const symbolsParent = join(workerTemp, "symbols-parent");
+    await mkdir(symbolsParent);
+    s6SymbolsFolder = await copyGame(symbolsParent, "sample-six");
+    await writeFile(
+      join(s6SymbolsFolder, "math/rounds/r265.json"),
+      JSON.stringify(checked265.value),
+    );
+    const symGamePath = join(s6SymbolsFolder, "game.json");
+    const symGameDoc = JSON.parse(await readFile(symGamePath, "utf8")) as {
+      frontend: {
+        children: { winPresentation: { settings: Record<string, unknown> } };
+      };
+    };
+    symGameDoc.frontend.children.winPresentation.settings["highlight.style"] =
+      "symbols";
+    await writeFile(symGamePath, JSON.stringify(symGameDoc));
+
     plFolder = await copyGame(workerTemp, "pocket-lines");
     const s6Manifest = JSON.parse(
       await readFile(join(s6Folder, "assets/manifest.json"), "utf8"),
@@ -1115,6 +1134,63 @@ test.describe("graphics context loss recovery", () => {
       }
     });
   }
+
+  test("Sample Six symbols style: glowing winners, dark sheet, and early-spin fade recover identically in landscape and portrait", async ({
+    page,
+  }) => {
+    const watcher = watchContextLossErrors(page);
+    try {
+      await startGameServer(s6SymbolsFolder, "r265,loss,r265,line-win");
+      const url = await clientUrl(s6SymbolsFolder, "s6-symbols");
+      await openHeldGame(page, url, compactLand);
+
+      // 1. Landscape settled symbols win (dark sheet + pre-baked symbol glows + promoted winners).
+      await verifyContextLossAt(page, {
+        name: "symbols landscape big win",
+        reach: async (p) => {
+          await startRound(p);
+          await p.clock.runFor(2100);
+        },
+      });
+      await finishHeldRound(page);
+
+      // 2. Early-spin leaving fade (100 ms into leaving, then 112 ms into new spin).
+      await verifyContextLossAt(page, {
+        name: "symbols landscape early-spin fade",
+        reach: async (p) => {
+          await p.clock.runFor(96);
+          await startRound(p);
+          await p.clock.runFor(112);
+        },
+      });
+      await finishHeldRound(page);
+
+      // 3. Portrait settled symbols win.
+      await page.setViewportSize(compactPort);
+      await page.clock.runFor(64);
+      await verifyContextLossAt(page, {
+        name: "symbols portrait big win",
+        reach: async (p) => {
+          await startRound(p);
+          await p.clock.runFor(2100);
+        },
+      });
+      await finishHeldRound(page);
+
+      // 4. Quiet return <= bet in symbols style (plain box only, zero sheet/glow).
+      await verifyContextLossAt(page, {
+        name: "symbols portrait quiet return",
+        reach: async (p) => {
+          await startRound(p);
+          await p.clock.runFor(1300);
+        },
+      });
+      await finishHeldRound(page);
+      expect(watcher.problems).toEqual([]);
+    } finally {
+      watcher.stop();
+    }
+  });
 
   test("two consecutive losses and a turn between loss and restore keep the round and next spin intact", async ({
     page,

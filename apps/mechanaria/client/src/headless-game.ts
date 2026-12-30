@@ -34,6 +34,38 @@ function elementVisibleAtRest(
   return undefined;
 }
 
+function collectParts(
+  elements: Scene["elements"],
+): Record<string, Record<string, string>> {
+  const parts: Record<string, Record<string, string>> = {};
+  const walk = (list: Scene["elements"]) => {
+    for (const el of list) {
+      if (el.children.length > 0) {
+        const map: Record<string, string> = {};
+        let level: readonly Scene["elements"][number][] = el.children;
+        while (level.length > 0) {
+          const byName = new Map<string, string[]>();
+          for (const child of level) {
+            const ids = byName.get(child.name) ?? [];
+            ids.push(child.id);
+            byName.set(child.name, ids);
+          }
+          for (const [name, ids] of byName) {
+            if (!(name in map) && ids.length === 1) {
+              map[name] = ids[0]!;
+            }
+          }
+          level = level.flatMap((child) => child.children);
+        }
+        if (Object.keys(map).length > 0) parts[el.id] = map;
+        walk(el.children);
+      }
+    }
+  };
+  walk(elements);
+  return parts;
+}
+
 export interface HeadlessGameOptions {
   readonly game: Game;
   readonly scenes: Readonly<Record<string, Scene>>;
@@ -88,6 +120,7 @@ export function openHeadlessGame({
               rows,
               symbols: [...scene.symbols.keys()],
             },
+            parts: collectParts(scene.elements),
             ...(scene.looks && { looks: [...scene.looks.keys()] }),
             ...(scene.clips && { clips: scene.clips }),
           },

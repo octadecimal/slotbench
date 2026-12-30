@@ -285,6 +285,8 @@ export class BoxLayer {
     let zOrderDirty = false;
 
     const usedStampKeys = new Set<string>();
+    const usedLightKeys = new Set<string>();
+    const usedSheenKeys = new Set<string>();
     const simpleShapes: Shape[] = [];
     let normalOrder = 0;
     let additiveOrder = 0;
@@ -381,7 +383,13 @@ export class BoxLayer {
         shape.shadow &&
         typeof shape.line === "string"
       ) {
-        if (this.#drawLightMesh(shape, additiveZBase + ++additiveOrder)) {
+        if (
+          this.#drawLightMesh(
+            shape,
+            additiveZBase + ++additiveOrder,
+            usedLightKeys,
+          )
+        ) {
           zOrderDirty = true;
         }
         continue;
@@ -392,7 +400,13 @@ export class BoxLayer {
         typeof shape.fill === "object" &&
         shape.fill.kind === "linear"
       ) {
-        if (this.#drawSheenMesh(shape, additiveZBase + ++additiveOrder)) {
+        if (
+          this.#drawSheenMesh(
+            shape,
+            additiveZBase + ++additiveOrder,
+            usedSheenKeys,
+          )
+        ) {
           zOrderDirty = true;
         }
       }
@@ -495,6 +509,47 @@ export class BoxLayer {
         }
       }
     }
+
+    this.#evictMeshTextures(
+      this.#lightTextures,
+      8,
+      usedLightKeys,
+      this.#lightMeshes,
+    );
+    this.#evictMeshTextures(
+      this.#sheenTextures,
+      8,
+      usedSheenKeys,
+      this.#sheenMeshes,
+    );
+  }
+
+  #evictMeshTextures(
+    cache: Map<string, Texture>,
+    maxSize: number,
+    usedKeys: ReadonlySet<string>,
+    meshes: Pool<Mesh>,
+  ): void {
+    if (cache.size <= maxSize) return;
+    const inUse = new Set<Texture>();
+    for (const m of meshes.items) {
+      if (m.visible) inUse.add(m.texture);
+    }
+    const evicted: Texture[] = [];
+    for (const [key, texture] of cache) {
+      if (cache.size <= maxSize) break;
+      if (usedKeys.has(key) || inUse.has(texture)) continue;
+      evicted.push(texture);
+      cache.delete(key);
+    }
+    if (evicted.length === 0) return;
+    const evictedSet = new Set(evicted);
+    for (const m of meshes.items) {
+      if (evictedSet.has(m.texture)) m.texture = Texture.EMPTY;
+    }
+    for (const texture of evicted) {
+      texture.destroy(true);
+    }
   }
 
   /**
@@ -505,6 +560,8 @@ export class BoxLayer {
   prepare(shapes: readonly Shape[]): readonly Texture[] {
     if (this.#destroyed) return [];
     const prepared = new Set<Texture>();
+    const preparedLightKeys = new Set<string>();
+    const preparedSheenKeys = new Set<string>();
     for (const rawShape of shapes) {
       const shape = isSimpleShape(rawShape)
         ? (asSimpleStamp(rawShape as SimpleStampInput) ?? rawShape)
@@ -540,7 +597,7 @@ export class BoxLayer {
         shape.shadow &&
         typeof shape.line === "string"
       ) {
-        const tex = this.#getLightTexture(shape);
+        const tex = this.#getLightTexture(shape, preparedLightKeys);
         if (tex) prepared.add(tex);
         if (shape.width > 0 && shape.height > 0) {
           const r = Math.min(
@@ -548,11 +605,14 @@ export class BoxLayer {
             shape.width / 2,
             shape.height / 2,
           );
-          const halfStrip = Math.max(
-            0.5,
-            (shape.lineWidth ?? 1) * 0.5 + shape.shadow.blur * 1.25,
+          const { halfIn, halfOut } = lightHalfStrips(shape);
+          this.#getLightStripBase(
+            shape.width,
+            shape.height,
+            r,
+            halfIn,
+            halfOut,
           );
-          this.#getLightStripBase(shape.width, shape.height, r, halfStrip);
         }
         continue;
       }
@@ -562,10 +622,22 @@ export class BoxLayer {
         typeof shape.fill === "object" &&
         shape.fill.kind === "linear"
       ) {
-        const tex = this.#getSheenTexture(shape.fill.stops);
+        const tex = this.#getSheenTexture(shape.fill.stops, preparedSheenKeys);
         if (tex) prepared.add(tex);
       }
     }
+    this.#evictMeshTextures(
+      this.#lightTextures,
+      8,
+      preparedLightKeys,
+      this.#lightMeshes,
+    );
+    this.#evictMeshTextures(
+      this.#sheenTextures,
+      8,
+      preparedSheenKeys,
+      this.#sheenMeshes,
+    );
     return [...prepared];
   }
 
@@ -742,6 +814,18 @@ export class BoxLayer {
       : canvas.getContext("2d");
     if (!ctx) return undefined;
     ctx.save();
+    if (
+      !isGlow &&
+      width > 2 &&
+      height > 2 &&
+      typeof ctx.rect === "function" &&
+      typeof ctx.clip === "function"
+    ) {
+      // Keep a 1-canvas-px transparent guard border so shadows never spill outside stamp.bounds.
+      ctx.beginPath();
+      ctx.rect(1, 1, width - 2, height - 2);
+      ctx.clip();
+    }
     ctx.scale(res, res);
     ctx.translate(-stamp.bounds.x, -stamp.bounds.y);
     for (const child of stamp.shapes) {
@@ -804,17 +888,19 @@ export class BoxLayer {
     w: number,
     h: number,
     r: number,
-    halfStrip: number,
+    halfIn: number,
+    halfOut: number,
   ): RingSamples {
     const aspect = h / w;
     const rNorm = r / w;
-    const halfNorm = halfStrip / w;
+    const halfInNorm = halfIn / w;
+    const halfOutNorm = halfOut / w;
     // Normalize by width so uniform box arrival/leave scaling hits the prebuilt ring cache.
-    const stripKey = `${aspect.toFixed(6)}:${rNorm.toFixed(6)}:${halfNorm.toFixed(6)}`;
+    const stripKey = `${aspect.toFixed(6)}:${rNorm.toFixed(6)}:${halfInNorm.toFixed(6)}:${halfOutNorm.toFixed(6)}`;
     let base = this.#lightStripBases.get(stripKey);
     if (!base) {
       if (this.#lightStripBases.size >= 16) this.#lightStripBases.clear();
-      base = buildRingSamples(1, aspect, rNorm, halfNorm, halfNorm);
+      base = buildRingSamples(1, aspect, rNorm, halfInNorm, halfOutNorm);
       this.#lightStripBases.set(stripKey, base);
     }
     return base;
@@ -1288,6 +1374,7 @@ export class BoxLayer {
 
   #getLightTexture(
     shape: Extract<Shape, { shape: "rectangle" }>,
+    usedLightKeys?: Set<string>,
   ): Texture | undefined {
     const w = shape.width;
     const h = shape.height;
@@ -1304,34 +1391,40 @@ export class BoxLayer {
     }
     const coreW = shape.lineWidth ?? 1;
     const blur = shape.shadow.blur;
-    const halfStrip = Math.max(0.5, coreW * 0.5 + blur * 1.25);
+    const { rawHalfIn, rawHalfOut } = lightHalfStrips(shape);
+    if (rawHalfIn <= 0) return undefined;
     const endPad = blur * 0.9;
     const totalLen = Math.min(per, onLen + 2 * endPad);
-    const coreRatio = coreW / halfStrip;
-    const blurRatio = blur / halfStrip;
-    const dashRatio = onLen / halfStrip;
-    const totalRatioOfHalf = totalLen / halfStrip;
-    const texKey = `${shape.line}:${shape.shadow.color}:${coreRatio.toFixed(3)}:${blurRatio.toFixed(3)}:${dashRatio.toFixed(2)}:${totalRatioOfHalf.toFixed(2)}`;
+    const coreRatio = coreW / rawHalfIn;
+    const blurRatio = blur / rawHalfIn;
+    const outRatio = rawHalfOut / rawHalfIn;
+    const dashRatio = onLen / rawHalfIn;
+    const totalRatioOfHalf = totalLen / rawHalfIn;
+    const texKey = `${shape.line}:${shape.shadow.color}:${coreRatio.toFixed(3)}:${blurRatio.toFixed(3)}:${outRatio.toFixed(3)}:${dashRatio.toFixed(2)}:${totalRatioOfHalf.toFixed(2)}`;
+    usedLightKeys?.add(texKey);
     let texture = this.#lightTextures.get(texKey);
-    if (!texture) {
-      if (this.#lightTextures.size >= 8) {
-        for (const t of this.#lightTextures.values()) t.destroy(true);
-        this.#lightTextures.clear();
-      }
-      texture = buildLightTexture(
-        shape.line,
-        shape.shadow.color,
-        coreRatio,
-        blurRatio,
-        dashRatio,
-        totalRatioOfHalf,
-      );
+    if (texture) {
+      this.#lightTextures.delete(texKey);
       this.#lightTextures.set(texKey, texture);
+      return texture;
     }
+    texture = buildLightTexture(
+      shape.line,
+      shape.shadow.color,
+      coreRatio,
+      blurRatio,
+      outRatio,
+      dashRatio,
+      totalRatioOfHalf,
+    );
+    this.#lightTextures.set(texKey, texture);
     return texture;
   }
 
-  #getSheenTexture(stops: readonly ColorStop[]): Texture | undefined {
+  #getSheenTexture(
+    stops: readonly ColorStop[],
+    usedSheenKeys?: Set<string>,
+  ): Texture | undefined {
     const peakAlpha = stops.reduce(
       (max, s) => Math.max(max, s.opacity ?? 1),
       0,
@@ -1343,23 +1436,24 @@ export class BoxLayer {
           `${s.offset.toFixed(3)}:${s.color}:${((s.opacity ?? 1) / peakAlpha).toFixed(3)}`,
       )
       .join("|");
+    usedSheenKeys?.add(texKey);
     let texture = this.#sheenTextures.get(texKey);
-    if (!texture) {
-      if (this.#sheenTextures.size >= 8) {
-        for (const t of this.#sheenTextures.values()) t.destroy(true);
-        this.#sheenTextures.clear();
-      }
-      texture = buildSheenTexture(stops, peakAlpha);
+    if (texture) {
+      this.#sheenTextures.delete(texKey);
       this.#sheenTextures.set(texKey, texture);
+      return texture;
     }
+    texture = buildSheenTexture(stops, peakAlpha);
+    this.#sheenTextures.set(texKey, texture);
     return texture;
   }
 
   #drawLightMesh(
     shape: Extract<Shape, { shape: "rectangle" }>,
     wantedZ: number,
+    usedLightKeys?: Set<string>,
   ): boolean {
-    const texture = this.#getLightTexture(shape);
+    const texture = this.#getLightTexture(shape, usedLightKeys);
     if (!texture) return false;
     const w = shape.width;
     const h = shape.height;
@@ -1367,14 +1461,13 @@ export class BoxLayer {
     const r = Math.min(shape.corner ?? 0, w / 2, h / 2);
     const per = roundedRectPerimeter(w, h, r);
     const onLen = shape.dash?.[0] ?? 0;
-    const coreW = shape.lineWidth ?? 1;
     const blur = shape.shadow!.blur;
-    const halfStrip = Math.max(0.5, coreW * 0.5 + blur * 1.25);
+    const { halfIn, halfOut } = lightHalfStrips(shape);
     const endPad = blur * 0.9;
     const totalLen = Math.min(per, onLen + 2 * endPad);
     const totalRatio = totalLen / per;
     const padBefore = (totalLen - onLen) * 0.5;
-    const base = this.#getLightStripBase(w, h, r, halfStrip);
+    const base = this.#getLightStripBase(w, h, r, halfIn, halfOut);
 
     const span = Math.min(
       ringSegments,
@@ -1470,6 +1563,7 @@ export class BoxLayer {
   #drawSheenMesh(
     shape: Extract<Shape, { shape: "rectangle" }>,
     wantedZ: number,
+    usedSheenKeys?: Set<string>,
   ): boolean {
     const fill = shape.fill;
     if (typeof fill !== "object" || fill.kind !== "linear") return false;
@@ -1508,7 +1602,7 @@ export class BoxLayer {
       return false;
     }
 
-    const texture = this.#getSheenTexture(fill.stops);
+    const texture = this.#getSheenTexture(fill.stops, usedSheenKeys);
     if (!texture) return false;
 
     let added = false;
@@ -1829,11 +1923,41 @@ function erf(x: number): number {
   return sign * y;
 }
 
+function lightHalfStrips(shape: Extract<Shape, { shape: "rectangle" }>): {
+  readonly rawHalfIn: number;
+  readonly rawHalfOut: number;
+  readonly halfIn: number;
+  readonly halfOut: number;
+} {
+  const coreW = shape.lineWidth ?? 1;
+  const blur = shape.shadow?.blur ?? 0;
+  const rawHalfIn = coreW * 0.5 + blur * 1.25;
+  const halfIn = Math.max(0.5, rawHalfIn);
+  if (!shape.clip) {
+    return {
+      rawHalfIn,
+      rawHalfOut: rawHalfIn,
+      halfIn,
+      halfOut: halfIn,
+    };
+  }
+  const avail = Math.min(
+    shape.x - shape.clip.x,
+    shape.clip.x + shape.clip.width - (shape.x + shape.width),
+    shape.y - shape.clip.y,
+    shape.clip.y + shape.clip.height - (shape.y + shape.height),
+  );
+  const rawHalfOut = Math.max(coreW * 0.5, Math.min(rawHalfIn, avail));
+  const halfOut = Math.max(coreW * 0.5, Math.min(halfIn, avail));
+  return { rawHalfIn, rawHalfOut, halfIn, halfOut };
+}
+
 function buildLightTexture(
   lineColor: string,
   shadowColor: string,
   coreRatio: number,
   blurRatio: number,
+  outRatio: number,
   dashRatio: number,
   totalRatioOfHalf: number,
 ): Texture {
@@ -1855,17 +1979,20 @@ function buildLightTexture(
 
   for (let y = 0; y < height; y++) {
     const v = (y + 0.5) / height;
-    const d = (v - 0.5) * 2;
+    const d = v < 0.5 ? (v - 0.5) * 2 : (v - 0.5) * 2 * outRatio;
+    const outerFade =
+      outRatio < 0.999 ? smoothstep01((height - 1 - y) / (height * 0.22)) : 1;
     const across =
       0.5 *
       (erf((d + coreHalf) * invSqrt2Sigma) -
-        erf((d - coreHalf) * invSqrt2Sigma));
+        erf((d - coreHalf) * invSqrt2Sigma)) *
+      outerFade;
     for (let x = 0; x < width; x++) {
       const u = x / (width - 1);
       const s = u * totalRatioOfHalf - pad;
       const ds = s < 0 ? -s : s > dashRatio ? s - dashRatio : 0;
       const dist = Math.hypot(ds, d);
-      const core = smoothstep01((coreHalf + aa - dist) / (2 * aa));
+      const core = smoothstep01((coreHalf + aa - dist) / (2 * aa)) * outerFade;
       const along =
         0.5 * (erf(s * invSqrt2Sigma) - erf((s - dashRatio) * invSqrt2Sigma));
       const halo = along * across;

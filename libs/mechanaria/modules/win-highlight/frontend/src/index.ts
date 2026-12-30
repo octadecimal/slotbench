@@ -6,6 +6,7 @@ import {
   stage,
   type Box,
   type Shape,
+  type SymbolWinCell,
 } from "mechanaria-engine-core/systems/frontend/stage";
 import { boxRules, boxShapes, glowShape, type BoxKind } from "./boxes.ts";
 import descriptor from "./descriptor.json" with { type: "json" };
@@ -17,6 +18,7 @@ export const defaultBoxColor = descriptor.settings.color.default;
 
 /** A reel and a row, both from 0. */
 type Position = readonly [reel: number, row: number];
+type WinStyle = "boxes" | "symbols";
 
 interface KeptCell {
   readonly reel: number;
@@ -39,6 +41,15 @@ const bigSheet = 0.46;
 const smallBoxFactor = 0.75;
 const mediumBoxFactor = 0.9;
 const bigBoxFactor = 1;
+const symbolSheetTarget = 0.56;
+const symbolSheetFadeMs = 320;
+const symbolLightUpMs = 260;
+const symbolStaggerMs = 85;
+const symbolNonWinnerShrink = 0.05;
+const symbolWinnerGrow = 0.025;
+const symbolGlowMax = 0.9;
+const symbolPulsePeriodMs = 1100;
+const symbolPulseGain = 0.14;
 
 const easeInOut = (u: number) =>
   u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2;
@@ -73,12 +84,15 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
   const mediumLimit = settings["mediumLimit"] as number;
   const bigLimit = settings["bigLimit"] as number;
   const configuredStrength = settings["strength"] as number;
+  const style = (settings["style"] as WinStyle | undefined) ?? "boxes";
   const kind = (settings["kind"] as BoxKind | undefined) ?? "gilded";
   const color = (settings["color"] as string | undefined) ?? defaultBoxColor;
 
   const timer = context.system(clock);
   const sound = context.system(audio).sound(references["sound"]);
   const stageSystem = context.system(stage);
+  const root = stageSystem.element(references["root"]);
+  const reelArea = root?.part?.("cells") ?? root;
   const cells = stageSystem.element(references["cells"]);
   const glow = stageSystem.element(references["glow"]);
   const drawing = cells?.attachDrawing();
@@ -110,7 +124,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
           lineDim: 1,
         }),
       );
-      if (kind !== "plain") {
+      if (style !== "symbols" && kind !== "plain") {
         prepShapes.push(
           ...sheetShapes(
             cells?.scene ?? grid.opening,
@@ -150,7 +164,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     }
     if (prepShapes.length > 0) drawing?.prepare?.(prepShapes);
 
-    if (kind !== "plain") {
+    if (style !== "symbols" && kind !== "plain") {
       const glowGrids = glow?.layoutGrids ?? (glow ? [glow.grid] : []);
       const prepGlows: Shape[] = [];
       for (const grid of glowGrids) {
@@ -176,6 +190,10 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
       }
       if (prepGlows.length > 0) glowDrawing?.prepare?.(prepGlows);
     }
+
+    if (style === "symbols") {
+      reelArea?.prepareSymbolGlows?.();
+    }
   };
   prebuildBoxes();
 
@@ -183,7 +201,12 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
   let sheetTimer: (() => void) | undefined;
   let holdTimer: (() => void) | undefined;
   let wakeHold: (() => void) | undefined;
-  let leaving: (() => void) | undefined;
+  let leaving:
+    | {
+        readonly stop: () => void;
+        readonly shorten: (maxMs: number, at: number) => void;
+      }
+    | undefined;
   let kept: KeptCell[] = [];
   let held = false;
   let replayed = false;
@@ -244,6 +267,11 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
       const existing = cellFades.get(key);
       if (existing && existing.to === to) continue;
       // Only a brand-new box uses the arrival time; an existing box always eases over cellFadeMs.
+      // In symbols style, a brand-new cell's 260 ms light-up is driven by startedAt, not cellFades.
+      if (!existing && isActive && effectiveStyle() === "symbols") {
+        cellFades.set(key, { from: to, to, start: at, duration: 0 });
+        continue;
+      }
       const duration = isActive
         ? existing
           ? cellFadeMs
@@ -288,6 +316,8 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     return parsed !== undefined && parsed.numerator <= 0n;
   };
 
+  const effectiveStyle = (): WinStyle =>
+    style === "symbols" && celebrates() ? "symbols" : "boxes";
   const effectiveKind = (): BoxKind => (celebrates() ? kind : "plain");
 
   model.subscribe(["round.cursor"], () => {
@@ -298,7 +328,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
       !holdTimer &&
       !marking &&
       !leaving &&
-      effectiveKind() !== "plain" &&
+      (effectiveStyle() === "symbols" || effectiveKind() !== "plain") &&
       strength() > 0
     ) {
       winStart ??= timer.now();
@@ -308,6 +338,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
 
   const targetSheetForRound = () => {
     if (!celebrates()) return 0;
+    if (effectiveStyle() === "symbols") return symbolSheetTarget;
     const multiple = model.read("settled.winMultiple");
     if (atLeastMultiple(multiple, bigLimit)) return bigSheet;
     if (atLeastMultiple(multiple, mediumLimit)) return mediumSheet;
@@ -344,10 +375,15 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     return 1;
   };
 
-  const currentSheetOpacity = (at: number): number => {
+  const currentSheetOpacity = (
+    at: number,
+    activeStyle: WinStyle = effectiveStyle(),
+  ): number => {
     if (sheetTarget <= 0) return 0;
     if (sheetStart === undefined) return sheetTarget;
-    const share = Math.min(1, Math.max(0, (at - sheetStart) / sheetFadeMs));
+    const fadeDuration =
+      activeStyle === "symbols" ? symbolSheetFadeMs : sheetFadeMs;
+    const share = Math.min(1, Math.max(0, (at - sheetStart) / fadeDuration));
     return sheetTarget * easeInOut(share);
   };
 
@@ -403,7 +439,73 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     openingState = openingStateAt(at),
     activeKind: BoxKind = effectiveKind(),
     activeStrength = strength(),
+    activeStyle: WinStyle = effectiveStyle(),
+    trackRoll = false,
   ) => {
+    if (activeStyle === "symbols") {
+      drawing?.draw([]);
+      glowDrawing?.draw([]);
+      const sheetProgress =
+        symbolSheetTarget > 0 ? Math.min(1, sheetAlpha / symbolSheetTarget) : 0;
+      const nonWinnerScale =
+        1 - symbolNonWinnerShrink * activeStrength * sheetProgress;
+      const pulse =
+        activeStrength === 0
+          ? 0
+          : Math.sin(
+              ((at - roundWinStart) / symbolPulsePeriodMs) * Math.PI * 2,
+            );
+      const winners: SymbolWinCell[] = [];
+      for (const { reel, row, startedAt } of positions) {
+        const lineDim = opacityFor(cellKey(reel, row));
+        const lightRaw =
+          startedAt === -Infinity
+            ? 1
+            : Math.min(1, Math.max(0, (at - startedAt) / symbolLightUpMs));
+        const lightProgress = easeOut(lightRaw);
+        const level = lightProgress * lineDim;
+        const brightness = 1 - sheetAlpha * (1 - level);
+        const glowOpacity = Math.min(
+          1,
+          Math.max(
+            0,
+            symbolGlowMax *
+              level *
+              out *
+              (1 + symbolPulseGain * activeStrength * pulse),
+          ),
+        );
+        const scale =
+          activeStrength === 0
+            ? 1
+            : 1 +
+              symbolWinnerGrow *
+                activeStrength *
+                level *
+                out *
+                (1 + 0.25 * pulse);
+        winners.push({
+          reel,
+          row,
+          brightness,
+          glowOpacity,
+          ...(scale !== 1 && { scale }),
+        });
+      }
+      if (sheetAlpha <= 0.001 && winners.every((w) => w.glowOpacity <= 0.001)) {
+        reelArea?.setSymbolWin?.(undefined);
+      } else {
+        reelArea?.setSymbolWin?.({
+          sheetOpacity: sheetAlpha,
+          nonWinnerScale,
+          winners,
+          ...(trackRoll && { trackRoll: true }),
+        });
+      }
+      return;
+    }
+
+    reelArea?.setSymbolWin?.(undefined);
     const grid = cells?.grid.cells;
     if (!grid) return;
     const shapes: Shape[] = [];
@@ -518,19 +620,28 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
   };
 
   const addKept = (positions: readonly Position[], now: number) => {
+    const activeStyle = effectiveStyle();
     const activeKind = effectiveKind();
+    let addedIndex = 0;
     for (const [reel, row] of positions) {
       if (!kept.some((entry) => entry.reel === reel && entry.row === row)) {
         kept.push({
           reel,
           row,
           startedAt:
-            now === -Infinity || activeKind === "plain"
+            now === -Infinity
               ? now
-              : strength() === 0
-                ? now
-                : now + reel * boxRules.columnStaggerMs,
+              : activeStyle === "symbols"
+                ? strength() === 0
+                  ? now
+                  : now + addedIndex * symbolStaggerMs
+                : activeKind === "plain"
+                  ? now
+                  : strength() === 0
+                    ? now
+                    : now + reel * boxRules.columnStaggerMs,
         });
+        addedIndex += 1;
       }
     }
   };
@@ -548,18 +659,20 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
   };
 
   const stopLeaving = () => {
-    leaving?.();
+    leaving?.stop();
     leaving = undefined;
   };
 
   const startSheetFade = () => {
     stopSheetTimer();
     if (sheetTarget <= 0 || sheetStart === undefined) return;
-    if (timer.now() - sheetStart >= sheetFadeMs) return;
+    const fadeDuration =
+      effectiveStyle() === "symbols" ? symbolSheetFadeMs : sheetFadeMs;
+    if (timer.now() - sheetStart >= fadeDuration) return;
     sheetTimer = timer.eachFrame((at) => {
       if (marking || leaving) return;
       drawFrom(kept, currentSheetOpacity(at), at);
-      if (at - sheetStart! >= sheetFadeMs) {
+      if (at - sheetStart! >= fadeDuration) {
         stopSheetTimer();
       }
     });
@@ -589,13 +702,37 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     stopHoldTimer();
     leaveLayout?.();
     leaveLayout = undefined;
+    const activeStyle = effectiveStyle();
     const activeKind = effectiveKind();
     const now = timer.now();
+    const isAnimatedStyle = activeStyle === "symbols" || activeKind !== "plain";
+    const stillFadingIn = (at: number) => {
+      if (activeStyle === "symbols") {
+        return (
+          (sheetStart !== undefined && at - sheetStart < symbolSheetFadeMs) ||
+          kept.some(
+            (e) =>
+              e.startedAt !== -Infinity && at - e.startedAt < symbolLightUpMs,
+          )
+        );
+      }
+      return (
+        activeKind !== "plain" &&
+        strength() === 0 &&
+        ((sheetStart !== undefined && at - sheetStart < sheetFadeMs) ||
+          kept.some(
+            (e) =>
+              e.startedAt !== -Infinity &&
+              at - e.startedAt < boxRules.stillFadeMs,
+          ))
+      );
+    };
     if (!held || !kept.length) {
       if (kept.length === 0) {
         pausedAt = undefined;
         drawing?.draw([]);
         glowDrawing?.draw([]);
+        reelArea?.setSymbolWin?.(undefined);
         return;
       }
       if (animate) shiftPause(now);
@@ -609,20 +746,11 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
         drawFrom(kept, currentSheetOpacity(at), at);
       };
       drawNow();
-      const stillFadingIn = (at: number) =>
-        activeKind !== "plain" &&
-        strength() === 0 &&
-        ((sheetStart !== undefined && at - sheetStart < sheetFadeMs) ||
-          kept.some(
-            (e) =>
-              e.startedAt !== -Infinity &&
-              at - e.startedAt < boxRules.stillFadeMs,
-          ));
       if (
         animate &&
         (anyCellFading(drawAt) ||
           stillFadingIn(drawAt) ||
-          (activeKind !== "plain" && strength() > 0))
+          (isAnimatedStyle && strength() > 0))
       ) {
         holdTimer = timer.eachFrame((at) => {
           if (marking || leaving) return;
@@ -630,7 +758,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
           if (
             !anyCellFading(at) &&
             !stillFadingIn(at) &&
-            (activeKind === "plain" || strength() === 0)
+            (!isAnimatedStyle || strength() === 0)
           ) {
             stopHoldTimer();
           }
@@ -649,20 +777,11 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
       drawFrom(kept, currentSheetOpacity(at), at);
     };
     drawNow();
-    const stillFadingIn = (at: number) =>
-      activeKind !== "plain" &&
-      strength() === 0 &&
-      ((sheetStart !== undefined && at - sheetStart < sheetFadeMs) ||
-        kept.some(
-          (e) =>
-            e.startedAt !== -Infinity &&
-            at - e.startedAt < boxRules.stillFadeMs,
-        ));
     if (
       animate &&
       (anyCellFading(now) ||
         stillFadingIn(now) ||
-        (activeKind !== "plain" && strength() > 0))
+        (isAnimatedStyle && strength() > 0))
     ) {
       holdTimer = timer.eachFrame((at) => {
         if (marking || leaving) return;
@@ -670,7 +789,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
         if (
           !anyCellFading(at) &&
           !stillFadingIn(at) &&
-          (activeKind === "plain" || strength() === 0)
+          (!isAnimatedStyle || strength() === 0)
         ) {
           stopHoldTimer();
         }
@@ -688,6 +807,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     new Promise<void>((resolve) => {
       stopHoldTimer();
       const start = timer.now();
+      const activeStyle = effectiveStyle();
       const activeKind = effectiveKind();
       const activeStrength = strength();
       setCellTargets(
@@ -719,19 +839,30 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
         if (!holdTimer) startSheetFade();
         resolve();
       };
+      const sheetDuration =
+        activeStyle === "symbols" ? symbolSheetFadeMs : sheetFadeMs;
       const stillChanging = (at: number) =>
         anyCellFading(at) ||
         (sheetTarget > 0 &&
           sheetStart !== undefined &&
-          at - sheetStart < sheetFadeMs) ||
-        (activeKind !== "plain" &&
+          at - sheetStart < sheetDuration) ||
+        (activeStyle === "symbols" &&
+          (activeStrength > 0 ||
+            kept.some(
+              (e) =>
+                e.startedAt !== -Infinity && at - e.startedAt < symbolLightUpMs,
+            ))) ||
+        (activeStyle === "boxes" &&
+          activeKind !== "plain" &&
           activeStrength === 0 &&
           kept.some(
             (e) =>
               e.startedAt !== -Infinity &&
               at - e.startedAt < boxRules.stillFadeMs,
           )) ||
-        (activeKind !== "plain" && activeStrength > 0);
+        (activeStyle === "boxes" &&
+          activeKind !== "plain" &&
+          activeStrength > 0);
       let settled = !stillChanging(start);
       const stopFrames = timer.eachFrame((at) => {
         if (at >= endAt) {
@@ -747,8 +878,11 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
       if (celebrates()) sound?.play();
     });
 
-  const startLeaving = () => {
-    stopLeaving();
+  const startLeaving = (maxMs?: number) => {
+    if (leaving) {
+      if (maxMs !== undefined) leaving.shorten(maxMs, timer.now());
+      return;
+    }
     stopSheetTimer();
     stopHoldTimer();
     leaveLayout?.();
@@ -758,9 +892,10 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     const leavingCells = [...kept];
     const leavingWinStart = winStart ?? start;
     const leavingSizeFactor = sizeFactorForRound();
+    const leavingStyle = effectiveStyle();
     const leavingKind = effectiveKind();
     const leavingStrength = strength();
-    const startSheetAlpha = currentSheetOpacity(start);
+    const startSheetAlpha = currentSheetOpacity(start, leavingStyle);
     const leavingOpening = openingStateAt(start);
     const startOpacities = new Map(
       leavingCells.map(({ reel, row }) => {
@@ -776,15 +911,35 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     quietMarkIndex = 0;
     sheetOpening = undefined;
     cellFades.clear();
-    if (leavingCells.length === 0 && startSheetAlpha <= 0) {
+    let leaveStart = start;
+    let duration =
+      maxMs !== undefined ? Math.min(leaveMs, Math.max(0, maxMs)) : leaveMs;
+    let fromOut = 1;
+    let shortened = maxMs !== undefined;
+    if ((leavingCells.length === 0 && startSheetAlpha <= 0) || duration <= 0) {
       drawing?.draw([]);
       glowDrawing?.draw([]);
+      reelArea?.setSymbolWin?.(undefined);
       return;
     }
+    const outAt = (at: number) => {
+      const share = Math.min(1, Math.max(0, (at - leaveStart) / duration));
+      const curve =
+        (leavingStyle === "boxes" && leavingKind === "plain") || shortened
+          ? 1 - easeOut(share)
+          : 1 - smooth(share);
+      return fromOut * curve;
+    };
+    const finish = () => {
+      stopLeaving();
+      leaveLayout?.();
+      leaveLayout = undefined;
+      drawing?.draw([]);
+      glowDrawing?.draw([]);
+      reelArea?.setSymbolWin?.(undefined);
+    };
     const drawFading = (at: number) => {
-      const share = Math.min(1, (at - start) / leaveMs);
-      const out =
-        leavingKind === "plain" ? 1 - easeOut(share) : 1 - smooth(share);
+      const out = outAt(at);
       drawFrom(
         leavingCells,
         startSheetAlpha * out,
@@ -796,21 +951,44 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
         leavingOpening,
         leavingKind,
         leavingStrength,
+        leavingStyle,
+        true,
       );
     };
     leaveLayout = cells?.onLayout(() => drawFading(timer.now()));
     const stopFrames = timer.eachFrame((at) => {
-      if (at - start >= leaveMs) {
-        stopLeaving();
-        leaveLayout?.();
-        leaveLayout = undefined;
-        drawing?.draw([]);
-        glowDrawing?.draw([]);
+      if (at - leaveStart >= duration) {
+        finish();
       } else {
         drawFading(at);
       }
     });
-    leaving = stopFrames;
+    leaving = {
+      stop: stopFrames,
+      shorten: (cap, at) => {
+        const remaining = leaveStart + duration - at;
+        if (remaining <= 0) {
+          finish();
+          return;
+        }
+        const limit = Math.max(0, cap);
+        if (remaining <= limit) return;
+        if (limit === 0) {
+          finish();
+          return;
+        }
+        const currentOut = outAt(at);
+        if (currentOut <= 0) {
+          finish();
+          return;
+        }
+        fromOut = currentOut;
+        leaveStart = at;
+        duration = limit;
+        shortened = true;
+        drawFading(at);
+      },
+    };
   };
 
   const clearNow = () => {
@@ -833,6 +1011,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     cellFades.clear();
     drawing?.draw([]);
     glowDrawing?.draw([]);
+    reelArea?.setSymbolWin?.(undefined);
   };
 
   return {
@@ -881,7 +1060,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
           const lineCount = acceptedLinesInRound();
           const duration = Math.min(time, maxTime / lineCount);
           sheetOpening =
-            hasNewCell && duration > 0
+            effectiveStyle() === "boxes" && hasNewCell && duration > 0
               ? {
                   previous: previousKept,
                   start: timer.now(),
@@ -912,12 +1091,12 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
           shiftPause(timer.now());
           showHeld(false, true);
         },
-        clear({ soft } = {}) {
+        clear({ soft, maxMs } = {}) {
           if (soft) {
             marking?.end();
             sound?.stop();
             replayed = false;
-            startLeaving();
+            startLeaving(typeof maxMs === "number" ? maxMs : undefined);
             return;
           }
           marking?.end();

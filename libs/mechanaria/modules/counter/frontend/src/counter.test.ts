@@ -747,4 +747,74 @@ describe("win sizes, easing, and scale", () => {
     expect(framesDuringHold).toBe(0);
     expect(heard).toEqual([["counted", { amount: "1000" }]]);
   });
+
+  it("fades a finished win amount within 300 ms on soft reset or shown.win zeroing, with <= 1/6 step per 16 ms", async () => {
+    const { model, running, clock, text, scale, drawn } = open({
+      countUpTime: 100,
+      mediumTime: 200,
+      bigTime: 300,
+    });
+    const opacity = () => {
+      const [first] = drawn();
+      return first && "text" in first ? (first.opacity ?? 1) : 1;
+    };
+    model.write("settled.winMultiple", { numerator: "8", denominator: "1" });
+    model.write("settled.celebrates", true);
+    const done = running.call("countTo", { amount: "1000" });
+    clock.advance(320);
+    await done;
+    expect(text()).toBe("$10.00");
+    expect(scale()).toBeGreaterThan(1.1);
+    expect(opacity()).toBe(1);
+
+    // Starting a new spin writes shown.win = "0" before calling reset({ soft: true }).
+    model.write("shown.win", "0");
+    await running.call("reset", { soft: true });
+    expect(text()).toBe("$10.00");
+    expect(opacity()).toBe(1);
+
+    let prev = 1;
+    for (let t = 16; t < 300; t += 16) {
+      clock.advance(16);
+      const cur = opacity();
+      expect(text()).toBe("$10.00");
+      expect(cur).toBeLessThan(prev);
+      expect(prev - cur).toBeLessThanOrEqual(1 / 6 + 1e-4);
+      prev = cur;
+    }
+    clock.advance(32);
+    expect(text()).toBe("");
+    expect(scale()).toBe(1);
+    expect(opacity()).toBe(1);
+    expect(clock.waiting()).toBe(0);
+  });
+
+  it("clears immediately on hard reset or after a skipped win", async () => {
+    const { model, running, clock, text, drawn } = open();
+    const opacity = () => {
+      const [first] = drawn();
+      return first && "text" in first ? (first.opacity ?? 1) : 1;
+    };
+    // Hard reset clears a finished win in one step.
+    const done = running.call("countTo", { amount: "500" });
+    clock.advance(120);
+    await done;
+    expect(text()).toBe("$5.00");
+    await running.call("reset");
+    expect(text()).toBe("");
+    expect(opacity()).toBe(1);
+    expect(clock.waiting()).toBe(0);
+
+    // A skipped win (snap) clears immediately on the next soft reset.
+    void running.call("countTo", { amount: "800" });
+    clock.advance(48);
+    model.write("shown.win", "800");
+    running.snap();
+    expect(text()).toBe("$8.00");
+    model.write("shown.win", "0");
+    await running.call("reset", { soft: true });
+    expect(text()).toBe("");
+    expect(opacity()).toBe(1);
+    expect(clock.waiting()).toBe(0);
+  });
 });

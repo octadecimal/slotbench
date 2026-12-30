@@ -4,6 +4,7 @@ import {
   reelTravel,
   removed,
   type Box,
+  type CellSlotRef,
   type DrawingNode,
   type Pose,
   type ReelGrid,
@@ -16,6 +17,7 @@ import {
   type SymbolClipResult,
   type SymbolClipHost,
   type SymbolNode,
+  type SymbolWinState,
   type TextLook,
   type TextNode,
   type TextRoom,
@@ -42,6 +44,7 @@ export interface SymbolImageLook {
 export interface SymbolLook {
   readonly symbol: SymbolImageLook;
   readonly shadow?: SymbolImageLook;
+  readonly glow?: SymbolImageLook;
 }
 
 interface CanvasPoint {
@@ -73,6 +76,7 @@ export interface SymbolCellSlot {
 export interface DrawnReelOptions {
   readonly sceneId: string;
   readonly column: number;
+  readonly rows: number;
   readonly symbolHost: () => SymbolClipHost | undefined;
   readonly registerCell?: (slot: SymbolCellSlot) => () => void;
 }
@@ -114,6 +118,10 @@ export class DrawnPart implements StagePart {
   readonly #changed: () => void;
   readonly #symbols: () => ReadonlyMap<string, SymbolLook>;
   readonly #symbolNodes = new Set<() => void>();
+  readonly #shownByRow = new Map<number, () => string | undefined>();
+  readonly #fallbackSlots = new Map<number, Container>();
+  #symbolScale = 1;
+  #hiddenRows = new Set<number>();
   readonly #liftedSync = new Set<() => void>();
   readonly #shadowContainer: Container | undefined;
   readonly #reelOptions: DrawnReelOptions | undefined;
@@ -183,6 +191,54 @@ export class DrawnPart implements StagePart {
   lookChanged() {
     for (const refresh of this.#symbolNodes) refresh();
   }
+  shownAt(row: number): string | undefined {
+    return this.#shownByRow.get(row)?.();
+  }
+  fallbackSlotAt(row: number): Container | undefined {
+    return this.#fallbackSlots.get(row);
+  }
+  setSymbolPresentation(
+    scale: number,
+    hiddenRows: ReadonlySet<number>,
+    promotedFallbacks?: ReadonlyMap<
+      number,
+      { readonly scale: number; readonly tint: number }
+    >,
+  ) {
+    let fallbacksChanged = false;
+    for (const [row, container] of this.#fallbackSlots) {
+      if (container.destroyed) continue;
+      const promoted = promotedFallbacks?.get(row);
+      const nextScale = promoted ? promoted.scale : scale;
+      const nextTint = promoted ? promoted.tint : 0xffffff;
+      if (
+        container.scale.x !== nextScale ||
+        container.scale.y !== nextScale ||
+        container.tint !== nextTint
+      ) {
+        container.scale.set(nextScale);
+        container.tint = nextTint;
+        fallbacksChanged = true;
+      }
+    }
+    let same =
+      this.#symbolScale === scale && this.#hiddenRows.size === hiddenRows.size;
+    if (same) {
+      for (const r of hiddenRows) {
+        if (!this.#hiddenRows.has(r)) {
+          same = false;
+          break;
+        }
+      }
+    }
+    if (same && !fallbacksChanged) return;
+    if (!same) {
+      this.#symbolScale = scale;
+      this.#hiddenRows = new Set(hiddenRows);
+      this.lookChanged();
+    }
+    this.#changed();
+  }
 
   move(x: number, y: number) {
     this.pose = { ...this.pose, x, y };
@@ -220,14 +276,29 @@ export class DrawnPart implements StagePart {
     this.#changed();
   }
 
+  #fallbackSlot(slot: CellSlotRef): Container {
+    let container = this.#fallbackSlots.get(slot.row);
+    if (!container || container.destroyed) {
+      container = new Container();
+      container.position.set(slot.center.x, slot.center.y);
+      container.pivot.set(slot.center.x, slot.center.y);
+      container.scale.set(this.#symbolScale);
+      this.#attached.addChild(container);
+      this.#fallbackSlots.set(slot.row, container);
+    }
+    return container;
+  }
+
   attachText({
     size,
     color,
     align = "center",
     within,
     digits,
+    slot,
   }: TextLook): TextNode {
     const side = { left: 0, center: 0.5, right: 1 }[align];
+    const parent = slot ? this.#fallbackSlot(slot) : this.#attached;
     if (digits && typeof document !== "undefined") {
       const uploadDigits = this.#gpuHooks?.uploadTextures;
       const digitLayer = createDigitText({
@@ -244,7 +315,7 @@ export class DrawnPart implements StagePart {
       const unregisterText = this.#gpuHooks?.registerText?.(() =>
         digitLayer.container.visible ? digitLayer.container.label : "",
       );
-      this.#attached.addChild(digitLayer.container);
+      parent.addChild(digitLayer.container);
       let destroyed = false;
       let factor = 1;
       const fit = () => {
@@ -279,6 +350,11 @@ export class DrawnPart implements StagePart {
           if (destroyed) throw removed("text");
           factor = next;
           fit();
+        },
+        fade: (opacity) => {
+          if (destroyed) throw removed("text");
+          digitLayer.container.alpha = opacity;
+          this.#changed();
         },
         prepare: (sample, locale) => {
           if (destroyed) throw removed("text");
@@ -360,7 +436,7 @@ export class DrawnPart implements StagePart {
       );
       this.#changed();
     };
-    const remove = this.#attach(text);
+    const remove = this.#attach(text, parent);
     const unregisterText = this.#gpuHooks?.registerText?.(() =>
       !text.destroyed && text.visible ? text.text : "",
     );
@@ -376,6 +452,11 @@ export class DrawnPart implements StagePart {
         if (text.destroyed) throw removed("text");
         factor = next;
         fit();
+      },
+      fade: (opacity) => {
+        if (text.destroyed) throw removed("text");
+        text.alpha = opacity;
+        this.#changed();
       },
       maxScale: (words, room?: number | TextRoom) => {
         if (text.destroyed) throw removed("text");
@@ -419,12 +500,13 @@ export class DrawnPart implements StagePart {
     };
   }
 
-  attachDrawing(): DrawingNode {
+  attachDrawing(slot?: CellSlotRef): DrawingNode {
     const layer = new BoxLayer(drawShape, this.#gpuHooks?.maxTextureSize);
     const unregister = this.#gpuHooks?.registerTextures?.(() =>
       layer.textures(),
     );
-    this.#attached.addChild(layer.container);
+    const parent = slot ? this.#fallbackSlot(slot) : this.#attached;
+    parent.addChild(layer.container);
     let destroyed = false;
     return {
       draw: (shapes) => {
@@ -456,10 +538,15 @@ export class DrawnPart implements StagePart {
     const symbolSprite = new Sprite({ visible: false });
     const shadowSprite = new Sprite({ visible: false });
     const reelOptions = this.#reelOptions;
-    const position =
-      reelOptions && row !== undefined && Number.isInteger(row) && row >= 0
-        ? { column: reelOptions.column, row }
-        : undefined;
+    const inShownGrid =
+      reelOptions !== undefined &&
+      row !== undefined &&
+      Number.isInteger(row) &&
+      row >= 0 &&
+      row < reelOptions.rows;
+    const position = inShownGrid
+      ? { column: reelOptions.column, row }
+      : undefined;
     let homeSlot: Container | undefined;
     let cellContainer: Container | undefined;
     let rigParent: Container | undefined;
@@ -509,16 +596,17 @@ export class DrawnPart implements StagePart {
       });
     }
     const place = (sprite: Sprite, look: SymbolImageLook) => {
+      const s = this.#symbolScale;
       sprite.texture = look.texture;
       sprite.tint = look.tint;
       sprite.setFromMatrix(
         new Matrix(
-          look.matrix.a,
-          look.matrix.b,
-          look.matrix.c,
-          look.matrix.d,
-          center.x + look.matrix.tx,
-          center.y + look.matrix.ty,
+          look.matrix.a * s,
+          look.matrix.b * s,
+          look.matrix.c * s,
+          look.matrix.d * s,
+          center.x + look.matrix.tx * s,
+          center.y + look.matrix.ty * s,
         ),
       );
       sprite.visible = true;
@@ -530,10 +618,21 @@ export class DrawnPart implements StagePart {
       } else {
         const look = this.#symbols().get(shown)!;
         place(symbolSprite, look.symbol);
+        symbolSprite.renderable =
+          row === undefined || !this.#hiddenRows.has(row);
         if (look.shadow) place(shadowSprite, look.shadow);
         else shadowSprite.visible = false;
       }
     };
+    const readShown = () => shown;
+    if (
+      row !== undefined &&
+      Number.isInteger(row) &&
+      row >= 0 &&
+      (reelOptions === undefined || row < reelOptions.rows)
+    ) {
+      this.#shownByRow.set(row, readShown);
+    }
     this.#symbolNodes.add(refresh);
     return {
       show: (id) => {
@@ -612,6 +711,9 @@ export class DrawnPart implements StagePart {
         if (isRemoved) return;
         isRemoved = true;
         this.#symbolNodes.delete(refresh);
+        if (row !== undefined && this.#shownByRow.get(row) === readShown) {
+          this.#shownByRow.delete(row);
+        }
         unregisterCell?.();
         if (slot) slot.destroy({ children: true });
         else if (homeSlot && cellContainer) {
@@ -629,8 +731,8 @@ export class DrawnPart implements StagePart {
   }
 
   /** Returns how to remove it. */
-  #attach(node: Text | Graphics) {
-    this.#attached.addChild(node);
+  #attach(node: Text | Graphics, parent: Container = this.#attached) {
+    parent.addChild(node);
     return () => {
       if (node.destroyed) return;
       node.destroy();
@@ -690,6 +792,10 @@ export class DrawnElement extends DrawnPart implements StageElement {
   readonly #reels: readonly DrawnReel[];
   readonly #symbolHost: () => SymbolClipHost | undefined;
   readonly #part: ((name: string) => StagePart | undefined) | undefined;
+  readonly #setSymbolWin:
+    ((state: SymbolWinState | undefined) => void) | undefined;
+  readonly #prepareSymbolGlows: (() => void) | undefined;
+  readonly #onLookChanged: (() => void) | undefined;
 
   constructor(
     sceneId: string,
@@ -705,6 +811,11 @@ export class DrawnElement extends DrawnPart implements StageElement {
     part?: (name: string) => StagePart | undefined,
     layoutGrids: readonly ReelGrid[] = [grid],
     gpuHooks?: DrawnPartGpuHooks,
+    symbolWinHooks?: {
+      readonly setSymbolWin: (state: SymbolWinState | undefined) => void;
+      readonly prepareSymbolGlows?: () => void;
+      readonly onLookChanged: () => void;
+    },
   ) {
     super(
       container,
@@ -726,12 +837,21 @@ export class DrawnElement extends DrawnPart implements StageElement {
     this.#reels = reels;
     this.pickable = pickable;
     this.#part = part;
+    this.#setSymbolWin = symbolWinHooks?.setSymbolWin;
+    this.#prepareSymbolGlows = symbolWinHooks?.prepareSymbolGlows;
+    this.#onLookChanged = symbolWinHooks?.onLookChanged;
   }
   reel(column: number) {
     return reelOf(this.#id, this.#reels, column);
   }
   part(name: string) {
     return this.#part?.(name);
+  }
+  setSymbolWin(state: SymbolWinState | undefined) {
+    this.#setSymbolWin?.(state);
+  }
+  prepareSymbolGlows() {
+    this.#prepareSymbolGlows?.();
   }
   endSymbolClip(request: {
     readonly clip: string;
@@ -769,6 +889,7 @@ export class DrawnElement extends DrawnPart implements StageElement {
   override lookChanged() {
     super.lookChanged();
     for (const reel of this.#reels) reel.lookChanged();
+    this.#onLookChanged?.();
   }
 }
 
