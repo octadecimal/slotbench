@@ -793,6 +793,15 @@ describe("fitRigTransform", () => {
         tx: 0,
         ty: 0,
       });
+      // Without resting points there is nothing to fit.
+      expectMatrixClose(fitRigTransform(undefined, rest, new Matrix()), {
+        a: 1,
+        b: 0,
+        c: 0,
+        d: 1,
+        tx: 0,
+        ty: 0,
+      });
 
       const shiftClip: Movement = {
         kind: "movement",

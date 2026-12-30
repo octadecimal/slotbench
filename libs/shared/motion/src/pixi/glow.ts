@@ -110,7 +110,6 @@ export function fitRigTransform(
   moment: MovementMoment,
   out: Matrix,
 ): Matrix {
-  if (!rest) return out.identity();
   let n = 0,
     sx0 = 0,
     sy0 = 0,
@@ -119,10 +118,10 @@ export function fitRigTransform(
     r2 = 0,
     dot = 0,
     cross = 0;
-  for (let i = 0; i < rest.parts.length; i++) {
-    const base = rest.parts[i]!.points;
-    const pts = moment.parts[i]?.points;
-    if (pts?.length !== base.length) continue;
+  for (let i = 0; i < moment.parts.length; i++) {
+    const pts = moment.parts[i]!.points;
+    const base = rest?.parts[i]?.points;
+    if (base?.length !== pts.length) continue;
     for (let j = 0; j < base.length; j++) {
       const rx = base[j]![0],
         ry = base[j]![1],
@@ -138,7 +137,8 @@ export function fitRigTransform(
       n++;
     }
   }
-  if (!n) return out.identity();
+  // Without points every sum is 0, which gives identity below.
+  n ||= 1;
   const cx0 = sx0 / n,
     cy0 = sy0 / n,
     cx1 = sx1 / n,
