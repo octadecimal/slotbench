@@ -459,18 +459,31 @@ describe("createDigitText", () => {
     layer.restore();
     expect(uploadAttempts).toBe(2);
     expect(layer.textures()).toHaveLength(1);
+    const atlas = layer.textures()[0];
     expect(fallback?.visible).toBe(false);
     expect(layer.container.visible).toBe(true);
 
-    // A second restore() while the atlas is already present is a no-op (no double upload).
+    // Restoring again while the atlas already exists re-uploads that same atlas once without rebuilding it.
     layer.restore();
-    expect(uploadAttempts).toBe(2);
+    expect(uploadAttempts).toBe(3);
+    expect(layer.textures()).toEqual([atlas]);
+    expect(fallback?.visible).toBe(false);
+
+    // If re-uploading the existing atlas silently fails on context restore, fall back immediately to visible Text.
+    contextLost = true;
+    layer.restore();
+    expect(uploadAttempts).toBe(4);
+    expect(layer.textures()).toHaveLength(0);
+    expect(fallback?.visible).toBe(true);
+    expect(fallback?.text).toBe("$88.50");
+    expect(layer.container.visible).toBe(true);
 
     // Clearing via prepare("") forgets remembered args so restore() stays empty.
+    contextLost = false;
     layer.prepare("");
     expect(layer.textures()).toHaveLength(0);
     layer.restore();
-    expect(uploadAttempts).toBe(2);
+    expect(uploadAttempts).toBe(4);
     expect(layer.textures()).toHaveLength(0);
     layer.destroy();
   });

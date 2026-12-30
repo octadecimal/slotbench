@@ -145,13 +145,40 @@ export async function installContextLossProbe(page: Page): Promise<void> {
           const realTextures = new WeakSet<WebGLTexture>();
           const boundByUnit = new Map<number, WebGLTexture | null>();
           let activeUnit = 0;
+          let currentFramebuffer: WebGLFramebuffer | null = null;
           let maxRealUnitsInDraw = 0;
           let maxRealUnitIndex = -1;
 
           this.addEventListener("webglcontextlost", () => {
             boundByUnit.clear();
             activeUnit = 0;
+            currentFramebuffer = null;
           });
+
+          const origBindFb = ctx.bindFramebuffer.bind(ctx);
+          ctx.bindFramebuffer = (
+            target: number,
+            fb: WebGLFramebuffer | null,
+          ) => {
+            if (
+              target === ctx.FRAMEBUFFER ||
+              target === 0x8ca9 /* DRAW_FRAMEBUFFER */
+            ) {
+              currentFramebuffer = fb;
+            }
+            return origBindFb(target, fb);
+          };
+
+          const origDeleteTex = ctx.deleteTexture.bind(ctx);
+          ctx.deleteTexture = (tex: WebGLTexture | null) => {
+            if (tex) {
+              realTextures.delete(tex);
+              for (const [unit, bound] of boundByUnit) {
+                if (bound === tex) boundByUnit.set(unit, null);
+              }
+            }
+            return origDeleteTex(tex);
+          };
 
           const origActive = ctx.activeTexture.bind(ctx);
           ctx.activeTexture = (unit: number) => {
@@ -194,6 +221,8 @@ export async function installContextLossProbe(page: Page): Promise<void> {
           };
 
           const recordDraw = () => {
+            // Only count draw calls onto the visible canvas that is compared.
+            if (currentFramebuffer !== null) return;
             let count = 0;
             let highest = -1;
             for (const [unit, tex] of boundByUnit) {
@@ -363,19 +392,17 @@ export async function loseAndRestoreAtMoment(
   assertVisiblePicture(parsedBefore.stats, "before context loss");
   await options.checkBefore?.(before);
 
-  const beforeUnits = await page.evaluate(
-    () =>
-      window.__mechanariaContextLoss?.getUnitStats() ?? {
-        maxRealUnitsInDraw: 0,
-        maxRealUnitIndex: -1,
-      },
-  );
-  await page.evaluate(() => window.__mechanariaContextLoss?.resetUnitStats());
-
   for (let i = 0; i < cycles; i++) {
     await loseContextOnce(page);
     if (i === 0 && options.whileLost) {
       await options.whileLost();
+    }
+    if (i === cycles - 1) {
+      // Reset right before the final restore so unit stats measure only the restored
+      // visible frame being compared, never an earlier draw.
+      await page.evaluate(() =>
+        window.__mechanariaContextLoss?.resetUnitStats(),
+      );
     }
     await restoreContextOnce(page);
   }
@@ -384,32 +411,13 @@ export async function loseAndRestoreAtMoment(
   const parsedAfter = await analyzePng(after);
   assertVisiblePicture(parsedAfter.stats, "after context restore");
 
-  const afterUnits = await page.evaluate(
+  const { maxRealUnitsInDraw, maxRealUnitIndex } = await page.evaluate(
     () =>
       window.__mechanariaContextLoss?.getUnitStats() ?? {
         maxRealUnitsInDraw: 0,
         maxRealUnitIndex: -1,
       },
   );
-  const maxRealUnitsInDraw = Math.max(
-    beforeUnits.maxRealUnitsInDraw,
-    afterUnits.maxRealUnitsInDraw,
-  );
-  const maxRealUnitIndex = Math.max(
-    beforeUnits.maxRealUnitIndex,
-    afterUnits.maxRealUnitIndex,
-  );
-
-  if (options.minRealTexturesInDraw !== undefined) {
-    expect(
-      maxRealUnitsInDraw,
-      `single draw call must bind at least ${options.minRealTexturesInDraw} real textures (saw ${maxRealUnitsInDraw}, max unit ${maxRealUnitIndex})`,
-    ).toBeGreaterThanOrEqual(options.minRealTexturesInDraw);
-    expect(
-      maxRealUnitIndex,
-      `single draw call must use texture unit >= ${options.minRealTexturesInDraw - 1} (saw ${maxRealUnitIndex})`,
-    ).toBeGreaterThanOrEqual(options.minRealTexturesInDraw - 1);
-  }
 
   let different = 0;
   let largest = 0;
@@ -447,6 +455,17 @@ export async function loseAndRestoreAtMoment(
       different,
       `restored canvas differed in ${different} pixel(s) (largest channel diff=${largest}, box=${minX}..${maxX} x ${minY}..${maxY})`,
     ).toBe(0);
+  }
+
+  if (options.minRealTexturesInDraw !== undefined) {
+    expect(
+      maxRealUnitsInDraw,
+      `restored visible draw call must bind at least ${options.minRealTexturesInDraw} real textures (saw ${maxRealUnitsInDraw}, max unit ${maxRealUnitIndex})`,
+    ).toBeGreaterThanOrEqual(options.minRealTexturesInDraw);
+    expect(
+      maxRealUnitIndex,
+      `restored visible draw call must use texture unit >= ${options.minRealTexturesInDraw - 1} (saw ${maxRealUnitIndex})`,
+    ).toBeGreaterThanOrEqual(options.minRealTexturesInDraw - 1);
   }
 
   return {

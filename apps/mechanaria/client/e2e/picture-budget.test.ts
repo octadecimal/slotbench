@@ -33,6 +33,7 @@ declare global {
     __gameGl?: WebGLRenderingContext | WebGL2RenderingContext;
     __loseExt?: WEBGL_lose_context | null;
     __prepareGpuCutAt?: number;
+    __digitsRequestedWhileLost?: boolean;
     __notifyDecodeExtra?: () => Promise<void>;
     __visibleCanvasAudit?: {
       readonly flush: () => void;
@@ -900,7 +901,8 @@ test.describe("picture budget and preload", () => {
       await cleanCtx.close();
     }
 
-    // 2. Lose graphics during motion.ts import, restore 650 ms later, then play two largest wins.
+    // 2. Lose graphics during motion.ts import, wait until ready digits are requested
+    // while graphics are still lost, then restore and play two largest wins.
     const ctx = await browser.newContext({ viewport: compactLand });
     const page = await ctx.newPage();
     try {
@@ -946,6 +948,36 @@ test.describe("picture budget and preload", () => {
             return gl;
           },
         });
+
+        const origFillText: unknown = Object.getOwnPropertyDescriptor(
+          CanvasRenderingContext2D.prototype,
+          "fillText",
+        )?.value;
+        if (typeof origFillText !== "function") return;
+        const digitsDrawnWhileLost = new Set<string>();
+        CanvasRenderingContext2D.prototype.fillText = function (
+          text: string,
+          x: number,
+          y: number,
+          maxWidth?: number,
+        ) {
+          if (
+            window.__gameGl?.isContextLost() &&
+            text.length === 1 &&
+            text >= "0" &&
+            text <= "9"
+          ) {
+            digitsDrawnWhileLost.add(text);
+            if (digitsDrawnWhileLost.size >= 10) {
+              window.__digitsRequestedWhileLost = true;
+            }
+          }
+          Reflect.apply(
+            origFillText,
+            this,
+            maxWidth === undefined ? [text, x, y] : [text, x, y, maxWidth],
+          );
+        };
       });
 
       let hitGate!: () => void;
@@ -979,8 +1011,18 @@ test.describe("picture budget and preload", () => {
       );
       release();
 
-      // Wait 650 ms while graphics are lost so modules initialize during the loss.
-      await new Promise((r) => setTimeout(r, 650));
+      // Wait deterministically until the counter requests its ready digit atlas while
+      // graphics are still lost, regardless of how long the motion import takes.
+      await expect
+        .poll(
+          () => page.evaluate(() => window.__digitsRequestedWhileLost === true),
+          { timeout: 15_000 },
+        )
+        .toBe(true);
+      expect(
+        await page.evaluate(() => window.__gameGl?.isContextLost()),
+        "graphics must still be lost when digits are requested",
+      ).toBe(true);
       await page.evaluate(() => {
         window.__loseExt?.restoreContext();
       });

@@ -509,7 +509,34 @@ export function createDigitText(options: {
       if (lastWords !== "") renderWords(lastWords);
     },
     restore() {
-      if (destroyed || atlasTexture || !preparedArgs) return;
+      if (destroyed) return;
+      if (atlasTexture) {
+        const limit = getMaxTextureSize();
+        if (
+          atlasTexture.source.pixelWidth > limit ||
+          atlasTexture.source.pixelHeight > limit
+        ) {
+          clearAtlas();
+          if (lastWords !== "") renderWords(lastWords);
+          return;
+        }
+        if (onTextureBuilt) {
+          let uploaded: boolean | void;
+          try {
+            uploaded = onTextureBuilt([atlasTexture]);
+          } catch (error) {
+            clearAtlas();
+            if (lastWords !== "") renderWords(lastWords);
+            throw error;
+          }
+          if (uploaded === false) {
+            clearAtlas();
+            if (lastWords !== "") renderWords(lastWords);
+          }
+        }
+        return;
+      }
+      if (!preparedArgs) return;
       replaceTokens(
         collectSampleTokens(preparedArgs.sample, preparedArgs.locale),
       );

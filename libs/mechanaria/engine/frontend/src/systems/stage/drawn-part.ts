@@ -241,9 +241,6 @@ export class DrawnPart implements StagePart {
           onTextureBuilt: (textures) => uploadDigits(textures, true),
         }),
       });
-      const unregister = this.#gpuHooks?.registerTextures?.(() =>
-        digitLayer.textures(),
-      );
       const unregisterText = this.#gpuHooks?.registerText?.(() =>
         digitLayer.container.visible ? digitLayer.container.label : "",
       );
@@ -266,11 +263,8 @@ export class DrawnPart implements StagePart {
         if (destroyed) return;
         const hadAtlas = digitLayer.textures().length > 0;
         digitLayer.restore();
-        if (
-          !hadAtlas &&
-          digitLayer.textures().length > 0 &&
-          digitLayer.container.visible
-        ) {
+        const hasAtlas = digitLayer.textures().length > 0;
+        if (hadAtlas !== hasAtlas && digitLayer.container.visible) {
           fit();
         }
       });
@@ -333,7 +327,6 @@ export class DrawnPart implements StagePart {
           if (destroyed) return;
           destroyed = true;
           leave?.();
-          unregister?.();
           unregisterRestore?.();
           unregisterText?.();
           digitLayer.destroy();

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { verifyArchive } from "@emotiona/consumer";
 import { expect, test, type Page } from "@playwright/test";
+import { formatMoney } from "mechanaria-engine-core/money";
 import { checkRecordedRound } from "mechanaria-engine-core/wire";
 import sharp from "sharp";
 import { createServer as vite, type ViteDevServer } from "vite";
@@ -24,6 +25,7 @@ import { installWebGLMeter } from "./webgl-meter.ts";
 declare global {
   interface Window {
     __ctxGame?: Awaited<ReturnType<typeof openGame>>;
+    __silentDigitFailFired?: boolean;
   }
 }
 
@@ -39,6 +41,7 @@ let server: ReturnType<typeof createServer> | undefined;
 let s6Folder: string;
 let s6CornersFolder: string;
 let plFolder: string;
+let s6Sounds: Readonly<Record<string, { readonly seconds: number }>>;
 const devServers = new Map<string, ViteDevServer>();
 
 async function startClient(folder: string, cacheKey: string) {
@@ -137,6 +140,291 @@ async function openHeldGame(
   await exposeGame(page);
 }
 
+async function elementBox(page: Page, element: string) {
+  const box = await page.evaluate((el) => {
+    const corners = window.__ctxGame?.corners({
+      scene: "pocket-table",
+      element: el,
+    });
+    if (!corners) return undefined;
+    const xs = corners.map((p) => p.x);
+    const ys = corners.map((p) => p.y);
+    return {
+      x0: Math.floor(Math.min(...xs)),
+      y0: Math.floor(Math.min(...ys)),
+      x1: Math.ceil(Math.max(...xs)),
+      y1: Math.ceil(Math.max(...ys)),
+    };
+  }, element);
+  if (!box) throw new Error(`Element "${element}" has no corners.`);
+  return box;
+}
+
+async function readDisplayedWinMinor(page: Page): Promise<bigint> {
+  const info = await page.evaluate(() => {
+    const g = window.__ctxGame;
+    if (!g) throw new Error("Game is not exposed.");
+    const readStr = (key: string, fallback: string) => {
+      const value = g.model.read(key);
+      return typeof value === "string" ? value : fallback;
+    };
+    return {
+      texts: g.texts(),
+      balance: readStr("shown.balance", "0"),
+      bet: readStr("chosen.bet", "0"),
+      currency: readStr("session.currency", "EUR"),
+      language: readStr("session.language", "en"),
+    };
+  });
+  const sessionInfo = { currency: info.currency, language: info.language };
+  const remaining = [...info.texts];
+  for (const known of [
+    formatMoney(info.balance, sessionInfo),
+    formatMoney(info.bet, sessionInfo),
+  ]) {
+    const idx = remaining.indexOf(known);
+    if (idx >= 0) remaining.splice(idx, 1);
+  }
+  const winText = remaining.find((t) => /\d/.test(t));
+  if (!winText) return 0n;
+  const digits = winText.replace(/\D/g, "");
+  return digits === "" ? 0n : BigInt(digits);
+}
+
+async function advanceUntilCountRising(page: Page, finalWinMinor: bigint) {
+  let shown = 0n;
+  for (let i = 0; i < 80; i++) {
+    shown = await readDisplayedWinMinor(page);
+    if (shown > 0n && shown < finalWinMinor) break;
+    await page.clock.runFor(50);
+  }
+  expect(
+    shown > 0n && shown < finalWinMinor,
+    `expected win count to be rising (0 < displayed < ${finalWinMinor}), got ${shown}`,
+  ).toBe(true);
+  return shown;
+}
+
+async function countAddedGoldPixelsInBox(
+  frame: Buffer,
+  settled: Buffer,
+  box: {
+    readonly x0: number;
+    readonly y0: number;
+    readonly x1: number;
+    readonly y1: number;
+  },
+) {
+  const [pf, ps] = await Promise.all([
+    sharp(frame).ensureAlpha().raw().toBuffer({ resolveWithObject: true }),
+    sharp(settled).ensureAlpha().raw().toBuffer({ resolveWithObject: true }),
+  ]);
+  expect([pf.info.width, pf.info.height]).toEqual([
+    ps.info.width,
+    ps.info.height,
+  ]);
+  let count = 0;
+  for (
+    let y = Math.max(0, box.y0);
+    y <= Math.min(pf.info.height - 1, box.y1);
+    y++
+  ) {
+    for (
+      let x = Math.max(0, box.x0);
+      x <= Math.min(pf.info.width - 1, box.x1);
+      x++
+    ) {
+      const o = (y * pf.info.width + x) * 4;
+      const fr = pf.data[o]!;
+      const fg = pf.data[o + 1]!;
+      const fb = pf.data[o + 2]!;
+      const sr = ps.data[o]!;
+      const sg = ps.data[o + 1]!;
+      const sb = ps.data[o + 2]!;
+      const d = Math.max(
+        Math.abs(fr - sr),
+        Math.abs(fg - sg),
+        Math.abs(fb - sb),
+      );
+      if (d > 20 && fr >= 190 && fg >= 150 && fr - fb >= 45 && fg - fb >= 20) {
+        count += 1;
+      }
+    }
+  }
+  return count;
+}
+
+async function analyzeBoxInk(
+  png: Buffer,
+  box: {
+    readonly x0: number;
+    readonly y0: number;
+    readonly x1: number;
+    readonly y1: number;
+  },
+) {
+  const { data, info } = await sharp(png)
+    .ensureAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  const x0 = Math.max(0, box.x0);
+  const y0 = Math.max(0, box.y0);
+  const x1 = Math.min(info.width - 1, box.x1);
+  const y1 = Math.min(info.height - 1, box.y1);
+  const w = Math.max(0, x1 - x0 + 1);
+  const h = Math.max(0, y1 - y0 + 1);
+  const lum = new Uint8Array(w * h);
+  let ink = 0;
+  for (let y = y0; y <= y1; y++) {
+    for (let x = x0; x <= x1; x++) {
+      const o = (y * info.width + x) * 4;
+      const v = Math.max(data[o]!, data[o + 1]!, data[o + 2]!);
+      lum[(y - y0) * w + (x - x0)] = v;
+      if (v > 180) ink += 1;
+    }
+  }
+  return { w, h, ink, lum };
+}
+
+async function countDiffOutsideBox(
+  a: Buffer,
+  b: Buffer,
+  exclude: {
+    readonly x0: number;
+    readonly y0: number;
+    readonly x1: number;
+    readonly y1: number;
+  },
+  maxChannelDiff = 2,
+) {
+  const [pa, pb] = await Promise.all([
+    sharp(a).ensureAlpha().raw().toBuffer({ resolveWithObject: true }),
+    sharp(b).ensureAlpha().raw().toBuffer({ resolveWithObject: true }),
+  ]);
+  expect([pa.info.width, pa.info.height]).toEqual([
+    pb.info.width,
+    pb.info.height,
+  ]);
+  let diff = 0;
+  for (let y = 0; y < pa.info.height; y++) {
+    for (let x = 0; x < pa.info.width; x++) {
+      if (
+        x >= exclude.x0 &&
+        x <= exclude.x1 &&
+        y >= exclude.y0 &&
+        y <= exclude.y1
+      ) {
+        continue;
+      }
+      const o = (y * pa.info.width + x) * 4;
+      const d = Math.max(
+        Math.abs(pa.data[o]! - pb.data[o]!),
+        Math.abs(pa.data[o + 1]! - pb.data[o + 1]!),
+        Math.abs(pa.data[o + 2]! - pb.data[o + 2]!),
+        Math.abs(pa.data[o + 3]! - pb.data[o + 3]!),
+      );
+      if (d > maxChannelDiff) diff += 1;
+    }
+  }
+  return diff;
+}
+
+async function inspectQuietFrameAgainstSettled(
+  frame: Buffer,
+  settled: Buffer,
+  winOutlines: {
+    readonly x0: number;
+    readonly y0: number;
+    readonly x1: number;
+    readonly y1: number;
+  },
+  reelCells: {
+    readonly x0: number;
+    readonly y0: number;
+    readonly x1: number;
+    readonly y1: number;
+  },
+  hudTop: number,
+) {
+  const [pf, ps] = await Promise.all([
+    sharp(frame).ensureAlpha().raw().toBuffer({ resolveWithObject: true }),
+    sharp(settled).ensureAlpha().raw().toBuffer({ resolveWithObject: true }),
+  ]);
+  expect([pf.info.width, pf.info.height]).toEqual([
+    ps.info.width,
+    ps.info.height,
+  ]);
+  const w = pf.info.width;
+  const h = pf.info.height;
+  const gridW = reelCells.x1 - reelCells.x0;
+  const gridH = reelCells.y1 - reelCells.y0;
+  const cellW = gridW / 5;
+  const cellH = gridH / 3;
+
+  let outsideDiff = 0;
+  let insideCoreDiff = 0;
+  let outlineChanged = 0;
+  let outlineDarkened = 0;
+  let outlineHighlight = 0;
+
+  for (let y = 0; y < Math.min(h, hudTop); y++) {
+    for (let x = 0; x < w; x++) {
+      const o = (y * w + x) * 4;
+      const fr = pf.data[o]!;
+      const fg = pf.data[o + 1]!;
+      const fb = pf.data[o + 2]!;
+      const sr = ps.data[o]!;
+      const sg = ps.data[o + 1]!;
+      const sb = ps.data[o + 2]!;
+      const d = Math.max(
+        Math.abs(fr - sr),
+        Math.abs(fg - sg),
+        Math.abs(fb - sb),
+      );
+      const inOutlines =
+        x >= winOutlines.x0 &&
+        x <= winOutlines.x1 &&
+        y >= winOutlines.y0 &&
+        y <= winOutlines.y1;
+      if (!inOutlines) {
+        if (d > 2) outsideDiff += 1;
+        continue;
+      }
+      if (d > 4) {
+        outlineChanged += 1;
+        // Plain box (#ffd34d) never casts a dark shadow below the settled scene (reducing
+        // red and green channels together) and never draws cream-white bevel or running-light
+        // highlights (high blue channel).
+        if (fr < sr - 14 && fg < sg - 14) {
+          outlineDarkened += 1;
+        }
+        if (fr >= 225 && fg >= 215 && fb >= 165 && fb > sb + 35) {
+          outlineHighlight += 1;
+        }
+      }
+      if (
+        x >= reelCells.x0 &&
+        x <= reelCells.x1 &&
+        y >= reelCells.y0 &&
+        y <= reelCells.y1
+      ) {
+        const rx = ((x - reelCells.x0) % cellW) / cellW;
+        const ry = ((y - reelCells.y0) % cellH) / cellH;
+        if (rx >= 0.25 && rx <= 0.75 && ry >= 0.25 && ry <= 0.75 && d > 4) {
+          insideCoreDiff += 1;
+        }
+      }
+    }
+  }
+  return {
+    outsideDiff,
+    insideCoreDiff,
+    outlineChanged,
+    outlineDarkened,
+    outlineHighlight,
+  };
+}
+
 async function countOrangePixelsInBox(
   png: Buffer,
   box: {
@@ -212,6 +500,10 @@ test.describe("graphics context loss recovery", () => {
     await writeFile(gameJsonPath, JSON.stringify(gameDoc));
 
     plFolder = await copyGame(workerTemp, "pocket-lines");
+    const s6Manifest = JSON.parse(
+      await readFile(join(s6Folder, "assets/manifest.json"), "utf8"),
+    ) as { sounds: Readonly<Record<string, { readonly seconds: number }>> };
+    s6Sounds = s6Manifest.sounds;
   });
 
   test.afterEach(async () => {
@@ -271,23 +563,25 @@ test.describe("graphics context loss recovery", () => {
         },
       });
 
-      // Verify nothing was uploaded twice to the same restored texture id.
+      // Verify nothing (neither scene ImageBitmaps nor digit/box HTMLCanvases) was
+      // uploaded twice to the same restored texture id.
       const restoreSnap = await page.evaluate(() =>
         window.__mechanariaWebGLMeter!.snapshot(),
       );
-      const imageUploadsByTex = new Map<number, number>();
+      const uploadsByTex = new Map<string, number>();
       for (const u of restoreSnap.uploads) {
-        if (u.sourceKind === "ImageBitmap") {
-          imageUploadsByTex.set(
-            u.texId,
-            (imageUploadsByTex.get(u.texId) ?? 0) + 1,
-          );
+        if (
+          u.sourceKind === "ImageBitmap" ||
+          u.sourceKind === "HTMLCanvasElement"
+        ) {
+          const key = `${u.sourceKind}:${u.texId}`;
+          uploadsByTex.set(key, (uploadsByTex.get(key) ?? 0) + 1);
         }
       }
-      for (const [texId, count] of imageUploadsByTex) {
+      for (const [key, count] of uploadsByTex) {
         expect(
           count,
-          `restored ImageBitmap texId=${texId} must be uploaded once, not ${count} times`,
+          `restored ${key} must be uploaded once, not ${count} times`,
         ).toBe(1);
       }
 
@@ -308,6 +602,110 @@ test.describe("graphics context loss recovery", () => {
           window.__ctxGame!.model.read("shown.balance"),
         ),
       ).toBe("100600");
+      expect(watcher.problems).toEqual([]);
+    } finally {
+      watcher.stop();
+    }
+  });
+
+  test("Sample Six big win (r265): silent WebGL error on restored digit atlas upload falls back immediately so the amount stays visible", async ({
+    page,
+  }) => {
+    const watcher = watchContextLossErrors(page);
+    try {
+      await startGameServer(s6Folder, "r265");
+      const url = await clientUrl(s6Folder, "s6");
+      await openHeldGame(page, url, { width: 480, height: 270 });
+
+      await startRound(page);
+      const shownMinor = await advanceUntilCountRising(page, 800n);
+      const winBox = await elementBox(page, "win-readout");
+
+      // Inject one silent WebGL INVALID_VALUE (without throwing) on the first digit-atlas
+      // HTMLCanvasElement upload during context restore.
+      await page.evaluate(() => {
+        const probe = window.__mechanariaContextLoss;
+        if (!probe) throw new Error("Missing context loss probe.");
+        const { gl } = probe;
+        const origTexImage = gl.texImage2D.bind(gl);
+        let armed = false;
+        let fired = false;
+        document.querySelector("canvas")?.addEventListener(
+          "webglcontextlost",
+          () => {
+            armed = true;
+          },
+          { once: true },
+        );
+        gl.texImage2D = function (...args: unknown[]) {
+          const canvasArg = args.find(
+            (a): a is HTMLCanvasElement => a instanceof HTMLCanvasElement,
+          );
+          if (
+            armed &&
+            !fired &&
+            canvasArg &&
+            canvasArg.width > canvasArg.height * 4
+          ) {
+            fired = true;
+            window.__silentDigitFailFired = true;
+            // Emit a genuine WebGL INVALID_VALUE without throwing and without uploading.
+            origTexImage(
+              gl.TEXTURE_2D,
+              -1,
+              gl.RGBA,
+              1,
+              1,
+              0,
+              gl.RGBA,
+              gl.UNSIGNED_BYTE,
+              null,
+            );
+            return;
+          }
+          Reflect.apply(origTexImage, gl, args);
+        };
+      });
+
+      const report = await loseAndRestoreAtMoment(page, {
+        comparePixels: false,
+      });
+      expect(
+        await page.evaluate(() => window.__silentDigitFailFired === true),
+        "silent WebGL upload failure on restored digit atlas must have fired",
+      ).toBe(true);
+      expect(
+        await readDisplayedWinMinor(page),
+        "displayed win amount must stay unchanged after fallback",
+      ).toBe(shownMinor);
+
+      // Everything outside the win-readout panel must match pixel-for-pixel.
+      expect(
+        await countDiffOutsideBox(report.before, report.after, winBox),
+        "pixels outside win-readout must restore identically",
+      ).toBe(0);
+
+      // Inside win-readout, the amount must remain visibly drawn (ordinary Pixi Text fallback).
+      const beforeInk = await analyzeBoxInk(report.before, winBox);
+      const afterInk = await analyzeBoxInk(report.after, winBox);
+      expect(
+        beforeInk.ink,
+        "win-readout must show white text before loss",
+      ).toBeGreaterThan(80);
+      expect(
+        afterInk.ink,
+        `win amount vanished after silent digit upload failure (beforeInk=${beforeInk.ink}, afterInk=${afterInk.ink})`,
+      ).toBeGreaterThanOrEqual(Math.round(beforeInk.ink * 0.75));
+      let diffPx = 0;
+      for (let i = 0; i < beforeInk.lum.length; i++) {
+        if (Math.abs(beforeInk.lum[i]! - afterInk.lum[i]!) > 48) diffPx += 1;
+      }
+      expect(
+        diffPx / beforeInk.ink,
+        `restored fallback win amount differed too much (${diffPx}/${beforeInk.ink})`,
+      ).toBeLessThan(0.25);
+
+      await finishHeldRound(page);
       expect(watcher.problems).toEqual([]);
     } finally {
       watcher.stop();
@@ -368,11 +766,11 @@ test.describe("graphics context loss recovery", () => {
           },
         });
 
-        // 5. While the count of a big win rises.
+        // 5. While the count of a big win rises (0 < displayed < 800).
         await verifyContextLossAt(page, {
           name: `Sample Six ${layout} big-win count rising`,
           reach: async (p) => {
-            await p.clock.runFor(920);
+            await advanceUntilCountRising(p, 800n);
           },
         });
 
@@ -449,11 +847,11 @@ test.describe("graphics context loss recovery", () => {
           },
         });
 
-        // 5. While the count of the largest win rises.
+        // 5. While the count of the largest win rises (0 < displayed < 400).
         await verifyContextLossAt(page, {
           name: `Pocket Lines ${layout} largest-win count rising`,
           reach: async (p) => {
-            await p.clock.runFor(900);
+            await advanceUntilCountRising(p, 400n);
           },
         });
 
@@ -487,38 +885,83 @@ test.describe("graphics context loss recovery", () => {
         await openHeldGame(page, url, compactLand);
 
         // Landscape arrival (mid-reveal ~1320 ms from spin start) and pulse (~2200 ms).
-        await verifyContextLossAt(page, {
+        const landOutlines = await elementBox(page, "win-outlines");
+        const assertBoxesVisible = async (
+          frame: Buffer,
+          settled: Buffer,
+          box: {
+            readonly x0: number;
+            readonly y0: number;
+            readonly x1: number;
+            readonly y1: number;
+          },
+          label: string,
+        ) => {
+          const goldPx = await countAddedGoldPixelsInBox(frame, settled, box);
+          expect(
+            goldPx,
+            `${label} must show added golden win box pixels inside win-outlines compared to settled reels (saw ${goldPx})`,
+          ).toBeGreaterThan(30);
+        };
+        const landArrival = await verifyContextLossAt(page, {
           name: `${kind} landscape arrival`,
           reach: async (p) => {
             await startRound(p);
             await p.clock.runFor(1320);
           },
         });
-        await verifyContextLossAt(page, {
+        const landPulse = await verifyContextLossAt(page, {
           name: `${kind} landscape pulse`,
           reach: async (p) => {
             await p.clock.runFor(880);
           },
         });
         await finishHeldRound(page);
+        const settledLand = await page.locator("canvas").screenshot();
+        await assertBoxesVisible(
+          landArrival.before,
+          settledLand,
+          landOutlines,
+          `${kind} landscape arrival`,
+        );
+        await assertBoxesVisible(
+          landPulse.before,
+          settledLand,
+          landOutlines,
+          `${kind} landscape pulse`,
+        );
 
         // Portrait arrival and pulse.
         await page.setViewportSize(compactPort);
         await page.clock.runFor(64);
-        await verifyContextLossAt(page, {
+        const portOutlines = await elementBox(page, "win-outlines");
+        const portArrival = await verifyContextLossAt(page, {
           name: `${kind} portrait arrival`,
           reach: async (p) => {
             await startRound(p);
             await p.clock.runFor(1320);
           },
         });
-        await verifyContextLossAt(page, {
+        const portPulse = await verifyContextLossAt(page, {
           name: `${kind} portrait pulse`,
           reach: async (p) => {
             await p.clock.runFor(880);
           },
         });
         await finishHeldRound(page);
+        const settledPort = await page.locator("canvas").screenshot();
+        await assertBoxesVisible(
+          portArrival.before,
+          settledPort,
+          portOutlines,
+          `${kind} portrait arrival`,
+        );
+        await assertBoxesVisible(
+          portPulse.before,
+          settledPort,
+          portOutlines,
+          `${kind} portrait pulse`,
+        );
         expect(watcher.problems).toEqual([]);
       } finally {
         watcher.stop();
@@ -590,15 +1033,63 @@ test.describe("graphics context loss recovery", () => {
       await listenToSpeakers(page);
       await openHeldGame(page, url, compactLand);
 
+      const winOutlines = await elementBox(page, "win-outlines");
+      const reelCells = await elementBox(page, "reel-cells");
+      const balanceBox = await elementBox(page, "balance-readout");
+      const spinBox = await elementBox(page, "spin-button");
+      const hudTop = Math.min(balanceBox.y0, spinBox.y0) - 4;
+      const assertNoSignOrPose = async (label: string) => {
+        const state = await page.evaluate(() => ({
+          specialSign: window.__ctxGame?.corners({
+            scene: "pocket-table",
+            element: "special-win",
+          }),
+          winPose: window.__ctxGame?.corners({
+            scene: "pocket-table",
+            element: "win-pose",
+          }),
+        }));
+        expect(
+          state.specialSign,
+          `${label}: no special-win sign`,
+        ).toBeUndefined();
+        expect(state.winPose, `${label}: no cheering win pose`).toBeUndefined();
+      };
+
       // 1. Losing round: context loss right after reels stop shows no celebration.
-      await verifyContextLossAt(page, {
+      const lossReport = await verifyContextLossAt(page, {
         name: "losing spin after reels rest",
         reach: async (p) => {
           await startRound(p);
           await p.clock.runFor(1150);
+          await assertNoSignOrPose("loss before context loss");
         },
       });
+      await assertNoSignOrPose("loss right after context restore");
       await finishHeldRound(page);
+      const settledLoss = await page.locator("canvas").screenshot();
+      for (const [phase, png] of [
+        ["loss before", lossReport.before],
+        ["loss first restored frame", lossReport.after],
+      ] as const) {
+        const check = await inspectQuietFrameAgainstSettled(
+          png,
+          settledLoss,
+          winOutlines,
+          reelCells,
+          hudTop,
+        );
+        expect(
+          check,
+          `${phase}: losing round must show no box, glow, sheet, or special sign`,
+        ).toEqual({
+          outsideDiff: 0,
+          insideCoreDiff: 0,
+          outlineChanged: 0,
+          outlineDarkened: 0,
+          outlineHighlight: 0,
+        });
+      }
       expect(
         await page.evaluate(() => ({
           celebrates: window.__ctxGame!.model.read("settled.celebrates"),
@@ -607,21 +1098,77 @@ test.describe("graphics context loss recovery", () => {
         })),
       ).toEqual({ celebrates: false, win: "0", balance: "99900" });
 
-      // 2. Return equal to bet (line-win = €1.00 on €1.00 bet): plain box only, no celebration.
-      await verifyContextLossAt(page, {
+      // 2. Return equal to bet (line-win = €1.00 on €1.00 bet): quiet plain box only,
+      // no gilded box, no glow, no dark sheet, no special sign, before and after restore.
+      const evenReport = await verifyContextLossAt(page, {
         name: "return equal to bet during plain box",
         reach: async (p) => {
           await startRound(p);
           await p.clock.runFor(1300);
+          await assertNoSignOrPose("1x bet before context loss");
         },
       });
+      await assertNoSignOrPose("1x bet right after context restore");
+      // 160 ms later (still within the 600 ms plain box), nothing pulses or animates.
+      await page.clock.runFor(160);
+      const evenAfter160 = await page.locator("canvas").screenshot();
       await finishHeldRound(page);
-      const played = await soundsInOrder(page);
+      const settledEven = await page.locator("canvas").screenshot();
+
       expect(
-        played.filter((s) =>
-          ["line-win", "count-up-tick", "special-win"].includes(s),
-        ),
-        "no celebratory sound may play on a loss or <= bet return",
+        await countDiffOutsideBox(evenReport.after, evenAfter160, {
+          x0: 0,
+          y0: hudTop,
+          x1: compactLand.width,
+          y1: compactLand.height,
+        }),
+        "1x bet plain box must stay completely still (no arrival, pulse, or running light)",
+      ).toBe(0);
+
+      for (const [phase, png] of [
+        ["1x bet before", evenReport.before],
+        ["1x bet first restored frame", evenReport.after],
+      ] as const) {
+        const check = await inspectQuietFrameAgainstSettled(
+          png,
+          settledEven,
+          winOutlines,
+          reelCells,
+          hudTop,
+        );
+        expect(
+          check.outsideDiff,
+          `${phase}: no dark sheet, special sign, or pose outside win-outlines`,
+        ).toBe(0);
+        expect(
+          check.insideCoreDiff,
+          `${phase}: no glow or gilded bevel inside winning cells`,
+        ).toBe(0);
+        expect(
+          check.outlineChanged,
+          `${phase}: plain box outline must be visible on 1x bet return`,
+        ).toBeGreaterThan(20);
+        expect(
+          check.outlineDarkened,
+          `${phase}: no gilded drop shadow or dark outer edge`,
+        ).toBe(0);
+        expect(
+          check.outlineHighlight,
+          `${phase}: no gilded cream-white bevel or running-light highlight`,
+        ).toBe(0);
+      }
+
+      // Use Sample Six's own manifest sound table so special-win (620 ms) and any other
+      // non-spin/button sound are recognized and rejected.
+      const played = await soundsInOrder(page, s6Sounds);
+      const allowedNonCelebratory = new Set([
+        "button-click",
+        "reel-spin",
+        "reel-stop",
+      ]);
+      expect(
+        played.filter((s) => !allowedNonCelebratory.has(s)),
+        `no celebratory sound may play on a loss or <= bet return (played: ${played.join(", ")})`,
       ).toEqual([]);
       expect(
         await page.evaluate(() => ({
