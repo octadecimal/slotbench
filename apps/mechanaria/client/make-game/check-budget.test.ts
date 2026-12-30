@@ -929,6 +929,54 @@ describe("picture cost budget", () => {
         bigMoment!.layers.filter((l) => l.name.startsWith("symbol-win-glow:"))
           .length,
       ).toBe(15);
+
+      // Verify exact drawn widths in standard Sample Six symbols big-win:
+      // scaled winners (> 77.0 vs resting 75.60), scaled non-winners (~71.82), and scaled
+      // glows using symbolGlowDimensions (ratio 84/64 = 1.3125 -> > 101.0 vs unscaled 99.79).
+      const stdResult = await checkBudget({
+        game: opened.game,
+        scene,
+        rounds: opened.rounds,
+        math: opened.math,
+        imageInfo,
+      });
+      expect(stdResult.problems).toEqual([]);
+      const stdRest = stdResult.moments.find(
+        (m) => m.layout === "landscape" && m.moment === "rest",
+      )!;
+      const stdBig = stdResult.moments.find(
+        (m) => m.layout === "landscape" && m.moment === "big-win",
+      )!;
+      const restSymbols = stdRest.layers.filter((l) => l.kind === "symbol");
+      const bigSymbols = stdBig.layers.filter((l) => l.kind === "symbol");
+      expect(bigSymbols).toHaveLength(restSymbols.length);
+      const scaleRatios = bigSymbols.map(
+        (layer, i) => layer.box.width / restSymbols[i]!.box.width,
+      );
+      const maxWinnerWidth = Math.max(...bigSymbols.map((l) => l.box.width));
+      const maxRatio = Math.max(...scaleRatios);
+      const minRatio = Math.min(...scaleRatios);
+      expect(
+        maxWinnerWidth,
+        "winning symbol width must reflect winner.scale (> 77.0, not resting 75.60)",
+      ).toBeGreaterThan(77.0);
+      expect(maxRatio).toBeGreaterThan(1.018);
+      expect(
+        minRatio,
+        "non-winning symbol width must reflect nonWinnerScale (0.95)",
+      ).toBeCloseTo(0.95, 3);
+
+      const glowWidths = stdBig.layers
+        .filter((l) => l.name.startsWith("symbol-win-glow:"))
+        .map((l) => l.box.width);
+      expect(glowWidths.length).toBeGreaterThan(0);
+      const maxGlowWidth = Math.max(...glowWidths);
+      expect(
+        maxGlowWidth,
+        "symbol glow width must include winner.scale and symbolGlowDimensions padding (> 101.0, not 99.79)",
+      ).toBeGreaterThan(101.0);
+      // 64 px max core + 2 * 10 px pad = 84 / 64 = 1.3125x the drawn winner width.
+      expect(maxGlowWidth / maxWinnerWidth).toBeCloseTo(84 / 64, 4);
     } finally {
       await rm(root, { recursive: true, force: true });
     }

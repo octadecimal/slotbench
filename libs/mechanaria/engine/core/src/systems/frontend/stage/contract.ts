@@ -17,6 +17,29 @@ export function roundedRectPerimeter(
   return 2 * (straightW + straightH) + 2 * Math.PI * r;
 }
 
+/** Maximum core dimension (px) for pre-baked symbol glow textures. */
+export const symbolGlowMaxCore = 64;
+
+/** Fractional padding on each side of a pre-baked symbol glow texture. */
+export const symbolGlowPadRatio = 0.16;
+
+/** Pixel dimensions of a pre-baked symbol glow texture for a symbol of `width` × `height`. */
+export function symbolGlowDimensions(width: number, height: number) {
+  const scale = Math.min(1, symbolGlowMaxCore / Math.max(1, width, height));
+  const coreWidth = Math.max(1, Math.round(width * scale));
+  const coreHeight = Math.max(1, Math.round(height * scale));
+  const padX = Math.max(4, Math.round(coreWidth * symbolGlowPadRatio));
+  const padY = Math.max(4, Math.round(coreHeight * symbolGlowPadRatio));
+  return {
+    coreWidth,
+    coreHeight,
+    padX,
+    padY,
+    width: coreWidth + padX * 2,
+    height: coreHeight + padY * 2,
+  };
+}
+
 /** A rectangle, in scene pixels. */
 export interface Box {
   readonly x: number;

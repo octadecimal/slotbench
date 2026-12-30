@@ -1,36 +1,19 @@
 import { coveragePicture, type Clip } from "@slotbench/scene";
 import type { Assets } from "mechanaria-engine-core/systems/frontend/assets";
+import {
+  symbolGlowDimensions,
+  symbolGlowPadRatio,
+} from "mechanaria-engine-core/systems/frontend/stage";
 import { BufferImageSource, ImageSource, Texture } from "pixi.js";
 import type { Scene, SceneElement, SceneImage } from "../../scene/index.ts";
 import { identity } from "../../scene/matrix.ts";
+
+export { symbolGlowDimensions, symbolGlowPadRatio };
 
 export interface CroppedMask {
   readonly texture: Texture;
   readonly offset: { readonly x: number; readonly y: number };
   readonly fullSize: { readonly width: number; readonly height: number };
-}
-
-/** Maximum core dimension (px) for pre-baked symbol glow textures. */
-export const symbolGlowMaxCore = 64;
-
-/** Fractional padding on each side of a pre-baked symbol glow texture. */
-export const symbolGlowPadRatio = 0.16;
-
-/** Pixel dimensions of a pre-baked symbol glow texture for a symbol of `width` × `height`. */
-export function symbolGlowDimensions(width: number, height: number) {
-  const scale = Math.min(1, symbolGlowMaxCore / Math.max(1, width, height));
-  const coreWidth = Math.max(1, Math.round(width * scale));
-  const coreHeight = Math.max(1, Math.round(height * scale));
-  const padX = Math.max(4, Math.round(coreWidth * symbolGlowPadRatio));
-  const padY = Math.max(4, Math.round(coreHeight * symbolGlowPadRatio));
-  return {
-    coreWidth,
-    coreHeight,
-    padX,
-    padY,
-    width: coreWidth + padX * 2,
-    height: coreHeight + padY * 2,
-  };
 }
 
 export interface SymbolGlow {

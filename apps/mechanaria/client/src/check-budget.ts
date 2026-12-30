@@ -9,6 +9,7 @@ import { input } from "mechanaria-engine-core/systems/frontend/input";
 import { network } from "mechanaria-engine-core/systems/frontend/network";
 import {
   stage,
+  symbolGlowDimensions,
   type Box,
   type Shape,
   type StageSnapshot,
@@ -21,6 +22,24 @@ import type {
   SceneLayout,
   SceneElement,
 } from "mechanaria-engine-frontend/scene";
+
+function scaleBoxAround(
+  box: Box,
+  center: { readonly x: number; readonly y: number },
+  scale: number,
+): Box {
+  if (scale === 1) return box;
+  const x0 = center.x + (box.x - center.x) * scale;
+  const y0 = center.y + (box.y - center.y) * scale;
+  const x1 = center.x + (box.x + box.width - center.x) * scale;
+  const y1 = center.y + (box.y + box.height - center.y) * scale;
+  return {
+    x: Math.min(x0, x1),
+    y: Math.min(y0, y1),
+    width: Math.abs(x1 - x0),
+    height: Math.abs(y1 - y0),
+  };
+}
 
 function boxThrough(m: Matrix, box: Box): Box {
   const x0 = box.x;
@@ -511,13 +530,50 @@ function measureMomentLayers(args: {
       }
 
       // Symbols & symbol shadows inside the reel opening
-      for (const cellSprite of layout.reelSprites) {
-        const rawBox = boxThrough(cellSprite.transform, {
+      const reelSnap = snapshot?.scenes[scene.id]?.elements[el.id];
+      const sw = reelSnap?.symbolWin;
+      const winnerByIdx = new Map<
+        number,
+        NonNullable<typeof sw>["winners"][number]
+      >();
+      if (sw) {
+        for (const winner of sw.winners) {
+          winnerByIdx.set(
+            winner.row * layout.grid.columns + winner.reel,
+            winner,
+          );
+        }
+      }
+      const cellCenterAt = (idx: number, fallback: Box) => {
+        const cell = layout.cells[idx];
+        const ref = cell
+          ? boxThrough(cell.transform, {
+              x: 0,
+              y: 0,
+              width: cell.size.width,
+              height: cell.size.height,
+            })
+          : fallback;
+        return { x: ref.x + ref.width / 2, y: ref.y + ref.height / 2 };
+      };
+      for (const [idx, cellSprite] of layout.reelSprites.entries()) {
+        const baseBox = boxThrough(cellSprite.transform, {
           x: 0,
           y: 0,
           width: cellSprite.size.width,
           height: cellSprite.size.height,
         });
+        const winner = winnerByIdx.get(idx);
+        const symbolScale = sw
+          ? winner
+            ? (winner.scale ?? 1)
+            : sw.nonWinnerScale
+          : 1;
+        const rawBox = scaleBoxAround(
+          baseBox,
+          cellCenterAt(idx, baseBox),
+          symbolScale,
+        );
         // Clipped to reel opening
         const clipped: Box = {
           x: Math.max(rawBox.x, openingWorld.x),
@@ -565,13 +621,26 @@ function measureMomentLayers(args: {
       const shadowSprites = layout.sprites.filter(
         (s) => s.kind === "symbolShadow" && !s.extra,
       );
-      for (const sh of shadowSprites) {
-        const rawBox = boxThrough(sh.transform, {
+      const shadowHasCellIndex = shadowSprites.length === layout.cells.length;
+      for (const [idx, sh] of shadowSprites.entries()) {
+        const baseBox = boxThrough(sh.transform, {
           x: 0,
           y: 0,
           width: sh.size.width,
           height: sh.size.height,
         });
+        const rawBox = sw
+          ? scaleBoxAround(
+              baseBox,
+              shadowHasCellIndex
+                ? cellCenterAt(idx, baseBox)
+                : {
+                    x: baseBox.x + baseBox.width / 2,
+                    y: baseBox.y + baseBox.height / 2,
+                  },
+              sw.nonWinnerScale,
+            )
+          : baseBox;
         const clipped: Box = {
           x: Math.max(rawBox.x, openingWorld.x),
           y: Math.max(rawBox.y, openingWorld.y),
@@ -622,9 +691,7 @@ function measureMomentLayers(args: {
       }
 
       // Symbol-win dark sheet and per-winner symbol glows inside the masked reel opening.
-      const reelSnap = snapshot?.scenes[scene.id]?.elements[el.id];
-      if (reelSnap?.symbolWin) {
-        const sw = reelSnap.symbolWin;
+      if (sw) {
         if (sw.sheetOpacity > 0.001) {
           pushLayer(
             makeLayer(
@@ -637,18 +704,28 @@ function measureMomentLayers(args: {
             ),
           );
         }
-        const glowPadRatio = 0.16;
         for (const winner of sw.winners) {
           if (winner.glowOpacity <= 0.001) continue;
           const idx = winner.row * layout.grid.columns + winner.reel;
           const cellSprite = layout.reelSprites[idx];
           const cell = layout.cells[idx];
-          const rawBox = cellSprite
+          const info = cellSprite
+            ? imageInfo?.get(cellSprite.imageId)
+            : undefined;
+          const dims = cellSprite
+            ? symbolGlowDimensions(
+                info?.width ?? cellSprite.size.width,
+                info?.height ?? cellSprite.size.height,
+              )
+            : undefined;
+          const padFracX = dims ? dims.padX / dims.coreWidth : 0;
+          const padFracY = dims ? dims.padY / dims.coreHeight : 0;
+          const baseBox = cellSprite
             ? boxThrough(cellSprite.transform, {
-                x: -cellSprite.size.width * glowPadRatio,
-                y: -cellSprite.size.height * glowPadRatio,
-                width: cellSprite.size.width * (1 + 2 * glowPadRatio),
-                height: cellSprite.size.height * (1 + 2 * glowPadRatio),
+                x: -cellSprite.size.width * padFracX,
+                y: -cellSprite.size.height * padFracY,
+                width: cellSprite.size.width * (1 + 2 * padFracX),
+                height: cellSprite.size.height * (1 + 2 * padFracY),
               })
             : cell
               ? boxThrough(cell.transform, {
@@ -658,7 +735,12 @@ function measureMomentLayers(args: {
                   height: cell.size.height,
                 })
               : undefined;
-          if (!rawBox) continue;
+          if (!baseBox) continue;
+          const rawBox = scaleBoxAround(
+            baseBox,
+            cellCenterAt(idx, baseBox),
+            winner.scale ?? 1,
+          );
           const clipped: Box = {
             x: Math.max(rawBox.x, openingWorld.x),
             y: Math.max(rawBox.y, openingWorld.y),
