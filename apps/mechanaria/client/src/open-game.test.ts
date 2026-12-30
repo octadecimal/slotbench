@@ -129,4 +129,23 @@ describe("openGame", () => {
     expect(stageStop).toHaveBeenCalledTimes(1);
     expect(clockStop).toHaveBeenCalledTimes(1);
   });
+
+  it("still stops every system if an overlay cleanup throws, and keeps the error visible", async () => {
+    stopFps.mockImplementationOnce(() => {
+      throw new Error("overlay failed");
+    });
+    const doc = makePage("?fps&check&speed-probe");
+    const game = await openGame(doc, fakeGame);
+    await flush();
+
+    expect(() => game.stop()).toThrow("overlay failed");
+    expect(stopCheck).toHaveBeenCalledTimes(1);
+    expect(stopProbe).toHaveBeenCalledTimes(1);
+    expect(engineStop).toHaveBeenCalledTimes(1);
+    expect(networkStop).toHaveBeenCalledTimes(1);
+    expect(inputStop).toHaveBeenCalledTimes(1);
+    expect(audioStop).toHaveBeenCalledTimes(1);
+    expect(stageStop).toHaveBeenCalledTimes(1);
+    expect(clockStop).toHaveBeenCalledTimes(1);
+  });
 });

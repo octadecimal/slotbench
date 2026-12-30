@@ -192,7 +192,18 @@ export async function openGame(
     stop() {
       if (stopped) return;
       stopped = true;
-      for (const cleanup of cleanups) cleanup();
+      let failure: unknown;
+      let failed = false;
+      for (const cleanup of cleanups) {
+        try {
+          cleanup();
+        } catch (error) {
+          if (!failed) {
+            failed = true;
+            failure = error;
+          }
+        }
+      }
       cleanups.length = 0;
       engine.stop();
       network.stop();
@@ -201,6 +212,7 @@ export async function openGame(
       stage.stop();
       clock.stop();
       line.textContent = "";
+      if (failed) throw failure;
     },
   };
 }

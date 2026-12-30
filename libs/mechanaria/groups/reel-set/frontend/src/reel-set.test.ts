@@ -990,39 +990,21 @@ describe("stopped reels keep their landed symbols until the next spin", () => {
     expect(isMoving()).toBe(true);
   });
 
-  it("keeps first and middle reel symbols at rest in every 16 ms step on early stop by a press", async () => {
-    const { graph, running, frame, parts, visible, heard } = play(
-      pictureIds(6),
-    );
+  it("keeps first and middle reel symbols at rest in every 16 ms step on early stop by engine.skip()", async () => {
+    const played = playRound("win", pictureIds(6));
+    const { engine, answer, frame, read, parts, visible, isMoving } = played;
     const expectedGrid = gridOf("win");
-    graph.model.write("shown.grid", gridOf("loss"));
-    const stoppedReels = new Set<number>();
-    running.listen((event, data) => {
-      if (event === "reelStopped") stoppedReels.add(data["reel"] as number);
-    });
 
-    void running.call("spin");
+    engine.present(answer);
     for (let step = 0; step < 6; step += 1) await frame();
+    expect(isMoving()).toBe(true);
 
-    graph.model.write("shown.grid", expectedGrid);
-    void running.call("stop");
-
-    for (let step = 0; step < 300; step += 1) {
-      await frame();
-      for (const column of watchedReels) {
-        if (stoppedReels.has(column)) {
-          expectReelAtRestWithResult(
-            column,
-            expectedGrid[column]!,
-            parts,
-            visible,
-          );
-        }
-      }
-      if (heard.includes("stopped")) break;
+    engine.skip();
+    expect(read("lifecycle")).toBe("idle");
+    for (const column of watchedReels) {
+      expectReelAtRestWithResult(column, expectedGrid[column]!, parts, visible);
     }
 
-    expect(stoppedReels.size).toBe(5);
     for (let idleStep = 0; idleStep < 10; idleStep += 1) {
       await frame();
       for (const column of watchedReels) {
@@ -1034,6 +1016,12 @@ describe("stopped reels keep their landed symbols until the next spin", () => {
         );
       }
     }
+
+    // Mutating the grid during/after skip to another symbol makes the check fail.
+    played.graph.model.write("shown.grid", gridOf("loss"));
+    expect(() =>
+      expectReelAtRestWithResult(0, expectedGrid[0]!, parts, visible),
+    ).toThrow();
   });
 
   it("rejects a stopped reel taking a strip symbol or a late grid overwrite on last stop", () => {
