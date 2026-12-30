@@ -193,10 +193,25 @@
             },
             "then": [
               {
-                "block": "call",
-                "target": "stage",
-                "trigger": "stopClip",
-                "with": { "scene": { "value": "pocket-table" } }
+                "block": "if",
+                "condition": {
+                  "left": { "from": "particles.active" },
+                  "is": "equal",
+                  "right": { "value": true }
+                },
+                "then": [
+                  {
+                    "block": "call",
+                    "target": "stage",
+                    "trigger": "stopClip",
+                    "with": { "scene": { "value": "pocket-table" } }
+                  }
+                ]
+              },
+              {
+                "block": "set",
+                "field": "particles.active",
+                "to": { "value": true }
               },
               {
                 "block": "if",
@@ -256,6 +271,11 @@
                     ]
                   }
                 ]
+              },
+              {
+                "block": "set",
+                "field": "particles.active",
+                "to": { "value": false }
               }
             ]
           }
@@ -305,18 +325,33 @@
             },
             "then": [
               {
-                "block": "call",
-                "target": "stage",
-                "trigger": "stopClip",
-                "with": {
-                  "element": {
-                    "value": {
-                      "scene": "pocket-table",
-                      "element": "piece-gardener"
-                    }
+                "block": "if",
+                "condition": {
+                  "left": { "from": "figure.wayBack" },
+                  "is": "equal",
+                  "right": { "value": true }
+                },
+                "then": [
+                  {
+                    "block": "set",
+                    "field": "figure.wayBack",
+                    "to": { "value": false }
                   },
-                  "clip": { "value": "way-back" }
-                }
+                  {
+                    "block": "call",
+                    "target": "stage",
+                    "trigger": "stopClip",
+                    "with": {
+                      "element": {
+                        "value": {
+                          "scene": "pocket-table",
+                          "element": "piece-gardener"
+                        }
+                      },
+                      "clip": { "value": "way-back" }
+                    }
+                  }
+                ]
               },
               {
                 "block": "set",
@@ -420,6 +455,11 @@
                 "to": { "value": false }
               },
               {
+                "block": "set",
+                "field": "figure.wayBack",
+                "to": { "value": true }
+              },
+              {
                 "block": "call",
                 "target": "stage",
                 "trigger": "playClip",
@@ -434,6 +474,11 @@
                   "clip": { "value": "way-back" },
                   "strength": { "value": 1 }
                 }
+              },
+              {
+                "block": "set",
+                "field": "figure.wayBack",
+                "to": { "value": false }
               }
             ]
           }
@@ -668,7 +713,9 @@
     "fields": {
       "specialWin.pending": { "type": "boolean", "start": false },
       "specialWin.active": { "type": "boolean", "start": false },
-      "figure.cheering": { "type": "boolean", "start": false }
+      "particles.active": { "type": "boolean", "start": false },
+      "figure.cheering": { "type": "boolean", "start": false },
+      "figure.wayBack": { "type": "boolean", "start": false }
     }
   },
   "backend": {

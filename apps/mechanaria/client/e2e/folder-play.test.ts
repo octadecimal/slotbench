@@ -936,8 +936,6 @@ test("Sample Six places special-win clear of every forbidden area at all five si
           : []),
         await boxAndMask("piece-gardener"),
         await boxAndMask("shadow-piece-gardener", undefined, "piece-gardener"),
-        await boxAndMask("win-pose"),
-        await boxAndMask("shadow-win-pose", undefined, "win-pose"),
         { ...boxOf("bet-minus"), mask: undefined },
         { ...boxOf("bet-plus"), mask: undefined },
         { ...boxOf("spin-button"), mask: undefined },
@@ -957,7 +955,7 @@ test("Sample Six places special-win clear of every forbidden area at all five si
           };
         }),
       ];
-      expect(forbidden.length, `${viewport.width}x${viewport.height}`).toBe(14);
+      expect(forbidden.length, `${viewport.width}x${viewport.height}`).toBe(12);
       for (const area of forbidden) {
         expect(
           area.width > 0 && area.height > 0,

@@ -263,6 +263,7 @@ async function openStage(
     canvas.clientHeight !== lastHeight ||
     devicePixelRatio !== lastDpr;
   let applyFit = () => {};
+  let lastRenderTime: number | undefined;
   const draw = (time?: number) => {
     waiting = false;
     cancelDraw?.();
@@ -277,6 +278,7 @@ async function openStage(
     dirtyWhileHidden = false;
     drawing = true;
     const renderTime = drawTime ?? clock.now();
+    lastRenderTime = renderTime;
     try {
       if (sizeChanged()) {
         try {
@@ -476,7 +478,7 @@ async function openStage(
     if (!stageReady) return;
     prepareGpu();
     lastWidth = -1;
-    draw();
+    draw(lastRenderTime);
   };
   canvas.addEventListener("webglcontextrestored", onContextRestored);
   taken.push(() =>

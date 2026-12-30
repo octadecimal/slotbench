@@ -1192,6 +1192,62 @@ test.describe("graphics context loss recovery", () => {
     }
   });
 
+  test("Sample Six figure moments (wind-up, change, in the air, particles, way-back) recover cleanly on context loss", async ({
+    page,
+  }) => {
+    const watcher = watchContextLossErrors(page);
+    try {
+      await startGameServer(s6Folder, "r265,r265");
+      const url = await clientUrl(s6Folder, "s6");
+      await openHeldGame(page, url, compactLand);
+
+      // 1. Wind-up (shortly after win starts at ~950 ms).
+      await verifyContextLossAt(page, {
+        name: "figure wind-up",
+        reach: async (p) => {
+          await startRound(p);
+          await p.clock.runFor(1050);
+        },
+      });
+      // 2. Picture change at push-off (~192 ms into big jump).
+      await verifyContextLossAt(page, {
+        name: "figure picture change",
+        reach: async (p) => {
+          await p.clock.runFor(140);
+        },
+      });
+      // 3. In the air at peak.
+      await verifyContextLossAt(page, {
+        name: "figure in the air",
+        reach: async (p) => {
+          await p.clock.runFor(180);
+        },
+      });
+      // 4. Particles in the air (front burst active after 1000 ms).
+      await verifyContextLossAt(page, {
+        name: "particles in the air",
+        reach: async (p) => {
+          await p.clock.runFor(850);
+        },
+      });
+      // 5. Way-back after win length (2700 ms) finishes.
+      await verifyContextLossAt(page, {
+        name: "figure way-back",
+        reach: async (p) => {
+          await p.clock.runFor(1500);
+        },
+      });
+      await finishHeldRound(page);
+
+      // Second spin starts and settles cleanly after restoring every moment.
+      await startRound(page);
+      await finishHeldRound(page);
+      expect(watcher.problems).toEqual([]);
+    } finally {
+      watcher.stop();
+    }
+  });
+
   test("two consecutive losses and a turn between loss and restore keep the round and next spin intact", async ({
     page,
   }) => {
@@ -1267,16 +1323,11 @@ test.describe("graphics context loss recovery", () => {
             scene: "pocket-table",
             element: "special-win",
           }),
-          winPose: window.__ctxGame?.corners({
-            scene: "pocket-table",
-            element: "win-pose",
-          }),
         }));
         expect(
           state.specialSign,
           `${label}: no special-win sign`,
         ).toBeUndefined();
-        expect(state.winPose, `${label}: no cheering win pose`).toBeUndefined();
       };
 
       // 1. Losing round: context loss right after reels stop shows no celebration.

@@ -1796,12 +1796,22 @@ async function writeGame(
       on: { round: "win-rules-evaluated" },
       phase: "main",
       do: whenCelebrates([
-        stopSceneClip(),
+        {
+          block: "if",
+          condition: {
+            left: { from: "particles.active" },
+            is: "equal",
+            right: { value: true },
+          },
+          then: [stopSceneClip()],
+        },
+        { block: "set", field: "particles.active", to: { value: true } },
         byWinSize(
           playSceneClip("particles-small"),
           playSceneClip("particles-medium"),
           playSceneClip("particles-big"),
         ),
+        { block: "set", field: "particles.active", to: { value: false } },
       ]),
     },
     ...(logoInfo && {
@@ -1818,7 +1828,18 @@ async function writeGame(
         on: { round: "award-applied" },
         phase: "main",
         do: whenCelebrates([
-          stopClip(figureInfo.elementId, "way-back"),
+          {
+            block: "if",
+            condition: {
+              left: { from: "figure.wayBack" },
+              is: "equal",
+              right: { value: true },
+            },
+            then: [
+              { block: "set", field: "figure.wayBack", to: { value: false } },
+              stopClip(figureInfo.elementId, "way-back"),
+            ],
+          },
           { block: "set", field: "figure.cheering", to: { value: true } },
           byWinSize(
             playClip(figureInfo.elementId, "win-small"),
@@ -1845,7 +1866,17 @@ async function writeGame(
                 field: "figure.cheering",
                 to: { value: false },
               },
+              {
+                block: "set",
+                field: "figure.wayBack",
+                to: { value: true },
+              },
               playClip(figureInfo.elementId, "way-back"),
+              {
+                block: "set",
+                field: "figure.wayBack",
+                to: { value: false },
+              },
             ],
           },
         ],
@@ -1904,8 +1935,10 @@ async function writeGame(
       fields: {
         "specialWin.pending": { type: "boolean", start: false },
         "specialWin.active": { type: "boolean", start: false },
+        "particles.active": { type: "boolean", start: false },
         ...(figureInfo && {
           "figure.cheering": { type: "boolean", start: false },
+          "figure.wayBack": { type: "boolean", start: false },
         }),
       },
       children: {

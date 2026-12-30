@@ -1233,40 +1233,95 @@ test.describe("wins in three sizes", () => {
     assertAllSettled(srv, 1);
   });
 
-  test("figure fades in and back out on a win without going see-through", async ({
+  test("figure jumps, switches picture, keeps shadow on ground, and eases back on a win", async ({
     page,
   }) => {
-    const srv = await startGameServer(s6Folder, "small");
+    const srv = await startGameServer(s6Folder, "medium");
     const url = await clientUrl(s6Folder, "s6");
     const up = await openGame(page, url, figureView);
+    await page.addScriptTag({
+      type: "module",
+      content: 'import { game } from "/src/index.ts"; window.__plGame = game;',
+    });
+    await page.waitForFunction(() => "__plGame" in window);
+
+    const boundsOf = (element: string) =>
+      page.evaluate((el) => {
+        const pts = window.__plGame?.corners({
+          scene: "pocket-table",
+          element: el,
+        });
+        if (!pts?.length) return undefined;
+        const xs = pts.map((p) => p.x);
+        const ys = pts.map((p) => p.y);
+        return {
+          minX: Math.min(...xs),
+          maxX: Math.max(...xs),
+          minY: Math.min(...ys),
+          maxY: Math.max(...ys),
+        };
+      }, element);
+
+    const restFigure = await boundsOf("piece-gardener");
+    const restShadow = await boundsOf("shadow-piece-gardener");
+    expect(restFigure).toBeDefined();
+    expect(restShadow).toBeDefined();
+    const restRaw = await grabRaw(page);
     const restShirt = await samplePixel(page, figureShirt.x, figureShirt.y);
 
     await holdTime(page);
     await startVerifiedSpin(page, srv);
-    // Advance to poseOnWin start (reels rest + 600 ms); step every 16 ms through 0..320 ms.
-    await page.clock.runFor(spinEndMs + 600);
-    for (let t = 0; t <= 320; t += 16) {
-      const [r, g, b] = await samplePixel(page, figureShirt.x, figureShirt.y);
-      expect(r, `pose-in r at ${t} ms`).toBeGreaterThan(200);
-      expect(b, `pose-in b at ${t} ms`).toBeLessThan(110);
-      expect(Math.abs(g - restShirt[1]), `pose-in g at ${t} ms`).toBeLessThan(
-        30,
-      );
-      await page.clock.runFor(16);
-    }
+    // Advance past reels rest into the peak of win-medium (~500 ms into 860 ms jump).
+    await page.clock.runFor(spinEndMs + 500);
 
-    // Steady cheering stretch ends at round end (+380 ms); step every 16 ms through restorePose (0..320 ms).
-    await page.clock.runFor(380);
-    for (let t = 0; t <= 320; t += 16) {
-      const [r, g, b] = await samplePixel(page, figureShirt.x, figureShirt.y);
-      expect(r, `pose-out r at ${t} ms`).toBeGreaterThan(200);
-      expect(b, `pose-out b at ${t} ms`).toBeLessThan(110);
-      expect(Math.abs(g - restShirt[1]), `pose-out g at ${t} ms`).toBeLessThan(
-        30,
-      );
-      await page.clock.runFor(16);
-    }
+    const peakRaw = await grabRaw(page);
+    const aboveHead = {
+      x: Math.max(0, Math.floor(restFigure!.minX)),
+      y: Math.max(0, Math.floor(restFigure!.minY) - 22),
+      width: Math.max(10, Math.ceil(restFigure!.maxX - restFigure!.minX)),
+      height: 18,
+    };
+    expect(
+      countPixelDiff(
+        cropRect(restRaw, aboveHead),
+        cropRect(peakRaw, aboveHead),
+      ),
+      "figure lifts upward above its resting head at jump peak",
+    ).toBeGreaterThan(20);
+
+    const shadowCenterX = Math.round((restShadow!.minX + restShadow!.maxX) / 2);
+    const shadowGroundY = Math.round(
+      restShadow!.minY + (restShadow!.maxY - restShadow!.minY) * 0.5,
+    );
+    const [sr, sg, sb] = await samplePixel(page, shadowCenterX, shadowGroundY);
+    const [fr, fg, fb] = await samplePixel(
+      page,
+      Math.max(2, Math.floor(restShadow!.minX) - 6),
+      shadowGroundY,
+    );
+    expect(
+      fr + fg + fb - (sr + sg + sb),
+      "shadow stays visibly darker than adjacent floor while figure is in the air",
+    ).toBeGreaterThanOrEqual(15);
+
+    // Sample the figure shirt shifted upward during the jump so we verify no see-through gap.
+    const [r, g, b] = await samplePixel(
+      page,
+      figureShirt.x,
+      figureShirt.y - 16,
+    );
+    expect(r, "figure stays opaque at jump peak").toBeGreaterThan(140);
+    expect(b, "figure shirt color stays warm at jump peak").toBeLessThan(130);
+    expect(Math.abs(g - restShirt[1])).toBeLessThan(70);
+
+    // Finish win-medium (2200 ms) + wayBack (360 ms) and particles, then check figure returns to rest.
+    await page.clock.runFor(2600);
     await expect(up).toBeEnabled();
+    const endRaw = await grabRaw(page);
+    expect(
+      countPixelDiff(cropRect(restRaw, aboveHead), cropRect(endRaw, aboveHead)),
+      "figure eases back down to resting position",
+    ).toBe(0);
     assertAllSettled(srv, 1);
   });
 
@@ -1279,9 +1334,9 @@ test.describe("wins in three sizes", () => {
     const restShirt = await samplePixel(page, figureShirt.x, figureShirt.y);
 
     await holdTime(page);
-    // Spin 1: skip during pose change restores resting figure at full strength.
+    // Spin 1: skip during small squash / picture change restores resting figure.
     await startVerifiedSpin(page, srv);
-    await page.clock.runFor(spinEndMs + 650);
+    await page.clock.runFor(spinEndMs + 240);
     await page.keyboard.press("Space");
     await page.clock.runFor(32);
     await expect(up).toBeEnabled();
@@ -2420,7 +2475,7 @@ stage.running.call = (action, data) => {
               }
               await makeStrip(arrival, "strip-arrival-big-landscape.png");
 
-              // Advance to 600 ms (poseOnWin starts): capture 0..320 ms figure-in strip.
+              // Advance to 600 ms into win-big: capture figure-in strip.
               await page.clock.runFor(600 - 8 * 48);
               const figIn: Buffer[] = [];
               for (let i = 0; i < 8; i++) {
@@ -2591,4 +2646,113 @@ stage.running.call = (action, data) => {
       }
     });
   }
+
+  const countPixelDiff = (a: Buffer, b: Buffer) => {
+    let diff = 0;
+    for (let i = 0; i < a.length && i < b.length; i += 4) {
+      if (
+        Math.abs(a[i]! - b[i]!) > 12 ||
+        Math.abs(a[i + 1]! - b[i + 1]!) > 12 ||
+        Math.abs(a[i + 2]! - b[i + 2]!) > 12
+      ) {
+        diff += 1;
+      }
+    }
+    return diff;
+  };
+
+  for (const style of ["boxes", "symbols"] as const) {
+    test(`Sample Six throws particles from the top edge in ${style} style`, async ({
+      page,
+    }) => {
+      const folder =
+        style === "boxes" ? s6Folder : join(workerTemp, "s6-particles-symbols");
+      if (style === "symbols") {
+        await mkdir(folder, { recursive: true });
+        const copied = await copyGame(folder, "sample-six");
+        const symGamePath = join(copied, "game.json");
+        const symDoc = JSON.parse(await readFile(symGamePath, "utf8")) as {
+          frontend: {
+            children: {
+              winPresentation: { settings: Record<string, unknown> };
+            };
+          };
+        };
+        symDoc.frontend.children.winPresentation.settings["highlight.style"] =
+          "symbols";
+        await writeFile(symGamePath, JSON.stringify(symDoc));
+        await writeFile(
+          join(copied, "math/rounds/big.json"),
+          await readFile(join(s6Folder, "math/rounds/big.json")),
+        );
+        const srv = await startGameServer(copied, "big");
+        const url = await clientUrl(copied, "s6-particles-symbols");
+        await openGame(page, url, { width: 300, height: 169 });
+        const restTop = await grabRaw(page);
+        await holdTime(page);
+        await startVerifiedSpin(page, srv);
+        await page.clock.runFor(spinEndMs + 1350);
+        const burstRaw = await grabRaw(page);
+        const topBand = { x: 20, y: 4, width: 260, height: 51 };
+        expect(
+          countPixelDiff(
+            cropRect(restTop, topBand),
+            cropRect(burstRaw, topBand),
+          ),
+          "particles fall across the top band in symbols style",
+        ).toBeGreaterThan(20);
+        await page.clock.runFor(1600);
+        assertAllSettled(srv, 1);
+      } else {
+        const srv = await startGameServer(folder, "big");
+        const url = await clientUrl(folder, "s6");
+        await openGame(page, url, { width: 300, height: 169 });
+        const restTop = await grabRaw(page);
+        await holdTime(page);
+        await startVerifiedSpin(page, srv);
+        await page.clock.runFor(spinEndMs + 1350);
+        const burstRaw = await grabRaw(page);
+        const topBand = { x: 20, y: 4, width: 260, height: 51 };
+        expect(
+          countPixelDiff(
+            cropRect(restTop, topBand),
+            cropRect(burstRaw, topBand),
+          ),
+          "particles fall across the top band in boxes style",
+        ).toBeGreaterThan(20);
+        await page.clock.runFor(1600);
+        assertAllSettled(srv, 1);
+      }
+    });
+  }
+
+  test("20 wins in a row leave no lingering particles or figure clips", async ({
+    page,
+  }) => {
+    const rounds = Array.from({ length: 20 }, () => "small").join(",");
+    const srv = await startGameServer(s6Folder, rounds);
+    const url = await clientUrl(s6Folder, "s6");
+    const up = await openGame(page, url, { width: 300, height: 169 });
+    await holdTime(page);
+    for (let i = 0; i < 20; i++) {
+      await startVerifiedSpin(page, srv);
+      await page.clock.runFor(spinEndMs + 300);
+      await page.keyboard.press("Space");
+      await page.clock.runFor(32);
+      await expect(up).toBeEnabled();
+    }
+    await page.clock.runFor(600);
+    const settled = await grabRaw(page);
+    const topBand = { x: 20, y: 4, width: 260, height: 51 };
+    await page.clock.runFor(200);
+    const settledLater = await grabRaw(page);
+    expect(
+      countPixelDiff(
+        cropRect(settled, topBand),
+        cropRect(settledLater, topBand),
+      ),
+      "no lingering particles moving in top band after 20 wins",
+    ).toBe(0);
+    assertAllSettled(srv, 20);
+  });
 });
