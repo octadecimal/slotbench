@@ -235,7 +235,7 @@ function symbolsOn(area: StageElement) {
           x: cell.x + cell.width / 2,
           y: cell.y + cell.height / 2,
         },
-        inShownGrid ? gridRow : undefined,
+        gridRow >= 0 ? gridRow : undefined,
       );
       const word = part.attachText({
         size: cell.height / 5,

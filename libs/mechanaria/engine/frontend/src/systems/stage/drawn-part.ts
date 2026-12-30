@@ -75,6 +75,7 @@ export interface SymbolCellSlot {
 export interface DrawnReelOptions {
   readonly sceneId: string;
   readonly column: number;
+  readonly rows: number;
   readonly symbolHost: () => SymbolClipHost | undefined;
   readonly registerCell?: (slot: SymbolCellSlot) => () => void;
 }
@@ -491,10 +492,15 @@ export class DrawnPart implements StagePart {
     const symbolSprite = new Sprite({ visible: false });
     const shadowSprite = new Sprite({ visible: false });
     const reelOptions = this.#reelOptions;
-    const position =
-      reelOptions && row !== undefined && Number.isInteger(row) && row >= 0
-        ? { column: reelOptions.column, row }
-        : undefined;
+    const inShownGrid =
+      reelOptions !== undefined &&
+      row !== undefined &&
+      Number.isInteger(row) &&
+      row >= 0 &&
+      row < reelOptions.rows;
+    const position = inShownGrid
+      ? { column: reelOptions.column, row }
+      : undefined;
     let homeSlot: Container | undefined;
     let cellContainer: Container | undefined;
     let rigParent: Container | undefined;
@@ -573,7 +579,12 @@ export class DrawnPart implements StagePart {
       }
     };
     const readShown = () => shown;
-    if (row !== undefined && Number.isInteger(row) && row >= 0) {
+    if (
+      row !== undefined &&
+      Number.isInteger(row) &&
+      row >= 0 &&
+      (reelOptions === undefined || row < reelOptions.rows)
+    ) {
       this.#shownByRow.set(row, readShown);
     }
     this.#symbolNodes.add(refresh);

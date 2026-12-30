@@ -328,6 +328,7 @@ class RecordedPart implements StagePart {
   readonly #symbols: ReadonlySet<string>;
   readonly #sceneId: string;
   readonly #column: number | undefined;
+  readonly #rows: number | undefined;
   readonly #symbolHost: () => SymbolClipHost | undefined;
   pose: Pose;
 
@@ -339,6 +340,7 @@ class RecordedPart implements StagePart {
     sceneId = "",
     column?: number,
     symbolHost: () => SymbolClipHost | undefined = () => undefined,
+    rows?: number,
   ) {
     this.rest = rest;
     this.scene = scene;
@@ -346,6 +348,7 @@ class RecordedPart implements StagePart {
     this.#symbols = symbols;
     this.#sceneId = sceneId;
     this.#column = column;
+    this.#rows = rows;
     this.#symbolHost = symbolHost;
     this.pose = { x: 0, y: 0, opacity: 1, visible };
   }
@@ -458,7 +461,8 @@ class RecordedPart implements StagePart {
       this.#column !== undefined &&
       row !== undefined &&
       Number.isInteger(row) &&
-      row >= 0
+      row >= 0 &&
+      (this.#rows === undefined || row < this.#rows)
         ? { column: this.#column, row }
         : undefined;
     const slotKey = position ? `${position.column}:${position.row}` : undefined;
@@ -629,6 +633,7 @@ class RecordedElement extends RecordedPart implements StageElement {
                 sceneId,
                 column,
                 symbolHost,
+                grid.rows,
               ),
           )
         : [];

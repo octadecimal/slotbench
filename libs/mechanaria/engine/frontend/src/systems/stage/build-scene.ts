@@ -442,6 +442,7 @@ export function buildScene(
               {
                 sceneId,
                 column,
+                rows: first.grid.rows,
                 symbolHost,
                 ...(registerCell && { registerCell }),
               },
@@ -502,7 +503,13 @@ export function buildScene(
       const emptyHidden = new Set<number>();
       const glowPool: Sprite[] = [];
       const symbolPool: Sprite[] = [];
-      const reelDistances = reels.map(() => 0);
+      const reelLive = reels.map(() => ({
+        rolling: false,
+        whole: 0,
+        offsetX: 0,
+        offsetY: 0,
+      }));
+      const stoppedDuringFade = reels.map(() => false);
       const capturedSymbols = new Map<string, string>();
       let activeSymbolWin: SymbolWinState | undefined;
 
@@ -517,6 +524,7 @@ export function buildScene(
           winSheetLayer!.removeFromParent();
           winWinnerLayer.removeFromParent();
           capturedSymbols.clear();
+          stoppedDuringFade.fill(false);
           for (const sp of glowPool) sp.visible = false;
           for (const sp of symbolPool) sp.visible = false;
           for (const reel of reels) reel.setSymbolPresentation(1, emptyHidden);
@@ -524,29 +532,13 @@ export function buildScene(
           return;
         }
 
+        if (!state.trackRoll) stoppedDuringFade.fill(false);
         if (winSheetLayer!.parent !== strips) strips!.addChild(winSheetLayer!);
         if (winWinnerLayer.parent !== strips) strips!.addChild(winWinnerLayer);
         winSheetLayer!.visible = state.sheetOpacity > 0.001;
         winSheetLayer!.alpha = state.sheetOpacity;
 
         const hiddenByReel = reels.map(() => new Set<number>());
-        for (const winner of state.winners) {
-          const key = `${winner.reel}:${winner.row}`;
-          const dist = state.trackRoll ? (reelDistances[winner.reel] ?? 0) : 0;
-          if (dist === 0) {
-            hiddenByReel[winner.reel]?.add(winner.row);
-            const live =
-              winner.symbol ?? reels[winner.reel]?.shownAt(winner.row);
-            if (live !== undefined) capturedSymbols.set(key, live);
-          }
-        }
-        for (let col = 0; col < reels.length; col++) {
-          reels[col]!.setSymbolPresentation(
-            state.nonWinnerScale,
-            hiddenByReel[col]!,
-          );
-        }
-
         const opening = first.grid.opening;
         const cellH = opening.height / Math.max(1, first.grid.rows);
         const openingBottom = opening.y + opening.height;
@@ -556,21 +548,41 @@ export function buildScene(
 
         for (const winner of state.winners) {
           const cell = first.grid.cells[winner.reel]?.[winner.row];
-          if (!cell) continue;
+          const live = reelLive[winner.reel];
+          if (!cell || !live) continue;
+          if (state.trackRoll && stoppedDuringFade[winner.reel]) continue;
+
           const key = `${winner.reel}:${winner.row}`;
+          if (
+            !state.trackRoll ||
+            (!capturedSymbols.has(key) && !live.rolling)
+          ) {
+            const shown =
+              winner.symbol ?? reels[winner.reel]?.shownAt(winner.row);
+            if (shown !== undefined) capturedSymbols.set(key, shown);
+          }
+
           const symbolId =
             winner.symbol ??
             capturedSymbols.get(key) ??
-            reels[winner.reel]?.shownAt(winner.row);
+            (!live.rolling
+              ? reels[winner.reel]?.shownAt(winner.row)
+              : undefined);
           if (symbolId === undefined) continue;
           const symLook = looksMap.get(symbolId);
           if (!symLook) continue;
-          const travel = state.trackRoll
-            ? (reelDistances[winner.reel] ?? 0) * cellH
-            : 0;
-          const cx = cell.x + cell.width / 2;
-          const cy = cell.y + cell.height / 2 + travel;
+
+          const whole = state.trackRoll ? live.whole : 0;
+          const cx =
+            cell.x + cell.width / 2 + (state.trackRoll ? live.offsetX : 0);
+          const cy =
+            cell.y +
+            cell.height / 2 +
+            whole * cellH +
+            (state.trackRoll ? live.offsetY : 0);
           if (state.trackRoll && cy - cellH > openingBottom) continue;
+
+          hiddenByReel[winner.reel]?.add(winner.row + whole);
 
           const s = winner.scale ?? 1;
           if (symLook.glow && winner.glowOpacity > 0.001) {
@@ -622,6 +634,13 @@ export function buildScene(
           usedSym++;
         }
 
+        for (let col = 0; col < reels.length; col++) {
+          reels[col]!.setSymbolPresentation(
+            state.nonWinnerScale,
+            hiddenByReel[col]!,
+          );
+        }
+
         for (let i = usedGlow; i < glowPool.length; i++) {
           glowPool[i]!.visible = false;
         }
@@ -634,11 +653,44 @@ export function buildScene(
 
       for (const [col, reel] of reels.entries()) {
         reel.onRoll((frame) => {
-          const next =
-            !frame || frame === "move" || frame.settled ? 0 : frame.distance;
-          if (reelDistances[col] === next) return;
-          reelDistances[col] = next;
-          if (activeSymbolWin?.trackRoll) renderSymbolWin();
+          const live = reelLive[col]!;
+          const prevRolling = live.rolling;
+          const prevWhole = live.whole;
+          const prevOffsetX = live.offsetX;
+          const prevOffsetY = live.offsetY;
+          const prevStopped = stoppedDuringFade[col]!;
+
+          if (frame && frame !== "move" && !frame.settled) {
+            live.rolling = true;
+            live.whole = Math.floor(frame.distance);
+            live.offsetX = reel.pose.x;
+            live.offsetY = reel.pose.y;
+          } else if (frame === "move") {
+            live.rolling = reel.pose.x !== 0 || reel.pose.y !== 0;
+            live.whole = 0;
+            live.offsetX = reel.pose.x;
+            live.offsetY = reel.pose.y;
+          } else {
+            live.rolling = false;
+            live.whole = 0;
+            live.offsetX = reel.pose.x;
+            live.offsetY = reel.pose.y;
+            if (activeSymbolWin?.trackRoll) {
+              stoppedDuringFade[col] = true;
+            }
+          }
+
+          if (
+            !activeSymbolWin?.trackRoll ||
+            (live.rolling === prevRolling &&
+              live.whole === prevWhole &&
+              live.offsetX === prevOffsetX &&
+              live.offsetY === prevOffsetY &&
+              stoppedDuringFade[col] === prevStopped)
+          ) {
+            return;
+          }
+          renderSymbolWin();
         });
       }
 

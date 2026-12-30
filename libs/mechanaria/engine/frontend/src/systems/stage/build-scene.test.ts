@@ -1024,4 +1024,230 @@ describe("buildScene", () => {
 
     built.dispose();
   });
+
+  it("hides the moving strip slot carrying each promoted winner across whole-cell steps, early stops, skips, jumps, turns, and look changes", () => {
+    const scene = readScene(wholeGame);
+    const textures = sceneTextures(scene);
+    const table = buildScene(scene, textures, () => {}, new Texture());
+    const reelsEl = table.elements.get("reels")!;
+    const { cells, opening, rows, stripPadding } = reelsEl.grid;
+    const cellH = opening.height / rows;
+    const above = Math.max(rows, stripPadding?.above ?? 1);
+    const below = Math.max(1, stripPadding?.below ?? 0);
+    const symbolIds = [...scene.symbols.keys()];
+    expect(symbolIds.length).toBeGreaterThanOrEqual(4);
+    const fillerId = symbolIds[0]!;
+    const win0Id = symbolIds[1]!;
+    const win1Id = symbolIds[2]!;
+    const win2Id = symbolIds[3]!;
+
+    // Mirror symbols/frontend strip attachment and slot shifting by Math.floor(distance).
+    const initialByCol = cells.map((_, col) =>
+      Array.from({ length: rows }, (_, r) =>
+        col === 0 && r === 0
+          ? win0Id
+          : col === 1 && r === 1
+            ? win1Id
+            : col === 2 && r === rows - 1
+              ? win2Id
+              : fillerId,
+      ),
+    );
+    const settledByCol = cells.map(() =>
+      Array.from({ length: rows }, () => fillerId),
+    );
+
+    const slotSpritesByCol = cells.map((own, col) => {
+      const part = reelsEl.reel(col);
+      const top = own[0]!;
+      const slotDefs = Array.from({ length: above + rows + below }, (_, i) => {
+        const gridRow = i - above;
+        const box = own[gridRow] ?? { ...top, y: top.y + gridRow * cellH };
+        const beforeCount = part.container.children[0]!.children.length;
+        const node = part.attachSymbol(
+          { x: box.x + box.width / 2, y: box.y + box.height / 2 },
+          gridRow >= 0 ? gridRow : undefined,
+        );
+        const added = part.container.children[0]!.children[beforeCount]!;
+        const sprite =
+          added instanceof Sprite
+            ? added
+            : (added.children[0]!.children[0] as Sprite);
+        return { gridRow, box, node, sprite };
+      });
+      const showAtRest = (grid: readonly string[]) => {
+        for (const s of slotDefs) {
+          s.node.show(
+            s.gridRow >= 0 && s.gridRow < rows ? grid[s.gridRow] : undefined,
+          );
+        }
+      };
+      showAtRest(initialByCol[col]!);
+      part.onRoll((frame) => {
+        if (!frame || frame === "move" || frame.settled) {
+          showAtRest(settledByCol[col]!);
+          return;
+        }
+        const whole = Math.floor(frame.distance);
+        for (const s of slotDefs) {
+          const srcRow = s.gridRow - whole;
+          if (srcRow >= 0 && srcRow < rows) {
+            s.node.show(initialByCol[col]![srcRow]);
+          } else {
+            s.node.show(fillerId);
+          }
+        }
+      });
+      return slotDefs;
+    });
+
+    const strips = reelsEl.container.children.find(
+      (child): child is Container =>
+        child instanceof Container && child.mask != null,
+    )!;
+    const findPromotedSprites = () => {
+      const winnerLayer = strips.children.at(-1);
+      if (!(winnerLayer instanceof Container) || !winnerLayer.visible)
+        return [];
+      const symGroup = winnerLayer.children[1];
+      if (!(symGroup instanceof Container)) return [];
+      return symGroup.children.filter(
+        (c): c is Sprite => c instanceof Sprite && c.visible && c.renderable,
+      );
+    };
+
+    const countRenderableAt = (col: number, tex: Texture) => {
+      const stripMatches = slotSpritesByCol[col]!.filter(
+        ({ sprite }) =>
+          sprite.visible && sprite.renderable && sprite.texture === tex,
+      );
+      const promoted = findPromotedSprites().filter((sp) => sp.texture === tex);
+      return {
+        strip: stripMatches.length,
+        promoted: promoted.length,
+        promotedSprites: promoted,
+      };
+    };
+
+    const winners = [
+      { reel: 0, row: 0, brightness: 1, glowOpacity: 0.9, scale: 1.025 },
+      { reel: 1, row: 1, brightness: 1, glowOpacity: 0.9, scale: 1.025 },
+      { reel: 2, row: rows - 1, brightness: 1, glowOpacity: 0.9, scale: 1.025 },
+    ];
+    const win0Tex = table.symbolLook(win0Id)!.symbol.texture;
+    const win1Tex = table.symbolLook(win1Id)!.symbol.texture;
+    const win2Tex = table.symbolLook(win2Id)!.symbol.texture;
+
+    // Rest win: strip slots hidden, promoted winners shown once each.
+    reelsEl.setSymbolWin({ sheetOpacity: 0.56, nonWinnerScale: 0.95, winners });
+    expect(countRenderableAt(0, win0Tex)).toMatchObject({
+      strip: 0,
+      promoted: 1,
+    });
+    expect(countRenderableAt(1, win1Tex)).toMatchObject({
+      strip: 0,
+      promoted: 1,
+    });
+    expect(countRenderableAt(2, win2Tex)).toMatchObject({
+      strip: 0,
+      promoted: 1,
+    });
+
+    // Early-spin fade begins (trackRoll: true). Roll through sub-cell and whole-cell distances.
+    reelsEl.setSymbolWin({
+      sheetOpacity: 0.4,
+      nonWinnerScale: 0.97,
+      winners,
+      trackRoll: true,
+    });
+
+    for (const distance of [0.25, 0.85, 1.2, 1.8]) {
+      const whole = Math.floor(distance);
+      const fracY = (distance % 1) * cellH;
+      for (let col = 0; col < cells.length; col++) {
+        reelsEl.reel(col).roll(fracY, { distance });
+      }
+      // Reel 0, row 0 stays inside the opening at all these distances: exactly 1 copy (promoted only).
+      const r0 = countRenderableAt(0, win0Tex);
+      expect(
+        r0.strip,
+        `distance=${distance}: strip slot ${0 + whole} carrying winner (0,0) must stay hidden`,
+      ).toBe(0);
+      expect(
+        r0.promoted,
+        `distance=${distance}: promoted winner (0,0) must be drawn once`,
+      ).toBe(1);
+      // Verify previous slot (row 0) is unhidden once whole >= 1.
+      if (whole >= 1) {
+        const oldSlot0 = slotSpritesByCol[0]!.find((s) => s.gridRow === 0)!;
+        expect(oldSlot0.sprite.renderable).toBe(true);
+      }
+      // Verify promoted winner Y tracks reel's own pose.y + whole * cellH.
+      const expectedY0 =
+        cells[0]![0]!.y +
+        cells[0]![0]!.height / 2 +
+        whole * cellH +
+        reelsEl.reel(0).pose.y +
+        table.symbolLook(win0Id)!.symbol.matrix.ty * 1.025;
+      expect(r0.promotedSprites[0]!.position.y).toBeCloseTo(expectedY0, 3);
+
+      // Reel 2 bottom row moves into the below-opening slot at whole === 1: must NEVER show twice.
+      const r2 = countRenderableAt(2, win2Tex);
+      expect(
+        r2.strip + r2.promoted,
+        `distance=${distance}: winner (2,${rows - 1}) must never draw twice`,
+      ).toBeLessThanOrEqual(1);
+    }
+
+    // Turn to portrait and change look mid-fade: still no duplicate and nothing wrongly hidden.
+    expect(table.turn(true)).toBe(true);
+    table.setLook("bonus");
+    const bonusWin0Tex = table.symbolLook(win0Id)!.symbol.texture;
+    expect(countRenderableAt(0, bonusWin0Tex)).toMatchObject({
+      strip: 0,
+      promoted: 1,
+    });
+    expect(table.turn(false)).toBe(true);
+    table.setLook(undefined);
+
+    // Reel 0 stops early (< 300 ms) while reel 1 is still rolling:
+    // reel 0's old promoted winner must vanish and ALL of reel 0's new strip slots must be visible.
+    reelsEl.reel(0).roll(0, { distance: 6, landsAt: 6, settled: true });
+    expect(countRenderableAt(0, win0Tex)).toMatchObject({
+      strip: 0,
+      promoted: 0,
+    });
+    for (const s of slotSpritesByCol[0]!) {
+      if (s.gridRow >= 0 && s.gridRow < rows) {
+        expect(s.sprite.renderable).toBe(true);
+      }
+    }
+    // Reel 1 (still at distance 1.8) keeps its single promoted winner.
+    const r1StillRolling = countRenderableAt(1, win1Tex);
+    expect(r1StillRolling.strip).toBe(0);
+    expect(r1StillRolling.promoted).toBeLessThanOrEqual(1);
+
+    // Jump (undefined frame) on reel 1 leaves nothing hidden and removes its promoted winner.
+    reelsEl.reel(1).roll(0, undefined);
+    expect(countRenderableAt(1, win1Tex)).toMatchObject({
+      strip: 0,
+      promoted: 0,
+    });
+    for (const s of slotSpritesByCol[1]!) {
+      if (s.gridRow >= 0 && s.gridRow < rows) {
+        expect(s.sprite.renderable).toBe(true);
+      }
+    }
+
+    // Sheet ends: every strip slot on every reel is unhidden and promoted layer is gone.
+    reelsEl.setSymbolWin(undefined);
+    expect(findPromotedSprites()).toHaveLength(0);
+    for (let col = 0; col < cells.length; col++) {
+      for (const s of slotSpritesByCol[col]!) {
+        expect(s.sprite.renderable).toBe(true);
+      }
+    }
+
+    table.dispose();
+  });
 });
