@@ -1070,5 +1070,79 @@ void test('small-reach lamp keeps sheets within eighth-scale budget on 2304x1344
       assert.ok(Math.abs(oa[ori + c]! - ob[ori + c]!) <= 1,
         `non-multiple-of-8 pixel (228,28) jumped: [${oa[ori]},${oa[ori + 1]},${oa[ori + 2]}] vs [${ob[ori]},${ob[ori + 1]},${ob[ori + 2]}]`);
     }
+
+    // Odd layout 323x183 sky sweep at reach 1-5 (including fractional lamp positions).
+    const oddSkyBase = structuredClone(s);
+    oddSkyBase.layouts.landscape.size = { width: 323, height: 183 };
+    hideProps(oddSkyBase);
+    const oddBgPic = drawScene(oddSkyBase).sprites.find(sp => sp.elementId === bgId.id)!.imageId;
+    const oddSkyImgs = syntheticLightImages(oddSkyBase);
+    oddSkyImgs.set(oddBgPic, new Uint8Array(oddSkyImgs.get(oddBgPic)!.length).fill(255));
+    const oddNoLamp = structuredClone(oddSkyBase);
+    oddNoLamp.layouts.landscape.placements.lamp!.visible = false;
+    oddNoLamp.night = { amount: 1, tint: '#263666', reels: 0.5 };
+    const oddWithoutLamp = composite(oddNoLamp.layouts.landscape.size, drawScene(oddNoLamp).sprites, oddSkyImgs, true);
+    for (const { reach, world } of [
+      { reach: 2, world: { x: 80, y: 15 } },
+      { reach: 1, world: { x: 81.25, y: 19.5 } },
+      { reach: 3, world: { x: 82.4, y: 16.75 } },
+      { reach: 4, world: { x: 80.5, y: 18.25 } },
+      { reach: 5, world: { x: 83.25, y: 17.5 } },
+    ]) {
+      const ts = structuredClone(oddSkyBase);
+      const ln = ts.hierarchy.elements.find(e => e.id === 'lamp')!;
+      if (isLamp(ln)) { ln.reach = reach; ln.height = 60; }
+      ts.layouts.landscape.placements.lamp!.visible = true;
+      ts.layouts.landscape.placements.lamp!.opacity = 1;
+      const tpw = lampParentId ? drawScene(ts).nodes.get(lampParentId)!.world : { tx: 0, ty: 0 };
+      ts.layouts.landscape.placements.lamp!.position = { x: world.x - tpw.tx, y: world.y - tpw.ty };
+      ts.night = { amount: 1, tint: '#263666', reels: 0.5 };
+      const withL = composite(ts.layouts.landscape.size, drawScene(ts).sprites, oddSkyImgs, true);
+      const skyTop = Math.floor(ts.layouts.landscape.ground!.top);
+      const glowR = 0.22 * reach;
+      let maxDiff = 0;
+      let worst = '';
+      for (let y = 0; y < skyTop; y++) {
+        for (let x = 0; x < 323; x++) {
+          if (Math.hypot(x + 0.5 - world.x, y + 0.5 - world.y) <= glowR) continue;
+          const idx = (y * 323 + x) * 4;
+          for (let c = 0; c < 3; c++) {
+            const d = Math.abs(withL[idx + c]! - oddWithoutLamp[idx + c]!);
+            if (d > maxDiff) { maxDiff = d; worst = `(${x},${y}) c=${c} with=${withL[idx + c]} without=${oddWithoutLamp[idx + c]}`; }
+          }
+        }
+      }
+      assert.ok(maxDiff <= 8, `odd 323x183 reach=${reach} world=(${world.x},${world.y}) maxSkyDiff=${maxDiff} at ${worst}`);
+    }
+
+    // Odd layout 323x183 with 100% reel brightness and reach 1-5 patch-boundary crossing.
+    const oddReelBase = structuredClone(s);
+    oddReelBase.layouts.landscape.size = { width: 323, height: 183 };
+    const rId = oddReelBase.hierarchy.elements.find(e => e.kind === 'reels')!.id;
+    oddReelBase.layouts.landscape.placements[rId] = {
+      position: { x: 54.5, y: 22 }, rotation: 0, scaleX: 1, scaleY: 1, visible: true, opacity: 1,
+    };
+    const oddReelImgs = syntheticLightImages(oddReelBase);
+    for (const { reach, xA, xB } of [
+      { reach: 1, xA: 46.52, xB: 46.53 },
+      { reach: 2, xA: 45.2, xB: 45.25 },
+      { reach: 4, xA: 42.1, xB: 42.15 },
+      { reach: 5, xA: 40.9, xB: 40.95 },
+    ]) {
+      const rs = structuredClone(oddReelBase);
+      const ln = rs.hierarchy.elements.find(e => e.id === 'lamp')!;
+      if (isLamp(ln)) { ln.reach = reach; ln.height = 60; }
+      const rpw = lampParentId ? drawScene(rs).nodes.get(lampParentId)!.world : { tx: 0, ty: 0 };
+      rs.night = { amount: 1, tint: '#263666', reels: 1 };
+      rs.layouts.landscape.placements.lamp!.position = { x: xA - rpw.tx, y: 32 - rpw.ty };
+      const ra = composite(rs.layouts.landscape.size, drawScene(rs).sprites, oddReelImgs, true);
+      rs.layouts.landscape.placements.lamp!.position = { x: xB - rpw.tx, y: 32 - rpw.ty };
+      const rb = composite(rs.layouts.landscape.size, drawScene(rs).sprites, oddReelImgs, true);
+      const rIdx = (27 * 323 + 60) * 4;
+      for (let c = 0; c < 3; c++) {
+        assert.ok(Math.abs(ra[rIdx + c]! - rb[rIdx + c]!) <= 1,
+          `odd 323x183 reach=${reach} reels=1 (60,27) jumped: [${ra[rIdx]},${ra[rIdx + 1]},${ra[rIdx + 2]}] vs [${rb[rIdx]},${rb[rIdx + 1]},${rb[rIdx + 2]}]`);
+      }
+    }
   }
 });
