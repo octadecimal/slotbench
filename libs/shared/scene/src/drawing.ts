@@ -47,8 +47,8 @@ export type Sprite = {
   stored?: true;
   /** A lamp shadow clamped by a night shadow floor. */
   nightShadow?: true;
-  /** Optional layout-space rectangle excluded when a finer local patch covers it. */
-  hole?: Region;
+  /** Optional layout-space rectangles excluded when finer local patches cover them. */
+  holes?: Region[];
   /** Optional layout-space rectangle that clips a fine local patch (excluding its gutter). */
   bounds?: Region;
 };

@@ -215,10 +215,10 @@ export function composite(size: Dimensions, sprites: readonly Sprite[], images: 
     const frac = l0 === maxLevel ? 0 : lambda - l0;
     const level0 = chain.levels[l0]!;
     const level1 = chain.levels[l1]!;
-    const { hole, bounds } = sprite;
+    const { holes, bounds } = sprite;
     for (let y = y0; y < y1; y++) {
       for (let x = x0; x < x1; x++) {
-        if (hole && x >= hole.x && x < hole.x + hole.width && y >= hole.y && y < hole.y + hole.height) continue;
+        if (holes?.some(h => x >= h.x && x < h.x + h.width && y >= h.y && y < h.y + h.height)) continue;
         if (bounds && (x < bounds.x || x >= bounds.x + bounds.width || y < bounds.y || y >= bounds.y + bounds.height)) continue;
         const point = { x: x + 0.5, y: y + 0.5 };
         const { u, v } = locate(point.x, point.y);

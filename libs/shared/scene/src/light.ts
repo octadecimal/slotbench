@@ -458,7 +458,7 @@ function renderNightSheet(spec: NightSheetSpec): Uint8Array {
 
 function nightSheetSprite(
   spec: NightSheetSpec,
-  hole?: Region,
+  holes?: Region[],
   bounds?: Region,
 ): Sprite {
   const {
@@ -486,7 +486,7 @@ function nightSheetSprite(
     opacity: 1,
     tint: "#ffffff",
     blend: layer === "shadowFloor" ? "lighten" : "multiply",
-    ...(hole && { hole }),
+    ...(holes?.length && { holes }),
     ...(bounds && { bounds }),
   };
 }
@@ -555,7 +555,7 @@ export function drawLight(
     const globalRows = Math.max(1, Math.round(night.size.height / 8));
     const dxCol = night.size.width / globalCols;
     const dyRow = night.size.height / globalRows;
-    const pixelExact = !!nightLamp && nightLamp.reach <= 5;
+    const pixelExact = !!nightLamp && 0.03 * nightLamp.reach < 1;
     const subdiv = (() => {
       if (!nightLamp || 0.03 * nightLamp.reach >= dxCol) return 1;
       if (pixelExact) return 8;
@@ -591,47 +591,14 @@ export function drawLight(
       globalCols,
       Math.ceil((nightLamp.x + rLocal) / dxCol),
     );
-    const lampRow0 = Math.floor((nightLamp.y - rLocal) / dyRow);
-    const lampRow1 = Math.ceil((nightLamp.y + rLocal) / dyRow);
-    const poolRow0 =
-      rGroundV > 0
-        ? Math.floor((nightLamp.floorY - rGroundV) / dyRow)
-        : lampRow0;
-    const poolRow1 =
-      rGroundV > 0
-        ? Math.ceil((nightLamp.floorY + rGroundV) / dyRow)
-        : lampRow1;
-    const row0 = Math.max(0, Math.min(lampRow0, poolRow0));
-    const row1 = Math.min(globalRows, Math.max(lampRow1, poolRow1));
     const x0 = pixelExact
       ? Math.max(0, Math.floor(nightLamp.x - rLocal))
       : col0 * dxCol;
     const x1 = pixelExact
       ? Math.min(night.size.width, Math.ceil(nightLamp.x + rLocal))
       : col1 * dxCol;
-    const y0 = pixelExact
-      ? Math.max(
-          0,
-          Math.min(
-            Math.floor(nightLamp.y - rLocal),
-            rGroundV > 0
-              ? Math.floor(nightLamp.floorY - rGroundV)
-              : night.size.height,
-          ),
-        )
-      : row0 * dyRow;
-    const y1 = pixelExact
-      ? Math.min(
-          night.size.height,
-          Math.max(
-            Math.ceil(nightLamp.y + rLocal),
-            rGroundV > 0 ? Math.ceil(nightLamp.floorY + rGroundV) : 0,
-          ),
-        )
-      : row1 * dyRow;
     const lw = x1 - x0;
-    const lh = y1 - y0;
-    if (lw <= 0 || lh <= 0) {
+    if (lw <= 0) {
       return includeOuter
         ? [
             nightSheetSprite({
@@ -650,35 +617,117 @@ export function drawLight(
           ]
         : [];
     }
+
+    const yBands = ((): Array<{
+      r0: number;
+      r1: number;
+      y0: number;
+      y1: number;
+    }> => {
+      if (pixelExact) {
+        const ly0 = Math.max(0, Math.floor(nightLamp.y - rLocal));
+        const ly1 = Math.min(
+          night.size.height,
+          Math.ceil(nightLamp.y + rLocal),
+        );
+        const bands: Array<{ r0: number; r1: number; y0: number; y1: number }> =
+          [];
+        if (ly1 > ly0) bands.push({ r0: ly0, r1: ly1, y0: ly0, y1: ly1 });
+        if (rGroundV > 0) {
+          const py0 = Math.max(0, Math.floor(nightLamp.floorY - rGroundV));
+          const py1 = Math.min(
+            night.size.height,
+            Math.ceil(nightLamp.floorY + rGroundV),
+          );
+          if (py1 > py0) {
+            const prev = bands[0];
+            if (prev && Math.max(prev.y0, py0) <= Math.min(prev.y1, py1)) {
+              prev.y0 = Math.min(prev.y0, py0);
+              prev.y1 = Math.max(prev.y1, py1);
+              prev.r0 = prev.y0;
+              prev.r1 = prev.y1;
+            } else {
+              bands.push({ r0: py0, r1: py1, y0: py0, y1: py1 });
+            }
+          }
+        }
+        return bands;
+      }
+      const lampRow0 = Math.floor((nightLamp.y - rLocal) / dyRow);
+      const lampRow1 = Math.ceil((nightLamp.y + rLocal) / dyRow);
+      const poolRow0 =
+        rGroundV > 0
+          ? Math.floor((nightLamp.floorY - rGroundV) / dyRow)
+          : lampRow0;
+      const poolRow1 =
+        rGroundV > 0
+          ? Math.ceil((nightLamp.floorY + rGroundV) / dyRow)
+          : lampRow1;
+      const row0 = Math.max(0, Math.min(lampRow0, poolRow0));
+      const row1 = Math.min(globalRows, Math.max(lampRow1, poolRow1));
+      const y0 = row0 * dyRow;
+      const y1 = row1 * dyRow;
+      return y1 > y0 ? [{ r0: row0, r1: row1, y0, y1 }] : [];
+    })();
+
+    if (yBands.length === 0) {
+      return includeOuter
+        ? [
+            nightSheetSprite({
+              layer,
+              columns: globalCols,
+              rows: globalRows,
+              width: night.size.width,
+              height: night.size.height,
+              amount,
+              tint,
+              reels: rValue,
+              lamp: nightLamp,
+              ...(includeReels &&
+                night.reelsBox && { reelsBox: night.reelsBox }),
+            }),
+          ]
+        : [];
+    }
+
     const fineDx = pixelExact ? 1 : dxCol / subdiv;
     const fineDy = pixelExact ? 1 : dyRow / subdiv;
     const padL = x0 > 0 ? 1 : 0;
     const padR = x1 < night.size.width ? 1 : 0;
-    const padT = y0 > 0 ? 1 : 0;
-    const padB = y1 < night.size.height ? 1 : 0;
     const fineCols = (pixelExact ? lw : (col1 - col0) * subdiv) + padL + padR;
-    const fineRows = (pixelExact ? lh : (row1 - row0) * subdiv) + padT + padB;
-    const hole: Region = { x: x0, y: y0, width: lw, height: lh };
-    const fineSprite = nightSheetSprite(
-      {
-        layer,
-        columns: fineCols,
-        rows: fineRows,
-        width: lw + (padL + padR) * fineDx,
-        height: lh + (padT + padB) * fineDy,
-        originX: x0 - padL * fineDx,
-        originY: y0 - padT * fineDy,
-        layoutWidth: night.size.width,
-        layoutHeight: night.size.height,
-        amount,
-        tint,
-        reels: rValue,
-        lamp: nightLamp,
-        ...(includeReels && night.reelsBox && { reelsBox: night.reelsBox }),
-      },
-      undefined,
-      hole,
-    );
+    const holes: Region[] = [];
+    const fineSprites: Sprite[] = [];
+    for (const band of yBands) {
+      const lh = band.y1 - band.y0;
+      const padT = band.y0 > 0 ? 1 : 0;
+      const padB = band.y1 < night.size.height ? 1 : 0;
+      const fineRows =
+        (pixelExact ? lh : (band.r1 - band.r0) * subdiv) + padT + padB;
+      const bounds: Region = { x: x0, y: band.y0, width: lw, height: lh };
+      holes.push(bounds);
+      fineSprites.push(
+        nightSheetSprite(
+          {
+            layer,
+            columns: fineCols,
+            rows: fineRows,
+            width: lw + (padL + padR) * fineDx,
+            height: lh + (padT + padB) * fineDy,
+            originX: x0 - padL * fineDx,
+            originY: band.y0 - padT * fineDy,
+            layoutWidth: night.size.width,
+            layoutHeight: night.size.height,
+            amount,
+            tint,
+            reels: rValue,
+            lamp: nightLamp,
+            ...(includeReels && night.reelsBox && { reelsBox: night.reelsBox }),
+          },
+          undefined,
+          bounds,
+        ),
+      );
+    }
     return includeOuter
       ? [
           nightSheetSprite(
@@ -695,11 +744,11 @@ export function drawLight(
               ...(includeReels &&
                 night.reelsBox && { reelsBox: night.reelsBox }),
             },
-            hole,
+            holes,
           ),
-          fineSprite,
+          ...fineSprites,
         ]
-      : [fineSprite];
+      : fineSprites;
   };
 
   if (night) {

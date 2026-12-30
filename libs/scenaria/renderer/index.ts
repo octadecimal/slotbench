@@ -108,15 +108,12 @@ function buildLayer(view: View, images: Images, texture: TextureLookup,
     sprite.tint = item.tint;
     if (item.kind === 'lightEffect') {
       if (item.blend && item.blend !== 'lighten') sprite.blendMode = item.blend;
-      if (item.hole) {
-        const { x, y, width: hw, height: hh } = item.hole;
-        sprite.mask = parent.addChild(
-          new Graphics()
-            .rect(0, 0, view.size.width, view.size.height)
-            .fill(0xffffff)
-            .rect(x, y, hw, hh)
-            .cut(),
-        );
+      if (item.holes?.length) {
+        const mask = new Graphics()
+          .rect(0, 0, view.size.width, view.size.height)
+          .fill(0xffffff);
+        for (const h of item.holes) mask.rect(h.x, h.y, h.width, h.height).cut();
+        sprite.mask = parent.addChild(mask);
       } else if (item.bounds) {
         const { x, y, width: cw, height: ch } = item.bounds;
         sprite.mask = parent.addChild(
