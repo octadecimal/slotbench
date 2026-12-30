@@ -297,4 +297,170 @@ describe("scaleRound", () => {
       "9000000",
     ]);
   });
+
+  it("pairs awards with their wins when awards arrive in a different order, keeping event order", () => {
+    const round = baseRound("3000000", [
+      {
+        sequence: 0,
+        modePath: ["base"],
+        delta: "0",
+        runningTotal: "0",
+        payload: { kind: "round-started" },
+      },
+      {
+        sequence: 1,
+        modePath: ["base"],
+        delta: "0",
+        runningTotal: "0",
+        payload: { kind: "spin-started" },
+      },
+      {
+        sequence: 2,
+        modePath: ["base"],
+        delta: "0",
+        runningTotal: "0",
+        payload: {
+          kind: "win-rules-evaluated",
+          candidates: [candidate("a1", "1000000"), candidate("a2", "2000000")],
+        },
+      },
+      {
+        sequence: 3,
+        modePath: ["base"],
+        delta: "2000000",
+        runningTotal: "2000000",
+        payload: { kind: "award-applied", id: "a2", requested: "2000000" },
+      },
+      {
+        sequence: 4,
+        modePath: ["base"],
+        delta: "1000000",
+        runningTotal: "3000000",
+        payload: { kind: "award-applied", id: "a1", requested: "1000000" },
+      },
+      {
+        sequence: 5,
+        modePath: ["base"],
+        delta: "0",
+        runningTotal: "3000000",
+        payload: { kind: "round-completed", reason: "finished" },
+      },
+    ]);
+
+    const scaled = scaleRound(round, 6_000_000n, 100n);
+    expect(checkRecordedRound(scaled).ok).toBe(true);
+    expect(scaled.events[3]).toMatchObject({
+      delta: "4000000",
+      runningTotal: "4000000",
+      payload: { kind: "award-applied", id: "a2", requested: "4000000" },
+    });
+    expect(scaled.events[4]).toMatchObject({
+      delta: "2000000",
+      runningTotal: "6000000",
+      payload: { kind: "award-applied", id: "a1", requested: "2000000" },
+    });
+  });
+
+  it("refuses a round where a cap left a win partly unpaid", () => {
+    const capped: RecordedRound = {
+      ...baseRound("1500000", [
+        {
+          sequence: 0,
+          modePath: ["base"],
+          delta: "0",
+          runningTotal: "0",
+          payload: { kind: "round-started" },
+        },
+        {
+          sequence: 1,
+          modePath: ["base"],
+          delta: "0",
+          runningTotal: "0",
+          payload: { kind: "spin-started" },
+        },
+        {
+          sequence: 2,
+          modePath: ["base"],
+          delta: "0",
+          runningTotal: "0",
+          payload: {
+            kind: "win-rules-evaluated",
+            candidates: [candidate("a1", "2000000")],
+          },
+        },
+        {
+          sequence: 3,
+          modePath: ["base"],
+          delta: "1500000",
+          runningTotal: "1500000",
+          payload: { kind: "award-applied", id: "a1", requested: "2000000" },
+        },
+        {
+          sequence: 4,
+          modePath: ["base"],
+          delta: "0",
+          runningTotal: "1500000",
+          payload: { kind: "round-completed", reason: "cap" },
+        },
+      ]),
+      rules: { cap: "1500000", stepLimit: 100 },
+    };
+
+    expect(() => scaleRound(capped, 3_000_000n, 100n)).toThrow(
+      /Cannot scale a round where a cap left a win partly or wholly unpaid/,
+    );
+  });
+
+  it("refuses a round where a cap left a win wholly unpaid", () => {
+    const capped: RecordedRound = {
+      ...baseRound("1000000", [
+        {
+          sequence: 0,
+          modePath: ["base"],
+          delta: "0",
+          runningTotal: "0",
+          payload: { kind: "round-started" },
+        },
+        {
+          sequence: 1,
+          modePath: ["base"],
+          delta: "0",
+          runningTotal: "0",
+          payload: { kind: "spin-started" },
+        },
+        {
+          sequence: 2,
+          modePath: ["base"],
+          delta: "0",
+          runningTotal: "0",
+          payload: {
+            kind: "win-rules-evaluated",
+            candidates: [
+              candidate("a1", "1000000"),
+              candidate("a2", "1000000"),
+            ],
+          },
+        },
+        {
+          sequence: 3,
+          modePath: ["base"],
+          delta: "1000000",
+          runningTotal: "1000000",
+          payload: { kind: "award-applied", id: "a1", requested: "1000000" },
+        },
+        {
+          sequence: 4,
+          modePath: ["base"],
+          delta: "0",
+          runningTotal: "1000000",
+          payload: { kind: "round-completed", reason: "cap" },
+        },
+      ]),
+      rules: { cap: "1000000", stepLimit: 100 },
+    };
+
+    expect(() => scaleRound(capped, 3_000_000n, 100n)).toThrow(
+      /Cannot scale a round where a cap left a win partly or wholly unpaid/,
+    );
+  });
 });

@@ -60,44 +60,67 @@ export function scaleRound(
     });
   };
 
-  const allAcceptedAmounts = base.events.flatMap((event) =>
-    event.payload.kind === "win-rules-evaluated"
-      ? event.payload.candidates
-          .filter((c) => c.disposition === "accepted")
-          .map((c) => BigInt(c.amount))
-      : [],
-  );
+  let currentEvalIndex = -1;
+  const acceptedKeys = new Set<string>();
+  const awardedKeys = new Set<string>();
+  const allAcceptedAmounts: bigint[] = [];
+  for (const [index, event] of base.events.entries()) {
+    if (event.payload.kind === "win-rules-evaluated") {
+      currentEvalIndex = index;
+      for (const candidate of event.payload.candidates) {
+        if (candidate.disposition === "accepted") {
+          acceptedKeys.add(`${index}:${candidate.id}`);
+          allAcceptedAmounts.push(BigInt(candidate.amount));
+        }
+      }
+    } else if (event.payload.kind === "award-applied") {
+      if (BigInt(event.delta) < BigInt(event.payload.requested)) {
+        throw new Error(
+          "Cannot scale a round where a cap left a win partly or wholly unpaid.",
+        );
+      }
+      awardedKeys.add(`${currentEvalIndex}:${event.payload.id}`);
+    }
+  }
+  if (
+    acceptedKeys.size !== awardedKeys.size ||
+    [...acceptedKeys].some((key) => !awardedKeys.has(key))
+  ) {
+    throw new Error(
+      "Cannot scale a round where a cap left a win partly or wholly unpaid.",
+    );
+  }
+
   const candidateShares = sharesFor(allAcceptedAmounts);
+  const shareByKey = new Map<string, bigint>();
   let candidateCursor = 0;
 
-  const events = base.events.map((event) => {
+  const events = base.events.map((event, index) => {
     if (event.payload.kind !== "win-rules-evaluated") return event;
     const candidates = event.payload.candidates.map((c) => {
       if (c.disposition !== "accepted") return { ...c };
-      const share = String(candidateShares[candidateCursor++] ?? 0n);
+      const share = candidateShares[candidateCursor++] ?? 0n;
+      shareByKey.set(`${index}:${c.id}`, share);
+      const shareStr = String(share);
       return {
         ...c,
-        amount: share,
-        base: share,
+        amount: shareStr,
+        base: shareStr,
         ...(overrideRuleId && { ruleId: overrideRuleId }),
       };
     });
     return { ...event, payload: { ...event.payload, candidates } };
   });
 
-  const awardIndices = events
-    .map((e, i) => (e.payload.kind === "award-applied" ? i : -1))
-    .filter((i) => i >= 0);
-  const awardShares =
-    awardIndices.length === allAcceptedAmounts.length
-      ? candidateShares
-      : sharesFor(awardIndices.map((i) => BigInt(events[i]!.delta)));
-
   let running = 0n;
-  let awardCursor = 0;
-  const updatedEvents = events.map((event) => {
+  let evalIndex = -1;
+  const updatedEvents = events.map((event, index) => {
+    if (event.payload.kind === "win-rules-evaluated") {
+      evalIndex = index;
+      return { ...event, runningTotal: String(running) };
+    }
     if (event.payload.kind === "award-applied") {
-      const delta = awardShares[awardCursor++] ?? 0n;
+      const delta = shareByKey.get(`${evalIndex}:${event.payload.id}`) ?? 0n;
       running += delta;
       const deltaStr = String(delta);
       return {
