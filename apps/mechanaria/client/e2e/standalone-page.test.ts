@@ -6,6 +6,7 @@ import { extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { expect, test, type Page } from "@playwright/test";
+import { settledOfRound } from "mechanaria-engine-core/engine";
 import { toMinorUnits } from "mechanaria-engine-core/wire";
 import {
   fitScene,
@@ -15,6 +16,7 @@ import {
   type SceneLayout,
 } from "mechanaria-engine-frontend/scene";
 import sharp from "sharp";
+import { listenToSpeakers, soundsInOrder } from "./speakers.ts";
 
 const clientRoot = fileURLToPath(new URL("../", import.meta.url));
 const sampleSixDir = fileURLToPath(
@@ -243,6 +245,109 @@ async function pixelDiffFraction(a: Buffer, b: Buffer): Promise<number> {
     }
   }
   return pixels > 0 ? diff / pixels : 1;
+}
+
+async function imageStats(png: Buffer): Promise<{
+  readonly meanLum: number;
+  readonly stdevLum: number;
+  readonly nonBlackFraction: number;
+}> {
+  const { data, info } = await sharp(png)
+    .ensureAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  const n = info.width * info.height;
+  let lumSum = 0;
+  let lumSqSum = 0;
+  let nonBlack = 0;
+  for (let i = 0; i < data.length; i += 4) {
+    const r = data[i]!;
+    const g = data[i + 1]!;
+    const b = data[i + 2]!;
+    const l = 0.299 * r + 0.587 * g + 0.114 * b;
+    lumSum += l;
+    lumSqSum += l * l;
+    if (r > 12 || g > 12 || b > 12) nonBlack += 1;
+  }
+  const meanLum = n > 0 ? lumSum / n : 0;
+  const stdevLum =
+    n > 0 ? Math.sqrt(Math.max(0, lumSqSum / n - meanLum * meanLum)) : 0;
+  return {
+    meanLum,
+    stdevLum,
+    nonBlackFraction: n > 0 ? nonBlack / n : 0,
+  };
+}
+
+interface ScreenRect {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+async function diffPixelsOutsideRects(
+  a: Buffer,
+  b: Buffer,
+  excluded: readonly ScreenRect[],
+  tolerance = 14,
+): Promise<number> {
+  const ia = await sharp(a).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const ib = await sharp(b).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const w = Math.min(ia.info.width, ib.info.width);
+  const h = Math.min(ia.info.height, ib.info.height);
+  let diff = 0;
+  for (let y = 0; y < h; y += 1) {
+    for (let x = 0; x < w; x += 1) {
+      let skip = false;
+      for (const r of excluded) {
+        if (x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height) {
+          skip = true;
+          break;
+        }
+      }
+      if (skip) continue;
+      const i = (y * ia.info.width + x) * 4;
+      const j = (y * ib.info.width + x) * 4;
+      if (
+        Math.abs(ia.data[i]! - ib.data[j]!) > tolerance ||
+        Math.abs(ia.data[i + 1]! - ib.data[j + 1]!) > tolerance ||
+        Math.abs(ia.data[i + 2]! - ib.data[j + 2]!) > tolerance
+      ) {
+        diff += 1;
+      }
+    }
+  }
+  return diff;
+}
+
+async function diffPixelsInsideRect(
+  a: Buffer,
+  b: Buffer,
+  rect: ScreenRect,
+  tolerance = 14,
+): Promise<number> {
+  const ia = await sharp(a).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const ib = await sharp(b).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const x0 = Math.max(0, Math.floor(rect.x));
+  const y0 = Math.max(0, Math.floor(rect.y));
+  const x1 = Math.min(ia.info.width, ib.info.width, Math.ceil(rect.x + rect.width));
+  const y1 = Math.min(ia.info.height, ib.info.height, Math.ceil(rect.y + rect.height));
+  let diff = 0;
+  for (let y = y0; y < y1; y += 1) {
+    for (let x = x0; x < x1; x += 1) {
+      const i = (y * ia.info.width + x) * 4;
+      const j = (y * ib.info.width + x) * 4;
+      if (
+        Math.abs(ia.data[i]! - ib.data[j]!) > tolerance ||
+        Math.abs(ia.data[i + 1]! - ib.data[j + 1]!) > tolerance ||
+        Math.abs(ia.data[i + 2]! - ib.data[j + 2]!) > tolerance
+      ) {
+        diff += 1;
+      }
+    }
+  }
+  return diff;
 }
 
 function watchErrors(page: Page) {
@@ -565,6 +670,26 @@ test.describe("standalone page without a server", () => {
 
       const afterGridPng = await page.screenshot({ clip: gridClip });
       const afterBalancePng = await page.screenshot({ clip: balanceClip });
+      for (const [label, png, minLum, minStdev, minNonBlack] of [
+        ["before reload grid", beforeGridPng, 20, 15, 0.5],
+        ["after reload grid", afterGridPng, 20, 15, 0.5],
+        ["before reload balance", beforeBalancePng, 10, 10, 0.1],
+        ["after reload balance", afterBalancePng, 10, 10, 0.1],
+      ] as const) {
+        const stats = await imageStats(png);
+        expect(
+          stats.meanLum,
+          `${label} must not be black/empty (meanLum=${stats.meanLum.toFixed(1)})`,
+        ).toBeGreaterThan(minLum);
+        expect(
+          stats.stdevLum,
+          `${label} must show visible content, not a flat fill (stdev=${stats.stdevLum.toFixed(1)})`,
+        ).toBeGreaterThan(minStdev);
+        expect(
+          stats.nonBlackFraction,
+          `${label} must contain non-black pixels (fraction=${stats.nonBlackFraction.toFixed(2)})`,
+        ).toBeGreaterThan(minNonBlack);
+      }
       expect(
         await pixelDiffFraction(beforeGridPng, afterGridPng),
         "rendered last reel grid on the page must match across reload",
@@ -663,17 +788,18 @@ test.describe("standalone page without a server", () => {
     const page = await ctx.newPage();
     const watcher = watchErrors(page);
     try {
-      // Hold one image briefly so we can verify no backdrop-filter during the loading state.
-      let releaseHold: (() => void) | undefined;
+      // Hold one image via a pre-created promise so releaseHold() can never race or hang.
+      let releaseHold!: () => void;
+      const holdReleased = new Promise<void>((resolve) => {
+        releaseHold = resolve;
+      });
       let heldOnce = false;
       await page.route(
         "**/images/pictures/landscape-background.webp",
         async (route) => {
           if (!heldOnce) {
             heldOnce = true;
-            await new Promise<void>((resolve) => {
-              releaseHold = resolve;
-            });
+            await holdReleased;
           }
           await route.continue();
         },
@@ -681,7 +807,7 @@ test.describe("standalone page without a server", () => {
       await page.goto(staticServer.url);
       await expect(page.locator(".sl")).toBeVisible();
       await assertNoBackdropFilterOverCanvas(page, "loading");
-      releaseHold?.();
+      releaseHold();
 
       await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled({
         timeout: 10_000,
@@ -706,7 +832,8 @@ test.describe("standalone page without a server", () => {
       await page.keyboard.press("Escape");
       await expect(page.locator("#ds-info-pop")).toBeHidden();
 
-      // Check every element and pseudo-element over the canvas while buttons are actively pressed (:active).
+      // Check every element and pseudo-element over the canvas while buttons are pressed
+      // AND when they are genuinely clicked (releasing on the button itself).
       for (const target of [
         { label: "info button", locator: page.locator("#ds-info-btn") },
         { label: "fullscreen button", locator: page.locator("#ds-fs") },
@@ -719,15 +846,48 @@ test.describe("standalone page without a server", () => {
           box!.y + box!.height / 2,
         );
         await page.mouse.down();
-        try {
+        await assertNoBackdropFilterOverCanvas(
+          page,
+          `button pressed: ${target.label}`,
+        );
+        await page.mouse.up();
+        if (target.label === "info button") {
+          await expect(page.locator("#ds-info-pop.ds-open")).toBeVisible();
+          await assertNoBackdropFilterOverCanvas(page, "info button clicked");
+          await page.keyboard.press("Escape");
+          await expect(page.locator("#ds-info-pop")).toBeHidden();
+        } else if (target.label === "fullscreen button") {
+          await expect(page.locator("#ds-fs")).toHaveAttribute(
+            "aria-pressed",
+            "true",
+          );
           await assertNoBackdropFilterOverCanvas(
             page,
-            `button pressed: ${target.label}`,
+            "fullscreen button clicked",
           );
-        } finally {
-          // Move away before releasing so the probe press doesn't trigger a click/spin.
-          await page.mouse.move(0, 0);
-          await page.mouse.up();
+          await page.locator("#ds-fs").click();
+          await expect(page.locator("#ds-fs")).toHaveAttribute(
+            "aria-pressed",
+            "false",
+          );
+        } else {
+          await expect(bigWinBtn).toBeDisabled();
+          await expect(bigWinBtn).toHaveClass(/ds-round-active/);
+          await assertNoBackdropFilterOverCanvas(
+            page,
+            "recorded-round button clicked (active & running)",
+          );
+          await page.evaluate(() => {
+            if (document.activeElement instanceof HTMLElement) {
+              document.activeElement.blur();
+            }
+          });
+          await page.keyboard.press("Space");
+          await expect(bigWinBtn).toBeEnabled({ timeout: 15_000 });
+          await assertNoBackdropFilterOverCanvas(
+            page,
+            "recorded-round button after round settled",
+          );
         }
       }
 
@@ -800,7 +960,7 @@ test.describe("standalone page without a server", () => {
                   const blocked = [...boxes];
                   for (const sel of ["#ds-fs", "#ds-info-btn", ".sb-credit"]) {
                     const el = document.querySelector<HTMLElement>(sel);
-                    if (!el) continue;
+                    if (!el || el.closest("#ds-info-pop")) continue;
                     const r = el.getBoundingClientRect();
                     blocked.push({
                       id: sel,
@@ -935,40 +1095,290 @@ test.describe("standalone page without a server", () => {
     }
   });
 
-  test("recorded-round quiet loss button renders plain text, pays 0, and triggers no celebration", async ({
+  test("recorded-round quiet loss button renders plain text, pays 0, and triggers no celebration on any frame", async ({
     browser,
   }) => {
     const basePage = JSON.parse(
       await readFile(join(sampleSixDir, "page.json"), "utf8"),
     ) as Record<string, unknown>;
+    const manifest = JSON.parse(
+      await readFile(join(sampleSixDir, "assets/manifest.json"), "utf8"),
+    ) as { sounds: Record<string, { seconds: number }> };
+    const sampleScene = readScene(
+      JSON.parse(
+        await readFile(join(sampleSixDir, "scene/scene.json"), "utf8"),
+      ) as unknown,
+    );
+
+    // Expose the live engine model reader from the built page-host chunk so we check
+    // the engine's own `settled.celebrates`, `settled.win`, `shown.win`, and `round.cursor`.
+    const standaloneFiles = await listAllFiles(standaloneOut);
+    const pageHostRel = standaloneFiles.find(
+      (f) => f.startsWith("assets/page-host") && f.endsWith(".js"),
+    );
+    expect(pageHostRel, "standalone build must emit a page-host chunk").toBeDefined();
+    const rawPageHost = await readFile(join(standaloneOut, pageHostRel!), "utf8");
+    const patchedPageHost = rawPageHost.replace(
+      /([A-Za-z_$][\w$]*)\.subscribe\(\[["'`]lifecycle["'`]\]/,
+      '(window.__readStandaloneModel=(f)=>$1.read(f),$1).subscribe(["lifecycle"]',
+    );
+    expect(
+      patchedPageHost,
+      "page-host chunk must contain lifecycle subscription to hook live model reader",
+    ).not.toBe(rawPageHost);
+
+    const viewport = { width: 480, height: 270 } as const;
     const lossServer = await serveStatic(standaloneOut, {
       "game/page.json": JSON.stringify({
         ...basePage,
         recordedRounds: [{ round: "loss", label: "Quiet <loss>" }],
       }),
+      [pageHostRel!]: patchedPageHost,
     });
     const ctx = await browser.newContext({
-      viewport: { width: 1280, height: 720 },
+      viewport,
+      deviceScaleFactor: 1,
     });
     const page = await ctx.newPage();
     const watcher = watchErrors(page);
     try {
+      await listenToSpeakers(page);
+      await page.clock.install();
       await page.goto(lossServer.url);
-      await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled({
-        timeout: 10_000,
-      });
+      await page.clock.runFor(4000);
       await expect(page.locator(".sl")).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled();
+
+      const readModel = (field: string) =>
+        page.evaluate(
+          (f) =>
+            (
+              Reflect.get(window, "__readStandaloneModel") as
+                | ((k: string) => unknown)
+                | undefined
+            )?.(f),
+          field,
+        );
+      expect(await readModel("lifecycle")).toBe("idle");
+
       const quietBtn = page.locator("#ds-rounds .ds-round-btn").first();
       // Label is plain text, never parsed as markup.
       await expect(quietBtn).toHaveText("Quiet <loss>");
+      await expect(quietBtn).toBeEnabled();
+
+      // Compute exact scene boxes on screen (win-readout is NOT excluded so any win display fails).
+      const boxes = gameBoxesAt(sampleScene, viewport.width, viewport.height);
+      const padRect = (id: string, pad = 4): ScreenRect => {
+        const b = boxes.find((box) => box.id === id);
+        if (!b) throw new Error(`Missing scene box ${id}`);
+        return {
+          x: Math.max(0, Math.floor(b.left - pad)),
+          y: Math.max(0, Math.floor(b.top - pad)),
+          width: Math.ceil(b.right - b.left + pad * 2),
+          height: Math.ceil(b.bottom - b.top + pad * 2),
+        };
+      };
+      const openingBox = padRect("reel-cells", 6);
+      const balanceBox = padRect("balance-readout", 2);
+      const winBox = padRect("win-readout", 0);
+      const spinBox = padRect("spin-button", 2);
+      const betMinusBox = padRect("bet-minus", 2);
+      const betPlusBox = padRect("bet-plus", 2);
+      const roundsRectRaw = await page.locator("#ds-rounds").boundingBox();
+      expect(roundsRectRaw).not.toBeNull();
+      const roundsBox: ScreenRect = {
+        x: Math.max(0, Math.floor(roundsRectRaw!.x - 4)),
+        y: Math.max(0, Math.floor(roundsRectRaw!.y - 4)),
+        width: Math.ceil(roundsRectRaw!.width + 8),
+        height: Math.ceil(roundsRectRaw!.height + 8),
+      };
+      const allowedSpinRegions: readonly ScreenRect[] = [
+        openingBox,
+        balanceBox,
+        spinBox,
+        betMinusBox,
+        betPlusBox,
+        roundsBox,
+      ];
+
+      // Capture calm baseline picture before press (and prove it is not black).
+      await page.clock.runFor(200);
+      const baselinePagePng = await page.screenshot();
+      const baseStats = await imageStats(baselinePagePng);
+      expect(baseStats.meanLum).toBeGreaterThan(15);
+      expect(baseStats.stdevLum).toBeGreaterThan(15);
+
+      const soundsBefore = (
+        await soundsInOrder(page, manifest.sounds)
+      ).length;
+
+      // Press "Quiet <loss>" and inspect EVERY frame (picture + page + live engine) from press to rest + 600 ms.
       await quietBtn.click();
-      await page.evaluate(() => {
-        if (document.activeElement instanceof HTMLElement) {
-          document.activeElement.blur();
+      let reelsRestPng: Buffer | undefined;
+      let sawRunning = false;
+      let postRestMs = 0;
+      let inspectedFrames = 0;
+      const stepMs = 32;
+
+      for (let elapsed = 0; elapsed <= 5000; elapsed += stepMs) {
+        const lifecycle = String(await readModel("lifecycle"));
+        const celebrates = await readModel("settled.celebrates");
+        const settledWin = String(await readModel("settled.win"));
+        const shownWin = String(await readModel("shown.win"));
+        const cursor = Number(await readModel("round.cursor")) || 0;
+
+        if (lifecycle !== "idle") sawRunning = true;
+
+        // 1. Engine's own celebration check on every single frame.
+        expect(
+          celebrates,
+          `settled.celebrates must stay false at t=${elapsed}ms`,
+        ).toBe(false);
+        expect(
+          settledWin,
+          `settled.win must stay "0" at t=${elapsed}ms`,
+        ).toBe("0");
+        expect(
+          shownWin,
+          `shown.win must stay "0" at t=${elapsed}ms`,
+        ).toBe("0");
+
+        // 2. Whole-page DOM check on every single frame (catches any HTML BIG WIN / celebration overlay).
+        const domCheck = await page.evaluate(() => {
+          const unexpectedEls: string[] = [];
+          const celebrationText: string[] = [];
+          const allowedIds = new Set([
+            "ds-bg",
+            "ds-fs",
+            "ds-info-btn",
+            "ds-info-pop",
+            "ds-rounds",
+            "ds-rounds-safe-probe",
+            "ds-chrome-safe-probe",
+          ]);
+          for (const el of document.body.querySelectorAll<HTMLElement>("*")) {
+            if (
+              el.tagName === "CANVAS" ||
+              el.tagName === "SCRIPT" ||
+              el.tagName === "STYLE" ||
+              el.tagName === "PROGRESS"
+            ) {
+              continue;
+            }
+            const cs = getComputedStyle(el);
+            const r = el.getBoundingClientRect();
+            const visible =
+              !el.hidden &&
+              cs.display !== "none" &&
+              cs.visibility !== "hidden" &&
+              Number.parseFloat(cs.opacity) > 0.01 &&
+              r.width > 1 &&
+              r.height > 1;
+            if (!visible) continue;
+            const known =
+              allowedIds.has(el.id) ||
+              el.classList.contains("sb-credit") ||
+              el.classList.contains("page-buttons") ||
+              el.getAttribute("role") === "status" ||
+              Boolean(
+                el.closest(
+                  "#ds-bg, #ds-fs, #ds-info-btn, #ds-info-pop, #ds-rounds, .sb-credit, .page-buttons",
+                ),
+              );
+            if (!known) {
+              unexpectedEls.push(
+                `${el.tagName}#${el.id}.${String(el.className)}:"${(el.textContent ?? "").trim()}"`,
+              );
+            }
+            // Check direct text nodes of every visible element for celebration wording.
+            let directText = "";
+            for (const node of el.childNodes) {
+              if (node.nodeType === Node.TEXT_NODE) {
+                directText += node.textContent ?? "";
+              }
+            }
+            const trimmed = directText.trim();
+            if (
+              trimmed &&
+              trimmed !== "Quiet <loss>" &&
+              /\b(big\s*win|mega\s*win|super\s*win|win|jackpot|bonus|congrat)\b/i.test(
+                trimmed,
+              )
+            ) {
+              celebrationText.push(trimmed);
+            }
+          }
+          const secondLookActive = document.querySelectorAll(
+            '#ds-bg .ds-bg-layer[data-look="second"].ds-bg-active',
+          ).length;
+          return { unexpectedEls, celebrationText, secondLookActive };
+        });
+        expect(
+          domCheck,
+          `no celebration overlay, celebration text, or second-look border at t=${elapsed}ms`,
+        ).toEqual({
+          unexpectedEls: [],
+          celebrationText: [],
+          secondLookActive: 0,
+        });
+
+        // 3. Full rendered page pixel check on every single frame (canvas + DOM).
+        const framePng = await page.screenshot();
+        inspectedFrames += 1;
+        expect(
+          await diffPixelsOutsideRects(framePng, baselinePagePng, allowedSpinRegions),
+          `no rendered celebration/win/glow pixels outside reels, balance, and buttons at t=${elapsed}ms`,
+        ).toBe(0);
+        expect(
+          await diffPixelsInsideRect(framePng, baselinePagePng, winBox),
+          `win readout pixels must stay unchanged at t=${elapsed}ms`,
+        ).toBe(0);
+        if (sawRunning && (cursor >= 8 || lifecycle === "idle")) {
+          if (!reelsRestPng) {
+            reelsRestPng = framePng;
+          } else {
+            expect(
+              await diffPixelsInsideRect(framePng, reelsRestPng, openingBox),
+              `reel opening must stay completely still with no win banner/boxes after reels rest at t=${elapsed}ms`,
+            ).toBe(0);
+          }
         }
-      });
-      await page.keyboard.press("Space");
-      await expect(quietBtn).toBeEnabled({ timeout: 15_000 });
+
+        if (sawRunning && lifecycle === "idle") {
+          postRestMs += stepMs;
+          if (postRestMs >= 600) break;
+        }
+        await page.clock.runFor(stepMs);
+      }
+
+      expect(sawRunning, "quiet loss round must actually run").toBe(true);
+      expect(inspectedFrames).toBeGreaterThan(20);
+      expect(reelsRestPng).toBeDefined();
+      await expect(quietBtn).toBeEnabled();
+
+      // 4. Reload to verify the calm settled grid matches what was shown at reels rest
+      //    (catches even a static canvas celebration drawn inside the reel opening).
+      await page.reload();
+      await page.clock.runFor(4000);
+      await expect(page.locator(".sl")).toHaveCount(0);
+      await expect(quietBtn).toBeEnabled();
+      await page.clock.runFor(200);
+      const reloadedPng = await page.screenshot();
+      expect(
+        await diffPixelsInsideRect(reloadedPng, reelsRestPng!, openingBox),
+        "quiet loss reel opening at rest must match calm reloaded grid with no celebration banner",
+      ).toBe(0);
+
+      // 5. Audio check: zero win or celebration sounds started during the round.
+      const roundSounds = (
+        await soundsInOrder(page, manifest.sounds)
+      ).slice(soundsBefore);
+      expect(
+        roundSounds.filter((s) => /win|tick|fanfare|celebrat/i.test(s)),
+        `quiet loss must play zero celebratory sounds (played: ${roundSounds.join(", ")})`,
+      ).toEqual([]);
+
+      // 6. Stored round accounting & engine's settledOfRound check.
       const afterLoss = await page.evaluate(() => {
         const key = Object.keys(sessionStorage).find((k) =>
           k.startsWith("mechanaria:standalone:"),
@@ -976,15 +1386,21 @@ test.describe("standalone page without a server", () => {
         return key
           ? (JSON.parse(sessionStorage.getItem(key)!) as {
               balance: string;
-              lastRound?: { round?: { total: string } };
+              lastRound?: {
+                bet: string;
+                round?: { total: string; wager: string };
+              };
             })
           : null;
       });
       expect(afterLoss?.balance).toBe("99900");
       expect(afterLoss?.lastRound?.round?.total).toBe("0");
-      await expect(
-        page.locator('#ds-bg .ds-bg-layer[data-look="second"].ds-bg-active'),
-      ).toHaveCount(0);
+      const settled = settledOfRound(
+        afterLoss!.lastRound!.round!,
+        afterLoss!.lastRound!.bet,
+      );
+      expect(settled["settled.celebrates"]).toBe(false);
+      expect(settled["settled.win"]).toBe("0");
       expect(watcher.problems).toEqual([]);
     } finally {
       watcher.stop();
@@ -993,7 +1409,7 @@ test.describe("standalone page without a server", () => {
     }
   });
 
-  test("404 on any page part, standalone.json, or required image stops started systems, shows failure UI, and blocks spins", async ({
+  test("404 on page-host, page-loading, page-borders, or page-chrome stops started systems and shows failure UI", async ({
     browser,
   }) => {
     const staticServer = await serveStatic(standaloneOut);
@@ -1023,6 +1439,86 @@ test.describe("standalone page without a server", () => {
           pattern: "**/page-chrome*.js",
           fallbackAlert: false,
         },
+      ] as const;
+
+      for (const item of cases) {
+        await page.route(item.pattern, async (route) => {
+          await route.fulfill({ status: 404, body: "missing" });
+        });
+        await page.goto(staticServer.url);
+        if (item.fallbackAlert) {
+          const alert = page.locator('body > [role="alert"]');
+          await expect(
+            alert,
+            `${item.name} must show fallback failure text`,
+          ).toBeVisible({ timeout: 5_000 });
+          await expect(alert).toContainText("The game cannot start.");
+        } else {
+          await expect(
+            page.locator(".sl.sl-failed"),
+            `${item.name} must show loading failure prompt`,
+          ).toBeVisible({ timeout: 5_000 });
+          await expect(page.locator(".sl-oops p")).toHaveText(
+            "The game didn't load.",
+          );
+          await expect(page.locator(".sl-oops button")).toHaveText("Try again");
+        }
+
+        expect(
+          await page
+            .locator("#ds-bg, #ds-fs, #ds-info-btn, #ds-rounds")
+            .count(),
+          `${item.name} must tear down page UI`,
+        ).toBe(0);
+        expect(
+          await page.locator(".page-buttons button").count(),
+          `${item.name} must stop input buttons`,
+        ).toBe(0);
+
+        const beforeState = await page.evaluate(() => {
+          const key = Object.keys(sessionStorage).find((k) =>
+            k.startsWith("mechanaria:standalone:"),
+          );
+          return key ? sessionStorage.getItem(key) : null;
+        });
+        await page.keyboard.press("Space");
+        await page.evaluate(
+          () =>
+            new Promise<void>((resolve) =>
+              requestAnimationFrame(() =>
+                requestAnimationFrame(() => resolve()),
+              ),
+            ),
+        );
+        const afterState = await page.evaluate(() => {
+          const key = Object.keys(sessionStorage).find((k) =>
+            k.startsWith("mechanaria:standalone:"),
+          );
+          return key ? sessionStorage.getItem(key) : null;
+        });
+        expect(
+          afterState,
+          `${item.name}: Space must not start a spin after failure`,
+        ).toBe(beforeState);
+
+        await page.unroute(item.pattern);
+      }
+    } finally {
+      await ctx.close();
+      await staticServer.stop();
+    }
+  });
+
+  test("404 on page-rounds, standalone-network, standalone.json, or required image stops loader loop, tears down UI, and recovers on Try again", async ({
+    browser,
+  }) => {
+    const staticServer = await serveStatic(standaloneOut);
+    const ctx = await browser.newContext({
+      viewport: { width: 480, height: 270 },
+    });
+    const page = await ctx.newPage();
+    try {
+      const cases = [
         {
           name: "page-rounds",
           pattern: "**/page-rounds*.js",
@@ -1050,54 +1546,45 @@ test.describe("standalone page without a server", () => {
           await route.fulfill({ status: 404, body: "missing" });
         });
         await page.goto(staticServer.url);
-        if (item.fallbackAlert) {
-          const alert = page.locator('body > [role="alert"]');
-          await expect(
-            alert,
-            `${item.name} must show fallback failure text`,
-          ).toBeVisible({ timeout: 5_000 });
-          await expect(alert).toContainText("The game cannot start.");
-        } else {
-          await expect(
-            page.locator(".sl.sl-failed"),
-            `${item.name} must show loading failure prompt`,
-          ).toBeVisible({ timeout: 5_000 });
-          await expect(page.locator(".sl-oops p")).toHaveText(
-            "The game didn't load.",
+        await expect(
+          page.locator(".sl.sl-failed"),
+          `${item.name} must show loading failure prompt`,
+        ).toBeVisible({ timeout: 5_000 });
+        await expect(page.locator(".sl-oops p")).toHaveText(
+          "The game didn't load.",
+        );
+        await expect(page.locator(".sl-oops button")).toHaveText("Try again");
+        if (item.name === "standalone.json") {
+          // Point 6a: after failure, loading animation loop must stop (0 mutations).
+          const mutations = await page.evaluate(
+            () =>
+              new Promise<number>((resolve) => {
+                const root = document.querySelector(".sl")!;
+                let count = 0;
+                const obs = new MutationObserver((records) => {
+                  count += records.length;
+                });
+                obs.observe(root, {
+                  attributes: true,
+                  subtree: true,
+                });
+                let frames = 0;
+                const step = () => {
+                  frames += 1;
+                  if (frames >= 12) {
+                    obs.disconnect();
+                    resolve(count);
+                  } else {
+                    requestAnimationFrame(step);
+                  }
+                };
+                requestAnimationFrame(step);
+              }),
           );
-          await expect(page.locator(".sl-oops button")).toHaveText("Try again");
-          if (item.name === "standalone.json") {
-            // Point 6a: after failure, loading animation loop must stop (0 mutations).
-            const mutations = await page.evaluate(
-              () =>
-                new Promise<number>((resolve) => {
-                  const root = document.querySelector(".sl")!;
-                  let count = 0;
-                  const obs = new MutationObserver((records) => {
-                    count += records.length;
-                  });
-                  obs.observe(root, {
-                    attributes: true,
-                    subtree: true,
-                  });
-                  let frames = 0;
-                  const step = () => {
-                    frames += 1;
-                    if (frames >= 12) {
-                      obs.disconnect();
-                      resolve(count);
-                    } else {
-                      requestAnimationFrame(step);
-                    }
-                  };
-                  requestAnimationFrame(step);
-                }),
-            );
-            expect(
-              mutations,
-              "failed loading screen must stop its animation loop (0 DOM changes)",
-            ).toBe(0);
-          }
+          expect(
+            mutations,
+            "failed loading screen must stop its animation loop (0 DOM changes)",
+          ).toBe(0);
         }
 
         // Everything started before the failure must be stopped: no chrome/borders/rounds
@@ -1315,7 +1802,7 @@ test.describe("standalone page without a server", () => {
                   const blocked = [...gameBoxes];
                   for (const sel of ["#ds-fs", "#ds-info-btn", ".sb-credit"]) {
                     const el = document.querySelector<HTMLElement>(sel);
-                    if (!el) continue;
+                    if (!el || el.closest("#ds-info-pop")) continue;
                     const cr = el.getBoundingClientRect();
                     blocked.push({
                       id: sel,
@@ -1358,9 +1845,82 @@ test.describe("standalone page without a server", () => {
         Boolean(document.querySelector("#ds-info-pop #ds-rounds")),
       );
 
+      // Helper: record exact chronological order of #ds-info-pop closing vs round start.
+      const startOrderRecorder = () =>
+        page.evaluate(() => {
+          const events: string[] = [];
+          let infoClosedAtRoundSave: boolean | undefined;
+          const pop = document.querySelector<HTMLElement>("#ds-info-pop")!;
+          const betUpBtn = [
+            ...document.querySelectorAll<HTMLButtonElement>(
+              ".page-buttons button",
+            ),
+          ].find((b) => b.textContent?.trim() === "Raise the bet");
+          const obs = new MutationObserver((records) => {
+            for (const rec of records) {
+              if (
+                rec.target === pop &&
+                (pop.hidden || !pop.classList.contains("ds-open")) &&
+                !events.includes("info-closed")
+              ) {
+                events.push("info-closed");
+              }
+              if (
+                rec.target === betUpBtn &&
+                betUpBtn?.getAttribute("aria-disabled") === "true" &&
+                !events.includes("bet-disabled")
+              ) {
+                events.push("bet-disabled");
+              }
+            }
+          });
+          obs.observe(pop, { attributes: true, attributeFilter: ["hidden", "class"] });
+          if (betUpBtn) {
+            obs.observe(betUpBtn, {
+              attributes: true,
+              attributeFilter: ["aria-disabled"],
+            });
+          }
+          const origSetItem = Storage.prototype.setItem;
+          Storage.prototype.setItem = function (
+            this: Storage,
+            k: string,
+            v: string,
+          ) {
+            if (
+              k.startsWith("mechanaria:standalone:") &&
+              infoClosedAtRoundSave === undefined
+            ) {
+              // Capture synchronous DOM visibility of #ds-info-pop at the exact moment the round starts.
+              infoClosedAtRoundSave =
+                pop.hidden && !pop.classList.contains("ds-open");
+            }
+            return origSetItem.call(this, k, v);
+          };
+          Reflect.set(window, "__stopOrderRecorder", () => {
+            obs.disconnect();
+            Storage.prototype.setItem = origSetItem;
+            return {
+              domOrder: [...events],
+              infoClosedAtRoundSave,
+            };
+          });
+        });
+
+      const stopOrderRecorder = () =>
+        page.evaluate(
+          () =>
+            (
+              Reflect.get(window, "__stopOrderRecorder") as () => {
+                readonly domOrder: readonly string[];
+                readonly infoClosedAtRoundSave: boolean | undefined;
+              }
+            )(),
+        );
+
       // Keyboard workflow at 360x640: open info window -> focus "Big win" -> press Space.
-      // Space must activate the focused recorded-round button (closing the window and
-      // playing Big win), never steal Space to play an ordinary spin behind the open window.
+      // Space must activate the focused recorded-round button (closing the window BEFORE
+      // the round starts and playing Big win), never steal Space to play an ordinary spin.
       await page.setViewportSize({ width: 360, height: 640 });
       await page.waitForFunction(() =>
         Boolean(document.querySelector("#ds-info-pop #ds-rounds")),
@@ -1374,11 +1934,28 @@ test.describe("standalone page without a server", () => {
       );
       await bigWinInInfo.focus();
       await expect(bigWinInInfo).toBeFocused();
+      await startOrderRecorder();
       await page.keyboard.press("Space");
 
-      // Window closes immediately so the round can be seen, and focus returns to #ds-info-btn.
+      // Window must close BEFORE the round starts, and focus returns to #ds-info-btn.
       await expect(page.locator("#ds-info-pop")).toBeHidden();
       await expect(infoBtn).toBeFocused();
+      await expect(
+        page.getByRole("button", { name: "Raise the bet", exact: true }),
+      ).toBeDisabled();
+      const spaceOrder = await stopOrderRecorder();
+      expect(
+        spaceOrder.infoClosedAtRoundSave,
+        "info window must already be closed at the instant the round starts",
+      ).toBe(true);
+      expect(
+        spaceOrder.domOrder.indexOf("info-closed"),
+        `info window must close before spin starts (order: ${spaceOrder.domOrder.join(" -> ")})`,
+      ).toBeGreaterThanOrEqual(0);
+      expect(
+        spaceOrder.domOrder.indexOf("bet-disabled"),
+        `round must leave idle after info window closes (order: ${spaceOrder.domOrder.join(" -> ")})`,
+      ).toBeGreaterThan(spaceOrder.domOrder.indexOf("info-closed"));
 
       // While the round is running, re-opening the info window shows disabled buttons;
       // pressing one does nothing and leaves the info window open.
@@ -1411,7 +1988,7 @@ test.describe("standalone page without a server", () => {
       expect(stateAfter?.balance).toBe("100700");
       expect(stateAfter?.lastRound?.round?.total).toBe("8000000");
 
-      // Also verify Enter at 320x568 closes the window and runs the chosen round.
+      // Also verify Enter at 320x568 closes the window BEFORE the round starts.
       await page.setViewportSize({ width: 320, height: 568 });
       await page.waitForFunction(() =>
         Boolean(document.querySelector("#ds-info-pop #ds-rounds")),
@@ -1420,9 +1997,26 @@ test.describe("standalone page without a server", () => {
       await page.keyboard.press("Enter");
       await expect(page.locator("#ds-info-pop.ds-open")).toBeVisible();
       await bigWinInInfo.focus();
+      await startOrderRecorder();
       await page.keyboard.press("Enter");
       await expect(page.locator("#ds-info-pop")).toBeHidden();
       await expect(infoBtn).toBeFocused();
+      await expect(
+        page.getByRole("button", { name: "Raise the bet", exact: true }),
+      ).toBeDisabled();
+      const enterOrder = await stopOrderRecorder();
+      expect(
+        enterOrder.infoClosedAtRoundSave,
+        "Enter: info window must already be closed at the instant the round starts",
+      ).toBe(true);
+      expect(
+        enterOrder.domOrder.indexOf("info-closed"),
+        `Enter: info window must close before spin starts (order: ${enterOrder.domOrder.join(" -> ")})`,
+      ).toBeGreaterThanOrEqual(0);
+      expect(
+        enterOrder.domOrder.indexOf("bet-disabled"),
+        `Enter: round must leave idle after info window closes (order: ${enterOrder.domOrder.join(" -> ")})`,
+      ).toBeGreaterThan(enterOrder.domOrder.indexOf("info-closed"));
       await infoBtn.evaluate((el) => el.blur());
       await page.keyboard.press("Space");
       await expect(bigWinInInfo).toBeEnabled({ timeout: 15_000 });
@@ -1458,7 +2052,8 @@ test.describe("standalone page without a server", () => {
     const warnings: string[] = [];
     const errors: string[] = [];
     page.on("console", (msg) => {
-      if (msg.type() === "warning") warnings.push(msg.text());
+      if (msg.type() === "warning" && !msg.text().includes("GL Driver Message"))
+        warnings.push(msg.text());
       if (msg.type() === "error") errors.push(msg.text());
     });
     page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`));

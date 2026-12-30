@@ -1436,9 +1436,9 @@ test.describe("graphics context loss recovery", () => {
       const ready = session(page);
       await page.goto(url);
       await ready;
-      await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled();
       await page.clock.runFor(4000);
       await expect(page.locator(".sl")).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled();
       await holdTime(page);
       await drawLess(page);
       await exposeGame(page);

@@ -177,18 +177,19 @@ test.describe("page around a game", () => {
     await page.setViewportSize({ width: 480, height: 270 });
 
     // Delay one required image so we can observe the loading screen mid-load.
-    let releaseImage: (() => void) | undefined;
-    let markRequested: (() => void) | undefined;
+    let releaseImage!: () => void;
+    const imageReleased = new Promise<void>((resolve) => {
+      releaseImage = resolve;
+    });
+    let markRequested!: () => void;
     const imageRequested = new Promise<void>((resolve) => {
       markRequested = resolve;
     });
     await page.route(
       "**/images/pictures/landscape-background.png",
       async (route) => {
-        markRequested?.();
-        await new Promise<void>((resolve) => {
-          releaseImage = resolve;
-        });
+        markRequested();
+        await imageReleased;
         await route.continue();
       },
     );
@@ -216,6 +217,7 @@ test.describe("page around a game", () => {
         .locator('.sl [role="progressbar"]')
         .getAttribute("aria-valuenow"),
     );
+    expect(midValue).toBeGreaterThan(0);
     expect(midValue).toBeLessThan(100);
 
     // Record opacity samples while the loader fades out smoothly.
@@ -232,7 +234,7 @@ test.describe("page around a game", () => {
       requestAnimationFrame(sample);
     });
 
-    releaseImage?.();
+    releaseImage();
     await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled({
       timeout: 10_000,
     });
@@ -360,11 +362,24 @@ test.describe("page around a game", () => {
           box!.y + box!.height / 2,
         );
         await page.mouse.down();
-        try {
-          await assertNoBackdropFilterOverCanvas(page, `pressed ${sel}`);
-        } finally {
-          await page.mouse.move(0, 0);
-          await page.mouse.up();
+        await assertNoBackdropFilterOverCanvas(page, `pressed ${sel}`);
+        await page.mouse.up();
+        if (sel === "#ds-info-btn") {
+          await expect(page.locator("#ds-info-pop.ds-open")).toBeVisible();
+          await assertNoBackdropFilterOverCanvas(page, `clicked ${sel}`);
+          await page.keyboard.press("Escape");
+          await expect(page.locator("#ds-info-pop")).toBeHidden();
+        } else {
+          await expect(page.locator("#ds-fs")).toHaveAttribute(
+            "aria-pressed",
+            "true",
+          );
+          await assertNoBackdropFilterOverCanvas(page, `clicked ${sel}`);
+          await page.locator("#ds-fs").click();
+          await expect(page.locator("#ds-fs")).toHaveAttribute(
+            "aria-pressed",
+            "false",
+          );
         }
       }
 
@@ -1161,6 +1176,7 @@ test.describe("page around a game", () => {
         set: () => {},
       });
       let count = 0;
+      let inFlight = 0;
       const toBlobDesc = Object.getOwnPropertyDescriptor(
         HTMLCanvasElement.prototype,
         "toBlob",
@@ -1181,6 +1197,13 @@ test.describe("page around a game", () => {
         quality?: number,
       ) {
         count += 1;
+        inFlight += 1;
+        const finish = (blob: Blob | null) => {
+          cb(blob);
+          setTimeout(() => {
+            inFlight -= 1;
+          }, 0);
+        };
         const delay = window.__delayNextToBlobMs ?? 0;
         if (delay > 0) {
           window.__delayNextToBlobMs = 0;
@@ -1189,7 +1212,7 @@ test.describe("page around a game", () => {
             this,
             (blob) => {
               setTimeout(() => {
-                cb(blob);
+                finish(blob);
                 setTimeout(() => {
                   window.__delayedToBlobSettled = true;
                 }, 0);
@@ -1200,12 +1223,13 @@ test.describe("page around a game", () => {
           );
           return;
         }
-        origToBlob?.call(this, cb, type, quality);
+        origToBlob?.call(this, finish, type, quality);
       };
       window.__borderToBlobCount = () => count;
       window.__resetBorderToBlobCount = () => {
         count = 0;
       };
+      window.__inFlightToBlobs = () => inFlight;
     });
 
     await page.goto(url);
@@ -1214,8 +1238,9 @@ test.describe("page around a game", () => {
     });
     await expect(page.locator(".sl")).toHaveCount(0);
     await exposeGame(page);
+    await page.waitForFunction(() => (window.__inFlightToBlobs?.() ?? 0) === 0);
 
-    // 1. Measure blur and darkness on the baked border vs the scene's own raw background.
+    // 1. Measure blur, darkness, lower bounds, and source resemblance on the baked border vs the scene's own raw background.
     const rawBgBytes = await readFile(
       join(sampleWithPage, "assets/images/pictures/portrait-background.png"),
     );
@@ -1236,11 +1261,12 @@ test.describe("page around a game", () => {
 
     const measureStats = async (png: Buffer) => {
       const { data, info } = await sharp(png)
-        .resize(390, 844, { fit: "fill" })
+        .resize(390, 844, { fit: "cover" })
         .ensureAlpha()
         .raw()
         .toBuffer({ resolveWithObject: true });
       let lumSum = 0;
+      let lumSqSum = 0;
       let edgeSum = 0;
       let edgeCount = 0;
       const w = info.width;
@@ -1253,6 +1279,7 @@ test.describe("page around a game", () => {
         for (let x = 0; x < w; x += 1) {
           const l = lum(x, y);
           lumSum += l;
+          lumSqSum += l * l;
           if (x + 1 < w && y + 1 < h) {
             edgeSum +=
               Math.abs(l - lum(x + 1, y)) + Math.abs(l - lum(x, y + 1));
@@ -1260,24 +1287,75 @@ test.describe("page around a game", () => {
           }
         }
       }
+      const n = w * h;
+      const meanLum = lumSum / n;
+      const stdevLum = Math.sqrt(Math.max(0, lumSqSum / n - meanLum * meanLum));
+      const coarse = await sharp(png)
+        .resize(390, 844, { fit: "cover" })
+        .resize(16, 16, { fit: "fill" })
+        .removeAlpha()
+        .raw()
+        .toBuffer();
       return {
-        meanLum: lumSum / (w * h),
+        meanLum,
+        stdevLum,
         meanEdge: edgeSum / edgeCount,
+        coarseRgb: Array.from(coarse),
       };
+    };
+    const pearson = (a: readonly number[], b: readonly number[]) => {
+      const n = Math.min(a.length, b.length);
+      let ma = 0;
+      let mb = 0;
+      for (let i = 0; i < n; i += 1) {
+        ma += a[i]!;
+        mb += b[i]!;
+      }
+      ma /= n;
+      mb /= n;
+      let num = 0;
+      let da = 0;
+      let db = 0;
+      for (let i = 0; i < n; i += 1) {
+        const xa = a[i]! - ma;
+        const xb = b[i]! - mb;
+        num += xa * xb;
+        da += xa * xa;
+        db += xb * xb;
+      }
+      const denom = Math.sqrt(da * db);
+      return denom > 0 ? num / denom : 0;
     };
     const rawStats = await measureStats(rawBgBytes);
     const borderStats = await measureStats(borderBytes);
+    const resemblance = pearson(rawStats.coarseRgb, borderStats.coarseRgb);
+    expect(
+      borderStats.meanLum,
+      `border (${borderStats.meanLum.toFixed(1)}) must not be black/too dark vs raw background (${rawStats.meanLum.toFixed(1)})`,
+    ).toBeGreaterThan(rawStats.meanLum * 0.45);
     expect(
       borderStats.meanLum,
       `border (${borderStats.meanLum.toFixed(1)}) must be visibly darker than raw background (${rawStats.meanLum.toFixed(1)}) without ctx.filter`,
     ).toBeLessThan(rawStats.meanLum * 0.82);
     expect(
+      borderStats.stdevLum,
+      `border (${borderStats.stdevLum.toFixed(1)}) must keep visible tonal variation, not a flat fill`,
+    ).toBeGreaterThan(8);
+    expect(
       borderStats.meanEdge,
-      `border edge energy (${borderStats.meanEdge.toFixed(2)}) must be strongly blurred vs raw background (${rawStats.meanEdge.toFixed(2)}) without ctx.filter`,
-    ).toBeLessThan(rawStats.meanEdge * 0.55);
+      `border edge energy (${borderStats.meanEdge.toFixed(3)}) must stay above a flat/black floor`,
+    ).toBeGreaterThan(0.03);
+    expect(
+      borderStats.meanEdge,
+      `border edge energy (${borderStats.meanEdge.toFixed(3)}) must be strongly blurred vs raw background (${rawStats.meanEdge.toFixed(3)}) without ctx.filter`,
+    ).toBeLessThan(rawStats.meanEdge * 0.65);
+    expect(
+      resemblance,
+      `border must resemble its raw source background (Pearson r=${resemblance.toFixed(3)})`,
+    ).toBeGreaterThan(0.85);
 
     // 2. Fast turn to uncached size and back to cached portrait while 700x400 is in-flight:
-    //    last size (portrait) must win once the stale in-flight bake settles.
+    //    wait until ALL in-flight toBlob work settles, then verify last size (portrait) won on every layer.
     await page.evaluate(() => {
       window.__delayNextToBlobMs = 120;
       window.__delayedToBlobSettled = false;
@@ -1290,23 +1368,43 @@ test.describe("page around a game", () => {
     );
     await page.setViewportSize({ width: 390, height: 844 });
     await page.waitForFunction(
-      () => window.__delayedToBlobSettled === true,
+      () =>
+        window.__delayedToBlobSettled === true &&
+        (window.__inFlightToBlobs?.() ?? 0) === 0,
       undefined,
       { timeout: 5_000 },
     );
-    const afterRaceDims = await page.evaluate(() => {
-      const img = document.querySelector<HTMLImageElement>(
-        '#ds-bg .ds-bg-layer[data-look="normal"]',
-      )!;
-      return { w: img.naturalWidth, h: img.naturalHeight };
+    await page.waitForFunction(() => {
+      const imgs = [
+        ...document.querySelectorAll<HTMLImageElement>("#ds-bg .ds-bg-layer"),
+      ];
+      return imgs.length >= 2 && imgs.every((img) => img.complete && img.naturalWidth > 0);
     });
-    expect(
-      afterRaceDims.h,
-      `portrait border must win after turn-and-turn-back race (got ${afterRaceDims.w}x${afterRaceDims.h})`,
-    ).toBeGreaterThan(afterRaceDims.w);
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
+    const afterRaceLayers = await page.evaluate(() =>
+      [...document.querySelectorAll<HTMLImageElement>("#ds-bg .ds-bg-layer")].map(
+        (img) => ({
+          look: img.dataset["look"],
+          w: img.naturalWidth,
+          h: img.naturalHeight,
+        }),
+      ),
+    );
+    for (const layer of afterRaceLayers) {
+      expect(
+        layer.h,
+        `portrait border must win after turn-and-turn-back race on ${layer.look} (got ${layer.w}x${layer.h})`,
+      ).toBeGreaterThan(layer.w);
+    }
 
     // 3. Turn during a round uses pre-baked turned layout with ZERO new bakes;
     //    uncached size during a round defers baking until the round ends.
+    await page.waitForFunction(() => (window.__inFlightToBlobs?.() ?? 0) === 0);
     await page.evaluate(() => window.__resetBorderToBlobCount?.());
     await page.keyboard.press("Space");
     await page.waitForFunction(
@@ -1315,11 +1413,20 @@ test.describe("page around a game", () => {
     // Turn to the pre-baked landscape size (844x390) mid-round -> 0 bakes!
     await page.setViewportSize({ width: 844, height: 390 });
     await page.waitForFunction(() => {
-      const img = document.querySelector<HTMLImageElement>(
-        '#ds-bg .ds-bg-layer[data-look="normal"]',
-      )!;
-      return img.naturalWidth > img.naturalHeight;
+      const imgs = [
+        ...document.querySelectorAll<HTMLImageElement>("#ds-bg .ds-bg-layer"),
+      ];
+      return (
+        imgs.length >= 2 &&
+        imgs.every((img) => img.complete && img.naturalWidth > img.naturalHeight)
+      );
     });
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
     expect(
       await page.evaluate(() => window.__borderToBlobCount?.() ?? -1),
       "turning mid-round must reuse pre-baked turned borders with 0 bakes",
@@ -1328,24 +1435,57 @@ test.describe("page around a game", () => {
     // Resize to a brand-new uncached size mid-round -> still 0 bakes while round runs!
     await page.setViewportSize({ width: 620, height: 380 });
     await page.waitForFunction(() => window.innerWidth === 620);
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
     expect(
       await page.evaluate(() => window.__borderToBlobCount?.() ?? -1),
       "uncached resize mid-round must defer baking until round finishes",
     ).toBe(0);
 
-    // Skip/finish round -> deferred bake runs once idle!
+    // Skip/finish round -> deferred bake runs once idle and finishes ALL layers before resetting counter!
     await page.keyboard.press("Space");
     await page.waitForFunction(
       () => window.__pageTestGame?.model.read("lifecycle") === "idle",
     );
-    await expect
-      .poll(() => page.evaluate(() => window.__borderToBlobCount?.() ?? 0))
-      .toBeGreaterThan(0);
+    await page.waitForFunction(
+      () => {
+        const imgs = [
+          ...document.querySelectorAll<HTMLImageElement>("#ds-bg .ds-bg-layer"),
+        ];
+        return (
+          imgs.length >= 2 &&
+          imgs.every(
+            (img) =>
+              img.complete &&
+              img.naturalWidth === 620 &&
+              img.naturalHeight === 380,
+          ) &&
+          (window.__inFlightToBlobs?.() ?? 0) === 0
+        );
+      },
+      undefined,
+      { timeout: 10_000 },
+    );
+    expect(
+      await page.evaluate(() => window.__borderToBlobCount?.() ?? 0),
+      "deferred resize after round must bake all border layers",
+    ).toBeGreaterThanOrEqual(2);
 
     // 4. Phone address-bar height change (same width, <= 120px height delta) starts 0 bakes.
     await page.evaluate(() => window.__resetBorderToBlobCount?.());
     await page.setViewportSize({ width: 620, height: 320 });
     await page.waitForFunction(() => window.innerHeight === 320);
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
+    await page.waitForFunction(() => (window.__inFlightToBlobs?.() ?? 0) === 0);
     expect(
       await page.evaluate(() => window.__borderToBlobCount?.() ?? -1),
       "phone address-bar height change must not rebake borders",
@@ -1386,8 +1526,10 @@ test.describe("page around a game", () => {
         count += 1;
         inFlight += 1;
         const finish = (blob: Blob | null) => {
-          inFlight -= 1;
           cb(blob);
+          setTimeout(() => {
+            inFlight -= 1;
+          }, 0);
         };
         if (window.__holdNextToBlob) {
           window.__holdNextToBlob = false;

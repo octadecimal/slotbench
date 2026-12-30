@@ -1897,10 +1897,17 @@ test.describe("picture budget and preload", () => {
     await page.setViewportSize(compactLand);
     await page.goto(url);
     // Advance past the loading screen so the game and all page parts are live.
-    await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled();
+    await expect(page.locator(".sl")).toBeVisible();
     await page.clock.runFor(4000);
     await expect(page.locator(".sl")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled();
     await expect(page.locator("#ds-bg")).toBeVisible();
+    await page.waitForFunction(() => {
+      const imgs = [
+        ...document.querySelectorAll<HTMLImageElement>("#ds-bg .ds-bg-layer"),
+      ];
+      return imgs.length >= 2 && imgs.every((img) => img.complete && img.naturalWidth > 0);
+    });
     await expect(page.locator("#ds-info-btn")).toBeVisible();
     await expect(page.locator(".sb-credit")).toBeVisible();
 
