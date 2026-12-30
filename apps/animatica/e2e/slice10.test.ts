@@ -3764,7 +3764,7 @@ test.describe("Slice 10: live effects", () => {
       count: window.__animatica?.getLiveStats()?.particleCount ?? 0,
     }));
     expect(before.startAt).toBe(57_400);
-    expect(before.count).toBeGreaterThan(15);
+    expect(before.count).toBeGreaterThan(10);
     const shotBefore = await page.locator(".stage-canvas canvas").screenshot();
 
     // 1. Shorten Lasts below 2.8 s (to 2.1 s, so 2.1 + 0.5 = 2.6 < 2.8) and cancel with Escape

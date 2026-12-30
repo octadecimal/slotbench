@@ -694,10 +694,31 @@ export function StudioProvider({
 
     if (activeMoment !== null) return;
 
-    let canPlay = false;
     if (openSequenceId !== null) {
-      canPlay = analysis.playableClipIds.has(openSequenceId);
-    } else if (openEffectId !== null) {
+      if (
+        live.getActiveSoloClipId() !== openSequenceId ||
+        live.getSequenceTimeMs() === null
+      ) {
+        if (
+          live.mountSequence(
+            openSequenceId,
+            sequenceTimeMsRef.current,
+            playingRef.current,
+          )
+        ) {
+          activeClipIdRef.current = openSequenceId;
+          setActiveClipId(openSequenceId);
+        } else if (live.getActiveSoloClipId() !== null) {
+          live.stopClip();
+          activeClipIdRef.current = null;
+          setActiveClipId(null);
+        }
+      }
+      return;
+    }
+
+    let canPlay = false;
+    if (openEffectId !== null) {
       const clipStatus = analysis
         .itemByKey("scene")
         ?.clips.find((c) => c.clip.id === openEffectId);
@@ -723,23 +744,7 @@ export function StudioProvider({
     }
 
     if (canPlay) {
-      if (openSequenceId !== null) {
-        if (
-          live.getActiveSoloClipId() !== openSequenceId ||
-          live.getSequenceTimeMs() === null
-        ) {
-          if (
-            live.mountSequence(
-              openSequenceId,
-              sequenceTimeMsRef.current,
-              playingRef.current,
-            )
-          ) {
-            activeClipIdRef.current = openSequenceId;
-            setActiveClipId(openSequenceId);
-          }
-        }
-      } else if (live.getActiveSoloClipId() !== openId) {
+      if (live.getActiveSoloClipId() !== openId) {
         const started = live.playClip(openId, {
           loop: true,
           keepPaused: !playingRef.current,
