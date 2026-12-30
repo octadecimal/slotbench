@@ -158,6 +158,7 @@ This is the scene's side. The motion document, and why it is a file of its own, 
 - The scene's schema checks only the form of `animation`. A target, look, picture or document that is missing never stops a scene from opening. `problems` in `libs/shared/motion` reports it.
 - **`fitted` has one entry for each picture that an animation was made for.** Without `look` it is for the normal look, and without `layout` for landscape. When another look or layout shows the same picture as an existing entry, it needs no entry of its own.
 - `kept` names a newer picture that the owner looked at and declined.
+- **An event that belongs to no result needs no field,** such as a light that floats past and a figure that looks at it. It is a clip of the scene's motion document like every other. When it plays is the game's matter: [Mechanaria's file says so](mechanaria-full-screen-demo.md#a-world-that-lives).
 
 ### A light in the scene
 
