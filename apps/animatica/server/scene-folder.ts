@@ -1,8 +1,11 @@
 import { createHash } from "node:crypto";
-import { mkdir, realpath, rm, stat } from "node:fs/promises";
+import { mkdir, open, realpath, rm, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import {
+  ANIMATICA_SOURCE_FILE_PATTERN,
+  FramesSheetRecordSchema,
   isAnimaticaPictureId,
+  makeFramesSourceFileName,
   makePictureId,
   motionPictureIds,
   referencedPictureIds,
@@ -11,6 +14,7 @@ import {
   type AddPicturesRequest,
   type AddPicturesResult,
   type ClientSize,
+  type FramesSheetRecord,
   type OpenedScene,
   type PictureFile,
   type PictureSubject,
@@ -39,9 +43,16 @@ import {
   sha256Buffer,
   Unavailable,
 } from "./json-file.ts";
-import { decodeAndCheckPng } from "./pictures.ts";
+import {
+  decodeAndCheckPng,
+  parsePictureHeaderDimensions,
+  readPictureDimensions,
+  type DeliveryFormat,
+} from "./pictures.ts";
 
 export type SaveStep =
+  | "write-frames-source"
+  | "write-frames-record"
   | "write-stored-picture"
   | "write-delivery-picture"
   | "write-manifest-add"
@@ -50,7 +61,9 @@ export type SaveStep =
   | "write-manifest-cleanup"
   | "remove-old-motion"
   | "remove-old-delivery-picture"
-  | "remove-old-stored-picture";
+  | "remove-old-stored-picture"
+  | "remove-old-frames-record"
+  | "remove-old-frames-source";
 
 export interface FolderStoreOptions {
   /** Called right before each filesystem step checks disk state and writes/renames/deletes. */
@@ -71,6 +84,14 @@ export interface FolderStoreOptions {
 
 export interface SceneFolderStore extends SceneStore {
   readonly path: string;
+  /** Reads a validated frames sheet record and its lossless source PNG from `scene/art/`. */
+  readFramesSource(sheetId: string): Promise<
+    | {
+        readonly record: FramesSheetRecord;
+        readonly sourcePng: Uint8Array;
+      }
+    | undefined
+  >;
 }
 
 const manifestLevelSchema = z.strictObject({
@@ -180,6 +201,7 @@ interface FolderSnapshot {
   readonly manifest: AssetManifest;
   readonly revision: string;
   readonly pictureFiles: Readonly<Record<string, PictureFile>>;
+  readonly framesRecords: Readonly<Record<string, FramesSheetRecord>>;
   readonly title: string | undefined;
 }
 
@@ -187,10 +209,18 @@ interface StagedPicture {
   readonly id: string;
   readonly storedBytes: Buffer;
   readonly deliveryBytes: Buffer;
+  readonly deliveryExt: DeliveryFormat;
   readonly width: number;
   readonly height: number;
   readonly reuseStored: boolean;
   readonly reuseDelivery: boolean;
+  readonly recordFileName?: string;
+  readonly recordBytes?: Buffer;
+  readonly reuseRecord?: boolean;
+  readonly parsedRecord?: FramesSheetRecord;
+  readonly sourceFileName?: string;
+  readonly sourceBytes?: Buffer;
+  readonly reuseSource?: boolean;
 }
 
 const KNOWN_CLIP_KINDS = new Set(["movement", "frames", "effect", "sequence"]);
@@ -348,6 +378,43 @@ async function pickMotionFileName(
   };
 }
 
+async function pickSourceFileName(
+  artDir: string,
+  sha256Hex: string,
+  sourceBytes: Buffer,
+  staged: readonly StagedPicture[],
+): Promise<
+  | {
+      readonly ok: true;
+      readonly fileName: string;
+      readonly reuse: boolean;
+    }
+  | { readonly ok: false; readonly message: string }
+> {
+  for (const len of CHECKSUM_PREFIX_LENGTHS) {
+    const fileName = makeFramesSourceFileName(sha256Hex, len);
+    const inBatch = staged.find((item) => item.sourceFileName === fileName);
+    if (inBatch !== undefined) {
+      if (inBatch.sourceBytes?.equals(sourceBytes)) {
+        return { ok: true, fileName, reuse: true };
+      }
+      continue;
+    }
+    const existing = await readIfThere(join(artDir, fileName));
+    if (existing !== undefined) {
+      if (existing.equals(sourceBytes)) {
+        return { ok: true, fileName, reuse: true };
+      }
+      continue;
+    }
+    return { ok: true, fileName, reuse: false };
+  }
+  return {
+    ok: false,
+    message: "A different source picture already exists at that name.",
+  };
+}
+
 async function pickPictureId(
   root: string,
   manifest: AssetManifest,
@@ -355,13 +422,16 @@ async function pickPictureId(
   sha256Hex: string,
   storedBytes: Buffer,
   deliveryBytes: Buffer,
+  deliveryExt: DeliveryFormat,
   staged: readonly StagedPicture[],
+  recordBytes?: Buffer,
 ): Promise<
   | {
       readonly ok: true;
       readonly id: string;
       readonly reuseStored: boolean;
       readonly reuseDelivery: boolean;
+      readonly reuseRecord: boolean;
     }
   | { readonly ok: false; readonly message: string }
 > {
@@ -371,13 +441,18 @@ async function pickPictureId(
     if (inBatch !== undefined) {
       if (
         inBatch.storedBytes.equals(storedBytes) &&
-        inBatch.deliveryBytes.equals(deliveryBytes)
+        inBatch.deliveryBytes.equals(deliveryBytes) &&
+        inBatch.deliveryExt === deliveryExt &&
+        (recordBytes === undefined
+          ? inBatch.recordBytes === undefined
+          : inBatch.recordBytes?.equals(recordBytes) === true)
       ) {
         return {
           ok: true,
           id,
           reuseStored: inBatch.reuseStored,
           reuseDelivery: inBatch.reuseDelivery,
+          reuseRecord: inBatch.reuseRecord ?? false,
         };
       }
       continue;
@@ -389,8 +464,9 @@ async function pickPictureId(
     if (existingStored !== undefined && !existingStored.equals(storedBytes)) {
       continue;
     }
+    const deliveryFile = `images/${id}.${deliveryExt}`;
     const existingDelivery = await readIfThere(
-      join(root, "assets", "images", `${id}.png`),
+      join(root, "assets", "images", `${id}.${deliveryExt}`),
     );
     if (
       existingDelivery !== undefined &&
@@ -401,21 +477,97 @@ async function pickPictureId(
     const existingManifest = manifest.images[id];
     if (
       existingManifest !== undefined &&
-      existingManifest.levels[0]?.file !== `images/${id}.png`
+      existingManifest.levels[0]?.file !== deliveryFile
     ) {
       continue;
+    }
+    let reuseRecord = false;
+    if (recordBytes !== undefined) {
+      const existingRecord = await readIfThere(
+        join(root, "scene", "art", `${id}.json`),
+      );
+      if (existingRecord !== undefined) {
+        if (!existingRecord.equals(recordBytes)) {
+          continue;
+        }
+        reuseRecord = true;
+      }
     }
     return {
       ok: true,
       id,
       reuseStored: existingStored !== undefined,
       reuseDelivery: existingDelivery !== undefined,
+      reuseRecord,
     };
   }
   return {
     ok: false,
     message: "A different picture already exists at that name.",
   };
+}
+
+/**
+ * Reads and strictly validates `scene/art/<sheetId>.json` and verifies its referenced
+ * source PNG exists as a non-symlink PNG with exact expected dimensions.
+ * Any missing, damaged, or foreign record returns `undefined` (counts as missing).
+ */
+async function readValidatedFramesRecord(
+  root: string,
+  sheetId: string,
+): Promise<
+  | {
+      readonly record: FramesSheetRecord;
+      readonly sourceBytes: Buffer;
+    }
+  | undefined
+> {
+  if (!Id.safeParse(sheetId).success) return undefined;
+  const artDir = join(root, "scene", "art");
+  const recordPath = join(artDir, `${sheetId}.json`);
+  if (!isInside(artDir, recordPath)) return undefined;
+  let recordBytes: Buffer | undefined;
+  try {
+    await expectInPlace(recordPath);
+    recordBytes = await readIfThere(recordPath);
+  } catch {
+    return undefined;
+  }
+  if (!recordBytes) return undefined;
+  let recordText: string;
+  try {
+    recordText = new TextDecoder("utf-8", {
+      fatal: true,
+      ignoreBOM: true,
+    }).decode(recordBytes);
+  } catch {
+    return undefined;
+  }
+  const raw = jsonOf(recordText);
+  if (raw instanceof SyntaxError) return undefined;
+  const parsed = FramesSheetRecordSchema.safeParse(raw);
+  if (!parsed.success) return undefined;
+
+  const record = parsed.data;
+  if (!ANIMATICA_SOURCE_FILE_PATTERN.test(record.source.file)) return undefined;
+  const sourcePath = join(artDir, record.source.file);
+  if (!isInside(artDir, sourcePath)) return undefined;
+  let sourceBytes: Buffer | undefined;
+  try {
+    await expectInPlace(sourcePath);
+    sourceBytes = await readIfThere(sourcePath);
+  } catch {
+    return undefined;
+  }
+  if (!sourceBytes) return undefined;
+  const expectedWidth = record.source.frameWidth * record.source.columns;
+  const expectedRows = Math.ceil(record.source.frames / record.source.columns);
+  const expectedHeight = record.source.frameHeight * expectedRows;
+  const dims = await readPictureDimensions(sourceBytes);
+  if (!dims || dims.width !== expectedWidth || dims.height !== expectedHeight) {
+    return undefined;
+  }
+  return { record, sourceBytes };
 }
 
 const missingPictureMessage = (id: string): string =>
@@ -501,6 +653,22 @@ async function expectInPlaceIfExists(expectedPath: string): Promise<void> {
   }
 }
 
+async function readHeaderDimensionsFromFile(
+  filePath: string,
+): Promise<{ readonly width: number; readonly height: number } | undefined> {
+  let handle;
+  try {
+    handle = await open(filePath, "r");
+    const buf = Buffer.alloc(32);
+    const { bytesRead } = await handle.read(buf, 0, 32, 0);
+    return parsePictureHeaderDimensions(buf.subarray(0, bytesRead));
+  } catch {
+    return undefined;
+  } finally {
+    await handle?.close();
+  }
+}
+
 async function readFolderSnapshot(root: string): Promise<FolderSnapshot> {
   await expectInPlace(root);
   await expectInPlace(join(root, "scene"));
@@ -554,12 +722,30 @@ async function readFolderSnapshot(root: string): Promise<FolderSnapshot> {
   }
 
   const pictureFiles: Record<string, PictureFile> = {};
+  const framesRecords: Record<string, FramesSheetRecord> = {};
+  const animPicSet = new Set(scene.animation?.pictures ?? []);
   for (const [id, entry] of Object.entries(manifest.images)) {
     const level = entry.levels[0];
     if (!level) continue;
     const size = await statInsideNoLink(root, join("assets", level.file));
     if (size !== undefined) {
-      pictureFiles[id] = { file: level.file, bytes: size };
+      const checkExtra = animPicSet.has(id) || isAnimaticaPictureId(id);
+      const dims = checkExtra
+        ? await readHeaderDimensionsFromFile(join(root, "assets", level.file))
+        : undefined;
+      pictureFiles[id] = {
+        file: level.file,
+        bytes: size,
+        ...(dims !== undefined
+          ? { width: dims.width, height: dims.height }
+          : {}),
+      };
+      if (checkExtra) {
+        const validated = await readValidatedFramesRecord(root, id);
+        if (validated !== undefined) {
+          framesRecords[id] = validated.record;
+        }
+      }
     }
   }
 
@@ -588,6 +774,7 @@ async function readFolderSnapshot(root: string): Promise<FolderSnapshot> {
     manifest,
     revision,
     pictureFiles,
+    framesRecords,
     title,
   };
 }
@@ -619,6 +806,8 @@ export async function openSceneFolder(
   // Anything replaced or remapped by another store or external writer is relinquished.
   const ownedStoredFiles = new Map<string, string>();
   const ownedDeliveryFiles = new Map<string, string>();
+  const ownedRecordFiles = new Map<string, string>();
+  const ownedSourceFiles = new Map<string, string>();
   const ownedMotionFiles = new Map<string, string>();
   const ownedManifestEntries = new Map<string, string>();
 
@@ -681,8 +870,16 @@ export async function openSceneFolder(
       return true;
     }
     const manifestFiles = manifestFileSet(before.manifest);
+    const stripPictureExt = (fileName: string): string =>
+      fileName.endsWith(".png")
+        ? fileName.slice(0, -4)
+        : fileName.endsWith(".webp")
+          ? fileName.slice(0, -5)
+          : fileName.endsWith(".json")
+            ? fileName.slice(0, -5)
+            : fileName;
     for (const [fileName, expectedSha] of [...ownedDeliveryFiles]) {
-      const id = fileName.endsWith(".png") ? fileName.slice(0, -4) : fileName;
+      const id = stripPictureExt(fileName);
       if (!keep.has(id) && !manifestFiles.has(`images/${fileName}`)) {
         const bytes = await readIfThere(
           join(root, "assets", "images", fileName),
@@ -694,13 +891,41 @@ export async function openSceneFolder(
       }
     }
     for (const [fileName, expectedSha] of [...ownedStoredFiles]) {
-      const id = fileName.endsWith(".png") ? fileName.slice(0, -4) : fileName;
-      if (!keep.has(id) && !manifestFiles.has(`images/${fileName}`)) {
+      const id = stripPictureExt(fileName);
+      if (!keep.has(id) && !Object.hasOwn(before.manifest.images, id)) {
         const bytes = await readIfThere(join(root, "scene", "art", fileName));
         if (bytes !== undefined && sha256Buffer(bytes) === expectedSha) {
           return true;
         }
         ownedStoredFiles.delete(fileName);
+      }
+    }
+    for (const [fileName, expectedSha] of [...ownedRecordFiles]) {
+      const id = stripPictureExt(fileName);
+      if (!keep.has(id) && !Object.hasOwn(before.manifest.images, id)) {
+        const bytes = await readIfThere(join(root, "scene", "art", fileName));
+        if (bytes !== undefined && sha256Buffer(bytes) === expectedSha) {
+          return true;
+        }
+        ownedRecordFiles.delete(fileName);
+      }
+    }
+    if (ownedSourceFiles.size > 0) {
+      const activeSources = new Set<string>();
+      for (const id of new Set([
+        ...keep,
+        ...Object.keys(before.manifest.images),
+      ])) {
+        const rec = before.framesRecords[id];
+        if (rec) activeSources.add(rec.source.file);
+      }
+      for (const [fileName, expectedSha] of [...ownedSourceFiles]) {
+        if (activeSources.has(fileName)) continue;
+        const bytes = await readIfThere(join(root, "scene", "art", fileName));
+        if (bytes !== undefined && sha256Buffer(bytes) === expectedSha) {
+          return true;
+        }
+        ownedSourceFiles.delete(fileName);
       }
     }
     return false;
@@ -745,7 +970,9 @@ export async function openSceneFolder(
     }[] = [];
     for (const pic of stagedPictures) {
       if (!Object.hasOwn(addedImages, pic.id)) {
-        const entry = { levels: [{ file: `images/${pic.id}.png` }] };
+        const entry = {
+          levels: [{ file: `images/${pic.id}.${pic.deliveryExt}` }],
+        };
         addedImages[pic.id] = entry;
         newlyAddedManifestEntries.push({
           id: pic.id,
@@ -803,12 +1030,24 @@ export async function openSceneFolder(
     // Rule D: files this save relies on (reused before writing, plus every file written so far).
     const requiredFilesSoFar = new Map<string, Buffer>();
     for (const pic of stagedPictures) {
+      if (pic.reuseSource && pic.sourceFileName && pic.sourceBytes) {
+        requiredFilesSoFar.set(
+          join(artDir, pic.sourceFileName),
+          pic.sourceBytes,
+        );
+      }
+      if (pic.reuseRecord && pic.recordFileName && pic.recordBytes) {
+        requiredFilesSoFar.set(
+          join(artDir, pic.recordFileName),
+          pic.recordBytes,
+        );
+      }
       if (pic.reuseStored) {
         requiredFilesSoFar.set(join(artDir, `${pic.id}.png`), pic.storedBytes);
       }
       if (pic.reuseDelivery) {
         requiredFilesSoFar.set(
-          join(imagesDir, `${pic.id}.png`),
+          join(imagesDir, `${pic.id}.${pic.deliveryExt}`),
           pic.deliveryBytes,
         );
       }
@@ -1115,16 +1354,19 @@ export async function openSceneFolder(
       owned: Map<string, string>,
       label: string,
       step: SaveStep,
-      select: (pic: StagedPicture) => {
-        readonly reuse: boolean;
-        readonly bytes: Buffer;
-      },
+      select: (pic: StagedPicture) =>
+        | {
+            readonly fileName: string;
+            readonly reuse: boolean;
+            readonly bytes: Buffer;
+          }
+        | undefined,
     ): Promise<StoreRefused | undefined> => {
       let wroteAny = false;
       for (const pic of stagedPictures) {
-        const { reuse, bytes } = select(pic);
-        if (reuse) continue;
-        const fileName = `${pic.id}.png`;
+        const picked = select(pic);
+        if (!picked || picked.reuse) continue;
+        const { fileName, bytes } = picked;
         const outcome = await changeDisk(step, "before", {
           kind: "create",
           path: join(dir, fileName),
@@ -1141,23 +1383,65 @@ export async function openSceneFolder(
 
     // Steps 1–5: every write goes through `changeDisk`; any failure exits through `recoverAfterFailure`.
     try {
+      // Step 1a: Write new frames source pictures (scene/art/animatica-source-<hash>.png).
+      const sourceErr = await writeStagedFiles(
+        artDir,
+        ownedSourceFiles,
+        "a frames source picture",
+        "write-frames-source",
+        (pic) =>
+          pic.sourceFileName !== undefined && pic.sourceBytes !== undefined
+            ? {
+                fileName: pic.sourceFileName,
+                reuse: pic.reuseSource ?? false,
+                bytes: pic.sourceBytes,
+              }
+            : undefined,
+      );
+      if (sourceErr) return sourceErr;
+
+      // Step 1b: Write new frames records (scene/art/<id>.json).
+      const recordErr = await writeStagedFiles(
+        artDir,
+        ownedRecordFiles,
+        "a frames record",
+        "write-frames-record",
+        (pic) =>
+          pic.recordFileName !== undefined && pic.recordBytes !== undefined
+            ? {
+                fileName: pic.recordFileName,
+                reuse: pic.reuseRecord ?? false,
+                bytes: pic.recordBytes,
+              }
+            : undefined,
+      );
+      if (recordErr) return recordErr;
+
       // Step 1: Write new stored pictures (scene/art/<id>.png).
       const storedErr = await writeStagedFiles(
         artDir,
         ownedStoredFiles,
         "a picture file",
         "write-stored-picture",
-        (pic) => ({ reuse: pic.reuseStored, bytes: pic.storedBytes }),
+        (pic) => ({
+          fileName: `${pic.id}.png`,
+          reuse: pic.reuseStored,
+          bytes: pic.storedBytes,
+        }),
       );
       if (storedErr) return storedErr;
 
-      // Step 2: Write new lossless PNG delivery pictures (assets/images/<id>.png).
+      // Step 2: Write new delivery pictures (assets/images/<id>.png or .webp).
       const deliveryErr = await writeStagedFiles(
         imagesDir,
         ownedDeliveryFiles,
         "a delivery picture file",
         "write-delivery-picture",
-        (pic) => ({ reuse: pic.reuseDelivery, bytes: pic.deliveryBytes }),
+        (pic) => ({
+          fileName: `${pic.id}.${pic.deliveryExt}`,
+          reuse: pic.reuseDelivery,
+          bytes: pic.deliveryBytes,
+        }),
       );
       if (deliveryErr) return deliveryErr;
 
@@ -1376,18 +1660,33 @@ export async function openSceneFolder(
       }
     }
 
-    // Steps 8–9: Remove unused owned delivery and stored picture files (only if bytes still match).
+    // Steps 8–11: Remove unused owned delivery, stored picture, frames record, and frames source files.
+    const stripOwnedExt = (fileName: string): string =>
+      fileName.endsWith(".png")
+        ? fileName.slice(0, -4)
+        : fileName.endsWith(".webp")
+          ? fileName.slice(0, -5)
+          : fileName.endsWith(".json")
+            ? fileName.slice(0, -5)
+            : fileName;
+
     const cleanOwnedPictures = async (
       dir: string,
       owned: Map<string, string>,
       label: string,
       step: SaveStep,
+      checkManifestFile: boolean,
     ): Promise<StoreRefused | undefined> => {
       if (owned.size === 0) return undefined;
       let removedAny = false;
       for (const [fileName, expectedSha] of [...owned]) {
-        const id = fileName.endsWith(".png") ? fileName.slice(0, -4) : fileName;
-        if (keep.has(id) || referencedManifestFiles.has(`images/${fileName}`)) {
+        const id = stripOwnedExt(fileName);
+        if (
+          keep.has(id) ||
+          (checkManifestFile
+            ? referencedManifestFiles.has(`images/${fileName}`)
+            : Object.hasOwn(manifestAfterCleanup.images, id))
+        ) {
           continue;
         }
         try {
@@ -1412,6 +1711,7 @@ export async function openSceneFolder(
       ownedDeliveryFiles,
       "delivery picture",
       "remove-old-delivery-picture",
+      true,
     );
     if (deliveryCleanupErr) return deliveryCleanupErr;
     const storedCleanupErr = await cleanOwnedPictures(
@@ -1419,8 +1719,72 @@ export async function openSceneFolder(
       ownedStoredFiles,
       "stored picture",
       "remove-old-stored-picture",
+      false,
     );
     if (storedCleanupErr) return storedCleanupErr;
+    const recordCleanupErr = await cleanOwnedPictures(
+      artDir,
+      ownedRecordFiles,
+      "frames record",
+      "remove-old-frames-record",
+      false,
+    );
+    if (recordCleanupErr) return recordCleanupErr;
+
+    const committedFramesRecords: Record<string, FramesSheetRecord> = {
+      ...before.framesRecords,
+    };
+    for (const pic of stagedPictures) {
+      if (pic.parsedRecord !== undefined) {
+        committedFramesRecords[pic.id] = pic.parsedRecord;
+      }
+    }
+    for (const id of removedManifestIds) {
+      Reflect.deleteProperty(committedFramesRecords, id);
+    }
+
+    if (ownedSourceFiles.size > 0) {
+      const survivingIds = new Set<string>([
+        ...keep,
+        ...Object.keys(manifestAfterCleanup.images),
+      ]);
+      const activeSourceFiles = new Set<string>();
+      for (const id of survivingIds) {
+        const known = committedFramesRecords[id];
+        if (known !== undefined) {
+          activeSourceFiles.add(known.source.file);
+          continue;
+        }
+        const validated = await readValidatedFramesRecord(root, id);
+        if (validated !== undefined) {
+          activeSourceFiles.add(validated.record.source.file);
+        }
+      }
+      let removedAnySource = false;
+      for (const [fileName, expectedSha] of [...ownedSourceFiles]) {
+        if (activeSourceFiles.has(fileName)) continue;
+        try {
+          const outcome = await changeDisk(
+            "remove-old-frames-source",
+            committedState,
+            {
+              kind: "delete",
+              path: join(artDir, fileName),
+              expectedSha256: expectedSha,
+            },
+          );
+          if (!outcome.ok) return changedOnDisk;
+          ownedSourceFiles.delete(fileName);
+          if (outcome.changed) removedAnySource = true;
+        } catch (error) {
+          if (error instanceof SimulatedStopError) throw error;
+          console.error("Failed to remove old frames source picture.", error);
+        }
+      }
+      if (removedAnySource) {
+        await options?.afterStep?.("remove-old-frames-source");
+      }
+    }
 
     // Return the revision and snapshot of THIS save's committed bytes — never one read from an externally changed disk.
     const committedPictureFiles: Record<string, PictureFile> = {
@@ -1428,8 +1792,10 @@ export async function openSceneFolder(
     };
     for (const pic of stagedPictures) {
       committedPictureFiles[pic.id] = {
-        file: `images/${pic.id}.png`,
+        file: `images/${pic.id}.${pic.deliveryExt}`,
         bytes: pic.deliveryBytes.byteLength,
+        width: pic.width,
+        height: pic.height,
       };
     }
     for (const id of removedManifestIds) {
@@ -1457,6 +1823,7 @@ export async function openSceneFolder(
         manifest: manifestAfterCleanup,
         revision: committedRevision,
         pictureFiles: committedPictureFiles,
+        framesRecords: committedFramesRecords,
         title: before.title,
       },
     };
@@ -1489,8 +1856,20 @@ export async function openSceneFolder(
             : {}),
           revision: snap.revision,
           pictureFiles: snap.pictureFiles,
+          framesRecords: snap.framesRecords,
           ...(clientSize !== undefined ? { clientSize } : {}),
           ...(snap.title !== undefined ? { title: snap.title } : {}),
+        };
+      }),
+
+    readFramesSource: (sheetId) =>
+      inTurn(async () => {
+        await expectInPlace(root);
+        const found = await readValidatedFramesRecord(root, sheetId);
+        if (!found) return undefined;
+        return {
+          record: found.record,
+          sourcePng: new Uint8Array(found.sourceBytes),
         };
       }),
 
@@ -1606,6 +1985,7 @@ export async function openSceneFolder(
               motion: before.motion,
               motionChecksum: before.motionChecksum,
               pictureFiles: before.pictureFiles,
+              framesRecords: before.framesRecords,
             };
           }
 
@@ -1626,6 +2006,7 @@ export async function openSceneFolder(
             motion: committed.snapshot.motion,
             motionChecksum: committed.snapshot.motionChecksum,
             pictureFiles: committed.snapshot.pictureFiles,
+            framesRecords: committed.snapshot.framesRecords,
           };
         }),
       ),
@@ -1642,14 +2023,111 @@ export async function openSceneFolder(
           const notWhole = checkFolderWhole(before);
           if (notWhole !== undefined) return refused(notWhole);
 
+          const artDir = join(root, "scene", "art");
           const staged: StagedPicture[] = [];
           const added: AddedPicture[] = [];
           for (const item of request.pictures) {
+            const deliveryFormat: DeliveryFormat =
+              item.deliveryFormat ??
+              (item.framesRecord !== undefined ? "webp" : "png");
             const checked = await decodeAndCheckPng(
               item.png,
               item.expectedSize,
+              deliveryFormat,
             );
             if (!checked.ok) return refused(checked.message);
+
+            let sourceFileName: string | undefined;
+            let sourceBytes: Buffer | undefined;
+            let reuseSource = false;
+            let recordBytes: Buffer | undefined;
+            let parsedRecord: FramesSheetRecord | undefined;
+
+            if (item.framesRecord !== undefined) {
+              const fr = item.framesRecord;
+              const expectedSourceW = fr.source.frameWidth * fr.source.columns;
+              const expectedSourceRows = Math.ceil(
+                fr.source.frames / Math.max(1, fr.source.columns),
+              );
+              const expectedSourceH =
+                fr.source.frameHeight * expectedSourceRows;
+              if (fr.sourcePng !== undefined) {
+                const checkedSource = await decodeAndCheckPng(fr.sourcePng, {
+                  width: expectedSourceW,
+                  height: expectedSourceH,
+                });
+                if (!checkedSource.ok) {
+                  return refused(`Frames source: ${checkedSource.message}`);
+                }
+                const pickedSource = await pickSourceFileName(
+                  artDir,
+                  checkedSource.sha256,
+                  checkedSource.storedBytes,
+                  staged,
+                );
+                if (!pickedSource.ok) return refused(pickedSource.message);
+                sourceFileName = pickedSource.fileName;
+                sourceBytes = checkedSource.storedBytes;
+                reuseSource = pickedSource.reuse;
+              } else if (fr.source.file !== undefined) {
+                if (!ANIMATICA_SOURCE_FILE_PATTERN.test(fr.source.file)) {
+                  return refused("Invalid frames source file name.");
+                }
+                const existingSourcePath = join(artDir, fr.source.file);
+                if (!isInside(artDir, existingSourcePath)) {
+                  return refused("Frames source path leaves scene/art.");
+                }
+                const existingSource = await readIfThere(existingSourcePath);
+                if (!existingSource) {
+                  return refused(
+                    `Frames source "${fr.source.file}" is missing from disk.`,
+                  );
+                }
+                const checkedSource = await decodeAndCheckPng(existingSource, {
+                  width: expectedSourceW,
+                  height: expectedSourceH,
+                });
+                if (!checkedSource.ok) {
+                  return refused(`Frames source: ${checkedSource.message}`);
+                }
+                sourceFileName = fr.source.file;
+                sourceBytes = existingSource;
+                reuseSource = true;
+              } else {
+                return refused(
+                  "A frames record must supply source PNG bytes or an existing source file.",
+                );
+              }
+
+              const recordCandidate = FramesSheetRecordSchema.safeParse({
+                schemaVersion: 1,
+                kind: fr.kind,
+                subject: fr.subject,
+                art: { style: fr.art.style },
+                seed: fr.seed,
+                source: {
+                  file: sourceFileName,
+                  frames: fr.source.frames,
+                  columns: fr.source.columns,
+                  frameWidth: fr.source.frameWidth,
+                  frameHeight: fr.source.frameHeight,
+                  maxVisibleSide: fr.source.maxVisibleSide,
+                },
+                count: fr.count,
+                size: fr.size,
+              });
+              if (!recordCandidate.success) {
+                return refused(
+                  `Invalid frames record: ${recordCandidate.error.issues.map((i) => i.message).join("; ")}`,
+                );
+              }
+              parsedRecord = recordCandidate.data;
+              recordBytes = Buffer.from(
+                `${JSON.stringify(parsedRecord, null, 2)}\n`,
+                "utf8",
+              );
+            }
+
             const picked = await pickPictureId(
               root,
               before.manifest,
@@ -1657,7 +2135,9 @@ export async function openSceneFolder(
               checked.sha256,
               checked.storedBytes,
               checked.deliveryBytes,
+              checked.deliveryExt,
               staged,
+              recordBytes,
             );
             if (!picked.ok) return refused(picked.message);
             if (!staged.some((s) => s.id === picked.id)) {
@@ -1665,17 +2145,33 @@ export async function openSceneFolder(
                 id: picked.id,
                 storedBytes: checked.storedBytes,
                 deliveryBytes: checked.deliveryBytes,
+                deliveryExt: checked.deliveryExt,
                 width: checked.width,
                 height: checked.height,
                 reuseStored: picked.reuseStored,
                 reuseDelivery: picked.reuseDelivery,
+                ...(recordBytes !== undefined && parsedRecord !== undefined
+                  ? {
+                      recordFileName: `${picked.id}.json`,
+                      recordBytes,
+                      reuseRecord: picked.reuseRecord,
+                      parsedRecord,
+                    }
+                  : {}),
+                ...(sourceFileName !== undefined && sourceBytes !== undefined
+                  ? {
+                      sourceFileName,
+                      sourceBytes,
+                      reuseSource,
+                    }
+                  : {}),
               });
             }
             added.push({
               id: picked.id,
               width: checked.width,
               height: checked.height,
-              deliveryFile: `images/${picked.id}.png`,
+              deliveryFile: `images/${picked.id}.${checked.deliveryExt}`,
               deliveryBytes: checked.deliveryBytes.byteLength,
             });
           }
@@ -1746,6 +2242,7 @@ export async function openSceneFolder(
             motion: committed.snapshot.motion,
             motionChecksum: committed.snapshot.motionChecksum,
             pictureFiles: committed.snapshot.pictureFiles,
+            framesRecords: committed.snapshot.framesRecords,
           };
         }),
       ),
@@ -1834,6 +2331,7 @@ export async function openSceneFolder(
                   id: candidate.id,
                   storedBytes: checked.storedBytes,
                   deliveryBytes: checked.deliveryBytes,
+                  deliveryExt: checked.deliveryExt,
                   width: checked.width,
                   height: checked.height,
                   reuseStored: existingStored !== undefined,
@@ -1859,6 +2357,7 @@ export async function openSceneFolder(
               checked.sha256,
               checked.storedBytes,
               checked.deliveryBytes,
+              checked.deliveryExt,
               staged,
             );
             if (!picked.ok) return refused(picked.message);
@@ -1888,6 +2387,7 @@ export async function openSceneFolder(
               id: picked.id,
               storedBytes: checked.storedBytes,
               deliveryBytes: checked.deliveryBytes,
+              deliveryExt: checked.deliveryExt,
               width: checked.width,
               height: checked.height,
               reuseStored: picked.reuseStored,
@@ -1926,6 +2426,7 @@ export async function openSceneFolder(
             variant: nextVariant,
             scene: committed.snapshot.scene,
             pictureFiles: committed.snapshot.pictureFiles,
+            framesRecords: committed.snapshot.framesRecords,
           };
         }),
       ),

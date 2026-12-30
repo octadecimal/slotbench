@@ -1,5 +1,6 @@
 import type { Clip, MotionDocument, Rig } from "@slotbench/motion";
 import type { BuiltScene, SceneAnimation, VariantRef } from "@slotbench/scene";
+import type { FramesKind, FramesSheetRecord } from "./frames-rules.js";
 
 export type StoreRefusalReason =
   "changed-on-disk" | "picture-changed" | "refused";
@@ -15,6 +16,9 @@ export interface StoreRefused {
 export interface PictureFile {
   readonly file: string;
   readonly bytes: number;
+  /** Real pixel dimensions of the stored picture when known (used for exact phone memory W × H × 4). */
+  readonly width?: number;
+  readonly height?: number;
 }
 
 export type PictureSubject =
@@ -26,10 +30,31 @@ export type ReplaceTarget =
   | { readonly kind: "element"; readonly id: string }
   | { readonly kind: "symbol"; readonly id: string };
 
+export interface NewFramesRecord {
+  readonly kind: FramesKind;
+  readonly subject: string;
+  readonly art: { readonly style: string };
+  readonly seed: number;
+  readonly count: number;
+  readonly size: number;
+  /** Full lossless source PNG bytes (required on first write; omit when reusing an existing source file). */
+  readonly sourcePng?: Uint8Array;
+  readonly source: {
+    readonly file?: string;
+    readonly frames: number;
+    readonly columns: number;
+    readonly frameWidth: number;
+    readonly frameHeight: number;
+    readonly maxVisibleSide: number;
+  };
+}
+
 export interface NewPicture {
   readonly subject: PictureSubject;
   readonly png: Uint8Array;
   readonly expectedSize?: { readonly width: number; readonly height: number };
+  readonly deliveryFormat?: "png" | "webp";
+  readonly framesRecord?: NewFramesRecord;
 }
 
 export type FittedEntry = SceneAnimation["fitted"][number];
@@ -47,6 +72,7 @@ export interface OpenedScene {
   readonly motionError?: string;
   readonly revision: string;
   readonly pictureFiles: Readonly<Record<string, PictureFile>>;
+  readonly framesRecords?: Readonly<Record<string, FramesSheetRecord>>;
   readonly clientSize?: ClientSize;
   readonly title?: string;
 }
@@ -67,6 +93,7 @@ export type SaveAnimationsResult =
       readonly motion: MotionDocument | undefined;
       readonly motionChecksum: string | undefined;
       readonly pictureFiles: Readonly<Record<string, PictureFile>>;
+      readonly framesRecords?: Readonly<Record<string, FramesSheetRecord>>;
     }
   | StoreRefused;
 
@@ -95,6 +122,7 @@ export type AddPicturesResult =
       readonly motion: MotionDocument | undefined;
       readonly motionChecksum: string | undefined;
       readonly pictureFiles: Readonly<Record<string, PictureFile>>;
+      readonly framesRecords?: Readonly<Record<string, FramesSheetRecord>>;
     }
   | StoreRefused;
 
@@ -120,6 +148,7 @@ export type ReplacePictureResult =
       readonly variant: VariantRef;
       readonly scene: BuiltScene;
       readonly pictureFiles: Readonly<Record<string, PictureFile>>;
+      readonly framesRecords?: Readonly<Record<string, FramesSheetRecord>>;
     }
   | StoreRefused;
 

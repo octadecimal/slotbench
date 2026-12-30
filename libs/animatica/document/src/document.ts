@@ -20,6 +20,7 @@ import {
   type DocumentCommand,
   type SequenceUsage,
 } from "./commands.js";
+import type { FramesSheetRecord } from "./frames-rules.js";
 import {
   addedClipDifference,
   computeSizes,
@@ -40,6 +41,7 @@ import {
   type ReplaceTarget,
   type SceneStore,
   type StoreRefusalReason,
+  type StoreRefused,
 } from "./store.js";
 
 export type SaveState =
@@ -77,11 +79,23 @@ export interface DocumentState {
   readonly canRedo: boolean;
   readonly sizes: DocumentSizes;
   readonly problems: readonly DocumentProblem[];
+  readonly pictureFiles: Readonly<Record<string, PictureFile>>;
+  readonly framesRecords: Readonly<Record<string, FramesSheetRecord>>;
 }
 
 export interface OpenDocumentOptions {
   readonly autoSave?: boolean;
   readonly budgetBytes?: number;
+}
+
+export interface ExternalStoreWriteResult {
+  readonly ok: true;
+  readonly revision: string;
+  readonly scene: BuiltScene;
+  readonly motion: MotionDocument | undefined;
+  readonly motionChecksum: string | undefined;
+  readonly pictureFiles: Readonly<Record<string, PictureFile>>;
+  readonly framesRecords?: Readonly<Record<string, FramesSheetRecord>>;
 }
 
 export interface AnimaticaDocument {
@@ -101,6 +115,14 @@ export interface AnimaticaDocument {
   redo(): boolean;
   save(): Promise<SaveState>;
   addPictures(pictures: readonly NewPicture[]): Promise<AddPicturesResult>;
+  commitExternalStoreWrite(
+    work: (ctx: {
+      readonly revision: string;
+      readonly scene: BuiltScene;
+      readonly motion: MotionDocument | undefined;
+      readonly keepPictures: readonly string[];
+    }) => Promise<ExternalStoreWriteResult | StoreRefused>,
+  ): Promise<ExternalStoreWriteResult | StoreRefused>;
   replacePicture(request: {
     readonly target: ReplaceTarget;
     readonly png: Uint8Array;
@@ -119,6 +141,7 @@ interface Snapshot {
   readonly motion: MotionDocument | undefined;
   readonly motionChecksum: string | undefined;
   readonly pictureFiles: Readonly<Record<string, PictureFile>>;
+  readonly framesRecords: Readonly<Record<string, FramesSheetRecord>>;
 }
 
 interface HistoryEntry {
@@ -177,6 +200,7 @@ function cloneSnapshot(snapshot: Snapshot): Snapshot {
     motion: cloneMotion(snapshot.motion),
     motionChecksum: snapshot.motionChecksum,
     pictureFiles: { ...snapshot.pictureFiles },
+    framesRecords: { ...snapshot.framesRecords },
   };
 }
 
@@ -429,6 +453,7 @@ function createDocumentFromOpened(
     motion: cloneMotion(initial.motion),
     motionChecksum: initial.motionChecksum,
     pictureFiles: { ...initial.pictureFiles },
+    framesRecords: { ...(initial.framesRecords ?? {}) },
   };
 
   // Authoritative last-known disk state; "saved" is true ONLY when current matches disk.
@@ -621,6 +646,8 @@ function createDocumentFromOpened(
         );
         return cachedProblems;
       },
+      pictureFiles: snap.pictureFiles,
+      framesRecords: snap.framesRecords,
     };
   };
 
@@ -704,6 +731,9 @@ function createDocumentFromOpened(
         current = {
           ...current,
           pictureFiles: { ...res.pictureFiles },
+          ...(res.framesRecords !== undefined
+            ? { framesRecords: { ...res.framesRecords } }
+            : {}),
         };
         if (activeGesture !== undefined) {
           activeGesture = {
@@ -711,6 +741,9 @@ function createDocumentFromOpened(
             savedCurrent: {
               ...activeGesture.savedCurrent,
               pictureFiles: { ...res.pictureFiles },
+              ...(res.framesRecords !== undefined
+                ? { framesRecords: { ...res.framesRecords } }
+                : {}),
             },
           };
         }
@@ -798,6 +831,10 @@ function createDocumentFromOpened(
             ? (res.motionChecksum ?? realChecksum)
             : snap.motionChecksum,
           pictureFiles: { ...res.pictureFiles },
+          framesRecords:
+            res.framesRecords !== undefined
+              ? { ...res.framesRecords }
+              : snap.framesRecords,
         };
       };
 
@@ -1021,6 +1058,7 @@ function createDocumentFromOpened(
       motion: nextMotion,
       motionChecksum: synced.motionChecksum,
       pictureFiles: current.pictureFiles,
+      framesRecords: current.framesRecords,
     };
 
     if (gestureOwner !== undefined) {
@@ -1153,10 +1191,89 @@ function createDocumentFromOpened(
             motion: cloneMotion(liveMotion),
             motionChecksum: liveChecksum,
             pictureFiles: { ...committed.pictureFiles, ...result.pictureFiles },
+            framesRecords:
+              result.framesRecords !== undefined
+                ? { ...committed.framesRecords, ...result.framesRecords }
+                : committed.framesRecords,
           };
         });
 
         // If edits occurred while addPictures was in flight, flush them so disk matches memory!
+        if (!isSyncedWithDisk()) {
+          await reconcileDiskToCurrent();
+        }
+        return result;
+      });
+    } catch (error) {
+      const message = errorMessage(error);
+      saveFailure = { why: "error", message };
+      return { ok: false, why: "refused", message };
+    } finally {
+      inFlightCount -= 1;
+      publish();
+    }
+  };
+
+  const commitExternalStoreWrite = async (
+    work: (ctx: {
+      readonly revision: string;
+      readonly scene: BuiltScene;
+      readonly motion: MotionDocument | undefined;
+      readonly keepPictures: readonly string[];
+    }) => Promise<ExternalStoreWriteResult | StoreRefused>,
+  ): Promise<ExternalStoreWriteResult | StoreRefused> => {
+    if (activeGesture !== undefined) {
+      cancelGesture();
+    }
+    inFlightCount += 1;
+    publish();
+    try {
+      return await enqueueStore(async () => {
+        if (!isSyncedWithDisk()) {
+          const ok = await reconcileDiskToCurrent();
+          if (!ok) {
+            return {
+              ok: false,
+              why:
+                saveFailure?.why === "changed-on-disk" ||
+                saveFailure?.why === "picture-changed"
+                  ? saveFailure.why
+                  : "refused",
+              message: saveFailure?.message ?? "Save failed.",
+            };
+          }
+        }
+        const result = await work({
+          revision: diskRevision,
+          scene: cloneScene(diskScene),
+          motion: cloneMotion(diskMotion),
+          keepPictures: collectKeepPictures(),
+        });
+        if (!result.ok) {
+          if (result.why === "refused" && result.revision !== undefined) {
+            diskRevision = result.revision;
+          }
+          saveFailure = { why: result.why, message: result.message };
+          return result;
+        }
+        diskRevision = result.revision;
+        diskScene = cloneScene(result.scene);
+        diskMotion = cloneMotion(result.motion);
+        recordKnownChecksum(result.motion, result.motionChecksum);
+        diskMotionError = undefined;
+        saveFailure = undefined;
+
+        applyStoreResult((committed) => ({
+          scene: cloneScene(result.scene),
+          motion: cloneMotion(result.motion),
+          motionChecksum: result.motionChecksum,
+          pictureFiles: { ...result.pictureFiles },
+          framesRecords:
+            result.framesRecords !== undefined
+              ? { ...result.framesRecords }
+              : committed.framesRecords,
+        }));
+
         if (!isSyncedWithDisk()) {
           await reconcileDiskToCurrent();
         }
@@ -1290,6 +1407,10 @@ function createDocumentFromOpened(
             motion: committed.motion,
             motionChecksum: committed.motionChecksum,
             pictureFiles: { ...committed.pictureFiles, ...result.pictureFiles },
+            framesRecords:
+              result.framesRecords !== undefined
+                ? { ...result.framesRecords }
+                : committed.framesRecords,
           };
         });
 
@@ -1320,6 +1441,7 @@ function createDocumentFromOpened(
           motion: cloneMotion(reopened.motion),
           motionChecksum: reopened.motionChecksum,
           pictureFiles: { ...reopened.pictureFiles },
+          framesRecords: { ...(reopened.framesRecords ?? {}) },
         };
         diskScene = cloneScene(reopened.scene);
         diskMotion = cloneMotion(reopened.motion);
@@ -1365,6 +1487,7 @@ function createDocumentFromOpened(
     redo,
     save,
     addPictures,
+    commitExternalStoreWrite,
     replacePicture,
     clipDifference(clip, extraPictureFiles) {
       return addedClipDifference(

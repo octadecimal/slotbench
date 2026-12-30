@@ -1,5 +1,6 @@
 import {
   Clip,
+  Frames,
   MotionDocument,
   Movement,
   problems as motionProblems,
@@ -9,6 +10,7 @@ import {
   type Place,
 } from "@slotbench/motion";
 import type { BuiltScene } from "@slotbench/scene";
+import { syncSheetInMotion } from "./frames-rules.js";
 import {
   MOVEMENT_LOOP_MIN_GAP_MS,
   fixMovementLoop,
@@ -145,6 +147,15 @@ export type DocumentCommand =
       readonly kind: "set-movement-loop";
       readonly clipId: string;
       readonly loop: Movement["loop"] | undefined;
+    }
+  | {
+      readonly kind: "update-frames-clip";
+      readonly clipId: string;
+      readonly sheet?: string;
+      readonly count?: number;
+      readonly columns?: number;
+      readonly fps?: number;
+      readonly length?: number;
     };
 
 export type CommandResult =
@@ -1032,6 +1043,55 @@ export function applyCommand(
         movement,
         withoutLoop(movement, command.loop),
       );
+    }
+
+    case "update-frames-clip": {
+      const index = base.clips.findIndex((c) => c.id === command.clipId);
+      const existing = base.clips[index];
+      if (index === -1 || !existing || existing.kind !== "frames") {
+        return {
+          ok: false,
+          message: `Frames clip "${command.clipId}" was not found.`,
+        };
+      }
+      const nextSheet = command.sheet ?? existing.sheet;
+      const nextCount = command.count ?? existing.count;
+      const nextColumns = command.columns ?? existing.columns;
+      const nextFps = command.fps ?? existing.fps;
+      const nextLength = command.length ?? existing.length;
+      const parsed = Frames.safeParse({
+        ...existing,
+        sheet: nextSheet,
+        count: nextCount,
+        columns: nextColumns,
+        fps: nextFps,
+        length: nextLength,
+      });
+      if (!parsed.success) {
+        return { ok: false, message: formatZodIssue(parsed.error) };
+      }
+      const updated = parsed.data;
+      const missingPic = checkPicturesExist(
+        clipPictureIds(updated),
+        options?.pictureFiles,
+      );
+      if (missingPic !== undefined) {
+        return { ok: false, message: missingPic };
+      }
+      const withUpdatedClip: MotionDocument = {
+        ...base,
+        clips: base.clips.map((c, idx) => (idx === index ? updated : c)),
+      };
+      const synced = syncSheetInMotion(withUpdatedClip, existing.sheet, {
+        sheet: updated.sheet,
+        count: updated.count,
+        columns: updated.columns,
+        fps: updated.fps,
+      });
+      if (sameJson(base, synced)) {
+        return { ok: true, changed: false, motion: current };
+      }
+      return { ok: true, changed: true, motion: MotionDocument.parse(synced) };
     }
   }
 }

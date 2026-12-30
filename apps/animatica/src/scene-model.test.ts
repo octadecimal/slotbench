@@ -112,6 +112,8 @@ async function loadSampleState(options?: {
     saveState: { status: "saved" },
     canUndo: false,
     canRedo: false,
+    pictureFiles,
+    framesRecords: {},
     sizes: computeSizes(nextScene, motion, pictureFiles),
     problems: baseProblems,
   };
@@ -259,6 +261,8 @@ describe("scene-model", () => {
       saveState: { status: "saved" },
       canUndo: false,
       canRedo: false,
+      pictureFiles: {},
+      framesRecords: {},
       sizes: computeSizes(pocketScene, pocketMotion, {}),
       problems: [],
     };

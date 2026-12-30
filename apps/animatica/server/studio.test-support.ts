@@ -451,7 +451,7 @@ export async function verifyFolderConsistency(
     if (!relFile) continue;
     const bytes = await readFile(join(gameFolder, "assets", relFile));
     const meta = await sharp(bytes).metadata();
-    expect(meta.format).toBe("png");
+    expect(meta.format).toBe(relFile.endsWith(".webp") ? "webp" : "png");
     const dim = expectedDims.get(id);
     if (dim) {
       expect(meta.width).toBe(dim.width);

@@ -1,8 +1,16 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type {
-  PictureSubject,
-  ReplaceTarget,
-  SceneStore,
+import {
+  ANIMATICA_SOURCE_FILE_PATTERN,
+  FRAMES_COUNT_MAX,
+  FRAMES_COUNT_MIN,
+  FRAMES_SIZE_MAX,
+  FRAMES_SIZE_MIN,
+  FRAMES_SUBJECT_MAX_CHARS,
+  FramesKindSchema,
+  SCENE_ART_FIELD_MAX_CHARS,
+  type PictureSubject,
+  type ReplaceTarget,
+  type SceneStore,
 } from "@slotbench/animatica-document";
 import { MotionDocument } from "@slotbench/motion";
 import { Id, SceneAnimation, SymbolId, VariantRef } from "@slotbench/scene";
@@ -10,6 +18,7 @@ import type { Connect } from "vite";
 import { z } from "zod";
 import { sceneStoreAddress } from "../src/storage.ts";
 import { jsonOf, Unavailable } from "./json-file.ts";
+import { sniffPictureMediaType } from "./pictures.ts";
 
 type Answer =
   | {
@@ -18,7 +27,8 @@ type Answer =
       readonly body: object;
     }
   | {
-      readonly kind: "png";
+      readonly kind: "image";
+      readonly contentType: "image/png" | "image/webp";
       readonly status: number;
       readonly body: Uint8Array;
     };
@@ -60,6 +70,26 @@ const base64String = z
   .min(1)
   .regex(/^[A-Za-z0-9+/]+={0,2}$/);
 
+const newFramesRecordJsonSchema = z.strictObject({
+  kind: FramesKindSchema,
+  subject: z.string().trim().min(1).max(FRAMES_SUBJECT_MAX_CHARS),
+  art: z.strictObject({
+    style: z.string().trim().min(1).max(SCENE_ART_FIELD_MAX_CHARS),
+  }),
+  seed: z.number().int().min(0).max(0xffffffff),
+  count: z.number().int().min(FRAMES_COUNT_MIN).max(FRAMES_COUNT_MAX),
+  size: z.number().int().min(FRAMES_SIZE_MIN).max(FRAMES_SIZE_MAX),
+  sourcePngBase64: base64String.optional(),
+  source: z.strictObject({
+    file: z.string().regex(ANIMATICA_SOURCE_FILE_PATTERN).optional(),
+    frames: z.number().int().min(1).max(64),
+    columns: z.number().int().min(1).max(64),
+    frameWidth: z.number().int().min(1).max(4096),
+    frameHeight: z.number().int().min(1).max(4096),
+    maxVisibleSide: z.number().int().min(1).max(4096),
+  }),
+});
+
 const addPicturesJsonSchema = z.strictObject({
   revision: z.string().min(1),
   pictures: z
@@ -73,6 +103,8 @@ const addPicturesJsonSchema = z.strictObject({
             height: z.number().int().positive(),
           })
           .optional(),
+        deliveryFormat: z.enum(["png", "webp"]).optional(),
+        framesRecord: newFramesRecordJsonSchema.optional(),
       }),
     )
     .min(1)
@@ -171,9 +203,9 @@ export function endpoint(
         );
       })
       .then((result) => {
-        if (result.kind === "png") {
+        if (result.kind === "image") {
           response.writeHead(result.status, {
-            "content-type": "image/png",
+            "content-type": result.contentType,
             "cache-control": "no-store",
             ...(request.complete ? {} : { connection: "close" }),
           });
@@ -263,7 +295,12 @@ async function answer(
     }
     try {
       const bytes = await store.readPicture(pictureId);
-      return { kind: "png", status: 200, body: bytes };
+      return {
+        kind: "image",
+        contentType: sniffPictureMediaType(bytes),
+        status: 200,
+        body: bytes,
+      };
     } catch (error) {
       if (error instanceof Unavailable && error.reason === "not-found") {
         return refused(404, error.message);
@@ -299,6 +336,34 @@ async function answer(
         png: decodeBase64(p.pngBase64),
         ...(p.expectedSize !== undefined
           ? { expectedSize: p.expectedSize }
+          : {}),
+        ...(p.deliveryFormat !== undefined
+          ? { deliveryFormat: p.deliveryFormat }
+          : {}),
+        ...(p.framesRecord !== undefined
+          ? {
+              framesRecord: {
+                kind: p.framesRecord.kind,
+                subject: p.framesRecord.subject,
+                art: p.framesRecord.art,
+                seed: p.framesRecord.seed,
+                count: p.framesRecord.count,
+                size: p.framesRecord.size,
+                ...(p.framesRecord.sourcePngBase64 !== undefined
+                  ? { sourcePng: decodeBase64(p.framesRecord.sourcePngBase64) }
+                  : {}),
+                source: {
+                  ...(p.framesRecord.source.file !== undefined
+                    ? { file: p.framesRecord.source.file }
+                    : {}),
+                  frames: p.framesRecord.source.frames,
+                  columns: p.framesRecord.source.columns,
+                  frameWidth: p.framesRecord.source.frameWidth,
+                  frameHeight: p.framesRecord.source.frameHeight,
+                  maxVisibleSide: p.framesRecord.source.maxVisibleSide,
+                },
+              },
+            }
           : {}),
       })),
       ...(parsed.data.motion !== undefined

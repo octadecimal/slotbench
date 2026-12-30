@@ -1,13 +1,15 @@
-import type {
-  AddPicturesRequest,
-  AddPicturesResult,
-  OpenedScene,
-  ReplacePictureRequest,
-  ReplacePictureResult,
-  SaveAnimationsRequest,
-  SaveAnimationsResult,
-  SceneStore,
-  StoreRefused,
+import {
+  FramesSheetRecordSchema,
+  type AddPicturesRequest,
+  type AddPicturesResult,
+  type OpenedScene,
+  type PictureFile,
+  type ReplacePictureRequest,
+  type ReplacePictureResult,
+  type SaveAnimationsRequest,
+  type SaveAnimationsResult,
+  type SceneStore,
+  type StoreRefused,
 } from "@slotbench/animatica-document";
 import { MotionDocument } from "@slotbench/motion";
 import type { ReelPosition } from "@slotbench/motion";
@@ -105,7 +107,11 @@ export const sceneStoreAddress = "/scene-store";
 const pictureFileSchema = z.strictObject({
   file: z.string(),
   bytes: z.number().int().nonnegative(),
+  width: z.number().int().positive().optional(),
+  height: z.number().int().positive().optional(),
 });
+
+const framesRecordsSchema = z.record(z.string(), FramesSheetRecordSchema);
 
 const refusedSchema = z.strictObject({
   ok: z.literal(false),
@@ -122,6 +128,7 @@ const openedSchema = z.union([
     motionError: z.string().optional(),
     revision: z.string(),
     pictureFiles: z.record(z.string(), pictureFileSchema),
+    framesRecords: framesRecordsSchema.optional(),
     clientSize: z
       .strictObject({
         baseBytes: z.number().int().nonnegative(),
@@ -141,6 +148,7 @@ const savedAnimationsSchema = z.union([
     motion: MotionDocument.optional(),
     motionChecksum: z.string().optional(),
     pictureFiles: z.record(z.string(), pictureFileSchema),
+    framesRecords: framesRecordsSchema.optional(),
   }),
   refusedSchema,
 ]);
@@ -162,6 +170,7 @@ const addPicturesSchema = z.union([
     motion: MotionDocument.optional(),
     motionChecksum: z.string().optional(),
     pictureFiles: z.record(z.string(), pictureFileSchema),
+    framesRecords: framesRecordsSchema.optional(),
   }),
   refusedSchema,
 ]);
@@ -174,6 +183,7 @@ const replacePictureSchema = z.union([
     variant: VariantRef,
     scene: BuiltScene,
     pictureFiles: z.record(z.string(), pictureFileSchema),
+    framesRecords: framesRecordsSchema.optional(),
   }),
   refusedSchema,
 ]);
@@ -187,6 +197,21 @@ function bytesToBase64(bytes: Uint8Array): string {
     binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
   }
   return btoa(binary);
+}
+
+function normalizePictureFiles(
+  raw: Record<string, z.infer<typeof pictureFileSchema>>,
+): Record<string, PictureFile> {
+  const out: Record<string, PictureFile> = {};
+  for (const [id, info] of Object.entries(raw)) {
+    out[id] = {
+      file: info.file,
+      bytes: info.bytes,
+      ...(info.width !== undefined ? { width: info.width } : {}),
+      ...(info.height !== undefined ? { height: info.height } : {}),
+    };
+  }
+  return out;
 }
 
 function toRefused(parsed: z.infer<typeof refusedSchema>): StoreRefused {
@@ -233,7 +258,10 @@ export const sceneStore: SceneStore = {
         ? { motionError: parsed.motionError }
         : {}),
       revision: parsed.revision,
-      pictureFiles: parsed.pictureFiles,
+      pictureFiles: normalizePictureFiles(parsed.pictureFiles),
+      ...(parsed.framesRecords !== undefined
+        ? { framesRecords: parsed.framesRecords }
+        : {}),
       ...(parsed.clientSize !== undefined
         ? { clientSize: parsed.clientSize }
         : {}),
@@ -253,7 +281,10 @@ export const sceneStore: SceneStore = {
       const parsed = parseServerAnswer(refusedSchema, await response.json());
       throw new Error(parsed.message);
     }
-    if (!response.ok || contentType !== "image/png") {
+    if (
+      !response.ok ||
+      (contentType !== "image/png" && contentType !== "image/webp")
+    ) {
       throw new Error("The studio's server did not answer.");
     }
     return new Uint8Array(await response.arrayBuffer());
@@ -286,7 +317,10 @@ export const sceneStore: SceneStore = {
       scene: parsed.scene,
       motion: parsed.motion,
       motionChecksum: parsed.motionChecksum,
-      pictureFiles: parsed.pictureFiles,
+      pictureFiles: normalizePictureFiles(parsed.pictureFiles),
+      ...(parsed.framesRecords !== undefined
+        ? { framesRecords: parsed.framesRecords }
+        : {}),
     };
   },
 
@@ -298,6 +332,38 @@ export const sceneStore: SceneStore = {
         pngBase64: bytesToBase64(pic.png),
         ...(pic.expectedSize !== undefined
           ? { expectedSize: pic.expectedSize }
+          : {}),
+        ...(pic.deliveryFormat !== undefined
+          ? { deliveryFormat: pic.deliveryFormat }
+          : {}),
+        ...(pic.framesRecord !== undefined
+          ? {
+              framesRecord: {
+                kind: pic.framesRecord.kind,
+                subject: pic.framesRecord.subject,
+                art: pic.framesRecord.art,
+                seed: pic.framesRecord.seed,
+                count: pic.framesRecord.count,
+                size: pic.framesRecord.size,
+                ...(pic.framesRecord.sourcePng !== undefined
+                  ? {
+                      sourcePngBase64: bytesToBase64(
+                        pic.framesRecord.sourcePng,
+                      ),
+                    }
+                  : {}),
+                source: {
+                  ...(pic.framesRecord.source.file !== undefined
+                    ? { file: pic.framesRecord.source.file }
+                    : {}),
+                  frames: pic.framesRecord.source.frames,
+                  columns: pic.framesRecord.source.columns,
+                  frameWidth: pic.framesRecord.source.frameWidth,
+                  frameHeight: pic.framesRecord.source.frameHeight,
+                  maxVisibleSide: pic.framesRecord.source.maxVisibleSide,
+                },
+              },
+            }
           : {}),
       })),
       ...(request.motion !== undefined ? { motion: request.motion } : {}),
@@ -322,7 +388,10 @@ export const sceneStore: SceneStore = {
       scene: parsed.scene,
       motion: parsed.motion,
       motionChecksum: parsed.motionChecksum,
-      pictureFiles: parsed.pictureFiles,
+      pictureFiles: normalizePictureFiles(parsed.pictureFiles),
+      ...(parsed.framesRecords !== undefined
+        ? { framesRecords: parsed.framesRecords }
+        : {}),
     };
   },
 
@@ -359,6 +428,16 @@ export const sceneStore: SceneStore = {
       }),
     );
     if (!parsed.ok) return toRefused(parsed);
-    return parsed;
+    return {
+      ok: true,
+      revision: parsed.revision,
+      pictureId: parsed.pictureId,
+      variant: parsed.variant,
+      scene: parsed.scene,
+      pictureFiles: normalizePictureFiles(parsed.pictureFiles),
+      ...(parsed.framesRecords !== undefined
+        ? { framesRecords: parsed.framesRecords }
+        : {}),
+    };
   },
 };
