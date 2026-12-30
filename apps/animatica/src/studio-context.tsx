@@ -148,7 +148,6 @@ export interface StudioContextValue {
   readonly clipReturnTarget: ClipReturnTarget | null;
   readonly returnFromClipToSequence: () => void;
   readonly activeMoment: PreviewMoment | null;
-  readonly momentSeq: number;
   readonly momentDone: boolean;
   readonly currentMomentPlan: MomentPlan | null;
   readonly startMoment: (moment: PreviewMoment) => void;
@@ -285,7 +284,6 @@ export function StudioProvider({
   const [clipReturnTarget, setClipReturnTarget] =
     useState<ClipReturnTarget | null>(null);
   const [activeMoment, setActiveMoment] = useState<PreviewMoment | null>(null);
-  const [momentSeq, setMomentSeq] = useState(0);
   const [momentDone, setMomentDone] = useState(false);
   const activeMomentRef = useRef<PreviewMoment | null>(null);
   activeMomentRef.current = activeMoment;
@@ -702,6 +700,7 @@ export function StudioProvider({
         readonly focusHeading?: boolean;
       },
     ) => {
+      activeMomentRef.current = null;
       setActiveMoment(null);
       setMomentDone(false);
       playingBeforeMomentRef.current = null;
@@ -1060,17 +1059,20 @@ export function StudioProvider({
     if (activeMomentRef.current === null) {
       playingBeforeMomentRef.current = playingRef.current;
     }
+    // Synchronously snapshot any open clip/sequence BEFORE enabling playback so no rAF tick drifts it.
+    liveRef.current?.setMoment(moment, true);
+    liveRef.current?.setPlaying(true);
+    activeMomentRef.current = moment;
     setActiveMoment(moment);
-    setMomentSeq((s) => s + 1);
     setMomentDone(false);
     playingRef.current = true;
     setPlaying(true);
-    liveRef.current?.setPlaying(true);
   }, []);
 
   const stopMoment = useCallback(() => {
     const prevPlaying = playingBeforeMomentRef.current;
     playingBeforeMomentRef.current = null;
+    activeMomentRef.current = null;
     setActiveMoment(null);
     setMomentDone(false);
     liveRef.current?.setMoment(null);
@@ -1083,6 +1085,7 @@ export function StudioProvider({
   const createBigWinSequence = useCallback(() => {
     const doc = docRef.current;
     if (!doc) return;
+    activeMomentRef.current = null;
     setActiveMoment(null);
     setMomentDone(false);
     playingBeforeMomentRef.current = null;
@@ -1103,6 +1106,7 @@ export function StudioProvider({
 
   const openMomentClip = useCallback(
     (row: MomentPlayRow) => {
+      activeMomentRef.current = null;
       setActiveMoment(null);
       setMomentDone(false);
       playingBeforeMomentRef.current = null;
@@ -1139,6 +1143,7 @@ export function StudioProvider({
     ) {
       const prevPlaying = playingBeforeMomentRef.current;
       playingBeforeMomentRef.current = null;
+      activeMomentRef.current = null;
       setActiveMoment(null);
       setMomentDone(false);
       liveRef.current?.setMoment(null);
@@ -1530,6 +1535,9 @@ export function StudioProvider({
     (controller: LivePictureController | null) => {
       liveRef.current = controller;
       if (controller !== null) {
+        if (activeMomentRef.current !== null) {
+          controller.setMoment(activeMomentRef.current, false);
+        }
         setLiveVersion((v) => v + 1);
       }
     },
@@ -1709,7 +1717,6 @@ export function StudioProvider({
       clipReturnTarget,
       returnFromClipToSequence,
       activeMoment,
-      momentSeq,
       momentDone,
       currentMomentPlan,
       startMoment,
@@ -1752,7 +1759,6 @@ export function StudioProvider({
   }, [
     activeClipId,
     activeMoment,
-    momentSeq,
     analysis,
     beginGesture,
     canSolo,

@@ -329,7 +329,7 @@ export function momentCellState(
       (p) => p.column === cell.column && p.row === cell.row,
     );
 
-  if (done) {
+  if (done || plan.moment === "idle") {
     return {
       symbolId: cell.symbolId,
       mode: { kind: "idle" },

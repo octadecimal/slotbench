@@ -199,11 +199,6 @@ export function SceneStage() {
   // Synchronously switch layout or solo box dimensions after DOM updates so there is no stretched or blank frame.
   const layout = studio?.layout;
   const soloMode = studio?.solo;
-  const activeMoment = studio?.activeMoment ?? null;
-  const momentSeq = studio?.momentSeq ?? 0;
-  useEffect(() => {
-    controllerRef.current?.setMoment(activeMoment, true);
-  }, [activeMoment, momentSeq]);
   useLayoutEffect(() => {
     if (!layout) return;
     controllerRef.current?.setLayout(layout);
@@ -519,7 +514,7 @@ export function SceneStage() {
   };
 
   let hereOverlay: HereOverlay | null = null;
-  if (openEffectClip && !studio.solo) {
+  if (openEffectClip && !studio.solo && studio.activeMoment === null) {
     if (pickingMode === null) {
       hereOverlay = buildHereOverlay(openEffectClip.place, false);
     } else if (pickingMode === "place" && hoverPick !== null) {

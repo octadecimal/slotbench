@@ -5,6 +5,8 @@ import {
   countVisibleRigDrawings,
   loopStartFor,
   resolvePreviewMotion,
+  restoreSoloTiming,
+  soloProgressMs,
 } from "./live-picture.ts";
 import {
   applyColumnSpin,
@@ -223,5 +225,60 @@ describe("applyColumnSpin shadows", () => {
     expect(shadow.y).toBe(0);
     expect(shadowWrap.y).toBe(0);
     expect(shadowWrap.visible).toBe(false);
+  });
+});
+
+describe("soloProgressMs & restoreSoloTiming", () => {
+  it("preserves exact paused frame across arbitrary elapsed moment time for sequence, looping effect, and movement", () => {
+    const effectClip: MotionDocument["clips"][number] = {
+      kind: "effect",
+      id: "fx-sparkle",
+      name: "win-sparkle",
+      place: { kind: "game" },
+      length: 1000,
+      recipe: { kind: "glow", color: 0xffc53a, opacity: 0.6, radius: 60 },
+    };
+    const effectSolo = {
+      clip: effectClip,
+      loop: true,
+      originAt: 0,
+      startAt: 0,
+      endAt: 1000,
+      cycleEnded: false,
+    };
+    // Paused 350 ms into effect (cycle 1500 ms -> at clock 1850 ms, progress is 350 ms).
+    const pFx = soloProgressMs(effectSolo, 1850);
+    expect(pFx).toBe(350);
+    // Moment runs to clock 4800 ms, then restores.
+    restoreSoloTiming(effectSolo, pFx, 4800);
+    expect(effectSolo.startAt).toBe(4450);
+    expect(effectSolo.originAt).toBe(4450);
+    expect(loopStartFor(effectSolo.originAt, 1000, 4800)).toEqual({
+      originAt: 4450,
+      startAt: 4450,
+    });
+
+    const seqClip: MotionDocument["clips"][number] = {
+      kind: "sequence",
+      id: "seq-bw",
+      name: "big win",
+      length: 2600,
+      blocks: [],
+      markers: [],
+    };
+    const seqSolo = {
+      clip: seqClip,
+      loop: true,
+      originAt: 0,
+      startAt: 0,
+      endAt: Infinity,
+      cycleEnded: false,
+    };
+    const pSeq = soloProgressMs(seqSolo, 500);
+    expect(pSeq).toBe(500);
+    restoreSoloTiming(seqSolo, pSeq, 3900);
+    expect(seqSolo.startAt).toBe(3400);
+    expect(seqSolo.originAt).toBe(3400);
+    expect(soloProgressMs(seqSolo, 3900)).toBe(500);
   });
 });

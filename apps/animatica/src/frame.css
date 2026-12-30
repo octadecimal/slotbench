@@ -915,20 +915,37 @@ body {
   height: 14px;
 }
 
-@container mbar (max-width: 720px) {
+@container mbar (max-width: 780px) {
   .mnote {
     display: none;
   }
 }
 
-@container mbar (max-width: 560px) {
+@container mbar (max-width: 620px) {
   .eyebrow,
   .moments-seg .ic {
     display: none;
   }
 
-  .moments-seg button {
+  .moments-seg.ui-segmented.ui-segmented > button {
     padding: 4px 8px;
+  }
+}
+
+@media (min-width: 761px) {
+  @container mbar (max-width: 380px) {
+    .moments-seg.ui-segmented.ui-segmented > button {
+      padding: 4px 4px;
+      font-size: 11px;
+      gap: 3px;
+    }
+  }
+}
+
+@media (min-width: 761px) and (max-width: 900px) {
+  .moments-bar {
+    padding: 0 4px;
+    gap: 6px;
   }
 }
 
@@ -951,6 +968,7 @@ body {
 
 .pvnote {
   display: flex;
+  flex: 0 0 auto;
   gap: 7px;
   align-items: center;
   padding: 3px 10px;
@@ -2071,9 +2089,31 @@ body {
 
 /* Container-driven bar compaction: switch points derive from measured control widths + reserve. */
 @media (min-width: 761px) {
-  @container sbar (max-width: 660px) {
+  /* When a selection breadcrumb shares the bar with the preview note, drop the trailing note first so the moment name never clips. */
+  @container sbar (max-width: 840px) {
+    .pvnote:where(:has(~ .selection-crumb)) .pvnote-long .long {
+      display: none;
+    }
+  }
+
+  @container sbar (max-width: 680px) {
     .pvnote-long .long {
       display: none;
+    }
+
+    .pvnote:where(:has(~ .selection-crumb)) ~ .layout-switch .layout-icon {
+      display: block;
+    }
+
+    .pvnote:where(:has(~ .selection-crumb)) ~ .layout-switch .layout-word {
+      display: none;
+    }
+
+    .pvnote:where(:has(~ .selection-crumb))
+      ~ .layout-switch.ui-segmented.ui-segmented
+      > button {
+      min-width: 30px;
+      padding: 4px 5px;
     }
   }
 
@@ -2132,6 +2172,37 @@ body {
     .pvnote ~ .layout-switch.ui-segmented.ui-segmented > button {
       min-width: 30px;
       padding: 4px 5px;
+    }
+  }
+
+  @container sbar (max-width: 450px) {
+    .pvnote ~ .spacer,
+    .pvnote ~ .selection-crumb,
+    .pvnote ~ .selection-clear {
+      display: none;
+    }
+
+    .pvnote {
+      flex: 0 1 auto;
+      font-size: 11px;
+      padding: 2px 5px;
+      line-height: 14px;
+      max-height: 34px;
+    }
+
+    .pvnote-short {
+      line-height: 14px;
+      max-height: 28px;
+    }
+
+    .view-switch:where(:has(~ .pvnote)).ui-segmented.ui-segmented > button {
+      padding: 4px 5px;
+      font-size: 11px;
+    }
+
+    .pvnote ~ .layout-switch.ui-segmented.ui-segmented > button {
+      min-width: 26px;
+      padding: 4px 4px;
     }
   }
 

@@ -774,6 +774,17 @@ describe("momentPlan", () => {
     expect(momentRowIsLit(cheerRow, 100, false, true, true)).toBe(false);
     expect(momentRowIsLit(cheerRow, 100, true, false, true)).toBe(true);
     expect(momentRowIsLit(cheerRow, 100, true, false, false)).toBe(false);
+
+    // Idle moment leaves every reel cell free for its own idle clip (never marked "playing" / occupied).
+    const idlePlan = momentPlan(scene, motion, "landscape", "idle");
+    expect(
+      momentCellState(idlePlan, 500, { column: 0, row: 1, symbolId: symA }),
+    ).toEqual({
+      symbolId: symA,
+      mode: { kind: "idle" },
+      dimmed: false,
+      framed: false,
+    });
   });
 
   it("matches win effects only by first word (win, wins, sparkle, sparkles) and applies resolveTargetName", () => {
