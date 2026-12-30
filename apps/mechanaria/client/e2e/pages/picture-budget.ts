@@ -400,6 +400,7 @@ async function main() {
   });
   sampleDigitNode.prepare?.(
     formatMoney("123456789000", { currency: "USD", language: "en" }),
+    "en",
   );
   sampleDigitNode.write("");
   stage.draw();
@@ -464,7 +465,13 @@ async function main() {
       }
     },
     compareDigits() {
-      const cases = [
+      const cases: readonly {
+        readonly lang: string;
+        readonly cur: string;
+        readonly words?: string;
+        readonly amount: string;
+        readonly maxW: number;
+      }[] = [
         { lang: "en", cur: "USD", amount: "123456", maxW: 300 },
         { lang: "en", cur: "USD", amount: "123456789000", maxW: 160 },
         { lang: "en", cur: "EUR", amount: "800", maxW: 300 },
@@ -473,13 +480,39 @@ async function main() {
         { lang: "en", cur: "JPY", amount: "1234567", maxW: 300 },
         { lang: "en", cur: "KWD", amount: "1234567", maxW: 300 },
         { lang: "ar", cur: "AED", amount: "3000000", maxW: 300 },
+        { lang: "bn-BD", cur: "BDT", amount: "123456700", maxW: 300 },
+        { lang: "fa-IR", cur: "IRR", amount: "123456700", maxW: 300 },
+        { lang: "he", cur: "ILS", amount: "123456", maxW: 300 },
+        { lang: "hi-IN", cur: "INR", amount: "12345678", maxW: 300 },
+        { lang: "ar-EG", cur: "EGP", amount: "123456", maxW: 300 },
+        { lang: "de-CH", cur: "CHF", amount: "123456", maxW: 300 },
+        { lang: "fr-FR", cur: "EUR", amount: "123456", maxW: 300 },
+        { lang: "pl-PL", cur: "PLN", amount: "123456", maxW: 300 },
+        {
+          lang: "en-US",
+          cur: "USD",
+          amount: "123456",
+          words: new Intl.NumberFormat("en-US", {
+            style: "currency",
+            currency: "USD",
+          }).format(-1234.56),
+          maxW: 300,
+        },
+        {
+          lang: "en-US",
+          cur: "USD",
+          amount: "12345678901234",
+          maxW: 300,
+        },
       ];
       const rows: DigitCompareRow[] = [];
       for (const c of cases) {
-        const words = formatMoney(c.amount, {
-          currency: c.cur,
-          language: c.lang,
-        });
+        const words =
+          c.words ??
+          formatMoney(c.amount, {
+            currency: c.cur,
+            language: c.lang,
+          });
         const sample = formatMoney("123456789000", {
           currency: c.cur,
           language: c.lang,
@@ -502,7 +535,7 @@ async function main() {
           within,
           digits: true,
         });
-        dig.prepare?.(sample);
+        dig.prepare?.(sample, c.lang);
         dig.write(words);
         const digCap = captureBox();
         dig.remove();

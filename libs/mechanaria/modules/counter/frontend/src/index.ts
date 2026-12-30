@@ -269,7 +269,10 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
     const currency = model.read("session.currency") as string;
     const language = model.read("session.language") as string;
     if (currency === "" || language === "") return;
-    text?.prepare?.(formatMoney("123456789000", { currency, language }));
+    text?.prepare?.(
+      formatMoney("123456789000", { currency, language }),
+      language,
+    );
   };
 
   prepareDigits();

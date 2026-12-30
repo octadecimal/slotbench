@@ -1305,56 +1305,68 @@ test.describe("wins in three sizes", () => {
   });
 
   test("Sample Six amount grows from small to medium to big in portrait inside its plate", async ({
-    page,
+    browser,
   }) => {
     const srv = await startGameServer(s6Folder, "small,medium,big");
     const url = await clientUrl(s6Folder, "s6");
     const viewport = { width: 390, height: 844 };
-    const up = await openGame(page, url, viewport);
-    await drawLess(page);
-    await holdTime(page);
+    // Measure at 2x density so narrow 1-2% width differences on wide Linux fonts do not tie
+    // to the same integer CSS pixel at the plate width limit, and sample each tier in its
+    // settled hold (after count-up beat ends) so beat phase never masks big > medium.
+    const context = await browser.newContext({
+      viewport,
+      deviceScaleFactor: 2,
+    });
+    const page = await context.newPage();
+    try {
+      const up = await openGame(page, url, viewport);
+      await drawLess(page);
+      await holdTime(page);
 
-    const clip = {
-      x: Math.round(0.7 * viewport.width),
-      y: Math.round(0.7 * viewport.height),
-      width: Math.round(0.29 * viewport.width),
-      height: Math.round(0.2 * viewport.height),
-    };
-    const restRaw = await grabRaw(page, clip);
-    const plate = detectPlate(restRaw, 160);
+      const clip = {
+        x: Math.round(0.7 * viewport.width),
+        y: Math.round(0.7 * viewport.height),
+        width: Math.round(0.29 * viewport.width),
+        height: Math.round(0.2 * viewport.height),
+      };
+      const restRaw = await grabRaw(page, clip);
+      const plate = detectPlate(restRaw, 160);
 
-    const measure = async () => {
-      await startVerifiedSpin(page, srv);
-      await page.clock.runFor(spinEndMs + 1000);
-      const peakRaw = await grabRaw(page, clip);
-      const box = measureAmountBox(restRaw, peakRaw, plate, 150);
-      expect(box.maxY).toBeGreaterThan(box.minY);
-      expect(box.minX, "amount left inside plate").toBeGreaterThanOrEqual(
-        plate.plateLeft,
-      );
-      expect(box.maxX, "amount right inside plate").toBeLessThanOrEqual(
-        plate.plateRight,
-      );
-      expect(box.minY, "amount top below label").toBeGreaterThan(
-        plate.labelMaxY,
-      );
-      expect(box.maxY, "amount bottom inside plate").toBeLessThanOrEqual(
-        plate.plateBottom,
-      );
-      await page.keyboard.press("Space");
-      await page.clock.runFor(50);
-      await expect(up).toBeEnabled();
-      return { w: box.maxX - box.minX, h: box.maxY - box.minY };
-    };
+      const measure = async (settledAfterSpinMs: number) => {
+        await startVerifiedSpin(page, srv);
+        await page.clock.runFor(spinEndMs + settledAfterSpinMs);
+        const peakRaw = await grabRaw(page, clip);
+        const box = measureAmountBox(restRaw, peakRaw, plate, 150);
+        expect(box.maxY).toBeGreaterThan(box.minY);
+        expect(box.minX, "amount left inside plate").toBeGreaterThanOrEqual(
+          plate.plateLeft,
+        );
+        expect(box.maxX, "amount right inside plate").toBeLessThanOrEqual(
+          plate.plateRight,
+        );
+        expect(box.minY, "amount top below label").toBeGreaterThan(
+          plate.labelMaxY,
+        );
+        expect(box.maxY, "amount bottom inside plate").toBeLessThanOrEqual(
+          plate.plateBottom,
+        );
+        await page.keyboard.press("Space");
+        await page.clock.runFor(50);
+        await expect(up).toBeEnabled();
+        return { w: box.maxX - box.minX, h: box.maxY - box.minY };
+      };
 
-    const small = await measure();
-    const med = await measure();
-    const big = await measure();
-    expect(med.h).toBeGreaterThan(small.h);
-    expect(med.w).toBeGreaterThan(small.w);
-    expect(big.w).toBeGreaterThan(med.w);
-    expect(big.h).toBeGreaterThanOrEqual(med.h);
-    assertAllSettled(srv, 3);
+      const small = await measure(1050);
+      const med = await measure(1800);
+      const big = await measure(2200);
+      expect(med.h).toBeGreaterThan(small.h);
+      expect(med.w).toBeGreaterThan(small.w);
+      expect(big.w).toBeGreaterThan(med.w);
+      expect(big.h).toBeGreaterThanOrEqual(med.h);
+      assertAllSettled(srv, 3);
+    } finally {
+      await context.close();
+    }
   });
 
   test("Sample Six highest win at raised bet stays inside its plate at smallest windows", async ({

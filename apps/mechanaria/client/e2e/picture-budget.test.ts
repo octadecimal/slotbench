@@ -406,7 +406,7 @@ test.describe("picture budget and preload", () => {
     const rows = await page.evaluate(() =>
       window.pictureBudgetProof.compareDigits(),
     );
-    expect(rows.length).toBe(8);
+    expect(rows.length).toBe(18);
     for (const row of rows) {
       expect(row.inkCount, `${row.label} has ink`).toBeGreaterThan(100);
       for (let edge = 0; edge < 4; edge++) {

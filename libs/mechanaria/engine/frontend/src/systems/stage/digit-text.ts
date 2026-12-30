@@ -4,6 +4,7 @@ import {
   ImageSource,
   Rectangle,
   Sprite,
+  Text,
   TextStyle,
   Texture,
 } from "pixi.js";
@@ -13,7 +14,10 @@ const glyphPadX = 3;
 const glyphPadTop = 0;
 const glyphPadBottom = 0;
 const digitRe = /\p{Nd}/u;
-const rtlRe = /[\u0590-\u08FF\u200F\u202B\u202E\u2067]/u;
+// Any RTL letter, directional mark, or combining mark can reorder or join across
+// characters; those amounts are drawn as a whole with ordinary Pixi Text.
+const complexScriptRe =
+  /[\u0590-\u08FF\u200E\u200F\u202A-\u202E\u2066-\u2069]|\p{M}/u;
 
 interface GlyphEntry {
   readonly token: string;
@@ -43,7 +47,7 @@ export function parseAmountTokens(words: string): ParsedAmount {
       lastDigit = i;
     }
   }
-  const rtl = rtlRe.test(words);
+  const rtl = complexScriptRe.test(words);
   if (firstDigit < 0) {
     return {
       prefix: words,
@@ -64,82 +68,42 @@ export function parseAmountTokens(words: string): ParsedAmount {
   };
 }
 
-/** Returns all 10 digits (0..9) in the same Unicode decimal numbering system as `digitChar`. */
-function decimalDigitsFor(digitChar: string): readonly string[] {
-  const cp = digitChar.codePointAt(0);
-  if (cp === undefined) {
-    return ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
-  }
-  // Every Unicode decimal digit block (Nd) is a contiguous 10-codepoint range aligned to its zero.
-  let zero = 0x30;
-  if (cp >= 0x30 && cp <= 0x39) zero = 0x30;
-  else if (cp >= 0x0660 && cp <= 0x0669) zero = 0x0660;
-  else if (cp >= 0x06f0 && cp <= 0x06f9) zero = 0x06f0;
-  else if (cp >= 0x0966 && cp <= 0x096f) zero = 0x0966;
-  else {
-    return ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
-  }
-  return Array.from({ length: 10 }, (_, i) => String.fromCodePoint(zero + i));
-}
-
 function isInvisibleToken(token: string): boolean {
   return (
     token.replace(/[\s\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, "") === ""
   );
 }
 
-/**
- * Probes Canvas2D BiDi layout once for an RTL currency string to determine whether the
- * trailing currency affix renders visually to the left or right of the numeric digits.
- */
-function probeRtlSuffixOnLeft(
-  font: string,
-  prefix: string,
-  suffixSpace: string,
-  suffixBody: string,
-): boolean {
-  if (typeof document === "undefined" || isInvisibleToken(suffixBody)) {
-    return false;
-  }
-  const suffix = `${suffixSpace}${suffixBody}`;
-  const probe = document.createElement("canvas");
-  probe.width = 400;
-  probe.height = 48;
-  const ctx = probe.getContext("2d", { willReadFrequently: true });
-  if (!ctx) return false;
-  ctx.font = font;
-  ctx.fillStyle = "#ffffff";
-  ctx.textBaseline = "top";
-  const measureInkLeft = (text: string) => {
-    ctx.clearRect(0, 0, probe.width, probe.height);
-    ctx.fillText(text, 20, 4);
-    const data = ctx.getImageData(0, 0, probe.width, probe.height).data;
-    for (let x = 0; x < probe.width; x++) {
-      for (let y = 0; y < probe.height; y++) {
-        if (data[(y * probe.width + x) * 4 + 3]! > 20) return x;
+/** Queries the locale's own Intl.NumberFormat for its ten digits and number punctuation. */
+function localeNumberTokens(locale?: string): readonly string[] {
+  const tokens: string[] = [];
+  try {
+    const nf = new Intl.NumberFormat(locale, { useGrouping: true });
+    for (let d = 0; d <= 9; d++) {
+      for (const ch of nf.format(d)) tokens.push(ch);
+    }
+    for (const part of nf.formatToParts(-1234567.89)) {
+      if (
+        part.type === "group" ||
+        part.type === "decimal" ||
+        part.type === "minusSign" ||
+        part.type === "plusSign"
+      ) {
+        for (const ch of part.value) tokens.push(ch);
       }
     }
-    return 0;
-  };
-  const leftShort = measureInkLeft(`${prefix}1${suffix}`);
-  ctx.clearRect(0, 0, probe.width, probe.height);
-  ctx.fillText(`${prefix}111${suffix}`, 20, 4);
-  const aLeft = ctx.getImageData(leftShort, 0, 18, probe.height).data;
-  ctx.clearRect(0, 0, probe.width, probe.height);
-  ctx.fillText(`${prefix}888${suffix}`, 20, 4);
-  const bLeft = ctx.getImageData(leftShort, 0, 18, probe.height).data;
-  let digitChangedAtLeft = 0;
-  for (let i = 3; i < aLeft.length; i += 4) {
-    if (Math.abs(aLeft[i]! - bLeft[i]!) > 30) digitChangedAtLeft++;
+  } catch {
+    // Unknown locale tag: fall back to the default formatter so ASCII digits stay ready.
+    for (let d = 0; d <= 9; d++) tokens.push(String(d));
   }
-  return digitChangedAtLeft === 0;
+  return tokens;
 }
 
 export interface DigitTextLayer {
   readonly container: Container;
   readonly style: TextStyle;
   readonly write: (words: string) => void;
-  readonly prepare: (sample: string) => void;
+  readonly prepare: (sample: string, locale?: string) => void;
   readonly size: () => { readonly width: number; readonly height: number };
   readonly textures: () => readonly Texture[];
   readonly destroy: () => void;
@@ -148,7 +112,9 @@ export interface DigitTextLayer {
 /**
  * Draws formatted currency amounts from one pre-baked glyph atlas (resolution 2) so
  * count-up steps create and upload zero GPU textures while matching Pixi Text's font,
- * weight, kerning, width, height, and vertical alignment.
+ * weight, kerning, width, height, and alignment. Whenever an amount uses RTL/combining
+ * shaping, contains any sign not in the ready atlas, or atlas preparation fails, the
+ * whole amount falls back to an internal ordinary Pixi Text node.
  */
 export function createDigitText(options: {
   readonly size: number;
@@ -174,27 +140,43 @@ export function createDigitText(options: {
   container.addChild(inner);
 
   const pool: Sprite[] = [];
-  const knownTokens = new Set<string>();
-  const glyphs = new Map<string, GlyphEntry>();
-  const kerning = new Map<string, number>();
-  const rtlOrderCache = new Map<string, boolean>();
+  let knownTokens = new Set<string>();
+  let glyphs = new Map<string, GlyphEntry>();
+  let kerning = new Map<string, number>();
   let atlasTexture: Texture | undefined;
+  let fallbackText: Text | undefined;
+  let usingFallback = false;
   let lineHeight = size;
   let currentWidth = 1;
   let currentHeight = size;
   let destroyed = false;
 
-  const rebuildAtlas = () => {
+  const ensureFallbackText = (): Text => {
+    if (!fallbackText) {
+      fallbackText = new Text({
+        visible: false,
+        anchor: { x: side, y: 0.5 },
+        resolution: atlasResolution,
+        style,
+      });
+      container.addChild(fallbackText);
+    }
+    return fallbackText;
+  };
+
+  const rebuildAtlas = (candidateTokens: ReadonlySet<string>) => {
     if (
       destroyed ||
-      knownTokens.size === 0 ||
+      candidateTokens.size === 0 ||
       typeof document === "undefined"
     ) {
       return;
     }
     const measureCanvas = document.createElement("canvas");
     const mCtx = measureCanvas.getContext("2d");
-    if (!mCtx) return;
+    if (!mCtx) {
+      throw new Error("2D canvas context unavailable for digit atlas.");
+    }
     mCtx.font = fontString;
 
     const sampleMetrics = CanvasTextMetrics.measureText("0", style);
@@ -202,9 +184,10 @@ export function createDigitText(options: {
     const rawLineHeight = sampleMetrics.lineHeight;
     const linePositionYShift = Math.max(0, (rawLineHeight - fontSize) / 2);
     const baselineY = ascent + linePositionYShift;
-    lineHeight = Math.ceil(Math.max(1, sampleMetrics.height));
+    const nextLineHeight = Math.max(1, sampleMetrics.height);
+    const cellH = Math.ceil(nextLineHeight + glyphPadTop + glyphPadBottom);
 
-    const tokenList = [...knownTokens];
+    const tokenList = [...candidateTokens];
     const advances = new Map<string, number>();
     const layoutInfo: {
       readonly token: string;
@@ -215,8 +198,6 @@ export function createDigitText(options: {
     }[] = [];
 
     let totalAtlasW = 0;
-    const cellH = Math.ceil(lineHeight + glyphPadTop + glyphPadBottom);
-
     for (const token of tokenList) {
       const m = mCtx.measureText(token);
       const advance = m.width;
@@ -236,8 +217,7 @@ export function createDigitText(options: {
       totalAtlasW += cellW;
     }
 
-    // Precompute pairwise kerning once across the small alphabet (~15 tokens).
-    kerning.clear();
+    const nextKerning = new Map<string, number>();
     for (const a of tokenList) {
       if (a === "") continue;
       const advA = advances.get(a) ?? 0;
@@ -247,16 +227,10 @@ export function createDigitText(options: {
         const pairW = mCtx.measureText(a + b).width;
         const k = pairW - advA - advB;
         if (Math.abs(k) > 1e-4) {
-          kerning.set(`${a}\0${b}`, k);
+          nextKerning.set(`${a}\0${b}`, k);
         }
       }
     }
-
-    const oldAtlas = atlasTexture;
-    const oldSubTextures = [...glyphs.values()]
-      .map((g) => g.texture)
-      .filter((t): t is Texture => t !== undefined);
-    glyphs.clear();
 
     const atlasW = Math.max(1, Math.ceil(totalAtlasW));
     const canvas = document.createElement("canvas");
@@ -265,157 +239,169 @@ export function createDigitText(options: {
     // bottom edge blends to zero instead of repeating the last row via CLAMP_TO_EDGE.
     canvas.height = (cellH + 1) * atlasResolution;
     const ctx = canvas.getContext("2d");
-    if (ctx) {
-      ctx.scale(atlasResolution, atlasResolution);
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(0, 0, atlasW, cellH);
-      ctx.clip();
-      ctx.font = fontString;
-      ctx.fillStyle = color;
-      ctx.textBaseline = "alphabetic";
-      let cursorX = 0;
-      for (const item of layoutInfo) {
-        if (!item.visible) continue;
-        ctx.fillText(item.token, cursorX + item.left, glyphPadTop + baselineY);
-        cursorX += item.cellW;
-      }
-      ctx.restore();
+    if (!ctx) {
+      throw new Error("2D canvas context unavailable for digit atlas drawing.");
     }
+    ctx.scale(atlasResolution, atlasResolution);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, atlasW, cellH);
+    ctx.clip();
+    ctx.font = fontString;
+    ctx.fillStyle = color;
+    ctx.textBaseline = "alphabetic";
+    let cursorX = 0;
+    for (const item of layoutInfo) {
+      if (!item.visible) continue;
+      ctx.fillText(item.token, cursorX + item.left, glyphPadTop + baselineY);
+      cursorX += item.cellW;
+    }
+    ctx.restore();
 
     const source = new ImageSource({
       resource: canvas,
       resolution: atlasResolution,
       autoGenerateMipmaps: false,
     });
-    atlasTexture = new Texture({ source });
-
-    let cursorX = 0;
-    for (const item of layoutInfo) {
-      if (!item.visible) {
-        glyphs.set(item.token, {
+    const nextAtlasTexture = new Texture({ source });
+    const nextGlyphs = new Map<string, GlyphEntry>();
+    const createdSubs: Texture[] = [];
+    try {
+      let frameX = 0;
+      for (const item of layoutInfo) {
+        if (!item.visible) {
+          nextGlyphs.set(item.token, {
+            token: item.token,
+            advance: item.advance,
+            left: 0,
+            texture: undefined,
+          });
+          continue;
+        }
+        const sub = new Texture({
+          source,
+          frame: new Rectangle(frameX, 0, item.cellW, cellH),
+        });
+        createdSubs.push(sub);
+        nextGlyphs.set(item.token, {
           token: item.token,
           advance: item.advance,
-          left: 0,
-          texture: undefined,
+          left: item.left,
+          texture: sub,
         });
-        continue;
+        frameX += item.cellW;
       }
-      const sub = new Texture({
-        source,
-        frame: new Rectangle(cursorX, 0, item.cellW, cellH),
-      });
-      glyphs.set(item.token, {
-        token: item.token,
-        advance: item.advance,
-        left: item.left,
-        texture: sub,
-      });
-      cursorX += item.cellW;
+    } catch (error) {
+      for (const sub of createdSubs) sub.destroy(false);
+      nextAtlasTexture.destroy(true);
+      throw error;
     }
+
+    // Commit only after every glyph texture is ready, then release the prior atlas.
+    const oldAtlas = atlasTexture;
+    const oldSubTextures = [...glyphs.values()]
+      .map((g) => g.texture)
+      .filter((t): t is Texture => t !== undefined);
+    knownTokens = new Set(candidateTokens);
+    glyphs = nextGlyphs;
+    kerning = nextKerning;
+    atlasTexture = nextAtlasTexture;
+    lineHeight = nextLineHeight;
 
     for (const sub of oldSubTextures) sub.destroy(false);
     oldAtlas?.destroy(true);
 
-    onTextureBuilt?.([atlasTexture]);
+    onTextureBuilt?.([nextAtlasTexture]);
   };
 
   const ensureTokens = (tokens: readonly string[]) => {
     let added = false;
+    const next = new Set(knownTokens);
     for (const token of tokens) {
-      if (token !== "" && !knownTokens.has(token)) {
-        knownTokens.add(token);
+      if (token !== "" && !next.has(token)) {
+        next.add(token);
         added = true;
       }
     }
-    if (added) rebuildAtlas();
+    if (added) rebuildAtlas(next);
   };
 
-  const collectSampleTokens = (sample: string): string[] => {
+  const collectSampleTokens = (sample: string, locale?: string): string[] => {
     const parsed = parseAmountTokens(sample);
     const needed: string[] = [];
     if (parsed.prefix) needed.push(parsed.prefix);
     if (parsed.suffixSpace) needed.push(parsed.suffixSpace);
     if (parsed.suffixBody) needed.push(parsed.suffixBody);
-    const firstDigit = parsed.numeric.find((c) => digitRe.test(c));
-    needed.push(...decimalDigitsFor(firstDigit ?? "0"));
-    for (const ch of parsed.numeric) {
-      if (!digitRe.test(ch)) needed.push(ch);
-    }
-    // Always include common separators so a growing amount crossing 1,000 never adds a new token.
-    needed.push(",", ".", "\u00a0", "-");
+    needed.push(...localeNumberTokens(locale));
+    for (const ch of parsed.numeric) needed.push(ch);
+    // Common separators and minus sign so crossing 1,000 or a negative value stays in the atlas.
+    needed.push(",", ".", "\u00a0", "\u202f", "'", "-");
     return needed;
   };
 
-  const visualTokensFor = (words: string): readonly string[] => {
-    const parsed = parseAmountTokens(words);
-    if (!parsed.rtl) {
-      const out: string[] = [];
-      if (parsed.prefix) out.push(parsed.prefix);
-      out.push(...parsed.numeric);
-      if (parsed.suffixSpace) out.push(parsed.suffixSpace);
-      if (parsed.suffixBody) out.push(parsed.suffixBody);
-      return out;
-    }
-    const cacheKey = `${parsed.prefix}\0${parsed.suffixSpace}\0${parsed.suffixBody}`;
-    let suffixOnLeft = rtlOrderCache.get(cacheKey);
-    if (suffixOnLeft === undefined) {
-      suffixOnLeft = probeRtlSuffixOnLeft(
-        fontString,
-        parsed.prefix,
-        parsed.suffixSpace,
-        parsed.suffixBody,
-      );
-      rtlOrderCache.set(cacheKey, suffixOnLeft);
-    }
-    const out: string[] = [];
-    if (suffixOnLeft) {
-      if (parsed.suffixBody) out.push(parsed.suffixBody);
-      if (parsed.suffixSpace) out.push(parsed.suffixSpace);
-      if (parsed.prefix) out.push(parsed.prefix);
-      out.push(...parsed.numeric);
-    } else {
-      if (parsed.prefix) out.push(parsed.prefix);
-      out.push(...parsed.numeric);
-      if (parsed.suffixSpace) out.push(parsed.suffixSpace);
-      if (parsed.suffixBody) out.push(parsed.suffixBody);
-    }
-    return out;
+  const writeFallback = (words: string) => {
+    for (const sp of pool) sp.visible = false;
+    inner.visible = false;
+    const text = ensureFallbackText();
+    text.text = words;
+    text.visible = true;
+    usingFallback = true;
+    const measured = CanvasTextMetrics.measureText(words, style);
+    currentWidth = Math.max(1, measured.width || text.width);
+    currentHeight = Math.max(1, measured.height || text.height);
+    container.visible = true;
   };
 
   return {
     container,
     style,
-    prepare(sample: string) {
-      if (destroyed || sample === "") return;
-      ensureTokens(collectSampleTokens(sample));
-      // Also warm RTL visual ordering if this locale uses RTL marks.
-      if (rtlRe.test(sample)) {
-        visualTokensFor(sample);
-      }
+    prepare(sample: string, locale?: string) {
+      if (destroyed || sample === "" || complexScriptRe.test(sample)) return;
+      ensureTokens(collectSampleTokens(sample, locale));
     },
     write(words: string) {
       if (destroyed) return;
       if (words === "") {
         container.label = "";
         container.visible = false;
+        inner.visible = false;
+        usingFallback = false;
         for (const sp of pool) sp.visible = false;
+        if (fallbackText) fallbackText.visible = false;
         return;
       }
       container.label = words;
-      const tokens = visualTokensFor(words);
-      // If any token is unseen (e.g. session changed before prepare), add all 10 digits + this string's tokens once.
-      if (tokens.some((t) => t !== "" && !glyphs.has(t))) {
-        ensureTokens(collectSampleTokens(words));
+      if (complexScriptRe.test(words)) {
+        writeFallback(words);
+        return;
       }
+      const parsed = parseAmountTokens(words);
+      const tokens: string[] = [];
+      if (parsed.prefix) tokens.push(parsed.prefix);
+      tokens.push(...parsed.numeric);
+      if (parsed.suffixSpace) tokens.push(parsed.suffixSpace);
+      if (parsed.suffixBody) tokens.push(parsed.suffixBody);
+
+      // Every sign must exist in the ready atlas; if anything is missing (e.g. preparation
+      // failed or an unseen sign arrived), draw the entire amount as ordinary Pixi Text.
+      if (
+        tokens.length === 0 ||
+        tokens.some((t) => t !== "" && !glyphs.has(t))
+      ) {
+        writeFallback(words);
+        return;
+      }
+
+      if (fallbackText) fallbackText.visible = false;
+      usingFallback = false;
+      inner.visible = true;
 
       let x = 0;
       let prevToken: string | undefined;
       let used = 0;
       for (const token of tokens) {
         if (token === "") continue;
-        const entry = glyphs.get(token);
-        if (!entry) continue;
+        const entry = glyphs.get(token)!;
         if (prevToken !== undefined) {
           x += kerning.get(`${prevToken}\0${token}`) ?? 0;
         }
@@ -437,12 +423,31 @@ export function createDigitText(options: {
       for (let i = used; i < pool.length; i++) {
         pool[i]!.visible = false;
       }
-      currentWidth = Math.max(1, x);
-      currentHeight = Math.max(1, lineHeight);
-      inner.position.set(-side * Math.ceil(currentWidth), -0.5 * currentHeight);
+      const measured = CanvasTextMetrics.measureText(words, style);
+      currentWidth = Math.max(1, measured.width > 0 ? measured.width : x);
+      currentHeight = Math.max(
+        1,
+        measured.height > 0 ? measured.height : lineHeight,
+      );
+      inner.position.set(
+        -side * Math.ceil(currentWidth),
+        -0.5 * Math.ceil(currentHeight),
+      );
       container.visible = true;
     },
-    size: () => ({ width: currentWidth, height: currentHeight }),
+    size: () => {
+      if (usingFallback && fallbackText && !fallbackText.destroyed) {
+        const measured = CanvasTextMetrics.measureText(
+          fallbackText.text,
+          style,
+        );
+        return {
+          width: Math.max(1, measured.width || fallbackText.width),
+          height: Math.max(1, measured.height || fallbackText.height),
+        };
+      }
+      return { width: currentWidth, height: currentHeight };
+    },
     textures: () => (atlasTexture ? [atlasTexture] : []),
     destroy() {
       if (destroyed) return;
@@ -453,6 +458,7 @@ export function createDigitText(options: {
       glyphs.clear();
       atlasTexture?.destroy(true);
       atlasTexture = undefined;
+      fallbackText = undefined;
       pool.length = 0;
       if (!container.destroyed) container.destroy({ children: true });
     },

@@ -265,10 +265,10 @@ export class DrawnPart implements StagePart {
           factor = next;
           fit();
         },
-        prepare: (sample) => {
+        prepare: (sample, locale) => {
           if (destroyed) throw removed("text");
           runSyncPreloadStep("Digit atlas preload", () =>
-            digitLayer.prepare(sample),
+            digitLayer.prepare(sample, locale),
           );
         },
         maxScale: (words, room?: number | TextRoom) => {

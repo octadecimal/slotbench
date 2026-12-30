@@ -155,7 +155,7 @@ export interface TextNode {
   /** Largest scale factor that keeps `words` inside its box and optional surrounding room. */
   maxScale(words: string, room?: number | TextRoom): number;
   /** Prebuilds and uploads ready digit/affix textures for a formatted sample string. */
-  prepare?(sample: string): void;
+  prepare?(sample: string, locale?: string): void;
   remove(): void;
 }
 
