@@ -47,7 +47,8 @@ interface ActivePageGesture {
     ((e: PointerEvent) => DocumentCommand | null) | undefined;
   lastClientX?: number | undefined;
   resumeAnchor?: ResumeAnchor | undefined;
-  expectKeyInput?: boolean | undefined;
+  driveFromPointerPosition?: boolean | undefined;
+  allowNextInput?: boolean | undefined;
 }
 
 interface BlockedPointer {
@@ -212,6 +213,7 @@ function driveRangeInputFromDelta(
   el: HTMLInputElement,
   anchor: ResumeAnchor,
   clientX: number,
+  gesture: ActivePageGesture,
 ) {
   const rect = el.getBoundingClientRect();
   if (rect.width <= 0) return;
@@ -230,7 +232,32 @@ function driveRangeInputFromDelta(
   const nextStr = decimals > 0 ? nextVal.toFixed(decimals) : nextVal.toString();
   if (el.value === nextStr) return;
   setNativeRangeValue(el, nextStr);
-  el.dispatchEvent(new Event("input", { bubbles: true }));
+  gesture.allowNextInput = true;
+  try {
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  } finally {
+    gesture.allowNextInput = false;
+  }
+  const entry = pageGesture.controls.get(
+    controlKey(gesture.instanceId, gesture.controlId),
+  );
+  if (entry) entry.value = nextStr;
+}
+
+function driveRangeInputAtPosition(
+  el: HTMLInputElement,
+  clientX: number,
+  gesture: ActivePageGesture,
+) {
+  const rect = el.getBoundingClientRect();
+  const min = Number(el.min);
+  if (rect.width <= 0 || !Number.isFinite(min)) return;
+  driveRangeInputFromDelta(
+    el,
+    { value: min, clientX: rect.left + 9 },
+    clientX,
+    gesture,
+  );
 }
 
 function captureResumeAnchorIfUnblocked(instanceId: number, controlId: string) {
@@ -262,11 +289,10 @@ function handleWindowPointerMove(e: PointerEvent) {
   const g = livePageGesture();
   if (
     g &&
-    g.mode === "key" &&
     pageGesture.cancelledPointers.get(e.pointerId) ===
       controlKey(g.instanceId, g.controlId)
   ) {
-    g.expectKeyInput = false;
+    g.allowNextInput = false;
   }
   if (!g || g.mode !== "pointer" || g.pointerId !== e.pointerId) return;
   g.lastClientX = e.clientX;
@@ -277,15 +303,16 @@ function handleWindowPointerMove(e: PointerEvent) {
     }
     return;
   }
-  if (
-    g.resumeAnchor !== undefined &&
-    !isControlBlockedByPointer(g.instanceId, g.controlId)
-  ) {
+  if (!isControlBlockedByPointer(g.instanceId, g.controlId)) {
     const entry = pageGesture.controls.get(
       controlKey(g.instanceId, g.controlId),
     );
     if (entry?.el && entry.el.isConnected) {
-      driveRangeInputFromDelta(entry.el, g.resumeAnchor, e.clientX);
+      if (g.driveFromPointerPosition) {
+        driveRangeInputAtPosition(entry.el, e.clientX, g);
+      } else if (g.resumeAnchor !== undefined) {
+        driveRangeInputFromDelta(entry.el, g.resumeAnchor, e.clientX, g);
+      }
     }
   }
 }
@@ -331,11 +358,10 @@ function handleWindowLostPointerCapture(e: PointerEvent) {
   const g = livePageGesture();
   if (
     g &&
-    g.mode === "key" &&
     pageGesture.cancelledPointers.get(e.pointerId) ===
       controlKey(g.instanceId, g.controlId)
   ) {
-    g.expectKeyInput = false;
+    g.allowNextInput = false;
   }
   if (!g || g.mode !== "pointer" || g.pointerId !== e.pointerId) return;
   if (g.captureTarget !== undefined && e.target !== g.captureTarget) return;
@@ -492,7 +518,10 @@ export function useSliderGesture(
         }
         const owner = `${scope}:${clipId}:ptr:${sliderId}:${e.pointerId.toString()}`;
         if (studio.beginGesture(owner)) {
-          pageGesture.active = {
+          const hasCancelled = hasCancelledPointer(
+            controlKey(instanceId, sliderId),
+          );
+          const nextActive: ActivePageGesture = {
             instanceId,
             studio,
             owner,
@@ -501,7 +530,14 @@ export function useSliderGesture(
             startInputValue: realValue ?? e.currentTarget.value,
             pointerId: e.pointerId,
             lastClientX: e.clientX,
+            driveFromPointerPosition: hasCancelled,
           };
+          pageGesture.active = nextActive;
+          if (hasCancelled) {
+            e.preventDefault();
+            e.currentTarget.focus({ preventScroll: true });
+            driveRangeInputAtPosition(e.currentTarget, e.clientX, nextActive);
+          }
         }
       },
       onPointerUp: (e: ReactPointerEvent<HTMLInputElement>) => {
@@ -563,7 +599,7 @@ export function useSliderGesture(
         }
         if (e.repeat || sameActiveKey) {
           if (sameActiveKey) {
-            g.expectKeyInput = true;
+            g.allowNextInput = true;
           } else {
             e.preventDefault();
           }
@@ -584,7 +620,7 @@ export function useSliderGesture(
             mode: "key",
             startInputValue: realValue ?? e.currentTarget.value,
             key: e.key,
-            expectKeyInput: true,
+            allowNextInput: true,
           };
         }
       },
@@ -643,14 +679,13 @@ export function useSliderGesture(
         active.instanceId !== instanceId ||
         active.controlId !== sliderId ||
         isControlBlockedByPointer(instanceId, sliderId) ||
-        (active.mode === "key" &&
-          hasCancelledPointer(key) &&
-          !active.expectKeyInput)
+        ((hasCancelledPointer(key) || active.driveFromPointerPosition) &&
+          !active.allowNextInput)
       ) {
         syncBack();
         return false;
       }
-      if (active.mode === "key") active.expectKeyInput = false;
+      if (active.mode === "key") active.allowNextInput = false;
       runWithOwner(active.owner);
       return true;
     }
