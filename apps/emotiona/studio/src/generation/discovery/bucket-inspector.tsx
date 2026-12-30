@@ -37,7 +37,7 @@ export function BucketInspectorContent({
   onInspectPayout?: ((groupId: string, payout: bigint) => void) | undefined;
   onViewTarget?:
     ((group: GenerationReport["groups"][number]) => void) | undefined;
-  wager?: bigint | undefined;
+  wager?: bigint | null | undefined;
 }) {
   if (!group) {
     return (
@@ -50,7 +50,8 @@ export function BucketInspectorContent({
       </div>
     );
   }
-  const rtpContribution = groupRtpContribution(group, wager);
+  const rtpContribution =
+    wager === null ? null : groupRtpContribution(group, wager);
   const quota = bucketQuota(group);
   const status = bucketStatus(quota, filling);
   const statusSub = isIdle
@@ -129,7 +130,11 @@ export function BucketInspectorContent({
       <div className="generation-r-rows">
         <div className="generation-r-row">
           <span>RTP contribution</span>
-          <b>{percent.format(rtpContribution)}%</b>
+          <b>
+            {rtpContribution === null
+              ? "—"
+              : `${percent.format(rtpContribution)}%`}
+          </b>
         </div>
         {group.minimum > 0 && group.retentionCap !== undefined ? (
           <div className="generation-r-row">

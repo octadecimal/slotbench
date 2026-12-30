@@ -21,6 +21,7 @@ import {
   formatWagerMultiple,
   maxPossibleRtpRatio,
   parseWagerMultipleToMicros,
+  readSnapshotWagerCost,
   sharedFeatureNoticeModes,
 } from "./wager-modes";
 
@@ -184,5 +185,37 @@ describe("wager-modes helpers and UI gate", () => {
       "Base (1×)",
       "Ante Bet (1.25×)",
     ]);
+  });
+
+  it("accepts canonical legacy base snapshots and rejects truncated or unknown ones", () => {
+    const validLegacy: readonly unknown[][] = [
+      ["emotiona-lines-math", 1, 2, 3, 4, "base", [], [], [], []],
+      ["emotiona-win-rules-math", 4, [], {}],
+      ["emotiona-free-spins-math", 1, 2, 3, 4],
+      ["emotiona-grid-effects-math", 1, 2, 3],
+    ];
+    for (const tuple of validLegacy) {
+      expect(readSnapshotWagerCost({ snapshot: tuple })).toBe(baseWager);
+      expect(
+        readSnapshotWagerCost({
+          snapshot: ["emotiona-maximum-return-math", tuple, {}],
+        }),
+      ).toBe(baseWager);
+    }
+
+    const malformed: unknown[] = [
+      null,
+      {},
+      { snapshot: null },
+      { snapshot: [] },
+      { snapshot: ["emotiona-lines-math"] },
+      { snapshot: ["emotiona-win-rules-math", 4, []] },
+      { snapshot: ["emotiona-free-spins-math", 1, 2] },
+      { snapshot: ["emotiona-grid-effects-math", 1, 2] },
+      { snapshot: ["emotiona-unknown-math", 1, 2] },
+    ];
+    for (const input of malformed) {
+      expect(() => readSnapshotWagerCost(input)).toThrow();
+    }
   });
 });

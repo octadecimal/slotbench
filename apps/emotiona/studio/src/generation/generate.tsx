@@ -22,6 +22,7 @@ import type { LinesDraft } from "../model/lines-draft";
 import { orchardFreeSpinsTourSeedPrefix } from "../model/orchard-free-spins";
 import type { EditorProps } from "../model/registry";
 import { formatWagerMultiple } from "../model/wager-modes";
+import { useRunWager } from "./use-run-wager";
 import {
   resolveActiveTargets,
   withActiveTargets,
@@ -160,6 +161,12 @@ function GenerateWorkspace({
   );
   const targets = activeTarget?.mix;
   const wager = activeTarget?.wager ?? baseWager;
+  const savedRunWager = useRunWager(
+    selection?.current?.id,
+    selection?.current?.inputDigest,
+  );
+  const displayWager =
+    selection?.current && selection.report ? savedRunWager : wager;
   const wagerBadge = activeTarget?.active
     ? `${formatWagerMultiple(activeTarget.wager)} ${activeTarget.active.label}`
     : undefined;
@@ -670,7 +677,7 @@ function GenerateWorkspace({
                 canInspectWeights ? handleOpenWeightPayout : undefined
               }
               onViewTarget={onViewTarget}
-              wager={wager}
+              wager={displayWager}
             />
           </SegmentedPanel>
           <SegmentedPanel
@@ -858,7 +865,7 @@ function GenerateWorkspace({
               canInspectWeights ? handleOpenWeightPayout : undefined
             }
             renderInspector={renderIdleRail}
-            wager={wager}
+            wager={displayWager}
           />
           <SavedResultsPanel
             refinedId={refinedId}

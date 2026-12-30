@@ -93,7 +93,7 @@ export const Discovery = memo(function Discovery({
   inspectorOverride?: { title: string; content: ReactNode } | undefined;
   renderInspector?:
     ((context: DiscoveryInspectorContext) => ReactNode) | undefined;
-  wager?: bigint | undefined;
+  wager?: bigint | null | undefined;
 }) {
   const { openInspector } = useStageInspector();
   const {

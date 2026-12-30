@@ -33,6 +33,7 @@ import {
 import type { GenerationReport } from "../../runs/report";
 import { useGenerationSelection } from "../../runs/selection";
 import type { SavedGenerationRun } from "../../runs/selection";
+import { useRunWager } from "../use-run-wager";
 import {
   PoolImpactContent,
   RetainedWeightInspector,
@@ -422,6 +423,9 @@ export function LiveJob({
         ? "Pattern weights"
         : "Run & budget";
 
+  const liveRunWager = useRunWager(live.id, live.inputDigest);
+  const displayWager = activeReport ? liveRunWager : wager;
+
   const tabsId = useId();
 
   function renderRail({
@@ -458,7 +462,7 @@ export function LiveJob({
               dirtyPayout={weightSnapshot?.dirtyPayout}
               onInspectPayout={inspectLivePayout}
               onViewTarget={onViewTarget}
-              wager={wager}
+              wager={displayWager}
             />
           </SegmentedPanel>
           <SegmentedPanel
@@ -585,7 +589,7 @@ export function LiveJob({
           dirtyPayout={weightSnapshot?.dirtyPayout}
           onInspectPayout={inspectLivePayout}
           renderInspector={renderRail}
-          wager={wager}
+          wager={displayWager}
         />
       ) : (
         <>
