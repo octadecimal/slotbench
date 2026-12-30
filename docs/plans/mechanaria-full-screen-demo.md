@@ -200,7 +200,6 @@ It is what this game does at a special win (`feature`), before the win itself is
 - **Needed from the play plan:** Slices 5, 5a, 5c, 5d, 5b, 5e, 6, 8, 7 and 7a, in that order. Slices 7 and 7a became part of it when the owner chose how this game shows its symbols and wins (Decision 5).
 - **Slice 1 can start at once,** beside the play plan's Slice 5c, or right after it. It has to be merged before Slice 1a, which measures with it. Both change the stage, so the later one rebases.
 - **Slice 1a right after the play plan's Slice 5d,** which needs Slice 1, and before its Slices 5b and 6. So the budget counts the soft change of look too. Slice 5b repairs how pictures come back to the graphics card, and Slice 1a changes how they get there. So 5b comes second and does its work once.
-- **Nothing here waits for** [the try-out of another game](mechanaria-play-a-game.md#the-try-out-of-the-first-real-game). The play plan's Slices 6, 7 and 8 start without it.
 - **Slice 2 after Slice 1a.** Sample Six passes the speed check only then. It needs nothing of the wins.
 - **Slice 3 after Slice 6 of the play plan,** because it adds a second rule beside the jump. **The play plan's Slice 7a after both Slice 3 and Slice 7,** because a symbol's light is the light that Slice 3 brings.
 - **Slice 3a after Slice 3. Slice 3b after Slice 3a and the play plan's Slice 7,** which gives the winning symbols their clips. Both can be built beside the play plan's Slice 7a.
