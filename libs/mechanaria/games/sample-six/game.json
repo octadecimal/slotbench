@@ -179,8 +179,8 @@
         "on": { "round": "round-completed" },
         "nothing": true
       },
-      "poseOnWin": {
-        "title": "Show the winning pose",
+      "figureOnWin": {
+        "title": "Jump and cheer on a win",
         "on": { "round": "award-applied" },
         "phase": "main",
         "do": [
@@ -195,40 +195,7 @@
               {
                 "block": "call",
                 "target": "stage",
-                "trigger": "fade",
-                "with": {
-                  "element": {
-                    "value": { "scene": "pocket-table", "element": "win-pose" }
-                  },
-                  "to": { "value": 0 }
-                }
-              },
-              {
-                "block": "call",
-                "target": "stage",
-                "trigger": "show",
-                "with": {
-                  "element": {
-                    "value": { "scene": "pocket-table", "element": "win-pose" }
-                  }
-                }
-              },
-              {
-                "block": "call",
-                "target": "stage",
-                "trigger": "fade",
-                "with": {
-                  "element": {
-                    "value": { "scene": "pocket-table", "element": "win-pose" }
-                  },
-                  "to": { "value": 1 },
-                  "ms": { "value": 150 }
-                }
-              },
-              {
-                "block": "call",
-                "target": "stage",
-                "trigger": "fade",
+                "trigger": "stopClip",
                 "with": {
                   "element": {
                     "value": {
@@ -236,128 +203,127 @@
                       "element": "piece-gardener"
                     }
                   },
-                  "to": { "value": 0 },
-                  "ms": { "value": 150 }
+                  "clip": { "value": "way-back" }
                 }
               },
               {
-                "block": "call",
-                "target": "stage",
-                "trigger": "hide",
-                "with": {
-                  "element": {
-                    "value": {
-                      "scene": "pocket-table",
-                      "element": "piece-gardener"
+                "block": "set",
+                "field": "figure.cheering",
+                "to": { "value": true }
+              },
+              {
+                "block": "if",
+                "condition": {
+                  "left": { "from": "settled.winMultiple" },
+                  "is": "at-least",
+                  "right": { "value": { "numerator": "8", "denominator": "1" } }
+                },
+                "then": [
+                  {
+                    "block": "call",
+                    "target": "stage",
+                    "trigger": "playClip",
+                    "wait": false,
+                    "with": {
+                      "element": {
+                        "value": {
+                          "scene": "pocket-table",
+                          "element": "piece-gardener"
+                        }
+                      },
+                      "clip": { "value": "win-big" },
+                      "strength": { "value": 1 }
                     }
                   }
-                }
+                ],
+                "else": [
+                  {
+                    "block": "if",
+                    "condition": {
+                      "left": { "from": "settled.winMultiple" },
+                      "is": "at-least",
+                      "right": {
+                        "value": { "numerator": "3", "denominator": "1" }
+                      }
+                    },
+                    "then": [
+                      {
+                        "block": "call",
+                        "target": "stage",
+                        "trigger": "playClip",
+                        "wait": false,
+                        "with": {
+                          "element": {
+                            "value": {
+                              "scene": "pocket-table",
+                              "element": "piece-gardener"
+                            }
+                          },
+                          "clip": { "value": "win-medium" },
+                          "strength": { "value": 1 }
+                        }
+                      }
+                    ],
+                    "else": [
+                      {
+                        "block": "call",
+                        "target": "stage",
+                        "trigger": "playClip",
+                        "wait": false,
+                        "with": {
+                          "element": {
+                            "value": {
+                              "scene": "pocket-table",
+                              "element": "piece-gardener"
+                            }
+                          },
+                          "clip": { "value": "win-small" },
+                          "strength": { "value": 1 }
+                        }
+                      }
+                    ]
+                  }
+                ]
               }
             ]
           }
         ]
       },
-      "restorePose": {
-        "title": "Restore the figure",
+      "restoreFigure": {
+        "title": "Restore the figure after a win",
         "on": { "round": "round-completed" },
         "phase": "after",
         "do": [
           {
-            "block": "call",
-            "target": "stage",
-            "trigger": "show",
-            "with": {
-              "element": {
-                "value": {
-                  "scene": "pocket-table",
-                  "element": "piece-gardener"
+            "block": "if",
+            "condition": {
+              "left": { "from": "figure.cheering" },
+              "is": "equal",
+              "right": { "value": true }
+            },
+            "then": [
+              {
+                "block": "set",
+                "field": "figure.cheering",
+                "to": { "value": false }
+              },
+              {
+                "block": "call",
+                "target": "stage",
+                "trigger": "playClip",
+                "wait": false,
+                "with": {
+                  "element": {
+                    "value": {
+                      "scene": "pocket-table",
+                      "element": "piece-gardener"
+                    }
+                  },
+                  "clip": { "value": "way-back" },
+                  "strength": { "value": 1 }
                 }
               }
-            }
-          },
-          {
-            "block": "call",
-            "target": "stage",
-            "trigger": "fade",
-            "wait": false,
-            "with": {
-              "element": {
-                "value": {
-                  "scene": "pocket-table",
-                  "element": "piece-gardener"
-                }
-              },
-              "to": { "value": 1 },
-              "ms": { "value": 100 }
-            }
-          },
-          {
-            "block": "call",
-            "target": "stage",
-            "trigger": "fade",
-            "wait": false,
-            "with": {
-              "element": {
-                "value": { "scene": "pocket-table", "element": "win-pose" }
-              },
-              "to": { "value": 0 },
-              "ms": { "value": 300 }
-            }
-          }
-        ]
-      },
-      "resetPoseOnSpin": {
-        "title": "End any winning pose before a new spin",
-        "on": { "round": "spin-started" },
-        "phase": "before",
-        "do": [
-          {
-            "block": "call",
-            "target": "stage",
-            "trigger": "fade",
-            "with": {
-              "element": {
-                "value": { "scene": "pocket-table", "element": "win-pose" }
-              },
-              "to": { "value": 0 }
-            }
-          },
-          {
-            "block": "call",
-            "target": "stage",
-            "trigger": "hide",
-            "with": {
-              "element": {
-                "value": { "scene": "pocket-table", "element": "win-pose" }
-              }
-            }
-          },
-          {
-            "block": "call",
-            "target": "stage",
-            "trigger": "fade",
-            "with": {
-              "element": {
-                "value": {
-                  "scene": "pocket-table",
-                  "element": "piece-gardener"
-                }
-              },
-              "to": { "value": 1 }
-            }
-          },
-          {
-            "block": "call",
-            "target": "stage",
-            "trigger": "show",
-            "with": {
-              "element": {
-                "value": {
-                  "scene": "pocket-table",
-                  "element": "piece-gardener"
-                }
-              }
-            }
+            ]
           }
         ]
       },
@@ -589,7 +555,8 @@
     },
     "fields": {
       "specialWin.pending": { "type": "boolean", "start": false },
-      "specialWin.active": { "type": "boolean", "start": false }
+      "specialWin.active": { "type": "boolean", "start": false },
+      "figure.cheering": { "type": "boolean", "start": false }
     }
   },
   "backend": {

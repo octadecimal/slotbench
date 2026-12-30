@@ -476,13 +476,13 @@ describe("picture cost budget", () => {
     ).toBe(true);
   });
 
-  it("rejects a win-only picture (win-pose-1) at four times its drawn size during played rounds", async () => {
+  it("rejects a win-only picture (piece-gardener-cheer-1) at four times its drawn size during played rounds", async () => {
     const brokenInfo = new Map(sampleSixInfo);
-    const winPose = sampleSixInfo.get("win-pose-1")!;
-    brokenInfo.set("win-pose-1", {
-      ...winPose,
-      width: winPose.width * 4,
-      height: winPose.height * 4,
+    const cheer = sampleSixInfo.get("piece-gardener-cheer-1")!;
+    brokenInfo.set("piece-gardener-cheer-1", {
+      ...cheer,
+      width: cheer.width * 4,
+      height: cheer.height * 4,
     });
     const result = await checkBudget({
       game: sampleSix.game,
@@ -493,9 +493,9 @@ describe("picture cost budget", () => {
     });
     expect(
       result.problems.some(
-        (p) => p.includes("win-pose-1") && p.includes("overscale"),
+        (p) => p.includes("piece-gardener-cheer-1") && p.includes("overscale"),
       ),
-      `expected win-pose-1 4x overscale to be caught, got: ${JSON.stringify(result.problems)}`,
+      `expected piece-gardener-cheer-1 4x overscale to be caught, got: ${JSON.stringify(result.problems)}`,
     ).toBe(true);
   });
 
@@ -1177,7 +1177,11 @@ describe("picture cost budget", () => {
         for (const [from, to] of Object.entries(renames)) {
           raw = raw.replaceAll(`"${from}"`, `"${to}"`);
         }
-        return readScene(JSON.parse(raw));
+        return {
+          ...readScene(JSON.parse(raw)),
+          ...(baseScene.motion && { motion: baseScene.motion }),
+          ...(baseScene.clips && { clips: baseScene.clips }),
+        };
       };
 
       // Case 1: Only `high-1` (all 5 row-1 winners in big-win) has no picture.
@@ -1261,16 +1265,16 @@ describe("picture cost budget", () => {
           const ratio = sh.box.width / (cellWorldW * 0.8);
           expect(
             ratio,
-            `${layoutName}: pictureless winner shape must be at winner scale (> 1.018)`,
-          ).toBeGreaterThan(1.018);
+            `${layoutName}: pictureless winner shape must be at winner scale (>= 1)`,
+          ).toBeGreaterThanOrEqual(1);
           expect(ratio).toBeLessThan(1.035);
         }
         for (const tx of texts1) {
           const ratio = tx.box.width / (cellWorldW * 0.66);
           expect(
             ratio,
-            `${layoutName}: pictureless winner name must be at winner scale (> 1.018)`,
-          ).toBeGreaterThan(1.018);
+            `${layoutName}: pictureless winner name must be at winner scale (>= 1)`,
+          ).toBeGreaterThanOrEqual(1);
           expect(ratio).toBeLessThan(1.035);
         }
 

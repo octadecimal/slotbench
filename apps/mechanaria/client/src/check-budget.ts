@@ -1141,6 +1141,94 @@ function measureMomentLayers(args: {
   if (motion) {
     // Check multi-part AlphaFilter rigs (opacity < 1 on a rig with > 1 part)
     for (const rig of motion.rigs) {
+      if (rig.target.kind === "element") {
+        let rigEl: SceneElement | undefined;
+        walkElements(layout.elements, (el) => {
+          if (el.id === rig.target.id) rigEl = el;
+        });
+        const sprite =
+          layout.elementSprites.get(rig.target.id) ??
+          rigEl?.children
+            ?.map((child) => layout.elementSprites.get(child.id))
+            .find((s) => s !== undefined);
+        if (sprite && sprite.imageId === rig.variant.id) {
+          const baseBox = boxThrough(sprite.transform, {
+            x: 0,
+            y: 0,
+            width: sprite.size.width,
+            height: sprite.size.height,
+          });
+          // If an active movement clip scales this rig, count its largest extent.
+          let maxScaleX = 1;
+          let maxScaleY = 1;
+          let maxRise = 0;
+          const activeOnRig = activeMotionClips?.filter((c) => {
+            const clip = motion.clips.find((m) => m.name === c.clipName);
+            return (
+              clip?.kind === "movement" &&
+              clip.target.kind === "element" &&
+              clip.target.id === rig.target.id
+            );
+          });
+          if (activeOnRig?.length) {
+            for (const c of activeOnRig) {
+              const clip = motion.clips.find((m) => m.name === c.clipName);
+              if (clip?.kind !== "movement") continue;
+              for (const track of clip.bones) {
+                for (const key of track.keys) {
+                  maxScaleX = Math.max(maxScaleX, key.pose[3]);
+                  maxScaleY = Math.max(maxScaleY, key.pose[4]);
+                  maxRise = Math.max(maxRise, -key.pose[1]);
+                }
+              }
+            }
+            const extraW = baseBox.width * (maxScaleX - 1);
+            const extraH =
+              baseBox.height * (maxScaleY - 1) +
+              (maxRise * baseBox.height) / Math.max(1, sprite.size.height);
+            if (extraW > 0 || extraH > 0) {
+              pushLayer(
+                makeLayer(
+                  `motion:${rig.target.id}`,
+                  "sprite",
+                  {
+                    x: baseBox.x - extraW / 2,
+                    y: baseBox.y - extraH,
+                    width: baseBox.width + extraW,
+                    height: baseBox.height + extraH,
+                  },
+                  canvasW,
+                  canvasH,
+                  1,
+                  "active movement extent",
+                ),
+              );
+            }
+          }
+          for (const part of rig.parts) {
+            if (!part.pictures) continue;
+            for (const alt of Object.values(part.pictures)) {
+              const info = imageInfo?.get(alt.pictureId);
+              if (
+                info &&
+                info.width > 1 &&
+                info.height > 1 &&
+                baseBox.width > 0 &&
+                baseBox.height > 0
+              ) {
+                recordDrawnSize(
+                  alt.pictureId,
+                  `element:${rig.target.id} (${alt.pictureId})`,
+                  info.width,
+                  info.height,
+                  baseBox.width,
+                  baseBox.height,
+                );
+              }
+            }
+          }
+        }
+      }
       if (rig.parts.length > 1 && rig.target.kind === "element") {
         const node = layout.nodes.get(rig.target.id);
         const sprite = layout.elementSprites.get(rig.target.id);
@@ -1623,7 +1711,7 @@ export async function checkBudget(
 
     const worstByLayout = new Map<
       string,
-      { report: MomentBudgetReport; peakCost: number }
+      { report: MomentBudgetReport; peakCost: number; sheetOpacity: number }
     >();
     const stampKeysPerElement = new Map<string, Set<string>>();
     const nonDigitTextChanges = new Map<
@@ -1729,8 +1817,21 @@ export async function checkBudget(
         for (const p of stepProblems) problems.add(p);
         const key = `${layoutName}:${momentName}`;
         const prev = worstByLayout.get(key);
-        if (!prev || report.totalCost > prev.peakCost) {
-          worstByLayout.set(key, { report, peakCost: report.totalCost });
+        const sheetOpacity =
+          Object.values(snap.scenes[inputData.scene.id]?.elements ?? {}).find(
+            (e) => e.symbolWin !== undefined,
+          )?.symbolWin?.sheetOpacity ?? 0;
+        if (
+          !prev ||
+          report.totalCost > prev.peakCost ||
+          (report.totalCost === prev.peakCost &&
+            sheetOpacity > prev.sheetOpacity)
+        ) {
+          worstByLayout.set(key, {
+            report,
+            peakCost: report.totalCost,
+            sheetOpacity,
+          });
         }
       }
 

@@ -9,11 +9,18 @@ import {
 } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import {
+  motionChecksum,
+  readMotion,
+  type MotionDocument,
+  type Rig,
+} from "mechanaria-engine-frontend/motion";
+import {
   BuiltScene,
   sceneWarnings,
   type Element,
   type Look,
   type Placement,
+  type Point,
   type SceneSymbol,
   type VariantRef,
 } from "@slotbench/scene";
@@ -31,6 +38,7 @@ import { checkFrontend } from "../src/check-frontend.ts";
 import { scenesOf } from "../src/game-parts.ts";
 import { readGameImageInfo } from "./budget-images.ts";
 import { checkPicturesFolder } from "./check-pictures.ts";
+import { buildFigureClips, buildFigureRig } from "./figure-motion.ts";
 import {
   symbolIds,
   type Box,
@@ -817,19 +825,314 @@ async function writeGame(
     );
     return id;
   }
+  type FigureInfo = {
+    readonly elementId: string;
+    readonly rigs: Rig[];
+    readonly cheerIds: string[];
+    readonly fitted: {
+      readonly target: { readonly kind: "element"; readonly id: string };
+      readonly variant: string;
+      readonly layout?: "landscape" | "portrait";
+    }[];
+    readonly landscapeBox: Box;
+    readonly portraitBox: Box;
+    readonly outHeight: number;
+  };
+  let figureInfo: FigureInfo | undefined;
+  const poseCfg =
+    list.landscape.winPose && list.portrait.winPose
+      ? {
+          id: "piece-" + list.landscape.winPose.insteadOf,
+          l: list.landscape.winPose,
+          p: list.portrait.winPose,
+        }
+      : undefined;
+
+  async function writePairCanvas(
+    file: string,
+    canvasW: number,
+    canvasH: number,
+    srcPath: string,
+    offsetX: number,
+    offsetY: number,
+    drawW: number,
+    drawH: number,
+  ) {
+    const resized = await sharp(join(input, srcPath))
+      .ensureAlpha()
+      .resize(drawW, drawH, { fit: "fill", kernel: sharp.kernel.lanczos3 })
+      .toBuffer();
+    return sharp({
+      create: {
+        width: canvasW,
+        height: canvasH,
+        channels: 4,
+        background: { r: 0, g: 0, b: 0, alpha: 0 },
+      },
+    })
+      .composite([{ input: resized, left: offsetX, top: offsetY }])
+      .png(png)
+      .toBuffer();
+  }
+
+  async function buildFigurePair(
+    id: string,
+    l: PictureWithSecond,
+    p: PictureWithSecond,
+    lPose: PictureBox,
+    pPose: PictureBox,
+  ) {
+    const computeLayout = async (pieceBox: PictureBox, poseBox: PictureBox) => {
+      const restSrc = await read(pieceBox.picture);
+      const poseSrc = await read(poseBox.picture);
+      const fx = pieceBox.x + pieceBox.width / 2;
+      const fy = pieceBox.y + pieceBox.height;
+      const px0 = fx - poseBox.width / 2;
+      const py0 = fy - poseBox.height;
+      const ux0 = Math.min(pieceBox.x, px0);
+      const uy0 = Math.min(pieceBox.y, py0);
+      const ux1 = Math.max(pieceBox.x + pieceBox.width, px0 + poseBox.width);
+      const union: Box = {
+        x: ux0,
+        y: uy0,
+        width: ux1 - ux0,
+        height: fy - uy0,
+      };
+      const scale = Math.max(
+        restSrc.width / pieceBox.width,
+        poseSrc.width / poseBox.width,
+      );
+      const cw = Math.max(1, Math.round(union.width * scale));
+      const ch = Math.max(1, Math.round(union.height * scale));
+      const restBuf = await writePairCanvas(
+        id + "-rest",
+        cw,
+        ch,
+        pieceBox.picture,
+        Math.round((pieceBox.x - ux0) * scale),
+        Math.round((pieceBox.y - uy0) * scale),
+        Math.max(1, Math.round(pieceBox.width * scale)),
+        Math.max(1, Math.round(pieceBox.height * scale)),
+      );
+      const cheerBuf = await writePairCanvas(
+        id + "-cheer",
+        cw,
+        ch,
+        poseBox.picture,
+        Math.round((px0 - ux0) * scale),
+        Math.round((py0 - uy0) * scale),
+        Math.max(1, Math.round(poseBox.width * scale)),
+        Math.max(1, Math.round(poseBox.height * scale)),
+      );
+      const [restMeta, cheerMeta] = await Promise.all([
+        sharp(restBuf)
+          .ensureAlpha()
+          .raw()
+          .toBuffer({ resolveWithObject: true }),
+        sharp(cheerBuf)
+          .ensureAlpha()
+          .raw()
+          .toBuffer({ resolveWithObject: true }),
+      ]);
+      const crop = cropBoxFor([
+        {
+          data: restMeta.data,
+          width: restMeta.info.width,
+          height: restMeta.info.height,
+        },
+        {
+          data: cheerMeta.data,
+          width: cheerMeta.info.width,
+          height: cheerMeta.info.height,
+        },
+      ]);
+      const trimmed = trimPlacement(union, crop, { width: cw, height: ch })!;
+      return {
+        restBuf,
+        cheerBuf,
+        crop,
+        trimmed,
+        feetFrac: {
+          x: (fx - trimmed.x) / trimmed.width,
+          y: (fy - trimmed.y) / trimmed.height,
+        },
+      };
+    };
+
+    const sameRatio =
+      l.picture === p.picture &&
+      lPose.picture === pPose.picture &&
+      Math.abs(lPose.width / l.width - pPose.width / p.width) < 1e-3 &&
+      Math.abs(lPose.height / l.height - pPose.height / p.height) < 1e-3;
+    const lBuilt = await computeLayout(l, lPose);
+    const pBuilt = sameRatio ? lBuilt : await computeLayout(p, pPose);
+
+    const writeOut = async (
+      buf: Buffer,
+      crop: CropBox,
+      outSize: Size & { readonly resized: boolean },
+      varId: string,
+      fileName: string,
+    ) => {
+      const file = `images/figures/${fileName}.png`;
+      const dest = join(folder, "assets", file);
+      await mkdir(dirname(dest), { recursive: true });
+      let pipe = sharp(buf).ensureAlpha();
+      if (crop.trimmed) {
+        pipe = pipe.extract({
+          left: crop.x,
+          top: crop.y,
+          width: crop.width,
+          height: crop.height,
+        });
+      }
+      if (outSize.resized) {
+        pipe = pipe.resize(outSize.width, outSize.height, {
+          fit: "fill",
+          kernel: sharp.kernel.lanczos3,
+        });
+      }
+      await pipe.png(png).toFile(dest);
+      images[varId] = { levels: [{ file }] };
+      return outSize;
+    };
+
+    const mainOut = fitToBudgetSize(
+      lBuilt.crop.width,
+      lBuilt.crop.height,
+      sameRatio ? [lBuilt.trimmed, pBuilt.trimmed] : [lBuilt.trimmed],
+    );
+    await writeOut(lBuilt.restBuf, lBuilt.crop, mainOut, id + "-1", id + "-1");
+    await writeOut(
+      lBuilt.cheerBuf,
+      lBuilt.crop,
+      mainOut,
+      id + "-cheer-1",
+      id + "-cheer-1",
+    );
+    const main = variant(id + "-1", id, mainOut, 0, 0);
+    variants.push(main);
+
+    let portraitPic = main;
+    let portraitCheerId = id + "-cheer-1";
+    let portraitFeet: Point = {
+      x: lBuilt.feetFrac.x * mainOut.width,
+      y: lBuilt.feetFrac.y * mainOut.height,
+    };
+    const mainFeet: Point = { ...portraitFeet };
+
+    if (!sameRatio) {
+      const pOut = fitToBudgetSize(pBuilt.crop.width, pBuilt.crop.height, [
+        pBuilt.trimmed,
+      ]);
+      await writeOut(pBuilt.restBuf, pBuilt.crop, pOut, id + "-2", id + "-2");
+      await writeOut(
+        pBuilt.cheerBuf,
+        pBuilt.crop,
+        pOut,
+        id + "-cheer-2",
+        id + "-cheer-2",
+      );
+      portraitPic = variant(id + "-2", id, pOut, 0, 0);
+      variants.push(portraitPic);
+      portrait.pictures[id] = portraitPic.id;
+      portraitCheerId = id + "-cheer-2";
+      portraitFeet = {
+        x: pBuilt.feetFrac.x * pOut.width,
+        y: pBuilt.feetFrac.y * pOut.height,
+      };
+    }
+
+    const rigs: Rig[] = [
+      buildFigureRig(id, main, mainFeet, id + "-cheer-1"),
+      ...(portraitPic !== main
+        ? [buildFigureRig(id, portraitPic, portraitFeet, portraitCheerId)]
+        : []),
+    ];
+    const cheerIds = [
+      id + "-cheer-1",
+      ...(portraitPic !== main ? [portraitCheerId] : []),
+    ];
+    const fitted =
+      portraitPic !== main
+        ? [
+            {
+              target: { kind: "element" as const, id },
+              variant: main.id,
+            },
+            {
+              target: { kind: "element" as const, id },
+              variant: portraitPic.id,
+              layout: "portrait" as const,
+            },
+          ]
+        : [
+            {
+              target: { kind: "element" as const, id },
+              variant: main.id,
+            },
+          ];
+
+    figureInfo = {
+      elementId: id,
+      rigs,
+      cheerIds,
+      fitted,
+      landscapeBox: lBuilt.trimmed,
+      portraitBox: sameRatio
+        ? trimPlacement(p, lBuilt.crop, {
+            width: Math.max(
+              1,
+              Math.round(
+                (Math.max(p.x + p.width, p.x + p.width / 2 + pPose.width / 2) -
+                  Math.min(p.x, p.x + p.width / 2 - pPose.width / 2)) *
+                  Math.max(
+                    (await read(p.picture)).width / p.width,
+                    (await read(pPose.picture)).width / pPose.width,
+                  ),
+              ),
+            ),
+            height: Math.max(
+              1,
+              Math.round(
+                (p.y +
+                  p.height -
+                  Math.min(p.y, p.y + p.height - pPose.height)) *
+                  Math.max(
+                    (await read(p.picture)).width / p.width,
+                    (await read(pPose.picture)).width / pPose.width,
+                  ),
+              ),
+            ),
+          })!
+        : pBuilt.trimmed,
+      outHeight: mainOut.height,
+    };
+    return {
+      main,
+      portrait: portraitPic,
+      binding: { assetId: id, variantId: main.id },
+      landscapeBox: figureInfo.landscapeBox,
+      portraitBox: figureInfo.portraitBox,
+    };
+  }
+
   async function prop(
     id: string,
     l: (PictureBox & { shadow?: PictureBox | undefined }) | undefined,
     p: (PictureBox & { shadow?: PictureBox | undefined }) | undefined,
     visible = true,
   ) {
+    const isFigure = poseCfg && id === poseCfg.id && l && p;
     const {
       binding,
       main,
       portrait: portraitPic,
       landscapeBox,
       portraitBox,
-    } = await bind(id, l, p);
+    } = isFigure
+      ? await buildFigurePair(id, l, p, poseCfg.l, poseCfg.p)
+      : await bind(id, l, p);
     const art = "art-" + id;
     const children = [art];
     add(
@@ -1060,15 +1363,6 @@ async function writeGame(
     front.push(
       await prop("game-logo", list.landscape.logo, list.portrait.logo),
     );
-  if (list.landscape.winPose)
-    front.push(
-      await prop(
-        "win-pose",
-        list.landscape.winPose,
-        list.portrait.winPose,
-        false,
-      ),
-    );
   if (list.landscape.secondBackground && list.portrait.secondBackground) {
     const main = variants.find(({ id }) => id === "game-background-1")!;
     const portraitBg =
@@ -1219,6 +1513,59 @@ async function writeGame(
     placeSign("landscape"),
     placeSign("portrait"),
   );
+  let motionDoc: MotionDocument | undefined;
+  let motionFile: string | undefined;
+  let animation:
+    | {
+        readonly motion: string;
+        readonly pictures: string[];
+        readonly fitted: NonNullable<FigureInfo["fitted"]>;
+      }
+    | undefined;
+  if (figureInfo) {
+    const fig = figureInfo;
+    const signLayoutBox = (name: LayoutName): Box => {
+      const p = placeSign(name);
+      const area = sceneLayouts[name].safeArea;
+      return {
+        x: area.x + p.position.x - featurePlate.width / 2,
+        y: area.y + p.position.y - featurePlate.height / 2,
+        width: featurePlate.width * p.scaleX,
+        height: featurePlate.height * p.scaleY,
+      };
+    };
+    const layoutRoom = (name: LayoutName, box: Box) => {
+      const sign = signLayoutBox(name);
+      const overlapsX =
+        sign.x < box.x + box.width && sign.x + sign.width > box.x;
+      const signBottom = sign.y + sign.height;
+      const headroom =
+        overlapsX && signBottom <= box.y
+          ? Math.min(box.y, box.y - signBottom)
+          : box.y;
+      const availScene = Math.max(
+        0,
+        headroom - (winRules.figure.airScaleY - 1) * box.height,
+      );
+      return availScene * (fig.outHeight / box.height);
+    };
+    const maxJumpPx = Math.min(
+      layoutRoom("landscape", fig.landscapeBox),
+      layoutRoom("portrait", fig.portraitBox),
+    );
+    motionDoc = readMotion({
+      schemaVersion: 1,
+      rigs: fig.rigs,
+      clips: buildFigureClips(fig.elementId, fig.outHeight, maxJumpPx),
+    });
+    const checksum = await motionChecksum(motionDoc);
+    motionFile = `scene/motion-${checksum.slice(0, 8)}.json`;
+    animation = {
+      motion: checksum,
+      pictures: fig.cheerIds,
+      fitted: [...fig.fitted],
+    };
+  }
   const scene = BuiltScene.parse({
     projectId: "made-game",
     sceneId,
@@ -1240,6 +1587,7 @@ async function writeGame(
     variants,
     symbols,
     looks: [look],
+    ...(animation && { animation }),
   });
   const warnings = sceneWarnings(scene);
   if (warnings.length)
@@ -1247,12 +1595,34 @@ async function writeGame(
   await checkRest(scene, measured, mask, (id) =>
     Promise.resolve(symbolRasters.get(id)!),
   );
-  const pose = list.landscape.winPose;
+  const mediumLimit = list.wins?.mediumLimit ?? winRules.limits.medium;
+  const bigLimit = list.wins?.bigLimit ?? winRules.limits.big;
+  const strength = list.wins?.strength ?? winRules.strength;
   const call = (trigger: string, element: string) => ({
     block: "call",
     target: "stage",
     trigger,
     with: { element: { value: { scene: sceneId, element } } },
+  });
+  const playClip = (element: string, clip: string) => ({
+    block: "call",
+    target: "stage",
+    trigger: "playClip",
+    wait: false,
+    with: {
+      element: { value: { scene: sceneId, element } },
+      clip: { value: clip },
+      strength: { value: strength },
+    },
+  });
+  const stopClip = (element: string, clip: string) => ({
+    block: "call",
+    target: "stage",
+    trigger: "stopClip",
+    with: {
+      element: { value: { scene: sceneId, element } },
+      clip: { value: clip },
+    },
   });
   const switchLook = (look?: string, ms?: number, wait = true) => ({
     block: "call",
@@ -1288,46 +1658,72 @@ async function writeGame(
       then,
     },
   ];
-  const orchestrations = pose
+  const toRatio = (n: number) => {
+    const s = String(n);
+    const dot = s.indexOf(".");
+    if (dot < 0) return { numerator: s, denominator: "1" };
+    return {
+      numerator: s.replace(".", ""),
+      denominator: "1" + "0".repeat(s.length - dot - 1),
+    };
+  };
+  const orchestrations = figureInfo
     ? {
-        poseOnWin: {
-          title: "Show the winning pose",
+        figureOnWin: {
+          title: "Jump and cheer on a win",
           on: { round: "award-applied" },
           phase: "main",
           do: whenCelebrates([
-            fade("win-pose", 0),
-            call("show", "win-pose"),
-            fade("win-pose", 1, 150),
-            fade("piece-" + pose.insteadOf, 0, 150),
-            call("hide", "piece-" + pose.insteadOf),
+            stopClip(figureInfo.elementId, "way-back"),
+            { block: "set", field: "figure.cheering", to: { value: true } },
+            {
+              block: "if",
+              condition: {
+                left: { from: "settled.winMultiple" },
+                is: "at-least",
+                right: { value: toRatio(bigLimit) },
+              },
+              then: [playClip(figureInfo.elementId, "win-big")],
+              else: [
+                {
+                  block: "if",
+                  condition: {
+                    left: { from: "settled.winMultiple" },
+                    is: "at-least",
+                    right: { value: toRatio(mediumLimit) },
+                  },
+                  then: [playClip(figureInfo.elementId, "win-medium")],
+                  else: [playClip(figureInfo.elementId, "win-small")],
+                },
+              ],
+            },
           ]),
         },
-        restorePose: {
-          title: "Restore the figure",
+        restoreFigure: {
+          title: "Restore the figure after a win",
           on: { round: "round-completed" },
           phase: "after",
           do: [
-            call("show", "piece-" + pose.insteadOf),
-            fade("piece-" + pose.insteadOf, 1, 100, false),
-            fade("win-pose", 0, 300, false),
-          ],
-        },
-        resetPoseOnSpin: {
-          title: "End any winning pose before a new spin",
-          on: { round: "spin-started" },
-          phase: "before",
-          do: [
-            fade("win-pose", 0),
-            call("hide", "win-pose"),
-            fade("piece-" + pose.insteadOf, 1),
-            call("show", "piece-" + pose.insteadOf),
+            {
+              block: "if",
+              condition: {
+                left: { from: "figure.cheering" },
+                is: "equal",
+                right: { value: true },
+              },
+              then: [
+                {
+                  block: "set",
+                  field: "figure.cheering",
+                  to: { value: false },
+                },
+                playClip(figureInfo.elementId, "way-back"),
+              ],
+            },
           ],
         },
       }
     : {};
-  const mediumLimit = list.wins?.mediumLimit ?? winRules.limits.medium;
-  const bigLimit = list.wins?.bigLimit ?? winRules.limits.big;
-  const strength = list.wins?.strength ?? winRules.strength;
   const hud = pocketGame.frontend.children.hud;
   const hudReferences = { ...hud.references };
   const labels = Object.fromEntries(
@@ -1380,6 +1776,9 @@ async function writeGame(
       fields: {
         "specialWin.pending": { type: "boolean", start: false },
         "specialWin.active": { type: "boolean", start: false },
+        ...(figureInfo && {
+          "figure.cheering": { type: "boolean", start: false },
+        }),
       },
       children: {
         ...pocketGame.frontend.children,
@@ -1581,6 +1980,9 @@ async function writeGame(
   };
   assetManifestSchema.parse(manifest);
   await writeJson(join(folder, "scene/scene.json"), scene);
+  if (motionDoc && motionFile) {
+    await writeJson(join(folder, motionFile), motionDoc);
+  }
   await writeJson(join(folder, "game.json"), game);
   await writeJson(join(folder, "assets/manifest.json"), manifest);
   const stagedMath = join(folder, "math");

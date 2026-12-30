@@ -2,6 +2,7 @@ import {
   clipEnd,
   clipSubject,
   fitFrameBox,
+  momentAt,
   motionChecksum,
   problems,
   readMotion,
@@ -9,6 +10,8 @@ import {
   type Clip,
   type MotionDocument,
   type MotionProblem,
+  type Movement,
+  type Pose,
   type Rig,
 } from "@slotbench/motion";
 import type { BuiltScene } from "@slotbench/scene";
@@ -22,7 +25,16 @@ import type {
   SceneWarning,
 } from "../scene/index.ts";
 
-export { fitFrameBox, motionChecksum, type MotionDocument };
+export {
+  fitFrameBox,
+  momentAt,
+  motionChecksum,
+  readMotion,
+  type MotionDocument,
+  type Movement,
+  type Pose,
+  type Rig,
+};
 
 /** Expected path of a scene's motion file inside a game folder. */
 export function motionFileName(checksum: string): string {
