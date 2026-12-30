@@ -593,4 +593,38 @@ describe("Studio library imports", () => {
       cost: ante.cost,
     });
   });
+
+  it("refuses to overwrite a locked stop in previewTable('strips') while allowing unchanged locked stops", () => {
+    const locked = decodeLinesDraft({
+      ...source,
+      reelConstraints: [],
+      lockedStops: [{ reel: 0, stop: 0 }],
+    });
+    const header = "reel (1-based),stop (1-based),symbol ID\n";
+    const overwriteTable =
+      header +
+      "1,1,lemon\n2,1,lemon\n2,2,cherry\n3,1,bell\n4,1,star\n5,1,seven";
+    expect(() => previewTable(overwriteTable, locked, "strips")).toThrow(
+      "Unlock stop 1 on reel 1 to change it.",
+    );
+
+    const preserveTable =
+      header +
+      "1,1,cherry\n2,1,bell\n2,2,cherry\n3,1,bell\n4,1,star\n5,1,seven";
+    const updated = previewTable(preserveTable, locked, "strips");
+    expect(updated.strips[0]).toEqual(["cherry"]);
+    expect(updated.strips[1]).toEqual(["bell", "cherry"]);
+  });
+
+  it("refuses pays adoption in adoptLibraryParts when source.winRules is present", () => {
+    const withWinRules = decodeLinesDraft({
+      ...source,
+      winRules: classicWinRules,
+    });
+    expect(() =>
+      adoptLibraryParts(orchardLines, withWinRules, ["pays"], {}),
+    ).toThrow(
+      "Fork the full template to carry its Win Rules with the paytable.",
+    );
+  });
 });

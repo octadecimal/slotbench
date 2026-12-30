@@ -888,6 +888,52 @@ function matrixBox(size: { width: number; height: number }, transform: Matrix) {
   return spriteBox({ size, transform });
 }
 
+interface RestSceneCache {
+  readonly scene: BuiltScene;
+  readonly layout: LayoutName;
+  readonly shownPictures: ReadonlyMap<string, string>;
+  readonly drawn: ReturnType<typeof drawScene>;
+}
+
+let restSceneCache: RestSceneCache | undefined;
+
+function sameSceneWithoutAnimation(a: BuiltScene, b: BuiltScene): boolean {
+  const keysA = Object.keys(a).filter((k) => k !== "animation");
+  const keysB = Object.keys(b).filter((k) => k !== "animation");
+  if (keysA.length !== keysB.length) return false;
+  for (const key of keysA) {
+    if (!Object.hasOwn(b, key)) return false;
+    if (Reflect.get(a, key) !== Reflect.get(b, key)) return false;
+  }
+  return true;
+}
+
+function restSceneDrawing(
+  scene: BuiltScene,
+  drawableScene: BuiltScene,
+  layout: LayoutName,
+): {
+  readonly shownPictures: ReadonlyMap<string, string>;
+  readonly drawn: ReturnType<typeof drawScene>;
+} {
+  if (
+    restSceneCache !== undefined &&
+    restSceneCache.layout === layout &&
+    sameSceneWithoutAnimation(restSceneCache.scene, scene)
+  ) {
+    return restSceneCache;
+  }
+  const shownPictures = scenePictures(drawableScene, layout);
+  const drawn = drawScene(drawableScene, 0, { layout, lighting: false });
+  restSceneCache = {
+    scene,
+    layout,
+    shownPictures,
+    drawn,
+  };
+  return restSceneCache;
+}
+
 export function analyzeScene(
   doc: DocumentState,
   requestedLayout: LayoutName,
@@ -909,13 +955,15 @@ export function analyzeScene(
     problems.find((p) => p.code === "wrong-checksum") ??
     problems.find((p) => p.code === "missing-document");
   const drawableScene = sceneForDrawing(scene);
-  const shownPictures = scenePictures(drawableScene, layout);
+  const { shownPictures, drawn } = restSceneDrawing(
+    scene,
+    drawableScene,
+    layout,
+  );
   const clipProblemsMap =
     motion && !motionUnusable
       ? collectClipProblems(scene, motion, problems, shownPictures)
       : new Map<string, DocumentProblem[]>();
-
-  const drawn = drawScene(drawableScene, 0, { layout, lighting: false });
 
   // Build map of elementId -> primary visible sprite (for hit boxes & visibility).
   const elementsById = new Map(scene.hierarchy.elements.map((e) => [e.id, e]));

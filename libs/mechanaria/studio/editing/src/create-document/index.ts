@@ -71,6 +71,8 @@ export function createDocument({
   let saving = false;
   let running:
     { readonly reloads: boolean; readonly done: Promise<void> } | undefined;
+  let followUp:
+    { readonly done: Promise<void>; readonly resolve: () => void } | undefined;
   /** Each step is undone as one. Its changes are in the order they were made. */
   let undone: Change[][] = [];
   let done: Change[][] = [];
@@ -215,8 +217,7 @@ export function createDocument({
     return mine.done;
   };
 
-  const save = (): Promise<void> => {
-    if (running) return running.done;
+  const startSave = (onDone?: () => void): Promise<void> => {
     gesture = undefined;
     saving = true;
     const sent = current;
@@ -225,30 +226,68 @@ export function createDocument({
     const answer = new Promise<Saved>((resolve) => {
       resolve(storage.save(sent.json, from));
     });
-    const finished = start(
-      false,
-      answer.then(
-        (result) => () => {
-          saving = false;
-          if (result.saved) {
-            version = result.version;
-            savedText = sent.text;
-            failure = undefined;
-          } else if (result.why === "changed-on-disk") {
-            const { why, message } = result;
-            failure = { file: why, message };
+    const mine: { readonly reloads: boolean; readonly done: Promise<void> } = {
+      reloads: false,
+      done: answer
+        .then(
+          (result) => () => {
+            if (result.saved) {
+              version = result.version;
+              savedText = sent.text;
+              failure = undefined;
+              return true;
+            }
+            if (result.why === "changed-on-disk") {
+              const { why, message } = result;
+              failure = { file: why, message };
+            } else {
+              fail(result.message, "save");
+            }
+            return false;
+          },
+          (error: unknown) => () => {
+            fail(said(error), "save");
+            return false;
+          },
+        )
+        .then((ok) => {
+          const settled = ok();
+          const pending = followUp;
+          followUp = undefined;
+          if (running === mine) running = undefined;
+          if (
+            settled &&
+            pending &&
+            !running?.reloads &&
+            current.text !== savedText
+          ) {
+            void startSave(pending.resolve);
           } else {
-            fail(result.message, "save");
+            saving = false;
+            publish();
+            pending?.resolve();
           }
-        },
-        (error: unknown) => () => {
-          saving = false;
-          fail(said(error), "save");
-        },
-      ),
-    );
+          onDone?.();
+        }),
+    };
+    running = mine;
     publish();
-    return finished;
+    return mine.done;
+  };
+
+  const save = (): Promise<void> => {
+    if (running) {
+      if (running.reloads) return running.done;
+      if (!followUp) {
+        let resolve = () => {};
+        const done = new Promise<void>((r) => {
+          resolve = r;
+        });
+        followUp = { done, resolve };
+      }
+      return followUp.done;
+    }
+    return startSave();
   };
 
   const load = async (): Promise<() => void> => {
@@ -297,19 +336,26 @@ export function createDocument({
       if (running?.reloads) return running.done;
       // A save that runs goes first, so that its answer is not taken for the new file's.
       const before = running?.done ?? Promise.resolve();
+      const dropped = followUp;
+      followUp = undefined;
       const requested = current.game;
       const finished = start(
         true,
-        before.then(load).then((settle) => () => {
-          if (current.game !== requested && current.text !== savedText) {
-            fail(
-              "The document changed while the file was loading. You can load it again.",
-              "reload",
-            );
-          } else {
-            settle();
-          }
-        }),
+        before
+          .then(() => {
+            dropped?.resolve();
+          })
+          .then(load)
+          .then((settle) => () => {
+            if (current.game !== requested && current.text !== savedText) {
+              fail(
+                "The document changed while the file was loading. You can load it again.",
+                "reload",
+              );
+            } else {
+              settle();
+            }
+          }),
       );
       publish();
       return finished;

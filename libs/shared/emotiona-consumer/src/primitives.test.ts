@@ -376,6 +376,189 @@ describe("Strict POSIX USTAR reader", () => {
     nonZeroReader.readEntry("manifest.json", 1024);
     expect(() => nonZeroReader.finish()).toThrow(/nonzero TAR padding/);
   });
+
+  it("enforces USTAR magic, version, name fill, regular file fields, strict octal size, and 512-byte alignment", () => {
+    const body = encodeUtf8('{"a":1}\n');
+
+    // Untampered control archive parses cleanly
+    const controlTar = buildUstar([{ path: "manifest.json", body }]);
+    const controlReader = new UstarReader(controlTar);
+    const controlEntry = controlReader.readEntry("manifest.json", 1024);
+    expect(controlEntry.path).toBe("manifest.json");
+    expect(controlEntry.size).toBe(body.length);
+    expect(controlEntry.bytes).toEqual(body);
+    controlReader.finish();
+    expect(controlReader.bytesRemaining).toBe(0);
+
+    // Bad USTAR magic (header[257..263] !== "ustar\0") with valid checksum
+    const badMagic = buildUstar([
+      {
+        path: "manifest.json",
+        body,
+        mutateHeader: (h) => {
+          h[257] = 0x78;
+        },
+      },
+    ]);
+    expect(() =>
+      new UstarReader(badMagic).readEntry("manifest.json", 1024),
+    ).toThrow(/expected USTAR header/);
+
+    // Bad USTAR version (header[263..265] !== "00") with valid checksum
+    const badVersion = buildUstar([
+      {
+        path: "manifest.json",
+        body,
+        mutateHeader: (h) => {
+          h[263] = 0x31;
+        },
+      },
+    ]);
+    expect(() =>
+      new UstarReader(badVersion).readEntry("manifest.json", 1024),
+    ).toThrow(/expected USTAR header/);
+
+    // Non-zero bytes after NUL in name (header[path.length..100]) with valid checksum
+    const pathLen = encodeUtf8("manifest.json").length;
+    const dirtyNameTail = buildUstar([
+      {
+        path: "manifest.json",
+        body,
+        mutateHeader: (h) => {
+          h[pathLen + 1] = 0x78;
+        },
+      },
+    ]);
+    expect(() =>
+      new UstarReader(dirtyNameTail).readEntry("manifest.json", 1024),
+    ).toThrow(/expected unique archive path/);
+
+    // Non-zero linkname (header[157] = 0x78) with valid checksum
+    const dirtyLinkname = buildUstar([
+      {
+        path: "manifest.json",
+        body,
+        mutateHeader: (h) => {
+          h[157] = 0x78;
+        },
+      },
+    ]);
+    expect(() =>
+      new UstarReader(dirtyLinkname).readEntry("manifest.json", 1024),
+    ).toThrow(/expected regular USTAR file/);
+
+    // Non-zero pad (header[500] = 0x01) with valid checksum
+    const dirtyPad = buildUstar([
+      {
+        path: "manifest.json",
+        body,
+        mutateHeader: (h) => {
+          h[500] = 0x01;
+        },
+      },
+    ]);
+    expect(() =>
+      new UstarReader(dirtyPad).readEntry("manifest.json", 1024),
+    ).toThrow(/expected regular USTAR file/);
+
+    // Non-regular typeflags (0x00, '1', '2', '5') with valid checksum
+    for (const typeflag of [0x00, 0x31, 0x32, 0x35]) {
+      const nonRegular = buildUstar([
+        {
+          path: "manifest.json",
+          body,
+          mutateHeader: (h) => {
+            h[156] = typeflag;
+          },
+        },
+      ]);
+      expect(() =>
+        new UstarReader(nonRegular).readEntry("manifest.json", 1024),
+      ).toThrow(/expected regular USTAR file/);
+    }
+
+    // GNU base-256 binary size (0x80 in header[124]) with valid checksum
+    const gnuBase256Size = buildUstar([
+      {
+        path: "manifest.json",
+        body,
+        mutateHeader: (h) => {
+          h[124] = 0x80;
+        },
+      },
+    ]);
+    expect(() =>
+      new UstarReader(gnuBase256Size).readEntry("manifest.json", 1024),
+    ).toThrow(/expected octal USTAR size/);
+
+    // Space-terminated size (0x20 at header[135]) with valid checksum
+    const spaceTermSize = buildUstar([
+      {
+        path: "manifest.json",
+        body,
+        mutateHeader: (h) => {
+          h[135] = 0x20;
+        },
+      },
+    ]);
+    expect(() =>
+      new UstarReader(spaceTermSize).readEntry("manifest.json", 1024),
+    ).toThrow(/expected octal USTAR size/);
+
+    // Non-octal digit '8' with NUL terminator (header[124] = 0x38, header[135] = 0x00)
+    const nonOctalDigitSize = buildUstar([
+      {
+        path: "manifest.json",
+        body,
+        mutateHeader: (h) => {
+          h[124] = 0x38;
+          h[135] = 0x00;
+        },
+      },
+    ]);
+    expect(() =>
+      new UstarReader(nonOctalDigitSize).readEntry("manifest.json", 1024),
+    ).toThrow(/expected octal USTAR size/);
+
+    // Size 0 with valid checksum
+    const zeroSize = buildUstar([
+      {
+        path: "manifest.json",
+        body: new Uint8Array(0),
+      },
+    ]);
+    expect(() =>
+      new UstarReader(zeroSize).readEntry("manifest.json", 1024),
+    ).toThrow(/exceeds entry bounds/);
+
+    // Size exceeding limit with valid checksum
+    const oversized = buildUstar([
+      {
+        path: "manifest.json",
+        body,
+        mutateHeader: (h) => {
+          h.set(encodeUtf8("00000002001\0"), 124); // 1025 > 1024
+        },
+      },
+    ]);
+    expect(() =>
+      new UstarReader(oversized).readEntry("manifest.json", 1024),
+    ).toThrow(/exceeds entry bounds/);
+
+    // Exact 512-byte-aligned entry (body.length === 512, padding === 0) + 1024-byte trailer
+    const exactBody = new Uint8Array(USTAR_BLOCK_SIZE).fill(0x61);
+    const exactTar = buildUstar([{ path: "exact.bin", body: exactBody }]);
+    expect(exactTar.length).toBe(
+      USTAR_BLOCK_SIZE + USTAR_BLOCK_SIZE + 2 * USTAR_BLOCK_SIZE,
+    );
+    const exactReader = new UstarReader(exactTar);
+    const exactEntry = exactReader.readEntry("exact.bin", USTAR_BLOCK_SIZE);
+    expect(exactEntry.size).toBe(USTAR_BLOCK_SIZE);
+    expect(exactEntry.bytes).toEqual(exactBody);
+    expect(exactEntry.sha256).toBe(sha256Hex(exactBody));
+    exactReader.finish();
+    expect(exactReader.bytesRemaining).toBe(0);
+  });
 });
 
 describe("Canonical JSON & NDJSON decoder", () => {

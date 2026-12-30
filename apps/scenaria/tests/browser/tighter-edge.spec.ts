@@ -25,17 +25,20 @@ test('successful tighter edge warns, compares, applies, undoes, and stays usable
 
     // 390px phone width shows the Chat warning and the comparison view cleanly
     await page.setViewportSize({ width: 390, height: 844 });
-    if (await button(page, 'Show Chat').isVisible()) await button(page, 'Show Chat').click();
+    await expect(page.getByRole('separator', { name: 'Resize Inspector' })).toHaveCount(0);
+    const chatToggle = page.locator('[data-pane-toggle="Chat"]');
+    if ((await chatToggle.getAttribute('aria-expanded')) !== 'true') await chatToggle.click();
     await expect(chat(page)).toContainText('Symbols may cover the frame’s inner edge');
-    await expect(async () => {
-      if (await button(page, 'Show Inspector').isVisible()) await button(page, 'Show Inspector').click({ timeout: 1000 });
-      await expect(button(page, 'Compare candidate 1')).toBeVisible({ timeout: 1000 });
-    }).toPass({ timeout: 30_000 });
-    const btnBox = await button(page, 'Try a tighter edge').boundingBox();
+    const inspToggle = page.locator('[data-pane-toggle="Inspector"]');
+    if ((await inspToggle.getAttribute('aria-expanded')) !== 'true') await inspToggle.click();
+    await expect(inspToggle).toHaveAttribute('aria-expanded', 'true');
+    const inspector = page.getByRole('region', { name: 'Inspector' });
+    await expect(inspector.getByRole('button', { name: 'Compare candidate 1', exact: true })).toBeVisible();
+    const btnBox = await inspector.getByRole('button', { name: 'Try a tighter edge', exact: true }).boundingBox();
     expect(btnBox).not.toBeNull();
     expect(btnBox!.x + btnBox!.width).toBeLessThanOrEqual(390);
 
-    await button(page, 'Compare candidate 1').click();
+    await inspector.getByRole('button', { name: 'Compare candidate 1', exact: true }).click();
     await expect(boards(page)).toHaveCount(2);
     await expect(page.getByText('Look at all four sides of both.')).toBeVisible();
     await button(page, 'Apply').first().click();

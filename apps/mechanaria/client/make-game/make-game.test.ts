@@ -866,11 +866,12 @@ it("keeps the earlier background-only scene and assets byte for byte", async () 
     await writeFile(path, JSON.stringify(list));
     const game = join(root, "game");
     await makeGame(input, game);
-    // These trees were made before Slice 7, with the control and special-win placement from Slices 3a and 4a.
+    // These trees match Slice 1a's trimmed transparent borders and symbol shadows alongside
+    // the control and special-win placement from Slices 3a and 4a.
     for (const [dir, expected] of Object.entries({
-      scene: "607294d8bc303e8898fe8f3241e642fea97b9fdb9510f0f208e8a6973547d1c2",
+      scene: "fc09202a734ba22d543623174f1567cf1a41441754d605257effbea2bf632b11",
       assets:
-        "041129ca60b59df38f4052266413db43c496844671ae0005037ee277f18eadab",
+        "cfb905f2a168264f2fdbe206cbea272360d2c7d3240255ae307e61c77574d1a8",
     })) {
       const hash = createHash("sha256");
       for (const file of (await filesIn(join(game, dir))).sort()) {
@@ -895,22 +896,94 @@ it.each(["landscape", "portrait"] as const)(
         await readFile(join(sample, "pictures/pictures.json"), "utf8"),
       ),
     );
+    const trimmedBoxFor = async (
+      box: {
+        readonly x: number;
+        readonly y: number;
+        readonly width: number;
+        readonly height: number;
+      },
+      picturePaths: readonly string[],
+    ) => {
+      if (picturePaths.length === 0) return box;
+      let width = 0;
+      let height = 0;
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -1;
+      let maxY = -1;
+      for (const rel of picturePaths) {
+        const { data, info } = await sharp(join(sample, "pictures", rel))
+          .ensureAlpha()
+          .raw()
+          .toBuffer({ resolveWithObject: true });
+        width = info.width;
+        height = info.height;
+        for (let y = 0; y < height; y++) {
+          const row = y * width * 4;
+          for (let x = 0; x < width; x++) {
+            if (data[row + x * 4 + 3]! > 0) {
+              if (x < minX) minX = x;
+              if (y < minY) minY = y;
+              if (x > maxX) maxX = x;
+              if (y > maxY) maxY = y;
+            }
+          }
+        }
+      }
+      if (maxX < minX || maxY < minY) return box;
+      const cx = Math.max(0, minX - 1);
+      const cy = Math.max(0, minY - 1);
+      const cw = Math.min(width, maxX + 2) - cx;
+      const ch = Math.min(height, maxY + 2) - cy;
+      if (cw * ch >= width * height * 0.98 || (cw === width && ch === height)) {
+        return box;
+      }
+      return {
+        x: box.x + (cx * box.width) / width,
+        y: box.y + (cy * box.height) / height,
+        width: (cw * box.width) / width,
+        height: (ch * box.height) / height,
+      };
+    };
     const picked = list[layout];
     for (const look of [undefined, "second"]) {
       const { sprites, nodes } = drawScene(document, 0, { layout, look });
       const expected = [
-        ["game-background", { x: 0, y: 0, ...picked.size }],
-        ["art-reel-board", picked.reels.board],
-        ["reel-frame", picked.reels.frame],
-        ["reel-overlay", picked.reels.shadow!],
-        ["art-game-logo", picked.logo!],
+        ["game-background", { x: 0, y: 0, ...picked.size }, []],
+        ["art-reel-board", picked.reels.board, [picked.reels.board.picture]],
+        [
+          "reel-frame",
+          picked.reels.frame,
+          [
+            picked.reels.frame.picture,
+            ...(picked.reels.frame.secondPicture
+              ? [picked.reels.frame.secondPicture]
+              : []),
+          ],
+        ],
+        ["reel-overlay", picked.reels.shadow!, [picked.reels.shadow!.picture]],
+        ["art-game-logo", picked.logo!, [picked.logo!.picture]],
         ...picked.pieces.map(
-          (piece) => [`art-piece-${piece.id}`, piece] as const,
+          (piece) =>
+            [
+              `art-piece-${piece.id}`,
+              piece,
+              [
+                piece.picture,
+                ...(piece.secondPicture ? [piece.secondPicture] : []),
+              ],
+            ] as const,
         ),
-        ["shadow-piece-gardener", picked.pieces[1]!.shadow!],
+        [
+          "shadow-piece-gardener",
+          picked.pieces[1]!.shadow!,
+          [picked.pieces[1]!.shadow!.picture],
+        ],
       ] as const;
       expect(nodes.get("win-pose")?.visible).toBe(false);
-      for (const [id, box] of expected) {
+      for (const [id, rawBox, paths] of expected) {
+        const box = await trimmedBoxFor(rawBox, paths);
         const sprite = sprites.find(({ elementId }) => id === elementId)!;
         const first = transformPoint(sprite.transform, { x: 0, y: 0 });
         const last = transformPoint(sprite.transform, {
@@ -2071,7 +2144,10 @@ function measureScene(
 
   for (const dimensions of [
     { width: 100, height: 90 },
-    { width: largestShadow, height: largestShadow },
+    {
+      width: Math.max(100, largestShadow),
+      height: Math.max(90, largestShadow),
+    },
   ]) {
     const tile = {
       id: tileImage,
@@ -2847,6 +2923,149 @@ describe("special-win sign placement", () => {
       await expect(makeGame(root, join(root, "game"))).rejects.toThrow(
         /mediumLimit.*greater than 1/,
       );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("measures transparent border trim across both normal and second backgrounds without squeezing full-bleed secondBackground", async () => {
+    const root = await mkdtemp(join(tmpdir(), "bg-trim-union-"));
+    try {
+      await cp(join(sample, "pictures"), root, { recursive: true });
+      const list = JSON.parse(
+        await readFile(join(root, "pictures.json"), "utf8"),
+      ) as {
+        landscape: {
+          background: string;
+          secondBackground?: string;
+          size: { width: number; height: number };
+        };
+        portrait: {
+          background: string;
+          secondBackground?: string;
+          size: { width: number; height: number };
+        };
+      };
+      // Give both landscape and portrait first backgrounds a transparent border while secondBackground stays full-bleed.
+      const lw = list.landscape.size.width;
+      const lh = list.landscape.size.height;
+      await sharp(
+        Buffer.from(
+          `<svg xmlns="http://www.w3.org/2000/svg" width="${lw}" height="${lh}"><rect x="100" y="50" width="${lw - 200}" height="${lh - 100}" fill="#224466"/></svg>`,
+        ),
+      )
+        .png()
+        .toFile(join(root, list.landscape.background));
+      await sharp(
+        Buffer.from(
+          `<svg xmlns="http://www.w3.org/2000/svg" width="${lw}" height="${lh}"><rect x="0" y="0" width="${lw}" height="${lh}" fill="#442266"/></svg>`,
+        ),
+      )
+        .png()
+        .toFile(join(root, list.landscape.secondBackground!));
+      const pw = list.portrait.size.width;
+      const ph = list.portrait.size.height;
+      await sharp(
+        Buffer.from(
+          `<svg xmlns="http://www.w3.org/2000/svg" width="${pw}" height="${ph}"><rect x="60" y="80" width="${pw - 120}" height="${ph - 160}" fill="#224466"/></svg>`,
+        ),
+      )
+        .png()
+        .toFile(join(root, list.portrait.background));
+      await sharp(
+        Buffer.from(
+          `<svg xmlns="http://www.w3.org/2000/svg" width="${pw}" height="${ph}"><rect x="0" y="0" width="${pw}" height="${ph}" fill="#442266"/></svg>`,
+        ),
+      )
+        .png()
+        .toFile(join(root, list.portrait.secondBackground!));
+
+      const target = join(root, "game");
+      await makeGame(root, target, () => {});
+      const built = JSON.parse(
+        await readFile(join(target, "scene/scene.json"), "utf8"),
+      ) as {
+        layouts: {
+          landscape: {
+            safeArea: { x: number; y: number };
+            placements: Record<
+              string,
+              {
+                position: { x: number; y: number };
+                scaleX: number;
+                scaleY: number;
+              }
+            >;
+          };
+          portrait: {
+            safeArea: { x: number; y: number };
+            placements: Record<
+              string,
+              {
+                position: { x: number; y: number };
+                scaleX: number;
+                scaleY: number;
+              }
+            >;
+          };
+        };
+        variants: {
+          id: string;
+          crop: {
+            source: { width: number; height: number };
+            output: { width: number; height: number };
+          };
+        }[];
+      };
+      const bgPlace = built.layouts.landscape.placements["game-background"]!;
+      const safe = built.layouts.landscape.safeArea;
+      const bgMain = built.variants.find((v) => v.id === "game-background-1")!;
+      const bgSecond = built.variants.find(
+        (v) => v.id === "game-background-second",
+      )!;
+      expect(
+        {
+          drawnW: Math.round(bgMain.crop.output.width * bgPlace.scaleX),
+          drawnH: Math.round(bgMain.crop.output.height * bgPlace.scaleY),
+          x: Math.round(bgPlace.position.x + safe.x),
+          y: Math.round(bgPlace.position.y + safe.y),
+          secondSourceW: bgSecond.crop.source.width,
+          secondSourceH: bgSecond.crop.source.height,
+        },
+        "full-bleed secondBackground must not be squeezed into first background's trimmed box",
+      ).toEqual({
+        drawnW: lw,
+        drawnH: lh,
+        x: 0,
+        y: 0,
+        secondSourceW: lw,
+        secondSourceH: lh,
+      });
+
+      const pPlace = built.layouts.portrait.placements["game-background"]!;
+      const pSafe = built.layouts.portrait.safeArea;
+      const pMain = built.variants.find((v) => v.id === "game-background-2")!;
+      const pSecond = built.variants.find(
+        (v) => v.id === "game-background-second-upright",
+      )!;
+      expect(
+        {
+          drawnW: Math.round(pMain.crop.output.width * pPlace.scaleX),
+          drawnH: Math.round(pMain.crop.output.height * pPlace.scaleY),
+          x: Math.round(pPlace.position.x + pSafe.x),
+          y: Math.round(pPlace.position.y + pSafe.y),
+          secondSourceW: pSecond.crop.source.width,
+          secondSourceH: pSecond.crop.source.height,
+        },
+        "portrait full-bleed secondBackground must not be squeezed into first portrait background's trimmed box",
+      ).toEqual({
+        drawnW: pw,
+        drawnH: ph,
+        x: 0,
+        y: 0,
+        secondSourceW: pw,
+        secondSourceH: ph,
+      });
     } finally {
       await rm(root, { recursive: true, force: true });
     }

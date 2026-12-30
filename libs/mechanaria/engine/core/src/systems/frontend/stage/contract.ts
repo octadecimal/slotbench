@@ -67,6 +67,8 @@ export interface StagePart {
 export interface StageElement extends StagePart {
   /** The reel area in this element's coordinates, in the current layout. */
   readonly grid: ReelGrid;
+  /** Distinct reel grids across the scene's layouts (landscape and portrait), for prebuilding box stamps. */
+  readonly layoutGrids?: readonly ReelGrid[];
   /**
    * One reel of the reel area, from 0. Only the element that is the reel area has them.
    * It has the same coordinates as that element. The opening of the reel area hides
@@ -136,6 +138,8 @@ export interface TextLook {
   readonly align?: "left" | "center" | "right";
   /** What it must fit in. A function follows the rest box when it changes. */
   readonly within?: Box | ((rest: Box) => Box);
+  /** When true, builds digits and currency affixes once onto an atlas so count-up steps upload nothing. */
+  readonly digits?: boolean;
 }
 
 export interface TextRoom {
@@ -150,6 +154,8 @@ export interface TextNode {
   scale(factor: number): void;
   /** Largest scale factor that keeps `words` inside its box and optional surrounding room. */
   maxScale(words: string, room?: number | TextRoom): number;
+  /** Prebuilds and uploads ready digit/affix textures for a formatted sample string. */
+  prepare?(sample: string, locale?: string): void;
   remove(): void;
 }
 
@@ -157,6 +163,8 @@ export interface TextNode {
 export interface DrawingNode {
   /** Replaces what it showed. The first shape is at the back. */
   draw(shapes: readonly Shape[]): void;
+  /** Prebuilds and uploads any cached stamp/light/sheen textures for these shapes without drawing them. */
+  prepare?(shapes: readonly Shape[]): void;
   remove(): void;
 }
 

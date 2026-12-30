@@ -525,3 +525,53 @@ test('an offline scene with one split keeps its project name visible in full at 
     await stack.close();
   }
 });
+
+test('Keep current scene exits in one click after failed split apply and does not abandon unrelated failed work', async ({ page }) => {
+  const stack = await journeyPreview(0, undefined, { split: {} });
+  try {
+    await builtScene(page, stack);
+    await splitAgain(page);
+    await expect(chat(page)).toContainText('The split with Combined is ready.', { timeout: 60_000 });
+
+    await button(page, 'Compare splits').click();
+    await expect(page.locator('.split-boards')).toBeVisible();
+    await page.getByRole('radio').last().check();
+    await expect(button(page, 'Apply')).toBeEnabled();
+
+    let splitApplyAborts = 0;
+    await page.route('**/scene/commands', async route => {
+      if (route.request().method() === 'POST') {
+        splitApplyAborts++;
+        await route.abort('failed');
+        return;
+      }
+      await route.continue();
+    });
+    await button(page, 'Apply').click();
+    await expect.poll(() => splitApplyAborts).toBeGreaterThanOrEqual(1);
+    await expect(button(page, 'Cancel apply')).toBeVisible();
+
+    await button(page, 'Keep current scene').click();
+    await page.unroute('**/scene/commands');
+    await expect(page.locator('.split-boards')).toHaveCount(0);
+    await expect(button(page, 'Cancel apply')).toHaveCount(0);
+    await expect(page.locator('.workbench-bar .app-status')).toHaveText('Saved');
+
+    // Unrelated failed work (offline Lock Foreground) must not be abandoned when exiting Compare splits via Keep current scene.
+    await page.route('**/scene/commands', route => route.abort('failed'));
+    await button(page, 'Lock Foreground').click();
+    await expect(page.locator('.workbench-bar .app-status')).toHaveText('Offline · unsaved');
+
+    await button(page, 'Compare splits').click();
+    await expect(page.locator('.split-boards')).toBeVisible();
+    await button(page, 'Keep current scene').click();
+    await expect(page.locator('.split-boards')).toHaveCount(0);
+    await expect(page.locator('.workbench-bar .app-status')).toHaveText('Offline · unsaved');
+    await page.unroute('**/scene/commands');
+    await button(page, 'Retry').click();
+    await expect(page.locator('.workbench-bar .app-status')).toHaveText('Saved');
+  } finally {
+    await page.close();
+    await stack.close();
+  }
+});

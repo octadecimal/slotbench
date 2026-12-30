@@ -4527,4 +4527,163 @@ describe("symbol clips on real Pixi stage", () => {
       dispose();
     }
   });
+
+  it("never plays effects on the real on-screen player during prepare even if an exception is thrown at any step", async () => {
+    const motionDoc: MotionDocument = {
+      schemaVersion: 1,
+      rigs: [],
+      clips: [
+        {
+          id: "game-sheet",
+          name: "game-sheet",
+          kind: "frames",
+          length: 400,
+          place: { kind: "game" },
+          sheet: "fx-sheet",
+          columns: 2,
+          count: 4,
+          fps: 12,
+          repeat: false,
+        },
+        {
+          id: "game-particles",
+          name: "game-particles",
+          kind: "effect",
+          length: 400,
+          place: { kind: "game" },
+          recipe: {
+            kind: "particles",
+            emission: { kind: "burst", count: 6 },
+            life: [200, 300],
+            speed: [20, 40],
+            angle: [-1, 1],
+            drag: 0,
+            gravity: 0,
+            spin: [0, 0],
+            size: [
+              [0, 12],
+              [1, 6],
+            ],
+            opacity: [
+              [0, 1],
+              [1, 0],
+            ],
+            color: [
+              [0, 0xffdd44],
+              [1, 0xffffff],
+            ],
+            sprite: { kind: "shape", shape: "star" },
+          },
+        },
+      ],
+    };
+    const sha = await motionChecksum(motionDoc);
+    const doc = BuiltScene.parse({
+      projectId: "p",
+      sceneId: "s",
+      state: "built",
+      schemaVersion: 1,
+      revisionId: "1",
+      animation: { motion: sha, pictures: ["fx-sheet"], fitted: [] },
+      hierarchy: {
+        roots: ["reels", "bg"],
+        elements: [
+          {
+            id: "bg",
+            name: "bg",
+            kind: "background",
+            assetId: "bg",
+            variantId: "bg",
+          },
+          { id: "reels", name: "cells", kind: "reels" },
+        ],
+      },
+      layouts: {
+        landscape: {
+          size: { width: 400, height: 300 },
+          safeArea: { x: 0, y: 0, width: 400, height: 300 },
+          placements: { bg: place(0, 0), reels: place(0, 0) },
+        },
+      },
+      grid: {
+        opening: { x: 20, y: 20, width: 200, height: 100 },
+        columns: 2,
+        rows: 1,
+        symbols: ["a", "a"],
+      },
+      symbols: [{ id: "a", name: "a", assetId: "a", variantId: "a", scale: 1 }],
+      variants: [makeVariant("bg", 400, 300), makeVariant("a", 80, 80)],
+    });
+    const scene = await loadSceneMotion(readScene(doc), motionDoc);
+    const textures = new Map<string, Texture>([
+      ["bg", Texture.WHITE],
+      ["a", Texture.WHITE],
+      ["fx-sheet", Texture.WHITE],
+    ]);
+    const built = buildScene(
+      scene,
+      textures,
+      () => {},
+      undefined,
+      false,
+      "s",
+      () => undefined,
+    );
+    const realFrontCalls: string[] = [];
+    const origFrontContainer = built.frontContainer.bind(built);
+    const spiedBuilt: BuiltStageScene = {
+      ...built,
+      frontContainer(elementId?: string) {
+        realFrontCalls.push(elementId ?? "screen");
+        if (realFrontCalls.length === 2) {
+          throw new Error("injected failure before clear");
+        }
+        return origFrontContainer(elementId);
+      },
+    };
+    const countSprites = (root: Container): number => {
+      let n = 0;
+      const walk = (c: Container) => {
+        for (const ch of c.children) {
+          if (ch.visible && ch.renderable) {
+            if ("texture" in ch) n += 1;
+            if (ch instanceof Container) walk(ch);
+          }
+        }
+      };
+      walk(root);
+      return n;
+    };
+
+    const baseSprites = countSprites(built.container);
+    const motion = createStageMotion(
+      { s: scene },
+      new Map([["s", { built: spiedBuilt }]]),
+      textures,
+      () => {},
+      () => 0,
+    );
+    try {
+      try {
+        motion.prepare();
+      } catch {
+        // An exception inside prepare must NEVER leave anything on the real stage.
+      }
+      motion.beforeViewChange("s");
+      motion.afterViewChange("s");
+      motion.drawNow(0);
+
+      expect(
+        countSprites(built.container),
+        "first visible frame after failed prepare must have zero celebration sprites",
+      ).toBe(baseSprites);
+      expect(
+        realFrontCalls,
+        "prepare() and afterViewChange() must never touch the real stage front containers",
+      ).toEqual([]);
+    } finally {
+      motion.destroy();
+      built.container.destroy({ children: true });
+    }
+  });
 });

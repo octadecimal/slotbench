@@ -400,7 +400,7 @@ test.describe("Studio Slice 12 full sequence suite", () => {
     await expect(blk0).toHaveAttribute("aria-pressed", "true");
 
     const showClipBtn = page.getByRole("button", {
-      name: /Show the clip itself/i,
+      name: /Open to adjust the clip itself/i,
     });
     await tabTo(page, showClipBtn);
     await page.keyboard.press("Enter");

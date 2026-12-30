@@ -1,10 +1,12 @@
 import { createHash, webcrypto } from "node:crypto";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   GenerationEvidenceError,
+  GenerationOwnerError,
   readGenerationInput,
   reclassifyGenerationJob,
   refineGenerationWeights,
+  requireGenerationOwner,
   saveGenerationDiversity,
   submitGeneration,
 } from "./client";
@@ -162,4 +164,83 @@ it("lists refined weights and diversity as runs derived from their source", asyn
     [id, source],
     [id, source],
   ]);
+});
+
+describe("requireGenerationOwner and readGenerationInput integrity", () => {
+  it("enforces matching signed-in owner and rejects signed-out or different accounts", async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        Response.json({ username: "alice", role: "member" }),
+      )
+      .mockResolvedValueOnce(Response.json({ username: "bob", role: "member" }))
+      .mockResolvedValueOnce(new Response(null, { status: 401 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const { signal } = new AbortController();
+
+    await expect(
+      requireGenerationOwner("alice", signal),
+    ).resolves.toBeUndefined();
+    await expect(
+      requireGenerationOwner("alice", signal),
+    ).rejects.toBeInstanceOf(GenerationOwnerError);
+    await expect(
+      requireGenerationOwner("alice", signal),
+    ).rejects.toBeInstanceOf(GenerationOwnerError);
+  });
+
+  it("rejects mismatched SHA-256 ETag bytes and missing or weak ETags on readGenerationInput", async () => {
+    const body = '{"driver":"lines-generation-v1"}';
+    const validDigest = createHash("sha256").update(body).digest("hex");
+    const wrongDigest = "f".repeat(64);
+    expect(wrongDigest).not.toBe(validDigest);
+
+    vi.stubGlobal("crypto", webcrypto);
+    const { signal } = new AbortController();
+    const id = "a".repeat(32);
+
+    // Control: matching strong ETag passes with verifyBytes = true.
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValue(
+          new Response(body, { headers: { ETag: `"${validDigest}"` } }),
+        ),
+    );
+    await expect(readGenerationInput(id, signal, true)).resolves.toEqual({
+      data: { driver: "lines-generation-v1" },
+      digest: validDigest,
+    });
+
+    // Mismatched SHA-256 digest with verifyBytes = true fails closed.
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValue(
+          new Response(body, { headers: { ETag: `"${wrongDigest}"` } }),
+        ),
+    );
+    await expect(readGenerationInput(id, signal, true)).rejects.toBeInstanceOf(
+      GenerationEvidenceError,
+    );
+
+    // Missing or weak ETag fails closed both with and without byte verification.
+    for (const verifyBytes of [false, true]) {
+      for (const headers of [
+        {},
+        { ETag: `W/"${validDigest}"` },
+        { ETag: validDigest },
+      ]) {
+        vi.stubGlobal(
+          "fetch",
+          vi.fn().mockResolvedValue(new Response(body, { headers })),
+        );
+        await expect(
+          readGenerationInput(id, signal, verifyBytes),
+        ).rejects.toBeInstanceOf(GenerationEvidenceError);
+      }
+    }
+  });
 });

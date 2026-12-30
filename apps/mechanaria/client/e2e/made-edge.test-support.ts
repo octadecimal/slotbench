@@ -60,10 +60,11 @@ export async function tileReels(folder: string, tiles: "cell" | "shadow") {
       }),
     ),
   );
+  const shadowSize = Math.max(112, largest);
   const size =
     tiles === "cell"
       ? { width: 100, height: 90 }
-      : { width: largest, height: largest };
+      : { width: shadowSize, height: shadowSize };
   const scale = Math.max(size.width / 100, size.height / 90);
   const oldAssets = new Set(
     scene.symbols.flatMap(({ assetId, shadow }) =>

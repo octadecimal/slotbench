@@ -131,6 +131,7 @@ export function createClock(options?: ClockOptions): PageClock {
         cancelAnimationFrame(finishAsked);
         finishAsked = undefined;
       }
+      if (listeners.size === 0) setMoving(false);
       ask();
       return;
     }

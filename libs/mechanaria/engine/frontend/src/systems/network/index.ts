@@ -134,9 +134,10 @@ export function createNetwork({
     data?: Readonly<Record<string, string>>,
   ) => void = () => {};
 
-  const pause = (tries: number) =>
+  let cancelLook: (() => void) | undefined;
+
+  const pause = (tries: number, signal = over.signal) =>
     new Promise<void>((resolve, reject) => {
-      const { signal } = over;
       signal.throwIfAborted();
       const end = () => {
         callOff();
@@ -154,6 +155,7 @@ export function createNetwork({
     path: string,
     message: object | undefined,
     checkAnswer: (json: unknown) => Checked<Answer>,
+    baseSignal = over.signal,
   ): Promise<
     Answer | WireError["error"] | "lost" | "old-server" | "check-unsupported"
   > => {
@@ -161,7 +163,7 @@ export function createNetwork({
     const callOff = clock.after(patience, () => late.abort());
     let json: unknown;
     try {
-      const signal = AbortSignal.any([over.signal, late.signal]);
+      const signal = AbortSignal.any([baseSignal, late.signal]);
       if (message === undefined) {
         const response = await (get
           ? get(path, signal)
@@ -204,6 +206,7 @@ export function createNetwork({
     if (refused.ok) return refused.value.error;
     const checked = checkAnswer(json);
     if (checked.ok) return checked.value;
+    if (baseSignal.aborted) return "lost";
     // Only the places, because what is there may be the session's id.
     const places = checked.problems.map(({ at }) => at || "the top").join(", ");
     report(new Error(`The answer from ${path} is not valid, at ${places}.`));
@@ -283,6 +286,74 @@ export function createNetwork({
     if (outcome === "refused" || outcome === "voided") announce(outcome);
   };
 
+  const showSession = (session: Session, tellAskedEnd: boolean) => {
+    engine?.start(session);
+    const { lastRound } = session;
+    if (!lastRound) return;
+    engine?.resumeAt(lastRound);
+    announce("resumed", { bet: lastRound.bet });
+    if (tellAskedEnd) tellEnd(lastRound);
+  };
+
+  /**
+   * Quietly looks for a kept spin that had not landed when the page opened. The player
+   * can play meanwhile, so it touches nothing until the round is closed, and leaves the
+   * chosen bet alone. A new spin ends it.
+   */
+  const lookForAsked = async (sessionId: string, asked: Asked) => {
+    const look = new AbortController();
+    cancelLook = () => look.abort();
+    const signal = AbortSignal.any([over.signal, look.signal]);
+    try {
+      let isOpen = false;
+      // A round that the server has opened will close, so that one is waited for.
+      for (let tries = 1; isOpen || tries < pauses.length;) {
+        await pause(tries, signal);
+        signal.throwIfAborted();
+        const answer = await askOnce(
+          sessionPath,
+          { sessionId },
+          checkSession,
+          signal,
+        );
+        signal.throwIfAborted();
+        // This page cannot use this server. Another one may still find the spin.
+        if (
+          answer === "check-unsupported" ||
+          answer === "old-server" ||
+          answer === "different-game"
+        )
+          return;
+        if (answer === "unknown-session" || answer === "bad-request") break;
+        if (typeof answer === "object" && answer.sessionId !== sessionId) break;
+        if (
+          typeof answer !== "object" ||
+          answer.lastRound?.requestId !== asked.requestId
+        ) {
+          // A copy of this tab has played on.
+          if (isOpen && typeof answer === "object") break;
+          tries += 1;
+          continue;
+        }
+        if (isPending(answer)) {
+          isOpen = true;
+          continue;
+        }
+        memory.write({ sessionId });
+        engine?.start(answer);
+        // What hears of it may have asked for the next round.
+        signal.throwIfAborted();
+        engine?.resumeAt(answer.lastRound);
+        signal.throwIfAborted();
+        tellEnd(answer.lastRound);
+        return;
+      }
+      memory.write({ sessionId });
+    } catch (failure) {
+      if (!signal.aborted) report(failure);
+    }
+  };
+
   /** Gets a session and shows how its last round ended. Gives what is to be done then. */
   const begin = async (): Promise<() => void> => {
     if (game) {
@@ -313,15 +384,17 @@ export function createNetwork({
       await pause(0);
       session = await openSession(isPending);
     }
-    // A spin that the session does not have never reached the server.
-    memory.write({ sessionId: session.sessionId });
+    const stillLooking =
+      asked !== undefined && session.sessionId === sessionId && !isAsked();
+    // A spin that the session does not have may still be on its way.
+    memory.write(
+      stillLooking
+        ? { sessionId: session.sessionId, asked }
+        : { sessionId: session.sessionId },
+    );
     return () => {
-      engine?.start(session);
-      const { lastRound } = session;
-      if (!lastRound) return;
-      engine?.resumeAt(lastRound);
-      announce("resumed", { bet: lastRound.bet });
-      if (isAsked()) tellEnd(lastRound);
+      if (stillLooking) void lookForAsked(session.sessionId, asked);
+      showSession(session, isAsked());
     };
   };
 
@@ -387,6 +460,7 @@ export function createNetwork({
         requestRound: ({ bet }) =>
           ifFree(async () => {
             over.signal.throwIfAborted();
+            cancelLook?.();
             const { sessionId } = memory.read();
             if (sessionId === undefined) {
               throw new Error("There is no session.");

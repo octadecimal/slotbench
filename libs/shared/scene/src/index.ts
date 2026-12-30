@@ -48,6 +48,7 @@ export {
   Placement,
   PortraitLayout,
   SceneAnimation,
+  SceneNight,
   SceneDocument,
   SceneIdentity,
   SceneSymbol,

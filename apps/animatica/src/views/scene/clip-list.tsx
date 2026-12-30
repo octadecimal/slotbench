@@ -634,9 +634,11 @@ export function ClipList({
               ? { text: "not known" }
               : formatClipRowKb(sizeEntry.bytes);
             const isEffect = clip.kind === "effect";
+            const isMovement = clip.kind === "movement";
             const isSequence = clip.kind === "sequence";
             const canClickRow =
               isEffect ||
+              isMovement ||
               isSequence ||
               (status.playable && !status.stillInLayout);
             const detail = clipSubtext(clip);
@@ -733,6 +735,11 @@ export function ClipList({
                       openEffect(clip.id);
                     } else if (isSequence) {
                       openSequenceView(clip.id);
+                    } else if (
+                      clip.kind === "movement" &&
+                      studio?.openMovement
+                    ) {
+                      studio.openMovement(clip.id);
                     } else {
                       playOrToggleClip(clip.id);
                     }

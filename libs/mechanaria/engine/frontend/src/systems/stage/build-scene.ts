@@ -23,9 +23,11 @@ import { boxThrough, identity, relative } from "../../scene/matrix.ts";
 import {
   DrawnElement,
   DrawnReel,
+  type DrawnPartGpuHooks,
   type SymbolCellSlot,
   type SymbolLook,
 } from "./drawn-part.ts";
+import type { CroppedMask } from "./textures.ts";
 
 const pixiMatrix = ({ a, b, c, d, tx, ty }: Matrix) =>
   new PixiMatrix(a, b, c, d, tx, ty);
@@ -105,19 +107,46 @@ type LayoutName = "landscape" | "portrait";
 
 export type BuiltStageScene = ReturnType<typeof buildScene>;
 
+function offsetMatrix(
+  m: Matrix,
+  offset: { readonly x: number; readonly y: number },
+): Matrix {
+  if (offset.x === 0 && offset.y === 0) return m;
+  return {
+    a: m.a,
+    b: m.b,
+    c: m.c,
+    d: m.d,
+    tx: m.tx + m.a * offset.x + m.c * offset.y,
+    ty: m.ty + m.b * offset.x + m.d * offset.y,
+  };
+}
+
 /** Measures both layouts before making the parts that they share. */
 export function buildScene(
   scene: Scene,
   textures: ReadonlyMap<string, Texture>,
   changed: () => void,
-  reelMask?: Texture,
+  reelMask?: Texture | CroppedMask,
   isPortrait = false,
   sceneId = scene.id,
   symbolHost: () => SymbolClipHost | undefined = () => undefined,
+  gpuHooks?: DrawnPartGpuHooks,
+  emptyImages?: ReadonlySet<string>,
 ) {
+  const maskTexture =
+    reelMask === undefined
+      ? undefined
+      : reelMask instanceof Texture
+        ? reelMask
+        : reelMask.texture;
+  const maskOffset =
+    reelMask === undefined || reelMask instanceof Texture
+      ? { x: 0, y: 0 }
+      : reelMask.offset;
   const paint = (layout: SceneLayout, id: string) => {
     const picture = layout.elementSprites.get(id);
-    if (!picture) return undefined;
+    if (!picture || emptyImages?.has(picture.imageId)) return undefined;
     const texture = textures.get(picture.imageId);
     if (!texture) throw new Error(`"${picture.imageId}" was not decoded.`);
     const node = layout.nodes.get(id)!;
@@ -139,18 +168,20 @@ export function buildScene(
       [...boxes].map(([id, box]) => {
         const node = layout.nodes.get(id);
         if (!node) throw new Error(`"${id}" was not drawn.`);
+        const maskMatrix =
+          layout.reelClip &&
+          offsetMatrix(
+            relative(node.world, layout.reelClip.transform),
+            maskOffset,
+          );
         return [
           id,
           {
             ...box,
             scene: boxThrough(relative(node.world, identity), full),
             node,
-            mask:
-              layout.reelClip &&
-              pixiMatrix(relative(node.world, layout.reelClip.transform)),
-            maskMatrix:
-              layout.reelClip &&
-              relative(node.world, layout.reelClip.transform),
+            mask: maskMatrix && pixiMatrix(maskMatrix),
+            maskMatrix,
           },
         ] as const;
       }),
@@ -168,10 +199,14 @@ export function buildScene(
   const landscape = measure(scene);
   const portrait = scene.portrait && measure(scene.portrait);
   function prepareLook(wide: SceneLayout, tall?: SceneLayout) {
-    const pictures = (layout: SceneLayout) =>
-      new Map(
-        [...layout.elementSprites.keys()].map((id) => [id, paint(layout, id)!]),
-      );
+    const pictures = (layout: SceneLayout) => {
+      const map = new Map<string, NonNullable<ReturnType<typeof paint>>>();
+      for (const id of layout.elementSprites.keys()) {
+        const painted = paint(layout, id);
+        if (painted) map.set(id, painted);
+      }
+      return map;
+    };
     const image = ({ id, tint, transform }: SceneSymbolImage) => {
       const texture = textures.get(id);
       if (!texture) throw new Error(`"${id}" was not decoded.`);
@@ -306,7 +341,14 @@ export function buildScene(
       container.addChild(child);
     }
 
-    if (normal.landscape.has(id) || normal.portrait.has(id)) {
+    const hasArt =
+      normal.landscape.has(id) ||
+      normal.portrait.has(id) ||
+      [...looks.values()].some(
+        (candidate) =>
+          candidate.landscape.has(id) || candidate.portrait.has(id),
+      );
+    if (hasArt) {
       const sprite = new Sprite();
       art.set(id, sprite);
       container.addChild(sprite);
@@ -353,19 +395,30 @@ export function buildScene(
             const cells = new Container();
             shadowLayer.addChild(shadows);
             reelLayer.addChild(cells);
-            return new DrawnReel(cells, rest, changed, symbolLooks, shadows, {
+            return new DrawnReel(
+              cells,
+              rest,
+              changed,
+              symbolLooks,
+              shadows,
+              {
+                sceneId,
+                column,
+                symbolHost,
+                ...(registerCell && { registerCell }),
+              },
               sceneId,
-              column,
               symbolHost,
-              ...(registerCell && { registerCell }),
-            });
+              rest,
+              gpuHooks,
+            );
           })
         : [];
     const mask =
       reels.length === 0
         ? undefined
-        : reelMask && first.mask
-          ? new Sprite({ texture: reelMask })
+        : maskTexture && first.mask
+          ? new Sprite({ texture: maskTexture })
           : new Graphics()
               .rect(
                 first.grid.opening.x,
@@ -375,7 +428,9 @@ export function buildScene(
               )
               .fill("#ffffff");
     const maskLocalBox =
-      mask instanceof Sprite && reelMask ? maskContentBox(reelMask) : undefined;
+      mask instanceof Sprite && maskTexture
+        ? maskContentBox(maskTexture)
+        : undefined;
     let strips: Container | undefined;
     if (mask) {
       strips = new Container({ mask });
@@ -397,6 +452,12 @@ export function buildScene(
       return undefined;
     };
 
+    const layoutGrids =
+      kind === "reels"
+        ? [reelGrid]
+        : portrait && portraitElement
+          ? [first.grid, portrait.place(id).grid]
+          : [first.grid];
     const part = new DrawnElement(
       sceneId,
       id,
@@ -409,6 +470,8 @@ export function buildScene(
       symbolLooks,
       symbolHost,
       findPart,
+      layoutGrids,
+      gpuHooks,
     );
     if (liftLayer) container.addChild(liftLayer);
     elements.set(id, part);
@@ -509,7 +572,10 @@ export function buildScene(
     detachBlend(id);
     sprite.visible = picture !== undefined;
     sprite.alpha = 1;
-    if (!picture) return;
+    if (!picture) {
+      sprite.texture = Texture.EMPTY;
+      return;
+    }
     sprite.texture = picture.texture;
     sprite.tint = picture.tint;
     sprite.setFromMatrix(picture.matrix);
@@ -563,26 +629,35 @@ export function buildScene(
       const basePic = active.base[layout].get(id);
       const topPic = active.top[layout].get(id);
       if (!basePic && !topPic) {
+        sprite.texture = Texture.EMPTY;
         sprite.visible = false;
         sprite.alpha = 1;
         detachBlend(id);
         continue;
       }
       if (basePic && !topPic) {
-        sprite.texture = basePic.texture;
-        sprite.tint = basePic.tint;
-        sprite.setFromMatrix(basePic.matrix);
         sprite.alpha = 1 - tintShare;
         sprite.visible = sprite.alpha > 0;
+        if (sprite.visible) {
+          sprite.texture = basePic.texture;
+          sprite.tint = basePic.tint;
+          sprite.setFromMatrix(basePic.matrix);
+        } else {
+          sprite.texture = Texture.EMPTY;
+        }
         detachBlend(id);
         continue;
       }
       if (!basePic && topPic) {
-        sprite.texture = topPic.texture;
-        sprite.tint = topPic.tint;
-        sprite.setFromMatrix(topPic.matrix);
         sprite.alpha = tintShare;
         sprite.visible = sprite.alpha > 0;
+        if (sprite.visible) {
+          sprite.texture = topPic.texture;
+          sprite.tint = topPic.tint;
+          sprite.setFromMatrix(topPic.matrix);
+        } else {
+          sprite.texture = Texture.EMPTY;
+        }
         detachBlend(id);
         continue;
       }
@@ -633,8 +708,10 @@ export function buildScene(
     }
   };
   const applyLook = (layout: LayoutName) => {
+    const baseLook = lookTransition ? lookTransition.base : look;
     for (const [id, sprite] of art) {
-      applySpritePicture(id, sprite, look[layout].get(id));
+      const source = instantLookIds.has(id) ? look : baseLook;
+      applySpritePicture(id, sprite, source[layout].get(id));
     }
     if (lookTransition) {
       const nextDiff = computeDiffIds(
@@ -779,7 +856,20 @@ export function buildScene(
       if (!lookTransition) return;
       const layout = current!;
       if (progress >= 1) {
-        const touched = lookTransition.touchedIds;
+        const touched = new Set(lookTransition.touchedIds);
+        if (lookTransition.nextTarget) {
+          const mid =
+            lookTransition.endU === 0
+              ? lookTransition.base
+              : lookTransition.top;
+          for (const id of computeDiffIds(
+            mid,
+            lookTransition.nextTarget,
+            layout,
+          )) {
+            touched.add(id);
+          }
+        }
         clearTransition();
         for (const id of touched) {
           const sprite = art.get(id);

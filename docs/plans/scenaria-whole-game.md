@@ -51,7 +51,7 @@ You write your idea in a sentence and choose the grid. An agent turns it into a 
 
 **On Dec 28 you released Slice 13,** the steps behind the trial's games, and named its biggest fault: the symbols are not always cut off right at the frame (Decision 33). Two rules that were to mend it alone did not hold on new pictures (Slices 2d and 2e). **So Slice 2f warns where symbols may cover the frame and offers a tighter edge, and you choose.** Slice 13 no longer waits for a perfect edge. It now starts with the symbols. In a blind test you chose those that belong to their scene over those that were polished more, so symbols start from a sheet that is painted from the concept, with words that name the game's look, and code matches it to the scene (Decision 36). The other steps follow in Slice 13a.
 
-**You also said yes to three additions to the light** (Decision 37). Slice 6b ties a light to its lantern, Slice 6c lets a high lamp light the ground, and Slice 6d turns a scene to night with one control. Slice 6e then turns the light on in your own projects. They come after Slices 13 and 21a. You saw [the mockup](mockups/scenaria-whole-game/6b-6d.html) and liked it.
+**You also said yes to three additions to the light** (Decision 37). Slice 6b ties a light to its lantern, Slice 6c lets a high lamp light the ground, and Slice 6d turns a scene to night with one control. Slice 6e then turns the light on in your own projects. They come after Slices 13 and 21a. You saw the mockup and liked it.
 
 ### What you must decide, in this order
 
@@ -816,7 +816,7 @@ The models and their licenses are then read again, because both change fast. The
 - **Risk:** data
 - **Touches:** `libs/scenaria/scene/**`, `libs/scenaria/revisions/**`, `apps/scenaria/studio/scene/**`, `apps/scenaria/studio/live/**`, `apps/scenaria/hosted/README.md`, `docs/scenaria/design/README.md`, `docs/plans/scenaria-whole-game.md`, `docs/plans/evidence/scenaria-whole-game/6b/**`, `apps/scenaria/tests/scene-light-edits.test.ts`, `apps/scenaria/tests/whole-game-storage.test.ts`, `apps/scenaria/tests/browser/scene-light-edit.spec.ts`
 
-Mockup: [the approved page](mockups/scenaria-whole-game/6b-6d.html), screen 1, at 1440, 768 and 390 pixels. Its scene is drawn for the page. Only this slice's controls count here. The ring comes in Slice 6c, and the Night group and the sun in Slice 6d.
+Approved mockup: screen 1 of the removed 6b–6d mockup, at 1440, 768 and 390 pixels. Its scene is drawn for the page. Only this slice's controls count here. The ring comes in Slice 6c, and the Night group and the sun in Slice 6d.
 
 **Outcome** In the local lighting demo (`--scene-lighting`), a lamp and its prop move together whichever one is dragged, and the user can tie and untie them at any time without changing the stored scene format (`BuiltScene`) or the regular rollout (regular local builds keep `wholeGame` on and `sceneLighting` off; hosted builds keep both off; demo histories with 6b `carrier` receipts require 6b to replay or restore) (Decision 37). **Changes for members** None on the live site. Evidence: [paired captures](evidence/scenaria-whole-game/6b/README.md).
 
@@ -840,7 +840,7 @@ Mockup: [the approved page](mockups/scenaria-whole-game/6b-6d.html), screen 1, a
 - **Risk:** data, shared protocol
 - **Touches:** `libs/shared/scene/**`, `libs/scenaria/scene/**`, `libs/scenaria/revisions/**`, `libs/scenaria/renderer/**`, `apps/scenaria/studio/**`, `apps/scenaria/hosted/README.md`, `docs/scenaria/design/README.md`, `docs/plans/scenaria-whole-game.md`, `docs/plans/evidence/scenaria-whole-game/6c/**`, `apps/scenaria/tests/scene-light.test.ts`, `apps/scenaria/tests/scene-light-edits.test.ts`, `apps/scenaria/tests/whole-game-storage.test.ts`, `apps/scenaria/tests/browser/scene-light.spec.ts`, `apps/scenaria/tests/browser/scene-light-edit.spec.ts`
 
-Mockup: [the approved page](mockups/scenaria-whole-game/6b-6d.html), screen 2, at 1440, 768 and 390 pixels. Its scene is drawn for the page. The Night group and the sun in it come in Slice 6d.
+Approved mockup: screen 2 of the removed 6b–6d mockup, at 1440, 768 and 390 pixels. Its scene is drawn for the page. The Night group and the sun in it come in Slice 6d.
 
 **Outcome** A lantern on a pole lights the snow under it, and the user sees and sets where (Decision 37). **Changes for members** None on the live site. Evidence: [paired and winter captures](evidence/scenaria-whole-game/6c/README.md).
 
@@ -864,7 +864,7 @@ Mockup: [the approved page](mockups/scenaria-whole-game/6b-6d.html), screen 2, a
 - **Risk:** data, shared protocol
 - **Touches:** `libs/shared/scene/**`, `libs/shared/motion/**`, `libs/scenaria/contracts/**`, `libs/scenaria/scene/**`, `libs/scenaria/revisions/**`, `libs/scenaria/renderer/**`, `libs/scenaria/concepts/**`, `libs/scenaria/splits/repair-request.ts`, `apps/scenaria/api/**`, `apps/scenaria/studio/scene/**`, `apps/scenaria/studio/live/**`, `apps/scenaria/tools/**`, `apps/scenaria/hosted/README.md`, `libs/mechanaria/engine/frontend/src/scene/**`, `docs/scenaria/design/README.md`, `docs/plans/shared-scene-format.md`, `docs/plans/scenaria-whole-game.md`, `docs/plans/mockups/scenaria-whole-game/6b-6d.html`, `apps/scenaria/tests/**`, `scripts/ci/scenaria-browser-times.json`
 
-Mockup: [the approved page](mockups/scenaria-whole-game/6b-6d.html), screen 3, at 1440, 768 and 390 pixels. Its scene is drawn for the page. The sun in it, and the line about the sun in the Night group, came after the approval. The page is removed with this slice.
+Evidence: [paired captures and clip](evidence/scenaria-whole-game/6d/README.md) (against screen 3 of the approved 6b–6d mockup at 1440, 768 and 390 pixels, removed with this slice).
 
 **Outcome** One slider turns a scene from day to night. It gets darker and cooler, and its lamp carries the picture (Decision 37). **Changes for members** None on the live site.
 

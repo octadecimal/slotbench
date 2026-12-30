@@ -153,14 +153,13 @@ export function SceneStage() {
         );
         created.setSoloTarget(latestRef.current.soloTarget);
         if (latestRef.current.activeClipId !== null) {
+          const activeClip = latestRef.current.motion?.clips.find(
+            (c) => c.id === latestRef.current.activeClipId,
+          );
           const started = created.playClip(latestRef.current.activeClipId, {
-            loop: Boolean(
-              latestRef.current.motion?.clips.find(
-                (c) =>
-                  c.id === latestRef.current.activeClipId &&
-                  c.kind === "effect",
-              ),
-            ),
+            loop:
+              activeClip?.kind === "effect" || activeClip?.kind === "movement",
+            keepPaused: !latestRef.current.playing,
           });
           if (!started) {
             reportActiveClipChangeRef.current?.(null);
@@ -220,7 +219,8 @@ export function SceneStage() {
   const showMarks =
     (studio?.showMarks ?? true) &&
     !studio?.openSequence &&
-    (studio?.activeMoment === null || studio?.momentDone === true);
+    studio?.openMovementId === null &&
+    (studio.activeMoment === null || studio.momentDone);
 
   const layoutVisibleTags = useCallback(() => {
     const stageBox = stageBoxRef.current;

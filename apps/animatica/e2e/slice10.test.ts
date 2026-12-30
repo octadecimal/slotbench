@@ -417,6 +417,7 @@ test.describe("Slice 10: live effects", () => {
 
         await page.setViewportSize({ width: 1440, height: 900 });
         await page.goto("/");
+        await expect(page.locator(".stage-canvas canvas")).toBeVisible();
         await expect(page.locator(".rail-list")).toBeVisible();
         await pauseIfPlaying(page);
         const initialClipCount = bundle.motion?.clips.length ?? 0;
@@ -472,6 +473,7 @@ test.describe("Slice 10: live effects", () => {
 
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
     await pauseIfPlaying(page);
     await page
       .getByRole("navigation", { name: "Scene elements" })
@@ -552,6 +554,7 @@ test.describe("Slice 10: live effects", () => {
     await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
 
     const canvasDataUrl = () =>
       page.evaluate(() => {
@@ -752,6 +755,7 @@ test.describe("Slice 10: live effects", () => {
     await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
 
     await page
       .getByRole("navigation", { name: "Scene elements" })
@@ -859,6 +863,7 @@ test.describe("Slice 10: live effects", () => {
 
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
     await pauseIfPlaying(page);
     await page
       .getByRole("navigation", { name: "Scene elements" })
@@ -919,6 +924,7 @@ test.describe("Slice 10: live effects", () => {
 
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
     await pauseIfPlaying(page);
 
     const sceneRow = page
@@ -983,6 +989,7 @@ test.describe("Slice 10: live effects", () => {
       await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
       await page.setViewportSize({ width: 1440, height: 900 });
       await page.goto("/");
+      await expect(page.locator(".stage-canvas canvas")).toBeVisible();
       await pauseIfPlaying(page);
       await page
         .getByRole("navigation", { name: "Scene elements" })
@@ -1022,6 +1029,7 @@ test.describe("Slice 10: live effects", () => {
     await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
     await pauseIfPlaying(page);
     await page
       .getByRole("navigation", { name: "Scene elements" })
@@ -1092,6 +1100,7 @@ test.describe("Slice 10: live effects", () => {
     await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
     await pauseIfPlaying(page);
     await page
       .getByRole("navigation", { name: "Scene elements" })
@@ -1196,6 +1205,7 @@ test.describe("Slice 10: live effects", () => {
     await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
     await pauseIfPlaying(page);
     await page
       .getByRole("navigation", { name: "Scene elements" })
@@ -1446,6 +1456,7 @@ test.describe("Slice 10: live effects", () => {
       deviceScaleFactor: 3,
     });
     const page = await context.newPage();
+    await page.clock.install();
     try {
       await page.goto(`http://127.0.0.1:${port.toString()}/`, {
         waitUntil: "domcontentloaded",
@@ -1469,38 +1480,31 @@ test.describe("Slice 10: live effects", () => {
         width: Math.max(10, Math.floor(box.width)),
         height: Math.max(10, Math.floor(box.height * 0.5)),
       };
-      const off0 = await page.screenshot({
-        clip: reelClip,
-        type: "jpeg",
-        quality: 85,
-      });
-      await page.getByRole("button", { name: "Run benchmark" }).click();
-      await page.waitForFunction(
-        () =>
-          (
-            document.querySelector('[data-testid="bench-status"]')
-              ?.textContent ?? ""
-          ).includes("15 places · lit"),
-        { timeout: 30000 },
-      );
-      let lit1 = off0;
-      await expect(async () => {
-        lit1 = await page.screenshot({
-          clip: reelClip,
-          type: "jpeg",
-          quality: 85,
-        });
-        expect(lit1.equals(off0)).toBe(false);
-      }).toPass({ timeout: 25_000 });
+      const shoot = () =>
+        page.screenshot({ clip: reelClip, type: "jpeg", quality: 85 });
+      const status = page.getByTestId("bench-status");
+      const off0 = await shoot();
 
+      // Each case lasts a few seconds and "off" looks like the picture before the
+      // run, so the test drives the clock instead of racing a slow computer.
+      await page.clock.pauseAt(Date.now() + 10_000);
+      await page.getByRole("button", { name: "Run benchmark" }).click();
+      await expect(status).toContainText("Measuring screen rate");
       await expect(async () => {
-        const lit2 = await page.screenshot({
-          clip: reelClip,
-          type: "jpeg",
-          quality: 85,
-        });
-        expect(lit2.equals(lit1)).toBe(false);
-      }).toPass({ timeout: 15_000 });
+        await page.clock.runFor(64);
+        await expect(status).toContainText("15 places · lit", { timeout: 1 });
+      }).toPass({ timeout: 25_000, intervals: [1] });
+
+      await page.clock.runFor(48);
+      const lit1 = await shoot();
+      expect(lit1.equals(off0)).toBe(false);
+
+      await page.clock.fastForward(900);
+      await page.clock.runFor(32);
+      const lit2 = await shoot();
+      expect(lit2.equals(lit1)).toBe(false);
+      expect(lit2.equals(off0)).toBe(false);
+      await expect(status).toContainText("15 places · lit");
     } finally {
       await page.close().catch(() => {});
       await context.close().catch(() => {});
@@ -1521,6 +1525,7 @@ test.describe("Slice 10: live effects", () => {
     await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
     await pauseIfPlaying(page);
 
     await page
@@ -1529,6 +1534,11 @@ test.describe("Slice 10: live effects", () => {
       .click();
 
     // Small item 3: "coin spin" frame strip thumbnail shows frame 0 aligned at left edge (not midpoint sliver)
+    await expect(
+      page
+        .locator(".clips .clip", { hasText: "coin spin" })
+        .locator(".pic.pic-frame img"),
+    ).toBeVisible();
     const coinSpinThumb = await page.evaluate(() => {
       const clips = Array.from(document.querySelectorAll(".clips .clip"));
       const coinClip = clips.find((el) => el.textContent.includes("coin spin"));
@@ -1591,6 +1601,7 @@ test.describe("Slice 10: live effects", () => {
     });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
     await pauseIfPlaying(page);
 
     await page
@@ -1792,6 +1803,7 @@ test.describe("Slice 10: live effects", () => {
         title: "Starlight Meadow",
       });
       await touchPage.goto("/");
+      await expect(touchPage.locator(".stage-canvas canvas")).toBeVisible();
       await pauseIfPlaying(touchPage);
       await touchPage.getByRole("button", { name: "Elements" }).tap();
       await touchPage
@@ -2116,6 +2128,7 @@ test.describe("Slice 10: live effects", () => {
     });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
+    await expect(page.locator(".stage-canvas canvas")).toBeVisible();
     await pauseIfPlaying(page);
 
     await page
@@ -2138,23 +2151,32 @@ test.describe("Slice 10: live effects", () => {
     await page.keyboard.press("ArrowLeft");
     await expect(lasts).toHaveValue("3.5");
     await expect(lastsOut).toHaveText("3.5 s");
-    expect(
-      savedMotions.at(-1)?.clips.find((c) => c.name === "coins")?.length,
-    ).toBe(3500);
+    await expect
+      .poll(
+        () =>
+          savedMotions.at(-1)?.clips.find((c) => c.name === "coins")?.length,
+      )
+      .toBe(3500);
 
     await page.keyboard.press("End");
     await expect(lasts).toHaveValue("8");
     await expect(lastsOut).toHaveText("8.0 s");
-    expect(
-      savedMotions.at(-1)?.clips.find((c) => c.name === "coins")?.length,
-    ).toBe(8000);
+    await expect
+      .poll(
+        () =>
+          savedMotions.at(-1)?.clips.find((c) => c.name === "coins")?.length,
+      )
+      .toBe(8000);
 
     await page.keyboard.press("Home");
     await expect(lasts).toHaveValue("2.1");
     await expect(lastsOut).toHaveText("2.1 s");
-    expect(
-      savedMotions.at(-1)?.clips.find((c) => c.name === "coins")?.length,
-    ).toBe(2100);
+    await expect
+      .poll(
+        () =>
+          savedMotions.at(-1)?.clips.find((c) => c.name === "coins")?.length,
+      )
+      .toBe(2100);
 
     const speed = page.locator("#fx-speed");
     await speed.focus();
@@ -2163,9 +2185,12 @@ test.describe("Slice 10: live effects", () => {
     await expect(speed).toHaveValue("45");
     await expect(lasts).toHaveValue("4.6");
     await expect(lastsOut).toHaveText("4.6 s");
-    expect(
-      savedMotions.at(-1)?.clips.find((c) => c.name === "coins")?.length,
-    ).toBe(4600);
+    await expect
+      .poll(
+        () =>
+          savedMotions.at(-1)?.clips.find((c) => c.name === "coins")?.length,
+      )
+      .toBe(4600);
     await lasts.focus();
     await page.keyboard.press("End");
     await expect(lasts).toHaveValue("8");
@@ -2363,7 +2388,9 @@ test.describe("Slice 10: live effects", () => {
 
     await page.evaluate(() => window.__animatica?.seekSequence(900));
     await page.locator(".seq-strip .blk").first().click();
-    await page.getByRole("button", { name: "Show the clip itself" }).click();
+    await page
+      .getByRole("button", { name: "Open to adjust the clip itself" })
+      .click();
 
     // Opens EffectPanel with "Back to glow celebration"
     await expect(page.locator(".fx-panel")).toBeVisible();
@@ -2387,7 +2414,9 @@ test.describe("Slice 10: live effects", () => {
     // Escape from EffectPanel also returns to the sequence
     await pauseIfPlaying(page);
     await page.evaluate(() => window.__animatica?.seekSequence(900));
-    await page.getByRole("button", { name: "Show the clip itself" }).click();
+    await page
+      .getByRole("button", { name: "Open to adjust the clip itself" })
+      .click();
     await expect(page.locator(".fx-panel")).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(page.locator(".seq-strip")).toBeVisible();
@@ -2449,7 +2478,7 @@ test.describe("Slice 10: live effects", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
     await expect(page.locator(".stage-canvas canvas")).toBeVisible();
-    await page.clock.pauseAt(Date.now() + 1000);
+    await page.clock.pauseAt(Date.now() + 10_000);
     await page.clock.runFor(64);
 
     await page
@@ -2578,7 +2607,7 @@ test.describe("Slice 10: live effects", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
     await expect(page.locator(".stage-canvas canvas")).toBeVisible();
-    await page.clock.pauseAt(Date.now() + 1000);
+    await page.clock.pauseAt(Date.now() + 10_000);
     await page.clock.runFor(64);
 
     // Move Coins example to reel 2, row 1 (column 1, row 0 = Firefly jar, which has its own jar-idle)
@@ -3010,7 +3039,7 @@ test.describe("Slice 10: live effects", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/");
     await expect(page.locator(".stage-canvas canvas")).toBeVisible();
-    await page.clock.pauseAt(Date.now() + 1000);
+    await page.clock.pauseAt(Date.now() + 10_000);
     await page.clock.runFor(64);
 
     await page
@@ -3475,7 +3504,9 @@ test.describe("Slice 10: live effects", () => {
     await page.evaluate(() => {
       window.scrollTo(0, 240);
     });
-    await page.getByRole("button", { name: "Show the clip itself" }).click();
+    await page
+      .getByRole("button", { name: "Open to adjust the clip itself" })
+      .click();
     await expect(page.locator(".fx-panel")).toBeVisible();
     await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
     await pauseIfPlaying(page);

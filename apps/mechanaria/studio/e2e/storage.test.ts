@@ -140,7 +140,7 @@ test("a rejected field draft stays visible while the rest is saved", async ({
   await expect(field).toHaveValue("170");
 });
 
-test("edits during a save remain unsaved and a second shortcut sends no request", async ({
+test("Ctrl+S during a save saves edits made before and after it", async ({
   page,
 }) => {
   await page.goto(shell);
@@ -151,8 +151,10 @@ test("edits during a save remain unsaved and a second shortcut sends no request"
   });
   let writes = 0;
   await page.route("**/game-file", async (route) => {
-    writes++;
-    await held;
+    if (route.request().method() === "PUT") {
+      writes++;
+      if (writes === 1) await held;
+    }
     await route.continue();
   });
   try {
@@ -160,17 +162,89 @@ test("edits during a save remain unsaved and a second shortcut sends no request"
     await expect(status(page, "Unsaved changes")).toBeVisible();
     await expect(button(page, "Save")).toHaveAttribute("aria-busy", "true");
     await expect(button(page, "Save")).toBeFocused();
-    await page.keyboard.press("Control+s");
+    await expect(button(page, "Save")).toBeEnabled();
     await setStagger(page, "180");
+    await page.keyboard.press("Control+s");
+    await setStagger(page, "190");
   } finally {
     release();
   }
+  await expect(status(page, "Saved")).toBeVisible();
+  await expect(button(page, "Save")).toBeDisabled();
+  expect(writes).toBe(2);
+  await page.reload();
+  await expect(stagger(page)).toHaveValue("190");
+});
+
+test("clicking Save during a save saves edits made during it", async ({
+  page,
+}) => {
+  await page.goto(shell);
+  await setStagger(page, "170");
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let writes = 0;
+  await page.route("**/game-file", async (route) => {
+    if (route.request().method() === "PUT") {
+      writes++;
+      if (writes === 1) await held;
+    }
+    await route.continue();
+  });
+  try {
+    await button(page, "Save").click();
+    await expect(button(page, "Save")).toHaveAttribute("aria-busy", "true");
+    await expect(button(page, "Save")).toBeFocused();
+    await expect(button(page, "Save")).toBeEnabled();
+    await setStagger(page, "180");
+    await button(page, "Save").click();
+    await expect(button(page, "Save")).toHaveAttribute("aria-busy", "true");
+    await expect(button(page, "Save")).toBeFocused();
+  } finally {
+    release();
+  }
+  await expect(status(page, "Saved")).toBeVisible();
+  await expect(button(page, "Save")).toBeDisabled();
+  expect(writes).toBe(2);
+  await page.reload();
+  await expect(stagger(page)).toHaveValue("180");
+});
+
+test("a failed first save sends no follow-up request", async ({ page }) => {
+  await page.goto(shell);
+  await setStagger(page, "170");
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let writes = 0;
+  const refuse = "The document was refused.";
+  await page.route("**/game-file", async (route) => {
+    if (route.request().method() === "PUT") {
+      writes++;
+      await held;
+      await route.fulfill({
+        json: { saved: false, why: "refused", message: refuse },
+      });
+      return;
+    }
+    await route.continue();
+  });
+  try {
+    await button(page, "Save").click();
+    await expect(button(page, "Save")).toHaveAttribute("aria-busy", "true");
+    await setStagger(page, "180");
+    await page.keyboard.press("Control+s");
+  } finally {
+    release();
+  }
+  await expect(page.getByRole("alert")).toHaveText(refuse);
   await expect(status(page, "Unsaved changes")).toBeVisible();
   await expect(button(page, "Save")).toBeEnabled();
+  await expect(stagger(page)).toHaveValue("180");
   expect(writes).toBe(1);
-  await button(page, "Undo").click();
-  await expect(stagger(page)).toHaveValue("170");
-  await expect(status(page, "Saved")).toBeVisible();
 });
 
 test("a refused save and a disk conflict keep edits until the file loads", async ({

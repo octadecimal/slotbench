@@ -28,6 +28,7 @@ export function MomentsBar() {
     togglePlaying,
     activeClipId,
     openEffectId,
+    openMovementId,
     openSequence,
     activeMoment,
     momentDone,
@@ -37,6 +38,7 @@ export function MomentsBar() {
   const isPlaying = canPlay && playing && !momentDone;
   const inClip =
     openEffectId !== null ||
+    openMovementId !== null ||
     openSequence !== undefined ||
     activeClipId !== null;
   const currentValue: BarMomentValue =

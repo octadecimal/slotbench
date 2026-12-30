@@ -922,3 +922,105 @@ describe("symbol clips in reel-set", () => {
     expect(reported).toEqual([]);
   });
 });
+
+describe("stopped reels keep their landed symbols until the next spin", () => {
+  const watchedReels = [0, 2] as const;
+
+  const expectReelAtRestWithResult = (
+    column: number,
+    expected: readonly (string | null)[],
+    parts: ReturnType<typeof play>["parts"],
+    visible: ReturnType<typeof play>["visible"],
+  ) => {
+    expect(parts[column]!.pose.y).toBe(0);
+    const cells = visible()[column]!;
+    expect(cells).toHaveLength(3);
+    cells.forEach((cell, row) => {
+      expect(cell.row).toBeCloseTo(row + 0.5, 4);
+      expect(cell.symbol.startsWith("art-")).toBe(false);
+    });
+    expect(idsOn(visible())[column]).toEqual(expected);
+  };
+
+  it("keeps first and middle reel symbols at rest in every 16 ms step on normal stop through win until next spin", async () => {
+    const played = playRound("win", pictureIds(6));
+    const { engine, answer, frame, read, running, parts, visible, isMoving } =
+      played;
+    const expectedGrid = gridOf("win");
+    const stoppedReels = new Set<number>();
+    running.listen((event, data) => {
+      if (event === "reelStopped") stoppedReels.add(data["reel"] as number);
+    });
+
+    engine.present(answer);
+    for (let step = 0; step < 300; step += 1) {
+      await frame();
+      for (const column of watchedReels) {
+        if (stoppedReels.has(column)) {
+          expectReelAtRestWithResult(
+            column,
+            expectedGrid[column]!,
+            parts,
+            visible,
+          );
+        }
+      }
+      if (read("lifecycle") === "idle" && stoppedReels.size === 5) break;
+    }
+
+    expect(stoppedReels.size).toBe(5);
+    expect(read("lifecycle")).toBe("idle");
+
+    // Keep checking in 16 ms steps while idle until the next spin starts.
+    for (let idleStep = 0; idleStep < 10; idleStep += 1) {
+      await frame();
+      for (const column of watchedReels) {
+        expectReelAtRestWithResult(
+          column,
+          expectedGrid[column]!,
+          parts,
+          visible,
+        );
+      }
+    }
+
+    // Next spin starts: reels begin moving again.
+    engine.present({ ...answer, requestId: "request-2", round: rounds.loss });
+    await played.until(isMoving);
+    expect(isMoving()).toBe(true);
+  });
+
+  it("keeps first and middle reel symbols at rest in every 16 ms step on early stop by engine.skip()", async () => {
+    const played = playRound("win", pictureIds(6));
+    const { engine, answer, frame, read, parts, visible, isMoving } = played;
+    const expectedGrid = gridOf("win");
+
+    engine.present(answer);
+    for (let step = 0; step < 6; step += 1) await frame();
+    expect(isMoving()).toBe(true);
+
+    engine.skip();
+    expect(read("lifecycle")).toBe("idle");
+    for (const column of watchedReels) {
+      expectReelAtRestWithResult(column, expectedGrid[column]!, parts, visible);
+    }
+
+    for (let idleStep = 0; idleStep < 10; idleStep += 1) {
+      await frame();
+      for (const column of watchedReels) {
+        expectReelAtRestWithResult(
+          column,
+          expectedGrid[column]!,
+          parts,
+          visible,
+        );
+      }
+    }
+
+    // Mutating the grid during/after skip to another symbol makes the check fail.
+    played.graph.model.write("shown.grid", gridOf("loss"));
+    expect(() =>
+      expectReelAtRestWithResult(0, expectedGrid[0]!, parts, visible),
+    ).toThrow();
+  });
+});

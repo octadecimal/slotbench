@@ -19,6 +19,7 @@ function held(standIn: StandIn): (answer: Saved) => void {
 }
 
 const done: Saved = { saved: true, version: "2" };
+const done3: Saved = { saved: true, version: "3" };
 
 describe("the saved state", () => {
   it("is saved, then unsaved, saving and saved", async () => {
@@ -152,6 +153,197 @@ describe("the saved state", () => {
     document.undo();
 
     expect(state(standIn)).toBe("changed-on-disk");
+  });
+});
+
+describe("saving while a save runs", () => {
+  function heldSaves(standIn: StandIn) {
+    const calls: {
+      readonly version: string;
+      readonly document: unknown;
+      readonly resolve: (answer: Saved) => void;
+      readonly reject: (error: Error) => void;
+    }[] = [];
+    standIn.storage.save = (document, version) =>
+      new Promise((resolve, reject) => {
+        calls.push({ version, document, resolve, reject });
+      });
+    return calls;
+  }
+
+  it("saves once more with the latest state and returned version", async () => {
+    const standIn = await open();
+    const { document } = standIn.studio;
+    const calls = heldSaves(standIn);
+    const seenFiles: string[] = [];
+    document.subscribe(() => {
+      seenFiles.push(document.read().file);
+    });
+
+    document.run(setting(meter, "time", 100));
+    const first = document.save();
+    document.run(setting(meter, "time", 200));
+    const second = document.save();
+    document.run(setting(meter, "time", 300));
+
+    expect(calls).toHaveLength(1);
+    let secondSettled = false;
+    void second.then(() => {
+      secondSettled = true;
+    });
+
+    calls[0]?.resolve(done);
+    await first;
+
+    expect(secondSettled).toBe(false);
+    expect(state(standIn)).toBe("saving");
+    expect(calls).toHaveLength(2);
+    expect(calls[1]?.version).toBe("2");
+
+    calls[1]?.resolve(done3);
+    await second;
+
+    expect(state(standIn)).toBe("saved");
+    expect(row(standIn.studio, "Meter", "time")?.value).toBe(300);
+    expect(
+      seenFiles
+        .slice(seenFiles.indexOf("saving"))
+        .every((f) => f === "saving" || f === "saved"),
+    ).toBe(true);
+  });
+
+  it("runs only one follow-up when save is pressed several times", async () => {
+    const standIn = await open();
+    const { document } = standIn.studio;
+    const calls = heldSaves(standIn);
+
+    document.run(setting(meter, "time", 100));
+    const first = document.save();
+    document.run(setting(meter, "time", 200));
+    const second = document.save();
+    const third = document.save();
+
+    calls[0]?.resolve(done);
+    await first;
+    expect(calls).toHaveLength(2);
+
+    calls[1]?.resolve(done3);
+    await Promise.all([second, third]);
+    expect(calls).toHaveLength(2);
+    expect(state(standIn)).toBe("saved");
+  });
+
+  it("remembers another follow-up when save is pressed during the follow-up", async () => {
+    const standIn = await open();
+    const { document } = standIn.studio;
+    const calls = heldSaves(standIn);
+
+    document.run(setting(meter, "time", 100));
+    const first = document.save();
+    document.run(setting(meter, "time", 200));
+    const second = document.save();
+
+    calls[0]?.resolve(done);
+    await first;
+    expect(calls).toHaveLength(2);
+
+    document.run(setting(meter, "time", 300));
+    const third = document.save();
+
+    calls[1]?.resolve(done3);
+    await second;
+    expect(calls).toHaveLength(3);
+    expect(calls[2]?.version).toBe("3");
+    expect(state(standIn)).toBe("saving");
+
+    calls[2]?.resolve({ saved: true, version: "4" });
+    await third;
+    expect(state(standIn)).toBe("saved");
+  });
+
+  it("sends no second request when nothing differs from what was just saved", async () => {
+    const standIn = await open();
+    const { document } = standIn.studio;
+    const calls = heldSaves(standIn);
+
+    document.run(setting(meter, "time", 100));
+    const first = document.save();
+    document.run(setting(meter, "time", 200));
+    document.undo();
+    const second = document.save();
+
+    calls[0]?.resolve(done);
+    await Promise.all([first, second]);
+
+    expect(calls).toHaveLength(1);
+    expect(state(standIn)).toBe("saved");
+  });
+
+  it.each([
+    [
+      "refused",
+      (call: ReturnType<typeof heldSaves>[number]) =>
+        call.resolve({ saved: false, why: "refused", message: "No." }),
+      "failed",
+    ],
+    [
+      "changed-on-disk",
+      (call: ReturnType<typeof heldSaves>[number]) =>
+        call.resolve({
+          saved: false,
+          why: "changed-on-disk",
+          message: "Someone else.",
+        }),
+      "changed-on-disk",
+    ],
+    [
+      "rejected",
+      (call: ReturnType<typeof heldSaves>[number]) =>
+        call.reject(new Error("No server.")),
+      "failed",
+    ],
+  ] as const)(
+    "runs no follow-up when the running save is %s",
+    async (_, finish, expectedFile) => {
+      const standIn = await open();
+      const { document } = standIn.studio;
+      const calls = heldSaves(standIn);
+
+      document.run(setting(meter, "time", 100));
+      const first = document.save();
+      document.run(setting(meter, "time", 200));
+      const second = document.save();
+
+      const call = calls[0];
+      if (!call) throw new Error("Expected a save call.");
+      finish(call);
+      await Promise.all([first, second]);
+
+      expect(calls).toHaveLength(1);
+      expect(state(standIn)).toBe(expectedFile);
+    },
+  );
+
+  it("drops a remembered follow-up when reload is called while a save runs", async () => {
+    const standIn = await open();
+    const { document } = standIn.studio;
+    const calls = heldSaves(standIn);
+
+    document.run(setting(meter, "time", 100));
+    const first = document.save();
+    document.run(setting(meter, "time", 200));
+    const second = document.save();
+    standIn.storage.file = { ...standInGame, title: "Theirs" };
+    const loading = document.reload();
+
+    calls[0]?.resolve(done);
+    await Promise.all([first, second, loading]);
+
+    expect(calls).toHaveLength(1);
+    expect(document.read()).toMatchObject({
+      file: "saved",
+      game: { title: "Theirs" },
+    });
   });
 });
 

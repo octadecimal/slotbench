@@ -46,7 +46,15 @@ ring with a dashed line shows where it lights the ground; dragging the ring
 or pressing **Put it on the ground** sets **Height above the ground** (clamped
 to at least 3% of the layout height), while dragging a hanging or standalone
 lamp keeps its ground spot lit in one atomic edit. At phone widths (`390px`),
-a picture strip stays visible above the Inspector for dragging the ring.
+a picture strip stays visible above the Inspector for dragging the ring. In
+**Night**, one **Day to night** slider darkens and cools the scene while the
+lamp restores painted colors on the ground and nearby pieces, leaving the sky
+dark above the ground. **Keep the reels bright** (default 50%), **Color of the
+night**, **Soft shadows from the lamp**, and **Back to day** appear above Day.
+What Night cannot do: a sun painted in the picture becomes a pale disc and stays
+there, painted daylight shadows stay, a logo gets darker with the rest, and
+anything painted in the background above the ground line (such as the upper part
+of a lamppost) counts as far; a real night picture is the bonus look.
 
 After building Scenaria, run `node --import tsx tests/whole-game-preview.ts 4326 --scene-lighting`
 from `apps/scenaria` to open a temporary demo. See the

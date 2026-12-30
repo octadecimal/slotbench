@@ -1,6 +1,6 @@
 import { drawScene, isLamp, isSun, pixelAt } from '@slotbench/scene';
 import { z } from 'zod';
-import { Element, Id, Layout, Look, Placement, Point, type BuiltScene } from '../contracts/index.ts';
+import { Element, Id, Layout, Look, Placement, Point, SceneNight, type BuiltScene } from '../contracts/index.ts';
 import { SceneConflict } from './conflict.ts';
 
 const lightState = z.strictObject({
@@ -29,6 +29,11 @@ export const SetSceneGround = z.strictObject({
   type: z.literal('SetSceneGround'), layout: z.enum(['landscape', 'portrait']),
   ground: Layout.shape.ground.unwrap().nullable(),
 });
+export const SetSceneNight = z.strictObject({
+  type: z.literal('SetSceneNight'),
+  night: SceneNight.nullable(),
+});
+export type SetSceneNight = z.infer<typeof SetSceneNight>;
 
 export function lightKindOf(element: Element | undefined) {
   return !element ? undefined : isLamp(element) ? 'lamp' : isSun(element) ? 'sun' : undefined;
