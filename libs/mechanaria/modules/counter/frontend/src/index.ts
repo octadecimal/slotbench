@@ -45,6 +45,7 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
   const value = stageSystem.element(references["value"]);
   const text = value?.attachText({
     ...look,
+    digits: true,
     within: (rest) => ({
       ...rest,
       x: rest.x + margin,
@@ -264,11 +265,22 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
       tick?.play();
     });
 
+  const prepareDigits = () => {
+    const currency = model.read("session.currency") as string;
+    const language = model.read("session.language") as string;
+    if (currency === "" || language === "") return;
+    text?.prepare?.(formatMoney("123456789000", { currency, language }));
+  };
+
+  prepareDigits();
   showModel();
   model.subscribe([amount], () => {
     if (!counting) showModel();
   });
-  model.subscribe(["session.currency", "session.language"], () => show(shown));
+  model.subscribe(["session.currency", "session.language"], () => {
+    prepareDigits();
+    show(shown);
+  });
 
   return {
     ...createRunning(descriptor, () => ({

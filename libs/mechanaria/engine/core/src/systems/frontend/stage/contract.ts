@@ -138,6 +138,8 @@ export interface TextLook {
   readonly align?: "left" | "center" | "right";
   /** What it must fit in. A function follows the rest box when it changes. */
   readonly within?: Box | ((rest: Box) => Box);
+  /** When true, builds digits and currency affixes once onto an atlas so count-up steps upload nothing. */
+  readonly digits?: boolean;
 }
 
 export interface TextRoom {
@@ -152,6 +154,8 @@ export interface TextNode {
   scale(factor: number): void;
   /** Largest scale factor that keeps `words` inside its box and optional surrounding room. */
   maxScale(words: string, room?: number | TextRoom): number;
+  /** Prebuilds and uploads ready digit/affix textures for a formatted sample string. */
+  prepare?(sample: string): void;
   remove(): void;
 }
 

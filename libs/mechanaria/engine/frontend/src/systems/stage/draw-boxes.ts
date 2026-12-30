@@ -323,12 +323,28 @@ export class BoxLayer {
     if (this.#destroyed) return;
     this.#destroyed = true;
     this.#lastSimple = [];
-    this.#revealMeshes.clear((m) => m.geometry.destroy(true));
-    this.#cornerRevealMeshes.clear((m) => m.geometry.destroy(true));
-    this.#clippedSprites.clear((e) => e.texture.destroy(false));
-    this.#lightMeshes.clear((m) => m.geometry.destroy(true));
-    this.#sheenMeshes.clear((m) => m.geometry.destroy(true));
-    this.#sprites.clear();
+    // Detach textures from meshes and destroy children before destroying cached textures
+    // so no shader BindGroup keeps referencing a destroyed textureSource.
+    const detachMesh = (m: Mesh) => {
+      if (!m.destroyed) {
+        m.texture = Texture.EMPTY;
+      }
+      m.geometry.destroy(true);
+    };
+    this.#revealMeshes.clear(detachMesh);
+    this.#cornerRevealMeshes.clear(detachMesh);
+    this.#clippedSprites.clear((e) => {
+      if (!e.sprite.destroyed) e.sprite.texture = Texture.EMPTY;
+      e.texture.destroy(false);
+    });
+    this.#lightMeshes.clear(detachMesh);
+    this.#sheenMeshes.clear(detachMesh);
+    this.#sprites.clear((s) => {
+      if (!s.destroyed) s.texture = Texture.EMPTY;
+    });
+    if (!this.container.destroyed) {
+      this.container.destroy({ children: true });
+    }
     for (const entry of this.#stamps.values()) {
       entry.texture.destroy(true);
     }
@@ -343,9 +359,6 @@ export class BoxLayer {
     this.#sheenTextures.clear();
     this.#lightStripBases.clear();
     this.#revealRings.clear();
-    if (!this.container.destroyed) {
-      this.container.destroy({ children: true });
-    }
   }
 
   #getStampTexture(stamp: Extract<Shape, { shape: "stamp" }>): Texture {

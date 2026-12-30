@@ -21,6 +21,7 @@ import {
   type TextRoom,
 } from "mechanaria-engine-core/systems/frontend/stage";
 import { BoxLayer } from "./draw-boxes.ts";
+import { createDigitText } from "./digit-text.ts";
 import {
   CanvasTextMetrics,
   Container,
@@ -94,7 +95,9 @@ function fallbackSymbolResult(
 }
 
 export interface DrawnPartGpuHooks {
-  readonly registerBoxLayer?: (layer: BoxLayer) => () => void;
+  readonly registerTextures?: (
+    getTextures: () => readonly Texture[],
+  ) => () => void;
   readonly uploadTextures?: (textures: readonly Texture[]) => void;
 }
 
@@ -210,8 +213,104 @@ export class DrawnPart implements StagePart {
     this.#changed();
   }
 
-  attachText({ size, color, align = "center", within }: TextLook): TextNode {
+  attachText({
+    size,
+    color,
+    align = "center",
+    within,
+    digits,
+  }: TextLook): TextNode {
     const side = { left: 0, center: 0.5, right: 1 }[align];
+    if (digits && typeof document !== "undefined") {
+      const digitLayer = createDigitText({
+        size,
+        color,
+        side,
+        ...(this.#gpuHooks?.uploadTextures && {
+          onTextureBuilt: this.#gpuHooks.uploadTextures,
+        }),
+      });
+      const unregister = this.#gpuHooks?.registerTextures?.(() =>
+        digitLayer.textures(),
+      );
+      this.#attached.addChild(digitLayer.container);
+      let destroyed = false;
+      let factor = 1;
+      const fit = () => {
+        const { x, y, width, height } =
+          typeof within === "function"
+            ? within(this.rest)
+            : (within ?? this.rest);
+        const { width: tw, height: th } = digitLayer.size();
+        digitLayer.container.position.set(x + width * side, y + height / 2);
+        digitLayer.container.scale.set(
+          Math.min(1, width / tw, height / th) * factor,
+        );
+        this.#changed();
+      };
+      const leave = typeof within === "object" ? undefined : this.onLayout(fit);
+      return {
+        write: (words) => {
+          if (destroyed) throw removed("text");
+          digitLayer.write(words);
+          fit();
+        },
+        scale: (next) => {
+          if (destroyed) throw removed("text");
+          factor = next;
+          fit();
+        },
+        prepare: (sample) => {
+          if (destroyed) throw removed("text");
+          digitLayer.prepare(sample);
+        },
+        maxScale: (words, room?: number | TextRoom) => {
+          if (destroyed) throw removed("text");
+          const { width, height } =
+            typeof within === "function"
+              ? within(this.rest)
+              : (within ?? this.rest);
+          const measured = CanvasTextMetrics.measureText(
+            words,
+            digitLayer.style,
+          );
+          const w = Math.max(1, measured.width);
+          const h = Math.max(1, measured.height);
+          const fitScale = Math.min(1, width / w, height / h);
+          const glyph = measureGlyphs(words, digitLayer.style, measured);
+          const baselineOffset = measured.fontProperties.ascent - h / 2;
+          const inkAbove = Math.max(1, glyph.ascent - baselineOffset);
+          const inkBelow = Math.max(1, baselineOffset + glyph.descent);
+          const inkW = Math.max(w, glyph.width);
+          const maxW =
+            typeof room === "object" && room.width !== undefined
+              ? Math.min(width, room.width)
+              : width;
+          const limits = [maxW / inkW];
+          if (typeof room === "number") {
+            limits.push(room / (inkAbove + inkBelow));
+          } else if (room) {
+            if (room.above !== undefined) limits.push(room.above / inkAbove);
+            if (room.below !== undefined) limits.push(room.below / inkBelow);
+            if (room.above === undefined && room.below === undefined) {
+              limits.push(height / h);
+            }
+          } else {
+            limits.push(height / h);
+          }
+          const allowed = Math.min(...limits);
+          return fitScale > 0 ? Math.max(1, allowed / fitScale) : 1;
+        },
+        remove: () => {
+          if (destroyed) return;
+          destroyed = true;
+          leave?.();
+          unregister?.();
+          digitLayer.destroy();
+          this.#changed();
+        },
+      };
+    }
     const text = new Text({
       // Without words there is nothing to draw, also not after the graphics were lost.
       visible: false,
@@ -295,7 +394,9 @@ export class DrawnPart implements StagePart {
 
   attachDrawing(): DrawingNode {
     const layer = new BoxLayer(drawShape);
-    const unregister = this.#gpuHooks?.registerBoxLayer?.(layer);
+    const unregister = this.#gpuHooks?.registerTextures?.(() =>
+      layer.textures(),
+    );
     this.#attached.addChild(layer.container);
     let destroyed = false;
     return {

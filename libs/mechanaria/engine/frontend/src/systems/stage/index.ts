@@ -15,6 +15,8 @@ import {
   AlphaFilter,
   Container,
   Graphics,
+  Mesh,
+  MeshGeometry,
   RenderTexture,
   Sprite,
   Text,
@@ -320,7 +322,7 @@ async function openStage(
     );
   }
 
-  const boxLayers = new Set<BoxLayer>();
+  const textureProviders = new Set<() => readonly Texture[]>();
   const uploadTextures = (list: Iterable<Texture>) => {
     if (stopped || renderer.context.isLost) return;
     const seen = new Set<Texture["source"]>();
@@ -331,21 +333,21 @@ async function openStage(
     }
   };
   const gpuHooks: DrawnPartGpuHooks = {
-    registerBoxLayer(layer) {
-      boxLayers.add(layer);
+    registerTextures(getTextures) {
+      textureProviders.add(getTextures);
       return () => {
-        boxLayers.delete(layer);
+        textureProviders.delete(getTextures);
       };
     },
     uploadTextures,
   };
 
   /**
-   * Uploads every texture for all layouts, looks, masks, motion effects, and prepared
-   * win-box layers, then renders one unseen offscreen big win into a scratch RenderTexture
-   * so every WebGL shader program is compiled and linked before the first spin (and again
-   * after graphics context restoration). Never touches the visible canvas, sound, round,
-   * balance, or clock.
+   * Uploads every texture for all layouts, looks, masks, motion effects, prepared
+   * win-box layers, and digit atlases, then renders one unseen offscreen big win into a
+   * scratch RenderTexture so every WebGL shader program is compiled and linked before the
+   * first spin (and again after graphics context restoration). Never touches the visible
+   * canvas, sound, round, balance, or clock.
    */
   const prepareGpu = () => {
     if (stopped || renderer.context.isLost) return;
@@ -355,8 +357,8 @@ async function openStage(
       ...reelMasks.values(),
       ...(motionPrepared?.textures ?? []),
     ];
-    for (const layer of boxLayers) {
-      allTextures.push(...layer.textures());
+    for (const getTextures of textureProviders) {
+      allTextures.push(...getTextures());
     }
     uploadTextures(allTextures);
     warmWinProgramsOffscreen(
@@ -848,12 +850,25 @@ function warmWinProgramsOffscreen(
       },
     ]);
 
+    // Unbind GlMeshAdaptor's shared shader from BoxLayer's temporary textures before BoxLayer is destroyed.
+    const unbindGeo = new MeshGeometry({
+      positions: new Float32Array([0, 0, 1, 0, 1, 1]),
+      uvs: new Float32Array([0, 0, 1, 0, 1, 1]),
+      indices: new Uint32Array([0, 1, 2]),
+    });
+    unbindGeo.batchMode = "no-batch";
+    const unbindMesh = new Mesh({
+      geometry: unbindGeo,
+      texture: Texture.WHITE,
+    });
+
     scratch.addChild(
       normalSprite,
       addSprite,
       maskedContainer,
       alphaContainer,
       boxLayer.container,
+      unbindMesh,
       warmText,
     );
     renderer.render({ container: scratch, target: scratchRt });
