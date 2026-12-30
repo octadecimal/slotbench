@@ -1,6 +1,7 @@
 import {
   Clip,
   MotionDocument,
+  Movement,
   problems as motionProblems,
   Rig,
   rigPictureKey,
@@ -8,6 +9,12 @@ import {
   type Place,
 } from "@slotbench/motion";
 import type { BuiltScene } from "@slotbench/scene";
+import {
+  MOVEMENT_LOOP_MIN_GAP_MS,
+  fixMovementLoop,
+  movementHoldSliderRange,
+  movementLengthSliderRange,
+} from "./movement-rules.js";
 import {
   BLOCK_MIN_LENGTH_MS,
   BLOCK_MIN_START_FROM_END_MS,
@@ -113,6 +120,31 @@ export type DocumentCommand =
       readonly kind: "remove-sequence-marker";
       readonly clipId: string;
       readonly markerIndex: number;
+    }
+  | {
+      readonly kind: "set-movement-length";
+      readonly clipId: string;
+      readonly length: number;
+    }
+  | {
+      readonly kind: "set-movement-strength";
+      readonly clipId: string;
+      readonly strength: number;
+    }
+  | {
+      readonly kind: "set-movement-hold";
+      readonly clipId: string;
+      readonly hold: number;
+    }
+  | {
+      readonly kind: "set-movement-easing";
+      readonly clipId: string;
+      readonly easing: Movement["easing"];
+    }
+  | {
+      readonly kind: "set-movement-loop";
+      readonly clipId: string;
+      readonly loop: Movement["loop"] | undefined;
     };
 
 export type CommandResult =
@@ -872,7 +904,164 @@ export function applyCommand(
       };
       return replaceSequenceAt(current, base, index, seq, updated);
     }
+
+    case "set-movement-length": {
+      const found = findMovement(base, command.clipId);
+      if (!found.ok) return found;
+      const { movement, index } = found;
+      if (!Number.isFinite(command.length) || command.length <= 0) {
+        return { ok: false, message: "Length must be positive." };
+      }
+      const committed = findMovement(
+        options?.committedMotion ?? base,
+        command.clipId,
+      );
+      const baseline = committed.ok ? committed.movement : movement;
+      const range = movementLengthSliderRange(baseline);
+      if (command.length < range.min || command.length > range.max) {
+        return {
+          ok: false,
+          message: `Length must be between ${(range.min / 1000).toFixed(1)} and ${(range.max / 1000).toFixed(1)} s.`,
+        };
+      }
+      const nextLoop = fixMovementLoop(command.length, movement.hold, baseline);
+      const updated = withoutLoop({ ...movement, length: command.length }, nextLoop);
+      return replaceMovementAt(current, base, index, movement, updated);
+    }
+
+    case "set-movement-hold": {
+      const found = findMovement(base, command.clipId);
+      if (!found.ok) return found;
+      const { movement, index } = found;
+      if (!Number.isFinite(command.hold) || command.hold < 0) {
+        return { ok: false, message: "Hold must be 0 or more." };
+      }
+      const committed = findMovement(
+        options?.committedMotion ?? base,
+        command.clipId,
+      );
+      const baseline = committed.ok ? committed.movement : movement;
+      const range = movementHoldSliderRange(baseline);
+      if (command.hold < range.min || command.hold > range.max) {
+        return {
+          ok: false,
+          message: `Hold must be between ${(range.min / 1000).toFixed(1)} and ${(range.max / 1000).toFixed(1)} s.`,
+        };
+      }
+      const nextLoop = fixMovementLoop(movement.length, command.hold, baseline);
+      const updated = withoutLoop({ ...movement, hold: command.hold }, nextLoop);
+      return replaceMovementAt(current, base, index, movement, updated);
+    }
+
+    case "set-movement-strength": {
+      const found = findMovement(base, command.clipId);
+      if (!found.ok) return found;
+      const { movement, index } = found;
+      return replaceMovementAt(current, base, index, movement, {
+        ...movement,
+        strength: command.strength,
+      });
+    }
+
+    case "set-movement-easing": {
+      const found = findMovement(base, command.clipId);
+      if (!found.ok) return found;
+      const { movement, index } = found;
+      return replaceMovementAt(current, base, index, movement, {
+        ...movement,
+        easing: command.easing,
+      });
+    }
+
+    case "set-movement-loop": {
+      const found = findMovement(base, command.clipId);
+      if (!found.ok) return found;
+      const { movement, index } = found;
+      if (command.loop === undefined) {
+        return replaceMovementAt(
+          current,
+          base,
+          index,
+          movement,
+          withoutLoop(movement, undefined),
+        );
+      }
+      const fullTime = movement.length + movement.hold;
+      if (
+        !Number.isFinite(command.loop.start) ||
+        !Number.isFinite(command.loop.end) ||
+        command.loop.start < 0 ||
+        command.loop.end > fullTime
+      ) {
+        return {
+          ok: false,
+          message: "Loop ends must stay within the clip's full time.",
+        };
+      }
+      if (command.loop.end - command.loop.start < MOVEMENT_LOOP_MIN_GAP_MS) {
+        return {
+          ok: false,
+          message: "Loop ends must be at least 0.2 s apart.",
+        };
+      }
+      return replaceMovementAt(
+        current,
+        base,
+        index,
+        movement,
+        withoutLoop(movement, command.loop),
+      );
+    }
   }
+}
+
+function withoutLoop(
+  movement: Movement,
+  nextLoop: Movement["loop"] | undefined,
+): Movement {
+  const copy: Movement = { ...movement };
+  if (nextLoop === undefined) {
+    delete copy.loop;
+  } else {
+    copy.loop = nextLoop;
+  }
+  return copy;
+}
+
+function findMovement(
+  base: MotionDocument,
+  clipId: string,
+):
+  | { readonly ok: true; readonly movement: Movement; readonly index: number }
+  | { readonly ok: false; readonly message: string } {
+  const index = base.clips.findIndex((c) => c.id === clipId);
+  const clip = base.clips[index];
+  if (index === -1 || !clip || clip.kind !== "movement") {
+    return { ok: false, message: `Movement "${clipId}" was not found.` };
+  }
+  return { ok: true, movement: clip, index };
+}
+
+function replaceMovementAt(
+  current: MotionDocument | undefined,
+  base: MotionDocument,
+  index: number,
+  existing: Movement,
+  candidate: Movement,
+): ApplyOutcome {
+  const parsed = Movement.safeParse(candidate);
+  if (!parsed.success) {
+    return { ok: false, message: formatZodIssue(parsed.error) };
+  }
+  const updated = parsed.data;
+  if (sameJson(existing, updated)) {
+    return { ok: true, changed: false, motion: current };
+  }
+  const next: MotionDocument = MotionDocument.parse({
+    ...base,
+    clips: base.clips.map((c, idx) => (idx === index ? updated : c)),
+  });
+  return { ok: true, changed: true, motion: next };
 }
 
 function findSequence(
