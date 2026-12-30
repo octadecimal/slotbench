@@ -3649,6 +3649,7 @@ describe("SavedHistory in-draft lifecycle and cross-tab recovery", () => {
     });
 
     it("keeps a second replacement held when replaying an earlier failed replacement", async () => {
+      vi.useFakeTimers();
       const server = createMockGamesServer([makeGame(GAME_1, "My Slot")]);
       const replayGate = deferred<Response>();
       let saveCalls = 0;
@@ -3683,9 +3684,11 @@ describe("SavedHistory in-draft lifecycle and cross-tab recovery", () => {
         }));
         draft.holdSaving("replaced");
       });
-      const user = userEvent.setup();
-      await user.click(screen.getByRole("button", { name: "Save draft" }));
-      await waitFor(() => expect(saveCalls).toBe(1));
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(saveCalls).toBe(1);
 
       // Edit again and trigger manual save to replay Replacement 1
       act(() => {
@@ -3696,10 +3699,11 @@ describe("SavedHistory in-draft lifecycle and cross-tab recovery", () => {
           ),
         }));
       });
-      const retryClick = user.click(
-        screen.getByRole("button", { name: "Retry save" }),
-      );
-      await waitFor(() => expect(saveCalls).toBe(2));
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Retry save" }));
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(saveCalls).toBe(2);
 
       // While Replacement 1 replay is in flight, Replacement 2 arrives
       act(() => {
@@ -3712,13 +3716,17 @@ describe("SavedHistory in-draft lifecycle and cross-tab recovery", () => {
         draft.holdSaving("replaced");
       });
 
-      replayGate.settle(Response.json({ gameId: GAME_1, draftVersion: 2 }));
-      await retryClick;
+      await act(async () => {
+        replayGate.settle(Response.json({ gameId: GAME_1, draftVersion: 2 }));
+        await vi.advanceTimersByTimeAsync(0);
+      });
 
       // Replacement 2 must still be held, dirty, and never auto-saved
       expect(draft.savingHeld.get()).toBe("replaced");
       expect(draft.dirty.get()).toBe(true);
-      await new Promise((resolve) => window.setTimeout(resolve, 900));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(900);
+      });
       expect(saveCalls).toBe(2);
     });
   });
