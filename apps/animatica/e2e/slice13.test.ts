@@ -211,6 +211,14 @@ async function mountSampleStore(page: Page, options: MountOptions = {}) {
   };
 }
 
+async function pauseIfPlaying(page: Page) {
+  await page.evaluate(() => {
+    document
+      .querySelector<HTMLButtonElement>('button[aria-label="Pause everything"]')
+      ?.click();
+  });
+}
+
 async function clickMoment(
   page: Page,
   label: "Idle" | "Spin" | "Land" | "Win" | "Big win",
@@ -996,8 +1004,7 @@ test.describe("Studio Slice 13: Preview a moment", () => {
 
     // Preview Win and seek to 500 ms (all 3 staggered win-sparkle plays at 100/220/340 are active).
     await clickMoment(page, "Win");
-    const pauseBtn = page.getByRole("button", { name: "Pause everything" });
-    if (await pauseBtn.isVisible()) await pauseBtn.click();
+    await pauseIfPlaying(page);
     await page.evaluate(() => {
       window.__animatica?.seek(500);
     });
@@ -1050,8 +1057,7 @@ test.describe("Studio Slice 13: Preview a moment", () => {
     await page.waitForSelector(".stage-canvas canvas");
     const cells = await getCellRectsOnCanvas(page);
     expect(Object.keys(cells)).toHaveLength(15);
-    const pauseBtn = page.getByRole("button", { name: "Pause everything" });
-    if (await pauseBtn.isVisible()) await pauseBtn.click();
+    await pauseIfPlaying(page);
     await page.evaluate(() => {
       window.__animatica?.seek(0);
     });
@@ -1062,7 +1068,7 @@ test.describe("Studio Slice 13: Preview a moment", () => {
 
     // Click Win and inspect ALL 15 places at 50 ms, 500 ms, and 1350 ms.
     await clickMoment(page, "Win");
-    if (await pauseBtn.isVisible()) await pauseBtn.click();
+    await pauseIfPlaying(page);
 
     const winKeys = new Set(["0,1", "1,1", "2,1"]);
     for (const t of [50, 500, 1350]) {
@@ -1138,8 +1144,7 @@ test.describe("Studio Slice 13: Preview a moment", () => {
 
     // Get Landscape Win guardian X at 600ms as reference.
     await clickMoment(page, "Win");
-    const pauseBtn = page.getByRole("button", { name: "Pause everything" });
-    if (await pauseBtn.isVisible()) await pauseBtn.click();
+    await pauseIfPlaying(page);
     await page.evaluate(() => {
       window.__animatica?.seek(600);
     });
@@ -1155,7 +1160,7 @@ test.describe("Studio Slice 13: Preview a moment", () => {
       .getByRole("radio", { name: "Portrait" })
       .click();
     await clickMoment(page, "Win");
-    if (await pauseBtn.isVisible()) await pauseBtn.click();
+    await pauseIfPlaying(page);
     await page.evaluate(() => {
       window.__animatica?.seek(600);
     });
@@ -1187,8 +1192,7 @@ test.describe("Studio Slice 13: Preview a moment", () => {
     await page.waitForSelector(".stage-canvas canvas");
 
     await clickMoment(page, "Win");
-    const pauseBtn = page.getByRole("button", { name: "Pause everything" });
-    if (await pauseBtn.isVisible()) await pauseBtn.click();
+    await pauseIfPlaying(page);
     await page.evaluate(() => {
       window.__animatica?.seek(100);
     });
@@ -1237,8 +1241,7 @@ test.describe("Studio Slice 13: Preview a moment", () => {
     await page.locator(".rail-row").filter({ hasText: "The scene" }).click();
     await page.locator(".crow").filter({ hasText: "big win" }).first().click();
     await expect(page.locator(".seq-strip")).toBeVisible();
-    const pauseBtn = page.getByRole("button", { name: "Pause everything" });
-    if (await pauseBtn.isVisible()) await pauseBtn.click();
+    await pauseIfPlaying(page);
     await page.evaluate(() => {
       window.__animatica?.seekSequence(500);
     });
@@ -1297,8 +1300,7 @@ test.describe("Studio Slice 13: Preview a moment", () => {
     const cells = await getCellRectsOnCanvas(page);
     expect(Object.keys(cells)).toHaveLength(15);
 
-    const pauseBtn = page.getByRole("button", { name: "Pause everything" });
-    if (await pauseBtn.isVisible()) await pauseBtn.click();
+    await pauseIfPlaying(page);
     await page.evaluate(() => {
       window.__animatica?.seek(0);
     });
@@ -1308,7 +1310,7 @@ test.describe("Studio Slice 13: Preview a moment", () => {
     ).toString("base64");
 
     await clickMoment(page, "Spin");
-    if (await pauseBtn.isVisible()) await pauseBtn.click();
+    await pauseIfPlaying(page);
 
     // 1) At t=15 ms every column 0..4 (including 4th reel col 3) has shifted ~0.24 rows DOWNWARD (never upward, never stationary).
     await page.evaluate(() => {
@@ -1402,8 +1404,7 @@ test.describe("Studio Slice 13: Preview a moment", () => {
     if (!c00) return;
 
     await clickMoment(page, "Spin");
-    const pauseBtn = page.getByRole("button", { name: "Pause everything" });
-    if (await pauseBtn.isVisible()) await pauseBtn.click();
+    await pauseIfPlaying(page);
     await page.evaluate(() => {
       window.__animatica?.seek(0);
     });
@@ -1544,8 +1545,7 @@ test.describe("Studio Slice 13: Preview a moment", () => {
     await page.waitForSelector(".stage-canvas canvas");
 
     await clickMoment(page, "Big win");
-    const pauseBtn = page.getByRole("button", { name: "Pause everything" });
-    if (await pauseBtn.isVisible()) await pauseBtn.click();
+    await pauseIfPlaying(page);
     const extended = await page.evaluate(() =>
       window.__animatica?.runCommand({
         kind: "set-sequence-length",
@@ -1735,10 +1735,6 @@ test.describe("Studio Slice 13: Preview a moment", () => {
         };
         await checkAll();
         if (canFinish) {
-          const pauseBtn = page.getByRole("button", {
-            name: "Pause everything",
-          });
-          if (await pauseBtn.isVisible()) await pauseBtn.click();
           await page.evaluate(() => {
             window.__animatica?.seek(10_000);
           });
@@ -1828,8 +1824,7 @@ test.describe("Studio Slice 13: Preview a moment", () => {
 
     // Win with 1 missing row has "No clip yet, so they stay still", dashed sug, hides marks while running, restores marks when finished.
     await clickMoment(page, "Win");
-    const winPause = page.getByRole("button", { name: "Pause everything" });
-    if (await winPause.isVisible()) await winPause.click();
+    await pauseIfPlaying(page);
     await expect(
       page.getByRole("heading", { name: "No clip yet, so they stay still" }),
     ).toBeVisible();
@@ -1852,8 +1847,7 @@ test.describe("Studio Slice 13: Preview a moment", () => {
     // Big win with two separated guardian-cheer blocks (0..250, 1800..2050):
     // row is lit at 100ms, NOT lit in gap at 900ms, lit at 1900ms; and unrelated scene idle stays active at 1500ms!
     await clickMoment(page, "Big win");
-    const pauseBtn = page.getByRole("button", { name: "Pause everything" });
-    if (await pauseBtn.isVisible()) await pauseBtn.click();
+    await pauseIfPlaying(page);
     await page.evaluate(() => {
       window.__animatica?.seek(100);
     });
@@ -1999,8 +1993,7 @@ test.describe("Studio Slice 13: Preview a moment", () => {
     await page.waitForSelector(".stage-canvas canvas");
     const cells = await getCellRectsOnCanvas(page);
     await clickMoment(page, "Spin");
-    const pauseBtn = page.getByRole("button", { name: "Pause everything" });
-    if (await pauseBtn.isVisible()) await pauseBtn.click();
+    await pauseIfPlaying(page);
     await page.evaluate(() => {
       window.__animatica?.seek(0);
     });
@@ -2039,8 +2032,7 @@ test.describe("Studio Slice 13: Preview a moment", () => {
     await expect(
       page.getByRole("heading", { name: /win-sparkle/i }),
     ).toBeVisible();
-    const pauseBtn = page.getByRole("button", { name: "Pause everything" });
-    if (await pauseBtn.isVisible()) await pauseBtn.click();
+    await pauseIfPlaying(page);
     await page.evaluate(() => {
       window.__animatica?.seek(350);
     });
@@ -2083,8 +2075,7 @@ test.describe("Studio Slice 13: Preview a moment", () => {
     await page.locator(".rail-row").filter({ hasText: "The scene" }).click();
     await page.locator(".crow").filter({ hasText: "sheen" }).first().click();
     await expect(page.getByRole("heading", { name: /sheen/i })).toBeVisible();
-    const pauseBtn = page.getByRole("button", { name: "Pause everything" });
-    if (await pauseBtn.isVisible()) await pauseBtn.click();
+    await pauseIfPlaying(page);
     await page.evaluate(() => {
       window.__animatica?.seek(400);
     });
@@ -2128,8 +2119,7 @@ test.describe("Studio Slice 13: Preview a moment", () => {
     if (!c21) return;
 
     await clickMoment(page, "Big win");
-    const pauseBtn = page.getByRole("button", { name: "Pause everything" });
-    if (await pauseBtn.isVisible()) await pauseBtn.click();
+    await pauseIfPlaying(page);
     await page.evaluate(() => {
       window.__animatica?.seek(600);
     });
@@ -2187,8 +2177,7 @@ test.describe("Studio Slice 13: Preview a moment", () => {
 
     // Start Win -> Example guide hidden while running.
     await clickMoment(page, "Win");
-    const pauseBtn = page.getByRole("button", { name: "Pause everything" });
-    if (await pauseBtn.isVisible()) await pauseBtn.click();
+    await pauseIfPlaying(page);
     await page.evaluate(() => {
       window.__animatica?.seek(500);
     });
@@ -2239,15 +2228,14 @@ test.describe("Studio Slice 13: Preview a moment", () => {
     await page.goto("/");
     await page.waitForSelector(".stage-canvas canvas");
     const cells = await getCellRectsOnCanvas(page);
-    const pauseBtn = page.getByRole("button", { name: "Pause everything" });
-    if (await pauseBtn.isVisible()) await pauseBtn.click();
+    await pauseIfPlaying(page);
     await page.evaluate(() => {
       window.__animatica?.seek(0);
     });
     const baseline = await captureAll15Baseline(page, cells, gridSymbols);
 
     await clickMoment(page, "Big win");
-    if (await pauseBtn.isVisible()) await pauseBtn.click();
+    await pauseIfPlaying(page);
 
     // Before block (50 ms): winner (crown) stands at (2,1).
     await page.evaluate(() => {
@@ -2310,15 +2298,14 @@ test.describe("Studio Slice 13: Preview a moment", () => {
     await page.goto("/");
     await page.waitForSelector(".stage-canvas canvas");
     const cells = await getCellRectsOnCanvas(page);
-    const pauseBtn = page.getByRole("button", { name: "Pause everything" });
-    if (await pauseBtn.isVisible()) await pauseBtn.click();
+    await pauseIfPlaying(page);
     await page.evaluate(() => {
       window.__animatica?.seek(0);
     });
     const baseline = await captureAll15Baseline(page, cells, gridSymbols);
 
     await clickMoment(page, "Land");
-    if (await pauseBtn.isVisible()) await pauseBtn.click();
+    await pauseIfPlaying(page);
     await page.evaluate(() => {
       window.__animatica?.seek(200);
     });
@@ -2374,7 +2361,6 @@ test.describe("Studio Slice 13: Preview a moment", () => {
         .click();
       await expect(page.locator(".seq-strip")).toBeVisible();
 
-      const pauseBtn = page.getByRole("button", { name: "Pause everything" });
       for (const [label, expectedName] of [
         ["Idle", "idle"],
         ["Spin", "spin"],
@@ -2383,8 +2369,8 @@ test.describe("Studio Slice 13: Preview a moment", () => {
         ["Big win", "big win"],
       ] as const) {
         await clickMoment(page, label);
-        if (label !== "Idle" && (await pauseBtn.isVisible())) {
-          await pauseBtn.click();
+        if (label !== "Idle") {
+          await pauseIfPlaying(page);
         }
         const overflow = await page.evaluate(() => ({
           sw: document.documentElement.scrollWidth,
@@ -2489,8 +2475,7 @@ test.describe("Studio Slice 13: Preview a moment", () => {
     await page.goto("/");
     await page.waitForSelector(".stage-canvas canvas");
     await page.getByRole("button", { name: "What moves" }).click();
-    const pauseBtn = page.getByRole("button", { name: "Pause everything" });
-    if (await pauseBtn.isVisible()) await pauseBtn.click();
+    await pauseIfPlaying(page);
 
     await page.evaluate(() => {
       window.__animatica?.seek(500);
@@ -2505,7 +2490,7 @@ test.describe("Studio Slice 13: Preview a moment", () => {
     expect(Buffer.compare(normalAt500, normalAt1200)).not.toBe(0);
 
     await clickMoment(page, "Idle");
-    if (await pauseBtn.isVisible()) await pauseBtn.click();
+    await pauseIfPlaying(page);
     await page.evaluate(() => {
       window.__animatica?.seek(500);
     });
