@@ -46,15 +46,6 @@ export function scaleRound(
   const unit = wager % bet === 0n ? wager / bet : 1n;
   const quantize = (value: bigint) => (value / unit) * unit;
 
-  const winEval = base.events.find(
-    (e) => e.payload.kind === "win-rules-evaluated",
-  );
-  const acceptedCount =
-    winEval && winEval.payload.kind === "win-rules-evaluated"
-      ? winEval.payload.candidates.filter((c) => c.disposition === "accepted")
-          .length
-      : 0;
-
   const sharesFor = (amounts: readonly bigint[]): bigint[] => {
     let allocated = 0n;
     return amounts.map((amount, index) => {
@@ -69,17 +60,27 @@ export function scaleRound(
     });
   };
 
-  let candidateShares: bigint[] = [];
+  const allAcceptedAmounts = base.events.flatMap((event) =>
+    event.payload.kind === "win-rules-evaluated"
+      ? event.payload.candidates
+          .filter((c) => c.disposition === "accepted")
+          .map((c) => BigInt(c.amount))
+      : [],
+  );
+  const candidateShares = sharesFor(allAcceptedAmounts);
+  let candidateCursor = 0;
+
   const events = base.events.map((event) => {
     if (event.payload.kind !== "win-rules-evaluated") return event;
-    const candidates = event.payload.candidates.map((c) => ({ ...c }));
-    const accepted = candidates.filter((c) => c.disposition === "accepted");
-    candidateShares = sharesFor(accepted.map((c) => BigInt(c.amount)));
-    accepted.forEach((candidate, index) => {
-      const share = String(candidateShares[index] ?? 0n);
-      candidate.amount = share;
-      candidate.base = share;
-      if (overrideRuleId) candidate.ruleId = overrideRuleId;
+    const candidates = event.payload.candidates.map((c) => {
+      if (c.disposition !== "accepted") return { ...c };
+      const share = String(candidateShares[candidateCursor++] ?? 0n);
+      return {
+        ...c,
+        amount: share,
+        base: share,
+        ...(overrideRuleId && { ruleId: overrideRuleId }),
+      };
     });
     return { ...event, payload: { ...event.payload, candidates } };
   });
@@ -88,13 +89,13 @@ export function scaleRound(
     .map((e, i) => (e.payload.kind === "award-applied" ? i : -1))
     .filter((i) => i >= 0);
   const awardShares =
-    awardIndices.length === acceptedCount
+    awardIndices.length === allAcceptedAmounts.length
       ? candidateShares
       : sharesFor(awardIndices.map((i) => BigInt(events[i]!.delta)));
 
   let running = 0n;
   let awardCursor = 0;
-  const updatedEvents = events.map((event, index) => {
+  const updatedEvents = events.map((event) => {
     if (event.payload.kind === "award-applied") {
       const delta = awardShares[awardCursor++] ?? 0n;
       running += delta;
@@ -106,13 +107,7 @@ export function scaleRound(
         payload: { ...event.payload, requested: deltaStr },
       };
     }
-    if (
-      awardIndices.length > 0 &&
-      index > awardIndices[awardIndices.length - 1]!
-    ) {
-      return { ...event, runningTotal: target };
-    }
-    return event;
+    return { ...event, runningTotal: String(running) };
   });
 
   return mustPass(
