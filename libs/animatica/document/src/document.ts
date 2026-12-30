@@ -766,15 +766,23 @@ function createDocumentFromOpened(
         if (isAnimaticaPictureId(v.id)) ids.add(v.id);
       }
     };
+    const scanHistory = (entries: readonly HistoryEntry[]) => {
+      for (const entry of entries) {
+        scanSnapshot(entry.before);
+        scanSnapshot(entry.after);
+      }
+    };
     scanSnapshot(committedSnapshot());
     scanSnapshot(current);
-    for (const entry of undoStack) {
-      scanSnapshot(entry.before);
-      scanSnapshot(entry.after);
+    scanHistory(undoStack);
+    scanHistory(redoStack);
+    for (const pending of pendingRebuilds) {
+      scanHistory(pending.savedRedoStack);
     }
-    for (const entry of redoStack) {
-      scanSnapshot(entry.before);
-      scanSnapshot(entry.after);
+    if (activeGesture !== undefined) {
+      scanSnapshot(activeGesture.savedCurrent);
+      scanHistory(activeGesture.savedUndoStack);
+      scanHistory(activeGesture.savedRedoStack);
     }
     return [...ids].sort();
   };

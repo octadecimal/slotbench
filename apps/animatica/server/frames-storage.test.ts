@@ -2170,4 +2170,376 @@ describe("frames source, record and WebP sheet in SceneFolderStore", () => {
       );
     }
   }, 30_000);
+
+  it("11d review: collectKeepPictures keeps restorable pending savedRedoStack and activeGesture history, then releases them once ended", async () => {
+    const sourcePng = await makePng(64, 64, {
+      r: 220,
+      g: 170,
+      b: 30,
+      alpha: 1,
+    });
+    const sheet8Png = await makePng(192, 192, {
+      r: 220,
+      g: 170,
+      b: 30,
+      alpha: 1,
+    });
+    const sheet7Png = await makePng(192, 192, {
+      r: 200,
+      g: 150,
+      b: 40,
+      alpha: 1,
+    });
+    const sheet9Png = await makePng(192, 192, {
+      r: 180,
+      g: 130,
+      b: 50,
+      alpha: 1,
+    });
+
+    const makeBuiltRecord = (count: number, sourceFile: string) => ({
+      kind: "turn" as const,
+      subject: "Coin",
+      art: { style: "Flat shapes." },
+      seed: 1,
+      count,
+      size: 64,
+      source: {
+        file: sourceFile,
+        frames: 1,
+        columns: 1,
+        frameWidth: 64,
+        frameHeight: 64,
+        maxVisibleSide: 64,
+      },
+    });
+
+    // Part 1: 8 -> 7 -> Undo -> 9 (addPictures in flight while returning to 8) -> Redo saves 7 -> new edit deletes 7.
+    {
+      const { repository, gameFolder } = await makePocketLinesRepo({
+        withoutAnimation: true,
+      });
+      const realStore = await openSceneFolder(repository, gameFolder);
+      const o0 = await realStore.open();
+      const sheet8Id = makePictureId(
+        { kind: "scene" },
+        sha256Buffer(sheet8Png),
+      );
+      const sheet7Id = makePictureId(
+        { kind: "scene" },
+        sha256Buffer(sheet7Png),
+      );
+      const sheet9Id = makePictureId(
+        { kind: "scene" },
+        sha256Buffer(sheet9Png),
+      );
+      const seeded = await realStore.addPictures({
+        revision: o0.revision,
+        pictures: [
+          {
+            subject: { kind: "scene" },
+            png: sheet8Png,
+            deliveryFormat: "webp",
+            framesRecord: {
+              kind: "turn",
+              subject: "Coin",
+              art: { style: "Flat shapes." },
+              seed: 1,
+              count: 8,
+              size: 64,
+              sourcePng,
+              source: {
+                frames: 1,
+                columns: 1,
+                frameWidth: 64,
+                frameHeight: 64,
+                maxVisibleSide: 64,
+              },
+            },
+          },
+        ],
+        motion: {
+          schemaVersion: 1,
+          rigs: [],
+          clips: [makeFramesClip("coin", "Coin", sheet8Id, 8, 12)],
+        },
+      });
+      expect(seeded.ok).toBe(true);
+      if (!seeded.ok) return;
+      const sourceFile = seeded.framesRecords?.[sheet8Id]?.source.file ?? "";
+
+      // Gate addPictures for 9 AFTER the real server finishes executing it (with 9's keepPictures).
+      let holdNextAdd = false;
+      let releaseAdd: (() => void) | undefined;
+      let notifyAddHeld: (() => void) | undefined;
+      const waitAddHeld = () =>
+        new Promise<void>((resolve) => {
+          if (releaseAdd) {
+            resolve();
+            return;
+          }
+          notifyAddHeld = resolve;
+        });
+
+      const wrappedStore: typeof realStore = {
+        ...realStore,
+        addPictures: async (req) => {
+          const res = await realStore.addPictures(req);
+          if (holdNextAdd) {
+            holdNextAdd = false;
+            await new Promise<void>((resolve) => {
+              releaseAdd = resolve;
+              notifyAddHeld?.();
+              notifyAddHeld = undefined;
+            });
+          }
+          return res;
+        },
+      };
+
+      const doc = await openDocument(wrappedStore, { autoSave: false });
+      const r7 = await doc.requestFramesRebuild({
+        clipId: "coin",
+        count: 7,
+        size: 64,
+        makeSheet: () =>
+          Promise.resolve({
+            ok: true,
+            sheetId: sheet7Id,
+            png: sheet7Png,
+            count: 7,
+            columns: 3,
+            effectiveSize: 64,
+            framesRecord: makeBuiltRecord(7, sourceFile),
+          }),
+      });
+      expect(r7.ok).toBe(true);
+      expect(doc.undo()).toBe(true);
+      expect((await doc.save()).status).toBe("saved");
+      expect(doc.read().canRedo).toBe(true);
+
+      // Start 9, wait until server finishes addPictures for 9, then return to 8 before releasing response.
+      holdNextAdd = true;
+      const p9 = doc.requestFramesRebuild({
+        clipId: "coin",
+        count: 9,
+        size: 64,
+        makeSheet: () =>
+          Promise.resolve({
+            ok: true,
+            sheetId: sheet9Id,
+            png: sheet9Png,
+            count: 9,
+            columns: 3,
+            effectiveSize: 64,
+            framesRecord: makeBuiltRecord(9, sourceFile),
+          }),
+      });
+      await waitAddHeld();
+
+      // Return to 8 while 9's save response is in flight -> restores savedRedoStack ([8 -> 7]).
+      const backTo8 = await doc.requestFramesRebuild({
+        clipId: "coin",
+        count: 8,
+        size: 64,
+        makeSheet: () =>
+          Promise.reject(new Error("Should not rebuild when returning to 8")),
+      });
+      expect(backTo8.ok).toBe(true);
+      releaseAdd?.();
+      await p9;
+
+      // Redo must restore 7 and save cleanly because sheet 7 was kept!
+      expect(doc.read().canRedo).toBe(true);
+      expect(doc.redo()).toBe(true);
+      const redoSave = await doc.save();
+      expect(redoSave.status).toBe("saved");
+      expect(
+        (await realStore.readPicture(sheet7Id)).byteLength,
+      ).toBeGreaterThan(0);
+
+      // Undo back to 8, then make a new Speed edit that ends the old Redo -> sheet 7 goes away!
+      expect(doc.undo()).toBe(true);
+      expect((await doc.save()).status).toBe("saved");
+      const speedRes = doc.run({
+        kind: "update-frames-clip",
+        clipId: "coin",
+        fps: 24,
+        length: framesLengthMs(8, 24),
+      });
+      expect(speedRes.ok).toBe(true);
+      expect(doc.read().canRedo).toBe(false);
+      expect((await doc.save()).status).toBe("saved");
+
+      const imagesDir = join(gameFolder, "assets", "images");
+      const artDir = join(gameFolder, "scene", "art");
+      expect(await exists(join(imagesDir, `${sheet7Id}.webp`))).toBe(false);
+      expect(await exists(join(artDir, `${sheet7Id}.png`))).toBe(false);
+      expect(await exists(join(artDir, `${sheet7Id}.json`))).toBe(false);
+      expect(await exists(join(imagesDir, `${sheet8Id}.webp`))).toBe(true);
+      expect(await exists(join(artDir, sourceFile))).toBe(true);
+    }
+  }, 30_000);
+
+  it("11d review (gesture): collectKeepPictures keeps activeGesture savedCurrent/savedUndoStack/savedRedoStack through a save during drag, then releases once ended", async () => {
+    const sourcePng = await makePng(64, 64, {
+      r: 220,
+      g: 170,
+      b: 30,
+      alpha: 1,
+    });
+    const sheet8Png = await makePng(192, 192, {
+      r: 220,
+      g: 170,
+      b: 30,
+      alpha: 1,
+    });
+    const sheet7Png = await makePng(192, 192, {
+      r: 200,
+      g: 150,
+      b: 40,
+      alpha: 1,
+    });
+    const makeBuiltRecord = (count: number, sourceFile: string) => ({
+      kind: "turn" as const,
+      subject: "Coin",
+      art: { style: "Flat shapes." },
+      seed: 1,
+      count,
+      size: 64,
+      source: {
+        file: sourceFile,
+        frames: 1,
+        columns: 1,
+        frameWidth: 64,
+        frameHeight: 64,
+        maxVisibleSide: 64,
+      },
+    });
+
+    // Part 2: Gesture case — save finishing during an active gesture whose savedRedoStack holds sheet 7
+    // (even after redoStack was cleared by a failed pending rebuild during the drag), followed by
+    // cancelGesture() and Redo -> sheet 7 must survive and save cleanly, then go away once old Redo ends.
+    {
+      const { repository, gameFolder } = await makePocketLinesRepo({
+        withoutAnimation: true,
+      });
+      const realStore = await openSceneFolder(repository, gameFolder);
+      const o0 = await realStore.open();
+      const sheet8Id = makePictureId(
+        { kind: "scene" },
+        sha256Buffer(sheet8Png),
+      );
+      const sheet7Id = makePictureId(
+        { kind: "scene" },
+        sha256Buffer(sheet7Png),
+      );
+      const seeded = await realStore.addPictures({
+        revision: o0.revision,
+        pictures: [
+          {
+            subject: { kind: "scene" },
+            png: sheet8Png,
+            deliveryFormat: "webp",
+            framesRecord: {
+              kind: "turn",
+              subject: "Coin",
+              art: { style: "Flat shapes." },
+              seed: 1,
+              count: 8,
+              size: 64,
+              sourcePng,
+              source: {
+                frames: 1,
+                columns: 1,
+                frameWidth: 64,
+                frameHeight: 64,
+                maxVisibleSide: 64,
+              },
+            },
+          },
+        ],
+        motion: {
+          schemaVersion: 1,
+          rigs: [],
+          clips: [makeFramesClip("coin", "Coin", sheet8Id, 8, 12)],
+        },
+      });
+      expect(seeded.ok).toBe(true);
+      if (!seeded.ok) return;
+      const sourceFile = seeded.framesRecords?.[sheet8Id]?.source.file ?? "";
+
+      const doc = await openDocument(realStore, { autoSave: false });
+      const r7 = await doc.requestFramesRebuild({
+        clipId: "coin",
+        count: 7,
+        size: 64,
+        makeSheet: () =>
+          Promise.resolve({
+            ok: true,
+            sheetId: sheet7Id,
+            png: sheet7Png,
+            count: 7,
+            columns: 3,
+            effectiveSize: 64,
+            framesRecord: makeBuiltRecord(7, sourceFile),
+          }),
+      });
+      expect(r7.ok).toBe(true);
+      expect(doc.undo()).toBe(true);
+      // Do NOT save Undo yet: start a drag so activeGesture captures savedRedoStack=[8->7],
+      // then a failed rebuild clears live redoStack while activeGesture is still open,
+      // and the queued Undo save runs & finishes during the drag!
+      expect(doc.beginGesture("speed-drag")).toBe(true);
+      doc.run(
+        {
+          kind: "update-frames-clip",
+          clipId: "coin",
+          fps: 20,
+          length: framesLengthMs(8, 20),
+        },
+        { gesture: "speed-drag" },
+      );
+      const failed9 = await doc.requestFramesRebuild({
+        clipId: "coin",
+        count: 9,
+        size: 64,
+        makeSheet: () => Promise.resolve({ ok: false, message: "stopped" }),
+      });
+      expect(failed9.ok).toBe(false);
+      // Live redoStack and pendingRebuilds are now empty, while activeGesture.savedRedoStack still holds [8->7].
+      expect((await doc.save()).status).toBe("saved");
+
+      // Cancel the drag -> restores savedRedoStack ([8->7]); Redo must still save cleanly!
+      doc.cancelGesture("speed-drag");
+      expect(doc.read().canRedo).toBe(true);
+      expect(doc.redo()).toBe(true);
+      const redoSave = await doc.save();
+      expect(redoSave.status).toBe("saved");
+      expect(
+        (await realStore.readPicture(sheet7Id)).byteLength,
+      ).toBeGreaterThan(0);
+
+      // Undo back to 8 and commit a real drag edit that ends the old Redo -> sheet 7 goes away!
+      expect(doc.undo()).toBe(true);
+      expect((await doc.save()).status).toBe("saved");
+      expect(doc.beginGesture("speed-drag")).toBe(true);
+      doc.run(
+        {
+          kind: "update-frames-clip",
+          clipId: "coin",
+          fps: 24,
+          length: framesLengthMs(8, 24),
+        },
+        { gesture: "speed-drag" },
+      );
+      doc.endGesture("speed-drag");
+      expect((await doc.save()).status).toBe("saved");
+      const imagesDir = join(gameFolder, "assets", "images");
+      const artDir = join(gameFolder, "scene", "art");
+      expect(await exists(join(imagesDir, `${sheet7Id}.webp`))).toBe(false);
+      expect(await exists(join(artDir, `${sheet7Id}.png`))).toBe(false);
+      expect(await exists(join(artDir, `${sheet7Id}.json`))).toBe(false);
+    }
+  }, 30_000);
 });

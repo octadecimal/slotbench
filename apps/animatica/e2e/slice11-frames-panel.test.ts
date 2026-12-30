@@ -105,16 +105,91 @@ async function installRebuildHoldGate(page: Page) {
     await route.fulfill({ status, headers, body });
   });
   return {
-    armHold(): Promise<void> {
-      return new Promise((resolve) => {
+    armHold(timeoutMs = 15_000): Promise<void> {
+      return new Promise((resolve, reject) => {
         gate.hold = true;
-        gate.arrived = resolve;
+        const timer = setTimeout(() => {
+          gate.hold = false;
+          gate.arrived = null;
+          reject(
+            new Error(
+              `Timed out after ${timeoutMs.toString()} ms waiting for /scene-store/frames/rebuild to reach the hold gate.`,
+            ),
+          );
+        }, timeoutMs);
+        gate.arrived = () => {
+          clearTimeout(timer);
+          resolve();
+        };
       });
     },
     releaseHeld(): void {
       const fn = gate.release;
       gate.release = null;
       fn?.();
+    },
+  };
+}
+
+async function installRouteQueueGate(
+  page: Page,
+  urlPattern: string,
+  options: { readonly method?: string; readonly label: string },
+) {
+  const heldReleases: (() => void)[] = [];
+  const arrivalWaiters: (() => void)[] = [];
+  let active = true;
+
+  await page.route(urlPattern, async (route) => {
+    if (
+      !active ||
+      (options.method !== undefined &&
+        route.request().method() !== options.method)
+    ) {
+      await route.continue();
+      return;
+    }
+    const response = await route.fetch();
+    const body = await response.body();
+    const status = response.status();
+    const headers = response.headers();
+    await new Promise<void>((resolve) => {
+      heldReleases.push(resolve);
+      arrivalWaiters.shift()?.();
+    });
+    await route.fulfill({ status, headers, body });
+  });
+
+  return {
+    setActive(next: boolean): void {
+      active = next;
+    },
+    clear(): void {
+      heldReleases.length = 0;
+    },
+    release(index = 0): void {
+      heldReleases[index]?.();
+    },
+    waitForHeld(target: number, timeoutMs = 15_000): Promise<void> {
+      if (heldReleases.length >= target) return Promise.resolve();
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          reject(
+            new Error(
+              `Timed out after ${timeoutMs.toString()} ms waiting for ${target.toString()} held ${options.label} request(s); only ${heldReleases.length.toString()} arrived.`,
+            ),
+          );
+        }, timeoutMs);
+        const check = () => {
+          if (heldReleases.length >= target) {
+            clearTimeout(timer);
+            resolve();
+          } else {
+            arrivalWaiters.push(check);
+          }
+        };
+        arrivalWaiters.push(check);
+      });
     },
   };
 }
@@ -695,7 +770,7 @@ test.describe("Slice 11: Frames panel, sliders, phone memory, and Used by", () =
     }
   });
 
-  test("Rule 3 (Faults 4 & 5): overlapping clips Undo newest pending, Speed key uses displayed count, and Speed drag defers finished sheet", async ({
+  test("Rule 3 (Fault 4): Undo while a second clip is pending cancels only the newest pending rebuild", async ({
     page,
   }) => {
     const studio = await startSlice11Studio({
@@ -704,7 +779,6 @@ test.describe("Slice 11: Frames panel, sliders, phone memory, and Used by", () =
       seedFrames: [
         { id: "clip-a", name: "alpha", kind: "turn" },
         { id: "clip-b", name: "beta", kind: "burst" },
-        { id: "clip-c", name: "gamma", kind: "turn", size: 48 },
       ],
     });
     const guard = attachConsoleGuard(page);
@@ -713,51 +787,27 @@ test.describe("Slice 11: Frames panel, sliders, phone memory, and Used by", () =
       await page.goto(studio.url);
       await openScenePanel(page);
 
-      // Install a queue of independent hold gates for rebuild responses.
-      const heldReleases: (() => void)[] = [];
-      let holdAll = false;
-      const arrivalWaiters: (() => void)[] = [];
-      await page.route("**/scene-store/frames/rebuild", async (route) => {
-        if (!holdAll) {
-          await route.continue();
-          return;
-        }
-        const response = await route.fetch();
-        const body = await response.body();
-        const status = response.status();
-        const headers = response.headers();
-        await new Promise<void>((resolve) => {
-          heldReleases.push(resolve);
-          const next = arrivalWaiters.shift();
-          next?.();
-        });
-        await route.fulfill({ status, headers, body });
-      });
-      const waitForHeldCount = async (target: number) => {
-        while (heldReleases.length < target) {
-          await new Promise<void>((resolve) => {
-            arrivalWaiters.push(resolve);
-          });
-        }
-      };
+      const gate = await installRouteQueueGate(
+        page,
+        "**/scene-store/frames/rebuild",
+        { label: "rebuild" },
+      );
 
-      // Part 1 (Fault 4): alpha 8->7 pending, beta 8->7 pending; release alpha, Undo cancels beta (keeps alpha=7, Redo disabled!).
-      holdAll = true;
+      // alpha 8->7 pending, beta 6->5 pending; release alpha first.
       await page.locator(".crow .clip", { hasText: "alpha" }).click();
       await expect(page.locator(".frames-panel")).toBeVisible();
       await page.locator("#s-count").focus();
       await page.keyboard.press("ArrowLeft");
-      await waitForHeldCount(1);
+      await gate.waitForHeld(1);
 
       await page.getByRole("button", { name: "Back", exact: true }).click();
       await page.locator(".crow .clip", { hasText: "beta" }).click();
       await expect(page.locator(".frames-panel")).toBeVisible();
       await page.locator("#s-count").focus();
       await page.keyboard.press("ArrowLeft");
-      await waitForHeldCount(2);
+      await gate.waitForHeld(2);
 
-      // Release alpha (index 0) first.
-      heldReleases[0]?.();
+      gate.release(0);
       await expect
         .poll(async () => {
           const s = await fetchSceneStore(page);
@@ -765,7 +815,7 @@ test.describe("Slice 11: Frames panel, sliders, phone memory, and Used by", () =
         })
         .toBe(7);
 
-      // Undo while beta is still pending -> cancels beta (back to 6), keeps alpha at 7, no Redo!
+      // Undo while beta is still pending -> cancels beta (back to 6), keeps alpha at 7, Redo disabled!
       await page.getByRole("button", { name: "Undo", exact: true }).click();
       await expect(page.locator("#o-count")).toHaveText("6");
       await expect(
@@ -773,7 +823,11 @@ test.describe("Slice 11: Frames panel, sliders, phone memory, and Used by", () =
       ).toBeDisabled();
 
       // Release beta -> dropped!
-      heldReleases[1]?.();
+      const droppedResp = page.waitForResponse((res) =>
+        res.url().includes("/scene-store/frames/rebuild"),
+      );
+      gate.release(1);
+      await droppedResp;
       await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
       const afterF4 = await fetchSceneStore(page);
       expect(afterF4.motion?.clips.find((c) => c.id === "clip-a")?.count).toBe(
@@ -783,14 +837,38 @@ test.describe("Slice 11: Frames panel, sliders, phone memory, and Used by", () =
         6,
       );
 
-      // Part 2 (Fault 5a): on gamma (count 8, 16/s, 500 ms), hold rebuild for 7 -> panel shows 14/s -> press Right on Speed -> becomes 15/s (not 13/s)!
-      await page.getByRole("button", { name: "Back", exact: true }).click();
+      gate.setActive(false);
+      guard.assertClean();
+    } finally {
+      await studio.close();
+    }
+  });
+
+  test("Rule 3 (Fault 5a): Speed key during a pending Pictures rebuild steps from the displayed count", async ({
+    page,
+  }) => {
+    const studio = await startSlice11Studio({
+      game: "sample",
+      withPictureMaker: false,
+      seedFrames: [{ id: "clip-c", name: "gamma", kind: "turn", size: 48 }],
+    });
+    const guard = attachConsoleGuard(page);
+    try {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto(studio.url);
+      await openScenePanel(page);
+
+      const gate = await installRouteQueueGate(
+        page,
+        "**/scene-store/frames/rebuild",
+        { label: "rebuild" },
+      );
+
       await page.locator(".crow .clip", { hasText: "gamma" }).click();
       await expect(page.locator(".frames-panel")).toBeVisible();
-      heldReleases.length = 0;
       await page.locator("#s-count").focus();
       await page.keyboard.press("ArrowLeft");
-      await waitForHeldCount(1);
+      await gate.waitForHeld(1);
       await expect(page.locator("#o-count")).toHaveText("7");
       await expect(page.locator("#o-fps")).toHaveText("14 a second");
 
@@ -798,7 +876,7 @@ test.describe("Slice 11: Frames panel, sliders, phone memory, and Used by", () =
       await page.keyboard.press("ArrowRight");
       await expect(page.locator("#o-fps")).toHaveText("15 a second");
 
-      heldReleases[0]?.();
+      gate.release(0);
       await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
       await expect(page.locator("#o-count")).toHaveText("7");
       await expect(page.locator("#o-fps")).toHaveText("15 a second");
@@ -807,12 +885,39 @@ test.describe("Slice 11: Frames panel, sliders, phone memory, and Used by", () =
       expect(gamma5a?.count).toBe(7);
       expect(gamma5a?.length).toBe(467);
 
-      // Part 3 (Fault 5b): hold rebuild for 6, start dragging Speed up while 6 is pending, release rebuild MID-DRAG -> drag is never cancelled/reset, lift mouse -> both count=6 and dragged speed survive in issue order!
-      heldReleases.length = 0;
+      gate.setActive(false);
+      guard.assertClean();
+    } finally {
+      await studio.close();
+    }
+  });
+
+  test("Rule 3 (Fault 5b): Speed drag defers a finished rebuild until release, then Undo reverses drag then count", async ({
+    page,
+  }) => {
+    const studio = await startSlice11Studio({
+      game: "sample",
+      withPictureMaker: false,
+      seedFrames: [{ id: "clip-c", name: "gamma", kind: "turn", size: 48 }],
+    });
+    const guard = attachConsoleGuard(page);
+    try {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto(studio.url);
+      await openScenePanel(page);
+
+      const gate = await installRouteQueueGate(
+        page,
+        "**/scene-store/frames/rebuild",
+        { label: "rebuild" },
+      );
+
+      await page.locator(".crow .clip", { hasText: "gamma" }).click();
+      await expect(page.locator(".frames-panel")).toBeVisible();
       await page.locator("#s-count").focus();
       await page.keyboard.press("ArrowLeft");
-      await waitForHeldCount(1);
-      await expect(page.locator("#o-count")).toHaveText("6");
+      await gate.waitForHeld(1);
+      await expect(page.locator("#o-count")).toHaveText("7");
 
       const fpsSlider = page.locator("#s-fps");
       const fpsBox = await fpsSlider.boundingBox();
@@ -831,40 +936,51 @@ test.describe("Slice 11: Frames panel, sliders, phone memory, and Used by", () =
       const draggedFps = Number(draggedText?.split(" ")[0]);
       expect(draggedFps).toBeGreaterThanOrEqual(20);
 
-      // Release rebuild while pointer is STILL DOWN -> drag must stay untouched!
-      heldReleases[0]?.();
-      await page.waitForTimeout(150);
+      // Release rebuild while pointer is STILL DOWN and wait for the released response -> drag must stay untouched!
+      const releasedResp = page.waitForResponse((res) =>
+        res.url().includes("/scene-store/frames/rebuild"),
+      );
+      gate.release(0);
+      await releasedResp;
+      await page.evaluate(
+        () =>
+          new Promise<void>((resolve) => {
+            requestAnimationFrame(() => {
+              resolve();
+            });
+          }),
+      );
       expect((await page.locator("#o-fps").textContent())?.trim()).toBe(
         draggedText,
       );
 
-      // Lift mouse -> both count 6 and dragged speed apply & save!
+      // Lift mouse -> both count 7 and dragged speed apply & save!
       await page.mouse.up();
       await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
-      await expect(page.locator("#o-count")).toHaveText("6");
+      await expect(page.locator("#o-count")).toHaveText("7");
       await expect(page.locator("#o-fps")).toHaveText(draggedText ?? "");
       await expect
         .poll(async () => {
           const s = await fetchSceneStore(page);
           return s.motion?.clips.find((c) => c.id === "clip-c")?.count;
         })
-        .toBe(6);
+        .toBe(7);
 
-      // Undo once -> reverses Speed drag only (keeps count 6, length 467)!
+      // Undo once -> reverses Speed drag only (keeps count 7, length 500)!
       await page.getByRole("button", { name: "Undo", exact: true }).click();
-      await expect(page.locator("#o-count")).toHaveText("6");
+      await expect(page.locator("#o-count")).toHaveText("7");
       await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
       const afterUndoSpeed = await fetchSceneStore(page);
       expect(
         afterUndoSpeed.motion?.clips.find((c) => c.id === "clip-c")?.length,
-      ).toBe(467);
+      ).toBe(500);
 
-      // Undo again -> reverses count 6 (restores count 7)!
+      // Undo again -> reverses count 7 (restores count 8)!
       await page.getByRole("button", { name: "Undo", exact: true }).click();
-      await expect(page.locator("#o-count")).toHaveText("7");
+      await expect(page.locator("#o-count")).toHaveText("8");
       await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
 
-      holdAll = false;
+      gate.setActive(false);
       guard.assertClean();
     } finally {
       await studio.close();
@@ -1067,10 +1183,10 @@ test.describe("Slice 11: Frames panel, sliders, phone memory, and Used by", () =
     }
   });
 
-  test("11d Repair 2: two clips sharing one sheet replace each other's pending rebuild in both completion orders (Undo -> 8, Redo -> 4)", async ({
-    page,
-  }) => {
-    for (const order of ["A-then-B", "B-then-A"] as const) {
+  for (const order of ["A-then-B", "B-then-A"] as const) {
+    test(`11d Repair 2 (${order}): two clips sharing one sheet replace each other's pending rebuild (Undo -> 8, Redo -> 4)`, async ({
+      page,
+    }) => {
       const studio = await startSlice11Studio({
         game: "sample",
         withPictureMaker: false,
@@ -1086,26 +1202,11 @@ test.describe("Slice 11: Frames panel, sliders, phone memory, and Used by", () =
         await page.goto(studio.url);
         await openScenePanel(page);
 
-        const heldReleases: (() => void)[] = [];
-        const arrivalWaiters: (() => void)[] = [];
-        await page.route("**/scene-store/frames/rebuild", async (route) => {
-          const response = await route.fetch();
-          const body = await response.body();
-          const status = response.status();
-          const headers = response.headers();
-          await new Promise<void>((resolve) => {
-            heldReleases.push(resolve);
-            arrivalWaiters.shift()?.();
-          });
-          await route.fulfill({ status, headers, body });
-        });
-        const waitForHeld = async (target: number) => {
-          while (heldReleases.length < target) {
-            await new Promise<void>((resolve) => {
-              arrivalWaiters.push(resolve);
-            });
-          }
-        };
+        const gate = await installRouteQueueGate(
+          page,
+          "**/scene-store/frames/rebuild",
+          { label: "rebuild" },
+        );
 
         const readCounts = async () => {
           const s = await fetchSceneStore(page);
@@ -1120,7 +1221,7 @@ test.describe("Slice 11: Frames panel, sliders, phone memory, and Used by", () =
         await expect(page.locator(".frames-panel")).toBeVisible();
         await page.locator("#s-count").focus();
         await page.keyboard.press("ArrowLeft");
-        await waitForHeld(1);
+        await gate.waitForHeld(1);
 
         // Back -> open Clip B (same sheet -> immediately shows pending 7!) -> Home requests 4 (held, replaces 7!).
         await page.getByRole("button", { name: "Back", exact: true }).click();
@@ -1128,18 +1229,25 @@ test.describe("Slice 11: Frames panel, sliders, phone memory, and Used by", () =
         await expect(page.locator("#o-count")).toHaveText("7");
         await page.locator("#s-count").focus();
         await page.keyboard.press("Home");
-        await waitForHeld(2);
+        await gate.waitForHeld(2);
         await expect(page.locator("#o-count")).toHaveText("4");
 
         if (order === "A-then-B") {
-          heldReleases[0]?.();
-          await page.waitForTimeout(100);
+          const staleResp = page.waitForResponse((res) =>
+            res.url().includes("/scene-store/frames/rebuild"),
+          );
+          gate.release(0);
+          await staleResp;
           expect(await readCounts(), order).toEqual([8, 8]);
-          heldReleases[1]?.();
+          gate.release(1);
         } else {
-          heldReleases[1]?.();
+          gate.release(1);
           await expect.poll(readCounts).toEqual([4, 4]);
-          heldReleases[0]?.();
+          const staleResp = page.waitForResponse((res) =>
+            res.url().includes("/scene-store/frames/rebuild"),
+          );
+          gate.release(0);
+          await staleResp;
         }
 
         await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
@@ -1166,10 +1274,184 @@ test.describe("Slice 11: Frames panel, sliders, phone memory, and Used by", () =
         await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
         await expect.poll(readCounts).toEqual([4, 4]);
 
+        gate.setActive(false);
         guard.assertClean();
       } finally {
         await studio.close();
       }
-    }
-  });
+    });
+  }
+
+  for (const mode of ["single-panel", "shared-sheet"] as const) {
+    test(`11d review (${mode}): 8 -> 7 -> Undo -> 9 (save gated) -> back to 8 keeps sheet 7 for Redo, then deletes 7 after a new edit`, async ({
+      page,
+    }) => {
+      const studio = await startSlice11Studio({
+        game: "sample",
+        withPictureMaker: false,
+        seedFrames:
+          mode === "single-panel"
+            ? [{ id: "rev-a", name: "coin A", kind: "turn" }]
+            : [
+                { id: "rev-a", name: "coin A", kind: "turn" },
+                { id: "rev-b", name: "coin B", kind: "turn" },
+              ],
+      });
+      const guard = attachConsoleGuard(page);
+      try {
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await page.goto(studio.url);
+        await openScenePanel(page);
+
+        const picturesGate = await installRouteQueueGate(
+          page,
+          "**/scene-store/pictures",
+          { method: "POST", label: "POST /scene-store/pictures" },
+        );
+        picturesGate.setActive(false);
+
+        // 1. Change 8 -> 7 on coin A and wait for Saved.
+        await page.locator(".crow .clip", { hasText: "coin A" }).click();
+        await expect(page.locator(".frames-panel")).toBeVisible();
+        const store8 = await fetchSceneStore(page);
+        const sheet8Id =
+          store8.motion?.clips.find((c) => c.id === "rev-a")?.sheet ?? "";
+        const sourceFile = store8.framesRecords?.[sheet8Id]?.source.file ?? "";
+        expect(sheet8Id).toMatch(/^animatica-/);
+
+        await page.locator("#s-count").focus();
+        await page.keyboard.press("ArrowLeft");
+        await expect(page.locator("#o-count")).toHaveText("7");
+        await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
+        await expect
+          .poll(async () => {
+            const s = await fetchSceneStore(page);
+            return s.motion?.clips.find((c) => c.id === "rev-a")?.count;
+          })
+          .toBe(7);
+        const store7 = await fetchSceneStore(page);
+        const sheet7Id =
+          store7.motion?.clips.find((c) => c.id === "rev-a")?.sheet ?? "";
+        expect(sheet7Id).toMatch(/^animatica-/);
+        expect(sheet7Id).not.toBe(sheet8Id);
+
+        // 2. Undo back to 8; Redo can restore 7.
+        await page
+          .locator(".top-bar")
+          .getByRole("button", { name: "Undo", exact: true })
+          .click();
+        await expect(page.locator("#o-count")).toHaveText("8");
+        await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
+        await expect(
+          page
+            .locator(".top-bar")
+            .getByRole("button", { name: "Redo", exact: true }),
+        ).toBeEnabled();
+
+        // 3. Request 9 (gated on POST /scene-store/pictures), then return to 8 while 9's save is in flight.
+        picturesGate.clear();
+        picturesGate.setActive(true);
+        await page.locator("#s-count").focus();
+        await page.keyboard.press("ArrowRight");
+        await expect(page.locator("#o-count")).toHaveText("9");
+        await picturesGate.waitForHeld(1);
+        picturesGate.setActive(false);
+
+        if (mode === "single-panel") {
+          await page.locator("#s-count").focus();
+          await page.keyboard.press("ArrowLeft");
+        } else {
+          await page.getByRole("button", { name: "Back", exact: true }).click();
+          await page.locator(".crow .clip", { hasText: "coin B" }).click();
+          await expect(page.locator("#o-count")).toHaveText("9");
+          await page.locator("#s-count").focus();
+          await page.keyboard.press("ArrowLeft");
+        }
+        await expect(page.locator("#o-count")).toHaveText("8");
+
+        // Release 9's save response; page reconciles back to 8 and keeps Redo enabled.
+        picturesGate.release(0);
+        await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
+        await expect(
+          page
+            .locator(".top-bar")
+            .getByRole("button", { name: "Redo", exact: true }),
+        ).toBeEnabled();
+
+        // 4. Redo gives 7, saves cleanly, sheet 7 answers HTTP 200, console is empty!
+        await page
+          .locator(".top-bar")
+          .getByRole("button", { name: "Redo", exact: true })
+          .click();
+        await expect(page.locator("#o-count")).toHaveText("7");
+        await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
+        const afterRedo = await fetchSceneStore(page);
+        expect(
+          afterRedo.motion?.clips.find((c) => c.id === "rev-a")?.count,
+          mode,
+        ).toBe(7);
+        if (mode === "shared-sheet") {
+          expect(
+            afterRedo.motion?.clips.find((c) => c.id === "rev-b")?.count,
+            mode,
+          ).toBe(7);
+        }
+        const status7 = await page.evaluate(async (id) => {
+          const res = await fetch(`/scene-store/pictures/${id}`, {
+            cache: "no-store",
+          });
+          return res.status;
+        }, sheet7Id);
+        expect(status7, mode).toBe(200);
+
+        // 5. Undo back to 8 and make a new edit (Speed) that ends the old Redo -> sheet 7 goes away!
+        await page
+          .locator(".top-bar")
+          .getByRole("button", { name: "Undo", exact: true })
+          .click();
+        await expect(page.locator("#o-count")).toHaveText("8");
+        await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
+        await page.locator("#s-fps").focus();
+        await page.keyboard.press("End");
+        await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
+        await expect(
+          page
+            .locator(".top-bar")
+            .getByRole("button", { name: "Redo", exact: true }),
+        ).toBeDisabled();
+
+        guard.assertClean();
+
+        // Check expected 404 via page.request so Chromium does not log an intentional 404 to the page console.
+        const afterRes = await page.request.get(
+          `${studio.url}/scene-store/pictures/${sheet7Id}`,
+        );
+        expect(afterRes.status(), mode).toBe(404);
+        expect(
+          await fileExists(
+            join(studio.gameFolder, "assets", "images", `${sheet7Id}.webp`),
+          ),
+          mode,
+        ).toBe(false);
+        expect(
+          await fileExists(
+            join(studio.gameFolder, "scene", "art", `${sheet7Id}.png`),
+          ),
+          mode,
+        ).toBe(false);
+        expect(
+          await fileExists(
+            join(studio.gameFolder, "scene", "art", `${sheet7Id}.json`),
+          ),
+          mode,
+        ).toBe(false);
+        expect(
+          await fileExists(join(studio.gameFolder, "scene", "art", sourceFile)),
+          mode,
+        ).toBe(true);
+      } finally {
+        await studio.close();
+      }
+    });
+  }
 });

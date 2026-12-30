@@ -1,9 +1,15 @@
 import { expect, test } from "@playwright/test";
+import { z } from "zod";
 import {
   attachConsoleGuard,
   openScenePanel,
   startSlice11Studio,
 } from "./slice11-harness.ts";
+
+const pmStartRespSchema = z.looseObject({
+  ok: z.boolean(),
+  run: z.looseObject({ runId: z.string() }).optional(),
+});
 
 test.describe("Slice 11: New menu and Make Frames flows", () => {
   test("Small pictures entries appear only on The scene; unconfigured picture maker shows away state and keeps clips playable", async ({
@@ -252,69 +258,59 @@ test.describe("Slice 11: New menu and Make Frames flows", () => {
     }
   });
 
-  test("second tab sees busy immediately while first tab is held on a gate", async ({
-    browser,
+  test("second tab sees busy immediately while another tab's run is held on a gate", async ({
+    page,
   }) => {
     const studio = await startSlice11Studio({
       game: "sample",
-      fakeMakerOptions: { delayMs: 5 },
+      fakeMakerOptions: { delayMs: 5, queueDepth: 1 },
     });
-    const ctx1 = await browser.newContext({
-      viewport: { width: 1440, height: 900 },
-    });
-    const ctx2 = await browser.newContext({
-      viewport: { width: 1440, height: 900 },
-    });
+    const guard = attachConsoleGuard(page);
     try {
-      const [page1, page2] = await Promise.all([
-        ctx1.newPage(),
-        ctx2.newPage(),
-      ]);
-      const guard1 = attachConsoleGuard(page1);
-      const guard2 = attachConsoleGuard(page2);
-      await Promise.all([page1.goto(studio.url), page2.goto(studio.url)]);
-      await Promise.all([openScenePanel(page1), openScenePanel(page2)]);
+      // Start another tab's run directly on the server (held in waiting-queue by queueDepth=1).
+      const started = await page.request.post(
+        `${studio.url}/picture-maker/start`,
+        {
+          headers: { origin: studio.url },
+          data: {
+            kind: "burst",
+            clipName: "Honey splash",
+            subject: "Honey splashing out from the middle",
+            style: "Soft painting",
+          },
+        },
+      );
+      expect(started.status()).toBe(200);
+      const startBody = pmStartRespSchema.parse(
+        JSON.parse(await started.text()),
+      );
+      const otherRunId = startBody.run?.runId ?? "";
+      expect(otherRunId.length).toBeGreaterThan(0);
 
-      // Hold the queue after version 1 submits so the run stays active deterministically!
-      studio.fakeMaker?.onGenerationSubmit((n) => {
-        if (n === 1) studio.fakeMaker?.setQueueDepth(1);
-      });
-
-      await page1.getByRole("button", { name: "New", exact: true }).click();
-      await page1
+      // Second tab opens Make Frames while the other tab's run is held -> sees busy immediately!
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto(studio.url);
+      await openScenePanel(page);
+      await page.getByRole("button", { name: "New", exact: true }).click();
+      await page
         .getByRole("dialog", { name: "New clip for the scene" })
         .getByRole("button", { name: /^Burst or splash/ })
         .click();
-      await page1
-        .locator("#g-text")
-        .fill("Honey splashing out from the middle");
-      await page1.getByRole("button", { name: "Soft painting" }).click();
-      await page1.getByRole("button", { name: "Make 4 versions" }).click();
-      await expect(page1.locator("button.cand")).toHaveCount(1, {
-        timeout: 15_000,
-      });
-
-      // Second tab opens Make Frames while tab 1's run is held on the gate -> sees busy deterministically!
-      await page2.getByRole("button", { name: "New", exact: true }).click();
-      await page2
-        .getByRole("dialog", { name: "New clip for the scene" })
-        .getByRole("button", { name: /^Burst or splash/ })
-        .click();
-      await expect(page2.locator(".make-frames-panel")).toContainText(
+      await expect(page.locator(".make-frames-panel")).toContainText(
         "Waiting for its turn",
       );
-      await expect(page2.locator(".make-frames-panel")).toContainText(
+      await expect(page.locator(".make-frames-panel")).toContainText(
         "The picture maker is making something else",
       );
 
-      await page1.getByRole("button", { name: "Stop", exact: true }).click();
+      await page.request.post(`${studio.url}/picture-maker/stop`, {
+        headers: { origin: studio.url },
+        data: { runId: otherRunId },
+      });
       studio.fakeMaker?.setQueueDepth(0);
 
-      guard1.assertClean();
-      guard2.assertClean();
+      guard.assertClean();
     } finally {
-      await ctx1.close();
-      await ctx2.close();
       await studio.close();
     }
   });
