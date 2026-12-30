@@ -2137,3 +2137,101 @@ fn wager_normalized_par_sheet_stats_match_hand_calculated_rationals() {
     assert!(!meta.contains_key("wagerMultiple"));
     assert!(!meta.contains_key("wagerMode"));
 }
+
+#[test]
+fn summarize_distribution_aggregates_duplicate_payouts_across_wagers() {
+    // Duplicate 0 payouts (1/6 + 1/4 = 5/12) and duplicate positive payouts
+    // (2x: 1/6 + 1/12 = 1/4), plus distinct payouts (1x: 1/6, 4x: 1/6),
+    // using denominators 4, 6, and 12 to exercise combine_denominators.
+    // Total mass = 5/12 + 3/12 + 2/12 + 2/12 = 1/1.
+    let weights = [
+        WeightedOutcome {
+            payout: 0,
+            probability: share(1, 6),
+        },
+        WeightedOutcome {
+            payout: 2_000_000,
+            probability: share(1, 6),
+        },
+        WeightedOutcome {
+            payout: 0,
+            probability: share(1, 4),
+        },
+        WeightedOutcome {
+            payout: 1_000_000,
+            probability: share(1, 6),
+        },
+        WeightedOutcome {
+            payout: 2_000_000,
+            probability: share(1, 12),
+        },
+        WeightedOutcome {
+            payout: 4_000_000,
+            probability: share(1, 6),
+        },
+    ];
+    let cap = Some(Amount(4_000_000));
+
+    // 1x base wager (1_000_000):
+    //   E[X] = (0*5 + 1*2 + 2*3 + 4*2) / 12 = 16/12 = 4/3
+    //   E[X^2] = (0*5 + 1*2 + 4*3 + 16*2) / 12 = 46/12 = 23/6
+    //   Var(X) = 23/6 - 16/9 = 37/18
+    let base_summary = summarize_distribution(&weights, cap, true);
+    assert_eq!(base_summary.coverage, share(1, 1));
+    assert_eq!(base_summary.missing, share(0, 1));
+    assert_eq!(base_summary.hit_rate, share(7, 12));
+    assert_eq!(base_summary.rtp, share(4, 3));
+    assert_eq!(base_summary.mean, Some(share(4, 3)));
+    assert_eq!(base_summary.variance, Some(share(37, 18)));
+    let expected_base_sd = (37.0_f64 / 18.0_f64).sqrt();
+    approx_eq(
+        base_summary.standard_deviation.unwrap(),
+        expected_base_sd,
+        1e-12,
+    );
+    approx_eq(
+        base_summary.volatility_index.unwrap(),
+        PAR_VOLATILITY_Z * expected_base_sd,
+        1e-12,
+    );
+    assert_eq!(base_summary.cap_frequency, Some(share(1, 6)));
+    assert_eq!(base_summary.profit_rate, share(5, 12));
+    assert_eq!(base_summary.break_even_rate, share(1, 6));
+    assert_eq!(base_summary.partial_return_rate, share(0, 1));
+    assert_eq!(base_summary.zero_win_rate, share(5, 12));
+    let ledger = base_summary.payout_ledger.as_ref().unwrap();
+    assert_eq!(ledger.len(), 4);
+    assert_eq!(ledger[0].payout, RoundAward(0));
+    assert_eq!(ledger[0].probability, share(5, 12));
+    assert_eq!(ledger[2].payout, RoundAward(2_000_000));
+    assert_eq!(ledger[2].probability, share(1, 4));
+
+    // 2x alternate wager (2_000_000):
+    //   E[Y] = E[X] / 2 = 2/3, Var(Y) = Var(X) / 4 = 37/72
+    //   1x payout (1_000_000) -> partial return (1/6)
+    //   2x payout (2_000_000) -> break-even (1/4)
+    //   4x payout (4_000_000) -> profit (1/6)
+    let double_summary = summarize_distribution_for_wager(&weights, cap, Amount(2_000_000), false);
+    assert_eq!(double_summary.coverage, share(1, 1));
+    assert_eq!(double_summary.missing, share(0, 1));
+    assert_eq!(double_summary.hit_rate, share(7, 12));
+    assert_eq!(double_summary.rtp, share(2, 3));
+    assert_eq!(double_summary.mean, Some(share(2, 3)));
+    assert_eq!(double_summary.variance, Some(share(37, 72)));
+    let expected_double_sd = (37.0_f64 / 72.0_f64).sqrt();
+    approx_eq(
+        double_summary.standard_deviation.unwrap(),
+        expected_double_sd,
+        1e-12,
+    );
+    approx_eq(
+        double_summary.volatility_index.unwrap(),
+        PAR_VOLATILITY_Z * expected_double_sd,
+        1e-12,
+    );
+    assert_eq!(double_summary.cap_frequency, Some(share(1, 6)));
+    assert_eq!(double_summary.profit_rate, share(1, 6));
+    assert_eq!(double_summary.break_even_rate, share(1, 4));
+    assert_eq!(double_summary.partial_return_rate, share(1, 6));
+    assert_eq!(double_summary.zero_win_rate, share(5, 12));
+}

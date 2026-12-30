@@ -1484,3 +1484,84 @@ fn v9_visual_kit_fixture_restores_the_kit_and_rejects_tampering() {
         }),
     );
 }
+
+#[test]
+fn strict_ustar_rejects_non_octal_size_nonzero_metadata_and_nonzero_eof_trailer() {
+    let v2 = fs::read(fixtures_dir().join("run-v2-core.tar")).unwrap();
+    let parts = unpack_tar(&v2);
+
+    // Control repack succeeds, so each rejection below tests one USTAR invariant.
+    let control = pack_tar_with_header_hook(&parts, |_, _| {});
+    read_run_package(control.as_slice(), None).unwrap();
+
+    // 1. GNU base-256 binary size encoding (high bit 0x80) in header[124..136].
+    let gnu_base256_size = pack_tar_with_header_hook(&parts, |idx, raw| {
+        if idx == 0 {
+            let len = parts[0].1.len() as u64;
+            let mut encoded = [0u8; 12];
+            encoded[0] = 0x80;
+            encoded[4..12].copy_from_slice(&len.to_be_bytes());
+            raw[124..136].copy_from_slice(&encoded);
+        }
+    });
+    let err = read_run_package(gnu_base256_size.as_slice(), None).unwrap_err();
+    assert!(
+        err.to_string().contains("expected octal USTAR size"),
+        "GNU base-256 size: {err}"
+    );
+
+    // 2. Space-terminated octal size (header[135] = b' ') instead of NUL terminator.
+    let space_terminated_size = pack_tar_with_header_hook(&parts, |idx, raw| {
+        if idx == 0 {
+            raw[135] = b' ';
+        }
+    });
+    let err = read_run_package(space_terminated_size.as_slice(), None).unwrap_err();
+    assert!(
+        err.to_string().contains("expected octal USTAR size"),
+        "space-terminated size: {err}"
+    );
+
+    // 2b. Non-octal digit ('8') with a valid NUL terminator (isolates octal digit validation).
+    let non_octal_digit_size = pack_tar_with_header_hook(&parts, |idx, raw| {
+        if idx == 0 {
+            assert_eq!(raw[135], 0);
+            raw[124] = b'8';
+        }
+    });
+    let err = read_run_package(non_octal_digit_size.as_slice(), None).unwrap_err();
+    assert!(
+        err.to_string().contains("expected octal USTAR size"),
+        "non-octal digit size: {err}"
+    );
+
+    // 3. Non-zero linkname[157..257] and non-zero pad[500..512] on a regular ('0') entry.
+    for (label, offset, byte) in [("nonzero linkname", 157, b'x'), ("nonzero pad", 500, 0x01)] {
+        let mutated = pack_tar_with_header_hook(&parts, |idx, raw| {
+            if idx == 1 {
+                raw[offset] = byte;
+            }
+        });
+        let err = read_run_package(mutated.as_slice(), None).unwrap_err();
+        assert!(
+            err.to_string().contains("expected regular USTAR file"),
+            "{label}: {err}"
+        );
+    }
+
+    // 4. Non-zero byte inside either 512-byte block of the 1024-byte EOF trailer.
+    for (label, tail_offset) in [
+        ("first EOF trailer block", 2 * TAR_BLOCK),
+        ("second EOF trailer block", TAR_BLOCK),
+    ] {
+        let mut mutated = v2.clone();
+        let at = mutated.len() - tail_offset;
+        assert_eq!(mutated[at], 0);
+        mutated[at] = 0x01;
+        let err = read_run_package(mutated.as_slice(), None).unwrap_err();
+        assert!(
+            err.to_string().contains("nonzero TAR padding or trailer"),
+            "{label}: {err}"
+        );
+    }
+}

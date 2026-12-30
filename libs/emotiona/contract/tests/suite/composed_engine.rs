@@ -2026,3 +2026,96 @@ fn bench_5x3_cascading_free_spins_throughput() {
         "expected >= 100,000 rounds/sec, measured {rps:.0} rounds/sec"
     );
 }
+
+#[test]
+fn fast_cumulative_weighted_table_matches_reference_engine_at_boundaries() {
+    // 8 coin outcomes with weights summing to 4097 (> 4096) and GCD = 1 so WeightedTable uses
+    // Cumulative binary search rather than Direct lookup.
+    let weights: Vec<(u64, u32)> = (0..8)
+        .map(|i| (((i as u64) + 1) * 1_000_000, if i == 7 { 513 } else { 512 }))
+        .collect();
+    let total_weight: u32 = weights.iter().map(|(_, w)| *w).sum();
+    assert_eq!(total_weight, 4097);
+
+    let mut cumulative_boundaries = std::collections::BTreeSet::new();
+    let mut acc = 0_u32;
+    for (_, w) in &weights[..weights.len() - 1] {
+        acc += *w;
+        cumulative_boundaries.insert(acc);
+    }
+
+    let coin_values: Vec<Value> = weights
+        .iter()
+        .map(|(amount, w)| json!([amount.to_string(), w]))
+        .collect();
+
+    let draft = json!({
+        "version": 1,
+        "evaluatorVersion": COMPOSED_VERSION,
+        "streamVersion": 1,
+        "id": "fast-cumulative-boundary-parity",
+        "modeId": "base",
+        "dimensions": { "reels": 5, "rows": 3 },
+        "modes": [{
+            "id": "base",
+            "symbols": ["a"],
+            "strips": [["a"], ["a"], ["a"], ["a"], ["a"]],
+            "lines": [],
+            "awards": [],
+            "winRules": {
+                "between": "sum",
+                "stack": "highest",
+                "wilds": [],
+                "multipliers": [],
+                "rules": [{
+                    "id": "base-scatter",
+                    "kind": "scatter",
+                    "direction": "left-to-right",
+                    "minimum": 15,
+                    "priority": 10,
+                    "exclusive": false,
+                    "overlap": true,
+                    "within": "highest",
+                    "symbols": ["a"],
+                    "awards": [{ "count": 15, "amount": "1000000" }]
+                }]
+            },
+            "gridEffects": {
+                "repeat": "none",
+                "limit": 0,
+                "actions": [{
+                    "id": "coins",
+                    "kind": "collect",
+                    "select": { "kind": "all" },
+                    "values": coin_values
+                }]
+            }
+        }]
+    });
+
+    let snapshot = resolve_lines(&draft.to_string()).unwrap();
+    let cap = Amount(1_000_000_000);
+    let mut hit_exact_boundary = false;
+
+    for s in 0..300_u64 {
+        let seed = seed_from_u64(s);
+        assert_fast_matches_play(&snapshot, seed, cap);
+        if !hit_exact_boundary {
+            let round =
+                play_resolved_round(&snapshot, seed, snapshot.default_rules(Some(cap))).unwrap();
+            for event in round.events() {
+                if let Payload::Drawn { bound, value, .. } = event.payload
+                    && bound == total_weight
+                    && cumulative_boundaries.contains(&value)
+                {
+                    hit_exact_boundary = true;
+                }
+            }
+        }
+    }
+
+    assert!(
+        hit_exact_boundary,
+        "test must exercise at least one exact cumulative boundary ticket"
+    );
+}
