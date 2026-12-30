@@ -99,6 +99,7 @@ const winsSchema = z.strictObject({
     .string()
     .regex(/^#[0-9a-fA-F]{6}$/, "Color must be #rrggbb.")
     .optional(),
+  particle: pngPathSchema.optional(),
 });
 
 export const picturesSchema = z.strictObject({

@@ -807,7 +807,7 @@ it("keeps the earlier background-only scene and assets byte for byte", async () 
     // These trees match Slice 1a's trimmed transparent borders and symbol shadows alongside
     // Slice 6's combined figure canvas and motion document.
     for (const [dir, expected] of Object.entries({
-      scene: "f4a99ee38b2b045108d59c51882c099ce5861f71e317ecf748a9424fe9e4e084",
+      scene: "1c39759f1c540bb99faf954f0877a96d4b93e97457d326e52f980f94b5fa0878",
       assets:
         "6289805eae491f9d909766c945fa059ac23bc05c52654c792d0b6dfa408f28a5",
     })) {

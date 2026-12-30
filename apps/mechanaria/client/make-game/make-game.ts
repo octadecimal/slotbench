@@ -38,7 +38,13 @@ import { checkFrontend } from "../src/check-frontend.ts";
 import { scenesOf } from "../src/game-parts.ts";
 import { readGameImageInfo } from "./budget-images.ts";
 import { checkPicturesFolder } from "./check-pictures.ts";
-import { buildFigureClips, buildFigureRig } from "./figure-motion.ts";
+import {
+  buildFigureClips,
+  buildFigureRig,
+  buildLogoClip,
+  buildLogoRig,
+  buildParticleClips,
+} from "./figure-motion.ts";
 import {
   symbolIds,
   type Box,
@@ -832,7 +838,7 @@ async function writeGame(
     readonly fitted: {
       readonly target: { readonly kind: "element"; readonly id: string };
       readonly variant: string;
-      readonly layout?: "landscape" | "portrait";
+      readonly layout?: "portrait";
     }[];
     readonly landscapeBox: Box;
     readonly portraitBox: Box;
@@ -1359,10 +1365,38 @@ async function writeGame(
   );
   for (const [l, p] of combinedPieces(list, "in front"))
     front.push(await prop("piece-" + (l ?? p)!.id, l, p));
-  if (list.landscape.logo || list.portrait.logo)
-    front.push(
-      await prop("game-logo", list.landscape.logo, list.portrait.logo),
+  let logoInfo:
+    | {
+        readonly main: VariantRef;
+        readonly portrait: VariantRef;
+      }
+    | undefined;
+  if (list.landscape.logo || list.portrait.logo) {
+    const builtLogo = await bind(
+      "game-logo",
+      list.landscape.logo,
+      list.portrait.logo,
     );
+    logoInfo = { main: builtLogo.main, portrait: builtLogo.portrait };
+    const art = "art-game-logo";
+    add(
+      { kind: "artwork", name: "artwork", id: art },
+      placement(),
+      placement(),
+    );
+    add(
+      {
+        kind: "prop",
+        id: "game-logo",
+        name: "game-logo",
+        ...builtLogo.binding,
+        children: [art],
+      },
+      place("landscape", builtLogo.landscapeBox, builtLogo.main),
+      place("portrait", builtLogo.portraitBox, builtLogo.portrait),
+    );
+    front.push("game-logo");
+  }
   if (list.landscape.secondBackground && list.portrait.secondBackground) {
     const main = variants.find(({ id }) => id === "game-background-1")!;
     const portraitBg =
@@ -1513,15 +1547,49 @@ async function writeGame(
     placeSign("landscape"),
     placeSign("portrait"),
   );
-  let motionDoc: MotionDocument | undefined;
-  let motionFile: string | undefined;
-  let animation:
-    | {
-        readonly motion: string;
-        readonly pictures: string[];
-        readonly fitted: NonNullable<FigureInfo["fitted"]>;
-      }
-    | undefined;
+  const particlePath = list.wins?.particle;
+  let particlePictureId: string | undefined;
+  const minCellSide = Math.min(
+    grid.width / 5,
+    grid.height / 3,
+    (grid.width * port.scale) / 5,
+    (grid.height * port.scale) / 3,
+  );
+  const maxParticleSize = Math.max(
+    4,
+    Math.min(20, Math.floor(minCellSide / 3)),
+  );
+  if (particlePath) {
+    const pSrc = await read(particlePath);
+    const pCrop = cropBoxFor([pSrc]);
+    const pOut = fitToBudgetSize(pCrop.width, pCrop.height, [
+      { width: maxParticleSize, height: maxParticleSize },
+    ]);
+    const pv = await picture(particlePath, "win-particle-1", "win-particle", {
+      ...(pCrop.trimmed && { crop: pCrop }),
+      outSize: pOut,
+    });
+    particlePictureId = pv.id;
+  }
+
+  const allRigs: Rig[] = [...(figureInfo?.rigs ?? [])];
+  const allClips: MotionDocument["clips"][number][] = [
+    ...buildParticleClips(
+      maxParticleSize,
+      list.wins?.boxColor ?? winRules.boxColor,
+      particlePictureId,
+    ),
+  ];
+  const allPictures: string[] = [
+    ...(figureInfo?.cheerIds ?? []),
+    ...(particlePictureId ? [particlePictureId] : []),
+  ];
+  const allFitted: {
+    readonly target: { readonly kind: "element"; readonly id: string };
+    readonly variant: string;
+    readonly layout?: "portrait";
+  }[] = [...(figureInfo?.fitted ?? [])];
+
   if (figureInfo) {
     const fig = figureInfo;
     const signLayoutBox = (name: LayoutName): Box => {
@@ -1553,19 +1621,36 @@ async function writeGame(
       layoutRoom("landscape", fig.landscapeBox),
       layoutRoom("portrait", fig.portraitBox),
     );
-    motionDoc = readMotion({
-      schemaVersion: 1,
-      rigs: fig.rigs,
-      clips: buildFigureClips(fig.elementId, fig.outHeight, maxJumpPx),
-    });
-    const checksum = await motionChecksum(motionDoc);
-    motionFile = `scene/motion-${checksum.slice(0, 8)}.json`;
-    animation = {
-      motion: checksum,
-      pictures: fig.cheerIds,
-      fitted: [...fig.fitted],
-    };
+    allClips.push(...buildFigureClips(fig.elementId, fig.outHeight, maxJumpPx));
   }
+  if (logoInfo) {
+    allRigs.push(buildLogoRig("game-logo", logoInfo.main));
+    allFitted.push({
+      target: { kind: "element", id: "game-logo" },
+      variant: logoInfo.main.id,
+    });
+    if (logoInfo.portrait !== logoInfo.main) {
+      allRigs.push(buildLogoRig("game-logo", logoInfo.portrait));
+      allFitted.push({
+        target: { kind: "element", id: "game-logo" },
+        variant: logoInfo.portrait.id,
+        layout: "portrait",
+      });
+    }
+    allClips.push(buildLogoClip("game-logo"));
+  }
+  const motionDoc: MotionDocument = readMotion({
+    schemaVersion: 1,
+    rigs: allRigs,
+    clips: allClips,
+  });
+  const checksum = await motionChecksum(motionDoc);
+  const motionFile = `scene/motion-${checksum.slice(0, 8)}.json`;
+  const animation = {
+    motion: checksum,
+    pictures: allPictures,
+    fitted: allFitted,
+  };
   const scene = BuiltScene.parse({
     projectId: "made-game",
     sceneId,
@@ -1615,14 +1700,22 @@ async function writeGame(
       strength: { value: strength },
     },
   });
-  const stopClip = (element: string, clip: string) => ({
+  const playSceneClip = (clip: string) => ({
+    block: "call",
+    target: "stage",
+    trigger: "playSceneClip",
+    wait: false,
+    with: {
+      scene: { value: sceneId },
+      clip: { value: clip },
+      strength: { value: strength },
+    },
+  });
+  const stopSceneClip = () => ({
     block: "call",
     target: "stage",
     trigger: "stopClip",
-    with: {
-      element: { value: { scene: sceneId, element } },
-      clip: { value: clip },
-    },
+    with: { scene: { value: sceneId } },
   });
   const switchLook = (look?: string, ms?: number, wait = true) => ({
     block: "call",
@@ -1667,63 +1760,98 @@ async function writeGame(
       denominator: "1" + "0".repeat(s.length - dot - 1),
     };
   };
-  const orchestrations = figureInfo
-    ? {
-        figureOnWin: {
-          title: "Jump and cheer on a win",
-          on: { round: "award-applied" },
-          phase: "main",
-          do: whenCelebrates([
-            stopClip(figureInfo.elementId, "way-back"),
-            { block: "set", field: "figure.cheering", to: { value: true } },
-            {
-              block: "if",
-              condition: {
-                left: { from: "settled.winMultiple" },
-                is: "at-least",
-                right: { value: toRatio(bigLimit) },
-              },
-              then: [playClip(figureInfo.elementId, "win-big")],
-              else: [
-                {
-                  block: "if",
-                  condition: {
-                    left: { from: "settled.winMultiple" },
-                    is: "at-least",
-                    right: { value: toRatio(mediumLimit) },
-                  },
-                  then: [playClip(figureInfo.elementId, "win-medium")],
-                  else: [playClip(figureInfo.elementId, "win-small")],
-                },
-              ],
-            },
-          ]),
+  const stopClip = (element: string, clip: string) => ({
+    block: "call",
+    target: "stage",
+    trigger: "stopClip",
+    with: {
+      element: { value: { scene: sceneId, element } },
+      clip: { value: clip },
+    },
+  });
+  const byWinSize = (small: unknown, medium: unknown, big: unknown) => ({
+    block: "if",
+    condition: {
+      left: { from: "settled.winMultiple" },
+      is: "at-least",
+      right: { value: toRatio(bigLimit) },
+    },
+    then: [big],
+    else: [
+      {
+        block: "if",
+        condition: {
+          left: { from: "settled.winMultiple" },
+          is: "at-least",
+          right: { value: toRatio(mediumLimit) },
         },
-        restoreFigure: {
-          title: "Restore the figure after a win",
-          on: { round: "round-completed" },
-          phase: "after",
-          do: [
-            {
-              block: "if",
-              condition: {
-                left: { from: "figure.cheering" },
-                is: "equal",
-                right: { value: true },
-              },
-              then: [
-                {
-                  block: "set",
-                  field: "figure.cheering",
-                  to: { value: false },
-                },
-                playClip(figureInfo.elementId, "way-back"),
-              ],
+        then: [medium],
+        else: [small],
+      },
+    ],
+  });
+  const orchestrations = {
+    particlesOnWin: {
+      title: "Throw particles on a win",
+      on: { round: "win-rules-evaluated" },
+      phase: "main",
+      do: whenCelebrates([
+        stopSceneClip(),
+        byWinSize(
+          playSceneClip("particles-small"),
+          playSceneClip("particles-medium"),
+          playSceneClip("particles-big"),
+        ),
+      ]),
+    },
+    ...(logoInfo && {
+      logoOnWin: {
+        title: "Swell the logo on a win",
+        on: { round: "award-applied" },
+        phase: "main",
+        do: whenCelebrates([playClip("game-logo", "logo-win")]),
+      },
+    }),
+    ...(figureInfo && {
+      figureOnWin: {
+        title: "Jump and cheer on a win",
+        on: { round: "award-applied" },
+        phase: "main",
+        do: whenCelebrates([
+          stopClip(figureInfo.elementId, "way-back"),
+          { block: "set", field: "figure.cheering", to: { value: true } },
+          byWinSize(
+            playClip(figureInfo.elementId, "win-small"),
+            playClip(figureInfo.elementId, "win-medium"),
+            playClip(figureInfo.elementId, "win-big"),
+          ),
+        ]),
+      },
+      restoreFigure: {
+        title: "Restore the figure after a win",
+        on: { round: "round-completed" },
+        phase: "after",
+        do: [
+          {
+            block: "if",
+            condition: {
+              left: { from: "figure.cheering" },
+              is: "equal",
+              right: { value: true },
             },
-          ],
-        },
-      }
-    : {};
+            then: [
+              {
+                block: "set",
+                field: "figure.cheering",
+                to: { value: false },
+              },
+              playClip(figureInfo.elementId, "way-back"),
+            ],
+          },
+        ],
+      },
+    }),
+  };
   const hud = pocketGame.frontend.children.hud;
   const hudReferences = { ...hud.references };
   const labels = Object.fromEntries(

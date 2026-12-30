@@ -179,6 +179,118 @@
         "on": { "round": "round-completed" },
         "nothing": true
       },
+      "particlesOnWin": {
+        "title": "Throw particles on a win",
+        "on": { "round": "win-rules-evaluated" },
+        "phase": "main",
+        "do": [
+          {
+            "block": "if",
+            "condition": {
+              "left": { "from": "settled.celebrates" },
+              "is": "equal",
+              "right": { "value": true }
+            },
+            "then": [
+              {
+                "block": "call",
+                "target": "stage",
+                "trigger": "stopClip",
+                "with": { "scene": { "value": "pocket-table" } }
+              },
+              {
+                "block": "if",
+                "condition": {
+                  "left": { "from": "settled.winMultiple" },
+                  "is": "at-least",
+                  "right": { "value": { "numerator": "8", "denominator": "1" } }
+                },
+                "then": [
+                  {
+                    "block": "call",
+                    "target": "stage",
+                    "trigger": "playSceneClip",
+                    "wait": false,
+                    "with": {
+                      "scene": { "value": "pocket-table" },
+                      "clip": { "value": "particles-big" },
+                      "strength": { "value": 1 }
+                    }
+                  }
+                ],
+                "else": [
+                  {
+                    "block": "if",
+                    "condition": {
+                      "left": { "from": "settled.winMultiple" },
+                      "is": "at-least",
+                      "right": {
+                        "value": { "numerator": "3", "denominator": "1" }
+                      }
+                    },
+                    "then": [
+                      {
+                        "block": "call",
+                        "target": "stage",
+                        "trigger": "playSceneClip",
+                        "wait": false,
+                        "with": {
+                          "scene": { "value": "pocket-table" },
+                          "clip": { "value": "particles-medium" },
+                          "strength": { "value": 1 }
+                        }
+                      }
+                    ],
+                    "else": [
+                      {
+                        "block": "call",
+                        "target": "stage",
+                        "trigger": "playSceneClip",
+                        "wait": false,
+                        "with": {
+                          "scene": { "value": "pocket-table" },
+                          "clip": { "value": "particles-small" },
+                          "strength": { "value": 1 }
+                        }
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "logoOnWin": {
+        "title": "Swell the logo on a win",
+        "on": { "round": "award-applied" },
+        "phase": "main",
+        "do": [
+          {
+            "block": "if",
+            "condition": {
+              "left": { "from": "settled.celebrates" },
+              "is": "equal",
+              "right": { "value": true }
+            },
+            "then": [
+              {
+                "block": "call",
+                "target": "stage",
+                "trigger": "playClip",
+                "wait": false,
+                "with": {
+                  "element": {
+                    "value": { "scene": "pocket-table", "element": "game-logo" }
+                  },
+                  "clip": { "value": "logo-win" },
+                  "strength": { "value": 1 }
+                }
+              }
+            ]
+          }
+        ]
+      },
       "figureOnWin": {
         "title": "Jump and cheer on a win",
         "on": { "round": "award-applied" },

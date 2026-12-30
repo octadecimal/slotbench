@@ -1,4 +1,10 @@
-import type { Movement, Pose, Rig } from "mechanaria-engine-frontend/motion";
+import type {
+  LiveEffect,
+  Movement,
+  Pose,
+  Rig,
+  Sequence,
+} from "mechanaria-engine-frontend/motion";
 import type { Point, VariantRef } from "@slotbench/scene";
 import { winRules } from "./wins.ts";
 
@@ -242,4 +248,148 @@ export function buildFigureClips(
       ],
     },
   ];
+}
+
+/** Builds a centered single-bone rig for the game logo. */
+export function buildLogoRig(elementId: string, variant: VariantRef): Rig {
+  const { width, height } = variant.crop.output;
+  return {
+    target: { kind: "element", id: elementId },
+    variant,
+    bones: [
+      { id: "center", name: "center", joint: { x: width / 2, y: height / 2 } },
+    ],
+    parts: [
+      {
+        id: "body",
+        pictureId: variant.id,
+        region: { x: 0, y: 0, width, height },
+        mesh: {
+          vertices: [
+            [0, 0, [["center", 1]]],
+            [width, 0, [["center", 1]]],
+            [width, height, [["center", 1]]],
+            [0, height, [["center", 1]]],
+          ],
+          indices: [0, 1, 2, 0, 2, 3],
+        },
+      },
+    ],
+  };
+}
+
+/** Builds the `logo-win` clip that swells the logo by 14% and eases back. */
+export function buildLogoClip(elementId: string): Movement {
+  const s = 1 + winRules.logoSwell;
+  return {
+    kind: "movement",
+    id: `${elementId}-win`,
+    name: "logo-win",
+    target: { kind: "element", id: elementId },
+    length: 700,
+    strength: 1,
+    hold: 0,
+    easing: "even",
+    bones: [
+      {
+        boneId: "center",
+        keys: [
+          { at: 0, pose: restPose },
+          { at: 0.4, pose: [0, 0, 0, s, s] },
+          { at: 1, pose: restPose },
+        ],
+      },
+    ],
+  };
+}
+
+/** Builds `particles-small`, `particles-medium`, and `particles-big` scene sequences. */
+export function buildParticleClips(
+  maxParticleSize: number,
+  colorHex: string,
+  particlePictureId?: string,
+): (LiveEffect | Sequence)[] {
+  const color = particlePictureId
+    ? 0xffffff
+    : Number.parseInt(colorHex.slice(1), 16);
+  const sprite: Extract<LiveEffect["recipe"], { kind: "particles" }>["sprite"] =
+    particlePictureId
+      ? { kind: "picture", pictureId: particlePictureId }
+      : { kind: "shape", shape: "circle" };
+  const maxLife = 2200;
+  const clips: (LiveEffect | Sequence)[] = [];
+
+  for (const size of ["small", "medium", "big"] as const) {
+    const total = winRules.particles[size];
+    const backCount = Math.floor(total / 2);
+    const frontCount = total - backCount;
+    const backBurst = winRules.particles.burstMs[size];
+    const frontBurst =
+      size === "big" ? winRules.particles.bigFrontBurstMs : backBurst;
+    const frontDelay = size === "big" ? winRules.particles.bigFrontDelayMs : 0;
+
+    const makeEffect = (
+      id: string,
+      place: LiveEffect["place"],
+      count: number,
+      burstMs: number,
+    ): LiveEffect => ({
+      kind: "effect",
+      id,
+      name: id,
+      place,
+      length: burstMs + maxLife,
+      recipe: {
+        kind: "particles",
+        emission: { kind: "burst", count, duration: burstMs },
+        life: [1400, maxLife],
+        speed: [180, 320],
+        angle: [Math.PI / 2 - 0.12, Math.PI / 2 + 0.12],
+        drag: 0.4,
+        gravity: 160,
+        spin: [-2, 2],
+        edge: "top",
+        sway: [18, 1200],
+        size: [
+          [0, maxParticleSize * 0.7],
+          [0.5, maxParticleSize],
+          [1, maxParticleSize * 0.85],
+        ],
+        opacity: [
+          [0, 0],
+          [0.12, 0.9],
+          [0.8, 0.85],
+          [1, 0],
+        ],
+        color: [[0, color]],
+        sprite,
+      },
+    });
+
+    const backId = `particles-${size}-back`;
+    const frontId = `particles-${size}-front`;
+    const backLen = backBurst + maxLife;
+    const frontLen = frontBurst + maxLife;
+    clips.push(
+      makeEffect(
+        backId,
+        { kind: "element", id: "game-background" },
+        backCount,
+        backBurst,
+      ),
+      makeEffect(frontId, { kind: "screen" }, frontCount, frontBurst),
+      {
+        kind: "sequence",
+        id: `particles-${size}`,
+        name: `particles-${size}`,
+        length: Math.max(backLen, frontDelay + frontLen),
+        blocks: [
+          { id: "back", clipId: backId, start: 0, length: backLen },
+          { id: "front", clipId: frontId, start: frontDelay, length: frontLen },
+        ],
+        markers: [],
+      },
+    );
+  }
+  return clips;
 }

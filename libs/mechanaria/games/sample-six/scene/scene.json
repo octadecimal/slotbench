@@ -1999,12 +1999,16 @@
     }
   ],
   "animation": {
-    "motion": "a4bc582ba037bdfc7fa8ce219837c7bc1e12f2cc7689a1304806a89003dbd273",
+    "motion": "976e08b70d95a97b042c1c131e5b3eff013f605108537a98719e708dc82ae3f4",
     "pictures": ["piece-gardener-cheer-1"],
     "fitted": [
       {
         "target": { "kind": "element", "id": "piece-gardener" },
         "variant": "piece-gardener-1"
+      },
+      {
+        "target": { "kind": "element", "id": "game-logo" },
+        "variant": "game-logo-1"
       }
     ]
   }

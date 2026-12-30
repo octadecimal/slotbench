@@ -8,11 +8,13 @@ import {
   readMotion,
   scenePictures,
   type Clip,
+  type LiveEffect,
   type MotionDocument,
   type MotionProblem,
   type Movement,
   type Pose,
   type Rig,
+  type Sequence,
 } from "@slotbench/motion";
 import type { BuiltScene } from "@slotbench/scene";
 import type {
@@ -30,10 +32,12 @@ export {
   momentAt,
   motionChecksum,
   readMotion,
+  type LiveEffect,
   type MotionDocument,
   type Movement,
   type Pose,
   type Rig,
+  type Sequence,
 };
 
 /** Expected path of a scene's motion file inside a game folder. */

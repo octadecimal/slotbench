@@ -4,7 +4,13 @@ import { readGameFolder } from "mechanaria-game-folder";
 import { describe, expect, it, vi } from "vitest";
 import { scenesOf } from "../src/game-parts.ts";
 import { openHeadlessGame } from "../src/headless-game.ts";
-import { buildFigureClips, buildFigureRig } from "./figure-motion.ts";
+import {
+  buildFigureClips,
+  buildFigureRig,
+  buildLogoClip,
+  buildLogoRig,
+  buildParticleClips,
+} from "./figure-motion.ts";
 import { winRules } from "./wins.ts";
 
 vi.setConfig({ testTimeout: 90_000, hookTimeout: 90_000 });
@@ -160,5 +166,66 @@ describe("figure motion", () => {
     expect(sawSmall).toBe(true);
     engine.stop();
     network.stop();
+  });
+
+  it("builds particle sequences (16, 44, 96) with half behind board, delayed front on big win, and <= 1/3 cell size", () => {
+    const clips = buildParticleClips(20, "#ffc64a");
+    const doc = readMotion({ schemaVersion: 1, rigs: [], clips });
+    const byId = new Map(doc.clips.map((c) => [c.id, c]));
+    for (const [size, total] of [
+      ["small", 16],
+      ["medium", 44],
+      ["big", 96],
+    ] as const) {
+      const seq = byId.get(`particles-${size}`)!;
+      expect(seq.kind).toBe("sequence");
+      if (seq.kind !== "sequence") continue;
+      const back = byId.get(seq.blocks[0]!.clipId)!;
+      const front = byId.get(seq.blocks[1]!.clipId)!;
+      expect(back.kind).toBe("effect");
+      expect(front.kind).toBe("effect");
+      if (back.kind === "effect" && front.kind === "effect") {
+        expect(back.place).toEqual({ kind: "element", id: "game-background" });
+        expect(front.place).toEqual({ kind: "screen" });
+        if (
+          back.recipe.kind === "particles" &&
+          front.recipe.kind === "particles" &&
+          back.recipe.emission.kind === "burst" &&
+          front.recipe.emission.kind === "burst"
+        ) {
+          expect(back.recipe.emission.count + front.recipe.emission.count).toBe(
+            total,
+          );
+          expect(back.recipe.emission.count).toBe(total / 2);
+          expect(back.recipe.edge).toBe("top");
+          expect(front.recipe.edge).toBe("top");
+          expect(back.recipe.sway).toBeDefined();
+          for (const [, s] of back.recipe.size) {
+            expect(s).toBeLessThanOrEqual(20);
+          }
+        }
+      }
+      expect(seq.blocks[1]!.start).toBe(size === "big" ? 1000 : 0);
+    }
+  });
+
+  it("builds a centered logo rig and 14% swell clip", () => {
+    const logoVariant = {
+      id: "game-logo-1",
+      assetId: "game-logo",
+      sourceId: "game-logo-1",
+      crop: {
+        source: { width: 200, height: 60 },
+        region: { x: 0, y: 0, width: 200, height: 60 },
+        output: { width: 200, height: 60 },
+      },
+      pivot: { x: 100, y: 30 },
+    };
+    const rig = buildLogoRig("game-logo", logoVariant);
+    const clip = buildLogoClip("game-logo");
+    const doc = readMotion({ schemaVersion: 1, rigs: [rig], clips: [clip] });
+    const peak = momentAt(doc, clip, clip.length * 0.4)!;
+    const w = peak.parts[0]!.points[1]![0] - peak.parts[0]!.points[0]![0];
+    expect(w / 200).toBeCloseTo(1 + winRules.logoSwell, 4);
   });
 });
