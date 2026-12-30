@@ -21,7 +21,7 @@ Captured from the isolated synthetic preview harness (`apps/scenaria/tests/whole
 
 ## Measuring Page (`?night` at `390×844`) Per-Frame Timings
 
-Measured in [scene-light.spec.ts](../../../../apps/scenaria/tests/browser/scene-light.spec.ts) on the synthetic measurement page (`apps/scenaria/tools/scene-light/index.html?night`, `1152×672` synthetic scene, `390×844` viewport, headless Chromium SwiftShader software WebGL):
+Measured in [scene-light.spec.ts](../../../../../apps/scenaria/tests/browser/scene-light.spec.ts) on the synthetic measurement page (`apps/scenaria/tools/scene-light/index.html?night`, `1152×672` synthetic scene, `390×844` viewport, headless Chromium SwiftShader software WebGL):
 
 - **Preparation (atlas + mipmap upload):** `278.40 ms`
 - **12-frame batch averages:** `lit 11.76 ms`, `unlit 0.71 ms`, `delta 11.05 ms`
@@ -52,10 +52,10 @@ Per-frame `#last` series after the 12-frame warmup (18 consecutive frame pairs, 
 
 ## 1-Minute Night Slider + Lamp Drag WebGL Memory Check (Soft Shadows Enabled)
 
-Measured in [scene-night.spec.ts](../../../../apps/scenaria/tests/browser/scene-night.spec.ts) (`1440×900`, `Soft shadows from the lamp` enabled before baseline so the grouped `shadowTarget` / `clampedTargets` render targets and `floorFilter` are exercised on every cycle, `176` full slider + lamp drag cycles over 60 seconds):
+Measured in [scene-night.spec.ts](../../../../../apps/scenaria/tests/browser/scene-night.spec.ts) (`1440×900`, `Soft shadows from the lamp` enabled before baseline so the grouped `shadowTarget` / `clampedTargets` render targets and `floorFilter` are exercised on every cycle, `176` full slider + lamp drag cycles over 60 seconds):
 
 - **Before enabling soft shadows:** `created: 24, deleted: 0, live: 24, liveBytes: 1149444, peakBytes: 1149444`
 - **Baseline (soft shadows enabled):** `created: 30, deleted: 2, live: 28, liveBytes: 1877044, peakBytes: 1888500`
 - **After 176 drag cycles (60s):** `created: 5838, deleted: 5810, live: 28, liveBytes: 1877044, peakBytes: 1888500`
 
-**Caveats:** Measured under headless Chromium SwiftShader (software WebGL) by instrumenting `WebGLRenderingContext` / `WebGL2RenderingContext` `createTexture`, `bindTexture`, `texImage2D`, and `deleteTexture`. Live texture count (`28`) and live texture bytes (`1,877,044`) stayed unchanged across all 176 cycles.
+**Caveats:** Measured under headless Chromium SwiftShader (software WebGL) by instrumenting `WebGLRenderingContext` / `WebGL2RenderingContext` `createTexture`, `bindTexture`, `texImage2D`, and `deleteTexture`. Live texture count (`28`) and live texture bytes (`1,877,044`) stayed unchanged across all 176 cycles. (A subsequent standalone `scene-night.spec.ts` run after the final test-only edit recorded `193` cycles with the same `beforeSoft`/`baseline` and `after: created: 6399, deleted: 6371, live: 28, liveBytes: 1877044, peakBytes: 1888500`.)

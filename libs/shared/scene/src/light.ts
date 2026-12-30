@@ -1,7 +1,14 @@
 import { z } from "zod";
 import { type Matrix, type SceneNode, type Sprite } from "./drawing.js";
 import type { Dimensions, Point, Region } from "./geometry.js";
-import type { isLamp, isSun, Layout, Look, Placement, SceneNight } from "./scene.js";
+import type {
+  isLamp,
+  isSun,
+  Layout,
+  Look,
+  Placement,
+  SceneNight,
+} from "./scene.js";
 
 type Lamp = Extract<Parameters<typeof isLamp>[0], { reach: number }>;
 type Sun = Extract<Parameters<typeof isSun>[0], { sun: object }>;
@@ -249,8 +256,18 @@ const nightSheetIdPrefix = ":light:night:";
 const nightSheetCache = new Map<string, Uint8Array>();
 
 function renderNightSheet(spec: NightSheetSpec): Uint8Array {
-  const { layer, columns, rows, width, height, amount, tint, reels, lamp, reelsBox } =
-    spec;
+  const {
+    layer,
+    columns,
+    rows,
+    width,
+    height,
+    amount,
+    tint,
+    reels,
+    lamp,
+    reelsBox,
+  } = spec;
   const nightRgb = rgbChannels(tint);
   const b0 = 1 - amount * (1 - nightRgb[0]);
   const b1 = 1 - amount * (1 - nightRgb[1]);
@@ -334,9 +351,7 @@ function renderNightSheet(spec: NightSheetSpec): Uint8Array {
           const r = y >= lampFloorY ? rBelow : rAbove;
           const d = Math.hypot((x - lampX) * invReach, (y - lampFloorY) / r);
           groundShare =
-            fade((y - lampTop) * invTopBand) *
-            (1 - fade(d / 1.3)) *
-            poolFade;
+            fade((y - lampTop) * invTopBand) * (1 - fade(d / 1.3)) * poolFade;
         }
         const bgShare = groundShare > glowShare ? groundShare : glowShare;
         const pieceMaxShare = pieceShare > bgShare ? pieceShare : bgShare;
@@ -689,8 +704,11 @@ export function drawLight(
                 ty: q.ty - (q.b * scaleX + q.d * scaleY) * pad,
               },
               tint: shadowTint,
-              opacity: isSunCaster || nightLampT ? 1 : 1 - (1 - shadowAlpha) ** mix,
-              ...((isSunCaster || nightLampT) && { blend: "multiply" as const }),
+              opacity:
+                isSunCaster || nightLampT ? 1 : 1 - (1 - shadowAlpha) ** mix,
+              ...((isSunCaster || nightLampT) && {
+                blend: "multiply" as const,
+              }),
               ...(nightLampT && { nightShadow: true as const }),
             });
           }
@@ -716,7 +734,14 @@ export function drawLight(
       lamp: nightLamp,
     });
   }
-  return { ground, nightShadows, nightShadowFloor, halo, nightBack, nightFront };
+  return {
+    ground,
+    nightShadows,
+    nightShadowFloor,
+    halo,
+    nightBack,
+    nightFront,
+  };
 }
 
 function lightPictureId(id: string, step: number, pad: number) {

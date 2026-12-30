@@ -250,8 +250,12 @@ it("validates night, rejects it in frozen schema, and draws front/back multiply 
     ...scene(),
     night: { amount: 1, tint: "#000033", reels: 0.5 },
   });
-  const bgId = zeroTint.hierarchy.elements.find((e) => e.kind === "background")!.id;
-  const reelsId = zeroTint.hierarchy.elements.find((e) => e.kind === "reels")!.id;
+  const bgId = zeroTint.hierarchy.elements.find(
+    (e) => e.kind === "background",
+  )!.id;
+  const reelsId = zeroTint.hierarchy.elements.find(
+    (e) => e.kind === "reels",
+  )!.id;
   const hiddenBg = structuredClone(zeroTint);
   hiddenBg.layouts.landscape.placements[bgId]!.visible = false;
   // Hidden background -> no back sheet, only front sheet.
@@ -264,7 +268,10 @@ it("validates night, rejects it in frozen schema, and draws front/back multiply 
   const hiddenReels = structuredClone(zeroTint);
   hiddenReels.layouts.landscape.placements[reelsId]!.visible = false;
   const frontHiddenReels = drawScene(hiddenReels).sprites.find(
-    (s) => s.kind === "lightEffect" && s.elementId === ":light:night" && s.imageId.includes('"front"'),
+    (s) =>
+      s.kind === "lightEffect" &&
+      s.elementId === ":light:night" &&
+      s.imageId.includes('"front"'),
   )!;
   expect(frontHiddenReels.imageId).not.toContain('"reelsBox"');
 
@@ -282,7 +289,12 @@ it("validates night, rejects it in frozen schema, and draws front/back multiply 
             ? { ...e, lit: { amount: 1 } }
             : e,
         ),
-        { kind: "light", id: "sun", name: "Sun", sun: { direction: 90, rise: 45 } },
+        {
+          kind: "light",
+          id: "sun",
+          name: "Sun",
+          sun: { direction: 90, rise: 45 },
+        },
       ],
     },
     layouts: {
@@ -306,16 +318,23 @@ it("validates night, rejects it in frozen schema, and draws front/back multiply 
   const halfNightDrawn = drawScene(sunAndLamp, 0, {
     night: { amount: 0.5, tint: "#263666", reels: 0.5 },
   });
-  expect(halfNightDrawn.sprites.filter((s) => s.kind === "lightEffect" && s.blend === "multiply").length).toBeGreaterThan(2);
+  expect(
+    halfNightDrawn.sprites.filter(
+      (s) => s.kind === "lightEffect" && s.blend === "multiply",
+    ).length,
+  ).toBeGreaterThan(2);
 
   // Day-to-night sweep with sun alone and sun+lamp: no painted shadow returns, no double full-strength shadow.
   for (let step = 0; step <= 10; step++) {
     const amount = step / 10;
-    const opt = amount === 0 ? false : ({ amount, tint: "#263666", reels: 0.5 } as const);
+    const opt =
+      amount === 0 ? false : ({ amount, tint: "#263666", reels: 0.5 } as const);
     const drawnStep = drawScene(sunAndLamp, 0, { night: opt });
     expect(drawnStep.sprites.some((s) => s.kind === "shadow")).toBe(false);
     // Sun strength * (1 - amount) + lamp shadow scale (amount ** 0.7) <= 1.13 at all steps.
-    expect((1 - amount) + (amount > 0 ? amount ** 0.7 : 0)).toBeLessThanOrEqual(1.131);
+    expect(1 - amount + (amount > 0 ? amount ** 0.7 : 0)).toBeLessThanOrEqual(
+      1.131,
+    );
   }
 
   // Day-to-night overrides on a scene with stored night and no other new parts disable smooth sampling.
@@ -343,7 +362,10 @@ it("validates night, rejects it in frozen schema, and draws front/back multiply 
   };
   const portNight = drawScene(movedReels, 0, { layout: "portrait" });
   const portFront = portNight.sprites.find(
-    (s) => s.kind === "lightEffect" && s.elementId === ":light:night" && s.imageId.includes('"front"'),
+    (s) =>
+      s.kind === "lightEffect" &&
+      s.elementId === ":light:night" &&
+      s.imageId.includes('"front"'),
   )!;
   expect(portFront.imageId).toContain('"tx":-20');
   expect(portFront.imageId).toContain('"a":0.5');
