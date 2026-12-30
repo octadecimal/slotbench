@@ -71,6 +71,8 @@ function applyFocusedEdit() {
 
 export function useFileShortcuts(file: StudioDocument | undefined) {
   useEffect(() => {
+    let saveAgain = false;
+    let wasSaving = file?.read().file === "saving";
     const usesShortcut = (event: KeyboardEvent) =>
       event.ctrlKey !== event.metaKey && !event.altKey;
     const save = (event: KeyboardEvent) => {
@@ -83,7 +85,13 @@ export function useFileShortcuts(file: StudioDocument | undefined) {
       event.preventDefault();
       if (file && !event.repeat && !event.isComposing) {
         applyFocusedEdit();
-        saveFile(file);
+        const state = file.read();
+        if (!state.reloading && state.file === "saving") {
+          saveAgain = true;
+        } else {
+          saveAgain = false;
+          saveFile(file);
+        }
       }
     };
     const undo = (event: KeyboardEvent) => {
@@ -106,15 +114,26 @@ export function useFileShortcuts(file: StudioDocument | undefined) {
       event.returnValue = true;
     };
     const updateWarning = () => {
-      if (file?.read().file === "saved")
+      if (!file) return;
+      const state = file.read();
+      if (state.file === "saved")
         window.removeEventListener("beforeunload", warn);
       else window.addEventListener("beforeunload", warn);
+      if (wasSaving && state.file !== "saving") {
+        const followUp = saveAgain;
+        saveAgain = false;
+        if (followUp && !state.reloading && state.file === "unsaved") {
+          void file.save();
+        }
+      }
+      wasSaving = state.file === "saving";
     };
     if (file) updateWarning();
     const unsubscribe = file?.subscribe(updateWarning);
     window.addEventListener("keydown", save, true);
     window.addEventListener("keydown", undo);
     return () => {
+      saveAgain = false;
       unsubscribe?.();
       window.removeEventListener("beforeunload", warn);
       window.removeEventListener("keydown", undo);
