@@ -135,10 +135,7 @@ type Started = {
 type Follower = {
   container: Container;
   originalLocal: Matrix;
-  origPos: { x: number; y: number };
-  origScale: { x: number; y: number };
-  origRotation: number;
-  origSkew: { x: number; y: number };
+  orig: readonly [number, number, number, number, number, number, number];
   active: boolean;
 };
 type RigView = {
@@ -158,7 +155,8 @@ type RigView = {
 };
 type Effect = NonNullable<ReturnType<typeof leafAt>>;
 
-function commonAncestor(a: Container, b: Container): Container | null {
+function commonAncestor(a: Container, b: Container | null): Container | null {
+  if (!b) return null;
   const ancestors = new Set<Container>();
   for (let cur: Container | null = a; cur; cur = cur.parent) {
     ancestors.add(cur);
@@ -227,7 +225,7 @@ export function playMotion(
     const addId = (id: string | undefined, radius: number) => {
       if (id) add(scene.pictures.get(id), radius);
     };
-    const { hierarchy, layouts, looks, symbols } = scene.layout;
+    const { hierarchy, layouts, looks = [], symbols = [] } = scene.layout;
     const visit = (c: Clip | undefined, place?: Place) => {
       if (!c) return;
       if (out) {
@@ -256,13 +254,13 @@ export function playMotion(
         const el = hierarchy.elements.find((e) => e.id === p.id);
         if (el && "variantId" in el) addId(el.variantId, r);
         addId(layouts.portrait?.pictures?.[p.id], r);
-        for (const l of looks ?? []) {
+        for (const l of looks) {
           addId(l.pictures?.[p.id], r);
           addId(l.portraitPictures?.[p.id], r);
         }
       } else {
-        for (const s of symbols ?? []) addId(s.variantId, r);
-        for (const l of looks ?? [])
+        for (const s of symbols) addId(s.variantId, r);
+        for (const l of looks)
           for (const s of l.symbols ?? []) addId(s.variantId, r);
       }
     };
@@ -311,10 +309,15 @@ export function playMotion(
       result.push({
         container,
         originalLocal: container.localTransform.clone(),
-        origPos: { x: container.position.x, y: container.position.y },
-        origScale: { x: container.scale.x, y: container.scale.y },
-        origRotation: container.rotation,
-        origSkew: { x: container.skew.x, y: container.skew.y },
+        orig: [
+          container.position.x,
+          container.position.y,
+          container.scale.x,
+          container.scale.y,
+          container.rotation,
+          container.skew.x,
+          container.skew.y,
+        ],
         active: false,
       });
     }
@@ -407,11 +410,11 @@ export function playMotion(
   }
 
   function restoreFollower(follower: Follower) {
-    const { container, origPos, origScale, origSkew } = follower;
-    container.position.set(origPos.x, origPos.y);
-    container.scale.set(origScale.x, origScale.y);
-    container.rotation = follower.origRotation;
-    container.skew.set(origSkew.x, origSkew.y);
+    const { container, orig } = follower;
+    container.position.set(orig[0], orig[1]);
+    container.scale.set(orig[2], orig[3]);
+    container.rotation = orig[4];
+    container.skew.set(orig[5], orig[6]);
     follower.active = false;
   }
 
@@ -427,9 +430,7 @@ export function playMotion(
     const moveWhole = moment !== undefined && !isIdentity(moment.whole);
     for (const follower of view.followers) {
       if (moveWhole) {
-        const anc = follower.container.parent
-          ? commonAncestor(view.parent, follower.container.parent)
-          : null;
+        const anc = commonAncestor(view.parent, follower.container.parent);
         const cMat = matrixToAncestor(view.parent, anc).append(
           view.artTransform,
         );
@@ -549,32 +550,28 @@ export function playMotion(
     for (const [id, play] of plays) {
       const { clip, start, position, end } = play;
       if (clip.kind === "movement" || start > time || time >= end) continue;
+      const pushEffect = (
+        leaf: Exclude<Clip, { kind: "sequence" | "movement" }>,
+        startAt: number,
+        place: Place,
+        key: string,
+      ) => {
+        const moment = leafAt(leaf, time - startAt, place, play);
+        if (moment) effects.push({ play, key, moment, order: [startAt, id] });
+      };
       if (clip.kind === "sequence") {
-        const blocks = sequenceEntries(clips, clip, start, position) ?? [];
-        for (const block of blocks) {
+        for (const block of sequenceEntries(clips, clip, start, position) ??
+          []) {
           if (
-            block.clip.kind === "movement" ||
-            time < block.start ||
-            time >= block.end
-          )
-            continue;
-          const moment = leafAt(
-            block.clip,
-            time - block.start,
-            block.place,
-            play,
-          );
-          if (moment)
-            effects.push({
-              play,
-              key: block.id,
-              moment,
-              order: [block.start, id],
-            });
+            block.clip.kind !== "movement" &&
+            time >= block.start &&
+            time < block.end
+          ) {
+            pushEffect(block.clip, block.start, block.place, block.id);
+          }
         }
       } else {
-        const moment = leafAt(clip, time - start, clip.place, play);
-        if (moment) effects.push({ play, key: "", moment, order: [start, id] });
+        pushEffect(clip, start, clip.place, "");
       }
     }
     const compare = (a: [number, number], b: [number, number]) =>

@@ -66,41 +66,35 @@ function particlesAt(
   strength: number,
 ): Particle[] {
   const { emission, life, speed, spin, angle, drag, gravity, sprite } = recipe;
-  const rate = emission.kind === "stream" ? emission.rate : 0;
-  const end =
-    emission.kind === "stream"
-      ? Math.min(time, emission.duration ?? time)
-      : time;
-  const last =
-    emission.kind === "burst"
-      ? emission.count - 1
-      : Math.floor((end * rate) / 1000) + 1;
+  const stream = emission.kind === "stream";
+  const rate = stream ? emission.rate : 0;
+  const end = stream ? Math.min(time, emission.duration ?? time) : time;
+  const last = stream
+    ? Math.floor((end * rate) / 1000) + 1
+    : emission.count - 1;
   if (!Number.isSafeInteger(last))
     throw new RangeError("Particle index exceeds safe integer precision");
-  const first =
-    emission.kind === "burst"
-      ? 0
-      : Math.max(0, Math.floor(((time - life[1]) * rate) / 1000) - 1);
+  const first = stream
+    ? Math.max(0, Math.floor(((time - life[1]) * rate) / 1000) - 1)
+    : 0;
   const [width, height] = recipe.spread ?? [0, 0];
   const result: Particle[] = [];
   for (let id = first; id <= last; id += 1) {
-    const birth =
-      emission.kind === "burst"
-        ? random(seed, id, 0) * (emission.duration ?? 0)
-        : (id * 1000) / emission.rate;
+    const birth = stream
+      ? (id * 1000) / emission.rate
+      : random(seed, id, 0) * (emission.duration ?? 0);
     if (birth > time) {
-      if (emission.kind === "stream") break;
+      if (stream) break;
       continue;
     }
-    if (emission.kind === "stream" && birth >= (emission.duration ?? Infinity))
-      break;
+    if (stream && birth >= (emission.duration ?? Infinity)) break;
     const age = time - birth;
     const between = ([a, b]: [number, number], channel: number) =>
       mix(a, b, random(seed, id, channel));
     const lifetime = between(life, 1);
     // At the cap an old particle can expire at exactly the next birth.
     const expired =
-      emission.kind === "stream" && id > 0
+      stream && id > 0
         ? time >= (id * 1000 + lifetime * rate) / rate
         : age >= lifetime;
     if (age > 0 && expired) continue;
