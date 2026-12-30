@@ -559,18 +559,30 @@ function RunEvidence({
   const [flow, setFlow] = useState<ExportFlow>("idle");
   const [verified, setVerified] = useState(false);
   const pending = flow === "saving" || flow === "checking";
-  const request = useRef<AbortController | null>(null);
+  const request = useRef<{
+    controller: AbortController;
+    visualKit: boolean;
+  } | null>(null);
   useLayoutEffect(
     () => () => {
       const cancelled = request.current;
       if (!cancelled) return;
       // Activity hides this view and preserves its state during Playtest.
       request.current = null;
-      cancelled.abort();
+      cancelled.controller.abort();
       setFlow("idle");
     },
     [],
   );
+  useLayoutEffect(() => {
+    if (review.visualKitAvailable) return;
+    const cancelled = request.current;
+    if (!cancelled?.visualKit) return;
+    request.current = null;
+    cancelled.controller.abort();
+    setVerified(false);
+    setFlow("idle");
+  }, [review.visualKitAvailable]);
 
   const selectedRound = review.rounds.find(
     (item) => item.ordinal === selectedOrdinal,
@@ -601,6 +613,19 @@ function RunEvidence({
 
   // Once the draft is saved, by any route, a failed save is over.
   if (flow === "save-failed" && !draftSave) setFlow("idle");
+
+  // A visual kit choice does not survive a recheck that says it is unavailable.
+  if (options.visualKit && !review.visualKitAvailable) {
+    setOptions((current) =>
+      current.visualKit ? { ...current, visualKit: false } : current,
+    );
+    setVerified(false);
+    if (!pending) setFlow("idle");
+  }
+  const effectiveOptions: Supplements =
+    options.visualKit && !review.visualKitAvailable
+      ? { ...options, visualKit: false }
+      : options;
 
   const comparison = useRunComparison(
     value,
@@ -633,7 +658,11 @@ function RunEvidence({
       return;
     // The run, package type and options are the ones chosen at this press.
     const controller = new AbortController();
-    request.current = controller;
+    const activeRequest = {
+      controller,
+      visualKit: effectiveOptions.visualKit,
+    };
+    request.current = activeRequest;
     setVerified(false);
     if (viewSignal.get() === "Package") setInspectorTab("Package");
     // Set once the check starts, so a later edit is not reported as saved.
@@ -662,7 +691,13 @@ function RunEvidence({
       checked = draft.revision.get().value;
       wasClean = !draft.dirty.get();
       setFlow("checking");
-      await downloadPackage(run, owner, kind, options, controller.signal);
+      await downloadPackage(
+        run,
+        owner,
+        kind,
+        effectiveOptions,
+        controller.signal,
+      );
       if (controller.signal.aborted) return;
       setVerified(true);
       setFlow(edited() ? "idle" : "done");
@@ -677,7 +712,7 @@ function RunEvidence({
         invalidate(generationMessage(error));
       else setFlow(edited() ? "idle" : "check-failed");
     } finally {
-      if (request.current === controller) request.current = null;
+      if (request.current === activeRequest) request.current = null;
     }
   };
   // The shell keeps the action it was given, so it reads the latest handler.
@@ -795,7 +830,7 @@ function RunEvidence({
   }
 
   const files =
-    view === "Package" ? packageFiles(run, review, kind, options) : [];
+    view === "Package" ? packageFiles(run, review, kind, effectiveOptions) : [];
   const file = files.find(({ name }) => name === selectedFile) ?? files[0];
   const activeInspectorTab =
     inspectorTab === "Package"
@@ -808,7 +843,7 @@ function RunEvidence({
     <ReadinessPackage
       review={review}
       kind={kind}
-      options={options}
+      options={effectiveOptions}
       pending={pending}
       onKindChange={changeKind}
       onOptionsChange={changeOptions}
@@ -969,7 +1004,7 @@ function RunEvidence({
             <ReadinessPackage
               review={review}
               kind={kind}
-              options={options}
+              options={effectiveOptions}
               pending={pending}
               onKindChange={changeKind}
               onOptionsChange={changeOptions}

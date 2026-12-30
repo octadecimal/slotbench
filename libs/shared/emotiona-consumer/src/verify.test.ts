@@ -6,6 +6,7 @@ import {
   USTAR_BLOCK_SIZE,
   computeCheckpointSha256,
   computeDistributionHash,
+  computeMathHash,
   computePlanHash,
   computeRunHash,
   decodeUtf8Strict,
@@ -466,26 +467,45 @@ describe("Adversarial mutation rejection across v1 and v2-v8", () => {
     expect(rWeight.ok).toBe(false);
     if (!rWeight.ok) expect(rWeight.error.stage).toBe("distributionMath");
 
-    // Tampered fitted weight in v6 preserving bucket sum would still fail unit check
+    // Tampered fitted weight in v6 preserving bucket sum fails the diversity fit unit check
     const badFitWeight = repackWithRecomputedDigests(v6, (_m, parts) => {
-      const rows = parseNdjson(parts[3]!.body);
-      const w0 = rows[0]!["weight"] as {
-        numerator: string;
-        denominator: string;
+      const targets = JSON.parse(decodeUtf8Strict(parts[2]!.body)) as {
+        diversityFits: Record<string, { units: Record<string, number> }>;
       };
-      const modified = makeShare(
-        BigInt(w0.numerator) + 1n,
-        BigInt(w0.denominator),
-      );
-      rows[0]!["weight"] = {
-        numerator: modified.numerator.toString(),
-        denominator: modified.denominator.toString(),
+      const [fitPayout, fitData] = Object.entries(targets.diversityFits)[0]!;
+      const [ordA, ordB] = Object.keys(fitData.units).map(Number);
+      const rows = parseNdjson(parts[3]!.body);
+      const rowA = rows.find(
+        (r) => r["payout"] === fitPayout && r["ordinal"] === ordA,
+      )!;
+      const rowB = rows.find(
+        (r) => r["payout"] === fitPayout && r["ordinal"] === ordB,
+      )!;
+      const wA = rowA["weight"] as { numerator: string; denominator: string };
+      const wB = rowB["weight"] as { numerator: string; denominator: string };
+      const commonDen = BigInt(wA.denominator) * BigInt(wB.denominator) * 2n;
+      const aScaled = BigInt(wA.numerator) * BigInt(wB.denominator) * 2n;
+      const bScaled = BigInt(wB.numerator) * BigInt(wA.denominator) * 2n;
+      const nextA = makeShare(aScaled + 1n, commonDen);
+      const nextB = makeShare(bScaled - 1n, commonDen);
+      rowA["weight"] = {
+        numerator: nextA.numerator.toString(),
+        denominator: nextA.denominator.toString(),
+      };
+      rowB["weight"] = {
+        numerator: nextB.numerator.toString(),
+        denominator: nextB.denominator.toString(),
       };
       parts[3]!.body = encodeNdjson(rows);
     });
     const rFit = verifyArchive(badFitWeight);
     expect(rFit.ok).toBe(false);
-    if (!rFit.ok) expect(rFit.error.stage).toBe("distributionMath");
+    if (!rFit.ok) {
+      expect(rFit.error.stage).toBe("distributionMath");
+      expect(rFit.error.message).toMatch(
+        /pool row differs from diversity fit weights/,
+      );
+    }
 
     // Tampered round total in events.ndjson on v8: first caught by replay-evidence.json eventsSha256...
     const badTotalStaleReplay = repackWithRecomputedDigests(v8, (_m, parts) => {
@@ -1243,6 +1263,120 @@ describe("Adversarial review-finding regression tests", () => {
       expect(rBadMrObserved.error.stage).toBe("distributionMath");
       expect(rBadMrObserved.error.message).toMatch(
         /disagree with observed pool/,
+      );
+    }
+  });
+
+  it("rejects natural-limit archives whose rawMaximum disagrees with creditedMaximum", () => {
+    const v4 = loadRunFixture("run-v4-max-return.tar");
+    const buildNaturalLimit = (rawMaximum: string, creditedMaximum: string) =>
+      repackWithRecomputedDigests(v4, (m, parts) => {
+        const def = JSON.parse(decodeUtf8Strict(parts[1]!.body)) as unknown[];
+        (def[2] as { kind: string }).kind = "natural-limit";
+        const defLine = encodeUtf8(`${JSON.stringify(def)}\n`);
+        parts[1]!.body = defLine;
+        const newMathHash = computeMathHash(
+          defLine.subarray(0, defLine.length - 1),
+        );
+        m["mathHash"] = newMathHash;
+
+        const targets = JSON.parse(decodeUtf8Strict(parts[2]!.body)) as {
+          allocation: {
+            identity: { mathHash: string };
+            exacts: Array<{ payout: string }>;
+            rtp: { numerator: string; denominator: string };
+          };
+          checkpoint: { maximumReturn: Record<string, unknown> };
+        };
+        targets.allocation.identity.mathHash = newMathHash;
+        targets.allocation.exacts[2]!.payout = "5000000";
+        targets.allocation.rtp = { numerator: "7", denominator: "4" };
+        const mrStats = {
+          policy: { version: 1, kind: "natural-limit" },
+          atOrAboveLimit: 4,
+          overLimit: 4,
+          clipped: 0,
+          excluded: 0,
+          rawMaximum,
+          creditedMaximum,
+        };
+        targets.checkpoint.maximumReturn = { ...mrStats };
+        m["maximumReturn"] = { ...mrStats };
+        (m["odds"] as { rtp: { numerator: string; denominator: string } }).rtp =
+          { numerator: "7", denominator: "4" };
+
+        const pool = parseNdjson(parts[3]!.body);
+        for (const row of pool) {
+          if (row["rawAward"] === "5000000") {
+            row["payout"] = "5000000";
+          }
+        }
+        parts[3]!.body = encodeNdjson(pool);
+
+        const rounds = parseNdjson(parts[4]!.body);
+        for (const round of rounds) {
+          round["snapshotId"] = newMathHash;
+          const roundMr = round["maximumReturn"] as {
+            policy: { kind: string };
+            rawAward: string;
+            creditedAward: string;
+          };
+          roundMr.policy.kind = "natural-limit";
+          if (roundMr.rawAward === "5000000") {
+            round["total"] = "5000000";
+            roundMr.creditedAward = "5000000";
+            const evs = round["events"] as Array<{
+              delta: string;
+              runningTotal: string;
+              payload: { kind: string };
+            }>;
+            for (const ev of evs) {
+              if (ev.payload.kind === "award-applied") {
+                ev.delta = "5000000";
+                ev.runningTotal = "5000000";
+              } else if (ev.payload.kind === "round-completed") {
+                ev.runningTotal = "5000000";
+              }
+            }
+          }
+        }
+        parts[4]!.body = encodeNdjson(rounds);
+
+        const mathReportPart = parts.find(
+          (p) => p.path === "math-report.json",
+        )!;
+        const mathReport = JSON.parse(
+          decodeUtf8Strict(mathReportPart.body),
+        ) as {
+          odds: { rtp: { numerator: string; denominator: string } };
+          payoutWeights: Array<
+            [string, { numerator: string; denominator: string }]
+          >;
+        };
+        mathReport.odds.rtp = { numerator: "7", denominator: "4" };
+        mathReport.payoutWeights[2]![0] = "5000000";
+        mathReportPart.body = encodeCanonicalJsonLine(mathReport);
+
+        parts[2]!.body = encodeCanonicalJsonLine(targets as JsonObject);
+        rebuildIdentities(m, parts);
+      });
+
+    // Control: valid natural-limit archive with matching rawMaximum and creditedMaximum passes.
+    const validNatural = verifyArchive(buildNaturalLimit("5000000", "5000000"));
+    expect(
+      validNatural.ok,
+      validNatural.ok ? "" : validNatural.error.message,
+    ).toBe(true);
+
+    // Forged: natural-limit archive claiming rawMaximum > creditedMaximum with clipped = 0, excluded = 0.
+    const forgedNatural = verifyArchive(
+      buildNaturalLimit("6000000", "5000000"),
+    );
+    expect(forgedNatural.ok).toBe(false);
+    if (!forgedNatural.ok) {
+      expect(forgedNatural.error.stage).toBe("distributionMath");
+      expect(forgedNatural.error.message).toMatch(
+        /maximumReturn statistics for natural-limit/,
       );
     }
   });
