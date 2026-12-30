@@ -1074,7 +1074,17 @@ function replaceMovementAt(
   if (!parsed.success) {
     return { ok: false, message: formatZodIssue(parsed.error) };
   }
-  const updated = parsed.data;
+  const updated: Movement = {
+    ...parsed.data,
+    ...(candidate.whole === existing.whole && existing.whole !== undefined
+      ? { whole: existing.whole }
+      : {}),
+    ...(candidate.bones === existing.bones ? { bones: existing.bones } : {}),
+    ...(candidate.pictures === existing.pictures &&
+    existing.pictures !== undefined
+      ? { pictures: existing.pictures }
+      : {}),
+  };
   if (sameJson(existing, updated)) {
     return { ok: true, changed: false, motion: current };
   }

@@ -424,28 +424,10 @@ export function StudioProvider({
 
   const docState = phase.kind === "ready" ? phase.state : null;
 
-  const analysisCacheRef = useRef<{
-    layout: LayoutName;
-    analysis: SceneAnalysis | null;
-  }>({ layout: "landscape", analysis: null });
-
-  const analysis = useMemo(() => {
-    if (!docState) {
-      analysisCacheRef.current = { layout, analysis: null };
-      return null;
-    }
-    const isGesture = docRef.current?.hasActiveGesture() ?? false;
-    if (
-      isGesture &&
-      analysisCacheRef.current.analysis !== null &&
-      analysisCacheRef.current.layout === layout
-    ) {
-      return analysisCacheRef.current.analysis;
-    }
-    const next = analyzeScene(docState, layout);
-    analysisCacheRef.current = { layout, analysis: next };
-    return next;
-  }, [docState, layout]);
+  const analysis = useMemo(
+    () => (docState ? analyzeScene(docState, layout) : null),
+    [docState, layout],
+  );
   analysisRef.current = analysis;
   activeClipIdRef.current = activeClipId;
 

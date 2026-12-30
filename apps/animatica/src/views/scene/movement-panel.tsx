@@ -54,11 +54,10 @@ export function MovementPanel({ clip }: { readonly clip: Movement }) {
     clipReturnTarget,
     returnFromClipToSequence,
     runCommand,
-    hasActiveGesture,
     pictureErrors,
   } = studio;
 
-  const { committedMotion } = docState;
+  const { sizes, committedMotion } = docState;
   const committedClipRaw = committedMotion?.clips.find(
     (c) => c.id === clip.id && c.kind === "movement",
   );
@@ -74,21 +73,11 @@ export function MovementPanel({ clip }: { readonly clip: Movement }) {
   const firstProblem = clipStatus?.problems[0];
   const extraProblems = (clipStatus?.problems.length ?? 0) - 1;
 
-  const sizeBadgeRef = useRef<{ clipId: string; badge: string }>({
-    clipId: "",
-    badge: "not known",
-  });
-  if (!hasActiveGesture() || sizeBadgeRef.current.clipId !== clip.id) {
-    const sizeEntry = docState.sizes.clips.find((c) => c.clipId === clip.id);
-    sizeBadgeRef.current = {
-      clipId: clip.id,
-      badge:
-        !sizeEntry || sizeEntry.bytes === "not-known"
-          ? "not known"
-          : formatClipRowKb(sizeEntry.bytes).text,
-    };
-  }
-  const sizeBadge = sizeBadgeRef.current.badge;
+  const sizeEntry = sizes.clips.find((c) => c.clipId === clip.id);
+  const sizeBadge =
+    !sizeEntry || sizeEntry.bytes === "not-known"
+      ? "not known"
+      : formatClipRowKb(sizeEntry.bytes).text;
 
   const fullTime = clip.length + clip.hold;
   const isLooping = movementLoops(clip);

@@ -19,8 +19,8 @@ const THICK_HALF_SPAN = 24;
 const THIN_CENTER_Y = 54;
 const THIN_HALF_SPAN = 18;
 const REFERENCE_PICTURE_HEIGHT_PX = 156;
-const THICK_SAMPLES = 160;
-const THIN_SAMPLES = 320;
+const THICK_SAMPLES = 96;
+const THIN_SAMPLES = 128;
 const SWAP_STEP_SVG = 5;
 
 function isRestPose(pose: Pose): boolean {
@@ -312,8 +312,6 @@ export function getMotionTraceBuildCount(): number {
 
 interface PeakCacheEntry {
   readonly clipId: string;
-  readonly length: number;
-  readonly hold: number;
   readonly easing: Movement["easing"];
   readonly whole: Movement["whole"];
   readonly bones: Movement["bones"];
@@ -329,8 +327,6 @@ function cachedChannelPeak(
   channel: TraceChannel,
   rig: Rig | undefined,
   sampleCount: number,
-  fullTimeMs: number,
-  keyTimes: readonly number[],
   pictureHeightPx: number,
 ): number {
   const channelKey =
@@ -339,8 +335,6 @@ function cachedChannelPeak(
   const hit = peakCache.get(cacheKey);
   if (
     hit &&
-    hit.length === clip.length &&
-    hit.hold === clip.hold &&
     hit.easing === clip.easing &&
     hit.whole === clip.whole &&
     hit.bones === clip.bones &&
@@ -348,13 +342,21 @@ function cachedChannelPeak(
   ) {
     return hit.peak;
   }
-  const maxStrengthClip: Movement = { ...clip, strength: 1.8, loop: undefined };
+  const normalizedLength = 1000;
+  const maxStrengthClip: Movement = {
+    ...clip,
+    length: normalizedLength,
+    hold: 0,
+    strength: 1.8,
+    loop: undefined,
+  };
   const maxProbe = makeProbeDocument(maxStrengthClip, channel, rig);
+  const maxKeyTimes = channelKeyTimesMs(maxStrengthClip, channel);
   const maxTimes = collectSampleTimes(
     sampleCount,
-    fullTimeMs,
-    fullTimeMs,
-    keyTimes,
+    normalizedLength,
+    normalizedLength,
+    maxKeyTimes,
   );
   const maxValues = sampleChannelSeries(
     maxProbe,
@@ -368,8 +370,6 @@ function cachedChannelPeak(
   }
   peakCache.set(cacheKey, {
     clipId: clip.id,
-    length: clip.length,
-    hold: clip.hold,
     easing: clip.easing,
     whole: clip.whole,
     bones: clip.bones,
@@ -407,8 +407,6 @@ export function buildMotionTrace(
       thick,
       rig,
       THICK_SAMPLES,
-      fullTimeMs,
-      keyTimes,
       pictureHeightPx,
     );
     const scale = peak > 1e-6 ? THICK_HALF_SPAN / peak : 0;
@@ -475,8 +473,6 @@ export function buildMotionTrace(
       thin,
       rig,
       THIN_SAMPLES,
-      fullTimeMs,
-      keyTimes,
       pictureHeightPx,
     );
     const scale = peak > 1e-6 ? THIN_HALF_SPAN / peak : 0;

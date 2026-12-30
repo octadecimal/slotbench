@@ -8,6 +8,7 @@ import {
 } from "@slotbench/motion";
 import { BuiltScene } from "@slotbench/scene";
 import { describe, expect, it } from "vitest";
+import { motionGzipBytes } from "./sizes.js";
 import {
   MOVEMENT_HOLD_MAX_MS,
   MOVEMENT_HOLD_MIN_MS,
@@ -610,6 +611,53 @@ describe("movement commands and loop rules", () => {
     });
     expect(movementKindSentence(wholeAndPictures)).toBe(
       "The picture moves as a whole. The picture changes.",
+    );
+  });
+
+  it("keeps the committed sizes object during a gesture, updates after end, and restores after cancel", async () => {
+    const { doc } = await openWithMovement({
+      length: 1600,
+      hold: 400,
+      strength: 1,
+    });
+    const sizesBefore = doc.read().sizes;
+
+    doc.beginGesture("g-end");
+    doc.run(
+      { kind: "set-movement-strength", clipId: "clip-win", strength: 1.55 },
+      { gesture: "g-end" },
+    );
+    expect(doc.read().sizes).toBe(sizesBefore);
+    doc.run(
+      { kind: "set-movement-length", clipId: "clip-win", length: 2345 },
+      { gesture: "g-end" },
+    );
+    expect(doc.read().sizes).toBe(sizesBefore);
+    doc.run(
+      {
+        kind: "set-movement-loop",
+        clipId: "clip-win",
+        loop: { start: 345, end: 1987 },
+      },
+      { gesture: "g-end" },
+    );
+    expect(doc.read().sizes).toBe(sizesBefore);
+    doc.endGesture("g-end");
+    const sizesAfterEnd = doc.read().sizes;
+    expect(sizesAfterEnd).not.toBe(sizesBefore);
+    expect(sizesAfterEnd.motionBytes).toBe(motionGzipBytes(doc.read().motion));
+    expect(sizesAfterEnd.motionBytes).not.toBe(sizesBefore.motionBytes);
+
+    doc.beginGesture("g-cancel");
+    doc.run(
+      { kind: "set-movement-loop", clipId: "clip-win", loop: undefined },
+      { gesture: "g-cancel" },
+    );
+    expect(doc.read().sizes).toBe(sizesAfterEnd);
+    doc.cancelGesture("g-cancel");
+    expect(doc.read().sizes).toBe(sizesAfterEnd);
+    expect(doc.read().sizes.motionBytes).toBe(
+      motionGzipBytes(doc.read().motion),
     );
   });
 });

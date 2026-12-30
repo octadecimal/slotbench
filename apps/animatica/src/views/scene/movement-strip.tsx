@@ -257,13 +257,29 @@ export function MovementStrip() {
   }, []);
 
   const activeTraceClip = renderedClip ?? movement;
+  const traceClipRef = useRef<Movement | undefined>(activeTraceClip);
+  if (
+    activeTraceClip === undefined ||
+    traceClipRef.current === undefined ||
+    activeTraceClip.id !== traceClipRef.current.id ||
+    activeTraceClip.length !== traceClipRef.current.length ||
+    activeTraceClip.hold !== traceClipRef.current.hold ||
+    activeTraceClip.strength !== traceClipRef.current.strength ||
+    activeTraceClip.easing !== traceClipRef.current.easing ||
+    activeTraceClip.whole !== traceClipRef.current.whole ||
+    activeTraceClip.bones !== traceClipRef.current.bones ||
+    activeTraceClip.pictures !== traceClipRef.current.pictures
+  ) {
+    traceClipRef.current = activeTraceClip;
+  }
+  const traceSourceClip = traceClipRef.current;
 
   const trace = useMemo(
     () =>
-      activeTraceClip
-        ? buildMotionTrace(activeTraceClip, rig, displayDurationMs)
+      traceSourceClip
+        ? buildMotionTrace(traceSourceClip, rig, displayDurationMs)
         : null,
-    [activeTraceClip, displayDurationMs, rig],
+    [traceSourceClip, displayDurationMs, rig],
   );
 
   const prevTrace = useMemo(
@@ -272,11 +288,16 @@ export function MovementStrip() {
     [displayDurationMs, prevClip, rig],
   );
 
+  const trackWidthRef = useRef(0);
+  const displayDurationRef = useRef(displayDurationMs);
+  displayDurationRef.current = displayDurationMs;
+
   // Measure track width for non-overlapping loop labels and 24px hit-testing.
   useEffect(() => {
     const el = trackRef.current;
     if (!el) return;
     const update = () => {
+      trackWidthRef.current = el.clientWidth;
       setTrackWidthPx(el.clientWidth);
     };
     update();
@@ -288,19 +309,20 @@ export function MovementStrip() {
     };
   }, [movement?.id]);
 
-  // Animate playhead via transform without React work per frame.
+  // Animate playhead via transform without React work or layout reads per frame.
+  const hasMovement = movement !== undefined;
   useEffect(() => {
-    if (!studio || !movement) return;
+    if (!studio || !hasMovement) return;
     let rafId = 0;
     const updatePlayhead = () => {
       const ph = playheadRef.current;
-      const track = trackRef.current;
-      if (ph && track) {
+      const width = trackWidthRef.current;
+      if (ph && width > 0) {
         const tMs = studio.getMovementTimeMs();
         if (tMs !== null) {
           const x = Math.min(
-            track.clientWidth,
-            Math.max(0, (tMs / displayDurationMs) * track.clientWidth),
+            width,
+            Math.max(0, (tMs / displayDurationRef.current) * width),
           );
           ph.style.display = "";
           ph.style.transform = `translateX(${x.toFixed(2)}px)`;
@@ -314,7 +336,7 @@ export function MovementStrip() {
     return () => {
       cancelAnimationFrame(rafId);
     };
-  }, [displayDurationMs, movement, studio]);
+  }, [hasMovement, studio]);
 
   // Global pointer listeners for smooth loop handle dragging outside the track.
   useEffect(() => {
@@ -322,6 +344,10 @@ export function MovementStrip() {
     const onPointerMove = (e: PointerEvent) => {
       const drag = dragRef.current;
       if (!drag || drag.pointerId !== e.pointerId) return;
+      if (!studio.hasActiveGesture()) {
+        dragRef.current = null;
+        return;
+      }
       const deltaMs =
         drag.trackWidth > 0
           ? ((e.clientX - drag.startX) / drag.trackWidth) *
@@ -367,6 +393,7 @@ export function MovementStrip() {
       const drag = dragRef.current;
       if (!drag || drag.pointerId !== e.pointerId) return;
       dragRef.current = null;
+      if (!studio.hasActiveGesture()) return;
       studio.endGesture(drag.owner);
     };
     const onPointerCancel = (e: PointerEvent) => {
@@ -492,6 +519,11 @@ export function MovementStrip() {
       if (cancelledKeyRef.current === e.key) return;
       const g = keyGestureRef.current;
       if (!g || g.handle !== handle || g.key !== e.key) return;
+      if (!studio.hasActiveGesture()) {
+        cancelledKeyRef.current = e.key;
+        keyGestureRef.current = null;
+        return;
+      }
     } else {
       if (cancelledKeyRef.current === e.key) {
         cancelledKeyRef.current = null;

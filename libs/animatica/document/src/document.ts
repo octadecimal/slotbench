@@ -130,6 +130,7 @@ interface ActiveGesture {
   readonly savedCurrent: Snapshot;
   readonly savedUndoStack: readonly HistoryEntry[];
   readonly savedRedoStack: readonly HistoryEntry[];
+  savedSizes?: DocumentSizes | undefined;
 }
 
 interface KnownPicture {
@@ -281,10 +282,19 @@ function syncSceneWithMotion(
 }
 
 /** Semantic signature of the document (compares contents, ignoring unknown/known checksum differences). */
+const signatureCache = new WeakMap<
+  BuiltScene,
+  { readonly motion: MotionDocument | undefined; readonly signature: string }
+>();
+
 function semanticSignature(
   scene: BuiltScene,
   motion: MotionDocument | undefined,
 ): string {
+  const hit = signatureCache.get(scene);
+  if (hit !== undefined && hit.motion === motion) {
+    return hit.signature;
+  }
   const normalizedScene = scene.animation
     ? {
         ...scene,
@@ -294,7 +304,9 @@ function semanticSignature(
         },
       }
     : scene;
-  return JSON.stringify([normalizedScene, motion ?? null]);
+  const signature = JSON.stringify([normalizedScene, motion ?? null]);
+  signatureCache.set(scene, { motion, signature });
+  return signature;
 }
 
 function errorMessage(error: unknown): string {
@@ -441,6 +453,13 @@ function createDocumentFromOpened(
   let undoStack: HistoryEntry[] = [];
   let redoStack: HistoryEntry[] = [];
   let activeGesture: ActiveGesture | undefined;
+  let currentSizesCache:
+    | {
+        readonly snap: Snapshot;
+        readonly mError: string | undefined;
+        readonly sizes: DocumentSizes;
+      }
+    | undefined;
   const knownPictures = new Map<string, KnownPicture>();
   const knownChecksums = new Map<string, string>();
 
@@ -544,16 +563,36 @@ function createDocumentFromOpened(
     const canUndo = undoStack.length > 0;
     const canRedo = redoStack.length > 0;
     const mError = diskMotionError;
+    const gesture = activeGesture;
     let cachedSizes: DocumentSizes | undefined;
     let cachedProblems: readonly DocumentProblem[] | undefined;
     const getSizes = () => {
+      if (gesture !== undefined) {
+        gesture.savedSizes ??= computeSizes(
+          gesture.savedCurrent.scene,
+          gesture.savedCurrent.motion,
+          gesture.savedCurrent.pictureFiles,
+          {
+            ...(clientSize !== undefined ? { clientSize } : {}),
+            ...(mError !== undefined ? { motionError: mError } : {}),
+            budgetBytes,
+          },
+        );
+        return gesture.savedSizes;
+      }
+      if (
+        currentSizesCache !== undefined &&
+        currentSizesCache.snap === snap &&
+        currentSizesCache.mError === mError
+      ) {
+        return currentSizesCache.sizes;
+      }
       cachedSizes ??= computeSizes(snap.scene, snap.motion, snap.pictureFiles, {
         ...(clientSize !== undefined ? { clientSize } : {}),
-        ...(diskMotionError !== undefined
-          ? { motionError: diskMotionError }
-          : {}),
+        ...(mError !== undefined ? { motionError: mError } : {}),
         budgetBytes,
       });
+      currentSizesCache = { snap, mError, sizes: cachedSizes };
       return cachedSizes;
     };
     return {
@@ -860,6 +899,12 @@ function createDocumentFromOpened(
       savedCurrent: cloneSnapshot(current),
       savedUndoStack: [...undoStack],
       savedRedoStack: [...redoStack],
+      savedSizes:
+        currentSizesCache !== undefined &&
+        currentSizesCache.snap === current &&
+        currentSizesCache.mError === diskMotionError
+          ? currentSizesCache.sizes
+          : undefined,
     };
     return true;
   };
@@ -870,6 +915,13 @@ function createDocumentFromOpened(
     const saved = activeGesture;
     activeGesture = undefined;
     current = hydrateSnapshotChecksum(cloneSnapshot(saved.savedCurrent));
+    if (saved.savedSizes !== undefined) {
+      currentSizesCache = {
+        snap: current,
+        mError: diskMotionError,
+        sizes: saved.savedSizes,
+      };
+    }
     undoStack = [...saved.savedUndoStack];
     redoStack = [...saved.savedRedoStack];
     if (isSyncedWithDisk() && saveFailure?.why !== "changed-on-disk") {
@@ -1279,6 +1331,7 @@ function createDocumentFromOpened(
         undoStack = [];
         redoStack = [];
         activeGesture = undefined;
+        currentSizesCache = undefined;
       });
     } catch (error) {
       saveFailure = { why: "error", message: errorMessage(error) };
