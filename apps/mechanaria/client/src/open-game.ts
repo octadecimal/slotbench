@@ -13,6 +13,18 @@ import { showStatus } from "./status-line.ts";
 
 const report = (failure: unknown) => console.error(failure);
 
+/** Shared runtime helpers passed into the lazy `page-host` chunk without splitting `index`. */
+const hostHelpers = {
+  mustRun,
+  scenesOf,
+  registry,
+  showFailure,
+  startSystems,
+  showStatus,
+};
+
+export type HostHelpers = typeof hostHelpers;
+
 /** Checks a game document, or says everything that keeps it from running. */
 function mustRun(files: PageGame) {
   const errors = checkFrontendErrors(files);
@@ -21,20 +33,39 @@ function mustRun(files: PageGame) {
   throw new Error(lines.join("\n"));
 }
 
+const openViaHost = (page: Document, loading: PageGame | Promise<PageGame>) =>
+  import("./page-host.ts")
+    .catch((error: unknown) => {
+      showFailure(page, error);
+      throw error;
+    })
+    .then(({ openPageGame }) => openPageGame(page, loading, hostHelpers));
+
 /**
- * Runs a game on a page, with the server of that page. The page then needs nothing more:
- * the server says what happens, the engine shows it, and presses come from the player.
+ * Runs a game on a page, with the server of that page. Games with `page.json` or standalone
+ * metadata delegate lazily to `page-host.ts` so games without a page carry no page code.
  */
 export async function openGame(
   page: Document,
   loading: PageGame | Promise<PageGame>,
 ) {
+  if (
+    page.querySelector(
+      'link[href="./game/page.json"],meta[name="mechanaria-standalone"]',
+    )
+  ) {
+    return openViaHost(page, loading);
+  }
+
   const line = page.querySelector<HTMLElement>('[role="status"]');
   if (!line) throw new Error("The page has no status line.");
   let files;
   let fingerprint;
   try {
     files = await loading;
+    if (files.page !== undefined || files.rawPage !== undefined) {
+      return await openViaHost(page, files);
+    }
     mustRun(files);
     ({ fingerprint } = mustPass(
       "The game's fingerprint",

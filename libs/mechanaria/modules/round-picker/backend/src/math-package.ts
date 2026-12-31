@@ -17,6 +17,8 @@ export interface MathPackage {
   readonly facts: MathFacts;
   /** Every round that can be picked. */
   readonly rounds: readonly RecordedRound[];
+  /** Exact common-denominator whole-number weight of each round in `rounds`. */
+  readonly weights: readonly bigint[];
   /** Picks one. Each is exactly as likely as the package says. */
   pick(bytes: (length: number) => Uint8Array): RecordedRound;
 }
@@ -86,9 +88,14 @@ export function acceptArchive(
     }),
   );
   const sampler = new PoolSampler(archive);
+  const weights = archive.pool.map(
+    ({ weight }) =>
+      (sampler.totalWeight / weight.denominator) * weight.numerator,
+  );
   return {
     facts,
     rounds,
+    weights,
     pick(bytes) {
       const { poolIndex } = sampler.sampleRandom(bytes);
       const round = rounds[poolIndex];

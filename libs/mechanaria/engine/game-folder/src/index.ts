@@ -74,6 +74,14 @@ function fingerprint(parts: readonly Buffer[]) {
   return hash.digest("hex");
 }
 
+export {
+  backendRegistryFor,
+  prepareStandaloneData,
+  validateBackendGame,
+  type OpenedGameFolder,
+  type ValidatedBackendGame,
+} from "./standalone.ts";
+
 /** Checks a game before anything serves it, and takes a snapshot of its public files. */
 export async function readGameFolder(folder: string) {
   const root = await realpath(folder);
@@ -402,6 +410,16 @@ export async function readGameFolder(folder: string) {
       problem(name, "The recorded round belongs to other math.");
     }
     rounds.set(file.slice(0, -5), round);
+  }
+  if (page?.recordedRounds) {
+    for (const [index, entry] of page.recordedRounds.entries()) {
+      if (!rounds.has(entry.round)) {
+        problem(
+          pageFile,
+          `recordedRounds/${index}/round: Unknown recorded round "${entry.round}".`,
+        );
+      }
+    }
   }
 
   if (

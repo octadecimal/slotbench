@@ -1,4 +1,11 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1478,6 +1485,88 @@ test.describe("graphics context loss recovery", () => {
       expect(watcher.problems).toEqual([]);
     } finally {
       watcher.stop();
+    }
+  });
+
+  test("page around a game (borders, corner elements, open info window, and second-look borders) survives graphics context loss", async ({
+    page,
+  }) => {
+    const watcher = watchContextLossErrors(page);
+    const pageDir = await mkdtemp(join(workerTemp, "s6-page-"));
+    try {
+      const s6PageFolder = await copyGame(pageDir, "sample-six");
+      await copyFile(
+        fileURLToPath(
+          new URL(
+            "../../../../libs/mechanaria/games/sample-six/page.json",
+            import.meta.url,
+          ),
+        ),
+        join(s6PageFolder, "page.json"),
+      );
+      await startGameServer(s6PageFolder, "feature,loss");
+      const url = await clientUrl(s6PageFolder, "s6-page-ctx");
+      await page.clock.install();
+      await installContextLossProbe(page);
+      await page.setViewportSize({ width: 480, height: 220 });
+      const ready = session(page);
+      await page.goto(url);
+      await ready;
+      await page.clock.runFor(4000);
+      await expect(page.locator(".sl")).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled();
+      await holdTime(page);
+      await drawLess(page);
+      await exposeGame(page);
+
+      // Open the info window, wait for its ease-in transition to settle, and verify context loss keeps borders, chrome, and dialog intact.
+      await page.locator("#ds-info-btn").click();
+      await expect(page.locator("#ds-info-pop.ds-open")).toBeVisible();
+      await expect
+        .poll(() =>
+          page.locator("#ds-info-pop.ds-open").evaluate((el) => {
+            const style = getComputedStyle(el);
+            return (
+              style.opacity === "1" &&
+              (style.transform === "none" ||
+                style.transform === "matrix(1, 0, 0, 1, 0, 0)")
+            );
+          }),
+        )
+        .toBe(true);
+      await loseAndRestoreAtMoment(page);
+      await expect(page.locator("#ds-bg")).toBeVisible();
+      await expect(page.locator("#ds-info-pop.ds-open")).toBeVisible();
+      await expect(page.locator(".sb-credit")).toBeVisible();
+      await page.keyboard.press("Escape");
+      await page.clock.runFor(200);
+      await expect(page.locator("#ds-info-pop")).toBeHidden();
+      await page.locator("#ds-info-btn").evaluate((el) => el.blur());
+
+      // Context loss during a special win with second-look borders settled recovers cleanly.
+      await startRound(page);
+      await page.clock.runFor(1600);
+      await expect(
+        page.locator('#ds-bg .ds-bg-layer[data-look="second"].ds-bg-active'),
+      ).toHaveCount(1);
+      // Wait for the CSS opacity ease-in of the second-look border to finish before exact pixel comparison.
+      await expect
+        .poll(() =>
+          page
+            .locator('#ds-bg .ds-bg-layer[data-look="second"].ds-bg-active')
+            .evaluate((el) => getComputedStyle(el).opacity),
+        )
+        .toBe("1");
+      await loseAndRestoreAtMoment(page);
+      await expect(
+        page.locator('#ds-bg .ds-bg-layer[data-look="second"].ds-bg-active'),
+      ).toHaveCount(1);
+
+      await finishHeldRound(page);
+      expect(watcher.problems).toEqual([]);
+    } finally {
+      watcher.stop();
+      await rm(pageDir, { recursive: true, force: true });
     }
   });
 });

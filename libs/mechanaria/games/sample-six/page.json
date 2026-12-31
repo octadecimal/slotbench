@@ -1,0 +1,21 @@
+{
+  "$schema": "../../engine/core/schemas/page.schema.json",
+  "schemaVersion": 1,
+  "loading": { "poweredBy": true },
+  "borders": true,
+  "fullscreen": true,
+  "credit": true,
+  "info": {
+    "title": "Sample Six",
+    "summary": "A six-symbol sample game running on Mechanaria.",
+    "points": [
+      "Adapts between landscape and portrait layouts as the window or phone turns.",
+      "Includes line wins, a special win that shifts the scene to its evening look, and quiet rounds that never celebrate a loss or return at or below the bet.",
+      "Play money only; no real money or wallet is connected."
+    ]
+  },
+  "recordedRounds": [
+    { "round": "big-win", "label": "Big win" },
+    { "round": "feature", "label": "Special win" }
+  ]
+}

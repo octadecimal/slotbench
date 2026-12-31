@@ -10,9 +10,14 @@
   "prettier": "mechanaria-tools/prettier.json",
   "dependencies": {
     "@slotbench/scene": "workspace:*",
+    "mechanaria-engine-backend": "workspace:*",
     "mechanaria-engine-core": "workspace:*",
     "mechanaria-engine-frontend": "workspace:*",
+    "mechanaria-play-money-operator-backend": "workspace:*",
     "mechanaria-round-picker-backend": "workspace:*",
+    "mechanaria-round-store-backend": "workspace:*",
+    "mechanaria-session-backend": "workspace:*",
+    "mechanaria-wallet-backend": "workspace:*",
     "sharp": "0.35.6",
     "zod": "4.6.7"
   },

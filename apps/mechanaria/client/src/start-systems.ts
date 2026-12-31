@@ -26,11 +26,18 @@ interface Given {
   >;
   /** Front first. Every scene, unless it is given. */
   readonly onStage?: readonly string[];
+  /** Optional loading progress callback (0 to 1). */
+  readonly onProgress?: (value: number) => void;
+  /** Whether `startSystems` itself renders failure text on error (default true). */
+  readonly handleFailure?: boolean;
+  /** Called after the stage renders a frame. */
+  readonly afterDraw?: () => void;
 }
 
 /** Tells the player why there is no game. */
 export function showFailure(page: Document, error: unknown) {
   page.querySelector("progress")?.remove();
+  page.querySelector("#mechanaria-page-boot")?.remove();
   const message = page.createElement("p");
   message.role = "alert";
   message.textContent = `The game cannot start. ${error instanceof Error ? error.message : String(error)}`;
@@ -46,21 +53,34 @@ export async function startSystems(
     manifest,
     assetsAt,
   }: Pick<PageGame, "page" | "scene" | "manifest" | "assetsAt">,
-  { bank = {}, plays = {}, onStage = [scene.id] }: Given = {},
+  {
+    bank = {},
+    plays = {},
+    onStage = [scene.id],
+    onProgress,
+    handleFailure = true,
+    afterDraw,
+  }: Given = {},
 ) {
   const canvas = page.querySelector("canvas");
   const progress = page.querySelector("progress");
-  if (!canvas || !progress) throw new Error("The page has no canvas.");
+  if (!canvas || (!onProgress && !progress)) {
+    throw new Error("The page has no canvas.");
+  }
   for (const warning of scene.warnings ?? []) console.warn(warning.message);
   const clock = createClock({ maxFrameRate: pageConfig?.maxFrameRate });
   const assets = createAssets(manifest, assetsAt, {
     optionalImages: animationOnlyImages(scene),
   });
   const stopShowing = clock.system.eachFrame(() => {
-    progress.value = assets.running.read("progress") as number;
+    const p = assets.running.read("progress") as number;
+    if (progress) progress.value = p;
+    onProgress?.(0.1 + p * 0.45);
   });
   try {
     await assets.load();
+    stopShowing();
+    onProgress?.(0.55);
     const idle = new Map<string, Readonly<Record<string, string | null>>>();
     for (const [id, entry] of Object.entries(plays)) {
       if (entry.idle) idle.set(id, entry.idle);
@@ -73,6 +93,11 @@ export async function startSystems(
       scenes: scenesOf({ scene }),
       onStage,
       ...(idle.size > 0 && { idle }),
+      ...(afterDraw && { afterDraw }),
+      ...(onProgress && {
+        onProgress: (done, total) =>
+          onProgress(0.55 + (total > 0 ? done / total : 1) * 0.35),
+      }),
       ...(pageConfig?.maxFrameRate !== undefined && {
         maxFrameRate: pageConfig.maxFrameRate,
       }),
@@ -89,13 +114,14 @@ export async function startSystems(
       stage,
       report: (failure) => console.error(failure),
     });
+    onProgress?.(0.95);
     const input = createInput({ canvas, stage });
     return { stage, assets, audio, clock, input };
   } catch (error) {
-    showFailure(page, error);
+    if (handleFailure) showFailure(page, error);
     throw error;
   } finally {
     stopShowing();
-    progress.remove();
+    progress?.remove();
   }
 }

@@ -28,6 +28,88 @@
         }
       },
       "additionalProperties": false
+    },
+    "loading": {
+      "description": "Optional loading screen before the first visible frame.",
+      "anyOf": [
+        { "type": "boolean" },
+        {
+          "type": "object",
+          "properties": {
+            "poweredBy": {
+              "description": "Show the 'Powered by Mechanaria' badge on the loading screen. Defaults to true.",
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "borders": {
+      "description": "Show blurred darker borders from the scene background around the fitted canvas.",
+      "type": "boolean"
+    },
+    "fullscreen": {
+      "description": "Show the full-screen toggle button when the browser supports it.",
+      "type": "boolean"
+    },
+    "credit": {
+      "description": "Show the fixed Slotbench credit link in the top-left corner.",
+      "type": "boolean"
+    },
+    "info": {
+      "description": "Optional info button and small text window.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "description": "Plain-text heading of the info window."
+        },
+        "summary": {
+          "description": "Plain-text opening paragraph of the info window.",
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "points": {
+          "description": "Plain-text bullet points shown in the info window.",
+          "minItems": 1,
+          "type": "array",
+          "items": { "type": "string", "minLength": 1, "pattern": "\\S" }
+        }
+      },
+      "required": ["title"],
+      "additionalProperties": false
+    },
+    "recordedRounds": {
+      "description": "Optional buttons shown only on a standalone page to play named recorded rounds.",
+      "minItems": 1,
+      "maxItems": 6,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "round": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9_-][a-zA-Z0-9._-]*$",
+            "description": "Name of a recorded round in math/rounds without .json."
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S",
+            "description": "Plain-text button label shown to the player."
+          }
+        },
+        "required": ["round", "label"],
+        "additionalProperties": false
+      }
+    },
+    "noIndex": {
+      "description": "Ask search engines not to index a standalone page. Defaults to true.",
+      "type": "boolean"
     }
   },
   "additionalProperties": false,

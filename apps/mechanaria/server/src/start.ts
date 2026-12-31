@@ -16,20 +16,11 @@ import {
   type RunningSystem,
 } from "mechanaria-engine-core/contract";
 import { checkGame } from "mechanaria-engine-core/document";
-import { gameCheck } from "mechanaria-engine-core/game-check";
-import { http } from "mechanaria-engine-core/systems/backend/http";
+import type { Random } from "mechanaria-engine-core/systems/backend/random";
+import type { Storage } from "mechanaria-engine-core/systems/backend/storage";
+import type { Clock } from "mechanaria-engine-core/systems/clock";
+import { validateBackendGame } from "mechanaria-game-folder";
 import {
-  random,
-  type Random,
-} from "mechanaria-engine-core/systems/backend/random";
-import {
-  runStorage,
-  storage,
-  type Storage,
-} from "mechanaria-engine-core/systems/backend/storage";
-import { clock, type Clock } from "mechanaria-engine-core/systems/clock";
-import {
-  mustPayWholeUnits,
   readMathPackage,
   type MathPackage,
 } from "mechanaria-round-picker-backend";
@@ -140,40 +131,22 @@ export async function startServer(
         },
       }
     : undefined;
-  const libraries = registryFor(baseMath, options.wallet);
+  const time = options.clock ?? createClock();
+  const rand = options.random ?? createRandom();
+  const shared = [time, rand];
+  const pickFailed = (reason: string) =>
+    log(`A pick failed, and its bet is given back: ${reason}`);
+  const { libraries } = validateBackendGame({
+    game,
+    math: baseMath,
+    wallet: options.wallet,
+    clock: time,
+    random: rand,
+    log,
+  });
   const checkLibraries = checkMath
     ? registryFor(checkMath, options.wallet)
     : undefined;
-  const { errors, warnings } = gameCheck({
-    game,
-    side: "backend",
-    world: {
-      libraries,
-      systems: [storage, clock, random, http].map(
-        ({ descriptor }) => descriptor,
-      ),
-      engineFields: {},
-    },
-    math: baseMath.facts,
-  });
-  for (const { at, message } of warnings) log(`Warning, at ${at}: ${message}`);
-  if (errors.length > 0) {
-    const lines = errors.map(({ at, message }) => `- ${at}: ${message}`);
-    throw new Error(["The game cannot run.", ...lines].join("\n"));
-  }
-
-  const time = options.clock ?? createClock();
-  const shared = [time, options.random ?? createRandom()];
-  const pickFailed = (reason: string) =>
-    log(`A pick failed, and its bet is given back: ${reason}`);
-  // On no records at all, so that a wrong setting is found before anything is made.
-  const { rules } = createOperator({
-    game,
-    libraries,
-    systems: [runStorage([], () => Promise.resolve()), ...shared],
-    pickFailed,
-  });
-  mustPayWholeUnits(baseMath, rules.betLevels);
 
   await mkdir(options.data, { recursive: true });
   const journal = await openJournal(join(options.data, "journal.ndjson"));
