@@ -44,6 +44,12 @@
       "options": ["boxes", "symbols"],
       "default": "boxes"
     },
+    "quiet": {
+      "type": "choice",
+      "title": "Return up to the bet",
+      "options": ["box", "amount"],
+      "default": "box"
+    },
     "kind": {
       "type": "choice",
       "title": "Box style",

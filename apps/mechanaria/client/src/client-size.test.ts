@@ -20,10 +20,12 @@ import { describe, expect, it } from "vitest";
  * (the `expand` operation on `grid-transformed`; 268,524 B against 268,422 B on main, both
  * measured in a fresh build) plus 2,862 B from Slice mechanaria-play-a-game/12a (one tall
  * picture over an open reel, its rise, its wave and how the stage draws it; 271,386 B
- * against 268,524 B on main, both measured in a fresh build).
+ * against 268,524 B on main, both measured in a fresh build) plus 36 B from Slice
+ * mechanaria-play-a-game/12c (`wins.quiet`; 271,422 B against 271,386 B on main, both measured
+ * in a fresh build).
  * Games without `page.json` may add at most 300 bytes gzip for the lazy hook into optional page parts.
  */
-const PRE_SLICE_FIRST_JS_GZIP = 271_145;
+const PRE_SLICE_FIRST_JS_GZIP = 271_181;
 const MAX_HOOK_GROWTH_GZIP = 300;
 
 interface SizeFileEntry {

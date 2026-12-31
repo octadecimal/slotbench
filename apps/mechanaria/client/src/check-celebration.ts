@@ -9,7 +9,8 @@
  *   `win` through `idle + 2,000 ms`.
  * - Allowed differences: (1) plain boxes on highlight elements (exact cell geometry, constant
  *   color, continuous visibility, single fade-in <= 160 ms, then full strength without a dim,
- *   monotonic leave; non-box drawings compared as an ordered list), (2) win amount (empty
+ *   monotonic leave; non-box drawings compared as an ordered list; none at all where the
+ *   highlight's `quiet` is `amount`, and no wait for one), (2) win amount (empty
  *   until boxes finish, then formatted amount at rest scale/look), (3) balance (pre/post-pay
  *   at rest scale/look), and (4) button opacities seen in the losing round (equal at idle).
  * - Not checked: rendered pixels (covered by browser tests) and individual voice identity when
@@ -213,6 +214,9 @@ function inspectResolved(
   );
   const reelsCellsByScene = new Map<string, string>();
   const highlightElements = new Set<string>();
+  // Those of them where every highlight asks for the amount alone: no box in any frame.
+  const amountElements = new Set<string>();
+  const boxElements = new Set<string>();
   const winReadoutElements = new Set<string>();
   const balanceReadoutElements = new Set<string>();
   const buttonElements = new Set<string>();
@@ -238,6 +242,10 @@ function inspectResolved(
         }
       } else if (lib === "mechanaria-win-highlight-frontend") {
         add(highlightElements, ref["cells"] ?? ref["root"]);
+        add(
+          child.settings["quiet"] === "amount" ? amountElements : boxElements,
+          ref["cells"] ?? ref["root"],
+        );
       } else if (lib === "mechanaria-counter-frontend") {
         add(winReadoutElements, ref["value"] ?? ref["root"]);
       } else if (
@@ -277,10 +285,16 @@ function inspectResolved(
       }
     }
   }
+  const contradictions = [...amountElements].filter((key) =>
+    boxElements.has(key),
+  );
+  for (const key of contradictions) amountElements.delete(key);
   const firstScene = game.stage[0] ?? Object.keys(scenes)[0] ?? "";
   return {
     reelsCellsByScene,
     highlightElements,
+    amountElements,
+    contradictions,
     winReadoutElements,
     balanceReadoutElements,
     buttonElements,
@@ -748,11 +762,30 @@ function compareCase(
   const formatBal = (minor: string) =>
     formatMoney(String(quiet.baseBalance + BigInt(minor)), quiet.fmt);
 
+  // Only a game that asks for it, on every highlight, shows no box. One without any does not.
+  const amountOnly =
+    parts.amountElements.size > 0 &&
+    parts.amountElements.size === parts.highlightElements.size;
+
+  // A game that shows the amount alone has nothing to wait for.
+  if (
+    !isLoss &&
+    !hasCascade &&
+    !isPartialQuiet &&
+    amountOnly &&
+    quiet.idleAtMs > loss.idleAtMs + 16
+  ) {
+    fail(
+      `Quiet duration ${quiet.idleAtMs} ms, longer than a loss (${loss.idleAtMs} ms), though the game shows the amount alone.`,
+    );
+  }
+
   // Plan-fixed timing: 1 line -> 600 ms (±1 frame); several -> (600..1,200 ms + 1 frame).
   if (
     !isLoss &&
     !hasCascade &&
     !isPartialQuiet &&
+    !amountOnly &&
     parts.highlightElements.size > 0
   ) {
     const multiLine = (waves[0]?.accepted.length ?? 0) > 1;
@@ -772,7 +805,7 @@ function compareCase(
     for (const key of parts.highlightElements) {
       const grid = quiet.highlightGrids.get(key);
       const list: { cellKey: string; cell: Box }[] = [];
-      if (wave) {
+      if (wave && !parts.amountElements.has(key)) {
         for (const [cellKey, [reel, row]] of wave.cells) {
           const cell = grid?.[reel]?.[row];
           if (cell) list.push({ cellKey, cell });
@@ -813,7 +846,7 @@ function compareCase(
 
   const finalizeWave = (waveIdx: number) => {
     const wave = quietWaves[waveIdx];
-    if (!wave || wave.accepted.length === 0) return;
+    if (!wave || wave.accepted.length === 0 || amountOnly) return;
     const drawn = waveDrawnCells.get(waveIdx) ?? new Set<string>();
     if (drawn.size === 0) {
       fail(`No plain win box was shown for evaluation ${waveIdx}.`);
@@ -909,6 +942,15 @@ function compareCase(
     const lShapes = lAtt.flatMap((a) => ("shapes" in a ? a.shapes : []));
     if (isLoss || q.phase === "spin") {
       if (!sameValue(qShapes, lShapes)) fail(`Unexpected box shape on ${key}`);
+      return;
+    }
+
+    if (parts.amountElements.has(key)) {
+      if (!sameValue(qShapes, lShapes)) {
+        fail(
+          `A box or another mark on ${key} at ${q.atMs} ms, though wins.quiet "amount" shows the amount alone`,
+        );
+      }
       return;
     }
 
@@ -1561,6 +1603,11 @@ export async function checkCelebration({
   const scenes = scenesOf({ scene });
   const libraries = [...registry, ...extraLibraries];
   const parts = inspectResolved(game, scenes, libraries);
+  for (const key of parts.contradictions) {
+    problems.push(
+      `${key} has a highlight with wins.quiet "box" and one with "amount". Give them the same word.`,
+    );
+  }
   const reps = selectRepresentativeRounds(
     [...rounds.values(), ...(math?.rounds ?? [])],
     parts.extraRules,

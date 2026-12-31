@@ -790,6 +790,64 @@ it("regenerates Sample Six from its carved frame, including both looks", async (
   }
 });
 
+describe("wins.quiet", () => {
+  const madeWith = async (list: Partial<PicturesList>) => {
+    const root = await mkdtemp(join(tmpdir(), "mechanaria-quiet-"));
+    const input = join(root, "pictures");
+    await samplePictures(input);
+    const path = join(input, "pictures.json");
+    const made = picturesSchema.parse(JSON.parse(await readFile(path, "utf8")));
+    await writeFile(path, JSON.stringify({ ...made, ...list }));
+    const target = join(root, "game");
+    return {
+      root,
+      target,
+      make: () => makeGame(input, target),
+      settings: async () =>
+        z
+          .object({
+            frontend: z.object({
+              children: z.object({
+                winPresentation: z.object({
+                  settings: z.record(z.string(), z.unknown()),
+                }),
+              }),
+            }),
+          })
+          .parse(JSON.parse(await readFile(join(target, "game.json"), "utf8")))
+          .frontend.children.winPresentation.settings,
+    };
+  };
+
+  it.each(["sample-six", "opening-six"] as const)(
+    "writes amount into a game of %s",
+    async (math) => {
+      const game = await madeWith({ math, wins: { quiet: "amount" } });
+      try {
+        await game.make();
+        expect((await game.settings())["highlight.quiet"]).toBe("amount");
+      } finally {
+        await rm(game.root, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it("refuses amount by name for math whose symbols fall, and writes nothing", async () => {
+    const game = await madeWith({
+      math: "falling-six",
+      wins: { quiet: "amount" },
+    });
+    try {
+      await expect(game.make()).rejects.toThrow(
+        /wins\.quiet "amount" is only for games without falls/,
+      );
+      await expect(readdir(game.target)).rejects.toThrow("ENOENT");
+    } finally {
+      await rm(game.root, { recursive: true, force: true });
+    }
+  });
+});
+
 it("keeps the earlier background-only scene and assets byte for byte", async () => {
   const root = await mkdtemp(join(tmpdir(), "mechanaria-legacy-look-"));
   try {
