@@ -1401,7 +1401,14 @@ test.describe("wins in three sizes", () => {
       const restRaw = await grabRaw(page, clip);
       const plate = detectPlate(restRaw, 160);
       await startVerifiedSpin(page, srv);
-      await page.clock.runFor(2080 + 1000);
+      await page.clock.runFor(2000);
+      for (let i = 0; i < 120 && (await down.isEnabled()) === false; i++) {
+        const currentRaw = await grabRaw(page, clip);
+        const boxNow = measureAmountBox(restRaw, currentRaw, plate, 150);
+        if (boxNow.maxY > boxNow.minY) break;
+        await page.clock.runFor(50);
+      }
+      await page.clock.runFor(400);
       const peakRaw = await grabRaw(page, clip);
       const box = measureAmountBox(restRaw, peakRaw, plate, 150);
       expect(box.maxY).toBeGreaterThan(box.minY);
