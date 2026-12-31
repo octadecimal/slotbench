@@ -356,4 +356,238 @@ describe("evaluator 8 and grid-transformed", () => {
     expect(r2.ok ? "" : r2.problems[0]?.message).toContain("3 reels");
     expect(r2.ok ? "" : r2.problems[0]?.message).toContain("4");
   });
+
+  it("refuses drawSequences that name draws from an earlier grid", () => {
+    const round = cascadeRound();
+    // Insert three reel-stop draws before grid-revealed (sequences 1, 2, 3).
+    round.events.splice(
+      1,
+      0,
+      {
+        sequence: 1,
+        modePath: ["base"],
+        delta: "0",
+        runningTotal: "0",
+        payload: {
+          kind: "drawn",
+          id: "reel-0",
+          bound: 4,
+          value: 0,
+          rejected: 0,
+        },
+      },
+      {
+        sequence: 2,
+        modePath: ["base"],
+        delta: "0",
+        runningTotal: "0",
+        payload: {
+          kind: "drawn",
+          id: "reel-1",
+          bound: 4,
+          value: 0,
+          rejected: 0,
+        },
+      },
+      {
+        sequence: 3,
+        modePath: ["base"],
+        delta: "0",
+        runningTotal: "0",
+        payload: {
+          kind: "drawn",
+          id: "reel-2",
+          bound: 4,
+          value: 0,
+          rejected: 0,
+        },
+      },
+    );
+    round.events.forEach((e, idx) => {
+      e.sequence = idx;
+    });
+    const gt = round.events.find(
+      (e) => e.payload["kind"] === "grid-transformed",
+    )!;
+    gt.payload["drawSequences"] = [1, 2, 3];
+    const r = checkRecordedRound(round);
+    expect(r.ok).toBe(false);
+    expect(r.ok ? "" : r.problems[0]?.message).toMatch(
+      /after the last `win-rules-evaluated`|for this fall/i,
+    );
+  });
+
+  it("refuses a refilled cell that is empty (null)", () => {
+    const round = cascadeRound();
+    const gt = round.events[7]!;
+    gt.payload["after"] = [
+      [null, "b"],
+      ["b", "c"],
+      ["c", "d"],
+    ];
+    gt.payload["positions"] = [
+      [0, 0],
+      [0, 1],
+      [1, 0],
+      [1, 1],
+      [2, 0],
+      [2, 1],
+    ];
+    const r = checkRecordedRound(round);
+    expect(r.ok).toBe(false);
+    expect(r.ok ? "" : r.problems[0]?.message).toMatch(/refilled|empty|null/i);
+  });
+
+  it("refuses a fall whose accepted wins remove no cells", () => {
+    const round = cascadeRound();
+    const evalEvent = round.events[2]!;
+    (
+      evalEvent.payload["candidates"] as { positions: unknown[] }[]
+    )[0]!.positions = [];
+    const gt = round.events[7]!;
+    gt.payload["after"] = structuredClone(gt.payload["before"]);
+    gt.payload["positions"] = [];
+    gt.payload["drawSequences"] = [];
+    const r = checkRecordedRound(round);
+    expect(r.ok).toBe(false);
+    expect(r.ok ? "" : r.problems[0]?.message).toMatch(
+      /at least one cell|no cells|removes nothing/i,
+    );
+  });
+
+  it("refuses a fall after the cap was reached", () => {
+    const round = cascadeRound();
+    (round["rules"] as { cap: string | null }).cap = "1000000";
+    const r = checkRecordedRound(round);
+    expect(r.ok).toBe(false);
+    expect(r.ok ? "" : r.problems[0]?.message).toMatch(/cap/i);
+  });
+
+  it("refuses the same candidate twice with the same id even if paid once", () => {
+    const round = cascadeRound();
+    const evalEvent = round.events[2]!;
+    const candidates = evalEvent.payload["candidates"] as Record<
+      string,
+      unknown
+    >[];
+    candidates.push(structuredClone(candidates[0]!));
+    const r = checkRecordedRound(round);
+    expect(r.ok).toBe(false);
+    expect(r.ok ? "" : r.problems[0]?.message).toMatch(
+      /duplicate candidate id/i,
+    );
+  });
+
+  it("refuses an unpaid accepted win on the last evaluation, but allows omitting awards once the cap is reached", () => {
+    // Unpaid win with no cap -> refused
+    const unpaidLast = cascadeRound();
+    unpaidLast.events = [
+      ...unpaidLast.events.slice(0, 3),
+      unpaidLast.events[9]!,
+    ];
+    unpaidLast.events.forEach((e, idx) => {
+      e.sequence = idx;
+      e.delta = "0";
+      e.runningTotal = "0";
+    });
+    unpaidLast["total"] = "0";
+    const r1 = checkRecordedRound(unpaidLast);
+    expect(r1.ok).toBe(false);
+    expect(r1.ok ? "" : r1.problems[0]?.message).toMatch(
+      /never paid|unpaid|must be paid/i,
+    );
+
+    // Second accepted win omitted ONLY because first award reached the immediate cap -> accepted
+    const cappedRound = cascadeRound();
+    const evalEvent = cappedRound.events[2]!;
+    const candidates = evalEvent.payload["candidates"] as Record<
+      string,
+      unknown
+    >[];
+    candidates.push({
+      ...structuredClone(candidates[0]!),
+      id: "win-1",
+      positions: [
+        [0, 0],
+        [1, 0],
+        [2, 0],
+      ],
+    });
+    (cappedRound["rules"] as { cap: string | null }).cap = "1000000";
+    cappedRound.events = [
+      ...cappedRound.events.slice(0, 4),
+      {
+        ...cappedRound.events[9]!,
+        payload: { kind: "round-completed", reason: "hard-cap" },
+      },
+    ];
+    cappedRound.events.forEach((e, idx) => {
+      e.sequence = idx;
+    });
+    expect(checkRecordedRound(cappedRound)).toEqual({
+      ok: true,
+      value: cappedRound,
+    });
+  });
+
+  it("refuses grid-transformed or dimensions in an evaluator 4 round", () => {
+    const v4WithTransform = cascadeRound();
+    v4WithTransform["evaluatorVersion"] = 4;
+    delete v4WithTransform["dimensions"];
+    delete v4WithTransform.events[0]!.payload["dimensions"];
+    // Adjust to 5x3 so grid size doesn't mask the evaluator 4 error
+    const col5 = [
+      ["b", "a", "c"],
+      ["c", "a", "b"],
+      ["d", "a", "c"],
+      ["b", "c", "d"],
+      ["c", "d", "b"],
+    ];
+    const after5 = [
+      ["x", "b", "c"],
+      ["y", "c", "b"],
+      ["z", "d", "c"],
+      ["b", "c", "d"],
+      ["c", "d", "b"],
+    ];
+    v4WithTransform.events[1]!.payload["stops"] = [0, 0, 0, 0, 0];
+    v4WithTransform.events[1]!.payload["columns"] = col5;
+    v4WithTransform.events[7]!.payload["before"] = col5;
+    v4WithTransform.events[7]!.payload["after"] = after5;
+    v4WithTransform.events[7]!.payload["positions"] = [
+      [0, 0],
+      [0, 1],
+      [1, 0],
+      [1, 1],
+      [2, 0],
+      [2, 1],
+    ];
+    const r1 = checkRecordedRound(v4WithTransform);
+    expect(r1.ok).toBe(false);
+    expect(r1.ok ? "" : r1.problems[0]?.message).toMatch(
+      /evaluator 4.*grid-transformed/i,
+    );
+
+    const v4WithDimensions = cascadeRound();
+    v4WithDimensions["evaluatorVersion"] = 4;
+    const r2 = checkRecordedRound(v4WithDimensions);
+    expect(r2.ok).toBe(false);
+    expect(r2.ok ? "" : r2.problems[0]?.message).toMatch(
+      /evaluator 4.*dimensions/i,
+    );
+  });
+
+  it("accepts a fall in which nothing looks changed (positions empty)", () => {
+    const round = cascadeRound();
+    const allA = [
+      ["a", "a"],
+      ["a", "a"],
+      ["a", "a"],
+    ];
+    round.events[1]!.payload["columns"] = allA;
+    round.events[7]!.payload["before"] = allA;
+    round.events[7]!.payload["after"] = allA;
+    round.events[7]!.payload["positions"] = [];
+    expect(checkRecordedRound(round)).toEqual({ ok: true, value: round });
+  });
 });

@@ -74,14 +74,34 @@ export function roundProblems({
     }
   };
 
+  const capBig = rules.cap === null ? null : BigInt(rules.cap);
   let running = 0n;
+  const capReached = () => capBig !== null && running >= capBig;
   let candidates: readonly Candidate[] = [];
   const paid = new Set<string>();
-  const drawnSequences = new Set<number>();
+  const allPaid = new Set<string>();
+  const drawsSinceEval = new Set<number>();
   const usedDrawSequences = new Set<number>();
   let grid: readonly (readonly (string | null)[])[] | undefined;
   let evaluatedSinceGrid = false;
   let transformedSinceEval = false;
+  let hadBadAward = false;
+
+  const checkUnpaidAccepted = (at: string, reason: string) => {
+    if (
+      !evaluatedSinceGrid ||
+      transformedSinceEval ||
+      hadBadAward ||
+      capReached()
+    )
+      return;
+    const unpaid = candidates.find(
+      (c) => c.disposition === "accepted" && !paid.has(c.id),
+    );
+    if (unpaid) {
+      report(24, at, `The accepted win "${unpaid.id}" ${reason}`);
+    }
+  };
 
   for (const [position, event] of events.entries()) {
     const at = `events/${position}`;
@@ -143,10 +163,24 @@ export function roundProblems({
     }
 
     if (payload.kind === "drawn") {
-      drawnSequences.add(event.sequence);
+      if (evaluatedSinceGrid && !transformedSinceEval) {
+        drawsSinceEval.add(event.sequence);
+      }
+    }
+
+    if (payload.kind === "spin-started") {
+      checkUnpaidAccepted(`${at}/payload/kind`, "was never paid.");
+      if (transformedSinceEval) {
+        report(
+          24,
+          `${at}/payload/kind`,
+          "A `win-rules-evaluated` event must follow `grid-transformed`.",
+        );
+      }
     }
 
     if (payload.kind === "grid-revealed") {
+      checkUnpaidAccepted(`${at}/payload/kind`, "was never paid.");
       if (transformedSinceEval) {
         report(
           24,
@@ -166,12 +200,30 @@ export function roundProblems({
       }
       candidates = [];
       paid.clear();
+      drawsSinceEval.clear();
       evaluatedSinceGrid = false;
       transformedSinceEval = false;
+      hadBadAward = false;
     }
 
     if (payload.kind === "win-rules-evaluated") {
+      checkUnpaidAccepted(`${at}/payload/kind`, "was never paid.");
+      const seenIds = new Set<string>();
       for (const [ci, c] of payload.candidates.entries()) {
+        if (seenIds.has(c.id)) {
+          report(
+            24,
+            `${at}/payload/candidates/${ci}/id`,
+            `Duplicate candidate id "${c.id}".`,
+          );
+        } else if (c.disposition === "accepted" && allPaid.has(c.id)) {
+          report(
+            24,
+            `${at}/payload/candidates/${ci}/id`,
+            `Duplicate candidate id "${c.id}" was already paid earlier in this round.`,
+          );
+        }
+        seenIds.add(c.id);
         checkPositions(c.positions, `${at}/payload/candidates/${ci}/positions`);
         for (const [bi, b] of c.bonuses.entries()) {
           checkPositions(
@@ -182,8 +234,10 @@ export function roundProblems({
       }
       candidates = payload.candidates;
       paid.clear();
+      drawsSinceEval.clear();
       evaluatedSinceGrid = true;
       transformedSinceEval = false;
+      hadBadAward = false;
     }
 
     if (payload.kind === "award-applied") {
@@ -191,7 +245,8 @@ export function roundProblems({
         ({ id, disposition }) =>
           id === payload.id && disposition === "accepted",
       );
-      if (!win || paid.has(payload.id)) {
+      if (!win || paid.has(payload.id) || allPaid.has(payload.id)) {
+        hadBadAward = true;
         report(
           21,
           `${at}/payload/id`,
@@ -199,6 +254,7 @@ export function roundProblems({
         );
       }
       paid.add(payload.id);
+      allPaid.add(payload.id);
 
       const requested = BigInt(payload.requested);
       if (win && (requested === 0n || requested !== BigInt(win.amount))) {
@@ -215,6 +271,20 @@ export function roundProblems({
     }
 
     if (payload.kind === "grid-transformed") {
+      if (evaluatorVersion !== 8) {
+        report(
+          24,
+          `${at}/payload/kind`,
+          "An evaluator 4 round does not carry `grid-transformed`.",
+        );
+      }
+      if (capReached()) {
+        report(
+          24,
+          `${at}/payload/kind`,
+          `A \`grid-transformed\` event cannot follow once the cap of ${rules.cap} has been reached.`,
+        );
+      }
       const accepted = candidates.filter((c) => c.disposition === "accepted");
       if (
         !grid ||
@@ -271,6 +341,13 @@ export function roundProblems({
             }
           }
         }
+        if (accepted.length > 0 && removedKeys.size === 0) {
+          report(
+            24,
+            `${at}/payload/kind`,
+            "A `grid-transformed` event must remove at least one cell from an accepted win.",
+          );
+        }
 
         for (let reel = 0; reel < expectedDimensions.reels; reel += 1) {
           const removedRows = removedByReel[reel]!;
@@ -282,6 +359,15 @@ export function roundProblems({
           }
           const newCount = removedRows.size;
           const afterCol = payload.after[reel]!;
+          for (let row = 0; row < newCount; row += 1) {
+            if (afterCol[row] === null) {
+              report(
+                24,
+                `${at}/payload/after/${reel}/${row}`,
+                `Refilled cell [${reel}, ${row}] cannot be empty (null).`,
+              );
+            }
+          }
           for (let i = 0; i < kept.length; i += 1) {
             const targetRow = newCount + i;
             if (afterCol[targetRow] !== kept[i]) {
@@ -329,11 +415,11 @@ export function roundProblems({
           );
         } else {
           for (const [di, seq] of payload.drawSequences.entries()) {
-            if (!drawnSequences.has(seq) || usedDrawSequences.has(seq)) {
+            if (!drawsSinceEval.has(seq) || usedDrawSequences.has(seq)) {
               report(
                 24,
                 `${at}/payload/drawSequences/${di}`,
-                `Draw sequence ${seq} does not name an unused earlier \`drawn\` event.`,
+                `Draw sequence ${seq} does not name an unused \`drawn\` event made after the last \`win-rules-evaluated\` for this fall.`,
               );
               break;
             }
@@ -344,18 +430,22 @@ export function roundProblems({
         grid = payload.after;
       }
 
+      candidates = [];
+      paid.clear();
+      drawsSinceEval.clear();
       transformedSinceEval = true;
+      hadBadAward = false;
     }
 
-    if (
-      (payload.kind === "spin-started" || payload.kind === "round-completed") &&
-      transformedSinceEval
-    ) {
-      report(
-        24,
-        `${at}/payload/kind`,
-        "A `win-rules-evaluated` event must follow `grid-transformed`.",
-      );
+    if (payload.kind === "round-completed") {
+      checkUnpaidAccepted(`${at}/payload/kind`, "was never paid.");
+      if (transformedSinceEval) {
+        report(
+          24,
+          `${at}/payload/kind`,
+          "A `win-rules-evaluated` event must follow `grid-transformed`.",
+        );
+      }
     }
   }
 
