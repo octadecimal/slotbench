@@ -1313,4 +1313,62 @@ describe("picture cost budget", () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+
+  it("counts the 4th visible symbol and taller smeared height during spin, tension-start, and tension-end", async () => {
+    const scene = scenesOf(sampleSix)["pocket-table"]!;
+    const result = await checkBudget({
+      game: sampleSix.game,
+      scene,
+      rounds: sampleSix.rounds,
+      math: sampleSix.math,
+      imageInfo: sampleSixInfo,
+    });
+    expect(result.problems).toEqual([]);
+    for (const layoutName of ["landscape", "portrait"] as const) {
+      const rest = result.moments.find(
+        (m) => m.layout === layoutName && m.moment === "rest",
+      )!;
+      const spin = result.moments.find(
+        (m) => m.layout === layoutName && m.moment === "spin",
+      )!;
+      const tensionStart = result.moments.find(
+        (m) => m.layout === layoutName && m.moment === "tension-start",
+      );
+      const tensionEnd = result.moments.find(
+        (m) => m.layout === layoutName && m.moment === "tension-end",
+      );
+      expect(
+        tensionStart,
+        `${layoutName} must report tension-start`,
+      ).toBeDefined();
+      expect(tensionEnd, `${layoutName} must report tension-end`).toBeDefined();
+
+      // At rest, 3 rows x 5 columns = 15 sharp symbol layers.
+      const restSharp = rest.layers.filter((l) => l.name.startsWith("symbol:"));
+      expect(restSharp).toHaveLength(15);
+
+      // In spin, reels in motion carry a 4th symbol in the opening AND blurred height,
+      // so the worst moment has >= 20 smeared layers (4 rows x 5 cols) and higher cost than rest.
+      const spinBlur = spin.layers.filter((l) =>
+        l.name.startsWith("symbol-blur:"),
+      );
+      expect(
+        spinBlur.length,
+        `${layoutName} spin worst frame counts 4th symbol on moving reels`,
+      ).toBeGreaterThanOrEqual(20);
+      expect(spin.totalCost).toBeGreaterThan(rest.totalCost);
+
+      // Tension start and tension end both have moving/cross-fading reels and taller smear.
+      expect(
+        tensionStart!.layers.filter((l) => l.name.startsWith("symbol-blur:"))
+          .length,
+        `${layoutName} tension-start counts blurred symbols on remaining moving reels`,
+      ).toBeGreaterThanOrEqual(12);
+      expect(
+        tensionEnd!.layers.filter((l) => l.name.startsWith("symbol-blur:"))
+          .length,
+        `${layoutName} tension-end counts blurred symbols during tension exit`,
+      ).toBeGreaterThanOrEqual(4);
+    }
+  });
 });
