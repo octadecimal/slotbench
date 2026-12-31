@@ -73,6 +73,7 @@ export interface PictureCheck {
   readonly different: number;
   readonly largest: number;
   readonly blankOrBlack: boolean;
+  readonly savedDir?: string;
 }
 
 interface RawSoundEvent {
@@ -263,11 +264,14 @@ export function compareRotateRuns(
   if (soundDiff) {
     return `${prefix} ${soundDiff}`;
   }
+  const savedNote = pictureCheck.savedDir
+    ? ` (pictures saved in ${pictureCheck.savedDir})`
+    : "";
   if (pictureCheck.blankOrBlack) {
-    return `${prefix} the picture at rest is empty or all black`;
+    return `${prefix} the picture at rest is empty or all black${savedNote}`;
   }
   if (pictureCheck.different > 0 && pictureCheck.largest > MAX_PIXEL_DELTA) {
-    return `${prefix} the picture at rest differs from opening in that layout (${pictureCheck.different} pixel(s), max delta ${pictureCheck.largest})`;
+    return `${prefix} the picture at rest differs from opening in that layout (${pictureCheck.different} pixel(s), max delta ${pictureCheck.largest})${savedNote}`;
   }
   return undefined;
 }
@@ -328,6 +332,71 @@ async function comparePictures(
     if (diff > largest) largest = diff;
   }
   return { different, largest };
+}
+
+/** Saves baseline, rotated, and highlighted visual diff PNGs for a failing picture check. */
+export async function saveFailurePictures(
+  dir: string,
+  baselinePng: Buffer,
+  rotatedPng: Buffer,
+): Promise<void> {
+  await mkdir(dir, { recursive: true });
+  const [one, other] = await Promise.all([
+    sharp(baselinePng)
+      .ensureAlpha()
+      .raw()
+      .toBuffer({ resolveWithObject: true }),
+    sharp(rotatedPng).ensureAlpha().raw().toBuffer({ resolveWithObject: true }),
+  ]);
+  const width = Math.max(1, one.info.width, other.info.width);
+  const height = Math.max(1, one.info.height, other.info.height);
+  const diffBuf = Buffer.alloc(width * height * 4);
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      const dst = (y * width + x) * 4;
+      const inOne = x < one.info.width && y < one.info.height;
+      const inOther = x < other.info.width && y < other.info.height;
+      if (!inOne || !inOther) {
+        diffBuf[dst] = 255;
+        diffBuf[dst + 1] = 0;
+        diffBuf[dst + 2] = 255;
+        diffBuf[dst + 3] = 255;
+        continue;
+      }
+      const idxOne = (y * one.info.width + x) * 4;
+      const idxOther = (y * other.info.width + x) * 4;
+      let apart = 0;
+      for (let c = 0; c < 4; c += 1) {
+        const delta = Math.abs(
+          (one.data[idxOne + c] ?? 0) - (other.data[idxOther + c] ?? 0),
+        );
+        if (delta > apart) apart = delta;
+      }
+      if (apart > MAX_PIXEL_DELTA) {
+        diffBuf[dst] = 255;
+        diffBuf[dst + 1] = 0;
+        diffBuf[dst + 2] = 0;
+        diffBuf[dst + 3] = 255;
+      } else if (apart > 0) {
+        diffBuf[dst] = 255;
+        diffBuf[dst + 1] = 220;
+        diffBuf[dst + 2] = 0;
+        diffBuf[dst + 3] = 255;
+      } else {
+        diffBuf[dst] = (one.data[idxOne] ?? 0) >> 2;
+        diffBuf[dst + 1] = (one.data[idxOne + 1] ?? 0) >> 2;
+        diffBuf[dst + 2] = (one.data[idxOne + 2] ?? 0) >> 2;
+        diffBuf[dst + 3] = 255;
+      }
+    }
+  }
+  await Promise.all([
+    sharp(baselinePng).toFile(join(dir, "baseline.png")),
+    sharp(rotatedPng).toFile(join(dir, "rotated.png")),
+    sharp(diffBuf, { raw: { width, height, channels: 4 } })
+      .png()
+      .toFile(join(dir, "diff.png")),
+  ]);
 }
 
 function waitForOutput(
@@ -531,10 +600,6 @@ const speakerInitScript = `
 
 const FIXED_EPOCH = 1_700_000_000_000;
 
-async function holdClock(page: Page): Promise<void> {
-  await page.clock.pauseAt(FIXED_EPOCH + 60_000);
-}
-
 async function readSoundsInOrder(
   page: Page,
   sounds: Readonly<Record<string, { readonly seconds: number }>>,
@@ -633,6 +698,9 @@ async function openInstrumentedPage(
     roundRequests.push(`${req.method()} ${urlObj.pathname}`);
   });
 
+  // Pause the fake clock before viewport/script/route setup and navigation so zero
+  // real wall-clock time leaks into performance.now() or shifts rAF phase on slow machines.
+  await page.clock.pauseAt(FIXED_EPOCH);
   await page.setViewportSize(size);
   await page.addInitScript({ content: speakerInitScript });
   if (injectFaultScript) {
@@ -667,7 +735,6 @@ async function openInstrumentedPage(
         ].join("\n"),
       }),
   );
-  await holdClock(page);
   const ready = page.waitForResponse(
     (res) => new URL(res.url()).pathname === "/api/session" && res.ok(),
   );
@@ -716,6 +783,8 @@ export async function runRotateCheck(options: {
   readonly directions?: readonly (readonly [ViewportSize, ViewportSize])[];
   readonly maxRoundMs?: number;
   readonly injectFaultScript?: string;
+  readonly artifactsDir?: string;
+  readonly cpuThrottleRate?: number;
   readonly log?: (line: string) => void;
 }): Promise<{ readonly ok: boolean; readonly lines: readonly string[] }> {
   const gameFolder = resolve(options.gameFolder);
@@ -731,6 +800,12 @@ export async function runRotateCheck(options: {
       [sizeA, sizeB] as const,
     ]);
   const maxRoundMs = options.maxRoundMs ?? DEFAULT_MAX_ROUND_MS;
+  const envThrottle = Number(
+    process.env["MECHANARIA_ROTATE_CPU_THROTTLE"] ?? "1",
+  );
+  const cpuThrottleRate =
+    options.cpuThrottleRate ??
+    (Number.isFinite(envThrottle) && envThrottle > 1 ? envThrottle : 1);
   const manifest = JSON.parse(
     readFileSync(join(gameFolder, "assets", "manifest.json"), "utf8"),
   ) as {
@@ -738,6 +813,7 @@ export async function runRotateCheck(options: {
   };
 
   const tempDir = await mkdtemp(join(tmpdir(), "mechanaria-rotate-check-"));
+  let artifactRoot: string | undefined;
   let client: Awaited<ReturnType<typeof startClient>> | undefined;
   let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
   const lines: string[] = [];
@@ -769,11 +845,16 @@ export async function runRotateCheck(options: {
           serverPort,
           roundNames.join(","),
         );
-        // Each session gets its own context so Playwright's fake clock starts from the exact
-        // same performance.now() origin and animation-frame phase on every straight and rotated run.
-        context = await browser!.newContext();
+        // Each session gets its own context with fixed deviceScaleFactor: 1 so sharpness stays
+        // constant (no adaptive step-down on slow hosts) and the paused fake clock starts at 0 ms.
+        context = await browser!.newContext({ deviceScaleFactor: 1 });
         page = await context.newPage();
-        await page.clock.install({ time: FIXED_EPOCH });
+        if (cpuThrottleRate > 1) {
+          const cdp = await context.newCDPSession(page);
+          await cdp.send("Emulation.setCPUThrottlingRate", {
+            rate: cpuThrottleRate,
+          });
+        }
         const collectors = await openInstrumentedPage(
           page,
           client!.url,
@@ -923,7 +1004,10 @@ export async function runRotateCheck(options: {
         const blankOrBlack =
           (await isImageBlankOrBlack(base.restPng)) ||
           (await isImageBlankOrBlack(rotated.restPng));
-        const diff = compareRotateRuns(
+        const pictureFailed =
+          blankOrBlack ||
+          (compared.different > 0 && compared.largest > MAX_PIXEL_DELTA);
+        let diff = compareRotateRuns(
           roundName,
           restSize,
           base.record,
@@ -934,6 +1018,31 @@ export async function runRotateCheck(options: {
             blankOrBlack,
           },
         );
+        if (
+          pictureFailed &&
+          diff &&
+          (diff.includes("empty or all black") ||
+            diff.includes("differs from opening in that layout"))
+        ) {
+          artifactRoot ??=
+            options.artifactsDir ??
+            (await mkdtemp(join(tmpdir(), "mechanaria-rotate-diff-")));
+          const caseSlug = `${roundName.replace(/[^a-zA-Z0-9._-]+/g, "-")}-${restSize.width}x${restSize.height}`;
+          const caseDir = join(artifactRoot, caseSlug);
+          await saveFailurePictures(caseDir, base.restPng, rotated.restPng);
+          diff = compareRotateRuns(
+            roundName,
+            restSize,
+            base.record,
+            rotated.record,
+            {
+              different: compared.different,
+              largest: compared.largest,
+              blankOrBlack,
+              savedDir: caseDir,
+            },
+          );
+        }
         const line =
           diff ??
           `round ${roundName}, ${restKey}: ok (${rotated.record.steps.length} steps, ${rotated.record.sounds.length} sounds)`;

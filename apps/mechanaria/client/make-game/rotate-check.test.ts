@@ -1,8 +1,13 @@
+import { existsSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import sharp from "sharp";
 import { describe, expect, it } from "vitest";
 import {
   compareRotateRuns,
   isImageBlankOrBlack,
+  saveFailurePictures,
   type RotateRunRecord,
 } from "./rotate-check.ts";
 
@@ -217,9 +222,14 @@ describe("compareRotateRuns", () => {
         { width: 768, height: 1024 },
         baseRecord(),
         baseRecord(),
-        { different: 1, largest: 3, blankOrBlack: false },
+        {
+          different: 1,
+          largest: 3,
+          blankOrBlack: false,
+          savedDir: "/tmp/rotate-diff/loss-768x1024",
+        },
       ),
-    ).toContain("differs from opening in that layout");
+    ).toContain("pictures saved in /tmp/rotate-diff/loss-768x1024");
 
     expect(
       compareRotateRuns(
@@ -230,6 +240,43 @@ describe("compareRotateRuns", () => {
         { different: 0, largest: 0, blankOrBlack: true },
       ),
     ).toContain("empty or all black");
+  });
+
+  it("saves baseline, rotated, and highlighted diff PNGs on picture failure", async () => {
+    const base = await sharp(
+      Buffer.from([
+        40, 80, 120, 255, 40, 80, 120, 255, 40, 80, 120, 255, 40, 80, 120, 255,
+      ]),
+      { raw: { width: 2, height: 2, channels: 4 } },
+    )
+      .png()
+      .toBuffer();
+    const rotated = await sharp(
+      Buffer.from([
+        40, 80, 120, 255, 40, 80, 130, 255, 40, 80, 120, 255, 40, 80, 120, 255,
+      ]),
+      { raw: { width: 2, height: 2, channels: 4 } },
+    )
+      .png()
+      .toBuffer();
+    const dir = await mkdtemp(join(tmpdir(), "mechanaria-rotate-save-test-"));
+    try {
+      await saveFailurePictures(dir, base, rotated);
+      expect(existsSync(join(dir, "baseline.png"))).toBe(true);
+      expect(existsSync(join(dir, "rotated.png"))).toBe(true);
+      expect(existsSync(join(dir, "diff.png"))).toBe(true);
+      const { data } = await sharp(join(dir, "diff.png"))
+        .ensureAlpha()
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+      // Pixel 0 is unchanged (dimmed baseline); pixel 1 differs by 10 > 2 (bright red).
+      expect(data[0]).toBe(10);
+      expect(data[4]).toBe(255);
+      expect(data[5]).toBe(0);
+      expect(data[6]).toBe(0);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   it("treats both all-black and uniform page-background pictures as empty", async () => {

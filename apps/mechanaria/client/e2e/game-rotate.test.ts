@@ -48,6 +48,8 @@ async function runCheck(
     readonly directions?: readonly (readonly [ViewportSize, ViewportSize])[];
     readonly maxRoundMs?: number;
     readonly injectFaultScript?: string;
+    readonly artifactsDir?: string;
+    readonly cpuThrottleRate?: number;
   },
 ) {
   const clientPort = Number(await freePort());
@@ -139,26 +141,37 @@ test("rotate-check catches a black landscape at rest in a game with page.json wh
       }
       await writeFile(scenePath, JSON.stringify(scene));
 
-      const result = await runCheck(folder, {
-        rounds: ["loss"],
-        sizePairs: [phonePair],
-      });
-      expect(result.ok).toBe(false);
-      expect(
-        result.lines.some(
+      const artifactsDir = await mkdtemp(
+        join(tmpdir(), "mechanaria-e2e-rotate-diff-"),
+      );
+      try {
+        const result = await runCheck(folder, {
+          rounds: ["loss"],
+          sizePairs: [phonePair],
+          artifactsDir,
+        });
+        expect(result.ok).toBe(false);
+        const failLine = result.lines.find(
           (line) =>
             line.includes("round loss, 844 x 390:") &&
             line.includes("empty or all black"),
-        ),
-        result.lines.join("\n"),
-      ).toBe(true);
-      expect(
-        result.lines.some(
-          (line) =>
-            line.includes("round loss, 390 x 844:") && line.includes(": ok"),
-        ),
-        result.lines.join("\n"),
-      ).toBe(true);
+        );
+        expect(failLine, result.lines.join("\n")).toBeDefined();
+        const savedDir = join(artifactsDir, "loss-844x390");
+        expect(failLine).toContain(savedDir);
+        expect(existsSync(join(savedDir, "baseline.png"))).toBe(true);
+        expect(existsSync(join(savedDir, "rotated.png"))).toBe(true);
+        expect(existsSync(join(savedDir, "diff.png"))).toBe(true);
+        expect(
+          result.lines.some(
+            (line) =>
+              line.includes("round loss, 390 x 844:") && line.includes(": ok"),
+          ),
+          result.lines.join("\n"),
+        ).toBe(true);
+      } finally {
+        await rm(artifactsDir, { recursive: true, force: true });
+      }
     },
     { includePage: true },
   );
@@ -166,23 +179,34 @@ test("rotate-check catches a black landscape at rest in a game with page.json wh
 
 test("rotate-check catches a resting picture changed only after rotating", async () => {
   await withCopiedGame("pocket-lines", async (folder) => {
-    const result = await runCheck(folder, {
-      rounds: ["loss"],
-      directions: [[phonePair[1], phonePair[0]]],
-      injectFaultScript: `
-        window.addEventListener("resize", () => {
-          const canvas = document.querySelector("canvas");
-          if (canvas) canvas.style.opacity = "0.2";
-        });
-      `,
-    });
-    expect(result.ok).toBe(false);
-    expect(
-      result.lines.some((line) =>
+    const artifactsDir = await mkdtemp(
+      join(tmpdir(), "mechanaria-e2e-rotate-diff-"),
+    );
+    try {
+      const result = await runCheck(folder, {
+        rounds: ["loss"],
+        directions: [[phonePair[1], phonePair[0]]],
+        artifactsDir,
+        injectFaultScript: `
+          window.addEventListener("resize", () => {
+            const canvas = document.querySelector("canvas");
+            if (canvas) canvas.style.opacity = "0.2";
+          });
+        `,
+      });
+      expect(result.ok).toBe(false);
+      const failLine = result.lines.find((line) =>
         line.includes("differs from opening in that layout"),
-      ),
-      result.lines.join("\n"),
-    ).toBe(true);
+      );
+      expect(failLine, result.lines.join("\n")).toBeDefined();
+      const savedDir = join(artifactsDir, "loss-390x844");
+      expect(failLine).toContain(savedDir);
+      expect(existsSync(join(savedDir, "baseline.png"))).toBe(true);
+      expect(existsSync(join(savedDir, "rotated.png"))).toBe(true);
+      expect(existsSync(join(savedDir, "diff.png"))).toBe(true);
+    } finally {
+      await rm(artifactsDir, { recursive: true, force: true });
+    }
   });
 });
 
