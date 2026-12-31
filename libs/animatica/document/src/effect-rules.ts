@@ -596,20 +596,13 @@ const BURST_TRAVEL = BURST_RECIPE.speed[1] * BURST_TRAVEL_TIME;
 function usesTravelSpread(recipe: ParticleRecipe): boolean {
   if (recipe.emission.kind !== "burst") return false;
   const [slow, fast] = recipe.speed;
-  const originWidth = Math.max(...(recipe.spread ?? [0, 0]));
-  // A broad speed range distinguishes expanding bursts from twinkles even
-  // after their starting area has been narrowed with the existing control.
-  const broadSpeedRange =
-    fast * BURST_RECIPE.speed[0] >= (slow * BURST_RECIPE.speed[1]) / 2;
-  const spreadsInAllDirections = recipe.angle[1] - recipe.angle[0] >= 6.2;
-  // Compare the origin with the preset's fixed travel so scaling velocity
-  // does not switch the control to editing the starting area.
+  // A broad speed range distinguishes travel from twinkles. Controls scale
+  // both speeds together, so allow for rounding at half the preset's ratio.
+  const minimumRatio = BURST_RECIPE.speed[1] / BURST_RECIPE.speed[0] / 2;
   return (
     slow > 0 &&
     fast > 0 &&
-    broadSpeedRange &&
-    spreadsInAllDirections &&
-    originWidth <= BURST_TRAVEL / 10
+    fast / slow >= minimumRatio * (1 - 4 * Number.EPSILON)
   );
 }
 

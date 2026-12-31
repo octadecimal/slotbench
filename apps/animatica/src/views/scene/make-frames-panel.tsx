@@ -145,7 +145,7 @@ export function MakeFramesPanel({
 
   const knownRunIdRef = useRef(knownRunId);
   knownRunIdRef.current = knownRunId;
-  const hasRequestedStartRef = useRef(false);
+  const hasTouchedFormRef = useRef(false);
   const pendingStartRef = useRef<
     Parameters<typeof startPictureMaker>[0] | null
   >(null);
@@ -179,7 +179,7 @@ export function MakeFramesPanel({
             run.status === "waiting-queue" ||
             matchesTarget
           : knownRunIdRef.current === undefined &&
-            !hasRequestedStartRef.current &&
+            !hasTouchedFormRef.current &&
             run.status !== "running" &&
             run.status !== "waiting-queue" &&
             matchesTarget);
@@ -226,7 +226,8 @@ export function MakeFramesPanel({
       request: Parameters<typeof startPictureMaker>[0],
       expectedRunId?: string | null,
     ) => {
-      hasRequestedStartRef.current = true;
+      hasTouchedFormRef.current = true;
+      setRestartedBanner(false);
       pendingStartRef.current = request;
       setSubmitting(true);
       setQueuedStartPending(false);
@@ -242,6 +243,11 @@ export function MakeFramesPanel({
             run: res.run,
           });
         } else if (res.why === "busy") {
+          if (res.run && res.run.runId !== knownRunIdRef.current) {
+            knownRunIdRef.current = undefined;
+            setKnownRunId(undefined);
+            if (sceneTitle) writeKnownRunId(sceneTitle, null);
+          }
           setPmState({
             configured: true,
             hostState: "busy",
@@ -437,7 +443,6 @@ export function MakeFramesPanel({
     event.preventDefault();
     if (!canSubmit) return;
     setActionError(null);
-    setRestartedBanner(false);
     pendingFocusRef.current = "stop";
     setSelectedIndex(null);
     saveSceneArtStyle(effectiveStyle);
@@ -576,6 +581,9 @@ export function MakeFramesPanel({
         <section className="panel-sec">
           <form
             className="make-frames-form"
+            onChange={() => {
+              hasTouchedFormRef.current = true;
+            }}
             onSubmit={(e) => {
               void handleStart(e);
             }}
@@ -615,6 +623,7 @@ export function MakeFramesPanel({
                     key={pick}
                     type="button"
                     onClick={() => {
+                      hasTouchedFormRef.current = true;
                       setSubject(pick);
                     }}
                   >
@@ -656,6 +665,7 @@ export function MakeFramesPanel({
                       key={label}
                       type="button"
                       onClick={() => {
+                        hasTouchedFormRef.current = true;
                         setStyleInput(text);
                       }}
                     >
@@ -674,6 +684,7 @@ export function MakeFramesPanel({
                   type="button"
                   size="small"
                   onClick={() => {
+                    hasTouchedFormRef.current = true;
                     pendingFocusRef.current = "style";
                     setStyleInput(effectiveStyle);
                     setEditingStyle(true);

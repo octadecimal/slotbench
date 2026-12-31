@@ -307,14 +307,26 @@ describe("effect-rules", () => {
     expect(radiusAt(1450)).toBe(0);
   });
 
-  it.each([14, 15, 20])(
-    "preserves travel Spread after saving a %i px radial burst",
-    (width) => {
+  it.each([
+    [14, "radial"],
+    [15, "radial"],
+    [20, "radial"],
+    [36, "radial"],
+    [240, "radial"],
+    [12, "directional"],
+  ] as const)(
+    "preserves travel Spread after saving a %i px %s burst",
+    (width, direction) => {
       const ready = createReadyEffect("burst", "burst-id", "burst");
+      const recipe = asParticles(ready);
+      const angle: ParticleRecipe["angle"] =
+        direction === "directional" ? [0, Math.PI / 2] : recipe.angle;
       let clip: LiveEffect = {
         ...ready,
-        recipe: { ...asParticles(ready), spread: [width, width] },
+        place: width === 240 ? { kind: "screen" } : { kind: "game" },
+        recipe: { ...recipe, angle, spread: [width, width] },
       };
+      const place = clip.place;
       const steps = [
         { percent: 10, speed: [4, 125] },
         { percent: 50, speed: [20, 625] },
@@ -325,14 +337,16 @@ describe("effect-rules", () => {
         clip = applyEffectControl(clip, { kind: "lasts", seconds: 1.8 });
         clip = applyEffectControl(clip, { kind: "size", value: 140 });
         clip = applyEffectControl(clip, { kind: "amount", value: 48 });
-        clip = changeEffectPlace(clip, { kind: "screen" });
+        const previousPlace = clip.place;
+        const nextPlace = previousPlace.kind === "game" ? "screen" : "game";
+        clip = changeEffectPlace(clip, { kind: nextPlace });
         const saved = MotionDocument.parse(
           JSON.parse(
             JSON.stringify({ schemaVersion: 1, rigs: [], clips: [clip] }),
           ),
         ).clips[0];
         if (saved?.kind !== "effect") throw new Error("Expected saved effect");
-        expect(saved.place).toEqual({ kind: "screen" });
+        expect(saved.place).toEqual({ kind: nextPlace });
         expect(readEffectControls(saved)).toMatchObject({
           widthPct: percent,
           amount: 48,
@@ -341,12 +355,31 @@ describe("effect-rules", () => {
         });
         expect(asParticles(saved)).toMatchObject({
           speed,
+          angle,
           spread: [width, width],
         });
-        clip = changeEffectPlace(saved, { kind: "game" });
+        clip = changeEffectPlace(saved, previousPlace);
+        expect(clip).toEqual({ ...saved, place: previousPlace });
       }
+      expect(clip.place).toEqual(place);
     },
   );
+
+  it("keeps the boundary speed ratio at every whole Spread setting", () => {
+    const ready = createReadyEffect("burst", "burst-id", "burst");
+    let clip: LiveEffect = {
+      ...ready,
+      recipe: { ...asParticles(ready), speed: [80, 1250] },
+    };
+    for (let width = 10; width <= 120; width += 1) {
+      clip = applyEffectControl(clip, { kind: "width", value: width });
+      expect(
+        readEffectControls(clip),
+        `Spread ${width.toString()}%`,
+      ).toMatchObject({ widthPct: width });
+      expect(asParticles(clip).spread).toEqual(asParticles(ready).spread);
+    }
+  });
 
   it.each([
     { speed: [0, 0] as [number, number], recipeSpread: {}, initial: 0 },
@@ -752,7 +785,7 @@ describe("effect-rules", () => {
     }
   });
 
-  it("round-trips every enabled control to both ends on all 5 ready recipes, sample effects, and Pocket Lines effects without disturbing other controls", () => {
+  it("round-trips controls on the ready recipes and both sample games without changing the Spread rule", () => {
     for (const clip of allEffects) {
       const base = createEffectBase(clip);
       const ctl = base.controls;
@@ -979,6 +1012,23 @@ describe("effect-rules", () => {
       for (const { label, end, back, changedKeys } of tests) {
         const edited = buildEffectFromBase(base, end);
         expect(edited.id, `${clip.name}:${label}`).toBe(clip.id);
+        if (clip.recipe.kind === "particles") {
+          const recipe = asParticles(edited);
+          const [slow, fast] = clip.recipe.speed;
+          const [editedSlow, editedFast] = recipe.speed;
+          expect(recipe.emission.kind).toBe(clip.recipe.emission.kind);
+          expect(editedSlow > 0).toBe(slow > 0);
+          expect(editedFast > 0).toBe(fast > 0);
+          expect(editedFast * slow).toBeCloseTo(fast * editedSlow, 6);
+          if (
+            (label === "width-min" || label === "width-max") &&
+            clip.id !== "fx-burst"
+          ) {
+            expect(recipe.speed).toEqual(clip.recipe.speed);
+            if (editedSlow > 0)
+              expect(editedFast / editedSlow).toBeLessThan(15.625);
+          }
+        }
         const editedCtl = readEffectControls(edited);
         const allowed = new Set([...changedKeys, "disabled"]);
         const editedEntries = new Map<string, unknown>(

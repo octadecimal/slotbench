@@ -476,6 +476,156 @@ test.describe("Slice 11: New menu and Make Frames flows", () => {
     });
   }
 
+  for (const edited of [false, true]) {
+    test(`a ${edited ? "typed" : "pristine"} form handles another tab's finished turn`, async ({
+      page,
+    }) => {
+      const studio = await startSlice11Studio({
+        game: "sample",
+        fakeMakerOptions: { delayMs: 0, queueDepth: 1 },
+      });
+      const guard = attachConsoleGuard(page);
+      try {
+        const otherSubject = "A green gem";
+        const started = await page.request.post(
+          `${studio.url}/picture-maker/start`,
+          {
+            headers: { origin: studio.url },
+            data: {
+              kind: "turn",
+              clipName: "Older pictures",
+              subject: otherSubject,
+              style: "Soft painting",
+            },
+          },
+        );
+        expect(started.ok()).toBe(true);
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await page.goto(studio.url);
+        await openScenePanel(page);
+        await page
+          .getByRole("button", { name: "New", exact: true })
+          .press("Enter");
+        await page
+          .getByRole("button", { name: /^Something that turns/ })
+          .press("Enter");
+        const waiting = page.getByRole("button", { name: "Waiting…" });
+        await expect(waiting).toBeDisabled();
+        const subject = page.locator("#g-text");
+        const draft = "A silver coin with a bee";
+        if (edited) await subject.fill(draft);
+        studio.fakeMaker?.setQueueDepth(0);
+        await expect(waiting).toHaveCount(0);
+        expect(await subject.inputValue()).toBe(edited ? draft : otherSubject);
+        await expect(page.locator("button.cand")).toHaveCount(edited ? 0 : 4);
+        guard.assertClean();
+      } finally {
+        await studio.close();
+      }
+    });
+  }
+
+  test("Check again stays available when a replacement run is discarded while the picture maker is away", async ({
+    page,
+  }) => {
+    const studio = await startSlice11Studio({
+      game: "sample",
+      fakeMakerOptions: { delayMs: 0 },
+    });
+    try {
+      const startUrl = `${studio.url}/picture-maker/start`;
+      const headers = { origin: studio.url };
+      const data = {
+        kind: "turn",
+        clipName: "Coin turn",
+        subject: "A gold coin",
+        style: "Soft painting",
+      };
+      expect((await page.request.post(startUrl, { headers, data })).ok()).toBe(
+        true,
+      );
+      await expect
+        .poll(async () => {
+          const response = await page.request.get(
+            `${studio.url}/picture-maker/state`,
+          );
+          return z
+            .looseObject({ run: z.looseObject({ status: z.string() }) })
+            .parse(await response.json()).run.status;
+        })
+        .toBe("ready");
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto(studio.url);
+      await openScenePanel(page);
+      await page
+        .getByRole("button", { name: "New", exact: true })
+        .press("Enter");
+      await page
+        .getByRole("button", { name: /^Something that turns/ })
+        .press("Enter");
+      await expect(page.locator("button.cand")).toHaveCount(4);
+      let replacementId = "";
+      await page.route(
+        startUrl,
+        async (route) => {
+          studio.fakeMaker?.setQueueDepth(1);
+          const replacement = await page.request.post(startUrl, {
+            headers,
+            data: { ...data, subject: "A green gem" },
+          });
+          expect(replacement.ok()).toBe(true);
+          replacementId =
+            pmStartRespSchema.parse(await replacement.json()).run?.runId ?? "";
+          expect(replacementId).not.toBe("");
+          await route.continue();
+        },
+        { times: 1 },
+      );
+      const busy = page.waitForResponse(
+        (res) => res.url() === startUrl && res.status() === 409,
+      );
+      await page.getByRole("button", { name: "Make 4 more" }).press("Enter");
+      await busy;
+      await expect(
+        page.getByRole("button", { name: "Waiting…" }),
+      ).toBeDisabled();
+      studio.fakeMaker?.setRawQueueBody("{}");
+      const discarded = await page.request.post(
+        `${studio.url}/picture-maker/discard`,
+        {
+          headers,
+          data: { runId: replacementId },
+        },
+      );
+      expect(discarded.ok()).toBe(true);
+      const checkAgain = page.getByRole("button", { name: "Check again" });
+      const restart = page.getByText(
+        "The connection to the picture maker broke off.",
+      );
+      await expect(checkAgain.or(restart)).toBeVisible();
+      expect(
+        await restart.count(),
+        "discarding a different run is not a restart",
+      ).toBe(0);
+      await expect(checkAgain).toBeEnabled();
+      expect(
+        await page.evaluate(() =>
+          Object.keys(window.sessionStorage).filter((key) =>
+            key.startsWith("animatica:pm-run:"),
+          ),
+        ),
+      ).toEqual([]);
+      studio.fakeMaker?.setRawQueueBody(null);
+      studio.fakeMaker?.setQueueDepth(0);
+      await checkAgain.press("Enter");
+      await expect(
+        page.getByRole("button", { name: "Make 4 versions" }),
+      ).toBeEnabled();
+    } finally {
+      await studio.close();
+    }
+  });
+
   test("leaving and returning keeps the same gated run alive; server restart stops without resubmitting", async ({
     page,
   }) => {
