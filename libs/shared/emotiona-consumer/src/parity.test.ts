@@ -198,6 +198,7 @@ describe("Rust <-> TypeScript golden fixture parity manifest", () => {
       "run-v8-cascade-multipliers-hard-cap",
       "run-v8-marker-collect",
       "run-v8-marker-collect-hard-cap",
+      "run-v8-marker-collect-mixed",
       "run-v9-visual-kit",
     ]);
   });

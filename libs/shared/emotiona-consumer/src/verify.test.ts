@@ -2650,21 +2650,26 @@ describe("Marker collect", () => {
   const collects = (events: Row[]) =>
     events.filter((event) => payloadOf(event)["kind"] === "grid-transformed");
 
-  function tamper(change: (events: Row[]) => void): Uint8Array {
-    return repackWithRecomputedDigests(tar, (_manifest, parts) => {
-      const rounds = parseNdjson(parts[4]!.body);
-      const round = rounds.find((entry) => entry["total"] === "20000000");
-      const events = round!["events"] as Row[];
-      change(events);
-      parts[4]!.body = encodeNdjson(rounds);
+  function tamperRound(
+    archive: Uint8Array,
+    pick: (round: Row) => boolean,
+    change: (events: Row[]) => void,
+  ): Uint8Array {
+    return repackWithRecomputedDigests(archive, (_manifest, parts) => {
+      const events = parts.find((part) => part.path === "events.ndjson")!;
+      const rounds = parseNdjson(events.body);
+      change(rounds.find(pick)!["events"] as Row[]);
+      events.body = encodeNdjson(rounds);
       const replay = parts.find((part) => part.path === "replay-evidence.json");
       if (replay !== undefined) {
         const evidence = JSON.parse(decodeUtf8Strict(replay.body)) as Row;
-        evidence["eventsSha256"] = sha256Hex(parts[4]!.body);
+        evidence["eventsSha256"] = sha256Hex(events.body);
         replay.body = encodeCanonicalJsonLine(evidence as JsonObject);
       }
     });
   }
+  const tamper = (change: (events: Row[]) => void) =>
+    tamperRound(tar, (round) => round["total"] === "20000000", change);
 
   it("verifies the scaled collections and their capability offline", () => {
     const result = verifyArchive(tar);
@@ -2741,6 +2746,123 @@ describe("Marker collect", () => {
     const failure = verifyFailure(tamper(change));
     expect(failure.error.stage).toBe("eventLedger");
     expect(failure.error.message).toMatch(/marker collect/i);
+  });
+
+  it.each([
+    [
+      "a draw borrowed from an earlier collection",
+      (events: Row[]) => {
+        payloadOf(collects(events)[1]!)["drawSequences"] = [8];
+      },
+    ],
+    [
+      "an extra selection draw",
+      (events: Row[]) => {
+        payloadOf(collects(events)[1]!)["drawSequences"] = [11, 11];
+      },
+    ],
+    [
+      "another collection's position",
+      (events: Row[]) => {
+        payloadOf(collects(events)[1]!)["positions"] = [[0, 0]];
+      },
+    ],
+    [
+      "coins that stay on the grid",
+      (events: Row[]) => {
+        const change = payloadOf(collects(events)[1]!);
+        change["after"] = change["before"];
+      },
+    ],
+    [
+      "an unknown action without scaling evidence",
+      (events: Row[]) => {
+        const change = payloadOf(collects(events)[1]!);
+        change["action"] = "coin-z";
+        delete change["markerCount"];
+        delete change["subtotal"];
+      },
+    ],
+    [
+      "another action's label",
+      (events: Row[]) => {
+        payloadOf(collects(events)[1]!)["action"] = "coin-r";
+      },
+    ],
+  ])("rejects %s", (_name, change) => {
+    const failure = verifyFailure(tamper(change));
+    expect(failure.error.stage).toBe("eventLedger");
+    expect(failure.error.message).toMatch(/marker collect/i);
+  });
+
+  const mixed = loadRunFixture("run-v8-marker-collect-mixed.tar");
+
+  it("verifies random picks, earlier changes and unguarded actions on a masked grid", () => {
+    const result = verifyArchive(mixed);
+    expect(
+      result.ok,
+      result.ok ? "" : `${result.error.stage}: ${result.error.message}`,
+    ).toBe(true);
+  });
+
+  const change = (events: Row[], action: string) =>
+    collects(events)
+      .map(payloadOf)
+      .find((payload) => payload["action"] === action)!;
+
+  it.each([
+    [
+      "a mystery symbol its draw did not pick",
+      (events: Row[]) => {
+        const grid = change(events, "change")["after"] as (string | null)[][];
+        grid[1]![0] = "M";
+      },
+    ],
+    [
+      "a random cell its draw did not pick",
+      (events: Row[]) => {
+        change(events, "coin-random")["positions"] = [[0, 1]];
+      },
+    ],
+    [
+      "a hold that keeps another cell",
+      (events: Row[]) => {
+        change(events, "keep")["held"] = [[0, 1]];
+      },
+    ],
+    [
+      "a payment on an action that collects nothing",
+      (events: Row[]) => {
+        change(events, "clear")["collected"] = "1000000";
+      },
+    ],
+    [
+      "a grid that does not follow the previous action",
+      (events: Row[]) => {
+        const grid = change(events, "keep")["before"] as (string | null)[][];
+        grid[0]![1] = "M";
+      },
+    ],
+  ])("rejects %s", (_name, tampering) => {
+    const failure = verifyFailure(tamperRound(mixed, () => true, tampering));
+    expect(failure.error.stage).toBe("eventLedger");
+    expect(failure.error.message).toMatch(/marker collect/i);
+  });
+
+  it.each([
+    ['["2000000",1]', '["1000000000001",1]'],
+    ['["2000000",1]', '["2000000",10001]'],
+    ['["2000000",1]', '["2000000",1],["2000000",1]'],
+    ['"values":[["2000000",1]]', '"values":[]'],
+  ])("rejects frozen coin values %s written as %s", (from, to) => {
+    const { body } = unpackTar(tar).find(
+      (file) => file.path === "definition.json",
+    )!;
+    const text = decodeUtf8Strict(body);
+    expect(text).toContain(from);
+    expect(() =>
+      parseCanonicalRunMath(new TextEncoder().encode(text.replace(from, to))),
+    ).toThrow(/marker collect/i);
   });
 
   it("rejects a package that does not declare scaled collect", () => {

@@ -13,6 +13,7 @@ import {
   type JsonObject,
   type JsonValue,
 } from "./canonical-json.js";
+import { hasMarkerAction, parseMarkerGrid } from "./marker-collect.js";
 import { isValidResolutionId, parseAmountU64 } from "./parse-helpers.js";
 import { MAX_WAGER_COST, WAGER_UNITS, gcd, type Share } from "./rational.js";
 import { sha256Hex } from "./sha256.js";
@@ -31,6 +32,7 @@ import type {
   GridDimensions,
   GridLayout,
   MarkerCollect,
+  MarkerGrid,
   MaximumReturnPolicy,
   MaximumReturnPolicyKind,
   MaximumReturnStats,
@@ -797,50 +799,6 @@ function parseCascadeMultipliers(
   });
 }
 
-/** The base mode's marker-guarded Collect actions. */
-function parseMarkerCollects(
-  raw: JsonValue | undefined,
-  baseSymbols: readonly string[],
-): readonly MarkerCollect[] | undefined {
-  if (!isJsonObject(raw) || !Object.hasOwn(raw, "actions")) return undefined;
-  const guarded = expectArray(raw["actions"], "gridEffects.actions")
-    .map((item) => expectObject(item, "gridEffects.action"))
-    .filter((action) => Object.hasOwn(action, "marker"));
-  if (guarded.length === 0) return undefined;
-  return guarded.map((action) => {
-    const marker = expectString(action["marker"], "gridEffects.action.marker");
-    if (
-      action["kind"] !== "collect" ||
-      raw["repeat"] !== "none" ||
-      !baseSymbols.includes(marker)
-    ) {
-      throw new CanonicalJsonError("invalid marker condition");
-    }
-    const values = expectArray(
-      action["values"],
-      "gridEffects.action.values",
-    ).map((item) => {
-      const pair = expectArray(item, "gridEffects.action.value");
-      const amount = expectString(pair[0], "gridEffects.action.value.amount");
-      const weight = expectNumber(pair[1], "gridEffects.action.value.weight");
-      if (
-        pair.length !== 2 ||
-        !/^[1-9][0-9]{0,12}$/u.test(amount) ||
-        !Number.isInteger(weight) ||
-        weight < 1
-      ) {
-        throw new CanonicalJsonError("invalid marker coin value");
-      }
-      return [BigInt(amount), weight] as const;
-    });
-    return {
-      action: expectString(action["id"], "gridEffects.action.id"),
-      marker,
-      values,
-    };
-  });
-}
-
 function gridEffectsHasUntilNoWin(raw: JsonValue | undefined): boolean {
   if (!isJsonObject(raw)) return false;
   return raw["untilNoWin"] === true;
@@ -896,6 +854,7 @@ function parseComposedMathInner(arr: JsonArray): {
   readonly roundCounter: RoundCounterConfig | undefined;
   readonly cascadeMultipliers: readonly number[] | undefined;
   readonly markerCollects: readonly MarkerCollect[] | undefined;
+  readonly markerGrid: MarkerGrid | undefined;
   readonly requiredEventCapabilities: readonly EventCapability[];
 } {
   if (arr.length !== 8 && arr.length !== 9) {
@@ -930,7 +889,13 @@ function parseComposedMathInner(arr: JsonArray): {
   const baseHasUntilNoWin = gridEffectsHasUntilNoWin(baseGridEffects);
   const cascadeMultipliers = parseCascadeMultipliers(baseGridEffects);
   const baseSymbols = modeSymbols[0]!;
-  const markerCollects = parseMarkerCollects(baseGridEffects, baseSymbols);
+  const markerGrid = parseMarkerGrid(baseGridEffects, baseSymbols, dimensions);
+  const markerCollects = markerGrid?.actions.flatMap(
+    ({ id, marker, values }) =>
+      marker === undefined || values === undefined
+        ? []
+        : [{ action: id, marker, values }],
+  );
   let roundCounter: RoundCounterConfig | undefined;
   if (
     isJsonObject(baseGridEffects) &&
@@ -990,7 +955,7 @@ function parseComposedMathInner(arr: JsonArray): {
       featureHasGridEffects = true;
     }
     const override = sparse["gridEffects"];
-    if (parseMarkerCollects(override, baseSymbols) !== undefined) {
+    if (hasMarkerAction(override)) {
       throw new CanonicalJsonError("a marker condition excludes features");
     }
     if (
@@ -1112,6 +1077,7 @@ function parseComposedMathInner(arr: JsonArray): {
     roundCounter,
     cascadeMultipliers,
     markerCollects,
+    markerGrid,
     requiredEventCapabilities: capabilities,
   };
 }
@@ -1173,6 +1139,7 @@ export function parseCanonicalRunMath(bytes: Uint8Array): ParsedMathSummary {
       roundCounter: parsed.roundCounter,
       cascadeMultipliers: parsed.cascadeMultipliers,
       markerCollects: parsed.markerCollects,
+      markerGrid: parsed.markerGrid,
       requiredEventCapabilities: parsed.requiredEventCapabilities,
       mathHash,
     };

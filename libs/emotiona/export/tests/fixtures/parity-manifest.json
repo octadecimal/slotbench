@@ -401,6 +401,33 @@
       ]
     },
     {
+      "id": "run-v8-marker-collect-mixed",
+      "path": "libs/emotiona/export/tests/fixtures/run-v8-marker-collect-mixed.tar",
+      "version": 7,
+      "kind": "verified",
+      "mathHash": "90e83da7c0b6a2a3b6f872629f5388a6374e305cb470ab0cf88105387f86642e",
+      "planHash": "0988ec6b3e175e46fdd45e9e427e077c4893e6aa51d3cd2d372107d2b09a1a32",
+      "runHash": "85d23c5f87e9b2c9fc2e7d7734003d7ff84c8be2c8b99734387eb834601a3786",
+      "distributionHash": null,
+      "checkpointSha256": null,
+      "wager": "1000000",
+      "hitRate": {
+        "numerator": "1",
+        "denominator": "1"
+      },
+      "rtp": {
+        "numerator": "10",
+        "denominator": "3"
+      },
+      "roundCount": 4,
+      "eventCount": 104,
+      "requiredEventCapabilities": [
+        "topology-win-rules",
+        "grid-transformations",
+        "scaled-collect"
+      ]
+    },
+    {
       "id": "run-v9-visual-kit",
       "path": "libs/emotiona/export/tests/fixtures/run-v9-visual-kit.tar",
       "version": 9,

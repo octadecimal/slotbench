@@ -225,8 +225,36 @@ export interface ParsedMathSummary {
   /** Base-spin factor for each winning grid in turn; the last one holds. */
   readonly cascadeMultipliers?: readonly number[] | undefined;
   readonly markerCollects?: readonly MarkerCollect[] | undefined;
+  /** Every base grid action, kept only when one of them has a marker. */
+  readonly markerGrid?: MarkerGrid | undefined;
   readonly requiredEventCapabilities: readonly EventCapability[];
   readonly mathHash: string;
+}
+
+export type WeightedCoin = readonly [amount: bigint, weight: number];
+
+export type MarkerGridSelection =
+  | { readonly kind: "all" | "random" }
+  | { readonly kind: "symbol"; readonly id: string }
+  | {
+      readonly kind: "position";
+      readonly column: number;
+      readonly row: number;
+    };
+
+export interface MarkerGridAction {
+  readonly id: string;
+  readonly kind:
+    "mystery" | "expand" | "hold" | "collect" | "remove" | "refill";
+  readonly select: MarkerGridSelection;
+  readonly values: readonly WeightedCoin[] | undefined;
+  readonly marker: string | undefined;
+}
+
+/** The frozen actions and refill weights of a marker game's one paid grid. */
+export interface MarkerGrid {
+  readonly actions: readonly MarkerGridAction[];
+  readonly refill: readonly (readonly [symbol: string, weight: number])[];
 }
 
 /**
@@ -237,7 +265,7 @@ export interface MarkerCollect {
   readonly action: string;
   readonly marker: string;
   /** Normalized coin values and weights in the definition's order. */
-  readonly values: readonly (readonly [amount: bigint, weight: number])[];
+  readonly values: readonly WeightedCoin[];
 }
 
 export interface V1Provenance {
