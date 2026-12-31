@@ -163,7 +163,6 @@ interface ActiveIdle {
   readonly scene: string;
   readonly element: string;
   readonly clip: string;
-  readonly start: number;
   readonly end: number;
 }
 
@@ -421,7 +420,6 @@ export function createStageClips(
         scene,
         element: elementId,
         clip: clip.name,
-        start: now,
         end: clip.repeating ? Infinity : now + clip.length,
       });
       const idleStrength = strengthForStart();
@@ -1177,11 +1175,10 @@ export function createStageClips(
       [...activePlays.values()].map(({ payload }) => ({ ...payload })),
     idle: () =>
       [...idlesByScene.values()].flatMap((map) =>
-        [...map.values()].map(({ scene, element, clip, start }) => ({
+        [...map.values()].map(({ scene, element, clip }) => ({
           scene,
           element,
           clip,
-          start,
         })),
       ),
     onSceneOn: startIdleForScene,

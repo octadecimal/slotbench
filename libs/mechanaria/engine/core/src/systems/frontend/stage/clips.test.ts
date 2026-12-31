@@ -326,8 +326,8 @@ describe("stage clip contract on stand-in", () => {
       idle: { "hero-a": "breathe" },
     });
     expect(stage.running.read("idle")).toEqual([
-      { scene: "table", element: "hero-a", clip: "breathe", start: 0 },
-      { scene: "table", element: "hero-b", clip: "idle", start: 0 },
+      { scene: "table", element: "hero-a", clip: "breathe" },
+      { scene: "table", element: "hero-b", clip: "idle" },
     ]);
 
     const jumpA = stage.running.call("playClip", {
@@ -363,8 +363,8 @@ describe("stage clip contract on stand-in", () => {
     stage.running.snap();
     expect(stage.running.read("playing")).toEqual([]);
     expect(stage.running.read("idle")).toEqual([
-      { scene: "table", element: "hero-a", clip: "breathe", start: 1350 },
-      { scene: "table", element: "hero-b", clip: "idle", start: 1350 },
+      { scene: "table", element: "hero-a", clip: "breathe" },
+      { scene: "table", element: "hero-b", clip: "idle" },
     ]);
     stage.dispose?.();
   });
@@ -502,7 +502,7 @@ describe("stage clip contract on stand-in", () => {
     await settle();
     expect(stage.running.read("playing")).toEqual([]);
     expect(stage.running.read("idle")).toEqual([
-      { scene: "pocket-table", element: "spin-button", clip: "idle", start: 0 },
+      { scene: "pocket-table", element: "spin-button", clip: "idle" },
     ]);
 
     // Also while waiting for a server answer, snap ends any running clip and restarts idle.
@@ -515,7 +515,7 @@ describe("stage clip contract on stand-in", () => {
     stage.running.snap();
     expect(stage.running.read("playing")).toEqual([]);
     expect(stage.running.read("idle")).toEqual([
-      { scene: "pocket-table", element: "spin-button", clip: "idle", start: 0 },
+      { scene: "pocket-table", element: "spin-button", clip: "idle" },
     ]);
     engine.stop();
     stage.dispose?.();
@@ -988,12 +988,8 @@ describe("stage clip contract on stand-in", () => {
       await settle();
       expect(graph.model.reader.read("lifecycle")).toBe("idle");
       expect(stage.running.read("playing")).toEqual([]);
-      expect(stage.running.read("idle")).toMatchObject([
-        {
-          scene: "pocket-table",
-          element: "spin-button",
-          clip: "idle",
-        },
+      expect(stage.running.read("idle")).toEqual([
+        { scene: "pocket-table", element: "spin-button", clip: "idle" },
       ]);
     }
 
@@ -1016,7 +1012,7 @@ describe("stage clip contract on stand-in", () => {
       idle: { "hero-a": "jump", "hero-b": null },
     });
     expect(stage.running.read("idle")).toEqual([
-      { scene: "table", element: "hero-a", clip: "jump", start: 0 },
+      { scene: "table", element: "hero-a", clip: "jump" },
     ]);
     expect(clock.waiting()).toBe(1);
 
