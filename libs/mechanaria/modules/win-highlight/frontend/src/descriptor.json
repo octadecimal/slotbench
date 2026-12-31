@@ -47,7 +47,6 @@
     "quiet": {
       "type": "choice",
       "title": "Return up to the bet",
-      "about": "What a round that pays at most its bet shows on its cells. \"box\" is a plain box. With \"amount\" no cell is marked, for a game without falls.",
       "options": ["box", "amount"],
       "default": "box"
     },
