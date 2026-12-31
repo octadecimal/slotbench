@@ -8,6 +8,7 @@ export const eventKinds = [
   "drawn",
   "grid-revealed",
   "win-rules-evaluated",
+  "grid-transformed",
   "award-applied",
   "round-completed",
 ] as const;
@@ -19,6 +20,12 @@ const amount = moneySchema;
 const id = z.string().min(1);
 const index = z.int().nonnegative();
 const position = z.tuple([index, index]).describe("The reel, then the row.");
+const dimensions = z
+  .strictObject({
+    reels: z.int().positive(),
+    rows: z.int().positive(),
+  })
+  .meta({ id: "Dimensions" });
 
 const candidate = z
   .strictObject({
@@ -27,6 +34,7 @@ const candidate = z
     lineId: id.nullable(),
     symbolId: id,
     positions: z.array(position),
+    ways: z.exactOptional(z.int().positive()),
     base: amount,
     bonuses: z.array(z.strictObject({ position, factor: z.int().positive() })),
     multiplier: moneySchema.describe("A plain factor, not an amount."),
@@ -46,10 +54,17 @@ const candidate = z
   .meta({ id: "Candidate" });
 export type Candidate = z.infer<typeof candidate>;
 
+const grid = z
+  .array(z.array(id.nullable()))
+  .describe("The symbols of each reel, from the top.");
+
 const payloadSchema = z.discriminatedUnion(
   "kind",
   [
-    z.strictObject({ kind: z.literal("round-started") }),
+    z.strictObject({
+      kind: z.literal("round-started"),
+      dimensions: z.exactOptional(dimensions),
+    }),
     z.strictObject({ kind: z.literal("spin-started") }),
     z.strictObject({
       kind: z.literal("drawn"),
@@ -61,13 +76,28 @@ const payloadSchema = z.discriminatedUnion(
     z.strictObject({
       kind: z.literal("grid-revealed"),
       stops: z.array(index),
-      columns: z
-        .array(z.array(id.nullable()))
-        .describe("The symbols of each reel, from the top."),
+      columns: grid,
     }),
     z.strictObject({
       kind: z.literal("win-rules-evaluated"),
       candidates: z.array(candidate),
+    }),
+    z.strictObject({
+      kind: z.literal("grid-transformed"),
+      action: id,
+      operation: z.literal("cascade", {
+        error: ({ input }) =>
+          `The operation ${JSON.stringify(input)} is not carried. Only "cascade" is carried.`,
+      }),
+      before: grid,
+      after: grid,
+      positions: z.array(position),
+      held: z.array(position).max(0, { error: "Held cells are not carried." }),
+      drawSequences: z.array(index),
+      collected: z.literal("0", {
+        error: ({ input }) =>
+          `Collected amount ${JSON.stringify(input)} is not carried. Only "0" is carried.`,
+      }),
     }),
     z.strictObject({
       kind: z.literal("award-applied"),
@@ -103,7 +133,8 @@ export const recordedRoundSchema = z
   .strictObject({
     version: z.literal(1),
     streamVersion: z.literal(1),
-    evaluatorVersion: z.literal(4),
+    evaluatorVersion: z.union([z.literal(4), z.literal(8)]),
+    dimensions: z.exactOptional(dimensions),
     snapshotId: z.string().regex(/^[0-9a-f]{64}$/),
     seed: z.array(z.int().min(0).max(255)).length(32),
     wager: betSchema,
