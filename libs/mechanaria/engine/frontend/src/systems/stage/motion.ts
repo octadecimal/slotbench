@@ -22,6 +22,7 @@ import { createStageClips } from "mechanaria-engine-core/systems/frontend/stage/
 import {
   AlphaFilter,
   Container,
+  Matrix as PixiMatrix,
   Mesh,
   Sprite,
   type Filter,
@@ -30,8 +31,9 @@ import {
 import { shownPicturesFor } from "../../motion/index.ts";
 import type { Scene } from "../../scene/index.ts";
 import { multiply } from "../../scene/matrix.ts";
+import { createTallClips } from "./tall-clips.ts";
 import { lookFadeAlphas, type BuiltStageScene } from "./build-scene.ts";
-import type { SymbolCellSlot } from "./drawn-part.ts";
+import type { SymbolCellSlot, TallClips } from "./drawn-part.ts";
 
 declare global {
   interface ImportMeta {
@@ -106,6 +108,9 @@ function placementMatrix({
     ty: position.y,
   };
 }
+
+const pixiMatrix = ({ a, b, c, d, tx, ty }: Matrix) =>
+  new PixiMatrix(a, b, c, d, tx, ty);
 
 function variantMatrix(element: Element, rig: Rig): Matrix {
   const pivots = "pivots" in element ? element.pivots : undefined;
@@ -272,6 +277,8 @@ interface ScenePlayer {
   readonly restGroups: RestGroup[];
   readonly boundRigs: Map<string, BoundRig>;
   readonly suppressed: Set<string>;
+  /** Elements whose clips an open reel plays itself, which the player leaves alone. */
+  readonly onReels: Set<string>;
   readonly unsubSlotChange: () => void;
 }
 
@@ -329,6 +336,8 @@ export interface StageMotion {
   stepLook(sceneId: string, progress: number): void;
   readonly inspect?: (sceneId: string) => StageMotionState | undefined;
   drawNow(time?: number): void;
+  /** The clips that open reels play on this element, if it has any. */
+  tall(sceneId: string, elementId: string): TallClips | undefined;
   prepareGlows(): readonly Texture[];
   prepare(): {
     readonly textures: readonly Texture[];
@@ -407,6 +416,7 @@ export function createStageMotion(
     const restGroups: RestGroup[] = [];
     const boundRigs = new Map<string, BoundRig>();
     const suppressed = new Set<string>();
+    const onReels = new Set<string>();
 
     const viewOf = () => ({
       layout: built.layoutName,
@@ -513,7 +523,7 @@ export function createStageMotion(
         }
         if (rig.target.kind !== "element") return undefined;
         const el = elementsById.get(rig.target.id);
-        if (!el) return undefined;
+        if (!el || onReels.has(el.id)) return undefined;
         const existing = boundRigs.get(el.id);
         if (existing && existing.variantId === rig.variant.id) {
           return {
@@ -670,6 +680,7 @@ export function createStageMotion(
       restGroups,
       boundRigs,
       suppressed,
+      onReels,
       unsubSlotChange: () => {},
     };
     const unsubSlotChange = built.onSymbolSlotChange(
@@ -1203,8 +1214,57 @@ export function createStageMotion(
     });
   }
 
+  const tall = (sceneId: string, elementId: string): TallClips | undefined => {
+    const entry = players.get(sceneId);
+    const element = entry?.scene.document.hierarchy.elements.find(
+      ({ id }) => id === elementId,
+    );
+    if (destroyed || !entry || !element) return undefined;
+    const { scene, motion, built } = entry;
+    let shown: { readonly key: string; readonly variant?: string } | undefined;
+    const clips = createTallClips({
+      motion,
+      facts: scene.motion?.clips ?? [],
+      elementId,
+      textures,
+      view() {
+        const key = `${built.layoutName} ${built.lookId ?? ""}`;
+        if (shown?.key !== key) {
+          const variant = shownPicturesFor(
+            scene.document,
+            motion,
+            built.layoutName,
+            built.lookId,
+            availableTextures,
+          ).get(`element:${elementId}`);
+          shown = { key, ...(variant !== undefined && { variant }) };
+        }
+        return {
+          variant: shown.variant,
+          tintOf: (variant) =>
+            artworkTintFor(
+              scene,
+              elementId,
+              variant,
+              built.layoutName,
+              built.lookId,
+            ),
+        };
+      },
+      matrixOf: (rig) => pixiMatrix(variantMatrix(element, rig)),
+    });
+    if (clips && !entry.onReels.has(elementId)) {
+      // The player lets go of what it has bound, and does not bind it again.
+      beforeViewChange(sceneId);
+      entry.onReels.add(elementId);
+      afterViewChange(sceneId);
+    }
+    return clips;
+  };
+
   return {
     hooks,
+    tall,
     createClips(idle) {
       return (deps) =>
         createStageClips(

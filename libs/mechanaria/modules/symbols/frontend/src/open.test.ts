@@ -7,6 +7,7 @@ import {
 import {
   createStandInStage,
   stage as stageContract,
+  type ClipFact,
   type TallState,
 } from "mechanaria-engine-core/systems/frontend/stage";
 import { describe, expect, it } from "vitest";
@@ -27,6 +28,7 @@ function game(
     readonly references?: readonly string[];
     readonly settings?: Data;
     readonly figure?: typeof opening;
+    readonly clips?: readonly ClipFact[];
   } = {},
 ) {
   const time = createStandInClock();
@@ -38,6 +40,7 @@ function game(
         under: { ...opening, width: 100, visible: false },
         ...(options.figure && { figure: options.figure }),
       },
+      ...(options.clips && { clips: options.clips }),
       reels: {
         element: "reels",
         opening,
@@ -500,5 +503,113 @@ describe("a wave", () => {
     it.running.snap();
     expect([0, 1, 2].map(it.tall)).toEqual([standing, standing, standing]);
     expect(it.seen(2, 2)).toBe(0);
+  });
+});
+
+/** A movement made for an element, whose loop starts after `loopStart`. */
+const made = (
+  element: string,
+  name = "opens",
+  loopStart = 1_000,
+): ClipFact => ({
+  name,
+  subject: { kind: "element", id: element },
+  length: Infinity,
+  repeating: true,
+  loopStart,
+});
+
+describe("an open reel with a movement made for it", () => {
+  const clips = [made("tall"), made("under")];
+
+  it("plays it from the moment the reel begins, and goes on in its loop", async () => {
+    const { open, advance, tall, events } = game({ clips });
+    void open();
+    await advance(400);
+    expect(tall(0)!.clip).toEqual({ row: undefined, time: 400 });
+    await advance(1_600);
+    expect(tall(0)!.clip!.time).toBe(2_000);
+    await advance(160);
+    expect(tall(0)!.clip!.time).toBe(2_160);
+    expect(events).toEqual(["opened"]);
+  });
+
+  it("counts as open where its loop starts, and not before", async () => {
+    const { open, advance, events } = game({ clips });
+    void open();
+    await advance(992);
+    expect(events).toEqual([]);
+    await advance(16);
+    expect(events).toEqual(["opened"]);
+  });
+
+  it("counts as open at its end without a loop, and holds there", async () => {
+    const once: ClipFact = {
+      name: "opens",
+      subject: { kind: "element", id: "tall" },
+      length: 800,
+      repeating: false,
+    };
+    const { open, advance, tall, events } = game({
+      clips: [once],
+      references: ["cells", "tall"],
+    });
+    void open();
+    await advance(784);
+    expect(events).toEqual([]);
+    await advance(32);
+    expect(events).toEqual(["opened"]);
+    expect(tall(2)!.clip!.time).toBeGreaterThanOrEqual(800);
+  });
+
+  it("lets its symbols stay for 60 ms and then fade until 180 ms", async () => {
+    const { open, advance, seen } = game({ clips });
+    void open();
+    await advance(48);
+    expect(seen(1, 2)).toBe(1);
+    await advance(64);
+    expect(seen(1, 2)).toBeCloseTo(1 - 52 / 120);
+    await advance(80);
+    for (const row of [-1, 0, 1, 2, 3]) expect(seen(1, row)).toBe(0);
+  });
+
+  it("runs each reel on its own time, one after another in a wave", async () => {
+    const { open, advance, tall } = game({
+      clips,
+      references: ["cells", "tall", "tallUnder", "waveFrom"],
+      figure: { x: -100, y: 100, width: 100, height: 100 },
+      settings: { waveMs: 1_000 },
+    });
+    void open();
+    await advance(400);
+    expect(tall(2)).toBeUndefined();
+    await advance(800);
+    const times = [0, 1, 2].map((column) => tall(column)!.clip!.time);
+    expect(times[0]!).toBeGreaterThan(times[1]!);
+    expect(times[1]!).toBeGreaterThan(times[2]!);
+    expect(times[2]).toBe(200);
+  });
+
+  it("waits for its loop also when only the picture beneath has no clip", async () => {
+    const { open, advance, tall, events } = game({ clips: [made("tall")] });
+    void open();
+    await advance(512);
+    expect(tall(0)!.beneath).toBe(1);
+    expect(events).toEqual([]);
+    await advance(512);
+    expect(events).toEqual(["opened"]);
+  });
+
+  it("goes with the next spin, and stops when the picture is gone", async () => {
+    const { open, advance, tall, model, reel } = game({ clips });
+    void open();
+    await advance(1_200);
+    model.write("shown.grid", [full, full, full]);
+    reel(0).roll(50, { distance: 1.5 });
+    await advance(160);
+    expect(tall(0)!.rolled).toBe(1);
+    expect(tall(0)!.clip!.time).toBe(1_360);
+    reel(0).roll(50, { distance: 4.5 });
+    expect(tall(0)).toBeUndefined();
   });
 });

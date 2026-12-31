@@ -2,7 +2,12 @@ import { motionChecksum, type MotionDocument } from "@slotbench/motion";
 import { BuiltScene } from "@slotbench/scene";
 import { describe, expect, it } from "vitest";
 import { readScene } from "../scene/index.ts";
-import { loadSceneMotion, motionFileName, shownPicturesFor } from "./index.ts";
+import {
+  extractClipFacts,
+  loadSceneMotion,
+  motionFileName,
+  shownPicturesFor,
+} from "./index.ts";
 
 const place = (x: number, y: number) => ({
   position: { x, y },
@@ -195,5 +200,32 @@ describe("loadSceneMotion", () => {
     );
     expect(pics.get("element:hero")).toBe("hero-1");
     expect(pics.get("element:bg")).toBe("bg-1");
+  });
+});
+
+describe("extractClipFacts", () => {
+  const movement = {
+    kind: "movement" as const,
+    id: "opens",
+    name: "opens",
+    target: { kind: "element" as const, id: "hero" },
+    length: 4_000,
+    strength: 1,
+    hold: 0,
+    easing: "even" as const,
+    bones: [],
+  };
+
+  it("tells where a movement's loop starts, and nothing without one", () => {
+    const [looping, once] = extractClipFacts({
+      schemaVersion: 1,
+      rigs: [],
+      clips: [
+        { ...movement, loop: { start: 1_270, end: 4_000 } },
+        { ...movement, id: "once", name: "once" },
+      ],
+    });
+    expect(looping).toMatchObject({ repeating: true, loopStart: 1_270 });
+    expect(once).not.toHaveProperty("loopStart");
   });
 });

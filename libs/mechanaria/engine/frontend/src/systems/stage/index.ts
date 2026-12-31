@@ -445,6 +445,7 @@ async function openStage(
     },
     uploadTextures,
     maxTextureSize,
+    tallClips: (sceneId, elementId) => stageMotion?.tall(sceneId, elementId),
     registerText(read) {
       textReaders.add(read);
       return () => {

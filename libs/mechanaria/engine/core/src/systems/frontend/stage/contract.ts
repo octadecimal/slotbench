@@ -203,9 +203,23 @@ export interface TallState {
   readonly beneath: number;
   /** The whole rows that the reel has rolled on since it came. */
   readonly rolled: number;
+  /**
+   * Where the clips are, for those that have one, and for which landing. A picture
+   * with a clip does not rise.
+   */
+  readonly clip?: {
+    readonly row: number | undefined;
+    /** Milliseconds from its start. Without it, each stands where its loop starts. */
+    readonly time?: number;
+  };
 }
 
 export interface TallNode {
+  /** The clips of the picture and of the one beneath for a landing in this row. */
+  clips(row?: number): {
+    readonly picture?: TallClip;
+    readonly beneath?: TallClip;
+  };
   /** Undefined hides it. */
   show(state: TallState | undefined): void;
   remove(): void;
@@ -534,6 +548,8 @@ export interface ClipFact {
   /** Duration in milliseconds, or Infinity when repeating or endless. */
   readonly length: number;
   readonly repeating: boolean;
+  /** Where the loop of a repeating movement starts, in milliseconds. */
+  readonly loopStart?: number;
   /** Whether the clip requires a reel position from the game. */
   readonly needsPosition?: boolean;
   /** Named markers sorted by `at` (for sequences). */
@@ -555,6 +571,39 @@ export function matchingElementClips(
       clip.subject.kind === "element" &&
       clip.subject.id === elementId &&
       clip.name === name,
+  );
+}
+
+/** A clip that an open reel plays on its tall picture, or on the one beneath. */
+export interface TallClip {
+  readonly name: string;
+  /** When the reel counts as open, in ms: where its loop starts, or its end. */
+  readonly opensAt: number;
+  /** Whether it goes on until it is stopped. */
+  readonly loops: boolean;
+}
+
+/**
+ * The clip for a landing in this row, counted from the top, as `opens-1`. Without a row,
+ * or without a clip for it, it is `opens`.
+ */
+export function tallClip(
+  clips: readonly ClipFact[] | undefined,
+  elementId: string,
+  row?: number,
+): TallClip | undefined {
+  const only = (name: string) => {
+    const found = matchingElementClips(clips, elementId, name);
+    return found.length === 1 ? found[0] : undefined;
+  };
+  const clip =
+    (row === undefined ? undefined : only(`opens-${row + 1}`)) ?? only("opens");
+  return (
+    clip && {
+      name: clip.name,
+      opensAt: clip.loopStart ?? clip.length,
+      loops: clip.repeating,
+    }
   );
 }
 

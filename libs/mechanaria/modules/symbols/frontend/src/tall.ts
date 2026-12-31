@@ -6,6 +6,7 @@ import type {
   ReelFrame,
   ReelPart,
   StageElement,
+  TallClip,
   TallNode,
   TallState,
 } from "mechanaria-engine-core/systems/frontend/stage";
@@ -14,6 +15,8 @@ import type {
 const leaveMs = 120;
 /** How long the picture takes to come with less movement. */
 const stillMs = 120;
+/** How long the symbols stay under a clip, and how long they then take to fade. */
+const clipLeave = { afterMs: 60, ms: 120 };
 
 const clamp = (share: number) => Math.min(1, Math.max(0, share));
 const ease = (share: number) => share * share * (3 - 2 * share);
@@ -31,6 +34,8 @@ interface Opening {
   readonly start: number;
   readonly ms: number;
   readonly still: boolean;
+  /** What the picture and the one beneath play, those that have a clip. */
+  readonly clips: ReturnType<TallNode["clips"]>;
   /** Whether the reel has moved since, and how many whole rows. */
   travelled: boolean;
   /** When it first moved. */
@@ -131,11 +136,13 @@ export function createTallReels({
   beneath,
   clock,
   refade,
+  reducedMotion,
 }: {
   readonly area: StageElement;
   readonly picture: StageElement;
   readonly beneath: StageElement | undefined;
   readonly clock: Clock;
+  readonly reducedMotion: () => boolean;
   /** Shows the symbols of a reel as much as `oldOpacity` says. */
   readonly refade: (column: number) => void;
 }): TallReels {
@@ -151,32 +158,64 @@ export function createTallReels({
   const open = new Map<number, Opening>();
   let waiting: (() => void)[] = [];
   let stopFrames: (() => void) | undefined;
-  let replayed: Map<number, Opening> | undefined;
+  let replayed: Map<number, TallReel> | undefined;
 
-  const standing = ({ before, after }: TallReel): Opening => ({
+  const opened = (
+    { column, before, after }: TallReel,
+    start: number,
+    ms: number,
+    still: boolean,
+  ): Opening => ({
     before,
     after,
-    start: -Infinity,
-    ms: 0,
-    still: false,
+    start,
+    ms,
+    still,
+    clips: reels[column]!.node.clips(),
     travelled: false,
     rolled: 0,
   });
+  /** A reel that is open already, whose clips are where their loops start. */
+  const standing = (reel: TallReel): Opening => {
+    const one = opened(reel, -Infinity, 0, reducedMotion());
+    const { picture, beneath: under } = one.clips;
+    if (!picture && !under) return one;
+    return {
+      ...one,
+      start: clock.now() - opensAfter({ ...one, still: false }),
+    };
+  };
 
+  /** When the reel counts as open, from its start. */
+  const opensAfter = ({ ms, still, clips }: Opening) => {
+    if (still) return stillMs;
+    // What has no clip takes the time of the opening.
+    const of = (clip: TallClip | undefined) => clip?.opensAt ?? ms;
+    return Math.max(
+      of(clips.picture),
+      beneath === undefined ? 0 : of(clips.beneath),
+    );
+  };
   /** When the picture stands. The last old symbol is gone by then. */
-  const endOf = ({ start, ms, still }: Opening) =>
-    start + (still ? stillMs : ms);
+  const endOf = (one: Opening) => one.start + opensAfter(one);
+  /** Whether it still needs every frame: it opens, or a clip goes round. */
+  const moves = (one: Opening, now: number) =>
+    now < endOf(one) ||
+    (!one.still && !!(one.clips.picture?.loops || one.clips.beneath?.loops));
 
   const stateOf = (one: Opening, now: number): TallState | undefined => {
-    const { start, ms, still, rolled } = one;
-    if (now >= endOf(one)) return { rise: 1, opacity: 1, beneath: 1, rolled };
+    const { start, ms, still, rolled, clips } = one;
     if (now < start) return undefined;
+    // With less movement a clip stands where its loop starts.
+    const clip = (clips.picture || clips.beneath) && {
+      clip: { row: undefined, ...(!still && { time: now - start }) },
+    };
     if (still) {
       const share = clamp((now - start) / stillMs);
-      return { rise: 1, opacity: share, beneath: share, rolled };
+      return { rise: 1, opacity: share, beneath: share, rolled, ...clip };
     }
-    const rise = ease(clamp((now - start) / ms));
-    return { rise, opacity: 1, beneath: rise, rolled };
+    const rise = now >= endOf(one) ? 1 : ease(clamp((now - start) / ms));
+    return { rise, opacity: 1, beneath: rise, rolled, ...clip };
   };
 
   const paint = (column: number) => {
@@ -187,9 +226,12 @@ export function createTallReels({
 
   const settle = () => {
     const now = clock.now();
-    if ([...open.values()].some((one) => now < endOf(one))) return;
-    stopFrames?.();
-    stopFrames = undefined;
+    const all = [...open.values()];
+    if (!all.some((one) => moves(one, now))) {
+      stopFrames?.();
+      stopFrames = undefined;
+    }
+    if (all.some((one) => now < endOf(one))) return;
     for (const done of waiting.splice(0)) done();
   };
 
@@ -208,13 +250,9 @@ export function createTallReels({
     open(opening, ms, still) {
       const start = clock.now();
       for (const { column, before, after, delay = 0 } of opening) {
-        open.set(column, {
-          ...standing({ column, before, after }),
-          // With less movement there is no wave, and all come at once.
-          start: still ? start : start + delay,
-          ms,
-          still,
-        });
+        // With less movement there is no wave, and all come at once.
+        const from = still ? start : start + delay;
+        open.set(column, opened({ column, before, after }, from, ms, still));
         paint(column);
       }
       const done = new Promise<void>((resolve) => void waiting.push(resolve));
@@ -226,9 +264,15 @@ export function createTallReels({
     oldOpacity(column, row) {
       const one = open.get(column);
       if (!one) return undefined;
-      const { start, ms, still } = one;
+      const { start, ms, still, clips } = one;
       const since = clock.now() - start;
       if (still) return 1 - clamp(since / stillMs);
+      // A clip has no upper edge that reaches them.
+      if (clips.picture) {
+        return clock.now() >= endOf(one)
+          ? 0
+          : 1 - clamp((since - clipLeave.afterMs) / clipLeave.ms);
+      }
       // It is gone only when the edge has passed the top of its place, so that the
       // place never stands empty.
       const gone = ms * reachedAt((rows - row) / rows);
@@ -277,28 +321,34 @@ export function createTallReels({
       }
     },
     remember() {
-      const before = new Map(
-        [...open].map(([column, { before, after }]) => [
-          column,
-          standing({ column, before, after }),
-        ]),
-      );
+      const before = [...open].map(([column, { before, after }]) => ({
+        column,
+        before,
+        after,
+      }));
       return () => {
-        replayed = new Map(before);
+        replayed = new Map(before.map((reel) => [reel.column, reel]));
       };
     },
     replay(opening) {
       replayed ??= new Map();
-      for (const one of opening) replayed.set(one.column, standing(one));
+      for (const one of opening) replayed.set(one.column, one);
     },
     snap() {
       stopFrames?.();
       stopFrames = undefined;
       waiting = [];
       open.clear();
-      for (const [column, one] of replayed ?? []) open.set(column, { ...one });
+      for (const [column, reel] of replayed ?? []) {
+        open.set(column, standing(reel));
+      }
       replayed = undefined;
       for (let column = 0; column < reels.length; column += 1) paint(column);
+      // A loop goes on from there.
+      const now = clock.now();
+      if ([...open.values()].some((one) => moves(one, now))) {
+        stopFrames = clock.eachFrame(frame);
+      }
     },
   };
 }

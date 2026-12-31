@@ -20,6 +20,7 @@ import type {
   TextLook,
   TextNode,
 } from "./contract.ts";
+import { tallClip } from "./contract.ts";
 import { reelBoxes, reelGrid, reelTravel } from "./grid.ts";
 import { elementFinder, reelOf, removed } from "./find.ts";
 import { runStage, type StageRun, type SymbolClipHost } from "./run-stage.ts";
@@ -157,6 +158,9 @@ export function createStandInStage(
               : undefined,
           ),
         );
+      }
+      for (const element of sceneMap.values()) {
+        element.playsOnOpenReels(scenes[id]!.clips);
       }
       return [id, sceneMap] as const;
     }),
@@ -630,6 +634,8 @@ class RecordedReel extends RecordedPart implements ReelPart {
   #blur = 0;
   readonly #slots = new Map<number, number>();
   #tall: (() => TallState | undefined) | undefined;
+  /** The clips of the scene, which the elements of an open reel may have. */
+  clips: readonly ClipFact[] | undefined;
   attachTall(picture: StageElement, beneath?: StageElement): TallNode {
     const start = {
       tall: nameOf(picture),
@@ -640,6 +646,17 @@ class RecordedReel extends RecordedPart implements ReelPart {
     const { set, remove } = this.attachNode("tall picture", start);
     this.#tall = () => state;
     return {
+      clips: (row) => {
+        const found = tallClip(this.clips, start.tall, row);
+        const under =
+          start.beneath === undefined
+            ? undefined
+            : tallClip(this.clips, start.beneath, row);
+        return {
+          ...(found && { picture: found }),
+          ...(under && { beneath: under }),
+        };
+      },
       show: (next) => {
         state = next && { ...next };
         set({ ...start, state });
@@ -723,6 +740,9 @@ class RecordedElement extends RecordedPart implements StageElement {
   }
   part(name: string) {
     return this.#part?.(name);
+  }
+  playsOnOpenReels(clips: readonly ClipFact[] | undefined) {
+    for (const reel of this.#reels) reel.clips = clips;
   }
   get name() {
     return this.#name;

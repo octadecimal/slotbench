@@ -43,6 +43,7 @@ export const symbols = defineModule(descriptor, (context, descriptor) => {
       picture,
       beneath,
       clock: context.system(clock),
+      reducedMotion: () => stageSystem.reducedMotion,
       refade: (column) => board.refade(column),
     });
     for (let column = 0; column < cells.grid.columns; column += 1) {
