@@ -62,6 +62,9 @@ const scenes = {
         name: "reel area",
         children: [{ id: "reel-cells", name: "cells", children: [] }],
       },
+      { id: "lily", name: "tall picture", children: [] },
+      { id: "water", name: "picture beneath", children: [] },
+      { id: "turtle", name: "figure", children: [] },
     ],
   },
 };
@@ -111,13 +114,26 @@ function play(
   clips?: readonly ClipFact[],
   legacyReels = true,
   own: Record<string, unknown> = {},
+  tall?: Record<string, unknown>,
 ) {
   const clock = createStandInClock();
   const stage = createStandInStage(clock.system, {
     table: {
-      elements: { "reel-area": opening, "reel-cells": opening },
+      elements: {
+        "reel-area": opening,
+        "reel-cells": opening,
+        lily: { ...opening, width: 160, visible: false },
+        water: { ...opening, width: 160, visible: false },
+        turtle: { x: 0, y: 500, width: 100, height: 100 },
+      },
       portrait: {
-        elements: { "reel-area": opening, "reel-cells": { ...opening, x: 32 } },
+        elements: {
+          "reel-area": opening,
+          "reel-cells": { ...opening, x: 32 },
+          lily: { ...opening, width: 160, visible: false },
+          water: { ...opening, width: 160, visible: false },
+          turtle: { x: 0, y: 500, width: 100, height: 100 },
+        },
       },
       reels: {
         element: "reel-cells",
@@ -158,8 +174,17 @@ function play(
               reelSet: {
                 library: group.name,
                 version: group.version,
-                references: { "reels.root": root, "symbols.root": root },
+                references: {
+                  "reels.root": root,
+                  "symbols.root": root,
+                  ...(tall && {
+                    "symbols.tall": { scene: "table", element: "lily" },
+                    "symbols.tallUnder": { scene: "table", element: "water" },
+                    "symbols.waveFrom": { scene: "table", element: "turtle" },
+                  }),
+                },
                 settings: {
+                  ...tall,
                   stagger: 120,
                   pullDistance: 0,
                   pullMs: 0,
@@ -287,8 +312,9 @@ function playRound(
   name: keyof typeof rounds,
   ids: readonly string[] = [],
   own: Record<string, unknown> = {},
+  tall?: Record<string, unknown>,
 ) {
-  const played = play(ids, false, false, undefined, undefined, true, own);
+  const played = play(ids, false, false, undefined, undefined, true, own, tall);
   const { graph, clock, report, read, until } = played;
   const engine = createEngine({ graph, clock: clock.system, report });
   engine.start({
@@ -346,6 +372,9 @@ it("passes the game check, but for the look that code draws", () => {
     [30, "frontend/children/reelSet/references/reels.background"],
     [30, "frontend/children/reelSet/references/reels.spinLoop"],
     [30, "frontend/children/reelSet/references/reels.stopSound"],
+    [30, "frontend/children/reelSet/references/symbols.tall"],
+    [30, "frontend/children/reelSet/references/symbols.tallUnder"],
+    [30, "frontend/children/reelSet/references/symbols.waveFrom"],
     [54, "frontend/children/reelSet"],
     [54, "frontend/children/reelSet"],
   ]);
@@ -1569,6 +1598,110 @@ describe("stopped reels keep their landed symbols until the next spin", () => {
       engine.walkOn();
       await untilIdle();
       expect(seen()).toEqual(opened);
+      expect(reported).toEqual([]);
+    }
+  });
+
+  /** The winning round, with three reels that open into cherries. */
+  const cherries = gridOf("loss").map((reel, at) =>
+    at >= 1 && at <= 3 ? reel.map(() => "cherry") : reel,
+  );
+  function playCherries(waveMs: number) {
+    const played = playRound(
+      "win",
+      pictureIds(6),
+      {},
+      {
+        tallSymbol: "cherry",
+        waveMs,
+      },
+    );
+    const round = openingRound(played.answer);
+    const events = round.events.map((event) =>
+      event.payload.kind === "grid-transformed"
+        ? { ...event, payload: { ...event.payload, after: cherries } }
+        : event,
+    );
+    const opening = events.findIndex(
+      ({ payload }) => payload.kind === "grid-transformed",
+    );
+    const reel = (column: number) =>
+      played.stage.system
+        .element({ scene: "table", element: "reel-cells" })
+        .reel(column);
+    /** How far the tall picture of each reel has risen, if it has one. */
+    const rises = () =>
+      [0, 1, 2, 3, 4].map(
+        (column) =>
+          played.stage
+            .attached(reel(column))
+            .flatMap((one) => ("tall" in one ? [one.state?.rise] : []))[0],
+      );
+    const opened = {
+      ...played.answer,
+      round: { ...round, events },
+    } as RoundAnswer;
+    return { ...played, opened, opening, rises };
+  }
+
+  it.each([
+    ["all at once", 0],
+    ["one after another", 500],
+  ])(
+    "calls the reels open %s, and counts the lines when the last one stands",
+    async (_, waveMs) => {
+      const played = playCherries(waveMs);
+      const { engine, opened, opening, rises, read, frame, until } = played;
+      engine.present(opened);
+      await until(() => rises()[1] !== undefined);
+      let frames = 0;
+      let apart = false;
+      while (
+        rises()
+          .slice(1, 4)
+          .some((rise) => rise !== 1)
+      ) {
+        // Until then the model has the grid that landed, and no line is counted.
+        expect(read("shown.grid")).toEqual(gridOf("loss"));
+        expect(read("round.cursor")).toBeLessThanOrEqual(opening);
+        apart ||= new Set(rises().slice(1, 4)).size > 1;
+        await frame();
+        frames += 1;
+      }
+      expect(apart).toBe(waveMs > 0);
+      expect(frames * 16).toBeGreaterThanOrEqual(480);
+      await until(() => read("lifecycle") === "idle");
+      expect(read("shown.grid")).toEqual(cherries);
+      expect(rises()).toEqual([undefined, 1, 1, 1, undefined]);
+      expect(played.reported).toEqual([]);
+    },
+  );
+
+  it("shows three open reels standing on a press between two openings", async () => {
+    const played = playCherries(500);
+    const { engine, opened, rises, read, until } = played;
+    engine.present(opened);
+    await until(
+      () => rises().filter((rise) => rise !== undefined).length === 1,
+    );
+    engine.skip();
+    await until(() => read("lifecycle") === "idle");
+    expect(read("shown.grid")).toEqual(cherries);
+    expect(rises()).toEqual([undefined, 1, 1, 1, undefined]);
+  });
+
+  it("shows no tall picture after a reload to the landing, and a standing one after it", async () => {
+    const length = playCherries(500).opening + 3;
+    for (let step = 1; step <= length; step += 1) {
+      const played = playCherries(500);
+      const { engine, opened, opening, rises, untilIdle, reported } = played;
+      engine.resumeAt(opened, step);
+      if (step <= opening) {
+        expect(rises().every((rise) => rise === undefined)).toBe(true);
+      } else expect(rises()).toEqual([undefined, 1, 1, 1, undefined]);
+      engine.walkOn();
+      await untilIdle();
+      expect(rises()).toEqual([undefined, 1, 1, 1, undefined]);
       expect(reported).toEqual([]);
     }
   });

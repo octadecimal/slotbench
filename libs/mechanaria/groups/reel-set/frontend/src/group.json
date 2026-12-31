@@ -114,6 +114,22 @@
       "tensionDarken": {
         "child": "reels",
         "setting": "tensionDarken"
+      },
+      "tallSymbol": {
+        "child": "symbols",
+        "setting": "tallSymbol"
+      },
+      "waveMs": {
+        "child": "symbols",
+        "setting": "waveMs"
+      },
+      "waveFlat": {
+        "child": "symbols",
+        "setting": "waveFlat"
+      },
+      "waveEarly": {
+        "child": "symbols",
+        "setting": "waveEarly"
       }
     }
   },
@@ -157,6 +173,25 @@
         "round": "grid-transformed"
       },
       "do": [
+        {
+          "block": "if",
+          "condition": {
+            "left": { "from": "event.payload.operation" },
+            "is": "equal",
+            "right": { "value": "expand" }
+          },
+          "then": [
+            {
+              "block": "call",
+              "target": "symbols",
+              "trigger": "open",
+              "with": {
+                "before": { "from": "event.payload.before" },
+                "after": { "from": "event.payload.after" }
+              }
+            }
+          ]
+        },
         {
           "block": "set",
           "field": "shown.grid",
