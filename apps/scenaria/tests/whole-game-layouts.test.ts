@@ -20,6 +20,7 @@ import {
   compareRevision, editScene, restore, RevisionConflict, WholeGameDisabled,
 } from '../../../libs/scenaria/revisions/index.ts';
 import { applyEdit, LockError, type EditCommand } from '../../../libs/scenaria/scene/index.ts';
+import { tieSceneLight } from '../../../libs/scenaria/scene/lights.ts';
 import { approval, scene as legacyScene } from '../../../libs/scenaria/testing/index.ts';
 import 'tsx/esm';
 import { validateInventory } from '../hosted/recovery.ts';
@@ -955,7 +956,7 @@ void test('settledSuggestedTarget settles standalone lamp and carrier drags emit
   };
   assert.equal(settledSuggestedTarget(withLamp, 'portrait', heightOnlyDrag), undefined);
 
-  // Carrier drag settles the carrier prop ID.
+  // Carrier drag (actual carrier position change) settles the carrier prop ID.
   const carrierDrag = {
     target: 'lamp',
     edit: {
@@ -970,4 +971,53 @@ void test('settledSuggestedTarget settles standalone lamp and carrier drags emit
     },
   };
   assert.equal(settledSuggestedTarget(withLamp, 'portrait', carrierDrag), 'host');
+
+  // Tying a standalone lamp (picture shadows: parent changes, local coordinates recalculated) does NOT clear Suggested.
+  const tiePictureShadow = {
+    target: 'lamp',
+    edit: {
+      type: 'SetSceneLight' as const,
+      lightKind: 'lamp' as const,
+      light: {
+        element: { kind: 'light' as const, id: 'lamp', name: 'Lamp', tint: '#ffb254', reach: 100, height: 20 },
+        parent: 'host',
+        landscape: { position: { x: -10, y: -20 }, scaleX: 1, scaleY: 1, rotation: 0, visible: true, opacity: 1 },
+        portrait: { position: { x: -5, y: -15 }, scaleX: 1, scaleY: 1, rotation: 0, visible: true, opacity: 1 },
+      },
+    },
+  };
+  assert.equal(settledSuggestedTarget(withLamp, 'portrait', tiePictureShadow), undefined);
+
+  // Tying a standalone lamp (light-generated shadows: carrier passed with unchanged position) does NOT clear Suggested.
+  const hostPos = withLamp.layouts.portrait!.placements.host!.position;
+  const tieGeneratedShadow = {
+    target: 'lamp',
+    edit: {
+      type: 'SetSceneLight' as const,
+      lightKind: 'lamp' as const,
+      light: {
+        element: { kind: 'light' as const, id: 'lamp', name: 'Lamp', tint: '#ffb254', reach: 100, height: 20 },
+        parent: 'host',
+        landscape: { position: { x: -10, y: -20 }, scaleX: 1, scaleY: 1, rotation: 0, visible: true, opacity: 1 },
+        portrait: { position: { x: -5, y: -15 }, scaleX: 1, scaleY: 1, rotation: 0, visible: true, opacity: 1 },
+      },
+      carrier: { id: 'host', position: { ...hostPos }, layout: 'portrait' as const },
+    },
+  };
+  assert.equal(settledSuggestedTarget(withLamp, 'portrait', tieGeneratedShadow), undefined);
+
+  // Untying a tied lamp does NOT clear Suggested on lamp or carrier.
+  const realTie = tieSceneLight(withLamp, 'lamp', 'host');
+  assert.equal(realTie.ok, true);
+  if (!realTie.ok) return;
+  const tiedLampScene = applyEdit(withLamp, {
+    commandId: 'tie-lamp',
+    expectedRevision: withLamp.revisionId,
+    target: 'lamp',
+    edit: realTie.edit,
+  }, { actor: 'artist', revisionId: 'rev-tied' }).scene;
+  const realUntie = tieSceneLight(tiedLampScene, 'lamp', undefined);
+  assert.equal(realUntie.ok, true);
+  if (!realUntie.ok) return;
+  assert.equal(settledSuggestedTarget(tiedLampScene, 'portrait', { target: 'lamp', edit: realUntie.edit }), undefined);
 });

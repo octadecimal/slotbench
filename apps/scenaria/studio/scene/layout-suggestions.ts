@@ -38,10 +38,19 @@ export function settledSuggestedTarget(
     return target;
   }
   if (edit.type === 'SetSceneLight') {
-    if (edit.carrier) return edit.carrier.id;
+    const saved = readSceneLight(scene, target);
+    if (!saved || !isLamp(saved.element)) return undefined;
+    // Exclude lamp reparenting (tie / untie) from placement detection.
+    if (edit.light?.parent !== saved.parent) return undefined;
+    if (edit.carrier) {
+      const layout = layoutName === 'portrait' ? (scene.layouts.portrait ?? scene.layouts.landscape) : scene.layouts.landscape;
+      const beforeCarrier = layout.placements[edit.carrier.id]?.position;
+      if (edit.carrier.position && beforeCarrier && (edit.carrier.position.x !== beforeCarrier.x || edit.carrier.position.y !== beforeCarrier.y)) {
+        return edit.carrier.id;
+      }
+      return undefined;
+    }
     if (edit.light && isLamp(edit.light.element)) {
-      const saved = readSceneLight(scene, target);
-      if (!saved || !isLamp(saved.element)) return undefined;
       const beforePos = layoutName === 'portrait' ? (saved.portrait ?? saved.landscape).position : saved.landscape.position;
       const afterPos = layoutName === 'portrait' ? edit.light.portrait?.position : edit.light.landscape.position;
       if (afterPos && (afterPos.x !== beforePos.x || afterPos.y !== beforePos.y)) {
