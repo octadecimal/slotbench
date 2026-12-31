@@ -1,6 +1,6 @@
 import { Brand } from '../BrandMark.tsx';
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { shownSplit } from '../../../../libs/scenaria/scene/index.ts';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { shownSplit, suggestPortraitLayout, type LayoutViewName } from '../../../../libs/scenaria/scene/index.ts';
 import { Button, FieldError } from '../../../../libs/scenaria/ui/index.tsx';
 import { Workbench, WorkbenchIcon, WorkbenchSection, type PaneDestination } from '../Workbench.tsx';
 import '../workspace.css';
@@ -14,7 +14,7 @@ import type { Review } from './revisions.ts';
 import { tour } from '../tours/controls.ts';
 import './scene.css';
 
-export function SceneEditor({ controller, session, artwork, title, chat, controls, account, production, sceneLighting }: {
+export function SceneEditor({ controller, session, artwork, title, chat, controls, account, production, sceneLighting, wholeGame = false, initialSuggested }: {
   production?: {
     chatHeader?: ReactNode; chatTop?: ReactNode; chatFooter?: ((canGenerate: boolean) => ReactNode) | undefined;
     chatRail?: { entries: number; attention: number };
@@ -35,6 +35,8 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
   chat: (selected: string, canGenerate: boolean) => ReactNode; controls?: ReactNode;
   account?: ReactNode | { bar: ReactNode; menu: ReactNode };
   sceneLighting?: boolean | undefined;
+  wholeGame?: boolean | undefined;
+  initialSuggested?: Partial<Record<LayoutViewName, string[]>> | undefined;
 }) {
   useSyncExternalStore(controller.subscribe, controller.snapshot);
   const [local, setLocal] = useState('');
@@ -47,7 +49,30 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
   const layersPanel = useRef<HTMLDivElement>(null);
   const [placementOpen, setPlacementOpen] = useState(true);
   const [review, compare] = useState<Review>();
+  const [layoutName, setLayoutName] = useState<LayoutViewName>('landscape');
+  const [guides, setGuides] = useState(false);
+  const [suggestedState, setSuggestedState] = useState<Record<LayoutViewName, string[]>>(() => ({
+    portrait: initialSuggested?.portrait ?? [],
+    landscape: initialSuggested?.landscape ?? [],
+  }));
   const { scene, conflict, error, dirty, offline, owner } = controller;
+  const activeLayoutName: LayoutViewName = wholeGame ? layoutName : 'landscape';
+  const portraitSuggestion = useMemo(
+    () => (wholeGame && !scene.layouts.portrait ? suggestPortraitLayout(scene) : undefined),
+    [wholeGame, scene],
+  );
+  const displayScene = useMemo(
+    () => (activeLayoutName === 'portrait' && portraitSuggestion
+      ? { ...scene, layouts: { ...scene.layouts, portrait: portraitSuggestion.layout } }
+      : scene),
+    [activeLayoutName, portraitSuggestion, scene],
+  );
+  const activeLayout = activeLayoutName === 'portrait'
+    ? (displayScene.layouts.portrait ?? displayScene.layouts.landscape)
+    : displayScene.layouts.landscape;
+  const activeSuggested = activeLayoutName === 'portrait' && portraitSuggestion
+    ? portraitSuggestion.suggestedIds
+    : suggestedState[activeLayoutName];
   const elements = scene.hierarchy.elements;
   const element = elements.find(e => e.id === selected);
   const reels = shownSplit(scene, {}) && elements.find(e => e.kind === 'reels');
@@ -64,6 +89,46 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
     setLightPreview(currentPreview => currentPreview && 'night' in currentPreview.draft ? currentPreview : undefined);
   }, [selected]);
   const bgElement = elements.find(e => e.kind === 'background');
+  const clearSuggested = (layout: LayoutViewName, id: string, baseIds?: readonly string[]) => {
+    setSuggestedState(prev => ({
+      ...prev,
+      [layout]: (baseIds ?? prev[layout]).filter(item => item !== id),
+    }));
+  };
+  const commitEdit = (change: Parameters<typeof controller.edit>[0]) => {
+    if (wholeGame && activeLayoutName === 'portrait' && !scene.layouts.portrait && portraitSuggestion && bgElement
+      && (change.edit.type === 'MoveElement' || change.edit.type === 'ResizeElement'
+        || change.edit.type === 'SetVisibility' || change.edit.type === 'AdjustEffect' || change.edit.type === 'SetSceneGround')) {
+      const nextLayout = structuredClone(portraitSuggestion.layout);
+      const pose = nextLayout.placements[change.target];
+      if (change.edit.type === 'MoveElement' && pose) pose.position = change.edit.position;
+      else if (change.edit.type === 'ResizeElement' && pose) {
+        if (change.edit.scaleX !== undefined) pose.scaleX = change.edit.scaleX;
+        if (change.edit.scaleY !== undefined) pose.scaleY = change.edit.scaleY;
+      } else if (change.edit.type === 'SetVisibility' && pose) pose.visible = change.edit.visible;
+      else if (change.edit.type === 'AdjustEffect' && pose && change.edit.opacity !== undefined) pose.opacity = change.edit.opacity;
+      else if (change.edit.type === 'SetSceneGround') {
+        if (change.edit.ground) nextLayout.ground = change.edit.ground;
+        else delete nextLayout.ground;
+      }
+      const ok = controller.edit({ target: bgElement.id, edit: { type: 'SetPortraitLayout', layout: nextLayout } });
+      if (ok) clearSuggested('portrait', change.target, portraitSuggestion.suggestedIds);
+      return ok;
+    }
+    const ok = controller.edit(change);
+    if (ok && (change.edit.type === 'MoveElement' || change.edit.type === 'ResizeElement' || change.edit.type === 'SetVisibility')) {
+      clearSuggested(activeLayoutName, change.target);
+    }
+    return ok;
+  };
+  const keepSuggested = (id: string) => {
+    if (wholeGame && activeLayoutName === 'portrait' && !scene.layouts.portrait && portraitSuggestion && bgElement) {
+      const ok = controller.edit({ target: bgElement.id, edit: { type: 'SetPortraitLayout', layout: portraitSuggestion.layout } });
+      if (ok) clearSuggested('portrait', id, portraitSuggestion.suggestedIds);
+      return;
+    }
+    clearSuggested(activeLayoutName, id);
+  };
   const bgArtworkLocked = bgElement?.lock === 'artwork' || bgElement?.lock === 'all';
   const sameNight = (a: typeof scene.night, b: typeof scene.night) =>
     a === b || (a !== undefined && b !== undefined && a.amount === b.amount && a.tint === b.tint && a.reels === b.reels);
@@ -160,7 +225,8 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
         <Button {...tour(`layer-${id}`)} tone="quiet" aria-label={node.name} aria-pressed={id === selected}
           onClick={() => { select(id); show(false); compare(undefined); }}>
           <span className={'layer-mark ' + node.kind} /><span className="workbench-layer-name">{node.name}</span>
-          {!scene.layouts.landscape.placements[id]!.visible && <small>Hidden</small>}
+          {!activeLayout.placements[id]!.visible ? <small>Hidden</small>
+            : activeSuggested.includes(id) ? <small className="suggested">Suggested</small> : null}
         </Button>
         {production?.flag(id)}
         <Button {...tour(`lock-${id}`)} tone="quiet" disabled={!editable} aria-label={'Lock ' + node.name} aria-pressed={!!node.lock}
@@ -223,14 +289,21 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
           : <div className="chat-content"><strong>{element?.name ?? 'Whole scene'}</strong>
             {chat(selected, controller.ready && !current && !history)}</div>}
         canvas={production?.canvasOverride ?? (() => {
-          const baseCanvas = <><Canvas {...{ scene, artwork, selected, solo, editable, inspection }}
+          const baseCanvas = <><Canvas {...{ artwork, selected, solo, editable, inspection }}
+            scene={displayScene}
+            layoutName={activeLayoutName}
+            onLayoutChange={setLayoutName}
+            wholeGame={wholeGame}
+            guides={guides}
+            onToggleGuides={() => setGuides(g => !g)}
+            suggested={activeSuggested}
             lighting={sceneLighting ? { draft, preview } : undefined}
             spinning={spin && canSpin}
             currentArtwork={production?.currentArtwork}
             exitInspection={production?.exitInspection}
             localActions={controller.localActions}
             select={id => { select(id); show(false); }}
-            edit={change => controller.edit(change)} before={conflict ?? current?.target}
+            edit={commitEdit} before={conflict ?? current?.target}
             comparison={conflict ? 'Saved / Local' : 'Snapshot / Current'} />
             {reels && mask && <GridFitNotice key={`${size.width}x${size.height}:${gridKey}`} {...{ gridKey, size, editable }}
               pixels={mask} visible={!conflict && !current && !inspection} centerStrips={production?.stripEdge}
@@ -261,9 +334,13 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
             : inspection ? production?.inspector
             : element ? <><h3 className="workbench-selected-layer">{element.name}</h3>{production?.inspector}
               {sceneLighting && <SceneLightingFields {...lightingFields} draft={draft} />}
-              <WorkbenchSection label="Placement" open={placementOpen} onToggle={() => setPlacementOpen(!placementOpen)}>
-              <Inspector key={element.id} scene={scene} element={element} disabled={!editable}
-                edit={edit => controller.edit({ target: selected, edit })} />
+              <WorkbenchSection label="Placement" meta={wholeGame ? (activeLayoutName === 'portrait' ? 'Portrait' : 'Landscape') : undefined}
+                open={placementOpen} onToggle={() => setPlacementOpen(!placementOpen)}>
+              <Inspector key={`${element.id}:${activeLayoutName}`} scene={displayScene} element={element} disabled={!editable}
+                layoutName={activeLayoutName} wholeGame={wholeGame}
+                suggested={activeSuggested.includes(element.id)}
+                onKeepSuggested={() => keepSuggested(element.id)}
+                edit={edit => commitEdit({ target: selected, edit })} />
             </WorkbenchSection></>
             : <>{production?.inspector}
               {sceneLighting && <SceneLightingFields {...lightingFields} draft={draft} />}
