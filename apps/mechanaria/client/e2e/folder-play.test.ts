@@ -2388,6 +2388,107 @@ test.describe("quiet rounds in the browser", () => {
     });
   }
 
+  // A reel that opens into its tall picture, in a return that is no win.
+  for (const [style, layoutName, viewport] of [
+    ["boxes", "landscape", { width: 640, height: 360 }],
+    ["symbols", "portrait", { width: 390, height: 844 }],
+  ] as const) {
+    test(`an opening in a return at the bet stays plain with wins.quiet amount and ${style} in ${layoutName}`, async ({
+      page,
+    }) => {
+      const folder = await copy("opening-six");
+      await shortStops(folder);
+      const gamePath = join(folder, "game.json");
+      const game = JSON.parse(await readFile(gamePath, "utf8")) as {
+        frontend: {
+          children: {
+            winPresentation: { settings: Record<string, unknown> };
+          };
+        };
+      };
+      const { settings } = game.frontend.children.winPresentation;
+      settings["highlight.quiet"] = "amount";
+      settings["highlight.style"] = style;
+      await writeFile(gamePath, JSON.stringify(game, null, 2));
+      const rounds = join(folder, "math/rounds");
+      const paid = mustPass(
+        "The return at the bet",
+        checkRecordedRound(
+          JSON.parse(await readFile(join(rounds, "just-the-bet.json"), "utf8")),
+        ),
+      );
+      await writeFile(
+        join(rounds, "same-loss.json"),
+        JSON.stringify(makeLossFrom(paid)),
+      );
+      const scene = readScene(
+        BuiltScene.parse(
+          JSON.parse(await readFile(join(folder, "scene/scene.json"), "utf8")),
+        ),
+      );
+      const layout =
+        layoutName === "portrait" && scene.portrait ? scene.portrait : scene;
+      const fit = fitScene(viewport, layout.size, layout.safeArea);
+      // With room around them: an amount is written past its own element.
+      const changing = [
+        screenBoxFromSprites(layout, fit, "win-value", 16),
+        screenBoxFromSprites(layout, fit, "balance-value", 16),
+      ];
+
+      const { dev, readModel, alignBreathing, up, canvas } =
+        await openQuietPage(
+          page,
+          folder,
+          "same-loss,same-loss,just-the-bet,just-the-bet",
+          viewport,
+          false,
+        );
+      try {
+        /** Pictures from when the reels rest, before the reel opens, until 2 s after. */
+        const play = async () => {
+          await alignBreathing();
+          await startRound(page);
+          const pictures: Buffer[] = [];
+          const free: boolean[] = [];
+          let at = 0;
+          for (const next of [900, 1000, 1100, 1250, 1450, 2000, 3400]) {
+            await page.clock.runFor(next - at);
+            at = next;
+            free.push(await up.isEnabled());
+            pictures.push(await canvas.screenshot());
+          }
+          await expect(up).toBeEnabled();
+          return { pictures, free };
+        };
+        // One round first, so that both compared ones start from an open reel.
+        await startRound(page);
+        await page.clock.runFor(3400);
+        await expect(up).toBeEnabled();
+        const loss = await play();
+        const quiet = await play();
+        expect(await readModel("shown.win")).not.toBe("0");
+        // The next spin is free at the same moments as after a loss.
+        expect(quiet.free).toEqual(loss.free);
+        for (const [index, picture] of quiet.pictures.entries()) {
+          const other = loss.pictures[index]!;
+          for (const side of [picture, other]) {
+            const { channels } = await sharp(side).stats();
+            expect(
+              Math.max(...channels.map(({ stdev }) => stdev)),
+            ).toBeGreaterThan(20);
+          }
+          expect(
+            await diffPixelsOutside(picture, other, changing),
+            `picture ${index} differs from the losing round outside the amount and the balance`,
+          ).toBe(0);
+        }
+        await startRound(page);
+      } finally {
+        await dev.close();
+      }
+    });
+  }
+
   for (const [gameName, layoutName, viewport] of [
     ["pocket-lines", "landscape", { width: 640, height: 360 }],
     ["pocket-lines", "portrait", { width: 390, height: 844 }],

@@ -87,6 +87,96 @@ describe("celebration check across all games", async () => {
     },
   );
 
+  /** `opening-six` with these two choices for the win highlight. */
+  const opening = async (style: string, quiet: string) =>
+    withGame(await readGameFolder(join(gamesRoot, "opening-six")), (game) => {
+      const fe = game["frontend"] as {
+        children: {
+          winPresentation: { settings: Record<string, unknown> };
+        };
+      };
+      const { settings } = fe.children.winPresentation;
+      settings["highlight.style"] = style;
+      settings["highlight.quiet"] = quiet;
+    });
+
+  it("opening-six with wins.quiet amount and symbols shows an opening up to the bet plainly", async () => {
+    expect(await checkCelebration(await opening("symbols", "amount"))).toEqual(
+      [],
+    );
+  });
+
+  it.each(
+    ["boxes", "symbols"].flatMap((style) =>
+      ["one-open", "two-open"].map((name) => [name, style] as const),
+    ),
+  )(
+    "shows the win of %s through its open reel with %s the same with both words",
+    async (name, style) => {
+      /** The whole stage at every step, from the press until 2 s after the round. */
+      const play = async (quiet: string) => {
+        const folder = await opening(style, quiet);
+        const round = folder.rounds.get(name)!;
+        const { network, engine, input, stage, clock, failures, read } =
+          openHeadlessGame({
+            game: folder.game,
+            scenes: scenesOf({ scene: folder.scene }),
+            libraries: registry,
+            reelsCellsByScene: new Map([["pocket-table", "reel-cells"]]),
+            post: (path, message) => {
+              if (path === "/api/session") {
+                return Promise.resolve({
+                  sessionId: "a".repeat(32),
+                  balance: "100000",
+                  currency: "EUR",
+                  language: "en",
+                  rules: {
+                    betLevels: ["100"],
+                    minimumSpinMs: 0,
+                    autoplay: false,
+                    turbo: false,
+                  },
+                });
+              }
+              const { requestId } = message as { readonly requestId: string };
+              const win = (BigInt(round.total) * 100n) / BigInt(round.wager);
+              return Promise.resolve({
+                outcome: "settled",
+                requestId,
+                bet: "100",
+                balance: String(100_000n - 100n + win),
+                round,
+              });
+            },
+          });
+        const steps: unknown[] = [];
+        const step = async () => {
+          await settleMicrotasks(24);
+          steps.push(stage.snapshot());
+          clock.advance(16);
+        };
+        network.start(engine);
+        while (read("lifecycle") !== "idle") await step();
+        input.press({ scene: "pocket-table", element: "spin-button" });
+        for (let i = 0; i < 100 && read("lifecycle") === "idle"; i++)
+          await step();
+        for (let i = 0; i < 1500 && read("lifecycle") !== "idle"; i++)
+          await step();
+        expect(read("settled.celebrates")).toBe(true);
+        for (let i = 0; i < 125; i++) await step();
+        expect(failures).toEqual([]);
+        engine.stop();
+        return steps;
+      };
+      const box = await play("box");
+      const amount = await play("amount");
+      // The round was really played, and its pictures change.
+      expect(box.length).toBeGreaterThan(250);
+      expect(box.at(-200)).not.toEqual(box[0]);
+      expect(amount).toEqual(box);
+    },
+  );
+
   it("reports a box in a round up to the bet of a game that shows the amount alone", async () => {
     const input = await amountOnly("sample-six");
     // The highlight as it was: it never heard of the game's choice.
