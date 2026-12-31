@@ -288,6 +288,12 @@ async function writeGame(
   const originalAssets = assetManifestSchema.parse(
     await readJson(join(pocket, "assets/manifest.json")),
   );
+  const mathSource = join(games, list.math ?? "sample-six");
+  const mathIdentity = (
+    (await readJson(join(mathSource, "math/identity.json"))) as {
+      readonly mathHash: string;
+    }
+  ).mathHash;
   const loss = mustPass(
     "Sample Six loss",
     checkRecordedRound(await readJson(join(sample, "math/rounds/loss.json"))),
@@ -1918,6 +1924,73 @@ async function writeGame(
       then,
     },
   ];
+  const hasCascadeMath = list.math === "falling-six";
+  const whenFalls = (expected: boolean, then: readonly unknown[]) => [
+    {
+      block: "if",
+      condition: {
+        left: { from: "falls.present" },
+        is: "equal",
+        right: { value: expected },
+      },
+      then,
+    },
+  ];
+  const showFeatureBlocks = [
+    fade(feature, 0),
+    call("show", feature),
+    fade(feature, 1, winRules.specialSignFadeMs, false),
+    {
+      block: "call",
+      target: "audio",
+      trigger: "play",
+      wait: false,
+      with: { sound: { value: feature } },
+    },
+    ...(secondLook
+      ? [switchLook(secondLook, winRules.specialLookMs)]
+      : [
+          {
+            block: "wait-for-time",
+            ms: winRules.specialLookMs,
+          },
+        ]),
+  ];
+  const cascadeCheckOrchestration = hasCascadeMath
+    ? {
+        checkFalls: {
+          title: "Check whether the round has falls",
+          on: { round: "round-started" },
+          phase: "before",
+          do: [
+            { block: "set", field: "falls.present", to: { value: false } },
+            { block: "set", field: "specialWin.won", to: { value: false } },
+            {
+              block: "for-each",
+              item: "entry",
+              in: { from: "round.events" },
+              do: [
+                {
+                  block: "if",
+                  condition: {
+                    left: { from: "entry.payload.kind" },
+                    is: "equal",
+                    right: { value: "grid-transformed" },
+                  },
+                  then: [
+                    {
+                      block: "set",
+                      field: "falls.present",
+                      to: { value: true },
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      }
+    : {};
   const toRatio = (n: number) => {
     const s = String(n);
     const dot = s.indexOf(".");
@@ -1958,20 +2031,43 @@ async function writeGame(
       },
     ],
   });
+  const particlesBlocks = [
+    ...stopParticleClips(true),
+    byWinSize(
+      playSceneClip("particles-small"),
+      playSceneClip("particles-medium"),
+      playSceneClip("particles-big"),
+    ),
+  ];
+  const logoBlocks = [playClip("game-logo", "logo-win")];
+  const figureBlocks = figureInfo
+    ? [
+        stopClip(figureInfo.elementId, "way-back", true),
+        { block: "set", field: "figure.cheering", to: { value: true } },
+        byWinSize(
+          playClip(figureInfo.elementId, "win-small"),
+          playClip(figureInfo.elementId, "win-medium"),
+          playClip(figureInfo.elementId, "win-big"),
+        ),
+      ]
+    : [];
   const orchestrations = {
     particlesOnWin: {
       title: "Throw particles on a win",
       on: { round: "win-rules-evaluated" },
       phase: "main",
-      do: whenCelebrates([
-        ...stopParticleClips(true),
-        byWinSize(
-          playSceneClip("particles-small"),
-          playSceneClip("particles-medium"),
-          playSceneClip("particles-big"),
-        ),
-      ]),
+      do: whenCelebrates(particlesBlocks),
     },
+    ...(hasCascadeMath
+      ? {
+          celebrateParticles: {
+            title: "Throw particles after falls",
+            on: { round: "round-completed" },
+            phase: "main",
+            do: whenFalls(true, whenCelebrates(particlesBlocks)),
+          },
+        }
+      : {}),
     stopParticles: {
       title: "Fade particles out when a spin starts",
       on: { round: "spin-started" },
@@ -1983,24 +2079,36 @@ async function writeGame(
         title: "Swell the logo on a win",
         on: { round: "win-rules-evaluated" },
         phase: "main",
-        do: whenCelebrates([playClip("game-logo", "logo-win")]),
+        do: whenCelebrates(logoBlocks),
       },
+      ...(hasCascadeMath
+        ? {
+            celebrateLogo: {
+              title: "Swell the logo after falls",
+              on: { round: "round-completed" },
+              phase: "main",
+              do: whenFalls(true, whenCelebrates(logoBlocks)),
+            },
+          }
+        : {}),
     }),
     ...(figureInfo && {
       figureOnWin: {
         title: "Jump and cheer on a win",
         on: { round: "win-rules-evaluated" },
         phase: "main",
-        do: whenCelebrates([
-          stopClip(figureInfo.elementId, "way-back", true),
-          { block: "set", field: "figure.cheering", to: { value: true } },
-          byWinSize(
-            playClip(figureInfo.elementId, "win-small"),
-            playClip(figureInfo.elementId, "win-medium"),
-            playClip(figureInfo.elementId, "win-big"),
-          ),
-        ]),
+        do: whenCelebrates(figureBlocks),
       },
+      ...(hasCascadeMath
+        ? {
+            celebrateFigure: {
+              title: "Jump and cheer after falls",
+              on: { round: "round-completed" },
+              phase: "main",
+              do: whenFalls(true, whenCelebrates(figureBlocks)),
+            },
+          }
+        : {}),
       restoreFigure: {
         title: "Restore the figure after a win",
         on: { round: "round-completed" },
@@ -2072,7 +2180,7 @@ async function writeGame(
     },
     title: list.title,
     scenes: { [sceneId]: { revision: scene.revisionId } },
-    math: { identity: loss.snapshotId },
+    math: { identity: mathIdentity },
     text: { en: { ...pocketGame.text.en, specialWin: "Special win" } },
     sounds: {
       ...pocketGame.sounds,
@@ -2083,6 +2191,12 @@ async function writeGame(
       fields: {
         "specialWin.pending": { type: "boolean", start: false },
         "specialWin.active": { type: "boolean", start: false },
+        ...(hasCascadeMath
+          ? {
+              "falls.present": { type: "boolean", start: false },
+              "specialWin.won": { type: "boolean", start: false },
+            }
+          : {}),
         ...(figureInfo && {
           "figure.cheering": { type: "boolean", start: false },
         }),
@@ -2151,69 +2265,202 @@ async function writeGame(
             return [name, existing];
           }),
         ),
+        ...cascadeCheckOrchestration,
         ...orchestrations,
         announceFeature: {
           title: "Announce a special win",
           on: { round: "win-rules-evaluated" },
           phase: "before",
-          do: whenCelebrates([
-            {
-              block: "for-each",
-              item: "win",
-              in: { from: "event.payload.candidates" },
-              do: [
+          do: hasCascadeMath
+            ? [
                 {
                   block: "if",
                   condition: {
-                    left: { from: "win.ruleId" },
+                    left: { from: "falls.present" },
                     is: "equal",
-                    right: { value: "feature" },
+                    right: { value: true },
                   },
                   then: [
                     {
+                      block: "for-each",
+                      item: "win",
+                      in: { from: "event.payload.candidates" },
+                      do: [
+                        {
+                          block: "if",
+                          condition: {
+                            left: { from: "win.ruleId" },
+                            is: "equal",
+                            right: { value: "feature" },
+                          },
+                          then: [
+                            {
+                              block: "if",
+                              condition: {
+                                left: { from: "win.disposition" },
+                                is: "equal",
+                                right: { value: "accepted" },
+                              },
+                              then: [
+                                {
+                                  block: "set",
+                                  field: "specialWin.won",
+                                  to: { value: true },
+                                },
+                              ],
+                            },
+                          ],
+                        },
+                      ],
+                    },
+                  ],
+                  else: whenCelebrates([
+                    {
+                      block: "for-each",
+                      item: "win",
+                      in: { from: "event.payload.candidates" },
+                      do: [
+                        {
+                          block: "if",
+                          condition: {
+                            left: { from: "win.ruleId" },
+                            is: "equal",
+                            right: { value: "feature" },
+                          },
+                          then: [
+                            {
+                              block: "if",
+                              condition: {
+                                left: { from: "win.disposition" },
+                                is: "equal",
+                                right: { value: "accepted" },
+                              },
+                              then: [
+                                {
+                                  block: "set",
+                                  field: "specialWin.pending",
+                                  to: { value: true },
+                                },
+                                {
+                                  block: "set",
+                                  field: "specialWin.active",
+                                  to: { value: true },
+                                },
+                                ...showFeatureBlocks,
+                              ],
+                            },
+                          ],
+                        },
+                      ],
+                    },
+                  ]),
+                },
+              ]
+            : whenCelebrates([
+                {
+                  block: "for-each",
+                  item: "win",
+                  in: { from: "event.payload.candidates" },
+                  do: [
+                    {
                       block: "if",
                       condition: {
-                        left: { from: "win.disposition" },
+                        left: { from: "win.ruleId" },
                         is: "equal",
-                        right: { value: "accepted" },
+                        right: { value: "feature" },
                       },
                       then: [
                         {
-                          block: "set",
-                          field: "specialWin.pending",
-                          to: { value: true },
+                          block: "if",
+                          condition: {
+                            left: { from: "win.disposition" },
+                            is: "equal",
+                            right: { value: "accepted" },
+                          },
+                          then: [
+                            {
+                              block: "set",
+                              field: "specialWin.pending",
+                              to: { value: true },
+                            },
+                            {
+                              block: "set",
+                              field: "specialWin.active",
+                              to: { value: true },
+                            },
+                            ...showFeatureBlocks,
+                          ],
                         },
+                      ],
+                    },
+                  ],
+                },
+              ]),
+        },
+        ...(hasCascadeMath
+          ? {
+              celebrateCount: {
+                title: "Count the win after falls",
+                on: { round: "round-completed" },
+                phase: "main",
+                do: whenFalls(
+                  true,
+                  whenCelebrates([
+                    {
+                      block: "call",
+                      target: "winPresentation.counter",
+                      trigger: "countTo",
+                      with: { amount: { from: "settled.win" } },
+                    },
+                  ]),
+                ),
+              },
+              celebrateWinSound: {
+                title: "Play the win sound after falls",
+                on: { round: "round-completed" },
+                phase: "main",
+                do: whenFalls(
+                  true,
+                  whenCelebrates([
+                    {
+                      block: "call",
+                      target: "audio",
+                      trigger: "play",
+                      wait: false,
+                      with: { sound: { value: "line-win" } },
+                    },
+                  ]),
+                ),
+              },
+              celebrateFeature: {
+                title: "Announce a special win after falls",
+                on: { round: "round-completed" },
+                phase: "main",
+                do: whenFalls(
+                  true,
+                  whenCelebrates([
+                    {
+                      block: "if",
+                      condition: {
+                        left: { from: "specialWin.won" },
+                        is: "equal",
+                        right: { value: true },
+                      },
+                      then: [
                         {
                           block: "set",
                           field: "specialWin.active",
                           to: { value: true },
                         },
-                        fade(feature, 0),
-                        call("show", feature),
-                        fade(feature, 1, winRules.specialSignFadeMs, false),
-                        {
-                          block: "call",
-                          target: "audio",
-                          trigger: "play",
-                          wait: false,
-                          with: { sound: { value: feature } },
-                        },
-                        ...(secondLook
-                          ? [switchLook(secondLook, winRules.specialLookMs)]
-                          : [
-                              {
-                                block: "wait-for-time",
-                                ms: winRules.specialLookMs,
-                              },
-                            ]),
+                        ...showFeatureBlocks,
+                        { block: "wait-for-time", ms: 2500 },
                       ],
                     },
-                  ],
-                },
-              ],
-            },
-          ]),
-        },
+                  ]),
+                ),
+              },
+            }
+          : {}),
         holdFeature: {
           title: "Keep the announcement during the award",
           on: { round: "award-applied" },
@@ -2305,7 +2552,7 @@ async function writeGame(
   await writeJson(join(folder, "game.json"), game);
   await writeJson(join(folder, "assets/manifest.json"), manifest);
   const stagedMath = join(folder, "math");
-  await cp(join(sample, "math"), stagedMath, { recursive: true });
+  await cp(join(mathSource, "math"), stagedMath, { recursive: true });
   const opened = await readGameFolder(folder);
   const { errors } = checkFrontend(opened);
   if (errors.length)
@@ -2337,7 +2584,8 @@ export async function makeGame(
 ) {
   const list = mustPass("Pictures", await checkPicturesFolder(input));
   const source = await realpath(input);
-  await replaceTarget(target, sample, (folder, inSample) =>
+  const mathSource = join(games, list.math ?? "sample-six");
+  await replaceTarget(target, mathSource, (folder, inSample) =>
     writeGame(source, folder, list, inSample, warn),
   );
 }

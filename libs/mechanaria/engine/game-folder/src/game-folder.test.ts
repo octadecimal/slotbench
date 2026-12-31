@@ -666,3 +666,98 @@ it("warns and omits animation without failing when an animation-only picture is 
     ),
   ).toBe(true);
 });
+
+it("refuses mismatched grid sizes across scene, facts, and recorded rounds naming both sizes and whose they are", async () => {
+  // 1. Scene 5 by 2 with math 5 by 3 (using sample-six or pocket-lines).
+  const scenePath = join(folder, "scene/scene.json");
+  const rawScene = JSON.parse(await readFile(scenePath, "utf8")) as {
+    grid: { columns: number; rows: number; symbols?: string[] };
+  };
+  const badScene = structuredClone(rawScene);
+  badScene.grid.rows = 2;
+  if (badScene.grid.symbols) {
+    badScene.grid.symbols = badScene.grid.symbols.slice(0, 10);
+  }
+  await writeFile(scenePath, JSON.stringify(badScene));
+  await expect(readGameFolder(folder)).rejects.toThrow(
+    /scene.*5 by 2.*math.*5 by 3|5 by 2.*5 by 3/i,
+  );
+  await writeFile(scenePath, JSON.stringify(rawScene));
+
+  // 2. Recorded round 3 by 3 with math 5 by 3.
+  const identity = JSON.parse(
+    await readFile(join(folder, "math/identity.json"), "utf8"),
+  ) as { mathHash: string };
+  const badRound = {
+    version: 1,
+    streamVersion: 1,
+    evaluatorVersion: 8,
+    dimensions: { reels: 3, rows: 3 },
+    snapshotId: identity.mathHash,
+    seed: Array(32).fill(0),
+    wager: "1000000",
+    rules: { cap: "8000000", stepLimit: 4096 },
+    total: "0",
+    events: [
+      {
+        sequence: 0,
+        modePath: ["base"],
+        delta: "0",
+        runningTotal: "0",
+        payload: {
+          kind: "round-started",
+          dimensions: { reels: 3, rows: 3 },
+        },
+      },
+      {
+        sequence: 1,
+        modePath: ["base"],
+        delta: "0",
+        runningTotal: "0",
+        payload: {
+          kind: "grid-revealed",
+          stops: [0, 0, 0],
+          columns: [
+            ["cherry", "lemon", "plum"],
+            ["lemon", "plum", "cherry"],
+            ["plum", "cherry", "lemon"],
+          ],
+        },
+      },
+      {
+        sequence: 2,
+        modePath: ["base"],
+        delta: "0",
+        runningTotal: "0",
+        payload: { kind: "win-rules-evaluated", candidates: [] },
+      },
+      {
+        sequence: 3,
+        modePath: ["base"],
+        delta: "0",
+        runningTotal: "0",
+        payload: { kind: "round-completed", reason: "finished" },
+      },
+    ],
+  };
+  await writeFile(
+    join(folder, "math/rounds/wrong-size.json"),
+    JSON.stringify(badRound),
+  );
+  await expect(readGameFolder(folder)).rejects.toThrow(
+    /wrong-size\.json:.*3 by 3.*5 by 3/i,
+  );
+  await rm(join(folder, "math/rounds/wrong-size.json"));
+
+  // 3. Facts 3 by 3 with math package 5 by 3.
+  const factsPath = join(folder, "math/facts.json");
+  const rawFacts = JSON.parse(await readFile(factsPath, "utf8")) as {
+    grid: { reels: number; rows: number };
+  };
+  const badFacts = structuredClone(rawFacts);
+  badFacts.grid = { reels: 3, rows: 3 };
+  await writeFile(factsPath, JSON.stringify(badFacts));
+  await expect(readGameFolder(folder)).rejects.toThrow(
+    /facts.*3 by 3.*package.*5 by 3/i,
+  );
+});

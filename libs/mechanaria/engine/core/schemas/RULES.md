@@ -55,6 +55,7 @@ A JSON Schema cannot express these. Each has at least one sample in `samples/inv
 21. An `award-applied` names an accepted candidate of the last `win-rules-evaluated` before it, and no other award names the same one of that list. Its `requested` is that candidate's amount, and more than 0. Its delta is `requested`, or what is left under the round's cap when that is less.
 22. The bet levels go from the lowest to the highest, and none is there twice.
 23. The bet of a settled round turns every amount of its events into whole minor units. An amount in minor units is the recorded amount times the bet, divided by the wager.
+24. An evaluator 8 round and its `round-started` event carry matching `dimensions`, and an evaluator 4 round carries none; every grid and position fits those dimensions (or 5 by 3 for evaluator 4). A `grid-transformed` event follows an accepted win whose awards are all applied, starts from the standing grid, removes exactly the accepted wins' cells so remaining symbols stay in order at the bottom, records `positions` as the changed cells, names one unused earlier `drawn` event per removed cell in `drawSequences`, and is followed by `win-rules-evaluated`.
 
 This one needs the scenes too, and what it finds is a warning. The game still runs.
 

@@ -67,10 +67,47 @@ const elementAt = (snapshot: StageSnapshot, key: string) => {
 const near = (a: number, b: number) => Math.abs(a - b) <= 1e-3;
 
 function acceptedWins(round: RecordedRound) {
-  const ev = round.events.find((e) => e.payload.kind === "win-rules-evaluated");
-  return ev && ev.payload.kind === "win-rules-evaluated"
-    ? ev.payload.candidates.filter((c) => c.disposition === "accepted")
-    : [];
+  return round.events.flatMap((e) =>
+    e.payload.kind === "win-rules-evaluated"
+      ? e.payload.candidates.filter((c) => c.disposition === "accepted")
+      : [],
+  );
+}
+
+function firstAboveBetEvalIndex(round: RecordedRound): number | undefined {
+  const wager = BigInt(round.wager);
+  const cap = round.rules.cap === null ? null : BigInt(round.rules.cap);
+  let running = 0n;
+  for (let i = 0; i < round.events.length; i += 1) {
+    const event = round.events[i]!;
+    if (event.payload.kind === "win-rules-evaluated") {
+      let projected = running;
+      for (const c of event.payload.candidates) {
+        if (c.disposition !== "accepted") continue;
+        const requested = BigInt(c.amount);
+        if (cap === null) {
+          projected += requested;
+        } else {
+          const left = cap - projected;
+          if (left > 0n) projected += requested < left ? requested : left;
+        }
+      }
+      if (projected > wager) return i;
+    } else if (event.payload.kind === "award-applied") {
+      running = BigInt(event.runningTotal);
+    }
+  }
+  return undefined;
+}
+
+function hasQuietBeginning(round: RecordedRound): boolean {
+  if (BigInt(round.total) <= BigInt(round.wager)) return false;
+  const firstEval = round.events.findIndex(
+    (e) => e.payload.kind === "win-rules-evaluated",
+  );
+  if (firstEval < 0) return false;
+  const firstAbove = firstAboveBetEvalIndex(round);
+  return firstAbove !== undefined && firstAbove > firstEval;
 }
 
 function sameValue(a: unknown, b: unknown): boolean {
@@ -438,6 +475,22 @@ async function runSingleRound(
       );
     }
   }
+  const reelGrids = new Map<
+    string,
+    {
+      readonly cells: readonly (readonly Box[])[];
+      readonly listed: boolean;
+      readonly symbols: ReadonlySet<string>;
+    }
+  >();
+  for (const [scene, element] of parts.reelsCellsByScene) {
+    const grid = stage.system.element({ scene, element }).grid;
+    reelGrids.set(`${scene}.${element}`, {
+      cells: grid.cells,
+      listed: grid.symbols.size > 0,
+      symbols: grid.symbols,
+    });
+  }
 
   let skippedWhilePresenting = false;
   if (prelude) {
@@ -501,6 +554,7 @@ async function runSingleRound(
     const step = {
       phase,
       atMs,
+      cursor: read("round.cursor") as number,
       lifecycle: read("lifecycle"),
       snapshot: stage.snapshot(),
       clips: stage.playedClips.slice(lastClip).map(clipOf),
@@ -546,6 +600,9 @@ async function runSingleRound(
     failures,
     idleAtMs,
     lifecycle: read("lifecycle"),
+    bet: defaultBet,
+    baseBalance,
+    fmt,
     expectedWin: winMinor,
     settledWin: read("settled.win"),
     shownWin: read("shown.win"),
@@ -555,6 +612,7 @@ async function runSingleRound(
     postPayBalance: bal(BigInt(winMinor)),
     formattedWin: winMinor === "0" ? "" : formatMoney(winMinor, fmt),
     highlightGrids,
+    reelGrids,
     skippedWhilePresenting,
   };
 }
@@ -567,10 +625,84 @@ interface RepCase {
   readonly round: RecordedRound;
   readonly isLoss: boolean;
   readonly prelude?: Prelude;
+  readonly quietUntilCursor?: number;
+}
+
+interface EvalWave {
+  readonly evalIdx: number;
+  readonly accepted: readonly {
+    readonly positions: readonly (readonly [number, number])[];
+  }[];
+  readonly cells: ReadonlyMap<string, readonly [number, number]>;
+  readonly firstAwardIdx: number | undefined;
+  readonly lastAwardIdx: number | undefined;
+  readonly fallIdx: number | undefined;
+  readonly prevTotalMinor: string;
+  readonly afterTotalMinor: string;
+}
+
+function buildWaves(round: RecordedRound, bet: string): EvalWave[] {
+  const waves: EvalWave[] = [];
+  for (let i = 0; i < round.events.length; i += 1) {
+    const event = round.events[i]!;
+    if (event.payload.kind !== "win-rules-evaluated") continue;
+    const accepted = event.payload.candidates.filter(
+      (c) => c.disposition === "accepted",
+    );
+    const cells = new Map<string, readonly [number, number]>();
+    for (const c of accepted) {
+      for (const [reel, row] of c.positions) {
+        cells.set(`${reel},${row}`, [reel, row]);
+      }
+    }
+    let firstAwardIdx: number | undefined;
+    let lastAwardIdx: number | undefined;
+    let fallIdx: number | undefined;
+    for (let j = i + 1; j < round.events.length; j += 1) {
+      const kind = round.events[j]!.payload.kind;
+      if (kind === "win-rules-evaluated" || kind === "round-completed") break;
+      if (kind === "award-applied") {
+        firstAwardIdx ??= j;
+        lastAwardIdx = j;
+      } else if (kind === "grid-transformed") {
+        fallIdx = j;
+        break;
+      }
+    }
+    const prevRaw = event.runningTotal;
+    const afterRaw =
+      lastAwardIdx !== undefined
+        ? round.events[lastAwardIdx]!.runningTotal
+        : prevRaw;
+    waves.push({
+      evalIdx: i,
+      accepted,
+      cells,
+      firstAwardIdx,
+      lastAwardIdx,
+      fallIdx,
+      prevTotalMinor: toMinorUnits(prevRaw, bet, round.wager) ?? "0",
+      afterTotalMinor: toMinorUnits(afterRaw, bet, round.wager) ?? "0",
+    });
+  }
+  return waves;
+}
+
+function gridAtCursor(
+  round: RecordedRound,
+  cursor: number,
+): readonly (readonly (string | null)[])[] {
+  let grid: readonly (readonly (string | null)[])[] = [];
+  for (let i = 0; i < round.events.length && i <= cursor; i += 1) {
+    const payload = round.events[i]!.payload;
+    if (payload.kind === "grid-revealed") grid = payload.columns;
+    else if (payload.kind === "grid-transformed") grid = payload.after;
+  }
+  return grid;
 }
 
 function compareCase(
-  { label, round, isLoss }: RepCase,
+  { label, round, isLoss, prelude, quietUntilCursor = Infinity }: RepCase,
   quiet: RunResult,
   loss: RunResult,
   parts: ResolvedParts,
@@ -606,16 +738,29 @@ function compareCase(
     );
   }
 
-  const accepted = acceptedWins(round);
-  const multiLine = accepted.length > 1;
-  const winningCells = new Map<string, readonly [number, number]>();
-  for (const c of accepted) {
-    for (const [reel, row] of c.positions) {
-      winningCells.set(`${reel},${row}`, [reel, row]);
-    }
-  }
+  const isPartialQuiet = Number.isFinite(quietUntilCursor);
+  const hasCascade = round.events.some(
+    (e) => e.payload.kind === "grid-transformed",
+  );
+  const preludeHasCascade =
+    prelude?.round.events.some((e) => e.payload.kind === "grid-transformed") ??
+    false;
+  const waves = buildWaves(round, quiet.bet);
+  const quietWaves = waves.filter((w) => w.evalIdx < quietUntilCursor);
+  const winningQuietWaves = quietWaves.filter((w) => w.accepted.length > 0);
+  const formatWin = (minor: string) =>
+    minor === "0" ? "" : formatMoney(minor, quiet.fmt);
+  const formatBal = (minor: string) =>
+    formatMoney(String(quiet.baseBalance + BigInt(minor)), quiet.fmt);
+
   // Plan-fixed timing: 1 line -> 600 ms (±1 frame); several -> (600..1,200 ms + 1 frame).
-  if (!isLoss && parts.highlightElements.size > 0) {
+  if (
+    !isLoss &&
+    !hasCascade &&
+    !isPartialQuiet &&
+    parts.highlightElements.size > 0
+  ) {
+    const multiLine = (waves[0]?.accepted.length ?? 0) > 1;
     if (!multiLine && (quiet.idleAtMs < 584 || quiet.idleAtMs > 616)) {
       fail(
         `Single-line quiet duration ${quiet.idleAtMs} ms outside 600 ms (±1 frame).`,
@@ -627,16 +772,22 @@ function compareCase(
     }
   }
 
-  const expectedBoxes = new Map<string, { cellKey: string; cell: Box }[]>();
-  for (const key of parts.highlightElements) {
-    const grid = quiet.highlightGrids.get(key);
-    const list: { cellKey: string; cell: Box }[] = [];
-    for (const [cellKey, [reel, row]] of winningCells) {
-      const cell = grid?.[reel]?.[row];
-      if (cell) list.push({ cellKey, cell });
+  const expectedBoxesFor = (wave: EvalWave | undefined) => {
+    const map = new Map<string, { cellKey: string; cell: Box }[]>();
+    for (const key of parts.highlightElements) {
+      const grid = quiet.highlightGrids.get(key);
+      const list: { cellKey: string; cell: Box }[] = [];
+      if (wave) {
+        for (const [cellKey, [reel, row]] of wave.cells) {
+          const cell = grid?.[reel]?.[row];
+          if (cell) list.push({ cellKey, cell });
+        }
+      }
+      map.set(key, list);
     }
-    expectedBoxes.set(key, list);
-  }
+    return map;
+  };
+
   const lossButtons = new Map<string, Set<number>>();
   for (const step of [...loss.spinSteps, ...loss.winSteps]) {
     for (const key of parts.buttonElements) {
@@ -648,16 +799,79 @@ function compareCase(
     }
   }
 
+  const waveForCursor = (cursor: number): number => {
+    let found = -1;
+    for (let i = 0; i < quietWaves.length; i += 1) {
+      if (cursor >= quietWaves[i]!.evalIdx) found = i;
+      else break;
+    }
+    return found;
+  };
+
   const boxColors = new Map<string, string>();
   const boxTracks = new Map<string, Map<string, BoxTrack>>();
   const cellsDrawn = new Set<string>();
+  const waveDrawnCells = new Map<number, Set<string>>();
+  const waveStartMs = new Map<number, number>();
+  const waveEndMs = new Map<number, number>();
+  let currentWaveIdx = -1;
   let sawWinAmount = false;
+
+  const finalizeWave = (waveIdx: number) => {
+    const wave = quietWaves[waveIdx];
+    if (!wave || wave.accepted.length === 0) return;
+    const drawn = waveDrawnCells.get(waveIdx) ?? new Set<string>();
+    if (drawn.size === 0) {
+      fail(`No plain win box was shown for evaluation ${waveIdx}.`);
+    } else {
+      for (const cellKey of wave.cells.keys()) {
+        if (!drawn.has(cellKey)) {
+          fail(
+            `Missing plain box for winning cell ${cellKey} in evaluation ${waveIdx}.`,
+          );
+        }
+      }
+    }
+    if (wave.accepted.length === 1) {
+      for (const [key, tracks] of boxTracks) {
+        for (const [cellKey, track] of tracks) {
+          if (!track.reachedFull) {
+            fail(
+              `Single-line box ${key}:${cellKey} never reached full opacity in evaluation ${waveIdx}.`,
+            );
+          }
+        }
+      }
+    }
+    const start = waveStartMs.get(waveIdx);
+    const end = waveEndMs.get(waveIdx);
+    if (
+      hasCascade &&
+      parts.highlightElements.size > 0 &&
+      start !== undefined &&
+      end !== undefined
+    ) {
+      const duration = end - start;
+      const multi = wave.accepted.length > 1;
+      if (!multi && (duration < 584 || duration > 616)) {
+        fail(
+          `Single-line quiet evaluation ${waveIdx} duration ${duration} ms outside 600 ms (±1 frame).`,
+        );
+      } else if (multi && (duration <= 600 || duration > 1216)) {
+        fail(
+          `Multi-line quiet evaluation ${waveIdx} duration ${duration} ms outside (600..1,200 ms + 1 frame).`,
+        );
+      }
+    }
+  };
 
   const checkBoxOpacity = (
     track: BoxTrack,
     op: number,
     atMs: number,
     isIdle: boolean,
+    multiLine: boolean,
+    waveCellCount: number,
   ): string | undefined => {
     const eps = 1e-6;
     if (op < -eps || op > 1 + eps) return `box opacity ${op} outside [0, 1]`;
@@ -710,7 +924,7 @@ function compareCase(
           track.phase = "dimmed";
           return undefined;
         }
-        if (cellsDrawn.size < winningCells.size)
+        if (cellsDrawn.size < waveCellCount)
           return pulse("before all lines stood");
         track.phase = op >= 1 - eps ? "held" : "restoring";
         return undefined;
@@ -728,6 +942,7 @@ function compareCase(
     q: RecordedStep,
     qAtt: readonly Attached[],
     lAtt: readonly Attached[],
+    waveIdx: number,
   ) => {
     const nonDraw = (list: readonly Attached[]) =>
       list.filter((a) => !("shapes" in a));
@@ -741,8 +956,14 @@ function compareCase(
       return;
     }
 
+    const wave = waveIdx >= 0 ? quietWaves[waveIdx] : undefined;
+    const inFall = wave?.fallIdx !== undefined && q.cursor >= wave.fallIdx;
+    const activeWave = inFall ? undefined : wave;
+    const expected = expectedBoxesFor(activeWave).get(key) ?? [];
+    const multiLine = (activeWave?.accepted.length ?? 0) > 1;
+    const waveCellCount = activeWave?.cells.size ?? 0;
+
     // Take valid plain boxes out of qShapes first; the remaining drawing list must equal lShapes in order.
-    const expected = expectedBoxes.get(key) ?? [];
     const seen = new Set<string>();
     const boxes: { cellKey: string; color: string; opacity: number }[] = [];
     const restQ: Shape[] = [];
@@ -757,6 +978,12 @@ function compareCase(
       } else {
         seen.add(res.cellKey);
         cellsDrawn.add(res.cellKey);
+        let drawnSet = waveDrawnCells.get(waveIdx);
+        if (!drawnSet) {
+          drawnSet = new Set<string>();
+          waveDrawnCells.set(waveIdx, drawnSet);
+        }
+        drawnSet.add(res.cellKey);
         boxes.push(res);
       }
     }
@@ -795,16 +1022,24 @@ function compareCase(
         box.opacity,
         q.atMs,
         q.lifecycle === "idle",
+        multiLine,
+        waveCellCount,
       );
       if (fault) fail(`${fault} on ${key}`);
     }
     for (const [cellKey, track] of tracks) {
       if (seen.has(cellKey)) continue;
-      if (q.lifecycle === "idle") track.left = true;
-      else
+      if (q.lifecycle === "idle") {
+        track.left = true;
+      } else if (inFall && boxes.length === 0) {
+        tracks.clear();
+        cellsDrawn.clear();
+        break;
+      } else {
         fail(
           `Box ${cellKey} disappeared before leaving on ${key} at ${q.atMs} ms`,
         );
+      }
     }
   };
 
@@ -816,7 +1051,9 @@ function compareCase(
     qAtt: readonly Attached[],
     lAtt: readonly Attached[],
     restAtt: readonly Attached[],
+    waveIdx: number,
   ) => {
+    const wave = waveIdx >= 0 ? quietWaves[waveIdx] : undefined;
     for (const [side, step, run, att] of [
       ["quiet", q, quiet, qAtt],
       ["loss", l, loss, lAtt],
@@ -843,29 +1080,213 @@ function compareCase(
         if (!sameValue(look, rItem.look)) {
           fail(`${kind} readout look changed in ${side} on ${key}`);
         }
-        if (kind === "balance") {
-          const atIdle = step.lifecycle === "idle" && step.phase === "win";
-          const ok = atIdle
-            ? text === run.postPayBalance
-            : text === run.prePayBalance || text === run.postPayBalance;
-          if (!ok) fail(`Unexpected balance "${text}" (${side}) on ${key}`);
-        } else if (side === "loss" || isLoss || step.phase === "spin") {
-          if (text !== "") {
+        if (side === "loss" || isLoss || step.phase === "spin") {
+          if (kind === "balance") {
+            const atIdle = step.lifecycle === "idle" && step.phase === "win";
+            const ok = atIdle
+              ? text === run.postPayBalance
+              : text === run.prePayBalance || text === run.postPayBalance;
+            if (!ok) fail(`Unexpected balance "${text}" (${side}) on ${key}`);
+          } else if (text !== "") {
             fail(`Unexpected win text "${text}" (${side}) on ${key}`);
           }
-        } else if (step.lifecycle !== "idle") {
-          if (text !== "") {
+          continue;
+        }
+
+        // Strict per-evaluation win and balance expectations for the quiet run.
+        const prevMinor = wave ? wave.prevTotalMinor : "0";
+        const afterMinor = wave ? wave.afterTotalMinor : "0";
+        const prevWin = formatWin(prevMinor);
+        const afterWin = formatWin(afterMinor);
+        const prevBal = formatBal(prevMinor);
+        const afterBal = formatBal(afterMinor);
+        const beforeAward =
+          step.lifecycle !== "idle" &&
+          wave !== undefined &&
+          wave.firstAwardIdx !== undefined &&
+          step.cursor < wave.firstAwardIdx;
+        const duringAward =
+          step.lifecycle !== "idle" &&
+          wave !== undefined &&
+          wave.firstAwardIdx !== undefined &&
+          wave.lastAwardIdx !== undefined &&
+          step.cursor >= wave.firstAwardIdx &&
+          step.cursor <= wave.lastAwardIdx;
+
+        if (kind === "balance") {
+          const ok = beforeAward
+            ? text === prevBal
+            : duringAward
+              ? text === prevBal || text === afterBal
+              : text === afterBal;
+          if (!ok) {
             fail(
-              `Win amount "${text}" before boxes finished (${step.atMs}/${quiet.idleAtMs} ms) on ${key}`,
+              `Unexpected balance "${text}" (quiet, cursor=${step.cursor}) on ${key}`,
             );
           }
-        } else if (text !== quiet.formattedWin) {
+        } else if (beforeAward) {
+          if (text !== prevWin) {
+            fail(
+              `Win amount "${text}" before boxes finished (expected "${prevWin}", ${step.atMs}/${quiet.idleAtMs} ms) on ${key}`,
+            );
+          }
+        } else if (duringAward) {
+          if (text !== prevWin && text !== afterWin) {
+            fail(
+              `Unexpected win amount "${text}" during award (expected "${prevWin}" or "${afterWin}") on ${key}`,
+            );
+          }
+        } else if (text !== afterWin) {
           fail(
-            `Unexpected win amount "${text}" (expected "${quiet.formattedWin}") on ${key}`,
+            `Unexpected win amount "${text}" (expected "${afterWin}", cursor=${step.cursor}) on ${key}`,
           );
-        } else {
+        } else if (step.lifecycle === "idle" && text === quiet.formattedWin) {
           sawWinAmount = true;
         }
+      }
+    }
+  };
+
+  const checkReels = (
+    key: string,
+    q: RecordedStep,
+    qRest: Omit<ElementSnapshot, "pose" | "attached">,
+    lRest: Omit<ElementSnapshot, "pose" | "attached">,
+  ) => {
+    const { reels: qReels, ...qElRest } = qRest;
+    const { reels: lReels, ...lElRest } = lRest;
+    if (!sameValue(qElRest, lElRest)) {
+      fail(`Element or reel state changed: ${key}`);
+    }
+    if (qReels.length !== lReels.length) {
+      fail(
+        `Reel count changed on ${key}: ${qReels.length} vs ${lReels.length}`,
+      );
+      return;
+    }
+    const reelInfo = quiet.reelGrids.get(key);
+    const expectedGrid =
+      q.phase === "win" ? gridAtCursor(round, q.cursor) : undefined;
+    for (let col = 0; col < qReels.length; col += 1) {
+      const qReel = qReels[col]!;
+      const lReel = lReels[col]!;
+      const { attached: qReelAtt, ...qReelRest } = qReel;
+      const { attached: lReelAtt, ...lReelRest } = lReel;
+      if (!sameValue(qReelRest, lReelRest)) {
+        fail(`Reel ${col} state changed: ${key}`);
+      }
+      if (qReelAtt.length !== lReelAtt.length) {
+        fail(`Reel ${col} attachment count changed: ${key}`);
+        continue;
+      }
+      if (!hasCascade && !(preludeHasCascade && q.phase === "spin")) {
+        if (!sameValue(qReelAtt, lReelAtt)) {
+          fail(`Element or reel state changed: ${key}`);
+        }
+        continue;
+      }
+      const colBoxes = reelInfo?.cells[col];
+      const colExpected = expectedGrid?.[col];
+      const rowForCenter = (center: {
+        readonly x: number;
+        readonly y: number;
+      }) => {
+        if (!colBoxes) return -1;
+        return colBoxes.findIndex(
+          (cell) =>
+            near(center.x, cell.x + cell.width / 2) &&
+            near(center.y, cell.y + cell.height / 2),
+        );
+      };
+
+      if (q.phase === "spin" && preludeHasCascade) {
+        for (let j = 0; j < qReelAtt.length; j += 1) {
+          const qa = qReelAtt[j]!;
+          const la = lReelAtt[j]!;
+          if ("symbol" in qa && "symbol" in la) {
+            if (!sameValue(qa.center, la.center)) {
+              fail(`Reel ${col} symbol center changed during spin: ${key}`);
+            } else if (
+              qa.symbol !== undefined &&
+              reelInfo &&
+              reelInfo.listed &&
+              !reelInfo.symbols.has(qa.symbol)
+            ) {
+              fail(
+                `Reel ${col} showed unknown symbol "${qa.symbol}" during spin: ${key}`,
+              );
+            }
+          } else if (!sameValue(qa, la)) {
+            fail(
+              `Reel ${col} non-symbol attachment changed during spin: ${key}`,
+            );
+          }
+        }
+        continue;
+      }
+
+      // Win phase of a cascading round: check every visible cell against the recorded grid of this step,
+      // and every other attachment strictly against the losing round.
+      const matchedRows = new Set<number>();
+      for (let j = 0; j < qReelAtt.length; j += 1) {
+        const qa = qReelAtt[j]!;
+        const la = lReelAtt[j]!;
+        if ("symbol" in qa && "symbol" in la) {
+          if (!sameValue(qa.center, la.center)) {
+            fail(`Reel ${col} symbol center changed: ${key}`);
+            continue;
+          }
+          const row = rowForCenter(qa.center);
+          if (row >= 0 && colExpected && reelInfo?.listed) {
+            matchedRows.add(row);
+            const expectedSymbol = colExpected[row] ?? undefined;
+            if (qa.symbol !== expectedSymbol) {
+              fail(
+                `Reel ${col} row ${row} showed ${JSON.stringify(qa.symbol)} instead of recorded ${JSON.stringify(expectedSymbol)} at cursor ${q.cursor}: ${key}`,
+              );
+            }
+          } else if (!sameValue(qa, la)) {
+            fail(`Reel ${col} padding symbol changed: ${key}`);
+          }
+        } else if (
+          !reelInfo?.listed &&
+          colExpected &&
+          j >= 1 &&
+          "symbol" in qReelAtt[j - 1]! &&
+          "text" in qa &&
+          "text" in la
+        ) {
+          const symNode = qReelAtt[j - 1] as {
+            readonly center: { readonly x: number; readonly y: number };
+            readonly symbol: string | undefined;
+          };
+          const row = rowForCenter(symNode.center);
+          if (row >= 0) {
+            matchedRows.add(row);
+            const expectedText = colExpected[row] ?? "";
+            if (
+              qa.text !== expectedText ||
+              !sameValue(qa.look, la.look) ||
+              qa.scale !== la.scale ||
+              qa.opacity !== la.opacity
+            ) {
+              fail(
+                `Reel ${col} row ${row} text differed from recorded ${JSON.stringify(expectedText)} at cursor ${q.cursor}: ${key}`,
+              );
+            }
+          } else if (!sameValue(qa, la)) {
+            fail(`Reel ${col} non-grid text changed: ${key}`);
+          }
+        } else if (!sameValue(qa, la)) {
+          if (reelInfo?.listed) {
+            fail(`Reel ${col} attachment changed: ${key}`);
+          }
+        }
+      }
+      if (colExpected && colBoxes && matchedRows.size !== colExpected.length) {
+        fail(
+          `Reel ${col} matched ${matchedRows.size} of ${colExpected.length} recorded rows at cursor ${q.cursor}: ${key}`,
+        );
       }
     }
   };
@@ -877,12 +1298,17 @@ function compareCase(
     l: RecordedStep,
     qEl: ElementSnapshot,
     lEl: ElementSnapshot,
+    waveIdx: number,
   ) => {
     const key = `${sceneId}.${elId}`;
     const rEl = quiet.restSnapshot.scenes[sceneId]?.elements[elId];
     const { pose: qPose, attached: qAtt, ...qRest } = qEl;
     const { pose: lPose, attached: lAtt, ...lRest } = lEl;
-    if (!sameValue(qRest, lRest)) fail(`Element or reel state changed: ${key}`);
+    if (parts.reelsCellsByScene.get(sceneId) === elId) {
+      checkReels(key, q, qRest, lRest);
+    } else if (!sameValue(qRest, lRest)) {
+      fail(`Element or reel state changed: ${key}`);
+    }
     if (parts.buttonElements.has(key)) {
       const { opacity: qOp, ...qPoseRest } = qPose;
       const { opacity: lOp, ...lPoseRest } = lPose;
@@ -897,11 +1323,11 @@ function compareCase(
     }
 
     if (parts.highlightElements.has(key)) {
-      checkHighlight(key, q, qAtt, lAtt);
+      checkHighlight(key, q, qAtt, lAtt, waveIdx);
     } else if (parts.winReadoutElements.has(key) && rEl) {
-      checkReadout(key, "win", q, l, qAtt, lAtt, rEl.attached);
+      checkReadout(key, "win", q, l, qAtt, lAtt, rEl.attached, waveIdx);
     } else if (parts.balanceReadoutElements.has(key) && rEl) {
-      checkReadout(key, "balance", q, l, qAtt, lAtt, rEl.attached);
+      checkReadout(key, "balance", q, l, qAtt, lAtt, rEl.attached, waveIdx);
     } else if (!sameValue(qAtt, lAtt)) {
       fail(`Attachment changed on ${key}`);
     }
@@ -917,6 +1343,38 @@ function compareCase(
       const q = qSteps[Math.min(i, qSteps.length - 1)];
       const l = lSteps[Math.min(i, lSteps.length - 1)];
       if (!q || !l) continue;
+      if (q.phase === "win" && q.cursor >= quietUntilCursor) {
+        if (currentWaveIdx >= 0) {
+          if (!waveEndMs.has(currentWaveIdx)) {
+            waveEndMs.set(currentWaveIdx, q.atMs);
+          }
+          finalizeWave(currentWaveIdx);
+          currentWaveIdx = -1;
+        }
+        break;
+      }
+      let waveIdx = -1;
+      if (q.phase === "win") {
+        waveIdx = waveForCursor(q.cursor);
+        if (
+          currentWaveIdx >= 0 &&
+          !waveEndMs.has(currentWaveIdx) &&
+          q.cursor > quietWaves[currentWaveIdx]!.evalIdx
+        ) {
+          waveEndMs.set(currentWaveIdx, q.atMs);
+        }
+        if (waveIdx !== currentWaveIdx) {
+          if (currentWaveIdx >= 0) {
+            finalizeWave(currentWaveIdx);
+            boxTracks.clear();
+            cellsDrawn.clear();
+          }
+          currentWaveIdx = waveIdx;
+          if (waveIdx >= 0 && !waveStartMs.has(waveIdx)) {
+            waveStartMs.set(waveIdx, q.atMs);
+          }
+        }
+      }
       reportDiff(fail, "Clip", q.clips, l.clips);
       reportDiff(fail, "Sound", q.sounds, l.sounds);
       reportDiff(fail, "Playing sound", q.playingSounds, l.playingSounds);
@@ -960,43 +1418,188 @@ function compareCase(
           const lEl = lEls[elId];
           if (!qEl || !lEl)
             fail(`Element presence differed: ${sceneId}.${elId}`);
-          else checkElement(sceneId, elId, q, l, qEl, lEl);
+          else checkElement(sceneId, elId, q, l, qEl, lEl, waveIdx);
         }
       }
     }
   }
 
   if (!isLoss) {
-    if (cellsDrawn.size === 0) fail("No plain win box was shown.");
-    else {
-      for (const cellKey of winningCells.keys()) {
-        if (!cellsDrawn.has(cellKey)) {
-          fail(`Missing plain box for winning cell ${cellKey}.`);
-        }
-      }
+    if (currentWaveIdx >= 0) {
+      finalizeWave(currentWaveIdx);
     }
-    if (!multiLine) {
-      for (const [key, tracks] of boxTracks) {
-        for (const [cellKey, track] of tracks) {
-          if (!track.reachedFull) {
-            fail(
-              `Single-line box ${key}:${cellKey} never reached full opacity.`,
-            );
-          }
-        }
-      }
+    if (winningQuietWaves.length === 0) {
+      fail("No winning evaluation was found to check.");
     }
-    if (!sawWinAmount)
-      fail(`Win amount ${quiet.formattedWin} was never shown.`);
-    const last = quiet.winSteps.at(-1);
-    for (const key of parts.highlightElements) {
-      const shapes = last && elementAt(last.snapshot, key)?.attached;
-      if (shapes?.some((a) => "shapes" in a && a.shapes.length > 0)) {
-        fail(`Box remained 2 s after idle on ${key}.`);
+    if (!isPartialQuiet) {
+      if (!sawWinAmount)
+        fail(`Win amount ${quiet.formattedWin} was never shown.`);
+      const last = quiet.winSteps.at(-1);
+      for (const key of parts.highlightElements) {
+        const shapes = last && elementAt(last.snapshot, key)?.attached;
+        if (shapes?.some((a) => "shapes" in a && a.shapes.length > 0)) {
+          fail(`Box remained 2 s after idle on ${key}.`);
+        }
       }
     }
   }
   return [...issues];
+}
+
+function winningStepCount(round: RecordedRound): number {
+  let count = 0;
+  for (const event of round.events) {
+    if (
+      event.payload.kind === "win-rules-evaluated" &&
+      event.payload.candidates.some((c) => c.disposition === "accepted")
+    ) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+function parseDisplayedMinor(text: string): bigint | undefined {
+  if (text === "") return 0n;
+  const digits = text.replace(/[^0-9]/g, "");
+  return digits.length > 0 ? BigInt(digits) : undefined;
+}
+
+async function checkMonotonicAmounts(
+  game: Game,
+  scenes: Readonly<Record<string, Scene>>,
+  parts: ResolvedParts,
+  libraries: readonly Library[],
+  sources: readonly { readonly label: string; readonly round: RecordedRound }[],
+): Promise<string[]> {
+  if (sources.length === 0 || parts.winReadoutElements.size === 0) return [];
+  const problems: string[] = [];
+  const betLevels = betLevelsOf(game);
+  const defaultBet = betLevels[0] ?? "100";
+  const hasPortrait = Object.values(scenes).some(
+    (scene) => scene.portrait !== undefined,
+  );
+  const layouts: readonly ("landscape" | "portrait")[] = hasPortrait
+    ? ["landscape", "portrait"]
+    : ["landscape"];
+
+  for (const layout of layouts) {
+    let nextRound: RecordedRound | undefined;
+    const session = {
+      sessionId: "a".repeat(32),
+      balance: "100000",
+      currency: "EUR",
+      language: "en",
+      rules: { betLevels, minimumSpinMs: 0, autoplay: false, turbo: false },
+    };
+    const fmt = { currency: session.currency, language: session.language };
+    let runningBalance = BigInt(session.balance);
+    const { engine, network, input, stage, clock, read } = openHeadlessGame({
+      game,
+      scenes,
+      libraries,
+      reelsCellsByScene: parts.reelsCellsByScene,
+      post: (path, message) => {
+        if (path === "/api/session") {
+          return Promise.resolve({
+            ...session,
+            balance: String(runningBalance),
+          });
+        }
+        if (path === "/api/spin") {
+          const req = message as { requestId: string; bet: string };
+          const r = nextRound!;
+          const win = toMinorUnits(r.total, req.bet, r.wager) ?? "0";
+          runningBalance = runningBalance - BigInt(req.bet) + BigInt(win);
+          return Promise.resolve({
+            outcome: "settled",
+            requestId: req.requestId,
+            bet: req.bet,
+            balance: String(runningBalance),
+            round: r,
+          });
+        }
+        return Promise.reject(new Error(`Unexpected ${path}`));
+      },
+    });
+
+    if (layout === "portrait") stage.turn(true);
+    network.start(engine);
+    for (let i = 0; i < 100; i += 1) {
+      await settleMicrotasks(12);
+      if (read("lifecycle") === "idle") break;
+      clock.advance(16);
+    }
+
+    const readWinText = (): string => {
+      const snap = stage.snapshot();
+      for (const key of parts.winReadoutElements) {
+        const el = elementAt(snap, key);
+        const textAtt = el?.attached.find((a) => "text" in a);
+        if (textAtt && "text" in textAtt) return textAtt.text;
+      }
+      return "";
+    };
+
+    for (const { label, round } of sources) {
+      // Snap cleanly to idle with 0 win between rounds so no prior round's soft fade overlaps.
+      engine.start({
+        balance: String(runningBalance),
+        currency: session.currency,
+        language: session.language,
+        rules: session.rules,
+      });
+      await settleMicrotasks(8);
+
+      nextRound = round;
+      const expectedMinor = BigInt(
+        toMinorUnits(round.total, defaultBet, round.wager) ?? "0",
+      );
+      const expectedFormatted =
+        expectedMinor === 0n ? "" : formatMoney(String(expectedMinor), fmt);
+      const spinStart = clock.system.now();
+      input.press(parts.spinButton);
+      for (let i = 0; i < 100; i += 1) {
+        await settleMicrotasks(12);
+        if (read("lifecycle") === "presenting") break;
+        clock.advance(16);
+      }
+
+      let maxSeen = 0n;
+      let maxSeenText = "";
+      let dropped = false;
+      for (let i = 0; i < 2000; i += 1) {
+        await settleMicrotasks(12);
+        const text = readWinText();
+        const parsed = parseDisplayedMinor(text);
+        if (parsed !== undefined) {
+          if (parsed < maxSeen && !dropped) {
+            dropped = true;
+            problems.push(
+              `${label} (${layout}): shown win amount dropped from ${maxSeenText || "(empty)"} to ${text || "(empty)"} at ${clock.system.now() - spinStart} ms.`,
+            );
+          } else if (parsed > maxSeen) {
+            maxSeen = parsed;
+            maxSeenText = text;
+          }
+        }
+        if (read("lifecycle") === "idle") break;
+        clock.advance(16);
+      }
+      await settleMicrotasks(12);
+      const finalText = readWinText();
+      if (finalText !== expectedFormatted) {
+        problems.push(
+          `${label} (${layout}): round ended showing ${finalText || "(empty)"}, expected ${expectedFormatted || "(empty)"}.`,
+        );
+      }
+    }
+
+    engine.stop();
+    network.stop();
+  }
+
+  return problems;
 }
 
 export async function checkCelebration({
@@ -1090,5 +1693,74 @@ export async function checkCelebration({
       problems.push(...compareCase(entry, result, refLoss, parts));
     }
   }
+
+  // Check every unscaled round whose beginning is at or below the bet and that celebrates later.
+  const seenQuietStart = new Set<string>();
+  const quietStartSources: {
+    readonly label: string;
+    readonly round: RecordedRound;
+  }[] = [];
+  for (const [name, round] of rounds.entries()) {
+    if (!hasQuietBeginning(round)) continue;
+    const key = canonicalJson(round);
+    if (seenQuietStart.has(key)) continue;
+    seenQuietStart.add(key);
+    quietStartSources.push({ label: `unscaled ${name}`, round });
+  }
+  for (const [index, round] of (math?.rounds ?? []).entries()) {
+    if (!hasQuietBeginning(round)) continue;
+    const key = canonicalJson(round);
+    if (seenQuietStart.has(key)) continue;
+    seenQuietStart.add(key);
+    quietStartSources.push({ label: `unscaled package round ${index}`, round });
+  }
+  for (const { label, round } of quietStartSources) {
+    const quietUntilCursor = firstAboveBetEvalIndex(round);
+    if (quietUntilCursor === undefined) continue;
+    const quietRun = await run(round);
+    const lossRound = makeLossFrom(round);
+    const lossRun = await run(lossRound, quietRun.winSteps.length);
+    problems.push(
+      ...compareCase(
+        { label, round, isLoss: false, quietUntilCursor },
+        quietRun,
+        lossRun,
+        parts,
+      ),
+    );
+  }
+
+  // Verify shown win amounts never decrease within a round and end at the round's total, in both layouts.
+  const seenMonotonic = new Set<string>();
+  const monotonicSources: {
+    readonly label: string;
+    readonly round: RecordedRound;
+  }[] = [];
+  for (const [name, round] of rounds.entries()) {
+    if (winningStepCount(round) === 0) continue;
+    const key = canonicalJson(round);
+    if (seenMonotonic.has(key)) continue;
+    seenMonotonic.add(key);
+    monotonicSources.push({ label: `monotonic ${name}`, round });
+  }
+  for (const [index, round] of (math?.rounds ?? []).entries()) {
+    if (winningStepCount(round) < 2) continue;
+    const key = canonicalJson(round);
+    if (seenMonotonic.has(key)) continue;
+    seenMonotonic.add(key);
+    monotonicSources.push({
+      label: `monotonic package round ${index}`,
+      round,
+    });
+  }
+  problems.push(
+    ...(await checkMonotonicAmounts(
+      game,
+      scenes,
+      parts,
+      libraries,
+      monotonicSources,
+    )),
+  );
   return problems;
 }

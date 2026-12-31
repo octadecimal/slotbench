@@ -148,12 +148,26 @@ describe("a server refuses a package that", () => {
       "It requires locked-coins",
     ],
     [
+      "requires feature-transitions",
+      { ...archive, requiredEventCapabilities: ["feature-transitions"] },
+      "It requires feature-transitions",
+    ],
+    [
       "holds an event of another kind",
       { ...archive, rounds: [unknownEvent, ...archive.rounds.slice(1)] },
       /Its round 0, at events\/\d+\/payload.*"cells-revealed" is not carried/,
     ],
   ] as const)("%s", (_, made, reason) => {
     expect(() => acceptArchive(made, pinned)).toThrow(reason);
+  });
+
+  it("accepts grid-transformations capability", () => {
+    expect(() =>
+      acceptArchive(
+        { ...archive, requiredEventCapabilities: ["grid-transformations"] },
+        pinned,
+      ),
+    ).not.toThrow();
   });
 });
 

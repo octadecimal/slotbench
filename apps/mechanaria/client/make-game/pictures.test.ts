@@ -728,6 +728,22 @@ describe("checkPicturesList", () => {
       ]);
     }
   });
+
+  it("accepts sample-six or falling-six math and refuses an unknown math by name", () => {
+    for (const math of ["sample-six", "falling-six"]) {
+      const doc = pictureListExample();
+      doc["math"] = math;
+      expect(checkPicturesList(doc).ok).toBe(true);
+    }
+    const bad = pictureListExample();
+    bad["math"] = "unknown-math";
+    const res = checkPicturesList(bad);
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.problems[0]?.at).toBe("math");
+      expect(res.problems[0]?.message).toContain("unknown-math");
+    }
+  });
 });
 
 describe("checkPicturesFolder", () => {

@@ -50,7 +50,7 @@ import { sampleOpening, samplePictures } from "./sample-pictures.ts";
 import { filesIn, replaceTarget } from "./target.ts";
 
 // Each made game is also played by the celebration check, which takes a slow machine a while.
-vi.setConfig({ testTimeout: 180_000 });
+vi.setConfig({ testTimeout: 90_000 });
 
 const sample = join(
   import.meta.dirname,
@@ -2584,6 +2584,47 @@ describe("special-win sign placement", () => {
           sw.position.x + document.layouts.landscape.safeArea.x,
         ).not.toBeCloseTo(reelCenter, 0);
       }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("handles larger second picture, neither (<28 CSS px warns), narrow logo, and side logo", async () => {
+    const root = await mkdtemp(join(tmpdir(), "special-win-mid-"));
+    try {
+      const solid = (w: number, h: number, color: string) =>
+        sharp({
+          create: { width: w, height: h, channels: 4, background: color },
+        })
+          .png()
+          .toBuffer();
+      const base = await pictures(root);
+      await writeFile(
+        join(root, "logo-bar.png"),
+        await solid(500, 65, "#448866"),
+      );
+      await writeFile(
+        join(root, "low-full.png"),
+        await solid(800, 120, "#448866"),
+      );
+      await writeFile(
+        join(root, "huge-second.png"),
+        await solid(120, 150, "#884466"),
+      );
+      const halfOpaque = await sharp({
+        create: {
+          width: 120,
+          height: 150,
+          channels: 4,
+          background: { r: 0, g: 0, b: 0, alpha: 0 },
+        },
+      })
+        .composite([
+          { input: await solid(120, 40, "#448866"), left: 0, top: 110 },
+        ])
+        .png()
+        .toBuffer();
+      await writeFile(join(root, "half-piece.png"), halfOpaque);
 
       // 5. Second picture of a piece is larger (opaque top) and forces the sign to avoid it.
       {
@@ -2698,6 +2739,38 @@ describe("special-win sign placement", () => {
           sw.position.y + document.layouts.landscape.safeArea.y,
         ).toBeLessThan(100);
       }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("handles below-readouts limit, piece named logo, fallback, and 28px boundary", async () => {
+    const root = await mkdtemp(join(tmpdir(), "special-win-tail-"));
+    try {
+      const solid = (w: number, h: number, color: string) =>
+        sharp({
+          create: { width: w, height: h, channels: 4, background: color },
+        })
+          .png()
+          .toBuffer();
+      const base = await pictures(root);
+      await writeFile(
+        join(root, "logo-50.png"),
+        await solid(800, 50, "#448866"),
+      );
+      await writeFile(
+        join(root, "logo-wide.png"),
+        await solid(200, 60, "#448866"),
+      );
+      await writeFile(
+        join(root, "logo-full.png"),
+        await solid(800, 80, "#448866"),
+      );
+      await writeFile(
+        join(root, "low-full.png"),
+        await solid(800, 120, "#448866"),
+      );
+
       // 9. Below ends above readouts: even if space exists beside controls, sign stays above readouts.
       {
         const list = structuredClone(base);
@@ -3009,6 +3082,75 @@ describe("special-win sign placement", () => {
         secondSourceW: pw,
         secondSourceH: ph,
       });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("math package selection", () => {
+  it("omitted math produces the exact same folder byte for byte as sample-six", async () => {
+    const root = await mkdtemp(join(tmpdir(), "mechanaria-math-choice-"));
+    try {
+      const source = join(root, "pictures");
+      await mkdir(source, { recursive: true });
+      const list = await pictures(source);
+      await writeFile(
+        join(source, "pictures.json"),
+        JSON.stringify(list, null, 2),
+      );
+
+      const defaultTarget = join(root, "default-game");
+      await makeGame(source, defaultTarget, () => {});
+
+      await writeFile(
+        join(source, "pictures.json"),
+        JSON.stringify({ ...list, math: "sample-six" }, null, 2),
+      );
+      const sampleTarget = join(root, "sample-game");
+      await makeGame(source, sampleTarget, () => {});
+
+      const defaultFiles = await filesIn(defaultTarget);
+      const sampleFiles = await filesIn(sampleTarget);
+      expect(defaultFiles).toEqual(sampleFiles);
+      for (const file of defaultFiles) {
+        const a = await readFile(join(defaultTarget, file));
+        const b = await readFile(join(sampleTarget, file));
+        expect(Buffer.compare(a, b), file).toBe(0);
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("math: falling-six uses falling-six math", async () => {
+    const root = await mkdtemp(join(tmpdir(), "mechanaria-math-falling-"));
+    try {
+      const source = join(root, "pictures");
+      await mkdir(source, { recursive: true });
+      const list = await pictures(source);
+      await writeFile(
+        join(source, "pictures.json"),
+        JSON.stringify({ ...list, math: "falling-six" }, null, 2),
+      );
+      const fallingTarget = join(root, "falling-game");
+      await makeGame(source, fallingTarget, () => {});
+
+      const fallingMath = join(
+        import.meta.dirname,
+        "../../../../libs/mechanaria/games/falling-six/math",
+      );
+      const builtIdentity = await readFile(
+        join(fallingTarget, "math/identity.json"),
+      );
+      const sourceIdentity = await readFile(join(fallingMath, "identity.json"));
+      expect(Buffer.compare(builtIdentity, sourceIdentity)).toBe(0);
+
+      const builtTar = await readFile(
+        join(fallingTarget, "math/falling-six.tar"),
+      );
+      const sourceTar = await readFile(join(fallingMath, "falling-six.tar"));
+      expect(Buffer.compare(builtTar, sourceTar)).toBe(0);
     } finally {
       await rm(root, { recursive: true, force: true });
     }

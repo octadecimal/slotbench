@@ -7,21 +7,7 @@ const stopCheck = vi.fn();
 const startCheckOverlay = vi.fn(() => stopCheck);
 const stopProbe = vi.fn();
 const attachSpeedProbe = vi.fn(() => stopProbe);
-
-const engineStop = vi.fn();
-const networkStop = vi.fn();
-const inputStop = vi.fn();
-const audioStop = vi.fn();
-const stageStop = vi.fn();
-const clockStop = vi.fn();
-
-vi.mock("./fps-overlay.ts", () => ({ startFpsOverlay }));
-vi.mock("./check-overlay.ts", () => ({ startCheckOverlay }));
-vi.mock("./speed-probe.ts", () => ({ attachSpeedProbe }));
-vi.mock("./check-frontend.ts", () => ({ checkFrontendErrors: () => [] }));
-vi.mock("./game-parts.ts", () => ({ scenesOf: () => ({}) }));
-vi.mock("./status-line.ts", () => ({ showStatus: vi.fn() }));
-vi.mock("./start-systems.ts", () => ({
+const { showFailure, startSystems } = vi.hoisted(() => ({
   showFailure: vi.fn(),
   startSystems: vi.fn(() =>
     Promise.resolve({
@@ -37,6 +23,24 @@ vi.mock("./start-systems.ts", () => ({
       },
     }),
   ),
+}));
+
+const engineStop = vi.fn();
+const networkStop = vi.fn();
+const inputStop = vi.fn();
+const audioStop = vi.fn();
+const stageStop = vi.fn();
+const clockStop = vi.fn();
+
+vi.mock("./fps-overlay.ts", () => ({ startFpsOverlay }));
+vi.mock("./check-overlay.ts", () => ({ startCheckOverlay }));
+vi.mock("./speed-probe.ts", () => ({ attachSpeedProbe }));
+vi.mock("./check-frontend.ts", () => ({ checkFrontendErrors: () => [] }));
+vi.mock("./game-parts.ts", () => ({ scenesOf: () => ({}) }));
+vi.mock("./status-line.ts", () => ({ showStatus: vi.fn() }));
+vi.mock("./start-systems.ts", () => ({
+  showFailure,
+  startSystems,
 }));
 vi.mock("mechanaria-engine-frontend/systems/network", () => ({
   createNetwork: vi.fn(() => ({
@@ -78,7 +82,7 @@ function makePage(search: string): Document {
   } as Document;
 }
 
-const fakeGame = {
+const fakeGame: PageGame = {
   game: {
     title: "Test",
     math: { identity: "test" },
@@ -86,8 +90,18 @@ const fakeGame = {
     stage: {},
     scenes: {},
     text: {},
+  } as PageGame["game"],
+  facts: {
+    identity: "test",
+    symbols: [],
+    grid: { reels: 5, rows: 3 },
+    modes: [],
+    events: [],
   },
-} as PageGame;
+  assetsAt: "",
+  scene: {} as PageGame["scene"],
+  manifest: { images: {}, sounds: {} },
+};
 
 const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 20));
 
@@ -99,7 +113,8 @@ describe("openGame", () => {
   it("does not start ?fps, ?check or ?speed-probe if stop() runs before their imports settle", async () => {
     const doc = makePage("?fps&check&speed-probe");
     const game = await openGame(doc, fakeGame);
-    game.stop();
+    expect(game).toBeDefined();
+    game!.stop();
     await flush();
 
     expect(startFpsOverlay).not.toHaveBeenCalled();
@@ -110,14 +125,15 @@ describe("openGame", () => {
   it("stops loaded optional parts once even when stop() is called twice", async () => {
     const doc = makePage("?fps&check&speed-probe");
     const game = await openGame(doc, fakeGame);
+    expect(game).toBeDefined();
     await flush();
 
     expect(startFpsOverlay).toHaveBeenCalledTimes(1);
     expect(startCheckOverlay).toHaveBeenCalledTimes(1);
     expect(attachSpeedProbe).toHaveBeenCalledTimes(1);
 
-    game.stop();
-    game.stop();
+    game!.stop();
+    game!.stop();
 
     expect(stopFps).toHaveBeenCalledTimes(1);
     expect(stopCheck).toHaveBeenCalledTimes(1);
@@ -136,9 +152,10 @@ describe("openGame", () => {
     });
     const doc = makePage("?fps&check&speed-probe");
     const game = await openGame(doc, fakeGame);
+    expect(game).toBeDefined();
     await flush();
 
-    expect(() => game.stop()).toThrow("overlay failed");
+    expect(() => game!.stop()).toThrow("overlay failed");
     expect(stopCheck).toHaveBeenCalledTimes(1);
     expect(stopProbe).toHaveBeenCalledTimes(1);
     expect(engineStop).toHaveBeenCalledTimes(1);
@@ -147,5 +164,19 @@ describe("openGame", () => {
     expect(audioStop).toHaveBeenCalledTimes(1);
     expect(stageStop).toHaveBeenCalledTimes(1);
     expect(clockStop).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the failure and resolves to undefined without rethrowing when startup fails", async () => {
+    const doc = makePage("");
+    const error = new Error("missing game file");
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const opened = await openGame(doc, Promise.reject(error));
+      expect(opened).toBeUndefined();
+      expect(showFailure).toHaveBeenCalledWith(doc, error);
+      expect(startSystems).not.toHaveBeenCalled();
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 });

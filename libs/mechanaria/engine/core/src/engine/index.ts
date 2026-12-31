@@ -1,5 +1,6 @@
-import type { Fields } from "../contract/index.ts";
-import { toMinorUnits } from "../wire/money.ts";
+import { mustPass, type Fields } from "../contract/index.ts";
+import { eventsInMinorUnits, toMinorUnits } from "../wire/money.ts";
+import type { RecordedEvent, RecordedRound } from "../wire/round.ts";
 
 /** Where the client is, as the `lifecycle` field holds it. */
 export const lifecycles = ["loading", "idle", "waiting", "presenting"] as const;
@@ -57,6 +58,12 @@ export const engineFields: Fields = {
   "settled.celebrates": {
     type: "boolean",
     about: "True only when what the round pays is more than its bet.",
+    start: false,
+  },
+  "settled.aboveBet": {
+    type: "boolean",
+    about:
+      "True when the round's total so far, including the wins at or before the cursor, is strictly above its bet.",
     start: false,
   },
   "shown.bet": { type: "money", start: "0" },
@@ -130,6 +137,153 @@ export function settledOfRound(
     "settled.win": win,
     "settled.winMultiple": winMultiple(win, bet),
     "settled.celebrates": celebratesWin(win, bet),
+  };
+}
+
+/** Per-step celebration flags written as a round advances. */
+export type RoundStepFields = {
+  readonly "settled.celebrates": boolean;
+  readonly "settled.aboveBet": boolean;
+};
+
+/** Single source of truth for celebration flags and shown win across every event of a round. */
+export interface RoundPresentation {
+  readonly events: readonly RecordedEvent[];
+  readonly settled: SettledValues;
+  readonly hasFalls: boolean;
+  readonly celebrates: boolean;
+  readonly beforeLastWin: string;
+  readonly initial: SettledValues & { readonly "settled.aboveBet": boolean };
+  /** Celebration flags right before presenting event `index`. */
+  readonly beforeEvent: (index: number) => RoundStepFields;
+  /** Celebration flags and `shown.win` right after presenting events `0 .. to - 1`. */
+  readonly afterStep: (
+    to: number,
+  ) => RoundStepFields & { readonly "shown.win": string };
+}
+
+/** Whether the round's total through event `upTo` (inclusive), counting accepted wins of any `win-rules-evaluated` before their awards, is strictly above `bet`. */
+function isAboveBet(
+  events: readonly RecordedEvent[],
+  upTo: number,
+  bet: bigint,
+  cap: bigint | null,
+): boolean {
+  if (upTo < 0 || events.length === 0) return false;
+  const end = Math.min(upTo, events.length - 1);
+  let running = 0n;
+  let pending: { id: string; amount: string }[] = [];
+  const paid = new Set<string>();
+  for (let i = 0; i <= end; i += 1) {
+    const event = events[i]!;
+    const { payload } = event;
+    if (payload.kind === "win-rules-evaluated") {
+      pending = payload.candidates
+        .filter((c) => c.disposition === "accepted")
+        .map((c) => ({ id: c.id, amount: c.amount }));
+      paid.clear();
+    } else if (payload.kind === "award-applied") {
+      running = BigInt(event.runningTotal);
+      paid.add(payload.id);
+    }
+  }
+  for (const win of pending) {
+    if (paid.has(win.id)) continue;
+    const requested = BigInt(win.amount);
+    if (cap === null) {
+      running += requested;
+    } else {
+      const left = cap - running;
+      if (left > 0n) running += requested < left ? requested : left;
+    }
+  }
+  return running > bet;
+}
+
+/**
+ * Shared celebration and monotonic-win presentation state for a recorded round at `bet`.
+ * Used by both the engine walk and the workbench so neither can celebrate early or twice.
+ */
+export function roundPresentation(
+  round: RecordedRound,
+  bet: string,
+  scaledEvents?: readonly RecordedEvent[],
+): RoundPresentation {
+  const events =
+    scaledEvents ?? mustPass("The round", eventsInMinorUnits(round, bet));
+  const settled = settledOfRound(round, bet);
+  const betBig = BigInt(bet);
+  const hasFalls = events.some(
+    (event) => event.payload.kind === "grid-transformed",
+  );
+  const celebrates = settled["settled.celebrates"];
+  let beforeLastWin = "0";
+  if (hasFalls && celebrates) {
+    let lastPaid = -1;
+    for (let i = events.length - 1; i >= 0; i -= 1) {
+      const event = events[i]!;
+      if (event.payload.kind === "award-applied" && BigInt(event.delta) > 0n) {
+        lastPaid = i;
+        break;
+      }
+    }
+    if (lastPaid >= 0) {
+      let waveStart = lastPaid;
+      while (
+        waveStart > 0 &&
+        events[waveStart - 1]!.payload.kind === "award-applied"
+      ) {
+        waveStart -= 1;
+      }
+      beforeLastWin = events[waveStart - 1]?.runningTotal ?? "0";
+    }
+  }
+  const cap =
+    round.rules.cap === null
+      ? null
+      : (BigInt(round.rules.cap) * betBig) / BigInt(round.wager);
+
+  return {
+    events,
+    settled,
+    hasFalls,
+    celebrates,
+    beforeLastWin,
+    initial: {
+      ...settled,
+      ...(hasFalls && { "settled.celebrates": false }),
+      "settled.aboveBet": false,
+    },
+    beforeEvent(index) {
+      const atEnd = events[index]?.payload.kind === "round-completed";
+      return {
+        "settled.aboveBet": isAboveBet(events, index, betBig, cap),
+        "settled.celebrates": hasFalls
+          ? atEnd
+            ? celebrates
+            : false
+          : celebrates,
+      };
+    },
+    afterStep(to) {
+      const rawWin = events[to - 1]?.runningTotal ?? "0";
+      const shownWin =
+        hasFalls &&
+        celebrates &&
+        to < events.length &&
+        rawWin === settled["settled.win"]
+          ? beforeLastWin
+          : rawWin;
+      return {
+        "shown.win": shownWin,
+        "settled.aboveBet": isAboveBet(events, to - 1, betBig, cap),
+        "settled.celebrates": hasFalls
+          ? to >= events.length
+            ? celebrates
+            : false
+          : celebrates,
+      };
+    },
   };
 }
 

@@ -151,6 +151,25 @@
         }
       ]
     },
+    "fallGrid": {
+      "title": "Show the transformed grid",
+      "on": {
+        "round": "grid-transformed"
+      },
+      "do": [
+        {
+          "block": "set",
+          "field": "shown.grid",
+          "to": {
+            "from": "event.payload.after"
+          }
+        },
+        {
+          "block": "wait-for-time",
+          "ms": 250
+        }
+      ]
+    },
     "syncMoving": {
       "title": "Tell symbols which reels move",
       "on": {

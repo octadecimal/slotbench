@@ -54,6 +54,7 @@
         "drawn",
         "grid-revealed",
         "win-rules-evaluated",
+        "grid-transformed",
         "award-applied",
         "round-completed"
       ]

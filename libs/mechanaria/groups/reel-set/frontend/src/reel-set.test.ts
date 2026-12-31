@@ -1326,6 +1326,77 @@ describe("stopped reels keep their landed symbols until the next spin", () => {
     ).toThrow();
   });
 
+  it("shows the new grid at once without movement on grid-transformed", async () => {
+    const played = playRound("win", pictureIds(6));
+    const { engine, answer, frame, read, parts, visible, isMoving } = played;
+    const afterGrid = gridOf("loss");
+    const baseRound = answer.outcome === "settled" ? answer.round : undefined;
+    if (!baseRound) throw new Error("expected settled round");
+    const winEvalIdx = baseRound.events.findIndex(
+      (e) => e.payload.kind === "win-rules-evaluated",
+    );
+    const drawnEvent = {
+      sequence: 0,
+      modePath: ["base"],
+      delta: "0",
+      runningTotal: baseRound.total,
+      payload: {
+        kind: "drawn" as const,
+        id: "refill-0",
+        bound: 6,
+        value: 0,
+        rejected: 0,
+      },
+    };
+    const transformEvent = {
+      sequence: 0,
+      modePath: ["base"],
+      delta: "0",
+      runningTotal: baseRound.total,
+      payload: {
+        kind: "grid-transformed" as const,
+        action: "cascade",
+        operation: "cascade" as const,
+        before: gridOf("win"),
+        after: afterGrid,
+        positions: [
+          [0, 0],
+          [0, 1],
+          [0, 2],
+        ] as [number, number][],
+        held: [] as [number, number][],
+        drawSequences: [] as number[],
+        collected: "0" as const,
+      },
+    };
+    const cascadeRound = {
+      ...baseRound,
+      events: [
+        ...baseRound.events.slice(0, winEvalIdx + 3),
+        drawnEvent,
+        transformEvent,
+        {
+          sequence: 0,
+          modePath: ["base"],
+          delta: "0",
+          runningTotal: baseRound.total,
+          payload: { kind: "win-rules-evaluated" as const, candidates: [] },
+        },
+        baseRound.events.at(-1)!,
+      ].map((e, sequence) => ({ ...e, sequence })),
+    };
+
+    engine.present({ ...answer, round: cascadeRound });
+    while (read("lifecycle") !== "idle") {
+      await frame();
+    }
+    expect(isMoving()).toBe(false);
+    expect(read("shown.grid")).toEqual(afterGrid);
+    for (const column of watchedReels) {
+      expectReelAtRestWithResult(column, afterGrid[column]!, parts, visible);
+    }
+  });
+
   it("pairs every tensionStarted with exactly one tensionEnded on player skip, jump, reload, and landing", async () => {
     const tensionRound = structuredClone(rounds.loss);
     for (const ev of tensionRound.events) {
@@ -1726,5 +1797,235 @@ describe("stopped reels keep their landed symbols until the next spin", () => {
       tensionEndedAt,
       "tensionEnded fires on exact reel 4 landing frame",
     ).toBe(landTimes.get(4));
+  });
+
+  it("keeps tension darkening, blur, spring, and reelLanded on the first grid only and clear before grid-transformed", async () => {
+    const baseRound = structuredClone(rounds.win);
+    const firstGrid = [
+      ["cherry", "lemon", "plum"],
+      ["cherry", "lemon", "plum"],
+      ["lemon", "plum", "bell"],
+      ["lemon", "plum", "bell"],
+      ["lemon", "plum", "bell"],
+    ];
+    const afterGrid = [
+      ["plum", "bell", "lemon"],
+      ["plum", "bell", "lemon"],
+      ["bell", "lemon", "plum"],
+      ["bell", "lemon", "plum"],
+      ["bell", "lemon", "plum"],
+    ];
+    for (const ev of baseRound.events) {
+      if (ev.payload.kind === "grid-revealed") {
+        ev.payload.columns = firstGrid;
+      }
+    }
+    const winEvalIdx = baseRound.events.findIndex(
+      (e) => e.payload.kind === "win-rules-evaluated",
+    );
+    const cascadeRound = {
+      ...baseRound,
+      events: [
+        ...baseRound.events.slice(0, winEvalIdx + 3),
+        {
+          sequence: 0,
+          modePath: ["base"],
+          delta: "0",
+          runningTotal: baseRound.total,
+          payload: {
+            kind: "grid-transformed" as const,
+            action: "cascade",
+            operation: "cascade" as const,
+            before: firstGrid,
+            after: afterGrid,
+            positions: [
+              [0, 0],
+              [1, 0],
+            ] as [number, number][],
+            held: [] as [number, number][],
+            drawSequences: [] as number[],
+            collected: "0" as const,
+          },
+        },
+        {
+          sequence: 0,
+          modePath: ["base"],
+          delta: "0",
+          runningTotal: baseRound.total,
+          payload: { kind: "win-rules-evaluated" as const, candidates: [] },
+        },
+        baseRound.events.at(-1)!,
+      ].map((e, sequence) => ({ ...e, sequence })),
+    };
+    const fallIdx = cascadeRound.events.findIndex(
+      (e) => e.payload.kind === "grid-transformed",
+    );
+
+    const tensionGame = mustPass(
+      "The tension cascade game",
+      checkGame({
+        schemaVersion: 1,
+        title: "Tension cascade isolation",
+        math: { identity: math.identity },
+        scenes: { table: { revision: "1" } },
+        stage: ["table"],
+        frontend: {
+          children: {
+            reelSet: {
+              library: group.name,
+              version: group.version,
+              references: {
+                "reels.root": root,
+                "symbols.root": root,
+                "reels.background": { scene: "table", element: "bg" },
+              },
+              settings: {
+                stagger: 280,
+                tensionSymbol: "cherry",
+                tensionCount: 3,
+                tensionFirstMs: 800,
+                tensionNextMs: 1200,
+                tensionDarken: 0.42,
+              },
+            },
+          },
+          orchestrations: game.frontend.orchestrations,
+        },
+        backend: {},
+      }),
+    );
+    const tensionScenes = {
+      table: {
+        grid: { columns: 5, rows: 3 },
+        symbols: new Set(["cherry", "lemon", "plum", "bell"]),
+        elements: [
+          { id: "bg", name: "background", children: [] },
+          {
+            id: "reel-area",
+            name: "reel area",
+            children: [{ id: "reel-cells", name: "cells", children: [] }],
+          },
+        ],
+      },
+    };
+    const clock = createStandInClock();
+    const stage = createStandInStage(clock.system, {
+      table: {
+        elements: {
+          bg: opening,
+          "reel-area": opening,
+          "reel-cells": opening,
+        },
+        reels: {
+          element: "reel-cells",
+          opening,
+          columns: 5,
+          rows: 3,
+          symbols: ["cherry", "lemon", "plum", "bell"],
+        },
+        parts: { "reel-area": { cells: "reel-cells" } },
+      },
+    });
+    const audio = createStandInAudio(clock.system, tensionGame.sounds);
+    const reported: unknown[] = [];
+    const graph = mustPass(
+      "The tension cascade graph",
+      buildGraph({
+        game: tensionGame,
+        side: "frontend",
+        libraries: [reels, symbols, reelSet],
+        systems: [clock, stage, audio],
+        engineFields,
+        scenes: tensionScenes,
+        report: (failure) => reported.push(failure),
+      }),
+    );
+    const rs = graph.scope.targets["reelSet"]!.running;
+    let tensionStartedDuringFall = 0;
+    let tensionEndedDuringFall = 0;
+    let reelLandedDuringFall = 0;
+    let tensionStartedCount = 0;
+    let tensionEndedCount = 0;
+    rs.listen((event) => {
+      const cur = Number(graph.model.reader.read("round.cursor"));
+      if (event === "tensionStarted") {
+        tensionStartedCount += 1;
+        if (cur >= fallIdx) tensionStartedDuringFall += 1;
+      }
+      if (event === "tensionEnded") {
+        tensionEndedCount += 1;
+        if (cur >= fallIdx) tensionEndedDuringFall += 1;
+      }
+      if (event === "reelLanded" && cur >= fallIdx) {
+        reelLandedDuringFall += 1;
+      }
+    });
+
+    const engine = createEngine({
+      graph,
+      clock: clock.system,
+      report: (failure) => reported.push(failure),
+    });
+    engine.start({
+      balance: "100000",
+      currency: "USD",
+      language: "en",
+      rules: {
+        betLevels: ["100"],
+        minimumSpinMs: 0,
+        autoplay: false,
+        turbo: false,
+      },
+    });
+    engine.present({
+      outcome: "settled",
+      requestId: "tension-cascade",
+      bet: "100",
+      balance: "100500",
+      round: cascadeRound,
+    });
+
+    const settle = async () => {
+      for (let t = 0; t < 20; t += 1) await Promise.resolve();
+    };
+    let minShadeBeforeFall = 1;
+    let minShadeAtOrAfterFall = 1;
+    let maxBlurAtOrAfterFall = 0;
+    let maxOffsetAtOrAfterFall = 0;
+    for (let i = 0; i < 600; i += 1) {
+      await settle();
+      const cur = Number(graph.model.reader.read("round.cursor"));
+      const snap = stage.snapshot().scenes["table"];
+      const shade = snap?.elements["bg"]?.shade ?? 1;
+      if (cur < fallIdx) {
+        if (shade < minShadeBeforeFall) minShadeBeforeFall = shade;
+      } else {
+        if (shade < minShadeAtOrAfterFall) minShadeAtOrAfterFall = shade;
+        for (const reel of snap?.elements["reel-cells"]?.reels ?? []) {
+          if ((reel.blur ?? 0) > maxBlurAtOrAfterFall) {
+            maxBlurAtOrAfterFall = reel.blur ?? 0;
+          }
+          if (Math.abs(reel.pose.y) > maxOffsetAtOrAfterFall) {
+            maxOffsetAtOrAfterFall = Math.abs(reel.pose.y);
+          }
+        }
+      }
+      if (graph.model.reader.read("lifecycle") === "idle") break;
+      clock.advance(16);
+    }
+
+    expect(reported).toEqual([]);
+    expect(graph.model.reader.read("lifecycle")).toBe("idle");
+    expect(graph.model.reader.read("shown.grid")).toEqual(afterGrid);
+    expect(tensionStartedCount).toBe(1);
+    expect(tensionEndedCount).toBe(1);
+    expect(minShadeBeforeFall).toBeLessThan(0.7);
+    expect(minShadeAtOrAfterFall).toBe(1);
+    expect(maxBlurAtOrAfterFall).toBe(0);
+    expect(maxOffsetAtOrAfterFall).toBe(0);
+    expect(tensionStartedDuringFall).toBe(0);
+    expect(tensionEndedDuringFall).toBe(0);
+    expect(reelLandedDuringFall).toBe(0);
+    engine.stop();
   });
 });

@@ -317,31 +317,39 @@ export async function openPageGame(
           data: await mod.loadStandaloneData(
             new URL(standaloneHref, page.baseURI).href,
             signal,
+            files.facts.grid,
+            files.facts.events,
           ),
         }))
       : undefined;
 
+    const cascadeRulesPromise = files.facts.events.includes("grid-transformed")
+      ? import("./cascade-rules.ts").then((mod) => mod.roundProblems)
+      : undefined;
+
     const activeLoader = loader;
-    const [systemsResult, standaloneResult] = await Promise.allSettled([
-      startSystems(page, files, {
-        bank: game.sounds,
-        onStage: game.stage,
-        plays: game.scenes,
-        handleFailure: false,
-        ...(activeLoader && {
-          onProgress: (value) => activeLoader.progress(value),
+    const [systemsResult, standaloneResult, cascadeRulesResult] =
+      await Promise.allSettled([
+        startSystems(page, files, {
+          bank: game.sounds,
+          onStage: game.stage,
+          plays: game.scenes,
+          handleFailure: false,
+          ...(activeLoader && {
+            onProgress: (value) => activeLoader.progress(value),
+          }),
+          ...((Boolean(activeLoader) ||
+            features.borders ||
+            features.fullscreen ||
+            features.credit ||
+            features.info ||
+            hasStandaloneRounds) && {
+            afterDraw: onAfterDraw,
+          }),
         }),
-        ...((Boolean(activeLoader) ||
-          features.borders ||
-          features.fullscreen ||
-          features.credit ||
-          features.info ||
-          hasStandaloneRounds) && {
-          afterDraw: onAfterDraw,
-        }),
-      }),
-      standalonePromise ?? Promise.resolve(undefined),
-    ]);
+        standalonePromise ?? Promise.resolve(undefined),
+        cascadeRulesPromise ?? Promise.resolve(undefined),
+      ]);
 
     if (systemsResult.status === "fulfilled") {
       const started = systemsResult.value;
@@ -357,12 +365,17 @@ export async function openPageGame(
     }
     if (systemsResult.status === "rejected") throw systemsResult.reason;
     if (standaloneResult.status === "rejected") throw standaloneResult.reason;
+    if (cascadeRulesResult.status === "rejected")
+      throw cascadeRulesResult.reason;
+    const validateRound = cascadeRulesResult.value;
 
     const systems = systemsResult.value;
     if (standaloneResult.value) {
       const { mod, data } = standaloneResult.value;
       standaloneResponder = mod.createStandaloneResponder({
         data,
+        expectedGrid: files.facts.grid,
+        expectedEvents: files.facts.events,
         storage: () => guardedTabStorage,
         checkRoundName: () => requestedCheckRound,
         takeChosenRound: () => {
@@ -443,6 +456,7 @@ export async function openPageGame(
       storage: () =>
         wantsCheck || wantsProbe ? ephemeralMemory : guardedTabStorage,
       report,
+      ...(validateRound && { validateRound }),
       ...(standaloneResponder && {
         get: standaloneResponder.get,
         post: standaloneResponder.post,
@@ -646,7 +660,8 @@ export async function openPageGame(
       },
     };
   } catch (error) {
+    report(error);
     failStartup(error);
-    throw error;
+    return undefined;
   }
 }

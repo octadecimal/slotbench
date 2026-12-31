@@ -3,16 +3,23 @@ import { describe, expect, it } from "vitest";
 
 /**
  * First-load JavaScript of Pocket Lines (gzip, level 9): 259,539 B pre-#952 baseline plus
- * 392 B from Slice mechanaria-play-a-game/6 (259,931 B on main at 62a11364d, where actual
- * firstJs.gzip is 260,172 B) plus 3,446 B from Slice mechanaria-play-a-game/8 (263,377 B on
- * main at c15ce1f50, where recorded firstJs.gzip in client-size.json is 263,618 B) plus
- * 2,437 B from Slice mechanaria-play-a-game/11 compared against main's recorded 263,618 B
- * (stage.moveTo with kept origin/target across rotations, velocity-preserving replacement,
- * silent replaced moveTo, afterEachFrame topological sync, replay/snap isolation, and
- * load-time validation; 266,055 B measured in a fresh build).
+ * 392 B from Slice mechanaria-play-a-game/6 (259,931 B on main at 62a11364d, actual
+ * 260,172 B) plus 3,446 B from Slice mechanaria-play-a-game/8 (263,377 B on main at
+ * c15ce1f50, actual 263,618 B) plus 2,367 B from Slice mechanaria-play-a-game/9
+ * (evaluator 8 / `grid-transformed` wire schema and non-cascade Rule 24 checks with full
+ * cascade checks split lazily out of first download, shared `roundPresentation` for
+ * `settled.aboveBet` + deferred cascade `settled.celebrates` + monotonic last-win hold,
+ * ordered unpaid-before-cap check, permanent refusal of unplayable matching spin answers
+ * and restored/delayed `lastRound` answers with requestId/bet compared first, handled
+ * startup failures with retry button, `reel-set` / `win-presentation` fall handling,
+ * `game-check` portrait/look grid checks, minus 129 B from moving workbench-only
+ * `loadRecordedRounds` out of `game-files.ts`) plus 2,437 B from Slice
+ * mechanaria-play-a-game/11 (stage.moveTo with kept origin and target across rotations, a
+ * replacement that keeps its speed, afterEachFrame order and load-time validation;
+ * 268,422 B measured in a fresh build of both).
  * Games without `page.json` may add at most 300 bytes gzip for the lazy hook into optional page parts.
  */
-const PRE_SLICE_FIRST_JS_GZIP = 265_814;
+const PRE_SLICE_FIRST_JS_GZIP = 268_181;
 const MAX_HOOK_GROWTH_GZIP = 300;
 
 interface SizeFileEntry {

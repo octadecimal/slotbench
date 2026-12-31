@@ -1,0 +1,24 @@
+{
+  "$schema": "../../engine/core/schemas/page.schema.json",
+  "schemaVersion": 1,
+  "loading": { "poweredBy": true },
+  "borders": true,
+  "fullscreen": true,
+  "credit": true,
+  "info": {
+    "title": "Falling Six",
+    "summary": "A six-symbol cascading game running on Mechanaria.",
+    "points": [
+      "Winning symbols clear and new symbols fall in until no more wins occur.",
+      "Adapts between landscape and portrait layouts as the window or phone turns.",
+      "Play money only; no real money or wallet is connected."
+    ]
+  },
+  "recordedRounds": [
+    { "round": "big-win", "label": "Big win" },
+    { "round": "two-wins", "label": "Two wins" },
+    { "round": "one-win", "label": "One win" },
+    { "round": "just-the-bet", "label": "Just the bet" },
+    { "round": "feature", "label": "Special win" }
+  ]
+}

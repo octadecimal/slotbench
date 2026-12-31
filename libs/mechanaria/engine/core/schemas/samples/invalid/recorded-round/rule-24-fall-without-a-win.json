@@ -1,0 +1,106 @@
+{
+  "fails": {
+    "rule": 24,
+    "at": "events/3/payload/kind"
+  },
+  "why": "A grid transformation requires an accepted win before it.",
+  "document": {
+    "evaluatorVersion": 8,
+    "dimensions": { "reels": 3, "rows": 2 },
+    "events": [
+      {
+        "sequence": 0,
+        "modePath": ["base"],
+        "delta": "0",
+        "runningTotal": "0",
+        "payload": {
+          "kind": "round-started",
+          "dimensions": { "reels": 3, "rows": 2 }
+        }
+      },
+      {
+        "sequence": 1,
+        "modePath": ["base"],
+        "delta": "0",
+        "runningTotal": "0",
+        "payload": {
+          "kind": "grid-revealed",
+          "stops": [0, 0, 0],
+          "columns": [
+            ["a", "b"],
+            ["b", "a"],
+            ["a", "b"]
+          ]
+        }
+      },
+      {
+        "sequence": 2,
+        "modePath": ["base"],
+        "delta": "0",
+        "runningTotal": "0",
+        "payload": {
+          "kind": "win-rules-evaluated",
+          "candidates": []
+        }
+      },
+      {
+        "sequence": 3,
+        "modePath": ["base"],
+        "delta": "0",
+        "runningTotal": "0",
+        "payload": {
+          "kind": "grid-transformed",
+          "action": "cascade",
+          "operation": "cascade",
+          "before": [
+            ["a", "b"],
+            ["b", "a"],
+            ["a", "b"]
+          ],
+          "after": [
+            ["a", "b"],
+            ["b", "a"],
+            ["a", "b"]
+          ],
+          "positions": [],
+          "held": [],
+          "drawSequences": [],
+          "collected": "0"
+        }
+      },
+      {
+        "sequence": 4,
+        "modePath": ["base"],
+        "delta": "0",
+        "runningTotal": "0",
+        "payload": {
+          "kind": "win-rules-evaluated",
+          "candidates": []
+        }
+      },
+      {
+        "sequence": 5,
+        "modePath": ["base"],
+        "delta": "0",
+        "runningTotal": "0",
+        "payload": {
+          "kind": "round-completed",
+          "reason": "finished"
+        }
+      }
+    ],
+    "rules": {
+      "cap": "8000000",
+      "stepLimit": 4096
+    },
+    "seed": [
+      112, 111, 99, 107, 101, 116, 45, 108, 105, 110, 101, 115, 45, 100, 101,
+      109, 111, 45, 115, 101, 101, 100, 45, 50, 0, 0, 0, 0, 0, 0, 0, 0
+    ],
+    "snapshotId": "07caecdd512b8b3d85885f188e57e33252b5d0df7afe79c3aa1c1d75a04b5129",
+    "streamVersion": 1,
+    "total": "0",
+    "version": 1,
+    "wager": "1000000"
+  }
+}

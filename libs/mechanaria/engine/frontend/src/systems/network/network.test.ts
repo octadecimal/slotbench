@@ -1101,3 +1101,426 @@ it("never says the session's id in a report", async () => {
   expect(failures.map(String).join()).toContain("at balance");
   expect(failures.map(String).join()).not.toContain(id);
 });
+
+it("stops and reports a permanent round refusal instead of retrying it without end", async () => {
+  const badRound = structuredClone(round);
+  const evalEvent = badRound.events.find(
+    (e) =>
+      e.payload.kind === "win-rules-evaluated" &&
+      e.payload.candidates.length > 0,
+  );
+  expect(evalEvent).toBeDefined();
+  if (evalEvent && evalEvent.payload.kind === "win-rules-evaluated") {
+    evalEvent.payload.candidates[0]!.base = "500001";
+  }
+
+  const clock = createStandInClock();
+  const sent: { path: string; message: Record<string, string> }[] = [];
+  const failures: unknown[] = [];
+  const gameErrors: Error[] = [];
+  const network = createNetwork({
+    clock: clock.system,
+    storage: () => ({
+      getItem: (key) => kept.get(key) ?? null,
+      setItem: (key, value) => void kept.set(key, value),
+    }),
+    report: (failure) => failures.push(failure),
+    game: {
+      base: "http://localhost/",
+      fingerprint: "a".repeat(64),
+      mathIdentity: "math-bad-round",
+      failed: (err) => gameErrors.push(err),
+    },
+    get: () => Promise.resolve(Response.json({ fingerprint: "a".repeat(64) })),
+    post: (path, message) => {
+      const asked = message as Record<string, string>;
+      sent.push({ path, message: asked });
+      if (path === "/api/session") return Promise.resolve(session());
+      return Promise.resolve({
+        outcome: "settled",
+        requestId: asked["requestId"],
+        bet: asked["bet"],
+        balance: "900",
+        round: badRound,
+      });
+    },
+  });
+  const log: string[] = [];
+  network.running.listen((event) => log.push(event));
+  network.start({
+    start: () => {},
+    wait: () => {},
+    present: ({ outcome }) => log.push(`present ${outcome}`),
+    resumeAt: () => {},
+  });
+  await settle();
+
+  void network.running.call("requestRound", { bet: "100" });
+  await settle();
+  for (let passed = 0; passed < 20_000; passed += 50) {
+    clock.advance(50);
+    await settle();
+  }
+
+  // Must have tried /api/spin ONCE, not retried forever as "lost".
+  expect(sent.filter(({ path }) => path === "/api/spin")).toHaveLength(1);
+  expect(gameErrors).toHaveLength(1);
+  expect(gameErrors[0]?.message).toMatch(/not valid.*round\/events/i);
+  expect(log).not.toContain("disconnected");
+  expect(log).not.toContain("present settled");
+});
+
+it("refuses once and shows the error when a matching spin answer has an unsupported operation (expand)", async () => {
+  const expandRound = structuredClone(round) as Record<string, unknown>;
+  expandRound["evaluatorVersion"] = 8;
+  expandRound["dimensions"] = { reels: 5, rows: 3 };
+  const events = structuredClone(round.events) as Record<string, unknown>[];
+  events.splice(events.length - 1, 0, {
+    sequence: events.length - 1,
+    modePath: ["base"],
+    delta: "0",
+    runningTotal: round.total,
+    payload: {
+      kind: "grid-transformed",
+      action: "expand",
+      operation: "expand",
+      before: [
+        ["a", "b", "c"],
+        ["a", "b", "c"],
+        ["a", "b", "c"],
+        ["a", "b", "c"],
+        ["a", "b", "c"],
+      ],
+      after: [
+        ["a", "b", "c"],
+        ["a", "b", "c"],
+        ["a", "b", "c"],
+        ["a", "b", "c"],
+        ["a", "b", "c"],
+      ],
+      positions: [],
+      held: [],
+      drawSequences: [],
+      collected: "0",
+    },
+  });
+  events.forEach((e, i) => {
+    e["sequence"] = i;
+  });
+  expandRound["events"] = events;
+
+  const clock = createStandInClock();
+  const sent: { path: string; message: Record<string, string> }[] = [];
+  const failures: unknown[] = [];
+  const gameErrors: Error[] = [];
+  const network = createNetwork({
+    clock: clock.system,
+    storage: () => ({
+      getItem: (key) => kept.get(key) ?? null,
+      setItem: (key, value) => void kept.set(key, value),
+    }),
+    report: (failure) => failures.push(failure),
+    game: {
+      base: "http://localhost/",
+      fingerprint: "a".repeat(64),
+      mathIdentity: "math-expand-round",
+      failed: (err) => gameErrors.push(err),
+    },
+    get: () => Promise.resolve(Response.json({ fingerprint: "a".repeat(64) })),
+    post: (path, message) => {
+      const asked = message as Record<string, string>;
+      sent.push({ path, message: asked });
+      if (path === "/api/session") return Promise.resolve(session());
+      return Promise.resolve({
+        outcome: "settled",
+        requestId: asked["requestId"],
+        bet: asked["bet"],
+        balance: "900",
+        round: expandRound,
+      });
+    },
+  });
+  const log: string[] = [];
+  network.running.listen((event) => log.push(event));
+  network.start({
+    start: () => {},
+    wait: () => {},
+    present: ({ outcome }) => log.push(`present ${outcome}`),
+    resumeAt: () => {},
+  });
+  await settle();
+
+  void network.running.call("requestRound", { bet: "100" });
+  await settle();
+  for (let passed = 0; passed < 20_000; passed += 50) {
+    clock.advance(50);
+    await settle();
+  }
+
+  expect(sent.filter(({ path }) => path === "/api/spin")).toHaveLength(1);
+  expect(gameErrors).toHaveLength(1);
+  expect(gameErrors[0]?.message).toMatch(/not valid/i);
+  expect(log).not.toContain("disconnected");
+  expect(log).not.toContain("present settled");
+});
+
+it("still retries with the same requestId when an answer cannot be read as a reply to this request (proxy error page)", async () => {
+  const network = await started(
+    { html: "<html>502 Bad Gateway</html>" },
+    "lost",
+    settled,
+  );
+  await network.spin("200");
+  await network.advance(750);
+  const [first, ...others] = network.sent;
+  expect(others).toEqual([first, first]);
+  expect(network.log).toEqual([
+    "wait",
+    "disconnected",
+    "reconnected",
+    "present settled",
+    "roundReceived",
+  ]);
+});
+
+it("compares requestId and bet before checking round rules so a reply for bet 101 when 100 was asked is ignored and retried", async () => {
+  const network = await started({ ...settled, bet: "101" }, settled);
+  await network.spin("100");
+  await network.advance(250);
+  expect(network.sent).toHaveLength(2);
+  expect(network.sent[1]).toEqual(network.sent[0]);
+  expect(network.log).toEqual(["wait", "present settled", "roundReceived"]);
+  expect(network.failures.map(String)).toEqual([
+    "Error: The answer from /api/spin is not valid, at bet.",
+  ]);
+});
+
+it("refuses once when a restored session has a problem at lastRound itself (extra property)", async () => {
+  keep();
+  const clock = createStandInClock();
+  const sent: { path: string; message: Record<string, string> }[] = [];
+  const failures: unknown[] = [];
+  const gameErrors: Error[] = [];
+  const log: string[] = [];
+  const network = createNetwork({
+    clock: clock.system,
+    storage: () => ({
+      getItem: (key) => kept.get(key) ?? null,
+      setItem: (key, value) => void kept.set(key, value),
+    }),
+    report: (failure) => failures.push(failure),
+    game: {
+      base: "http://localhost/",
+      fingerprint: "a".repeat(64),
+      mathIdentity: "math-bad-last-round",
+      failed: (err) => gameErrors.push(err),
+    },
+    get: () => Promise.resolve(Response.json({ fingerprint: "a".repeat(64) })),
+    post: (path, message) => {
+      sent.push({ path, message: message as Record<string, string> });
+      return Promise.resolve(
+        session({
+          lastRound: { ...lastRound(settled).lastRound, extra: true },
+        }),
+      );
+    },
+  });
+  kept.set("mechanaria:math-bad-last-round", JSON.stringify({ sessionId: id }));
+  network.running.listen((event) => log.push(event));
+  network.start({
+    start: () => log.push("start"),
+    wait: () => {},
+    present: () => {},
+    resumeAt: () => {},
+  });
+  await settle();
+  for (let passed = 0; passed < 20_000; passed += 50) {
+    clock.advance(50);
+    await settle();
+  }
+
+  expect(sent.filter(({ path }) => path === "/api/session")).toHaveLength(1);
+  expect(gameErrors).toHaveLength(1);
+  expect(gameErrors[0]?.message).toMatch(/not valid.*lastRound/i);
+  expect(log).not.toContain("disconnected");
+  expect(log).not.toContain("start");
+});
+
+it("surfaces the error and stops further spins when lookForAsked finds an unplayable settled round", async () => {
+  const asked = { requestId: "request-1", bet: "100" };
+  const expandRound = structuredClone(round) as Record<string, unknown>;
+  expandRound["evaluatorVersion"] = 8;
+  expandRound["dimensions"] = { reels: 5, rows: 3 };
+  const events = structuredClone(round.events) as Record<string, unknown>[];
+  events.splice(events.length - 1, 0, {
+    sequence: events.length - 1,
+    modePath: ["base"],
+    delta: "0",
+    runningTotal: round.total,
+    payload: {
+      kind: "grid-transformed",
+      action: "expand",
+      operation: "expand",
+      before: [
+        ["a", "b", "c"],
+        ["a", "b", "c"],
+        ["a", "b", "c"],
+        ["a", "b", "c"],
+        ["a", "b", "c"],
+      ],
+      after: [
+        ["a", "b", "c"],
+        ["a", "b", "c"],
+        ["a", "b", "c"],
+        ["a", "b", "c"],
+        ["a", "b", "c"],
+      ],
+      positions: [],
+      held: [],
+      drawSequences: [],
+      collected: "0",
+    },
+  });
+  events.forEach((e, i) => {
+    e["sequence"] = i;
+  });
+  expandRound["events"] = events;
+
+  const answers: unknown[] = [
+    session(),
+    session(),
+    session({
+      balance: "900",
+      ...lastRound(
+        { outcome: "settled", balance: "900", round: expandRound },
+        "request-1",
+        "100",
+      ),
+    }),
+  ];
+  const clock = createStandInClock();
+  const sent: { path: string; message: Record<string, string> }[] = [];
+  const failures: unknown[] = [];
+  const gameErrors: Error[] = [];
+  const network = createNetwork({
+    clock: clock.system,
+    storage: () => ({
+      getItem: (key) => kept.get(key) ?? null,
+      setItem: (key, value) => void kept.set(key, value),
+    }),
+    report: (failure) => failures.push(failure),
+    game: {
+      base: "http://localhost/",
+      fingerprint: "a".repeat(64),
+      mathIdentity: "math-look-unplayable",
+      failed: (err) => gameErrors.push(err),
+    },
+    get: () => Promise.resolve(Response.json({ fingerprint: "a".repeat(64) })),
+    post: (path, message) => {
+      sent.push({ path, message: message as Record<string, string> });
+      return Promise.resolve(answers.shift() ?? session());
+    },
+  });
+  kept.set(
+    "mechanaria:math-look-unplayable",
+    JSON.stringify({ sessionId: id, asked }),
+  );
+  const log: string[] = [];
+  network.start({
+    start: ({ balance }) => log.push(`start ${balance}`),
+    wait: () => log.push("wait"),
+    present: ({ outcome }) => log.push(`present ${outcome}`),
+    resumeAt: ({ outcome }) => log.push(`resumeAt ${outcome}`),
+  });
+  await settle();
+  // First 250 ms retry in begin(), then 500 ms first poll in lookForAsked().
+  for (let passed = 0; passed < 800; passed += 50) {
+    clock.advance(50);
+    await settle();
+  }
+
+  expect(gameErrors).toHaveLength(1);
+  expect(gameErrors[0]?.message).toMatch(/not valid.*lastRound/i);
+  expect(
+    JSON.parse(kept.get("mechanaria:math-look-unplayable") ?? "{}"),
+  ).toEqual({ sessionId: id });
+  await expect(
+    network.running.call("requestRound", { bet: "100" }),
+  ).rejects.toThrow();
+  expect(sent.filter(({ path }) => path === "/api/spin")).toHaveLength(0);
+  expect(log).toEqual(["start 1000"]);
+});
+
+it("does not disturb a new spin when a cancelled lookForAsked receives a late unplayable round", async () => {
+  const asked = { requestId: "request-1", bet: "100" };
+  let resolveLook: ((value: unknown) => void) | undefined;
+  let sessionCalls = 0;
+  const clock = createStandInClock();
+  const gameErrors: Error[] = [];
+  const log: string[] = [];
+  const network = createNetwork({
+    clock: clock.system,
+    storage: () => ({
+      getItem: (key) => kept.get(key) ?? null,
+      setItem: (key, value) => void kept.set(key, value),
+    }),
+    report: () => {},
+    game: {
+      base: "http://localhost/",
+      fingerprint: "a".repeat(64),
+      mathIdentity: "math-look-late-unplayable",
+      failed: (err) => gameErrors.push(err),
+    },
+    get: () => Promise.resolve(Response.json({ fingerprint: "a".repeat(64) })),
+    post: (path, message) => {
+      if (path === "/api/session") {
+        sessionCalls += 1;
+        if (sessionCalls <= 2) return Promise.resolve(session());
+        return new Promise((resolve) => {
+          resolveLook = resolve;
+        });
+      }
+      const req = message as Record<string, string>;
+      return Promise.resolve({
+        ...settled,
+        requestId: req["requestId"],
+        bet: req["bet"],
+      });
+    },
+  });
+  kept.set(
+    "mechanaria:math-look-late-unplayable",
+    JSON.stringify({ sessionId: id, asked }),
+  );
+  network.start({
+    start: ({ balance }) => log.push(`start ${balance}`),
+    wait: () => log.push("wait"),
+    present: ({ outcome }) => log.push(`present ${outcome}`),
+    resumeAt: ({ outcome }) => log.push(`resumeAt ${outcome}`),
+  });
+  await settle();
+  for (let passed = 0; passed < 800; passed += 50) {
+    clock.advance(50);
+    await settle();
+  }
+  expect(resolveLook).toBeDefined();
+
+  // Player starts a new spin, cancelling lookForAsked; spin settles cleanly.
+  await network.running.call("requestRound", { bet: "200" });
+  await settle();
+
+  // Late unplayable session arrives for the cancelled lookForAsked: must be ignored.
+  resolveLook?.(
+    session({
+      balance: "900",
+      lastRound: {
+        ...lastRound(settled, "request-1", "100").lastRound,
+        extra: true,
+      },
+    }),
+  );
+  await settle();
+
+  expect(gameErrors).toEqual([]);
+  expect(log).toEqual(["start 1000", "wait", "present settled"]);
+});

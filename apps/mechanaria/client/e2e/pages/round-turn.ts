@@ -8,7 +8,7 @@ declare global {
   interface Window {
     /** How far the opening of the reels is from the spin button. Each layout has its own. */
     fromButton: () => number;
-    turnGame: Awaited<ReturnType<typeof openGame>>;
+    turnGame: NonNullable<Awaited<ReturnType<typeof openGame>>>;
     roundCalls: {
       readonly module: string;
       readonly trigger: string;
@@ -38,4 +38,6 @@ for (const library of registry) {
     return running;
   };
 }
-window.turnGame = await openGame(document, loadPageGame(document));
+const opened = await openGame(document, loadPageGame(document));
+if (!opened) throw new Error("The game failed to open.");
+window.turnGame = opened;

@@ -1,0 +1,5 @@
+/assets/manifest.json text eol=lf
+/game.json text eol=lf
+/made.json text eol=lf
+/scene/motion-*.json text eol=lf
+/scene/scene.json text eol=lf

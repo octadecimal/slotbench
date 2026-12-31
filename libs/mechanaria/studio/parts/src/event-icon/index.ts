@@ -6,6 +6,7 @@ const icons: Readonly<Record<string, IconName>> = {
   drawn: "target",
   "grid-revealed": "el-reels",
   "win-rules-evaluated": "first",
+  "grid-transformed": "down",
   "award-applied": "plus",
   "round-completed": "check",
 };

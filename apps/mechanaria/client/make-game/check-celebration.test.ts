@@ -17,6 +17,10 @@ import {
   checkCelebration,
   type CelebrationCheckInput,
 } from "../src/check-celebration.ts";
+import { scenesOf } from "../src/game-parts.ts";
+import { openHeadlessGame, settleMicrotasks } from "../src/headless-game.ts";
+import { registry } from "../src/registry.ts";
+import { checkRecordedRound } from "mechanaria-engine-core/wire";
 
 // The check plays many rounds, which takes a slow machine a while.
 vi.setConfig({ testTimeout: 90_000 });
@@ -2080,5 +2084,466 @@ describe("celebration check across all games", async () => {
       }),
     );
     expect(starsOnlyProblems).toEqual([]);
+  });
+
+  it("falling-six big-win celebrates once at the end after quiet steps, and a round ending on a win at cap does the same", async () => {
+    const folder = await readGameFolder(join(gamesRoot, "falling-six"));
+    const bigWin = folder.rounds.get("big-win")!;
+    expect(bigWin).toBeDefined();
+
+    const playCascade = async (round: typeof bigWin) => {
+      const scenes = scenesOf({ scene: folder.scene });
+      const { network, engine, input, audio, stage, clock, failures, read } =
+        openHeadlessGame({
+          game: folder.game,
+          scenes,
+          libraries: registry,
+          reelsCellsByScene: new Map([["pocket-table", "reel-cells"]]),
+          post: (path, msg) => {
+            if (path === "/api/session") {
+              return Promise.resolve({
+                sessionId: "a".repeat(32),
+                balance: "100000",
+                currency: "EUR",
+                language: "en",
+                rules: {
+                  betLevels: ["100", "200", "500", "1000"],
+                  minimumSpinMs: 0,
+                  autoplay: false,
+                  turbo: false,
+                },
+              });
+            }
+            const req = msg as Readonly<Record<string, unknown>>;
+            const win = (BigInt(round.total) * 100n) / BigInt(round.wager);
+            return Promise.resolve({
+              outcome: "settled",
+              requestId:
+                typeof req["requestId"] === "string" ? req["requestId"] : "",
+              bet: "100",
+              balance: String(100_000n - 100n + win),
+              round,
+            });
+          },
+        });
+      const stepUntil = async (max: number, stop: () => boolean) => {
+        for (let i = 0; i < max; i++) {
+          await settleMicrotasks(24);
+          if (stop()) return;
+          clock.advance(16);
+        }
+      };
+      network.start(engine);
+      await stepUntil(100, () => read("lifecycle") === "idle");
+
+      const firstEvalIdx = round.events.findIndex(
+        (e) => e.payload.kind === "win-rules-evaluated",
+      );
+      const roundCompletedIdx = round.events.length - 1;
+      input.press({ scene: "pocket-table", element: "spin-button" });
+      await stepUntil(200, () => read("lifecycle") === "presenting");
+      await stepUntil(
+        500,
+        () => (read("round.cursor") as number) >= firstEvalIdx,
+      );
+
+      const startMs = clock.system.now();
+      const soundsBeforeEnd: string[] = [];
+      const soundsAtEnd: string[] = [];
+      const clipsBeforeEnd: string[] = [];
+      const clipsAtEnd: string[] = [];
+      let boxesDuringEndCelebration = false;
+      let lastSound = audio.started().length;
+      let lastClip = stage.playedClips.length;
+
+      for (let i = 0; i < 1500; i++) {
+        await settleMicrotasks(24);
+        const cur = read("round.cursor") as number;
+        const fresh = audio.started().slice(lastSound);
+        lastSound = audio.started().length;
+        const freshClips = stage.playedClips.slice(lastClip).map((c) => c.clip);
+        lastClip = stage.playedClips.length;
+        if (cur < roundCompletedIdx) {
+          soundsBeforeEnd.push(...fresh);
+          clipsBeforeEnd.push(...freshClips);
+        } else {
+          soundsAtEnd.push(...fresh);
+          clipsAtEnd.push(...freshClips);
+          if (read("lifecycle") === "presenting") {
+            const outlines =
+              stage.snapshot().scenes["pocket-table"]?.elements["win-outlines"];
+            const shapes =
+              outlines?.attached.flatMap((a) =>
+                "shapes" in a ? a.shapes : [],
+              ) ?? [];
+            if (shapes.length > 0) boxesDuringEndCelebration = true;
+          }
+        }
+        if (read("lifecycle") === "idle") break;
+        clock.advance(16);
+      }
+
+      const durationMs = clock.system.now() - startMs;
+      const result = {
+        failures,
+        lifecycle: read("lifecycle"),
+        settledWin: read("settled.win"),
+        shownWin: read("shown.win"),
+        durationMs,
+        soundsBeforeEnd,
+        soundsAtEnd,
+        clipsBeforeEnd,
+        clipsAtEnd,
+        boxesDuringEndCelebration,
+      };
+      engine.stop();
+      network.stop();
+      return result;
+    };
+
+    const bigRes = await playCascade(bigWin);
+    expect(bigRes.failures).toEqual([]);
+    expect(bigRes.lifecycle).toBe("idle");
+    expect(bigRes.shownWin).toBe("800");
+    expect(bigRes.soundsBeforeEnd).toEqual([]);
+    expect(bigRes.clipsBeforeEnd).toEqual([]);
+    expect(bigRes.soundsAtEnd.filter((s) => s === "line-win")).toHaveLength(1);
+    expect(
+      bigRes.soundsAtEnd.filter((s) => s === "count-up-tick"),
+    ).toHaveLength(1);
+    expect(bigRes.soundsAtEnd.filter((s) => s === "special-win")).toHaveLength(
+      1,
+    );
+    expect(bigRes.clipsAtEnd.filter((c) => c === "win-big")).toHaveLength(1);
+    expect(bigRes.clipsAtEnd.filter((c) => c === "logo-win")).toHaveLength(1);
+    expect(bigRes.clipsAtEnd.filter((c) => c === "particles-big")).toHaveLength(
+      1,
+    );
+    expect(bigRes.clipsAtEnd.filter((c) => c === "way-back")).toHaveLength(1);
+    expect(bigRes.boxesDuringEndCelebration).toBe(false);
+    expect(bigRes.durationMs).toBeLessThan(10_000);
+
+    // A cascade round that reaches its cap right after a win (no trailing fall or empty eval)
+    // still plays its single celebration at the end.
+    const secondAwardIdx = bigWin.events.findIndex(
+      (e, i) => i > 10 && e.payload.kind === "award-applied",
+    );
+    const cappedEvents = bigWin.events.slice(0, secondAwardIdx + 1).concat({
+      ...bigWin.events.at(-1)!,
+      sequence: secondAwardIdx + 1,
+      runningTotal: bigWin.events[secondAwardIdx]!.runningTotal,
+    });
+    const cappedRound = mustPass(
+      "Capped cascade round",
+      checkRecordedRound({
+        ...bigWin,
+        total: bigWin.events[secondAwardIdx]!.runningTotal,
+        rules: {
+          ...bigWin.rules,
+          cap: bigWin.events[secondAwardIdx]!.runningTotal,
+        },
+        events: cappedEvents,
+      }),
+    );
+    const capRes = await playCascade(cappedRound);
+    expect(capRes.failures).toEqual([]);
+    expect(capRes.lifecycle).toBe("idle");
+    expect(capRes.shownWin).toBe("250");
+    expect(capRes.soundsBeforeEnd).toEqual([]);
+    expect(capRes.clipsBeforeEnd).toEqual([]);
+    expect(capRes.soundsAtEnd.filter((s) => s === "line-win")).toHaveLength(1);
+    expect(
+      capRes.soundsAtEnd.filter((s) => s === "count-up-tick"),
+    ).toHaveLength(1);
+    expect(capRes.clipsAtEnd.filter((c) => c === "win-small")).toHaveLength(1);
+    expect(capRes.clipsAtEnd.filter((c) => c === "logo-win")).toHaveLength(1);
+    expect(
+      capRes.clipsAtEnd.filter((c) => c === "particles-small"),
+    ).toHaveLength(1);
+    expect(capRes.clipsAtEnd.filter((c) => c === "way-back")).toHaveLength(1);
+
+    // Tension, pull back, blur, and spring belong only to the first grid; tension darkening never runs into a fall.
+    const featureRound = folder.rounds.get("feature")!;
+    expect(featureRound).toBeDefined();
+    {
+      const scenes = scenesOf({ scene: folder.scene });
+      const { network, engine, input, audio, stage, clock, failures, read } =
+        openHeadlessGame({
+          game: folder.game,
+          scenes,
+          libraries: registry,
+          reelsCellsByScene: new Map([["pocket-table", "reel-cells"]]),
+          post: (path, msg) => {
+            if (path === "/api/session") {
+              return Promise.resolve({
+                sessionId: "b".repeat(32),
+                balance: "100000",
+                currency: "EUR",
+                language: "en",
+                rules: {
+                  betLevels: ["100", "200", "500", "1000"],
+                  minimumSpinMs: 0,
+                  autoplay: false,
+                  turbo: false,
+                },
+              });
+            }
+            if (path === "/api/spin") {
+              const req = msg as { requestId: string; bet: string };
+              return Promise.resolve({
+                outcome: "settled",
+                requestId: req.requestId,
+                bet: req.bet,
+                balance: String(
+                  100_000n -
+                    BigInt(req.bet) +
+                    (BigInt(featureRound.total) * BigInt(req.bet)) /
+                      BigInt(featureRound.wager),
+                ),
+                round: featureRound,
+              });
+            }
+            return Promise.reject(new Error(`Unexpected ${path}`));
+          },
+        });
+      const stepUntil = async (max: number, stop: () => boolean) => {
+        for (let i = 0; i < max; i++) {
+          await settleMicrotasks(24);
+          if (stop()) return;
+          clock.advance(16);
+        }
+      };
+      network.start(engine);
+      await stepUntil(100, () => read("lifecycle") === "idle");
+
+      const firstEvalIdx = featureRound.events.findIndex(
+        (e) => e.payload.kind === "win-rules-evaluated",
+      );
+      const firstFallIdx = featureRound.events.findIndex(
+        (e) => e.payload.kind === "grid-transformed",
+      );
+      expect(firstFallIdx).toBeGreaterThan(firstEvalIdx);
+
+      input.press({ scene: "pocket-table", element: "spin-button" });
+      await stepUntil(200, () => read("lifecycle") === "presenting");
+
+      let minShadeBeforeEval = 1;
+      let minShadeFromFalls = 1;
+      let maxBlurFromFalls = 0;
+      let maxOffsetFromFalls = 0;
+      const reelSoundsFromFalls: string[] = [];
+      let lastSound = audio.started().length;
+
+      for (let i = 0; i < 1500; i++) {
+        await settleMicrotasks(24);
+        const cur = read("round.cursor") as number;
+        const snap = stage.snapshot().scenes["pocket-table"];
+        const bgShade = snap?.elements["game-background"]?.shade ?? 1;
+        const fresh = audio.started().slice(lastSound);
+        lastSound = audio.started().length;
+        if (cur < firstEvalIdx) {
+          if (bgShade < minShadeBeforeEval) minShadeBeforeEval = bgShade;
+        }
+        if (cur >= firstFallIdx) {
+          if (bgShade < minShadeFromFalls) minShadeFromFalls = bgShade;
+          for (const reel of snap?.elements["reel-cells"]?.reels ?? []) {
+            if ((reel.blur ?? 0) > maxBlurFromFalls) {
+              maxBlurFromFalls = reel.blur ?? 0;
+            }
+            if (Math.abs(reel.pose.y) > maxOffsetFromFalls) {
+              maxOffsetFromFalls = Math.abs(reel.pose.y);
+            }
+          }
+          for (const s of fresh) {
+            if (s === "reel-spin" || s === "reel-stop") {
+              reelSoundsFromFalls.push(s);
+            }
+          }
+        }
+        if (read("lifecycle") === "idle") break;
+        clock.advance(16);
+      }
+
+      expect(failures).toEqual([]);
+      expect(read("lifecycle")).toBe("idle");
+      expect(minShadeBeforeEval).toBeLessThan(0.7);
+      expect(minShadeFromFalls).toBe(1);
+      expect(maxBlurFromFalls).toBe(0);
+      expect(maxOffsetFromFalls).toBe(0);
+      expect(reelSoundsFromFalls).toEqual([]);
+      engine.stop();
+      network.stop();
+    }
+
+    // Verify skip, jump, reload, and mid-count rotation on two-wins (0.50 -> 5.50) keep monotonic amounts and exact totals.
+    const twoWinsRound = folder.rounds.get("two-wins")!;
+    {
+      const scenes = scenesOf({ scene: folder.scene });
+      const openTwoWins = () => {
+        const ctx = openHeadlessGame({
+          game: folder.game,
+          scenes,
+          libraries: registry,
+          reelsCellsByScene: new Map([["pocket-table", "reel-cells"]]),
+          post: (path, msg) => {
+            if (path === "/api/session") {
+              return Promise.resolve({
+                sessionId: "c".repeat(32),
+                balance: "100000",
+                currency: "EUR",
+                language: "en",
+                rules: {
+                  betLevels: ["100", "200", "500", "1000"],
+                  minimumSpinMs: 0,
+                  autoplay: false,
+                  turbo: false,
+                },
+              });
+            }
+            if (path === "/api/spin") {
+              const req = msg as { requestId: string; bet: string };
+              return Promise.resolve({
+                outcome: "settled",
+                requestId: req.requestId,
+                bet: req.bet,
+                balance: "100450",
+                round: twoWinsRound,
+              });
+            }
+            return Promise.reject(new Error(`Unexpected ${path}`));
+          },
+        });
+        const winText = () => {
+          const att =
+            ctx.stage.snapshot().scenes["pocket-table"]?.elements["win-value"]
+              ?.attached ?? [];
+          const found = att.find((a) => "text" in a);
+          return found && "text" in found ? found.text : "";
+        };
+        return { ...ctx, winText };
+      };
+
+      // 1. Live play with mid-celebration rotation: never drops, rises smoothly from €0.50 to €5.50.
+      const live = openTwoWins();
+      live.network.start(live.engine);
+      await live.until(() => live.read("lifecycle") === "idle");
+      live.input.press({ scene: "pocket-table", element: "spin-button" });
+      await live.until(() => live.read("lifecycle") === "presenting");
+      let maxSeen = 0n;
+      let rotated = false;
+      const roundCompletedIdx = twoWinsRound.events.length - 1;
+      for (let i = 0; i < 1500; i += 1) {
+        await settleMicrotasks(12);
+        const cur = Number(live.read("round.cursor"));
+        if (!rotated && cur >= roundCompletedIdx) {
+          live.stage.turn(true);
+          rotated = true;
+        }
+        const t = live.winText();
+        const digits = t.replace(/[^0-9]/g, "");
+        const val = digits ? BigInt(digits) : 0n;
+        expect(val).toBeGreaterThanOrEqual(maxSeen);
+        if (val > maxSeen) maxSeen = val;
+        if (live.read("lifecycle") === "idle") break;
+        live.clock.advance(16);
+      }
+      expect(rotated).toBe(true);
+      expect(live.winText()).toBe("€5.50");
+      expect(live.read("shown.win")).toBe("550");
+
+      // 2. Jump to right after the 2nd award (before round-completed): holds €0.50, then walkOn counts to €5.50 without dropping.
+      const secondAwardIdx = twoWinsRound.events
+        .map((e, idx) => (e.payload.kind === "award-applied" ? idx : -1))
+        .filter((idx) => idx >= 0)
+        .at(-1)!;
+      live.engine.jumpTo(secondAwardIdx + 1);
+      await settleMicrotasks(12);
+      expect(live.winText()).toBe("€0.50");
+      live.engine.walkOn();
+      let jumpMax = 50n;
+      for (let i = 0; i < 1000; i += 1) {
+        await settleMicrotasks(12);
+        const digits = live.winText().replace(/[^0-9]/g, "");
+        const val = digits ? BigInt(digits) : 0n;
+        expect(val).toBeGreaterThanOrEqual(jumpMax);
+        if (val > jumpMax) jumpMax = val;
+        if (live.read("lifecycle") === "idle") break;
+        live.clock.advance(16);
+      }
+      expect(live.winText()).toBe("€5.50");
+
+      // 3. Skip mid-cascade and reload (resumeAt) both settle at €5.50.
+      live.engine.jumpTo(secondAwardIdx);
+      live.engine.walkOn();
+      await settleMicrotasks(12);
+      live.engine.skip();
+      await settleMicrotasks(12);
+      expect(live.winText()).toBe("€5.50");
+      expect(live.read("shown.win")).toBe("550");
+
+      live.engine.resumeAt({
+        outcome: "settled",
+        requestId: "reload-two-wins",
+        bet: "100",
+        balance: "100450",
+        round: twoWinsRound,
+      });
+      await settleMicrotasks(12);
+      expect(live.winText()).toBe("€5.50");
+      expect(live.read("shown.win")).toBe("550");
+      expect(live.failures).toEqual([]);
+      live.engine.stop();
+      live.network.stop();
+    }
+
+    const twoWinsOnly = {
+      ...folder,
+      rounds: new Map([["two-wins", twoWinsRound]]),
+      math: { rounds: [twoWinsRound] },
+    };
+
+    // checkCelebration refuses any game whose displayed win amount drops within a round.
+    const droppingProblems = await checkCelebration(
+      withGame(twoWinsOnly, (g) => {
+        const fe = g["frontend"] as {
+          orchestrations: Record<
+            string,
+            { do: { then?: { then?: unknown[] }[] }[] }
+          >;
+        };
+        const celebrate = fe.orchestrations["celebrateCount"]!;
+        const inner = celebrate.do[0]!.then![0]!.then!;
+        inner.unshift({
+          block: "call",
+          target: "winPresentation.counter",
+          trigger: "reset",
+        });
+      }),
+    );
+    expect(
+      droppingProblems.some((p) => p.includes("shown win amount dropped")),
+      `expected checkCelebration to flag dropping win amount, got: ${droppingProblems.join("; ")}`,
+    ).toBe(true);
+
+    // checkCelebration catches figure jump, logo, or particles firing before the total exceeds the bet.
+    for (const [orchName, expectedClip] of [
+      ["figureOnWin", "win-medium"],
+      ["logoOnWin", "logo-win"],
+      ["particlesOnWin", "particles-medium"],
+    ] as const) {
+      const brokenProblems = await checkCelebration(
+        withGame(twoWinsOnly, (g) => {
+          const fe = g["frontend"] as {
+            orchestrations: Record<string, { do: { then?: unknown[] }[] }>;
+          };
+          const orch = fe.orchestrations[orchName]!;
+          orch.do = (orch.do[0]?.then ?? []) as { then?: unknown[] }[];
+        }),
+      );
+      expect(
+        brokenProblems.some((p) => p.includes(expectedClip)),
+        `expected checkCelebration to flag ${expectedClip} when ${orchName} is ungated`,
+      ).toBe(true);
+    }
   });
 });

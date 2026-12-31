@@ -2,10 +2,6 @@ import { check, mustPass } from "mechanaria-engine-core/contract";
 import { checkGame } from "mechanaria-engine-core/document";
 import { checkMathFacts } from "mechanaria-engine-core/math";
 import { assetManifestSchema } from "mechanaria-engine-core/systems/frontend/assets";
-import {
-  checkRecordedRound,
-  type RecordedRound,
-} from "mechanaria-engine-core/wire";
 import { attachSceneMotion, readScene } from "mechanaria-engine-frontend/scene";
 import type { GameFiles } from "./game-parts.ts";
 
@@ -69,22 +65,4 @@ export async function loadPageGame(
     manifest,
     assetsAt: new URL("assets/", base).href,
   };
-}
-
-/** The workbench's rehearsals are included only on its own page. */
-export function loadRecordedRounds(
-  page: Document,
-): Record<string, RecordedRound> {
-  const json: unknown = JSON.parse(
-    page.querySelector("#recorded-rounds")?.textContent ?? "{}",
-  );
-  if (typeof json !== "object" || json === null || Array.isArray(json)) {
-    throw new Error("The recorded rounds must be listed by name.");
-  }
-  return Object.fromEntries(
-    Object.entries(json).map(([name, round]: [string, unknown]) => [
-      name,
-      mustPass(`math/rounds/${name}.json`, checkRecordedRound(round)),
-    ]),
-  );
 }

@@ -2,7 +2,10 @@ import { mustPass } from "mechanaria-engine-core/contract";
 import { engineFields } from "mechanaria-engine-core/engine";
 import { buildGraph } from "mechanaria-engine-core/graph";
 import { createEngine } from "mechanaria-engine-core/walk";
-import { checkGameFingerprint } from "mechanaria-engine-core/wire";
+import {
+  checkGameFingerprint,
+  type RoundValidator,
+} from "mechanaria-engine-core/wire";
 import { createNetwork } from "mechanaria-engine-frontend/systems/network";
 import { checkFrontendErrors } from "./check-frontend.ts";
 import type { PageGame } from "./game-files.ts";
@@ -33,13 +36,19 @@ function mustRun(files: PageGame) {
   throw new Error(lines.join("\n"));
 }
 
-const openViaHost = (page: Document, loading: PageGame | Promise<PageGame>) =>
-  import("./page-host.ts")
-    .catch((error: unknown) => {
-      showFailure(page, error);
-      throw error;
-    })
-    .then(({ openPageGame }) => openPageGame(page, loading, hostHelpers));
+const openViaHost = async (
+  page: Document,
+  loading: PageGame | Promise<PageGame>,
+) => {
+  try {
+    const { openPageGame } = await import("./page-host.ts");
+    return await openPageGame(page, loading, hostHelpers);
+  } catch (error) {
+    report(error);
+    showFailure(page, error);
+    return undefined;
+  }
+};
 
 /**
  * Runs a game on a page, with the server of that page. Games with `page.json` or standalone
@@ -61,6 +70,7 @@ export async function openGame(
   if (!line) throw new Error("The page has no status line.");
   let files;
   let fingerprint;
+  let validateRound: RoundValidator | undefined;
   try {
     files = await loading;
     if (files.page !== undefined || files.rawPage !== undefined) {
@@ -75,9 +85,13 @@ export async function openGame(
         )?.content,
       }),
     ));
+    if (files.facts.events.includes("grid-transformed")) {
+      validateRound = (await import("./cascade-rules.ts")).roundProblems;
+    }
   } catch (error) {
+    report(error);
     showFailure(page, error);
-    throw error;
+    return undefined;
   }
   const { game } = files;
   page.title = game.title;
@@ -88,11 +102,19 @@ export async function openGame(
   const wantsProbe = /[?&]speed-probe\b/.test(search);
   const wantsProbeCheck = /[?&]speed-probe=check\b/.test(search);
   const useCheckEndpoints = wantsCheck || wantsProbeCheck;
-  const systems = await startSystems(page, files, {
-    bank: game.sounds,
-    onStage: game.stage,
-    plays: game.scenes,
-  });
+  let systems;
+  try {
+    systems = await startSystems(page, files, {
+      bank: game.sounds,
+      onStage: game.stage,
+      plays: game.scenes,
+      handleFailure: false,
+    });
+  } catch (error) {
+    report(error);
+    showFailure(page, error);
+    return undefined;
+  }
   const { stage, assets, audio, clock, input } = systems;
   // `?check` and `?speed-probe` use an isolated in-memory store so every run starts a
   // fresh session without mutating or clearing the user's `sessionStorage`.
@@ -127,6 +149,7 @@ export async function openGame(
     storage: () =>
       wantsCheck || wantsProbe ? ephemeralMemory : sessionStorage,
     report,
+    ...(validateRound && { validateRound }),
     ...(useCheckEndpoints && {
       check: {
         roundName: () => requestedCheckRound,

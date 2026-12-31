@@ -717,6 +717,7 @@ async function openInstrumentedPage(
           "globalThis.__rotateSteps = [];",
           "globalThis.__rotateRoundStart = 0;",
           "const game = await openGame(document, loadPageGame(document));",
+          'if (!game) throw new Error("Game failed to open.");',
           "globalThis.__rotateGame = game;",
           'const canvas = document.querySelector("canvas");',
           'globalThis.__rotateSameCanvas = () => canvas !== null && canvas === document.querySelector("canvas");',

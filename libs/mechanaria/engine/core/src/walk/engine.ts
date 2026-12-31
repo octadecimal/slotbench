@@ -1,6 +1,10 @@
 import { mustPass, type Json } from "../contract/index.ts";
-import type { Lifecycle } from "../engine/index.ts";
-import { settledOfRound, winMultiple } from "../engine/index.ts";
+import {
+  roundPresentation,
+  winMultiple,
+  type Lifecycle,
+  type RoundPresentation,
+} from "../engine/index.ts";
 import { stepsOfAnswers, type Graph } from "../graph/index.ts";
 import type { Run } from "../orchestration/index.ts";
 import type { Clock } from "../systems/clock/index.ts";
@@ -51,6 +55,7 @@ export interface Engine {
 /** The recorded round that the model holds. */
 interface Round {
   readonly events: readonly RecordedEvent[];
+  readonly presentation: RoundPresentation;
   /** The settled balance. */
   readonly balance: bigint;
   /** The part of it that is there without the win. */
@@ -130,12 +135,26 @@ export function createEngine({
   /** Puts the cursor after an event, with what the player has seen by then. */
   const pass = (to: number) => {
     cursor = to;
-    const win = round?.events[to - 1]?.runningTotal ?? "0";
+    const step = round?.presentation.afterStep(to);
+    const win = step?.["shown.win"] ?? "0";
     write("shown.win", win);
     const { balance = 0n, rest = 0n } = round ?? {};
     const there = rest + BigInt(win);
     write("shown.balance", String(there < balance ? there : balance));
+    write("settled.aboveBet", step?.["settled.aboveBet"] ?? false);
+    if (round?.presentation.hasFalls) {
+      write("settled.celebrates", step!["settled.celebrates"]);
+    }
     write("round.cursor", to);
+  };
+
+  const syncCursorFields = () => {
+    if (!round) return;
+    const step = round.presentation.beforeEvent(cursor);
+    write("settled.aboveBet", step["settled.aboveBet"]);
+    if (round.presentation.hasFalls) {
+      write("settled.celebrates", step["settled.celebrates"]);
+    }
   };
 
   /** Stops where it is. */
@@ -154,6 +173,7 @@ export function createEngine({
       else graph.snap(end);
       return;
     }
+    syncCursorFields();
     const run = graph.start(next.phases);
     walking = run;
     run.done.then(
@@ -182,6 +202,7 @@ export function createEngine({
       next && cursor < step;
       next = nextAnswers()
     ) {
+      syncCursorFields();
       try {
         goThrough(stepsOfAnswers(next.phases, model), write);
       } catch (failure) {
@@ -252,6 +273,7 @@ export function createEngine({
       "settled.win": "0",
       "settled.winMultiple": winMultiple("0", "1"),
       "settled.celebrates": false,
+      "settled.aboveBet": false,
       "settled.balance": balance,
       "shown.win": "0",
       "shown.balance": balance,
@@ -266,8 +288,8 @@ export function createEngine({
     round: recorded,
   }: Extract<RoundAnswer, { outcome: "settled" }>) => {
     const events = mustPass("The round", eventsInMinorUnits(recorded, bet));
-    const settled = settledOfRound(recorded, bet);
-    const win = settled["settled.win"];
+    const presentation = roundPresentation(recorded, bet, events);
+    const win = presentation.settled["settled.win"];
     const rest = BigInt(balance) - BigInt(win);
     if (rest < 0n) {
       const message = `The balance of ${balance} is less than the win of ${win}.`;
@@ -275,13 +297,14 @@ export function createEngine({
     }
     round = {
       events,
+      presentation,
       balance: BigInt(balance),
       rest: rest < 0n ? 0n : rest,
       before: graph.fieldsSetByRound.map((field) => [field, read(field)]),
       restoreDisplay: graph.rememberDisplay(),
     };
     writeMany({
-      ...settled,
+      ...presentation.initial,
       "settled.balance": balance,
     });
     write("round.events", events);

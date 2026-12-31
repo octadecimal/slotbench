@@ -8,6 +8,7 @@ import { createStandInAudio } from "mechanaria-engine-core/systems/frontend/audi
 import { createStandInInput } from "mechanaria-engine-core/systems/frontend/input";
 import { createStandInStage } from "mechanaria-engine-core/systems/frontend/stage";
 import { createEngine } from "mechanaria-engine-core/walk";
+import { roundProblems } from "mechanaria-engine-core/wire";
 import {
   reelStripPadding,
   restBoxes,
@@ -106,9 +107,22 @@ export function openHeadlessGame({
           (boxes.some(([name]) => name === "reel-cells")
             ? "reel-cells"
             : boxes[0]![0]);
+        const portraitBoxes = scene.portrait
+          ? restBoxes(scene.portrait)
+          : undefined;
+        const hasFullPortrait =
+          scene.portrait !== undefined &&
+          portraitBoxes !== undefined &&
+          boxes.every(([name]) => portraitBoxes.has(name));
         return [
           id,
           {
+            size: {
+              x: 0,
+              y: 0,
+              width: scene.size.width,
+              height: scene.size.height,
+            },
             elements: Object.fromEntries(
               boxes.map(([name, { own }]) => [
                 name,
@@ -118,6 +132,34 @@ export function openHeadlessGame({
                 },
               ]),
             ),
+            ...(hasFullPortrait &&
+              scene.portrait &&
+              portraitBoxes && {
+                portrait: {
+                  size: {
+                    x: 0,
+                    y: 0,
+                    width: scene.portrait.size.width,
+                    height: scene.portrait.size.height,
+                  },
+                  elements: Object.fromEntries(
+                    boxes.map(([name]) => {
+                      const own = portraitBoxes.get(name)!.own;
+                      return [
+                        name,
+                        {
+                          ...own,
+                          visible:
+                            elementVisibleAtRest(
+                              scene.portrait!.elements,
+                              name,
+                            ) ?? true,
+                        },
+                      ];
+                    }),
+                  ),
+                },
+              }),
             reels: {
               element: reelsEl,
               opening,
@@ -147,6 +189,7 @@ export function openHeadlessGame({
       setItem: (key, value) => void kept.set(key, value),
     }),
     report,
+    validateRound: roundProblems,
     post,
   });
   const graph = mustPass(
