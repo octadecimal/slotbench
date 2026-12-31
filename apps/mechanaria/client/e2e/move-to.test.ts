@@ -32,12 +32,17 @@ async function middleOf(
 async function waitForCanvas(page: Page, size: typeof wide) {
   await expect
     .poll(() =>
-      page.evaluate(() => {
+      page.evaluate((want) => {
         const c = document.querySelector("canvas");
-        return c ? { width: c.clientWidth, height: c.clientHeight } : null;
-      }),
+        if (!c) return false;
+        const cssMatches =
+          c.clientWidth === want.width && c.clientHeight === want.height;
+        const backingMatches =
+          want.width > want.height ? c.width > c.height : c.height > c.width;
+        return cssMatches && backingMatches;
+      }, size),
     )
-    .toEqual(size);
+    .toBe(true);
 }
 
 test("moveTo travels from a reel cell to a piece in both layouts and across rotations", async ({
