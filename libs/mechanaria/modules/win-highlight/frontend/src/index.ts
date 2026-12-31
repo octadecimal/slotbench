@@ -24,6 +24,8 @@ interface KeptCell {
   readonly reel: number;
   readonly row: number;
   readonly startedAt: number;
+  /** On an open reel, which shows as one picture: its cells fade as one. */
+  readonly open: boolean;
 }
 
 interface Active {
@@ -241,7 +243,9 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     };
   };
 
-  const cellKey = (reel: number, row: number) => `${reel},${row}`;
+  /** What a kept cell fades with: its whole reel when that is open, else itself. */
+  const fadeKey = ({ reel, row, open }: Omit<KeptCell, "startedAt">) =>
+    open ? `${reel}` : `${reel},${row}`;
 
   const cellOpacityAt = (key: string, at: number): number => {
     const fade = cellFades.get(key);
@@ -259,9 +263,15 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     activeDuration = cellFadeMs,
     otherDuration = cellFadeMs,
   ) => {
-    const activeSet = new Set(active.map(([r, c]) => cellKey(r, c)));
-    for (const { reel, row } of kept) {
-      const key = cellKey(reel, row);
+    const activeSet = new Set(
+      kept
+        .filter(({ reel, row }) =>
+          active.some(([r, c]) => r === reel && c === row),
+        )
+        .map(fadeKey),
+    );
+    for (const entry of kept) {
+      const key = fadeKey(entry);
       const isActive = activeSet.has(key);
       const to = isActive ? activeTarget : otherTarget;
       const existing = cellFades.get(key);
@@ -287,8 +297,8 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
   };
 
   const snapCellTargets = (target: number) => {
-    for (const { reel, row } of kept) {
-      cellFades.set(cellKey(reel, row), {
+    for (const entry of kept) {
+      cellFades.set(fadeKey(entry), {
         from: target,
         to: target,
         start: 0,
@@ -464,8 +474,9 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
               ((at - roundWinStart) / symbolPulsePeriodMs) * Math.PI * 2,
             );
       const winners: SymbolWinCell[] = [];
-      for (const { reel, row, startedAt } of positions) {
-        const lineDim = opacityFor(cellKey(reel, row));
+      for (const entry of positions) {
+        const { reel, row, startedAt } = entry;
+        const lineDim = opacityFor(fadeKey(entry));
         const lightRaw =
           startedAt === -Infinity
             ? 1
@@ -522,15 +533,29 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
 
     if (sheetAlpha > 0 && cells) {
       const scene = cells.scene;
-      const posList: Position[] = positions.map(
-        ({ reel, row }) => [reel, row] as const,
+      // An open reel is one picture: none of it is dimmed when one of its cells wins.
+      const open = reelArea?.openReels?.() ?? [];
+      const undimmed = (list: readonly Position[]): Position[] => [
+        ...list.filter(([reel]) => !open.includes(reel)),
+        ...open
+          .filter((reel) => list.some(([of]) => of === reel))
+          .flatMap((reel) =>
+            (grid[reel] ?? []).map((_, row) => [reel, row] as const),
+          ),
+      ];
+      const posList = undimmed(
+        positions.map(({ reel, row }) => [reel, row] as const),
       );
+      const before = openingState && {
+        ...openingState,
+        previous: undimmed(openingState.previous),
+      };
       if (
         !cachedSheet ||
         cachedSheet.alpha !== sheetAlpha ||
         !sameBox(cachedSheet.scene, scene) ||
         !samePositions(cachedSheet.positions, posList) ||
-        !sameOpening(cachedSheet.opening, openingState) ||
+        !sameOpening(cachedSheet.opening, before) ||
         !sameGrid(cachedSheet.grid, grid)
       ) {
         const snapshotScene: Box = {
@@ -552,32 +577,26 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
           grid: snapshotGrid,
           positions: posList,
           alpha: sheetAlpha,
-          opening: openingState
-            ? {
-                previous: openingState.previous.map(
-                  ([r, c]) => [r, c] as const,
-                ),
-                progress: openingState.progress,
-              }
-            : undefined,
+          opening: before,
           shapes: sheetShapes(
             snapshotScene,
             snapshotGrid,
             posList,
             sheetAlpha,
-            openingState,
+            before,
           ),
         };
       }
       shapes.push(...cachedSheet.shapes);
     }
 
-    for (const { reel, row, startedAt } of positions) {
+    for (const entry of positions) {
+      const { reel, row, startedAt } = entry;
       const cell = grid[reel]?.[row];
       if (!cell) {
         throw new Error(`There is no cell in row ${row} of reel ${reel}.`);
       }
-      const lineDim = opacityFor(cellKey(reel, row));
+      const lineDim = opacityFor(fadeKey(entry));
       if (activeKind === "plain") {
         const opacity = lineDim * out;
         if (opacity > 0) {
@@ -636,6 +655,9 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
         kept.push({
           reel,
           row,
+          open:
+            activeStyle === "symbols" &&
+            (reelArea?.openReels?.().includes(reel) ?? false),
           startedAt:
             now === -Infinity
               ? now
@@ -907,8 +929,8 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     const startSheetAlpha = currentSheetOpacity(start, leavingStyle);
     const leavingOpening = openingStateAt(start);
     const startOpacities = new Map(
-      leavingCells.map(({ reel, row }) => {
-        const key = cellKey(reel, row);
+      leavingCells.map((entry) => {
+        const key = fadeKey(entry);
         return [key, cellOpacityAt(key, start)] as const;
       }),
     );

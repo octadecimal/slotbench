@@ -58,11 +58,17 @@
         "settings": {
           "stagger": 280,
           "tensionSymbol": "top",
-          "tensionCount": 3
+          "tensionCount": 3,
+          "tallSymbol": "top"
         },
         "references": {
           "reels.root": { "scene": "pocket-table", "element": "reel-area" },
           "symbols.root": { "scene": "pocket-table", "element": "reel-area" },
+          "symbols.tall": { "scene": "pocket-table", "element": "tall-top" },
+          "symbols.tallUnder": {
+            "scene": "pocket-table",
+            "element": "tall-water"
+          },
           "reels.background": {
             "scene": "pocket-table",
             "element": "game-background"
