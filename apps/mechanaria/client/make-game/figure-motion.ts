@@ -71,12 +71,12 @@ function appendSwayKeyframes(
   keys.push({ at: 1, pose: restPose });
 }
 
-/** Builds a single-bone (`feet`), single-part (`body`) rig for a figure with an alternate `cheer` picture. */
+/** Builds a single-bone (`feet`), single-part (`body`) rig for a figure, with an optional alternate `cheer` picture. */
 export function buildFigureRig(
   elementId: string,
   variant: VariantRef,
   feet: Point,
-  cheerPictureId: string,
+  cheerPictureId?: string,
 ): Rig {
   const { width, height } = variant.crop.output;
   return {
@@ -88,7 +88,9 @@ export function buildFigureRig(
         id: "body",
         pictureId: variant.id,
         region: { x: 0, y: 0, width, height },
-        pictures: { cheer: { pictureId: cheerPictureId } },
+        ...(cheerPictureId && {
+          pictures: { cheer: { pictureId: cheerPictureId } },
+        }),
         mesh: {
           vertices: [
             [0, 0, [["feet", 1]]],
@@ -108,6 +110,7 @@ export function buildFigureClips(
   elementId: string,
   figureHeight: number,
   maxJumpPx: number,
+  hasCheer = true,
 ): Movement[] {
   const f = winRules.figure;
   const target = { kind: "element" as const, id: elementId };
@@ -172,7 +175,18 @@ export function buildFigureClips(
       strength: 1,
       hold: 10_000,
       easing: "even",
-      keepPictures: true,
+      ...(hasCheer && {
+        keepPictures: true,
+        pictures: [
+          {
+            partId: "body",
+            keys: [
+              { at: 0, picture: null },
+              { at: 0.45, picture: "cheer" },
+            ],
+          },
+        ],
+      }),
       bones: [
         {
           boneId: "feet",
@@ -186,15 +200,6 @@ export function buildFigureClips(
           ],
         },
       ],
-      pictures: [
-        {
-          partId: "body",
-          keys: [
-            { at: 0, picture: null },
-            { at: 0.45, picture: "cheer" },
-          ],
-        },
-      ],
     },
     {
       kind: "movement",
@@ -205,20 +210,22 @@ export function buildFigureClips(
       strength: 1,
       hold: 10_000,
       easing: "even",
-      keepPictures: true,
+      ...(hasCheer && {
+        keepPictures: true,
+        pictures: [
+          {
+            partId: "body",
+            keys: [
+              { at: 0, picture: null },
+              {
+                at: (f.windUpShare * f.mediumJumpMs) / mediumTotalMs,
+                picture: "cheer",
+              },
+            ],
+          },
+        ],
+      }),
       bones: [{ boneId: "feet", keys: mediumKeys }],
-      pictures: [
-        {
-          partId: "body",
-          keys: [
-            { at: 0, picture: null },
-            {
-              at: (f.windUpShare * f.mediumJumpMs) / mediumTotalMs,
-              picture: "cheer",
-            },
-          ],
-        },
-      ],
     },
     {
       kind: "movement",
@@ -229,20 +236,22 @@ export function buildFigureClips(
       strength: 1,
       hold: 10_000,
       easing: "even",
-      keepPictures: true,
+      ...(hasCheer && {
+        keepPictures: true,
+        pictures: [
+          {
+            partId: "body",
+            keys: [
+              { at: 0, picture: null },
+              {
+                at: (f.windUpShare * f.bigJumpMs) / bigTotalMs,
+                picture: "cheer",
+              },
+            ],
+          },
+        ],
+      }),
       bones: [{ boneId: "feet", keys: bigKeys }],
-      pictures: [
-        {
-          partId: "body",
-          keys: [
-            { at: 0, picture: null },
-            {
-              at: (f.windUpShare * f.bigJumpMs) / bigTotalMs,
-              picture: "cheer",
-            },
-          ],
-        },
-      ],
     },
     {
       kind: "movement",
@@ -253,7 +262,18 @@ export function buildFigureClips(
       strength: 1,
       hold: 0,
       easing: "even",
-      keepPictures: true,
+      ...(hasCheer && {
+        keepPictures: true,
+        pictures: [
+          {
+            partId: "body",
+            keys: [
+              { at: 0, picture: "cheer" },
+              { at: 0.45, picture: null },
+            ],
+          },
+        ],
+      }),
       bones: [
         {
           boneId: "feet",
@@ -261,15 +281,6 @@ export function buildFigureClips(
             { at: 0, pose: restPose },
             { at: 0.45, pose: [0, 0, 0, 1.05, 0.9] },
             { at: 1, pose: restPose },
-          ],
-        },
-      ],
-      pictures: [
-        {
-          partId: "body",
-          keys: [
-            { at: 0, picture: "cheer" },
-            { at: 0.45, picture: null },
           ],
         },
       ],

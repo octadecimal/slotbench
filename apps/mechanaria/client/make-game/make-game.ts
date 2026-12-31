@@ -784,6 +784,9 @@ async function writeGame(
     return {
       main,
       portrait: portraitPic,
+      wideSecond: wideSecond || undefined,
+      tallSecond:
+        tallSecond && tallSecond !== wideSecond ? tallSecond : undefined,
       binding: { assetId: id, variantId: main.id },
       landscapeBox,
       portraitBox,
@@ -833,12 +836,14 @@ async function writeGame(
   }
   type FigureInfo = {
     readonly elementId: string;
+    readonly hasCheer: boolean;
     readonly rigs: Rig[];
     readonly cheerIds: string[];
     readonly fitted: {
       readonly target: { readonly kind: "element"; readonly id: string };
       readonly variant: string;
       readonly layout?: "portrait";
+      readonly look?: string;
     }[];
     readonly landscapeBox: Box;
     readonly portraitBox: Box;
@@ -853,6 +858,8 @@ async function writeGame(
           p: list.portrait.winPose,
         }
       : undefined;
+  const figureElementId =
+    poseCfg?.id ?? (list.figure ? "piece-" + list.figure : undefined);
 
   async function writePairCanvas(
     file: string,
@@ -888,7 +895,10 @@ async function writeGame(
     lPose: PictureBox,
     pPose: PictureBox,
   ) {
-    const computeLayout = async (pieceBox: PictureBox, poseBox: PictureBox) => {
+    const computeLayout = async (
+      pieceBox: PictureWithSecond,
+      poseBox: PictureBox,
+    ) => {
       const restSrc = await read(pieceBox.picture);
       const poseSrc = await read(poseBox.picture);
       const fx = pieceBox.x + pieceBox.width / 2;
@@ -910,16 +920,32 @@ async function writeGame(
       );
       const cw = Math.max(1, Math.round(union.width * scale));
       const ch = Math.max(1, Math.round(union.height * scale));
+      const restOffX = Math.round((pieceBox.x - ux0) * scale);
+      const restOffY = Math.round((pieceBox.y - uy0) * scale);
+      const restDrawW = Math.max(1, Math.round(pieceBox.width * scale));
+      const restDrawH = Math.max(1, Math.round(pieceBox.height * scale));
       const restBuf = await writePairCanvas(
         id + "-rest",
         cw,
         ch,
         pieceBox.picture,
-        Math.round((pieceBox.x - ux0) * scale),
-        Math.round((pieceBox.y - uy0) * scale),
-        Math.max(1, Math.round(pieceBox.width * scale)),
-        Math.max(1, Math.round(pieceBox.height * scale)),
+        restOffX,
+        restOffY,
+        restDrawW,
+        restDrawH,
       );
+      const secondBuf = pieceBox.secondPicture
+        ? await writePairCanvas(
+            id + "-second",
+            cw,
+            ch,
+            pieceBox.secondPicture,
+            restOffX,
+            restOffY,
+            restDrawW,
+            restDrawH,
+          )
+        : undefined;
       const cheerBuf = await writePairCanvas(
         id + "-cheer",
         cw,
@@ -930,31 +956,23 @@ async function writeGame(
         Math.max(1, Math.round(poseBox.width * scale)),
         Math.max(1, Math.round(poseBox.height * scale)),
       );
-      const [restMeta, cheerMeta] = await Promise.all([
-        sharp(restBuf)
-          .ensureAlpha()
-          .raw()
-          .toBuffer({ resolveWithObject: true }),
-        sharp(cheerBuf)
-          .ensureAlpha()
-          .raw()
-          .toBuffer({ resolveWithObject: true }),
-      ]);
-      const crop = cropBoxFor([
-        {
-          data: restMeta.data,
-          width: restMeta.info.width,
-          height: restMeta.info.height,
-        },
-        {
-          data: cheerMeta.data,
-          width: cheerMeta.info.width,
-          height: cheerMeta.info.height,
-        },
-      ]);
+      const rawBufs = [restBuf, cheerBuf, ...(secondBuf ? [secondBuf] : [])];
+      const metas = await Promise.all(
+        rawBufs.map((buf) =>
+          sharp(buf).ensureAlpha().raw().toBuffer({ resolveWithObject: true }),
+        ),
+      );
+      const crop = cropBoxFor(
+        metas.map((meta) => ({
+          data: meta.data,
+          width: meta.info.width,
+          height: meta.info.height,
+        })),
+      );
       const trimmed = trimPlacement(union, crop, { width: cw, height: ch })!;
       return {
         restBuf,
+        secondBuf,
         cheerBuf,
         crop,
         trimmed,
@@ -967,6 +985,7 @@ async function writeGame(
 
     const sameRatio =
       l.picture === p.picture &&
+      l.secondPicture === p.secondPicture &&
       lPose.picture === pPose.picture &&
       Math.abs(lPose.width / l.width - pPose.width / p.width) < 1e-3 &&
       Math.abs(lPose.height / l.height - pPose.height / p.height) < 1e-3;
@@ -1019,6 +1038,20 @@ async function writeGame(
     const main = variant(id + "-1", id, mainOut, 0, 0);
     variants.push(main);
 
+    let wideSecond: VariantRef | undefined;
+    if (lBuilt.secondBuf) {
+      await writeOut(
+        lBuilt.secondBuf,
+        lBuilt.crop,
+        mainOut,
+        id + "-second",
+        id + "-second",
+      );
+      wideSecond = variant(id + "-second", id, mainOut, 0, 0);
+      variants.push(wideSecond);
+      (look.pictures ??= {})[id] = wideSecond.id;
+    }
+
     let portraitPic = main;
     let portraitCheerId = id + "-cheer-1";
     let portraitFeet: Point = {
@@ -1026,6 +1059,7 @@ async function writeGame(
       y: lBuilt.feetFrac.y * mainOut.height,
     };
     const mainFeet: Point = { ...portraitFeet };
+    let tallSecond: VariantRef | undefined;
 
     if (!sameRatio) {
       const pOut = fitToBudgetSize(pBuilt.crop.width, pBuilt.crop.height, [
@@ -1047,40 +1081,77 @@ async function writeGame(
         x: pBuilt.feetFrac.x * pOut.width,
         y: pBuilt.feetFrac.y * pOut.height,
       };
+      if (pBuilt.secondBuf) {
+        await writeOut(
+          pBuilt.secondBuf,
+          pBuilt.crop,
+          pOut,
+          id + "-second-upright",
+          id + "-second-upright",
+        );
+        tallSecond = variant(id + "-second-upright", id, pOut, 0, 0);
+        variants.push(tallSecond);
+      }
+    } else if (wideSecond && p.secondPicture) {
+      tallSecond = wideSecond;
+    }
+    if (tallSecond || (wideSecond && p)) {
+      (look.portraitPictures ??= {})[id] = tallSecond
+        ? tallSecond.id
+        : portraitPic.id;
     }
 
     const rigs: Rig[] = [
       buildFigureRig(id, main, mainFeet, id + "-cheer-1"),
+      ...(wideSecond
+        ? [buildFigureRig(id, wideSecond, mainFeet, id + "-cheer-1")]
+        : []),
       ...(portraitPic !== main
         ? [buildFigureRig(id, portraitPic, portraitFeet, portraitCheerId)]
+        : []),
+      ...(tallSecond && tallSecond !== wideSecond
+        ? [buildFigureRig(id, tallSecond, portraitFeet, portraitCheerId)]
         : []),
     ];
     const cheerIds = [
       id + "-cheer-1",
       ...(portraitPic !== main ? [portraitCheerId] : []),
     ];
-    const fitted =
-      portraitPic !== main
+    const fitted: FigureInfo["fitted"][number][] = [
+      { target: { kind: "element", id }, variant: main.id },
+      ...(wideSecond
         ? [
             {
               target: { kind: "element" as const, id },
-              variant: main.id,
+              variant: wideSecond.id,
+              look: look.id,
             },
+          ]
+        : []),
+      ...(portraitPic !== main
+        ? [
             {
               target: { kind: "element" as const, id },
               variant: portraitPic.id,
               layout: "portrait" as const,
             },
           ]
-        : [
+        : []),
+      ...(tallSecond && tallSecond !== wideSecond
+        ? [
             {
               target: { kind: "element" as const, id },
-              variant: main.id,
+              variant: tallSecond.id,
+              layout: "portrait" as const,
+              look: look.id,
             },
-          ];
+          ]
+        : []),
+    ];
 
     figureInfo = {
       elementId: id,
+      hasCheer: true,
       rigs,
       cheerIds,
       fitted,
@@ -1117,6 +1188,8 @@ async function writeGame(
     return {
       main,
       portrait: portraitPic,
+      wideSecond,
+      tallSecond,
       binding: { assetId: id, variantId: main.id },
       landscapeBox: figureInfo.landscapeBox,
       portraitBox: figureInfo.portraitBox,
@@ -1125,20 +1198,83 @@ async function writeGame(
 
   async function prop(
     id: string,
-    l: (PictureBox & { shadow?: PictureBox | undefined }) | undefined,
-    p: (PictureBox & { shadow?: PictureBox | undefined }) | undefined,
+    l: (PictureWithSecond & { shadow?: PictureBox | undefined }) | undefined,
+    p: (PictureWithSecond & { shadow?: PictureBox | undefined }) | undefined,
     visible = true,
   ) {
-    const isFigure = poseCfg && id === poseCfg.id && l && p;
+    const isPoseFigure = Boolean(poseCfg && id === poseCfg.id && l && p);
+    const isSingleFigure = Boolean(
+      !isPoseFigure && figureElementId && id === figureElementId && l && p,
+    );
+    const bound = isPoseFigure
+      ? await buildFigurePair(id, l!, p!, poseCfg!.l, poseCfg!.p)
+      : await bind(id, l, p);
     const {
       binding,
       main,
       portrait: portraitPic,
       landscapeBox,
       portraitBox,
-    } = isFigure
-      ? await buildFigurePair(id, l, p, poseCfg.l, poseCfg.p)
-      : await bind(id, l, p);
+    } = bound;
+    if (isSingleFigure && landscapeBox && portraitBox) {
+      const feetFor = (v: VariantRef): Point => ({
+        x: v.crop.output.width / 2,
+        y: v.crop.output.height,
+      });
+      const rigs: Rig[] = [
+        buildFigureRig(id, main, feetFor(main)),
+        ...(bound.wideSecond
+          ? [buildFigureRig(id, bound.wideSecond, feetFor(bound.wideSecond))]
+          : []),
+        ...(portraitPic !== main
+          ? [buildFigureRig(id, portraitPic, feetFor(portraitPic))]
+          : []),
+        ...(bound.tallSecond && bound.tallSecond !== bound.wideSecond
+          ? [buildFigureRig(id, bound.tallSecond, feetFor(bound.tallSecond))]
+          : []),
+      ];
+      const fitted: FigureInfo["fitted"][number][] = [
+        { target: { kind: "element", id }, variant: main.id },
+        ...(bound.wideSecond
+          ? [
+              {
+                target: { kind: "element" as const, id },
+                variant: bound.wideSecond.id,
+                look: look.id,
+              },
+            ]
+          : []),
+        ...(portraitPic !== main
+          ? [
+              {
+                target: { kind: "element" as const, id },
+                variant: portraitPic.id,
+                layout: "portrait" as const,
+              },
+            ]
+          : []),
+        ...(bound.tallSecond && bound.tallSecond !== bound.wideSecond
+          ? [
+              {
+                target: { kind: "element" as const, id },
+                variant: bound.tallSecond.id,
+                layout: "portrait" as const,
+                look: look.id,
+              },
+            ]
+          : []),
+      ];
+      figureInfo = {
+        elementId: id,
+        hasCheer: false,
+        rigs,
+        cheerIds: [],
+        fitted,
+        landscapeBox,
+        portraitBox,
+        outHeight: main.crop.output.height,
+      };
+    }
     const art = "art-" + id;
     const children = [art];
     add(
@@ -1565,11 +1701,27 @@ async function writeGame(
     const pOut = fitToBudgetSize(pCrop.width, pCrop.height, [
       { width: maxParticleSize, height: maxParticleSize },
     ]);
-    const pv = await picture(particlePath, "win-particle-1", "win-particle", {
-      ...(pCrop.trimmed && { crop: pCrop }),
-      outSize: pOut,
-    });
-    particlePictureId = pv.id;
+    const file = "images/particles/win-particle-1.png";
+    const dest = join(folder, "assets", file);
+    await mkdir(dirname(dest), { recursive: true });
+    let pipe = sharp(join(input, particlePath)).ensureAlpha();
+    if (pCrop.trimmed) {
+      pipe = pipe.extract({
+        left: pCrop.x,
+        top: pCrop.y,
+        width: pCrop.width,
+        height: pCrop.height,
+      });
+    }
+    if (pOut.resized) {
+      pipe = pipe.resize(pOut.width, pOut.height, {
+        fit: "fill",
+        kernel: sharp.kernel.lanczos3,
+      });
+    }
+    await pipe.png(png).toFile(dest);
+    images["win-particle-1"] = { levels: [{ file }] };
+    particlePictureId = "win-particle-1";
   }
 
   const allRigs: Rig[] = [...(figureInfo?.rigs ?? [])];
@@ -1584,11 +1736,9 @@ async function writeGame(
     ...(figureInfo?.cheerIds ?? []),
     ...(particlePictureId ? [particlePictureId] : []),
   ];
-  const allFitted: {
-    readonly target: { readonly kind: "element"; readonly id: string };
-    readonly variant: string;
-    readonly layout?: "portrait";
-  }[] = [...(figureInfo?.fitted ?? [])];
+  const allFitted: FigureInfo["fitted"][number][] = [
+    ...(figureInfo?.fitted ?? []),
+  ];
 
   if (figureInfo) {
     const fig = figureInfo;
@@ -1621,7 +1771,14 @@ async function writeGame(
       layoutRoom("landscape", fig.landscapeBox),
       layoutRoom("portrait", fig.portraitBox),
     );
-    allClips.push(...buildFigureClips(fig.elementId, fig.outHeight, maxJumpPx));
+    allClips.push(
+      ...buildFigureClips(
+        fig.elementId,
+        fig.outHeight,
+        maxJumpPx,
+        fig.hasCheer,
+      ),
+    );
   }
   if (logoInfo) {
     allRigs.push(buildLogoRig("game-logo", logoInfo.main));

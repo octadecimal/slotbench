@@ -1,4 +1,5 @@
-import { readFile } from "node:fs/promises";
+import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -7,6 +8,7 @@ import {
   readMotion,
 } from "mechanaria-engine-frontend/motion";
 import { readGameFolder } from "mechanaria-game-folder";
+import sharp from "sharp";
 import { describe, expect, it, vi } from "vitest";
 import { scenesOf } from "../src/game-parts.ts";
 import { openHeadlessGame } from "../src/headless-game.ts";
@@ -17,6 +19,8 @@ import {
   buildLogoRig,
   buildParticleClips,
 } from "./figure-motion.ts";
+import { makeGame } from "./make-game.ts";
+import { checkPicturesList } from "./pictures.ts";
 import { winRules } from "./wins.ts";
 
 vi.setConfig({ testTimeout: 90_000, hookTimeout: 90_000 });
@@ -245,6 +249,7 @@ describe("figure motion", () => {
     const game = structuredClone(opened.game);
     game.frontend.orchestrations["testReelClip"] = {
       title: "Play figure clip on reel stop",
+      phase: "main",
       on: { target: "reelSet", event: "reelStopped" },
       do: [
         {
@@ -365,5 +370,152 @@ describe("figure motion", () => {
     const peak = momentAt(doc, clip, clip.length * 0.4)!;
     const w = peak.parts[0]!.points[1]![0] - peak.parts[0]!.points[0]![0];
     expect(w / 200).toBeCloseTo(1 + winRules.logoSwell, 4);
+  });
+
+  it("builds a figure without winPose via the figure field, keeps secondPicture on a figure, and builds a custom wins.particle PNG", async () => {
+    const temp = await mkdtemp(join(tmpdir(), "mechanaria-fig-lists-"));
+    try {
+      const basePics = join(sampleSixDir, "pictures");
+
+      // 1. Figure named by `figure` without `winPose`: gets rig, breathing, and jumps with its single picture.
+      const noPosePics = join(temp, "no-pose-pics");
+      const noPoseGame = join(temp, "no-pose-game");
+      await cp(basePics, noPosePics, { recursive: true });
+      const listNoPose = JSON.parse(
+        await readFile(join(noPosePics, "pictures.json"), "utf8"),
+      ) as Record<string, unknown> & {
+        landscape: Record<string, unknown>;
+        portrait: Record<string, unknown>;
+      };
+      delete listNoPose.landscape["winPose"];
+      delete listNoPose.portrait["winPose"];
+      listNoPose["figure"] = "gardener";
+      await writeFile(
+        join(noPosePics, "pictures.json"),
+        JSON.stringify(listNoPose, null, 2),
+      );
+      await makeGame(noPosePics, noPoseGame, () => {});
+      const openedNoPose = await readGameFolder(noPoseGame);
+      const sceneNoPose = scenesOf(openedNoPose)["pocket-table"]!;
+      const noPoseDoc = readMotion(
+        JSON.parse(
+          await readFile(
+            join(
+              noPoseGame,
+              motionFileName(sceneNoPose.document.animation!.motion),
+            ),
+            "utf8",
+          ),
+        ),
+      );
+      const noPoseRig = noPoseDoc.rigs.find(
+        (r) => r.target.kind === "element" && r.target.id === "piece-gardener",
+      )!;
+      expect(noPoseRig).toBeDefined();
+      expect(noPoseRig.parts[0]!.pictures).toBeUndefined();
+      const noPoseClipNames = noPoseDoc.clips
+        .filter(
+          (c) =>
+            c.kind === "movement" &&
+            c.target.kind === "element" &&
+            c.target.id === "piece-gardener",
+        )
+        .map((c) => c.name);
+      expect(noPoseClipNames).toEqual(
+        expect.arrayContaining([
+          "idle",
+          "win-small",
+          "win-medium",
+          "win-big",
+          "way-back",
+        ]),
+      );
+      expect(
+        openedNoPose.game.frontend.orchestrations["figureOnWin"],
+      ).toBeDefined();
+
+      // Rejects `figure` naming a missing piece.
+      const badList = structuredClone(listNoPose);
+      badList["figure"] = "nonexistent";
+      expect(checkPicturesList(badList).ok).toBe(false);
+
+      // 2. Figure with `secondPicture` AND custom 12x12 `wins.particle` PNG.
+      const secondAndParticlePics = join(temp, "second-particle-pics");
+      const secondAndParticleGame = join(temp, "second-particle-game");
+      await cp(basePics, secondAndParticlePics, { recursive: true });
+      await sharp({
+        create: {
+          width: 12,
+          height: 12,
+          channels: 4,
+          background: { r: 255, g: 200, b: 80, alpha: 1 },
+        },
+      })
+        .png()
+        .toFile(join(secondAndParticlePics, "petal.png"));
+      const listSecond = JSON.parse(
+        await readFile(join(secondAndParticlePics, "pictures.json"), "utf8"),
+      ) as {
+        wins?: Record<string, unknown>;
+        landscape: { pieces: Record<string, unknown>[] };
+        portrait: { pieces: Record<string, unknown>[] };
+      };
+      listSecond.wins = { ...(listSecond.wins ?? {}), particle: "petal.png" };
+      for (const layout of [listSecond.landscape, listSecond.portrait]) {
+        const g = layout.pieces.find((p) => p["id"] === "gardener")!;
+        g["secondPicture"] = "gardener-cheers.png";
+      }
+      await writeFile(
+        join(secondAndParticlePics, "pictures.json"),
+        JSON.stringify(listSecond, null, 2),
+      );
+      await makeGame(secondAndParticlePics, secondAndParticleGame, () => {});
+      const openedSecond = await readGameFolder(secondAndParticleGame);
+      const sceneSecond = scenesOf(openedSecond)["pocket-table"]!;
+      const specialLook = sceneSecond.document.looks?.find(
+        (l) => l.id === "second",
+      );
+      expect(specialLook?.pictures?.["piece-gardener"]).toBe(
+        "piece-gardener-second",
+      );
+      expect(sceneSecond.document.animation?.pictures).toContain(
+        "win-particle-1",
+      );
+      expect(openedSecond.manifest.images["win-particle-1"]).toBeDefined();
+      const secondDoc = readMotion(
+        JSON.parse(
+          await readFile(
+            join(
+              secondAndParticleGame,
+              motionFileName(sceneSecond.document.animation!.motion),
+            ),
+            "utf8",
+          ),
+        ),
+      );
+      expect(
+        secondDoc.rigs.some(
+          (r) =>
+            r.target.kind === "element" &&
+            r.target.id === "piece-gardener" &&
+            r.variant.id === "piece-gardener-second",
+        ),
+      ).toBe(true);
+      const particleEffect = secondDoc.clips.find(
+        (c) => c.kind === "effect" && c.id === "particles-small-front",
+      );
+      expect(particleEffect?.kind).toBe("effect");
+      if (
+        particleEffect?.kind === "effect" &&
+        particleEffect.recipe.kind === "particles"
+      ) {
+        expect(particleEffect.recipe.sprite).toEqual({
+          kind: "picture",
+          pictureId: "win-particle-1",
+        });
+      }
+    } finally {
+      await rm(temp, { recursive: true, force: true });
+    }
   });
 });

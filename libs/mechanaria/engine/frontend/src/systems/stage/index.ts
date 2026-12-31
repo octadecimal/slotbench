@@ -714,6 +714,7 @@ async function openStage(
       if (!entry) return;
       if (progress !== undefined && progress > 0) {
         entry.built.stepLook(progress);
+        stageMotion?.stepLook(id, progress);
         return;
       }
       const apply =
@@ -721,7 +722,7 @@ async function openStage(
           ? () => entry.built.startLook(look)
           : () => entry.built.setLook(look);
       if (stageMotion) {
-        stageMotion.changeLook(id, look, apply);
+        stageMotion.changeLook(id, look, apply, progress === 0);
       } else {
         apply();
       }

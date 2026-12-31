@@ -220,6 +220,7 @@ interface ScenePlayer {
     number,
     { readonly start: number; readonly duration: number }
   >;
+  readonly lookBlends: Mesh[];
   readonly symbolTargets: readonly RigTarget[];
   readonly symbolRest: Map<string, SymbolCellRestState>;
   readonly liftedOrder: WeakMap<Container, readonly [number, number]>;
@@ -269,7 +270,9 @@ export interface StageMotion {
     sceneId: string,
     nextLook: string | undefined,
     applyLook: () => void,
+    soft?: boolean,
   ): void;
+  stepLook(sceneId: string, progress: number): void;
   drawNow(time?: number): void;
   prepareGlows(): readonly Texture[];
   prepare(): {
@@ -601,6 +604,7 @@ export function createStageMotion(
       playIds: new Map(),
       frontContainers,
       fadingPlays: new Map(),
+      lookBlends: [],
       symbolTargets,
       symbolRest,
       liftedOrder: new WeakMap(),
@@ -791,10 +795,17 @@ export function createStageMotion(
     }
   };
 
+  const clearLookBlends = (entry: ScenePlayer) => {
+    for (const overlay of entry.lookBlends.splice(0)) {
+      if (!overlay.destroyed) overlay.removeFromParent();
+    }
+  };
+
   const beforeViewChange = (sceneId: string) => {
     if (destroyed) return;
     const entry = players.get(sceneId);
     if (!entry) return;
+    clearLookBlends(entry);
     // Release active followers before the scene updates rest transforms/looks, while
     // preserving every active play in `plays`.
     entry.player.update({
@@ -1004,7 +1015,7 @@ export function createStageMotion(
     setSymbolLifted,
     beforeViewChange,
     afterViewChange,
-    changeLook(sceneId, nextLook, applyLook) {
+    changeLook(sceneId, nextLook, applyLook, soft = false) {
       if (destroyed) {
         applyLook();
         return;
@@ -1014,6 +1025,7 @@ export function createStageMotion(
         applyLook();
         return;
       }
+      clearLookBlends(entry);
       const nextShown = shownPicturesFor(
         entry.scene.document,
         entry.motion,
@@ -1022,14 +1034,22 @@ export function createStageMotion(
         availableTextures,
       );
       const replacing = new Set<string>();
+      const prevTextures = new Map<string, Texture>();
       let needsRebind = false;
       for (const rig of entry.motion.rigs) {
         if (rig.target.kind !== "element") continue;
         const wanted = nextShown.get(`element:${rig.target.id}`);
         if (wanted !== rig.variant.id) continue;
-        if (entry.boundRigs.get(rig.target.id)?.variantId !== rig.variant.id) {
+        const prev = entry.boundRigs.get(rig.target.id);
+        if (prev?.variantId !== rig.variant.id) {
           needsRebind = true;
           replacing.add(rig.target.id);
+          if (soft && prev) {
+            const tex = textures.get(prev.variantId);
+            if (tex && tex !== Texture.EMPTY) {
+              prevTextures.set(rig.target.id, tex);
+            }
+          }
         }
       }
       if (needsRebind) {
@@ -1067,6 +1087,24 @@ export function createStageMotion(
         captureBoundBands(entry);
         for (const binding of entry.boundRigs.values()) {
           updateArtworkTint(entry, binding);
+          const oldTex = prevTextures.get(binding.elementId);
+          if (soft && oldTex) {
+            for (const [index, layer] of binding.layers.entries()) {
+              if (layer.kind !== "artwork") continue;
+              const band = binding.bands[index];
+              const baseMesh = band?.children.find(
+                (child): child is Mesh => child instanceof Mesh,
+              );
+              if (!band || !baseMesh) continue;
+              const overlay = new Mesh({
+                geometry: baseMesh.geometry,
+                texture: oldTex,
+              });
+              overlay.alpha = 1;
+              band.addChild(overlay);
+              entry.lookBlends.push(overlay);
+            }
+          }
         }
         syncBoundBands(entry);
         changed();
@@ -1098,6 +1136,20 @@ export function createStageMotion(
         }
       }
       syncBoundBands(entry);
+      changed();
+    },
+    stepLook(sceneId, progress) {
+      if (destroyed) return;
+      const entry = players.get(sceneId);
+      if (!entry || entry.lookBlends.length === 0) return;
+      if (progress >= 1) {
+        clearLookBlends(entry);
+      } else {
+        const remaining = 1 - Math.max(0, Math.min(1, progress));
+        for (const overlay of entry.lookBlends) {
+          if (!overlay.destroyed) overlay.alpha = remaining;
+        }
+      }
       changed();
     },
     drawNow(time) {
@@ -1205,6 +1257,7 @@ export function createStageMotion(
         for (const cleanup of entry.liftedCleanup.values()) cleanup();
         entry.liftedCleanup.clear();
         entry.player.destroy();
+        clearLookBlends(entry);
         clearSymbolRest(entry);
         entry.playIds.clear();
         entry.boundRigs.clear();

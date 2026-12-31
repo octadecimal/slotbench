@@ -705,13 +705,14 @@ function openRealStage(
     showLook(id, look, progress) {
       if (progress !== undefined && progress > 0) {
         built.stepLook(progress);
+        stageMotion.stepLook(id, progress);
         return;
       }
       const apply =
         progress === 0
           ? () => built.startLook(look)
           : () => built.setLook(look);
-      stageMotion.changeLook(id, look, apply);
+      stageMotion.changeLook(id, look, apply, progress === 0);
     },
   });
   const turn = (tall: boolean) => {
@@ -1906,6 +1907,65 @@ describe("real Pixi stage motion behavior", () => {
           dispose();
         }
       }
+    }
+  });
+
+  it("softly fades a rigged figure across a timed look transition when its picture changes", async () => {
+    const { scene, textures } = await buildJumpFixture();
+    const { clock, stage, built, draw, dispose } = openRealStage(
+      scene,
+      textures,
+    );
+    const meshesOf = (
+      elementId: string,
+    ): { readonly label: string | undefined; readonly alpha: number }[] => {
+      const container = built.elements.get(elementId)?.container;
+      if (!container) return [];
+      const out: {
+        readonly label: string | undefined;
+        readonly alpha: number;
+      }[] = [];
+      const walk = (node: Container) => {
+        if (node instanceof Mesh) {
+          out.push({ label: node.texture.label, alpha: node.alpha });
+        }
+        for (const child of node.children) walk(child);
+      };
+      walk(container);
+      return out;
+    };
+    try {
+      draw();
+      expect(meshesOf("hero-a")).toHaveLength(1);
+      expect(meshesOf("hero-a")[0]?.label).toBe("hero-a-land");
+
+      const toBonus = stage.running.call("setLook", {
+        scene: "arena",
+        look: "bonus",
+        ms: 600,
+      });
+      draw();
+      const atStart = meshesOf("hero-a");
+      expect(atStart).toHaveLength(2);
+      expect(atStart[0]?.label).toBe("hero-a-bonus");
+      expect(atStart[1]?.label).toBe("hero-a-land");
+      expect(atStart[1]?.alpha).toBe(1);
+
+      clock.advance(300);
+      draw();
+      const atMid = meshesOf("hero-a");
+      expect(atMid).toHaveLength(2);
+      expect(atMid[1]!.alpha).toBeGreaterThan(0.2);
+      expect(atMid[1]!.alpha).toBeLessThan(0.8);
+
+      clock.advance(350);
+      draw();
+      await toBonus;
+      const atEnd = meshesOf("hero-a");
+      expect(atEnd).toHaveLength(1);
+      expect(atEnd[0]?.label).toBe("hero-a-bonus");
+    } finally {
+      dispose();
     }
   });
 
