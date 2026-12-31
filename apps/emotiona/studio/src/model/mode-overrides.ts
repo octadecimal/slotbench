@@ -1,3 +1,4 @@
+import { withoutCascadeMultipliers } from "../round-contract/grid-effects";
 import type { GridEffectsConfigV8 } from "../round-contract/grid-effects";
 import { classicWinRules } from "../round-contract/win-rules";
 import type { WinRules } from "../round-contract/win-rules";
@@ -247,7 +248,9 @@ function baseWinRulesSnapshot(draft: LinesDraft): ModeWinRules {
 function baseGridEffectsSnapshot(
   draft: LinesDraft,
 ): GridEffectsConfigV8 | null {
-  return draft.gridEffects ? structuredClone(draft.gridEffects) : null;
+  return draft.gridEffects
+    ? structuredClone(withoutCascadeMultipliers(draft.gridEffects))
+    : null;
 }
 
 function setModeOverride(
@@ -324,7 +327,7 @@ export function resolveModeDraft(
   const resolvedGridEffects: GridEffectsConfigV8 | undefined =
     gridEffectsOverridden
       ? (override.gridEffects ?? undefined)
-      : draft.gridEffects;
+      : draft.gridEffects && withoutCascadeMultipliers(draft.gridEffects);
 
   const resolvedDraft: LinesDraft = {
     ...draft,
@@ -476,7 +479,7 @@ export function setModeGridEffects(
   const existing = draft.modeOverrides?.[modeId] ?? {};
   return setModeOverride(draft, modeId, {
     ...existing,
-    gridEffects: next,
+    gridEffects: next && withoutCascadeMultipliers(next),
   });
 }
 

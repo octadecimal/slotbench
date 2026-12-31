@@ -18,6 +18,7 @@ use super::{
         selection_label, stack_label, symbol_role_label, trigger_timing_label,
         wager_mode_kind_label, with_base_unit, within_label,
     },
+    modes::cascade_multiplier_steps,
 };
 
 use crate::visual_kit::ParSheetVisuals;
@@ -1856,17 +1857,23 @@ fn write_modes_sections(
         )?;
         for mode in &sheet.modes {
             if let Some(ge) = &mode.grid_effects {
-                let repeat_cell = if ge.until_no_win {
-                    "cascade (until-no-win)"
+                let mut repeat_cell = if ge.until_no_win {
+                    "cascade (until-no-win)".to_owned()
                 } else {
-                    repeat_label(ge.repeat)
+                    repeat_label(ge.repeat).to_owned()
                 };
+                if !ge.cascade_multipliers.is_empty() {
+                    repeat_cell = format!(
+                        "{repeat_cell} (multipliers {})",
+                        cascade_multiplier_steps(&ge.cascade_multipliers)
+                    );
+                }
                 if ge.actions.is_empty() {
                     write_row(
                         writer,
                         &[
                             Cell::Text(&mode.mode_id),
-                            Cell::Label(repeat_cell),
+                            Cell::Text(&repeat_cell),
                             Cell::Numeric(ge.limit.to_string()),
                             Cell::Numeric(ge.refill_total_weight.to_string()),
                             Cell::Empty,
@@ -1883,7 +1890,7 @@ fn write_modes_sections(
                             writer,
                             &[
                                 Cell::Text(&mode.mode_id),
-                                Cell::Label(repeat_cell),
+                                Cell::Text(&repeat_cell),
                                 Cell::Numeric(ge.limit.to_string()),
                                 Cell::Numeric(ge.refill_total_weight.to_string()),
                                 Cell::Text(&action.id),

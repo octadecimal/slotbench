@@ -343,4 +343,76 @@ describe("grid-effects-editor and sample grid variable dimensions", () => {
     expect(saved.untilNoWin).toBe(true);
     expect(saved.refill).toContainEqual(["cherry", 5]);
   });
+
+  it("authors a rising cascade multiplier list by keyboard on the base spin", async () => {
+    const user = userEvent.setup();
+    const symbols = decodeLinesDraft(orchardLines).symbols;
+    const onSave = vi.fn();
+    const config: GridEffectsConfigV8 = {
+      repeat: "cascade",
+      limit: 4,
+      refill: symbols.map((s) => [s.id, 1]),
+      actions: [],
+    };
+    render(
+      <GridEffectsConfigForm
+        config={config}
+        symbols={symbols}
+        allowFeatureScope={false}
+        allowCascadeMultipliers
+        onSave={onSave}
+      />,
+    );
+
+    screen
+      .getByRole("checkbox", { name: /Pay more with each cascade/ })
+      .focus();
+    await user.keyboard(" ");
+    expect(
+      screen.getByText(/×5 holds for later winning grids.*starts again at ×1/),
+    ).toBeVisible();
+    const apply = screen.getByRole("button", {
+      name: "Apply repeat and weights",
+    });
+    await user.click(apply);
+    expect(onSave.mock.calls[0]?.[1]).toMatchObject({
+      cascadeMultipliers: [1, 2, 3, 5],
+    });
+
+    await user.click(screen.getByRole("button", { name: "Add step" }));
+    const fifth = screen.getByLabelText("Winning grid 5 multiplier");
+    await user.clear(fifth);
+    await user.type(fifth, "4");
+    expect(screen.getByRole("alert")).toHaveTextContent(/never decrease/);
+    expect(apply).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Remove last step" }));
+    expect(apply).toBeEnabled();
+
+    await user.selectOptions(
+      screen.getByLabelText("Repeat behavior"),
+      "respin",
+    );
+    await user.click(apply);
+    expect(onSave.mock.calls[1]?.[1]).not.toHaveProperty("cascadeMultipliers");
+  });
+
+  it("offers no cascade multiplier list on a feature's settings", () => {
+    const symbols = decodeLinesDraft(orchardLines).symbols;
+    render(
+      <GridEffectsConfigForm
+        config={{
+          repeat: "cascade",
+          limit: 4,
+          refill: symbols.map((s) => [s.id, 1]),
+          actions: [],
+        }}
+        symbols={symbols}
+        allowFeatureScope
+        onSave={vi.fn()}
+      />,
+    );
+    expect(
+      screen.queryByRole("checkbox", { name: /Pay more with each cascade/ }),
+    ).toBeNull();
+  });
 });

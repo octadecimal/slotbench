@@ -85,6 +85,7 @@ pub(crate) fn encode_composed_math(
         &base.win_rules,
         base.grid_effects.as_ref(),
     );
+    let feature_grid_effects = resolved.feature_base_grid_effects();
     let feature_overrides: Vec<(&str, SparseOverrideOut<'_>)> = resolved
         .feature_modes
         .iter()
@@ -95,7 +96,7 @@ pub(crate) fn encode_composed_math(
                 lines: (mode.lines != base.lines).then(|| canonical_lines_out(&mode.lines)),
                 awards: (mode.awards != base.awards).then(|| canonical_awards_out(&mode.awards)),
                 win_rules: (mode.win_rules != base.win_rules).then_some(&mode.win_rules),
-                grid_effects: (mode.grid_effects != base.grid_effects)
+                grid_effects: (mode.grid_effects != feature_grid_effects)
                     .then_some(mode.grid_effects.as_ref()),
             };
             (mode.mode_id.as_str(), sparse)
@@ -238,13 +239,19 @@ fn validate_composed_mode(
         "invalid awards",
     )?;
 
+    // The largest cascade multiplier counts against the base award bounds.
+    let largest_multiplier = mode
+        .grid_effects
+        .as_ref()
+        .map_or(1, grid_effects::Config::largest_cascade_multiplier)
+        .max(1);
     mode.win_rules.normalize_for_v8(
         &mode.symbols,
         &mode.lines,
         &mode.awards,
         dimensions,
         layout,
-        1,
+        largest_multiplier,
     )?;
 
     if let Some(grid) = &mut mode.grid_effects {
@@ -266,6 +273,7 @@ fn resolve_mode_from_draft(
     mode_id: &str,
     dimensions: GridDimensions,
     layout: Option<&Layout>,
+    feature: bool,
 ) -> Result<ComposedModeDefinition, &'static str> {
     let chain = inheritance(mode_id, modes)?;
     let symbols = inherited(&chain, |mode| mode.symbols.as_ref())?.0.clone();
@@ -313,14 +321,28 @@ fn resolve_mode_from_draft(
         .or_else(|| draft.win_rules.as_ref().map(|Object(r)| r.clone()))
         .ok_or("Evaluator 8 requires Win Rules")?;
 
-    let grid_effects = chain
-        .iter()
-        .find_map(|mode| match &mode.grid_effects {
-            ModeGridEffects::Inherit => None,
-            ModeGridEffects::Disabled => Some(None),
-            ModeGridEffects::Override(config) => Some(Some(config.clone())),
-        })
-        .unwrap_or_else(|| draft.grid_effects.as_ref().map(|Object(c)| c.clone()));
+    let own = chain.iter().find_map(|mode| match &mode.grid_effects {
+        ModeGridEffects::Inherit => None,
+        ModeGridEffects::Disabled => Some((mode, None)),
+        ModeGridEffects::Override(config) => Some((mode, Some(config))),
+    });
+    let mut grid_effects = match own {
+        Some((_, config)) => config.cloned(),
+        None => draft.grid_effects.as_ref().map(|Object(c)| c.clone()),
+    };
+    if feature && let Some(config) = &grid_effects {
+        // A feature takes over the base settings without their cascade
+        // multipliers, and cannot list its own.
+        if let Some((owner, _)) = own {
+            let base_chain = inheritance(&draft.mode_id, modes)?;
+            require(
+                config.cascade_multipliers().is_empty()
+                    || base_chain.iter().any(|mode| mode.id == owner.id),
+                "cascadeMultipliers are allowed only in the base mode",
+            )?;
+        }
+        grid_effects = Some(config.without_cascade_multipliers());
+    }
 
     let mut mode = ComposedModeDefinition {
         mode_id: mode_id.to_owned(),
@@ -373,6 +395,7 @@ pub(super) fn resolve_draft_v8(draft: Draft) -> Result<ResolvedSnapshot, String>
         &draft.mode_id,
         dimensions,
         layout.as_ref(),
+        false,
     )?;
 
     let mut features: Vec<FeatureConfig> = draft
@@ -395,6 +418,7 @@ pub(super) fn resolve_draft_v8(draft: Draft) -> Result<ResolvedSnapshot, String>
             &feature.mode_id,
             dimensions,
             layout.as_ref(),
+            true,
         )?);
     }
 
@@ -664,6 +688,10 @@ pub(super) fn read_canonical_composed(bytes: &[u8]) -> Result<ResolvedSnapshot, 
     };
     validate_composed_mode(&mut base, dimensions, layout.as_ref())?;
 
+    let feature_base_grid = base
+        .grid_effects
+        .as_ref()
+        .map(grid_effects::Config::without_cascade_multipliers);
     let mut feature_modes = Vec::with_capacity(overrides_in.0.len());
     for (feat_mode_id, Object(ov)) in overrides_in.0 {
         require(
@@ -742,7 +770,7 @@ pub(super) fn read_canonical_composed(bytes: &[u8]) -> Result<ResolvedSnapshot, 
             None => base.win_rules.clone(),
         };
         let feat_grid_effects = match ov.grid_effects {
-            CanonicalGridOverrideIn::Absent => base.grid_effects.clone(),
+            CanonicalGridOverrideIn::Absent => feature_base_grid.clone(),
             CanonicalGridOverrideIn::Disabled => {
                 require(
                     base.grid_effects.is_some(),
@@ -753,7 +781,11 @@ pub(super) fn read_canonical_composed(bytes: &[u8]) -> Result<ResolvedSnapshot, 
             CanonicalGridOverrideIn::Present(mut cfg) => {
                 cfg.normalize_for_v8(&feat_symbols, dimensions, layout.as_ref())?;
                 require(
-                    base.grid_effects.as_ref() != Some(&cfg),
+                    cfg.cascade_multipliers().is_empty(),
+                    "cascadeMultipliers are allowed only in the base mode",
+                )?;
+                require(
+                    feature_base_grid.as_ref() != Some(&cfg),
                     "redundant equal-to-base gridEffects override",
                 )?;
                 Some(cfg)

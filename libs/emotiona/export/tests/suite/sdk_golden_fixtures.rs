@@ -885,6 +885,95 @@ fn build_v8_pay_once_until_no_win() -> Vec<u8> {
     .unwrap()
 }
 
+/// Reel one shows `A` half the time. Then every grid wins until the four-fall
+/// limit: 10 + 20 + 30 + 50 + 50 = 160 times the wager. Otherwise nothing.
+fn build_v8_cascade_multipliers() -> Vec<u8> {
+    let draft = json!({
+        "version": 1,
+        "evaluatorVersion": 8,
+        "streamVersion": 1,
+        "id": "sdk-v8-cascade-multipliers",
+        "modeId": "base",
+        "dimensions": { "reels": 3, "rows": 1 },
+        "modes": [{
+            "id": "base",
+            "symbols": ["A", "X"],
+            "strips": [["A", "X"], ["A"], ["A"]],
+            "lines": [],
+            "awards": [],
+            "winRules": {
+                "between": "sum",
+                "stack": "highest",
+                "wilds": [],
+                "multipliers": [],
+                "rules": [{
+                    "id": "pay-a",
+                    "kind": "ways",
+                    "direction": "left-to-right",
+                    "minimum": 3,
+                    "priority": 10,
+                    "exclusive": false,
+                    "overlap": true,
+                    "within": "sum",
+                    "symbols": ["A"],
+                    "awards": [{ "count": 3, "amount": "10000000" }]
+                }]
+            },
+            "gridEffects": {
+                "repeat": "cascade",
+                "limit": 4,
+                "cascadeMultipliers": [1, 2, 3, 5],
+                "refill": [["A", 1]],
+                "actions": []
+            }
+        }]
+    });
+    let snapshot = resolve_lines(&draft.to_string()).unwrap();
+    let plan = PlanInput {
+        cap: Amount(200_000_000),
+        hit_rate: None,
+        rtp: None,
+        exacts: vec![
+            ExactTarget {
+                payout: Amount(0),
+                probability: share(1, 2),
+                minima: DiversityMinima::default(),
+            },
+            ExactTarget {
+                payout: Amount(160_000_000),
+                probability: share(1, 2),
+                minima: DiversityMinima::default(),
+            },
+        ],
+        ranges: vec![],
+    };
+    let settings = Settings {
+        seed_prefix: [13; 24],
+        seed_budget: 64,
+        evidence_seeds: 32,
+        enumeration_limit: 0,
+        max_retained: 2,
+        retention_policy: RetentionPolicy::PerBucket,
+    };
+    let run = Generation::prepare(&snapshot, &plan, settings).unwrap();
+    let mut discovery = run.start();
+    run.scan(&mut discovery, 0..64).unwrap();
+    encode_run_package_with_supplements(
+        Kind::Verified,
+        origin("sdk-v8-cascade-multipliers", Some("rev-1")),
+        &run,
+        &snapshot,
+        &discovery,
+        Supplements {
+            math_report: true,
+            replay_evidence: true,
+            visual_kit: false,
+        },
+        MAX_FIXTURE_BYTES,
+    )
+    .unwrap()
+}
+
 struct GoldenSpec {
     filename: &'static str,
     expected_version: u32,
@@ -972,6 +1061,16 @@ const SPECS: &[GoldenSpec] = &[
             EventCapability::GridTransformations,
         ],
         build: build_v8_pay_once_until_no_win,
+    },
+    GoldenSpec {
+        filename: "run-v8-cascade-multipliers.tar",
+        expected_version: 8,
+        expected_capabilities: &[
+            EventCapability::ScopedVariables,
+            EventCapability::TopologyWinRules,
+            EventCapability::GridTransformations,
+        ],
+        build: build_v8_cascade_multipliers,
     },
     GoldenSpec {
         filename: V9_FIXTURE,

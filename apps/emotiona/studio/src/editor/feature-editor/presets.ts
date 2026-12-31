@@ -116,6 +116,11 @@ export function summarizeGridEffects(
     (a) => a.kind === "hold" && a.scope === "feature",
   ).length;
   const parts = [repeatText];
+  if (config.cascadeMultipliers) {
+    parts.push(
+      config.cascadeMultipliers.map((step) => `×${String(step)}`).join(" "),
+    );
+  }
   if (lockCount > 0) {
     parts.push("Lock coins");
   } else if (stickyCount > 0) {

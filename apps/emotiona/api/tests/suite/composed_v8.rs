@@ -1264,3 +1264,197 @@ async fn pay_once_and_until_no_win_api_scenario_failure_identities_and_readiness
     let _ = tx.send(());
     let _ = server.await;
 }
+
+#[tokio::test]
+async fn cascade_multipliers_pay_through_studio_endpoints_and_export() {
+    let site = site();
+    let owner = site.signed_in_router().await;
+    let (stop, shutdown) = oneshot::channel();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let server = tokio::spawn(emotiona_api::serve(
+        listener,
+        site.config(),
+        async move {
+            let _ = shutdown.await;
+        },
+        Duration::from_secs(2),
+    ));
+
+    // Reel 1 shows A on half the stops. A winning grid refills with A, so the
+    // four falls pay 10 x (1, 2, 3, 5, 5) = 160 and a losing grid pays 0.
+    let draft = json!({
+        "version": 1,
+        "evaluatorVersion": 8,
+        "streamVersion": 1,
+        "id": "cascade-multipliers-api",
+        "modeId": "base",
+        "dimensions": { "reels": 3, "rows": 1 },
+        "modes": [{
+            "id": "base",
+            "symbols": ["A", "X"],
+            "strips": [["A", "X"], ["A"], ["A"]],
+            "lines": [],
+            "awards": [],
+            "winRules": {
+                "between": "sum",
+                "stack": "highest",
+                "wilds": [],
+                "multipliers": [],
+                "rules": [{
+                    "id": "pay-a",
+                    "kind": "ways",
+                    "direction": "left-to-right",
+                    "minimum": 3,
+                    "priority": 10,
+                    "exclusive": false,
+                    "overlap": true,
+                    "within": "sum",
+                    "symbols": ["A"],
+                    "awards": [{ "count": 3, "amount": "10000000" }]
+                }]
+            },
+            "gridEffects": {
+                "repeat": "cascade",
+                "limit": 4,
+                "cascadeMultipliers": [1, 2, 3, 5],
+                "refill": [["A", 1]],
+                "actions": []
+            }
+        }]
+    });
+    let snapshot = resolve_lines(&draft.to_string()).unwrap();
+    let rules = snapshot.default_rules(Some(Amount(200_000_000)));
+    let winning_seed = (0..=255u8)
+        .map(|byte| [byte; 32])
+        .find(|&seed| {
+            play_resolved_round(&snapshot, seed, rules)
+                .is_ok_and(|round| round.allocation_payout() == Some(Amount(160_000_000)))
+        })
+        .expect("a seed that pays 160x");
+
+    let (status, seeded) = json_reply(
+        call(
+            &owner,
+            "POST",
+            "/api/studio/seeded-round",
+            json!({
+                "draft": draft,
+                "seed": winning_seed.to_vec(),
+                "rules": { "stepLimit": MAX_STEPS_V8, "cap": "200000000" }
+            }),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{seeded}");
+    let text = seeded.to_string();
+    assert_eq!(text.matches("\"id\":\"cascade-multiplier\"").count(), 5);
+    assert!(text.contains("\"total\":\"160000000\""), "{seeded}");
+
+    let job_id = "00000000000000000000000000000802";
+    let (status, submitted) = json_reply(
+        call(
+            &owner,
+            "POST",
+            "/api/generation/jobs",
+            json!({
+                "version": 1,
+                "driver": "lines-generation-v1",
+                "id": job_id,
+                "owner": MEMBER,
+                "draft": draft,
+                "plan": {
+                    "cap": "200000000",
+                    "exacts": [
+                        { "payout": "0", "probability": { "numerator": "1", "denominator": "2" } },
+                        { "payout": "160000000", "probability": { "numerator": "1", "denominator": "2" } }
+                    ],
+                    "ranges": []
+                },
+                "settings": {
+                    "seedPrefix": vec![13u8; 24],
+                    "seedBudget": 24,
+                    "evidenceSeeds": 24,
+                    "enumerationLimit": 0,
+                    "maxRetained": 24
+                }
+            }),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{submitted}");
+
+    let job_path = format!("/api/generation/jobs/{job_id}");
+    // The result is served while the search still runs, so wait for both buckets.
+    let result = tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            let response = call(&owner, "GET", &format!("{job_path}/result"), Value::Null).await;
+            if response.status() == StatusCode::OK {
+                let etag = response.headers()[ETAG].clone();
+                let (_, body) = json_reply(response).await;
+                let filled = body["pool"]["buckets"].as_array().is_some_and(|buckets| {
+                    buckets.iter().all(|bucket| bucket["outcomes"] != json!([]))
+                });
+                let (_, job) = json_reply(call(&owner, "GET", &job_path, Value::Null).await).await;
+                if filled && job["state"] == "succeeded" {
+                    break etag;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let input = call(&owner, "GET", &format!("{job_path}/input"), Value::Null).await;
+    let identity = json!({
+        "owner": MEMBER,
+        "inputDigest": input.headers()[ETAG].to_str().unwrap().trim_matches('"'),
+        "resultDigest": result.to_str().unwrap().trim_matches('"')
+    });
+
+    let (status, readiness) = json_reply(
+        call(
+            &owner,
+            "POST",
+            &format!("{job_path}/package-readiness"),
+            identity.clone(),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{readiness}");
+    assert_eq!(readiness["verifiedBlock"], Value::Null);
+    assert_eq!(
+        readiness["requiredEventCapabilities"],
+        json!([
+            "scoped-variables",
+            "topology-win-rules",
+            "grid-transformations"
+        ])
+    );
+
+    let package_id = "20000000000000000000000000000802";
+    let mut request = identity;
+    request["id"] = json!(package_id);
+    request["kind"] = json!(Kind::Verified);
+    let (status, staged) =
+        json_reply(call(&owner, "POST", &format!("{job_path}/packages"), request).await).await;
+    assert_eq!(status, StatusCode::CREATED, "{staged}");
+    let download = call(
+        &owner,
+        "GET",
+        &format!("{job_path}/packages/{package_id}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(download.status(), StatusCode::OK);
+    let tar = to_bytes(download.into_body(), 4 * 1024 * 1024)
+        .await
+        .unwrap();
+    let verified = read_run_package(tar.as_ref(), Some(0)).unwrap();
+    assert!(verified.round.is_some());
+
+    let _ = stop.send(());
+    assert!(server.await.unwrap().unwrap());
+}

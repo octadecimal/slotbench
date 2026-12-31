@@ -385,6 +385,26 @@ impl Resolved {
             })
     }
 
+    /// Whether the base spin plays with cascade multipliers.
+    pub fn has_cascade_multipliers(&self) -> bool {
+        !self.is_buy_bonus() && !self.cascade_multipliers().is_empty()
+    }
+
+    pub fn cascade_multipliers(&self) -> &[u32] {
+        self.base
+            .grid_effects
+            .as_ref()
+            .map_or(&[], grid_effects::Config::cascade_multipliers)
+    }
+
+    /// The base Grid Effects as a feature mode takes them over.
+    pub(crate) fn feature_base_grid_effects(&self) -> Option<grid_effects::Config> {
+        self.base
+            .grid_effects
+            .as_ref()
+            .map(grid_effects::Config::without_cascade_multipliers)
+    }
+
     pub fn has_locked_coins(&self) -> bool {
         self.features
             .iter()
@@ -549,6 +569,12 @@ pub(crate) fn validate_wager_mode(
         return Ok(());
     };
     require(valid_id(wager_mode.id()), "invalid wager mode ID")?;
+    require(
+        base.grid_effects
+            .as_ref()
+            .is_none_or(|grid| grid.cascade_multipliers().is_empty()),
+        "cascadeMultipliers cannot be used with an Ante Bet or Buy Bonus",
+    )?;
     require(
         (BASE_WAGER.0..=MAX_WAGER_COST.0).contains(&wager_mode.cost().0),
         "wager mode cost must be between 1x and 10000x base wager",

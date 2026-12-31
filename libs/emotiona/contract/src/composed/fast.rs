@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{
     Amount,
-    grid_effects::{ActionKind, Repeat, Selection},
+    grid_effects::{ActionKind, Repeat, Selection, cascade_multiplier},
     maximum_return::{FastRoundOutcome, PolicyKind, RoundAward},
     resolution::ResolvedSnapshot,
     round::{Payload, RoundError, Rules},
@@ -99,6 +99,7 @@ struct FastGridEffects {
     repeat: Repeat,
     limit: u8,
     until_no_win: bool,
+    cascade_multipliers: Vec<u32>,
     refill: Option<WeightedTable<u16>>,
     actions: Vec<FastAction>,
 }
@@ -251,6 +252,7 @@ impl FastComposed {
                     repeat: cfg.repeat,
                     limit: cfg.limit,
                     until_no_win: cfg.is_until_no_win(),
+                    cascade_multipliers: cfg.cascade_multipliers().to_vec(),
                     refill,
                     actions,
                 }
@@ -1140,6 +1142,7 @@ fn run_spin(
     let mut spin_held = 0_u64;
     let spin_start_feature_held = *feature_held;
     let mut repeats = 0_u8;
+    let mut winning_grids = 0_u32;
 
     // BeginSpin
     *steps += 1;
@@ -1399,10 +1402,20 @@ fn run_spin(
         }
         *steps += 1;
 
+        // Feature modes never carry cascade multipliers.
+        let cascade_multipliers = mode
+            .grid_effects
+            .as_ref()
+            .map_or(&[][..], |cfg| cfg.cascade_multipliers.as_slice());
         let mult = if active_feature.is_some() {
             *current_mult
-        } else {
+        } else if cascade_multipliers.is_empty() || scratch_wins.is_empty() {
             1
+        } else {
+            winning_grids += 1;
+            // The `cascade-multiplier` variable event.
+            *steps += 1;
+            cascade_multiplier(cascade_multipliers, winning_grids)
         };
         for win in scratch_wins.iter() {
             *steps += 1;

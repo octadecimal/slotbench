@@ -241,6 +241,7 @@ export interface ParSheetGridEffectsSpec {
   readonly repeat: ParSheetRepeat;
   readonly limit: number;
   readonly untilNoWin?: boolean;
+  readonly cascadeMultipliers?: readonly number[];
   readonly refillTotalWeight: number;
   readonly refill: readonly ParSheetRefillWeightEntry[];
   readonly actions: readonly ParSheetGridActionSpec[];
@@ -1142,6 +1143,16 @@ function readGridEffects(
     repeat: asEnum(rec.repeat, repeatValues, `${label}.repeat`),
     limit: asCount(rec.limit, `${label}.limit`),
     ...(rec.untilNoWin === true ? { untilNoWin: true } : {}),
+    ...(rec.cascadeMultipliers !== undefined
+      ? {
+          cascadeMultipliers: asArray(
+            rec.cascadeMultipliers,
+            `${label}.cascadeMultipliers`,
+          ).map((item, idx) =>
+            asCount(item, `${label}.cascadeMultipliers[${idx}]`),
+          ),
+        }
+      : {}),
     refillTotalWeight: asCount(
       rec.refillTotalWeight,
       `${label}.refillTotalWeight`,

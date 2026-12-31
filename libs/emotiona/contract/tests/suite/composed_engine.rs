@@ -2966,3 +2966,348 @@ fn pay_once_seeded_masked_18_unit_example_and_internal_inactive_barrier() {
     assert_eq!(blocked_fast.credited_award.0, 0);
     assert_eq!(blocked_fast_draws, 5);
 }
+
+/// 3x1 (or 3x2) all-`A` game: every grid wins, so an ordinary cascade limit of
+/// `limit` gives exactly `limit + 1` winning grids.
+fn cascade_multiplier_doc(multipliers: Option<Value>, limit: u8, policy: Option<&str>) -> Value {
+    let mut grid_effects = json!({
+        "repeat": "cascade",
+        "limit": limit,
+        "refill": [["A", 1]],
+        "actions": []
+    });
+    if let Some(list) = multipliers {
+        grid_effects["cascadeMultipliers"] = list;
+    }
+    let mut doc = json!({
+        "version": 1,
+        "evaluatorVersion": COMPOSED_VERSION,
+        "streamVersion": 1,
+        "id": "cascade-multipliers",
+        "modeId": "base",
+        "dimensions": { "reels": 3, "rows": 1 },
+        "modes": [{
+            "id": "base",
+            "symbols": ["A"],
+            "strips": [["A"], ["A"], ["A"]],
+            "lines": [],
+            "awards": [],
+            "winRules": {
+                "between": "sum",
+                "stack": "highest",
+                "wilds": [],
+                "multipliers": [],
+                "rules": [{
+                    "id": "pay-a",
+                    "kind": "ways",
+                    "direction": "left-to-right",
+                    "minimum": 3,
+                    "priority": 10,
+                    "exclusive": false,
+                    "overlap": true,
+                    "within": "sum",
+                    "symbols": ["A"],
+                    "awards": [{ "count": 3, "amount": "10000000" }]
+                }]
+            },
+            "gridEffects": grid_effects
+        }]
+    });
+    if let Some(kind) = policy {
+        doc["maximumReturnPolicy"] = json!({ "version": 1, "kind": kind });
+    }
+    doc
+}
+
+/// (previous, value) of every `cascade-multiplier` event, checking its position
+/// between the winning evaluation and its first credit.
+fn cascade_multiplier_events(round: &GeneratedRound) -> Vec<(Option<u32>, u32)> {
+    let events = round.events();
+    let counter = |value: &Variable| match value {
+        Variable::Counter(value) => *value,
+        other => panic!("cascade-multiplier must be a counter, got {other:?}"),
+    };
+    events
+        .iter()
+        .enumerate()
+        .filter_map(|(index, event)| match &event.payload {
+            Payload::VariableSet {
+                scope,
+                id,
+                previous,
+                value,
+            } if id == "cascade-multiplier" => {
+                assert_eq!(*scope, Scope::Spin);
+                assert!(matches!(
+                    events[index - 1].payload,
+                    Payload::WinRulesEvaluated { .. }
+                ));
+                assert!(matches!(
+                    events[index + 1].payload,
+                    Payload::AwardApplied { .. }
+                ));
+                Some((previous.as_ref().map(counter), counter(value)))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn requested_credits(round: &GeneratedRound) -> Vec<(u64, u64)> {
+    round
+        .events()
+        .iter()
+        .filter_map(|event| match &event.payload {
+            Payload::AwardApplied { requested, .. } => Some((requested.0, event.delta.0)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn cascade_multipliers_step_once_per_winning_grid_and_hold_the_last() {
+    let snapshot =
+        resolve_lines(&cascade_multiplier_doc(Some(json!([1, 2, 3, 5])), 4, None).to_string())
+            .expect("valid cascade multiplier draft");
+    let cap = Amount(1_000_000_000);
+    let seed = seed_from_u64(0);
+    let round = play_resolved_round(&snapshot, seed, snapshot.default_rules(Some(cap))).unwrap();
+
+    // 10 + 20 + 30 + 50 + 50
+    assert_eq!(round.total().0, 160_000_000);
+    assert_eq!(
+        cascade_multiplier_events(&round),
+        vec![
+            (None, 1),
+            (Some(1), 2),
+            (Some(2), 3),
+            (Some(3), 5),
+            (Some(5), 5)
+        ]
+    );
+    assert_eq!(
+        requested_credits(&round),
+        [10, 20, 30, 50, 50]
+            .map(|units| (units * 1_000_000, units * 1_000_000))
+            .to_vec()
+    );
+    // Candidate amounts stay unmultiplied.
+    for event in round.events() {
+        if let Payload::WinRulesEvaluated { candidates } = &event.payload {
+            for candidate in candidates.iter().filter(|c| c.accepted()) {
+                assert_eq!(candidate.amount.0, 10_000_000);
+            }
+        }
+    }
+    assert_fast_matches_play(&snapshot, seed, cap);
+
+    // The next spin starts again at x1.
+    let again = play_resolved_round(
+        &snapshot,
+        seed_from_u64(1),
+        snapshot.default_rules(Some(cap)),
+    )
+    .unwrap();
+    assert_eq!(cascade_multiplier_events(&again)[0], (None, 1));
+
+    let ones = resolve_lines(&cascade_multiplier_doc(Some(json!([1, 1, 1])), 4, None).to_string())
+        .unwrap();
+    let ones_round = play_resolved_round(&ones, seed, ones.default_rules(Some(cap))).unwrap();
+    assert_eq!(ones_round.total().0, 50_000_000);
+    assert_eq!(cascade_multiplier_events(&ones_round).len(), 5);
+    assert_fast_matches_play(&ones, seed, cap);
+}
+
+#[test]
+fn cascade_multipliers_keep_the_step_at_a_hard_cap_and_record_the_credited_delta() {
+    let list = Some(json!([1, 2, 3, 5]));
+    let cap = Amount(45_000_000);
+    for policy in [
+        None,
+        Some("capped-continuation"),
+        Some("natural-limit"),
+        Some("pool-exclusion"),
+    ] {
+        let snapshot =
+            resolve_lines(&cascade_multiplier_doc(list.clone(), 4, policy).to_string()).unwrap();
+        for seed in 0..4 {
+            assert_fast_matches_play(&snapshot, seed_from_u64(seed), cap);
+        }
+    }
+    let hard = resolve_lines(&cascade_multiplier_doc(list, 4, None).to_string()).unwrap();
+    let round =
+        play_resolved_round(&hard, seed_from_u64(0), hard.default_rules(Some(cap))).unwrap();
+    assert_eq!(round.total().0, 45_000_000);
+    assert_eq!(
+        requested_credits(&round),
+        vec![
+            (10_000_000, 10_000_000),
+            (20_000_000, 20_000_000),
+            (30_000_000, 15_000_000)
+        ]
+    );
+    assert_eq!(cascade_multiplier_events(&round).len(), 3);
+    assert!(matches!(
+        round.events().last().unwrap().payload,
+        Payload::RoundCompleted {
+            reason: Completion::HardCap
+        }
+    ));
+}
+
+#[test]
+fn cascade_multipliers_factor_every_accepted_credit_but_not_coins() {
+    // Line 4, Ways 6 and scatter 1 all win on every all-`A` grid. The collected
+    // coin keeps its amount.
+    let doc = json!({
+        "version": 1,
+        "evaluatorVersion": COMPOSED_VERSION,
+        "streamVersion": 1,
+        "id": "cascade-multipliers-mixed",
+        "modeId": "base",
+        "dimensions": { "reels": 3, "rows": 2 },
+        "modes": [{
+            "id": "base",
+            "symbols": ["A", "C"],
+            "strips": [["A"], ["A"], ["A"]],
+            "lines": [{ "id": "top", "rows": [0, 0, 0] }],
+            "awards": [{ "symbolId": "A", "count": 3, "amount": ["4"], "quantize": "exact" }],
+            "winRules": {
+                "between": "sum",
+                "stack": "highest",
+                "wilds": [],
+                "multipliers": [],
+                "rules": [
+                    {
+                        "id": "lines", "kind": "line", "direction": "left-to-right",
+                        "minimum": 3, "priority": 30, "exclusive": false, "overlap": true,
+                        "within": "highest-per-path", "symbols": [], "awards": []
+                    },
+                    {
+                        "id": "ways", "kind": "ways", "direction": "left-to-right",
+                        "minimum": 3, "priority": 20, "exclusive": false, "overlap": true,
+                        "within": "highest", "symbols": ["A"],
+                        "awards": [{ "count": 3, "amount": "6000000" }]
+                    },
+                    {
+                        "id": "scatter", "kind": "scatter", "direction": "left-to-right",
+                        "minimum": 3, "priority": 10, "exclusive": false, "overlap": true,
+                        "within": "highest", "symbols": ["A"],
+                        "awards": [{ "count": 3, "amount": "1000000" }]
+                    }
+                ]
+            },
+            "gridEffects": {
+                "repeat": "cascade",
+                "limit": 1,
+                "cascadeMultipliers": [1, 2],
+                "refill": [["C", 1]],
+                "actions": [{
+                    "id": "coins", "kind": "collect",
+                    "select": { "kind": "symbol", "id": "C" },
+                    "values": [["5000000", 1]]
+                }]
+            }
+        }]
+    });
+    let snapshot = resolve_lines(&doc.to_string()).expect("valid mixed draft");
+    let cap = Amount(1_000_000_000);
+    for seed in 0..4 {
+        assert_fast_matches_play(&snapshot, seed_from_u64(seed), cap);
+    }
+    // A refill of only coins: grid one wins at x1, grid two is all collected.
+    let mut two_wins = doc.clone();
+    two_wins["modes"][0]["gridEffects"]["refill"] = json!([["A", 1]]);
+    let two = resolve_lines(&two_wins.to_string()).unwrap();
+    let round = play_resolved_round(&two, seed_from_u64(0), two.default_rules(Some(cap))).unwrap();
+    let requested: Vec<u64> = requested_credits(&round).iter().map(|&(r, _)| r).collect();
+    assert_eq!(
+        requested,
+        vec![
+            4_000_000, 6_000_000, 1_000_000, 8_000_000, 12_000_000, 2_000_000
+        ]
+    );
+
+    // Coin credits stay unchanged at x2.
+    let mut coins = two_wins;
+    coins["modes"][0]["symbols"] = json!(["A", "C"]);
+    coins["modes"][0]["strips"] = json!([["A"], ["A"], ["A"]]);
+    coins["modes"][0]["gridEffects"]["actions"][0]["select"] =
+        json!({ "kind": "position", "column": 0, "row": 1 });
+    let coins = resolve_lines(&coins.to_string()).unwrap();
+    let round =
+        play_resolved_round(&coins, seed_from_u64(0), coins.default_rules(Some(cap))).unwrap();
+    let requested: Vec<u64> = requested_credits(&round).iter().map(|&(r, _)| r).collect();
+    assert_eq!(
+        requested,
+        [5, 4, 6, 1, 5, 8, 12, 2]
+            .map(|units| units * 1_000_000_u64)
+            .to_vec()
+    );
+    assert_fast_matches_play(&coins, seed_from_u64(0), cap);
+}
+
+#[test]
+fn cascade_multipliers_count_only_winning_grids_and_match_the_fast_engine() {
+    let mut doc = cascade_multiplier_doc(Some(json!([1, 2, 3, 5])), 8, None);
+    doc["modes"][0]["symbols"] = json!(["A", "X"]);
+    doc["modes"][0]["strips"] = json!([["A", "A", "A", "X"], ["A", "A", "X"], ["A", "X"]]);
+    doc["modes"][0]["gridEffects"]["refill"] = json!([["A", 3], ["X", 1]]);
+    let snapshot = resolve_lines(&doc.to_string()).unwrap();
+    let factors = [1_u64, 2, 3, 5];
+    let mut seen = HashSet::new();
+    for n in 0..3_000 {
+        let seed = seed_from_u64(n);
+        for cap in [Amount(45_000_000), Amount(1_000_000_000)] {
+            assert_fast_matches_play(&snapshot, seed, cap);
+        }
+        let round = play_resolved_round(
+            &snapshot,
+            seed,
+            snapshot.default_rules(Some(Amount(1_000_000_000))),
+        )
+        .unwrap();
+        let wins = cascade_multiplier_events(&round).len();
+        seen.insert(wins.min(5));
+        let expected: u64 = (0..wins)
+            .map(|index| 10_000_000 * factors[index.min(factors.len() - 1)])
+            .sum();
+        assert_eq!(round.total().0, u128::from(expected));
+    }
+    assert!(
+        seen.contains(&0) && seen.contains(&1) && seen.contains(&5),
+        "{seen:?}"
+    );
+}
+
+#[test]
+fn cascade_multipliers_reject_invalid_lists_and_places() {
+    let reject = |doc: &Value| resolve_lines(&doc.to_string()).expect_err("must be rejected");
+    for list in [
+        json!([]),
+        json!([0, 1]),
+        json!([2, 1]),
+        json!([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]),
+        json!(null),
+        json!([1.5]),
+    ] {
+        reject(&cascade_multiplier_doc(Some(list), 4, None));
+    }
+    resolve_lines(
+        &cascade_multiplier_doc(Some(json!([1, 2, 3, 4, 5, 6, 7, 8, 9])), 4, None).to_string(),
+    )
+    .expect("nine steps are allowed");
+
+    let mut respin = cascade_multiplier_doc(Some(json!([1, 2])), 4, None);
+    respin["modes"][0]["gridEffects"]["repeat"] = json!("respin");
+    reject(&respin);
+
+    // The largest step must keep every award inside the exact payout range.
+    let mut overflow = cascade_multiplier_doc(Some(json!([1, 4_000_000_000_u32])), 4, None);
+    overflow["modes"][0]["winRules"]["rules"][0]["awards"][0]["amount"] = json!("10000000000");
+    reject(&overflow);
+
+    let mut wager = cascade_multiplier_doc(Some(json!([1, 2])), 4, None);
+    wager["wagerMode"] = json!({ "kind": "ante-bet", "id": "base", "cost": "1250000" });
+    reject(&wager);
+}

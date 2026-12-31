@@ -250,6 +250,9 @@ pub struct GridEffectsSpec {
     pub limit: u8,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub until_no_win: bool,
+    /// Base-spin factor for each winning grid in turn; the last one holds.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cascade_multipliers: Vec<u32>,
     pub refill_total_weight: u64,
     pub refill: Vec<RefillWeightEntry>,
     pub actions: Vec<GridActionSpec>,
@@ -504,6 +507,7 @@ fn extract_grid_effects(config: &grid_effects::Config) -> GridEffectsSpec {
         repeat: config.repeat(),
         limit: config.limit(),
         until_no_win: config.is_until_no_win(),
+        cascade_multipliers: config.cascade_multipliers().to_vec(),
         refill_total_weight,
         refill,
         actions,
@@ -513,6 +517,15 @@ fn extract_grid_effects(config: &grid_effects::Config) -> GridEffectsSpec {
             threshold: rc.threshold,
         }),
     }
+}
+
+/// The listed steps as the reports print them, such as `×1, ×2, ×5`.
+pub(crate) fn cascade_multiplier_steps(multipliers: &[u32]) -> String {
+    multipliers
+        .iter()
+        .map(|factor| format!("×{factor}"))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 fn extract_feature(config: &FeatureConfig) -> FeatureSpec {

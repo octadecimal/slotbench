@@ -3,6 +3,7 @@ import {
   gridEffectsVersion,
   readGridEffects,
   readGridEffectsV8,
+  withoutCascadeMultipliers,
 } from "./grid-effects";
 import type { GridEffectsConfigV8 } from "./grid-effects";
 import {
@@ -274,6 +275,8 @@ function resolveComposedMode(
   draftGridEffects: unknown,
   dimensions: GridDimensions,
   layout: Layout | undefined,
+  /** For a feature mode, the modes whose settings are the base mode's. */
+  baseModeIds?: ReadonlySet<string>,
 ) {
   const modeId = chain[0]?.id;
   requireValue(modeId, "missing resolved mode");
@@ -358,18 +361,9 @@ function resolveComposedMode(
     }
   }
   requireValue(rawWinRules !== undefined, "Evaluator 8 requires Win Rules");
-  const winRules = inSection(modeId, "winRules", () =>
-    readWinRulesV8(
-      rawWinRules,
-      { symbols, lines, awards },
-      dimensions,
-      layout,
-      1,
-    ),
-  );
-
   let rawGrid: unknown = draftGridEffects;
   let resolvedGridDisabled = false;
+  let gridOwner: string | undefined;
   for (const mode of chain) {
     if (mode.gridEffects.kind === "disabled") {
       resolvedGridDisabled = true;
@@ -377,15 +371,37 @@ function resolveComposedMode(
     }
     if (mode.gridEffects.kind === "override") {
       rawGrid = mode.gridEffects.value;
+      gridOwner = mode.id;
       break;
     }
   }
-  const gridEffects: GridEffectsConfigV8 | null =
+  let gridEffects: GridEffectsConfigV8 | null =
     resolvedGridDisabled || rawGrid === undefined
       ? null
       : inSection(modeId, "gridEffects", () =>
           readGridEffectsV8(rawGrid, symbols, dimensions, layout),
         );
+  if (gridEffects && baseModeIds) {
+    // A feature takes over the base settings without their cascade
+    // multipliers, and cannot list its own.
+    requireValue(
+      gridEffects.cascadeMultipliers === undefined ||
+        gridOwner === undefined ||
+        baseModeIds.has(gridOwner),
+      "Cascade multipliers are allowed only in the base mode.",
+    );
+    gridEffects = withoutCascadeMultipliers(gridEffects);
+  }
+  // The largest cascade multiplier counts against the base award bounds.
+  const winRules = inSection(modeId, "winRules", () =>
+    readWinRulesV8(
+      rawWinRules,
+      { symbols, lines, awards },
+      dimensions,
+      layout,
+      gridEffects?.cascadeMultipliers?.at(-1) ?? 1,
+    ),
+  );
   if (gridEffects?.untilNoWin) {
     inSection(modeId, "gridEffects", () => {
       requireValue(
@@ -447,8 +463,10 @@ function resolveComposedDraft(
   }
   for (const mode of modes.keys()) inheritance(mode, modes);
 
+  const baseChain = inheritance(modeId, modes);
+  const baseModeIds = new Set(baseChain.map((mode) => mode.id));
   const base = resolveComposedMode(
-    inheritance(modeId, modes),
+    baseChain,
     draft.winRules,
     draft.gridEffects,
     dimensions,
@@ -477,6 +495,7 @@ function resolveComposedDraft(
         draft.gridEffects,
         dimensions,
         layout,
+        baseModeIds,
       ),
     );
   }
@@ -508,7 +527,9 @@ function resolveComposedDraft(
   const baseLinesJson = JSON.stringify(base.canonicalLines);
   const baseAwardsJson = JSON.stringify(base.canonicalAwards);
   const baseWinRulesJson = JSON.stringify(base.winRules);
-  const baseGridEffectsJson = JSON.stringify(base.gridEffects);
+  const baseGridEffectsJson = JSON.stringify(
+    base.gridEffects && withoutCascadeMultipliers(base.gridEffects),
+  );
 
   const sortedFeatureModes = [...featureModeMap.values()].sort((a, b) =>
     byId(a.modeId, b.modeId),
@@ -520,6 +541,11 @@ function resolveComposedDraft(
     base.modeId,
     features,
     sortedFeatureModes.map((fm) => fm.modeId),
+  );
+  requireValue(
+    wagerMode === undefined ||
+      base.gridEffects?.cascadeMultipliers === undefined,
+    "Cascade multipliers cannot be used with an Ante Bet or Buy Bonus.",
   );
   for (const fm of sortedFeatureModes) {
     requireValue(

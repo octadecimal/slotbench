@@ -2772,3 +2772,58 @@ fn pay_once_until_no_win_optimization_and_forced_training_fallback() {
         "forced training CV must return None (fall back to natural scoring) when feature hits GridRepeatLimit"
     );
 }
+
+#[test]
+fn cascade_multipliers_stay_fixed_through_optimization_and_forced_training() {
+    let mut doc = cascading_free_spins_v8_json(None);
+    doc["gridEffects"]["cascadeMultipliers"] = json!([1, 2, 3, 5]);
+    let snap = resolve_lines(&doc.to_string()).expect("valid cascade multiplier draft");
+
+    let mut settings = empty_settings(23, small_ga_config());
+    settings.rule_awards = Vec::new();
+    let search = GeneticSearch::new(&snap, &settings).expect("valid GeneticSearch");
+    let checkpoint = search.run_all();
+    let report = search.report(&checkpoint, None, false);
+    assert!(!report.ranked.is_empty());
+    for cand in &report.ranked {
+        let (rebuilt, _) = search.snapshot_for(&cand.genome).unwrap();
+        let comp = rebuilt.composed().unwrap();
+        assert_eq!(comp.cascade_multipliers(), [1, 2, 3, 5]);
+        for mode in &comp.feature_modes {
+            assert!(
+                mode.grid_effects
+                    .as_ref()
+                    .is_none_or(|grid| grid.cascade_multipliers().is_empty())
+            );
+        }
+        let reopened = read_canonical_lines(rebuilt.canonical_math()).unwrap();
+        assert_eq!(reopened.math_hash(), rebuilt.math_hash());
+    }
+
+    // The fast engine agrees with the full evaluator, including feature entry.
+    for n in 0..2_000_u64 {
+        let mut seed = [0_u8; 32];
+        seed[24..].copy_from_slice(&n.to_be_bytes());
+        let cap = Amount(50_000_000);
+        let round = play_resolved_round(&snap, seed, snap.default_rules(Some(cap)));
+        let fast = composed::fast_outcome_with_draws(&snap, seed, cap);
+        match (round, fast) {
+            (Ok(round), Ok((fast, draws))) => {
+                assert_eq!(fast.credited_award, round.total(), "seed {n}");
+                let drawn = round
+                    .events()
+                    .iter()
+                    .filter(|event| {
+                        matches!(
+                            event.payload,
+                            emotiona_contract::round::Payload::Drawn { .. }
+                        )
+                    })
+                    .count() as u64;
+                assert_eq!(draws, drawn, "seed {n}");
+            }
+            (Err(full), Err(fast)) => assert_eq!(full, fast),
+            (full, fast) => panic!("seed {n}: {full:?} {fast:?}"),
+        }
+    }
+}

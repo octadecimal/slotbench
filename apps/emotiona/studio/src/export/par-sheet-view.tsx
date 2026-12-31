@@ -1330,6 +1330,16 @@ function ModesReelsSection({
               ? `Grid effects · ${activeMode.gridEffects.repeat} · Until no win (safety bound ${activeMode.gridEffects.limit} falls)`
               : `Grid effects · ${activeMode.gridEffects.repeat} (limit ${activeMode.gridEffects.limit})`}
           </h4>
+          {activeMode.gridEffects.cascadeMultipliers && (
+            <p className="studio-par-note">
+              Cascade multipliers:{" "}
+              {activeMode.gridEffects.cascadeMultipliers
+                .map((step) => `×${String(step)}`)
+                .join(", ")}{" "}
+              for each winning grid in turn. The last holds, and the next spin
+              starts again.
+            </p>
+          )}
           {activeMode.gridEffects.untilNoWin && (
             <p className="studio-par-note">
               Repeats until a losing grid; fails the round without crediting if

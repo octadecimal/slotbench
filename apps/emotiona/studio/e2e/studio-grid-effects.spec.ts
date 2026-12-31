@@ -462,3 +462,72 @@ test("blocks incompatible drafts non-destructively, authors paid-round counter o
     page.getByRole("region", { name: "v10 state-conditioned Markov table" }),
   ).toContainText("32 stops");
 });
+
+test("authors rising cascade multipliers by keyboard, undo/redo, save/reopen and a forced cascade", async ({
+  page,
+}) => {
+  await page.goto("/?studio-preview=game");
+  const click = (name: string) =>
+    page.getByRole("button", { name, exact: true }).click();
+  const hash = page.getByLabel("Math hash");
+
+  await click("Start 5×3 Lines");
+  await click("Features");
+  await click("Enable Grid effects");
+  await click("Rules");
+  await page.getByLabel("Repeat behavior").selectOption("cascade");
+  await page.getByLabel("Repeat limit").fill("4");
+  await click("Apply repeat and weights");
+  await expect(hash).toHaveText(/^[0-9a-f]{64}$/);
+  const plainHash = await hash.textContent();
+
+  const toggle = page.getByRole("checkbox", {
+    name: "Pay more with each cascade",
+  });
+  await toggle.focus();
+  await page.keyboard.press("Space");
+  await expect(page.getByLabel("Winning grid 4 multiplier")).toHaveValue("5");
+  await expect(
+    page.getByText(/×5 holds for later winning grids.*starts again at ×1/),
+  ).toBeVisible();
+  if (isPhoneViewport(page)) {
+    for (const name of ["Add step", "Apply repeat and weights"]) {
+      const button = page.getByRole("button", { name, exact: true });
+      expect((await button.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+    }
+  }
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(page.viewportSize()?.width ?? 0);
+  await click("Apply repeat and weights");
+  await expect(hash).not.toHaveText(plainHash ?? "");
+  await expect(hash).toHaveText(/^[0-9a-f]{64}$/);
+  const configuredHash = await hash.textContent();
+
+  await undoDraft(page);
+  await expect(hash).toHaveText(plainHash ?? "");
+  await expect(toggle).not.toBeChecked();
+  await redoDraft(page);
+  await expect(hash).toHaveText(configuredHash ?? "");
+
+  await saveDraft(page, "Rising cascade fixture");
+  await page.reload();
+  await click("Features");
+  await expect(hash).toHaveText(configuredHash ?? "");
+  await click("Rules");
+  await expect(page.getByLabel("Winning grid 4 multiplier")).toHaveValue("5");
+
+  await click("Test");
+  await page.getByLabel("Forced grid symbol").selectOption("cherry");
+  await click("Run forced grid");
+  const scenario = page.getByRole("region", { name: "Test scenario" });
+  await expect(
+    scenario
+      .getByRole("option", { name: /State change · cascade-multiplier/u })
+      .first(),
+  ).toBeAttached();
+
+  await playtestTrigger(page).click();
+  await page.getByRole("button", { name: /^Spin/u }).click();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});

@@ -771,6 +771,31 @@ export function wagerModesEqual(
   return true;
 }
 
+/** The base mode's optional cascade multipliers: one to nine steps that never decrease. */
+function parseCascadeMultipliers(
+  raw: JsonValue | undefined,
+): readonly number[] | undefined {
+  if (!isJsonObject(raw) || !Object.hasOwn(raw, "cascadeMultipliers")) {
+    return undefined;
+  }
+  const list = expectArray(
+    raw["cascadeMultipliers"],
+    "gridEffects.cascadeMultipliers",
+  );
+  if (raw["repeat"] !== "cascade" || list.length < 1 || list.length > 9) {
+    throw new CanonicalJsonError("invalid cascade multipliers");
+  }
+  let previous = 1;
+  return list.map((item) => {
+    const factor = expectNumber(item, "gridEffects.cascadeMultipliers");
+    if (!Number.isInteger(factor) || factor < previous || factor > 0xffffffff) {
+      throw new CanonicalJsonError("invalid cascade multipliers");
+    }
+    previous = factor;
+    return factor;
+  });
+}
+
 function gridEffectsHasUntilNoWin(raw: JsonValue | undefined): boolean {
   if (!isJsonObject(raw)) return false;
   return raw["untilNoWin"] === true;
@@ -824,6 +849,7 @@ function parseComposedMathInner(arr: JsonArray): {
   readonly wager: bigint;
   readonly hasUntilNoWin: boolean;
   readonly roundCounter: RoundCounterConfig | undefined;
+  readonly cascadeMultipliers: readonly number[] | undefined;
   readonly requiredEventCapabilities: readonly EventCapability[];
 } {
   if (arr.length !== 8 && arr.length !== 9) {
@@ -856,6 +882,7 @@ function parseComposedMathInner(arr: JsonArray): {
   const baseHasGridEffects =
     baseGridEffects !== null && baseGridEffects !== undefined;
   const baseHasUntilNoWin = gridEffectsHasUntilNoWin(baseGridEffects);
+  const cascadeMultipliers = parseCascadeMultipliers(baseGridEffects);
   const baseSymbols = modeSymbols[0]!;
   let roundCounter: RoundCounterConfig | undefined;
   if (
@@ -915,6 +942,15 @@ function parseComposedMathInner(arr: JsonArray): {
     if (featHasGridEffects) {
       featureHasGridEffects = true;
     }
+    const override = sparse["gridEffects"];
+    if (
+      isJsonObject(override) &&
+      Object.hasOwn(override, "cascadeMultipliers")
+    ) {
+      throw new CanonicalJsonError(
+        "cascade multipliers belong to the base mode only",
+      );
+    }
     const featHasUntilNoWin = Object.hasOwn(sparse, "gridEffects")
       ? gridEffectsHasUntilNoWin(sparse["gridEffects"])
       : baseHasUntilNoWin;
@@ -962,6 +998,12 @@ function parseComposedMathInner(arr: JsonArray): {
     }
   }
 
+  if (wagerMode !== undefined && cascadeMultipliers !== undefined) {
+    throw new CanonicalJsonError(
+      "cascade multipliers cannot be used with an alternate wager",
+    );
+  }
+
   const isBuyBonus = wagerMode?.kind === "buy-bonus";
   const hasTopology =
     layout !== undefined ||
@@ -975,7 +1017,7 @@ function parseComposedMathInner(arr: JsonArray): {
   const capabilities: EventCapability[] = [];
   if (hasFeatures) {
     capabilities.push("feature-transitions", "scoped-variables");
-  } else if (roundCounter !== undefined) {
+  } else if (roundCounter !== undefined || cascadeMultipliers !== undefined) {
     capabilities.push("scoped-variables");
   }
   if (hasTopology) {
@@ -1006,6 +1048,7 @@ function parseComposedMathInner(arr: JsonArray): {
     wager: wagerMode?.cost ?? WAGER_UNITS,
     hasUntilNoWin,
     roundCounter,
+    cascadeMultipliers,
     requiredEventCapabilities: capabilities,
   };
 }
@@ -1065,6 +1108,7 @@ export function parseCanonicalRunMath(bytes: Uint8Array): ParsedMathSummary {
       wager: parsed.wager,
       hasUntilNoWin: parsed.hasUntilNoWin,
       roundCounter: parsed.roundCounter,
+      cascadeMultipliers: parsed.cascadeMultipliers,
       requiredEventCapabilities: parsed.requiredEventCapabilities,
       mathHash,
     };

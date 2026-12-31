@@ -1399,6 +1399,12 @@ function validateRunRound(
   const stopAtCap = manifestMaximumReturn === undefined;
   let mustCompleteHardCap = false;
   let prevKind: string | undefined;
+  // Base cascade multipliers: each winning grid sets its step, then credits
+  // every accepted candidate with that factor.
+  let winningGrids = 0;
+  let pendingStep: number | undefined;
+  let pendingCredits: { readonly id: string; readonly requested: bigint }[] =
+    [];
 
   for (let seq = 0; seq < eventsArr.length; seq += 1) {
     const evObj = asJsonObject(eventsArr[seq], `events[${seq}]`);
@@ -1445,6 +1451,24 @@ function validateRunRound(
       );
     }
 
+    if (
+      pendingStep !== undefined &&
+      !(
+        kind === "variable-set" &&
+        payload["scope"] === "spin" &&
+        payload["id"] === "cascade-multiplier"
+      )
+    ) {
+      throw new Error("a winning grid is missing its cascade multiplier step");
+    }
+    if (
+      pendingStep === undefined &&
+      pendingCredits.length > 0 &&
+      kind !== "award-applied" &&
+      !(mustCompleteHardCap && kind === "round-completed")
+    ) {
+      throw new Error("a cascade multiplier credit is missing");
+    }
     if (kind !== "award-applied" && delta !== 0n) {
       throw new Error("nonzero delta on non-award event");
     }
@@ -1530,6 +1554,7 @@ function validateRunRound(
       case "spin-started": {
         assertExactKeys(payload, ["kind"], [], "spin-started");
         spinVars = new Map();
+        winningGrids = 0;
         break;
       }
       case "drawn": {
@@ -1823,6 +1848,23 @@ function validateRunRound(
             }
           }
         }
+        const steps = math.cascadeMultipliers;
+        if (steps !== undefined && featureStack.length === 0) {
+          const accepted = candidates
+            .map((item, ci) => asJsonObject(item, `candidates[${ci}]`))
+            .filter((item) => item["disposition"] === "accepted");
+          if (accepted.length > 0) {
+            winningGrids += 1;
+            const step = steps[Math.min(winningGrids, steps.length) - 1]!;
+            pendingStep = step;
+            pendingCredits = accepted.map((item) => ({
+              id: asString(item["id"], "candidate.id"),
+              requested:
+                parseAmountU64(item["amount"], "candidate.amount") *
+                BigInt(step),
+            }));
+          }
+        }
         break;
       }
       case "variable-set": {
@@ -1873,6 +1915,19 @@ function validateRunRound(
             throw new Error("variable-set previous disagrees with scope state");
           }
         }
+        if (varId === "cascade-multiplier") {
+          if (
+            pendingStep === undefined ||
+            scope !== "spin" ||
+            nextVar.type !== "counter" ||
+            nextVar.canonicalValue !== String(pendingStep)
+          ) {
+            throw new Error(
+              "cascade multiplier step disagrees with the definition",
+            );
+          }
+          pendingStep = undefined;
+        }
         targetScope.set(varId, nextVar);
         break;
       }
@@ -1919,6 +1974,15 @@ function validateRunRound(
                 : prevTotal + requested) - prevTotal;
         if (delta !== expectedDelta) {
           throw new Error("award-applied delta disagrees with cap settlement");
+        }
+        const credit = pendingCredits.shift();
+        if (
+          credit !== undefined &&
+          (credit.id !== awardId || credit.requested !== requested)
+        ) {
+          throw new Error(
+            "cascade multiplier credit disagrees with the winning candidate",
+          );
         }
         awardIds.add(awardId);
         rawAwardTotal += requested;

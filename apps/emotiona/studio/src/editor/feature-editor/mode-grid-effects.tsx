@@ -108,6 +108,7 @@ export function PerModeGridEffectsCard({
               symbols={symbols}
               dimensions={dimensions}
               allowFeatureScope={false}
+              allowCascadeMultipliers
               onSave={(label, next) =>
                 edit(label, (current) =>
                   setModeGridEffects(current, linesMode.id, next),

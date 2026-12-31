@@ -7,6 +7,7 @@ import type { GridDimensions } from "../round-contract/composed";
 import {
   gridActions,
   gridActionsV8,
+  maxCascadeMultipliers,
   maxGridActions,
   maxGridRepeats,
   maxGridWeight,
@@ -95,6 +96,10 @@ export function normalizeGridEffectsForSave(
     repeat: config.repeat,
     limit,
     ...(untilNoWin && { untilNoWin: true }),
+    ...(config.repeat === "cascade" &&
+      config.cascadeMultipliers !== undefined && {
+        cascadeMultipliers: config.cascadeMultipliers,
+      }),
     ...(refill !== undefined && refill.length > 0 ? { refill } : {}),
     actions: config.actions,
   };
@@ -602,15 +607,118 @@ export function defaultFeatureGridEffects(
   };
 }
 
+const defaultCascadeMultipliers = [1, 2, 3, 5];
+
+function areRisingSteps(steps: readonly number[]): boolean {
+  return steps.every(
+    (step, index) =>
+      Number.isSafeInteger(step) &&
+      step >= 1 &&
+      step >= (steps[index - 1] ?? 1),
+  );
+}
+
+function CascadeMultiplierFields({
+  steps,
+  change,
+}: {
+  steps: readonly number[] | undefined;
+  change: (steps: number[] | undefined) => void;
+}) {
+  const valid = steps === undefined || areRisingSteps(steps);
+  return (
+    <fieldset>
+      <legend>Cascade multipliers</legend>
+      <label>
+        <input
+          type="checkbox"
+          checked={steps !== undefined}
+          onChange={(event) =>
+            change(
+              event.currentTarget.checked
+                ? [...defaultCascadeMultipliers]
+                : undefined,
+            )
+          }
+        />{" "}
+        Pay more with each cascade
+      </label>
+      {steps && (
+        <>
+          <div className="studio-feature-weights">
+            {steps.map((step, index) => (
+              <label key={index}>
+                Winning grid {index + 1} multiplier
+                <input
+                  type="number"
+                  min={steps[index - 1] ?? 1}
+                  step={1}
+                  value={Number.isNaN(step) ? "" : step}
+                  onChange={(event) => {
+                    const next = event.currentTarget.valueAsNumber;
+                    change(
+                      steps.map((current, at) =>
+                        at === index ? next : current,
+                      ),
+                    );
+                  }}
+                  required
+                />
+              </label>
+            ))}
+          </div>
+          <div className="studio-preview-actions">
+            <Button
+              type="button"
+              variant="secondary"
+              wrap
+              disabled={steps.length >= maxCascadeMultipliers}
+              onClick={() => change([...steps, steps.at(-1) ?? 1])}
+            >
+              Add step
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              wrap
+              disabled={steps.length <= 1}
+              onClick={() => change(steps.slice(0, -1))}
+            >
+              Remove last step
+            </Button>
+          </div>
+          {valid ? (
+            <p className="studio-feature-notice">
+              Each winning grid in a spin takes the next step and multiplies its
+              Win Rules wins, not coin awards. ×{steps.at(-1)} holds for later
+              winning grids, and the next paid spin starts again at ×{steps[0]}.
+              Free Spins and other features do not use this list.
+            </p>
+          ) : (
+            <p className="studio-feature-warning" role="alert">
+              Steps must be positive whole numbers that never decrease.
+            </p>
+          )}
+        </>
+      )}
+    </fieldset>
+  );
+}
+
 function RepeatRules({
   config,
   symbols,
+  allowCascadeMultipliers,
   save,
 }: {
   config: GridEffectsConfigV8;
   symbols: readonly LinesSymbol[];
+  allowCascadeMultipliers: boolean;
   save: (config: GridEffectsConfigV8) => void;
 }) {
+  const [cascadeMultipliers, setCascadeMultipliers] = useState(
+    config.cascadeMultipliers,
+  );
   const [repeat, setRepeat] = useState<GridEffectsConfigV8["repeat"]>(
     config.repeat,
   );
@@ -652,6 +760,10 @@ function RepeatRules({
           repeat,
           limit: nextLimit,
           ...(activeUntilNoWin && { untilNoWin: true }),
+          ...(repeat === "cascade" &&
+            cascadeMultipliers !== undefined && {
+              cascadeMultipliers,
+            }),
           ...(nextRefill !== undefined ? { refill: nextRefill } : {}),
           actions: config.actions,
         };
@@ -749,6 +861,12 @@ function RepeatRules({
             ? "Cascades continue until a losing grid, up to a 32-fall safety bound. A losing grid after fall 32 settles normally; a further win after fall 32 fails the round without crediting that win or drawing again. Requires Pay once per symbol Win Rules and excludes Hold and Lock actions."
             : "Cascades stop when no unheld winning cells remain or at the repeat limit, settling the spin cleanly."}
       </p>
+      {repeat === "cascade" && allowCascadeMultipliers && (
+        <CascadeMultiplierFields
+          steps={cascadeMultipliers}
+          change={setCascadeMultipliers}
+        />
+      )}
       {needsRefill && (
         <>
           <h3>Replacement and refill weights</h3>
@@ -773,7 +891,16 @@ function RepeatRules({
         </>
       )}
       <div className="studio-preview-actions">
-        <Button type="submit" variant="primary" wrap>
+        <Button
+          type="submit"
+          variant="primary"
+          wrap
+          disabled={
+            repeat === "cascade" &&
+            cascadeMultipliers !== undefined &&
+            !areRisingSteps(cascadeMultipliers)
+          }
+        >
           Apply repeat and weights
         </Button>
       </div>
@@ -1062,6 +1189,7 @@ export function GridEffectsConfigForm({
   symbols,
   dimensions = defaultDimensions,
   allowFeatureScope,
+  allowCascadeMultipliers = false,
   allowLock = false,
   requiredLockSymbolId,
   onRestoreDefaultLock,
@@ -1071,6 +1199,7 @@ export function GridEffectsConfigForm({
   symbols: readonly LinesSymbol[];
   dimensions?: GridDimensions;
   allowFeatureScope: boolean;
+  allowCascadeMultipliers?: boolean;
   allowLock?: boolean;
   requiredLockSymbolId?: string;
   onRestoreDefaultLock?: () => void;
@@ -1132,11 +1261,13 @@ export function GridEffectsConfigForm({
           config.repeat,
           config.limit,
           config.untilNoWin ?? false,
+          config.cascadeMultipliers,
           config.refill,
           config.actions.map((a) => a.kind),
         ])}
         config={config}
         symbols={symbols}
+        allowCascadeMultipliers={allowCascadeMultipliers}
         save={(next) => commit("Edit grid repeat and weights", next)}
       />
       <h3>Ordered grid actions</h3>
@@ -1611,6 +1742,7 @@ export function GridEffectsEditor({
               symbols={symbols}
               dimensions={draftDimensions(value)}
               allowFeatureScope={false}
+              allowCascadeMultipliers
               onSave={change}
             />
           )}

@@ -2475,3 +2475,130 @@ describe("maximumReturn event-ledger settlement guards", () => {
     }
   });
 });
+
+describe("Cascade multipliers", () => {
+  const tar = loadRunFixture("run-v8-cascade-multipliers.tar");
+
+  function winningIndex(rounds: Record<string, unknown>[]): number {
+    return rounds.findIndex((round) => round["total"] === "160000000");
+  }
+
+  function tamper(
+    change: (events: Array<Record<string, unknown>>) => void,
+  ): Uint8Array {
+    return repackWithRecomputedDigests(tar, (_manifest, parts) => {
+      const rounds = parseNdjson(parts[4]!.body);
+      const index = winningIndex(rounds);
+      expect(index).toBeGreaterThanOrEqual(0);
+      const events = rounds[index]!["events"] as Array<Record<string, unknown>>;
+      change(events);
+      events.forEach((event, sequence) => {
+        event["sequence"] = sequence;
+      });
+      parts[4]!.body = encodeNdjson(rounds);
+      const replay = parts.find((part) => part.path === "replay-evidence.json");
+      if (replay !== undefined) {
+        const evidence = JSON.parse(decodeUtf8Strict(replay.body)) as Record<
+          string,
+          unknown
+        >;
+        evidence["eventsSha256"] = sha256Hex(parts[4]!.body);
+        replay.body = encodeCanonicalJsonLine(evidence as JsonObject);
+      }
+    });
+  }
+
+  const payloadOf = (event: Record<string, unknown>) =>
+    event["payload"] as Record<string, unknown>;
+  const counters = (events: Array<Record<string, unknown>>) =>
+    events.filter((event) => payloadOf(event)["id"] === "cascade-multiplier");
+
+  it("verifies the exported list, its counter and its 160x round offline", () => {
+    const result = verifyArchive(tar);
+    expect(
+      result.ok,
+      result.ok ? "" : `${result.error.stage}: ${result.error.message}`,
+    ).toBe(true);
+    if (!result.ok || result.archive.kind !== "run-package") {
+      throw new Error("expected a verified run package");
+    }
+    expect(result.archive.math.cascadeMultipliers).toEqual([1, 2, 3, 5]);
+    expect(result.archive.math.requiredEventCapabilities).toEqual([
+      "scoped-variables",
+      "topology-win-rules",
+      "grid-transformations",
+    ]);
+    const round = result.archive.rounds.find(
+      (candidate) => candidate["total"] === "160000000",
+    );
+    const frames = projectRoundTimeline(result.archive, round!);
+    const steps = frames
+      .filter((frame) => frame.title.startsWith("Cascade multiplier"))
+      .map((frame) => frame.title);
+    expect(steps).toEqual([
+      "Cascade multiplier ×1",
+      "Cascade multiplier ×2",
+      "Cascade multiplier ×3",
+      "Cascade multiplier ×5",
+      "Cascade multiplier ×5",
+    ]);
+    expect(frames.at(-1)?.variables.spin?.get("cascade-multiplier")).toEqual({
+      type: "counter",
+      value: 5,
+    });
+  });
+
+  it.each([
+    [
+      "a different step",
+      (events: Array<Record<string, unknown>>) => {
+        payloadOf(counters(events)[1]!)["value"] = {
+          type: "counter",
+          value: 3,
+        };
+        payloadOf(counters(events)[2]!)["previous"] = {
+          type: "counter",
+          value: 3,
+        };
+      },
+    ],
+    [
+      "a missing step",
+      (events: Array<Record<string, unknown>>) => {
+        events.splice(events.indexOf(counters(events)[4]!), 1);
+      },
+    ],
+    [
+      "an extra step",
+      (events: Array<Record<string, unknown>>) => {
+        const extra = structuredClone(counters(events)[4]!);
+        extra["runningTotal"] = events.at(-2)!["runningTotal"];
+        events.splice(events.length - 1, 0, extra);
+      },
+    ],
+    [
+      "a credit without its factor",
+      (events: Array<Record<string, unknown>>) => {
+        const awards = events.filter(
+          (event) => payloadOf(event)["kind"] === "award-applied",
+        );
+        // Move the factor between two credits so the total still matches.
+        payloadOf(awards[1]!)["requested"] = "10000000";
+        awards[1]!["delta"] = "10000000";
+        payloadOf(awards[2]!)["requested"] = "40000000";
+        awards[2]!["delta"] = "40000000";
+        const from = events.indexOf(awards[1]!);
+        const to = events.indexOf(awards[2]!);
+        for (const event of events.slice(from, to)) {
+          event["runningTotal"] = String(
+            BigInt(event["runningTotal"] as string) - 10_000_000n,
+          );
+        }
+      },
+    ],
+  ])("rejects %s", (_name, change) => {
+    const failure = verifyFailure(tamper(change));
+    expect(failure.error.stage).toBe("eventLedger");
+    expect(failure.error.message).toMatch(/cascade multiplier/i);
+  });
+});

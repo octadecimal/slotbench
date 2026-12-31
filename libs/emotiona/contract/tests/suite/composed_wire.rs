@@ -1598,3 +1598,153 @@ fn pay_once_wire_validation_and_hand_checked_18_unit_example() {
     let reverted = resolve_lines(&with_child.to_string()).unwrap();
     assert_eq!(reverted.math_hash(), inherited.math_hash());
 }
+
+#[test]
+fn cascade_multipliers_stay_with_the_base_spin_and_leave_other_bytes_unchanged() {
+    let mut draft = composed_5x3_draft();
+    // Free Spins inherits the base Grid Effects instead of disabling them.
+    draft["modes"][1]
+        .as_object_mut()
+        .unwrap()
+        .remove("gridEffects");
+    let plain = resolve_lines(&draft.to_string()).unwrap();
+
+    let mut listed = draft.clone();
+    listed["modes"][0]["gridEffects"]["cascadeMultipliers"] = json!([1, 2, 3, 5]);
+    let listed = resolve_lines(&listed.to_string()).expect("base list is allowed");
+    assert_ne!(listed.math_hash(), plain.math_hash());
+
+    let canonical: Value = serde_json::from_slice(listed.canonical_math()).unwrap();
+    let inner = &canonical[1];
+    assert_eq!(inner[5][6]["cascadeMultipliers"], json!([1, 2, 3, 5]));
+    // The inheriting feature takes the settings without the list, so it has no
+    // Grid Effects override of its own.
+    assert!(inner[6][0][1].get("gridEffects").is_none());
+    let reopened = read_canonical_lines(listed.canonical_math()).unwrap();
+    assert_eq!(reopened.canonical_math(), listed.canonical_math());
+
+    // A detached feature copy that still carries the base settings elides too.
+    let mut detached = draft.clone();
+    detached["modes"][0]["gridEffects"]["cascadeMultipliers"] = json!([1, 2, 3, 5]);
+    detached["modes"][1]["gridEffects"] = draft["modes"][0]["gridEffects"].clone();
+    let detached = resolve_lines(&detached.to_string()).unwrap();
+    assert_eq!(detached.math_hash(), listed.math_hash());
+
+    // Draft-level settings are base settings too.
+    let mut shared = draft.clone();
+    let mut grid = shared["modes"][0]["gridEffects"].take();
+    shared["modes"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("gridEffects");
+    grid["cascadeMultipliers"] = json!([1, 2, 3, 5]);
+    shared["gridEffects"] = grid;
+    assert_eq!(
+        resolve_lines(&shared.to_string()).unwrap().math_hash(),
+        listed.math_hash()
+    );
+
+    // An explicit child list is rejected.
+    let mut child = draft.clone();
+    child["modes"][1]["gridEffects"] = draft["modes"][0]["gridEffects"].clone();
+    child["modes"][1]["gridEffects"]["cascadeMultipliers"] = json!([2]);
+    assert!(resolve_lines(&child.to_string()).is_err());
+
+    // The canonical reader rejects a child list and a redundant override.
+    let plain_override = {
+        let mut grid = inner[5][6].clone();
+        grid.as_object_mut().unwrap().remove("cascadeMultipliers");
+        grid
+    };
+    for grid in [inner[5][6].clone(), plain_override] {
+        let mut tampered = canonical.clone();
+        tampered[1][6][0][1]
+            .as_object_mut()
+            .unwrap()
+            .insert("gridEffects".to_owned(), grid);
+        assert!(read_canonical_lines(&serde_json::to_vec(&tampered).unwrap()).is_err());
+    }
+}
+
+/// Studio pins the same two hashes in `cascade-multipliers.test.ts`.
+#[test]
+fn cascade_multipliers_pin_shared_rust_ts_parity_vectors() {
+    let win_rules = json!({
+        "between": "sum",
+        "stack": "highest",
+        "wilds": [],
+        "multipliers": [],
+        "rules": [{
+            "id": "pay-a",
+            "kind": "ways",
+            "direction": "left-to-right",
+            "minimum": 3,
+            "priority": 10,
+            "exclusive": false,
+            "overlap": true,
+            "within": "sum",
+            "symbols": ["A"],
+            "awards": [{ "count": 3, "amount": "10000000" }]
+        }]
+    });
+    let base = json!({
+        "id": "base",
+        "symbols": ["A", "X"],
+        "strips": [["A", "X"], ["A"], ["A"]],
+        "lines": [],
+        "awards": [],
+        "winRules": win_rules,
+        "gridEffects": {
+            "repeat": "cascade",
+            "limit": 4,
+            "cascadeMultipliers": [1, 2, 3, 5],
+            "refill": [["A", 1]],
+            "actions": []
+        }
+    });
+    let mut draft = json!({
+        "version": 1,
+        "evaluatorVersion": COMPOSED_VERSION,
+        "streamVersion": 1,
+        "id": "cascade-multiplier-vector",
+        "modeId": "base",
+        "dimensions": { "reels": 3, "rows": 1 },
+        "modes": [base]
+    });
+    assert_eq!(
+        resolve_lines(&draft.to_string()).unwrap().math_hash(),
+        "b949298563533f60b04bb32c9f960bb6fbacd88afdc23659cd5e0865f364261d"
+    );
+
+    draft["modes"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({ "id": "free", "parent": "base" }));
+    draft["features"] = json!([{
+        "modeId": "free",
+        "priority": 1,
+        "trigger": {
+            "symbolId": "A",
+            "from": ["base"],
+            "entryThreshold": 3,
+            "timing": "initial"
+        },
+        "behavior": {
+            "kind": "additive",
+            "initialSpins": 2,
+            "retriggerThreshold": 3,
+            "retriggerSpins": 1,
+            "multiplier": {
+                "initial": 1,
+                "increment": 0,
+                "stepOn": "spin",
+                "resetPerSpin": false,
+                "multiplyCoins": false
+            }
+        }
+    }]);
+    assert_eq!(
+        resolve_lines(&draft.to_string()).unwrap().math_hash(),
+        "202da2c20815db4548d1e399b407416d911bb2bd09a4fecedc13952f786d1120"
+    );
+}

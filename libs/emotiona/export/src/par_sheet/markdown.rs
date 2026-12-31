@@ -17,6 +17,7 @@ use super::{
         retention_policy_label, rule_kind_label, scope_code, scope_label, selection_label,
         stack_label, symbol_role_label, trigger_timing_label, with_base_unit, within_label,
     },
+    modes::cascade_multiplier_steps,
 };
 
 use crate::visual_kit::ParSheetVisuals;
@@ -1537,6 +1538,13 @@ fn write_single_mode(mode: &ModeSpec, writer: &mut impl Write) -> io::Result<()>
             "#### Grid Effects\n\n**Repeat:** {} · **Limit:** {} · **Refill Total Weight:** {}\n",
             repeat_text, ge.limit, ge.refill_total_weight
         )?;
+        if !ge.cascade_multipliers.is_empty() {
+            writeln!(
+                writer,
+                "**Cascade multipliers:** {} for each winning grid in turn. The last holds, and the next spin starts again.\n",
+                cascade_multiplier_steps(&ge.cascade_multipliers)
+            )?;
+        }
         if let Some(rc) = &ge.round_counter {
             writeln!(
                 writer,

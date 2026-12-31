@@ -295,6 +295,33 @@
       ]
     },
     {
+      "id": "run-v8-cascade-multipliers",
+      "path": "libs/emotiona/export/tests/fixtures/run-v8-cascade-multipliers.tar",
+      "version": 8,
+      "kind": "verified",
+      "mathHash": "b949298563533f60b04bb32c9f960bb6fbacd88afdc23659cd5e0865f364261d",
+      "planHash": "0c0350f5bf038ca6e0baecde53d84169c7fc84424d9762254888894410e65124",
+      "runHash": "8c3b1016af64e93d7a6a1d2898a897a7e4b41e35382787940da2b9c0bdb3ce04",
+      "distributionHash": null,
+      "checkpointSha256": "bb2961a3ac8837632b2b246a5737eefd158a825659361069427a5e5d54de34dc",
+      "wager": "1000000",
+      "hitRate": {
+        "numerator": "1",
+        "denominator": "2"
+      },
+      "rtp": {
+        "numerator": "80",
+        "denominator": "1"
+      },
+      "roundCount": 2,
+      "eventCount": 46,
+      "requiredEventCapabilities": [
+        "scoped-variables",
+        "topology-win-rules",
+        "grid-transformations"
+      ]
+    },
+    {
       "id": "run-v9-visual-kit",
       "path": "libs/emotiona/export/tests/fixtures/run-v9-visual-kit.tar",
       "version": 9,

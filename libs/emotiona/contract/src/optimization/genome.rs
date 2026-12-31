@@ -910,7 +910,7 @@ impl<'a> InnerPatcher<'a> {
                 let init_awards = mode.awards == comp.base.awards;
                 let init_lines = mode.lines == comp.base.lines;
                 let init_win_rules = mode.win_rules == comp.base.win_rules;
-                let init_grid_effects = mode.grid_effects == comp.base.grid_effects;
+                let init_grid_effects = mode.grid_effects == comp.feature_base_grid_effects();
                 let is_first_additive =
                     first_additive_mode_id.as_deref() == Some(mode.mode_id.as_str());
                 let explicit_source = explicit.and_then(|f| f.source);
@@ -1087,6 +1087,10 @@ impl<'a> InnerPatcher<'a> {
             if let Some(updated_rules) = patch.win_rules {
                 base.win_rules = updated_rules.clone();
             } else if patch.awards.is_some() {
+                let largest_multiplier = base
+                    .grid_effects
+                    .as_ref()
+                    .map_or(1, grid_effects::Config::largest_cascade_multiplier);
                 base.win_rules
                     .normalize_for_v8(
                         &base.symbols,
@@ -1094,7 +1098,7 @@ impl<'a> InnerPatcher<'a> {
                         &base.awards,
                         comp.dimensions,
                         comp.layout.as_ref(),
-                        1,
+                        largest_multiplier,
                     )
                     .map_err(|_| Rejection::InvalidSnapshot)?;
             }
@@ -1149,7 +1153,10 @@ impl<'a> InnerPatcher<'a> {
                 if let Some(updated_grid) = mode_patch.and_then(|p| p.grid_effects.as_ref()) {
                     feat_mode.grid_effects = Some(updated_grid.clone());
                 } else if inh.grid_effects && patch.grid_effects.is_some() {
-                    feat_mode.grid_effects = base.grid_effects.clone();
+                    feat_mode.grid_effects = base
+                        .grid_effects
+                        .as_ref()
+                        .map(grid_effects::Config::without_cascade_multipliers);
                 }
             }
 

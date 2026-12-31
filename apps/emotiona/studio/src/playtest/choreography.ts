@@ -292,6 +292,8 @@ interface ExtractedWins {
   readonly winLines: readonly CabinetPayline[];
   readonly chips: readonly OutcomeChip[];
   readonly totalAward: bigint;
+  /** The cascade multiplier step that paid these wins, when one is set. */
+  readonly cascadeMultiplier?: number;
 }
 
 function extractWinsFromEvents(
@@ -314,6 +316,22 @@ function extractWinsFromEvents(
       const key =
         "id" in event.payload ? event.payload.id : event.payload.lineId;
       creditedById.set(key, event.delta);
+    }
+  }
+
+  let cascadeMultiplier: number | undefined;
+  for (const { payload } of events) {
+    if (
+      payload.kind === "variable-set" &&
+      payload.scope === "spin" &&
+      payload.id === "cascade-multiplier" &&
+      payload.value.type === "counter"
+    ) {
+      cascadeMultiplier = payload.value.value;
+      chips.push({
+        text: `Cascade multiplier ×${cascadeMultiplier}`,
+        tone: "muted",
+      });
     }
   }
 
@@ -403,7 +421,13 @@ function extractWinsFromEvents(
     }
   }
 
-  return { winCells, winLines, chips, totalAward };
+  return {
+    ...(cascadeMultiplier !== undefined && { cascadeMultiplier }),
+    winCells,
+    winLines,
+    chips,
+    totalAward,
+  };
 }
 
 function operationLabel(operation: string, stepIndex: number): string {

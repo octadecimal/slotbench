@@ -293,10 +293,15 @@ export function requiredEventCapabilitiesForDefinition(
       "roundCounter" in baseGridEffects &&
       (baseGridEffects as Record<string, unknown>).roundCounter !== undefined &&
       (baseGridEffects as Record<string, unknown>).roundCounter !== null;
+    const hasCascadeMultipliers =
+      !isBuyBonus &&
+      typeof baseGridEffects === "object" &&
+      baseGridEffects !== null &&
+      "cascadeMultipliers" in baseGridEffects;
     const capabilities: string[] = [];
     if (hasFeatures) {
       capabilities.push("feature-transitions", "scoped-variables");
-    } else if (hasRoundCounter) {
+    } else if (hasRoundCounter || hasCascadeMultipliers) {
       capabilities.push("scoped-variables");
     }
     if (hasTopology) {
