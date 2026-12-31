@@ -308,6 +308,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
   // Validate required engine fields at creation time.
   model.read("settled.winMultiple");
   model.read("settled.celebrates");
+  model.read("settled.aboveBet");
 
   const celebrates = () => model.read("settled.celebrates") === true;
 
@@ -352,27 +353,41 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     return smallBoxFactor;
   };
 
-  const acceptedLinesInRound = (): number => {
+  /** The wins of the evaluation that is being shown: each with the cells it marks. */
+  const acceptedLines = (): readonly (readonly Position[])[] => {
     const events = model.read("round.events");
-    if (!Array.isArray(events)) return 1;
+    if (!Array.isArray(events)) return [];
     const cursor = Number(model.read("round.cursor") ?? 0);
     for (let i = Math.max(0, cursor); i < events.length; i++) {
       const entry = events[i] as
         | {
             payload?: {
               kind?: string;
-              candidates?: { disposition?: string }[];
+              candidates?: { disposition?: string; positions?: Position[] }[];
             };
           }
         | undefined;
       if (entry?.payload?.kind === "win-rules-evaluated") {
-        const count = (entry.payload.candidates ?? []).filter(
-          (c) => c.disposition === "accepted",
-        ).length;
-        return Math.max(1, count);
+        return (entry.payload.candidates ?? [])
+          .filter((c) => c.disposition === "accepted")
+          .map((c) => c.positions ?? []);
       }
     }
-    return 1;
+    return [];
+  };
+
+  /**
+   * How strong the boxes of earlier lines stay. With three lines or more over shared cells, a
+   * box that was dimmed would light up again, so a win that may celebrate nothing dims none.
+   */
+  const earlierOpacity = (): number => {
+    if (celebrates() || model.read("settled.aboveBet") === true) {
+      return dimOpacity;
+    }
+    const lines = acceptedLines();
+    const cellsNamed = lines.flat().map(([reel, row]) => cellKey(reel, row));
+    const share = new Set(cellsNamed).size < cellsNamed.length;
+    return lines.length >= 3 && share ? 1 : dimOpacity;
   };
 
   const currentSheetOpacity = (
@@ -738,8 +753,9 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
       if (animate) shiftPause(now);
       const freezeAt = animate ? now : (pausedAt ?? now);
       if (!animate) pausedAt = freezeAt;
-      if (immediate) snapCellTargets(dimOpacity);
-      else setCellTargets([], 0, dimOpacity, now);
+      const others = earlierOpacity();
+      if (immediate) snapCellTargets(others);
+      else setCellTargets([], 0, others, now);
       const drawAt = animate ? now : freezeAt;
       const drawNow = () => {
         const at = animate ? timer.now() : freezeAt;
@@ -813,7 +829,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
       setCellTargets(
         positions,
         1,
-        dimOpacity,
+        earlierOpacity(),
         start,
         Math.min(cellFadeMs, duration * fadeShare),
         cellFadeMs,
@@ -1057,7 +1073,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
                 !previousKept.some(([r, c]) => r === reel && c === row),
             );
           addKept(list, now);
-          const lineCount = acceptedLinesInRound();
+          const lineCount = Math.max(1, acceptedLines().length);
           const duration = Math.min(time, maxTime / lineCount);
           sheetOpening =
             effectiveStyle() === "boxes" && hasNewCell && duration > 0
@@ -1075,7 +1091,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
               celebrates() ? undefined : quietMarkIndex,
             );
           } else {
-            snapCellTargets(dimOpacity);
+            snapCellTargets(earlierOpacity());
             drawFrom(kept, currentSheetOpacity(timer.now()), timer.now());
           }
         },

@@ -587,7 +587,7 @@ Turning in the middle of a round is there since [Slice 5a of the format plan](sh
 - **Status:** authorized on Dec 31, 2026
 - **Merge:** on green
 - **Depends on:** Slice 9
-- **Touches:** `libs/mechanaria/engine/**`, `libs/mechanaria/modules/round-store/**`, `libs/mechanaria/modules/round-picker/**`, `libs/mechanaria/groups/**`, `libs/mechanaria/studio/**`, `libs/mechanaria/tools/**`, `libs/mechanaria/games/**`, `libs/emotiona/export/tests/**`, `apps/mechanaria/**`, `pnpm-lock.yaml`
+- **Touches:** `libs/mechanaria/engine/**`, `libs/mechanaria/modules/round-store/**`, `libs/mechanaria/modules/round-picker/**`, `libs/mechanaria/modules/win-highlight/**`, `libs/mechanaria/groups/**`, `libs/mechanaria/studio/**`, `libs/mechanaria/tools/**`, `libs/mechanaria/games/**`, `libs/emotiona/export/tests/**`, `apps/mechanaria/**`, `pnpm-lock.yaml`
 
 **Outcome** Mechanaria plays a round in which a symbol opens its whole reel before the lines are counted, as Emotiona already records it ([reels that open](#reels-that-open)). **Changes for members** None.
 

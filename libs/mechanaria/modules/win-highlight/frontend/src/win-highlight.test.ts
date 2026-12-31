@@ -420,6 +420,80 @@ describe("win sizes, dark sheet, and soft leaving", () => {
     }
   });
 
+  it("keeps every box steady in a replay of a quiet win of three lines over shared cells", () => {
+    const { model, running, outlines } = open();
+    const lines: [number, number][][] = [
+      [
+        [0, 0],
+        [1, 0],
+      ],
+      [[0, 0]],
+      [
+        [1, 0],
+        [2, 0],
+      ],
+    ];
+    model.write("settled.celebrates", false);
+    model.write("round.events", [
+      {
+        payload: {
+          kind: "win-rules-evaluated",
+          candidates: lines.map((positions) => ({
+            disposition: "accepted",
+            positions,
+          })),
+        },
+      },
+    ]);
+    for (const positions of lines.slice(0, 2)) {
+      running.replay!.apply("mark", { positions });
+    }
+    expect(outlines().map((s) => s.opacity ?? 1)).toEqual([1, 1]);
+    // As a jump or a reload leaves it.
+    running.snap();
+    expect(outlines().map((s) => s.opacity ?? 1)).toEqual([1, 1]);
+  });
+
+  it("dims in a falling round only from when its total is above the bet", async () => {
+    const lines: [number, number][][] = [
+      [
+        [0, 0],
+        [1, 0],
+      ],
+      [[0, 0]],
+      [
+        [1, 0],
+        [2, 0],
+      ],
+    ];
+    for (const aboveBet of [false, true]) {
+      const { model, mark, outlines, clock } = open({ time: 200 });
+      // A falling round is not celebrated before its end, though it may be above its bet.
+      model.write("settled.celebrates", false);
+      model.write("settled.aboveBet", aboveBet);
+      model.write("round.events", [
+        {
+          payload: {
+            kind: "win-rules-evaluated",
+            candidates: lines.map((positions) => ({
+              disposition: "accepted",
+              positions,
+            })),
+          },
+        },
+      ]);
+      void mark(...lines[0]!);
+      clock.advance(200);
+      await settle();
+      void mark(...lines[1]!);
+      clock.advance(200);
+      await settle();
+      expect(outlines().map((s) => s.opacity ?? 1)).toEqual(
+        aboveBet ? [1, 0.55] : [1, 1],
+      );
+    }
+  });
+
   it("keeps prior boxes dimmer while the active line is brighter", async () => {
     const { mark, outlines, clock } = open({ time: 200 });
     void mark([0, 0], [1, 0]);
