@@ -1175,9 +1175,21 @@ function measureMomentLayers(args: {
             for (const c of activeOnRig) {
               const clip = motion.clips.find((m) => m.name === c.clipName);
               if (clip?.kind !== "movement") continue;
+              let sampleElapsed = c.elapsed;
+              if (sampleElapsed !== undefined && clip.loop) {
+                const loopEnd = Math.min(
+                  clip.loop.end,
+                  clip.length + clip.hold,
+                );
+                if (sampleElapsed >= loopEnd && loopEnd > clip.loop.start) {
+                  sampleElapsed =
+                    clip.loop.start +
+                    ((sampleElapsed - loopEnd) % (loopEnd - clip.loop.start));
+                }
+              }
               const u =
-                c.elapsed !== undefined && clip.length > 0
-                  ? Math.max(0, Math.min(1, c.elapsed / clip.length))
+                sampleElapsed !== undefined && clip.length > 0
+                  ? Math.max(0, Math.min(1, sampleElapsed / clip.length))
                   : undefined;
               for (const track of clip.bones) {
                 if (u !== undefined && track.keys.length > 0) {

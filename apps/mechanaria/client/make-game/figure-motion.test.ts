@@ -107,7 +107,11 @@ describe("figure motion", () => {
     expect(f.airScaleY).toBe(1.09);
 
     const medium = clips.find((c) => c.name === "win-medium")!;
-    expect(medium.length).toBe(winRules.lengths.medium);
+    expect(medium.length).toBe(f.mediumJumpMs + 800);
+    expect(medium.loop).toEqual({
+      start: f.mediumJumpMs,
+      end: f.mediumJumpMs + 800,
+    });
 
     // Push-off scale at windUpEnd.
     const pushOffMs = f.mediumJumpMs * f.windUpShare;
@@ -155,7 +159,7 @@ describe("figure motion", () => {
       ascentDeltas.filter((d) => d.u >= 0.25 && d.u < 0.45).length;
     expect(earlyAvg).toBeGreaterThan(lateAvg * 1.5);
 
-    // Medium jump sways after 860 ms until 2200 ms.
+    // Medium jump sways after 860 ms and keeps swaying across longer wins (e.g. 2-line / special wins past 2200 ms).
     let maxTilt = 0;
     for (let t = f.mediumJumpMs + 50; t < winRules.lengths.medium; t += 50) {
       const m = momentAt(motion, medium, t)!;
@@ -164,6 +168,43 @@ describe("figure motion", () => {
       maxTilt = Math.max(maxTilt, Math.abs(topRight[1] - topLeft[1]));
     }
     expect(maxTilt).toBeGreaterThan(1);
+
+    const big = clips.find((c) => c.name === "win-big")!;
+    const wayBack = clips.find((c) => c.name === "way-back")!;
+    for (const [name, clip] of [
+      ["win-medium", medium],
+      ["win-big", big],
+    ] as const) {
+      let lateTilt = 0;
+      let lateTiltTime = 0;
+      for (let t = 2800; t <= 4000; t += 50) {
+        const m = momentAt(motion, clip, t)!;
+        expect(m.parts[0]!.picture, `${name} keeps cheer at ${t}ms`).toBe(
+          "cheer",
+        );
+        const tilt = Math.abs(
+          m.parts[0]!.points[1]![1] - m.parts[0]!.points[0]![1],
+        );
+        if (tilt > lateTilt) {
+          lateTilt = tilt;
+          lateTiltTime = t;
+        }
+      }
+      expect(
+        lateTilt,
+        `${name} keeps swaying past 2800 ms (longer two-line / special wins)`,
+      ).toBeGreaterThan(1);
+
+      // Stopping mid-sway and starting way-back starts from the exact current pose (zero jump).
+      const beforeWayBack = momentAt(motion, clip, lateTiltTime)!;
+      const atWayBackStart = momentAt(motion, wayBack, 0, {
+        earlier: [{ clip, start: -lateTiltTime, stop: 0 }],
+      })!;
+      expect(
+        atWayBackStart.parts[0]!.points,
+        `${name} -> way-back starts from mid-sway pose without jumping`,
+      ).toEqual(beforeWayBack.parts[0]!.points);
+    }
   });
 
   it("reads the real made-folder joint and keeps feet within 1 px in both layouts at 16 and 50 ms", async () => {

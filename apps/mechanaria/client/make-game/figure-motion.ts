@@ -115,8 +115,9 @@ export function buildFigureClips(
 ): Movement[] {
   const f = winRules.figure;
   const target = { kind: "element" as const, id: elementId };
+  const swayCycleMs = 800;
   const mediumJumpPx = Math.min(f.mediumJumpHeight * figureHeight, maxJumpPx);
-  const mediumTotalMs = winRules.lengths.medium;
+  const mediumTotalMs = f.mediumJumpMs + swayCycleMs;
   const mediumKeys: { readonly at: number; readonly pose: Pose }[] = [
     { at: 0, pose: restPose },
     ...jumpKeyframes(0, f.mediumJumpMs, mediumTotalMs, mediumJumpPx),
@@ -124,8 +125,8 @@ export function buildFigureClips(
   appendSwayKeyframes(mediumKeys, f.mediumJumpMs, mediumTotalMs);
 
   const bigBasePx = Math.min(f.bigJumpHeight * figureHeight, maxJumpPx);
-  const bigTotalMs = winRules.lengths.big;
   const bigJumpsEndMs = f.bigJumpShares.length * f.bigJumpMs;
+  const bigTotalMs = bigJumpsEndMs + swayCycleMs;
 
   const bigKeys: { readonly at: number; readonly pose: Pose }[] = [
     { at: 0, pose: restPose },
@@ -209,8 +210,9 @@ export function buildFigureClips(
       target,
       length: mediumTotalMs,
       strength: 1,
-      hold: 10_000,
+      hold: 0,
       easing: "even",
+      loop: { start: f.mediumJumpMs, end: mediumTotalMs },
       ...(hasCheer && {
         keepPictures: true,
         pictures: [
@@ -235,8 +237,9 @@ export function buildFigureClips(
       target,
       length: bigTotalMs,
       strength: 1,
-      hold: 10_000,
+      hold: 0,
       easing: "even",
+      loop: { start: bigJumpsEndMs, end: bigTotalMs },
       ...(hasCheer && {
         keepPictures: true,
         pictures: [
