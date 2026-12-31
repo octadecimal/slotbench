@@ -235,3 +235,135 @@ it("plays no clip on the cells of an open reel, and ends at once", async () => {
 it("is described with its new trigger", () => {
   expect(Object.keys(descriptor.triggers)).toContain("open");
 });
+
+describe("the climb", () => {
+  const opened = async (at: number) => {
+    const it = game();
+    const done = it.open([full, landed[1]!, landed[2]!]);
+    await it.advance(at);
+    return { ...it, done };
+  };
+
+  it("starts below the reel and slows down at its end", async () => {
+    const rises: number[] = [];
+    const { tall, advance } = await opened(0);
+    // The stand-in draws a picture every 16 ms.
+    for (let at = 0; at < 480; at += 96) {
+      rises.push(tall(0)!.rise);
+      await advance(96);
+    }
+    await advance(32);
+    rises.push(tall(0)!.rise);
+    expect(rises[0]).toBe(0);
+    expect(rises.at(-1)).toBe(1);
+    const steps = rises.slice(1).map((rise, i) => rise - rises[i]!);
+    expect(steps.every((step) => step > 0)).toBe(true);
+    expect(steps.at(-1)!).toBeLessThan(steps[2]!);
+  });
+
+  it("fades each old symbol as its upper edge reaches it, within 120 ms", async () => {
+    const { seen, advance } = await opened(0);
+    expect([seen(0, 0), seen(0, 1), seen(0, 2)]).toEqual([1, 1, 1]);
+    await advance(64);
+    // The lowest is reached at once, and the others not yet.
+    expect(seen(0, 2)).toBeCloseTo(1 - 64 / 120);
+    expect([seen(0, 0), seen(0, 1)]).toEqual([1, 1]);
+    await advance(64);
+    expect(seen(0, 2)).toBe(0);
+    await advance(384);
+    for (const row of [-1, 0, 1, 2, 3]) expect(seen(0, row)).toBe(0);
+  });
+
+  it("says that it is over only when the picture stands", async () => {
+    const { events, advance } = await opened(496);
+    expect(events).toEqual([]);
+    await advance(16);
+    expect(events).toEqual(["opened"]);
+  });
+
+  it("brings the picture beneath in as the other climbs, without moving it", async () => {
+    const { tall } = await opened(250);
+    expect(tall(0)!.beneath).toBeCloseTo(tall(0)!.rise);
+  });
+
+  it("only fades in, in 120 ms, with less movement", async () => {
+    const it = game();
+    it.stage.setReducedMotion(true);
+    const done = it.open([full, full, full]);
+    await it.advance(64);
+    const share = 64 / 120;
+    expect(it.tall(2)).toEqual({
+      rise: 1,
+      opacity: share,
+      beneath: share,
+      rolled: 0,
+    });
+    expect(it.seen(2, 0)).toBeCloseTo(1 - share);
+    await it.advance(64);
+    await done;
+    expect(it.tall(2)).toEqual(standing);
+    expect(it.seen(2, 0)).toBe(0);
+  });
+});
+
+describe("a jump", () => {
+  /** What the engine does: rewind, replay the steps up to there, then snap. */
+  const jump = (
+    it: ReturnType<typeof game>,
+    restore: () => void,
+    toOpening: boolean,
+  ) => {
+    restore();
+    if (toOpening) {
+      it.running.replay!.apply("open", {
+        before: landed,
+        after: [full, full, full],
+      });
+    }
+    it.running.snap();
+  };
+
+  it("to the landing shows no picture, also on a reel that landed full", async () => {
+    const it = game();
+    const restore = it.running.replay!.remember();
+    const done = it.open();
+    await it.advance(200);
+    jump(it, restore, false);
+    void done;
+    expect([0, 1, 2].map(it.tall)).toEqual([undefined, undefined, undefined]);
+    expect(it.seen(0, 0)).toBe(1);
+    await it.advance(1_000);
+    expect(it.tall(0)).toBeUndefined();
+  });
+
+  it.each(["before it begins", "half way", "once it stands"])(
+    "to the opening or later shows it standing, %s",
+    async (when) => {
+      const it = game();
+      const restore = it.running.replay!.remember();
+      if (when !== "before it begins") {
+        void it.open();
+        await it.advance(when === "half way" ? 250 : 600);
+      }
+      jump(it, restore, true);
+      for (const column of [0, 1, 2]) {
+        expect(it.tall(column)).toEqual(standing);
+        expect(it.seen(column, 1)).toBe(0);
+      }
+      expect(it.events.filter((event) => event !== "opened")).toEqual([]);
+    },
+  );
+
+  it("in the start of the next spin brings it back to its place", async () => {
+    const it = game();
+    const done = it.open();
+    await it.advance(600);
+    await done;
+    const restore = it.running.replay!.remember();
+    it.reel(0).roll(50, { distance: 1.5 });
+    it.reel(0).roll(0);
+    jump(it, restore, false);
+    expect(it.tall(0)).toEqual(standing);
+    expect(it.seen(0, 1)).toBe(0);
+  });
+});
