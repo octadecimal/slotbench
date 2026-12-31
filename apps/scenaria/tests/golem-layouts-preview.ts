@@ -10,7 +10,7 @@ import sharp from 'sharp';
 import { preview } from 'vite';
 import { createApi } from '../api/http.ts';
 import { artworkStore } from '../../../libs/scenaria/artwork/index.ts';
-import { BuiltScene, type ApprovedBreakdown, type VariantRef } from '../../../libs/scenaria/contracts/index.ts';
+import { BuiltScene, type ApprovedBreakdown, type Element, type Placement, type VariantRef } from '../../../libs/scenaria/contracts/index.ts';
 import { appMigrations } from '../../../libs/scenaria/migrations/index.ts';
 import { appendEvent, openDatabase } from '../../../libs/scenaria/persistence/src/index.ts';
 import { createProject, insertAccount, projectMigrations } from '../../../libs/scenaria/projects/index.ts';
@@ -95,14 +95,14 @@ const drumSvg = `
     <polygon points="-42,-310 42,-310 0,-248" fill="#d8893b"/>
   </g>`;
 
+// Frame has a transparent inner aperture (1040x660) so runtime 5x3 reels show through.
 const frameSvg = `
   <g transform="translate(600 400)">
-    <rect x="-600" y="-400" width="1200" height="800" rx="26" fill="#4a4751"/>
-    <rect x="-586" y="-386" width="1172" height="772" rx="20" fill="#696672"/>
-    <rect x="-540" y="-350" width="1080" height="700" rx="12" fill="#18161d"/>
+    <path fill-rule="evenodd" fill="#4a4751" d="M-574-400H574A26 26 0 0 1 600-374V374A26 26 0 0 1 574 400H-574A26 26 0 0 1-600 374V-374A26 26 0 0 1-574-400ZM-520-330V330H520V-330Z"/>
+    <path fill-rule="evenodd" fill="#696672" d="M-566-386H566A20 20 0 0 1 586-366V366A20 20 0 0 1 566 386H-566A20 20 0 0 1-586 366V-366A20 20 0 0 1-566-386ZM-520-330V330H520V-330Z"/>
   </g>`;
 
-const place = (x: number, y: number, scale = 1) => ({
+const place = (x: number, y: number, scale = 1): Placement => ({
   position: { x, y },
   scaleX: scale,
   scaleY: scale,
@@ -116,6 +116,7 @@ async function seedGolemProject(name: string, options: { includePortrait: boolea
     requestId: 'golem-' + randomBytes(6).toString('hex'), name,
   }).project);
 
+  const isTrial = !!options.trialDir;
   let bgBytes = await svgPng(LAYOUT_STANDARD.painting, LAYOUT_STANDARD.painting, canyonSvg);
   let bgW: number = LAYOUT_STANDARD.painting;
   let bgH: number = LAYOUT_STANDARD.painting;
@@ -125,7 +126,6 @@ async function seedGolemProject(name: string, options: { includePortrait: boolea
   let frameBytes = await svgPng(1200, 800, frameSvg);
   let frameW = 1200;
   let frameH = 800;
-  const drumBytes = await svgPng(928, 312, drumSvg);
 
   if (options.trialDir) {
     const loadTrial = async (file: string) => {
@@ -150,16 +150,20 @@ async function seedGolemProject(name: string, options: { includePortrait: boolea
 
   const bgVar = makeVariant('bg-1', 'bg', bgW, bgH, { x: bgW / 2, y: bgH / 2 });
   const golemVar = makeVariant('golem-1', 'golem', golemW, golemH, { x: golemW / 2, y: golemH });
-  const drumVar = makeVariant('drum-1', 'drum', 928, 312, { x: 464, y: 312 });
   const frameVar = makeVariant('frame-1', 'frame', frameW, frameH, { x: frameW / 2, y: frameH / 2 });
 
-  const variants = [bgVar, golemVar, drumVar, frameVar];
+  const variants: VariantRef[] = [bgVar, golemVar, frameVar];
   const bytesByVariant: Record<string, Buffer> = {
     'bg-1': bgBytes,
     'golem-1': golemBytes,
-    'drum-1': drumBytes,
     'frame-1': frameBytes,
   };
+
+  if (!isTrial) {
+    const drumVar = makeVariant('drum-1', 'drum', 928, 312, { x: 464, y: 312 });
+    variants.push(drumVar);
+    bytesByVariant['drum-1'] = await svgPng(928, 312, drumSvg);
+  }
 
   for (const variant of variants) {
     await store.publish(projectId, {
@@ -176,14 +180,64 @@ async function seedGolemProject(name: string, options: { includePortrait: boolea
 
   const landView = LAYOUT_STANDARD.landscape.view;
   const portView = LAYOUT_STANDARD.portrait.view;
-  // Shift reels + drum + golem left to clear the 570 right reserve, and hit >=60% landscape height & >=92% portrait width.
-  const landBoardX = Math.round((landView.width - LAYOUT_STANDARD.landscape.rightReserve) * 0.56);
   const bgScaleLand = bgW >= landView.width ? 1 : landView.width / bgW;
   const bgScalePort = bgH >= portView.height ? 1 : portView.height / bgH;
-  const frameScaleLand = frameW > 1200 ? 1100 / frameW : 1;
-  const frameScalePort = frameW > 1200 ? 1100 / frameW : 1;
-  const golemScaleLand = golemH > 700 ? 520 / golemH : 1;
-  const golemScalePort = golemH > 700 ? 500 / golemH : 0.9;
+
+  // Trial board.png (1303x1207) already has the painted drum at top and 5x3 aperture at (138, 495, 1027, 630).
+  const aperture = isTrial
+    ? { width: 1027, height: 630, offsetX: -513.5 + 138, offsetY: -108.5 }
+    : { width: 1040, height: 660, offsetX: 0, offsetY: 0 };
+  const landBoardX = isTrial ? 1160 : 1090;
+  const landBoardY = isTrial ? 675 : 830;
+  const boardScaleLand = isTrial ? 1 : 1.23;
+  const boardScalePort = isTrial ? 1 : 1.11;
+  const openingX = Math.round(landBoardX + (isTrial ? 138 - frameW / 2 : -aperture.width / 2));
+  const openingY = Math.round(landBoardY + (isTrial ? 495 - frameH / 2 : -aperture.height / 2));
+  const reelsLocalX = -landBoardX;
+  const reelsLocalY = -landBoardY;
+
+  const roots = isTrial
+    ? ['golem', 'board', 'background']
+    : ['golem', 'drum', 'board', 'background'];
+
+  const elements: Element[] = [
+    { id: 'background', name: 'Background', kind: 'background', assetId: 'bg', variantId: 'bg-1' },
+    { id: 'board', name: 'Board', kind: 'group', children: isTrial ? ['reels', 'frame'] : ['frame', 'reels'] },
+    { id: 'frame', name: 'Frame', kind: 'frame', assetId: 'frame', variantId: 'frame-1' },
+    { id: 'reels', name: 'Runtime reels', kind: 'reels' },
+    ...(!isTrial ? ([
+      { id: 'drum', name: 'Stone drum', kind: 'prop', assetId: 'drum', variantId: 'drum-1', children: ['drum-art'] },
+      { id: 'drum-art', name: 'Drum art', kind: 'artwork' },
+    ] satisfies Element[]) : []),
+    { id: 'golem', name: 'Stone golem', kind: 'prop', assetId: 'golem', variantId: 'golem-1', children: ['golem-art'] },
+    { id: 'golem-art', name: 'Golem art', kind: 'artwork' },
+  ];
+
+  const landPlacements: Record<string, Placement> = {
+    background: place(landView.width / 2, landView.height / 2, bgScaleLand),
+    board: place(landBoardX, landBoardY, boardScaleLand),
+    frame: place(0, 0, 1),
+    reels: place(reelsLocalX, reelsLocalY, 1),
+    ...(!isTrial && {
+      drum: place(landBoardX, 338, 0.95),
+      'drum-art': place(0, 0, 1),
+    }),
+    golem: isTrial ? place(250, 1280, 0.42) : place(175, 1280, 0.72),
+    'golem-art': place(0, 0, 1),
+  };
+
+  const portPlacements: Record<string, Placement> = {
+    background: place(portView.width / 2, portView.height / 2, bgScalePort),
+    board: isTrial ? place(portView.width / 2, 880, boardScalePort) : place(portView.width / 2, 1010, boardScalePort),
+    frame: place(0, 0, 1),
+    reels: place(reelsLocalX, reelsLocalY, 1),
+    ...(!isTrial && {
+      drum: place(portView.width / 2, 566, 1),
+      'drum-art': place(0, 0, 1),
+    }),
+    golem: isTrial ? place(portView.width / 2, 1940, 0.32) : place(portView.width / 2, 1940, 0.78),
+    'golem-art': place(0, 0, 1),
+  };
 
   const scene = BuiltScene.parse({
     projectId,
@@ -191,55 +245,25 @@ async function seedGolemProject(name: string, options: { includePortrait: boolea
     state: 'built',
     schemaVersion: 1,
     revisionId: 'rev-' + randomBytes(4).toString('hex'),
-    hierarchy: {
-      roots: ['golem', 'drum', 'board', 'background'],
-      elements: [
-        { id: 'background', name: 'Background', kind: 'background', assetId: 'bg', variantId: 'bg-1' },
-        { id: 'board', name: 'Board', kind: 'group', children: ['frame', 'reels'] },
-        { id: 'frame', name: 'Frame', kind: 'frame', assetId: 'frame', variantId: 'frame-1' },
-        { id: 'reels', name: 'Runtime reels', kind: 'reels' },
-        { id: 'drum', name: 'Stone drum', kind: 'prop', assetId: 'drum', variantId: 'drum-1', children: ['drum-art'] },
-        { id: 'drum-art', name: 'Drum art', kind: 'artwork' },
-        { id: 'golem', name: 'Stone golem', kind: 'prop', assetId: 'golem', variantId: 'golem-1', children: ['golem-art'] },
-        { id: 'golem-art', name: 'Golem art', kind: 'artwork' },
-      ],
-    },
+    hierarchy: { roots, elements },
     layouts: {
       landscape: {
         size: { ...landView },
         safeArea: { x: 0, y: 0, ...landView },
-        placements: {
-          background: place(landView.width / 2, landView.height / 2, bgScaleLand),
-          board: place(landBoardX, 880, 1.25),
-          frame: place(0, 0, frameScaleLand),
-          reels: place(-landBoardX, -880, 1),
-          drum: place(landBoardX, 390, 0.85),
-          'drum-art': place(0, 0, 1),
-          golem: place(200, 1262, golemScaleLand),
-          'golem-art': place(0, 0, 1),
-        },
+        placements: landPlacements,
       },
       ...(options.includePortrait && {
         portrait: {
           size: { ...portView },
           safeArea: { x: 0, y: 0, ...portView },
-          placements: {
-            background: place(portView.width / 2, portView.height / 2, bgScalePort),
-            board: place(portView.width / 2, 940, 1.11),
-            frame: place(0, 0, frameScalePort),
-            reels: place(-landBoardX, -880, 1),
-            drum: place(portView.width / 2, 470, 1),
-            'drum-art': place(0, 0, 1),
-            golem: place(portView.width / 2, 1932, golemScalePort),
-            'golem-art': place(0, 0, 1),
-          },
+          placements: portPlacements,
         },
       }),
     },
     grid: {
       columns: 5,
       rows: 3,
-      opening: { x: landBoardX - 520, y: 860 - 330, width: 1040, height: 660 },
+      opening: { x: openingX, y: openingY, width: aperture.width, height: aperture.height },
       symbols: [
         'sun', 'star', 'moon', 'sun', 'star',
         'moon', 'sun', 'star', 'moon', 'sun',

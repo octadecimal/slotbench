@@ -25,6 +25,8 @@ function describe(scene: BuiltScene, { target, edit }: Change) {
     case 'SetLightShadows': return label + 'Light shadows';
     case 'SetSceneGround': return label + (edit.ground ? 'Set ground' : 'Reset ground');
     case 'SetSceneNight': return label + (edit.night ? `Night ${Math.round(edit.night.amount * 100)}%` : 'Back to day');
+    case 'SetPortraitLayout': return label + 'Set Portrait layout';
+    case 'RemovePortraitLayout': return label + 'Remove Portrait layout';
   }
 }
 

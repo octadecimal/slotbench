@@ -133,8 +133,8 @@ function adjust(drag: Drag, start: Point, point: Point, nodes: ReturnType<typeof
               light: {
                 ...saved,
                 element: { ...saved.element, height: nextHeight },
-                ...(layoutName === 'portrait' && saved.portrait
-                  ? { portrait: { ...saved.portrait, position } }
+                ...(layoutName === 'portrait'
+                  ? { portrait: { ...(saved.portrait ?? saved.landscape), position } }
                   : { landscape: { ...saved.landscape, position } }),
               },
             },
@@ -159,7 +159,7 @@ export type Inspection = {
 
 export function Canvas({ scene, artwork, selected, select, edit, localActions, solo, before, editable, comparison, inspection,
   exitInspection, currentArtwork, spinning = false, lighting, layoutName = 'landscape', onLayoutChange, wholeGame = false,
-  guides = false, onToggleGuides, suggested = [] }: {
+  guides = false, onToggleGuides, suggested = [], hasSavedPortrait = true }: {
   inspection?: Inspection | undefined;
   exitInspection?: (() => void) | undefined;
   currentArtwork?: string | undefined;
@@ -175,6 +175,7 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
   guides?: boolean | undefined;
   onToggleGuides?: (() => void) | undefined;
   suggested?: readonly string[] | undefined;
+  hasSavedPortrait?: boolean | undefined;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const id = useId();
@@ -292,7 +293,8 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
         const images = inspection?.spinScene
           ? artwork(inspection.spinScene)
           : before ? new Map([...artwork(before), ...artwork(display)]) : artwork(display);
-        const previous = before ? sceneView(before, undefined, 0, { layout: layoutName }) : inspection?.before;
+        const beforeLayout = layoutName === 'portrait' && !before?.layouts.portrait ? 'landscape' : layoutName;
+        const previous = before ? sceneView(before, undefined, 0, { layout: beforeLayout }) : inspection?.before;
         const options = {
           ...(layoutName === 'portrait' && { layout: 'portrait' as const }),
           ...(draft && 'direction' in draft && { sun: draft }),
@@ -354,7 +356,8 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
     select(selectionTarget ?? '');
     if (!selectionTarget) return;
     const target = pressedLampId && cur.lampCarrier && pressedLampId === cur.lamp?.id ? cur.lampCarrier.id : selectionTarget;
-    const lampId = cur.showLighting && cur.lamp && (target === cur.lamp.id || target === cur.lampCarrier?.id)
+    const lampId = cur.showLighting && cur.lamp && (cur.layoutName !== 'portrait' || hasSavedPortrait)
+      && (target === cur.lamp.id || target === cur.lampCarrier?.id)
       ? cur.lamp.id : undefined;
     let lampStart: Drag['lampStart'];
     if (!resize && lampId && cur.lamp) {
@@ -478,7 +481,7 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
           onPointerUp={finish}>
           <div id={id} ref={host} hidden={!!error} />
           {lamp && flame && <button type="button" data-lamp={lamp.id} aria-label="Move lamp"
-            aria-pressed={selected === lamp.id} className="scene-lamp-mark" disabled={!editable}
+            aria-pressed={selected === lamp.id} className="scene-lamp-mark" disabled={!editable || (layoutName === 'portrait' && !hasSavedPortrait)}
             style={{ left: flame.tx / layout.size.width * 100 + '%',
               top: flame.ty / layout.size.height * 100 + '%' }}
             onClick={event => { if (event.detail === 0) select(lamp.id); }}
@@ -514,10 +517,12 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
                     edit: lampCarrier
                       ? { type: 'SetSceneLight', lightKind: 'lamp',
                         light: { ...saved, element: { ...saved.element, height: nextHeight } },
-                        carrier: { id: lampCarrier.id, position } }
+                        carrier: { id: lampCarrier.id, position, ...(wholeGame && { layout: layoutName }) } }
                       : { type: 'SetSceneLight', lightKind: 'lamp',
                         light: { ...saved, element: { ...saved.element, height: nextHeight },
-                          landscape: { ...saved.landscape, position } } },
+                          ...(layoutName === 'portrait'
+                            ? { portrait: { ...(saved.portrait ?? saved.landscape), position } }
+                            : { landscape: { ...saved.landscape, position } }) } },
                   });
                   return;
                 }

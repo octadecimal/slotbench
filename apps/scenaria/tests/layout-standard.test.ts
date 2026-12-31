@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { BuiltScene, PortraitLayout } from '../../../libs/scenaria/contracts/index.ts';
-import { drawScene, LAYOUT_STANDARD, reelGridSpan, suggestPortraitLayout } from '../../../libs/scenaria/scene/index.ts';
+import { applyEdit, drawScene, LAYOUT_STANDARD, LockError, reelGridSpan, suggestPortraitLayout } from '../../../libs/scenaria/scene/index.ts';
 import { scene as legacyScene } from '../../../libs/scenaria/testing/index.ts';
 
 void test('LAYOUT_STANDARD exposes the approved single set of draft numbers', () => {
@@ -84,4 +84,120 @@ void test('reelGridSpan measures portrait width and landscape height, applies th
   bigFrame.layouts.portrait!.placements.frame!.scaleY = 3;
   const bigFrameSpan = reelGridSpan(bigFrame, 'portrait', drawScene(bigFrame, 0, { layout: 'portrait' }).nodes)!;
   assert.deepEqual(bigFrameSpan, portSpan);
+});
+
+void test('suggestPortraitLayout handles nested transforms, non-center pivots, and already-scaled 1254px background without double-scaling or overlap', () => {
+  const bgScale = 2400 / 1254;
+  const s = BuiltScene.parse({
+    projectId: 'p1',
+    sceneId: 's1',
+    state: 'built',
+    schemaVersion: 1,
+    revisionId: 'r1',
+    hierarchy: {
+      roots: ['golem', 'drum', 'board', 'background'],
+      elements: [
+        { id: 'background', name: 'Background', kind: 'background', assetId: 'bg', variantId: 'bg-1' },
+        { id: 'board', name: 'Board', kind: 'group', children: ['frame', 'reels'] },
+        { id: 'frame', name: 'Frame', kind: 'frame', assetId: 'frame', variantId: 'frame-1' },
+        { id: 'reels', name: 'Runtime reels', kind: 'reels' },
+        { id: 'drum', name: 'Stone drum', kind: 'prop', assetId: 'drum', variantId: 'drum-1', children: ['drum-art'] },
+        { id: 'drum-art', name: 'Drum art', kind: 'artwork' },
+        { id: 'golem', name: 'Stone golem', kind: 'prop', assetId: 'golem', variantId: 'golem-1', children: ['golem-art'] },
+        { id: 'golem-art', name: 'Golem art', kind: 'artwork' },
+      ],
+    },
+    layouts: {
+      landscape: {
+        size: { width: 2400, height: 1350 },
+        safeArea: { x: 0, y: 0, width: 2400, height: 1350 },
+        placements: {
+          background: { position: { x: 1200, y: 675 }, scaleX: bgScale, scaleY: bgScale, rotation: 0, visible: true, opacity: 1 },
+          board: { position: { x: 1100, y: 800 }, scaleX: 1, scaleY: 1, rotation: 0, visible: true, opacity: 1 },
+          frame: { position: { x: 0, y: 0 }, scaleX: 1, scaleY: 1, rotation: 0, visible: true, opacity: 1 },
+          reels: { position: { x: -1100, y: -800 }, scaleX: 1, scaleY: 1, rotation: 0, visible: true, opacity: 1 },
+          drum: { position: { x: 1100, y: 380 }, scaleX: 1, scaleY: 1, rotation: 0, visible: true, opacity: 1 },
+          'drum-art': { position: { x: 0, y: 0 }, scaleX: 1, scaleY: 1, rotation: 0, visible: true, opacity: 1 },
+          golem: { position: { x: 250, y: 1250 }, scaleX: 1, scaleY: 1, rotation: 0, visible: true, opacity: 1 },
+          'golem-art': { position: { x: 0, y: 0 }, scaleX: 1, scaleY: 1, rotation: 0, visible: true, opacity: 1 },
+        },
+      },
+    },
+    grid: { columns: 5, rows: 3, opening: { x: 580, y: 470, width: 1040, height: 660 }, symbols: Array<'sun'>(15).fill('sun') },
+    variants: [
+      { id: 'bg-1', assetId: 'bg', sourceId: 'bg-1', crop: { source: { width: 1254, height: 1254 }, region: { x: 0, y: 0, width: 1254, height: 1254 }, output: { width: 1254, height: 1254 } }, pivot: { x: 627, y: 627 } },
+      { id: 'frame-1', assetId: 'frame', sourceId: 'frame-1', crop: { source: { width: 1200, height: 800 }, region: { x: 0, y: 0, width: 1200, height: 800 }, output: { width: 1200, height: 800 } }, pivot: { x: 400, y: 300 } },
+      { id: 'drum-1', assetId: 'drum', sourceId: 'drum-1', crop: { source: { width: 900, height: 300 }, region: { x: 0, y: 0, width: 900, height: 300 }, output: { width: 900, height: 300 } }, pivot: { x: 450, y: 300 } },
+      { id: 'golem-1', assetId: 'golem', sourceId: 'golem-1', crop: { source: { width: 460, height: 600 }, region: { x: 0, y: 0, width: 460, height: 600 }, output: { width: 460, height: 600 } }, pivot: { x: 230, y: 600 } },
+    ],
+  });
+
+  const { layout } = suggestPortraitLayout(s);
+  // Background already covers 2400x2400 -> must NOT be double-scaled.
+  assert.ok(Math.abs(layout.placements.background!.scaleX - bgScale) < 0.01);
+  assert.ok(Math.abs(layout.placements.background!.scaleY - bgScale) < 0.01);
+
+  // Check world bounds in portrait: no clipping and no overlap between drum, board, golem.
+  const withPort = BuiltScene.parse({ ...s, layouts: { ...s.layouts, portrait: layout } });
+  const drawn = drawScene(withPort, 0, { layout: 'portrait' });
+  const boxOf = (elId: string) => {
+    const sp = drawn.sprites.find(item => item.elementId === elId)!;
+    const xs = [0, sp.size.width].flatMap(x => [0, sp.size.height].map(y => sp.transform.a * x + sp.transform.c * y + sp.transform.tx));
+    const ys = [0, sp.size.width].flatMap(x => [0, sp.size.height].map(y => sp.transform.b * x + sp.transform.d * y + sp.transform.ty));
+    return { minX: Math.min(...xs), maxX: Math.max(...xs), minY: Math.min(...ys), maxY: Math.max(...ys) };
+  };
+  const drumBox = boxOf('drum-art');
+  const frameBox = boxOf('frame');
+  const golemBox = boxOf('golem-art');
+  assert.ok(drumBox.minY >= 200 && drumBox.maxY <= frameBox.minY);
+  assert.ok(frameBox.minX >= 0 && frameBox.maxX <= 1350);
+  assert.ok(frameBox.maxY <= golemBox.minY);
+  assert.ok(golemBox.maxY <= 2400 - 450);
+
+  // Also verify transformed grid containment on legacyScene() (zero-origin group / off-center grid).
+  const leg = legacyScene();
+  const legPort = BuiltScene.parse({ ...leg, layouts: { ...leg.layouts, portrait: suggestPortraitLayout(leg).layout } });
+  const legReels = drawScene(legPort, 0, { layout: 'portrait' }).nodes.get('reels')!.world;
+  const gOpen = legPort.grid.opening;
+  const gx = [0, gOpen.width].flatMap(dx => [0, gOpen.height].map(dy =>
+    legReels.a * (gOpen.x + dx) + legReels.c * (gOpen.y + dy) + legReels.tx));
+  assert.ok(Math.min(...gx) >= 0 && Math.max(...gx) <= 1350, `legacy grid x out of bounds: ${Math.min(...gx)}..${Math.max(...gx)}`);
+});
+
+void test('suggestPortraitLayout omits ground so SetPortraitLayout succeeds on scenes with landscape ground, and preserves tiny scales', () => {
+  const base = legacyScene();
+  const withGround = structuredClone(base);
+  withGround.layouts.landscape.ground = { top: 60, depth: 0.3 };
+  withGround.layouts.landscape.placements.frame!.scaleX = 0.0001;
+  withGround.layouts.landscape.placements.frame!.scaleY = 0.0001;
+
+  const { layout } = suggestPortraitLayout(withGround);
+  assert.equal(layout.ground, undefined);
+  assert.ok(layout.placements.frame!.scaleX > 0);
+  assert.ok(layout.placements.frame!.scaleY > 0);
+
+  const bgId = withGround.hierarchy.elements.find(e => e.kind === 'background')!.id;
+  const applied = applyEdit(withGround, {
+    commandId: 'c-ground',
+    expectedRevision: withGround.revisionId,
+    target: bgId,
+    edit: { type: 'SetPortraitLayout', layout },
+  }, { actor: 'artist', revisionId: 'r-ground' });
+  assert.ok(applied.scene.layouts.portrait);
+});
+
+void test('first SetPortraitLayout cannot bypass layout or all locks', () => {
+  const base = legacyScene();
+  const locked = structuredClone(base);
+  const frame = locked.hierarchy.elements.find(e => e.id === 'frame')!;
+  frame.lock = 'layout';
+  const { layout } = suggestPortraitLayout(locked);
+  const bgId = locked.hierarchy.elements.find(e => e.kind === 'background')!.id;
+
+  assert.throws(() => applyEdit(locked, {
+    commandId: 'c1',
+    expectedRevision: locked.revisionId,
+    target: bgId,
+    edit: { type: 'SetPortraitLayout', layout },
+  }, { actor: 'artist', revisionId: 'r2' }), LockError);
 });

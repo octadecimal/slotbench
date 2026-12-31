@@ -98,11 +98,26 @@ test('two-layout editor switches views without mutating, toggles guides, edits p
     expect(afterHide.layouts.portrait!.placements.golem!.visible).toBe(false);
     expect(afterHide.layouts.landscape.placements.golem!.visible).toBe(true);
 
-    // Undo restores visibility in Portrait.
+    // Undo restores visibility in Portrait; Redo hides it again; Undo restores it.
     await page.getByRole('button', { name: 'Undo', exact: true }).click();
     await expect(page.getByRole('status').filter({ hasText: 'Saved' })).toBeVisible();
     const afterUndo = await fetchScene('Stone Golem · Two layouts');
     expect(afterUndo.layouts.portrait!.placements.golem!.visible).toBe(true);
+
+    await page.getByRole('button', { name: 'Redo', exact: true }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'Saved' })).toBeVisible();
+    expect((await fetchScene('Stone Golem · Two layouts')).layouts.portrait!.placements.golem!.visible).toBe(false);
+    await page.getByRole('button', { name: 'Undo', exact: true }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'Saved' })).toBeVisible();
+
+    // Resize in Portrait via keyboard handle affects Portrait only.
+    const resizeBefore = await fetchScene('Stone Golem · Two layouts');
+    await page.locator('[data-resize]').focus();
+    await page.keyboard.press('ArrowUp');
+    await expect(page.getByRole('status').filter({ hasText: 'Saved' })).toBeVisible();
+    const afterResize = await fetchScene('Stone Golem · Two layouts');
+    expect(afterResize.layouts.portrait!.placements.golem!.scaleX).toBeGreaterThan(resizeBefore.layouts.portrait!.placements.golem!.scaleX);
+    expect(afterResize.layouts.landscape).toEqual(initial.layouts.landscape);
 
     // Reload preserves both layouts.
     await page.reload();
@@ -137,5 +152,15 @@ test('single-layout scene suggests Portrait placements without saving until sett
     const saved = await fetchScene('Stone Golem · Single layout');
     expect(saved.layouts.portrait).toBeDefined();
     expect(JSON.stringify(saved)).not.toContain('suggested');
+
+    // Keep here on a second suggested piece after initial placement is undoable and restores Suggested on Undo.
+    await page.locator('.workbench-layers').getByRole('button', { name: 'Stone drum', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Keep here', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Keep here', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Keep here', exact: true })).toHaveCount(0);
+
+    await page.locator('summary', { hasText: 'Tools' }).click();
+    await page.getByRole('button', { name: 'Undo', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Keep here', exact: true })).toBeVisible();
   });
 });
