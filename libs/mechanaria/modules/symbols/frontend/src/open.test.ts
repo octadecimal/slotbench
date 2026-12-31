@@ -613,3 +613,53 @@ describe("an open reel with a movement made for it", () => {
     expect(tall(0)).toBeUndefined();
   });
 });
+
+describe("the clip for the row of the landing", () => {
+  // The first reel landed full, the second in the middle row, the third in the lowest.
+  const clips = [
+    made("tall"),
+    made("tall", "opens-1"),
+    made("tall", "opens-2"),
+    made("tall", "opens-3"),
+    made("under"),
+  ];
+  const rows = (tall: (column: number) => TallState | undefined) =>
+    [0, 1, 2].map((column) => tall(column)!.clip!.row);
+
+  it("is that of the row, and the plain one when it landed in several", async () => {
+    const { open, advance, tall } = game({ clips });
+    void open();
+    await advance(16);
+    expect(rows(tall)).toEqual([undefined, 1, 2]);
+  });
+
+  it("draws the landed symbol from its first picture, which then goes at once", () => {
+    const { open, seen } = game({ clips });
+    void open();
+    expect(seen(1, 1)).toBe(0);
+    expect(seen(2, 2)).toBe(0);
+    expect([seen(1, 0), seen(1, 2), seen(2, 0), seen(2, 1)]).toEqual([
+      1, 1, 1, 1,
+    ]);
+    // Landed full, so the plain clip, which all its symbols leave under.
+    expect([0, 1, 2].map((row) => seen(0, row))).toEqual([1, 1, 1]);
+  });
+
+  it("lets the landed symbol fade with the others under the plain clip", () => {
+    const { open, seen } = game({ clips: [made("tall")] });
+    void open();
+    expect(seen(1, 1)).toBe(1);
+  });
+
+  it("is the same after a jump", () => {
+    const it = game({ clips });
+    const restore = it.running.replay!.remember();
+    restore();
+    it.running.replay!.apply("open", {
+      before: landed,
+      after: [full, full, full],
+    });
+    it.running.snap();
+    expect(rows(it.tall)).toEqual([undefined, 1, 2]);
+  });
+});

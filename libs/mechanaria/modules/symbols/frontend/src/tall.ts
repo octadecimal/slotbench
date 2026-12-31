@@ -30,6 +30,8 @@ export type Reel = readonly (string | null)[];
 interface Opening {
   readonly before: Reel;
   readonly after: Reel;
+  /** The row that the symbol landed in, when it was one. */
+  readonly row: number | undefined;
   /** When its picture starts to rise. */
   readonly start: number;
   readonly ms: number;
@@ -70,6 +72,8 @@ export interface TallReel {
   readonly column: number;
   readonly before: Reel;
   readonly after: Reel;
+  /** The row that the symbol landed in, when it was one. */
+  readonly row?: number;
   /** How long after `open` its picture starts to rise. */
   readonly delay?: number;
 }
@@ -123,11 +127,13 @@ export function tallReels(
   after: readonly Reel[],
 ): TallReel[] {
   const landed = Array.isArray(before) ? (before as readonly Json[]) : [];
-  return after.flatMap((reel, column) =>
-    reel.length > 0 && reel.every((id) => id === symbol)
-      ? [{ column, before: (landed[column] ?? []) as Reel, after: reel }]
-      : [],
-  );
+  return after.flatMap((reel, column) => {
+    if (reel.length === 0 || !reel.every((id) => id === symbol)) return [];
+    const before = (landed[column] ?? []) as Reel;
+    const rows = before.flatMap((id, row) => (id === symbol ? [row] : []));
+    const one = { column, before, after: reel };
+    return [rows.length === 1 ? { ...one, row: rows[0]! } : one];
+  });
 }
 
 export function createTallReels({
@@ -161,17 +167,18 @@ export function createTallReels({
   let replayed: Map<number, TallReel> | undefined;
 
   const opened = (
-    { column, before, after }: TallReel,
+    { column, before, after, row }: TallReel,
     start: number,
     ms: number,
     still: boolean,
   ): Opening => ({
     before,
     after,
+    row,
     start,
     ms,
     still,
-    clips: reels[column]!.node.clips(),
+    clips: reels[column]!.node.clips(row),
     travelled: false,
     rolled: 0,
   });
@@ -204,11 +211,11 @@ export function createTallReels({
     (!one.still && !!(one.clips.picture?.loops || one.clips.beneath?.loops));
 
   const stateOf = (one: Opening, now: number): TallState | undefined => {
-    const { start, ms, still, rolled, clips } = one;
+    const { start, ms, still, rolled, clips, row } = one;
     if (now < start) return undefined;
     // With less movement a clip stands where its loop starts.
     const clip = (clips.picture || clips.beneath) && {
-      clip: { row: undefined, ...(!still && { time: now - start }) },
+      clip: { row, ...(!still && { time: now - start }) },
     };
     if (still) {
       const share = clamp((now - start) / stillMs);
@@ -249,11 +256,11 @@ export function createTallReels({
   return {
     open(opening, ms, still) {
       const start = clock.now();
-      for (const { column, before, after, delay = 0 } of opening) {
+      for (const { delay = 0, ...reel } of opening) {
         // With less movement there is no wave, and all come at once.
         const from = still ? start : start + delay;
-        open.set(column, opened({ column, before, after }, from, ms, still));
-        paint(column);
+        open.set(reel.column, opened(reel, from, ms, still));
+        paint(reel.column);
       }
       const done = new Promise<void>((resolve) => void waiting.push(resolve));
       stopFrames ??= clock.eachFrame(frame);
@@ -267,6 +274,9 @@ export function createTallReels({
       const { start, ms, still, clips } = one;
       const since = clock.now() - start;
       if (still) return 1 - clamp(since / stillMs);
+      // A clip for one row draws what landed there from its first picture.
+      const drawn = clips.picture && clips.picture.name !== "opens";
+      if (drawn && row === one.row && since >= 0) return 0;
       // A clip has no upper edge that reaches them.
       if (clips.picture) {
         return clock.now() >= endOf(one)
@@ -321,10 +331,11 @@ export function createTallReels({
       }
     },
     remember() {
-      const before = [...open].map(([column, { before, after }]) => ({
+      const before = [...open].map(([column, { before, after, row }]) => ({
         column,
         before,
         after,
+        ...(row !== undefined && { row }),
       }));
       return () => {
         replayed = new Map(before.map((reel) => [reel.column, reel]));
