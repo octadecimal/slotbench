@@ -2283,11 +2283,11 @@ test("symbols style dims only the reel opening behind the frame, glows winners, 
     // 1. Small win (winners on row 2, reels 0..2): darkens non-winners inside the reel opening
     // while keeping background outside untouched, every winning symbol bright above the dark
     // sheet, and a warm glow halo visible in the border ring around every winning symbol.
-    // Sample at t = 1480 ms (~380 ms after reels stop): dark sheet (200 ms) and all 3 staggered
-    // winner glows are at full strength while top-edge sparks have not yet descended into the
-    // reel opening or lower bgClip.
+    // Sample at t = 1520 ms (~440 ms after reels stop): dark sheet (320 ms) and all 3 staggered
+    // winner glows (170 + 260 = 430 ms) have reached full strength while top-edge sparks have not
+    // yet descended into the lower bgClip.
     await startRound(page);
-    await page.clock.runFor(1480);
+    await page.clock.runFor(1520);
     const smallBg = await page.screenshot({ clip: bgClip });
     const smallBgDiff = await compare(page, restBg, smallBg, zeroRect);
     expect(
