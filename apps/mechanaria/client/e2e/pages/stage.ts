@@ -223,8 +223,11 @@ window.openBlurProofStage = async (targetCanvas, bgHex, symHex) => {
   );
   sym.show(symSym.id);
   localStage.draw();
-  const corners = area.corners();
-  const samplePoint = corners
+  const corners = localStage.corners({
+    scene: customScene.id,
+    element: "reel-cells",
+  });
+  const samplePoint: [number, number] = corners
     ? [
         Math.round(corners[0].x + (corners[2].x - corners[0].x) * 0.1),
         Math.round(corners[0].y + (corners[2].y - corners[0].y) * 0.5),
