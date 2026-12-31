@@ -660,3 +660,66 @@ it("keeps the moveTo target across turns in flight, after arrival, and on double
   expect(pose()).toMatchObject({ x: 0, y: 0 });
   expect(system.element(button).pose).toMatchObject({ x: 0, y: 0 });
 });
+
+it("chains move and moveTo without jumping, works while hidden, and arrives at once with reduced motion", async () => {
+  const { clock, running, system, standIn, pose } = setUp();
+  const note = { scene: "table", element: "note" };
+
+  // move followed by moveTo starts from where move left off.
+  await running.call("move", { element: button, x: 40, y: -20 });
+  const first = running.call("moveTo", {
+    element: button,
+    target: { element: "note" },
+    ms: 96,
+  });
+  expect(pose()).toMatchObject({ x: 40, y: -20 });
+  clock.advance(48);
+  // Halfway between (40, -20) and (-135, -215) is (-47.5, -117.5).
+  expect(pose().x).toBeCloseTo(-47.5);
+  expect(pose().y).toBeCloseTo(-117.5);
+
+  // Interrupt mid-flight with a second moveTo to reel cell (2, 1): starts from (-47.5, -117.5), no jump!
+  const second = running.call("moveTo", {
+    element: button,
+    target: { column: 2, row: 1 },
+    ms: 96,
+  });
+  await first;
+  expect(pose().x).toBeCloseTo(-47.5);
+  expect(pose().y).toBeCloseTo(-117.5);
+  clock.advance(48);
+  // Halfway between (-47.5, -117.5) and (110, -107.5) is (31.25, -112.5).
+  expect(pose().x).toBeCloseTo(31.25);
+  expect(pose().y).toBeCloseTo(-112.5);
+  clock.advance(48);
+  await second;
+  expect(pose().x).toBeCloseTo(110);
+  expect(pose().y).toBeCloseTo(-107.5);
+
+  // Hidden element still travels and arrives when shown.
+  await running.call("hide", { element: button });
+  expect(pose().visible).toBe(false);
+  const hiddenMove = running.call("moveTo", {
+    element: button,
+    target: { element: "note" },
+    ms: 96,
+  });
+  clock.advance(96);
+  await hiddenMove;
+  await running.call("show", { element: button });
+  expect(pose()).toMatchObject({ x: -135, y: -215, visible: true });
+
+  // Reduced motion puts the element at the target at once.
+  standIn.setReducedMotion(true);
+  await running.call("moveTo", {
+    element: button,
+    target: { column: 0, row: 0 },
+    ms: 500,
+    arc: 0.3,
+  });
+  expect(clock.waiting()).toBe(0);
+  // Cell (0, 0) center in landscape is (50, 37.5); relative to button (140, 220) is (-90, -182.5).
+  expect(pose().x).toBeCloseTo(-90);
+  expect(pose().y).toBeCloseTo(-182.5);
+  expect(system.element(note).pose).toMatchObject({ x: 0, y: 0 });
+});

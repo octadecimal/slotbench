@@ -141,6 +141,7 @@ export function runStage(parts: StageParts): StageRun {
   >();
   const activeMoveTo = new Map<RestingElement, () => void>();
   const layoutUnsubscribes = new Map<RestingElement, () => void>();
+  const replayedMove = new Set<RestingElement>();
   // What a snap returns to rest. The rest is as a module placed it.
   const changed = {
     move: new Set<RestingElement>(),
@@ -645,16 +646,29 @@ export function runStage(parts: StageParts): StageRun {
           running.clear();
         }
         activeMoveTo.clear();
-        arrivedMoveTo.clear();
+        for (const [part] of [...arrivedMoveTo]) {
+          if (!replayedMove.has(part)) arrivedMoveTo.delete(part);
+        }
         for (const [scene, { cancel }] of [...lookMotions]) {
           cancel();
           parts.showLook?.(scene, display.looks.get(scene));
         }
         lookMotions.clear();
-        for (const part of changed.move) part.move(0, 0);
+        for (const part of changed.move) {
+          if (!replayedMove.has(part)) part.move(0, 0);
+        }
         for (const part of changed.fade) part.fade(1);
         for (const part of changed.show) part.resetVisibility();
-        for (const parts of Object.values(changed)) parts.clear();
+        for (const [key, set] of Object.entries(changed)) {
+          if (key === "move") {
+            for (const part of [...set]) {
+              if (!replayedMove.has(part)) set.delete(part);
+            }
+          } else {
+            set.clear();
+          }
+        }
+        replayedMove.clear();
         clips?.snap();
       },
     };
@@ -720,6 +734,7 @@ export function runStage(parts: StageParts): StageRun {
             // Clear active clips silently before `setTo` rewinds model fields (like the grid)
             // so module subscriptions do not stop plays aloud during a skip or jump.
             clips?.snap();
+            replayedMove.clear();
             for (const { cancel } of motions.move.values()) cancel();
             motions.move.clear();
             activeMoveTo.clear();
@@ -748,11 +763,14 @@ export function runStage(parts: StageParts): StageRun {
             );
           } else if (trigger === "moveTo") {
             applyMoveToImmediate(data);
+            const ref = check(referenceTargetSchema, data["element"]);
+            if (ref.ok) replayedMove.add(find(ref.value));
           } else if (trigger === "move") {
             const [part] = change("move", data);
             motions.move.get(part)?.end();
             arrivedMoveTo.delete(part);
             part.move(data["x"] as number, data["y"] as number);
+            replayedMove.add(part);
           }
         },
       },
