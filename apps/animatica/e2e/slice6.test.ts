@@ -4443,8 +4443,11 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
           buttons: 1,
         });
       }
+      const putsBeforeUndo = puts.length;
       await page.keyboard.press("Control+z");
       await expect(strOut).toHaveText("100%");
+      // The Undo's own save can arrive after the text has changed.
+      await expect.poll(() => puts.length).toBe(putsBeforeUndo + 1);
 
       const putsBeforeSecond = puts.length;
 
