@@ -369,12 +369,8 @@ it("passes the game check, but for the look that code draws", () => {
   expect(found.errors).toEqual([]);
   // A sound is the game's to set, and this one has none.
   expect(found.warnings.map(({ rule, at }) => [rule, at])).toEqual([
-    [30, "frontend/children/reelSet/references/reels.background"],
     [30, "frontend/children/reelSet/references/reels.spinLoop"],
     [30, "frontend/children/reelSet/references/reels.stopSound"],
-    [30, "frontend/children/reelSet/references/symbols.tall"],
-    [30, "frontend/children/reelSet/references/symbols.tallUnder"],
-    [30, "frontend/children/reelSet/references/symbols.waveFrom"],
     [54, "frontend/children/reelSet"],
     [54, "frontend/children/reelSet"],
   ]);

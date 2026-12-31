@@ -9,12 +9,11 @@ const errorsOf = (change: Partial<Game>) =>
     ({ at }) => at,
   );
 
-it("passes the finished game, with only the five known warnings", () => {
+it("passes the finished game, with only the two known warnings", () => {
   const { errors, warnings } = checkFrontend({ game, facts, scene });
   expect(errors).toEqual([]);
-  // Pocket Lines opens no reel, so it has no tall picture, none beneath one and
-  // no start of a wave. The words and the outlines, which Scenaria cannot draw.
-  expect(warnings.map(({ rule }) => rule)).toEqual([30, 30, 30, 54, 54]);
+  // The words and the outlines, which Scenaria cannot draw yet.
+  expect(warnings.map(({ rule }) => rule)).toEqual([54, 54]);
 });
 
 it("refuses the game with other math, another scene or an event without an answer", () => {

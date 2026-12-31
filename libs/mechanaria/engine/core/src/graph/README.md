@@ -7,7 +7,7 @@ These are the rules that the documents do not say. The tests beside this file co
 ## Links and references
 
 - A setting or a reference has the value of the outermost link that sets it, then that of the links inside, then the default.
-- A reference that is not set takes the nearest part of its name under the module's root. Rule 30 of [the rules](../../schemas/RULES.md) says when it stays unset. That is a warning, and the module skips that part.
+- A reference that is not set takes the nearest part of its name under the module's root. Rule 30 of [the rules](../../schemas/RULES.md) says when it stays unset and when that is a warning. The module skips that part.
 - A reference that counts, whichever link sets it, names a sound or a scene of the game, and an element that is in the scene's tree. Anything else is a problem, so the graph does not run. What an outer link replaces does not matter. The scenes of a game are pinned, so waiting does not help, and a stage has nothing to give the module.
 - A problem inside a library is reported at the document's link, as [the rules](../../schemas/RULES.md#where-a-problem-is) say.
 - A warning says where the document can set the reference. That is its outermost link, as in `frontend/children/winPresentation/references/counter.root`.

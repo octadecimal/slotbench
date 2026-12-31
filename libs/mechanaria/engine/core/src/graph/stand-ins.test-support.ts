@@ -59,9 +59,16 @@ export interface Lamp {
 }
 
 /** A library of lamps. Each one made is in `lamps`, by its setting `name`. */
-export function createLamps() {
+export function createLamps({ optionalFace = false } = {}) {
   const lamps: Record<string, Lamp> = {};
-  const library = defineModule(lampDescriptor, (context, descriptor) => {
+  const published = {
+    ...lampDescriptor,
+    references: {
+      ...lampDescriptor.references,
+      face: { ...lampDescriptor.references.face, optional: optionalFace },
+    },
+  };
+  const library = defineModule(published, (context, descriptor) => {
     const { settings, references, model } = context;
     const field = settings["shows"] as string;
     const calls: Data[] = [];

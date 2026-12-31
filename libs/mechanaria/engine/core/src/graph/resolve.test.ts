@@ -34,8 +34,13 @@ const scenes: SceneTrees = {
 };
 const element = (id: string) => ({ scene: "table", element: id });
 
-function resolve(frontend: object, groups: Registry = [], trees = scenes) {
-  const { library } = createLamps();
+function resolve(
+  frontend: object,
+  groups: Registry = [],
+  trees = scenes,
+  optionalFace = false,
+) {
+  const { library } = createLamps({ optionalFace });
   return resolveGraph(
     gameOf(frontend),
     "frontend",
@@ -170,11 +175,16 @@ describe("a link's overrides", () => {
 });
 
 describe("a reference", () => {
-  const one = (references: object, trees = scenes) => {
+  const one = (
+    references: object,
+    trees = scenes,
+    { optionalFace = false } = {},
+  ) => {
     const { top, ...rest } = resolve(
       { fields: shown("one"), children: { one: lamp("one", { references }) } },
       [],
       trees,
+      optionalFace,
     );
     return { ...rest, references: moduleAt(top, "one").references };
   };
@@ -218,6 +228,45 @@ describe("a reference", () => {
       `30 at ${at("face")}`,
       `30 at ${at("click")}`,
     ]);
+  });
+
+  describe("that a module can do without", () => {
+    const optional = { optionalFace: true };
+    const two = {
+      table: {
+        elements: [node("lamp", "lamp", node("a", "face"), node("b", "face"))],
+      },
+    };
+
+    it("stays quiet when no part of its name lies under the root", () => {
+      const root = element("dark-lamp");
+      const result = one({ root, click }, scenes, optional);
+      expect(result.references).toEqual({ root, click });
+      expect([...result.problems, ...result.warnings]).toEqual([]);
+    });
+
+    it("is a warning when two parts are as near", () => {
+      const result = one({ root: element("lamp"), click }, two, optional);
+      expect(places(result.warnings)).toEqual([`30 at ${at("face")}`]);
+    });
+
+    it("is a warning when the root is not set", () => {
+      const result = one({ click }, scenes, optional);
+      expect(places(result.warnings)).toEqual([
+        `30 at ${at("root")}`,
+        `30 at ${at("face")}`,
+      ]);
+    });
+
+    it("is a problem when it names an element that its scene lacks", () => {
+      const references = {
+        root: element("one-lamp"),
+        face: element("gone"),
+        click,
+      };
+      const result = one(references, scenes, optional);
+      expect(places(result.problems)).toEqual([`18 at ${at("face")}/element`]);
+    });
   });
 
   it("takes the nearest part, and none when two are as near", () => {
