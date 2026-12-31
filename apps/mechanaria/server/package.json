@@ -24,6 +24,7 @@
     "@emotiona/consumer": "workspace:*",
     "@types/node": "24.19.5",
     "eslint": "10.17.0",
+    "mechanaria-falling-six": "workspace:*",
     "mechanaria-sample-six": "workspace:*",
     "mechanaria-tools": "workspace:*",
     "prettier": "3.10.3",

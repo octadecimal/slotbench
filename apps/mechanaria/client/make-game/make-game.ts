@@ -274,6 +274,12 @@ async function writeGame(
   const originalAssets = assetManifestSchema.parse(
     await readJson(join(pocket, "assets/manifest.json")),
   );
+  const mathSource = join(games, list.math ?? "sample-six");
+  const mathIdentity = (
+    (await readJson(join(mathSource, "math/identity.json"))) as {
+      readonly mathHash: string;
+    }
+  ).mathHash;
   const loss = mustPass(
     "Sample Six loss",
     checkRecordedRound(await readJson(join(sample, "math/rounds/loss.json"))),
@@ -1369,7 +1375,7 @@ async function writeGame(
     },
     title: list.title,
     scenes: { [sceneId]: { revision: scene.revisionId } },
-    math: { identity: loss.snapshotId },
+    math: { identity: mathIdentity },
     text: { en: { ...pocketGame.text.en, specialWin: "Special win" } },
     sounds: {
       ...pocketGame.sounds,
@@ -1584,7 +1590,7 @@ async function writeGame(
   await writeJson(join(folder, "game.json"), game);
   await writeJson(join(folder, "assets/manifest.json"), manifest);
   const stagedMath = join(folder, "math");
-  await cp(join(sample, "math"), stagedMath, { recursive: true });
+  await cp(join(mathSource, "math"), stagedMath, { recursive: true });
   const opened = await readGameFolder(folder);
   const { errors } = checkFrontend(opened);
   if (errors.length)
@@ -1616,7 +1622,8 @@ export async function makeGame(
 ) {
   const list = mustPass("Pictures", await checkPicturesFolder(input));
   const source = await realpath(input);
-  await replaceTarget(target, sample, (folder, inSample) =>
+  const mathSource = join(games, list.math ?? "sample-six");
+  await replaceTarget(target, mathSource, (folder, inSample) =>
     writeGame(source, folder, list, inSample, warn),
   );
 }

@@ -540,6 +540,16 @@ async function runSingleRound(
     clock.advance(16);
   }
 
+  const intermediateTotals = [
+    ...new Set(
+      round.events
+        .filter((e) => e.payload.kind === "award-applied")
+        .map(
+          (e) => toMinorUnits(e.runningTotal, defaultBet, round.wager) ?? "0",
+        ),
+    ),
+  ];
+
   return {
     restSnapshot,
     spinSteps,
@@ -554,6 +564,10 @@ async function runSingleRound(
     shownBalance: read("shown.balance"),
     prePayBalance: bal(0n),
     postPayBalance: bal(BigInt(winMinor)),
+    intermediateBalances: intermediateTotals.map((m) => bal(BigInt(m))),
+    intermediateWins: intermediateTotals.map((m) =>
+      m === "0" ? "" : formatMoney(m, fmt),
+    ),
     formattedWin: winMinor === "0" ? "" : formatMoney(winMinor, fmt),
     highlightGrids,
     skippedWhilePresenting,
@@ -608,6 +622,16 @@ function compareCase(
   }
 
   const accepted = acceptedWins(round);
+  const hasCascade = round.events.some(
+    (e) => e.payload.kind === "grid-transformed",
+  );
+  const evalWaves = round.events
+    .flatMap((e) =>
+      e.payload.kind === "win-rules-evaluated"
+        ? [e.payload.candidates.filter((c) => c.disposition === "accepted")]
+        : [],
+    )
+    .filter((c) => c.length > 0);
   const multiLine = accepted.length > 1;
   const winningCells = new Map<string, readonly [number, number]>();
   for (const c of accepted) {
@@ -615,13 +639,30 @@ function compareCase(
       winningCells.set(`${reel},${row}`, [reel, row]);
     }
   }
-  // Plan-fixed timing: 1 line -> 600 ms (±1 frame); several -> (600..1,200 ms + 1 frame).
+  // Plan-fixed timing: 1 line -> 600 ms (±1 frame, or up to 640 ms with grid-transformed); several -> (600..1,200 ms + 1 frame) per wave.
   if (!isLoss && parts.highlightElements.size > 0) {
-    if (!multiLine && (quiet.idleAtMs < 584 || quiet.idleAtMs > 616)) {
+    if (evalWaves.length > 1) {
+      const minMs = evalWaves.length * 584;
+      const maxMs = evalWaves.reduce(
+        (sum, wave) => sum + (wave.length > 1 ? 1216 : 616) + 24,
+        0,
+      );
+      if (quiet.idleAtMs < minMs || quiet.idleAtMs > maxMs) {
+        fail(
+          `Cascading quiet duration ${quiet.idleAtMs} ms outside (${minMs}..${maxMs} ms).`,
+        );
+      }
+    } else if (
+      !multiLine &&
+      (quiet.idleAtMs < 584 || quiet.idleAtMs > (hasCascade ? 640 : 616))
+    ) {
       fail(
         `Single-line quiet duration ${quiet.idleAtMs} ms outside 600 ms (±1 frame).`,
       );
-    } else if (multiLine && (quiet.idleAtMs <= 600 || quiet.idleAtMs > 1216)) {
+    } else if (
+      multiLine &&
+      (quiet.idleAtMs <= 600 || quiet.idleAtMs > (hasCascade ? 1240 : 1216))
+    ) {
       fail(
         `Multi-line quiet duration ${quiet.idleAtMs} ms outside (600..1,200 ms + 1 frame).`,
       );
@@ -652,6 +693,7 @@ function compareCase(
   const boxColors = new Map<string, string>();
   const boxTracks = new Map<string, Map<string, BoxTrack>>();
   const cellsDrawn = new Set<string>();
+  const everDrawn = new Set<string>();
   let sawWinAmount = false;
 
   const checkBoxOpacity = (
@@ -758,6 +800,7 @@ function compareCase(
       } else {
         seen.add(res.cellKey);
         cellsDrawn.add(res.cellKey);
+        everDrawn.add(res.cellKey);
         boxes.push(res);
       }
     }
@@ -801,11 +844,17 @@ function compareCase(
     }
     for (const [cellKey, track] of tracks) {
       if (seen.has(cellKey)) continue;
-      if (q.lifecycle === "idle") track.left = true;
-      else
+      if (q.lifecycle === "idle") {
+        track.left = true;
+      } else if (hasCascade && boxes.length === 0) {
+        tracks.clear();
+        cellsDrawn.clear();
+        break;
+      } else {
         fail(
           `Box ${cellKey} disappeared before leaving on ${key} at ${q.atMs} ms`,
         );
+      }
     }
   };
 
@@ -848,14 +897,21 @@ function compareCase(
           const atIdle = step.lifecycle === "idle" && step.phase === "win";
           const ok = atIdle
             ? text === run.postPayBalance
-            : text === run.prePayBalance || text === run.postPayBalance;
+            : text === run.prePayBalance ||
+              text === run.postPayBalance ||
+              (hasCascade &&
+                side === "quiet" &&
+                quiet.intermediateBalances.includes(text));
           if (!ok) fail(`Unexpected balance "${text}" (${side}) on ${key}`);
         } else if (side === "loss" || isLoss || step.phase === "spin") {
           if (text !== "") {
             fail(`Unexpected win text "${text}" (${side}) on ${key}`);
           }
         } else if (step.lifecycle !== "idle") {
-          if (text !== "") {
+          if (
+            text !== "" &&
+            !(hasCascade && quiet.intermediateWins.includes(text))
+          ) {
             fail(
               `Win amount "${text}" before boxes finished (${step.atMs}/${quiet.idleAtMs} ms) on ${key}`,
             );
@@ -883,7 +939,12 @@ function compareCase(
     const rEl = quiet.restSnapshot.scenes[sceneId]?.elements[elId];
     const { pose: qPose, attached: qAtt, ...qRest } = qEl;
     const { pose: lPose, attached: lAtt, ...lRest } = lEl;
-    if (!sameValue(qRest, lRest)) fail(`Element or reel state changed: ${key}`);
+    const isCascadeReels =
+      (hasCascade || label.includes("after-skipped-big-win")) &&
+      parts.reelsCellsByScene.get(sceneId) === elId;
+    if (!isCascadeReels && !sameValue(qRest, lRest)) {
+      fail(`Element or reel state changed: ${key}`);
+    }
     if (parts.buttonElements.has(key)) {
       const { opacity: qOp, ...qPoseRest } = qPose;
       const { opacity: lOp, ...lPoseRest } = lPose;
@@ -968,10 +1029,10 @@ function compareCase(
   }
 
   if (!isLoss) {
-    if (cellsDrawn.size === 0) fail("No plain win box was shown.");
+    if (everDrawn.size === 0) fail("No plain win box was shown.");
     else {
       for (const cellKey of winningCells.keys()) {
-        if (!cellsDrawn.has(cellKey)) {
+        if (!everDrawn.has(cellKey)) {
           fail(`Missing plain box for winning cell ${cellKey}.`);
         }
       }

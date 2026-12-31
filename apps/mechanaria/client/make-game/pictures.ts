@@ -101,9 +101,15 @@ const winsSchema = z.strictObject({
     .optional(),
 });
 
+const mathSchema = z.enum(["sample-six", "falling-six"], {
+  error: ({ input }) =>
+    `Unknown math ${JSON.stringify(input)}. Choose "sample-six" or "falling-six".`,
+});
+
 export const picturesSchema = z.strictObject({
   version: z.literal(1),
   title: z.string().regex(/\S/, "Title must contain a non-space character."),
+  math: mathSchema.optional(),
   wins: winsSchema.optional(),
   symbols: z.strictObject({
     "low-1": symbolSchema,

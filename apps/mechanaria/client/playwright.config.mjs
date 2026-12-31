@@ -17,6 +17,7 @@ const withServer = [
 // Each of these starts a page and a server of its own, on per-worker ports.
 const folderTests = [
   "**/folder-play.test.ts",
+  "**/falling-six.test.ts",
   "**/page-around-game.test.ts",
   "**/standalone-page.test.ts",
 ];

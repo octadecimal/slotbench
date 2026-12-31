@@ -6,6 +6,7 @@ const listed = {
   "Reel set": [
     "Spin the reels",
     "Stop on the grid",
+    "Show the transformed grid",
     "Tell symbols which reels move",
   ],
   "Win presentation": [
@@ -13,6 +14,7 @@ const listed = {
     "Count the award up",
     "Start the amount again",
     "Clear the last marks",
+    "Clear the last marks before the grid falls",
     "Clear the marks when the round ends",
     "Clear everything",
   ],

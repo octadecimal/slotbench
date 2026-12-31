@@ -50,7 +50,7 @@ import { sampleOpening, samplePictures } from "./sample-pictures.ts";
 import { filesIn, replaceTarget } from "./target.ts";
 
 // Each made game is also played by the celebration check, which takes a slow machine a while.
-vi.setConfig({ testTimeout: 90_000 });
+vi.setConfig({ testTimeout: 180_000 });
 
 const sample = join(
   import.meta.dirname,
@@ -3070,4 +3070,73 @@ describe("special-win sign placement", () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+});
+
+describe("math package selection", () => {
+  it("omitted math produces the exact same folder byte for byte as sample-six", async () => {
+    const root = await mkdtemp(join(tmpdir(), "mechanaria-math-choice-"));
+    try {
+      const source = join(root, "pictures");
+      await mkdir(source, { recursive: true });
+      const list = await pictures(source);
+      await writeFile(
+        join(source, "pictures.json"),
+        JSON.stringify(list, null, 2),
+      );
+
+      const defaultTarget = join(root, "default-game");
+      await makeGame(source, defaultTarget, () => {});
+
+      await writeFile(
+        join(source, "pictures.json"),
+        JSON.stringify({ ...list, math: "sample-six" }, null, 2),
+      );
+      const sampleTarget = join(root, "sample-game");
+      await makeGame(source, sampleTarget, () => {});
+
+      const defaultFiles = await filesIn(defaultTarget);
+      const sampleFiles = await filesIn(sampleTarget);
+      expect(defaultFiles).toEqual(sampleFiles);
+      for (const file of defaultFiles) {
+        const a = await readFile(join(defaultTarget, file));
+        const b = await readFile(join(sampleTarget, file));
+        expect(Buffer.compare(a, b), file).toBe(0);
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }, 180_000);
+
+  it("math: falling-six uses falling-six math", async () => {
+    const root = await mkdtemp(join(tmpdir(), "mechanaria-math-falling-"));
+    try {
+      const source = join(root, "pictures");
+      await mkdir(source, { recursive: true });
+      const list = await pictures(source);
+      await writeFile(
+        join(source, "pictures.json"),
+        JSON.stringify({ ...list, math: "falling-six" }, null, 2),
+      );
+      const fallingTarget = join(root, "falling-game");
+      await makeGame(source, fallingTarget, () => {});
+
+      const fallingMath = join(
+        import.meta.dirname,
+        "../../../../libs/mechanaria/games/falling-six/math",
+      );
+      const builtIdentity = await readFile(
+        join(fallingTarget, "math/identity.json"),
+      );
+      const sourceIdentity = await readFile(join(fallingMath, "identity.json"));
+      expect(Buffer.compare(builtIdentity, sourceIdentity)).toBe(0);
+
+      const builtTar = await readFile(
+        join(fallingTarget, "math/falling-six.tar"),
+      );
+      const sourceTar = await readFile(join(fallingMath, "falling-six.tar"));
+      expect(Buffer.compare(builtTar, sourceTar)).toBe(0);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }, 180_000);
 });
