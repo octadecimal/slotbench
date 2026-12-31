@@ -430,7 +430,7 @@ async function captureMechanariaWinFrame(
       page.getByRole("button", { name: "Spin", exact: true }),
     ).toBeEnabled();
 
-    await page.clock.runFor(2800);
+    await page.clock.runFor(3500);
     const winCanvas = await page.locator("canvas").screenshot();
 
     expect(sheetStatus).toBe(200);
