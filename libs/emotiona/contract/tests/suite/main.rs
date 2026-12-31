@@ -24,6 +24,7 @@ mod parallel_discovery;
 mod parallel_optimizer;
 mod rebalanced_games;
 mod resolution;
+mod round_counter;
 mod seeded_round;
 mod showcase_starters;
 mod topology;

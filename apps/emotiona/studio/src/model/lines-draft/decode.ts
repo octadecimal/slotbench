@@ -279,6 +279,34 @@ export function decodeLinesDraft(input: unknown): LinesDraft {
       JSON.stringify(resolvedWinRules) === JSON.stringify(classicWinRules) && {
         autoGridEffectsWinRules: true,
       }),
+    ...(() => {
+      const raw = wire.autoRoundCounter;
+      if (
+        !gridEffects?.roundCounter ||
+        !raw ||
+        typeof raw !== "object" ||
+        Array.isArray(raw)
+      ) {
+        return {};
+      }
+      const obj = raw as Record<string, unknown>;
+      const decoded: {
+        winRules?: true;
+        wildSymbolId?: string;
+        crossingPrize?: true;
+      } = {};
+      if (obj["winRules"] === true) decoded.winRules = true;
+      if (
+        typeof obj["wildSymbolId"] === "string" &&
+        obj["wildSymbolId"] === gridEffects.roundCounter.wildSymbolId
+      ) {
+        decoded.wildSymbolId = obj["wildSymbolId"];
+      }
+      if (obj["crossingPrize"] === true) decoded.crossingPrize = true;
+      return Object.keys(decoded).length > 0
+        ? { autoRoundCounter: decoded }
+        : {};
+    })(),
     lockedStops: decodeLockedStops(wire.lockedStops, strips),
     ...(wire.paytable !== undefined && {
       paytable: decodePaytable(wire.paytable, baseDraft, dimensions.reels),

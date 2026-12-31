@@ -70,6 +70,7 @@ export function withoutGridEffects(draft: LinesDraft): LinesDraft {
     }
   }
   delete next.autoGridEffectsWinRules;
+  delete next.autoRoundCounter;
   delete next.gridEffects;
   return next;
 }
@@ -95,6 +96,8 @@ function gridEffectsReferencesSymbol(
   if (!gridEffects) return false;
   return (
     (gridEffects.refill ?? []).some(([symbol]) => symbol === id) ||
+    gridEffects.roundCounter?.markerSymbolId === id ||
+    gridEffects.roundCounter?.wildSymbolId === id ||
     gridEffects.actions.some(
       ({ select }) => select.kind === "symbol" && select.id === id,
     )

@@ -235,12 +235,22 @@ pub struct GridActionSpec {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct RoundCounterSpec {
+    pub marker_symbol_id: String,
+    pub wild_symbol_id: String,
+    pub threshold: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct GridEffectsSpec {
     pub repeat: grid_effects::Repeat,
     pub limit: u8,
     pub refill_total_weight: u64,
     pub refill: Vec<RefillWeightEntry>,
     pub actions: Vec<GridActionSpec>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub round_counter: Option<RoundCounterSpec>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -491,6 +501,11 @@ fn extract_grid_effects(config: &grid_effects::Config) -> GridEffectsSpec {
         refill_total_weight,
         refill,
         actions,
+        round_counter: config.round_counter().map(|rc| RoundCounterSpec {
+            marker_symbol_id: rc.marker_symbol_id.clone(),
+            wild_symbol_id: rc.wild_symbol_id.clone(),
+            threshold: rc.threshold,
+        }),
     }
 }
 

@@ -563,7 +563,7 @@ impl WinRules {
         )
     }
 
-    fn work_for(
+    pub(crate) fn work_for(
         &self,
         line_count: usize,
         awards: &[Award],

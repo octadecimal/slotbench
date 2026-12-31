@@ -1730,6 +1730,20 @@ fn write_single_mode(
             ge.limit,
             ge.refill_total_weight
         )?;
+        if let Some(rc) = &ge.round_counter {
+            writer.write_all(
+                b"<p class=\"meta-note\">Paid-Round Counter: marker <span class=\"mono\">",
+            )?;
+            write_html_text(writer, &rc.marker_symbol_id)?;
+            writer.write_all(b"</span> &rarr; wild <span class=\"mono\">")?;
+            write_html_text(writer, &rc.wild_symbol_id)?;
+            writeln!(
+                writer,
+                "</span> at threshold <strong>{}</strong> (states 0&ndash;{})</p>",
+                rc.threshold,
+                rc.threshold.saturating_sub(1)
+            )?;
+        }
         if !ge.refill.is_empty() {
             writer.write_all(b"<div class=\"table-wrap\"><table>\n<thead><tr><th>Refill Symbol</th><th class=\"num\">Weight</th><th class=\"num\">Probability</th></tr></thead>\n<tbody>\n")?;
             for entry in &ge.refill {

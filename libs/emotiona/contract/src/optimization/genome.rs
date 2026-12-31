@@ -1248,6 +1248,15 @@ impl<'a> InnerPatcher<'a> {
                     }
                 }
             }
+            composed::validate_round_counter(
+                &base,
+                &feature_modes,
+                &features,
+                wager_mode.as_ref(),
+                comp.dimensions,
+                comp.layout.as_ref(),
+            )
+            .map_err(|_| Rejection::InvalidSnapshot)?;
 
             let next_resolved = composed::Resolved {
                 dimensions: comp.dimensions,
@@ -1257,6 +1266,7 @@ impl<'a> InnerPatcher<'a> {
                 features,
                 wager_mode,
                 fast: std::sync::OnceLock::new(),
+                round_counter_analysis: std::sync::OnceLock::new(),
             };
             return encode_composed_math(&next_resolved, source.stream_version())
                 .map_err(|_| Rejection::InvalidSnapshot);

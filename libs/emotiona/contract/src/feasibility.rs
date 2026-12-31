@@ -133,6 +133,7 @@ pub enum Blocker {
         required: DiversityMinima,
         stop_count_upper_bound: u64,
     },
+    ReweightingDisabled,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -551,6 +552,184 @@ pub fn assess(
     evidence: &SupportEvidence,
 ) -> Assessment {
     let wager = snapshot.wager();
+    if snapshot.has_round_counter() {
+        let Some(analysis) = (match snapshot
+            .composed()
+            .map(crate::composed::Resolved::try_round_counter_analysis)
+        {
+            Some(Ok(Some(analysis))) => Some(analysis),
+            _ => return Assessment::blocked(vec![Blocker::InvalidCap], Vec::new()),
+        }) else {
+            return Assessment::blocked(vec![Blocker::InvalidCap], Vec::new());
+        };
+        if analysis.validate_cap(Some(plan.cap)).is_err() {
+            return Assessment::blocked(vec![Blocker::InvalidCap], Vec::new());
+        }
+        let exacts = match validated_exacts(plan, plan.cap) {
+            Ok(exacts) => exacts,
+            Err(error) => return Assessment::blocked(vec![*error], Vec::new()),
+        };
+        let identity = SnapshotIdentity::new(snapshot, plan.cap);
+        if evidence.identity() != &identity {
+            return Assessment::blocked(vec![Blocker::StaleEvidence], Vec::new());
+        }
+        let excluded: BTreeSet<_> = exacts.keys().copied().collect();
+        let keys: Vec<_> = excluded
+            .iter()
+            .map(|&payout| key_evidence(evidence, payout))
+            .collect();
+        let mut blockers = Vec::new();
+        let hit_rate = &Share::new(1, 1).expect("nonzero denominator")
+            - &exacts
+                .get(&Amount(0))
+                .map_or_else(Share::zero, |zero| zero.probability.clone());
+        if let Some(requested) = &plan.hit_rate
+            && requested != &hit_rate
+        {
+            blockers.push(Blocker::HitRateConflict {
+                requested: requested.clone(),
+                actual: hit_rate.clone(),
+            });
+        }
+        for key in &keys {
+            let exact = &exacts[&key.payout];
+            if key.reachability == PayoutStatus::Impossible
+                && (!exact.probability.is_zero() || exact.minima != DiversityMinima::default())
+            {
+                blockers.push(Blocker::ImpossiblePayout { payout: key.payout });
+            }
+        }
+        let mut remaining_keys = MAX_FROZEN_KEYS - exacts.len();
+        for range in &plan.ranges {
+            let _ = assess_range(
+                range,
+                evidence,
+                &excluded,
+                wager,
+                &mut remaining_keys,
+                &mut blockers,
+            );
+        }
+        // Targets checks feasibility only for round-counter games; disable payout reweighting.
+        // Accept both exact-only plans and range plans whose exact carve-outs + remaining range
+        // probabilities and conditional means match the exact stationary Markov distribution.
+        let exacts_match_stationary = exacts.iter().all(|(payout, exact)| {
+            let actual = analysis
+                .stationary_payouts
+                .get(payout)
+                .cloned()
+                .unwrap_or_else(Share::zero);
+            exact.probability == actual
+        });
+        let mut covered_remaining: BTreeSet<Amount> = BTreeSet::new();
+        let mut ranges_match_stationary = true;
+        for range in &plan.ranges {
+            let mut range_prob = Share::zero();
+            let mut range_contrib = Share::zero();
+            for (&payout, prob) in &analysis.stationary_payouts {
+                if !excluded.contains(&payout) && payout >= range.lower && payout <= range.upper {
+                    covered_remaining.insert(payout);
+                    range_prob = &range_prob + prob;
+                    if payout.0 > 0 {
+                        let mult = Share::wager_mean_for(u128::from(payout.0), 1, wager);
+                        range_contrib = &range_contrib + &(prob * &mult);
+                    }
+                }
+            }
+            if range.probability != range_prob {
+                ranges_match_stationary = false;
+                break;
+            }
+            if let Some(req_mean) = &range.mean {
+                let req_contrib = &range.probability * req_mean;
+                if req_contrib != range_contrib {
+                    ranges_match_stationary = false;
+                    break;
+                }
+            }
+        }
+        let all_stationary_covered = analysis
+            .stationary_payouts
+            .keys()
+            .all(|payout| excluded.contains(payout) || covered_remaining.contains(payout));
+        let matches_stationary = exacts_match_stationary
+            && ranges_match_stationary
+            && all_stationary_covered
+            && plan
+                .rtp
+                .as_ref()
+                .is_none_or(|req| req == &analysis.stationary_rtp)
+            && plan
+                .hit_rate
+                .as_ref()
+                .is_none_or(|req| req == &analysis.stationary_hit_rate);
+        if !matches_stationary {
+            blockers.push(Blocker::ReweightingDisabled);
+        }
+        if !blockers.is_empty() {
+            return Assessment::blocked(blockers, keys);
+        }
+        let mut coverage_gaps = Vec::new();
+        let mut coverage = CoverageCheck {
+            evidence,
+            blockers: &mut blockers,
+            gaps: &mut coverage_gaps,
+        };
+        for exact in exacts.values() {
+            let positive = !exact.probability.is_zero();
+            let key = [exact.payout];
+            coverage.check(
+                CoverageScope::Exact,
+                (exact.payout, exact.payout),
+                if positive { &key } else { &[] },
+                exact.minima,
+                u64::from(positive),
+            );
+        }
+        for range in &plan.ranges {
+            let scope = (range.lower, range.upper);
+            let remainder_keys: Vec<Amount> = analysis
+                .stationary_payouts
+                .keys()
+                .copied()
+                .filter(|p| !excluded.contains(p) && *p >= range.lower && *p <= range.upper)
+                .collect();
+            coverage.check(
+                CoverageScope::Remainder,
+                scope,
+                &remainder_keys,
+                range.minima,
+                0,
+            );
+            let whole_keys: Vec<Amount> = analysis
+                .stationary_payouts
+                .keys()
+                .copied()
+                .filter(|p| *p >= range.lower && *p <= range.upper)
+                .collect();
+            coverage.check(
+                CoverageScope::WholeRange,
+                scope,
+                &whole_keys,
+                range.range_minima,
+                0,
+            );
+        }
+        if !blockers.is_empty() {
+            return Assessment::blocked(blockers, keys);
+        }
+        return Assessment {
+            blockers: Vec::new(),
+            keys,
+            export: if coverage_gaps.is_empty() {
+                ExportStatus::RequiresPoolVerification
+            } else {
+                ExportStatus::Blocked
+            },
+            coverage_gaps,
+            allocation: None,
+        };
+    }
     let payout_limit = if snapshot
         .maximum_return_policy()
         .is_some_and(|policy| policy.kind == crate::maximum_return::PolicyKind::NaturalLimit)

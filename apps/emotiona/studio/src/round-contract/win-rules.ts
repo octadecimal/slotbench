@@ -508,6 +508,73 @@ export function readWinRulesV8(
 }
 
 export type WinRules = ReturnType<typeof readWinRules>;
+export type WinRulesV8 = ReturnType<typeof readWinRulesV8>;
+
+export function winRulesWorkFor(
+  winRules: WinRulesV8,
+  definition: RuleDefinition,
+  dimensions: { readonly reels: number; readonly rows: number },
+  layout: Layout | undefined,
+): number {
+  const ownPay = (symbolId: string) => {
+    const wild = winRules.wilds.find((w) => w.symbolId === symbolId);
+    return wild === undefined ? true : wild.ownPay;
+  };
+  const highestPerPathWaysCollapsible = (rule: WinRulesV8["rules"][number]) => {
+    const qualifying = rule.symbols.filter(ownPay);
+    if (qualifying.length <= 1 || winRules.wilds.length === 0) return true;
+    let sharedMask: boolean[] | null = null;
+    for (const wild of winRules.wilds) {
+      const matchesVec = qualifying.map((sym) => !wild.excludes.includes(sym));
+      const count = matchesVec.filter(Boolean).length;
+      if (count >= 2) {
+        if (sharedMask === null) {
+          sharedMask = matchesVec;
+        } else if (
+          sharedMask.length !== matchesVec.length ||
+          sharedMask.some((v, i) => v !== matchesVec[i])
+        ) {
+          return false;
+        }
+        if (
+          wild.ownPay &&
+          qualifying.includes(wild.symbolId) &&
+          winRules.multipliers.some(
+            (m) => m.symbolId === wild.symbolId && m.scope === "substitution",
+          )
+        ) {
+          return false;
+        }
+      }
+    }
+    return true;
+  };
+  const allRulesOverlap = winRules.rules.every((r) => r.overlap);
+  const canCollapseWays = (rule: WinRulesV8["rules"][number]) => {
+    if (rule.kind !== "ways" || !allRulesOverlap) return false;
+    if (rule.within === "sum" || rule.within === "highest") return true;
+    return highestPerPathWaysCollapsible(rule);
+  };
+  let work = 0;
+  for (const rule of winRules.rules) {
+    const awards =
+      rule.kind === "line"
+        ? definition.awards.filter(
+            ({ symbolId, count }) =>
+              count >= rule.minimum &&
+              (rule.symbols.length === 0 || rule.symbols.includes(symbolId)),
+          )
+        : rule.awards;
+    work +=
+      rule.kind === "ways" || rule.kind === "pattern" || rule.kind === "cluster"
+        ? topologyWork(layout, rule, dimensions, canCollapseWays(rule))
+        : awards.length *
+          (rule.kind === "line"
+            ? definition.lines.length * (rule.direction === "both" ? 2 : 1)
+            : rule.symbols.length);
+  }
+  return Math.max(1, work);
+}
 export const classicWinRules: WinRules = {
   between: "sum",
   stack: "highest",

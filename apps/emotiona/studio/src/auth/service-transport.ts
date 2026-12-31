@@ -6,7 +6,12 @@ export async function sendStudioRequest(
     | "/api/studio/lines-scenario"
     | "/api/studio/seeded-round"
     | "/api/studio/feature-test"
-    | "/api/studio/playtest/natural",
+    | "/api/studio/playtest/natural"
+    | "/api/studio/playtest/counter-state"
+    | "/api/studio/playtest/counter-spin"
+    | "/api/studio/round-counter/analysis"
+    | "/api/studio/round-counter/runs"
+    | "/api/studio/round-counter/package",
   body: string,
   signal: AbortSignal,
 ): Promise<Response> {

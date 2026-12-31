@@ -311,15 +311,15 @@ export function PoolPanel({
     const payout = formatWagerMultiplier(selected.payout);
     const band = payoutBand(selected.payout, stats.wager);
     const index =
-      archive.kind === "run-package"
-        ? archive.pool.findIndex((round) => round.payout === selected.payout)
-        : archive.pool.findIndex(
+      archive.kind === "v1-illustrative"
+        ? archive.pool.findIndex(
             (round) => round.grossReturn === selected.payout,
-          );
+          )
+        : archive.pool.findIndex((round) => round.payout === selected.payout);
     const label =
-      archive.kind === "run-package"
-        ? "#" + archive.pool[index]?.ordinal
-        : archive.pool[index]?.roundId;
+      archive.kind === "v1-illustrative"
+        ? archive.pool[index]?.roundId
+        : "#" + archive.pool[index]?.ordinal;
     return (
       <>
         <div>

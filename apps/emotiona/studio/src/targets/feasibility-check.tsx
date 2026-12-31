@@ -54,21 +54,43 @@ function Details({
   independent: boolean;
   payoutOnly: boolean;
 }) {
-  const enumerated = report.method === "enumerated";
+  const enumerated =
+    report.method === "enumerated" || report.method === "round-counter";
+  const isRoundCounter = report.method === "round-counter";
   const conflicts = report.blockers.filter((entry) => !entry.needsEvidence);
   const gaps = report.coverage.map((gap) => gap.text);
   const exhausted = report.coverage.some((gap) => gap.status === "exhausted");
+  const rcSummary = report.roundCounter
+    ? (() => {
+        const { stationaryRtp, stationaryHitRate, period, totalCombinations } =
+          report.roundCounter;
+        const rtpPct = (
+          (Number(stationaryRtp.numerator) /
+            Number(stationaryRtp.denominator)) *
+          100
+        ).toFixed(2);
+        const hitPct = (
+          (Number(stationaryHitRate.numerator) /
+            Number(stationaryHitRate.denominator)) *
+          100
+        ).toFixed(2);
+        return `Exact stationary RTP ${rtpPct}% · Hit rate ${hitPct}% · Period ${period} · ${totalCombinations.toLocaleString()} stops (feasibility only; payout reweighting and independent-spin variance disabled).`;
+      })()
+    : null;
   return (
     <>
       <Row
         status={enumerated ? "passed" : "skipped"}
         name="Payout support"
         value={
-          !enumerated
-            ? "Used payout bounds. Some returns still need discovery."
-            : independent
-              ? "Checked weighted cell combinations."
-              : "Checked all reel-stop combinations."
+          isRoundCounter
+            ? (rcSummary ??
+              "Checked exact stationary Markov support across all counter states.")
+            : !enumerated
+              ? "Used payout bounds. Some returns still need discovery."
+              : independent
+                ? "Checked weighted cell combinations."
+                : "Checked all reel-stop combinations."
         }
       />
       {conflicts.length ? (

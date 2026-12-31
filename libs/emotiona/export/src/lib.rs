@@ -3,6 +3,7 @@
 mod archive;
 pub mod par_sheet;
 mod playback;
+pub mod round_counter;
 mod run;
 pub mod visual_kit;
 mod wire;
@@ -10,6 +11,12 @@ mod wire;
 pub use par_sheet::{
     ParSheet, ParSheetError, ParSheetMetadata, ParSheetOptions, ParSheetProvenance, ParSheetScope,
     render_csv, render_html, render_markdown, write_csv, write_html, write_markdown,
+};
+pub use round_counter::{
+    ROUND_COUNTER_ARCHIVE_VERSION, RoundCounterGroupSpec, RoundCounterPackage,
+    RoundCounterPackageSettings, RoundCounterPoolRound, RoundCounterStateSpec,
+    RoundCounterStateTable, encode_round_counter_package, encode_round_counter_run,
+    read_round_counter_package,
 };
 pub use run::{
     EventCapability, Kind, Origin, RunPackage, RunPoolRound, SeedShortfall, Supplements,

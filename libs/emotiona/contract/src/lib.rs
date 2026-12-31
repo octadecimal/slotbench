@@ -14,6 +14,7 @@ pub mod maximum_return;
 pub mod optimization;
 pub mod resolution;
 pub mod round;
+pub mod round_counter;
 pub mod stream;
 pub mod win_rules;
 

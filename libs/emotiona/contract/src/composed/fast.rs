@@ -345,6 +345,53 @@ impl FastComposed {
             is_buy_bonus: resolved.is_buy_bonus(),
         }
     }
+    pub(crate) fn dimensions(&self) -> GridDimensions {
+        self.dimensions
+    }
+
+    pub(crate) fn active_mask(&self) -> u64 {
+        self.active_mask
+    }
+
+    pub(crate) fn inactive_mask(&self) -> u64 {
+        self.inactive_mask
+    }
+
+    pub(crate) fn symbol_id(&self, name: &str) -> Option<u16> {
+        self.global_symbols
+            .binary_search_by(|s| s.as_str().cmp(name))
+            .ok()
+            .map(|idx| idx as u16)
+    }
+
+    pub(crate) fn base_cyclic_strips(&self) -> Option<(&[Vec<u16>], &[NonZeroU32])> {
+        match &self.base.source {
+            FastSource::Cyclic { strips, bounds } => Some((strips.as_slice(), bounds.as_slice())),
+            FastSource::Independent(_) => None,
+        }
+    }
+
+    pub(crate) fn evaluate_base_grid(
+        &self,
+        resolved: &Resolved,
+        grid: &[u16; MAX_CELLS],
+        scratch_wins: &mut Vec<FastWin>,
+    ) -> Result<u64, &'static str> {
+        self.base.win_rules.evaluate(
+            grid,
+            &resolved.base.win_rules,
+            &resolved.base.lines,
+            &resolved.base.awards,
+            resolved.layout.as_ref(),
+            &self.global_symbols,
+            scratch_wins,
+        );
+        let mut total = 0_u128;
+        for win in scratch_wins.iter() {
+            total += u128::from(win.amount);
+        }
+        u64::try_from(total).map_err(|_| "composed award overflow")
+    }
 }
 
 /// Fast policy-aware `Evaluator 8` execution matching [`crate::round::play_resolved_round`]
@@ -369,6 +416,9 @@ pub fn fast_outcome_with_draws(
     let resolved = snapshot
         .composed()
         .ok_or(RoundError::UnsupportedEvaluatorVersion)?;
+    if resolved.has_round_counter() {
+        return Err(RoundError::InvalidState);
+    }
     let fast = resolved.fast();
 
     let policy = snapshot.maximum_return_policy();

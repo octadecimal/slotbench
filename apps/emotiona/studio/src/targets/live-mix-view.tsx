@@ -492,15 +492,21 @@ export function LiveMix({
             <div>
               <dt className="ui-label">Volatility σ</dt>
               <dd className="ui-figure">
-                {proposedValue(
-                  sigma === null ? "—" : `${sigma.toFixed(2)}×`,
-                  offer && offer.sigma !== null
-                    ? `${offer.sigma.toFixed(2)}×`
-                    : undefined,
-                )}
+                {revision.value.gridEffects?.roundCounter
+                  ? "Disabled"
+                  : proposedValue(
+                      sigma === null ? "—" : `${sigma.toFixed(2)}×`,
+                      offer && offer.sigma !== null
+                        ? `${offer.sigma.toFixed(2)}×`
+                        : undefined,
+                    )}
               </dd>
               <span className="ui-label">
-                {proposedValue(profileLabel, offer?.profileLabel)} shape
+                {revision.value.gridEffects?.roundCounter ? (
+                  "State-conditioned counter"
+                ) : (
+                  <>{proposedValue(profileLabel, offer?.profileLabel)} shape</>
+                )}
               </span>
             </div>
             <div>
@@ -511,13 +517,20 @@ export function LiveMix({
               </span>
             </div>
           </dl>
-          <VolatilityProfileBar
-            draft={draft}
-            ledger={ledger}
-            pending={pending}
-            activeProfile={profile}
-            condensed={Boolean(shellSections)}
-          />
+          {revision.value.gridEffects?.roundCounter ? (
+            <p className="studio-preview-card" role="status">
+              Paid-round counter active: Targets checks feasibility only. Payout
+              reweighting and independent-spin variance estimates are disabled.
+            </p>
+          ) : (
+            <VolatilityProfileBar
+              draft={draft}
+              ledger={ledger}
+              pending={pending}
+              activeProfile={profile}
+              condensed={Boolean(shellSections)}
+            />
+          )}
           <LinesFeasibility draft={draft} />
           <Panel
             className="studio-payout-panel"

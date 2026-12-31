@@ -2,7 +2,16 @@ import type { readSeededEvents } from "./seeded";
 import { amount, array, ensure, index, object } from "./wire";
 
 export const gridEffectsVersion = 7;
+export const roundCounterThreshold = 7;
+export const maxRoundCounterCombinations = 1_000_000;
+export const maxRoundCounterPathChecks = 10_000_000;
 export const maxGridActions = 8;
+
+export interface RoundCounterConfig {
+  readonly markerSymbolId: string;
+  readonly wildSymbolId: string;
+  readonly threshold: number;
+}
 export const maxGridRepeats = 8;
 export const maxGridWeight = 10_000;
 export const gridActions = [
@@ -291,9 +300,14 @@ export function readGridEffectsV8(
     input !== null &&
     "refill" in input &&
     input.refill !== undefined;
+  const hasRoundCounter =
+    typeof input === "object" &&
+    input !== null &&
+    "roundCounter" in input &&
+    input.roundCounter !== undefined;
   const wire = object(
     input,
-    hasRefill ? "repeat limit refill actions" : "repeat limit actions",
+    `repeat limit${hasRefill ? " refill" : ""} actions${hasRoundCounter ? " roundCounter" : ""}`,
   );
   const repeat = choice(wire.repeat, repeatsV8);
   const limit = index(wire.limit);
@@ -313,6 +327,37 @@ export function readGridEffectsV8(
     new Set(actions.map((action) => action.id)).size === actions.length,
     "Duplicate grid action ID.",
   );
+  let roundCounter: RoundCounterConfig | undefined;
+  if (hasRoundCounter) {
+    const rcWire = object(
+      wire.roundCounter,
+      "markerSymbolId wildSymbolId threshold",
+    );
+    const markerSymbolId = id(rcWire.markerSymbolId);
+    const wildSymbolId = id(rcWire.wildSymbolId);
+    const threshold = index(rcWire.threshold);
+    ensure(
+      threshold === roundCounterThreshold,
+      "Paid-round counter threshold must be 7.",
+    );
+    ensure(
+      symbols.includes(markerSymbolId),
+      "Paid-round counter marker symbol must be enabled in base mode.",
+    );
+    ensure(
+      symbols.includes(wildSymbolId),
+      "Paid-round counter wild symbol must be enabled in base mode.",
+    );
+    ensure(
+      markerSymbolId !== wildSymbolId,
+      "Paid-round counter marker and wild symbols must be distinct.",
+    );
+    ensure(
+      repeat === "none" && limit === 0 && actions.length === 0,
+      "Paid-round counter excludes repeats and other grid actions.",
+    );
+    roundCounter = { markerSymbolId, wildSymbolId, threshold };
+  }
   const needsRefill =
     repeat !== "none" ||
     actions.some((a) => a.kind === "mystery" || a.kind === "refill");
@@ -335,6 +380,7 @@ export function readGridEffectsV8(
     limit,
     ...(refill !== undefined && refill.length > 0 ? { refill } : {}),
     actions,
+    ...(roundCounter !== undefined && { roundCounter }),
   };
 }
 

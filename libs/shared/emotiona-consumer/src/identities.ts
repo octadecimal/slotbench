@@ -37,6 +37,7 @@ import type {
   PatternPins,
   RangeTarget,
   RetentionPolicy,
+  RoundCounterConfig,
   RunSupplements,
   SnapshotIdentity,
   WagerMode,
@@ -50,6 +51,7 @@ export const FITTED_ARCHIVE_VERSION = 6;
 export const FEATURE_ARCHIVE_VERSION = 7;
 export const PER_BUCKET_ARCHIVE_VERSION = 8;
 export const VISUAL_KIT_ARCHIVE_VERSION = 9;
+export const ROUND_COUNTER_ARCHIVE_VERSION = 10;
 
 export const MAX_CANONICAL_MATH_BYTES = 256 * 1024;
 export const MAX_CANONICAL_MATH_BYTES_V8 = 1024 * 1024;
@@ -70,6 +72,25 @@ const PLAN_HASH_DOMAIN = "emotiona-lines-allocation-v1\0";
 const RUN_HASH_DOMAIN = "emotiona-lines-generation-v1\0";
 const REFINED_DIST_DOMAIN = "emotiona-lines-refined-distribution-v1\0";
 const FITTED_DIST_DOMAIN = "emotiona-lines-fitted-distribution-v1\0";
+const ROUND_COUNTER_PACKAGE_HASH_DOMAIN = "emotiona-round-counter-package-v1\0";
+
+export function computeRoundCounterPackageHash(
+  mathHash: string,
+  stateTableBytes: Uint8Array,
+  poolBytes: Uint8Array,
+): string {
+  const prefix = new TextEncoder().encode(
+    `${ROUND_COUNTER_PACKAGE_HASH_DOMAIN}${mathHash}\0`,
+  );
+  const combined = new Uint8Array(
+    prefix.length + stateTableBytes.length + 1 + poolBytes.length,
+  );
+  combined.set(prefix, 0);
+  combined.set(stateTableBytes, prefix.length);
+  combined[prefix.length + stateTableBytes.length] = 0;
+  combined.set(poolBytes, prefix.length + stateTableBytes.length + 1);
+  return sha256Hex(combined);
+}
 
 export function encodeShareRustOrder(share: Share): string {
   return `{"numerator":${encodeJsonString(share.numerator.toString())},"denominator":${encodeJsonString(share.denominator.toString())}}`;
@@ -747,6 +768,42 @@ export function wagerModesEqual(
   return true;
 }
 
+function parseRoundCounterConfig(
+  raw: JsonValue | undefined,
+  baseSymbols: readonly string[],
+): RoundCounterConfig {
+  const obj = expectObject(raw, "gridEffects.roundCounter");
+  const keys = Object.keys(obj);
+  if (
+    keys.length !== 3 ||
+    !Object.hasOwn(obj, "markerSymbolId") ||
+    !Object.hasOwn(obj, "wildSymbolId") ||
+    !Object.hasOwn(obj, "threshold")
+  ) {
+    throw new CanonicalJsonError("invalid roundCounter fields");
+  }
+  const markerSymbolId = expectString(
+    obj["markerSymbolId"],
+    "roundCounter.markerSymbolId",
+  );
+  const wildSymbolId = expectString(
+    obj["wildSymbolId"],
+    "roundCounter.wildSymbolId",
+  );
+  const threshold = expectNumber(obj["threshold"], "roundCounter.threshold");
+  if (
+    threshold !== 7 ||
+    !isValidResolutionId(markerSymbolId) ||
+    !isValidResolutionId(wildSymbolId) ||
+    markerSymbolId === wildSymbolId ||
+    !baseSymbols.includes(markerSymbolId) ||
+    !baseSymbols.includes(wildSymbolId)
+  ) {
+    throw new CanonicalJsonError("invalid roundCounter configuration");
+  }
+  return { markerSymbolId, wildSymbolId, threshold };
+}
+
 function parseComposedMathInner(arr: JsonArray): {
   readonly evaluatorVersion: 8;
   readonly streamVersion: number;
@@ -757,6 +814,7 @@ function parseComposedMathInner(arr: JsonArray): {
   readonly symbols: readonly string[];
   readonly wagerMode: WagerMode | undefined;
   readonly wager: bigint;
+  readonly roundCounter: RoundCounterConfig | undefined;
   readonly requiredEventCapabilities: readonly EventCapability[];
 } {
   if (arr.length !== 8 && arr.length !== 9) {
@@ -788,6 +846,17 @@ function parseComposedMathInner(arr: JsonArray): {
   const baseHasTopology = winRulesHasTopology(baseWinRules);
   const baseHasGridEffects =
     baseGridEffects !== null && baseGridEffects !== undefined;
+  const baseSymbols = modeSymbols[0]!;
+  let roundCounter: RoundCounterConfig | undefined;
+  if (
+    isJsonObject(baseGridEffects) &&
+    Object.hasOwn(baseGridEffects, "roundCounter")
+  ) {
+    const rawRc = baseGridEffects["roundCounter"];
+    if (rawRc !== null && rawRc !== undefined) {
+      roundCounter = parseRoundCounterConfig(rawRc, baseSymbols);
+    }
+  }
 
   const featureOverrides = expectArray(arr[6], "composed.featureOverrides");
   const modeIds: string[] = [baseModeId];
@@ -887,6 +956,8 @@ function parseComposedMathInner(arr: JsonArray): {
   const capabilities: EventCapability[] = [];
   if (hasFeatures) {
     capabilities.push("feature-transitions", "scoped-variables");
+  } else if (roundCounter !== undefined) {
+    capabilities.push("scoped-variables");
   }
   if (hasTopology) {
     capabilities.push("topology-win-rules");
@@ -900,6 +971,9 @@ function parseComposedMathInner(arr: JsonArray): {
   if (wagerMode !== undefined) {
     capabilities.push("alternate-wager");
   }
+  if (roundCounter !== undefined) {
+    capabilities.push("round-counter");
+  }
 
   return {
     evaluatorVersion: 8,
@@ -911,6 +985,7 @@ function parseComposedMathInner(arr: JsonArray): {
     symbols: unionSymbols(modeSymbols),
     wagerMode,
     wager: wagerMode?.cost ?? WAGER_UNITS,
+    roundCounter,
     requiredEventCapabilities: capabilities,
   };
 }
@@ -968,6 +1043,7 @@ export function parseCanonicalRunMath(bytes: Uint8Array): ParsedMathSummary {
       maximumReturnPolicy,
       wagerMode: parsed.wagerMode,
       wager: parsed.wager,
+      roundCounter: parsed.roundCounter,
       requiredEventCapabilities: parsed.requiredEventCapabilities,
       mathHash,
     };

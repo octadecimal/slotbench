@@ -18,6 +18,7 @@ import {
   readWagerMode,
   sortFeatures,
   validateComposedFeatures,
+  validateRoundCounter,
   validateWagerMode,
 } from "./composed";
 import type { FeatureConfig, GridDimensions, WagerMode } from "./composed";
@@ -486,6 +487,13 @@ function resolveComposedDraft(
     features,
     sortedFeatureModes.map((fm) => fm.modeId),
   );
+  for (const fm of sortedFeatureModes) {
+    requireValue(
+      fm.gridEffects?.roundCounter === undefined,
+      "Paid-round counter is allowed only on the base mode",
+    );
+  }
+  validateRoundCounter(base, features, wagerMode, dimensions, layout);
   const featureOverrides = sortedFeatureModes.map((fm) => {
     const sparse: Record<string, unknown> = {};
     if (JSON.stringify(fm.symbols) !== baseSymbolsJson)
