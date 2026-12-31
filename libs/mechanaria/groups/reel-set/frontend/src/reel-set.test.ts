@@ -1506,6 +1506,52 @@ describe("stopped reels keep their landed symbols until the next spin", () => {
     expect(read("shown.grid")).toEqual(gridOf("win"));
   });
 
+  /** A step of a game's own, about as long as a figure that taps a reel. */
+  const tap = {
+    tap: {
+      title: "Tap before the reels open",
+      on: { round: "grid-transformed" },
+      phase: "before",
+      do: [{ block: "wait-for-time", ms: 700 }],
+    },
+  };
+
+  it("shows the grid of the moment after a reload at each step, and goes on to the opened one", async () => {
+    const length = openingRound(playRound("win").answer).events.length;
+    for (let step = 0; step <= length; step += 1) {
+      const played = playRound("win", [], tap);
+      const { engine, answer, seen, untilIdle, reported } = played;
+      const opened = { ...answer, round: openingRound(answer) };
+      const at = (kind: string) =>
+        opened.round.events.findIndex(({ payload }) => payload.kind === kind);
+      engine.resumeAt(opened, step);
+      if (step > at("grid-revealed")) {
+        expect(seen()).toEqual(
+          gridOf(step > at("grid-transformed") ? "win" : "loss"),
+        );
+      }
+      engine.walkOn();
+      await untilIdle();
+      expect(seen()).toEqual(gridOf("win"));
+      expect(reported).toEqual([]);
+    }
+  });
+
+  it("opens after the game's own step also when the screen is rotated while it waits", async () => {
+    const played = playRound("win", pictureIds(6), tap);
+    const { engine, answer, frame, read, until, clock, turn } = played;
+    engine.present({ ...answer, round: openingRound(answer) });
+    await until(() => sameGrid(read("shown.grid"), gridOf("loss")));
+    const landed = clock.system.now();
+    for (let frames = 0; frames < 20; frames += 1) await frame();
+    turn(true);
+    expect(read("shown.grid")).toEqual(gridOf("loss"));
+    await until(() => sameGrid(read("shown.grid"), gridOf("win")));
+    expect(clock.system.now() - landed).toBeGreaterThanOrEqual(700);
+    await until(() => read("lifecycle") === "idle");
+    expect(read("shown.grid")).toEqual(gridOf("win"));
+  });
+
   it("pairs every tensionStarted with exactly one tensionEnded on player skip, jump, reload, and landing", async () => {
     const tensionRound = structuredClone(rounds.loss);
     for (const ev of tensionRound.events) {
