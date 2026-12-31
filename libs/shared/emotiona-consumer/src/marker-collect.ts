@@ -15,6 +15,7 @@ import {
   type JsonObject,
   type JsonValue,
 } from "./canonical-json.js";
+import { isCellActive } from "./layout.js";
 import { isValidResolutionId, parseAmountU64 } from "./parse-helpers.js";
 import type {
   GridDimensions,
@@ -76,6 +77,36 @@ function integer(
     : invalid(what);
 }
 
+/** Canonical settings write each field they use and no other. */
+function shape(
+  value: JsonValue | undefined,
+  required: readonly string[],
+  optional: readonly string[],
+  what: string,
+): JsonObject {
+  if (
+    !isObject(value) ||
+    !required.every((key) => Object.hasOwn(value, key)) ||
+    !Object.keys(value).every(
+      (key) => required.includes(key) || optional.includes(key),
+    )
+  ) {
+    return invalid(what);
+  }
+  return value;
+}
+
+/** Canonical weights share no common factor. */
+function reduced(rows: readonly (readonly [unknown, number])[]): boolean {
+  return (
+    rows.reduce((divisor, [, weight]) => {
+      let [a, b] = [divisor, weight];
+      while (b !== 0) [a, b] = [b, a % b];
+      return a;
+    }, 0) === 1
+  );
+}
+
 /** Whether these grid settings guard any action with a marker. */
 export function hasMarkerAction(raw: JsonValue | undefined): boolean {
   if (!isObject(raw) || !isArray(raw["actions"])) return false;
@@ -88,24 +119,30 @@ function parseSelection(
   raw: JsonValue | undefined,
   symbols: readonly string[],
   dimensions: GridDimensions,
+  layout: GridLayout | undefined,
 ): MarkerGridSelection {
-  if (!isObject(raw)) return invalid("selection");
-  switch (raw["kind"]) {
+  const kind = isObject(raw) ? raw["kind"] : undefined;
+  switch (kind) {
     case "all":
     case "random":
-      return { kind: raw["kind"] };
+      shape(raw, ["kind"], [], "selection");
+      return { kind };
     case "symbol": {
-      const id = text(raw["id"], "selection");
-      return symbols.includes(id)
-        ? { kind: "symbol", id }
+      const id = text(
+        shape(raw, ["kind", "id"], [], "selection")["id"],
+        "selection",
+      );
+      return symbols.includes(id) ? { kind, id } : invalid("selection");
+    }
+    case "position": {
+      const wire = shape(raw, ["kind", "column", "row"], [], "selection");
+      const last = Number.MAX_SAFE_INTEGER;
+      const column = integer(wire["column"], 0, last, "selection");
+      const row = integer(wire["row"], 0, last, "selection");
+      return isCellActive(layout, dimensions, column, row)
+        ? { kind, column, row }
         : invalid("selection");
     }
-    case "position":
-      return {
-        kind: "position",
-        column: integer(raw["column"], 0, dimensions.reels - 1, "selection"),
-        row: integer(raw["row"], 0, dimensions.rows - 1, "selection"),
-      };
     default:
       return invalid("selection");
   }
@@ -118,7 +155,7 @@ function parseCoins(raw: JsonValue | undefined): readonly WeightedCoin[] {
     return invalid("coin values");
   }
   let previous = 0n;
-  return rows.map((row) => {
+  const coins = rows.map((row) => {
     const pair = list(row, "coin value");
     const amount = text(pair[0], "coin value");
     if (pair.length !== 2 || !/^[1-9][0-9]{0,12}$/u.test(amount)) {
@@ -129,6 +166,7 @@ function parseCoins(raw: JsonValue | undefined): readonly WeightedCoin[] {
     previous = coin;
     return [coin, integer(pair[1], 1, MAX_WEIGHT, "coin weight")] as const;
   });
+  return reduced(coins) ? coins : invalid("coin weight");
 }
 
 /** Canonical refill weights ascend by symbol and never repeat one. */
@@ -136,9 +174,8 @@ function parseRefill(
   raw: JsonValue | undefined,
   symbols: readonly string[],
 ): MarkerGrid["refill"] {
-  if (raw === undefined) return [];
   let previous: string | undefined;
-  return list(raw, "refill weights").map((row) => {
+  const refill = list(raw, "refill weights").map((row) => {
     const pair = list(row, "refill weight");
     const symbol = text(pair[0], "refill symbol");
     if (
@@ -151,6 +188,8 @@ function parseRefill(
     previous = symbol;
     return [symbol, integer(pair[1], 1, MAX_WEIGHT, "refill weight")] as const;
   });
+  // An empty list has no common factor of one either.
+  return reduced(refill) ? refill : invalid("refill weights");
 }
 
 /** The base mode's grid actions, when any of them has a marker. */
@@ -158,24 +197,31 @@ export function parseMarkerGrid(
   raw: JsonValue | undefined,
   symbols: readonly string[],
   dimensions: GridDimensions,
+  layout: GridLayout | undefined,
 ): MarkerGrid | undefined {
-  if (!hasMarkerAction(raw) || !isObject(raw)) return undefined;
-  if (
-    raw["repeat"] !== "none" ||
-    raw["limit"] !== 0 ||
-    Object.hasOwn(raw, "roundCounter") ||
-    Object.hasOwn(raw, "cascadeMultipliers")
-  ) {
+  if (!hasMarkerAction(raw)) return undefined;
+  const wire = shape(
+    raw,
+    ["repeat", "limit", "actions"],
+    ["refill"],
+    "grid settings",
+  );
+  if (wire["repeat"] !== "none" || wire["limit"] !== 0) {
     return invalid("grid settings");
   }
-  const refill = parseRefill(raw["refill"], symbols);
-  const items = list(raw["actions"], "actions");
+  const refill = Object.hasOwn(wire, "refill")
+    ? parseRefill(wire["refill"], symbols)
+    : [];
+  const items = list(wire["actions"], "actions");
   if (items.length > MAX_ACTIONS) return invalid("actions");
   const ids = new Set<string>();
-  const actions = items.map((item): MarkerGridAction => {
-    if (!isObject(item) || Object.hasOwn(item, "scope")) {
-      return invalid("action");
-    }
+  const actions = items.map((entry): MarkerGridAction => {
+    const item = shape(
+      entry,
+      ["id", "kind", "select"],
+      ["values", "marker"],
+      "action",
+    );
     const id = text(item["id"], "action ID");
     const kind = ACTION_KINDS.find((name) => name === item["kind"]);
     if (
@@ -187,9 +233,6 @@ export function parseMarkerGrid(
       return invalid("action");
     }
     ids.add(id);
-    if ((kind === "mystery" || kind === "refill") && refill.length === 0) {
-      return invalid("refill weights");
-    }
     if ((kind === "collect") !== Object.hasOwn(item, "values")) {
       return invalid("coin values");
     }
@@ -202,14 +245,23 @@ export function parseMarkerGrid(
     ) {
       return invalid("marker condition");
     }
+    const select = parseSelection(item["select"], symbols, dimensions, layout);
+    if (kind === "refill" && select.kind === "symbol") {
+      return invalid("selection");
+    }
     return {
       id,
       kind,
-      select: parseSelection(item["select"], symbols, dimensions),
+      select,
       values: kind === "collect" ? parseCoins(item["values"]) : undefined,
       marker,
     };
   });
+  // Without repeats, only Mystery and Refill draw from refill weights.
+  const draws = actions.some(
+    ({ kind }) => kind === "mystery" || kind === "refill",
+  );
+  if (draws !== refill.length > 0) return invalid("refill weights");
   return { actions, refill };
 }
 
@@ -278,7 +330,11 @@ export class MarkerRoundAudit {
     this.cells = Array.from({ length: dimensions.reels }, (_, reel) =>
       Array.from({ length: dimensions.rows }, (_, row): Cell => [reel, row]),
     ).flat();
-    this.inactive = new Set((layout?.inactive ?? []).map(String));
+    this.inactive = new Set(
+      this.cells
+        .filter(([reel, row]) => !isCellActive(layout, dimensions, reel, row))
+        .map(String),
+    );
   }
 
   isGuarded(action: JsonValue | undefined): boolean {
@@ -289,8 +345,9 @@ export class MarkerRoundAudit {
 
   /**
    * Nothing may come between a collection and its credit, or between draws and
-   * their action. Any other event after the reveal ends the actions, and a
-   * round ends with its own event. A hard cap ends the round where it stands.
+   * their action. Any other event after the reveal, a win award included, ends
+   * the actions; `capped` is the state before this event, so an award that
+   * reaches the cap excuses nothing. A round ends with its own event.
    */
   event(kind: string, capped: boolean): void {
     if (this.credit !== undefined && kind !== "award-applied") {
@@ -303,17 +360,18 @@ export class MarkerRoundAudit {
     ) {
       fail("draws belong to no recorded action");
     }
+    // A credit still pending here is the collection's own.
     if (
       capped ||
+      this.credit !== undefined ||
       kind === "drawn" ||
-      kind === "grid-transformed" ||
-      kind === "award-applied"
+      kind === "grid-transformed"
     ) {
       return;
     }
     if (this.grid !== undefined) {
       this.skip(this.rules.actions.length);
-    } else if (kind === "round-completed") {
+    } else if (kind === "award-applied" || kind === "round-completed") {
       fail("grid was never revealed");
     }
   }
@@ -325,9 +383,15 @@ export class MarkerRoundAudit {
     }
   }
 
-  reveal(columns: JsonValue | undefined): void {
+  reveal(payload: JsonObject): void {
     if (this.grid !== undefined) fail("grid was revealed twice");
-    const grid = readGrid(columns);
+    if (
+      Object.hasOwn(payload, "heldCells") ||
+      Object.hasOwn(payload, "lockedValues")
+    ) {
+      fail("reveal holds cells before any action");
+    }
+    const grid = readGrid(payload["columns"]);
     for (const cell of this.cells) {
       const [reel, row] = cell;
       if ((grid[reel]?.[row] === null) !== this.inactive.has(String(cell))) {
@@ -441,16 +505,26 @@ export class MarkerRoundAudit {
     if (rule.kind === "expand") this.expand(before, after, selected);
     if (used !== draws.length) return fail("draws exceed the action's cells");
 
+    // Playback prefers the scoped list, so it must say the same.
+    const held = this.cells.filter((cell) => this.held.has(String(cell)));
+    const scoped =
+      held.length === 0
+        ? !Object.hasOwn(payload, "heldCells")
+        : matches(
+            payload["heldCells"],
+            held.map((position) => ({ position, scope: "spin" })),
+          );
+    if (!scoped || Object.hasOwn(payload, "lockedValues")) {
+      return fail("held cells disagree with the holds");
+    }
+
     const changed = this.cells.filter(
       ([reel, row]) => before[reel]?.[row] !== after[reel]?.[row],
     );
     if (
       !matches(payload["after"], after) ||
       !matches(payload["positions"], changed) ||
-      !matches(
-        payload["held"],
-        this.cells.filter((cell) => this.held.has(String(cell))),
-      )
+      !matches(payload["held"], held)
     ) {
       return fail("cells disagree with the action");
     }

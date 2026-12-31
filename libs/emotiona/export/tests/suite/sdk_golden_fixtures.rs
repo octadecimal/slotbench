@@ -1082,7 +1082,7 @@ fn marker_collect_package(id: &str, cap: u64, top_payout: u64) -> Vec<u8> {
     .unwrap()
 }
 
-/// One paid 5x2 grid with a masked cell, where unguarded actions change the
+/// One paid 3x2 grid with a masked cell, where unguarded actions change the
 /// grid around random and fixed guarded collections.
 fn build_v8_marker_collect_mixed() -> Vec<u8> {
     let coins = json!([["1000000", 3], ["2000000", 1]]);

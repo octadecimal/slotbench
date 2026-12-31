@@ -889,7 +889,12 @@ function parseComposedMathInner(arr: JsonArray): {
   const baseHasUntilNoWin = gridEffectsHasUntilNoWin(baseGridEffects);
   const cascadeMultipliers = parseCascadeMultipliers(baseGridEffects);
   const baseSymbols = modeSymbols[0]!;
-  const markerGrid = parseMarkerGrid(baseGridEffects, baseSymbols, dimensions);
+  const markerGrid = parseMarkerGrid(
+    baseGridEffects,
+    baseSymbols,
+    dimensions,
+    layout,
+  );
   const markerCollects = markerGrid?.actions.flatMap(
     ({ id, marker, values }) =>
       marker === undefined || values === undefined

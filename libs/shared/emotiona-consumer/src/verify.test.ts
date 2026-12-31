@@ -2842,6 +2842,54 @@ describe("Marker collect", () => {
       .map(payloadOf)
       .find((payload) => payload["action"] === action)!;
 
+  const reveal = (events: Row[]) =>
+    events
+      .map(payloadOf)
+      .find((payload) => payload["kind"] === "grid-revealed")!;
+
+  it.each([
+    [
+      "held cells left out",
+      (events: Row[]) => {
+        delete change(events, "keep")["heldCells"];
+      },
+    ],
+    [
+      "another held cell for playback",
+      (events: Row[]) => {
+        change(events, "keep")["heldCells"] = [
+          { position: [0, 1], scope: "spin" },
+        ];
+      },
+    ],
+    [
+      "a held cell kept for the feature",
+      (events: Row[]) => {
+        change(events, "keep")["heldCells"] = [
+          { position: [0, 0], scope: "feature" },
+        ];
+      },
+    ],
+    [
+      "held cells before any hold",
+      (events: Row[]) => {
+        change(events, "clear")["heldCells"] = [
+          { position: [0, 0], scope: "spin" },
+        ];
+      },
+    ],
+    [
+      "held cells on the reveal",
+      (events: Row[]) => {
+        reveal(events)["heldCells"] = [{ position: [0, 0], scope: "spin" }];
+      },
+    ],
+  ])("rejects %s", (_name, tampering) => {
+    const failure = verifyFailure(tamperRound(mixed, () => true, tampering));
+    expect(failure.error.stage).toBe("eventLedger");
+    expect(failure.error.message).toMatch(/marker collect/i);
+  });
+
   it.each([
     [
       "a mystery symbol its draw did not pick",

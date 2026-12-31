@@ -1605,7 +1605,7 @@ function validateRunRound(
           math.dimensions.rows,
           "grid-revealed.columns",
         );
-        markerAudit?.reveal(payload["columns"]);
+        markerAudit?.reveal(payload);
         if (Object.hasOwn(payload, "heldCells")) {
           validateHeldCells(
             payload["heldCells"],
@@ -1640,7 +1640,7 @@ function validateRunRound(
           math.dimensions.rows,
           "cells-revealed.columns",
         );
-        markerAudit?.reveal(payload["columns"]);
+        markerAudit?.reveal(payload);
         if (Object.hasOwn(payload, "heldCells")) {
           validateHeldCells(
             payload["heldCells"],
