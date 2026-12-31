@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { mustPass } from "mechanaria-engine-core/contract";
 import { checkGame } from "mechanaria-engine-core/document";
 import type * as Graph from "mechanaria-engine-core/graph";
@@ -5,6 +6,7 @@ import { createStandInAssets } from "mechanaria-engine-core/systems/frontend/ass
 import { createStandInAudio } from "mechanaria-engine-core/systems/frontend/audio";
 import { createStandInClock } from "mechanaria-engine-core/systems/clock";
 import { createStandInStage } from "mechanaria-engine-core/systems/frontend/stage";
+import { checkRecordedRound } from "mechanaria-engine-core/wire";
 import type * as PageClock from "mechanaria-engine-frontend/systems/clock";
 import type { StageOptions } from "mechanaria-engine-frontend/systems/stage";
 import type { SampleRound } from "mechanaria-studio-editing/rounds";
@@ -403,6 +405,132 @@ it("jumps to each event of a 4-win cascading round and shows that moment's grid"
       expect(lastReader.current?.read("shown.grid")).toEqual(
         expectedGridAt(step),
       );
+    }
+  } finally {
+    build.stop();
+  }
+});
+
+it("jumps to each event of a round with three open reels and shows that moment's grid", async () => {
+  const round = mustPass(
+    "The round of opening-six",
+    checkRecordedRound(
+      JSON.parse(
+        readFileSync(
+          new URL(
+            "../../../games/opening-six/math/rounds/big-win.json",
+            import.meta.url,
+          ),
+          "utf8",
+        ),
+      ),
+    ),
+  );
+  const { events } = round;
+  /** The grid after events 0 .. step - 1. */
+  const gridAt = (step: number) => {
+    let current: unknown = null;
+    for (const { payload } of events.slice(0, step)) {
+      if (payload.kind === "grid-revealed") current = payload.columns;
+      else if (payload.kind === "grid-transformed") current = payload.after;
+    }
+    return current;
+  };
+  const full = (grid: unknown) =>
+    (grid as string[][]).filter((reel) => reel.every((id) => id === "top"));
+  expect(full(gridAt(events.length))).toHaveLength(3);
+
+  const openingGame = mustPass(
+    "The opening game",
+    checkGame({
+      schemaVersion: 1,
+      title: "Three open reels",
+      math: { identity: "0".repeat(64) },
+      scenes: {},
+      stage: [],
+      frontend: {
+        fields: { "shown.grid": { type: "data", start: null } },
+        orchestrations: {
+          reveal: {
+            title: "Show the landed grid",
+            on: { round: "grid-revealed" },
+            do: [
+              {
+                block: "set",
+                field: "shown.grid",
+                to: { from: "event.payload.columns" },
+              },
+            ],
+          },
+          open: {
+            title: "Show the opened grid",
+            on: { round: "grid-transformed" },
+            do: [
+              {
+                block: "set",
+                field: "shown.grid",
+                to: { from: "event.payload.after" },
+              },
+            ],
+          },
+        },
+      },
+      backend: {},
+    }),
+  );
+  const build = await buildsIn({
+    place,
+    libraries: [],
+    scenes: {},
+    load: () => Promise.resolve(createStandInAssets({}).system),
+    audio: (game, stage) =>
+      Promise.resolve({
+        ...createStandInAudio(createStandInClock().system, game.sounds, {
+          scenes: game.scenes,
+          stage,
+        }),
+        cut() {},
+        startRound() {},
+        finishRound() {},
+        cutRound() {},
+      }),
+  })(
+    openingGame,
+    {
+      id: "three-open",
+      title: "Three open reels",
+      session: {
+        balance: "10000",
+        currency: "EUR",
+        language: "en",
+        rules: {
+          betLevels: ["100"],
+          minimumSpinMs: 0,
+          autoplay: false,
+          turbo: false,
+        },
+      },
+      answer: {
+        outcome: "settled",
+        requestId: "req-three-open",
+        bet: "100",
+        balance: "10400",
+        round,
+      },
+    },
+    () => {},
+  );
+
+  try {
+    // Forward through every event of the round, then backward through every one.
+    const forward = Array.from(
+      { length: events.length + 1 },
+      (_, step) => step,
+    );
+    for (const step of [...forward, ...[...forward].reverse()]) {
+      build.jumpTo(step);
+      expect(build.now().step).toBe(step);
+      expect(lastReader.current?.read("shown.grid")).toEqual(gridAt(step));
     }
   } finally {
     build.stop();

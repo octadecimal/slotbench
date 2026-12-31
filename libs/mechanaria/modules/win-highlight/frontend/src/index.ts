@@ -308,8 +308,16 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
   // Validate required engine fields at creation time.
   model.read("settled.winMultiple");
   model.read("settled.celebrates");
+  model.read("settled.aboveBet");
 
   const celebrates = () => model.read("settled.celebrates") === true;
+
+  /**
+   * How strong the boxes of earlier lines stay. A round that may celebrate nothing dims none:
+   * each box stays at full strength until all of them leave together.
+   */
+  const earlierOpacity = (): number =>
+    celebrates() || model.read("settled.aboveBet") === true ? dimOpacity : 1;
 
   const isZeroMultiple = () => {
     const parsed = parseMultiple(model.read("settled.winMultiple"));
@@ -738,8 +746,9 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
       if (animate) shiftPause(now);
       const freezeAt = animate ? now : (pausedAt ?? now);
       if (!animate) pausedAt = freezeAt;
-      if (immediate) snapCellTargets(dimOpacity);
-      else setCellTargets([], 0, dimOpacity, now);
+      const others = earlierOpacity();
+      if (immediate) snapCellTargets(others);
+      else setCellTargets([], 0, others, now);
       const drawAt = animate ? now : freezeAt;
       const drawNow = () => {
         const at = animate ? timer.now() : freezeAt;
@@ -813,7 +822,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
       setCellTargets(
         positions,
         1,
-        dimOpacity,
+        earlierOpacity(),
         start,
         Math.min(cellFadeMs, duration * fadeShare),
         cellFadeMs,
@@ -1075,7 +1084,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
               celebrates() ? undefined : quietMarkIndex,
             );
           } else {
-            snapCellTargets(dimOpacity);
+            snapCellTargets(earlierOpacity());
             drawFrom(kept, currentSheetOpacity(timer.now()), timer.now());
           }
         },

@@ -102,9 +102,9 @@ const winsSchema = z.strictObject({
   particle: pngPathSchema.optional(),
 });
 
-const mathSchema = z.enum(["sample-six", "falling-six"], {
+const mathSchema = z.enum(["sample-six", "falling-six", "opening-six"], {
   error: ({ input }) =>
-    `Unknown math ${JSON.stringify(input)}. Choose "sample-six" or "falling-six".`,
+    `Unknown math ${JSON.stringify(input)}. Choose "sample-six", "falling-six" or "opening-six".`,
 });
 
 export const picturesSchema = z.strictObject({

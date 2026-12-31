@@ -142,7 +142,21 @@ const scenes = {
 const box = { x: 0, y: 0, width: 500, height: 300 };
 
 /** The game over stand-ins, from a session with a balance of 5000. */
-function open(cheer = false) {
+function open(cheer = false, timeForEachWin = 60) {
+  const timed =
+    timeForEachWin === 60
+      ? game
+      : mustPass(
+          "The timed game",
+          checkGame(
+            JSON.parse(
+              JSON.stringify(game).replace(
+                '"timeForEachWin":60',
+                `"timeForEachWin":${timeForEachWin}`,
+              ),
+            ),
+          ),
+        );
   const activeGame = cheer
     ? mustPass(
         "The cheer game",
@@ -179,7 +193,7 @@ function open(cheer = false) {
           },
         }),
       )
-    : game;
+    : timed;
   const clock = createStandInClock();
   const stage = createStandInStage(clock.system, {
     [table]: {
@@ -312,6 +326,24 @@ function open(cheer = false) {
       return amount && "scale" in amount ? (amount.scale ?? 1) : 1;
     },
     turn: stage.turn.bind(stage),
+    /** The opacity of each box on screen, by the column and the row of its cell. */
+    boxes: (): Readonly<Record<string, number>> => {
+      const outlines = attached("outlines");
+      const shapes =
+        outlines && "shapes" in outlines ? outlines.shapes : ([] as const);
+      return Object.fromEntries(
+        shapes.flatMap((shape) =>
+          shape.shape === "rectangle" && shape.fill !== "#000000"
+            ? [
+                [
+                  `${Math.floor((shape.x + 250) / 100)},${Math.floor((shape.y + 150) / 100)}`,
+                  shape.opacity ?? 1,
+                ],
+              ]
+            : [],
+        ),
+      );
+    },
     layoutListeners: () => layoutListeners,
     started: audio.started,
     present: (recorded: RecordedRound) =>
@@ -913,4 +945,232 @@ it("clears the last win marks immediately before grid-transformed", () => {
   engine.jumpTo(gtIndex + 1);
   expect(screen().marked).toBe("");
   expect(reported).toEqual([]);
+});
+
+describe("the boxes of a win that may celebrate nothing", () => {
+  /** The sample round with these lines, each with its share of the bet. */
+  const lines = (
+    name: string,
+    ...won: { amount: number; positions: [number, number][] }[]
+  ) => {
+    const events: RecordedRound["events"] = [];
+    let total = 0;
+    for (const event of win.events) {
+      const { payload } = event;
+      if (payload.kind === "award-applied") continue;
+      if (payload.kind !== "win-rules-evaluated") {
+        events.push({ ...event, runningTotal: String(total) });
+        continue;
+      }
+      const [first] = payload.candidates;
+      events.push({
+        ...event,
+        payload: {
+          ...payload,
+          candidates: won.map(({ amount, positions }, index) => ({
+            ...first!,
+            id: `${name}-${index}`,
+            amount: String(amount),
+            base: String(amount),
+            positions,
+          })),
+        },
+      });
+      for (const [index, { amount }] of won.entries()) {
+        total += amount;
+        events.push({
+          ...event,
+          delta: String(amount),
+          runningTotal: String(total),
+          payload: {
+            kind: "award-applied",
+            id: `${name}-${index}`,
+            requested: String(amount),
+          },
+        });
+      }
+    }
+    return madeUp(events);
+  };
+  /** Three lines over shared cells. The third goes back to a cell of the first. */
+  const shared = (times: number) =>
+    lines(
+      "shared",
+      {
+        amount: 500_000 * times,
+        positions: [
+          [0, 0],
+          [1, 0],
+          [2, 0],
+        ],
+      },
+      {
+        amount: 250_000 * times,
+        positions: [
+          [0, 0],
+          [1, 1],
+          [2, 0],
+        ],
+      },
+      {
+        amount: 250_000 * times,
+        positions: [
+          [0, 1],
+          [1, 0],
+          [2, 0],
+        ],
+      },
+    );
+  const cells = ["0,0", "0,1", "1,0", "1,1", "2,0"];
+
+  /** A game whose marks take as long as they do by default, so that a dimmed box gets all the way down. */
+  const slow = () => open(false, 600);
+  /** Every box at every step of the clock, until the round is over and no box is left. */
+  const watch = async (recorded: RecordedRound) => {
+    const game = slow();
+    game.present(recorded);
+    const steps: Readonly<Record<string, number>>[] = [];
+    for (let at = 0; at <= 3000; at += 4) {
+      await new Promise((resolve) => setImmediate(resolve));
+      steps.push(game.boxes());
+      game.clock.advance(4);
+    }
+    expect(game.read("lifecycle")).toBe("idle");
+    expect(game.reported).toEqual([]);
+    return steps;
+  };
+  /** The opacities of one box, one for each change, from when it comes until it goes. */
+  const changes = (
+    steps: readonly Readonly<Record<string, number>>[],
+    cell: string,
+  ) =>
+    steps
+      .map((boxes) => boxes[cell] ?? 0)
+      .filter((opacity, index, all) => opacity !== all[index - 1]);
+
+  /** The steps where a box was dimmed: it fell while another stayed, not all leaving as one. */
+  const dimmed = (steps: readonly Readonly<Record<string, number>>[]) =>
+    steps.filter((boxes, at) => {
+      const before = steps[at - 1] ?? {};
+      const fell = Object.entries(boxes).some(
+        ([cell, opacity]) => opacity < (before[cell] ?? 0),
+      );
+      return fell && new Set(Object.values(boxes)).size > 1;
+    });
+
+  it("come once, stay at full strength and leave once, all together", async () => {
+    const steps = await watch(shared(1));
+    const shown = steps.filter((boxes) => Object.keys(boxes).length > 0);
+    expect(Object.keys(shown.at(-1)!).sort()).toEqual(cells);
+    const left = new Set<number>();
+    for (const cell of cells) {
+      const there = steps.map((boxes) => boxes[cell] ?? 0);
+      const full = there.indexOf(1);
+      const last = there.lastIndexOf(1);
+      const gone = there.indexOf(0, last);
+      // It rises to full strength, holds it without a break, and only falls after it.
+      expect(there.slice(full, last + 1).every((o) => o === 1)).toBe(true);
+      const rise = there.slice(
+        there.findIndex((o) => o > 0),
+        full + 1,
+      );
+      expect([...rise].sort((a, b) => a - b)).toEqual(rise);
+      const fall = there.slice(last, gone + 1);
+      expect([...fall].sort((a, b) => b - a)).toEqual(fall);
+      expect(there.slice(gone).every((o) => o === 0)).toBe(true);
+      left.add(last).add(gone);
+    }
+    expect(left.size).toBe(2);
+    // They start to leave when the round is over, within the 1,200 ms of a quiet round and one frame.
+    expect(Math.min(...left) * 4).toBeLessThanOrEqual(1216);
+  });
+
+  it("dim the earlier lines as before when the same lines win more than the bet", async () => {
+    const steps = await watch(shared(2));
+    for (const cell of ["0,0", "1,1"]) {
+      expect(changes(steps, cell)).toContain(0.55);
+    }
+    // The cell that the third line goes back to is dimmed and lit again.
+    const again = changes(steps, "1,0");
+    expect(again.slice(again.indexOf(0.55))).toContain(1);
+  });
+
+  it.each([
+    ["one line", 1],
+    ["two lines that share no cell", 2],
+  ])("keep every box of %s at full strength", async (_, count) => {
+    const each = 1_000_000 / count;
+    const steps = await watch(
+      lines(
+        "apart",
+        ...Array.from({ length: count }, (_, row) => ({
+          amount: each,
+          positions: [
+            [0, row],
+            [1, row],
+            [2, row],
+          ] as [number, number][],
+        })),
+      ),
+    );
+    expect(changes(steps, "0,0")).toContain(1);
+    expect(dimmed(steps)).toEqual([]);
+  });
+
+  it("stay steady after a rotation at any moment", async () => {
+    const whole = (await watch(shared(1))).map(Object.values);
+    // The last of the three marks ends after 1,200 ms.
+    for (let moment = 0; moment <= 1200; moment += 100) {
+      const { present, pass, turn, boxes, clock, reported } = slow();
+      present(shared(1));
+      await pass(moment);
+      turn(true);
+      for (let at = moment; at <= 2000; at += 4) {
+        await new Promise((resolve) => setImmediate(resolve));
+        expect(
+          Object.values(boxes()),
+          `${at} ms, rotated at ${moment}`,
+        ).toEqual(whole[at / 4]);
+        clock.advance(4);
+      }
+      expect(reported).toEqual([]);
+    }
+  });
+
+  it("are steady after a skip, and after a reload or a jump to any step", async () => {
+    const recorded = shared(1);
+    const answer = {
+      outcome: "settled",
+      requestId: "request-1",
+      bet: "200",
+      balance: "5000",
+      round: recorded,
+    } as const;
+    const interrupted = [
+      ...recorded.events.flatMap((_, step) => [
+        { how: "resume", step },
+        { how: "jump", step },
+      ]),
+      ...[0, 200, 500, 900, 1150].map((step) => ({ how: "skip", step })),
+    ];
+    for (const { how, step } of interrupted) {
+      const { present, pass, engine, boxes, clock, reported } = slow();
+      if (how === "resume") engine.resumeAt(answer, step);
+      else {
+        present(recorded);
+        await pass(how === "skip" ? step : 500);
+        if (how === "skip") engine.skip();
+        else engine.jumpTo(step);
+      }
+      const steps = [boxes()];
+      engine.walkOn();
+      for (let at = 0; at < 2400; at += 4) {
+        await new Promise((resolve) => setImmediate(resolve));
+        steps.push(boxes());
+        clock.advance(4);
+      }
+      expect(dimmed(steps), `${how} at ${step}`).toEqual([]);
+      expect(reported).toEqual([]);
+    }
+  });
 });

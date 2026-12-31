@@ -165,8 +165,18 @@
           }
         },
         {
-          "block": "wait-for-time",
-          "ms": 250
+          "block": "if",
+          "condition": {
+            "left": { "from": "event.payload.operation" },
+            "is": "equal",
+            "right": { "value": "cascade" }
+          },
+          "then": [
+            {
+              "block": "wait-for-time",
+              "ms": 250
+            }
+          ]
         }
       ]
     },

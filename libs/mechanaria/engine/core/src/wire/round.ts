@@ -85,9 +85,9 @@ const payloadSchema = z.discriminatedUnion(
     z.strictObject({
       kind: z.literal("grid-transformed"),
       action: id,
-      operation: z.literal("cascade", {
+      operation: z.enum(["cascade", "expand"], {
         error: ({ input }) =>
-          `The operation ${JSON.stringify(input)} is not carried. Only "cascade" is carried.`,
+          `The operation ${JSON.stringify(input)} is not carried. Only "cascade" and "expand" are carried.`,
       }),
       before: grid,
       after: grid,

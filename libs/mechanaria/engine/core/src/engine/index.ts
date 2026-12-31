@@ -213,8 +213,11 @@ export function roundPresentation(
     scaledEvents ?? mustPass("The round", eventsInMinorUnits(round, bet));
   const settled = settledOfRound(round, bet);
   const betBig = BigInt(bet);
+  // An opening changes the grid too, but its round is counted and celebrated like any other.
   const hasFalls = events.some(
-    (event) => event.payload.kind === "grid-transformed",
+    (event) =>
+      event.payload.kind === "grid-transformed" &&
+      event.payload.operation === "cascade",
   );
   const celebrates = settled["settled.celebrates"];
   let beforeLastWin = "0";

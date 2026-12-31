@@ -8,7 +8,7 @@
  *   started/playing sound — symmetrically against a matching losing round across `spin` and
  *   `win` through `idle + 2,000 ms`.
  * - Allowed differences: (1) plain boxes on highlight elements (exact cell geometry, constant
- *   color, continuous visibility, single fade-in <= 160 ms, multi-line dim >= 0.55 / restore,
+ *   color, continuous visibility, single fade-in <= 160 ms, then full strength without a dim,
  *   monotonic leave; non-box drawings compared as an ordered list), (2) win amount (empty
  *   until boxes finish, then formatted amount at rest scale/look), (3) balance (pre/post-pay
  *   at rest scale/look), and (4) button opacities seen in the losing round (equal at idle).
@@ -385,16 +385,8 @@ function plainBoxFault(
 
 interface BoxTrack {
   readonly firstAtMs: number;
-  readonly cellsAtStart: number;
   lastOpacity: number;
-  phase:
-    | "rising"
-    | "standing"
-    | "dimming"
-    | "dimmed"
-    | "restoring"
-    | "held"
-    | "leaving";
+  phase: "rising" | "standing" | "leaving";
   reachedFull: boolean;
   left: boolean;
 }
@@ -641,6 +633,13 @@ interface EvalWave {
   readonly afterTotalMinor: string;
 }
 
+const hasFall = (round: RecordedRound) =>
+  round.events.some(
+    (e) =>
+      e.payload.kind === "grid-transformed" &&
+      e.payload.operation === "cascade",
+  );
+
 function buildWaves(round: RecordedRound, bet: string): EvalWave[] {
   const waves: EvalWave[] = [];
   for (let i = 0; i < round.events.length; i += 1) {
@@ -739,12 +738,8 @@ function compareCase(
   }
 
   const isPartialQuiet = Number.isFinite(quietUntilCursor);
-  const hasCascade = round.events.some(
-    (e) => e.payload.kind === "grid-transformed",
-  );
-  const preludeHasCascade =
-    prelude?.round.events.some((e) => e.payload.kind === "grid-transformed") ??
-    false;
+  const hasCascade = hasFall(round);
+  const preludeHasCascade = prelude !== undefined && hasFall(prelude.round);
   const waves = buildWaves(round, quiet.bet);
   const quietWaves = waves.filter((w) => w.evalIdx < quietUntilCursor);
   const winningQuietWaves = quietWaves.filter((w) => w.accepted.length > 0);
@@ -810,7 +805,6 @@ function compareCase(
 
   const boxColors = new Map<string, string>();
   const boxTracks = new Map<string, Map<string, BoxTrack>>();
-  const cellsDrawn = new Set<string>();
   const waveDrawnCells = new Map<number, Set<string>>();
   const waveStartMs = new Map<number, number>();
   const waveEndMs = new Map<number, number>();
@@ -870,8 +864,6 @@ function compareCase(
     op: number,
     atMs: number,
     isIdle: boolean,
-    multiLine: boolean,
-    waveCellCount: number,
   ): string | undefined => {
     const eps = 1e-6;
     if (op < -eps || op > 1 + eps) return `box opacity ${op} outside [0, 1]`;
@@ -887,54 +879,18 @@ function compareCase(
     }
     if (op <= eps) return `box was not visible before leaving (opacity=${op})`;
 
-    const falling = delta < -eps;
-    const flat = Math.abs(delta) <= eps;
     const pulse = (where: string) => `box pulsed ${where} (${prev} -> ${op})`;
-    const tryDim = (where: string) => {
-      if (!multiLine || cellsDrawn.size <= track.cellsAtStart)
-        return pulse(where);
-      if (op < 0.55 - eps) return `box dimmed below 0.55 (${op})`;
-      track.phase = "dimming";
+    if (track.phase === "rising") {
+      if (delta < -eps) return pulse("while rising");
+      if (op >= 1 - eps) track.phase = "standing";
+      else if (atMs - track.firstAtMs > 160) {
+        return `box did not reach full opacity within 160 ms (opacity=${op})`;
+      }
       return undefined;
-    };
-
-    switch (track.phase) {
-      case "rising":
-        if (falling) return tryDim("while rising");
-        if (op >= 1 - eps) track.phase = "standing";
-        else if (atMs - track.firstAtMs > 160) {
-          return `box did not reach full opacity within 160 ms (opacity=${op})`;
-        }
-        return undefined;
-      case "standing":
-        if (!multiLine) {
-          return Math.abs(op - 1) > eps || !flat
-            ? pulse("while standing")
-            : undefined;
-        }
-        if (flat) return undefined;
-        return falling ? tryDim("while standing") : pulse("while standing");
-      case "dimming":
-      case "dimmed":
-        if (falling) {
-          if (track.phase === "dimmed") return pulse("after dimming");
-          return op < 0.55 - eps ? `box dimmed below 0.55 (${op})` : undefined;
-        }
-        if (flat) {
-          track.phase = "dimmed";
-          return undefined;
-        }
-        if (cellsDrawn.size < waveCellCount)
-          return pulse("before all lines stood");
-        track.phase = op >= 1 - eps ? "held" : "restoring";
-        return undefined;
-      case "restoring":
-        if (falling) return pulse("after restoring");
-        if (flat || op >= 1 - eps) track.phase = "held";
-        return undefined;
-      default:
-        return flat ? undefined : pulse("while held");
     }
+    return Math.abs(op - 1) > eps || Math.abs(delta) > eps
+      ? pulse("while standing")
+      : undefined;
   };
 
   const checkHighlight = (
@@ -960,8 +916,6 @@ function compareCase(
     const inFall = wave?.fallIdx !== undefined && q.cursor >= wave.fallIdx;
     const activeWave = inFall ? undefined : wave;
     const expected = expectedBoxesFor(activeWave).get(key) ?? [];
-    const multiLine = (activeWave?.accepted.length ?? 0) > 1;
-    const waveCellCount = activeWave?.cells.size ?? 0;
 
     // Take valid plain boxes out of qShapes first; the remaining drawing list must equal lShapes in order.
     const seen = new Set<string>();
@@ -977,7 +931,6 @@ function compareCase(
         fail(`Duplicate box on cell ${res.cellKey} of ${key}`);
       } else {
         seen.add(res.cellKey);
-        cellsDrawn.add(res.cellKey);
         let drawnSet = waveDrawnCells.get(waveIdx);
         if (!drawnSet) {
           drawnSet = new Set<string>();
@@ -1006,7 +959,6 @@ function compareCase(
       if (!track) {
         track = {
           firstAtMs: q.atMs,
-          cellsAtStart: cellsDrawn.size,
           lastOpacity: box.opacity,
           phase: q.lifecycle === "idle" ? "leaving" : "rising",
           reachedFull: false,
@@ -1022,8 +974,6 @@ function compareCase(
         box.opacity,
         q.atMs,
         q.lifecycle === "idle",
-        multiLine,
-        waveCellCount,
       );
       if (fault) fail(`${fault} on ${key}`);
     }
@@ -1033,7 +983,6 @@ function compareCase(
         track.left = true;
       } else if (inFall && boxes.length === 0) {
         tracks.clear();
-        cellsDrawn.clear();
         break;
       } else {
         fail(
@@ -1367,7 +1316,6 @@ function compareCase(
           if (currentWaveIdx >= 0) {
             finalizeWave(currentWaveIdx);
             boxTracks.clear();
-            cellsDrawn.clear();
           }
           currentWaveIdx = waveIdx;
           if (waveIdx >= 0 && !waveStartMs.has(waveIdx)) {

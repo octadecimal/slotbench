@@ -171,9 +171,15 @@ export function readRound(
 
   const steps = events.map((event, index): RoundStep => {
     const { kind } = event.payload;
+    // An opening is the same kind of event as a fall, and is called by what it does.
+    const opens =
+      kind === "grid-transformed" &&
+      "operation" in event.payload &&
+      event.payload.operation === "expand";
     return {
       kind,
       ...eventWords(kind),
+      ...(opens && { name: "reels opened", short: "open" }),
       mode: modeName(event.modePath.at(-1) ?? ""),
       detail: detailOf(event, money),
       answers: answered[index] ?? [],
@@ -204,6 +210,9 @@ export function modeName(mode: string): string {
 
 const payloadSchema = recordedEventSchema.shape.payload;
 
+const cellsChange = (count: number) =>
+  `${count} ${count === 1 ? "cell changes" : "cells change"}`;
+
 function detailOf(
   { payload, delta, runningTotal }: PlayedEvent,
   money: (recorded: string) => string,
@@ -233,8 +242,13 @@ function detailOf(
         .join(", ");
     }
     case "grid-transformed":
+      if (event.operation === "expand") {
+        return event.positions.length
+          ? `${cellsChange(event.positions.length)} as the reels open`
+          : "The reels open, and no cell changes";
+      }
       return event.positions.length
-        ? `${event.positions.length} cells change by ${event.operation}`
+        ? `${cellsChange(event.positions.length)} by ${event.operation}`
         : `The grid transforms by ${event.operation}`;
     case "award-applied":
       return `+${money(delta)}, ${money(runningTotal)} in this round`;

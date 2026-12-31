@@ -291,7 +291,10 @@
               "properties": {
                 "kind": { "type": "string", "const": "grid-transformed" },
                 "action": { "type": "string", "minLength": 1 },
-                "operation": { "type": "string", "const": "cascade" },
+                "operation": {
+                  "type": "string",
+                  "enum": ["cascade", "expand"]
+                },
                 "before": {
                   "type": "array",
                   "items": {

@@ -1,0 +1,24 @@
+{
+  "$schema": "../../engine/core/schemas/page.schema.json",
+  "schemaVersion": 1,
+  "loading": { "poweredBy": true },
+  "borders": true,
+  "fullscreen": true,
+  "credit": true,
+  "info": {
+    "title": "Opening Six",
+    "summary": "A six-symbol game in which reels open, running on Mechanaria.",
+    "points": [
+      "A top symbol on a middle reel fills the whole reel and stands for every other symbol.",
+      "Adapts between landscape and portrait layouts as the window or phone rotates.",
+      "Play money only; no real money or wallet is connected."
+    ]
+  },
+  "recordedRounds": [
+    { "round": "big-win", "label": "3 open" },
+    { "round": "two-open", "label": "2 open" },
+    { "round": "one-open", "label": "1 open" },
+    { "round": "just-the-bet", "label": "Even" },
+    { "round": "loss-open", "label": "No win" }
+  ]
+}

@@ -21,6 +21,7 @@ import { scenesOf } from "../src/game-parts.ts";
 import { openHeadlessGame, settleMicrotasks } from "../src/headless-game.ts";
 import { registry } from "../src/registry.ts";
 import { checkRecordedRound } from "mechanaria-engine-core/wire";
+import { winHighlight } from "mechanaria-win-highlight-frontend";
 
 // The check plays many rounds, which takes a slow machine a while.
 vi.setConfig({ testTimeout: 90_000 });
@@ -2084,6 +2085,82 @@ describe("celebration check across all games", async () => {
       }),
     );
     expect(starsOnlyProblems).toEqual([]);
+  });
+
+  it("reports a box that is dimmed and lit again in a two-line round at exactly the bet", async () => {
+    const pocket = await readGameFolder(join(gamesRoot, "pocket-lines"));
+    const win = pocket.rounds.get("win")!;
+    /** The winning round, with each of its two lines paying half the bet. */
+    const half = String(BigInt(win.wager) / 2n);
+    let total = 0n;
+    const events = win.events.map((event) => {
+      const { payload } = event;
+      if (payload.kind === "award-applied") {
+        total += BigInt(half);
+        return {
+          ...event,
+          delta: half,
+          runningTotal: String(total),
+          payload: { ...payload, requested: half },
+        };
+      }
+      return {
+        ...event,
+        runningTotal: String(total),
+        payload:
+          payload.kind === "win-rules-evaluated"
+            ? {
+                ...payload,
+                candidates: payload.candidates.map((line) => {
+                  const amount =
+                    line.disposition === "accepted"
+                      ? half
+                      : String(BigInt(half) / 2n);
+                  return { ...line, amount, base: amount };
+                }),
+              }
+            : payload,
+      };
+    });
+    const atBet = mustPass(
+      "The round at the bet",
+      checkRecordedRound({ ...win, events, total: String(total) }),
+    );
+    const input = {
+      game: pocket.game,
+      scene: pocket.scene,
+      manifest: pocket.manifest,
+      rounds: new Map([["win", atBet]]),
+    };
+    expect(await checkCelebration(input)).toEqual([]);
+
+    // The win boxes as they were: told that the round is above its bet, they dim.
+    const create = winHighlight.create.bind(winHighlight);
+    const spy = vi.spyOn(winHighlight, "create").mockImplementation((context) =>
+      create({
+        ...context,
+        model: {
+          ...context.model,
+          read: (field) =>
+            field === "settled.aboveBet" || context.model.read(field),
+        },
+      }),
+    );
+    try {
+      const problems = await checkCelebration(input);
+      expect(
+        problems.some((problem) => /box pulsed/.test(problem)),
+        problems.join("\n"),
+      ).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("opening-six celebrates nothing it has not won, also in a loss with an opening", async () => {
+    const folder = await readGameFolder(join(gamesRoot, "opening-six"));
+    expect([...folder.rounds.keys()]).toContain("loss-open");
+    expect(await checkCelebration(folder)).toEqual([]);
   });
 
   it("falling-six big-win celebrates once at the end after quiet steps, and a round ending on a win at cap does the same", async () => {

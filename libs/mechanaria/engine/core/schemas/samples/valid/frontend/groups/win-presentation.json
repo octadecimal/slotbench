@@ -240,14 +240,24 @@
       "phase": "before",
       "do": [
         {
-          "block": "call",
-          "target": "highlight",
-          "trigger": "clear",
-          "with": {
-            "soft": {
-              "value": false
+          "block": "if",
+          "condition": {
+            "left": { "from": "event.payload.operation" },
+            "is": "equal",
+            "right": { "value": "cascade" }
+          },
+          "then": [
+            {
+              "block": "call",
+              "target": "highlight",
+              "trigger": "clear",
+              "with": {
+                "soft": {
+                  "value": false
+                }
+              }
             }
-          }
+          ]
         }
       ]
     },

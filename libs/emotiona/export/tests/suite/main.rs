@@ -4,6 +4,7 @@
 mod consumer;
 mod falling_six;
 mod inspect_cli;
+mod opening_six;
 mod orchard_free_spins;
 mod parallel_replay;
 mod pocket_lines_demo;
