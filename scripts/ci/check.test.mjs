@@ -455,7 +455,7 @@ test('ci.yml gives the check job the route, to confirm every part by its name', 
   assert.deepEqual(names(['workspace'], { checksRust: false }), ['workspace (web)']);
   assert.deepEqual(names(['workspace_trusted']), ['workspace_trusted (rust-apps)', 'workspace_trusted (rust-libs)', 'workspace_trusted (web)']);
   assert.deepEqual(names(studio, { checksRust: false }), ['workspace (web)', ...Array.from({ length: browserShards }, (_, index) => `browser (${index + 1}/${browserShards})`)]);
-  assert.deepEqual(names(['mechanaria']), ['mechanaria (checks)', 'mechanaria (studio)', 'mechanaria (client pages)', 'mechanaria (client server)', 'mechanaria (client folder)', 'mechanaria (client wins)', 'mechanaria (client boxes)', 'mechanaria (client skips)']);
+  assert.deepEqual(names(['mechanaria']), ['mechanaria (checks)', 'mechanaria (studio)', 'mechanaria (client pages)', 'mechanaria (client server)', 'mechanaria (client folder)', 'mechanaria (client games)', 'mechanaria (client wins)', 'mechanaria (client boxes)', 'mechanaria (client skips)']);
   assert.deepEqual(names(['animatica']), ['animatica (checks)', 'animatica (browser 1)', 'animatica (browser 2)', 'animatica (browser 3)', 'animatica (browser 4)', 'animatica (browser 5)']);
   assert.deepEqual(names(['site']), []);
 });
