@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import type {} from "./pages/scene.ts";
 import { compare } from "./pictures.ts";
+import { holdTime } from "./time.ts";
 
 const wide = { width: 640, height: 360 };
 const tall = { width: 360, height: 640 };
@@ -56,7 +57,7 @@ test("moveTo travels from a reel cell to a piece in both layouts and across rota
 
   await page.clock.install();
   await openScene(page, wide);
-  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1);
+  await holdTime(page);
 
   // Put spin at reel cell (0, 0) at once, then travel to logo over 300 ms with a bow.
   await page.evaluate(
