@@ -207,7 +207,7 @@ function symbolsOn(area: StageElement) {
     // Attach from the top down so lower rows lie in front of upper ones.
     const rollingAbove = stripPadding?.above ?? 1;
     const above = Math.max(rows, rollingAbove);
-    const below = stripPadding?.below ?? 0;
+    const below = Math.max(1, stripPadding?.below ?? 0);
     const top = own[0]!;
     const boxes = listed
       ? Array.from(
@@ -296,7 +296,7 @@ function symbolsOn(area: StageElement) {
             : (row < 0 &&
                   row >= -rollingAbove &&
                   (rollingAbove > 1 || phase !== undefined)) ||
-                (row >= rows && phase !== undefined)
+                (row >= rows && current.length > 0)
               ? fromList(row)
               : row >= 0 && row < rows
                 ? (current[row] ?? null)
@@ -345,7 +345,7 @@ function symbolsOn(area: StageElement) {
         if (resultGrid && result >= 0 && result < rows)
           draw(resultGrid[result] ?? null);
         else if (cell >= 0 && cell < rows) draw(start[cell] ?? null);
-        else draw(cell < 0 || phase !== undefined ? fromList(cell) : undefined);
+        else draw(fromList(cell));
       }
     });
     return (ids: Reel) => {

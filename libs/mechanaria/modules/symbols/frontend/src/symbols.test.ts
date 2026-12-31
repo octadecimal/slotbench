@@ -239,6 +239,7 @@ it("mixes pictured and unpictured symbols in one grid, attaches top down, and us
     { y: -80, symbol: "cherry" },
     { y: 0, symbol: undefined },
     { y: 80, symbol: "cherry" },
+    { y: 160, symbol: "cherry" },
   ]);
   expect(words(0)).toEqual({ 1: "lemon" });
   expect(shapes(0)).toHaveLength(1);
@@ -248,7 +249,7 @@ it("mixes pictured and unpictured symbols in one grid, attaches top down, and us
     "shapes" in one ? "drawing" : "symbol" in one ? "symbol" : "text",
   );
   expect(order).toEqual(
-    Array.from({ length: 6 }, () => ["drawing", "symbol", "text"]).flat(),
+    Array.from({ length: 7 }, () => ["drawing", "symbol", "text"]).flat(),
   );
 
   // The first round keeps the rest grid until its own grid is known.
@@ -277,6 +278,7 @@ it("mixes pictured and unpictured symbols in one grid, attaches top down, and us
     "cherry",
     undefined,
     undefined,
+    "cherry",
   ]);
   expect(words(0)).toEqual({ 2: "bell" });
   expect(shapes(0)).toHaveLength(2);
@@ -760,4 +762,18 @@ describe("symbol clips", () => {
       expect(end["reason"]).toBe("finished");
     }
   });
+});
+
+it("shows a symbol below the last row from the very first spin on, including during pull-back", () => {
+  const { stage, pictures } = show(grid, undefined, {
+    symbols: ["cherry", "lemon", "bell", "star"],
+  });
+  // Before any spin settles, the slot below row 2 (y = 160) already has a symbol.
+  expect(pictures(0).at(-1)).toEqual({ y: 160, symbol: "cherry" });
+  // On the very first spin, pulling back (distance = -0.14) keeps a symbol below row 2.
+  stage.system
+    .element(area)
+    .reel(0)
+    .roll(0.86 * 80, { distance: -0.14 });
+  expect(pictures(0).at(-1)?.symbol).toBeDefined();
 });

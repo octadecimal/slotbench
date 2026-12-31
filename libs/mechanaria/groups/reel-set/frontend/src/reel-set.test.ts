@@ -491,7 +491,7 @@ it.each([
     await running.call("stopAtOnce");
     expect(edge()).toEqual(outside);
     graph.snap();
-    expect(edge()).toEqual(["art-2", "art-1", "art-0"]);
+    expect(edge()).toEqual(["art-2", "art-1", "art-0", "art-8", "art-7"]);
   },
 );
 

@@ -379,7 +379,7 @@ export function buildScene(
 
   const cellHeight = scene.grid.opening.height / scene.grid.rows;
   let above = 1;
-  let below = 0;
+  let below = 1;
   for (const layout of [
     scene,
     ...[...(scene.looks?.values() ?? [])].map(({ landscape }) => landscape),
