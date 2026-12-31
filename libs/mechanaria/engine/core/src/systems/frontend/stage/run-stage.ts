@@ -599,6 +599,45 @@ export function runStage(parts: StageParts): StageRun {
           const toX = data["x"] as number;
           const toY = data["y"] as number;
           const ms = data["ms"] as number;
+          const prevWay = activeWays.get(part);
+          if (prevWay && ms > 0) {
+            const vScene = wayVelocity(prevWay);
+            const rest = part.poseForSceneCenter
+              ? sceneCenterOf(part, ZERO)
+              : ZERO;
+            const vp =
+              part.poseForSceneCenter?.({
+                x: rest.x + vScene.x,
+                y: rest.y + vScene.y,
+              }) ?? vScene;
+            let lastShare = 0;
+            await animate(
+              "move",
+              part,
+              ms,
+              (u) => {
+                lastShare = u;
+                const e = u * u * (3 - 2 * u);
+                const h10 = u * (1 - u) * (1 - u);
+                part.move(
+                  x + (toX - x) * e + vp.x * ms * h10,
+                  y + (toY - y) * e + vp.y * ms * h10,
+                );
+              },
+              () => {
+                const u = lastShare;
+                const de = (6 * u * (1 - u)) / ms;
+                const dh = (1 - u) * (1 - 3 * u);
+                const s = sceneCenterOf(part, { x, y });
+                const e = sceneCenterOf(part, { x: toX, y: toY });
+                return {
+                  x: (e.x - s.x) * de + vScene.x * dh,
+                  y: (e.y - s.y) * de + vScene.y * dh,
+                };
+              },
+            );
+            return element;
+          }
           await animate(
             "move",
             part,

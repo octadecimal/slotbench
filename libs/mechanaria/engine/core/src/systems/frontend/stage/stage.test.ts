@@ -1112,3 +1112,69 @@ it("settles a replaced moveTo silently without announcing moved while keeping mo
   expect(arrivals).toHaveLength(2);
   leave();
 });
+
+it("keeps speed when a move replaces an active moveTo while keeping move-over-move linear", async () => {
+  const clock = createStandInClock();
+  const standIn = createStandInStage(clock.system, {
+    table: {
+      size: { x: 0, y: 0, width: 1000, height: 600 },
+      elements: {
+        gem: { x: 0, y: 0, width: 20, height: 20 },
+        a: { x: 320, y: 0, width: 20, height: 20 },
+      },
+    },
+  });
+  const gemRef = { scene: "table", element: "gem" };
+  const gem = standIn.system.element(gemRef);
+
+  const way = standIn.running.call("moveTo", {
+    element: gemRef,
+    target: { element: "a" },
+    ms: 400,
+  });
+  clock.advance(192);
+  const x0 = gem.pose.x;
+  const v0 = (320 * 6 * 0.48 * 0.52) / 400; // 1.19808 px/ms
+
+  // Replace moveTo with a 200 ms move of +20 px (linear speed would drop to 0.1 px/ms).
+  const toX = x0 + 20;
+  const takeOver = standIn.running.call("move", {
+    element: gemRef,
+    x: toX,
+    y: 0,
+    ms: 200,
+  });
+  await way;
+
+  // After one 16 ms frame (u = 0.08): smoothstep(u) + v0 * ms * u * (1 - u)^2.
+  clock.advance(16);
+  const u = 16 / 200;
+  const e = u * u * (3 - 2 * u);
+  const h10 = u * (1 - u) * (1 - u);
+  expect(gem.pose.x).toBeCloseTo(x0 + 20 * e + v0 * 200 * h10, 3);
+
+  clock.advance(192);
+  await takeOver;
+  expect(gem.pose.x).toBeCloseTo(toX, 3);
+
+  // A move replacing a plain move stays linear (as on main).
+  const m1 = standIn.running.call("move", {
+    element: gemRef,
+    x: toX + 160,
+    y: 0,
+    ms: 160,
+  });
+  clock.advance(80);
+  const midX = gem.pose.x;
+  const m2 = standIn.running.call("move", {
+    element: gemRef,
+    x: midX + 20,
+    y: 0,
+    ms: 200,
+  });
+  await m1;
+  clock.advance(16);
+  expect(gem.pose.x).toBeCloseTo(midX + 20 * (16 / 200), 3);
+  clock.advance(192);
+  await m2;
+});
