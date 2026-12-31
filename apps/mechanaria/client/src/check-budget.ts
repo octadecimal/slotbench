@@ -1484,6 +1484,7 @@ function pickRepresentativeRounds(
     );
 
   add("loss", rounds.get("loss") ?? pool.find((r) => BigInt(r.total) === 0n));
+  add("tension", rounds.get("tension-miss"));
   add(
     "small-win",
     rounds.get("small-win") ??
@@ -1735,7 +1736,7 @@ export async function checkBudget(
 
       // Check every drawn 16 ms frame during spin/win so single-frame faults and
       // round-only pictures (like win poses) are always measured.
-      const momentName = label === "loss" && step < 75 ? "spin" : label;
+      const momentName = label === "loss" && step < 170 ? "spin" : label;
       for (const layoutName of layouts) {
         const stepProblems = new Set<string>();
         const report = measureMomentLayers({

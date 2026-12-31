@@ -531,7 +531,7 @@ test.describe("standalone page without a server", () => {
       string,
       unknown
     >;
-    expect(Object.keys(embeddedRounds)).toHaveLength(5);
+    expect(Object.keys(embeddedRounds)).toHaveLength(6);
   });
 
   test("plays 50 rounds offline, keeps balance and last grid on the rendered page across reload, and recovers from corrupt tab state", async ({

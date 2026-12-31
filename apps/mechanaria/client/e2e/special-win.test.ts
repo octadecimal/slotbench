@@ -85,7 +85,7 @@ const rgbDist = (
 async function advanceUntilSound(page: Page, sound: string, count: number) {
   const countOf = async () =>
     (await soundsInOrder(page)).filter((id) => id === sound).length;
-  for (let i = 0; i < 80 && (await countOf()) < count; i++) {
+  for (let i = 0; i < 200 && (await countOf()) < count; i++) {
     await page.clock.runFor(50);
   }
   expect(await countOf(), sound).toBe(count);
@@ -207,7 +207,7 @@ test("skip at 300 ms of way-in leaves a following loss untouched, and two specia
     // 2. Following loss round stays in normal look with no sign.
     await drawLess(page);
     await startRound(page);
-    for (let i = 0; i < 30; i++) {
+    for (let i = 0; i < 80; i++) {
       if (await up.isEnabled()) break;
       await page.clock.runFor(50);
     }

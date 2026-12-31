@@ -23,8 +23,9 @@ test("the reels spin, stop on the sample win, and a snap in the middle shows the
     (await compare(page, await picture(page), from, nothing)).largest;
   await expect(card).toBeVisible();
   await expect(card.getByRole("alert")).toHaveCount(0);
-  // Its sounds are set, and can be played.
-  await expect(card.locator(".warning")).toHaveCount(0);
+  // Its sounds are set, and only the optional background reference is unset.
+  await expect(card.locator(".warning")).toHaveCount(1);
+  await expect(card.locator(".warning")).toContainText("reels.background");
   expect(failed).toEqual([]);
   const empty = await picture(page);
 

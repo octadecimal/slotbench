@@ -738,7 +738,7 @@ test("F4 + B2: hidden page draws nothing for 5 s, returns with rendered reels un
 
     // Play the first identical loss round uninterrupted to capture the exact expected settled frame.
     await startRound(page);
-    await page.clock.runFor(1700);
+    await page.clock.runFor(3000);
     await expect
       .poll(() =>
         page.evaluate(() => window.__mechanariaSpeedProbe!.lifecycle()),

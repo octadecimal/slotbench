@@ -166,6 +166,19 @@ for (const layout of ["landscape", "portrait"] as const) {
     }) => {
       const folder = await copy("sample-six");
       await tileReels(folder, tiles);
+      const gameFile = join(folder, "game.json");
+      const gameJson = JSON.parse(await readFile(gameFile, "utf8")) as {
+        frontend: {
+          children: Record<string, { settings?: Record<string, unknown> }>;
+        };
+      };
+      if (gameJson.frontend.children["reelSet"]) {
+        gameJson.frontend.children["reelSet"].settings = {
+          ...gameJson.frontend.children["reelSet"].settings,
+          blurSpeed: 0,
+        };
+      }
+      await writeFile(gameFile, JSON.stringify(gameJson));
       const dev = await client(folder);
       try {
         const address = dev.resolvedUrls?.local[0];
@@ -557,17 +570,17 @@ test.describe("Sample Six rounds", () => {
             await startRound(page);
             await page.clock.runFor(300);
             await picture("spin.png");
-            // Loss finishes in [1100, 1200] ms; jump the calm mid-spin window before 50 ms stepping.
-            await page.clock.runFor(700);
+            // Loss finishes around 2640 ms; jump the calm mid-spin window before 50 ms stepping.
+            await page.clock.runFor(2250);
             const lossAt = await finishAt(lossStarted);
-            expect(lossAt).toBeGreaterThanOrEqual(1100);
-            expect(lossAt).toBeLessThanOrEqual(1200);
+            expect(lossAt).toBeGreaterThanOrEqual(2550);
+            expect(lossAt).toBeLessThanOrEqual(2800);
             expect((await inspectPicture()).hasPlate).toBe(false);
           };
           const runSmallWinTiming = async (restingFigure: Buffer) => {
             const lineStarted = await page.evaluate(() => Date.now());
             await startRound(page);
-            await advanceUntil("line-win", 1, 900);
+            await advanceUntil("line-win", 1, 2300);
             const onLine = await inspectPicture();
             expect(onLine.hasPlate).toBe(false);
             expect(onLine.hasSecondBackground).toBe(false);
@@ -575,15 +588,15 @@ test.describe("Sample Six rounds", () => {
             expect(
               (await figure(await picture("line.png"))).equals(restingFigure),
             ).toBe(false);
-            // Line win finishes in [2400, 2550] ms; jumping to 2300 ms still catches any early finish (< 2400 ms).
+            // Line win finishes around 3900 ms; jumping to 3750 ms still catches any early finish.
             const lineElapsed =
               (await page.evaluate(() => Date.now())) - lineStarted;
-            if (lineElapsed < 2300) {
-              await page.clock.runFor(2300 - lineElapsed);
+            if (lineElapsed < 3750) {
+              await page.clock.runFor(3750 - lineElapsed);
             }
             const lineAt = await finishAt(lineStarted);
-            expect(lineAt).toBeGreaterThanOrEqual(2400);
-            expect(lineAt).toBeLessThanOrEqual(2550);
+            expect(lineAt).toBeGreaterThanOrEqual(3800);
+            expect(lineAt).toBeLessThanOrEqual(4100);
             expect(await soundCount("620 ms")).toBe(0);
             await page.clock.runFor(320);
             expect(await figure(await picture())).toEqual(restingFigure);

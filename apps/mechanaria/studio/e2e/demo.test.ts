@@ -230,8 +230,16 @@ test("a setting saved with edit shows in the demo client once the demo starts ag
   await playedServer(folder, data, serverPort);
   await startClient(folder, serverPort, port);
   expect(await served(page, demo)).toMatch(/stagger\D+(2000|2e3)/);
-  await page.reload();
-  await runs(page);
+  // Open a fresh page instead of calling page.reload() on the disconnected tab, whose
+  // Vite HMR client races with reload when the new dev server comes up on the same port.
+  const freshContext = await browser.newContext({
+    viewport: { width: 800, height: 450 },
+  });
+  stops.push(() => freshContext.close());
+  const freshPage = await freshContext.newPage();
+  await freshPage.clock.install();
+  await freshPage.goto(demo);
+  await runs(freshPage);
   // Five reels stop one after the other, so four times 1860 ms more.
-  expect((await spinTime(page)) - usual).toBeGreaterThan(5000);
+  expect((await spinTime(freshPage)) - usual).toBeGreaterThan(5000);
 });

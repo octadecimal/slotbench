@@ -124,8 +124,9 @@ test("the board opens each group of Pocket Lines and keeps its lines attached", 
   await expect(
     page.getByRole("tab", { name: "Board · Reel set" }),
   ).toBeVisible();
-  // Three triggers, their three completion events, reelStopped, and three symbol clip events.
-  await expectAttached(page, 10);
+  // Three triggers, their three completion events, reelLanded, reelStopped,
+  // tensionStarted, tensionEnded, and three symbol clip events.
+  await expectAttached(page, 13);
 
   const panel = page.getByRole("tabpanel", { name: "Board · Reel set" });
   await panel.evaluate((element) => {
@@ -134,9 +135,9 @@ test("the board opens each group of Pocket Lines and keeps its lines attached", 
   await expect
     .poll(() => panel.evaluate((element) => element.scrollTop))
     .toBeGreaterThan(0);
-  await expectAttached(page, 10);
+  await expectAttached(page, 13);
   await page.getByRole("button", { name: "Hide the dock" }).click();
-  await expectAttached(page, 10);
+  await expectAttached(page, 13);
   await page.getByRole("button", { name: "Show the dock" }).click();
   await page.setViewportSize({ width: 1180, height: 700 });
   await panel.evaluate((element) => {
@@ -145,13 +146,13 @@ test("the board opens each group of Pocket Lines and keeps its lines attached", 
   await expect
     .poll(() => panel.evaluate((element) => element.scrollLeft))
     .toBeGreaterThan(0);
-  await expectAttached(page, 10);
+  await expectAttached(page, 13);
 
   // Another tab and back: the lines are measured again.
   await page.getByRole("tab", { name: "Preview" }).click();
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByRole("tab", { name: "Board · Reel set" }).click();
-  await expectAttached(page, 10);
+  await expectAttached(page, 13);
 
   // A card grows while another column sets the frame's height.
   await panel
@@ -160,14 +161,14 @@ test("the board opens each group of Pocket Lines and keeps its lines attached", 
       column.setAttribute("style", "min-height: 1600px");
     });
   await painted(page);
-  await expectAttached(page, 10);
+  await expectAttached(page, 13);
   await panel
     .locator(".ui-group-face-card-body")
     .first()
     .evaluate((body) => {
       body.setAttribute("style", "padding-top: 80px");
     });
-  await expectAttached(page, 10);
+  await expectAttached(page, 13);
 
   // By keyboard alone.
   const home = panel.getByRole("button", { name: "Pocket Lines" });

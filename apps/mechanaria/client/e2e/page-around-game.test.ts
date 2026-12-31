@@ -2436,7 +2436,7 @@ test.describe("page around a game", () => {
 
         // 1. Win round: dark sheet dims the reel opening while keeping the page around it untouched.
         await startRound(page);
-        await page.clock.runFor(1950);
+        await page.clock.runFor(3000);
         const duringWinPage = await page.screenshot({ clip: pageRegionClip });
         expect(
           await diffPixels(restPageRegion, duringWinPage),
@@ -2461,7 +2461,7 @@ test.describe("page around a game", () => {
 
         // 2. Big win interrupted by early spin -> starts the following loss cleanly.
         await startRound(page);
-        await page.clock.runFor(1950);
+        await page.clock.runFor(3000);
         const duringBigWinOpenLuma = await meanLuma(
           await page.screenshot({ clip: openingClip }),
         );

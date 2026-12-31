@@ -38,7 +38,7 @@ const configFile = fileURLToPath(
   new URL("../vite.config.mjs", import.meta.url),
 );
 
-const spinEndMs = 1100;
+const spinEndMs = 2640;
 const compact = { width: 800, height: 450 } as const;
 const figureView = { width: 480, height: 270 } as const;
 const figureShirt = { x: 385, y: 147 } as const;
@@ -594,9 +594,9 @@ async function assertWinLengthAndSheet(
 
   await holdTime(page);
   await startVerifiedSpin(page, srv);
-  await page.clock.runFor(1040);
+  await page.clock.runFor(2000);
   // Step 16 ms until reels rest and the first line-win box starts.
-  for (let i = 0; i < 20 && (await lineWinCount()) === 0; i++) {
+  for (let i = 0; i < 55 && (await lineWinCount()) === 0; i++) {
     await page.clock.runFor(16);
   }
   expect(await lineWinCount(), `${roundName} line-win started`).toBeGreaterThan(
@@ -752,10 +752,10 @@ test.describe("wins in three sizes", () => {
 
     await holdTime(page);
     await startVerifiedSpin(page, srv);
-    await page.clock.runFor(1040);
+    await page.clock.runFor(2000);
     // Advance until line 1 starts, then advance 544 ms so the 350 ms sheet has fully arrived
     // and we are just before line 2 starts (~600 ms).
-    for (let i = 0; i < 20 && (await lineWinCount()) < 1; i++) {
+    for (let i = 0; i < 55 && (await lineWinCount()) < 1; i++) {
       await page.clock.runFor(16);
     }
     expect(await lineWinCount()).toBe(1);
@@ -887,8 +887,8 @@ test.describe("wins in three sizes", () => {
 
     await holdTime(page);
     await startVerifiedSpin(page, srv);
-    await page.clock.runFor(1040);
-    for (let i = 0; i < 20 && (await lineWinCount()) === 0; i++) {
+    await page.clock.runFor(2000);
+    for (let i = 0; i < 55 && (await lineWinCount()) === 0; i++) {
       await page.clock.runFor(16);
     }
     // Advance to just before big win ends (2700 ms): box and sheet are still full.
@@ -1401,7 +1401,7 @@ test.describe("wins in three sizes", () => {
       const restRaw = await grabRaw(page, clip);
       const plate = detectPlate(restRaw, 160);
       await startVerifiedSpin(page, srv);
-      await page.clock.runFor(spinEndMs + 1000);
+      await page.clock.runFor(2080 + 1000);
       const peakRaw = await grabRaw(page, clip);
       const box = measureAmountBox(restRaw, peakRaw, plate, 150);
       expect(box.maxY).toBeGreaterThan(box.minY);
@@ -1466,7 +1466,7 @@ test.describe("wins in three sizes", () => {
         // 175 ms steps render ~13 3x frames across spin + boxes and land on exact 350 ms beat peak (2 * 175 ms).
         await drawEvery(page, 175);
         await startVerifiedSpin(page, srv);
-        await page.clock.runFor(1750);
+        await page.clock.runFor(3300);
         for (let i = 0; i < 6 && (await tickCount()) === 0; i++) {
           await page.clock.runFor(175);
         }
@@ -1503,7 +1503,7 @@ test.describe("wins in three sizes", () => {
       // In Pocket Lines portrait at 390x844, win-value sits around x: 117..273, y: 398..440.
       const clip = { x: 100, y: 390, width: 190, height: 60 };
       await startVerifiedSpin(page, srv);
-      await page.clock.runFor(spinEndMs + 1000);
+      await page.clock.runFor(2080 + 1000);
       const { data, info } = await grabRaw(page, clip);
       let minY = info.height;
       let maxY = 0;
@@ -1557,8 +1557,8 @@ test.describe("wins in three sizes", () => {
     ] as const) {
       const beforeLines = await lineWinCount();
       await startVerifiedSpin(page, srv);
-      await page.clock.runFor(1040);
-      for (let i = 0; i < 20 && (await lineWinCount()) === beforeLines; i++) {
+      await page.clock.runFor(2000);
+      for (let i = 0; i < 55 && (await lineWinCount()) === beforeLines; i++) {
         await page.clock.runFor(16);
       }
       expect(
@@ -1617,8 +1617,8 @@ test.describe("wins in three sizes", () => {
     ] as const) {
       const beforeLines = await lineWinCount();
       await startVerifiedSpin(page, srv);
-      await page.clock.runFor(1040);
-      for (let i = 0; i < 20 && (await lineWinCount()) === beforeLines; i++) {
+      await page.clock.runFor(2000);
+      for (let i = 0; i < 55 && (await lineWinCount()) === beforeLines; i++) {
         await page.clock.runFor(16);
       }
       expect(
@@ -1718,10 +1718,10 @@ stage.running.call = (action, data) => {
     const runSmallToFree = async () => {
       const beforeLines = await countSounds("line-win");
       await startVerifiedSpin(page, srv);
-      await page.clock.runFor(1040);
+      await page.clock.runFor(2000);
       for (
         let i = 0;
-        i < 20 && (await countSounds("line-win")) === beforeLines;
+        i < 55 && (await countSounds("line-win")) === beforeLines;
         i++
       ) {
         await page.clock.runFor(16);
@@ -1856,7 +1856,7 @@ stage.running.call = (action, data) => {
         `press at ${pressAt} ms: Spin button at rest by nod end`,
       ).toBe(0);
 
-      await page.clock.runFor(1000);
+      await page.clock.runFor(2200);
       await expect(up).toBeEnabled();
       expect(
         (await countSounds("button-click")) - clicksBeforePress,
@@ -1979,7 +1979,7 @@ stage.running.call = (action, data) => {
       const stopsBefore = await countSounds("reel-stop");
       await startVerifiedSpin(page, srv);
       // Advance until reel 0 lands and its `land` symbol clip is active (300 ms).
-      await page.clock.runFor(450);
+      await page.clock.runFor(1150);
       for (
         let i = 0;
         i < 8 && (await countSounds("reel-stop")) === stopsBefore;
@@ -1994,8 +1994,7 @@ stage.running.call = (action, data) => {
       const landDiff = countDiffPixels(landA, landB, 0);
 
       // Advance until line-win starts, then into `cherry-win` peak (+1560 ms) and +200 ms later.
-      await page.clock.runFor(500);
-      for (let i = 0; i < 12 && (await countSounds("line-win")) === 0; i++) {
+      for (let i = 0; i < 30 && (await countSounds("line-win")) === 0; i++) {
         await page.clock.runFor(50);
       }
       await page.clock.runFor(1560);
@@ -2107,9 +2106,15 @@ stage.running.call = (action, data) => {
       expect.arrayContaining(["land", "win", "win-sparkle", "win-flourish"]),
     );
     expect(
-      reduced.ends,
-      "every clip end comes at the exact same time with reduced motion as without",
-    ).toEqual(normal.ends);
+      reduced.ends.map((e) => e.clip),
+      "every clip ends in the same order with reduced motion as without",
+    ).toEqual(normal.ends.map((e) => e.clip));
+    for (let i = 0; i < reduced.ends.length; i++) {
+      // Reduced motion skips the 320 ms spring, so every clip ends ~320 ms earlier.
+      const shift = normal.ends[i]!.at - reduced.ends[i]!.at;
+      expect(shift).toBeGreaterThanOrEqual(250);
+      expect(shift).toBeLessThanOrEqual(400);
+    }
   });
 
   for (const [label, toggleAt] of [
@@ -2218,22 +2223,22 @@ stage.running.call = (action, data) => {
         const col2LandDiff = countDiffPixels(col2A, col2B, 0);
 
         if (toggleAt === "win") {
-          await advanceTo(1504);
+          await advanceTo(2600);
           await page.emulateMedia({
             reducedMotion: startReduced ? "no-preference" : "reduce",
           });
         }
 
-        await advanceTo(2608);
+        await advanceTo(3600);
         const reelsA = await grabRaw(page, reelsClip);
-        await advanceTo(2808);
+        await advanceTo(3800);
         const reelsB = await grabRaw(page, reelsClip);
         const reelsDiff = countDiffPixels(reelsA, reelsB, 0);
 
-        await advanceTo(3200);
+        await advanceTo(4200);
         const amountH = measureAmountHeight(await grabRaw(page, amountClip));
 
-        await advanceTo(4800);
+        await advanceTo(5800);
         await expect(up).toBeEnabled();
         assertAllSettled(srv, 1);
         return { col2LandDiff, reelsDiff, amountH };
@@ -2481,8 +2486,8 @@ stage.running.call = (action, data) => {
         (await soundsInOrder(page)).filter((id) => id === "line-win").length;
       await holdTime(page);
       await startRound(page);
-      await page.clock.runFor(1040);
-      for (let i = 0; i < 20 && (await lineWins()) < 1; i++) {
+      await page.clock.runFor(2000);
+      for (let i = 0; i < 55 && (await lineWins()) < 1; i++) {
         await page.clock.runFor(16);
       }
       await page.clock.runFor(576);

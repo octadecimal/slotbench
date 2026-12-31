@@ -881,7 +881,7 @@ test.describe("graphics context loss recovery", () => {
     }) => {
       const watcher = watchContextLossErrors(page);
       try {
-        await startGameServer(s6Folder, "r265,feature,loss");
+        await startGameServer(s6Folder, "r265,feature,tension-miss,loss");
         const url = await clientUrl(s6Folder, "s6");
         await openHeldGame(page, url, viewport);
 
@@ -909,24 +909,40 @@ test.describe("graphics context loss recovery", () => {
         await page.mouse.up();
         await page.clock.runFor(32);
 
-        // 3. While the reels spin (bet buttons disabled during spin).
+        // 3. During pull-back (80 ms after spin start).
         await verifyContextLossAt(page, {
-          name: `Sample Six ${layout} spinning`,
+          name: `Sample Six ${layout} pull-back`,
           reach: async (p) => {
             await startRound(p);
-            await p.clock.runFor(400);
+            await p.clock.runFor(80);
           },
         });
 
-        // 4. At the first box (reels have stopped, boxes arriving).
+        // 4. At full speed with motion blur (800 ms after spin start).
+        await verifyContextLossAt(page, {
+          name: `Sample Six ${layout} full speed`,
+          reach: async (p) => {
+            await p.clock.runFor(720);
+          },
+        });
+
+        // 5. During reel 0 spring (1320 ms after spin start).
+        await verifyContextLossAt(page, {
+          name: `Sample Six ${layout} spring`,
+          reach: async (p) => {
+            await p.clock.runFor(520);
+          },
+        });
+
+        // 6. At the first box (reels have rested, boxes arriving).
         await verifyContextLossAt(page, {
           name: `Sample Six ${layout} first box`,
           reach: async (p) => {
-            await p.clock.runFor(800);
+            await p.clock.runFor(1480);
           },
         });
 
-        // 5. While the count of a big win rises (0 < displayed < 800).
+        // 7. While the count of a big win rises (0 < displayed < 800).
         await verifyContextLossAt(page, {
           name: `Sample Six ${layout} big-win count rising`,
           reach: async (p) => {
@@ -939,12 +955,23 @@ test.describe("graphics context loss recovery", () => {
           await page.evaluate(() => window.__ctxGame!.model.read("shown.win")),
         ).toBe("800");
 
-        // 6. During a special win's sign and look transition.
+        // 8. During a special win's sign and look transition.
         await verifyContextLossAt(page, {
           name: `Sample Six ${layout} special-win sign`,
           reach: async (p) => {
             await startRound(p);
-            await p.clock.runFor(1500);
+            await p.clock.runFor(3100);
+          },
+        });
+
+        await finishHeldRound(page);
+
+        // 9. During tension with background darkening (tension-miss round).
+        await verifyContextLossAt(page, {
+          name: `Sample Six ${layout} tension`,
+          reach: async (p) => {
+            await startRound(p);
+            await p.clock.runFor(2200);
           },
         });
 
@@ -1068,13 +1095,13 @@ test.describe("graphics context loss recovery", () => {
           ).toBeGreaterThan(30);
         };
 
-        // Landscape arrival (mid-reveal ~1480 ms from spin start) and pulse (~2200 ms).
+        // Landscape arrival (mid-reveal ~2900 ms from spin start) and pulse (~3620 ms).
         const landCells = await elementBox(page, "reel-cells");
         const landArrival = await verifyContextLossAt(page, {
           name: `${kind} landscape arrival`,
           reach: async (p) => {
             await startRound(p);
-            await p.clock.runFor(1480);
+            await p.clock.runFor(2900);
           },
         });
         const landWinBoxes = await winningCellBoxes(page, landCells);
@@ -1109,7 +1136,7 @@ test.describe("graphics context loss recovery", () => {
           name: `${kind} portrait arrival`,
           reach: async (p) => {
             await startRound(p);
-            await p.clock.runFor(1480);
+            await p.clock.runFor(2900);
           },
         });
         const portWinBoxes = await winningCellBoxes(page, portCells);
@@ -1286,12 +1313,12 @@ test.describe("graphics context loss recovery", () => {
         expect(state.winPose, `${label}: no cheering win pose`).toBeUndefined();
       };
 
-      // 1. Losing round: context loss right after reels stop shows no celebration.
+      // 1. Losing round: context loss right after reels rest shows no celebration.
       const lossReport = await verifyContextLossAt(page, {
         name: "losing spin after reels rest",
         reach: async (p) => {
           await startRound(p);
-          await p.clock.runFor(1150);
+          await p.clock.runFor(2700);
           await assertNoSignOrPose("loss before context loss");
         },
       });
@@ -1334,7 +1361,7 @@ test.describe("graphics context loss recovery", () => {
         name: "return equal to bet during plain box",
         reach: async (p) => {
           await startRound(p);
-          await p.clock.runFor(1300);
+          await p.clock.runFor(2800);
           await assertNoSignOrPose("1x bet before context loss");
         },
       });
@@ -1545,7 +1572,16 @@ test.describe("graphics context loss recovery", () => {
 
       // Context loss during a special win with second-look borders settled recovers cleanly.
       await startRound(page);
-      await page.clock.runFor(1600);
+      for (let i = 0; i < 30; i += 1) {
+        if (
+          (await page
+            .locator('#ds-bg .ds-bg-layer[data-look="second"].ds-bg-active')
+            .count()) === 1
+        ) {
+          break;
+        }
+        await page.clock.runFor(250);
+      }
       await expect(
         page.locator('#ds-bg .ds-bg-layer[data-look="second"].ds-bg-active'),
       ).toHaveCount(1);
