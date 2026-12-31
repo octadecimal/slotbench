@@ -39,7 +39,7 @@ interface CheckedLook {
 /** A scene as the check needs it. What a scene reader gives can be passed in as it is. */
 export interface CheckedScene extends SceneTree {
   readonly grid: CheckedGrid;
-  readonly portrait?: { readonly grid: CheckedGrid };
+  readonly portrait?: SceneTree & { readonly grid: CheckedGrid };
   readonly symbols: { has(id: string): boolean } | readonly string[];
   readonly looks?:
     | ReadonlyMap<string, CheckedLook>
@@ -47,7 +47,6 @@ export interface CheckedScene extends SceneTree {
     | readonly string[];
   readonly clips?: readonly ClipFact[];
   readonly warnings?: readonly { readonly message: string }[];
-  readonly portrait?: SceneTree;
 }
 
 function isLookMap(

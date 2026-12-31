@@ -448,7 +448,7 @@ describe("symbol pictures in rule 54", () => {
       scenes: {
         "pocket-table": {
           ...pocket,
-          portrait: { grid: { columns: 5, rows: 2 } },
+          portrait: { ...pocket, grid: { columns: 5, rows: 2 } },
         },
       },
     });
@@ -540,6 +540,7 @@ describe("moveTo checks at game load", () => {
       {
         ...pocket,
         portrait: {
+          ...pocket,
           elements: pocket.elements.filter((el) => el.id !== landscapeOnly),
         },
       },
