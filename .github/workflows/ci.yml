@@ -641,7 +641,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [checks, browser 1, browser 2, browser 3]
+        part: [checks, browser 1, browser 2, browser 3, browser 4, browser 5]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -674,7 +674,7 @@ jobs:
           fromJSON(needs.hygiene.outputs.route).projects.animatica == 'tag:product:animatica')
         env:
           PART: ${{ matrix.part }}
-        run: corepack pnpm exec nx run animatica:e2e -- --shard="${PART#browser }/3"
+        run: corepack pnpm exec nx run animatica:e2e -- --shard="${PART#browser }/5"
       - name: Build Mechanaria reader prerequisites for Animatica integration
         if: >-
           matrix.part == 'checks' && (
