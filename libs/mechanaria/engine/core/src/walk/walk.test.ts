@@ -617,4 +617,49 @@ describe("settled.aboveBet", () => {
     stage.engine.resumeAt(answer(cappedAtBet, { bet: "200" }), 4);
     expect(stage.read("settled.aboveBet")).toBe(false);
   });
+
+  it("updates settled.aboveBet before win-rules-evaluated is answered during live walk and jumpTo", async () => {
+    const probeFrontend = {
+      children: { one: lamp("one") },
+      fields: {
+        ...shown("one"),
+        sawAboveOnEval: { type: "boolean" as const, start: false },
+      },
+      orchestrations: {
+        onEval: onRound("win-rules-evaluated", [
+          {
+            block: "set" as const,
+            field: "sawAboveOnEval",
+            to: { from: "settled.aboveBet" },
+          },
+          move("one", 10),
+        ]),
+      },
+    };
+    const stage = play(probeFrontend, options);
+    const above = makeTwoStepRound("600000", null); // step 1: 0.5x <= 1x, step 2: 0.5x + 0.6x = 1.1x > 1x
+
+    // Live walk: pause mid-way through each win-rules-evaluated (while move("one", 10) is running, BEFORE pass).
+    stage.engine.present(answer(above, { bet: "200" }));
+    await stage.untilCursor(1);
+    expect(stage.read("round.cursor")).toBe(1);
+    expect(stage.read("settled.aboveBet")).toBe(false);
+    expect(stage.read("sawAboveOnEval")).toBe(false);
+
+    await stage.untilCursor(3);
+    // Now paused INSIDE win-rules-evaluated #2 (cursor === 3, BEFORE award-applied and BEFORE pass(4)):
+    // settled.aboveBet must ALREADY be true while the win is being shown.
+    expect(stage.read("round.cursor")).toBe(3);
+    expect(stage.read("settled.aboveBet")).toBe(true);
+    expect(stage.read("sawAboveOnEval")).toBe(true);
+
+    await stage.untilIdle();
+    expect(stage.read("sawAboveOnEval")).toBe(true);
+
+    // Jump/replay (setTo): jumping right after win-rules-evaluated #1 vs #2 must see the same values during evaluation.
+    stage.engine.jumpTo(2);
+    expect(stage.read("sawAboveOnEval")).toBe(false);
+    stage.engine.jumpTo(4);
+    expect(stage.read("sawAboveOnEval")).toBe(true);
+  });
 });

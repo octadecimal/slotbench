@@ -1,17 +1,34 @@
 import { execFile } from "node:child_process";
+import { createServer as createHttpServer, type Server } from "node:http";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { expect, test, type Page } from "@playwright/test";
 import {
   checkRecordedRound,
+  checkRoundAnswer,
   type RecordedRound,
 } from "mechanaria-engine-core/wire";
-import { createServer as vite, preview } from "vite";
+import {
+  fitScene,
+  readScene,
+  type SceneElement,
+} from "mechanaria-engine-frontend/scene";
+import { createServer as vite } from "vite";
 import { copyGame, session } from "./game-folder.ts";
 import { createServer, freePort } from "./server.ts";
+
+declare global {
+  interface Window {
+    __fallingSixGame?: {
+      readonly model: {
+        read(field: string): unknown;
+      };
+    };
+  }
+}
 
 const clientRoot = fileURLToPath(new URL("../", import.meta.url));
 test.use({ viewport: { width: 800, height: 450 } });
@@ -21,6 +38,17 @@ const configFile = fileURLToPath(
 const fallingSixDir = fileURLToPath(
   new URL("../../../../libs/mechanaria/games/falling-six", import.meta.url),
 );
+
+const mimeTypes: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "application/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".json": "application/json",
+  ".png": "image/png",
+  ".webp": "image/webp",
+  ".wav": "audio/wav",
+};
 
 let workerViteCache: string;
 let temp: string;
@@ -50,6 +78,45 @@ test.afterEach(async () => {
   await server.end();
   await rm(temp, { recursive: true, force: true });
 });
+
+async function serveStatic(dir: string): Promise<{
+  readonly url: string;
+  readonly stop: () => Promise<void>;
+}> {
+  const root = resolve(dir);
+  const httpServer: Server = createHttpServer((req, res) => {
+    const raw = (req.url ?? "/").split("?", 1)[0] ?? "/";
+    const rel = raw === "/" ? "index.html" : raw.replace(/^\/+/, "");
+    const target = resolve(root, rel);
+    if (!target.startsWith(root)) {
+      res.statusCode = 403;
+      res.end();
+      return;
+    }
+    readFile(target)
+      .then((bytes) => {
+        res.writeHead(200, {
+          "content-type":
+            mimeTypes[extname(target)] ?? "application/octet-stream",
+        });
+        res.end(bytes);
+      })
+      .catch(() => {
+        res.statusCode = 404;
+        res.end();
+      });
+  });
+  await new Promise<void>((res) => httpServer.listen(0, "127.0.0.1", res));
+  const addr = httpServer.address();
+  const port = typeof addr === "object" && addr ? addr.port : 0;
+  return {
+    url: `http://127.0.0.1:${port}/`,
+    async stop() {
+      httpServer.closeAllConnections();
+      await new Promise<void>((res) => httpServer.close(() => res()));
+    },
+  };
+}
 
 async function startClient(folder: string) {
   const previous = process.env.MECHANARIA_GAME;
@@ -87,9 +154,10 @@ async function openAndExpose(page: Page, url: string) {
   await expect(page.getByRole("progressbar")).toHaveCount(0);
   await page.addScriptTag({
     type: "module",
-    content: 'import { game } from "/src/index.ts"; window.game = game;',
+    content:
+      'import { game } from "/src/index.ts"; window.__fallingSixGame = game;',
   });
-  await page.waitForFunction(() => "game" in window);
+  await page.waitForFunction(() => window.__fallingSixGame !== undefined);
   return { errors, failed };
 }
 
@@ -114,51 +182,139 @@ async function readRoundFile(
   return checked.value;
 }
 
-test("plays cascading rounds (big-win, just-the-bet) and settles on the last grid on reload", async ({
+function clipForElement(
+  scene: ReturnType<typeof readScene>,
+  width: number,
+  height: number,
+  id: string,
+) {
+  const fit = fitScene({ width, height }, scene.size, scene.safeArea);
+  const toScreen = (sx: number, sy: number) => ({
+    x: fit.x + sx * fit.scale,
+    y: fit.y + sy * fit.scale,
+  });
+  if (id === "reel-cells") {
+    const g = scene.grid.opening;
+    const tl = toScreen(g.x, g.y);
+    const br = toScreen(g.x + g.width, g.y + g.height);
+    const x = Math.max(0, Math.floor(tl.x));
+    const y = Math.max(0, Math.floor(tl.y));
+    return {
+      x,
+      y,
+      width: Math.max(4, Math.ceil(br.x) - x),
+      height: Math.max(4, Math.ceil(br.y) - y),
+    };
+  }
+  const findEl = (list: readonly SceneElement[]): SceneElement | undefined => {
+    for (const el of list) {
+      if (el.id === id) return el;
+      const found = findEl(el.children);
+      if (found) return found;
+    }
+    return undefined;
+  };
+  const collectIds = (el: SceneElement, out: string[]) => {
+    out.push(el.id);
+    for (const child of el.children) collectIds(child, out);
+  };
+  const el = findEl(scene.elements);
+  if (!el) throw new Error(`Missing scene element ${id}`);
+  const ids: string[] = [];
+  collectIds(el, ids);
+  let left = Infinity;
+  let top = Infinity;
+  let right = -Infinity;
+  let bottom = -Infinity;
+  for (const sid of ids) {
+    const sp = scene.elementSprites.get(sid);
+    if (!sp) continue;
+    const { a, b, c, d, tx, ty } = sp.transform;
+    for (const [px, py] of [
+      [0, 0],
+      [sp.size.width, 0],
+      [sp.size.width, sp.size.height],
+      [0, sp.size.height],
+    ] as const) {
+      const p = toScreen(a * px + c * py + tx, b * px + d * py + ty);
+      if (p.x < left) left = p.x;
+      if (p.y < top) top = p.y;
+      if (p.x > right) right = p.x;
+      if (p.y > bottom) bottom = p.y;
+    }
+  }
+  const x = Math.max(0, Math.floor(left));
+  const y = Math.max(0, Math.floor(top));
+  return {
+    x,
+    y,
+    width: Math.max(4, Math.ceil(right) - x),
+    height: Math.max(4, Math.ceil(bottom) - y),
+  };
+}
+
+test("plays cascading rounds (big-win, just-the-bet) and settles on the last grid after reload in the middle of the falls", async ({
   page,
 }) => {
   const folder = await copyGame(temp, "falling-six");
   const bigWin = await readRoundFile(folder, "big-win");
   const justTheBet = await readRoundFile(folder, "just-the-bet");
-  await server.start({ game: folder, rounds: "big-win,just-the-bet" });
+  const fallIndices = bigWin.events
+    .map((e, idx) => (e.payload.kind === "grid-transformed" ? idx : -1))
+    .filter((idx) => idx >= 0);
+  expect(fallIndices.length).toBeGreaterThanOrEqual(4);
+  const midFallIdx = fallIndices[1]!; // second fall — strictly in the middle of the cascades
+  const endIdx = bigWin.events.length - 1;
 
+  await server.start({ game: folder, rounds: "big-win,just-the-bet" });
   const dev = await startClient(folder);
   try {
     const address = dev.resolvedUrls?.local[0];
     if (!address) throw new Error("No client URL");
     const { errors, failed } = await openAndExpose(page, address);
 
-    // 1. Start big-win (4+ cascades), reload mid-round, and verify final grid & total.
+    // 1. Start big-win and wait until the round is strictly in the middle of its falls (second fall).
     await page.keyboard.press("Space");
     await page.waitForFunction(
-      () =>
-        (
-          window as unknown as {
-            game: { model: { read: (f: string) => unknown } };
-          }
-        ).game.model.read("lifecycle") === "presenting",
+      ([minCursor, maxCursor]) => {
+        const m = window.__fallingSixGame?.model;
+        if (!m) return false;
+        const cursor = Number(m.read("round.cursor"));
+        return (
+          m.read("lifecycle") === "presenting" &&
+          cursor >= minCursor! &&
+          cursor < maxCursor!
+        );
+      },
+      [midFallIdx, endIdx],
     );
+    const midRound = await page.evaluate(() => {
+      const m = window.__fallingSixGame!.model;
+      return {
+        cursor: Number(m.read("round.cursor")),
+        shownWin: m.read("shown.win"),
+        settledWin: m.read("settled.win"),
+        celebratesDuringFalls: m.read("settled.celebrates"),
+      };
+    });
+    expect(midRound.cursor).toBeGreaterThanOrEqual(midFallIdx);
+    expect(midRound.cursor).toBeLessThan(endIdx);
+    expect(midRound.shownWin).not.toBe(midRound.settledWin);
+    expect(midRound.celebratesDuringFalls).toBe(false);
 
+    // Reload right in the middle of the falls and confirm settlement on the last grid & full total.
     await page.reload();
     await expect(page.getByRole("progressbar")).toHaveCount(0);
     await page.addScriptTag({
       type: "module",
-      content: 'import { game } from "/src/index.ts"; window.game = game;',
+      content:
+        'import { game } from "/src/index.ts"; window.__fallingSixGame = game;',
     });
     await page.waitForFunction(
-      () =>
-        (
-          window as unknown as {
-            game?: { model: { read: (f: string) => unknown } };
-          }
-        ).game?.model.read("lifecycle") === "idle",
+      () => window.__fallingSixGame?.model.read("lifecycle") === "idle",
     );
     const settledAfterReload = await page.evaluate(() => {
-      const m = (
-        window as unknown as {
-          game: { model: { read: (f: string) => unknown } };
-        }
-      ).game.model;
+      const m = window.__fallingSixGame!.model;
       return {
         grid: m.read("shown.grid"),
         celebrates: m.read("settled.celebrates"),
@@ -170,33 +326,27 @@ test("plays cascading rounds (big-win, just-the-bet) and settles on the last gri
     expect(settledAfterReload.grid).toEqual(lastGridOf(bigWin));
     expect(settledAfterReload.celebrates).toBe(true);
     expect(settledAfterReload.aboveBet).toBe(true);
-    expect(settledAfterReload.shownWin).toBe(settledAfterReload.settledWin);
+    expect(settledAfterReload.shownWin).toBe("800");
+    expect(settledAfterReload.settledWin).toBe("800");
 
-    // 2. Play just-the-bet: never celebrates, aboveBet is false, settles on last grid.
+    // 2. Play just-the-bet: never celebrates, aboveBet is false, settles on last grid and exact bet.
     await page.keyboard.press("Space");
     await page.waitForFunction(
-      () =>
-        (
-          window as unknown as {
-            game: { model: { read: (f: string) => unknown } };
-          }
-        ).game.model.read("lifecycle") === "idle",
+      () => window.__fallingSixGame?.model.read("lifecycle") === "idle",
     );
     const settledJustBet = await page.evaluate(() => {
-      const m = (
-        window as unknown as {
-          game: { model: { read: (f: string) => unknown } };
-        }
-      ).game.model;
+      const m = window.__fallingSixGame!.model;
       return {
         grid: m.read("shown.grid"),
         celebrates: m.read("settled.celebrates"),
         aboveBet: m.read("settled.aboveBet"),
+        shownWin: m.read("shown.win"),
       };
     });
     expect(settledJustBet.grid).toEqual(lastGridOf(justTheBet));
     expect(settledJustBet.celebrates).toBe(false);
     expect(settledJustBet.aboveBet).toBe(false);
+    expect(settledJustBet.shownWin).toBe("100");
 
     expect(errors).toEqual([]);
     expect(failed).toEqual([]);
@@ -205,43 +355,117 @@ test("plays cascading rounds (big-win, just-the-bet) and settles on the last gri
   }
 });
 
-test("plays falling-six standalone without a server", async ({ page }) => {
-  const outDir = join(temp, "standalone-out");
-  await promisify(execFile)(
-    process.execPath,
-    [join(clientRoot, "build-game.mjs"), "--standalone"],
-    {
-      cwd: clientRoot,
-      env: {
-        ...process.env,
-        NX_DAEMON: "false",
-        MECHANARIA_GAME: fallingSixDir,
-        MECHANARIA_OUT: outDir,
-      },
-    },
-  );
+test.describe("standalone falling-six", () => {
+  let standaloneOut: string;
 
-  const serverProc = await preview({
-    configFile,
-    build: { outDir },
-    preview: { port: 0 },
+  test.beforeAll(async ({ browserName }, info) => {
+    void browserName;
+    standaloneOut = await mkdtemp(
+      join(tmpdir(), `mechanaria-falling-standalone-w${info.workerIndex}-`),
+    );
+    await promisify(execFile)(
+      process.execPath,
+      [join(clientRoot, "build-game.mjs"), "--standalone"],
+      {
+        cwd: clientRoot,
+        env: {
+          ...process.env,
+          NX_DAEMON: "false",
+          MECHANARIA_GAME: fallingSixDir,
+          MECHANARIA_OUT: standaloneOut,
+        },
+      },
+    );
   });
-  try {
-    const address = serverProc.resolvedUrls?.local[0];
-    if (!address) throw new Error("No preview URL");
-    const errors: string[] = [];
-    page.on("pageerror", (e) => errors.push(String(e)));
-    page.on("console", (msg) => {
-      if (msg.type() === "error") errors.push(msg.text());
-    });
-    await page.goto(address);
-    await expect(page.getByRole("progressbar")).toHaveCount(0);
-    await page.getByRole("button", { name: "Big win" }).click();
-    await expect(page.getByRole("button", { name: "Big win" })).toBeEnabled({
-      timeout: 30_000,
-    });
-    expect(errors).toEqual([]);
-  } finally {
-    serverProc.httpServer.close();
-  }
+
+  test.afterAll(async () => {
+    if (standaloneOut) {
+      await rm(standaloneOut, { recursive: true, force: true });
+    }
+  });
+
+  test("plays falling-six standalone without a server and shows the last grid and amount", async ({
+    page,
+  }) => {
+    const bigWin = await readRoundFile(fallingSixDir, "big-win");
+    const scene = readScene(
+      JSON.parse(
+        await readFile(join(fallingSixDir, "scene/scene.json"), "utf8"),
+      ) as unknown,
+    );
+    const gridClip = clipForElement(scene, 800, 450, "reel-cells");
+    const winClip = clipForElement(scene, 800, 450, "win-readout");
+    const balanceClip = clipForElement(scene, 800, 450, "balance-readout");
+
+    const staticServer = await serveStatic(standaloneOut);
+    try {
+      const errors: string[] = [];
+      page.on("pageerror", (e) => errors.push(String(e)));
+      page.on("console", (msg) => {
+        if (msg.type() === "error") errors.push(msg.text());
+      });
+
+      await page.clock.install();
+      await page.goto(staticServer.url);
+      await page.clock.runFor(4000);
+      await expect(page.getByRole("progressbar")).toHaveCount(0);
+      const bigWinBtn = page.getByRole("button", { name: "Big win" });
+      await expect(bigWinBtn).toBeEnabled();
+
+      const restGridPng = await page.screenshot({ clip: gridClip });
+      const restWinPng = await page.screenshot({ clip: winClip });
+      const restBalancePng = await page.screenshot({ clip: balanceClip });
+
+      await bigWinBtn.click();
+      // Advance virtual time in steps until the cascading big-win finishes cleanly.
+      for (let i = 0; i < 40; i += 1) {
+        await page.clock.runFor(500);
+        if (await bigWinBtn.isEnabled()) break;
+      }
+      await expect(bigWinBtn).toBeEnabled();
+      await page.clock.runFor(500);
+
+      // Verify stored standalone session settled on big-win's last grid and exact amount (100000 - 100 + 800 = 100700).
+      const stored = await page.evaluate(() => {
+        const key = Object.keys(sessionStorage).find((k) =>
+          k.startsWith("mechanaria:standalone:"),
+        );
+        const raw = key ? sessionStorage.getItem(key) : null;
+        return raw
+          ? (JSON.parse(raw) as { balance: string; lastRound: unknown })
+          : null;
+      });
+      expect(stored).not.toBeNull();
+      expect(stored!.balance).toBe("100700");
+      const checkedAnswer = checkRoundAnswer(stored!.lastRound);
+      expect(checkedAnswer.ok).toBe(true);
+      if (checkedAnswer.ok && checkedAnswer.value.outcome === "settled") {
+        expect(checkedAnswer.value.round.total).toBe(bigWin.total);
+        expect(lastGridOf(checkedAnswer.value.round)).toEqual(
+          lastGridOf(bigWin),
+        );
+      }
+
+      // Verify the rendered grid, win amount, and balance changed from rest and persist identically across reload.
+      const afterGridPng = await page.screenshot({ clip: gridClip });
+      const afterWinPng = await page.screenshot({ clip: winClip });
+      const afterBalancePng = await page.screenshot({ clip: balanceClip });
+      expect(Buffer.compare(afterGridPng, restGridPng)).not.toBe(0);
+      expect(Buffer.compare(afterWinPng, restWinPng)).not.toBe(0);
+      expect(Buffer.compare(afterBalancePng, restBalancePng)).not.toBe(0);
+
+      await page.reload();
+      await page.clock.runFor(4000);
+      await expect(page.getByRole("progressbar")).toHaveCount(0);
+      await page.clock.runFor(500);
+      const reloadedGridPng = await page.screenshot({ clip: gridClip });
+      const reloadedBalancePng = await page.screenshot({ clip: balanceClip });
+      expect(Buffer.compare(reloadedGridPng, afterGridPng)).toBe(0);
+      expect(Buffer.compare(reloadedBalancePng, afterBalancePng)).toBe(0);
+
+      expect(errors).toEqual([]);
+    } finally {
+      await staticServer.stop();
+    }
+  });
 });

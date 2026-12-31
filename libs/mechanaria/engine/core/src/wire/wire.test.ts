@@ -415,6 +415,30 @@ describe("evaluator 8 and grid-transformed", () => {
     expect(r.ok ? "" : r.problems[0]?.message).toMatch(
       /after the last `win-rules-evaluated`|for this fall/i,
     );
+
+    const wrongCount = cascadeRound();
+    wrongCount.events[7]!.payload["drawSequences"] = [4, 5];
+    const rCount = checkRecordedRound(wrongCount);
+    expect(rCount.ok).toBe(false);
+    expect(rCount.ok ? "" : rCount.problems[0]?.message).toMatch(
+      /Expected 3 draw sequences/i,
+    );
+
+    const dupSeq = cascadeRound();
+    dupSeq.events[7]!.payload["drawSequences"] = [4, 4, 5];
+    const rDup = checkRecordedRound(dupSeq);
+    expect(rDup.ok).toBe(false);
+    expect(rDup.ok ? "" : rDup.problems[0]?.message).toMatch(
+      /Draw sequence 4/i,
+    );
+
+    const nonDraw = cascadeRound();
+    nonDraw.events[7]!.payload["drawSequences"] = [0, 5, 6];
+    const rNonDraw = checkRecordedRound(nonDraw);
+    expect(rNonDraw.ok).toBe(false);
+    expect(rNonDraw.ok ? "" : rNonDraw.problems[0]?.message).toMatch(
+      /Draw sequence 0/i,
+    );
   });
 
   it("refuses a refilled cell that is empty (null)", () => {
