@@ -520,16 +520,34 @@ async function readSoundsInOrder(
   }));
 }
 
+/** Polls a condition from Node so a paused Playwright fake clock cannot stall re-checks. */
+async function waitUntil(
+  check: () => Promise<boolean>,
+  label: string,
+  timeoutMs = 15_000,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await check()) return;
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  throw new Error(`Timed out after ${timeoutMs} ms waiting for ${label}.`);
+}
+
 async function waitForCanvasSize(page: Page, size: ViewportSize) {
-  await page.waitForFunction(({ width, height }) => {
-    const got = globalThis.__rotateCanvasSize?.();
-    return (
-      got !== null &&
-      got !== undefined &&
-      got.width === width &&
-      got.height === height
-    );
-  }, size);
+  await waitUntil(
+    () =>
+      page.evaluate(({ width, height }) => {
+        const got = globalThis.__rotateCanvasSize?.();
+        return (
+          got !== null &&
+          got !== undefined &&
+          got.width === width &&
+          got.height === height
+        );
+      }, size),
+    `canvas size ${formatViewport(size)}`,
+  );
 }
 
 interface PageCollectors {
@@ -611,8 +629,12 @@ async function openInstrumentedPage(
   );
   await page.goto(url);
   await ready;
-  await page.waitForFunction(
-    () => globalThis.__rotateGame?.model.read("lifecycle") === "idle",
+  await waitUntil(
+    () =>
+      page.evaluate(
+        () => globalThis.__rotateGame?.model.read("lifecycle") === "idle",
+      ),
+    "game to reach idle",
   );
   // Let nextPaint finish (2 frames) so the loader starts finishing, then snap past
   // its >2000 ms progress jump, 480 ms hold, and 600 ms fade.
@@ -735,10 +757,16 @@ export async function runRotateCheck(options: {
           });
           collectors.setCapturingRequests(true);
 
-          await page.keyboard.press("Space");
-          await page.waitForFunction(
+          const activePage = page;
+          await activePage.keyboard.press("Space");
+          await waitUntil(
             () =>
-              globalThis.__rotateGame?.model.read("lifecycle") === "presenting",
+              activePage.evaluate(
+                () =>
+                  globalThis.__rotateGame?.model.read("lifecycle") ===
+                  "presenting",
+              ),
+            `round "${roundName}" to start presenting`,
           );
 
           let elapsedMs = 0;
