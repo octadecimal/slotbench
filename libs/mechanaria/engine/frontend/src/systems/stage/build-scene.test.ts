@@ -1451,6 +1451,166 @@ describe("buildScene", () => {
     expect(slot00.parentRenderLayer).toBeNull();
   });
 
+  it("cross-fades sharp and pre-baked smeared symbol sprites by blur and clears on rest", () => {
+    const scene = readScene(wholeGame);
+    const textures = sceneTextures(scene);
+    const blurTex = new Texture();
+    const symbolId = [...scene.symbols.keys()][0]!;
+    const restoreCallbacks: (() => void)[] = [];
+    const uploaded: Texture[][] = [];
+    const table = buildScene(
+      scene,
+      textures,
+      () => {},
+      new Texture(),
+      false,
+      "table",
+      () => undefined,
+      {
+        registerRestore: (cb) => {
+          restoreCallbacks.push(cb);
+          return () => {};
+        },
+        uploadTextures: (list) => {
+          uploaded.push([...list]);
+          return true;
+        },
+      },
+      undefined,
+      undefined,
+      (specs) => {
+        const out = new Map<
+          string,
+          {
+            readonly texture: Texture;
+            readonly offsetX: number;
+            readonly offsetY: number;
+            readonly width: number;
+            readonly height: number;
+          }
+        >();
+        for (const s of specs) {
+          out.set(`${s.imageId}:${s.width}x${s.height}:${s.smearRadius}`, {
+            texture: blurTex,
+            offsetX: -32,
+            offsetY: -48,
+            width: 64,
+            height: 96,
+          });
+        }
+        return out;
+      },
+    );
+    const reelsEl = table.elements.get("reels")!;
+    const reel0 = reelsEl.reel(0);
+    const attached = reel0.container.children.at(-1)!;
+    const beforeAttach = attached.children.length;
+    const node = reel0.attachSymbol({ x: 150, y: 150 }, 0);
+    node.show(symbolId);
+
+    const sharpSprite = attached.children[beforeAttach] as Sprite;
+    const blurSprite = attached.children[beforeAttach + 1] as Sprite;
+
+    expect(sharpSprite.visible).toBe(true);
+    expect(sharpSprite.alpha).toBe(1);
+    expect(blurSprite.visible).toBe(false);
+
+    // First half of blur: sharp stays full while smeared fades in over it.
+    reel0.roll(10, { distance: 0.1, blur: 0.4 });
+    expect(sharpSprite.visible).toBe(true);
+    expect(sharpSprite.alpha).toBe(1);
+    expect(blurSprite.visible).toBe(true);
+    expect(blurSprite.alpha).toBeCloseTo(0.8, 5);
+
+    // Second half of blur: smeared stays full while sharp fades out underneath.
+    reel0.roll(15, { distance: 0.15, blur: 0.75 });
+    expect(sharpSprite.visible).toBe(true);
+    expect(sharpSprite.alpha).toBeCloseTo(0.5, 5);
+    expect(blurSprite.visible).toBe(true);
+    expect(blurSprite.alpha).toBe(1);
+
+    // Full blur: only smeared sprite is visible.
+    reel0.roll(20, { distance: 0.2, blur: 1 });
+    expect(sharpSprite.visible).toBe(false);
+    expect(blurSprite.visible).toBe(true);
+    expect(blurSprite.alpha).toBe(1);
+
+    // Rest clears blur.
+    reel0.roll(0, { distance: 3, landsAt: 3, settled: true, blur: 0 });
+    expect(sharpSprite.visible).toBe(true);
+    expect(sharpSprite.alpha).toBe(1);
+    expect(blurSprite.visible).toBe(false);
+
+    // Restore hook re-uploads blur texture.
+    expect(restoreCallbacks.length).toBeGreaterThan(0);
+    const beforeRestore = uploaded.length;
+    for (const cb of restoreCallbacks) cb();
+    expect(uploaded.length).toBeGreaterThan(beforeRestore);
+
+    table.dispose();
+  });
+
+  it("hides top-row and bottom-row promoted winners during pull-back and forward roll so each is drawn once", () => {
+    const scene = readScene(wholeGame);
+    const textures = sceneTextures(scene);
+    const symbolId = [...scene.symbols.keys()][0]!;
+    const table = buildScene(
+      scene,
+      textures,
+      () => {},
+      new Texture(),
+      false,
+      "table",
+    );
+    const reelsEl = table.elements.get("reels")!;
+    const reel0 = reelsEl.reel(0);
+    const attached = reel0.container.children.at(-1)!;
+    const cellH = reelsEl.grid.opening.height / Math.max(1, reelsEl.grid.rows);
+    const spritesByRow = new Map<number, Sprite>();
+    for (const row of [-1, 0, 1, 2, 3]) {
+      const idx = attached.children.length;
+      const node = reel0.attachSymbol({ x: 150, y: 150 + row * cellH }, row);
+      node.show(symbolId);
+      spritesByRow.set(row, attached.children[idx] as Sprite);
+    }
+
+    // Promote both top row (0) and bottom row (2) winners while tracking roll.
+    reelsEl.setSymbolWin({
+      sheetOpacity: 0.4,
+      nonWinnerScale: 0.96,
+      winners: [
+        { reel: 0, row: 0, brightness: 1, glowOpacity: 0.8, scale: 1.03 },
+        { reel: 0, row: 2, brightness: 1, glowOpacity: 0.8, scale: 1.03 },
+      ],
+      trackRoll: true,
+    });
+
+    // At rest (whole = 0): rows 0 and 2 are hidden on the reel strip, others stay renderable.
+    expect(spritesByRow.get(-1)!.renderable).toBe(true);
+    expect(spritesByRow.get(0)!.renderable).toBe(false);
+    expect(spritesByRow.get(1)!.renderable).toBe(true);
+    expect(spritesByRow.get(2)!.renderable).toBe(false);
+    expect(spritesByRow.get(3)!.renderable).toBe(true);
+
+    // Pull-back (distance = -0.14 -> whole = -1): row 0 slides into slot -1 and row 2 into slot 1.
+    reel0.roll(0.86 * cellH, { distance: -0.14 });
+    expect(spritesByRow.get(-1)!.renderable).toBe(false);
+    expect(spritesByRow.get(0)!.renderable).toBe(true);
+    expect(spritesByRow.get(1)!.renderable).toBe(false);
+    expect(spritesByRow.get(2)!.renderable).toBe(true);
+    expect(spritesByRow.get(3)!.renderable).toBe(true);
+
+    // Forward roll past 1 cell (distance = 1.1 -> whole = 1): row 0 slides into slot 1 and row 2 into slot 3.
+    reel0.roll(0.1 * cellH, { distance: 1.1 });
+    expect(spritesByRow.get(-1)!.renderable).toBe(true);
+    expect(spritesByRow.get(0)!.renderable).toBe(true);
+    expect(spritesByRow.get(1)!.renderable).toBe(false);
+    expect(spritesByRow.get(2)!.renderable).toBe(true);
+    expect(spritesByRow.get(3)!.renderable).toBe(false);
+
+    table.dispose();
+  });
+
   it("F10: built.dispose() destroys the scene container, BoxLayer, DigitTextLayer, and unregisters gpuHooks across 20 cycles", () => {
     const textureProviders = new Set<() => unknown>();
     const restoreCallbacks = new Set<() => void>();
@@ -1516,5 +1676,41 @@ describe("buildScene", () => {
       expect(restoreCallbacks.size).toBe(0);
       expect(textProviders.size).toBe(0);
     }
+  });
+
+  it("keeps sharp stripPadding separate from blur reach so non-blur spins match main", () => {
+    const doc = sampleDocument();
+    const compact = {
+      ...doc,
+      variants: [
+        ...doc.variants,
+        {
+          ...variant("sym-sun", 24, 24, { assetId: "sun" }),
+          pivot: { x: 12, y: 12 },
+        },
+      ],
+      symbols: [
+        {
+          id: "sun",
+          name: "sun",
+          assetId: "sun",
+          variantId: "sym-sun",
+          scale: 0.8,
+        },
+      ],
+    };
+    const scene = readScene(compact);
+    const textures = sceneTextures(scene);
+    const table = buildScene(scene, textures, () => {});
+    const padding = table.elements.get("reels")!.grid.stripPadding!;
+    // Without smearRadius, cell-sized symbols (like Pocket Lines) need above=1, below=0;
+    // blur adds its vertical smear reach only in blurAbove/blurBelow.
+    expect(padding).toEqual({
+      above: 1,
+      below: 0,
+      blurAbove: 2,
+      blurBelow: 1,
+    });
+    table.dispose();
   });
 });

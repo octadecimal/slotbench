@@ -419,7 +419,7 @@ describe("one reducedMotion value per round across clips, boxes, and amount", ()
         stage.setReducedMotion(startReduced);
         await spin();
         // Advance to step 8 while lifecycle is presenting.
-        for (let t = 0; t < 1600; t += 16) {
+        for (let t = 0; t < 3200; t += 16) {
           await settle();
           if ((read("round.cursor") as number) >= 8) break;
           clock.advance(16);

@@ -531,7 +531,7 @@ test.describe("standalone page without a server", () => {
       string,
       unknown
     >;
-    expect(Object.keys(embeddedRounds)).toHaveLength(5);
+    expect(Object.keys(embeddedRounds)).toHaveLength(6);
   });
 
   test("plays 50 rounds offline, keeps balance and last grid on the rendered page across reload, and recovers from corrupt tab state", async ({
@@ -834,7 +834,7 @@ test.describe("standalone page without a server", () => {
       releaseHold();
 
       await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled({
-        timeout: 10_000,
+        timeout: 30_000,
       });
       await expect(page.locator(".sl")).toHaveCount(0);
       await assertNoBackdropFilterOverCanvas(page, "playing");
@@ -1048,7 +1048,7 @@ test.describe("standalone page without a server", () => {
     try {
       await page.goto(staticServer.url);
       await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled({
-        timeout: 10_000,
+        timeout: 30_000,
       });
       await expect(page.locator(".sl")).toHaveCount(0);
 
@@ -1929,7 +1929,7 @@ test.describe("standalone page without a server", () => {
 
       await page.goto(staticServer.url);
       await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled({
-        timeout: 10_000,
+        timeout: 30_000,
       });
       // Even with no `info` in page.json, info button & window must exist for recorded rounds.
       await expect(page.locator("#ds-info-btn")).toBeVisible();

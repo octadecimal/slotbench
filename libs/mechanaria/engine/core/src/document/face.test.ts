@@ -19,7 +19,22 @@ describe("a group's face", () => {
       "stop",
       "playClip",
     ]);
-    expect(Object.keys(reelSet?.settings ?? {})).toEqual(["speed", "stagger"]);
+    expect(Object.keys(reelSet?.settings ?? {})).toEqual([
+      "speed",
+      "stagger",
+      "bounce",
+      "pullDistance",
+      "pullMs",
+      "startStagger",
+      "minSpinMs",
+      "springMs",
+      "blurSpeed",
+      "tensionSymbol",
+      "tensionCount",
+      "tensionFirstMs",
+      "tensionNextMs",
+      "tensionDarken",
+    ]);
     expect(reelSet?.children).toEqual({});
   });
 
@@ -31,9 +46,12 @@ describe("a group's face", () => {
       "clipMarker",
       "clipStarted",
       "clipsEnded",
+      "reelLanded",
       "reelStopped",
       "spinning",
       "stopped",
+      "tensionEnded",
+      "tensionStarted",
     ]);
   });
 

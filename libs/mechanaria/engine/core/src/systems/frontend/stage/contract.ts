@@ -104,6 +104,8 @@ export interface StagePart {
   fade(opacity: number): void;
   /** Overrides the layout's visibility, through turns and snaps, until a trigger does. */
   show(visible: boolean): void;
+  /** Multiplies this element's brightness (`0..1`, `1` = normal) via tint without adding a layer. */
+  shade?(brightness: number): void;
   /** Sets or clears symbol-win presentation inside a reel area (dark sheet + promoted winners). */
   setSymbolWin?(state: SymbolWinState | undefined): void;
   /** Prebuilds and uploads symbol glow textures for `symbols` win presentation. */
@@ -160,6 +162,8 @@ export interface ReelFrame {
   readonly landsAt?: number;
   /** The reel finished landing at this distance. */
   readonly settled?: true;
+  /** Motion blur strength in `0..1` for this frame (0 = sharp, 1 = full blur). */
+  readonly blur?: number;
 }
 
 export interface ReelPart extends StagePart {
@@ -179,8 +183,13 @@ export interface ReelGrid {
   readonly symbols: ReadonlySet<string>;
   /** The scene's grid at rest: a list for each reel, from the top. */
   readonly rest: readonly (readonly string[])[];
-  /** Extra strip rows needed above and below the opening for pictures and shadows. */
-  readonly stripPadding?: { readonly above: number; readonly below: number };
+  /** Extra strip rows needed above and below the opening for pictures and shadows (and blur when used). */
+  readonly stripPadding?: {
+    readonly above: number;
+    readonly below: number;
+    readonly blurAbove?: number;
+    readonly blurBelow?: number;
+  };
 }
 
 /** Identifies one strip slot on a reel so fallback drawing and text can scale and lift with their cell. */

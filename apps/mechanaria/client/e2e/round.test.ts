@@ -2,7 +2,7 @@ import { expect, type Page } from "@playwright/test";
 import type { openGame } from "../src/open-game.ts";
 import { compare } from "./pictures.ts";
 import { type createServer, test } from "./server.ts";
-import { holdTime } from "./time.ts";
+import { drawLess, holdTime } from "./time.ts";
 
 declare global {
   interface Window {
@@ -207,6 +207,7 @@ test("a page that is loaded again during a round shows its end, with its bet", a
   await player.is("idle");
   await player.moreBet();
   await holdTime(page);
+  await drawLess(page);
 
   // While the reels spin.
   await player.spin();
@@ -219,7 +220,7 @@ test("a page that is loaded again during a round shows its end, with its bet", a
   // While the win is counted.
   await player.spin();
   await player.is("presenting");
-  await page.clock.runFor(2500);
+  await page.clock.runFor(3100);
   expect(await player.read("lifecycle")).toBe("presenting");
   await player.reload();
   await agree(player, server, 2);
@@ -414,6 +415,7 @@ test("real picks add up over many spins", async ({ page, server }) => {
   await player.open();
   await player.is("idle");
   await holdTime(page);
+  await drawLess(page);
   for (let spin = 1; spin <= 12; spin += 1) {
     await player.spin();
     await player.is("presenting");

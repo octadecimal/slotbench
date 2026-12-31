@@ -8,7 +8,11 @@ import { createStandInAudio } from "mechanaria-engine-core/systems/frontend/audi
 import { createStandInInput } from "mechanaria-engine-core/systems/frontend/input";
 import { createStandInStage } from "mechanaria-engine-core/systems/frontend/stage";
 import { createEngine } from "mechanaria-engine-core/walk";
-import { restBoxes, type Scene } from "mechanaria-engine-frontend/scene";
+import {
+  reelStripPadding,
+  restBoxes,
+  type Scene,
+} from "mechanaria-engine-frontend/scene";
 import {
   createNetwork,
   type Post,
@@ -96,6 +100,7 @@ export function openHeadlessGame({
       Object.entries(scenes).map(([id, scene]) => {
         const boxes = [...restBoxes(scene)];
         const { opening, columns, rows } = scene.grid;
+        const { above, below, blurAbove, blurBelow } = reelStripPadding(scene);
         const reelsEl =
           reelsCellsByScene?.get(id) ??
           (boxes.some(([name]) => name === "reel-cells")
@@ -119,6 +124,7 @@ export function openHeadlessGame({
               columns,
               rows,
               symbols: [...scene.symbols.keys()],
+              stripPadding: { above, below, blurAbove, blurBelow },
             },
             parts: collectParts(scene.elements),
             ...(scene.looks && { looks: [...scene.looks.keys()] }),

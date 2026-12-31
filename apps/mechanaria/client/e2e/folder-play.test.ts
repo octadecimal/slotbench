@@ -16,7 +16,7 @@ import { fitScene, readScene } from "mechanaria-engine-frontend/scene";
 import { checkRecordedRound } from "mechanaria-engine-core/wire";
 import sharp from "sharp";
 import { createServer as vite, preview } from "vite";
-import { copyGame, session } from "./game-folder.ts";
+import { copyGame, session, shortStops } from "./game-folder.ts";
 import {
   compareRestPicture,
   cutPicture,
@@ -290,6 +290,7 @@ test.describe("spin captures", () => {
 test("the browser measurements catch broken frame, mask, spinning tile and resting symbol layers", async ({
   page,
 }) => {
+  test.setTimeout(180_000);
   const folder = await copy("sample-six");
   const normal = await client(folder);
   const viewport = { width: 1200, height: 675 };
@@ -383,10 +384,16 @@ test("the browser measurements catch broken frame, mask, spinning tile and resti
 test.describe("Sample Six rounds", () => {
   let sharedSampleSixRoot: string;
   let sharedSampleSix: string;
+  let sharedSampleSixFast: string;
 
   test.beforeAll(async () => {
     sharedSampleSixRoot = await mkdtemp(join(tmpdir(), "mechanaria-s6-"));
     sharedSampleSix = await copyGame(sharedSampleSixRoot, "sample-six");
+    sharedSampleSixFast = await copyGame(
+      await mkdtemp(join(sharedSampleSixRoot, "fast-")),
+      "sample-six",
+    );
+    await shortStops(sharedSampleSixFast);
   });
 
   test.afterAll(async () => {
@@ -420,7 +427,11 @@ test.describe("Sample Six rounds", () => {
       }, info) => {
         // Rounds with a picture at each step take longer where the browser draws in software.
         test.setTimeout(240_000);
-        const folder = sharedSampleSix;
+        const timingPart =
+          part === "keeps the times of other rounds" ||
+          part === "keeps the time of a loss" ||
+          part === "keeps the time of a small win";
+        const folder = timingPart ? sharedSampleSix : sharedSampleSixFast;
         const dev = await client(folder);
         const tall = { width: 390, height: 844 };
         const wide = { width: 640, height: 360 };
@@ -562,17 +573,17 @@ test.describe("Sample Six rounds", () => {
             await startRound(page);
             await page.clock.runFor(300);
             await picture("spin.png");
-            // Loss finishes in [1100, 1200] ms; jump the calm mid-spin window before 50 ms stepping.
-            await page.clock.runFor(700);
+            // Loss finishes around 2640 ms; jump the calm mid-spin window before 50 ms stepping.
+            await page.clock.runFor(2250);
             const lossAt = await finishAt(lossStarted);
-            expect(lossAt).toBeGreaterThanOrEqual(1100);
-            expect(lossAt).toBeLessThanOrEqual(1200);
+            expect(lossAt).toBeGreaterThanOrEqual(2550);
+            expect(lossAt).toBeLessThanOrEqual(2800);
             expect((await inspectPicture()).hasPlate).toBe(false);
           };
           const runSmallWinTiming = async (restingFigure: Buffer) => {
             const lineStarted = await page.evaluate(() => Date.now());
             await startRound(page);
-            await advanceUntil("line-win", 1, 900);
+            await advanceUntil("line-win", 1, 2300);
             const onLine = await inspectPicture();
             expect(onLine.hasPlate).toBe(false);
             expect(onLine.hasSecondBackground).toBe(false);
@@ -580,15 +591,15 @@ test.describe("Sample Six rounds", () => {
             expect(
               (await figure(await picture("line.png"))).equals(restingFigure),
             ).toBe(false);
-            // Line win finishes in [2400, 2550] ms; jumping to 2300 ms still catches any early finish (< 2400 ms).
+            // Line win finishes around 3900 ms; jumping to 3750 ms still catches any early finish.
             const lineElapsed =
               (await page.evaluate(() => Date.now())) - lineStarted;
-            if (lineElapsed < 2300) {
-              await page.clock.runFor(2300 - lineElapsed);
+            if (lineElapsed < 3750) {
+              await page.clock.runFor(3750 - lineElapsed);
             }
             const lineAt = await finishAt(lineStarted);
-            expect(lineAt).toBeGreaterThanOrEqual(2400);
-            expect(lineAt).toBeLessThanOrEqual(2550);
+            expect(lineAt).toBeGreaterThanOrEqual(3800);
+            expect(lineAt).toBeLessThanOrEqual(4100);
             expect(await soundCount("620 ms")).toBe(0);
             await page.clock.runFor(400);
             // Align to the exact same breathing phase (t = 16 ms after snap) as restState.
@@ -770,7 +781,9 @@ for (const viewport of [
   test(`Sample Six plays with its buttons at ${viewport.width} × ${viewport.height}`, async ({
     page,
   }, info) => {
+    test.setTimeout(180_000);
     const folder = await copy("sample-six");
+    await shortStops(folder);
     const checked = verifyArchive(
       await readFile(join(folder, "math", "sample-six.tar")),
     );
@@ -915,6 +928,7 @@ test("Sample Six places special-win clear of every forbidden area at all five si
 }) => {
   test.setTimeout(120_000);
   const folder = await copy("sample-six");
+  await shortStops(folder);
   const scene = BuiltScene.parse(
     JSON.parse(await readFile(join(folder, "scene", "scene.json"), "utf8")),
   );
@@ -1259,6 +1273,7 @@ test("Sample Six keeps all winning gold boxes through count, turn, and jump unti
 }) => {
   test.setTimeout(180_000);
   const folder = await copy("sample-six");
+  await shortStops(folder);
   const checked = verifyArchive(
     await readFile(join(folder, "math", "sample-six.tar")),
   );
@@ -1402,6 +1417,7 @@ test("Pocket Lines keeps all winning gold boxes through count until round-comple
   page,
 }) => {
   const pocketFolder = await copy("pocket-lines");
+  await shortStops(pocketFolder);
   const pocketScene = BuiltScene.parse(
     JSON.parse(
       await readFile(join(pocketFolder, "scene", "scene.json"), "utf8"),
@@ -1440,6 +1456,7 @@ test("Pocket Lines keeps all winning gold boxes through count until round-comple
     const up = page.getByRole("button", { name: "Raise the bet" });
     await expect(up).toBeEnabled();
     await holdTime(page);
+    await drawLess(page);
     const ticksBefore = (await soundsInOrder(page)).filter(
       (s) => s === "count-up-tick",
     ).length;
@@ -1512,6 +1529,7 @@ test.describe("Pocket Lines animations and lazy motion loading", () => {
     page,
   }) => {
     const folder = await copy("pocket-lines");
+    await shortStops(folder);
     const dev = await client(folder);
     const requested: string[] = [];
     page.on("request", (request) => requested.push(request.url()));
@@ -1533,6 +1551,7 @@ test.describe("Pocket Lines animations and lazy motion loading", () => {
         ),
       ).toBe(true);
       await holdTime(page);
+      await drawLess(page);
       await startRound(page);
       // Advance through spin, two line highlights (2x line-win), and one combined counter count
       // (which claims consecutive award-applied events). Its non-blocking win-flourish sequence
@@ -1620,6 +1639,7 @@ test.describe("Pocket Lines animations and lazy motion loading", () => {
       join(tmpdir(), `mechanaria-anim-w${info.workerIndex}-`),
     );
     sharedOrphanFolder = await copyGame(sharedAnimRoot, "pocket-lines");
+    await shortStops(sharedOrphanFolder);
     const spinBytes = await readFile(
       join(sharedOrphanFolder, "assets/images/spin.png"),
     );
@@ -2235,17 +2255,16 @@ test.describe("quiet rounds in the browser", () => {
   ) {
     // Run the bulk of the spin in large steps, then step 16 ms only into win-rules-evaluated (cursor 8).
     if ((Number(await readModel("round.cursor")) || 0) < 8) {
-      await page.clock.runFor(800);
+      await page.clock.runFor(1800);
     }
-    for (let i = 0; i < 20; i++) {
+    for (let i = 0; i < 120; i++) {
       const cursor = Number(await readModel("round.cursor")) || 0;
       if (cursor >= 8) return;
       await page.clock.runFor(cursor < 7 ? 64 : 16);
     }
-    for (let i = 0; i < 20; i++) {
-      if ((Number(await readModel("round.cursor")) || 0) >= 8) return;
-      await page.clock.runFor(16);
-    }
+    expect(Number(await readModel("round.cursor")) || 0).toBeGreaterThanOrEqual(
+      8,
+    );
   }
 
   for (const [gameName, layoutName, viewport] of [

@@ -18,6 +18,7 @@ import { toMinorUnits, type RecordedRound } from "mechanaria-engine-core/wire";
 import type { Matrix } from "@slotbench/scene";
 import { fitFrameBox, momentAt } from "mechanaria-engine-frontend/motion";
 import {
+  reelStripPadding,
   restBoxes,
   type Scene,
   type SceneLayout,
@@ -723,11 +724,70 @@ export function measureMomentLayers(args: {
           readonly height: number;
           readonly rawBox: Box;
         }[] = [];
-        for (let row = 0; row < layout.grid.rows; row++) {
+        const stripPadding = reelStripPadding(scene);
+        const cellHeightLocal =
+          firstGrid.opening.height / Math.max(1, layout.grid.rows);
+        const smearRadius =
+          stripPadding.smearRadius *
+          Math.hypot(reelsNode.world.b, reelsNode.world.d);
+        const reelMetrics = Array.from(
+          { length: layout.grid.columns },
+          (_, col) => {
+            const snapReel = reelSnap?.reels[col];
+            const localOffsetY =
+              snapReel && snapReel.rest.height > 0
+                ? (snapReel.pose.y / snapReel.rest.height) *
+                  firstGrid.opening.height
+                : 0;
+            const blur = snapReel?.blur ?? 0;
+            return {
+              localOffsetY,
+              blur,
+              maxAbove:
+                blur > 0
+                  ? stripPadding.blurAbove
+                  : localOffsetY > 1e-3
+                    ? stripPadding.above
+                    : 0,
+              maxBelow:
+                blur > 0
+                  ? stripPadding.blurBelow
+                  : localOffsetY < -1e-3
+                    ? stripPadding.below
+                    : 0,
+            };
+          },
+        );
+        const rowOrder = [
+          ...Array.from({ length: layout.grid.rows }, (_, r) => r),
+          ...Array.from({ length: stripPadding.blurAbove }, (_, i) => -(i + 1)),
+          ...Array.from(
+            { length: stripPadding.blurBelow },
+            (_, i) => layout.grid.rows + i,
+          ),
+        ];
+        for (const row of rowOrder) {
+          const inGrid = row >= 0 && row < layout.grid.rows;
           for (let col = 0; col < layout.grid.columns; col++) {
+            const { localOffsetY, blur, maxAbove, maxBelow } =
+              reelMetrics[col]!;
+            if (row < 0 && -row > maxAbove) continue;
+            if (
+              row >= layout.grid.rows &&
+              row - layout.grid.rows + 1 > maxBelow
+            )
+              continue;
             const idx = row * layout.grid.columns + col;
-            const winner = winnerByIdx.get(idx);
-            const cellLocal = firstGrid.cells[col]?.[row];
+            const winner = inGrid ? winnerByIdx.get(idx) : undefined;
+            const topCell = firstGrid.cells[col]?.[0];
+            const baseCell = inGrid
+              ? firstGrid.cells[col]?.[row]
+              : topCell
+                ? { ...topCell, y: topCell.y + row * cellHeightLocal }
+                : undefined;
+            const cellLocal = baseCell
+              ? { ...baseCell, y: baseCell.y + localOffsetY }
+              : undefined;
             const live = liveCellAt(col, row, cellLocal);
             const symbolId = winner?.symbol ?? live.symbol;
             const symLook =
@@ -755,16 +815,41 @@ export function measureMomentLayers(args: {
                 width: symLook.symbol.width,
                 height: symLook.symbol.height,
               });
-              pushLayer(
-                makeLayer(
-                  `symbol:${symLook.symbol.id}`,
-                  "symbol",
-                  clipToOpening(rawBox),
-                  canvasW,
-                  canvasH,
-                  maskMultiplier,
-                ),
-              );
+              if (blur < 1) {
+                const clipped = clipToOpening(rawBox);
+                if (clipped.width > 0 && clipped.height > 0) {
+                  pushLayer(
+                    makeLayer(
+                      `symbol:${symLook.symbol.id}`,
+                      "symbol",
+                      clipped,
+                      canvasW,
+                      canvasH,
+                      maskMultiplier,
+                    ),
+                  );
+                }
+              }
+              if (blur > 0) {
+                const clippedBlur = clipToOpening({
+                  x: rawBox.x,
+                  y: rawBox.y - smearRadius,
+                  width: rawBox.width,
+                  height: rawBox.height + smearRadius * 2,
+                });
+                if (clippedBlur.width > 0 && clippedBlur.height > 0) {
+                  pushLayer(
+                    makeLayer(
+                      `symbol-blur:${symLook.symbol.id}`,
+                      "symbol",
+                      clippedBlur,
+                      canvasW,
+                      canvasH,
+                      maskMultiplier,
+                    ),
+                  );
+                }
+              }
               const info = imageInfo?.get(symLook.symbol.id);
               const srcW = info?.width ?? symLook.symbol.width;
               const srcH = info?.height ?? symLook.symbol.height;
@@ -794,19 +879,23 @@ export function measureMomentLayers(args: {
                   tx: cxLocal + shm.tx * shScale,
                   ty: cyLocal + shm.ty * shScale,
                 });
-                shadowJobs.push({
-                  imageId: symLook.shadow.id,
+                const shBox = boxThrough(shWorld, {
+                  x: 0,
+                  y: 0,
                   width: symLook.shadow.width,
                   height: symLook.shadow.height,
-                  rawBox: boxThrough(shWorld, {
-                    x: 0,
-                    y: 0,
+                });
+                const shClipped = clipToOpening(shBox);
+                if (shClipped.width > 0 && shClipped.height > 0) {
+                  shadowJobs.push({
+                    imageId: symLook.shadow.id,
                     width: symLook.shadow.width,
                     height: symLook.shadow.height,
-                  }),
-                });
+                    rawBox: shBox,
+                  });
+                }
               }
-            } else if (cellLocal) {
+            } else if (cellLocal && inGrid) {
               const centerLocal = {
                 x: cellLocal.x + cellLocal.width / 2,
                 y: cellLocal.y + cellLocal.height / 2,
@@ -1639,6 +1728,7 @@ function pickRepresentativeRounds(
     );
 
   add("loss", rounds.get("loss") ?? pool.find((r) => BigInt(r.total) === 0n));
+  add("tension", rounds.get("tension-miss"));
   add(
     "small-win",
     rounds.get("small-win") ??
@@ -1816,12 +1906,31 @@ export async function checkBudget(
     let lastLook: string | undefined;
     let transitionBase: string | undefined;
     let transitionUntilStep = -1;
+    let prevMinShade = 1;
+    let tensionStartStep = -1;
+    let tensionEndStep = -1;
 
     input.press(spinButton);
     for (let step = 0; step < 500; step++) {
       await settleMicrotasks(20);
       const snap = stage.snapshot();
       const lifecycle = read("lifecycle");
+      const sceneElements = snap.scenes[inputData.scene.id]?.elements ?? {};
+      let minShade = 1;
+      for (const elSnap of Object.values(sceneElements)) {
+        const s = elSnap.shade ?? 1;
+        if (s < minShade) minShade = s;
+      }
+      if (tensionStartStep === -1 && minShade < 0.999) {
+        tensionStartStep = step;
+      } else if (
+        tensionStartStep !== -1 &&
+        tensionEndStep === -1 &&
+        minShade > prevMinShade + 1e-4
+      ) {
+        tensionEndStep = step;
+      }
+      prevMinShade = minShade;
       const currentLook = snap.scenes[inputData.scene.id]?.look ?? undefined;
       if (currentLook !== lastLook) {
         transitionBase = lastLook ?? "normal";
@@ -1908,7 +2017,24 @@ export async function checkBudget(
 
       // Check every drawn 16 ms frame during spin/win so single-frame faults and
       // round-only pictures (like win poses) are always measured.
-      const momentName = label === "loss" && step < 75 ? "spin" : label;
+      const momentName = label === "loss" && step < 170 ? "spin" : label;
+      const extraMoments: string[] = [];
+      if (
+        label === "tension" &&
+        tensionStartStep !== -1 &&
+        step >= tensionStartStep &&
+        step <= tensionStartStep + 30
+      ) {
+        extraMoments.push("tension-start");
+      }
+      if (
+        label === "tension" &&
+        tensionEndStep !== -1 &&
+        step >= tensionEndStep &&
+        step <= tensionEndStep + 25
+      ) {
+        extraMoments.push("tension-end");
+      }
       for (const layoutName of layouts) {
         const stepProblems = new Set<string>();
         const report = measureMomentLayers({
@@ -1944,6 +2070,17 @@ export async function checkBudget(
             peakCost: report.totalCost,
             sheetOpacity,
           });
+        }
+        for (const extra of extraMoments) {
+          const extraKey = `${layoutName}:${extra}`;
+          const prevExtra = worstByLayout.get(extraKey);
+          if (!prevExtra || report.totalCost > prevExtra.peakCost) {
+            worstByLayout.set(extraKey, {
+              report: { ...report, moment: extra },
+              peakCost: report.totalCost,
+              sheetOpacity,
+            });
+          }
         }
       }
 
