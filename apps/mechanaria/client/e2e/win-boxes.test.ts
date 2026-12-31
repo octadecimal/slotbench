@@ -1224,7 +1224,9 @@ for (const [kind, delays] of (["corners", "gilded"] as const).flatMap((kind) =>
     );
 
     const checkMidSpin = delays.includes(320);
-    const roundList = ["loss", ...delays.map(() => "r265,loss")].join(",");
+    const roundList = ["loss", "r265", ...delays.map(() => "r265,loss")].join(
+      ",",
+    );
 
     const errors: string[] = [];
     page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`));
@@ -1270,6 +1272,29 @@ for (const [kind, delays] of (["corners", "gilded"] as const).flatMap((kind) =>
         await expect(raise).toBeEnabled();
         cleanLoss = await page.screenshot({ clip: checkClip });
       }
+      const figureExtract = {
+        left: figureRect.x,
+        top: figureRect.y,
+        width: figureRect.width,
+        height: figureRect.height,
+      };
+      const cleanLossFigure = await sharp(cleanLoss)
+        .extract(figureExtract)
+        .png()
+        .toBuffer();
+
+      // Baseline: cheering pose (piece-gardener-2) during r265 so figure checks compare against both pictures.
+      await startRound(page);
+      await page.clock.runFor(1600);
+      const cheerFigure = await sharp(
+        await page.screenshot({ clip: checkClip }),
+      )
+        .extract(figureExtract)
+        .png()
+        .toBuffer();
+      await page.keyboard.press("Space");
+      await page.clock.runFor(400);
+      await expect(raise).toBeEnabled();
 
       for (const delay of delays) {
         // Start winning round 265, advance `delay` ms from spin start, then skip.
@@ -1385,32 +1410,30 @@ for (const [kind, delays] of (["corners", "gilded"] as const).flatMap((kind) =>
               diff.different,
               `${kind} losing spin after 320ms skip matches clean loss at ${t}ms`,
             ).toBe(0);
-            const figureDiff = await compare(
+            const figureShot = await sharp(frames[i])
+              .extract(figureExtract)
+              .png()
+              .toBuffer();
+            const figureToRest = await compare(
               page,
-              await sharp(frames[i])
-                .extract({
-                  left: figureRect.x,
-                  top: figureRect.y,
-                  width: figureRect.width,
-                  height: figureRect.height,
-                })
-                .png()
-                .toBuffer(),
-              await sharp(cleanLossFrames[i])
-                .extract({
-                  left: figureRect.x,
-                  top: figureRect.y,
-                  width: figureRect.width,
-                  height: figureRect.height,
-                })
-                .png()
-                .toBuffer(),
+              figureShot,
+              cleanLossFigure,
+              zeroRect,
+            );
+            const figureToCheer = await compare(
+              page,
+              figureShot,
+              cheerFigure,
               zeroRect,
             );
             expect(
-              figureDiff.different,
-              `${kind} figure stays in ordinary idle breathing after 320ms skip at ${t}ms`,
-            ).toBeLessThan(2500);
+              figureToRest.different,
+              `${kind} figure is closer to resting picture than cheering after 320ms skip at ${t}ms`,
+            ).toBeLessThan(figureToCheer.different);
+            expect(
+              figureToCheer.different,
+              `${kind} figure does not match cheering picture after 320ms skip at ${t}ms`,
+            ).toBeGreaterThan(2000);
           }
           continue;
         }
@@ -1434,32 +1457,30 @@ for (const [kind, delays] of (["corners", "gilded"] as const).flatMap((kind) =>
             diff.different,
             `${kind} losing spin matches clean loss with 0 gold/light/sheet (skip ${delay}ms, t+${t}ms)`,
           ).toBe(0);
-          const figureDiff = await compare(
+          const figureShot = await sharp(shot)
+            .extract(figureExtract)
+            .png()
+            .toBuffer();
+          const figureToRest = await compare(
             page,
-            await sharp(shot)
-              .extract({
-                left: figureRect.x,
-                top: figureRect.y,
-                width: figureRect.width,
-                height: figureRect.height,
-              })
-              .png()
-              .toBuffer(),
-            await sharp(cleanLoss)
-              .extract({
-                left: figureRect.x,
-                top: figureRect.y,
-                width: figureRect.width,
-                height: figureRect.height,
-              })
-              .png()
-              .toBuffer(),
+            figureShot,
+            cleanLossFigure,
+            zeroRect,
+          );
+          const figureToCheer = await compare(
+            page,
+            figureShot,
+            cheerFigure,
             zeroRect,
           );
           expect(
-            figureDiff.different,
-            `${kind} figure stays in ordinary idle breathing after skip (skip ${delay}ms, t+${t}ms)`,
-          ).toBeLessThan(2500);
+            figureToRest.different,
+            `${kind} figure is closer to resting picture than cheering after skip (skip ${delay}ms, t+${t}ms)`,
+          ).toBeLessThan(figureToCheer.different);
+          expect(
+            figureToCheer.different,
+            `${kind} figure does not match cheering picture after skip (skip ${delay}ms, t+${t}ms)`,
+          ).toBeGreaterThan(2000);
           if (t < 120) await page.clock.runFor(120);
         }
       }

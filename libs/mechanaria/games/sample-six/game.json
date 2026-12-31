@@ -193,25 +193,13 @@
             },
             "then": [
               {
-                "block": "if",
-                "condition": {
-                  "left": { "from": "particles.active" },
-                  "is": "equal",
-                  "right": { "value": true }
-                },
-                "then": [
-                  {
-                    "block": "call",
-                    "target": "stage",
-                    "trigger": "stopClip",
-                    "with": { "scene": { "value": "pocket-table" } }
-                  }
-                ]
-              },
-              {
-                "block": "set",
-                "field": "particles.active",
-                "to": { "value": true }
+                "block": "call",
+                "target": "stage",
+                "trigger": "stopClip",
+                "with": {
+                  "scene": { "value": "pocket-table" },
+                  "quiet": { "value": true }
+                }
               },
               {
                 "block": "if",
@@ -271,41 +259,26 @@
                     ]
                   }
                 ]
-              },
-              {
-                "block": "set",
-                "field": "particles.active",
-                "to": { "value": false }
               }
             ]
           }
         ]
       },
       "stopParticles": {
-        "title": "Stop particles when a round ends",
-        "on": { "round": "round-completed" },
-        "phase": "after",
+        "title": "Fade particles out when a spin starts",
+        "on": { "round": "spin-started" },
+        "phase": "before",
         "do": [
           {
-            "block": "if",
-            "condition": {
-              "left": { "from": "particles.active" },
-              "is": "equal",
-              "right": { "value": true }
-            },
-            "then": [
-              {
-                "block": "set",
-                "field": "particles.active",
-                "to": { "value": false }
-              },
-              {
-                "block": "call",
-                "target": "stage",
-                "trigger": "stopClip",
-                "with": { "scene": { "value": "pocket-table" } }
-              }
-            ]
+            "block": "call",
+            "target": "stage",
+            "trigger": "stopClip",
+            "wait": false,
+            "with": {
+              "scene": { "value": "pocket-table" },
+              "quiet": { "value": true },
+              "fadeMs": { "value": 300 }
+            }
           }
         ]
       },
@@ -486,6 +459,77 @@
                 "block": "set",
                 "field": "figure.wayBack",
                 "to": { "value": true }
+              },
+              {
+                "block": "if",
+                "condition": {
+                  "left": { "from": "settled.winMultiple" },
+                  "is": "at-least",
+                  "right": { "value": { "numerator": "8", "denominator": "1" } }
+                },
+                "then": [
+                  {
+                    "block": "call",
+                    "target": "stage",
+                    "trigger": "stopClip",
+                    "with": {
+                      "element": {
+                        "value": {
+                          "scene": "pocket-table",
+                          "element": "piece-gardener"
+                        }
+                      },
+                      "clip": { "value": "win-big" },
+                      "quiet": { "value": true }
+                    }
+                  }
+                ],
+                "else": [
+                  {
+                    "block": "if",
+                    "condition": {
+                      "left": { "from": "settled.winMultiple" },
+                      "is": "at-least",
+                      "right": {
+                        "value": { "numerator": "3", "denominator": "1" }
+                      }
+                    },
+                    "then": [
+                      {
+                        "block": "call",
+                        "target": "stage",
+                        "trigger": "stopClip",
+                        "with": {
+                          "element": {
+                            "value": {
+                              "scene": "pocket-table",
+                              "element": "piece-gardener"
+                            }
+                          },
+                          "clip": { "value": "win-medium" },
+                          "quiet": { "value": true }
+                        }
+                      }
+                    ],
+                    "else": [
+                      {
+                        "block": "call",
+                        "target": "stage",
+                        "trigger": "stopClip",
+                        "with": {
+                          "element": {
+                            "value": {
+                              "scene": "pocket-table",
+                              "element": "piece-gardener"
+                            }
+                          },
+                          "clip": { "value": "win-small" },
+                          "quiet": { "value": true }
+                        }
+                      }
+                    ]
+                  }
+                ]
               },
               {
                 "block": "call",

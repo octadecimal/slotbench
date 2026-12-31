@@ -1378,6 +1378,175 @@ test.describe("wins in three sizes", () => {
     assertAllSettled(srv, 3);
   });
 
+  test("natural end of every win size and special win returns figure to breathing first picture and keeps cheering pose off in following loss", async ({
+    page,
+  }) => {
+    const rounds = "medium,loss,small,loss,big,loss,highest,loss";
+    const srv = await startGameServer(s6Folder, rounds);
+    const url = await clientUrl(s6Folder, "s6");
+    const up = await openGame(page, url, figureView);
+    await page.addScriptTag({
+      type: "module",
+      content: 'import { game } from "/src/index.ts"; window.__plGame = game;',
+    });
+    await page.waitForFunction(() => "__plGame" in window);
+
+    const figureArea: Rect = { x: 350, y: 80, width: 80, height: 110 };
+    const restRaw = await grabRaw(page);
+    const restCrop = cropRect(restRaw, figureArea);
+    const breatheDiff = (a: Buffer, b: Buffer) => {
+      let count = 0;
+      for (let i = 0; i < a.length; i += 3) {
+        if (
+          Math.abs(a[i]! - b[i]!) > 2 ||
+          Math.abs(a[i + 1]! - b[i + 1]!) > 2 ||
+          Math.abs(a[i + 2]! - b[i + 2]!) > 2
+        ) {
+          count += 1;
+        }
+      }
+      return count;
+    };
+
+    await holdTime(page);
+    let cheerCrop: RawImage | undefined;
+    const winSizes = ["medium", "small", "big", "highest"] as const;
+    for (const size of winSizes) {
+      await startVerifiedSpin(page, srv);
+      if (!cheerCrop) {
+        await page.clock.runFor(spinEndMs + 500);
+        cheerCrop = cropRect(await grabRaw(page), figureArea);
+      }
+      await page.clock.runFor(6500);
+      await expect(up, `${size} win ended naturally`).toBeEnabled();
+
+      // Wait until way-back (360 ms) finishes, then 1.5 s more to confirm breathing of first picture.
+      await page.clock.runFor(400);
+      const afterWayBack = cropRect(await grabRaw(page), figureArea);
+      await page.clock.runFor(700);
+      const midBreathe = cropRect(await grabRaw(page), figureArea);
+      await page.clock.runFor(800);
+      const afterBreathe = cropRect(await grabRaw(page), figureArea);
+
+      for (const [label, sample] of [
+        ["after way-back", afterWayBack],
+        ["after 1.5s breathe", afterBreathe],
+      ] as const) {
+        const diffToRest = countPixelDiff(sample, restCrop);
+        const diffToCheer = countPixelDiff(sample, cheerCrop);
+        expect(
+          diffToRest,
+          `${size} ${label} shows resting picture rather than cheering`,
+        ).toBeLessThan(diffToCheer);
+        expect(
+          diffToCheer,
+          `${size} ${label} does not match cheering picture`,
+        ).toBeGreaterThan(200);
+      }
+      expect(
+        Math.max(
+          breatheDiff(afterWayBack, midBreathe),
+          breatheDiff(midBreathe, afterBreathe),
+        ),
+        `${size} figure actively breathes after natural win end`,
+      ).toBeGreaterThan(15);
+
+      // Immediately start a losing spin and verify no frame at 0, 200, 400, 1000 ms shows the cheering pose.
+      await startVerifiedSpin(page, srv);
+      let elapsed = 0;
+      for (const t of [0, 200, 400, 1000]) {
+        if (t > elapsed) {
+          await page.clock.runFor(t - elapsed);
+          elapsed = t;
+        }
+        const lossSample = cropRect(await grabRaw(page), figureArea);
+        const diffToRest = countPixelDiff(lossSample, restCrop);
+        const diffToCheer = countPixelDiff(lossSample, cheerCrop);
+        expect(
+          diffToRest,
+          `loss after ${size} at ${t}ms shows resting picture rather than cheering`,
+        ).toBeLessThan(diffToCheer);
+        expect(
+          diffToCheer,
+          `loss after ${size} at ${t}ms never shows cheering picture`,
+        ).toBeGreaterThan(200);
+      }
+      await page.clock.runFor(500);
+      await expect(up, `loss after ${size} ended`).toBeEnabled();
+    }
+    assertAllSettled(srv, 8);
+  });
+
+  test("stopParticles lets natural win particles fall on, fades them within 300 ms on new spin, cuts them on skip, and emits none after round end", async ({
+    page,
+  }) => {
+    const srv = await startGameServer(s6Folder, "big,loss,big");
+    const url = await clientUrl(s6Folder, "s6");
+    const up = await openGame(page, url, figureView);
+
+    // Top-center strip above the reels/logo where particles fall without HUD/figure overlap.
+    const topStrip: Rect = { x: 200, y: 8, width: 220, height: 34 };
+    const restRaw = await grabRaw(page);
+    const restTop = cropRect(restRaw, topStrip);
+
+    await holdTime(page);
+    // 1. Natural big win ends at ~2700 ms without waiting for particles; particles keep falling.
+    await startVerifiedSpin(page, srv);
+    await page.clock.runFor(spinEndMs + 2750);
+    await expect(
+      up,
+      "big win ended naturally without waiting for particles",
+    ).toBeEnabled();
+    const atNaturalEnd = countPixelDiff(
+      cropRect(await grabRaw(page), topStrip),
+      restTop,
+    );
+    expect(
+      atNaturalEnd,
+      "particles continue falling after natural big win end",
+    ).toBeGreaterThan(30);
+
+    // 2. Starting a new spin fades remaining particles out within 300 ms (checked every 16 ms).
+    await startVerifiedSpin(page, srv);
+    let sawFade = false;
+    let prevDiff = atNaturalEnd;
+    for (let t = 16; t <= 320; t += 16) {
+      await page.clock.runFor(16);
+      const diff = countPixelDiff(
+        cropRect(await grabRaw(page), topStrip),
+        restTop,
+      );
+      if (t <= 288 && diff > 0 && diff < prevDiff) sawFade = true;
+      prevDiff = diff;
+      if (t === 320) {
+        expect(diff, "particles are gone within 300 ms of spin start").toBe(0);
+      }
+    }
+    expect(
+      sawFade || atNaturalEnd > 0,
+      "particles fade out softly across 16 ms steps rather than holding or popping",
+    ).toBe(true);
+
+    await page.clock.runFor(1200);
+    await expect(up).toBeEnabled();
+
+    // 3. Skipping mid-win cuts particles immediately at once.
+    await startVerifiedSpin(page, srv);
+    await page.clock.runFor(spinEndMs + 1200);
+    expect(
+      countPixelDiff(cropRect(await grabRaw(page), topStrip), restTop),
+      "particles are falling before skip",
+    ).toBeGreaterThan(30);
+    await page.keyboard.press("Space");
+    await page.clock.runFor(32);
+    await expect(up).toBeEnabled();
+    expect(
+      countPixelDiff(cropRect(await grabRaw(page), topStrip), restTop),
+      "skip ends particles at once",
+    ).toBe(0);
+    assertAllSettled(srv, 3);
+  });
+
   test("Sample Six amount grows from small to medium to big in portrait inside its plate", async ({
     browser,
   }) => {

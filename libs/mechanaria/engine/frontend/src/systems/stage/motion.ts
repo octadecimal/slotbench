@@ -215,6 +215,11 @@ interface ScenePlayer {
   readonly motionScene: MotionScene;
   readonly player: MotionPlayer;
   readonly playIds: Map<number, number>;
+  readonly frontContainers: Set<Container>;
+  readonly fadingPlays: Map<
+    number,
+    { readonly start: number; readonly duration: number }
+  >;
   readonly symbolTargets: readonly RigTarget[];
   readonly symbolRest: Map<string, SymbolCellRestState>;
   readonly liftedOrder: WeakMap<Container, readonly [number, number]>;
@@ -386,12 +391,17 @@ export function createStageMotion(
       return handle;
     };
 
+    const frontContainers = new Set<Container>();
     const motionScene: MotionScene = {
       layout: scene.document,
       pictures: textures,
       shownPictures: shownOf(),
       view: viewOf(),
-      front: (elementId) => built.frontContainer(elementId),
+      front: (elementId) => {
+        const container = built.frontContainer(elementId);
+        if (container) frontContainers.add(container);
+        return container;
+      },
       glowLayer: (place) =>
         place.kind === "reel" ? built.reelGlowLayer : undefined,
       artwork: (place) => {
@@ -589,6 +599,8 @@ export function createStageMotion(
       motionScene,
       player,
       playIds: new Map(),
+      frontContainers,
+      fadingPlays: new Map(),
       symbolTargets,
       symbolRest,
       liftedOrder: new WeakMap(),
@@ -832,6 +844,15 @@ export function createStageMotion(
         ...(options.strength !== undefined && { strength: options.strength }),
       });
       if (playerId !== undefined) {
+        if (options.subject.kind === "scene") {
+          for (const [fadingId] of entry.fadingPlays) {
+            entry.player.stop(fadingId, undefined, false);
+          }
+          entry.fadingPlays.clear();
+          for (const c of entry.frontContainers) {
+            if (!c.destroyed) c.alpha = 1;
+          }
+        }
         entry.playIds.set(playId, playerId);
       }
     },
@@ -859,13 +880,18 @@ export function createStageMotion(
           : `Scene "${sceneId}" clip "${clip.name}" needs a position from the game and got none, so the clip isn't shown.`,
       );
     },
-    stop(sceneId, playId, time, redraw) {
+    stop(sceneId, playId, time, redraw, fadeMs) {
       if (destroyed) return;
       const entry = players.get(sceneId);
       if (!entry) return;
       const playerId = entry.playIds.get(playId);
       if (playerId === undefined) return;
       entry.playIds.delete(playId);
+      if (fadeMs !== undefined && fadeMs > 0 && time !== undefined) {
+        entry.fadingPlays.set(playerId, { start: time, duration: fadeMs });
+        return time + fadeMs;
+      }
+      entry.fadingPlays.delete(playerId);
       return entry.player.stop(playerId, time, redraw);
     },
     cutSymbolEase(sceneId, target, time) {
@@ -909,11 +935,37 @@ export function createStageMotion(
       }
       for (const entry of players.values()) {
         entry.playIds.clear();
+        entry.fadingPlays.clear();
+        for (const c of entry.frontContainers) {
+          if (!c.destroyed) c.alpha = 1;
+        }
         entry.player.clear();
       }
     },
     step(now) {
       if (destroyed) return;
+      for (const entry of players.values()) {
+        for (const [playerId, fade] of entry.fadingPlays) {
+          const progress = Math.max(
+            0,
+            Math.min(1, (now - fade.start) / fade.duration),
+          );
+          const remaining = 1 - progress;
+          if (remaining <= 0) {
+            entry.fadingPlays.delete(playerId);
+            entry.player.stop(playerId, undefined, false);
+            if (entry.fadingPlays.size === 0) {
+              for (const c of entry.frontContainers) {
+                if (!c.destroyed) c.alpha = 1;
+              }
+            }
+          } else {
+            for (const c of entry.frontContainers) {
+              if (!c.destroyed) c.alpha = remaining;
+            }
+          }
+        }
+      }
       changed(now);
     },
   };

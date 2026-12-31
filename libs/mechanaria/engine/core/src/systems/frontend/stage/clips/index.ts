@@ -42,6 +42,7 @@ export interface StageMotionHooks {
     play: number,
     time?: number,
     redraw?: boolean,
+    fadeMs?: number,
   ): number | undefined;
   /** Called when a clip request is refused because the clip needs a reel position from the game and got none. */
   missingPosition?(scene: string, clip: string, subject: ClipSubject): void;
@@ -162,6 +163,7 @@ interface ActiveIdle {
   readonly scene: string;
   readonly element: string;
   readonly clip: string;
+  readonly start: number;
   readonly end: number;
 }
 
@@ -315,6 +317,7 @@ export function createStageClips(
           readonly time?: number;
           readonly keepLifted?: boolean;
           readonly redraw?: boolean;
+          readonly fadeMs?: number;
         }
       | { readonly kind: "silent" },
   ): number | undefined => {
@@ -346,6 +349,7 @@ export function createStageClips(
         active.play,
         outcome.time,
         outcome.redraw,
+        outcome.fadeMs,
       );
       if (active.clip.subject.kind === "symbol" && active.position) {
         const key = cellKey(active.scene, active.position);
@@ -417,6 +421,7 @@ export function createStageClips(
         scene,
         element: elementId,
         clip: clip.name,
+        start: now,
         end: clip.repeating ? Infinity : now + clip.length,
       });
       const idleStrength = strengthForStart();
@@ -1091,6 +1096,11 @@ export function createStageClips(
           : undefined;
       const targetScene = data["scene"] as string | undefined;
       const targetClip = data["clip"] as string | undefined;
+      const quiet = data["quiet"] === true;
+      const fadeMs =
+        typeof data["fadeMs"] === "number" && data["fadeMs"] > 0
+          ? data["fadeMs"]
+          : undefined;
       const rawPos = data["position"];
       const parsedPos =
         rawPos !== undefined ? parseReelPosition(rawPos) : undefined;
@@ -1121,19 +1131,28 @@ export function createStageClips(
         return true;
       });
       if (matched.length === 0) {
+        const subject = targetEl
+          ? {
+              kind: "element" as const,
+              scene: targetEl.scene,
+              element: targetEl.element,
+            }
+          : targetScene !== undefined
+            ? { kind: "scene" as const, scene: targetScene }
+            : null;
+        if (quiet) {
+          return {
+            clip: targetClip ?? "",
+            subject,
+            position: targetPos ?? null,
+            play: 0,
+          };
+        }
         const problem = "No matching clip is playing.";
         report?.(new Error(problem));
         return {
           clip: targetClip ?? "",
-          subject: targetEl
-            ? {
-                kind: "element",
-                scene: targetEl.scene,
-                element: targetEl.element,
-              }
-            : targetScene !== undefined
-              ? { kind: "scene", scene: targetScene }
-              : null,
+          subject,
           position: targetPos ?? null,
           play: 0,
           problem,
@@ -1144,6 +1163,7 @@ export function createStageClips(
         const easeUntil = terminatePlay(active, {
           kind: "stopped",
           time: now,
+          ...(fadeMs !== undefined && { fadeMs }),
         });
         if (easeUntil !== undefined && epoch === motionEpoch) {
           recordEaseUntil(active.scene, easeUntil);
@@ -1157,10 +1177,11 @@ export function createStageClips(
       [...activePlays.values()].map(({ payload }) => ({ ...payload })),
     idle: () =>
       [...idlesByScene.values()].flatMap((map) =>
-        [...map.values()].map(({ scene, element, clip }) => ({
+        [...map.values()].map(({ scene, element, clip, start }) => ({
           scene,
           element,
           clip,
+          start,
         })),
       ),
     onSceneOn: startIdleForScene,
