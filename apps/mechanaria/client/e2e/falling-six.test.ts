@@ -391,6 +391,9 @@ for (const mode of ["with page.json", "without page.json"] as const) {
       const address = dev.resolvedUrls?.local[0];
       if (!address) throw new Error("No client URL");
 
+      const pageErrors: string[] = [];
+      page.on("pageerror", (error) => pageErrors.push(String(error)));
+
       const blockPattern = "**/cascade-rules*";
       await page.route(blockPattern, async (route) => {
         await route.fulfill({ status: 404, body: "missing" });
@@ -401,6 +404,7 @@ for (const mode of ["with page.json", "without page.json"] as const) {
       await expect(alert).toBeVisible({ timeout: 10_000 });
       const retry = page.getByRole("button", { name: "Try again" });
       await expect(retry).toBeVisible({ timeout: 5_000 });
+      expect(pageErrors).toEqual([]);
 
       // Unblock cascade-rules, click "Try again", and confirm the game starts cleanly.
       await page.unroute(blockPattern);
@@ -410,6 +414,7 @@ for (const mode of ["with page.json", "without page.json"] as const) {
       await expect(page.getByRole("progressbar")).toHaveCount(0);
       await expect(page.getByRole("alert")).toHaveCount(0);
       await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled();
+      expect(pageErrors).toEqual([]);
     } finally {
       await dev.close();
     }

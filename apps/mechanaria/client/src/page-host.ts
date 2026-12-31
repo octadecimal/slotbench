@@ -660,7 +660,8 @@ export async function openPageGame(
       },
     };
   } catch (error) {
+    report(error);
     failStartup(error);
-    throw error;
+    return undefined;
   }
 }

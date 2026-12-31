@@ -6,7 +6,7 @@ import { drawLess, holdTime } from "./time.ts";
 
 declare global {
   interface Window {
-    game: Awaited<ReturnType<typeof openGame>>;
+    game: NonNullable<Awaited<ReturnType<typeof openGame>>>;
     /** Every text that was drawn, in order. */
     written: string[];
   }
