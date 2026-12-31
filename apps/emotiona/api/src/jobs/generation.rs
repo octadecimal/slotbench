@@ -1042,6 +1042,17 @@ pub(super) fn evaluate(
     ))
 }
 
+/// A reclassified run probes only seeds its source searched. An until-no-win
+/// run keeps every probe: a seed that never stops winning must stay known
+/// after the source saturated or stopped short of it.
+fn reclassify_settings(run: &Generation<'_>, snapshot: &ResolvedSnapshot, cursor: u32) -> Settings {
+    let mut settings = run.settings();
+    if !snapshot.has_until_no_win() {
+        settings.evidence_seeds = settings.evidence_seeds.min(cursor);
+    }
+    settings
+}
+
 pub(super) fn follow(
     evidence: &super::store::Evidence,
     action: Action,
@@ -1151,8 +1162,7 @@ pub(super) fn follow(
                 if math_hash != snapshot_hash || plan.cap != input.plan.cap {
                     return Err(Error::Conflict);
                 }
-                let mut settings = run.settings();
-                settings.evidence_seeds = settings.evidence_seeds.min(cursor);
+                let settings = reclassify_settings(&run, &snapshot, cursor);
                 let run = freeze(&snapshot, &plan, settings)?;
                 input.plan = plan;
                 input.plan_hash = run.plan_hash().to_owned();
@@ -1196,8 +1206,7 @@ pub(super) fn follow(
             if math_hash != snapshot_hash || plan.cap != input.plan.cap {
                 return Err(Error::Conflict);
             }
-            let mut settings = run.settings();
-            settings.evidence_seeds = settings.evidence_seeds.min(cursor);
+            let settings = reclassify_settings(&run, &snapshot, cursor);
             let run = freeze(&snapshot, &plan, settings)?;
             let mut reclassified = run.start();
             for range in discovery.scanned_ranges() {

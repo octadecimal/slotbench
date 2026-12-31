@@ -1196,6 +1196,140 @@ fn reclassifying_completed_positions_can_retain_a_previously_unweighted_seed() {
     );
 }
 
+#[test]
+fn reclassifying_keeps_the_probe_evidence_of_an_until_no_win_run() {
+    use emotiona_contract::generation::RetentionPolicy;
+
+    // With prefix [4; 24], seed 0 rolls A X A and seed 7 rolls A A A, which
+    // never stops winning on an all-A refill.
+    let draft = |until_no_win: bool| {
+        serde_json::value::to_raw_value(&json!({
+            "version": 1, "evaluatorVersion": 8, "streamVersion": 1,
+            "id": "pay-once-probe-check", "modeId": "base",
+            "dimensions": { "reels": 3, "rows": 1 },
+            "modes": [{
+                "id": "base", "symbols": ["A", "X"],
+                "independentWeights": [["A", 1], ["X", 1]],
+                "lines": [], "awards": [],
+                "winRules": {
+                    "between": "sum", "stack": "highest", "wilds": [], "multipliers": [],
+                    "rules": [{
+                        "id": "pay-a", "kind": "ways", "direction": "left-to-right",
+                        "minimum": 3, "priority": 10, "exclusive": false, "overlap": true,
+                        "within": "sum", "symbols": ["A"],
+                        "awards": [{ "count": 3, "amount": "1000000" }], "payOnce": true
+                    }]
+                },
+                "gridEffects": {
+                    "repeat": "cascade", "limit": if until_no_win { 32 } else { 8 }, "untilNoWin": until_no_win,
+                    "refill": [["A", 1]], "actions": []
+                }
+            }]
+        }))
+        .unwrap()
+    };
+    let plan = || {
+        serde_json::from_value(json!({
+            "cap": "50000000",
+            "exacts": [{ "payout": "0", "probability": { "numerator": "1", "denominator": "1" } }],
+            "ranges": []
+        }))
+        .unwrap()
+    };
+    let pool = ComputePool::single_threaded();
+    for (until_no_win, retention_policy) in [
+        (true, RetentionPolicy::PerBucket),
+        (true, RetentionPolicy::GlobalLimit),
+        (false, RetentionPolicy::PerBucket),
+        (false, RetentionPolicy::GlobalLimit),
+    ] {
+        let case = format!("untilNoWin {until_no_win}, {retention_policy:?}");
+        let per_bucket = retention_policy == RetentionPolicy::PerBucket;
+        let store = Store::new();
+        let auth = &store.auth;
+        let owner = store.owner("a");
+        let account = account(auth);
+        let settings = emotiona_contract::generation::Settings {
+            seed_prefix: [4; 24],
+            seed_budget: 8,
+            evidence_seeds: 8,
+            enumeration_limit: 100,
+            max_retained: if per_bucket { 1 } else { 8 },
+            retention_policy,
+        };
+        let prepared =
+            generation::prepare(Some(&draft(until_no_win)), None, plan(), settings, None).unwrap();
+        let source = store::enqueue_run(auth, &account, &id(1), prepared, None).unwrap();
+        // A per-bucket run saturates on its first seed. The global run is
+        // stopped before it searches anything.
+        if per_bucket {
+            worker::tick(auth, false, || true).unwrap();
+        } else {
+            store::cancel(auth, &account, &id(1), false).unwrap();
+        }
+        let searched = u32::from(per_bucket);
+        assert_eq!(checkpoint(auth, owner, 1).0, searched, "{case}");
+
+        let evidence = store::evidence(auth, &account, &id(1)).unwrap();
+        let prepared = generation::follow(
+            &evidence,
+            generation::Action::Reclassify {
+                plan: plan(),
+                math_hash: source.snapshot_hash.clone(),
+            },
+            None,
+            &pool,
+        )
+        .unwrap();
+        store::enqueue_run(auth, &account, &id(2), prepared, Some(&evidence)).unwrap();
+        worker::tick(auth, false, || true).unwrap();
+        assert_eq!(checkpoint(auth, owner, 2).2, "succeeded", "{case}");
+
+        // Reopen the stored run and ask the export boundary.
+        let evidence = store::evidence(auth, &account, &id(2)).unwrap();
+        let reopened = generation::VerifiedProgress::restore_with_pool(
+            &evidence.input,
+            &evidence.job.snapshot_hash,
+            evidence.job.cursor,
+            &evidence.checkpoint,
+            &pool,
+        )
+        .unwrap();
+        let readiness = reopened.package_readiness(&pool).unwrap();
+        assert_eq!(readiness["developmentBlock"], Value::Null, "{case}");
+        let origin = emotiona_export::Origin {
+            run_id: id(2),
+            revision_id: None,
+            input_digest: "a".repeat(64),
+            result_digest: "b".repeat(64),
+        };
+        let export = reopened.stage_package(
+            emotiona_export::Kind::Verified,
+            origin,
+            Default::default(),
+            None,
+            32 << 20,
+        );
+        if until_no_win {
+            let block = readiness["verifiedBlock"].as_str().unwrap_or_default();
+            assert!(block.contains("unclassified"), "{case}: {readiness}");
+            assert!(
+                matches!(&export, Err(Error::ExportBlocked(why)) if why.contains("unclassified")),
+                "{case}"
+            );
+        } else {
+            assert_eq!(readiness["verifiedBlock"], Value::Null, "{case}");
+            assert!(export.is_ok(), "{case}");
+        }
+        let kept_evidence = if until_no_win { 8 } else { searched };
+        assert_eq!(
+            report(auth, owner, 2)["settings"]["evidenceSeeds"],
+            kept_evidence,
+            "{case}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn idle_poll_keeps_the_only_run_slot_free_and_reclaims_expired_jobs() {
     let store = Store::new();
