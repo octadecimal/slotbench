@@ -3,7 +3,7 @@ import test from 'node:test';
 import { BuiltScene, PortraitLayout } from '../../../libs/scenaria/contracts/index.ts';
 import { applyEdit, drawScene, LAYOUT_STANDARD, LockError, reelGridSpan, suggestPortraitLayout } from '../../../libs/scenaria/scene/index.ts';
 import { scene as legacyScene } from '../../../libs/scenaria/testing/index.ts';
-import { buildGolemDemoScene } from './golem-layouts-preview.ts';
+import { buildGolemDemoScene } from './golem-demo-scene.ts';
 
 void test('LAYOUT_STANDARD exposes the approved single set of draft numbers', () => {
   assert.equal(LAYOUT_STANDARD.painting, 3000);
