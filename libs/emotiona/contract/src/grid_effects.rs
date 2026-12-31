@@ -16,6 +16,10 @@ use serde::{Deserialize, Serialize};
 use std::{cell::RefCell, num::NonZeroU32};
 
 pub const EVALUATOR_VERSION: u32 = 7;
+pub const ROUND_COUNTER_THRESHOLD: u32 = 7;
+pub const ROUND_COUNTER_ACTION_ID: &str = "round-counter-mystery";
+pub const MAX_ROUND_COUNTER_COMBINATIONS: u64 = 1_000_000;
+pub const MAX_ROUND_COUNTER_PATH_CHECKS: u64 = 10_000_000;
 const MAX_REPEATS: u8 = 8;
 const MAX_ACTIONS: usize = 8;
 pub(crate) const MAX_WEIGHT: u32 = 10_000;
@@ -26,6 +30,20 @@ type Grid = [[Option<String>; 3]; 5];
 type Mask = [[bool; 3]; 5];
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RoundCounterConfig {
+    pub marker_symbol_id: String,
+    pub wild_symbol_id: String,
+    pub threshold: u32,
+}
+
+fn present_round_counter<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> Result<Option<RoundCounterConfig>, D::Error> {
+    RoundCounterConfig::deserialize(input).map(Some)
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     pub(crate) repeat: Repeat,
@@ -33,6 +51,13 @@ pub struct Config {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) refill: Vec<(String, u32)>,
     pub(crate) actions: Vec<Action>,
+    #[serde(
+        default,
+        rename = "roundCounter",
+        deserialize_with = "present_round_counter",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) round_counter: Option<RoundCounterConfig>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -111,6 +136,10 @@ impl Config {
 
     pub fn actions(&self) -> &[Action] {
         &self.actions
+    }
+
+    pub fn round_counter(&self) -> Option<&RoundCounterConfig> {
+        self.round_counter.as_ref()
     }
 
     pub(crate) fn uses_refill(&self) -> bool {
@@ -287,6 +316,10 @@ impl Config {
             "Evaluator 7 does not support lock actions or hold scopes",
         )?;
         require(
+            self.round_counter.is_none(),
+            "Evaluator 7 does not support round counters",
+        )?;
+        require(
             (1..=MAX_REPEATS).contains(&self.limit),
             "invalid grid repeat limit",
         )?;
@@ -306,7 +339,11 @@ impl Config {
                 valid_id(&action.id)
                     && !matches!(
                         action.id.as_str(),
-                        "cascade" | "respin" | "forced-grid" | "carry-lock"
+                        "cascade"
+                            | "respin"
+                            | "forced-grid"
+                            | "carry-lock"
+                            | "round-counter-mystery"
                     )
                     && ids.insert(action.id.as_str()),
                 "invalid or duplicate grid action ID",
@@ -386,7 +423,11 @@ impl Config {
                 valid_id(&action.id)
                     && !matches!(
                         action.id.as_str(),
-                        "cascade" | "respin" | "forced-grid" | "carry-lock"
+                        "cascade"
+                            | "respin"
+                            | "forced-grid"
+                            | "carry-lock"
+                            | "round-counter-mystery"
                     )
                     && ids.insert(action.id.as_str()),
                 "invalid or duplicate grid action ID",
@@ -442,6 +483,30 @@ impl Config {
                 }
                 _ => (),
             }
+        }
+        if let Some(rc) = &self.round_counter {
+            require(
+                self.repeat == Repeat::None && self.limit == 0,
+                "roundCounter requires repeat 'none' with limit 0",
+            )?;
+            require(
+                self.actions.is_empty(),
+                "roundCounter excludes other grid actions",
+            )?;
+            require(
+                self.refill.is_empty(),
+                "roundCounter requires empty refill weights",
+            )?;
+            require(
+                rc.threshold == ROUND_COUNTER_THRESHOLD,
+                "roundCounter threshold must be 7",
+            )?;
+            require(
+                symbols.contains(&rc.marker_symbol_id)
+                    && symbols.contains(&rc.wild_symbol_id)
+                    && rc.marker_symbol_id != rc.wild_symbol_id,
+                "roundCounter requires distinct enabled marker and wild symbols",
+            )?;
         }
         Ok(())
     }

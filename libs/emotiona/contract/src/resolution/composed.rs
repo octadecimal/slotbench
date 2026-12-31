@@ -402,6 +402,14 @@ pub(super) fn resolve_draft_v8(draft: Draft) -> Result<ResolvedSnapshot, String>
 
     let wager_mode = draft.wager_mode.map(|Object(mode)| mode);
     composed::validate_wager_mode(wager_mode.as_ref(), &base, &feature_modes, &features)?;
+    composed::validate_round_counter(
+        &base,
+        &feature_modes,
+        &features,
+        wager_mode.as_ref(),
+        dimensions,
+        layout.as_ref(),
+    )?;
 
     let resolved_composed = composed::Resolved {
         dimensions,
@@ -411,6 +419,7 @@ pub(super) fn resolve_draft_v8(draft: Draft) -> Result<ResolvedSnapshot, String>
         features,
         wager_mode,
         fast: std::sync::OnceLock::new(),
+        round_counter_analysis: std::sync::OnceLock::new(),
     };
 
     let canonical_math = encode_composed_math(&resolved_composed, draft.stream_version)?;
@@ -776,6 +785,14 @@ pub(super) fn read_canonical_composed(bytes: &[u8]) -> Result<ResolvedSnapshot, 
 
     let wager_mode = wager_mode_opt.map(|Object(mode)| mode);
     composed::validate_wager_mode(wager_mode.as_ref(), &base, &feature_modes, &features)?;
+    composed::validate_round_counter(
+        &base,
+        &feature_modes,
+        &features,
+        wager_mode.as_ref(),
+        dimensions,
+        layout.as_ref(),
+    )?;
 
     let resolved_composed = composed::Resolved {
         dimensions,
@@ -785,6 +802,7 @@ pub(super) fn read_canonical_composed(bytes: &[u8]) -> Result<ResolvedSnapshot, 
         features,
         wager_mode,
         fast: std::sync::OnceLock::new(),
+        round_counter_analysis: std::sync::OnceLock::new(),
     };
 
     let canonical_math = encode_composed_math(&resolved_composed, stream_version)?;

@@ -22,8 +22,18 @@ use std::{
 };
 
 pub const ROUND_VERSION: u32 = 1;
+pub const STATEFUL_ROUND_VERSION: u32 = 2;
 pub const MAX_STEPS: u32 = 4096;
 pub const MAX_FEATURE_DEPTH: usize = 16;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RoundCounterState {
+    pub entry: u32,
+    pub visible: u32,
+    pub exit: u32,
+    pub converted: bool,
+}
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -44,6 +54,7 @@ impl Default for Rules {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RoundError {
     InvalidRules,
+    InvalidState,
     UnsupportedEvaluatorVersion,
     Evaluation(&'static str),
     Stream(StreamError),
@@ -156,6 +167,8 @@ pub enum Payload {
         dimensions: Option<GridDimensions>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         wager_mode: Option<WagerMode>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        entry_counter: Option<u32>,
     },
     SpinStarted,
     Drawn {
@@ -224,11 +237,33 @@ pub struct GeneratedRound {
     rules: Rules,
     total: RoundAward,
     events: Vec<Event>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    round_counter: Option<RoundCounterState>,
     #[serde(skip_serializing_if = "Option::is_none")]
     maximum_return: Option<RoundMaximumReturn>,
 }
 
 impl GeneratedRound {
+    pub fn version(&self) -> u32 {
+        self.version
+    }
+
+    pub fn round_counter(&self) -> Option<RoundCounterState> {
+        self.round_counter
+    }
+
+    pub fn snapshot_id(&self) -> &str {
+        &self.snapshot_id
+    }
+
+    pub fn seed(&self) -> Seed {
+        self.seed
+    }
+
+    pub fn rules(&self) -> Rules {
+        self.rules
+    }
+
     pub fn dimensions(&self) -> Option<GridDimensions> {
         self.dimensions
     }
@@ -311,6 +346,9 @@ impl Context<'_> {
 pub trait Evaluation {
     fn version(&self) -> u32;
     fn step(&self, context: &Context<'_>) -> Result<Option<Effect>, &'static str>;
+    fn round_counter_state(&self) -> Option<RoundCounterState> {
+        None
+    }
 }
 
 /// True when `snapshot` has a ledger-free fast outcome path (everything except
@@ -454,7 +492,19 @@ pub fn play_resolved_round(
     seed: Seed,
     rules: Rules,
 ) -> Result<GeneratedRound, RoundError> {
-    play_resolved_round_with_event_budget(resolved, seed, rules, None)
+    let entry_counter = resolved.has_round_counter().then_some(0);
+    play_resolved_round_with_counter_bounded(resolved, seed, rules, entry_counter, None)
+}
+
+/// Play a resolved snapshot with an explicit round-counter entry state (required for
+/// `roundCounter` snapshots; must be `None` for stateless snapshots).
+pub fn play_resolved_round_with_counter(
+    resolved: &ResolvedSnapshot,
+    seed: Seed,
+    rules: Rules,
+    entry_counter: Option<u32>,
+) -> Result<GeneratedRound, RoundError> {
+    play_resolved_round_with_counter_bounded(resolved, seed, rules, entry_counter, None)
 }
 
 /// Limit the serialized events retained in memory. The caller still checks
@@ -465,13 +515,62 @@ pub fn play_resolved_round_bounded(
     rules: Rules,
     event_bytes: usize,
 ) -> Result<GeneratedRound, RoundError> {
-    play_resolved_round_with_event_budget(resolved, seed, rules, Some(event_bytes))
+    let entry_counter = resolved.has_round_counter().then_some(0);
+    play_resolved_round_with_counter_bounded(
+        resolved,
+        seed,
+        rules,
+        entry_counter,
+        Some(event_bytes),
+    )
+}
+
+pub fn play_resolved_round_with_counter_bounded(
+    resolved: &ResolvedSnapshot,
+    seed: Seed,
+    rules: Rules,
+    entry_counter: Option<u32>,
+    event_bytes: Option<usize>,
+) -> Result<GeneratedRound, RoundError> {
+    if let Some(rc) = resolved.round_counter() {
+        let Some(entry) = entry_counter else {
+            return Err(RoundError::InvalidState);
+        };
+        if entry >= rc.threshold {
+            return Err(RoundError::InvalidState);
+        }
+        let analysis = resolved
+            .composed()
+            .and_then(|c| c.round_counter_analysis())
+            .ok_or(RoundError::InvalidState)?;
+        analysis.validate_cap(rules.cap)?;
+    } else if entry_counter.is_some() {
+        return Err(RoundError::InvalidState);
+    }
+    play_resolved_round_with_event_budget_and_counter(
+        resolved,
+        seed,
+        rules,
+        entry_counter,
+        event_bytes,
+    )
 }
 
 pub(crate) fn play_resolved_round_with_event_budget(
     resolved: &ResolvedSnapshot,
     seed: Seed,
     rules: Rules,
+    event_bytes: Option<usize>,
+) -> Result<GeneratedRound, RoundError> {
+    let entry_counter = resolved.has_round_counter().then_some(0);
+    play_resolved_round_with_counter_bounded(resolved, seed, rules, entry_counter, event_bytes)
+}
+
+fn play_resolved_round_with_event_budget_and_counter(
+    resolved: &ResolvedSnapshot,
+    seed: Seed,
+    rules: Rules,
+    entry_counter: Option<u32>,
     event_bytes: Option<usize>,
 ) -> Result<GeneratedRound, RoundError> {
     let snapshot = resolved.snapshot();
@@ -504,7 +603,7 @@ pub(crate) fn play_resolved_round_with_event_budget(
             crate::grid_effects::play(resolved, seed, rules, event_bytes, None)
         }
         crate::composed::EVALUATOR_VERSION => {
-            crate::composed::play(resolved, seed, rules, event_bytes)
+            crate::composed::play_with_counter(resolved, seed, rules, entry_counter, event_bytes)
         }
         _ => Err(RoundError::UnsupportedEvaluatorVersion),
     }
@@ -526,6 +625,17 @@ pub(crate) fn play_round_with_event_budget(
     evaluator: &(impl Evaluation + ?Sized),
     event_bytes: Option<usize>,
 ) -> Result<GeneratedRound, RoundError> {
+    play_round_with_event_budget_and_counter(resolved, seed, rules, evaluator, None, event_bytes)
+}
+
+pub(crate) fn play_round_with_event_budget_and_counter(
+    resolved: &ResolvedSnapshot,
+    seed: Seed,
+    rules: Rules,
+    evaluator: &(impl Evaluation + ?Sized),
+    entry_counter: Option<u32>,
+    event_bytes: Option<usize>,
+) -> Result<GeneratedRound, RoundError> {
     validate_rules_for(rules, resolved.default_step_limit())?;
     let version = evaluator.version();
     if version != resolved.snapshot().evaluator_version {
@@ -538,6 +648,7 @@ pub(crate) fn play_round_with_event_budget(
         rules,
         evaluator,
         version,
+        entry_counter,
         event_bytes,
     )
 }
@@ -562,6 +673,7 @@ pub(crate) fn play_mode_round(
         evaluator,
         evaluator.version(),
         None,
+        None,
     )
 }
 
@@ -577,6 +689,7 @@ fn validate_rules_for(rules: Rules, max_steps: u32) -> Result<(), RoundError> {
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn play_identified_round(
     resolved: &ResolvedSnapshot,
     snapshot_id: &str,
@@ -584,6 +697,7 @@ fn play_identified_round(
     rules: Rules,
     evaluator: &(impl Evaluation + ?Sized),
     evaluator_version: u32,
+    entry_counter: Option<u32>,
     event_bytes: Option<usize>,
 ) -> Result<GeneratedRound, RoundError> {
     let stream_version = resolved.stream_version();
@@ -613,6 +727,7 @@ fn play_identified_round(
         Payload::RoundStarted {
             dimensions,
             wager_mode,
+            entry_counter,
         },
     )?;
     for _ in 0..rules.step_limit {
@@ -622,8 +737,14 @@ fn play_identified_round(
             .ok_or(RoundError::Unfinished)?;
         if let Some(reason) = state.apply(effect)? {
             state.record(Amount(0), Payload::RoundCompleted { reason })?;
+            let round_counter = evaluator.round_counter_state();
+            let round_version = if round_counter.is_some() {
+                STATEFUL_ROUND_VERSION
+            } else {
+                ROUND_VERSION
+            };
             return Ok(GeneratedRound {
-                version: ROUND_VERSION,
+                version: round_version,
                 stream_version,
                 evaluator_version,
                 dimensions,
@@ -633,6 +754,7 @@ fn play_identified_round(
                 rules,
                 total: state.total,
                 events: state.events,
+                round_counter,
                 maximum_return: policy.map(|policy| RoundMaximumReturn {
                     policy,
                     raw_award: state.raw_award,

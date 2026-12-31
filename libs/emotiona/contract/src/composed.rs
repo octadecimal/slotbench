@@ -2,8 +2,8 @@
 mod engine;
 mod fast;
 
-pub(crate) use engine::play;
 pub use engine::{ForcedComposedOptions, forced_composed_round};
+pub(crate) use engine::{play, play_with_counter};
 pub(crate) use fast::{FastBaseSpin, fast_base_spin, fast_forced_features};
 pub use fast::{fast_outcome, fast_outcome_with_draws};
 
@@ -278,11 +278,33 @@ pub struct Resolved {
     pub features: Vec<FeatureConfig>,
     pub wager_mode: Option<WagerMode>,
     pub(crate) fast: OnceLock<fast::FastComposed>,
+    pub(crate) round_counter_analysis: OnceLock<crate::round_counter::RoundCounterAnalysis>,
 }
 
 impl Resolved {
     pub(crate) fn fast(&self) -> &fast::FastComposed {
         self.fast.get_or_init(|| fast::FastComposed::compile(self))
+    }
+
+    pub fn round_counter(&self) -> Option<&grid_effects::RoundCounterConfig> {
+        self.base
+            .grid_effects
+            .as_ref()
+            .and_then(grid_effects::Config::round_counter)
+    }
+
+    pub fn has_round_counter(&self) -> bool {
+        self.round_counter().is_some()
+    }
+
+    pub fn round_counter_analysis(&self) -> Option<&crate::round_counter::RoundCounterAnalysis> {
+        if !self.has_round_counter() {
+            return None;
+        }
+        Some(self.round_counter_analysis.get_or_init(|| {
+            crate::round_counter::enumerate_resolved(self)
+                .expect("validated round counter snapshot always enumerates")
+        }))
     }
 
     pub fn wager(&self) -> Amount {
@@ -346,6 +368,106 @@ impl Resolved {
             .iter()
             .any(|feature| feature.behavior.is_reset())
     }
+}
+
+pub(crate) fn validate_round_counter(
+    base: &ComposedModeDefinition,
+    feature_modes: &[ComposedModeDefinition],
+    features: &[FeatureConfig],
+    wager_mode: Option<&WagerMode>,
+    dimensions: GridDimensions,
+    layout: Option<&Layout>,
+) -> Result<(), &'static str> {
+    for mode in feature_modes {
+        require(
+            mode.grid_effects
+                .as_ref()
+                .and_then(grid_effects::Config::round_counter)
+                .is_none(),
+            "roundCounter is allowed only in the base mode without features",
+        )?;
+    }
+    let Some(rc) = base
+        .grid_effects
+        .as_ref()
+        .and_then(grid_effects::Config::round_counter)
+    else {
+        return Ok(());
+    };
+    require(
+        features.is_empty() && feature_modes.is_empty(),
+        "roundCounter excludes features",
+    )?;
+    require(
+        wager_mode.is_none(),
+        "roundCounter requires ordinary base wager",
+    )?;
+    let ModeSource::Cyclic(strips) = &base.source else {
+        return Err("roundCounter requires cyclic strips");
+    };
+    require(
+        base.win_rules
+            .wilds()
+            .iter()
+            .any(|w| w.symbol_id == rc.wild_symbol_id),
+        "roundCounter wildSymbolId must be configured as a wild in Win Rules",
+    )?;
+    require(
+        strips.iter().all(|strip| {
+            !strip.contains(&rc.wild_symbol_id)
+                && base
+                    .win_rules
+                    .wilds()
+                    .iter()
+                    .all(|wild| !strip.contains(&wild.symbol_id))
+        }),
+        "roundCounter requires wilds to stay off all strips",
+    )?;
+    require(
+        base.awards
+            .iter()
+            .all(|award| award.symbol_id != rc.wild_symbol_id),
+        "roundCounter excludes wild own line awards",
+    )?;
+
+    let mut combinations = 1_u128;
+    for strip in strips {
+        combinations = combinations
+            .checked_mul(strip.len() as u128)
+            .ok_or("roundCounter exceeds 1,000,000 combinations")?;
+        require(
+            combinations <= u128::from(grid_effects::MAX_ROUND_COUNTER_COMBINATIONS),
+            "roundCounter exceeds 1,000,000 combinations",
+        )?;
+    }
+    let work = base
+        .win_rules
+        .work_for(base.lines.len(), &base.awards, dimensions, layout, true) as u128;
+    let path_checks = combinations
+        .checked_mul(2)
+        .and_then(|v| v.checked_mul(work))
+        .ok_or("roundCounter exceeds 10,000,000 path checks across both branches")?;
+    require(
+        path_checks <= u128::from(grid_effects::MAX_ROUND_COUNTER_PATH_CHECKS),
+        "roundCounter exceeds 10,000,000 path checks across both branches",
+    )?;
+
+    // Because reels spin independently, threshold 7 is reachable from 0 iff at least
+    // one (reel, stop) reveals the marker on an active cell.
+    let marker_reachable = strips.iter().enumerate().any(|(reel, strip)| {
+        let len = strip.len();
+        (0..len).any(|stop| {
+            (0..dimensions.rows).any(|row| {
+                layout.is_none_or(|l| l.is_active([reel, row]))
+                    && strip[(stop + row) % len] == rc.marker_symbol_id
+            })
+        })
+    });
+    require(
+        marker_reachable,
+        "roundCounter threshold 7 is unreachable from zero",
+    )?;
+    Ok(())
 }
 
 pub(crate) fn validate_wager_mode(

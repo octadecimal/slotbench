@@ -1257,6 +1257,7 @@ impl<'a> InnerPatcher<'a> {
                 features,
                 wager_mode,
                 fast: std::sync::OnceLock::new(),
+                round_counter_analysis: std::sync::OnceLock::new(),
             };
             return encode_composed_math(&next_resolved, source.stream_version())
                 .map_err(|_| Rejection::InvalidSnapshot);
