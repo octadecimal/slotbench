@@ -17,10 +17,11 @@ test("Pocket Lines lists its warnings, and a cleared root until undo", async ({
   ).toBeVisible();
   await expect(inspector.getByText("Every sound is used.")).toBeVisible();
 
-  await expect(issues).toHaveAccessibleName("Issues 2");
+  await expect(issues).toHaveAccessibleName("Issues 5");
   await issues.click();
-  await expect(list.getByRole("listitem")).toHaveCount(2);
+  await expect(list.getByRole("listitem")).toHaveCount(5);
   await expect(list.getByRole("img", { name: "error" })).toHaveCount(0);
+  // Three name what stands on an open reel, which Pocket Lines never has.
   await expect(list.getByRole("listitem")).toContainText([
     "Win highlight draws in code",
     "Counter, Balance, Bet and Win draw in code",
@@ -64,13 +65,13 @@ test("Pocket Lines lists its warnings, and a cleared root until undo", async ({
     .getByRole("button", { name: /^Clear/ })
     .first()
     .click();
-  await expect(issues).toHaveAccessibleName("Issues 3");
+  await expect(issues).toHaveAccessibleName("Issues 6");
   await issues.click();
   await expect(list).toContainText("Reels · root is not set");
 
   await page.getByRole("button", { name: "Undo" }).click();
-  await expect(issues).toHaveAccessibleName("Issues 2");
-  await expect(list.getByRole("listitem")).toHaveCount(2);
+  await expect(issues).toHaveAccessibleName("Issues 5");
+  await expect(list.getByRole("listitem")).toHaveCount(5);
 });
 
 /** A sound's name with nowhere to break. */
