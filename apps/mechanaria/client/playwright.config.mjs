@@ -14,9 +14,9 @@ const withServer = [
   "**/special-win.test.ts",
   "**/page-icon.test.ts",
 ];
-// Each of these starts a page and a server of its own, on per-worker ports.
-const folderTests = [
-  "**/folder-play.test.ts",
+// Each test of these two groups starts a page and a server of its own, on per-worker ports.
+const folderTests = ["**/folder-play.test.ts"];
+const gameTests = [
   "**/falling-six.test.ts",
   "**/game-rotate.test.ts",
   "**/page-around-game.test.ts",
@@ -51,7 +51,13 @@ export default defineConfig({
   projects: [
     {
       name: "pages",
-      testIgnore: [...withServer, ...folderTests, ...winTests, ...boxTests],
+      testIgnore: [
+        ...withServer,
+        ...folderTests,
+        ...gameTests,
+        ...winTests,
+        ...boxTests,
+      ],
     },
     { name: "server", testMatch: withServer, workers: 1 },
     {
@@ -59,6 +65,13 @@ export default defineConfig({
       testMatch: folderTests,
       grepInvert: quietTests,
       workers: 2,
+    },
+    {
+      name: "games",
+      testMatch: gameTests,
+      workers: 2,
+      // The check of rotating plays each round more than once.
+      timeout: 180_000,
     },
     { name: "wins", testMatch: winTests, workers: 1, timeout: 180_000 },
     {
