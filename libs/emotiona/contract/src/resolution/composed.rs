@@ -341,6 +341,7 @@ fn resolve_mode_from_draft(
                 "cascadeMultipliers are allowed only in the base mode",
             )?;
         }
+        config.check_cascade_multipliers()?;
         grid_effects = Some(config.without_cascade_multipliers());
     }
 

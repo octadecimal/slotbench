@@ -1680,6 +1680,86 @@ fn cascade_multipliers_stay_with_the_base_spin_and_leave_other_bytes_unchanged()
     }
 }
 
+/// The base turns Grid Effects off, so only the detached Free Spins mode takes
+/// the draft-level settings.
+fn draft_only_a_feature_takes(grid: &Value) -> Value {
+    let mut draft = composed_5x3_draft();
+    draft["gridEffects"] = grid.clone();
+    draft["modes"][0]["gridEffects"] = Value::Null;
+    let base = draft["modes"][0].clone();
+    let child = draft["modes"][1].as_object_mut().unwrap();
+    child.remove("parent");
+    child.remove("gridEffects");
+    for section in ["symbols", "winRules", "lines"] {
+        child.insert(section.to_owned(), base[section].clone());
+    }
+    draft
+}
+
+/// The same, taken from a parent of the base mode that the base overrides.
+fn draft_only_a_feature_takes_from_a_base_parent(grid: &Value) -> Value {
+    let mut draft = composed_5x3_draft();
+    draft["modes"][0]["parent"] = json!("root");
+    draft["modes"][0]["gridEffects"] = Value::Null;
+    draft["modes"][1]["parent"] = json!("root");
+    let base = draft["modes"][0].clone();
+    let child = draft["modes"][1].as_object_mut().unwrap();
+    child.remove("gridEffects");
+    for section in ["symbols", "winRules", "lines"] {
+        child.insert(section.to_owned(), base[section].clone());
+    }
+    draft["modes"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({ "id": "root", "gridEffects": grid }));
+    draft
+}
+
+#[test]
+fn settings_a_feature_takes_over_are_checked_before_their_list_is_dropped() {
+    let plain = composed_5x3_draft()["modes"][0]["gridEffects"].clone();
+    for build in [
+        draft_only_a_feature_takes,
+        draft_only_a_feature_takes_from_a_base_parent,
+    ] {
+        let omitted = resolve_lines(&build(&plain).to_string()).expect("no list is valid");
+
+        let mut listed = plain.clone();
+        listed["cascadeMultipliers"] = json!([1, 2]);
+        let listed = resolve_lines(&build(&listed).to_string()).expect("a valid list is dropped");
+        assert_eq!(listed.math_hash(), omitted.math_hash());
+        assert!(!listed.composed().unwrap().has_cascade_multipliers());
+        assert!(
+            listed
+                .composed()
+                .unwrap()
+                .feature_modes
+                .iter()
+                .filter_map(|mode| mode.grid_effects.as_ref())
+                .all(|grid| grid.cascade_multipliers().is_empty())
+        );
+
+        for list in [
+            json!([]),
+            json!([0, 1]),
+            json!([2, 1]),
+            json!([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]),
+        ] {
+            let mut grid = plain.clone();
+            grid["cascadeMultipliers"] = list.clone();
+            assert!(
+                resolve_lines(&build(&grid).to_string()).is_err(),
+                "list {list} must be rejected"
+            );
+        }
+
+        let mut respin = plain.clone();
+        respin["repeat"] = json!("respin");
+        respin["cascadeMultipliers"] = json!([1, 2]);
+        assert!(resolve_lines(&build(&respin).to_string()).is_err());
+    }
+}
+
 /// Studio pins the same two hashes in `cascade-multipliers.test.ts`.
 #[test]
 fn cascade_multipliers_pin_shared_rust_ts_parity_vectors() {
@@ -1723,7 +1803,7 @@ fn cascade_multipliers_pin_shared_rust_ts_parity_vectors() {
         "id": "cascade-multiplier-vector",
         "modeId": "base",
         "dimensions": { "reels": 3, "rows": 1 },
-        "modes": [base]
+        "modes": [base.clone()]
     });
     assert_eq!(
         resolve_lines(&draft.to_string()).unwrap().math_hash(),
@@ -1760,5 +1840,17 @@ fn cascade_multipliers_pin_shared_rust_ts_parity_vectors() {
     assert_eq!(
         resolve_lines(&draft.to_string()).unwrap().math_hash(),
         "202da2c20815db4548d1e399b407416d911bb2bd09a4fecedc13952f786d1120"
+    );
+
+    // Only a detached feature takes the draft-level settings, without the list.
+    draft["gridEffects"] = base["gridEffects"].clone();
+    draft["modes"][0]["gridEffects"] = Value::Null;
+    let mut detached = base.clone();
+    detached["id"] = json!("free");
+    detached.as_object_mut().unwrap().remove("gridEffects");
+    draft["modes"][1] = detached;
+    assert_eq!(
+        resolve_lines(&draft.to_string()).unwrap().math_hash(),
+        "268ca0bd02954efbd33fbe3ea485286244312481d95aa8afa8d6622c40160746"
     );
 }

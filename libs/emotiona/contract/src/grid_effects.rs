@@ -451,6 +451,24 @@ impl Config {
         Ok(())
     }
 
+    /// The list's own rules, which hold even for settings whose list a feature
+    /// mode drops.
+    pub(crate) fn check_cascade_multipliers(&self) -> Result<(), &'static str> {
+        let Some(list) = &self.cascade_multipliers else {
+            return Ok(());
+        };
+        require(
+            self.repeat == Repeat::Cascade,
+            "cascadeMultipliers require cascade repeat",
+        )?;
+        require(
+            (1..=MAX_CASCADE_MULTIPLIERS).contains(&list.len())
+                && list.iter().all(|&factor| factor > 0)
+                && list.is_sorted(),
+            "cascadeMultipliers need one to nine positive values that never decrease",
+        )
+    }
+
     pub(crate) fn normalize_for_v8(
         &mut self,
         symbols: &[String],
@@ -496,18 +514,7 @@ impl Config {
                 "untilNoWin cascades cannot include hold or lock actions",
             )?;
         }
-        if let Some(list) = &self.cascade_multipliers {
-            require(
-                self.repeat == Repeat::Cascade,
-                "cascadeMultipliers require cascade repeat",
-            )?;
-            require(
-                (1..=MAX_CASCADE_MULTIPLIERS).contains(&list.len())
-                    && list.iter().all(|&factor| factor > 0)
-                    && list.is_sorted(),
-                "cascadeMultipliers need one to nine positive values that never decrease",
-            )?;
-        }
+        self.check_cascade_multipliers()?;
         require(self.actions.len() <= MAX_ACTIONS, "too many grid actions")?;
         let needs_refill = self.repeat != Repeat::None
             || self

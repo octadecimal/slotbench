@@ -160,4 +160,61 @@ describe("cascade multipliers", () => {
       ),
     ).rejects.toThrow();
   });
+
+  // The base turns Grid Effects off, so only a feature takes these settings.
+  describe.each(["the draft", "a parent of the base mode"])(
+    "settings a feature takes over from %s",
+    (from) => {
+      function detached(settings: Record<string, unknown>) {
+        const input = draft({}, {});
+        const [base] = input.modes;
+        const child: Record<string, unknown> = {
+          ...base,
+          id: "free",
+          gridEffects: undefined,
+        };
+        const off = { ...base, gridEffects: null };
+        if (from === "the draft")
+          return { ...input, gridEffects: settings, modes: [off, child] };
+        return {
+          ...input,
+          modes: [
+            { ...off, parent: "root" },
+            { ...child, parent: "root" },
+            { id: "root", gridEffects: settings },
+          ],
+        };
+      }
+      const plain: Record<string, unknown> = { ...gridEffects };
+      delete plain.cascadeMultipliers;
+
+      it("drops a valid list and needs none", async () => {
+        const omitted = await resolve(detached(plain));
+        const listed = await resolve(
+          detached({ ...plain, cascadeMultipliers: [1, 2] }),
+        );
+        expect(listed.mathHash).toBe(omitted.mathHash);
+        expect(
+          listed.composed?.featureModes[0]?.gridEffects,
+        ).not.toHaveProperty("cascadeMultipliers");
+        // The Rust wire tests pin the same hash for the draft's settings.
+        if (from === "the draft")
+          expect(omitted.mathHash).toBe(
+            "268ca0bd02954efbd33fbe3ea485286244312481d95aa8afa8d6622c40160746",
+          );
+      });
+
+      it.each([
+        { cascadeMultipliers: [] },
+        { cascadeMultipliers: [0, 1] },
+        { cascadeMultipliers: [2, 1] },
+        { cascadeMultipliers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] },
+        { cascadeMultipliers: [1, 2], repeat: "respin" },
+      ])("rejects %j before dropping the list", async (change) => {
+        await expect(
+          resolve(detached({ ...plain, ...change })),
+        ).rejects.toThrow(/cascade/iu);
+      });
+    },
+  );
 });
