@@ -2018,12 +2018,13 @@ describe("real Pixi stage motion behavior", () => {
             : 1 - smoothstep((clamped - split) / (1 - split)),
       };
     };
+    const isMesh = (node: Container): node is Mesh => node instanceof Mesh;
     const rawMeshesOf = (built: BuiltStageScene, elementId: string): Mesh[] => {
       const container = built.elements.get(elementId)?.container;
       if (!container) return [];
       const out: Mesh[] = [];
       const walk = (node: Container) => {
-        if (node instanceof Mesh) out.push(node);
+        if (isMesh(node)) out.push(node);
         for (const child of node.children) walk(child);
       };
       walk(container);
@@ -2100,10 +2101,7 @@ describe("real Pixi stage motion behavior", () => {
         expect(at16[0]?.label).toBe("hero-a-land");
         expect(at16[0]?.alpha).toBe(1);
         expect(at16[1]?.label).toBe("hero-a-bonus");
-        expect(at16[1]!.alpha).toBeCloseTo(
-          curveAlphas(16 / 600).topAlpha,
-          4,
-        );
+        expect(at16[1]!.alpha).toBeCloseTo(curveAlphas(16 / 600).topAlpha, 4);
         expect(at16[1]!.alpha).toBeLessThan(0.01);
 
         clock.advance(288);
@@ -2113,10 +2111,7 @@ describe("real Pixi stage motion behavior", () => {
         expect(atMid[0]?.label).toBe("hero-a-land");
         expect(atMid[0]?.alpha).toBe(1);
         expect(atMid[1]?.label).toBe("hero-a-bonus");
-        expect(atMid[1]!.alpha).toBeCloseTo(
-          curveAlphas(304 / 600).topAlpha,
-          4,
-        );
+        expect(atMid[1]!.alpha).toBeCloseTo(curveAlphas(304 / 600).topAlpha, 4);
 
         // Turn to portrait mid-transition: continues along the curve with portrait scale/place on both meshes.
         turn(true);
@@ -2215,8 +2210,9 @@ describe("real Pixi stage motion behavior", () => {
         readonly sx: number;
         readonly sy: number;
       }[] = [];
+      const isMesh = (node: Container): node is Mesh => node instanceof Mesh;
       const walk = (node: Container) => {
-        if (node instanceof Mesh) {
+        if (isMesh(node)) {
           out.push({
             mesh: node,
             label: node.texture.label,
@@ -2379,8 +2375,9 @@ describe("real Pixi stage motion behavior", () => {
         readonly sx: number;
         readonly sy: number;
       }[] = [];
+      const isMesh = (node: Container): node is Mesh => node instanceof Mesh;
       const walk = (node: Container) => {
-        if (node instanceof Mesh) {
+        if (isMesh(node)) {
           out.push({
             mesh: node,
             label: node.texture.label,
@@ -2519,8 +2516,9 @@ describe("real Pixi stage motion behavior", () => {
         readonly alpha: number;
         readonly renderable: boolean;
       }[] = [];
+      const isMesh = (node: Container): node is Mesh => node instanceof Mesh;
       const walk = (node: Container) => {
-        if (node instanceof Mesh) {
+        if (isMesh(node)) {
           out.push({
             mesh: node,
             label: node.texture.label,
@@ -2612,7 +2610,7 @@ describe("real Pixi stage motion behavior", () => {
         clock.advance(304);
         draw();
         expect(meshesOf(built, "hero-a")).toHaveLength(2);
-        stageMotion!.hooks.clear("arena");
+        stageMotion.hooks.clear?.("arena");
         draw();
         const afterClear = meshesOf(built, "hero-a");
         expect(afterClear).toHaveLength(1);
@@ -2629,7 +2627,7 @@ describe("real Pixi stage motion behavior", () => {
         clock.advance(304);
         draw();
         expect(meshesOf(built, "hero-a")).toHaveLength(2);
-        stageMotion!.prepare();
+        stageMotion.prepare();
         draw();
         clock.advance(320);
         draw();

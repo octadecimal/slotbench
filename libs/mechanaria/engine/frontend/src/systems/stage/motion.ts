@@ -1350,7 +1350,7 @@ export function createStageMotion(
             if (!entry) return undefined;
             const pictures: Record<string, string> = {};
             const rigTopY: Record<string, number> = {};
-            const siblingMeshes = new Set(
+            const siblingMeshes = new Set<Container>(
               entry.lookTransition?.pairs.map((pair) => pair.siblingMesh) ?? [],
             );
             for (const [elementId, binding] of entry.boundRigs) {
@@ -1359,7 +1359,7 @@ export function createStageMotion(
                 const band = binding.bands[index];
                 const mesh = band?.children.find(
                   (child): child is Mesh =>
-                    child instanceof Mesh && !siblingMeshes.has(child),
+                    !siblingMeshes.has(child) && child instanceof Mesh,
                 );
                 if (!mesh) continue;
                 let picId = mesh.texture.label ?? "";
