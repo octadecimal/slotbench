@@ -4,7 +4,76 @@ import type { Candidate, RecordedRound } from "./round.ts";
 
 const cellKey = ([reel, row]: readonly [number, number]) => `${reel},${row}`;
 
-/** Rules 19 to 21 and 24 (including `grid-transformed` cascades), which a JSON Schema cannot express. */
+type Grid = readonly (readonly (string | null)[])[];
+
+/**
+ * Why `after` is not what `before` becomes when one symbol opens: every reel that has it
+ * is filled with it from top to bottom, and every other reel stays. The symbol is read
+ * from the grids. Returns the reel to point at and the reason.
+ */
+function openingProblem(
+  before: Grid,
+  after: Grid,
+): { reel: number | null; message: string } | undefined {
+  const fills = (column: Grid[number], symbol: string) =>
+    column.every((cell) => cell === symbol);
+  const changed = after.flatMap((column, reel) =>
+    column.some((cell, row) => cell !== before[reel]![row]) ? [reel] : [],
+  );
+  const [first] = changed;
+  if (first === undefined) {
+    const open = before
+      .flat()
+      .some(
+        (symbol) =>
+          symbol !== null &&
+          before.every(
+            (column) => !column.includes(symbol) || fills(column, symbol),
+          ),
+      );
+    return open
+      ? undefined
+      : {
+          reel: null,
+          message:
+            "Nothing changed, and no symbol fills every reel that has it, so none opened.",
+        };
+  }
+  const opened: string[] = [];
+  for (const reel of changed) {
+    const symbol = after[reel]![0];
+    if (!symbol || !fills(after[reel]!, symbol)) {
+      return { reel, message: `Reel ${reel} is filled only in part.` };
+    }
+    opened.push(symbol);
+  }
+  const symbol = opened[0]!;
+  const other = opened.find((each) => each !== symbol);
+  if (other !== undefined) {
+    return {
+      reel: null,
+      message: `Two symbols open, ${JSON.stringify(symbol)} and ${JSON.stringify(other)}. Only one opens.`,
+    };
+  }
+  for (const [reel, column] of before.entries()) {
+    if (changed.includes(reel)) {
+      if (!column.includes(symbol)) {
+        return {
+          reel,
+          message: `Reel ${reel} opened without the symbol ${JSON.stringify(symbol)}.`,
+        };
+      }
+    } else if (column.includes(symbol) && !fills(column, symbol)) {
+      return {
+        reel,
+        message: `Reel ${reel} has the symbol ${JSON.stringify(symbol)} and stayed closed.`,
+      };
+    }
+  }
+  return undefined;
+}
+
+/** Rules 19 to 21 and 24 (including `grid-transformed` falls and openings), which a JSON Schema cannot express. */
 export function roundProblems({
   evaluatorVersion,
   dimensions,
@@ -81,6 +150,9 @@ export function roundProblems({
   let evaluatedSinceGrid = false;
   let transformedSinceEval = false;
   let hadBadAward = false;
+  let opened = false;
+  let fell = false;
+  let countedSinceOpening = false;
 
   const checkUnpaidAccepted = (at: string) => {
     if (!evaluatedSinceGrid || transformedSinceEval || hadBadAward) return;
@@ -198,6 +270,16 @@ export function roundProblems({
 
     if (payload.kind === "win-rules-evaluated") {
       checkUnpaidAccepted(`${at}/payload/kind`);
+      if (opened) {
+        if (countedSinceOpening) {
+          report(
+            24,
+            `${at}/payload/kind`,
+            "Only one `win-rules-evaluated` follows an opening.",
+          );
+        }
+        countedSinceOpening = true;
+      }
       const seenIds = new Set<string>();
       for (const [ci, c] of payload.candidates.entries()) {
         if (seenIds.has(c.id)) {
@@ -276,102 +358,28 @@ export function roundProblems({
           `A \`grid-transformed\` event cannot follow once the cap of ${rules.cap} has been reached.`,
         );
       }
-      const accepted = candidates.filter((c) => c.disposition === "accepted");
-      if (
-        !grid ||
-        !evaluatedSinceGrid ||
-        transformedSinceEval ||
-        accepted.length === 0
-      ) {
-        report(
-          24,
-          `${at}/payload/kind`,
-          "A `grid-transformed` event requires an accepted win before it.",
-        );
-      } else {
-        const unpaid = accepted.find((c) => !paid.has(c.id));
-        if (unpaid) {
-          report(
-            24,
-            `${at}/payload/kind`,
-            `The win "${unpaid.id}" must be paid before the grid transforms.`,
-          );
-        }
-      }
-
       const beforeOk = checkGridSize(payload.before, `${at}/payload/before`);
       const afterOk = checkGridSize(payload.after, `${at}/payload/after`);
       checkPositions(payload.positions, `${at}/payload/positions`);
+      const sized = beforeOk && afterOk ? grid : undefined;
 
-      if (grid && beforeOk && afterOk) {
+      /** The grid it starts from stands, and `positions` are the cells that differ. */
+      const checkStart = (standing: Grid, change: string) => {
         for (let reel = 0; reel < expectedDimensions.reels; reel += 1) {
           for (let row = 0; row < expectedDimensions.rows; row += 1) {
-            const stood = grid[reel]?.[row];
+            const stood = standing[reel]?.[row];
             const got = payload.before[reel]?.[row];
             if (got !== stood) {
               report(
                 24,
                 `${at}/payload/before/${reel}/${row}`,
-                `Before the fall, cell [${reel}, ${row}] is ${JSON.stringify(stood)}, not ${JSON.stringify(got)}.`,
+                `Before the ${change}, cell [${reel}, ${row}] is ${JSON.stringify(stood)}, not ${JSON.stringify(got)}.`,
               );
             }
           }
         }
-
-        const removedKeys = new Set<string>();
-        const removedByReel: Set<number>[] = Array.from(
-          { length: expectedDimensions.reels },
-          () => new Set<number>(),
-        );
-        for (const win of accepted) {
-          for (const pos of win.positions) {
-            const key = cellKey(pos);
-            if (!removedKeys.has(key)) {
-              removedKeys.add(key);
-              removedByReel[pos[0]]?.add(pos[1]);
-            }
-          }
-        }
-        if (accepted.length > 0 && removedKeys.size === 0) {
-          report(
-            24,
-            `${at}/payload/kind`,
-            "A `grid-transformed` event must remove at least one cell from an accepted win.",
-          );
-        }
-
-        for (let reel = 0; reel < expectedDimensions.reels; reel += 1) {
-          const removedRows = removedByReel[reel]!;
-          const kept: (string | null)[] = [];
-          for (let row = 0; row < expectedDimensions.rows; row += 1) {
-            if (!removedRows.has(row)) {
-              kept.push(payload.before[reel]![row]!);
-            }
-          }
-          const newCount = removedRows.size;
-          const afterCol = payload.after[reel]!;
-          for (let row = 0; row < newCount; row += 1) {
-            if (afterCol[row] === null) {
-              report(
-                24,
-                `${at}/payload/after/${reel}/${row}`,
-                `Refilled cell [${reel}, ${row}] cannot be empty (null).`,
-              );
-            }
-          }
-          for (let i = 0; i < kept.length; i += 1) {
-            const targetRow = newCount + i;
-            if (afterCol[targetRow] !== kept[i]) {
-              report(
-                24,
-                `${at}/payload/after/${reel}/${targetRow}`,
-                `In reel ${reel}, the remaining symbols must stay in order at the bottom.`,
-              );
-              break;
-            }
-          }
-        }
-
+      };
+      const checkChanged = () => {
         const expectedChanged = new Set<string>();
         for (let reel = 0; reel < expectedDimensions.reels; reel += 1) {
           for (let row = 0; row < expectedDimensions.rows; row += 1) {
@@ -397,28 +405,164 @@ export function roundProblems({
             "The changed positions must equal the cells that differ before and after.",
           );
         }
+      };
 
-        if (payload.drawSequences.length !== removedKeys.size) {
+      if (
+        (payload.operation === "expand" && fell) ||
+        (payload.operation === "cascade" && opened)
+      ) {
+        report(
+          24,
+          `${at}/payload/operation`,
+          "A round cannot hold both an opening and a fall.",
+        );
+      }
+
+      if (payload.operation === "expand") {
+        if (opened) {
+          report(24, `${at}/payload/kind`, "A round opens at most once.");
+        } else if (!grid) {
+          report(
+            24,
+            `${at}/payload/kind`,
+            "An opening comes after the reels have landed.",
+          );
+        } else if (evaluatedSinceGrid) {
+          report(
+            24,
+            `${at}/payload/kind`,
+            "An opening comes before the wins are counted, not after.",
+          );
+        }
+        if (payload.drawSequences.length > 0) {
           report(
             24,
             `${at}/payload/drawSequences`,
-            `Expected ${removedKeys.size} draw sequences for the removed cells, got ${payload.drawSequences.length}.`,
+            "An opening draws nothing.",
+          );
+        }
+        if (sized) {
+          checkStart(sized, "opening");
+          checkChanged();
+          const problem = openingProblem(payload.before, payload.after);
+          if (problem) {
+            report(
+              24,
+              problem.reel === null
+                ? `${at}/payload/after`
+                : `${at}/payload/after/${problem.reel}`,
+              problem.message,
+            );
+          }
+          grid = payload.after;
+        }
+        opened = true;
+      } else {
+        fell = true;
+        const accepted = candidates.filter((c) => c.disposition === "accepted");
+        if (
+          !grid ||
+          !evaluatedSinceGrid ||
+          transformedSinceEval ||
+          accepted.length === 0
+        ) {
+          report(
+            24,
+            `${at}/payload/kind`,
+            "A `grid-transformed` event requires an accepted win before it.",
           );
         } else {
-          for (const [di, seq] of payload.drawSequences.entries()) {
-            if (!drawsSinceEval.has(seq) || usedDrawSequences.has(seq)) {
-              report(
-                24,
-                `${at}/payload/drawSequences/${di}`,
-                `Draw sequence ${seq} does not name an unused \`drawn\` event made after the last \`win-rules-evaluated\` for this fall.`,
-              );
-              break;
-            }
-            usedDrawSequences.add(seq);
+          const unpaid = accepted.find((c) => !paid.has(c.id));
+          if (unpaid) {
+            report(
+              24,
+              `${at}/payload/kind`,
+              `The win "${unpaid.id}" must be paid before the grid transforms.`,
+            );
           }
         }
 
-        grid = payload.after;
+        if (sized) {
+          checkStart(sized, "fall");
+
+          const removedKeys = new Set<string>();
+          const removedByReel: Set<number>[] = Array.from(
+            { length: expectedDimensions.reels },
+            () => new Set<number>(),
+          );
+          for (const win of accepted) {
+            for (const pos of win.positions) {
+              const key = cellKey(pos);
+              if (!removedKeys.has(key)) {
+                removedKeys.add(key);
+                removedByReel[pos[0]]?.add(pos[1]);
+              }
+            }
+          }
+          if (accepted.length > 0 && removedKeys.size === 0) {
+            report(
+              24,
+              `${at}/payload/kind`,
+              "A `grid-transformed` event must remove at least one cell from an accepted win.",
+            );
+          }
+
+          for (let reel = 0; reel < expectedDimensions.reels; reel += 1) {
+            const removedRows = removedByReel[reel]!;
+            const kept: (string | null)[] = [];
+            for (let row = 0; row < expectedDimensions.rows; row += 1) {
+              if (!removedRows.has(row)) {
+                kept.push(payload.before[reel]![row]!);
+              }
+            }
+            const newCount = removedRows.size;
+            const afterCol = payload.after[reel]!;
+            for (let row = 0; row < newCount; row += 1) {
+              if (afterCol[row] === null) {
+                report(
+                  24,
+                  `${at}/payload/after/${reel}/${row}`,
+                  `Refilled cell [${reel}, ${row}] cannot be empty (null).`,
+                );
+              }
+            }
+            for (let i = 0; i < kept.length; i += 1) {
+              const targetRow = newCount + i;
+              if (afterCol[targetRow] !== kept[i]) {
+                report(
+                  24,
+                  `${at}/payload/after/${reel}/${targetRow}`,
+                  `In reel ${reel}, the remaining symbols must stay in order at the bottom.`,
+                );
+                break;
+              }
+            }
+          }
+
+          checkChanged();
+
+          if (payload.drawSequences.length !== removedKeys.size) {
+            report(
+              24,
+              `${at}/payload/drawSequences`,
+              `Expected ${removedKeys.size} draw sequences for the removed cells, got ${payload.drawSequences.length}.`,
+            );
+          } else {
+            for (const [di, seq] of payload.drawSequences.entries()) {
+              if (!drawsSinceEval.has(seq) || usedDrawSequences.has(seq)) {
+                report(
+                  24,
+                  `${at}/payload/drawSequences/${di}`,
+                  `Draw sequence ${seq} does not name an unused \`drawn\` event made after the last \`win-rules-evaluated\` for this fall.`,
+                );
+                break;
+              }
+              usedDrawSequences.add(seq);
+            }
+          }
+
+          grid = payload.after;
+        }
       }
 
       candidates = [];

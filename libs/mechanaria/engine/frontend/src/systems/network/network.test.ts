@@ -1170,10 +1170,10 @@ it("stops and reports a permanent round refusal instead of retrying it without e
   expect(log).not.toContain("present settled");
 });
 
-it("refuses once and shows the error when a matching spin answer has an unsupported operation (expand)", async () => {
-  const expandRound = structuredClone(round) as Record<string, unknown>;
-  expandRound["evaluatorVersion"] = 8;
-  expandRound["dimensions"] = { reels: 5, rows: 3 };
+it("refuses once and shows the error when a matching spin answer has an unsupported operation (mystery)", async () => {
+  const unknownRound = structuredClone(round) as Record<string, unknown>;
+  unknownRound["evaluatorVersion"] = 8;
+  unknownRound["dimensions"] = { reels: 5, rows: 3 };
   const events = structuredClone(round.events) as Record<string, unknown>[];
   events.splice(events.length - 1, 0, {
     sequence: events.length - 1,
@@ -1182,8 +1182,8 @@ it("refuses once and shows the error when a matching spin answer has an unsuppor
     runningTotal: round.total,
     payload: {
       kind: "grid-transformed",
-      action: "expand",
-      operation: "expand",
+      action: "mystery",
+      operation: "mystery",
       before: [
         ["a", "b", "c"],
         ["a", "b", "c"],
@@ -1207,7 +1207,7 @@ it("refuses once and shows the error when a matching spin answer has an unsuppor
   events.forEach((e, i) => {
     e["sequence"] = i;
   });
-  expandRound["events"] = events;
+  unknownRound["events"] = events;
 
   const clock = createStandInClock();
   const sent: { path: string; message: Record<string, string> }[] = [];
@@ -1223,7 +1223,7 @@ it("refuses once and shows the error when a matching spin answer has an unsuppor
     game: {
       base: "http://localhost/",
       fingerprint: "a".repeat(64),
-      mathIdentity: "math-expand-round",
+      mathIdentity: "math-mystery-round",
       failed: (err) => gameErrors.push(err),
     },
     get: () => Promise.resolve(Response.json({ fingerprint: "a".repeat(64) })),
@@ -1236,7 +1236,7 @@ it("refuses once and shows the error when a matching spin answer has an unsuppor
         requestId: asked["requestId"],
         bet: asked["bet"],
         balance: "900",
-        round: expandRound,
+        round: unknownRound,
       });
     },
   });
@@ -1348,9 +1348,9 @@ it("refuses once when a restored session has a problem at lastRound itself (extr
 
 it("surfaces the error and stops further spins when lookForAsked finds an unplayable settled round", async () => {
   const asked = { requestId: "request-1", bet: "100" };
-  const expandRound = structuredClone(round) as Record<string, unknown>;
-  expandRound["evaluatorVersion"] = 8;
-  expandRound["dimensions"] = { reels: 5, rows: 3 };
+  const unknownRound = structuredClone(round) as Record<string, unknown>;
+  unknownRound["evaluatorVersion"] = 8;
+  unknownRound["dimensions"] = { reels: 5, rows: 3 };
   const events = structuredClone(round.events) as Record<string, unknown>[];
   events.splice(events.length - 1, 0, {
     sequence: events.length - 1,
@@ -1359,8 +1359,8 @@ it("surfaces the error and stops further spins when lookForAsked finds an unplay
     runningTotal: round.total,
     payload: {
       kind: "grid-transformed",
-      action: "expand",
-      operation: "expand",
+      action: "mystery",
+      operation: "mystery",
       before: [
         ["a", "b", "c"],
         ["a", "b", "c"],
@@ -1384,7 +1384,7 @@ it("surfaces the error and stops further spins when lookForAsked finds an unplay
   events.forEach((e, i) => {
     e["sequence"] = i;
   });
-  expandRound["events"] = events;
+  unknownRound["events"] = events;
 
   const answers: unknown[] = [
     session(),
@@ -1392,7 +1392,7 @@ it("surfaces the error and stops further spins when lookForAsked finds an unplay
     session({
       balance: "900",
       ...lastRound(
-        { outcome: "settled", balance: "900", round: expandRound },
+        { outcome: "settled", balance: "900", round: unknownRound },
         "request-1",
         "100",
       ),

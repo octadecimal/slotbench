@@ -645,10 +645,10 @@ describe("standalone responder", () => {
     }
   });
 
-  it("refuses unsupported operation (expand) on open and keeps balance unchanged if mutated after open", async () => {
-    const expandRound = structuredClone(bigWinRound) as Record<string, unknown>;
-    expandRound["evaluatorVersion"] = 8;
-    expandRound["dimensions"] = { reels: 5, rows: 3 };
+  it("refuses unsupported operation (mystery) on open and keeps balance unchanged if mutated after open", async () => {
+    const unknownRound = structuredClone(bigWinRound) as Record<string, unknown>;
+    unknownRound["evaluatorVersion"] = 8;
+    unknownRound["dimensions"] = { reels: 5, rows: 3 };
     const events = structuredClone(bigWinRound.events) as Record<
       string,
       unknown
@@ -660,8 +660,8 @@ describe("standalone responder", () => {
       runningTotal: bigWinRound.total,
       payload: {
         kind: "grid-transformed",
-        action: "expand",
-        operation: "expand",
+        action: "mystery",
+        operation: "mystery",
         before: [
           ["a", "b", "c"],
           ["a", "b", "c"],
@@ -685,7 +685,7 @@ describe("standalone responder", () => {
     events.forEach((e, i) => {
       e["sequence"] = i;
     });
-    expandRound["events"] = events;
+    unknownRound["events"] = events;
 
     const memOpen = makeMemory();
     expect(() =>
@@ -694,12 +694,12 @@ describe("standalone responder", () => {
           ...baseData,
           recordedRounds: {
             ...baseData.recordedRounds,
-            expand: expandRound as StandaloneData["rounds"][number],
+            mystery: unknownRound as StandaloneData["rounds"][number],
           },
         },
         storage: memOpen.storage,
       }),
-    ).toThrow(/expand|operation|cascade/i);
+    ).toThrow(/mystery|operation|cascade/i);
     expect(memOpen.store.size).toBe(0);
 
     const memSpin = makeMemory();
@@ -714,13 +714,13 @@ describe("standalone responder", () => {
     expect(sess.ok).toBe(true);
     if (!sess.ok) return;
 
-    mutableData.rounds[0] = expandRound as StandaloneData["rounds"][number];
+    mutableData.rounds[0] = unknownRound as StandaloneData["rounds"][number];
     const beforeStorage = memSpin.store.get(
       `mechanaria:standalone:${mutableData.mathIdentity}`,
     );
     await responder.post(
       "/api/spin",
-      { sessionId: sess.value.sessionId, requestId: "req-expand", bet: "100" },
+      { sessionId: sess.value.sessionId, requestId: "req-mystery", bet: "100" },
       signal,
     );
     expect(
