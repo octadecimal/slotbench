@@ -1,0 +1,249 @@
+// The tall picture of an open reel: when it comes, how it rises, how the symbols that
+// stood there leave, and how it goes with the next spin.
+import type { Data, Json } from "mechanaria-engine-core/contract";
+import type { Clock } from "mechanaria-engine-core/systems/clock";
+import type {
+  ReelFrame,
+  ReelPart,
+  StageElement,
+  TallNode,
+  TallState,
+} from "mechanaria-engine-core/systems/frontend/stage";
+
+/** How long a symbol takes to fade, once the picture's upper edge reaches it. */
+const leaveMs = 120;
+/** How long the picture takes to come with less movement. */
+const stillMs = 120;
+
+const clamp = (share: number) => Math.min(1, Math.max(0, share));
+const ease = (share: number) => share * share * (3 - 2 * share);
+/** The share of the time after which `ease` has gone this share of the way. */
+const reachedAt = (way: number) => 0.5 - Math.sin(Math.asin(1 - 2 * way) / 3);
+
+/** The symbols of a reel, from the top. A cell may have none. */
+export type Reel = readonly (string | null)[];
+
+/** A reel that is opening or open. */
+interface Opening {
+  readonly before: Reel;
+  readonly after: Reel;
+  /** When its picture starts to rise. */
+  readonly start: number;
+  readonly ms: number;
+  readonly still: boolean;
+  /** Whether the reel has moved since, and how many whole rows. */
+  travelled: boolean;
+  rolled: number;
+}
+
+interface Column {
+  readonly part: ReelPart;
+  readonly node: TallNode;
+}
+
+export interface TallReels {
+  /** Opens these reels. Resolves when the last picture stands. */
+  open(reels: readonly TallReel[], ms: number, still: boolean): Promise<void>;
+  isOpen(column: number): boolean;
+  /** How much of the symbol that stood in this row can be seen. */
+  oldOpacity(column: number, row: number): number | undefined;
+  /** What the reel of this column did last. */
+  rolled(column: number, frame: ReelFrame | "move" | undefined): void;
+  /** A grid is shown on the reels, of which those in `moving` are not at rest. */
+  shown(grid: readonly Reel[], moving: readonly boolean[]): void;
+  /** What a jump replays: kept until `snap`. */
+  remember(): () => void;
+  replay(reels: readonly TallReel[]): void;
+  snap(): void;
+}
+
+export interface TallReel {
+  readonly column: number;
+  readonly before: Reel;
+  readonly after: Reel;
+}
+
+/** The reels of an opening: those that the grid after it fills with `symbol`. */
+export function tallReels(
+  symbol: string,
+  before: Json,
+  after: readonly Reel[],
+): TallReel[] {
+  const landed = Array.isArray(before) ? (before as readonly Json[]) : [];
+  return after.flatMap((reel, column) =>
+    reel.length > 0 && reel.every((id) => id === symbol)
+      ? [{ column, before: (landed[column] ?? []) as Reel, after: reel }]
+      : [],
+  );
+}
+
+export function createTallReels({
+  area,
+  picture,
+  beneath,
+  clock,
+  refade,
+}: {
+  readonly area: StageElement;
+  readonly picture: StageElement;
+  readonly beneath: StageElement | undefined;
+  readonly clock: Clock;
+  /** Shows the symbols of a reel as much as `oldOpacity` says. */
+  readonly refade: (column: number) => void;
+}): TallReels {
+  const { rows, columns } = area.grid;
+  // Made while the game loads, one for every reel, so that a round makes nothing new.
+  const reels: readonly Column[] = Array.from(
+    { length: columns },
+    (_, column) => {
+      const part = area.reel(column);
+      return { part, node: part.attachTall(picture, beneath) };
+    },
+  );
+  const open = new Map<number, Opening>();
+  let waiting: (() => void)[] = [];
+  let stopFrames: (() => void) | undefined;
+  let replayed: Map<number, Opening> | undefined;
+
+  const standing = ({ before, after }: TallReel): Opening => ({
+    before,
+    after,
+    start: -Infinity,
+    ms: 0,
+    still: false,
+    travelled: false,
+    rolled: 0,
+  });
+
+  /** When the picture stands and the last old symbol is gone. */
+  const endOf = ({ start, ms, still }: Opening) =>
+    start +
+    (still
+      ? stillMs
+      : Math.max(ms, ms * reachedAt((rows - 1) / rows) + leaveMs));
+
+  const stateOf = (one: Opening, now: number): TallState | undefined => {
+    const { start, ms, still, rolled } = one;
+    if (now >= endOf(one)) return { rise: 1, opacity: 1, beneath: 1, rolled };
+    if (now < start) return undefined;
+    if (still) {
+      const share = clamp((now - start) / stillMs);
+      return { rise: 1, opacity: share, beneath: share, rolled };
+    }
+    const rise = ease(clamp((now - start) / ms));
+    return { rise, opacity: 1, beneath: rise, rolled };
+  };
+
+  const paint = (column: number) => {
+    const one = open.get(column);
+    reels[column]?.node.show(one && stateOf(one, clock.now()));
+    refade(column);
+  };
+
+  const settle = () => {
+    const now = clock.now();
+    if ([...open.values()].some((one) => now < endOf(one))) return;
+    stopFrames?.();
+    stopFrames = undefined;
+    for (const done of waiting.splice(0)) done();
+  };
+
+  const close = (column: number) => {
+    if (!open.delete(column)) return;
+    paint(column);
+    settle();
+  };
+
+  const frame = () => {
+    for (const column of open.keys()) paint(column);
+    settle();
+  };
+
+  return {
+    open(opening, ms, still) {
+      const start = clock.now();
+      for (const { column, before, after } of opening) {
+        open.set(column, {
+          ...standing({ column, before, after }),
+          start,
+          ms,
+          still,
+        });
+        paint(column);
+      }
+      const done = new Promise<void>((resolve) => void waiting.push(resolve));
+      stopFrames ??= clock.eachFrame(frame);
+      settle();
+      return done;
+    },
+    isOpen: (column) => open.has(column),
+    oldOpacity(column, row) {
+      const one = open.get(column);
+      if (!one) return undefined;
+      const { start, ms, still } = one;
+      const reached = still ? 0 : ms * reachedAt((rows - 1 - row) / rows);
+      return 1 - clamp((clock.now() - start - reached) / leaveMs);
+    },
+    rolled(column, seen) {
+      const one = open.get(column);
+      if (!one) return;
+      if (seen === "move") {
+        // Only reels without symbol pictures move like this, and their picture cannot
+        // travel with the strip that wraps around.
+        if (reels[column]!.part.pose.y !== 0) close(column);
+        return;
+      }
+      if (!seen || seen.settled) {
+        if (one.travelled) close(column);
+        return;
+      }
+      one.travelled = true;
+      one.rolled = Math.floor(seen.distance);
+      if (one.rolled > rows) close(column);
+      else paint(column);
+    },
+    shown(grid, moving) {
+      for (const [column, one] of open) {
+        if (moving[column] || one.travelled) continue;
+        const now = grid[column] ?? [];
+        const same = (reel: Reel) =>
+          reel.length === now.length &&
+          reel.every((id, row) => id === now[row]);
+        if (!same(one.after) && !same(one.before)) close(column);
+      }
+    },
+    remember() {
+      const before = new Map(
+        [...open].map(([column, { before, after }]) => [
+          column,
+          standing({ column, before, after }),
+        ]),
+      );
+      return () => {
+        replayed = new Map(before);
+      };
+    },
+    replay(opening) {
+      replayed ??= new Map();
+      for (const one of opening) replayed.set(one.column, standing(one));
+    },
+    snap() {
+      stopFrames?.();
+      stopFrames = undefined;
+      waiting = [];
+      open.clear();
+      for (const [column, one] of replayed ?? []) open.set(column, { ...one });
+      replayed = undefined;
+      for (let column = 0; column < reels.length; column += 1) paint(column);
+    },
+  };
+}
+
+/** What `open` is called with. */
+export function openData(data: Data) {
+  return {
+    before: data["before"] ?? [],
+    after: data["after"] ?? [],
+    ms: typeof data["ms"] === "number" ? data["ms"] : 500,
+  };
+}

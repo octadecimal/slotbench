@@ -1,0 +1,176 @@
+import wholeGame from "@slotbench/scene/fixtures/whole-game.json" with { type: "json" };
+import { Container, Sprite, Texture, type Matrix } from "pixi.js";
+import { describe, expect, it } from "vitest";
+import { readScene } from "../../scene/index.ts";
+import { buildScene } from "./build-scene.ts";
+
+function table() {
+  const scene = readScene(wholeGame);
+  const textures = new Map<string, Texture>();
+  const layouts = [
+    scene,
+    scene.portrait!,
+    ...[...scene.looks!.values()].flatMap(({ landscape, portrait }) => [
+      landscape,
+      portrait!,
+    ]),
+  ];
+  for (const layout of layouts) {
+    for (const { imageId } of layout.elementSprites.values()) {
+      textures.set(
+        imageId,
+        textures.get(imageId) ?? new Texture({ label: imageId }),
+      );
+    }
+    for (const { symbol, shadow } of layout.symbols.values()) {
+      for (const id of [symbol.id, ...(shadow ? [shadow.id] : [])]) {
+        textures.set(id, textures.get(id) ?? new Texture({ label: id }));
+      }
+    }
+  }
+  const built = buildScene(scene, textures, () => {});
+  const area = built.elements.get("reels")!;
+  const reel = area.reel(1);
+  const sprites = (node: Container): Sprite[] => [
+    ...(node instanceof Sprite ? [node] : []),
+    ...node.children.flatMap(sprites),
+  ];
+  return { built, area, reel, sprites };
+}
+
+/** Where a fit of the picture's rest box into the reel puts its art. */
+function fitted(
+  reel: { x: number; y: number; width: number; height: number },
+  rest: { x: number; y: number; width: number; height: number },
+  art: { readonly localTransform: Matrix },
+  down = 0,
+) {
+  const scale = Math.min(reel.width / rest.width, reel.height / rest.height);
+  const { a, b, c, d, tx, ty } = art.localTransform;
+  return [
+    a * scale,
+    b * scale,
+    c * scale,
+    d * scale,
+    reel.x + reel.width / 2 + (tx - rest.x - rest.width / 2) * scale,
+    reel.y + reel.height / 2 + (ty - rest.y - rest.height / 2) * scale + down,
+  ].map((value) => Math.round(value * 1000) / 1000);
+}
+
+const matrix = (sprite: Sprite) => {
+  sprite.updateLocalTransform();
+  const { a, b, c, d, tx, ty } = sprite.localTransform;
+  return [a, b, c, d, tx, ty].map((value) => Math.round(value * 1000) / 1000);
+};
+
+const standing = { rise: 1, opacity: 1, beneath: 1, rolled: 0 };
+
+describe("the tall picture of a reel", () => {
+  const made = () => {
+    const it = table();
+    const picture = it.built.elements.get("host")!;
+    const under = it.built.elements.get("spin")!;
+    const before = new Set(it.sprites(it.reel.container));
+    const node = it.reel.attachTall(picture, under);
+    const added = it
+      .sprites(it.reel.container)
+      .filter((sprite) => !before.has(sprite));
+    /** The art of an element, as it lies in that element. */
+    const art = (element: string) => {
+      const { container } = it.built.elements.get(element)!;
+      const sprite = it.sprites(
+        it.built.elements.get(`${element}-art`)!.container,
+      )[0]!;
+      sprite.updateLocalTransform();
+      let localTransform = sprite.localTransform.clone();
+      for (let node = sprite.parent!; node !== container; node = node.parent!) {
+        node.updateLocalTransform();
+        localTransform = node.localTransform.clone().append(localTransform);
+      }
+      return { texture: sprite.texture, localTransform };
+    };
+    return { ...it, picture, under, node, added, art };
+  };
+
+  it("lies over the reel's symbols, and the picture beneath under them", () => {
+    const { reel, added, node } = made();
+    expect(added).toHaveLength(2);
+    const symbol = reel.attachSymbol({ x: 0, y: 0 }, 0);
+    symbol.show("sym.dot");
+    const inOrder = reel.container.children;
+    expect(inOrder.indexOf(added[0]!)).toBe(0);
+    expect(inOrder.indexOf(added[1]!)).toBe(inOrder.length - 1);
+    expect(added.map(({ visible }) => visible)).toEqual([false, false]);
+    node.show(standing);
+    expect(added.map(({ visible }) => visible)).toEqual([true, true]);
+  });
+
+  it("fits the reel and keeps its proportions, in both layouts", () => {
+    const { built, reel, added, node, picture, under, art } = made();
+    node.show(standing);
+    const [beneath, tall] = added;
+    for (const portrait of [false, true]) {
+      built.turn(portrait);
+      built.layoutChanged();
+      expect(tall!.texture).toBe(art("host").texture);
+      expect(matrix(tall!)).toEqual(
+        fitted(reel.rest, picture.rest, art("host")),
+      );
+      expect(matrix(beneath!)).toEqual(
+        fitted(reel.rest, under.rest, art("spin")),
+      );
+    }
+  });
+
+  it("rises from below its rows, and rolls on by rows, while the other stays", () => {
+    const { area, reel, added, node, picture, under, art } = made();
+    const [beneath, tall] = added;
+    node.show({ ...standing, rise: 0.25, opacity: 0.5, beneath: 0.75 });
+    expect(matrix(tall!)).toEqual(
+      fitted(reel.rest, picture.rest, art("host"), reel.rest.height * 0.75),
+    );
+    expect(matrix(beneath!)).toEqual(
+      fitted(reel.rest, under.rest, art("spin")),
+    );
+    expect([tall!.alpha, beneath!.alpha]).toEqual([0.5, 0.75]);
+    const cell = reel.rest.height / area.grid.rows;
+    node.show({ ...standing, rolled: 1 });
+    expect(matrix(tall!)).toEqual(
+      fitted(reel.rest, picture.rest, art("host"), cell),
+    );
+    expect(matrix(beneath!)).toEqual(
+      fitted(reel.rest, under.rest, art("spin"), cell),
+    );
+  });
+
+  it("tells which reels it stands on", () => {
+    const { area, node } = made();
+    expect(area.openReels()).toEqual([]);
+    node.show(standing);
+    expect(area.openReels()).toEqual([1]);
+    node.show(undefined);
+    expect(area.openReels()).toEqual([]);
+  });
+
+  it("fades the symbol of one row, and leaves the others", () => {
+    const { reel, sprites } = table();
+    const shown = [0, 1].map((row) => {
+      const before = new Set(sprites(reel.container));
+      reel.attachSymbol({ x: 0, y: row * 10 }, row).show("sym.dot");
+      return sprites(reel.container).filter(
+        (sprite) => !before.has(sprite) && sprite.visible,
+      );
+    });
+    reel.fadeSlot(0, 0.25);
+    expect(shown[0]!.map(({ alpha }) => alpha)).toEqual(
+      shown[0]!.map(() => 0.25),
+    );
+    expect(shown[1]!.map(({ alpha }) => alpha)).toEqual(shown[1]!.map(() => 1));
+    reel.fadeSlot(0, 0);
+    expect(shown[0]!.some(({ visible }) => visible)).toBe(false);
+    reel.fadeSlot(0, 1);
+    expect(
+      shown[0]!.every(({ visible, alpha }) => visible && alpha === 1),
+    ).toBe(true);
+  });
+});

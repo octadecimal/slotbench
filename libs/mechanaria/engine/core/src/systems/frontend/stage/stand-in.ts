@@ -13,6 +13,8 @@ import type {
   StageElement,
   StagePart,
   SymbolClipResult,
+  TallNode,
+  TallState,
   SymbolNode,
   SymbolWinState,
   TextLook,
@@ -59,6 +61,12 @@ export type Attached =
   | {
       readonly center: { readonly x: number; readonly y: number };
       readonly symbol: string | undefined;
+    }
+  | {
+      /** The elements whose art they are. */
+      readonly tall: string;
+      readonly beneath: string | undefined;
+      readonly state: TallState | undefined;
     };
 
 /** Snapshot of one part (an element or a reel) on the stand-in stage. */
@@ -102,6 +110,8 @@ export interface StandInStage extends StageRun {
   setReducedMotion(value: boolean): void;
   /** What code has attached to an element or a reel, from back to front. */
   attached(part: StagePart): readonly Attached[];
+  /** How much of a row of a reel can be seen. 1 until it is faded. */
+  slotOpacity(reel: StagePart, row: number): number;
   /** Currently lifted symbol grid cells for a scene, in reels' order. */
   lifted(
     scene: string,
@@ -259,6 +269,9 @@ export function createStandInStage(
       if ("center" in entry) {
         return { center: { ...entry.center }, symbol: entry.symbol };
       }
+      if ("tall" in entry) {
+        return { ...entry, state: entry.state && { ...entry.state } };
+      }
       const within =
         typeof entry.look.within === "function"
           ? entry.look.within(part.rest)
@@ -315,6 +328,12 @@ export function createStandInStage(
         part.place(isPortrait ? next : landscape);
       }
       for (const { part } of turns) part.layoutChanged();
+    },
+    slotOpacity(reel, row) {
+      if (!(reel instanceof RecordedReel)) {
+        throw new Error("It is not a reel of this stage.");
+      }
+      return reel.slotOpacity(row);
     },
     attached(part) {
       if (!(part instanceof RecordedPart)) {
@@ -586,7 +605,13 @@ class RecordedPart implements StagePart {
       ...(this.#shade < 1 && { shade: this.#shade }),
     };
   }
-  #attach(what: "text" | "drawing" | "symbol", start: Attached) {
+  protected attachNode(what: "tall picture", start: Attached) {
+    return this.#attach(what, start);
+  }
+  #attach(
+    what: "text" | "drawing" | "symbol" | "tall picture",
+    start: Attached,
+  ) {
     const node = {};
     this.attached.set(node, start);
     return {
@@ -603,6 +628,37 @@ class RecordedPart implements StagePart {
 class RecordedReel extends RecordedPart implements ReelPart {
   readonly #travel = reelTravel((x, y) => super.move(x, y));
   #blur = 0;
+  readonly #slots = new Map<number, number>();
+  #tall: (() => TallState | undefined) | undefined;
+  attachTall(picture: StageElement, beneath?: StageElement): TallNode {
+    const start = {
+      tall: nameOf(picture),
+      beneath: beneath && nameOf(beneath),
+      state: undefined,
+    };
+    let state: TallState | undefined;
+    const { set, remove } = this.attachNode("tall picture", start);
+    this.#tall = () => state;
+    return {
+      show: (next) => {
+        state = next && { ...next };
+        set({ ...start, state });
+      },
+      remove: () => {
+        state = undefined;
+        remove();
+      },
+    };
+  }
+  get isOpen() {
+    return this.#tall?.() !== undefined;
+  }
+  fadeSlot(row: number, opacity: number) {
+    this.#slots.set(row, opacity);
+  }
+  slotOpacity(row: number) {
+    return this.#slots.get(row) ?? 1;
+  }
   override move(x: number, y: number) {
     this.#blur = 0;
     this.#travel.move(x, y);
@@ -667,6 +723,12 @@ class RecordedElement extends RecordedPart implements StageElement {
   }
   part(name: string) {
     return this.#part?.(name);
+  }
+  get name() {
+    return this.#name;
+  }
+  openReels() {
+    return this.#reels.flatMap((reel, column) => (reel.isOpen ? [column] : []));
   }
   setSymbolWin(state: SymbolWinState | undefined) {
     this.#symbolWin = state
@@ -752,6 +814,11 @@ class RecordedElement extends RecordedPart implements StageElement {
   reel(column: number) {
     return reelOf(this.#name, this.#reels, column);
   }
+}
+
+function nameOf(element: StageElement) {
+  if (element instanceof RecordedElement) return element.name;
+  throw new Error("It is not an element of this stage.");
 }
 
 /** Where a box is after the element that it lies on went from one place to another. */

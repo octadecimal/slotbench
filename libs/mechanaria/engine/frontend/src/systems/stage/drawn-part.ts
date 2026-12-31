@@ -20,6 +20,8 @@ import {
   type SymbolClipHost,
   type SymbolNode,
   type SymbolWinState,
+  type TallNode,
+  type TallState,
   type TextLook,
   type TextNode,
   type TextRoom,
@@ -82,6 +84,15 @@ export interface SymbolCellSlot {
   readonly onReelPose: (listener: () => void) => () => void;
 }
 
+/** An element's art in its own coordinates, in the current layout and look. */
+export type ElementArt = () =>
+  | {
+      readonly texture: Texture;
+      readonly tint: string | number;
+      readonly matrix: Matrix;
+    }
+  | undefined;
+
 export interface DrawnReelOptions {
   readonly sceneId: string;
   readonly column: number;
@@ -128,6 +139,8 @@ export class DrawnPart implements StagePart {
   readonly #symbols: () => ReadonlyMap<string, SymbolLook>;
   readonly #symbolNodes = new Set<() => void>();
   readonly #shownByRow = new Map<number, () => string | undefined>();
+  readonly #rowOpacity = new Map<number, number>();
+  readonly #rowRefresh = new Map<number, Set<() => void>>();
   readonly #fallbackSlots = new Map<number, Container>();
   #symbolScale = 1;
   #hiddenRows = new Set<number>();
@@ -209,6 +222,14 @@ export class DrawnPart implements StagePart {
     if (clamped === this.#blur) return;
     this.#blur = clamped;
     for (const refresh of this.#symbolNodes) refresh();
+    this.#changed();
+  }
+  fadeSlot(row: number, opacity: number) {
+    if ((this.#rowOpacity.get(row) ?? 1) === opacity) return;
+    this.#rowOpacity.set(row, opacity);
+    const drawn = this.#fallbackSlots.get(row);
+    if (drawn && !drawn.destroyed) drawn.alpha = opacity;
+    for (const refresh of this.#rowRefresh.get(row) ?? []) refresh();
     this.#changed();
   }
   shownAt(row: number): string | undefined {
@@ -307,6 +328,7 @@ export class DrawnPart implements StagePart {
       container.position.set(slot.center.x, slot.center.y);
       container.pivot.set(slot.center.x, slot.center.y);
       container.scale.set(this.#symbolScale);
+      container.alpha = this.#rowOpacity.get(slot.row) ?? 1;
       this.#attached.addChild(container);
       this.#fallbackSlots.set(slot.row, container);
     }
@@ -667,7 +689,8 @@ export class DrawnPart implements StagePart {
     };
     const refresh = () => {
       const blur = this.#blur;
-      if (shown === undefined) {
+      const seen = row === undefined ? 1 : (this.#rowOpacity.get(row) ?? 1);
+      if (shown === undefined || seen === 0) {
         symbolSprite.visible = false;
         if (blurSprite) blurSprite.visible = false;
         shadowSprite.visible = false;
@@ -683,13 +706,13 @@ export class DrawnPart implements StagePart {
         const blurAlpha = hasBlur ? Math.min(1, 2 * blur) : 0;
         if (look.shadow) {
           place(shadowSprite, look.shadow);
-          shadowSprite.alpha = 1;
+          shadowSprite.alpha = seen;
         } else {
           shadowSprite.visible = false;
         }
         if (sharpAlpha > 0) {
           place(symbolSprite, look.symbol);
-          symbolSprite.alpha = sharpAlpha;
+          symbolSprite.alpha = sharpAlpha * seen;
           symbolSprite.renderable =
             row === undefined || !this.#hiddenRows.has(row);
         } else {
@@ -698,7 +721,7 @@ export class DrawnPart implements StagePart {
         if (blurSprite) {
           if (hasBlur && blurAlpha > 0 && look.blur) {
             place(blurSprite, look.blur);
-            blurSprite.alpha = blurAlpha;
+            blurSprite.alpha = blurAlpha * seen;
             blurSprite.renderable =
               row === undefined || !this.#hiddenRows.has(row);
           } else {
@@ -717,10 +740,15 @@ export class DrawnPart implements StagePart {
       this.#shownByRow.set(row, readShown);
     }
     this.#symbolNodes.add(refresh);
+    if (row !== undefined) {
+      const inRow = this.#rowRefresh.get(row) ?? new Set();
+      this.#rowRefresh.set(row, inRow.add(refresh));
+    }
     const cleanupSymbol = () => {
       if (isRemoved) return;
       isRemoved = true;
       this.#symbolNodes.delete(refresh);
+      if (row !== undefined) this.#rowRefresh.get(row)?.delete(refresh);
       if (row !== undefined && this.#shownByRow.get(row) === readShown) {
         this.#shownByRow.delete(row);
       }
@@ -819,6 +847,24 @@ export class DrawnPart implements StagePart {
     };
   }
 
+  /** Puts `node` in front of everything of this part, or behind it. */
+  protected addOutside(node: Container, where: "front" | "behind") {
+    if (where === "front") this.container.addChild(node);
+    else this.container.addChildAt(node, 0);
+  }
+  /** Draws again when a look or a layout changes. Returns how to stop. */
+  protected redrawn(refresh: () => void) {
+    this.#symbolNodes.add(refresh);
+    const leave = this.onLayout(refresh);
+    return () => {
+      this.#symbolNodes.delete(refresh);
+      leave();
+    };
+  }
+  protected markChanged() {
+    this.#changed();
+  }
+
   /** Returns how to remove it. */
   #attach(node: Text | Graphics, parent: Container = this.#attached) {
     parent.addChild(node);
@@ -874,6 +920,86 @@ export class DrawnReel extends DrawnPart implements ReelPart {
     this.setBlur(frame && !frame.settled ? (frame.blur ?? 0) : 0);
   }
   readonly onRoll = this.#travel.onRoll;
+
+  readonly #rows: number;
+  #tall: (() => boolean) | undefined;
+  constructor(...args: ConstructorParameters<typeof DrawnPart>) {
+    super(...args);
+    this.#rows = args[5]?.rows ?? 1;
+  }
+  get isOpen() {
+    return this.#tall?.() ?? false;
+  }
+  attachTall(picture: StageElement, beneath?: StageElement): TallNode {
+    const made = (element: StageElement) => {
+      if (!(element instanceof DrawnElement)) {
+        throw new Error("It is not an element of this stage.");
+      }
+      return { element, sprite: new Sprite({ visible: false }) };
+    };
+    const front = made(picture);
+    const back = beneath && made(beneath);
+    this.addOutside(front.sprite, "front");
+    if (back) this.addOutside(back.sprite, "behind");
+    let state: TallState | undefined;
+    const place = (
+      { element, sprite }: ReturnType<typeof made>,
+      down: number,
+      opacity: number,
+    ) => {
+      const art = opacity > 0 ? element.art?.() : undefined;
+      sprite.visible = art !== undefined;
+      if (!art) return;
+      const reel = this.rest;
+      const { x, y, width, height } = element.rest;
+      const scale = Math.min(reel.width / width, reel.height / height);
+      const { a, b, c, d, tx, ty } = art.matrix;
+      sprite.texture = art.texture;
+      sprite.tint = art.tint;
+      sprite.alpha = opacity;
+      sprite.setFromMatrix(
+        new Matrix(
+          a * scale,
+          b * scale,
+          c * scale,
+          d * scale,
+          reel.x + reel.width / 2 + (tx - x - width / 2) * scale,
+          reel.y + reel.height / 2 + (ty - y - height / 2) * scale + down,
+        ),
+      );
+    };
+    const draw = () => {
+      if (!state) {
+        front.sprite.visible = false;
+        if (back) back.sprite.visible = false;
+        return;
+      }
+      const rolled = (state.rolled * this.rest.height) / this.#rows;
+      const below = (1 - state.rise) * this.rest.height;
+      place(front, rolled + below, state.opacity);
+      if (back) place(back, rolled, state.beneath);
+    };
+    const leave = this.redrawn(draw);
+    this.#tall = () => state !== undefined;
+    let isRemoved = false;
+    return {
+      show: (next) => {
+        if (isRemoved) throw removed("tall picture");
+        state = next;
+        draw();
+        this.markChanged();
+      },
+      remove: () => {
+        if (isRemoved) return;
+        isRemoved = true;
+        state = undefined;
+        leave();
+        front.sprite.destroy();
+        back?.sprite.destroy();
+        this.markChanged();
+      },
+    };
+  }
 }
 
 export class DrawnElement extends DrawnPart implements StageElement {
@@ -891,6 +1017,8 @@ export class DrawnElement extends DrawnPart implements StageElement {
   readonly #onLookChanged: (() => void) | undefined;
   #localMatrix: SceneMatrix = identity;
   #parentElement: DrawnElement | undefined;
+  /** Set by the scene that builds it. */
+  art: ElementArt | undefined;
 
   constructor(
     sceneId: string,
@@ -940,6 +1068,9 @@ export class DrawnElement extends DrawnPart implements StageElement {
   }
   reel(column: number) {
     return reelOf(this.#id, this.#reels, column);
+  }
+  openReels() {
+    return this.#reels.flatMap((reel, column) => (reel.isOpen ? [column] : []));
   }
   part(name: string) {
     return this.#part?.(name);

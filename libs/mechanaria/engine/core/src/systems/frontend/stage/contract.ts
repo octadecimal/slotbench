@@ -120,6 +120,8 @@ export interface StagePart {
 }
 
 export interface StageElement extends StagePart {
+  /** The reels on which a tall picture stands, from 0. Empty outside a reel area. */
+  openReels(): readonly number[];
   /** The reel area in this element's coordinates, in the current layout. */
   readonly grid: ReelGrid;
   /** Distinct reel grids across the scene's layouts (landscape and portrait), for prebuilding box stamps. */
@@ -171,6 +173,30 @@ export interface ReelPart extends StagePart {
   roll(y: number, frame?: ReelFrame): void;
   /** A frame, an ordinary pixel move, or a return to rest. */
   onRoll(listener: (frame: ReelFrame | "move" | undefined) => void): () => void;
+  /**
+   * Makes the tall picture of this reel, hidden. It is the art of `picture`, as wide as
+   * the reel or as high as its rows, with `beneath` under it and under the symbols.
+   */
+  attachTall(picture: StageElement, beneath?: StageElement): TallNode;
+  /** How much of what was attached for a row of this reel can be seen. */
+  fadeSlot(row: number, opacity: number): void;
+}
+
+/** Where the tall picture of a reel is. */
+export interface TallState {
+  /** How far up it has come: 0 is below the reel's rows, and 1 is in place. */
+  readonly rise: number;
+  readonly opacity: number;
+  /** The opacity of the picture beneath, which does not rise. */
+  readonly beneath: number;
+  /** The whole rows that the reel has rolled on since it came. */
+  readonly rolled: number;
+}
+
+export interface TallNode {
+  /** Undefined hides it. */
+  show(state: TallState | undefined): void;
+  remove(): void;
 }
 
 export interface ReelGrid {

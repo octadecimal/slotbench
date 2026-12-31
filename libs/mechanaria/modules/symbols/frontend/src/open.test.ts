@@ -1,0 +1,237 @@
+import type { Data, Json } from "mechanaria-engine-core/contract";
+import { createModel } from "mechanaria-engine-core/model";
+import {
+  clock,
+  createStandInClock,
+} from "mechanaria-engine-core/systems/clock";
+import {
+  createStandInStage,
+  stage as stageContract,
+  type TallState,
+} from "mechanaria-engine-core/systems/frontend/stage";
+import { describe, expect, it } from "vitest";
+import descriptor from "./descriptor.json" with { type: "json" };
+import { symbols } from "./index.ts";
+
+const opening = { x: 0, y: 0, width: 300, height: 300 };
+const ref = (element: string) => ({ scene: "table", element });
+const landed = [
+  ["star", "star", "star"],
+  ["lemon", "star", "bell"],
+  ["bell", "lemon", "star"],
+];
+const full = ["star", "star", "star"];
+
+function game(
+  options: {
+    readonly references?: readonly string[];
+    readonly settings?: Data;
+  } = {},
+) {
+  const time = createStandInClock();
+  const stage = createStandInStage(time.system, {
+    table: {
+      elements: {
+        reels: opening,
+        tall: { ...opening, width: 100, visible: false },
+        under: { ...opening, width: 100, visible: false },
+      },
+      reels: {
+        element: "reels",
+        opening,
+        columns: 3,
+        rows: 3,
+        symbols: ["star", "lemon", "bell"],
+      },
+    },
+  });
+  const model = createModel({
+    "shown.grid": { type: "data", start: landed },
+    lifecycle: { type: "text", start: "presenting" },
+  });
+  const named = options.references ?? ["cells", "tall", "tallUnder"];
+  const elements: Record<string, string> = {
+    cells: "reels",
+    tall: "tall",
+    tallUnder: "under",
+  };
+  const running = symbols.create({
+    settings: {
+      grid: "shown.grid",
+      tallSymbol: "star",
+      ...(options.settings as Record<string, string | number>),
+    },
+    references: Object.fromEntries(
+      named.map((name) => [name, ref(elements[name]!)]),
+    ),
+    model: model.reader,
+    word: (key) => key,
+    system: <System>(contract: { descriptor: { name: string } }) =>
+      (contract.descriptor.name === stageContract.descriptor.name
+        ? stage.system
+        : contract.descriptor.name === clock.descriptor.name
+          ? time.system
+          : undefined) as System,
+  });
+  const events: string[] = [];
+  running.listen((event) => events.push(event));
+  const area = stage.system.element(ref("reels"));
+  const reel = (column: number) => area.reel(column);
+  /** What the tall picture of a reel shows, and undefined while there is none. */
+  const tall = (column: number): TallState | undefined =>
+    stage
+      .attached(reel(column))
+      .flatMap((one) => ("tall" in one ? [one] : []))[0]?.state;
+  /** How much of the symbol in a row of a reel can be seen. */
+  const seen = (column: number, row: number) =>
+    stage.slotOpacity(reel(column), row);
+  const open = (after: Json = [full, full, full], data: Data = {}) =>
+    running.call("open", { before: landed, after, ...data });
+  /** Waits for what is settled between two pictures. */
+  const advance = async (ms: number) => {
+    time.advance(ms);
+    await Promise.resolve();
+  };
+  return {
+    time,
+    stage,
+    model,
+    running,
+    events,
+    area,
+    reel,
+    tall,
+    seen,
+    open,
+    advance,
+  };
+}
+
+const standing = { rise: 1, opacity: 1, beneath: 1, rolled: 0 };
+
+it("shows the grid of a full reel with its symbols, until it is opened", () => {
+  const { tall, seen } = game();
+  expect([tall(0), tall(1), tall(2)]).toEqual([
+    undefined,
+    undefined,
+    undefined,
+  ]);
+  expect(seen(0, 0)).toBe(1);
+});
+
+describe("an opened reel", () => {
+  it.each([
+    [
+      "one reel, already full when it landed",
+      [full, landed[1], landed[2]],
+      [0],
+    ],
+    ["the last reel", [["lemon", "bell", "lemon"], landed[1], full], [2]],
+    ["two reels", [full, landed[1], full], [0, 2]],
+    ["three reels", [full, full, full], [0, 1, 2]],
+  ] as [string, Json, number[]][])(
+    "shows the tall picture in place of its symbols: %s",
+    async (_, after, columns) => {
+      const { open, advance, tall, seen, events, area } = game();
+      const done = open(after);
+      await advance(600);
+      await done;
+      for (const column of [0, 1, 2]) {
+        const opened = columns.includes(column);
+        expect(tall(column)).toEqual(opened ? standing : undefined);
+        for (const row of [-1, 0, 1, 2, 3]) {
+          expect(seen(column, row)).toBe(opened ? 0 : 1);
+        }
+      }
+      expect(area.openReels()).toEqual(columns);
+      expect(events).toEqual(["opened"]);
+    },
+  );
+});
+
+it("opens nothing without a tall picture, and is over at once", async () => {
+  const { open, tall, seen, events } = game({ references: ["cells"] });
+  await open();
+  expect(tall(0)).toBeUndefined();
+  expect(seen(0, 0)).toBe(1);
+  expect(events).toEqual(["opened"]);
+});
+
+it("keeps the picture while the model takes the recorded grid", async () => {
+  const { open, advance, tall, model, seen } = game();
+  const done = open();
+  await advance(600);
+  await done;
+  model.write("shown.grid", [full, full, full]);
+  expect(tall(1)).toEqual(standing);
+  expect(seen(1, 1)).toBe(0);
+});
+
+it("leaves at once when a grid at rest no longer holds what it opened", async () => {
+  const { open, advance, tall, model, seen } = game();
+  const done = open();
+  await advance(600);
+  await done;
+  model.write("shown.grid", [full, ["lemon", "bell", "lemon"], full]);
+  expect(tall(1)).toBeUndefined();
+  expect(seen(1, 1)).toBe(1);
+  expect(tall(0)).toEqual(standing);
+});
+
+describe("the next spin", () => {
+  const rolled = async () => {
+    const it = game();
+    const done = it.open();
+    await it.advance(600);
+    await done;
+    it.model.write("shown.grid", [full, full, full]);
+    return it;
+  };
+
+  it("takes the picture along with the reel, also back while it pulls", async () => {
+    const { reel, tall, seen } = await rolled();
+    reel(0).roll(80, { distance: -0.2 });
+    expect(tall(0)).toEqual({ ...standing, rolled: -1 });
+    reel(0).roll(50, { distance: 1.5 });
+    expect(tall(0)).toEqual({ ...standing, rolled: 1 });
+    // The rows that left the covered places are new, and the old ones stay away.
+    expect(seen(0, -1)).toBe(1);
+    expect(seen(0, 1)).toBe(0);
+    expect(seen(0, 3)).toBe(0);
+    expect(tall(1)).toEqual(standing);
+  });
+
+  it("is rid of it once it has rolled out of the reel", async () => {
+    const { reel, tall, seen } = await rolled();
+    reel(0).roll(50, { distance: 4.5 });
+    expect(tall(0)).toBeUndefined();
+    for (const row of [-1, 0, 1, 2, 3]) expect(seen(0, row)).toBe(1);
+  });
+
+  it("is rid of it when the reel comes to rest at once", async () => {
+    const { reel, tall, seen } = await rolled();
+    reel(0).roll(20, { distance: 0.2 });
+    reel(0).roll(0, { distance: 0, settled: true });
+    expect(tall(0)).toBeUndefined();
+    expect(seen(0, 0)).toBe(1);
+  });
+
+  it("keeps it on a reel that is only put at rest where it is", async () => {
+    const { reel, tall } = await rolled();
+    reel(0).roll(0);
+    expect(tall(0)).toEqual(standing);
+  });
+});
+
+it("plays no clip on the cells of an open reel, and ends at once", async () => {
+  const { open, advance, running, stage } = game();
+  const done = open([full, landed[1]!, landed[2]!]);
+  await advance(600);
+  await done;
+  await running.call("playClip", { clip: "win", positions: [[0, 0]] });
+  expect(stage.playedClips).toEqual([]);
+});
+
+it("is described with its new trigger", () => {
+  expect(Object.keys(descriptor.triggers)).toContain("open");
+});

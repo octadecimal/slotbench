@@ -4,6 +4,7 @@ import {
   type Data,
   type Json,
 } from "mechanaria-engine-core/contract";
+import { clock } from "mechanaria-engine-core/systems/clock";
 import {
   parseReelPosition,
   stage,
@@ -12,6 +13,13 @@ import {
 } from "mechanaria-engine-core/systems/frontend/stage";
 import descriptor from "./descriptor.json" with { type: "json" };
 import { emptyShape, ink, inside, symbolShape } from "./look.ts";
+import {
+  createTallReels,
+  openData,
+  tallReels,
+  type Reel,
+  type TallReels,
+} from "./tall.ts";
 
 interface GridCellHandle {
   readonly node: SymbolNode;
@@ -20,8 +28,37 @@ interface GridCellHandle {
 
 export const symbols = defineModule(descriptor, (context, descriptor) => {
   const field = context.settings["grid"] as string;
-  const cells = context.system(stage).element(context.references["cells"]);
-  const board = cells ? symbolsOn(cells) : undefined;
+  const stageSystem = context.system(stage);
+  const cells = stageSystem.element(context.references["cells"]);
+  let tall: TallReels | undefined;
+  const board = cells ? symbolsOn(cells, () => tall) : undefined;
+  const tallSymbol = context.settings["tallSymbol"] as string;
+  const picture = stageSystem.element(context.references["tall"]);
+  const beneath = stageSystem.element(context.references["tallUnder"]);
+  if (cells && board && picture && tallSymbol) {
+    tall = createTallReels({
+      area: cells,
+      picture,
+      beneath,
+      clock: context.system(clock),
+      refade: (column) => board.refade(column),
+    });
+    for (let column = 0; column < cells.grid.columns; column += 1) {
+      const of = column;
+      cells.reel(of).onRoll((frame) => tall?.rolled(of, frame));
+    }
+  }
+  /** The reels that `open` fills with the tall picture. */
+  const opening = (data: Data) => {
+    const { before, after, ms } = openData(data);
+    const { reels, problem } = readGrid(
+      after,
+      cells?.grid.columns ?? 0,
+      cells?.grid.rows ?? 0,
+    );
+    if (problem) throw new Error(`The reels cannot open. ${problem}`);
+    return { reels: tallReels(tallSymbol, before, reels), ms };
+  };
   const moving = Array.from({ length: cells?.grid.columns ?? 0 }, () => false);
   let snapEpoch = 0;
 
@@ -38,11 +75,12 @@ export const symbols = defineModule(descriptor, (context, descriptor) => {
     if (!silent && grid === lastGrid && isResting === lastResting) return;
     lastGrid = grid;
     lastResting = isResting;
-    board?.show(grid, isResting, silent, moving);
+    const shown = board?.show(grid, isResting, silent, moving);
+    if (shown) tall?.shown(shown, moving);
   };
   draw();
   context.model.subscribe([field, "lifecycle"], () => draw());
-  return createRunning(descriptor, (announce) => ({
+  const running = createRunning(descriptor, (announce) => ({
     triggers: {
       playClip(data: Data) {
         const clipName = data["clip"] as string;
@@ -118,6 +156,8 @@ export const symbols = defineModule(descriptor, (context, descriptor) => {
             );
             continue;
           }
+          // Its tall picture stands there, and no clip is made for that.
+          if (tall?.isOpen(pos.column)) continue;
           const currentSymbol = cell.currentSymbol();
           if (moving[pos.column]) {
             endPos(
@@ -170,6 +210,14 @@ export const symbols = defineModule(descriptor, (context, descriptor) => {
         if (pending.length === 0) return { clip: clipName };
         return Promise.all(pending).then(() => ({ clip: clipName }));
       },
+      async open(data: Data) {
+        if (!tall) return {};
+        const { reels, ms } = opening(data);
+        if (reels.length) {
+          await tall.open(reels, ms, stageSystem.reducedMotion);
+        }
+        return {};
+      },
       setMoving(data: Data) {
         const raw = data["reels"];
         if (!Array.isArray(raw) || !board) return {};
@@ -191,17 +239,28 @@ export const symbols = defineModule(descriptor, (context, descriptor) => {
       moving.fill(false);
       isResting = false;
       draw(true);
+      tall?.snap();
     },
   }));
+  return {
+    ...running,
+    replay: {
+      remember: () => tall?.remember() ?? (() => {}),
+      apply(trigger: string, data: Data) {
+        if (trigger === "open") tall?.replay(opening(data).reels);
+      },
+    },
+  };
 });
 
 /** Attaches to each reel what shows its symbols, and returns how to show a grid. */
-function symbolsOn(area: StageElement) {
+function symbolsOn(area: StageElement, tall: () => TallReels | undefined) {
   const { opening, rows, cells, symbols, rest, stripPadding } = area.grid;
   const list = [...symbols];
   const listed = list.length > 0;
   const height = opening.height / rows;
   const gridCells: GridCellHandle[][] = [];
+  const fades: (() => void)[] = [];
   const strips = cells.map((own, column) => {
     const part = area.reel(column);
     // Attach from the top down so lower rows lie in front of upper ones.
@@ -269,6 +328,24 @@ function symbolsOn(area: StageElement) {
         shown = id;
       };
     });
+    // Where the strip is: whole rows below rest, and whether it is rolling.
+    let whole = 0;
+    let rolling = false;
+    // Under a tall picture, the symbols that stood there leave. What comes new with a
+    // spin is seen, and so is what lies beyond the rows that the spin starts from.
+    const fade = () => {
+      const open = tall();
+      if (!open) return;
+      for (let i = 0; i < slots.length; i += 1) {
+        const cell = i - gridOffset - whole;
+        const covered = rolling ? cell >= 0 && cell < rows : true;
+        const row = Math.min(rows - 1, Math.max(0, cell));
+        const opacity = covered ? open.oldOpacity(column, row) : undefined;
+        part.fadeSlot(i - gridOffset, opacity ?? 1);
+      }
+    };
+    fades[column] = fade;
+
     if (!listed)
       return (ids: Reel) => {
         shownGridColumn = ids;
@@ -305,6 +382,8 @@ function symbolsOn(area: StageElement) {
       }
     };
     part.onRoll((frame) => {
+      rolling = !!frame && frame !== "move" && !frame.settled;
+      whole = 0;
       if (!frame || frame === "move" || frame.settled) {
         moved = frame === "move";
         shifted = false;
@@ -314,6 +393,7 @@ function symbolsOn(area: StageElement) {
             : undefined;
         start = landing = undefined;
         atRest();
+        fade();
         return;
       }
       moved = false;
@@ -326,7 +406,7 @@ function symbolsOn(area: StageElement) {
       ) {
         landing ??= current;
       }
-      const whole = Math.floor(distance);
+      whole = Math.floor(distance);
       if (!shifted && whole > 0) {
         shifted = true;
         // Cut any lingering ease-out before slots shift to new symbols (only reachable
@@ -347,6 +427,7 @@ function symbolsOn(area: StageElement) {
         else if (cell >= 0 && cell < rows) draw(start[cell] ?? null);
         else draw(fromList(cell));
       }
+      fade();
     });
     return (ids: Reel) => {
       current = ids;
@@ -374,6 +455,9 @@ function symbolsOn(area: StageElement) {
   };
 
   return {
+    refade(column: number) {
+      fades[column]?.();
+    },
     cellAt(column: number, row: number): GridCellHandle | undefined {
       return gridCells[column]?.[row];
     },
@@ -398,12 +482,10 @@ function symbolsOn(area: StageElement) {
         if (columns.length > 0) stopReelClips(columns, true);
       }
       if (problem) throw new Error(`The symbols cannot be shown. ${problem}`);
+      return shown;
     },
   };
 }
-
-/** The symbols of a reel, from the top. A cell may have none. */
-type Reel = readonly (string | null)[];
 
 interface ReadGrid {
   /** Empty when there is a problem, so that nothing is shown by half. */

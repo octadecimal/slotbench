@@ -908,6 +908,20 @@ export function buildScene(
         changed();
       },
     );
+    // An element has its own art, or a child of the kind `artwork` holds it.
+    const artwork = children.find((child) => child.kind === "artwork")?.id;
+    part.art = () => {
+      const from = look[current!].has(id) ? id : artwork;
+      const picture = from === undefined ? undefined : look[current!].get(from);
+      if (!picture) return undefined;
+      const { nodes } = currentSceneLayout();
+      const within = relative(nodes.get(id)!.world, nodes.get(from!)!.world);
+      return {
+        texture: picture.texture,
+        tint: shadedHex(from!, picture.tint),
+        matrix: pixiMatrix(within).append(picture.matrix),
+      };
+    };
     if (liftLayer) container.addChild(liftLayer);
     elements.set(id, part);
     if (kind === "reels") reelsElement = part;

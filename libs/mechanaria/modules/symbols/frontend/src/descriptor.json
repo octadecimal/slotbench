@@ -9,6 +9,12 @@
       "title": "Shows",
       "of": "data",
       "default": "shown.grid"
+    },
+    "tallSymbol": {
+      "type": "text",
+      "title": "Symbol with a tall picture",
+      "about": "Every reel that an opening fills with it shows the tall picture.",
+      "default": ""
     }
   },
   "triggers": {
@@ -44,43 +50,98 @@
         }
       },
       "finishes": "movingSet"
+    },
+    "open": {
+      "about": "Opens the reels that the grid after fills with the symbol that has a tall picture.",
+      "with": {
+        "before": {
+          "type": "data",
+          "about": "The grid as it landed."
+        },
+        "after": {
+          "type": "data",
+          "about": "The grid after the opening."
+        },
+        "ms": {
+          "type": "number",
+          "optional": true,
+          "about": "How long the picture takes to rise. Defaults to 500."
+        }
+      },
+      "finishes": "opened"
     }
   },
   "events": {
     "clipStarted": {
       "with": {
-        "clip": { "type": "text" },
-        "subject": { "type": "data" },
-        "position": { "type": "data" },
-        "play": { "type": "number" }
+        "clip": {
+          "type": "text"
+        },
+        "subject": {
+          "type": "data"
+        },
+        "position": {
+          "type": "data"
+        },
+        "play": {
+          "type": "number"
+        }
       }
     },
     "clipMarker": {
       "with": {
-        "clip": { "type": "text" },
-        "subject": { "type": "data" },
-        "position": { "type": "data" },
-        "play": { "type": "number" },
-        "marker": { "type": "text" },
-        "at": { "type": "number" }
+        "clip": {
+          "type": "text"
+        },
+        "subject": {
+          "type": "data"
+        },
+        "position": {
+          "type": "data"
+        },
+        "play": {
+          "type": "number"
+        },
+        "marker": {
+          "type": "text"
+        },
+        "at": {
+          "type": "number"
+        }
       }
     },
     "clipEnded": {
       "with": {
-        "clip": { "type": "text" },
-        "subject": { "type": "data" },
-        "position": { "type": "data" },
-        "play": { "type": "number" },
-        "reason": { "type": "text" },
-        "problem": { "type": "text", "optional": true }
+        "clip": {
+          "type": "text"
+        },
+        "subject": {
+          "type": "data"
+        },
+        "position": {
+          "type": "data"
+        },
+        "play": {
+          "type": "number"
+        },
+        "reason": {
+          "type": "text"
+        },
+        "problem": {
+          "type": "text",
+          "optional": true
+        }
       }
     },
     "clipsEnded": {
       "with": {
-        "clip": { "type": "text" }
+        "clip": {
+          "type": "text"
+        }
       }
     },
-    "movingSet": {}
+    "movingSet": {},
+    "opened": {}
   },
   "references": {
     "root": {
@@ -91,6 +152,18 @@
       "kind": "element",
       "title": "Cells",
       "part": "cells"
+    },
+    "tall": {
+      "kind": "element",
+      "title": "Tall picture",
+      "part": "tall",
+      "optional": true
+    },
+    "tallUnder": {
+      "kind": "element",
+      "title": "Picture beneath the tall one",
+      "part": "tallUnder",
+      "optional": true
     }
   },
   "fields": {
