@@ -89,6 +89,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
   const style = (settings["style"] as WinStyle | undefined) ?? "boxes";
   const kind = (settings["kind"] as BoxKind | undefined) ?? "gilded";
   const color = (settings["color"] as string | undefined) ?? defaultBoxColor;
+  const quiet = (settings["quiet"] as "box" | "amount" | undefined) ?? "box";
 
   const timer = context.system(clock);
   const sound = context.system(audio).sound(references["sound"]);
@@ -333,6 +334,13 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     const parsed = parseMultiple(model.read("settled.winMultiple"));
     return parsed !== undefined && parsed.numerator <= 0n;
   };
+
+  /**
+   * A round that pays nothing marks no cell, and with `amount` none that pays at most its bet.
+   * Such a round is played as a loss is, so nothing has to be waited for or taken away.
+   */
+  const marksNothing = () =>
+    isZeroMultiple() || (quiet === "amount" && !celebrates());
 
   const effectiveStyle = (): WinStyle =>
     style === "symbols" && celebrates() ? "symbols" : "boxes";
@@ -1055,7 +1063,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
           held = false;
           leaveLayout?.();
           leaveLayout = undefined;
-          if (isZeroMultiple()) {
+          if (marksNothing()) {
             clearNow();
             return;
           }
@@ -1114,7 +1122,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
           stopLeaving();
           marking?.end();
           replayed = false;
-          if (isZeroMultiple()) {
+          if (marksNothing()) {
             clearNow();
             return;
           }
@@ -1193,7 +1201,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
       apply(trigger, data) {
         replayed = true;
         sheetOpening = undefined;
-        if (trigger === "clear" || isZeroMultiple()) {
+        if (trigger === "clear" || marksNothing()) {
           pausedAt = undefined;
           kept = [];
           held = false;

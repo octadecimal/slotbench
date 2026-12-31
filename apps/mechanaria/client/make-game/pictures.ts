@@ -91,6 +91,12 @@ const layoutSchema = z.strictObject({
 
 const winsSchema = z.strictObject({
   style: z.enum(["boxes", "symbols"]).optional(),
+  quiet: z
+    .enum(["box", "amount"], {
+      error: ({ input }) =>
+        `Unknown wins.quiet ${JSON.stringify(input)}. Choose "box" or "amount".`,
+    })
+    .optional(),
   strength: z.number().min(0).max(1).optional(),
   mediumLimit: z.number().positive().optional(),
   bigLimit: z.number().positive().optional(),
