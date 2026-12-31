@@ -439,3 +439,112 @@ describe("symbol pictures in rule 54", () => {
     ]);
   });
 });
+
+describe("moveTo checks at game load", () => {
+  const pocket = scenes["pocket-table"]!;
+  const withMoveTo = (
+    element: { readonly scene: string; readonly element: string },
+    target: unknown,
+    overrideScene = pocket,
+    targetExpr?: { readonly from: string },
+  ) =>
+    gameCheck({
+      game: {
+        ...demo,
+        frontend: {
+          ...demo.frontend,
+          orchestrations: {
+            ...demo.frontend.orchestrations,
+            travel: {
+              title: "Travel",
+              phase: "main" as const,
+              on: { round: "grid-revealed" as const },
+              do: [
+                {
+                  block: "call" as const,
+                  target: "stage",
+                  trigger: "moveTo",
+                  wait: true,
+                  with: {
+                    element: { value: element },
+                    target: targetExpr ?? { value: target as never },
+                  },
+                },
+              ],
+            },
+          },
+        },
+      },
+      side: "frontend",
+      world,
+      math,
+      scenes: { ...scenes, "pocket-table": overrideScene },
+    }).errors;
+
+  it("refuses an unknown moving element or unknown target element by name, even with a variable target", () => {
+    const missingMoving = withMoveTo(
+      { scene: "pocket-table", element: "ghost" },
+      { column: 0, row: 0 },
+    );
+    expect(missingMoving.map((e) => e.message).join()).toContain("ghost");
+
+    const missingMovingVarTarget = withMoveTo(
+      { scene: "pocket-table", element: "ghost" },
+      undefined,
+      pocket,
+      { from: "event.payload" },
+    );
+    expect(missingMovingVarTarget.map((e) => e.message).join()).toContain(
+      "ghost",
+    );
+
+    const missingTarget = withMoveTo(
+      { scene: "pocket-table", element: "table" },
+      { element: "drum" },
+    );
+    expect(missingTarget.map((e) => e.message).join()).toContain("drum");
+  });
+
+  it("refuses a cell outside the reels by coordinates", () => {
+    const out = withMoveTo(
+      { scene: "pocket-table", element: "table" },
+      { column: 5, row: 0 },
+    );
+    expect(out.map((e) => e.message).join()).toContain("5");
+  });
+
+  it("refuses a target that only landscape has and portrait lacks, by name", () => {
+    const landscapeOnly = "spin-button";
+    expect(pocket.elements.some((el) => el.id === landscapeOnly)).toBe(true);
+    const oneLayout = withMoveTo(
+      { scene: "pocket-table", element: "table" },
+      { element: landscapeOnly },
+      {
+        ...pocket,
+        portrait: {
+          elements: pocket.elements.filter((el) => el.id !== landscapeOnly),
+        },
+      },
+    );
+    expect(oneLayout.map((e) => e.message).join()).toContain(landscapeOnly);
+    expect(oneLayout.map((e) => e.message).join()).toContain("portrait");
+  });
+
+  it("refuses an element that would travel to itself, by name", () => {
+    const self = withMoveTo(
+      { scene: "pocket-table", element: "table" },
+      { element: "table" },
+    );
+    expect(self.map((e) => e.message).join()).toContain("table");
+  });
+
+  it("refuses a target element that names another scene", () => {
+    const crossScene = withMoveTo(
+      { scene: "pocket-table", element: "table" },
+      { scene: "other-scene", element: "spin-button" },
+    );
+    const messages = crossScene.map((e) => e.message).join();
+    expect(messages).toContain("spin-button");
+    expect(messages).toContain("pocket-table");
+  });
+});

@@ -19,6 +19,7 @@ import type { MathFacts } from "../math/index.ts";
 import {
   matchingElementClips,
   matchingSceneClips,
+  parseMoveToTarget,
   type ClipFact,
 } from "../systems/frontend/stage/index.ts";
 import { answersByKind } from "./answers-by-kind.ts";
@@ -32,6 +33,7 @@ export interface CheckedScene extends SceneTree {
   readonly looks?: { has(id: string): boolean } | readonly string[];
   readonly clips?: readonly ClipFact[];
   readonly warnings?: readonly { readonly message: string }[];
+  readonly portrait?: SceneTree;
 }
 
 /** What one side of a game is checked with. Nothing here runs. */
@@ -96,6 +98,7 @@ function collectErrors(
       ...once([
         ...symbolProblems(blocks, math.symbols),
         ...lookProblems(blocks, scenes),
+        ...moveToProblems(blocks, scenes),
       ]),
     ],
   };
@@ -306,6 +309,65 @@ function lookProblems(
         message: `The scene "${scene.value}" has no look "${look.value}".`,
       },
     ];
+  });
+}
+
+function moveToProblems(
+  blocks: readonly FoundBlock[],
+  scenes: Readonly<Record<string, CheckedScene>>,
+): Problem[] {
+  return blocks.flatMap(({ block, at }): Problem[] => {
+    if (
+      block.block !== "call" ||
+      block.target !== "stage" ||
+      block.trigger !== "moveTo"
+    ) {
+      return [];
+    }
+    const { element, target } = block.with;
+    const elVal = element && "value" in element ? element.value : undefined;
+    if (typeof elVal !== "object" || elVal === null || Array.isArray(elVal)) {
+      return [];
+    }
+    const { scene, element: id } = elVal as {
+      scene?: unknown;
+      element?: unknown;
+    };
+    if (typeof scene !== "string" || typeof id !== "string") return [];
+    const found = own(scenes, scene);
+    const out: Problem[] = [];
+    const add = (path: string, message: string) => {
+      out.push({ rule: 18, at: `${at}/with/${path}/value`, message });
+    };
+    const checkElement = (name: string, path: string) => {
+      if (!found) return;
+      if (!elementWith(name, found.elements)) {
+        add(path, `Scene "${scene}" has no element "${name}".`);
+      } else if (
+        found.portrait &&
+        !elementWith(name, found.portrait.elements)
+      ) {
+        add(path, `Scene "${scene}" portrait layout has no element "${name}".`);
+      }
+    };
+    checkElement(id, "element");
+    if (!target || !("value" in target)) return out;
+    const parsed = parseMoveToTarget(target.value, scene, id);
+    if (!parsed.ok) {
+      add("target", parsed.problem);
+    } else if ("element" in parsed.target) {
+      checkElement(parsed.target.element, "target");
+    } else if (
+      found &&
+      (parsed.target.column >= found.grid.columns ||
+        parsed.target.row >= found.grid.rows)
+    ) {
+      add(
+        "target",
+        `Cell (${parsed.target.column}, ${parsed.target.row}) is outside the reels of "${scene}".`,
+      );
+    }
+    return out;
   });
 }
 

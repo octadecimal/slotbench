@@ -23,6 +23,8 @@ export interface Clock {
   after(ms: number, run: () => void): () => void;
   /** Runs before each picture is drawn, until the returned function is called. */
   eachFrame(run: (now: number) => void): () => void;
+  /** Runs once per frame after all `eachFrame` listeners and before drawing. */
+  afterEachFrame?(run: (now: number) => void): () => void;
   /**
    * When a frame of the clock is running (between `eachFrame` listeners and the end-of-frame
    * paint slot), queues `run` to execute once in the same frame after all microtasks drain,
@@ -65,23 +67,31 @@ const frame = 16;
 export function createStandInClock(start = 0): StandInClock {
   let now = start;
   let made = 0;
-  const waits = new Set<{ due: number; order: number; run: () => void }>();
+  const waits = new Set<{
+    due: number;
+    phase: number;
+    order: number;
+    run: () => void;
+  }>();
 
-  const after = (ms: number, run: () => void) => {
-    const wait = { due: now + Math.max(0, ms), order: made++, run };
+  const schedule = (ms: number, phase: number, run: () => void) => {
+    const wait = { due: now + Math.max(0, ms), phase, order: made++, run };
     waits.add(wait);
     return () => void waits.delete(wait);
+  };
+  const after = (ms: number, run: () => void) => schedule(ms, 0, run);
+  const loopFrame = (phase: number, run: (now: number) => void) => {
+    let cancel = schedule(frame, phase, function next() {
+      cancel = schedule(frame, phase, next);
+      run(now);
+    });
+    return () => cancel();
   };
   const system: Clock = {
     now: () => now,
     after,
-    eachFrame(run) {
-      let cancel = after(frame, function next() {
-        cancel = after(frame, next);
-        run(now);
-      });
-      return () => cancel();
-    },
+    eachFrame: (run) => loopFrame(0, run),
+    afterEachFrame: (run) => loopFrame(1, run),
   };
 
   return {
@@ -96,7 +106,9 @@ export function createStandInClock(start = 0): StandInClock {
       for (;;) {
         const [next] = [...waits]
           .filter(({ due }) => due <= end)
-          .sort((a, b) => a.due - b.due || a.order - b.order);
+          .sort(
+            (a, b) => a.due - b.due || a.phase - b.phase || a.order - b.order,
+          );
         if (!next) break;
         waits.delete(next);
         now = Math.max(now, next.due);
