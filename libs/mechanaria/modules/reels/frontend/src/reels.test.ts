@@ -28,18 +28,28 @@ const bank = {
 } as const;
 
 function play(
-  settings: Partial<Record<"speed" | "stagger" | "bounce", number>> = {},
+  settings: Record<string, number | string> = {},
   references: Record<string, ReferenceTarget> = {
     cells: area,
     spinLoop: { sound: "reel-spin" },
     stopSound: { sound: "reel-stop" },
+  },
+  options?: {
+    readonly grid?: readonly (readonly string[])[];
+    readonly symbols?: readonly string[];
   },
 ) {
   const clock = createStandInClock();
   const stage = createStandInStage(clock.system, {
     table: {
       elements: { reels: opening },
-      reels: { element: "reels", opening, columns: 3, rows: 3 },
+      reels: {
+        element: "reels",
+        opening,
+        columns: 3,
+        rows: 3,
+        ...(options?.symbols && { symbols: options.symbols }),
+      },
     },
   });
   const audio = createStandInAudio(clock.system, bank);
@@ -50,11 +60,30 @@ function play(
     after: (ms, run) => clock.system.after(ms, run),
     eachFrame: (run) => clock.system.eachFrame((now) => run(now + unseen)),
   };
+  let gridState = options?.grid;
   const running = reels.create({
-    settings: { speed: 28, stagger: 120, bounce: 0.12, ...settings },
+    settings: {
+      speed: 28,
+      stagger: 120,
+      bounce: 0.12,
+      pullDistance: 0,
+      pullMs: 0,
+      startStagger: 0,
+      minSpinMs: 0,
+      springMs: 180,
+      blurSpeed: 0,
+      tensionSymbol: "",
+      tensionCount: 0,
+      tensionFirstMs: 800,
+      tensionNextMs: 1200,
+      tensionDarken: 0.42,
+      grid: "shown.grid",
+      ...settings,
+    },
     references,
     model: {
       read: () => {
+        if (gridState) return gridState;
         throw new Error("It has nothing to read.");
       },
       subscribe: () => () => {},
@@ -80,16 +109,26 @@ function play(
     });
   const isAtRest = () => places().every((place) => place === 0);
   const heard: string[] = [];
+  const allEvents: string[] = [];
   const movingEvents: boolean[][] = [];
   running.listen((event, data) => {
+    const reel = data["reel"];
+    const label = typeof reel === "number" ? `${event} ${reel}` : event;
+    allEvents.push(label);
     if (event === "movingChanged") {
       const reels = data["reels"] as boolean[];
       movingEvents.push(reels);
       expect(running.read("movingReels")).toEqual(reels);
       return;
     }
-    const { reel } = data;
-    heard.push(typeof reel === "number" ? `${event} ${reel}` : event);
+    if (
+      event === "reelLanded" ||
+      event === "tensionStarted" ||
+      event === "tensionEnded"
+    ) {
+      return;
+    }
+    heard.push(label);
     // What it says of itself is true at every event.
     expect([event, running.read("isSpinning")]).toEqual([event, !isAtRest()]);
   });
@@ -113,8 +152,10 @@ function play(
   };
   return {
     clock,
+    stage,
     running,
     heard,
+    allEvents,
     movingEvents,
     playing: audio.playing,
     started: audio.started,
@@ -123,6 +164,9 @@ function play(
     advance,
     settle,
     call,
+    setGrid: (next: readonly (readonly string[])[]) => {
+      gridState = next;
+    },
     hide: (ms: number) => void (unseen += ms),
   };
 }
@@ -436,7 +480,7 @@ describe("the sounds", () => {
   it.each([120, 0])(
     "last from the start of a spin until the last reel is at rest, with a stagger of %i",
     async (stagger) => {
-      const { call, heard, playing, started, advance, isAtRest } = play({
+      const { call, allEvents, playing, started, advance, isAtRest } = play({
         stagger,
       });
       call("spin");
@@ -447,7 +491,9 @@ describe("the sounds", () => {
       await advance(long, () => {
         expect(playing().includes(spin)).toBe(!isAtRest());
         // One for each reel that has landed so far.
-        const landed = heard.filter((event) => event.startsWith("reelStopped"));
+        const landed = allEvents.filter((event) =>
+          event.startsWith("reelLanded"),
+        );
         expect(started()).toEqual([spin, ...landed.map(() => stop)]);
       });
       expect(started()).toEqual([spin, stop, stop, stop]);
@@ -458,12 +504,12 @@ describe("the sounds", () => {
   it.each(["a snap", "stopAtOnce"])(
     "end with %s, also that of a reel that has just landed",
     async (how) => {
-      const { call, running, heard, playing, started, advance } = play();
+      const { call, running, allEvents, playing, started, advance } = play();
       call("spin");
       await advance(500);
       call("stop");
-      await advance(350);
-      expect(heard).toEqual(["spinning", "reelStopped 0"]);
+      await advance(150);
+      expect(allEvents).toEqual(["movingChanged", "spinning", "reelLanded 0"]);
       expect(playing()).toEqual([spin, stop]);
       if (how === "a snap") running.snap();
       else call("stopAtOnce");
@@ -653,5 +699,105 @@ describe("per-reel moving state", () => {
     await settle();
     expect(running.read("movingReels")).toEqual([false, false, false]);
     expect(running.read("isSpinning")).toBe(false);
+  });
+});
+
+describe("weighted reels and tension", () => {
+  const weightedDefaults = {
+    speed: 28,
+    stagger: 280,
+    bounce: 0.12,
+    pullDistance: 0.14,
+    pullMs: 150,
+    startStagger: 80,
+    minSpinMs: 1200,
+    springMs: 320,
+    blurSpeed: 14,
+  };
+
+  it("announces reelLanded (with stopSound) before reelStopped (320 ms later)", async () => {
+    const { call, allEvents, started, advance } = play(weightedDefaults);
+    call("spin");
+    await advance(600);
+    call("stop");
+    const times = new Map<string, number>();
+    let elapsed = 600;
+    await advance(3000, () => {
+      elapsed += 16;
+      for (const e of allEvents) {
+        if (!times.has(e)) times.set(e, elapsed);
+      }
+    });
+
+    // Reel 0 lands at ~1200 ms, rests 320 ms later at ~1520 ms.
+    const land0 = times.get("reelLanded 0")!;
+    const stop0 = times.get("reelStopped 0")!;
+    expect(Math.abs(land0 - 1200)).toBeLessThanOrEqual(16);
+    expect(Math.abs(stop0 - land0 - 320)).toBeLessThanOrEqual(16);
+    expect(times.get("reelLanded 1")! - land0).toBeCloseTo(280, -2);
+    expect(started().filter((s) => s === "reel-stop")).toHaveLength(3);
+  });
+
+  it("starts tension only from landed reels, and ends at once when the third symbol lands", async () => {
+    const gridA = [
+      ["top", "a", "b"],
+      ["top", "a", "b"],
+      ["a", "b", "c"],
+    ];
+    const gridB = [
+      ["top", "a", "b"],
+      ["top", "a", "b"],
+      ["top", "b", "c"],
+    ];
+    const settings = {
+      ...weightedDefaults,
+      tensionSymbol: "top",
+      tensionCount: 3,
+      tensionFirstMs: 800,
+      tensionNextMs: 1200,
+    };
+
+    const runA = play(settings, undefined, {
+      grid: gridA,
+      symbols: ["top", "a", "b", "c"],
+    });
+    const runB = play(settings, undefined, {
+      grid: gridB,
+      symbols: ["top", "a", "b", "c"],
+    });
+    runA.call("spin");
+    runB.call("spin");
+    await runA.advance(600);
+    await runB.advance(600);
+    runA.call("stop");
+    runB.call("stop");
+
+    // Up to reel 1 landing (just before reel 2 lands), both rounds behave identically.
+    await runA.advance(1400);
+    await runB.advance(1400);
+    expect(runA.allEvents).toEqual(runB.allEvents);
+    expect(runA.allEvents).toContain("tensionStarted");
+    expect(runA.allEvents).not.toContain("tensionEnded");
+
+    // Finish both rounds: runA ends tension when reel 2 stops (no 3rd top), runB when reel 2 lands (3rd top).
+    await runA.advance(3000);
+    await runB.advance(3000);
+    expect(runA.allEvents).toContain("tensionEnded");
+    expect(runB.allEvents).toContain("tensionEnded");
+  });
+
+  it("removes pull and spring when reducedMotion is enabled", async () => {
+    const { stage, call, places, allEvents, advance } = play(weightedDefaults);
+    stage.setReducedMotion(true);
+    call("spin");
+    await advance(140);
+    // No pull-back: reel 0 has moved >= 0 (never negative).
+    expect(places()[0]).toBeGreaterThanOrEqual(0);
+    call("stop");
+    await advance(3000);
+    const land0Idx = allEvents.indexOf("reelLanded 0");
+    const stop0Idx = allEvents.indexOf("reelStopped 0");
+    expect(land0Idx).toBeGreaterThan(-1);
+    expect(stop0Idx).toBe(land0Idx + 2); // reelLanded -> movingChanged -> reelStopped on same frame
   });
 });

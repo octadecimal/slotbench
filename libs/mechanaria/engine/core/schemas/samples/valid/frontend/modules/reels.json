@@ -15,7 +15,7 @@
     "stagger": {
       "type": "number",
       "title": "Time between stops",
-      "default": 120,
+      "default": 280,
       "unit": "ms",
       "min": 0,
       "about": "0 stops all reels together.",
@@ -26,6 +26,89 @@
       "title": "Stop bounce",
       "default": 0.12,
       "unit": "cells",
+      "min": 0,
+      "max": 1
+    },
+    "pullDistance": {
+      "type": "number",
+      "title": "Pull back",
+      "default": 0.14,
+      "unit": "cells",
+      "min": 0,
+      "max": 1
+    },
+    "pullMs": {
+      "type": "number",
+      "title": "Pull back time",
+      "default": 150,
+      "unit": "ms",
+      "min": 0,
+      "max": 1000
+    },
+    "startStagger": {
+      "type": "number",
+      "title": "Time between starts",
+      "default": 80,
+      "unit": "ms",
+      "min": 0,
+      "max": 1000
+    },
+    "minSpinMs": {
+      "type": "number",
+      "title": "Shortest spin time",
+      "default": 1200,
+      "unit": "ms",
+      "min": 0,
+      "max": 10000
+    },
+    "springMs": {
+      "type": "number",
+      "title": "Spring time",
+      "default": 320,
+      "unit": "ms",
+      "min": 0,
+      "max": 2000
+    },
+    "blurSpeed": {
+      "type": "number",
+      "title": "Full blur speed",
+      "default": 14,
+      "unit": "cells/s",
+      "min": 0,
+      "max": 100
+    },
+    "tensionSymbol": {
+      "type": "text",
+      "title": "Tension symbol",
+      "default": ""
+    },
+    "tensionCount": {
+      "type": "number",
+      "title": "Tension count",
+      "default": 0,
+      "min": 0,
+      "max": 20
+    },
+    "tensionFirstMs": {
+      "type": "number",
+      "title": "Tension first extra time",
+      "default": 800,
+      "unit": "ms",
+      "min": 0,
+      "max": 5000
+    },
+    "tensionNextMs": {
+      "type": "number",
+      "title": "Tension next extra time",
+      "default": 1200,
+      "unit": "ms",
+      "min": 0,
+      "max": 5000
+    },
+    "tensionDarken": {
+      "type": "number",
+      "title": "Tension darkening",
+      "default": 0.42,
       "min": 0,
       "max": 1
     }
@@ -47,6 +130,18 @@
   "events": {
     "spinning": {
       "about": "Every reel is at full speed."
+    },
+    "reelLanded": {
+      "about": "One reel reached its place for the first time. The first is 0.",
+      "with": {
+        "reel": {
+          "type": "number"
+        },
+        "positions": {
+          "type": "data",
+          "about": "The cells of this reel, from top to bottom."
+        }
+      }
     },
     "reelStopped": {
       "about": "One reel is at rest. The first is 0.",
@@ -71,6 +166,12 @@
           "about": "A boolean for each reel, true while it moves."
         }
       }
+    },
+    "tensionStarted": {
+      "about": "Enough special symbols have landed that remaining reels slow down."
+    },
+    "tensionEnded": {
+      "about": "Tension ended when the target symbol landed or all reels stopped."
     }
   },
   "reads": {

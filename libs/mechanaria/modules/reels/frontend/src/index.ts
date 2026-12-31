@@ -7,40 +7,77 @@ import {
   type StageElement,
 } from "mechanaria-engine-core/systems/frontend/stage";
 import descriptor from "./descriptor.json" with { type: "json" };
-import { speedUpMs, spinning, stopping, type Strip } from "./motion.ts";
+import {
+  landingAt,
+  speedUpMs,
+  spinning,
+  spinVelocity,
+  stopping,
+  type SpinMotion,
+  type Strip,
+} from "./motion.ts";
+
+interface ReelLanding {
+  readonly since: number;
+  readonly from: number;
+  readonly fromDistance: number;
+  readonly landsAt: number;
+  readonly landsIn: number;
+  readonly startVelocity?: number;
+  landed: boolean;
+}
 
 /** One spin, from its start until every reel is at rest. */
 interface Spin {
   readonly since: number;
-  /** Whether a frame has shown full speed. */
+  readonly motion: SpinMotion;
+  readonly bounce: number;
+  /** Whether a frame has shown full speed on every reel. */
   isFull: boolean;
   /** The `spin` triggers that wait for full speed. */
   readonly spins: (() => void)[];
   /** The `stop` triggers that wait for the end. It stops when there is one. */
   readonly stops: (() => void)[];
-  /** Where the reels were when they began to stop, and when that was. */
-  landing?: {
-    readonly from: number;
-    readonly distance: number;
-    readonly since: number;
-  };
+  /** Per-reel landing plans once stopping begins. */
+  landing?: ReelLanding[];
+  tensionHits: number;
+  tensionActive: boolean;
+  tensionFinished: boolean;
   readonly callOffFrames: () => void;
 }
 
 export const reels = defineModule(descriptor, (context, descriptor) => {
   const clock = context.system(clockSystem);
-  const cells = context.system(stage).element(context.references["cells"]);
+  const stageSystem = context.system(stage);
+  const cells = stageSystem.element(context.references["cells"]);
   const parts = cells ? reelsOf(cells) : [];
   const audio = context.system(audioSystem);
   const spinLoop = audio.sound(context.references["spinLoop"]);
   const stopSound = audio.sound(context.references["stopSound"]);
-  const setting = (name: string) => context.settings[name] as number;
+  const numberSetting = (name: string, fallback: number) => {
+    const value = context.settings[name];
+    return typeof value === "number" ? value : fallback;
+  };
+  const textSetting = (name: string, fallback: string) => {
+    const value = context.settings[name];
+    return typeof value === "string" ? value : fallback;
+  };
   const strip: Strip = {
     length: cells?.grid.rows ?? 1,
-    speed: setting("speed") / 1000,
+    speed: numberSetting("speed", 28) / 1000,
   };
-  const stagger = setting("stagger");
-  const bounce = setting("bounce");
+  const stagger = numberSetting("stagger", 280);
+  const configuredBounce = numberSetting("bounce", 0.12);
+  const configuredPullDistance = numberSetting("pullDistance", 0.14);
+  const pullMs = numberSetting("pullMs", 150);
+  const startStagger = numberSetting("startStagger", 80);
+  const minSpinMs = numberSetting("minSpinMs", 1200);
+  const springMs = numberSetting("springMs", 320);
+  const tensionSymbol = textSetting("tensionSymbol", "");
+  const tensionCount = numberSetting("tensionCount", 0);
+  const tensionFirstMs = numberSetting("tensionFirstMs", 800);
+  const tensionNextMs = numberSetting("tensionNextMs", 1200);
+  const gridField = "shown.grid";
   const listed = (cells?.grid.symbols.size ?? 0) > 0;
   const travel = { ...strip, length: Infinity };
   const padding = cells?.grid.stripPadding;
@@ -60,6 +97,86 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
       publishMoving();
     };
 
+    const countSymbolOnReel = (reel: number, targetSymbol: string): number => {
+      if (!targetSymbol) return 0;
+      const grid = context.model.read(gridField);
+      if (!Array.isArray(grid)) return 0;
+      const column = grid[reel] as unknown;
+      if (!Array.isArray(column)) return 0;
+      let count = 0;
+      for (const cell of column) {
+        if (cell === targetSymbol) count += 1;
+      }
+      return count;
+    };
+
+    const reanchorRemaining = (
+      mine: Spin,
+      afterReel: number,
+      now: number,
+      targetLandTimes: (reel: number) => number,
+      decelerate: boolean,
+    ) => {
+      const landing = mine.landing;
+      if (!landing) return;
+      for (let j = afterReel + 1; j < parts.length; j += 1) {
+        const oldPlan = landing[j];
+        if (!oldPlan || oldPlan.landed) continue;
+        const elapsed = now - oldPlan.since;
+        let curDist: number;
+        let curVel = strip.speed;
+        if (listed) {
+          const state = landingAt(
+            {
+              fromDistance: oldPlan.fromDistance,
+              landsAt: oldPlan.landsAt,
+              landsIn: oldPlan.landsIn,
+              ...(oldPlan.startVelocity !== undefined && {
+                startVelocity: oldPlan.startVelocity,
+              }),
+              bounce: mine.bounce,
+              bounceMs: springMs,
+            },
+            elapsed,
+          );
+          curDist = state.distance ?? oldPlan.landsAt;
+          curVel = Math.max(0.001, state.velocity);
+        } else {
+          curDist =
+            stopping(
+              strip,
+              {
+                from: oldPlan.from,
+                landsIn: oldPlan.landsIn,
+                bounce: mine.bounce,
+                bounceMs: springMs,
+              },
+              elapsed,
+            ) ?? 0;
+        }
+        const newLandsIn = Math.max(
+          strip.length / strip.speed,
+          targetLandTimes(j) - now,
+        );
+        const endVel = decelerate ? 0.25 * strip.speed : curVel;
+        const newLandsAt = listed
+          ? Math.max(
+              Math.ceil(curDist + strip.length + overhang),
+              Math.round(curDist + 0.5 * (curVel + endVel) * newLandsIn),
+            )
+          : 0;
+        landing[j] = {
+          since: now,
+          from: ((curDist % strip.length) + strip.length) % strip.length,
+          fromDistance: curDist,
+          landsAt: newLandsAt,
+          landsIn: newLandsIn,
+          ...(decelerate && { startVelocity: curVel }),
+          landed: false,
+        };
+      }
+    };
+
     /** Asks for no more frames. Returns the spin that was going on. */
     const end = () => {
       const ended = spin;
@@ -75,48 +192,152 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
     const onFrame = (now: number) => {
       const mine = spin;
       if (!mine) return;
-      const { since, landing } = mine;
+      const { since, landing, motion, bounce } = mine;
       if (!landing) {
         const ms = now - since;
-        const from = spinning(strip, ms);
-        const distance = listed ? spinning(travel, ms) : from;
-        const frame = listed ? { distance } : undefined;
-        for (const part of parts) part.place(from, frame);
-        if (ms < speedUpMs) return;
+        for (const [reel, part] of parts.entries()) {
+          const from = spinning(strip, ms, motion, reel);
+          const distance = listed ? spinning(travel, ms, motion, reel) : from;
+          const frame = listed ? { distance } : undefined;
+          part.place(from, frame);
+        }
+        const lastPullMs =
+          (motion.pullDistance ?? 0) > 0 ? (motion.pullMs ?? 0) : 0;
+        const allFullMs =
+          Math.max(0, parts.length - 1) * (motion.startStagger ?? 0) +
+          lastPullMs +
+          speedUpMs;
+        if (ms < allFullMs) return;
         mine.isFull = true;
         settle(mine.spins);
-        if (mine.stops.length > 0)
-          mine.landing = { from, distance, since: now };
+        if (mine.stops.length > 0) {
+          mine.landing = parts.map((_, reel) => {
+            const from = spinning(strip, ms, motion, reel);
+            const fromDistance = listed
+              ? spinning(travel, ms, motion, reel)
+              : from;
+            const targetLandAt = Math.max(
+              now + strip.length / strip.speed + reel * stagger,
+              since + minSpinMs + reel * stagger,
+            );
+            const landsIn = targetLandAt - now;
+            const landsAt = listed
+              ? Math.max(
+                  Math.ceil(fromDistance + strip.length + overhang),
+                  Math.round(fromDistance + strip.speed * landsIn),
+                )
+              : 0;
+            const startVelocity = spinVelocity(strip.speed, ms, motion, reel);
+            return {
+              since: now,
+              from,
+              fromDistance,
+              landsAt,
+              landsIn,
+              ...(startVelocity < strip.speed - 1e-6 && { startVelocity }),
+              landed: false,
+            };
+          });
+        }
         return;
       }
+
       for (const [reel, part] of parts.entries()) {
         if (part.isAtRest()) continue;
-        const landsIn = strip.length / strip.speed + reel * stagger;
-        const { from, distance } = landing;
-        const ms = now - landing.since;
-        const offset = stopping(strip, { from, landsIn, bounce }, ms);
+        const plan = landing[reel];
+        if (!plan) continue;
+        const ms = now - plan.since;
         if (listed) {
-          // Leave enough room for the whole result to enter from above the mask.
-          const landsAt = Math.max(
-            Math.ceil(distance + strip.length + overhang),
-            Math.round(distance + strip.speed * landsIn),
+          const { distance } = landingAt(
+            {
+              fromDistance: plan.fromDistance,
+              landsAt: plan.landsAt,
+              landsIn: plan.landsIn,
+              ...(plan.startVelocity !== undefined && {
+                startVelocity: plan.startVelocity,
+              }),
+              bounce,
+              bounceMs: springMs,
+            },
+            ms,
           );
-          if (offset === undefined) {
+          if (distance === undefined) {
             part.place(undefined, {
-              distance: landsAt,
-              landsAt,
+              distance: plan.landsAt,
+              landsAt: plan.landsAt,
               settled: true,
             });
           } else {
-            const traveled =
-              ms < landsIn
-                ? distance + ((landsAt - distance) * ms) / landsIn
-                : landsAt + offset;
-            part.place(offset, { distance: traveled, landsAt });
+            part.place(0, { distance, landsAt: plan.landsAt });
           }
-        } else part.place(offset);
+        } else {
+          const offset = stopping(
+            strip,
+            {
+              from: plan.from,
+              landsIn: plan.landsIn,
+              bounce,
+              bounceMs: springMs,
+            },
+            ms,
+          );
+          part.place(offset);
+        }
+
+        if (!plan.landed && ms >= plan.landsIn) {
+          plan.landed = true;
+          stopSound?.play();
+          if (tensionSymbol !== "" && tensionCount >= 2) {
+            mine.tensionHits += countSymbolOnReel(reel, tensionSymbol);
+            const hasRemaining = landing.some((p, i) => i > reel && !p.landed);
+            if (
+              !mine.tensionActive &&
+              !mine.tensionFinished &&
+              mine.tensionHits >= tensionCount - 1 &&
+              hasRemaining
+            ) {
+              mine.tensionActive = true;
+              let extraCum = 0;
+              const extras = new Map<number, number>();
+              for (let j = reel + 1, k = 0; j < parts.length; j += 1) {
+                if (landing[j]?.landed) continue;
+                extraCum += k === 0 ? tensionFirstMs : tensionNextMs;
+                extras.set(j, extraCum);
+                k += 1;
+              }
+              reanchorRemaining(
+                mine,
+                reel,
+                now,
+                (j) => {
+                  const p = landing[j]!;
+                  return p.since + p.landsIn + (extras.get(j) ?? 0);
+                },
+                true,
+              );
+              announce("tensionStarted", {});
+              if (spin !== mine) return;
+            } else if (mine.tensionActive && mine.tensionHits >= tensionCount) {
+              mine.tensionActive = false;
+              mine.tensionFinished = true;
+              reanchorRemaining(
+                mine,
+                reel,
+                now,
+                (j) =>
+                  now +
+                  Math.max(strip.length / strip.speed, (j - reel) * stagger),
+                false,
+              );
+              announce("tensionEnded", {});
+              if (spin !== mine) return;
+            }
+          }
+          announce("reelLanded", { reel, positions: positionsOf(reel) });
+          if (spin !== mine) return;
+        }
+
         if (!part.isAtRest()) continue;
-        stopSound?.play();
         if (moving[reel]) {
           moving[reel] = false;
           publishMoving();
@@ -127,6 +348,12 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
         if (spin !== mine) return;
       }
       if (parts.some((part) => !part.isAtRest())) return;
+      if (mine.tensionActive) {
+        mine.tensionActive = false;
+        mine.tensionFinished = true;
+        announce("tensionEnded", {});
+        if (spin !== mine) return;
+      }
       end();
       settle(mine.stops);
     };
@@ -144,6 +371,12 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
       );
       for (const [, part] of movingParts) part.stop();
       try {
+        if (ended?.tensionActive) {
+          ended.tensionActive = false;
+          ended.tensionFinished = true;
+          announce("tensionEnded", {});
+          if (snaps !== before) return false;
+        }
         if (moving.some(Boolean)) {
           moving.fill(false);
           publishMoving();
@@ -172,14 +405,24 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
           const before = snaps;
           spinLoop?.play();
           const started = !spin;
+          const reduced = stageSystem.reducedMotion;
           // The first frame moves them. Until then they are at rest, as is seen.
           const mine =
             spin ??
             (spin = {
               since: clock.now(),
+              motion: {
+                pullDistance: reduced ? 0 : configuredPullDistance,
+                pullMs,
+                startStagger,
+              },
+              bounce: reduced ? 0 : configuredBounce,
               isFull: false,
               spins: [],
               stops: [],
+              tensionHits: 0,
+              tensionActive: false,
+              tensionFinished: false,
               callOffFrames: clock.eachFrame(onFrame),
             });
           if (started && parts.length > 0) {
@@ -230,7 +473,7 @@ function reelsOf(area: StageElement) {
         distance = 0;
       } else if (frame) {
         distance = frame.distance;
-        part.roll((distance % 1) * height, frame);
+        part.roll((distance - Math.floor(distance)) * height, frame);
       }
     };
     return {

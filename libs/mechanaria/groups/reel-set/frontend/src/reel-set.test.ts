@@ -108,6 +108,7 @@ function play(
   stopAtOnce = false,
   stripPadding?: ReelGrid["stripPadding"],
   clips?: readonly ClipFact[],
+  legacyReels = true,
 ) {
   const clock = createStandInClock();
   const stage = createStandInStage(clock.system, {
@@ -129,27 +130,66 @@ function play(
   });
   const reported: unknown[] = [];
   const report = (failure: unknown) => void reported.push(failure);
+  const testGroup = defineGroup({
+    ...group,
+    exposes: {
+      ...group.exposes,
+      ...(stopAtOnce && {
+        triggers: {
+          ...group.exposes.triggers,
+          stopAtOnce: { child: "reels", trigger: "stopAtOnce" },
+        },
+      }),
+      ...(legacyReels && {
+        settings: {
+          ...group.exposes.settings,
+          pullDistance: { child: "reels", setting: "pullDistance" },
+          pullMs: { child: "reels", setting: "pullMs" },
+          startStagger: { child: "reels", setting: "startStagger" },
+          minSpinMs: { child: "reels", setting: "minSpinMs" },
+          springMs: { child: "reels", setting: "springMs" },
+        },
+      }),
+    },
+  });
+  const testGame = legacyReels
+    ? mustPass(
+        "The legacy game",
+        checkGame({
+          schemaVersion: 1,
+          title: "Only the reel set",
+          math: { identity: math.identity },
+          scenes: { table: { revision: "1" } },
+          stage: ["table"],
+          frontend: {
+            children: {
+              reelSet: {
+                library: group.name,
+                version: group.version,
+                references: { "reels.root": root, "symbols.root": root },
+                settings: {
+                  stagger: 120,
+                  pullDistance: 0,
+                  pullMs: 0,
+                  startStagger: 0,
+                  minSpinMs: 0,
+                  springMs: 180,
+                },
+              },
+            },
+            orchestrations: game.frontend.orchestrations,
+          },
+          backend: {},
+        }),
+      )
+    : game;
   const graph = mustPass(
     "The graph",
     buildGraph({
-      game,
+      game: testGame,
       side: "frontend",
-      libraries: stopAtOnce
-        ? [
-            reels,
-            symbols,
-            defineGroup({
-              ...group,
-              exposes: {
-                ...group.exposes,
-                triggers: {
-                  ...group.exposes.triggers,
-                  stopAtOnce: { child: "reels", trigger: "stopAtOnce" },
-                },
-              },
-            }),
-          ]
-        : libraries,
+      libraries:
+        stopAtOnce || legacyReels ? [reels, symbols, testGroup] : libraries,
       systems: [clock, stage, createStandInAudio(clock.system, {})],
       engineFields,
       scenes,
@@ -462,6 +502,8 @@ it.each([
       false,
       true,
       { above: 3, below: 2 },
+      undefined,
+      true,
     );
     graph.model.write("shown.grid", oldGrid);
     const reel = parts[0]!;
