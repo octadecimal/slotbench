@@ -1056,37 +1056,135 @@ for (const kind of ["gilded", "corners"] as const) {
   });
 }
 
-async function countSpikePixels(
+type SpikeAnalysis = {
+  readonly count: number;
+  readonly box?: {
+    readonly x: number;
+    readonly y: number;
+    readonly width: number;
+    readonly height: number;
+  };
+  readonly meanPrev?: readonly [number, number, number];
+  readonly meanCur?: readonly [number, number, number];
+  readonly meanNext?: readonly [number, number, number];
+};
+
+async function analyzeSpikePixels(
   prev: Buffer,
   cur: Buffer,
   next: Buffer,
-): Promise<number> {
+): Promise<SpikeAnalysis> {
   const [a, b, c] = await Promise.all([
     sharp(prev).raw().toBuffer({ resolveWithObject: true }),
     sharp(cur).raw().toBuffer({ resolveWithObject: true }),
     sharp(next).raw().toBuffer({ resolveWithObject: true }),
   ]);
   const ch = b.info.channels;
-  let spikes = 0;
-  for (let i = 0; i < b.data.length; i += ch) {
+  const w = b.info.width;
+  let count = 0;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -1;
+  let maxY = -1;
+  let pr = 0,
+    pg = 0,
+    pb = 0;
+  let cr = 0,
+    cg = 0,
+    cbSum = 0;
+  let nr = 0,
+    ng = 0,
+    nb = 0;
+  for (let p = 0, i = 0; i < b.data.length; p += 1, i += ch) {
+    const ar = a.data[i]!,
+      ag = a.data[i + 1]!,
+      abCh = a.data[i + 2]!;
+    const br = b.data[i]!,
+      bg = b.data[i + 1]!,
+      bb = b.data[i + 2]!;
+    const dr = c.data[i]!,
+      dg = c.data[i + 1]!,
+      db = c.data[i + 2]!;
     const ab = Math.max(
-      Math.abs(a.data[i]! - b.data[i]!),
-      Math.abs(a.data[i + 1]! - b.data[i + 1]!),
-      Math.abs(a.data[i + 2]! - b.data[i + 2]!),
+      Math.abs(ar - br),
+      Math.abs(ag - bg),
+      Math.abs(abCh - bb),
     );
     const cb = Math.max(
-      Math.abs(c.data[i]! - b.data[i]!),
-      Math.abs(c.data[i + 1]! - b.data[i + 1]!),
-      Math.abs(c.data[i + 2]! - b.data[i + 2]!),
+      Math.abs(dr - br),
+      Math.abs(dg - bg),
+      Math.abs(db - bb),
     );
     const ac = Math.max(
-      Math.abs(a.data[i]! - c.data[i]!),
-      Math.abs(a.data[i + 1]! - c.data[i + 1]!),
-      Math.abs(a.data[i + 2]! - c.data[i + 2]!),
+      Math.abs(ar - dr),
+      Math.abs(ag - dg),
+      Math.abs(abCh - db),
     );
-    if (ab > 80 && cb > 80 && ac <= 25) spikes++;
+    if (ab > 80 && cb > 80 && ac <= 25) {
+      count += 1;
+      const x = p % w;
+      const y = (p - x) / w;
+      if (x < minX) minX = x;
+      if (y < minY) minY = y;
+      if (x > maxX) maxX = x;
+      if (y > maxY) maxY = y;
+      pr += ar;
+      pg += ag;
+      pb += abCh;
+      cr += br;
+      cg += bg;
+      cbSum += bb;
+      nr += dr;
+      ng += dg;
+      nb += db;
+    }
   }
-  return spikes;
+  if (count === 0) return { count: 0 };
+  const avg = (
+    r: number,
+    g: number,
+    bl: number,
+  ): readonly [number, number, number] => [
+    Math.round(r / count),
+    Math.round(g / count),
+    Math.round(bl / count),
+  ];
+  return {
+    count,
+    box: {
+      x: minX,
+      y: minY,
+      width: maxX - minX + 1,
+      height: maxY - minY + 1,
+    },
+    meanPrev: avg(pr, pg, pb),
+    meanCur: avg(cr, cg, cbSum),
+    meanNext: avg(nr, ng, nb),
+  };
+}
+
+function logSpikeDiagnostic(
+  label: string,
+  atMs: number,
+  analysis: SpikeAnalysis,
+  frames: {
+    readonly prev: Buffer;
+    readonly cur: Buffer;
+    readonly next: Buffer;
+  },
+) {
+  console.log(
+    `[spike-diagnostic] ${label} at ${atMs}ms: count=${analysis.count} box=${JSON.stringify(analysis.box)} meanRGB prev=${JSON.stringify(analysis.meanPrev)} cur=${JSON.stringify(analysis.meanCur)} next=${JSON.stringify(analysis.meanNext)}`,
+  );
+  console.log(
+    `[spike-diagnostic] ${label} prev-png-base64=${frames.prev.toString("base64")}`,
+  );
+  console.log(
+    `[spike-diagnostic] ${label} cur-png-base64=${frames.cur.toString("base64")}`,
+  );
+  console.log(
+    `[spike-diagnostic] ${label} next-png-base64=${frames.next.toString("base64")}`,
+  );
 }
 
 for (const kind of ["corners", "gilded"] as const) {
@@ -1126,23 +1224,37 @@ for (const kind of ["corners", "gilded"] as const) {
       let prev = await snapRegion();
       await page.clock.runFor(16);
       let cur = await snapRegion();
-      let maxSpikes = 0;
-      let maxSpikesAt = 0;
+      let worst: {
+        atMs: number;
+        analysis: SpikeAnalysis;
+        frames: { prev: Buffer; cur: Buffer; next: Buffer };
+      } = {
+        atMs: 0,
+        analysis: { count: 0 },
+        frames: { prev, cur, next: cur },
+      };
       for (let t = 1082; t <= 4800; t += 16) {
         await page.clock.runFor(16);
         const next = await snapRegion();
-        const spikes = await countSpikePixels(prev, cur, next);
-        if (spikes > maxSpikes) {
-          maxSpikes = spikes;
-          maxSpikesAt = t - 16;
+        const analysis = await analyzeSpikePixels(prev, cur, next);
+        if (analysis.count > worst.analysis.count) {
+          worst = { atMs: t - 16, analysis, frames: { prev, cur, next } };
         }
         prev = cur;
         cur = next;
         if (t > 2000 && (await raise.isEnabled())) break;
       }
+      if (worst.analysis.count >= 300) {
+        logSpikeDiagnostic(
+          `${kind} two-line portrait`,
+          worst.atMs,
+          worst.analysis,
+          worst.frames,
+        );
+      }
       expect(
-        maxSpikes,
-        `${kind} max 1-frame spike pixels at ${maxSpikesAt}ms`,
+        worst.analysis.count,
+        `${kind} max 1-frame spike pixels at ${worst.atMs}ms (box=${JSON.stringify(worst.analysis.box)}, meanRGB=${JSON.stringify({ prev: worst.analysis.meanPrev, cur: worst.analysis.meanCur, next: worst.analysis.meanNext })})`,
       ).toBeLessThan(300);
     } finally {
       await dev.close();
@@ -1191,17 +1303,33 @@ test("corners 15-cell win and reducedMotion have no single-frame white flash acr
     let prev = await page.screenshot({ clip: smallReelBox });
     await page.clock.runFor(16);
     let cur = await page.screenshot({ clip: smallReelBox });
-    let maxSpikes = 0;
+    let worst: {
+      atMs: number;
+      analysis: SpikeAnalysis;
+      frames: { prev: Buffer; cur: Buffer; next: Buffer };
+    } = {
+      atMs: 0,
+      analysis: { count: 0 },
+      frames: { prev, cur, next: cur },
+    };
     for (let t = 1082; t <= 4600; t += 16) {
       await page.clock.runFor(16);
       const next = await page.screenshot({ clip: smallReelBox });
-      const spikes = await countSpikePixels(prev, cur, next);
-      if (spikes > maxSpikes) maxSpikes = spikes;
+      const analysis = await analyzeSpikePixels(prev, cur, next);
+      if (analysis.count > worst.analysis.count) {
+        worst = { atMs: t - 16, analysis, frames: { prev, cur, next } };
+      }
       prev = cur;
       cur = next;
       if (t > 2000 && (await raise.isEnabled())) break;
     }
-    expect(maxSpikes, label).toBeLessThan(300);
+    if (worst.analysis.count >= 300) {
+      logSpikeDiagnostic(label, worst.atMs, worst.analysis, worst.frames);
+    }
+    expect(
+      worst.analysis.count,
+      `${label} max 1-frame spike pixels at ${worst.atMs}ms (box=${JSON.stringify(worst.analysis.box)}, meanRGB=${JSON.stringify({ prev: worst.analysis.meanPrev, cur: worst.analysis.meanCur, next: worst.analysis.meanNext })})`,
+    ).toBeLessThan(300);
   };
   try {
     await holdTime(page);
