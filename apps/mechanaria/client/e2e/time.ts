@@ -1,4 +1,9 @@
-import { expect, type Page } from "@playwright/test";
+import {
+  expect,
+  type Page,
+  type Request,
+  type Response,
+} from "@playwright/test";
 
 /**
  * From now on, time passes on the page only when the test says so. The page needs
@@ -23,9 +28,29 @@ export async function settleClock(
   if (options?.drawLess) await drawLess(page);
 }
 
+const isSpin = (request: Request) =>
+  /\/api\/(check\/)?spin$/.test(new URL(request.url()).pathname);
+
+/** An answer that ends the page's asking: a round that is no longer pending. */
+const hasRound = async (response: Response) =>
+  response.ok() &&
+  response.json().then(
+    (body: unknown) =>
+      typeof body === "object" &&
+      body !== null &&
+      "outcome" in body &&
+      body.outcome !== "pending",
+    // The page cannot use what it cannot read either.
+    () => false,
+  );
+
 /**
  * Starts a round and waits until the page has taken the server's answer. Held time that
  * passes before that isn't part of the round, and a slow machine can take a while.
+ *
+ * When a spin breaks off, or its answer has no round, the page asks again, but only as
+ * time passes. So held time passes then, until it has asked. A request that gets no
+ * answer at all still fails here.
  */
 export async function startRound(
   page: Page,
@@ -33,11 +58,46 @@ export async function startRound(
 ) {
   const button = (name: string) =>
     page.getByRole("button", { name, exact: true });
-  await press();
-  // The bet is out of reach until the round is over, and Spin until the answer is there.
-  await expect(button("Raise the bet")).toBeDisabled();
-  await expect(button("Lower the bet")).toBeDisabled();
-  await expect(button("Spin")).toBeEnabled();
+  let hasToAskAgain = false;
+  const askAgain = (why: string) => {
+    hasToAskAgain = true;
+    // So that the log of a run says what happened.
+    console.warn(`The page has to ask for its round again: ${why}.`);
+  };
+  const asked = (request: Request) => {
+    if (isSpin(request)) hasToAskAgain = false;
+  };
+  const brokeOff = (request: Request) => {
+    if (isSpin(request))
+      askAgain(request.failure()?.errorText ?? "the request failed");
+  };
+  const answered = async (response: Response) => {
+    if (isSpin(response.request()) && !(await hasRound(response)))
+      askAgain(`the answer had status ${response.status()} and no round`);
+  };
+  page.on("request", asked);
+  page.on("requestfailed", brokeOff);
+  page.on("response", answered);
+  try {
+    await press();
+    // The bet is out of reach until the round is over, and Spin until the answer is there.
+    await expect(button("Raise the bet")).toBeDisabled();
+    await expect(button("Lower the bet")).toBeDisabled();
+    await expect
+      .poll(
+        async () => {
+          // The page's first pause before it asks again.
+          if (hasToAskAgain) await page.clock.runFor(250);
+          return button("Spin").isEnabled();
+        },
+        { message: "Spin is back" },
+      )
+      .toBe(true);
+  } finally {
+    page.off("request", asked);
+    page.off("requestfailed", brokeOff);
+    page.off("response", answered);
+  }
 }
 
 /**
