@@ -2213,17 +2213,16 @@ test.describe("quiet rounds in the browser", () => {
   ) {
     // Run the bulk of the spin in large steps, then step 16 ms only into win-rules-evaluated (cursor 8).
     if ((Number(await readModel("round.cursor")) || 0) < 8) {
-      await page.clock.runFor(800);
+      await page.clock.runFor(1800);
     }
-    for (let i = 0; i < 20; i++) {
+    for (let i = 0; i < 120; i++) {
       const cursor = Number(await readModel("round.cursor")) || 0;
       if (cursor >= 8) return;
       await page.clock.runFor(cursor < 7 ? 64 : 16);
     }
-    for (let i = 0; i < 20; i++) {
-      if ((Number(await readModel("round.cursor")) || 0) >= 8) return;
-      await page.clock.runFor(16);
-    }
+    expect(Number(await readModel("round.cursor")) || 0).toBeGreaterThanOrEqual(
+      8,
+    );
   }
 
   for (const [gameName, layoutName, viewport] of [
