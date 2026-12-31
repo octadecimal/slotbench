@@ -1,0 +1,19 @@
+{
+  "identity": "930b63f0765bf3d75b54f3afdc08cd662c71aabba98cea4398884a12b201ccb7",
+  "symbols": ["high-1", "high-2", "low-1", "low-2", "low-3", "top"],
+  "grid": {
+    "reels": 5,
+    "rows": 3
+  },
+  "modes": ["base"],
+  "events": [
+    "round-started",
+    "spin-started",
+    "drawn",
+    "grid-revealed",
+    "win-rules-evaluated",
+    "grid-transformed",
+    "award-applied",
+    "round-completed"
+  ]
+}

@@ -895,3 +895,372 @@ async fn v8_non_5x3_and_staggered_layouts_work_across_studio_endpoints() {
         assert_eq!(feasibility["identity"]["evaluatorVersion"], 8);
     }
 }
+
+#[tokio::test]
+async fn pay_once_and_until_no_win_api_scenario_failure_identities_and_readiness() {
+    let site = site();
+    let owner = site.signed_in_router().await;
+
+    // 1. Hand-checked 5-reel AAB | AB | AAB | B | A -> 18 units, 9 removed cells (5 A + 4 B), last A survives.
+    let hand_draft = json!({
+        "version": 1,
+        "evaluatorVersion": 8,
+        "streamVersion": 1,
+        "id": "pay-once-hand-check-api",
+        "modeId": "base",
+        "dimensions": { "reels": 5, "rows": 3 },
+        "modes": [{
+            "id": "base",
+            "symbols": ["A", "B", "C"],
+            "independentWeights": [["A", 1], ["B", 1], ["C", 2]],
+            "lines": [],
+            "awards": [],
+            "winRules": {
+                "between": "sum",
+                "stack": "highest",
+                "wilds": [],
+                "multipliers": [],
+                "rules": [
+                    {
+                        "id": "pay-a",
+                        "kind": "ways",
+                        "direction": "left-to-right",
+                        "minimum": 3,
+                        "priority": 10,
+                        "exclusive": false,
+                        "overlap": true,
+                        "within": "sum",
+                        "symbols": ["A"],
+                        "awards": [
+                            { "count": 3, "amount": "7000000" },
+                            { "count": 4, "amount": "5000000" },
+                            { "count": 5, "amount": "4000000" }
+                        ],
+                        "payOnce": true
+                    },
+                    {
+                        "id": "pay-b",
+                        "kind": "ways",
+                        "direction": "left-to-right",
+                        "minimum": 3,
+                        "priority": 5,
+                        "exclusive": false,
+                        "overlap": true,
+                        "within": "sum",
+                        "symbols": ["B"],
+                        "awards": [
+                            { "count": 3, "amount": "3000000" },
+                            { "count": 4, "amount": "11000000" },
+                            { "count": 5, "amount": "20000000" }
+                        ],
+                        "payOnce": true
+                    }
+                ]
+            },
+            "gridEffects": {
+                "repeat": "cascade",
+                "limit": 32,
+                "untilNoWin": true,
+                "refill": [["A", 1], ["B", 1], ["C", 3]],
+                "actions": []
+            }
+        }]
+    });
+    let (status, scenario) = json_reply(
+        call(
+            &owner,
+            "POST",
+            "/api/studio/lines-scenario",
+            json!({
+                "draft": hand_draft,
+                "columns": [
+                    ["A", "A", "B"],
+                    ["A", "B", "C"],
+                    ["A", "A", "B"],
+                    ["B", "C", "C"],
+                    ["A", "C", "C"]
+                ]
+            }),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "scenario: {scenario}");
+    assert_eq!(scenario["total"], "18000000");
+    let candidates = scenario["candidates"].as_array().unwrap();
+    assert_eq!(candidates.len(), 2);
+    assert!(candidates.iter().all(|c| c["disposition"] == "accepted"));
+    assert!(candidates.iter().all(|c| c.get("ways").is_none()));
+    let mut removed: BTreeSet<(u64, u64)> = BTreeSet::new();
+    for c in candidates {
+        for pos in c["positions"].as_array().unwrap() {
+            removed.insert((pos[0].as_u64().unwrap(), pos[1].as_u64().unwrap()));
+        }
+    }
+    assert_eq!(removed.len(), 9);
+    assert!(!removed.contains(&(4, 0)), "last A must survive");
+
+    // 2. Seeded-round and playtest failing middle spin propagate reason, mathHash, seedRef,
+    //    sessionRef, and spinIndex cleanly.
+    let endless_draft = json!({
+        "version": 1,
+        "evaluatorVersion": 8,
+        "streamVersion": 1,
+        "id": "pay-once-endless-api",
+        "modeId": "base",
+        "dimensions": { "reels": 3, "rows": 1 },
+        "modes": [{
+            "id": "base",
+            "symbols": ["A", "X"],
+            "independentWeights": [["A", 1], ["X", 1]],
+            "lines": [],
+            "awards": [],
+            "winRules": {
+                "between": "sum",
+                "stack": "highest",
+                "wilds": [],
+                "multipliers": [],
+                "rules": [{
+                    "id": "pay-a",
+                    "kind": "ways",
+                    "direction": "left-to-right",
+                    "minimum": 3,
+                    "priority": 10,
+                    "exclusive": false,
+                    "overlap": true,
+                    "within": "sum",
+                    "symbols": ["A"],
+                    "awards": [{ "count": 3, "amount": "1000000" }],
+                    "payOnce": true
+                }]
+            },
+            "gridEffects": {
+                "repeat": "cascade",
+                "limit": 32,
+                "untilNoWin": true,
+                "refill": [["A", 1]],
+                "actions": []
+            }
+        }]
+    });
+    let endless_snap = resolve_lines(&endless_draft.to_string()).unwrap();
+    let expected_hash = endless_snap.math_hash().to_owned();
+
+    // Find a deterministic seed that triggers GridRepeatLimit on seeded-round.
+    let mut failing_seed = [0u8; 32];
+    let mut found_seed = false;
+    for b in 0..=255u8 {
+        let candidate = [b; 32];
+        if play_resolved_round(
+            &endless_snap,
+            candidate,
+            endless_snap.default_rules(Some(Amount(50_000_000))),
+        )
+        .is_err()
+        {
+            failing_seed = candidate;
+            found_seed = true;
+            break;
+        }
+    }
+    assert!(found_seed, "expected a seed that hits GridRepeatLimit");
+
+    let (status, seeded_err) = json_reply(
+        call(
+            &owner,
+            "POST",
+            "/api/studio/seeded-round",
+            json!({
+                "draft": endless_draft,
+                "seed": failing_seed.to_vec(),
+                "rules": { "stepLimit": MAX_STEPS_V8, "cap": "50000000" }
+            }),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{seeded_err}");
+    assert_eq!(seeded_err["error"]["code"], "grid_repeat_limit");
+    assert_eq!(seeded_err["error"]["reason"], "grid_repeat_limit");
+    assert_eq!(seeded_err["error"]["mathHash"], expected_hash);
+    assert!(seeded_err["error"]["seedRef"].as_str().unwrap().len() == 64);
+
+    // Find a sessionSeed where spin 0 succeeds and spin 1 fails (failing middle spin in a 3-spin batch!).
+    let mut middle_session = [0u8; 32];
+    let mut found_middle = false;
+    let rules = endless_snap.default_rules(Some(Amount(50_000_000)));
+    for b in 0..=255u8 {
+        let session = [b; 32];
+        let derive = |idx: u32| -> [u8; 32] {
+            use sha2::{Digest, Sha256};
+            Sha256::new()
+                .chain_update(b"emotiona-playtest-v1\0")
+                .chain_update(session)
+                .chain_update(idx.to_be_bytes())
+                .finalize()
+                .into()
+        };
+        if play_resolved_round(&endless_snap, derive(0), rules).is_ok()
+            && play_resolved_round(&endless_snap, derive(1), rules).is_err()
+        {
+            middle_session = session;
+            found_middle = true;
+            break;
+        }
+    }
+    assert!(
+        found_middle,
+        "expected a sessionSeed with failing middle spin 1"
+    );
+
+    let (status, pt_err) = json_reply(
+        call(
+            &owner,
+            "POST",
+            "/api/studio/playtest/natural",
+            json!({
+                "draft": endless_draft,
+                "sessionSeed": middle_session.to_vec(),
+                "startIndex": 0,
+                "count": 3,
+                "rules": { "stepLimit": MAX_STEPS_V8, "cap": "50000000" }
+            }),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{pt_err}");
+    assert_eq!(pt_err["error"]["code"], "grid_repeat_limit");
+    assert_eq!(pt_err["error"]["reason"], "grid_repeat_limit");
+    assert_eq!(pt_err["error"]["mathHash"], expected_hash);
+    assert_eq!(pt_err["error"]["spinIndex"], 1);
+    assert!(pt_err["error"]["sessionRef"].as_str().unwrap().len() == 64);
+    assert!(pt_err["error"]["seedRef"].as_str().unwrap().len() == 64);
+
+    // 3. Generation job + jobs/playtest failing middle spin + package-readiness Verified block
+    //    on full-quota untilNoWin run with unclassified attempts (while Development stays allowed).
+    let (tx, rx) = oneshot::channel();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let server = tokio::spawn(emotiona_api::serve(
+        listener,
+        site.config(),
+        async move {
+            let _ = rx.await;
+        },
+        Duration::from_secs(2),
+    ));
+
+    let job_id = "00000000000000000000000000001101";
+    let (status, submitted) = json_reply(
+        call(
+            &owner,
+            "POST",
+            "/api/generation/jobs",
+            json!({
+                "version": 1,
+                "driver": "lines-generation-v1",
+                "id": job_id,
+                "owner": MEMBER,
+                "draft": endless_draft,
+                "plan": {
+                    "cap": "50000000",
+                    "exacts": [{ "payout": "0", "probability": { "numerator": "1", "denominator": "1" } }],
+                    "ranges": []
+                },
+                "settings": {
+                    "seedPrefix": vec![3u8; 24],
+                    "seedBudget": 32,
+                    "evidenceSeeds": 8,
+                    "enumerationLimit": 100,
+                    "maxRetained": 32
+                }
+            }),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{submitted}");
+
+    let job_path = format!("/api/generation/jobs/{job_id}");
+    let result_resp = tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            let resp = call(&owner, "GET", &format!("{job_path}/result"), Value::Null).await;
+            if resp.status() == StatusCode::OK {
+                break resp;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let result_digest = result_resp.headers()[ETAG]
+        .to_str()
+        .unwrap()
+        .trim_matches('"')
+        .to_owned();
+    let input_resp = call(&owner, "GET", &format!("{job_path}/input"), Value::Null).await;
+    assert_eq!(input_resp.status(), StatusCode::OK);
+    let input_digest = input_resp.headers()[ETAG]
+        .to_str()
+        .unwrap()
+        .trim_matches('"')
+        .to_owned();
+
+    // Job playtest (natural) failing on middle spin 1 carries full failure identity.
+    let (status, job_pt_err) = json_reply(
+        call(
+            &owner,
+            "POST",
+            &format!("{job_path}/playtest"),
+            json!({
+                "owner": MEMBER,
+                "inputDigest": input_digest,
+                "resultDigest": result_digest,
+                "source": "natural",
+                "sessionSeed": middle_session.to_vec(),
+                "startIndex": 0,
+                "count": 3
+            }),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{job_pt_err}");
+    assert_eq!(job_pt_err["error"]["code"], "sample_unavailable");
+    assert_eq!(job_pt_err["error"]["reason"], "grid_repeat_limit");
+    assert_eq!(job_pt_err["error"]["mathHash"], expected_hash);
+    assert_eq!(job_pt_err["error"]["spinIndex"], 1);
+    assert!(job_pt_err["error"]["sessionRef"].as_str().unwrap().len() == 64);
+    assert!(job_pt_err["error"]["seedRef"].as_str().unwrap().len() == 64);
+
+    // Readiness blocks Verified export because of unclassified attempts while allowing Development.
+    let (status, readiness) = json_reply(
+        call(
+            &owner,
+            "POST",
+            &format!("{job_path}/package-readiness"),
+            json!({
+                "owner": MEMBER,
+                "inputDigest": input_digest,
+                "resultDigest": result_digest
+            }),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{readiness}");
+    assert!(
+        readiness["verifiedBlock"]
+            .as_str()
+            .is_some_and(|msg| msg.contains("unclassified")),
+        "expected verifiedBlock to mention unclassified attempts: {readiness}"
+    );
+    assert_eq!(
+        readiness["developmentBlock"],
+        Value::Null,
+        "Development export must remain allowed: {readiness}"
+    );
+
+    let _ = tx.send(());
+    let _ = server.await;
+}

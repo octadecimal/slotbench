@@ -21,6 +21,7 @@ pub const ROUND_COUNTER_ACTION_ID: &str = "round-counter-mystery";
 pub const MAX_ROUND_COUNTER_COMBINATIONS: u64 = 1_000_000;
 pub const MAX_ROUND_COUNTER_PATH_CHECKS: u64 = 10_000_000;
 const MAX_REPEATS: u8 = 8;
+pub const MAX_UNTIL_NO_WIN_REPEATS: u8 = 32;
 const MAX_ACTIONS: usize = 8;
 pub(crate) const MAX_WEIGHT: u32 = 10_000;
 const MAX_COIN: u64 = 1_000_000_000_000;
@@ -48,6 +49,13 @@ fn present_round_counter<'de, D: serde::Deserializer<'de>>(
 pub struct Config {
     pub(crate) repeat: Repeat,
     pub(crate) limit: u8,
+    #[serde(
+        default,
+        rename = "untilNoWin",
+        deserialize_with = "present_bool",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) until_no_win: Option<bool>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) refill: Vec<(String, u32)>,
     pub(crate) actions: Vec<Action>,
@@ -58,6 +66,10 @@ pub struct Config {
         skip_serializing_if = "Option::is_none"
     )]
     pub(crate) round_counter: Option<RoundCounterConfig>,
+}
+
+fn present_bool<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<bool>, D::Error> {
+    bool::deserialize(input).map(Some)
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -128,6 +140,10 @@ impl Config {
 
     pub fn limit(&self) -> u8 {
         self.limit
+    }
+
+    pub fn is_until_no_win(&self) -> bool {
+        self.until_no_win == Some(true)
     }
 
     pub fn refill(&self) -> &[(String, u32)] {
@@ -308,6 +324,10 @@ impl Config {
         rules: &WinRules,
     ) -> Result<(), &'static str> {
         require(
+            self.until_no_win.is_none(),
+            "Evaluator 7 does not support untilNoWin cascades",
+        )?;
+        require(
             self.repeat != Repeat::None,
             "Evaluator 7 requires cascade or respin repeat",
         )?;
@@ -387,12 +407,44 @@ impl Config {
         dimensions: GridDimensions,
         layout: Option<&Layout>,
     ) -> Result<(), &'static str> {
+        if self.until_no_win == Some(false) {
+            self.until_no_win = None;
+        }
+        let until_no_win = self.is_until_no_win();
         match self.repeat {
-            Repeat::None => require(self.limit == 0, "repeat 'none' requires limit 0")?,
-            Repeat::Cascade | Repeat::Respin => require(
-                (1..=MAX_REPEATS).contains(&self.limit),
-                "invalid grid repeat limit",
-            )?,
+            Repeat::None => {
+                require(!until_no_win, "untilNoWin requires cascade repeat")?;
+                require(self.limit == 0, "repeat 'none' requires limit 0")?;
+            }
+            Repeat::Cascade => {
+                if until_no_win {
+                    require(
+                        self.limit == MAX_UNTIL_NO_WIN_REPEATS,
+                        "untilNoWin cascades require limit 32",
+                    )?;
+                } else {
+                    require(
+                        (1..=MAX_REPEATS).contains(&self.limit),
+                        "invalid grid repeat limit",
+                    )?;
+                }
+            }
+            Repeat::Respin => {
+                require(!until_no_win, "untilNoWin requires cascade repeat")?;
+                require(
+                    (1..=MAX_REPEATS).contains(&self.limit),
+                    "invalid grid repeat limit",
+                )?;
+            }
+        }
+        if until_no_win {
+            require(
+                !self
+                    .actions
+                    .iter()
+                    .any(|action| matches!(action.kind, ActionKind::Hold | ActionKind::Lock)),
+                "untilNoWin cascades cannot include hold or lock actions",
+            )?;
         }
         require(self.actions.len() <= MAX_ACTIONS, "too many grid actions")?;
         let needs_refill = self.repeat != Repeat::None

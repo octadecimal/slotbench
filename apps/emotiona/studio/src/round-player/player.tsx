@@ -308,6 +308,7 @@ function PlaybackSession({ playback }: { playback: RoundPlayback }) {
     reveal,
     forced,
     positions,
+    removed,
     variables,
     held,
     featureHeld,
@@ -316,6 +317,7 @@ function PlaybackSession({ playback }: { playback: RoundPlayback }) {
   const change =
     current.payload.kind === "grid-transformed" ? current.payload : undefined;
   const changed = new Set(change?.positions.map(String));
+  const beforeHighlight = change?.operation === "cascade" ? removed : changed;
 
   return (
     <section className="round-player" aria-labelledby={titleId}>
@@ -349,7 +351,7 @@ function PlaybackSession({ playback }: { playback: RoundPlayback }) {
                     {...(playback.layout !== undefined && {
                       layout: playback.layout,
                     })}
-                    changed={changed}
+                    changed={beforeHighlight}
                   />
                   <h4>After action</h4>
                 </>

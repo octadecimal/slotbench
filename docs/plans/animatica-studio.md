@@ -723,11 +723,12 @@ The slice covers:
 
 On Dec 31, 2026 the movements of a whole game, Bloom Turtle, were put together in Animatica as it was then. These gaps showed up, smallest first. None is authorized or a slice yet. After January 12 each one is planned with the owner first. The times are estimates up to the merge, with review and CI.
 
-1. **A sequence ends after 15 s at the latest.** It can't stay on its last picture until it is told to stop, and it can't contain another sequence. So "tap and bud" had to be put together by hand from the parts of "tap". About 3 to 4 hours.
-2. **A person can't bring in their own drawings,** and an effect can't use just any picture. The ripple's ring and the water under the flowers were added by a script. About 4 to 6 hours.
-3. **No soft change between two drawings, and no color blend.** In-between pictures, a warming color and a slow fade-in had to be made beforehand. The change-over between two clips always takes 0.12 s. About a day. It changes the shared player, so Mechanaria has to agree first.
-4. **Joints, poses and new movements can't be made in the app.** Slices [7a](#slice-7a-place-joints) to [9](#slice-9-change-a-clip-by-chat) and [14](#slice-14-check-and-correct-parts) to [16](#slice-16-replace-a-picture-with-a-redraw) cover part of it. Putting a figure together from separate pieces is not planned. Several days.
-5. **Both layouts share one grid of reels.** In Portrait the rows stand closer together than they are painted. No estimate yet. It changes the [shared scene format](shared-scene-format.md), and merging it deploys www.scenaria.app.
+1. **Times in a sequence move in steps of 0.05 s.** The approved study touches the pad at 0.18 s and starts the opening at 0.53 s, so a script set six values after saving. Mechanaria already reads such times, so only Animatica changes. About 1 to 2 hours.
+2. **A sequence ends after 15 s at the latest.** It can't stay on its last picture until it is told to stop, and it can't contain another sequence. So "tap and bud" had to be put together by hand from the parts of "tap". About 3 to 4 hours.
+3. **A person can't bring in their own drawings,** and an effect can't use just any picture. The ripple's ring and the water under the flowers were added by a script. About 4 to 6 hours.
+4. **No soft change between two drawings, and no color blend.** In-between pictures, a warming color and a slow fade-in had to be made beforehand. The change-over between two clips always takes 0.12 s. About a day. It changes the shared player, so Mechanaria has to agree first.
+5. **Joints, poses and new movements can't be made in the app.** Slices [7a](#slice-7a-place-joints) to [9](#slice-9-change-a-clip-by-chat) and [14](#slice-14-check-and-correct-parts) to [16](#slice-16-replace-a-picture-with-a-redraw) cover part of it. Putting a figure together from separate pieces is not planned. Several days.
+6. **Both layouts share one grid of reels.** In Portrait the rows stand closer together than they are painted. No estimate yet. It changes the [shared scene format](shared-scene-format.md), and merging it deploys www.scenaria.app.
 
 One more stays as it is for now: the preview of a big win makes up its own winning line and dims the rest, so it doesn't show the stop that is in the scene. Changing it may differ from the approved mockup.
 

@@ -486,54 +486,72 @@ export function RoundReplay({
           <div className="verifier-cabinet-stage" {...stage}>
             <KitLogo />
             {frame.transformation ? (
-              <div className="verifier-transform-compare">
-                <div className="verifier-transform-pane">
-                  <div className="verifier-vrow">
-                    <strong>Before</strong>
-                    <span className="ui-label">
-                      {frame.transformation.operation}
-                    </span>
+              (() => {
+                const cascadeRemoved =
+                  frame.transformation.operation === "cascade" &&
+                  frame.transformation.removedPositions.length > 0
+                    ? frame.transformation.removedPositions
+                    : undefined;
+                const removedKeys = cascadeRemoved
+                  ? new Set(cascadeRemoved.map(([col, row]) => `${col},${row}`))
+                  : undefined;
+                const changedPositions = frame.transformation.positions;
+                return (
+                  <div className="verifier-transform-compare">
+                    <div className="verifier-transform-pane">
+                      <div className="verifier-vrow">
+                        <strong>Before</strong>
+                        <span className="ui-label">
+                          {frame.transformation.operation}
+                          {cascadeRemoved
+                            ? ` · ${cascadeRemoved.length} removed`
+                            : ""}
+                        </span>
+                      </div>
+                      <GridCabinet
+                        dimensions={frame.dimensions}
+                        layout={frame.layout}
+                        grid={frame.transformation.before}
+                        winningCellKeys={
+                          motion.before?.frame.winningCellKeys ?? removedKeys
+                        }
+                        spinHeld={previousFrame?.spinHeld}
+                        featureHeld={previousFrame?.featureHeld}
+                        lockedValues={previousFrame?.lockedValues}
+                        cellMotions={motion.before?.cells}
+                        motionKey={index}
+                        compact
+                        ariaLabel="Grid before transformation"
+                      />
+                    </div>
+                    <div className="verifier-transform-pane">
+                      <div className="verifier-vrow">
+                        <strong>After</strong>
+                        <span className="ui-label">
+                          {" "}
+                          {frame.transformation.action} ·{" "}
+                          {changedPositions.length} cell
+                          {changedPositions.length === 1 ? "" : "s"}
+                        </span>
+                      </div>
+                      <GridCabinet
+                        dimensions={frame.dimensions}
+                        layout={frame.layout}
+                        grid={frame.transformation.after}
+                        winningCellKeys={frame.winningCellKeys}
+                        spinHeld={frame.spinHeld}
+                        featureHeld={frame.featureHeld}
+                        lockedValues={frame.lockedValues}
+                        changedPositions={changedPositions}
+                        cellMotions={motion.after?.cells}
+                        motionKey={index}
+                        compact
+                        ariaLabel="Grid after transformation"
+                      />
+                    </div>
                   </div>
-                  <GridCabinet
-                    dimensions={frame.dimensions}
-                    layout={frame.layout}
-                    grid={frame.transformation.before}
-                    winningCellKeys={motion.before?.frame.winningCellKeys}
-                    spinHeld={previousFrame?.spinHeld}
-                    featureHeld={previousFrame?.featureHeld}
-                    lockedValues={previousFrame?.lockedValues}
-                    cellMotions={motion.before?.cells}
-                    motionKey={index}
-                    compact
-                    ariaLabel="Grid before transformation"
-                  />
-                </div>
-                <div className="verifier-transform-pane">
-                  <div className="verifier-vrow">
-                    <strong>After</strong>
-                    <span className="ui-label">
-                      {" "}
-                      {frame.transformation.action} ·{" "}
-                      {frame.transformation.positions.length} cell
-                      {frame.transformation.positions.length === 1 ? "" : "s"}
-                    </span>
-                  </div>
-                  <GridCabinet
-                    dimensions={frame.dimensions}
-                    layout={frame.layout}
-                    grid={frame.transformation.after}
-                    winningCellKeys={frame.winningCellKeys}
-                    spinHeld={frame.spinHeld}
-                    featureHeld={frame.featureHeld}
-                    lockedValues={frame.lockedValues}
-                    changedPositions={frame.transformation.positions}
-                    cellMotions={motion.after?.cells}
-                    motionKey={index}
-                    compact
-                    ariaLabel="Grid after transformation"
-                  />
-                </div>
-              </div>
+                );
+              })()
             ) : (
               <GridCabinet
                 dimensions={frame.dimensions}

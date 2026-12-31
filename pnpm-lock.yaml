@@ -620,6 +620,9 @@ importers:
       mechanaria-falling-six:
         specifier: workspace:*
         version: link:../../../libs/mechanaria/games/falling-six
+      mechanaria-opening-six:
+        specifier: workspace:*
+        version: link:../../../libs/mechanaria/games/opening-six
       mechanaria-sample-six:
         specifier: workspace:*
         version: link:../../../libs/mechanaria/games/sample-six
@@ -1097,6 +1100,31 @@ importers:
         version: 5.1.2(@types/node@24.19.5)(jsdom@31.3.0)(vite@8.4.2(@types/node@24.19.5)(jiti@2.7.0)(yaml@2.9.0))
 
   libs/mechanaria/games/falling-six:
+    dependencies:
+      mechanaria-engine-core:
+        specifier: workspace:*
+        version: link:../../engine/core
+    devDependencies:
+      '@types/node':
+        specifier: 24.19.5
+        version: 24.19.5
+      eslint:
+        specifier: 10.17.0
+        version: 10.17.0(jiti@2.7.0)(supports-color@7.2.0)
+      mechanaria-tools:
+        specifier: workspace:*
+        version: link:../../tools
+      prettier:
+        specifier: 3.10.3
+        version: 3.10.3
+      typescript:
+        specifier: 6.0.3
+        version: 6.0.3
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@types/node@24.19.5)(jsdom@31.3.0)(vite@8.4.2(@types/node@24.19.5)(jiti@2.7.0)(yaml@2.9.0))
+
+  libs/mechanaria/games/opening-six:
     dependencies:
       mechanaria-engine-core:
         specifier: workspace:*

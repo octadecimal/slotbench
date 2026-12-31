@@ -2504,3 +2504,271 @@ fn v8_cv_search_preserves_studio_wire_invariants_under_pool_exclusion_and_capped
         }
     }
 }
+
+#[test]
+fn pay_once_until_no_win_optimization_and_forced_training_fallback() {
+    use emotiona_contract::optimization::genetic::measure_composed_training_cv;
+
+    // 1. Optimize rule awards + base independent weights + refill weights while preserving
+    //    payOnce: true, untilNoWin: true, and fixed limit: 32.
+    let doc = json!({
+        "version": 1,
+        "evaluatorVersion": 8,
+        "streamVersion": 1,
+        "id": "pay-once-opt",
+        "modeId": "base",
+        "dimensions": { "reels": 4, "rows": 2 },
+        "modes": [{
+            "id": "base",
+            "symbols": ["A", "B", "X"],
+            "independentWeights": [["A", 2], ["B", 2], ["X", 6]],
+            "lines": [],
+            "awards": [],
+            "winRules": {
+                "between": "sum",
+                "stack": "highest",
+                "wilds": [],
+                "multipliers": [],
+                "rules": [
+                    {
+                        "id": "pay-a",
+                        "kind": "ways",
+                        "direction": "left-to-right",
+                        "minimum": 3,
+                        "priority": 10,
+                        "exclusive": false,
+                        "overlap": true,
+                        "within": "sum",
+                        "symbols": ["A"],
+                        "awards": [
+                            { "count": 3, "amount": "2000000" },
+                            { "count": 4, "amount": "5000000" }
+                        ],
+                        "payOnce": true
+                    },
+                    {
+                        "id": "pay-b",
+                        "kind": "ways",
+                        "direction": "left-to-right",
+                        "minimum": 3,
+                        "priority": 5,
+                        "exclusive": false,
+                        "overlap": true,
+                        "within": "sum",
+                        "symbols": ["B"],
+                        "awards": [
+                            { "count": 3, "amount": "1000000" },
+                            { "count": 4, "amount": "3000000" }
+                        ],
+                        "payOnce": true
+                    }
+                ]
+            },
+            "gridEffects": {
+                "repeat": "cascade",
+                "limit": 32,
+                "untilNoWin": true,
+                "refill": [["A", 1], ["B", 1], ["X", 8]],
+                "actions": []
+            }
+        }]
+    });
+    let snap = resolve_lines(&doc.to_string()).expect("valid payOnce+untilNoWin opt draft");
+    let support = GeneSupport::for_snapshot(&snap);
+    assert!(support.rule_awards);
+    assert!(support.base_weights);
+    assert!(support.grid_refill_weights);
+
+    let mut cfg = small_ga_config();
+    cfg.training_rounds = 64;
+    cfg.generations = 2;
+    cfg.population_size = 8;
+    let mut settings = empty_settings(19, cfg);
+    settings.rule_awards = vec![RuleAwardBounds {
+        rule_id: "pay-a".into(),
+        count: 3,
+        min: Amount(1_000_000),
+        max: Amount(4_000_000),
+        increment: Amount(1_000_000),
+    }];
+    settings.base_weights = Some(WeightGeneSpec {
+        baseline: vec![("A".into(), 2), ("B".into(), 2), ("X".into(), 6)],
+        bounds: vec![WeightBounds {
+            symbol_id: "A".into(),
+            min: 1,
+            max: 4,
+        }],
+    });
+    settings.grid_refill_weights = Some(WeightGeneSpec {
+        baseline: vec![("A".into(), 1), ("B".into(), 1), ("X".into(), 8)],
+        bounds: vec![WeightBounds {
+            symbol_id: "A".into(),
+            min: 1,
+            max: 3,
+        }],
+    });
+
+    let search = GeneticSearch::new(&snap, &settings).expect("valid payOnce GeneticSearch");
+    let checkpoint = search.run_all();
+    let report = search.report(&checkpoint, None, false);
+    assert!(
+        !report.ranked.is_empty(),
+        "expected ranked payOnce candidates"
+    );
+    for cand in &report.ranked {
+        let (rebuilt, _) = search.snapshot_for(&cand.genome).unwrap();
+        let comp = rebuilt.composed().unwrap();
+        assert!(comp.base.win_rules.is_pay_once());
+        let ge = comp.base.grid_effects.as_ref().unwrap();
+        assert!(ge.is_until_no_win());
+        assert_eq!(ge.limit(), 32);
+        let reopened = read_canonical_lines(rebuilt.canonical_math()).unwrap();
+        assert_eq!(reopened.math_hash(), rebuilt.math_hash());
+    }
+
+    // 2. Endless untilNoWin refill produces GridRepeatLimit -> counted as unclassified
+    //    and rejected as IncompleteNaturalEvidence (never scored or admitted).
+    let endless_doc = json!({
+        "version": 1,
+        "evaluatorVersion": 8,
+        "streamVersion": 1,
+        "id": "pay-once-opt-endless",
+        "modeId": "base",
+        "dimensions": { "reels": 3, "rows": 1 },
+        "modes": [{
+            "id": "base",
+            "symbols": ["A", "X"],
+            "independentWeights": [["A", 1], ["X", 1]],
+            "lines": [],
+            "awards": [],
+            "winRules": {
+                "between": "sum",
+                "stack": "highest",
+                "wilds": [],
+                "multipliers": [],
+                "rules": [{
+                    "id": "pay-a",
+                    "kind": "ways",
+                    "direction": "left-to-right",
+                    "minimum": 3,
+                    "priority": 10,
+                    "exclusive": false,
+                    "overlap": true,
+                    "within": "sum",
+                    "symbols": ["A"],
+                    "awards": [{ "count": 3, "amount": "1000000" }],
+                    "payOnce": true
+                }]
+            },
+            "gridEffects": {
+                "repeat": "cascade",
+                "limit": 32,
+                "untilNoWin": true,
+                "refill": [["A", 1]],
+                "actions": []
+            }
+        }]
+    });
+    let endless_snap = resolve_lines(&endless_doc.to_string()).unwrap();
+    let mut endless_cfg = small_ga_config();
+    endless_cfg.training_rounds = 64;
+    endless_cfg.generations = 1;
+    endless_cfg.population_size = 4;
+    let endless_settings = empty_settings(23, endless_cfg);
+    let endless_search = GeneticSearch::new(&endless_snap, &endless_settings).unwrap();
+    let endless_cp = endless_search.run_all();
+    let endless_report = endless_search.report(&endless_cp, None, false);
+    assert!(
+        endless_report.ranked.is_empty(),
+        "candidate with GridRepeatLimit unclassified attempts must never be admitted"
+    );
+    assert!(
+        endless_report
+            .rejections
+            .get(&Rejection::IncompleteNaturalEvidence)
+            .copied()
+            .unwrap_or(0)
+            > 0,
+        "expected IncompleteNaturalEvidence rejection for unclassified GridRepeatLimit attempts"
+    );
+
+    // 3. Forced training CV falls back cleanly to natural scoring (returns None) when
+    //    forced feature execution hits GridRepeatLimit.
+    let fs_endless = json!({
+        "version": 1,
+        "evaluatorVersion": 8,
+        "streamVersion": 1,
+        "id": "pay-once-cv-fallback",
+        "modeId": "base",
+        "dimensions": { "reels": 3, "rows": 1 },
+        "modes": [
+            {
+                "id": "base",
+                "symbols": ["A", "S", "X"],
+                "independentWeights": [["A", 2], ["S", 4], ["X", 4]],
+                "lines": [],
+                "awards": [],
+                "winRules": {
+                    "between": "sum",
+                    "stack": "highest",
+                    "wilds": [],
+                    "multipliers": [],
+                    "rules": [{
+                        "id": "pay-a",
+                        "kind": "ways",
+                        "direction": "left-to-right",
+                        "minimum": 3,
+                        "priority": 10,
+                        "exclusive": false,
+                        "overlap": true,
+                        "within": "sum",
+                        "symbols": ["A"],
+                        "awards": [{ "count": 3, "amount": "1000000" }],
+                        "payOnce": true
+                    }]
+                }
+            },
+            {
+                "id": "fs",
+                "parent": "base",
+                "strips": [["A"], ["A"], ["A"]],
+                "gridEffects": {
+                    "repeat": "cascade",
+                    "limit": 32,
+                    "untilNoWin": true,
+                    "refill": [["A", 1]],
+                    "actions": []
+                }
+            }
+        ],
+        "features": [{
+            "modeId": "fs",
+            "priority": 10,
+            "trigger": {
+                "symbolId": "S",
+                "from": ["base"],
+                "entryThreshold": 3,
+                "timing": "initial"
+            },
+            "behavior": {
+                "kind": "additive",
+                "initialSpins": 2,
+                "retriggerThreshold": 3,
+                "retriggerSpins": 1,
+                "multiplier": {
+                    "initial": 1,
+                    "increment": 0,
+                    "stepOn": "spin",
+                    "resetPerSpin": false,
+                    "multiplyCoins": false
+                }
+            }
+        }]
+    });
+    let fs_snap = resolve_lines(&fs_endless.to_string()).unwrap();
+    let seeds = derive_seeds(b"pay-once-cv-fallback", [9; 32], 64);
+    assert!(
+        measure_composed_training_cv(&fs_snap, &seeds, Amount(1_000_000_000)).is_none(),
+        "forced training CV must return None (fall back to natural scoring) when feature hits GridRepeatLimit"
+    );
+}

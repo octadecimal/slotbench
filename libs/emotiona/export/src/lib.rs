@@ -19,10 +19,11 @@ pub use round_counter::{
     read_round_counter_package,
 };
 pub use run::{
-    EventCapability, Kind, Origin, RunPackage, RunPoolRound, SeedShortfall, Supplements,
-    VISUAL_KIT_VERSION, VerifiedVisualKit, check_run_eligibility, encode_run_package,
-    encode_run_package_with_supplements, encode_run_package_with_visual_kit, read_run_package,
-    read_run_package_with_pool, required_event_capabilities,
+    EventCapability, Kind, Origin, OversizedRound, RunPackage, RunPoolRound, SeedShortfall,
+    Supplements, VISUAL_KIT_VERSION, VerifiedVisualKit, check_run_eligibility, encode_run_package,
+    encode_run_package_with_supplements, encode_run_package_with_visual_kit,
+    find_oversized_retained_rounds, max_record_bytes, read_run_package, read_run_package_with_pool,
+    required_event_capabilities,
 };
 pub use wire::{PoolRound, Provenance};
 

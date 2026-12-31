@@ -81,6 +81,9 @@ pub struct Generation<'a> {
     retention: Option<retention::RetentionPlan>,
     pattern_pins: PatternPins,
     diversity_fits: DiversityFits,
+    /// Probed ordinals that could not be classified. Saturation can stop a
+    /// scan before it reaches them, and they are still known failures.
+    probe_failures: Vec<u32>,
 }
 
 impl<'a> Generation<'a> {
@@ -140,7 +143,7 @@ impl<'a> Generation<'a> {
                 settings.max_retained,
             )?),
         };
-        Ok(Self {
+        let mut run = Self {
             snapshot,
             allocation,
             plan_hash,
@@ -150,7 +153,14 @@ impl<'a> Generation<'a> {
             retention,
             pattern_pins: PatternPins::new(),
             diversity_fits: DiversityFits::new(),
-        })
+            probe_failures: Vec::new(),
+        };
+        // Recomputed from the frozen settings, so restored runs know the same
+        // failures as the run that was prepared.
+        if snapshot.has_until_no_win() {
+            run.probe_failures = run.failed_probes(cap)?;
+        }
+        Ok(run)
     }
 
     pub fn allocation(&self) -> &FrozenAllocation {

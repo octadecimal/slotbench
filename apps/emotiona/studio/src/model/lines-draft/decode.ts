@@ -177,11 +177,13 @@ export function decodeLinesDraft(input: unknown): LinesDraft {
   const gridEffects =
     wire.gridEffects === undefined
       ? undefined
-      : readGridEffectsV8(
-          wire.gridEffects,
-          enabledSymbolIds,
-          dimensions,
-          parsedLayout,
+      : withModeSectionError(linesMode.id, "gridEffects", () =>
+          readGridEffectsV8(
+            wire.gridEffects,
+            enabledSymbolIds,
+            dimensions,
+            parsedLayout,
+          ),
         );
 
   const wagerModes = decodeWagerModes(

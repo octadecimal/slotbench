@@ -163,6 +163,11 @@ export interface GridTransformationFrame {
   readonly before: GridMatrix;
   readonly after: GridMatrix;
   readonly positions: readonly GridPosition[];
+  /**
+   * For cascades, all non-held accepted winning positions from the preceding
+   * evaluation (including cells whose refill drew the identical symbol).
+   */
+  readonly removedPositions: readonly GridPosition[];
   readonly held: readonly GridPosition[];
   readonly heldCells: readonly HeldCell[] | undefined;
   readonly drawSequences: readonly number[];
@@ -965,6 +970,29 @@ export function projectRawRoundTimeline(
               )
             : undefined;
 
+        const operation = asString(
+          payload["operation"],
+          "grid-transformed.operation",
+        );
+        const heldKeySet = new Set<string>(
+          heldCells !== undefined
+            ? heldCells.map((cell) =>
+                posKey(cell.position[0], cell.position[1]),
+              )
+            : heldList.map((pos) => posKey(pos[0], pos[1])),
+        );
+        const removedPositions: GridPosition[] =
+          operation === "cascade"
+            ? deduplicatePositions(
+                currentWinCandidates
+                  .filter((c) => c.disposition === "accepted")
+                  .flatMap((c) => c.positions)
+                  .filter((pos) => !heldKeySet.has(posKey(pos[0], pos[1]))),
+              )
+                .positions.slice()
+                .sort((a, b) => a[0] - b[0] || a[1] - b[1])
+            : [];
+
         currentGrid = after;
         gridRevealSequence = sequence;
         currentWinCandidates = [];
@@ -1003,13 +1031,11 @@ export function projectRawRoundTimeline(
 
         frameTransformation = {
           action: asString(payload["action"], "grid-transformed.action"),
-          operation: asString(
-            payload["operation"],
-            "grid-transformed.operation",
-          ),
+          operation,
           before: cloneGrid(before),
           after: cloneGrid(after),
           positions,
+          removedPositions,
           held: heldList,
           heldCells,
           drawSequences,

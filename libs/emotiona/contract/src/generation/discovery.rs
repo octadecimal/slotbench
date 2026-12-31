@@ -65,6 +65,7 @@ pub struct Discovery {
     ranges: Vec<Range<u32>>,
     outcomes: BTreeMap<u32, Kept>,
     unclassified_attempts: u32,
+    probe_failures: Vec<u32>,
     maximum_return: Option<MaximumReturnStats>,
     tracker: Option<RetentionTracker>,
     saturated: bool,
@@ -78,6 +79,8 @@ struct Checkpoint {
     retained_ordinals: Vec<u32>,
     #[serde(default, skip_serializing_if = "is_zero")]
     unclassified_attempts: u32,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    unscanned_probe_failures: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     maximum_return: Option<MaximumReturnStats>,
 }
@@ -131,6 +134,15 @@ impl Discovery {
         self.unclassified_attempts
     }
 
+    /// Failed probes outside the scanned ranges. Failures inside them are
+    /// already in [`Self::unclassified_attempts`].
+    pub fn unscanned_probe_failures(&self) -> u32 {
+        self.probe_failures
+            .iter()
+            .filter(|ordinal| !self.ranges.iter().any(|range| range.contains(ordinal)))
+            .count() as u32
+    }
+
     pub fn maximum_return(&self) -> Option<MaximumReturnStats> {
         self.maximum_return
     }
@@ -153,6 +165,7 @@ impl Discovery {
             ranges: self.ranges.clone(),
             retained_ordinals: self.outcomes.keys().copied().collect(),
             unclassified_attempts: self.unclassified_attempts,
+            unscanned_probe_failures: self.unscanned_probe_failures(),
             maximum_return: self.maximum_return,
         })
         .map_err(Error::Encoding)
@@ -197,6 +210,7 @@ impl Generation<'_> {
             ranges: Vec::new(),
             outcomes: BTreeMap::new(),
             unclassified_attempts: 0,
+            probe_failures: self.probe_failures.clone(),
             maximum_return: self.maximum_return_stats(),
             tracker: self.retention.as_ref().map(RetentionTracker::new),
             saturated: false,
@@ -346,6 +360,23 @@ impl Generation<'_> {
         Ok(())
     }
 
+    /// The probed ordinals that cannot be classified.
+    pub(super) fn failed_probes(&self, cap: Amount) -> Result<Vec<u32>, Error> {
+        let probes = 0..self.settings.evidence_seeds;
+        let screened = self.screen(probes.clone(), cap, &ComputePool::single_threaded());
+        let mut failed = Vec::new();
+        for (ordinal, attempt) in probes.zip(screened) {
+            match attempt {
+                Ok(_) => {}
+                Err(Error::Replay(error)) if error.is_unclassified_attempt(self.snapshot) => {
+                    failed.push(ordinal);
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(failed)
+    }
+
     /// Settle each seed in the range, in order. The ledger-free path assumes
     /// the default step limit, so any other limit plays the full round.
     fn screen(
@@ -457,6 +488,7 @@ impl Generation<'_> {
         }
         if discovery.ranges != checkpoint.ranges
             || discovery.unclassified_attempts != checkpoint.unclassified_attempts
+            || discovery.unscanned_probe_failures() != checkpoint.unscanned_probe_failures
             || discovery.maximum_return != checkpoint.maximum_return
             || !discovery
                 .outcomes

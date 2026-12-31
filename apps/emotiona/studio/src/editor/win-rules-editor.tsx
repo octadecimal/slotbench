@@ -608,6 +608,7 @@ const advancedKeys = [
   "exclusive",
   "patterns",
   "symbols",
+  "payOnce",
 ] as const;
 
 export function RuleFields({
@@ -644,6 +645,7 @@ export function RuleFields({
   const emptyAwardsId = useId();
   const line = rule.kind === "line";
   const ways = rule.kind === "ways";
+  const payOnce = ways && rule.payOnce === true;
   const effectiveLayout = layout ?? fullLayoutFor(dimensions);
   const activeCount = activeCells(effectiveLayout).length;
   const maxCount = ruleCountLimit(rule, dimensions, layout);
@@ -665,7 +667,7 @@ export function RuleFields({
   return (
     <>
       <div className="studio-win-fields">
-        {(line || ways) && (
+        {(line || ways) && !payOnce && (
           <Mode
             label="Direction"
             options={directions}
@@ -675,31 +677,81 @@ export function RuleFields({
             }
           />
         )}
-        <label>
-          Minimum matches
-          <select
-            aria-label="Minimum matches"
-            aria-invalid={minimumIssue !== undefined}
-            aria-describedby={minimumIssue ? minimumErrorId : undefined}
-            data-win-field="minimum"
-            value={rule.minimum}
-            onChange={(event) =>
-              immediate("Change minimum matches", {
-                minimum: Number(event.currentTarget.value),
-              })
-            }
-          >
-            {Array.from({ length: maxCount }, (_, index) => index + 1).map(
-              (count) => (
-                <option key={count} value={count}>
-                  {count}
-                </option>
-              ),
-            )}
-          </select>
-          <FieldError id={minimumErrorId}>{minimumIssue}</FieldError>
-        </label>
+        {!payOnce && (
+          <label>
+            Minimum matches
+            <select
+              aria-label="Minimum matches"
+              aria-invalid={minimumIssue !== undefined}
+              aria-describedby={minimumIssue ? minimumErrorId : undefined}
+              data-win-field="minimum"
+              value={rule.minimum}
+              onChange={(event) =>
+                immediate("Change minimum matches", {
+                  minimum: Number(event.currentTarget.value),
+                })
+              }
+            >
+              {Array.from({ length: maxCount }, (_, index) => index + 1).map(
+                (count) => (
+                  <option key={count} value={count}>
+                    {count}
+                  </option>
+                ),
+              )}
+            </select>
+            <FieldError id={minimumErrorId}>{minimumIssue}</FieldError>
+          </label>
+        )}
       </div>
+      {ways && (
+        <div className="studio-win-options">
+          <Toggle
+            label="Pay once per symbol"
+            checked={payOnce}
+            change={(enabled) => {
+              if (enabled) {
+                const existing = new Map(
+                  rule.awards.map((award) => [award.count, award.amount]),
+                );
+                const spans =
+                  dimensions.reels >= 3
+                    ? Array.from({ length: dimensions.reels - 2 }, (_, idx) => {
+                        const span = idx + 3;
+                        return {
+                          count: span,
+                          amount: existing.get(span) ?? "5",
+                        };
+                      })
+                    : rule.awards;
+                change({
+                  direction: "left-to-right",
+                  minimum: 3,
+                  within: "sum",
+                  overlap: true,
+                  exclusive: false,
+                  payOnce: true,
+                  awards: spans,
+                });
+              } else {
+                change((current) => {
+                  const next = { ...current };
+                  delete next.payOnce;
+                  return next;
+                });
+              }
+            }}
+          />
+        </div>
+      )}
+      {payOnce && (
+        <p className="studio-symbol-note">
+          Each qualifying symbol pays once for its longest left-to-right run (3
+          to {dimensions.reels} reels). Wilds, multipliers, and other win rules
+          cannot be combined; use separate Pay once rules for disjoint symbol
+          groups.
+        </p>
+      )}
       {!line && (
         <fieldset className="studio-win-awards">
           <legend>Grid awards</legend>
@@ -831,25 +883,29 @@ export function RuleFields({
           {recoveryActions && (
             <div className="studio-inline-rule-actions">{recoveryActions}</div>
           )}
-          <Mode
-            label="Within this rule"
-            options={withinModes}
-            value={rule.within}
-            change={(within) => change({ within })}
-          />
+          {!payOnce && (
+            <Mode
+              label="Within this rule"
+              options={withinModes}
+              value={rule.within}
+              change={(within) => change({ within })}
+            />
+          )}
         </div>
-        <div className="studio-win-options">
-          <Toggle
-            label="Allow shared positions"
-            checked={rule.overlap}
-            change={(overlap) => change({ overlap })}
-          />
-          <Toggle
-            label="Exclusive across rules"
-            checked={rule.exclusive}
-            change={(exclusive) => change({ exclusive })}
-          />
-        </div>
+        {!payOnce && (
+          <div className="studio-win-options">
+            <Toggle
+              label="Allow shared positions"
+              checked={rule.overlap}
+              change={(overlap) => change({ overlap })}
+            />
+            <Toggle
+              label="Exclusive across rules"
+              checked={rule.exclusive}
+              change={(exclusive) => change({ exclusive })}
+            />
+          </div>
+        )}
         {rule.kind === "pattern" && rule.patterns && (
           <PatternFields
             dimensions={dimensions}
@@ -862,11 +918,13 @@ export function RuleFields({
           <p>
             {line
               ? "Sum adds distinct prefixes and wild substitutes. Allow shared positions to pay wins that use the same cells."
-              : ways
-                ? "Sum adds every qualifying way, including distinct wild substitutions."
-                : rule.kind === "scatter"
-                  ? "Allow shared positions to add every qualifying scatter threshold."
-                  : "Sum adds the awards for all qualifying exact counts."}
+              : payOnce
+                ? "Sum adds one award for each qualifying symbol."
+                : ways
+                  ? "Sum adds every qualifying way, including distinct wild substitutions."
+                  : rule.kind === "scatter"
+                    ? "Allow shared positions to add every qualifying scatter threshold."
+                    : "Sum adds the awards for all qualifying exact counts."}
           </p>
         )}
         <Symbols

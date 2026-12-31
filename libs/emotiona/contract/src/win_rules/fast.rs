@@ -41,7 +41,16 @@ enum CompiledRule {
     Line(CompiledLineRule),
     ScatterOrCount(CompiledScatterRule),
     Ways(CompiledWaysRule),
+    PayOnceWays(CompiledPayOnceWaysRule),
     Cluster(Box<CompiledClusterRule>),
+}
+
+#[derive(Debug)]
+struct CompiledPayOnceWaysRule {
+    /// Qualifying symbols sorted in lexical (`u16`) order.
+    qualifying: Vec<u16>,
+    /// Exact-span award lookup indexed by `span` (`0` when `span < 3`).
+    award_by_span: [u64; MAX_REELS + 1],
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -169,7 +178,7 @@ impl FastWinRules {
                 matches!(
                     r.kind,
                     Kind::Line | Kind::Scatter | Kind::Count | Kind::Cluster
-                ) || (r.kind == Kind::Ways && win_rules.can_collapse_ways(r))
+                ) || (r.kind == Kind::Ways && (r.is_pay_once() || win_rules.can_collapse_ways(r)))
             });
 
         let compiled_rules = fast_eligible.then(|| {
@@ -202,6 +211,9 @@ impl FastWinRules {
                     Kind::Scatter | Kind::Count => CompiledRule::ScatterOrCount(
                         compile_scatter_rule(win_rules, rule, sym_to_id),
                     ),
+                    Kind::Ways if rule.is_pay_once() => {
+                        CompiledRule::PayOnceWays(compile_pay_once_ways_rule(rule, sym_to_id))
+                    }
                     Kind::Ways => CompiledRule::Ways(compile_ways_rule(
                         win_rules, rule, dimensions, sym_to_id, num_syms,
                     )),
@@ -484,6 +496,9 @@ impl FastWinRules {
                 max_grid_factor,
                 out,
             ),
+            CompiledRule::PayOnceWays(pay_once_rule) => {
+                self.eval_pay_once_ways_rule(pay_once_rule, grid, out)
+            }
             CompiledRule::Cluster(cluster_rule) => self.eval_cluster_rule(
                 cluster_rule,
                 grid,
@@ -1090,6 +1105,41 @@ impl FastWinRules {
         }
     }
 
+    #[inline]
+    fn eval_pay_once_ways_rule(
+        &self,
+        rule: &CompiledPayOnceWaysRule,
+        grid: &[u16; MAX_CELLS],
+        out: &mut Vec<FastWin>,
+    ) {
+        let reels = self.dimensions.reels;
+        let rows = self.dimensions.rows;
+        for &sym in &rule.qualifying {
+            let mut span = 0_usize;
+            let mut mask = 0_u64;
+            for reel in 0..reels {
+                let col_base = reel * rows;
+                let mut reel_mask = 0_u64;
+                for row in 0..rows {
+                    let cell = col_base + row;
+                    let bit = 1_u64 << cell;
+                    if (self.active_mask & bit) != 0 && grid[cell] == sym {
+                        reel_mask |= bit;
+                    }
+                }
+                if reel_mask == 0 {
+                    break;
+                }
+                mask |= reel_mask;
+                span += 1;
+            }
+            let amount = rule.award_by_span[span];
+            if amount > 0 {
+                out.push(FastWin { amount, mask });
+            }
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     #[inline]
     fn ways_dp_fast(
@@ -1300,6 +1350,28 @@ fn compile_scatter_rule(
         within: rule.within,
         symbols,
         awards,
+    }
+}
+
+fn compile_pay_once_ways_rule(
+    rule: &Rule,
+    sym_to_id: &HashMap<&str, u16>,
+) -> CompiledPayOnceWaysRule {
+    let mut qualifying: Vec<u16> = rule
+        .symbols
+        .iter()
+        .filter_map(|sym| sym_to_id.get(sym.as_str()).copied())
+        .collect();
+    qualifying.sort_unstable();
+    let mut award_by_span = [0_u64; MAX_REELS + 1];
+    for award in &rule.awards {
+        if award.count <= MAX_REELS {
+            award_by_span[award.count] = award.amount.0;
+        }
+    }
+    CompiledPayOnceWaysRule {
+        qualifying,
+        award_by_span,
     }
 }
 

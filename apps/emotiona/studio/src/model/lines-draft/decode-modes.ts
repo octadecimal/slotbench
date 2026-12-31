@@ -17,7 +17,10 @@ import type { GridEffectsConfigV8 } from "../../round-contract/grid-effects";
 import { awardUnits } from "../../round-contract/resolution-exact";
 import { isActive } from "../../round-contract/topology";
 import type { Layout } from "../../round-contract/topology";
-import { readWinRulesV8 } from "../../round-contract/win-rules";
+import {
+  isPayOnceWinRules,
+  readWinRulesV8,
+} from "../../round-contract/win-rules";
 import type { LinesAllocationInput } from "../lines-allocation";
 import { decodeMix } from "../live-mix-draft";
 import {
@@ -591,6 +594,7 @@ export function validateResolvedChildModes(
         ? ov.winRules
         : splitWinRulesLayout(baseWinRulesRaw).winRules;
 
+    let validatedModeWinRules: ReturnType<typeof readWinRulesV8> | undefined;
     if (rawModeWinRules !== undefined) {
       const isFreeSpins = draft.freeSpins?.modeId === modeId;
       const isHoldSpin = draft.holdSpin?.modeId === modeId;
@@ -621,6 +625,7 @@ export function validateResolvedChildModes(
           layout,
           maxMult,
         );
+        validatedModeWinRules = validatedRules;
         if (ov?.winRules !== undefined) {
           normalized[modeId] = { ...ov, winRules: validatedRules };
         }
@@ -652,12 +657,17 @@ export function validateResolvedChildModes(
 
     if (resolved.draft.gridEffects !== undefined) {
       withModeSectionError(modeId, "gridEffects", () => {
-        readGridEffectsV8(
+        const ge = readGridEffectsV8(
           resolved.draft.gridEffects,
           enabledSymbolIds,
           dimensions,
           layout,
         );
+        if (ge.untilNoWin && !isPayOnceWinRules(validatedModeWinRules)) {
+          throw new Error(
+            "Until no win cascades require Pay once per symbol Win Rules.",
+          );
+        }
         if (
           anteModeIds.has(modeId) &&
           resolved.draft.gridEffects &&

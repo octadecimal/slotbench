@@ -2,6 +2,7 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { resolveLines } from "../round-contract/resolution";
+import type { GridEffectsConfigV8 } from "../round-contract/grid-effects";
 import * as transport from "../auth/service-transport";
 import {
   buildSampleFeatureFrames,
@@ -11,6 +12,7 @@ import {
 import {
   defaultFeatureGridEffects,
   enableGridEffects,
+  GridEffectsConfigForm,
   GridEffectsEditor,
 } from "./grid-effects-editor";
 import {
@@ -289,5 +291,56 @@ describe("grid-effects-editor and sample grid variable dimensions", () => {
     });
     expect(emptyCells).toHaveLength(1);
     expect(emptyCells[0]).toHaveTextContent("—");
+  });
+
+  it("authors Until no win cascades with locked 32-fall safety bound and editable refill weights", async () => {
+    const user = userEvent.setup();
+    const draft = enableGridEffects(decodeLinesDraft(orchardLines));
+    const symbols = draft.symbols.filter(({ enabled }) => enabled);
+    const onSave = vi.fn();
+
+    render(
+      <GridEffectsConfigForm
+        config={{
+          repeat: "cascade",
+          limit: 4,
+          refill: symbols.map((s) => [s.id, 1]),
+          actions: [],
+        }}
+        symbols={symbols}
+        allowFeatureScope={false}
+        onSave={onSave}
+      />,
+    );
+
+    const limitInput = screen.getByLabelText("Repeat limit");
+    expect(limitInput).toHaveValue(4);
+    expect(limitInput).toBeEnabled();
+
+    const untilNoWinToggle = screen.getByRole("checkbox", {
+      name: /Until no win/i,
+    });
+    await user.click(untilNoWinToggle);
+
+    expect(limitInput).toHaveValue(32);
+    expect(limitInput).toBeDisabled();
+    expect(
+      screen.getByText(/32-fall safety bound.*fails the round/i),
+    ).toBeVisible();
+
+    // Refill weights remain editable.
+    const cherryWeight = screen.getByLabelText("Cherry weight");
+    await user.clear(cherryWeight);
+    await user.type(cherryWeight, "5");
+    await user.click(
+      screen.getByRole("button", { name: "Apply repeat and weights" }),
+    );
+
+    expect(onSave).toHaveBeenCalledTimes(1);
+    const [, saved] = onSave.mock.calls[0] as [string, GridEffectsConfigV8];
+    expect(saved.repeat).toBe("cascade");
+    expect(saved.limit).toBe(32);
+    expect(saved.untilNoWin).toBe(true);
+    expect(saved.refill).toContainEqual(["cherry", 5]);
   });
 });

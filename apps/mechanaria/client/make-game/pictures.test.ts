@@ -729,8 +729,8 @@ describe("checkPicturesList", () => {
     }
   });
 
-  it("accepts sample-six or falling-six math and refuses an unknown math by name", () => {
-    for (const math of ["sample-six", "falling-six"]) {
+  it("accepts the three sample math packages and refuses an unknown math by name", () => {
+    for (const math of ["sample-six", "falling-six", "opening-six"]) {
       const doc = pictureListExample();
       doc["math"] = math;
       expect(checkPicturesList(doc).ok).toBe(true);

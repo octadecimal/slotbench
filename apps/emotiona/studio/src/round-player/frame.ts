@@ -20,6 +20,7 @@ export function projectFrame(playback: RoundPlayback, current: PlaybackEvent) {
   let wins: Variant<"wins-evaluated">["wins"] = [];
   let candidates: Variant<"win-rules-evaluated">["candidates"] = [];
   let lastTransform: Variant<"grid-transformed"> | undefined;
+  let removedFromCascade = new Set<string>();
   const featureEntrySeqs: number[] = [];
 
   for (const { sequence, payload } of playback.events) {
@@ -32,6 +33,7 @@ export function projectFrame(playback: RoundPlayback, current: PlaybackEvent) {
         wins = [];
         candidates = [];
         lastTransform = undefined;
+        removedFromCascade = new Set<string>();
         spinHeld.clear();
         if ("heldCells" in payload && payload.heldCells !== undefined) {
           featureHeld.clear();
@@ -48,7 +50,23 @@ export function projectFrame(playback: RoundPlayback, current: PlaybackEvent) {
           }
         }
         break;
-      case "grid-transformed":
+      case "grid-transformed": {
+        const heldKeys = new Set<string>(
+          payload.heldCells !== undefined
+            ? payload.heldCells.map((cell) => String(cell.position))
+            : payload.held.map((pos) => String(pos)),
+        );
+        removedFromCascade =
+          payload.operation === "cascade"
+            ? new Set(
+                candidates
+                  .filter(({ disposition }) => disposition === "accepted")
+                  .flatMap(({ positions }) =>
+                    positions.map(([reel, row]) => `${reel},${row}`),
+                  )
+                  .filter((key) => !heldKeys.has(key)),
+              )
+            : new Set<string>();
         grid = { columns: payload.after };
         reveal = sequence;
         candidates = [];
@@ -74,6 +92,7 @@ export function projectFrame(playback: RoundPlayback, current: PlaybackEvent) {
           }
         }
         break;
+      }
       case "wins-evaluated":
         wins = payload.wins;
         break;
@@ -176,6 +195,10 @@ export function projectFrame(playback: RoundPlayback, current: PlaybackEvent) {
     reveal,
     forced: playback.forced.has(reveal),
     positions,
+    removed:
+      payload.kind === "grid-transformed" && payload.operation === "cascade"
+        ? removedFromCascade
+        : new Set<string>(),
     held: new Set<string>([...spinHeld, ...featureHeld]),
     spinHeld,
     featureHeld,

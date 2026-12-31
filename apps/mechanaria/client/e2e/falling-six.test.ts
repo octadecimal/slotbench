@@ -576,3 +576,97 @@ test.describe("standalone falling-six", () => {
     }
   });
 });
+
+test.describe("standalone opening-six", () => {
+  const openingSixDir = fileURLToPath(
+    new URL("../../../../libs/mechanaria/games/opening-six", import.meta.url),
+  );
+  let standaloneOut: string;
+
+  test.beforeAll(async ({ browserName }, info) => {
+    void browserName;
+    standaloneOut = await mkdtemp(
+      join(tmpdir(), `mechanaria-opening-standalone-w${info.workerIndex}-`),
+    );
+    await promisify(execFile)(
+      process.execPath,
+      [join(clientRoot, "build-game.mjs"), "--standalone"],
+      {
+        cwd: clientRoot,
+        env: {
+          ...process.env,
+          NX_DAEMON: "false",
+          MECHANARIA_GAME: openingSixDir,
+          MECHANARIA_OUT: standaloneOut,
+        },
+      },
+    );
+  });
+
+  test.afterAll(async () => {
+    if (standaloneOut) {
+      await rm(standaloneOut, { recursive: true, force: true });
+    }
+  });
+
+  test("plays a round with three open reels without a server, also after rotating and a reload", async ({
+    browser,
+  }) => {
+    const bigWin = await readRoundFile(openingSixDir, "big-win");
+    const win = String((BigInt(bigWin.total) * 100n) / BigInt(bigWin.wager));
+    const staticServer = await serveStatic(standaloneOut);
+    const context = await browser.newContext({
+      viewport: { width: 640, height: 360 },
+    });
+    const page = await context.newPage();
+    try {
+      const errors: string[] = [];
+      page.on("pageerror", (e) => errors.push(String(e)));
+      page.on("requestfailed", (request) => errors.push(request.url()));
+      page.on("console", (msg) => {
+        if (msg.type() === "error") errors.push(msg.text());
+      });
+      await page.route("**/assets/page-host*.js", async (route) => {
+        const response = await route.fetch();
+        const body = (await response.text()).replace(
+          /([A-Za-z_$][\w$]*)\.subscribe\(\[["'`]lifecycle["'`]\]/,
+          '(window.__readStandaloneModel=(f)=>$1.read(f),$1).subscribe(["lifecycle"]',
+        );
+        expect(body).toContain("__readStandaloneModel");
+        await route.fulfill({ response, body });
+      });
+      const shown = () =>
+        page.evaluate(() => ({
+          win: window.__readStandaloneModel?.("shown.win"),
+          grid: window.__readStandaloneModel?.("shown.grid"),
+        }));
+      const ended = { win, grid: lastGridOf(bigWin) };
+      expect(
+        ended.grid.filter((reel) => reel.every((id) => id === "top")),
+      ).toHaveLength(3);
+
+      await page.goto(staticServer.url);
+      await expect(page.getByRole("progressbar")).toHaveCount(0);
+      const button = page.getByRole("button", { name: "3 open" });
+      await button.click();
+      await expect(button).toBeDisabled();
+      await page.setViewportSize({ width: 360, height: 640 });
+      // A press ends the round, so the test stays short.
+      await page.keyboard.press("Space");
+      await expect.poll(shown, { timeout: 15_000 }).toEqual(ended);
+      // On a narrow screen the rounds are in the info window. Back, they are at the side.
+      await page.setViewportSize({ width: 640, height: 360 });
+      await expect(button).toBeEnabled();
+      expect(await shown()).toEqual(ended);
+
+      await page.reload();
+      await expect(page.getByRole("progressbar")).toHaveCount(0);
+      await expect(button).toBeEnabled();
+      expect(await shown()).toEqual(ended);
+      expect(errors).toEqual([]);
+    } finally {
+      await context.close();
+      await staticServer.stop();
+    }
+  });
+});

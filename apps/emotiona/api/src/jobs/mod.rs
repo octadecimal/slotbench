@@ -61,6 +61,10 @@ pub(crate) enum Error {
     GameArchived,
     Infeasible(Vec<Blocker>),
     SampleUnavailable(&'static str),
+    RoundFailed {
+        message: &'static str,
+        detail: Box<crate::RoundFailureDetail>,
+    },
     ExportBlocked(String),
     ExportSize,
     ParSheetTooLarge,
@@ -151,6 +155,16 @@ impl IntoResponse for Error {
                     message,
                     None,
                 )
+                .into_response();
+            }
+            Self::RoundFailed { message, detail } => {
+                return ApiError::new(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "sample_unavailable",
+                    message,
+                    Some("round"),
+                )
+                .with_round_failure(*detail)
                 .into_response();
             }
             Self::ExportSize => (

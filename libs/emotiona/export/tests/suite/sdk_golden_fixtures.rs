@@ -764,6 +764,127 @@ fn build_v8_alternate_wager() -> Vec<u8> {
     .unwrap()
 }
 
+fn build_v8_pay_once_until_no_win() -> Vec<u8> {
+    let draft = json!({
+        "version": 1,
+        "evaluatorVersion": 8,
+        "streamVersion": 1,
+        "id": "sdk-v8-pay-once-until-no-win",
+        "modeId": "base",
+        "dimensions": { "reels": 5, "rows": 3 },
+        "layout": {
+            "heights": [3, 2, 3, 1, 1],
+            "inactive": []
+        },
+        "modes": [{
+            "id": "base",
+            "symbols": ["A", "B", "X"],
+            "strips": [
+                ["A", "A", "B"],
+                ["A", "B", "X", "X"],
+                ["A", "A", "B"],
+                ["B", "X", "X"],
+                ["A", "X", "X"]
+            ],
+            "lines": [],
+            "awards": [],
+            "winRules": {
+                "between": "sum",
+                "stack": "highest",
+                "wilds": [],
+                "multipliers": [],
+                "rules": [
+                    {
+                        "id": "pay-a",
+                        "kind": "ways",
+                        "direction": "left-to-right",
+                        "minimum": 3,
+                        "priority": 20,
+                        "exclusive": false,
+                        "overlap": true,
+                        "within": "sum",
+                        "symbols": ["A"],
+                        "awards": [
+                            { "count": 3, "amount": "7000000" },
+                            { "count": 4, "amount": "5000000" },
+                            { "count": 5, "amount": "20000000" }
+                        ],
+                        "payOnce": true
+                    },
+                    {
+                        "id": "pay-b",
+                        "kind": "ways",
+                        "direction": "left-to-right",
+                        "minimum": 3,
+                        "priority": 10,
+                        "exclusive": false,
+                        "overlap": true,
+                        "within": "sum",
+                        "symbols": ["B"],
+                        "awards": [
+                            { "count": 3, "amount": "4000000" },
+                            { "count": 4, "amount": "11000000" },
+                            { "count": 5, "amount": "25000000" }
+                        ],
+                        "payOnce": true
+                    }
+                ]
+            },
+            "gridEffects": {
+                "repeat": "cascade",
+                "limit": 32,
+                "untilNoWin": true,
+                "refill": [["X", 1]],
+                "actions": []
+            }
+        }]
+    });
+    let snapshot = resolve_lines(&draft.to_string()).unwrap();
+    let plan = PlanInput {
+        cap: Amount(50_000_000),
+        hit_rate: None,
+        rtp: None,
+        exacts: vec![
+            ExactTarget {
+                payout: Amount(0),
+                probability: share(1, 2),
+                minima: DiversityMinima::default(),
+            },
+            ExactTarget {
+                payout: Amount(18_000_000),
+                probability: share(1, 2),
+                minima: DiversityMinima::default(),
+            },
+        ],
+        ranges: vec![],
+    };
+    let settings = Settings {
+        seed_prefix: [11; 24],
+        seed_budget: 64,
+        evidence_seeds: 32,
+        enumeration_limit: 0,
+        max_retained: 2,
+        retention_policy: RetentionPolicy::PerBucket,
+    };
+    let run = Generation::prepare(&snapshot, &plan, settings).unwrap();
+    let mut discovery = run.start();
+    run.scan(&mut discovery, 0..64).unwrap();
+    encode_run_package_with_supplements(
+        Kind::Verified,
+        origin("sdk-v8-pay-once", Some("rev-1")),
+        &run,
+        &snapshot,
+        &discovery,
+        Supplements {
+            math_report: true,
+            replay_evidence: true,
+            visual_kit: false,
+        },
+        MAX_FIXTURE_BYTES,
+    )
+    .unwrap()
+}
+
 struct GoldenSpec {
     filename: &'static str,
     expected_version: u32,
@@ -842,6 +963,15 @@ const SPECS: &[GoldenSpec] = &[
         expected_version: 8,
         expected_capabilities: &[EventCapability::AlternateWager],
         build: build_v8_alternate_wager,
+    },
+    GoldenSpec {
+        filename: "run-v8-pay-once-until-no-win.tar",
+        expected_version: 8,
+        expected_capabilities: &[
+            EventCapability::TopologyWinRules,
+            EventCapability::GridTransformations,
+        ],
+        build: build_v8_pay_once_until_no_win,
     },
     GoldenSpec {
         filename: V9_FIXTURE,

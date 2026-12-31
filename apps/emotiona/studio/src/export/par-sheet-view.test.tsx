@@ -1327,4 +1327,76 @@ describe("PAR sheet panels and grouped downloads", () => {
     }
     expect(copy).toBeDisabled();
   });
+
+  it("distinguishes Until no win safety bound and Pay once per symbol from ordinary cascades and ways", async () => {
+    const baseSheet = makeMultiModeSheet();
+    const baseMode = baseSheet.modes[0]!;
+    const payOnceSheet: ParSheet = {
+      ...baseSheet,
+      modes: [
+        {
+          ...baseMode,
+          gridEffects: {
+            repeat: "cascade",
+            limit: 32,
+            untilNoWin: true,
+            refillTotalWeight: 0,
+            refill: [],
+            actions: [],
+          },
+          winRules: {
+            between: "sum",
+            stack: "highest",
+            wilds: [],
+            multipliers: [],
+            rules: [
+              {
+                id: "pay-a",
+                kind: "ways",
+                direction: "left-to-right",
+                minimum: 3,
+                priority: 10,
+                exclusive: false,
+                overlap: true,
+                within: "sum",
+                symbols: ["cherry"],
+                awards: [],
+                payOnce: true,
+              },
+              {
+                id: "ordinary-ways",
+                kind: "ways",
+                direction: "left-to-right",
+                minimum: 3,
+                priority: 5,
+                exclusive: false,
+                overlap: true,
+                within: "sum",
+                symbols: ["coin"],
+                awards: [],
+              },
+            ],
+          },
+        },
+        ...baseSheet.modes.slice(1),
+      ],
+    };
+    const { user } = await renderPanels(() => payOnceSheet);
+
+    await user.click(screen.getByRole("button", { name: "Modes & Reels" }));
+    expect(
+      screen.getByRole("heading", {
+        name: /Grid effects · cascade · Until no win \(safety bound 32 falls\)/i,
+      }),
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        /Repeats until a losing grid; fails the round without crediting if a win remains after fall 32/i,
+      ),
+    ).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "Paytable & Rules" }));
+    expect(screen.getByText("ways · Pay once per symbol")).toBeVisible();
+    expect(screen.getByText("ways")).toBeVisible();
+  });
 });

@@ -4,7 +4,10 @@ import {
   type RecordedRound,
 } from "mechanaria-engine-core/wire";
 
-/** Turns a recorded round into a losing round with the exact same stops and grid, and no falls. */
+/**
+ * Turns a recorded round into a losing round with the exact same stops and grid, the same
+ * opening if it has one, and no falls.
+ */
 export function makeLossFrom(base: RecordedRound): RecordedRound {
   const events: RecordedRound["events"][number][] = [];
   let sequence = 0;

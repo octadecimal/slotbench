@@ -295,7 +295,6 @@ describe("evaluator 8 and grid-transformed", () => {
 
   it.each([
     "mystery",
-    "expand",
     "hold",
     "collect",
     "lock",

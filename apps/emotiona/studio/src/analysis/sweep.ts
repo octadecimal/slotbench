@@ -863,7 +863,7 @@ export function sweepParameters(
   // 5. Grid Effects parameters (active mode when resolved gridEffects is present)
   if (resolvedDraft.gridEffects) {
     const ge = resolvedDraft.gridEffects;
-    if (ge.repeat !== "none") {
+    if (ge.repeat !== "none" && !ge.untilNoWin) {
       const defaults = defaultIntBounds(ge.limit, 1, maxGridRepeats, 2);
       const repeatName = ge.repeat === "cascade" ? "Cascade" : "Respin";
       result.push({

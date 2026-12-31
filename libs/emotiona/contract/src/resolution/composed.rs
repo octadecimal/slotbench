@@ -249,6 +249,12 @@ fn validate_composed_mode(
 
     if let Some(grid) = &mut mode.grid_effects {
         grid.normalize_for_v8(&mode.symbols, dimensions, layout)?;
+        if grid.is_until_no_win() {
+            require(
+                mode.win_rules.is_pay_once(),
+                "untilNoWin cascades require payOnce win rules",
+            )?;
+        }
     }
 
     Ok(())

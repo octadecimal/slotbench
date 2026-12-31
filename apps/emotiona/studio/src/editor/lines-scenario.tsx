@@ -225,6 +225,8 @@ function ruleDescription(
     case "pattern":
       return `Matching ${names || "qualifying symbols"} on configured active cell patterns pay regardless of paylines.`;
     case "ways":
+      if (rule.payOnce)
+        return `Each of ${names || "the qualifying symbols"} pays once for its longest run of consecutive reels from the left. Any active row counts.`;
       return `Count ${names || "qualifying symbols"} on consecutive reels. Multiply counts per reel and pay the longest qualifying match.`;
     case "line":
       return "Each enabled line uses its longest match. A disabled award pays zero.";
@@ -1010,9 +1012,17 @@ export function LinesScenario({
                           value.gridEffects,
                         )
                       }
-                      change={(patch) =>
-                        changeSettings(nextRule(settings, patch))
-                      }
+                      change={(patch) => {
+                        const updated = nextRule(settings, patch);
+                        const enablesPayOnce = updated.rules.some(
+                          (r) => r.kind === "ways" && r.payOnce === true,
+                        );
+                        changeSettings(
+                          enablesPayOnce && updated.between !== "sum"
+                            ? { ...updated, between: "sum" }
+                            : updated,
+                        );
+                      }}
                       immediate={immediate}
                       onRemove={() =>
                         changeSettings({

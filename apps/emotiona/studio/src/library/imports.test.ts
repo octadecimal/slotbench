@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import { orchardLines } from "../model/lines-starter";
 import { orchardFreeSpins } from "../model/orchard-free-spins";
 import { defaultAnteBetMode, defaultBuyBonusMode } from "../model/wager-modes";
+import { decodeEditorJson, encodeEditor } from "../games/revision-client";
 import { classicWinRules } from "../round-contract/win-rules";
+import { resolveLines } from "../round-contract/resolution";
 import {
   decodeLinesDraft,
   draftDimensions,
@@ -626,5 +628,67 @@ describe("Studio library imports", () => {
     ).toThrow(
       "Fork the full template to carry its Win Rules with the paytable.",
     );
+  });
+
+  it("round-trips a masked payOnce + untilNoWin Studio editor definition through export, import, save, and reopen with identical mathHash", async () => {
+    const payOnceDraft = decodeLinesDraft({
+      ...orchardLines,
+      source: "independent",
+      cellWeights: orchardLines.symbols.map((s) => [s.id, 1]),
+      winRules: {
+        between: "sum",
+        stack: "highest",
+        wilds: [],
+        multipliers: [],
+        rules: [
+          {
+            id: "pay-cherry",
+            kind: "ways",
+            direction: "left-to-right",
+            minimum: 3,
+            priority: 10,
+            exclusive: false,
+            overlap: true,
+            within: "sum",
+            symbols: ["cherry"],
+            awards: [
+              { count: 3, amount: "7000000" },
+              { count: 4, amount: "5000000" },
+              { count: 5, amount: "20000000" },
+            ],
+            payOnce: true,
+          },
+        ],
+        layout: { heights: [3, 2, 3, 1, 1], inactive: [] },
+      },
+      gridEffects: {
+        repeat: "cascade",
+        limit: 32,
+        untilNoWin: true,
+        refill: orchardLines.symbols.map((s) => [s.id, 1]),
+        actions: [],
+      },
+    });
+    const originalResolved = await resolveLines(
+      linesAuthoringJson(payOnceDraft),
+    );
+
+    const exported = exportDefinition(payOnceDraft);
+    const imported = previewDefinition(exported);
+    expect(imported.winRules?.rules[0]?.payOnce).toBe(true);
+    expect(imported.winRules?.layout).toEqual({
+      heights: [3, 2, 3, 1, 1],
+      inactive: [],
+    });
+    expect(imported.gridEffects?.untilNoWin).toBe(true);
+    expect(imported.gridEffects?.limit).toBe(32);
+
+    const importedResolved = await resolveLines(linesAuthoringJson(imported));
+    expect(importedResolved.mathHash).toBe(originalResolved.mathHash);
+
+    // Simulate Studio revision save/reopen via encodeEditor + decodeEditorJson + decodeLinesDraft.
+    const reopened = decodeLinesDraft(decodeEditorJson(encodeEditor(imported)));
+    const reopenedResolved = await resolveLines(linesAuthoringJson(reopened));
+    expect(reopenedResolved.mathHash).toBe(originalResolved.mathHash);
   });
 });
