@@ -3,13 +3,13 @@ import { describe, expect, it } from "vitest";
 
 /**
  * First-load JavaScript of Pocket Lines (gzip, level 9): 259,931 B pre-slice baseline
- * (260,172 B measured on main at 7699e37a6) plus 2,418 B from Slice mechanaria-play-a-game/11
+ * (260,172 B measured on main at 7699e37a6) plus 2,407 B from Slice mechanaria-play-a-game/11
  * (stage.moveTo with kept origin/target across rotations, velocity-preserving replacement,
- * moving-target topological sync, replay/snap isolation, and load-time validation;
- * 260,172 B on main vs 262,590 B on branch).
+ * silent replaced moveTo, afterEachFrame topological sync, replay/snap isolation, and load-time validation;
+ * 260,172 B on main vs 262,579 B on branch).
  * Games without `page.json` may add at most 300 bytes gzip for the lazy hook into optional page parts.
  */
-const PRE_SLICE_FIRST_JS_GZIP = 262_349;
+const PRE_SLICE_FIRST_JS_GZIP = 262_338;
 const MAX_HOOK_GROWTH_GZIP = 300;
 
 interface SizeFileEntry {
