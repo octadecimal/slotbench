@@ -51,7 +51,7 @@ test("moveTo travels from a reel cell to a piece in both layouts and across rota
 
   await page.clock.install();
   await openScene(page, wide);
-  await page.clock.pauseAt(Date.now());
+  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 1);
 
   // Put spin at reel cell (0, 0) at once, then travel to logo over 300 ms with a bow.
   await page.evaluate(
