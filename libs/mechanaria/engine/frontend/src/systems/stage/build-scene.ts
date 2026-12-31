@@ -14,6 +14,7 @@ import {
   Texture,
 } from "pixi.js";
 import {
+  reelStripPadding,
   restBoxes,
   type Scene,
   type SceneLayout,
@@ -30,7 +31,12 @@ import {
   type SymbolLook,
 } from "./drawn-part.ts";
 import { runSyncPreloadStep } from "./preload.ts";
-import type { CroppedMask, SymbolGlow } from "./textures.ts";
+import type {
+  CroppedMask,
+  SymbolBlur,
+  SymbolBlurSpec,
+  SymbolGlow,
+} from "./textures.ts";
 
 const pixiMatrix = ({ a, b, c, d, tx, ty }: Matrix) =>
   new PixiMatrix(a, b, c, d, tx, ty);
@@ -158,6 +164,9 @@ export function buildScene(
   prepareSymbolGlows?: (
     imageIds: Iterable<string>,
   ) => ReadonlyMap<string, SymbolGlow>,
+  prepareSymbolBlurs?: (
+    specs: Iterable<SymbolBlurSpec>,
+  ) => ReadonlyMap<string, SymbolBlur>,
 ) {
   const maskTexture =
     reelMask === undefined
@@ -320,6 +329,72 @@ export function buildScene(
       }
     });
   };
+  const { above, below, blurAbove, blurBelow, smearRadius } =
+    reelStripPadding(scene);
+  let blursBuilt = false;
+  const ensureSymbolBlurs = () => {
+    if (blursBuilt || !prepareSymbolBlurs) return;
+    blursBuilt = true;
+    runSyncPreloadStep("Symbol blur preload", () => {
+      const allLooks = [normal, ...looks.values()];
+      const specs: SymbolBlurSpec[] = [];
+      for (const entry of allLooks) {
+        for (const { symbol } of entry.symbolSpecs.values()) {
+          if (emptyImages?.has(symbol.id)) continue;
+          const shownBox = boxThrough(symbol.transform, {
+            x: 0,
+            y: 0,
+            width: symbol.width,
+            height: symbol.height,
+          });
+          specs.push({
+            imageId: symbol.id,
+            width: Math.max(1, Math.round(shownBox.width)),
+            height: Math.max(1, Math.round(shownBox.height)),
+            smearRadius,
+          });
+        }
+      }
+      if (specs.length === 0) return;
+      const builtBlurs = prepareSymbolBlurs(specs);
+      if (builtBlurs.size === 0) return;
+      for (const entry of allLooks) {
+        for (const [symId, { symbol }] of entry.symbolSpecs) {
+          const shownBox = boxThrough(symbol.transform, {
+            x: 0,
+            y: 0,
+            width: symbol.width,
+            height: symbol.height,
+          });
+          const key = `${symbol.id}:${Math.max(1, Math.round(shownBox.width))}x${Math.max(1, Math.round(shownBox.height))}:${smearRadius}`;
+          const blur = builtBlurs.get(key);
+          const existing = entry.symbols.get(symId);
+          if (blur && existing) {
+            entry.symbols.set(symId, {
+              ...existing,
+              blur: {
+                texture: blur.texture,
+                tint: symbol.tint,
+                matrix: new PixiMatrix(1, 0, 0, 1, blur.offsetX, blur.offsetY),
+              },
+            });
+          }
+        }
+      }
+      const blurTextures = [
+        ...new Set([...builtBlurs.values()].map((b) => b.texture)),
+      ];
+      if (blurTextures.length > 0) {
+        const unregTex = gpuHooks?.registerTextures?.(() => blurTextures);
+        if (unregTex) cleanupCallbacks.push(unregTex);
+        const unregRestore = gpuHooks?.registerRestore?.(() => {
+          gpuHooks?.uploadTextures?.(blurTextures);
+        });
+        if (unregRestore) cleanupCallbacks.push(unregRestore);
+        gpuHooks?.uploadTextures?.(blurTextures);
+      }
+    });
+  };
   let look = normal;
   type PreparedLook = typeof normal;
   type ArtPicture =
@@ -339,6 +414,14 @@ export function buildScene(
   let lookTransition: LookTransition | undefined;
   let instantLookIds: ReadonlySet<string> = new Set();
   const art = new Map<string, Sprite>();
+  const elementShades = new Map<string, number>();
+  const shadedHex = (id: string, hex: string | number) => {
+    const shade = elementShades.get(id) ?? 1;
+    if (shade >= 1) return hex;
+    const str =
+      typeof hex === "number" ? `#${hex.toString(16).padStart(6, "0")}` : hex;
+    return scaleHexTint(str, shade);
+  };
   const blendArt = new Map<string, Sprite>();
   const symbolLooks = () => look.symbols;
   const elements = new Map<string, DrawnElement>();
@@ -387,29 +470,7 @@ export function buildScene(
     portrait: [] as (() => void)[],
   };
 
-  const cellHeight = scene.grid.opening.height / scene.grid.rows;
-  let above = 1;
-  let below = 0;
-  for (const layout of [
-    scene,
-    ...[...(scene.looks?.values() ?? [])].map(({ landscape }) => landscape),
-  ]) {
-    for (const { symbol, shadow } of layout.symbols.values()) {
-      for (const image of shadow ? [symbol, shadow] : [symbol]) {
-        const box = boxThrough(image.transform, {
-          x: 0,
-          y: 0,
-          width: image.width,
-          height: image.height,
-        });
-        above = Math.max(
-          above,
-          Math.ceil((box.y + box.height) / cellHeight + 0.5),
-        );
-        below = Math.max(below, Math.ceil(-box.y / cellHeight - 0.5));
-      }
-    }
-  }
+  ensureSymbolBlurs();
 
   let reelsElement: DrawnElement | undefined;
   function build(
@@ -421,7 +482,10 @@ export function buildScene(
     const first = landscape.place(id);
     const reelGrid =
       kind === "reels" && first.grid.symbols.size > 0
-        ? { ...first.grid, stripPadding: { above, below } }
+        ? {
+            ...first.grid,
+            stripPadding: { above, below, blurAbove, blurBelow },
+          }
         : first.grid;
     const container = new Container();
     for (const child of children
@@ -838,6 +902,11 @@ export function buildScene(
       layoutGrids,
       gpuHooks,
       symbolWinHooks,
+      (brightness) => {
+        elementShades.set(id, brightness);
+        if (current) applyLook(current);
+        changed();
+      },
     );
     if (liftLayer) container.addChild(liftLayer);
     elements.set(id, part);
@@ -950,7 +1019,7 @@ export function buildScene(
       return;
     }
     sprite.texture = picture.texture;
-    sprite.tint = picture.tint;
+    sprite.tint = shadedHex(id, picture.tint);
     sprite.setFromMatrix(picture.matrix);
   };
   const pictureDiffers = (
@@ -1009,7 +1078,7 @@ export function buildScene(
         sprite.visible = sprite.alpha > 0;
         if (sprite.visible) {
           sprite.texture = basePic.texture;
-          sprite.tint = basePic.tint;
+          sprite.tint = shadedHex(id, basePic.tint);
           sprite.setFromMatrix(basePic.matrix);
         } else {
           sprite.texture = Texture.EMPTY;
@@ -1022,7 +1091,7 @@ export function buildScene(
         sprite.visible = sprite.alpha > 0;
         if (sprite.visible) {
           sprite.texture = topPic.texture;
-          sprite.tint = topPic.tint;
+          sprite.tint = shadedHex(id, topPic.tint);
           sprite.setFromMatrix(topPic.matrix);
         } else {
           sprite.texture = Texture.EMPTY;
@@ -1038,15 +1107,21 @@ export function buildScene(
         sprite.setFromMatrix(basePic!.matrix);
         sprite.alpha = 1;
         sprite.visible = true;
-        sprite.tint =
+        sprite.tint = shadedHex(
+          id,
           basePic!.tint === topPic!.tint
             ? basePic!.tint
-            : lerpHexTint(basePic!.tint, topPic!.tint, tintShare);
+            : lerpHexTint(
+                String(basePic!.tint),
+                String(topPic!.tint),
+                tintShare,
+              ),
+        );
         detachBlend(id);
         continue;
       }
       sprite.texture = basePic!.texture;
-      sprite.tint = basePic!.tint;
+      sprite.tint = shadedHex(id, basePic!.tint);
       sprite.setFromMatrix(basePic!.matrix);
       sprite.alpha = baseAlpha;
       sprite.visible = baseAlpha > 0;
@@ -1069,7 +1144,7 @@ export function buildScene(
         }
       }
       overlay.texture = topPic!.texture;
-      overlay.tint = topPic!.tint;
+      overlay.tint = shadedHex(id, topPic!.tint);
       overlay.setFromMatrix(topPic!.matrix);
       overlay.alpha = topAlpha;
       overlay.visible = true;

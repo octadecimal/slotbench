@@ -9,7 +9,8 @@ import { tour } from '../tours/controls.ts';
 function describe(scene: BuiltScene, { target, edit }: Change) {
   const name = (id: string) => scene.hierarchy.elements.find(e => e.id === id)?.name ?? id;
   const parent = scene.hierarchy.elements.find(e => 'children' in e && e.children.includes(target));
-  const label = (parent ? parent.name + ' / ' : '') + name(target) + ' · ';
+  const layoutTag = 'layout' in edit && typeof edit.layout === 'string' ? (edit.layout === 'portrait' ? 'Portrait · ' : 'Landscape · ') : '';
+  const label = (parent ? parent.name + ' / ' : '') + name(target) + ' · ' + layoutTag;
   switch (edit.type) {
     case 'SetGridOpening': return label + 'Change grid placement';
     case 'SetVisibility': return label + (edit.visible ? 'Show' : 'Hide');
@@ -25,6 +26,8 @@ function describe(scene: BuiltScene, { target, edit }: Change) {
     case 'SetLightShadows': return label + 'Light shadows';
     case 'SetSceneGround': return label + (edit.ground ? 'Set ground' : 'Reset ground');
     case 'SetSceneNight': return label + (edit.night ? `Night ${Math.round(edit.night.amount * 100)}%` : 'Back to day');
+    case 'SetPortraitLayout': return label + 'Set Portrait layout';
+    case 'RemovePortraitLayout': return label + 'Remove Portrait layout';
   }
 }
 

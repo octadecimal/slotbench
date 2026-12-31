@@ -62,7 +62,7 @@
         "library": "mechanaria-reel-set-frontend",
         "version": "0.1.0",
         "settings": {
-          "stagger": 140
+          "stagger": 280
         },
         "references": {
           "reels.root": {
@@ -72,6 +72,10 @@
           "symbols.root": {
             "scene": "pocket-table",
             "element": "reel-area"
+          },
+          "reels.background": {
+            "scene": "pocket-table",
+            "element": "table"
           },
           "reels.spinLoop": {
             "sound": "reel-spin"
@@ -352,10 +356,10 @@
         ]
       },
       "landSymbols": {
-        "title": "Bounce symbols when a reel stops",
+        "title": "Bounce symbols when a reel lands",
         "on": {
           "target": "reelSet",
-          "event": "reelStopped"
+          "event": "reelLanded"
         },
         "do": [
           {

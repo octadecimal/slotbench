@@ -2,7 +2,7 @@ import { expect } from "@playwright/test";
 import type { Data } from "mechanaria-engine-core/contract";
 import { compare } from "./pictures.ts";
 import { test } from "./server.ts";
-import { holdTime, startRound } from "./time.ts";
+import { drawLess, holdTime, startRound } from "./time.ts";
 import type {} from "./pages/symbol-motion.ts";
 
 declare global {
@@ -291,6 +291,7 @@ test("Pocket Lines plays symbol landing and win clips and snaps cleanly during a
   ).toBeGreaterThan(20);
 
   // Play a second win round to full completion and confirm it reaches idle cleanly.
+  await drawLess(page);
   await startRound(page);
   await page.clock.runFor(10_000);
   await expect(

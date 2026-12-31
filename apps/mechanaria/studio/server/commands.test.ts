@@ -262,8 +262,8 @@ it(
       .split(/\r?\n/)
       .filter((line) => /^[-+](?![-+]{2})/.test(line));
     expect(lines).toEqual([
-      '-          "stagger": 140',
-      '+          "stagger": 150',
+      '-          "stagger": 280',
+      '+          "stagger": 290',
     ]);
     // Git, which comes last, knows nothing of the copy.
     expect(stdout.split("What Git sees")[1]).not.toContain(".copy");

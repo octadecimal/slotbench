@@ -7,6 +7,7 @@ import { buildGraph } from "mechanaria-engine-core/graph";
 import { checkMathFacts } from "mechanaria-engine-core/math";
 import { createStandInClock } from "mechanaria-engine-core/systems/clock";
 import { createStandInAudio } from "mechanaria-engine-core/systems/frontend/audio";
+import { createStandInInput } from "mechanaria-engine-core/systems/frontend/input";
 import {
   createStandInStage,
   type Box,
@@ -108,6 +109,7 @@ function play(
   stopAtOnce = false,
   stripPadding?: ReelGrid["stripPadding"],
   clips?: readonly ClipFact[],
+  legacyReels = true,
 ) {
   const clock = createStandInClock();
   const stage = createStandInStage(clock.system, {
@@ -129,27 +131,57 @@ function play(
   });
   const reported: unknown[] = [];
   const report = (failure: unknown) => void reported.push(failure);
+  const testGroup = defineGroup({
+    ...group,
+    exposes: {
+      ...group.exposes,
+      ...(stopAtOnce && {
+        triggers: {
+          ...group.exposes.triggers,
+          stopAtOnce: { child: "reels", trigger: "stopAtOnce" },
+        },
+      }),
+    },
+  });
+  const testGame = legacyReels
+    ? mustPass(
+        "The legacy game",
+        checkGame({
+          schemaVersion: 1,
+          title: "Only the reel set",
+          math: { identity: math.identity },
+          scenes: { table: { revision: "1" } },
+          stage: ["table"],
+          frontend: {
+            children: {
+              reelSet: {
+                library: group.name,
+                version: group.version,
+                references: { "reels.root": root, "symbols.root": root },
+                settings: {
+                  stagger: 120,
+                  pullDistance: 0,
+                  pullMs: 0,
+                  startStagger: 0,
+                  minSpinMs: 0,
+                  springMs: 0,
+                  blurSpeed: 0,
+                },
+              },
+            },
+            orchestrations: game.frontend.orchestrations,
+          },
+          backend: {},
+        }),
+      )
+    : game;
   const graph = mustPass(
     "The graph",
     buildGraph({
-      game,
+      game: testGame,
       side: "frontend",
-      libraries: stopAtOnce
-        ? [
-            reels,
-            symbols,
-            defineGroup({
-              ...group,
-              exposes: {
-                ...group.exposes,
-                triggers: {
-                  ...group.exposes.triggers,
-                  stopAtOnce: { child: "reels", trigger: "stopAtOnce" },
-                },
-              },
-            }),
-          ]
-        : libraries,
+      libraries:
+        stopAtOnce || legacyReels ? [reels, symbols, testGroup] : libraries,
       systems: [clock, stage, createStandInAudio(clock.system, {})],
       engineFields,
       scenes,
@@ -204,7 +236,16 @@ function play(
   const target = graph.scope.targets["reelSet"];
   if (!target) throw new Error("There is no reel set.");
   const heard: string[] = [];
-  target.running.listen((event) => void heard.push(event));
+  target.running.listen((event) => {
+    if (
+      !legacyReels ||
+      (event !== "reelLanded" &&
+        event !== "tensionStarted" &&
+        event !== "tensionEnded")
+    ) {
+      heard.push(event);
+    }
+  });
   const settle = async () => {
     for (let turn = 0; turn < 40; turn += 1) await Promise.resolve();
   };
@@ -297,6 +338,7 @@ it("passes the game check, but for the look that code draws", () => {
   expect(found.errors).toEqual([]);
   // A sound is the game's to set, and this one has none.
   expect(found.warnings.map(({ rule, at }) => [rule, at])).toEqual([
+    [30, "frontend/children/reelSet/references/reels.background"],
     [30, "frontend/children/reelSet/references/reels.spinLoop"],
     [30, "frontend/children/reelSet/references/reels.stopSound"],
     [54, "frontend/children/reelSet"],
@@ -462,6 +504,8 @@ it.each([
       false,
       true,
       { above: 3, below: 2 },
+      undefined,
+      true,
     );
     graph.model.write("shown.grid", oldGrid);
     const reel = parts[0]!;
@@ -491,7 +535,7 @@ it.each([
     await running.call("stopAtOnce");
     expect(edge()).toEqual(outside);
     graph.snap();
-    expect(edge()).toEqual(["art-2", "art-1", "art-0"]);
+    expect(edge()).toEqual(["art-2", "art-1", "art-0", "art-8", "art-7"]);
   },
 );
 
@@ -657,7 +701,15 @@ it.each([0, 1, 2, 6, 12])(
           expect(visible()).toEqual(same);
         }
       };
-      running.listen((event) => void times.push([event, time]));
+      running.listen((event) => {
+        if (
+          event !== "reelLanded" &&
+          event !== "tensionStarted" &&
+          event !== "tensionEnded"
+        ) {
+          times.push([event, time]);
+        }
+      });
       graph.model.write("shown.grid", oldGrid);
       void running.call("spin");
       const before = [];
@@ -921,6 +973,256 @@ describe("symbol clips in reel-set", () => {
     expect(heard.includes("stopped")).toBe(true);
     expect(reported).toEqual([]);
   });
+
+  it("starts land clip on reelLanded while the reel is still springing, while still refusing clips on running reels", async () => {
+    const { graph, stage, running, frame, heard, reported } = play(
+      ["cherry", "lemon"],
+      false,
+      false,
+      undefined,
+      symbolClips,
+      false, // weighted defaults: 320 ms spring, 280 ms stagger
+    );
+    let now = 0;
+    const landTimes = new Map<number, number>();
+    const stopTimes = new Map<number, number>();
+    const clipStartTimes = new Map<number, number>();
+    const refused: number[] = [];
+
+    running.listen((event, data) => {
+      if (event === "reelLanded") {
+        const reel = data["reel"] as number;
+        landTimes.set(reel, now);
+        void running.call("playClip", {
+          clip: "land",
+          positions: data["positions"] as [number, number][],
+        });
+      } else if (event === "reelStopped") {
+        stopTimes.set(data["reel"] as number, now);
+      } else if (event === "clipStarted") {
+        const pos = data["position"] as { column: number; row: number };
+        if (!clipStartTimes.has(pos.column)) {
+          clipStartTimes.set(pos.column, now);
+        }
+      } else if (event === "clipEnded" && data["reason"] === "refused") {
+        const pos = data["position"] as { column: number; row: number };
+        refused.push(pos.column);
+      }
+    });
+
+    graph.model.write("shown.grid", gridOf("win"));
+    void running.call("spin");
+    for (let i = 0; i < 40; i += 1) {
+      now += 16;
+      await frame();
+    }
+    void running.call("stop");
+
+    let testedRunningRefusal = false;
+    while (!heard.includes("stopped") && now < 4000) {
+      now += 16;
+      await frame();
+      // Right after reel 0 lands (and is still springing!), reel 4 is still running and must refuse clips.
+      if (landTimes.has(0) && !testedRunningRefusal) {
+        testedRunningRefusal = true;
+        expect(stopTimes.has(0)).toBe(false);
+        await running.call("playClip", { clip: "win", positions: [[4, 0]] });
+      }
+    }
+
+    expect(testedRunningRefusal).toBe(true);
+    expect(refused).toEqual([4]);
+    // Every reel's land clip started at its exact reelLanded time (~320 ms before reelStopped).
+    for (let col = 0; col < 5; col += 1) {
+      expect(clipStartTimes.get(col)).toBe(landTimes.get(col));
+      expect(stopTimes.get(col)! - landTimes.get(col)!).toBeGreaterThanOrEqual(
+        300,
+      );
+    }
+    expect(reported).toEqual([]);
+    for (let i = 0; i < 25; i += 1) await frame();
+    expect(stage.running.read("playing")).toEqual([]);
+  });
+
+  it("leaks no hint of hidden reels in pictures, sounds, times, or darkness before the first hidden symbol enters the opening", async () => {
+    const runHidden = async (grid: readonly (readonly string[])[]) => {
+      const clock = createStandInClock();
+      const stage = createStandInStage(clock.system, {
+        table: {
+          elements: {
+            "reel-area": opening,
+            "reel-cells": opening,
+            bg: opening,
+          },
+          reels: {
+            element: "reel-cells",
+            opening,
+            columns: 5,
+            rows: 3,
+            symbols: ["top", "a", "b", "c", "d", "e"],
+          },
+        },
+      });
+      const bank = {
+        "reel-spin": { kind: "effect", loops: true, volume: 1 },
+        "reel-stop": { kind: "effect", loops: false, volume: 1 },
+      } as const;
+      const audio = createStandInAudio(clock.system, bank);
+      const tensionGame = mustPass(
+        "Tension game",
+        checkGame({
+          schemaVersion: 1,
+          title: "Hidden parity",
+          math: { identity: math.identity },
+          scenes: { table: { revision: "1" } },
+          stage: ["table"],
+          sounds: {
+            "reel-spin": { title: "Spin", kind: "effect", loops: true },
+            "reel-stop": { title: "Stop", kind: "effect" },
+          },
+          frontend: {
+            children: {
+              reelSet: {
+                library: group.name,
+                version: group.version,
+                references: {
+                  "reels.root": root,
+                  "symbols.root": root,
+                  "reels.background": { scene: "table", element: "bg" },
+                  "reels.spinLoop": { sound: "reel-spin" },
+                  "reels.stopSound": { sound: "reel-stop" },
+                },
+                settings: {
+                  tensionSymbol: "top",
+                  tensionCount: 3,
+                  tensionFirstMs: 800,
+                  tensionNextMs: 1200,
+                  tensionDarken: 0.42,
+                },
+              },
+            },
+            orchestrations: game.frontend.orchestrations,
+          },
+          backend: {},
+        }),
+      );
+      const graph = mustPass(
+        "The tension graph",
+        buildGraph({
+          game: tensionGame,
+          side: "frontend",
+          libraries,
+          systems: [clock, stage, audio],
+          engineFields,
+          scenes: {
+            ...scenes,
+            table: {
+              ...scenes.table,
+              elements: [
+                ...scenes.table.elements,
+                { id: "bg", name: "background", children: [] },
+              ],
+            },
+          },
+          report: () => {},
+        }),
+      );
+      const running = graph.scope.targets["reelSet"]!.running;
+      const area = stage.system.element({
+        scene: "table",
+        element: "reel-cells",
+      });
+      const parts = Array.from({ length: 5 }, (_, c) => area.reel(c));
+      const events: [number, string, unknown][] = [];
+      let reel2ResultEntered = false;
+      parts[2]!.onRoll((f) => {
+        if (
+          f &&
+          f !== "move" &&
+          f.landsAt !== undefined &&
+          f.distance + 3 > f.landsAt
+        ) {
+          reel2ResultEntered = true;
+        }
+      });
+      running.listen((event, data) => {
+        events.push([clock.system.now(), event, data]);
+      });
+
+      const startGrid = [
+        ["a", "b", "c"],
+        ["b", "c", "d"],
+        ["c", "d", "e"],
+        ["d", "e", "a"],
+        ["e", "a", "b"],
+      ];
+      graph.model.write("shown.grid", startGrid);
+      void running.call("spin");
+      for (let i = 0; i < 36; i += 1) {
+        clock.advance(16);
+        await Promise.resolve();
+      }
+      graph.model.write("shown.grid", grid);
+      void running.call("stop");
+
+      const frames: {
+        readonly t: number;
+        readonly shade: number;
+        readonly sounds: readonly string[];
+        readonly pictures: readonly (readonly {
+          readonly y: number;
+          readonly symbol: string | undefined;
+        }[])[];
+        readonly poses: readonly number[];
+      }[] = [];
+
+      while (!reel2ResultEntered && clock.system.now() < 4000) {
+        clock.advance(16);
+        await Promise.resolve();
+        if (reel2ResultEntered) break;
+        frames.push({
+          t: clock.system.now(),
+          shade: stage.snapshot().scenes["table"]?.elements["bg"]?.shade ?? 1,
+          sounds: [...audio.started()],
+          pictures: parts.map((p) =>
+            stage
+              .attached(p)
+              .flatMap((one) =>
+                "symbol" in one
+                  ? [{ y: one.center.y, symbol: one.symbol }]
+                  : [],
+              ),
+          ),
+          poses: parts.map((p) => p.pose.y),
+        });
+      }
+      return {
+        frames,
+        events: events.filter(([t]) => t <= (frames.at(-1)?.t ?? 0)),
+      };
+    };
+
+    const tensionHit = await runHidden([
+      ["top", "a", "b"],
+      ["top", "b", "c"],
+      ["top", "c", "d"], // 3rd top on reel 2!
+      ["e", "a", "b"],
+      ["d", "e", "a"],
+    ]);
+    const tensionMiss = await runHidden([
+      ["top", "a", "b"],
+      ["top", "b", "c"],
+      ["e", "d", "c"], // no top on reels 2..4!
+      ["a", "b", "c"],
+      ["b", "c", "d"],
+    ]);
+
+    expect(tensionHit.frames.length).toBeGreaterThan(80);
+    // Must have entered tension on reel 1 landing before reel 2's result enters the opening.
+    expect(tensionHit.frames.some((f) => f.shade < 1)).toBe(true);
+    expect(tensionHit.events).toEqual(tensionMiss.events);
+    expect(tensionHit.frames).toEqual(tensionMiss.frames);
+  });
 });
 
 describe("stopped reels keep their landed symbols until the next spin", () => {
@@ -1022,5 +1324,407 @@ describe("stopped reels keep their landed symbols until the next spin", () => {
     expect(() =>
       expectReelAtRestWithResult(0, expectedGrid[0]!, parts, visible),
     ).toThrow();
+  });
+
+  it("pairs every tensionStarted with exactly one tensionEnded on player skip, jump, reload, and landing", async () => {
+    const tensionRound = structuredClone(rounds.loss);
+    for (const ev of tensionRound.events) {
+      if (ev.payload.kind === "grid-revealed") {
+        // Two matching symbols on reels 0 and 1 trigger tension on reels 2..4.
+        ev.payload.columns = [
+          ["cherry", "lemon", "plum"],
+          ["cherry", "lemon", "plum"],
+          ["lemon", "plum", "bell"],
+          ["lemon", "plum", "bell"],
+          ["lemon", "plum", "bell"],
+        ];
+      }
+    }
+    const tensionGame = mustPass(
+      "The tension game",
+      checkGame({
+        schemaVersion: 1,
+        title: "Tension skip parity",
+        math: { identity: math.identity },
+        scenes: { table: { revision: "1" } },
+        stage: ["table"],
+        frontend: {
+          children: {
+            reelSet: {
+              library: group.name,
+              version: group.version,
+              references: {
+                "reels.root": root,
+                "symbols.root": root,
+                "reels.background": { scene: "table", element: "bg" },
+              },
+              settings: {
+                stagger: 280,
+                tensionSymbol: "cherry",
+                tensionCount: 3,
+                tensionFirstMs: 800,
+                tensionNextMs: 1200,
+                tensionDarken: 0.42,
+              },
+            },
+          },
+          orchestrations: game.frontend.orchestrations,
+        },
+        backend: {},
+      }),
+    );
+    const tensionScenes = {
+      table: {
+        grid: { columns: 5, rows: 3 },
+        symbols: new Set(["cherry", "lemon", "plum", "bell"]),
+        elements: [
+          { id: "bg", name: "background", children: [] },
+          {
+            id: "reel-area",
+            name: "reel area",
+            children: [{ id: "reel-cells", name: "cells", children: [] }],
+          },
+        ],
+      },
+    };
+
+    const runScenario = async (
+      kind: "skip-32" | "skip-400" | "skip-1100" | "jump" | "reload" | "land",
+    ) => {
+      const clock = createStandInClock();
+      const stage = createStandInStage(clock.system, {
+        table: {
+          elements: {
+            bg: opening,
+            "reel-area": opening,
+            "reel-cells": opening,
+          },
+          reels: {
+            element: "reel-cells",
+            opening,
+            columns: 5,
+            rows: 3,
+            symbols: ["cherry", "lemon", "plum", "bell"],
+          },
+        },
+      });
+      const input = createStandInInput();
+      const reported: unknown[] = [];
+      const graph = mustPass(
+        "The tension graph",
+        buildGraph({
+          game: tensionGame,
+          side: "frontend",
+          libraries,
+          systems: [clock, stage, input, createStandInAudio(clock.system, {})],
+          engineFields,
+          scenes: tensionScenes,
+          report: (f) => void reported.push(f),
+        }),
+      );
+      const engine = createEngine({
+        graph,
+        clock: clock.system,
+        report: (f) => void reported.push(f),
+      });
+      // Wire the player's own Space skip control just like the client.
+      input.running.listen((event) => {
+        if (event === "spinPressed") engine.skip();
+      });
+
+      let startedCount = 0;
+      let endedCount = 0;
+      graph.scope.targets["reelSet"]!.running.listen((event) => {
+        if (event === "tensionStarted") startedCount += 1;
+        if (event === "tensionEnded") endedCount += 1;
+      });
+      const shadeOf = () =>
+        stage.snapshot().scenes["table"]?.elements["bg"]?.shade ?? 1;
+      const settle = async () => {
+        for (let t = 0; t < 40; t += 1) await Promise.resolve();
+      };
+      const stepFrames = async (ms: number) => {
+        for (let elapsed = 0; elapsed < ms; elapsed += 16) {
+          clock.advance(16);
+          await settle();
+        }
+      };
+
+      engine.start({
+        balance: "4800",
+        currency: "USD",
+        language: "en",
+        rules: {
+          betLevels: ["200"],
+          minimumSpinMs: 0,
+          autoplay: false,
+          turbo: false,
+        },
+      });
+      const answer: RoundAnswer = {
+        outcome: "settled",
+        requestId: "req-tension",
+        bet: "200",
+        balance: "4600",
+        round: tensionRound,
+      };
+      engine.present(answer);
+
+      // Advance until tensionStarted fires (reel 1 lands with 2nd cherry).
+      for (let i = 0; i < 200 && startedCount === 0; i += 1) {
+        clock.advance(16);
+        await settle();
+      }
+      expect(startedCount, `${kind}: tensionStarted must fire`).toBe(1);
+      expect(endedCount, `${kind}: tension still active`).toBe(0);
+
+      if (kind === "skip-32") {
+        await stepFrames(32);
+        expect(shadeOf()).toBeLessThan(1);
+        input.pressSpace();
+        expect(shadeOf(), `${kind}: darkening clears at once on skip`).toBe(1);
+      } else if (kind === "skip-400") {
+        await stepFrames(400);
+        expect(shadeOf()).toBeCloseTo(0.58, 2);
+        input.pressSpace();
+        expect(shadeOf(), `${kind}: darkening clears at once on skip`).toBe(1);
+      } else if (kind === "skip-1100") {
+        await stepFrames(1100);
+        expect(shadeOf()).toBeCloseTo(0.58, 2);
+        input.pressSpace();
+        expect(shadeOf(), `${kind}: darkening clears at once on skip`).toBe(1);
+      } else if (kind === "jump") {
+        await stepFrames(400);
+        expect(shadeOf()).toBeCloseTo(0.58, 2);
+        engine.jumpTo(1);
+        expect(shadeOf(), `${kind}: darkening clears at once on jump`).toBe(1);
+      } else if (kind === "reload") {
+        await stepFrames(400);
+        expect(shadeOf()).toBeCloseTo(0.58, 2);
+        engine.resumeAt(answer, Infinity);
+        expect(shadeOf(), `${kind}: darkening clears at once on reload`).toBe(
+          1,
+        );
+      } else {
+        for (
+          let i = 0;
+          i < 500 && graph.model.reader.read("lifecycle") !== "idle";
+          i += 1
+        ) {
+          clock.advance(16);
+          await settle();
+        }
+        expect(shadeOf(), `${kind}: darkening cleared by rest`).toBe(1);
+      }
+
+      await stepFrames(400);
+      expect(reported, `${kind}: no reported errors`).toEqual([]);
+      expect(startedCount, `${kind}: tensionStarted count`).toBe(1);
+      expect(endedCount, `${kind}: tensionEnded count`).toBe(1);
+      engine.stop();
+    };
+
+    for (const kind of [
+      "skip-32",
+      "skip-400",
+      "skip-1100",
+      "jump",
+      "reload",
+      "land",
+    ] as const) {
+      await runScenario(kind);
+    }
+  });
+
+  it("emits stop sound, reelLanded, landing clip, and tension on the exact same frame when springless with blur", async () => {
+    const springlessGame = mustPass(
+      "The springless blur tension game",
+      checkGame({
+        schemaVersion: 1,
+        title: "Springless blur tension",
+        math: { identity: math.identity },
+        scenes: { table: { revision: "1" } },
+        stage: ["table"],
+        sounds: {
+          "reel-stop": {
+            title: "Reel stop",
+            kind: "effect",
+            placeholder: true,
+          },
+        },
+        frontend: {
+          children: {
+            reelSet: {
+              library: group.name,
+              version: group.version,
+              references: {
+                "reels.root": root,
+                "symbols.root": root,
+                "reels.background": { scene: "table", element: "bg" },
+                "reels.stopSound": { sound: "reel-stop" },
+              },
+              settings: {
+                bounce: 0,
+                springMs: 0,
+                blurSpeed: 14,
+                stagger: 280,
+                tensionSymbol: "cherry",
+                tensionCount: 3,
+                tensionFirstMs: 800,
+                tensionNextMs: 1200,
+                tensionDarken: 0.42,
+              },
+            },
+          },
+          orchestrations: game.frontend.orchestrations,
+        },
+        backend: {},
+      }),
+    );
+    const landClips: readonly ClipFact[] = [
+      "cherry",
+      "lemon",
+      "plum",
+      "bell",
+    ].map((id) => ({
+      name: "land",
+      subject: { kind: "symbol", id },
+      length: 300,
+      repeating: false,
+    }));
+    const clock = createStandInClock();
+    const stage = createStandInStage(clock.system, {
+      table: {
+        elements: {
+          bg: opening,
+          "reel-area": opening,
+          "reel-cells": opening,
+        },
+        reels: {
+          element: "reel-cells",
+          opening,
+          columns: 5,
+          rows: 3,
+          symbols: ["cherry", "lemon", "plum", "bell"],
+        },
+        clips: landClips,
+      },
+    });
+    const audio = createStandInAudio(clock.system, springlessGame.sounds);
+    const reported: unknown[] = [];
+    const graph = mustPass(
+      "The springless graph",
+      buildGraph({
+        game: springlessGame,
+        side: "frontend",
+        libraries,
+        systems: [clock, stage, audio],
+        engineFields,
+        scenes: {
+          table: {
+            elements: [
+              { id: "bg", name: "background", children: [] },
+              {
+                id: "reel-area",
+                name: "reel area",
+                children: [{ id: "reel-cells", name: "cells", children: [] }],
+              },
+            ],
+          },
+        },
+        report: (f) => void reported.push(f),
+      }),
+    );
+    const running = graph.scope.targets["reelSet"]!.running;
+    const landTimes = new Map<number, number>();
+    const stopTimes = new Map<number, number>();
+    const clipStartTimes = new Map<number, number>();
+    const stopSoundTimes: number[] = [];
+    let prevSounds = 0;
+    let tensionStartedAt = -1;
+    let tensionEndedAt = -1;
+    let done = false;
+
+    running.listen((event, data) => {
+      const t = clock.system.now();
+      if (event === "reelLanded") {
+        const reel = data["reel"] as number;
+        landTimes.set(reel, t);
+        void running.call("playClip", {
+          clip: "land",
+          positions: data["positions"] as [number, number][],
+        });
+      } else if (event === "reelStopped") {
+        stopTimes.set(data["reel"] as number, t);
+      } else if (event === "clipStarted") {
+        const pos = data["position"] as { column: number; row: number };
+        if (!clipStartTimes.has(pos.column)) {
+          clipStartTimes.set(pos.column, t);
+        }
+      } else if (event === "tensionStarted") {
+        tensionStartedAt = t;
+      } else if (event === "tensionEnded") {
+        tensionEndedAt = t;
+      } else if (event === "stopped") {
+        done = true;
+      }
+    });
+
+    graph.model.write("shown.grid", [
+      ["cherry", "lemon", "plum"],
+      ["cherry", "lemon", "plum"],
+      ["lemon", "plum", "bell"],
+      ["lemon", "plum", "bell"],
+      ["lemon", "plum", "bell"],
+    ]);
+    const settle = async () => {
+      for (let i = 0; i < 40; i += 1) await Promise.resolve();
+    };
+    const trackSounds = () => {
+      const count = audio.started().filter((s) => s === "reel-stop").length;
+      while (prevSounds < count) {
+        stopSoundTimes.push(clock.system.now());
+        prevSounds += 1;
+      }
+    };
+
+    void running.call("spin");
+    for (let i = 0; i < 40; i += 1) {
+      clock.advance(16);
+      await settle();
+      trackSounds();
+    }
+    void running.call("stop");
+    for (let i = 0; i < 500 && !done; i += 1) {
+      clock.advance(16);
+      await settle();
+      trackSounds();
+    }
+
+    expect(done, "spin completed").toBe(true);
+    expect(reported).toEqual([]);
+    expect(stopSoundTimes).toHaveLength(5);
+    for (let reel = 0; reel < 5; reel += 1) {
+      expect(
+        stopSoundTimes[reel],
+        `reel ${reel}: stopSound fires on exact reelLanded frame`,
+      ).toBe(landTimes.get(reel));
+      expect(
+        clipStartTimes.get(reel),
+        `reel ${reel}: land clip starts on exact reelLanded frame`,
+      ).toBe(landTimes.get(reel));
+      expect(
+        stopTimes.get(reel)!,
+        `reel ${reel}: blur fade finishes after reelLanded`,
+      ).toBeGreaterThan(landTimes.get(reel)!);
+    }
+    expect(
+      tensionStartedAt,
+      "tensionStarted fires on exact reel 1 landing frame",
+    ).toBe(landTimes.get(1));
+    expect(
+      tensionEndedAt,
+      "tensionEnded fires on exact reel 4 landing frame",
+    ).toBe(landTimes.get(4));
   });
 });

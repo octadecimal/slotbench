@@ -2089,6 +2089,18 @@ async function writeGame(
       },
       children: {
         ...pocketGame.frontend.children,
+        reelSet: {
+          ...pocketGame.frontend.children.reelSet,
+          settings: {
+            stagger: 280,
+            tensionSymbol: "top",
+            tensionCount: 3,
+          },
+          references: {
+            ...pocketGame.frontend.children.reelSet.references,
+            "reels.background": { scene: sceneId, element: "game-background" },
+          },
+        },
         winPresentation: {
           ...pocketGame.frontend.children.winPresentation,
           references: {
