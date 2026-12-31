@@ -16,7 +16,7 @@ import {
 } from "mechanaria-engine-core/systems/frontend/stage";
 import { toMinorUnits, type RecordedRound } from "mechanaria-engine-core/wire";
 import type { Matrix } from "@slotbench/scene";
-import { fitFrameBox } from "mechanaria-engine-frontend/motion";
+import { fitFrameBox, momentAt } from "mechanaria-engine-frontend/motion";
 import {
   restBoxes,
   type Scene,
@@ -348,7 +348,7 @@ interface DrawnSizeTracker {
   maxH: number;
 }
 
-function measureMomentLayers(args: {
+export function measureMomentLayers(args: {
   readonly scene: Scene;
   readonly layoutName: "landscape" | "portrait";
   readonly lookId: string | undefined;
@@ -1351,8 +1351,23 @@ function measureMomentLayers(args: {
       clip: (typeof motion.clips)[number],
       pos?: { readonly column: number; readonly row: number },
       elapsed?: number,
+      preSampled?: ReturnType<typeof momentAt>,
     ) => {
       if (clip.kind === "sequence") {
+        const seqMoment =
+          elapsed !== undefined
+            ? momentAt(
+                motion,
+                clip,
+                elapsed,
+                pos ? { position: pos } : undefined,
+              )
+            : undefined;
+        const sampledByBlock = new Map(
+          seqMoment?.kind === "sequence"
+            ? seqMoment.blocks.map((b) => [b.id, b.moment] as const)
+            : [],
+        );
         for (const block of clip.blocks) {
           if (
             elapsed !== undefined &&
@@ -1366,6 +1381,7 @@ function measureMomentLayers(args: {
               child,
               pos,
               elapsed !== undefined ? elapsed - block.start : undefined,
+              sampledByBlock.get(block.id),
             );
           }
         }
@@ -1440,23 +1456,32 @@ function measureMomentLayers(args: {
           );
         }
       } else if (clip.recipe.kind === "particles") {
-        const burstDuration =
-          clip.recipe.emission.kind === "burst"
-            ? (clip.recipe.emission.duration ?? 0)
-            : 0;
-        const count =
-          clip.recipe.emission.kind === "burst"
-            ? elapsed !== undefined && burstDuration > 0
-              ? Math.ceil(
-                  clip.recipe.emission.count *
-                    Math.min(1, Math.max(0, elapsed) / burstDuration),
-                )
-              : clip.recipe.emission.count
-            : Math.ceil(
-                (clip.recipe.emission.rate *
-                  (clip.recipe.life[1] ?? clip.length)) /
-                  1000,
-              );
+        let count: number;
+        if (elapsed !== undefined) {
+          const sampled =
+            preSampled ??
+            momentAt(
+              motion,
+              clip,
+              elapsed,
+              pos ? { position: pos } : undefined,
+            );
+          count =
+            sampled &&
+            sampled.kind === "effect" &&
+            sampled.recipe.kind === "particles"
+              ? sampled.recipe.particles.length
+              : 0;
+        } else {
+          count =
+            clip.recipe.emission.kind === "burst"
+              ? clip.recipe.emission.count
+              : Math.ceil(
+                  (clip.recipe.emission.rate *
+                    (clip.recipe.life[1] ?? clip.length)) /
+                    1000,
+                );
+        }
         if (count <= 0) return;
         const maxSize = Math.max(...clip.recipe.size.map(([, s]) => s), 1);
         // Each particle draws a square of `maxSize x maxSize`.

@@ -15,7 +15,11 @@ import { readScene, restBoxes } from "mechanaria-engine-frontend/scene";
 import { readGameFolder } from "mechanaria-game-folder";
 import sharp from "sharp";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { checkBudget, type ImagePixelInfo } from "../src/check-budget.ts";
+import {
+  checkBudget,
+  measureMomentLayers,
+  type ImagePixelInfo,
+} from "../src/check-budget.ts";
 import { scenesOf } from "../src/game-parts.ts";
 import { readGameImageInfo } from "./budget-images.ts";
 import { makeGame } from "./make-game.ts";
@@ -1316,5 +1320,36 @@ describe("picture cost budget", () => {
     } finally {
       await rm(root, { recursive: true, force: true });
     }
+  });
+
+  it("counts live particles with the motion player's own seeded rule at 1,216 ms and 1,312 ms of Sample Six big win", () => {
+    const scene = scenesOf(sampleSix)["pocket-table"]!;
+    const sumParticles = (elapsed: number) => {
+      const report = measureMomentLayers({
+        scene,
+        layoutName: "landscape",
+        lookId: undefined,
+        imageInfo: sampleSixInfo,
+        options: {
+          skipEmptyStandIns: true,
+          cropReelMask: true,
+          restLimit: 4,
+          peakLimit: 6,
+          maxOverscale: 2.5,
+        },
+        moment: "big-win",
+        activeMotionClips: [{ clipName: "particles-big", elapsed }],
+        problems: new Set(),
+        drawnSizes: new Map(),
+      });
+      return report.layers
+        .filter((l) => l.kind === "particles")
+        .reduce((sum, l) => {
+          const match = /\(x(\d+)\)$/.exec(l.name);
+          return sum + (match ? Number(match[1]) : 0);
+        }, 0);
+    };
+    expect(sumParticles(1216), "live particles at 1,216 ms").toBe(70);
+    expect(sumParticles(1312), "live particles at 1,312 ms").toBe(81);
   });
 });
