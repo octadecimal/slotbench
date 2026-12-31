@@ -51,11 +51,11 @@ test.beforeEach(async ({ page }) => {
   });
   page.on("console", (msg) => {
     const type = msg.type();
-    if (
-      type === "error" ||
-      (type === "warning" && !msg.text().includes("GL Driver Message"))
-    ) {
-      pageIssues.push(`console.${type}: ${msg.text()}`);
+    const text = msg.text();
+    const isReadPixelsNotice =
+      text.includes("GL Driver Message") && text.includes("ReadPixels");
+    if (type === "error" || (type === "warning" && !isReadPixelsNotice)) {
+      pageIssues.push(`console.${type}: ${text}`);
     }
   });
   page.on("requestfailed", (req) => {
