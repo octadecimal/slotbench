@@ -978,7 +978,11 @@ function createDocumentFromOpened(
             const writeSynced = writeSyncedOnSave;
             writeSyncedOnSave = false;
             const ok = await reconcileDiskToCurrent(writeSynced);
-            if (!ok) break;
+            if (!ok) {
+              // The failed save answered this request; a later change asks anew.
+              writeSyncedOnSave = false;
+              break;
+            }
             if (!isSyncedWithDisk()) {
               saveRequested = true;
             }

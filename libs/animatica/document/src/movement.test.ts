@@ -359,6 +359,35 @@ describe("movement commands and loop rules", () => {
     },
   );
 
+  it("forgets a person's save request once that save has failed", async () => {
+    const { doc, store } = await openWithMovement({}, true);
+    let fail!: () => void;
+    const save = vi.spyOn(store, "saveAnimations").mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          fail = () => {
+            resolve({ ok: false, why: "refused", message: "No." });
+          };
+        }),
+    );
+    doc.run({
+      kind: "set-movement-strength",
+      clipId: "clip-win",
+      strength: 1.25,
+    });
+    await vi.waitFor(() => {
+      expect(save).toHaveBeenCalledTimes(1);
+    });
+    const saving = doc.save();
+    fail();
+    expect((await saving).status).toBe("not-saved");
+    doc.undo();
+    await vi.waitFor(() => {
+      expect(doc.read().saveState).toEqual({ status: "saved" });
+    });
+    expect(save).toHaveBeenCalledTimes(1);
+  });
+
   it.each([true, false])(
     "preserves save metadata when release comes first: %s",
     async (releaseFirst) => {
