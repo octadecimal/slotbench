@@ -840,8 +840,8 @@ describe.each(["stand-in", "real"] as const)(
       const { clock, stage, heard, dispose } = await setup();
       try {
         expect(stage.running.read("idle")).toEqual([
-          { scene: "arena", element: "hero-a", clip: "idle" },
-          { scene: "arena", element: "hero-b", clip: "idle" },
+          { scene: "arena", element: "hero-a", clip: "idle", start: 0 },
+          { scene: "arena", element: "hero-b", clip: "idle", start: 0 },
         ]);
         const done = stage.running.call("playSceneClip", {
           scene: "arena",
