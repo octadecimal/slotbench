@@ -1830,18 +1830,7 @@ async function writeGame(
         on: { round: "award-applied" },
         phase: "main",
         do: whenCelebrates([
-          {
-            block: "if",
-            condition: {
-              left: { from: "figure.wayBack" },
-              is: "equal",
-              right: { value: true },
-            },
-            then: [
-              { block: "set", field: "figure.wayBack", to: { value: false } },
-              stopClip(figureInfo.elementId, "way-back"),
-            ],
-          },
+          stopClip(figureInfo.elementId, "way-back", true),
           { block: "set", field: "figure.cheering", to: { value: true } },
           byWinSize(
             playClip(figureInfo.elementId, "win-small"),
@@ -1868,22 +1857,12 @@ async function writeGame(
                 field: "figure.cheering",
                 to: { value: false },
               },
-              {
-                block: "set",
-                field: "figure.wayBack",
-                to: { value: true },
-              },
               byWinSize(
                 stopClip(figureInfo.elementId, "win-small", true),
                 stopClip(figureInfo.elementId, "win-medium", true),
                 stopClip(figureInfo.elementId, "win-big", true),
               ),
               playClip(figureInfo.elementId, "way-back"),
-              {
-                block: "set",
-                field: "figure.wayBack",
-                to: { value: false },
-              },
             ],
           },
         ],
@@ -1942,10 +1921,8 @@ async function writeGame(
       fields: {
         "specialWin.pending": { type: "boolean", start: false },
         "specialWin.active": { type: "boolean", start: false },
-        "particles.active": { type: "boolean", start: false },
         ...(figureInfo && {
           "figure.cheering": { type: "boolean", start: false },
-          "figure.wayBack": { type: "boolean", start: false },
         }),
       },
       children: {

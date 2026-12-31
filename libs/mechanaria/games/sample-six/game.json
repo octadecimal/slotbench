@@ -326,33 +326,19 @@
             },
             "then": [
               {
-                "block": "if",
-                "condition": {
-                  "left": { "from": "figure.wayBack" },
-                  "is": "equal",
-                  "right": { "value": true }
-                },
-                "then": [
-                  {
-                    "block": "set",
-                    "field": "figure.wayBack",
-                    "to": { "value": false }
-                  },
-                  {
-                    "block": "call",
-                    "target": "stage",
-                    "trigger": "stopClip",
-                    "with": {
-                      "element": {
-                        "value": {
-                          "scene": "pocket-table",
-                          "element": "piece-gardener"
-                        }
-                      },
-                      "clip": { "value": "way-back" }
+                "block": "call",
+                "target": "stage",
+                "trigger": "stopClip",
+                "with": {
+                  "element": {
+                    "value": {
+                      "scene": "pocket-table",
+                      "element": "piece-gardener"
                     }
-                  }
-                ]
+                  },
+                  "clip": { "value": "way-back" },
+                  "quiet": { "value": true }
+                }
               },
               {
                 "block": "set",
@@ -456,11 +442,6 @@
                 "to": { "value": false }
               },
               {
-                "block": "set",
-                "field": "figure.wayBack",
-                "to": { "value": true }
-              },
-              {
                 "block": "if",
                 "condition": {
                   "left": { "from": "settled.winMultiple" },
@@ -546,11 +527,6 @@
                   "clip": { "value": "way-back" },
                   "strength": { "value": 1 }
                 }
-              },
-              {
-                "block": "set",
-                "field": "figure.wayBack",
-                "to": { "value": false }
               }
             ]
           }
@@ -785,9 +761,7 @@
     "fields": {
       "specialWin.pending": { "type": "boolean", "start": false },
       "specialWin.active": { "type": "boolean", "start": false },
-      "particles.active": { "type": "boolean", "start": false },
-      "figure.cheering": { "type": "boolean", "start": false },
-      "figure.wayBack": { "type": "boolean", "start": false }
+      "figure.cheering": { "type": "boolean", "start": false }
     }
   },
   "backend": {

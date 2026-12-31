@@ -930,6 +930,10 @@ export function createStageMotion(
         const entry = players.get(sceneId);
         if (!entry) return;
         entry.playIds.clear();
+        entry.fadingPlays.clear();
+        for (const c of entry.frontContainers) {
+          if (!c.destroyed) c.alpha = 1;
+        }
         entry.player.clear();
         return;
       }
