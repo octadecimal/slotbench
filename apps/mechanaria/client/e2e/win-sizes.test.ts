@@ -23,12 +23,14 @@ declare global {
         listen(
           cb: (event: string, data: Record<string, unknown>) => void,
         ): () => void;
+        read(field: string, target?: Record<string, unknown>): unknown;
       };
+      texts(): readonly string[];
       corners(ref: {
         scene: string;
         element: string;
       }): readonly { x: number; y: number }[] | undefined;
-      motionState(sceneId: string):
+      motionState?: (sceneId: string) =>
         | {
             readonly pictures: Readonly<Record<string, string>>;
             readonly rigTopY: Readonly<Record<string, number>>;
@@ -1298,7 +1300,7 @@ test.describe("wins in three sizes", () => {
     // Advance until `win-medium` is actually in flight near jump peak, verifying clip time, picture, and height first.
     await page.clock.runFor(spinEndMs + 300);
     let peakState = await page.evaluate(() =>
-      window.__plGame?.motionState("pocket-table"),
+      window.__plGame?.motionState?.("pocket-table"),
     );
     for (let i = 0; i < 30; i++) {
       const clip = peakState?.clips.find((c) => c.clip === "win-medium");
@@ -1312,7 +1314,7 @@ test.describe("wins in three sizes", () => {
       }
       await page.clock.runFor(16);
       peakState = await page.evaluate(() =>
-        window.__plGame?.motionState("pocket-table"),
+        window.__plGame?.motionState?.("pocket-table"),
       );
     }
     const peakClip = peakState?.clips.find((c) => c.clip === "win-medium");
@@ -1384,7 +1386,7 @@ test.describe("wins in three sizes", () => {
     await page.clock.runFor(3100);
     await expect(up).toBeEnabled();
     const endState = await page.evaluate(() =>
-      window.__plGame?.motionState("pocket-table"),
+      window.__plGame?.motionState?.("pocket-table"),
     );
     expect(endState?.pictures["piece-gardener"]).toBe("piece-gardener-1");
     expect(endState?.clips ?? []).toEqual([]);
@@ -1433,7 +1435,7 @@ test.describe("wins in three sizes", () => {
   test("natural end of every win size and special win returns figure to breathing first picture and keeps cheering pose off in following loss and quiet round", async ({
     page,
   }) => {
-    const rounds = "medium,loss,small,line-win,big,loss,highest,line-win";
+    const rounds = "medium,loss,small,line-win,big,loss,feature,line-win";
     const srv = await startGameServer(s6Folder, rounds);
     const url = await clientUrl(s6Folder, "s6");
     const up = await openGame(page, url, figureView);
@@ -1462,26 +1464,83 @@ test.describe("wins in three sizes", () => {
 
     await holdTime(page);
     let cheerCrop: Buffer | undefined;
+    let specialSignRect: Rect | undefined;
     const winSizes = [
       ["medium", "loss"],
       ["small", "quiet"],
       ["big", "loss"],
-      ["highest", "quiet"],
+      ["feature", "quiet"],
     ] as const;
     for (const [size, followKind] of winSizes) {
       await startVerifiedSpin(page, srv);
       if (!cheerCrop) {
         await page.clock.runFor(spinEndMs + 500);
         cheerCrop = cropRect(await grabRaw(page), figureArea);
+      } else if (size === "feature") {
+        // Verify Sample Six's real special-win round activates the second look and visibly draws its sign.
+        await page.clock.runFor(spinEndMs + 700);
+        const specialState = await page.evaluate(() => ({
+          look: window.__plGame?.stage.read("look", { scene: "pocket-table" }),
+          texts: window.__plGame?.texts() ?? [],
+          corners: window.__plGame?.corners({
+            scene: "pocket-table",
+            element: "special-win",
+          }),
+        }));
+        expect(
+          specialState.look,
+          "special win switches scene to second look",
+        ).toBe("second");
+        expect(
+          specialState.texts.some((t) => /special win/i.test(t)),
+          `special win shows Special win sign text (saw ${JSON.stringify(specialState.texts)})`,
+        ).toBe(true);
+        const pts = specialState.corners ?? [];
+        expect(pts.length, "special-win sign has screen corners").toBe(4);
+        const xs = pts.map((p) => p.x);
+        const ys = pts.map((p) => p.y);
+        const x = Math.max(0, Math.floor(Math.min(...xs)));
+        const y = Math.max(0, Math.floor(Math.min(...ys)));
+        specialSignRect = {
+          x,
+          y,
+          width: Math.min(figureView.width - x, Math.ceil(Math.max(...xs)) - x),
+          height: Math.min(
+            figureView.height - y,
+            Math.ceil(Math.max(...ys)) - y,
+          ),
+        };
+        const duringRaw = await grabRaw(page);
+        expect(
+          countPixelDiff(
+            cropRect(duringRaw, specialSignRect),
+            cropRect(restRaw, specialSignRect),
+          ),
+          "special win sign is visibly drawn on screen",
+        ).toBeGreaterThan(100);
       }
       const cheer = cheerCrop;
       await page.clock.runFor(6500);
       await expect(up, `${size} win ended naturally`).toBeEnabled();
 
-      // Wait until way-back (360 ms) finishes, then 1.5 s more to confirm breathing of first picture.
-      await page.clock.runFor(400);
+      // Wait until way-back (360 ms) and special-win look/sign way-out (600 ms) finish, then 1.5 s more to confirm breathing of first picture.
+      await page.clock.runFor(size === "feature" ? 700 : 400);
+      if (size === "feature" && specialSignRect) {
+        const afterLook = await page.evaluate(() =>
+          window.__plGame?.stage.read("look", { scene: "pocket-table" }),
+        );
+        expect(afterLook, "special win returns to normal look").toBeNull();
+        const afterRaw = await grabRaw(page);
+        expect(
+          countPixelDiff(
+            cropRect(afterRaw, specialSignRect),
+            cropRect(restRaw, specialSignRect),
+          ),
+          "special win sign clears completely after round end",
+        ).toBe(0);
+      }
       const stateAfterWayBack = await page.evaluate(() =>
-        window.__plGame?.motionState("pocket-table"),
+        window.__plGame?.motionState?.("pocket-table"),
       );
       expect(
         stateAfterWayBack?.pictures["piece-gardener"],
@@ -1493,7 +1552,7 @@ test.describe("wins in three sizes", () => {
       await page.clock.runFor(800);
       const afterBreathe = cropRect(await grabRaw(page), figureArea);
       const stateAfterBreathe = await page.evaluate(() =>
-        window.__plGame?.motionState("pocket-table"),
+        window.__plGame?.motionState?.("pocket-table"),
       );
       expect(
         stateAfterBreathe?.pictures["piece-gardener"],
@@ -1532,7 +1591,7 @@ test.describe("wins in three sizes", () => {
           elapsed = t;
         }
         const followState = await page.evaluate(() =>
-          window.__plGame?.motionState("pocket-table"),
+          window.__plGame?.motionState?.("pocket-table"),
         );
         expect(
           followState?.pictures["piece-gardener"],
@@ -1601,7 +1660,7 @@ test.describe("wins in three sizes", () => {
     ).toBeEnabled();
     const countAtEnd =
       (await page.evaluate(
-        () => window.__plGame?.motionState("pocket-table")?.particles ?? 0,
+        () => window.__plGame?.motionState?.("pocket-table")?.particles ?? 0,
       )) ?? 0;
     expect(
       countAtEnd,
@@ -1610,7 +1669,7 @@ test.describe("wins in three sizes", () => {
     await page.clock.runFor(32);
     const countAfterEnd =
       (await page.evaluate(
-        () => window.__plGame?.motionState("pocket-table")?.particles ?? 0,
+        () => window.__plGame?.motionState?.("pocket-table")?.particles ?? 0,
       )) ?? 0;
     expect(
       countAfterEnd,
@@ -1695,7 +1754,7 @@ test.describe("wins in three sizes", () => {
       "skip ends particles at once",
     ).toBe(0);
     const leftAfterSkip = await page.evaluate(
-      () => window.__plGame?.motionState("pocket-table")?.particles ?? -1,
+      () => window.__plGame?.motionState?.("pocket-table")?.particles ?? -1,
     );
     expect(leftAfterSkip, "zero live particles after skip").toBe(0);
     assertAllSettled(srv, 3);
@@ -3085,7 +3144,7 @@ stage.running.call = (action, data) => {
       await startVerifiedSpin(page, srv);
       await page.clock.runFor(spinEndMs + 100);
       let state = await page.evaluate(() =>
-        window.__plGame?.motionState("pocket-table"),
+        window.__plGame?.motionState?.("pocket-table"),
       );
       for (let step = 0; step < 30; step++) {
         if (
@@ -3096,7 +3155,7 @@ stage.running.call = (action, data) => {
         }
         await page.clock.runFor(32);
         state = await page.evaluate(() =>
-          window.__plGame?.motionState("pocket-table"),
+          window.__plGame?.motionState?.("pocket-table"),
         );
       }
       expect(
@@ -3113,7 +3172,7 @@ stage.running.call = (action, data) => {
     }
     await page.clock.runFor(600);
     const finalState = await page.evaluate(() =>
-      window.__plGame?.motionState("pocket-table"),
+      window.__plGame?.motionState?.("pocket-table"),
     );
     expect(finalState?.particles).toBe(0);
     expect(finalState?.clips ?? []).toEqual([]);
