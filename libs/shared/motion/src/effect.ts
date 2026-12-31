@@ -74,7 +74,7 @@ const particles = z
     sprite: z.discriminatedUnion("kind", [
       z.strictObject({
         kind: z.literal("shape"),
-        shape: z.enum(["circle", "star", "coin"]),
+        shape: z.enum(["circle", "star", "coin", "light"]),
       }),
       z.strictObject({ kind: z.literal("picture"), pictureId: Id }),
       z

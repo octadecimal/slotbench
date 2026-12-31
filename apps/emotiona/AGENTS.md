@@ -40,6 +40,6 @@ corepack pnpm exec nx run emotiona-studio:compare -- <base commit> <head commit>
 
 ## Deployment and promotion
 
-- Merge approval also authorizes automatic deployment through [CI on `main`](../../deploy/ci/README.md). Docs-only merges skip release and deployment.
+- A merge also starts the automatic deployment through [CI on `main`](../../deploy/ci/README.md). Docs-only merges skip release and deployment.
 - Before merging a PR that changes `deploy/vps/`, follow the [server setup runbook](../../deploy/vps/README.md#updating-the-server-setup) using the PR head.
-- Promote to or roll back production only when the owner asks, using the [promote skill](../../.agents/skills/promote/SKILL.md).
+- After a merge that changes Emotiona, promote it to production once dev runs that release, using the [promote skill](../../.agents/skills/promote/SKILL.md). The owner has given a standing request for this. Roll back production only when the owner asks.

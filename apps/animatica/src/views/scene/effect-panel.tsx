@@ -1,7 +1,6 @@
 import {
   buildEffectFromBase,
   changeEffectPlace,
-  changeEffectSprite,
   colorName,
   createEffectBase,
   EFFECT_COLORS,
@@ -334,12 +333,7 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
   };
 
   const changeSprite = (nextSprite: ParticleRecipe["sprite"]) => {
-    const nextClip = changeEffectSprite(clip, nextSprite);
-    runCommand({
-      kind: "change-clip",
-      clipId: clip.id,
-      clip: nextClip,
-    });
+    applyValues({ sprite: nextSprite });
   };
 
   // Scene pictures available for particle sprite selection: ONLY repeating frames clips + pictures already used by effects.
@@ -468,15 +462,6 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
           ? e.pictureId === clip.recipe.sprite.pictureId
           : false;
     });
-
-  const particleControls = controls.kind === "particles" ? controls : undefined;
-  const showPictureSection =
-    clip.recipe.kind === "particles" &&
-    (clip.recipe.sprite.kind !== "shape" ||
-      clip.recipe.sprite.shape === "coin" ||
-      (particleControls !== undefined &&
-        !particleControls.rising &&
-        particleControls.emissionKind === "stream"));
 
   const showKeepsGoing =
     controls.kind === "sheen" ||
@@ -744,15 +729,6 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
                 onChange={(v) => applyValues({ sizePct: v }, "size")}
                 {...sliderHandlers("size", controls.sizePct.toString())}
               />
-
-              {!showPictureSection ? (
-                <ColorRow
-                  color={controls.color}
-                  onSelect={(nextColor) => {
-                    applyValues({ color: nextColor });
-                  }}
-                />
-              ) : null}
             </>
           ) : null}
 
@@ -911,19 +887,17 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
             </div>
           ) : null}
 
-          {!showPictureSection ? (
+          {controls.kind !== "particles" ? (
             <p className="note fx-size-note" style={{ marginTop: "6px" }}>
               <b className="fx-size-lead">Adds {recipeBadge}.</b>{" "}
               {controls.kind === "glow"
                 ? "The glow is drawn live, so there are no pictures to send."
-                : controls.kind === "sheen"
-                  ? "The sheen is drawn live, so there are no pictures to send."
-                  : "Circles and stars are drawn live, so there are no pictures to send."}
+                : "The sheen is drawn live, so there are no pictures to send."}
             </p>
           ) : null}
         </section>
 
-        {showPictureSection && clip.recipe.kind === "particles" ? (
+        {clip.recipe.kind === "particles" ? (
           <section className="panel-sec">
             <div className="panel-sec-h">
               <h3>Picture</h3>
@@ -1001,7 +975,7 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
               role="group"
               aria-label="Picture of each piece"
             >
-              {(["circle", "star", "coin"] as const).map((shape) => {
+              {(["circle", "light", "star", "coin"] as const).map((shape) => {
                 const active =
                   clip.recipe.kind === "particles" &&
                   clip.recipe.sprite.kind === "shape" &&
@@ -1018,30 +992,40 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
                       changeSprite({ kind: "shape", shape });
                     }}
                   >
-                    <svg viewBox="-50 -50 100 100" aria-hidden="true">
-                      {shape === "circle" ? (
-                        <circle r="34" fill={shapeColor} />
-                      ) : shape === "star" ? (
-                        <path
-                          d="M0-44l12 28 31 3-24 20 8 30L0 21l-27 16 8-30-24-20 31-3z"
-                          fill={shapeColor}
-                        />
-                      ) : (
-                        <>
-                          <ellipse
-                            rx="32"
-                            ry="38"
-                            fill="#ffc53a"
-                            stroke="#8d5208"
-                            strokeWidth="6"
-                          />
+                    {shape === "light" ? (
+                      <span
+                        className="pp-thumb"
+                        aria-hidden="true"
+                        style={{
+                          background: `radial-gradient(closest-side, ${shapeColor} 10%, ${shapeColor}99 30%, ${shapeColor}22 60%, transparent)`,
+                        }}
+                      />
+                    ) : (
+                      <svg viewBox="-50 -50 100 100" aria-hidden="true">
+                        {shape === "circle" ? (
+                          <circle r="34" fill={shapeColor} />
+                        ) : shape === "star" ? (
                           <path
-                            d="M0-22L16-11v22L0 22-16 11V-11z"
-                            fill="#fff0b0"
+                            d="M0-44l12 28 31 3-24 20 8 30L0 21l-27 16 8-30-24-20 31-3z"
+                            fill={shapeColor}
                           />
-                        </>
-                      )}
-                    </svg>
+                        ) : (
+                          <>
+                            <ellipse
+                              rx="32"
+                              ry="38"
+                              fill="#ffc53a"
+                              stroke="#8d5208"
+                              strokeWidth="6"
+                            />
+                            <path
+                              d="M0-22L16-11v22L0 22-16 11V-11z"
+                              fill="#fff0b0"
+                            />
+                          </>
+                        )}
+                      </svg>
+                    )}
                     {shape}
                   </button>
                 );
@@ -1117,7 +1101,7 @@ export function EffectPanel({ clip }: { readonly clip: LiveEffect }) {
                   <b className="fx-size-lead">Adds {recipeBadge}.</b>{" "}
                   {clip.recipe.sprite.shape === "coin"
                     ? "The coins are drawn live, so there are no pictures to send."
-                    : "Circles and stars are drawn live, so there are no pictures to send."}
+                    : "Circles, stars and lights are drawn live, so there are no pictures to send."}
                 </>
               ) : matchingFramesClip ? (
                 <>
