@@ -90,6 +90,7 @@ declare global {
   var __rotateCanvasSize:
     | (() => { readonly width: number; readonly height: number } | null)
     | undefined;
+  var __rotateSetCanvasOnly: ((only: boolean) => void) | undefined;
 }
 
 export function formatViewport({ width, height }: ViewportSize): string {
@@ -495,6 +496,37 @@ const speakerInitScript = `
   };
   if (document.documentElement) disableCssTransitions();
   document.addEventListener("DOMContentLoaded", disableCssTransitions, { once: true });
+  globalThis.__rotateSetCanvasOnly = (only) => {
+    const existing = document.getElementById("rotate-check-canvas-only");
+    if (!only) {
+      existing?.remove();
+      for (const el of document.querySelectorAll("[data-rotate-hide]")) {
+        el.removeAttribute("data-rotate-hide");
+      }
+      for (const el of document.querySelectorAll("[data-rotate-keep]")) {
+        el.removeAttribute("data-rotate-keep");
+      }
+      return;
+    }
+    const canvas = document.querySelector("canvas");
+    if (!canvas) return;
+    const keep = new Set();
+    for (let el = canvas; el; el = el.parentElement) keep.add(el);
+    if (!existing) {
+      const style = document.createElement("style");
+      style.id = "rotate-check-canvas-only";
+      style.textContent =
+        "html, body, [data-rotate-keep] { background: transparent !important; background-image: none !important; } " +
+        "[data-rotate-hide] { visibility: hidden !important; }";
+      (document.head || document.documentElement).append(style);
+    }
+    for (const el of keep) {
+      if (el !== canvas) el.setAttribute("data-rotate-keep", "");
+    }
+    for (const el of document.body.querySelectorAll("*")) {
+      if (!keep.has(el)) el.setAttribute("data-rotate-hide", "");
+    }
+  };
 `;
 
 const FIXED_EPOCH = 1_700_000_000_000;
@@ -532,6 +564,18 @@ async function waitUntil(
     await new Promise((r) => setTimeout(r, 10));
   }
   throw new Error(`Timed out after ${timeoutMs} ms waiting for ${label}.`);
+}
+
+/** Captures the game canvas alone, hiding page overlays and backgrounds around or above it. */
+async function screenshotCanvasOnly(page: Page): Promise<Buffer> {
+  await page.evaluate(() => globalThis.__rotateSetCanvasOnly?.(true));
+  try {
+    return await page
+      .locator("canvas")
+      .screenshot({ animations: "disabled", omitBackground: true });
+  } finally {
+    await page.evaluate(() => globalThis.__rotateSetCanvasOnly?.(false));
+  }
 }
 
 async function waitForCanvasSize(page: Page, size: ViewportSize) {
@@ -804,9 +848,7 @@ export async function runRotateCheck(options: {
           await page.clock.runFor(16);
           collectors.setCapturingRequests(false);
 
-          const restPng = await page
-            .locator("canvas")
-            .screenshot({ animations: "disabled" });
+          const restPng = await screenshotCanvasOnly(page);
           const sounds = await readSoundsInOrder(page, manifest.sounds);
           const { steps, finalModel, sameCanvas } = await page.evaluate(
             (fields) => {

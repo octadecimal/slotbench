@@ -1,6 +1,7 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { copyFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 import {
   formatViewport,
@@ -17,12 +18,22 @@ const desktopPair = ROTATE_SIZE_PAIRS[1]!;
 async function withCopiedGame<T>(
   source: "pocket-lines" | "sample-six",
   run: (folder: string) => Promise<T>,
+  options?: { readonly includePage?: boolean },
 ): Promise<T> {
   const temp = await mkdtemp(
     join(tmpdir(), `mechanaria-e2e-rotate-${source}-`),
   );
   try {
     const folder = await copyGame(temp, source);
+    if (options?.includePage) {
+      const srcPage = resolve(
+        import.meta.dirname,
+        `../../../../libs/mechanaria/games/${source}/page.json`,
+      );
+      if (existsSync(srcPage)) {
+        await copyFile(srcPage, join(folder, "page.json"));
+      }
+    }
     return await run(folder);
   } finally {
     await rm(temp, { recursive: true, force: true });
@@ -110,40 +121,47 @@ for (const { source, round, direction } of positiveCases) {
   });
 }
 
-test("rotate-check catches a black landscape at rest while portrait stays intact", async () => {
-  await withCopiedGame("pocket-lines", async (folder) => {
-    const scenePath = join(folder, "scene", "scene.json");
-    const scene = JSON.parse(await readFile(scenePath, "utf8")) as {
-      layouts: {
-        landscape: { placements: Record<string, { visible: boolean }> };
+test("rotate-check catches a black landscape at rest in a game with page.json while portrait stays intact", async () => {
+  await withCopiedGame(
+    "sample-six",
+    async (folder) => {
+      expect(existsSync(join(folder, "page.json"))).toBe(true);
+      const scenePath = join(folder, "scene", "scene.json");
+      const scene = JSON.parse(await readFile(scenePath, "utf8")) as {
+        layouts: {
+          landscape: { placements: Record<string, { visible: boolean }> };
+        };
       };
-    };
-    for (const placement of Object.values(scene.layouts.landscape.placements)) {
-      placement.visible = false;
-    }
-    await writeFile(scenePath, JSON.stringify(scene));
+      for (const placement of Object.values(
+        scene.layouts.landscape.placements,
+      )) {
+        placement.visible = false;
+      }
+      await writeFile(scenePath, JSON.stringify(scene));
 
-    const result = await runCheck(folder, {
-      rounds: ["loss"],
-      sizePairs: [phonePair],
-    });
-    expect(result.ok).toBe(false);
-    expect(
-      result.lines.some(
-        (line) =>
-          line.includes("round loss, 844 x 390:") &&
-          line.includes("empty or all black"),
-      ),
-      result.lines.join("\n"),
-    ).toBe(true);
-    expect(
-      result.lines.some(
-        (line) =>
-          line.includes("round loss, 390 x 844:") && line.includes(": ok"),
-      ),
-      result.lines.join("\n"),
-    ).toBe(true);
-  });
+      const result = await runCheck(folder, {
+        rounds: ["loss"],
+        sizePairs: [phonePair],
+      });
+      expect(result.ok).toBe(false);
+      expect(
+        result.lines.some(
+          (line) =>
+            line.includes("round loss, 844 x 390:") &&
+            line.includes("empty or all black"),
+        ),
+        result.lines.join("\n"),
+      ).toBe(true);
+      expect(
+        result.lines.some(
+          (line) =>
+            line.includes("round loss, 390 x 844:") && line.includes(": ok"),
+        ),
+        result.lines.join("\n"),
+      ).toBe(true);
+    },
+    { includePage: true },
+  );
 });
 
 test("rotate-check catches a resting picture changed only after rotating", async () => {
