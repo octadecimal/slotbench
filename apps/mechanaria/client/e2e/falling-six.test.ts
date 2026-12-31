@@ -16,6 +16,7 @@ import {
   readScene,
   type SceneElement,
 } from "mechanaria-engine-frontend/scene";
+import sharp from "sharp";
 import { createServer as vite } from "vite";
 import { copyGame, session, shortStops } from "./game-folder.ts";
 import { createServer, freePort } from "./server.ts";
@@ -577,6 +578,28 @@ test.describe("standalone falling-six", () => {
   });
 });
 
+/**
+ * For each reel, whether the dark blue of the tall picture shows where its rows meet, a
+ * third and two thirds down. Separate symbols leave the reel area to be seen there.
+ */
+async function reelsUnderTallPicture(png: Buffer): Promise<boolean[]> {
+  const { data, info } = await sharp(png)
+    .removeAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  const isItsBlue = (x: number, y: number) => {
+    const at = (Math.round(y) * info.width + Math.round(x)) * info.channels;
+    return [36, 66, 79].every(
+      (value, channel) => Math.abs(data[at + channel]! - value) <= 20,
+    );
+  };
+  return Array.from({ length: 5 }, (_, reel) =>
+    [1, 2].every((row) =>
+      isItsBlue(((reel + 0.5) * info.width) / 5, (row * info.height) / 3),
+    ),
+  );
+}
+
 test.describe("standalone opening-six", () => {
   const openingSixDir = fileURLToPath(
     new URL("../../../../libs/mechanaria/games/opening-six", import.meta.url),
@@ -663,6 +686,18 @@ test.describe("standalone opening-six", () => {
       await expect(page.getByRole("progressbar")).toHaveCount(0);
       await expect(button).toBeEnabled();
       expect(await shown()).toEqual(ended);
+      // Each open reel stands as one tall picture, and no other reel does.
+      const scene = readScene(
+        JSON.parse(
+          await readFile(join(openingSixDir, "scene/scene.json"), "utf8"),
+        ) as unknown,
+      );
+      const reels = await page.screenshot({
+        clip: clipForElement(scene, 640, 360, "reel-cells"),
+      });
+      expect(await reelsUnderTallPicture(reels)).toEqual(
+        ended.grid.map((reel) => reel.every((id) => id === "top")),
+      );
       expect(errors).toEqual([]);
     } finally {
       await context.close();
