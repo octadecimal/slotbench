@@ -41,6 +41,7 @@ import {
   Graphics,
   Matrix,
   Sprite,
+  type RenderLayer,
   Text,
   type Texture,
 } from "pixi.js";
@@ -82,6 +83,23 @@ export interface SymbolCellSlot {
   readonly reelContainer: Container;
   readonly shown: () => string | undefined;
   readonly onReelPose: (listener: () => void) => () => void;
+}
+
+/** A tint at a share of its brightness. */
+export function scaleHexTint(tint: string | number, factor: number): number {
+  const f = Math.min(1, Math.max(0, factor));
+  const value =
+    typeof tint === "number" ? tint : Number.parseInt(tint.slice(1), 16);
+  const r = Math.round(((value >> 16) & 255) * f);
+  const g = Math.round(((value >> 8) & 255) * f);
+  const b = Math.round((value & 255) * f);
+  return (r << 16) | (g << 8) | b;
+}
+
+/** A tall picture drawn above the dark sheet of a win. */
+export interface LiftedTall {
+  readonly layer: RenderLayer;
+  readonly brightness: number;
 }
 
 /** An element's art in its own coordinates, in the current layout and look. */
@@ -922,13 +940,19 @@ export class DrawnReel extends DrawnPart implements ReelPart {
   readonly onRoll = this.#travel.onRoll;
 
   readonly #rows: number;
-  #tall: (() => boolean) | undefined;
+  #tall:
+    | { isOpen: () => boolean; lift: (to: LiftedTall | undefined) => void }
+    | undefined;
   constructor(...args: ConstructorParameters<typeof DrawnPart>) {
     super(...args);
     this.#rows = args[5]?.rows ?? 1;
   }
   get isOpen() {
-    return this.#tall?.() ?? false;
+    return this.#tall?.isOpen() ?? false;
+  }
+  /** Draws the tall picture above what `layer` is above, or back in its reel. */
+  liftTall(to: LiftedTall | undefined) {
+    this.#tall?.lift(to);
   }
   attachTall(picture: StageElement, beneath?: StageElement): TallNode {
     const made = (element: StageElement) => {
@@ -942,6 +966,15 @@ export class DrawnReel extends DrawnPart implements ReelPart {
     this.addOutside(front.sprite, "front");
     if (back) this.addOutside(back.sprite, "behind");
     let state: TallState | undefined;
+    let lifted: LiftedTall | undefined;
+    let above: RenderLayer | undefined;
+    const rise = () => {
+      const layer = state ? lifted?.layer : undefined;
+      if (above === layer) return;
+      above?.detach(front.sprite);
+      layer?.attach(front.sprite);
+      above = layer;
+    };
     const place = (
       { element, sprite }: ReturnType<typeof made>,
       down: number,
@@ -955,7 +988,10 @@ export class DrawnReel extends DrawnPart implements ReelPart {
       const scale = Math.min(reel.width / width, reel.height / height);
       const { a, b, c, d, tx, ty } = art.matrix;
       sprite.texture = art.texture;
-      sprite.tint = art.tint;
+      sprite.tint =
+        sprite === front.sprite && lifted
+          ? scaleHexTint(art.tint, lifted.brightness)
+          : art.tint;
       sprite.alpha = opacity;
       sprite.setFromMatrix(
         new Matrix(
@@ -969,6 +1005,7 @@ export class DrawnReel extends DrawnPart implements ReelPart {
       );
     };
     const draw = () => {
+      rise();
       if (!state) {
         front.sprite.visible = false;
         if (back) back.sprite.visible = false;
@@ -980,7 +1017,13 @@ export class DrawnReel extends DrawnPart implements ReelPart {
       if (back) place(back, rolled, state.beneath);
     };
     const leave = this.redrawn(draw);
-    this.#tall = () => state !== undefined;
+    this.#tall = {
+      isOpen: () => state !== undefined,
+      lift: (to) => {
+        lifted = to;
+        draw();
+      },
+    };
     let isRemoved = false;
     return {
       show: (next) => {
@@ -993,6 +1036,7 @@ export class DrawnReel extends DrawnPart implements ReelPart {
         if (isRemoved) return;
         isRemoved = true;
         state = undefined;
+        rise();
         leave();
         front.sprite.destroy();
         back?.sprite.destroy();

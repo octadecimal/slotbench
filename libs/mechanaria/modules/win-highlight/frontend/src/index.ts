@@ -514,15 +514,29 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
 
     if (sheetAlpha > 0 && cells) {
       const scene = cells.scene;
-      const posList: Position[] = positions.map(
-        ({ reel, row }) => [reel, row] as const,
+      // An open reel is one picture: none of it is dimmed when one of its cells wins.
+      const open = reelArea?.openReels?.() ?? [];
+      const undimmed = (list: readonly Position[]): Position[] => [
+        ...list.filter(([reel]) => !open.includes(reel)),
+        ...open
+          .filter((reel) => list.some(([of]) => of === reel))
+          .flatMap((reel) =>
+            (grid[reel] ?? []).map((_, row) => [reel, row] as const),
+          ),
+      ];
+      const posList = undimmed(
+        positions.map(({ reel, row }) => [reel, row] as const),
       );
+      const before = openingState && {
+        ...openingState,
+        previous: undimmed(openingState.previous),
+      };
       if (
         !cachedSheet ||
         cachedSheet.alpha !== sheetAlpha ||
         !sameBox(cachedSheet.scene, scene) ||
         !samePositions(cachedSheet.positions, posList) ||
-        !sameOpening(cachedSheet.opening, openingState) ||
+        !sameOpening(cachedSheet.opening, before) ||
         !sameGrid(cachedSheet.grid, grid)
       ) {
         const snapshotScene: Box = {
@@ -544,20 +558,13 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
           grid: snapshotGrid,
           positions: posList,
           alpha: sheetAlpha,
-          opening: openingState
-            ? {
-                previous: openingState.previous.map(
-                  ([r, c]) => [r, c] as const,
-                ),
-                progress: openingState.progress,
-              }
-            : undefined,
+          opening: before,
           shapes: sheetShapes(
             snapshotScene,
             snapshotGrid,
             posList,
             sheetAlpha,
-            openingState,
+            before,
           ),
         };
       }

@@ -110,6 +110,8 @@ export interface StagePart {
   setSymbolWin?(state: SymbolWinState | undefined): void;
   /** Prebuilds and uploads symbol glow textures for `symbols` win presentation. */
   prepareSymbolGlows?(): void;
+  /** Of an element that is a reel area: the reels on which a tall picture stands. */
+  openReels?(): readonly number[];
   /** In front of its art and of what was attached before. */
   attachText(look: TextLook): TextNode;
   attachDrawing(slot?: CellSlotRef): DrawingNode;

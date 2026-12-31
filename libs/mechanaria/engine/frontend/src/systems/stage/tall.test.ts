@@ -174,3 +174,79 @@ describe("the tall picture of a reel", () => {
     ).toBe(true);
   });
 });
+
+describe("a win through an open reel, in the style that lights the winners", () => {
+  const winner = (row: number, brightness: number) => ({
+    reel: 1,
+    row,
+    brightness,
+    glowOpacity: 0.5,
+  });
+  const won = () => {
+    const it = table();
+    const symbols = [0, 1, 2].map((row) =>
+      it.reel.attachSymbol({ x: 0, y: row * 10 }, row),
+    );
+    for (const symbol of symbols) symbol.show("sym.dot");
+    const before = new Set(it.sprites(it.reel.container));
+    const node = it.reel.attachTall(
+      it.built.elements.get("host")!,
+      it.built.elements.get("spin"),
+    );
+    const [beneath, tall] = it
+      .sprites(it.reel.container)
+      .filter((sprite) => !before.has(sprite));
+    node.show(standing);
+    /** Sprites that a win drew again, above the dark sheet. */
+    const copies = () =>
+      it
+        .sprites(it.built.container)
+        .filter(
+          (sprite) =>
+            sprite.visible &&
+            sprite.texture.label === "sym-dot-1" &&
+            sprite.parent !== null &&
+            !it.sprites(it.reel.container).includes(sprite),
+        );
+    const win = (winners: ReturnType<typeof winner>[]) =>
+      it.area.setSymbolWin({
+        sheetOpacity: 0.5,
+        nonWinnerScale: 0.95,
+        winners,
+      });
+    return { ...it, node, tall: tall!, beneath: beneath!, copies, win };
+  };
+
+  it("lifts the whole picture over the sheet, as bright as its brightest winner", () => {
+    const { tall, beneath, win, copies, area } = won();
+    const plain = tall.tint;
+    win([winner(0, 0.6), winner(2, 0.8)]);
+    expect(tall.parentRenderLayer).toBeTruthy();
+    expect(tall.tint).toBe(0xcccccc);
+    expect(beneath.parentRenderLayer).toBeNull();
+    expect(beneath.tint).toBe(plain);
+    expect(copies()).toEqual([]);
+    area.setSymbolWin(undefined);
+    expect(tall.parentRenderLayer).toBeNull();
+    expect(tall.tint).toBe(plain);
+  });
+
+  it("leaves it under the sheet when none of its cells wins", () => {
+    const { tall, win } = won();
+    const plain = tall.tint;
+    win([{ ...winner(0, 1), reel: 0 }]);
+    expect(tall.parentRenderLayer).toBeNull();
+    expect(tall.tint).toBe(plain);
+  });
+
+  it("keeps it lifted while it is painted again, and lets go when it leaves", () => {
+    const { tall, win, node } = won();
+    win([winner(0, 0.6)]);
+    node.show({ ...standing, rolled: 1 });
+    expect(tall.parentRenderLayer).toBeTruthy();
+    expect(tall.tint).toBe(0x999999);
+    node.show(undefined);
+    win([winner(0, 0.6)]);
+    expect(tall.parentRenderLayer).toBeNull();
+  });
+});

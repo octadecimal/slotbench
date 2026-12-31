@@ -25,6 +25,7 @@ import { boxThrough, identity, relative } from "../../scene/matrix.ts";
 import {
   DrawnElement,
   DrawnReel,
+  scaleHexTint,
   type DrawnPartGpuHooks,
   type SymbolCellSlot,
   type SymbolImageLook,
@@ -62,15 +63,6 @@ function lerpHexTint(from: string, to: string, t: number): number {
   );
   const bl = Math.round((a & 255) + ((b & 255) - (a & 255)) * t);
   return (r << 16) | (g << 8) | bl;
-}
-
-function scaleHexTint(hex: string, factor: number): number {
-  const f = Math.min(1, Math.max(0, factor));
-  const value = Number.parseInt(hex.slice(1), 16);
-  const r = Math.round(((value >> 16) & 255) * f);
-  const g = Math.round(((value >> 8) & 255) * f);
-  const b = Math.round((value & 255) * f);
-  return (r << 16) | (g << 8) | b;
 }
 
 /** First two thirds fade the new picture in; last third fades the old one out below it. */
@@ -653,7 +645,10 @@ export function buildScene(
           stoppedDuringFade.fill(false);
           for (const sp of glowPool) sp.visible = false;
           for (const sp of symbolPool) sp.visible = false;
-          for (const reel of reels) reel.setSymbolPresentation(1, emptyHidden);
+          for (const reel of reels) {
+            reel.setSymbolPresentation(1, emptyHidden);
+            reel.liftTall(undefined);
+          }
           changed();
           return;
         }
@@ -679,8 +674,19 @@ export function buildScene(
         const looksMap = symbolLooks();
         let usedGlow = 0;
         let usedSym = 0;
+        // An open reel stands out as one picture, as bright as its brightest winner.
+        const lifted = new Map<number, number>();
 
         for (const winner of state.winners) {
+          if (reels[winner.reel]?.isOpen) {
+            if (!(state.trackRoll && stoppedDuringFade[winner.reel])) {
+              lifted.set(
+                winner.reel,
+                Math.max(winner.brightness, lifted.get(winner.reel) ?? 0),
+              );
+            }
+            continue;
+          }
           const cell = first.grid.cells[winner.reel]?.[winner.row];
           const live = reelLive[winner.reel];
           if (!cell || !live) continue;
@@ -801,6 +807,15 @@ export function buildScene(
           );
         }
 
+        for (const [column, reel] of reels.entries()) {
+          const brightness = lifted.get(column);
+          reel.liftTall(
+            brightness === undefined
+              ? undefined
+              : { layer: winFallbackLayer, brightness },
+          );
+        }
+
         for (let i = usedGlow; i < glowPool.length; i++) {
           glowPool[i]!.visible = false;
         }
@@ -808,7 +823,10 @@ export function buildScene(
           symbolPool[i]!.visible = false;
         }
         winWinnerLayer.visible =
-          usedGlow > 0 || usedSym > 0 || attachedFallbacks.size > 0;
+          usedGlow > 0 ||
+          usedSym > 0 ||
+          attachedFallbacks.size > 0 ||
+          lifted.size > 0;
         changed();
       };
 
