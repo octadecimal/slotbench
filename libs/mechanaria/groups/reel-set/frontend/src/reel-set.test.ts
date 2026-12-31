@@ -1023,4 +1023,75 @@ describe("stopped reels keep their landed symbols until the next spin", () => {
       expectReelAtRestWithResult(0, expectedGrid[0]!, parts, visible),
     ).toThrow();
   });
+
+  it("shows the new grid at once without movement on grid-transformed", async () => {
+    const played = playRound("win", pictureIds(6));
+    const { engine, answer, frame, read, parts, visible, isMoving } = played;
+    const afterGrid = gridOf("loss");
+    const baseRound = answer.outcome === "settled" ? answer.round : undefined;
+    if (!baseRound) throw new Error("expected settled round");
+    const winEvalIdx = baseRound.events.findIndex(
+      (e) => e.payload.kind === "win-rules-evaluated",
+    );
+    const drawnEvent = {
+      sequence: 0,
+      modePath: ["base"],
+      delta: "0",
+      runningTotal: baseRound.total,
+      payload: {
+        kind: "drawn" as const,
+        id: "refill-0",
+        bound: 6,
+        value: 0,
+        rejected: 0,
+      },
+    };
+    const transformEvent = {
+      sequence: 0,
+      modePath: ["base"],
+      delta: "0",
+      runningTotal: baseRound.total,
+      payload: {
+        kind: "grid-transformed" as const,
+        action: "cascade",
+        operation: "cascade" as const,
+        before: gridOf("win"),
+        after: afterGrid,
+        positions: [
+          [0, 0],
+          [0, 1],
+          [0, 2],
+        ] as [number, number][],
+        held: [] as [number, number][],
+        drawSequences: [] as number[],
+        collected: "0" as const,
+      },
+    };
+    const cascadeRound = {
+      ...baseRound,
+      events: [
+        ...baseRound.events.slice(0, winEvalIdx + 3),
+        drawnEvent,
+        transformEvent,
+        {
+          sequence: 0,
+          modePath: ["base"],
+          delta: "0",
+          runningTotal: baseRound.total,
+          payload: { kind: "win-rules-evaluated" as const, candidates: [] },
+        },
+        baseRound.events.at(-1)!,
+      ].map((e, sequence) => ({ ...e, sequence })),
+    };
+
+    engine.present({ ...answer, round: cascadeRound });
+    while (read("lifecycle") !== "idle") {
+      await frame();
+    }
+    expect(isMoving()).toBe(false);
+    expect(read("shown.grid")).toEqual(afterGrid);
+    for (const column of watchedReels) {
+      expectReelAtRestWithResult(column, afterGrid[column]!, parts, visible);
+    }
+  });
 });

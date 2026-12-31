@@ -781,3 +781,101 @@ it("fades a finished win's marks and amount within 300 ms when a new spin starts
   });
   expect(reported).toEqual([]);
 });
+
+it("clears the last win marks immediately before grid-transformed", () => {
+  const revealed = win.events.find((e) => e.payload.kind === "grid-revealed");
+  if (!revealed || revealed.payload.kind !== "grid-revealed") {
+    throw new Error("missing grid-revealed");
+  }
+  const baseGrid = revealed.payload.columns;
+  const winEvalIdx = win.events.findIndex(
+    (e) => e.payload.kind === "win-rules-evaluated",
+  );
+  const winEval = win.events[winEvalIdx]!;
+  if (winEval.payload.kind !== "win-rules-evaluated") {
+    throw new Error("missing win-rules-evaluated");
+  }
+  const removedByReel = baseGrid.map(() => new Set<number>());
+  for (const c of winEval.payload.candidates) {
+    if (c.disposition !== "accepted") continue;
+    for (const [r, row] of c.positions) removedByReel[r]?.add(row);
+  }
+  const afterGrid = baseGrid.map((col, r) => {
+    const rem = removedByReel[r]!;
+    const kept = col.filter((_, row) => !rem.has(row));
+    return [...Array.from({ length: rem.size }, () => "plum"), ...kept];
+  });
+  const positions: [number, number][] = [];
+  for (let r = 0; r < baseGrid.length; r++) {
+    for (let row = 0; row < baseGrid[r]!.length; row++) {
+      if (baseGrid[r]![row] !== afterGrid[r]![row]) positions.push([r, row]);
+    }
+  }
+  const removedCount = removedByReel.reduce((n, s) => n + s.size, 0);
+  const drawnEvents = Array.from({ length: removedCount }, (_, i) => ({
+    sequence: 0,
+    modePath: ["base"],
+    delta: "0",
+    runningTotal: win.total,
+    payload: {
+      kind: "drawn" as const,
+      id: `refill-${i}`,
+      bound: 6,
+      value: 0,
+      rejected: 0,
+    },
+  }));
+  const firstDrawSeq = winEvalIdx + 3;
+  const cascadeRound = madeUp([
+    ...win.events.slice(0, winEvalIdx + 3),
+    ...drawnEvents,
+    {
+      sequence: 0,
+      modePath: ["base"],
+      delta: "0",
+      runningTotal: win.total,
+      payload: {
+        kind: "grid-transformed",
+        action: "cascade",
+        operation: "cascade",
+        before: baseGrid,
+        after: afterGrid,
+        positions,
+        held: [],
+        drawSequences: Array.from(
+          { length: removedCount },
+          (_, i) => firstDrawSeq + i,
+        ),
+        collected: "0",
+      },
+    },
+    {
+      sequence: 0,
+      modePath: ["base"],
+      delta: "0",
+      runningTotal: win.total,
+      payload: { kind: "win-rules-evaluated", candidates: [] },
+    },
+    win.events.at(-1)!,
+  ]);
+  const gtIndex = cascadeRound.events.findIndex(
+    (e) => e.payload.kind === "grid-transformed",
+  );
+
+  const { engine, screen, reported } = open();
+  engine.resumeAt(
+    {
+      outcome: "settled",
+      requestId: "r-cascade",
+      bet: "200",
+      balance: "5000",
+      round: cascadeRound,
+    },
+    gtIndex,
+  );
+  expect(screen().marked).not.toBe("");
+
+  engine.jumpTo(gtIndex + 1);
+  expect(screen().marked).toBe("");
+  expect(reported).toEqual([]);
+});

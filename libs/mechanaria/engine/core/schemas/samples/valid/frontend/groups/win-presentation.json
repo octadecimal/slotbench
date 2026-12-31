@@ -166,6 +166,25 @@
         }
       ]
     },
+    "clearBeforeFall": {
+      "title": "Clear the last marks before the grid falls",
+      "on": {
+        "round": "grid-transformed"
+      },
+      "phase": "before",
+      "do": [
+        {
+          "block": "call",
+          "target": "highlight",
+          "trigger": "clear",
+          "with": {
+            "soft": {
+              "value": false
+            }
+          }
+        }
+      ]
+    },
     "clearAfter": {
       "title": "Clear the marks when the round ends",
       "on": {
