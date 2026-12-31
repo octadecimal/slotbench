@@ -495,8 +495,7 @@ export function RoundReplay({
                 const removedKeys = cascadeRemoved
                   ? new Set(cascadeRemoved.map(([col, row]) => `${col},${row}`))
                   : undefined;
-                const highlightedPositions =
-                  cascadeRemoved ?? frame.transformation.positions;
+                const changedPositions = frame.transformation.positions;
                 return (
                   <div className="verifier-transform-compare">
                     <div className="verifier-transform-pane">
@@ -531,8 +530,8 @@ export function RoundReplay({
                         <span className="ui-label">
                           {" "}
                           {frame.transformation.action} ·{" "}
-                          {highlightedPositions.length} cell
-                          {highlightedPositions.length === 1 ? "" : "s"}
+                          {changedPositions.length} cell
+                          {changedPositions.length === 1 ? "" : "s"}
                         </span>
                       </div>
                       <GridCabinet
@@ -543,7 +542,7 @@ export function RoundReplay({
                         spinHeld={frame.spinHeld}
                         featureHeld={frame.featureHeld}
                         lockedValues={frame.lockedValues}
-                        changedPositions={highlightedPositions}
+                        changedPositions={changedPositions}
                         cellMotions={motion.after?.cells}
                         motionKey={index}
                         compact

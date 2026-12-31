@@ -2415,44 +2415,111 @@ fn pay_once_until_no_win_step_margin_fallback_and_unclassified_accounting() {
         })
     };
 
-    // High-spin feature that crosses 16,384 steps on stochastic falls (0.8^3 ≈ 0.512 -> ~1.05 falls/spin,
-    // ~21 steps/spin * 780 spins ≈ 16,380 steps right across the 256-step fallback window):
-    let snap_step =
-        resolve_lines(&make_step_boundary_doc(780, json!([["A", 80], ["X", 20]])).to_string())
-            .expect("valid step boundary doc");
     let big_cap = Amount(1_000_000_000_000);
-    let mut saw_step_limit = false;
-    let mut saw_completed_near_limit = false;
+    // The smallest step limit that completes a round is the number of steps it takes.
+    let steps_of = |snapshot: &ResolvedSnapshot, seed| {
+        let completes = |step_limit| {
+            play_resolved_round(
+                snapshot,
+                seed,
+                Rules {
+                    step_limit,
+                    cap: Some(big_cap),
+                },
+            )
+            .is_ok()
+        };
+        assert!(completes(16_384), "the round fits the step limit");
+        let (mut short, mut enough) = (1_u32, 16_384_u32);
+        while enough - short > 1 {
+            let middle = short + (enough - short) / 2;
+            if completes(middle) {
+                enough = middle;
+            } else {
+                short = middle;
+            }
+        }
+        enough
+    };
+    let assert_engines_agree = |snapshot: &ResolvedSnapshot, seed| {
+        let round =
+            play_resolved_round(snapshot, seed, snapshot.default_rules(Some(big_cap))).unwrap();
+        let (outcome, draws) = fast_outcome_with_draws(snapshot, seed, big_cap).unwrap();
+        assert_eq!(outcome.credited_award, round.total());
+        let played_draws = round
+            .events()
+            .iter()
+            .filter(|e| matches!(e.payload, Payload::Drawn { .. }))
+            .count() as u64;
+        assert_eq!(draws, played_draws);
+    };
+
+    // A losing refill makes every feature spin take the same number of steps, so
+    // the spin count places a round on either side of the fast path's margin
+    // (16,128) and of the step limit (16,384).
+    let fixed = |spins| {
+        resolve_lines(&make_step_boundary_doc(spins, json!([["X", 1]])).to_string())
+            .expect("valid step boundary doc")
+    };
+    let seed = seed_from_u64(0);
+    let one = steps_of(&fixed(1), seed);
+    let per_spin = steps_of(&fixed(2), seed) - one;
+    let spins_within = |steps: u32| (steps - one) / per_spin + 1;
+    let below_margin = spins_within(16_128);
+    let longest = spins_within(16_384);
+    for (spins, lower, upper) in [
+        (below_margin, 16_128 - per_spin, 16_128),
+        (below_margin + 1, 16_128, 16_128 + per_spin),
+        (longest, 16_384 - per_spin, 16_384),
+    ] {
+        let snapshot = fixed(spins);
+        let steps = steps_of(&snapshot, seed);
+        assert!(
+            steps > lower && steps <= upper,
+            "{spins} spins took {steps} steps"
+        );
+        assert_engines_agree(&snapshot, seed);
+    }
+    let too_long = fixed(longest + 1);
+    assert_eq!(
+        play_resolved_round(&too_long, seed, too_long.default_rules(Some(big_cap))).unwrap_err(),
+        RoundError::StepLimit
+    );
+    assert_eq!(
+        fast_outcome_with_draws(&too_long, seed, big_cap).unwrap_err(),
+        RoundError::StepLimit
+    );
+
+    // Random falls land on both sides of the limit, and inside the margin.
+    let random =
+        resolve_lines(&make_step_boundary_doc(848, json!([["A", 80], ["X", 20]])).to_string())
+            .expect("valid step boundary doc");
+    let (mut completed_in_margin, mut step_limits) = (0_u32, 0_u32);
     for s in 0..40_u64 {
         let seed = seed_from_u64(s);
-        let p = play_resolved_round(&snap_step, seed, snap_step.default_rules(Some(big_cap)));
-        let f = fast_outcome_with_draws(&snap_step, seed, big_cap);
-        match (p, f) {
-            (Ok(round), Ok((fast_out, fast_draws))) => {
-                let play_draws = round
-                    .events()
-                    .iter()
-                    .filter(|e| matches!(e.payload, Payload::Drawn { .. }))
-                    .count() as u64;
-                assert_eq!(fast_out.credited_award, round.total());
-                assert_eq!(fast_draws, play_draws);
-                if round.events().len() > 12_000 {
-                    saw_completed_near_limit = true;
+        match play_resolved_round(&random, seed, random.default_rules(Some(big_cap))) {
+            Ok(_) => {
+                assert_engines_agree(&random, seed);
+                if steps_of(&random, seed) > 16_128 {
+                    completed_in_margin += 1;
                 }
             }
-            (Err(pe), Err(fe)) => {
-                assert_eq!(pe, fe, "seed {s} must agree on exact error");
-                if pe == RoundError::StepLimit {
-                    saw_step_limit = true;
-                }
+            Err(error) => {
+                assert_eq!(error, RoundError::StepLimit, "seed {s}");
+                assert_eq!(
+                    fast_outcome_with_draws(&random, seed, big_cap).unwrap_err(),
+                    error,
+                    "seed {s}"
+                );
+                step_limits += 1;
             }
-            (p, f) => panic!("step boundary seed {s} diverged: play={p:?} fast={f:?}"),
         }
     }
     assert!(
-        saw_step_limit || saw_completed_near_limit,
-        "expected step-boundary runs near or at 16,384 steps"
+        completed_in_margin > 0,
+        "no round completed inside the margin"
     );
+    assert!(step_limits > 0, "no round reached the step limit");
 
     // Deterministic guaranteed StepLimit (> 16,384 steps with 1-fall losing refill on 3,000 spins):
     let guaranteed_step =

@@ -16,6 +16,7 @@ function makeComposedRound(
   total: bigint,
   events: readonly Record<string, unknown>[],
   featureEntries: number,
+  cap = 5_000_000_000n,
 ): PlaytestRound {
   const playback = readPlayback({
     kind: "natural",
@@ -28,7 +29,7 @@ function makeComposedRound(
       snapshotId: SNAPSHOT_ID,
       seed: SEED_BYTES,
       wager: wager.toString(),
-      rules: { cap: "5000000000", stepLimit: 16384 },
+      rules: { cap: cap.toString(), stepLimit: 16384 },
       total: total.toString(),
       events,
     },
@@ -463,5 +464,93 @@ describe("buildPlaytestChoreography alternate wager modes", () => {
     expect(choreo.settledChips.some((c) => c.text === "Ante Bet · 1.25×")).toBe(
       true,
     );
+  });
+});
+
+describe("buildPlaytestChoreography at the hard cap", () => {
+  it("shows only the credits applied, keeping every accepted win highlighted", () => {
+    const candidate = (
+      id: string,
+      symbolId: string,
+      row: number,
+      amount: string,
+    ) => ({
+      id,
+      ruleId: id,
+      lineId: null,
+      symbolId,
+      positions: [
+        [0, row],
+        [1, row],
+        [2, row],
+      ],
+      base: amount,
+      bonuses: [],
+      multiplier: "1",
+      amount,
+      disposition: "accepted",
+    });
+    const event = (
+      sequence: number,
+      runningTotal: bigint,
+      payload: Record<string, unknown>,
+      delta = 0n,
+    ) => ({
+      sequence,
+      modePath: ["base"],
+      delta: delta.toString(),
+      runningTotal: runningTotal.toString(),
+      payload,
+    });
+    const applied = 7_000_000n;
+    const round = makeComposedRound(
+      1_000_000n,
+      applied,
+      [
+        event(0, 0n, {
+          kind: "round-started",
+          dimensions: { reels: 5, rows: 3 },
+        }),
+        event(1, 0n, { kind: "spin-started" }),
+        event(2, 0n, {
+          kind: "grid-revealed",
+          stops: [0, 0, 0, 0, 0],
+          columns: Array.from({ length: 5 }, () => ["cherry", "bell", "plum"]),
+        }),
+        event(3, 0n, {
+          kind: "win-rules-evaluated",
+          candidates: [
+            candidate("a", "cherry", 0, "7000000"),
+            candidate("b", "bell", 1, "11000000"),
+          ],
+        }),
+        event(
+          4,
+          applied,
+          { kind: "award-applied", id: "a", requested: "7000000" },
+          applied,
+        ),
+        event(5, applied, { kind: "round-completed", reason: "hard-cap" }),
+      ],
+      0,
+      applied,
+    );
+
+    const choreo = buildPlaytestChoreography(
+      round,
+      decodeLinesDraft(orchardFreeSpins),
+    );
+    const text = JSON.stringify(choreo, (_, value: unknown) =>
+      value instanceof Set
+        ? [...value]
+        : typeof value === "bigint"
+          ? value.toString()
+          : value,
+    );
+    expect(text).toContain("+7");
+    expect(text).not.toContain("+11");
+    // The unpaid candidate is still evidence of what was accepted.
+    expect(text).toContain('"0,1"');
+    expect(text).toContain('"2,1"');
   });
 });

@@ -3811,6 +3811,15 @@ fn pay_once_until_no_win_unclassified_blocks_verified_and_checks_record_bounds()
     assert_eq!(oversized[0].ordinal, 0);
     assert_eq!(oversized[0].limit, 2 * 1024 * 1024);
     assert!(oversized[0].bytes > 2 * 1024 * 1024);
+    // The reported size is the whole record line, newline included.
+    let record = encode(
+        &huge_run
+            .replay(huge_disc.outcome_by_ordinal(0).unwrap())
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(record.last(), Some(&b'\n'));
+    assert_eq!(oversized[0].bytes, record.len());
 
     let record_err = encode_run_package(
         Kind::Development,
@@ -3823,4 +3832,153 @@ fn pay_once_until_no_win_unclassified_blocks_verified_and_checks_record_bounds()
     .unwrap_err();
     assert_eq!(record_err.kind(), std::io::ErrorKind::InvalidData);
     assert!(record_err.to_string().contains("archive record limit"));
+}
+
+#[test]
+fn probe_failures_past_early_saturation_still_block_verified_packages() {
+    use emotiona_contract::generation::RetentionPolicy;
+
+    let weights = json!([["A", 1], ["X", 1]]);
+    let doc = json!({
+        "version": 1,
+        "evaluatorVersion": 8,
+        "streamVersion": 1,
+        "id": "pay-once-probe-check",
+        "modeId": "base",
+        "dimensions": { "reels": 3, "rows": 1 },
+        "modes": [{
+            "id": "base",
+            "symbols": ["A", "X"],
+            "independentWeights": weights,
+            "lines": [],
+            "awards": [],
+            "winRules": {
+                "between": "sum",
+                "stack": "highest",
+                "wilds": [],
+                "multipliers": [],
+                "rules": [{
+                    "id": "pay-a",
+                    "kind": "ways",
+                    "direction": "left-to-right",
+                    "minimum": 3,
+                    "priority": 10,
+                    "exclusive": false,
+                    "overlap": true,
+                    "within": "sum",
+                    "symbols": ["A"],
+                    "awards": [{ "count": 3, "amount": "1000000" }],
+                    "payOnce": true
+                }]
+            },
+            "gridEffects": {
+                "repeat": "cascade",
+                "limit": 32,
+                "untilNoWin": true,
+                "refill": [["A", 1]],
+                "actions": []
+            }
+        }]
+    });
+    let snapshot = resolve_lines(&doc.to_string()).unwrap();
+    let plan: PlanInput = serde_json::from_value(json!({
+        "cap": "50000000",
+        "exacts": [{ "payout": "0", "probability": { "numerator": "1", "denominator": "1" } }],
+        "ranges": []
+    }))
+    .unwrap();
+    let origin = Origin {
+        run_id: "probe-run".into(),
+        revision_id: None,
+        input_digest: "a".repeat(64),
+        result_digest: "b".repeat(64),
+    };
+    for retention_policy in [RetentionPolicy::PerBucket, RetentionPolicy::GlobalLimit] {
+        let run = Generation::prepare(
+            &snapshot,
+            &plan,
+            Settings {
+                seed_prefix: [4; 24],
+                seed_budget: 8,
+                evidence_seeds: 8,
+                enumeration_limit: 100,
+                max_retained: if retention_policy == RetentionPolicy::PerBucket {
+                    1
+                } else {
+                    8
+                },
+                retention_policy,
+            },
+        )
+        .unwrap();
+        let mut discovery = run.start();
+        run.scan(&mut discovery, 0..8).unwrap();
+        if retention_policy == RetentionPolicy::PerBucket {
+            assert_eq!(discovery.searched(), 1, "the first seed saturates");
+            assert_eq!(discovery.unclassified_attempts(), 0);
+        }
+        let restored = run.restore(&discovery.checkpoint().unwrap()).unwrap();
+        for found in [&discovery, &restored] {
+            let pool = run.build_pool(found).unwrap();
+            assert!(pool.missing_probability().is_zero());
+            let error = check_run_eligibility(Kind::Verified, &snapshot, &pool).unwrap_err();
+            assert!(error.to_string().contains("unclassified"), "{error}");
+            check_run_eligibility(Kind::Development, &snapshot, &pool).unwrap();
+            // A failed probe inside the scanned prefix is counted once.
+            let known = pool.unclassified_attempts() + pool.unscanned_probe_failures();
+            let every_seed = {
+                let full = Generation::prepare(
+                    &snapshot,
+                    &plan,
+                    Settings {
+                        retention_policy: RetentionPolicy::GlobalLimit,
+                        max_retained: 8,
+                        ..run.settings()
+                    },
+                )
+                .unwrap();
+                let mut scan = full.start();
+                full.scan(&mut scan, 0..8).unwrap();
+                scan.unclassified_attempts()
+            };
+            assert_eq!(known, every_seed);
+        }
+
+        let encode = |kind| {
+            encode_run_package(
+                kind,
+                origin.clone(),
+                &run,
+                &snapshot,
+                &discovery,
+                usize::MAX,
+            )
+        };
+        let error = encode(Kind::Verified).unwrap_err();
+        assert!(error.to_string().contains("unclassified"), "{error}");
+        let development = encode(Kind::Development).unwrap();
+        assert_eq!(
+            read_run_package(development.as_slice(), None).unwrap().kind,
+            Kind::Development
+        );
+        rejects(
+            repack(unpack(&development), |manifest, _| {
+                manifest["kind"] = json!("verified");
+            }),
+            "unclassified",
+        );
+    }
+}
+
+#[test]
+fn a_record_may_fill_the_bound_exactly_counting_its_newline() {
+    let limit = 2 * 1024 * 1024;
+    // Two quotes and the newline surround the text.
+    let record = |bytes: usize| "a".repeat(bytes - 3);
+    let mut output = Vec::new();
+    append_record(&mut output, &record(limit), u64::MAX, limit).unwrap();
+    assert_eq!(output.len(), limit);
+    let error = append_record(&mut output, &record(limit + 1), u64::MAX, limit).unwrap_err();
+    assert!(error.to_string().contains("archive record limit"));
+    assert_eq!(output.len(), limit, "a rejected record adds nothing");
 }

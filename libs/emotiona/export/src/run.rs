@@ -1059,7 +1059,10 @@ fn verify_minima(
         pool.missing_probability().is_zero(),
         "uncovered positive payout",
     )?;
-    if kind == Kind::Verified && snapshot.has_until_no_win() && pool.unclassified_attempts() > 0 {
+    if kind == Kind::Verified
+        && snapshot.has_until_no_win()
+        && (pool.unclassified_attempts() > 0 || pool.unscanned_probe_failures() > 0)
+    {
         return Err(invalid(
             "untilNoWin run has unclassified attempts and cannot be exported as Verified",
         ));

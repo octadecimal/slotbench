@@ -247,6 +247,27 @@ function resolveMode(
   return { definition, math, sourceVersion };
 }
 
+// Pay-once conflicts span two editor sections, so name the one to change.
+function inSection<T>(
+  modeId: string,
+  section: "winRules" | "gridEffects",
+  read: () => T,
+): T {
+  try {
+    return read();
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      /^(Pay once per symbol|Until no win)/u.test(error.message)
+    ) {
+      throw new Error(`[${modeId} · ${section}] ${error.message}`, {
+        cause: error,
+      });
+    }
+    throw error;
+  }
+}
+
 function resolveComposedMode(
   chain: Mode[],
   draftWinRules: unknown,
@@ -337,12 +358,14 @@ function resolveComposedMode(
     }
   }
   requireValue(rawWinRules !== undefined, "Evaluator 8 requires Win Rules");
-  const winRules = readWinRulesV8(
-    rawWinRules,
-    { symbols, lines, awards },
-    dimensions,
-    layout,
-    1,
+  const winRules = inSection(modeId, "winRules", () =>
+    readWinRulesV8(
+      rawWinRules,
+      { symbols, lines, awards },
+      dimensions,
+      layout,
+      1,
+    ),
   );
 
   let rawGrid: unknown = draftGridEffects;
@@ -360,13 +383,17 @@ function resolveComposedMode(
   const gridEffects: GridEffectsConfigV8 | null =
     resolvedGridDisabled || rawGrid === undefined
       ? null
-      : readGridEffectsV8(rawGrid, symbols, dimensions, layout);
+      : inSection(modeId, "gridEffects", () =>
+          readGridEffectsV8(rawGrid, symbols, dimensions, layout),
+        );
   if (gridEffects?.untilNoWin) {
-    requireValue(
-      winRules.rules.length > 0 &&
-        winRules.rules.every((rule) => rule.payOnce === true),
-      "Until no win cascades require Pay once per symbol Ways rules.",
-    );
+    inSection(modeId, "gridEffects", () => {
+      requireValue(
+        winRules.rules.length > 0 &&
+          winRules.rules.every((rule) => rule.payOnce === true),
+        "Until no win cascades require Pay once per symbol Ways rules.",
+      );
+    });
   }
 
   const canonicalSource = independentWeights ? { independentWeights } : strips!;

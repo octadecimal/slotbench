@@ -918,11 +918,13 @@ export function RuleFields({
           <p>
             {line
               ? "Sum adds distinct prefixes and wild substitutes. Allow shared positions to pay wins that use the same cells."
-              : ways
-                ? "Sum adds every qualifying way, including distinct wild substitutions."
-                : rule.kind === "scatter"
-                  ? "Allow shared positions to add every qualifying scatter threshold."
-                  : "Sum adds the awards for all qualifying exact counts."}
+              : payOnce
+                ? "Sum adds one award for each qualifying symbol."
+                : ways
+                  ? "Sum adds every qualifying way, including distinct wild substitutions."
+                  : rule.kind === "scatter"
+                    ? "Allow shared positions to add every qualifying scatter threshold."
+                    : "Sum adds the awards for all qualifying exact counts."}
           </p>
         )}
         <Symbols

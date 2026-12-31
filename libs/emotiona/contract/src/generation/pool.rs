@@ -146,6 +146,8 @@ pub struct Pool {
     searched: u32,
     #[serde(skip_serializing_if = "is_zero")]
     unclassified_attempts: u32,
+    #[serde(skip_serializing_if = "is_zero")]
+    unscanned_probe_failures: u32,
     seed_budget: u32,
     buckets: Vec<Bucket>,
     missing_probability: Share,
@@ -177,6 +179,10 @@ impl Pool {
 
     pub fn buckets(&self) -> &[Bucket] {
         &self.buckets
+    }
+
+    pub fn unscanned_probe_failures(&self) -> u32 {
+        self.unscanned_probe_failures
     }
 
     pub fn unclassified_attempts(&self) -> u32 {
@@ -236,6 +242,7 @@ impl Generation<'_> {
             plan_hash: self.plan_hash.clone(),
             searched,
             unclassified_attempts: discovery.unclassified_attempts(),
+            unscanned_probe_failures: discovery.unscanned_probe_failures(),
             seed_budget,
             buckets: Vec::new(),
             missing_probability: share(0, 1),

@@ -34,7 +34,7 @@ enum Source {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Input {
+pub(super) struct Input {
     owner: String,
     input_digest: String,
     result_digest: String,
@@ -105,7 +105,7 @@ pub(super) async fn playtest(
         .into_response())
 }
 
-fn execute_job_playtest(
+pub(super) fn execute_job_playtest(
     state: &AppState,
     account: &CurrentAccount,
     id: &str,
@@ -140,12 +140,13 @@ fn execute_job_playtest(
             for offset in 0..input.count {
                 let index = input.start_index + offset;
                 let derived = spin_seed(input.session_seed, index);
-                let round = play_resolved_round_bounded(&snapshot, derived, rules, remaining_bytes)
-                    .map_err(|error| {
-                        playtest_round_error(error, &math_hash, derived, &session_ref, index)
-                    })?;
+                let round =
+                    play_resolved_round_bounded(&snapshot, derived, rules, max_response_bytes)
+                        .map_err(|error| {
+                            playtest_round_error(error, &math_hash, derived, &session_ref, index)
+                        })?;
                 if !consume_round_budget(&mut remaining_bytes, &round) {
-                    return Err(batch_too_large(&math_hash, derived, &session_ref, index));
+                    return Err(batch_too_large());
                 }
                 let feature_entries = count_feature_entries(&round);
                 rounds.push(JobPlaytestRound {
@@ -184,7 +185,7 @@ fn execute_job_playtest(
                     .ok_or(Error::Corrupt)?)
                 .clone();
                 let round = run
-                    .replay_bounded(outcome, remaining_bytes)
+                    .replay_bounded(outcome, max_response_bytes)
                     .map_err(|error| match error {
                         emotiona_contract::generation::Error::Replay(round_error) => {
                             playtest_round_error(
@@ -198,12 +199,7 @@ fn execute_job_playtest(
                         _ => Error::Corrupt,
                     })?;
                 if !consume_round_budget(&mut remaining_bytes, &round) {
-                    return Err(batch_too_large(
-                        &math_hash,
-                        outcome.seed,
-                        &session_ref,
-                        index,
-                    ));
+                    return Err(batch_too_large());
                 }
                 let feature_entries = count_feature_entries(&round);
                 rounds.push(JobPlaytestRound {
@@ -232,7 +228,7 @@ fn execute_job_playtest(
     };
     let bytes = encode_round_with_limit(&batch, max_response_bytes).map_err(|error| {
         if error.is_io() {
-            Error::ResponseTooLarge
+            batch_too_large()
         } else {
             Error::Corrupt
         }
@@ -241,19 +237,9 @@ fn execute_job_playtest(
     Ok(bytes)
 }
 
-fn batch_too_large(math_hash: &str, seed: Seed, session_ref: &str, spin_index: u32) -> Error {
-    let detail = RoundFailureDetail {
-        reason: "round_ledger_limit",
-        math_hash: math_hash.to_owned(),
-        seed_ref: Some(seed_hex(seed)),
-        session_ref: Some(session_ref.to_owned()),
-        spin_index: Some(spin_index),
-    };
-    log_round_failure("jobs_playtest", &detail);
-    Error::RoundFailed {
-        message: "The playtest batch exceeds the response size limit. Try fewer spins.",
-        detail: Box::new(detail),
-    }
+/// Every spin in the batch settled, so no round failure is reported.
+fn batch_too_large() -> Error {
+    Error::SampleUnavailable("The playtest batch exceeds the response size limit. Try fewer spins.")
 }
 
 fn playtest_round_error(
@@ -272,9 +258,10 @@ fn playtest_round_error(
             "grid_repeat_limit",
             "A playtest cascade still has winning cells at its repeat limit.",
         ),
-        RoundError::LedgerLimit => {
-            return batch_too_large(math_hash, seed, session_ref, spin_index);
-        }
+        RoundError::LedgerLimit => (
+            "round_ledger_limit",
+            "A playtest round ledger exceeded its byte limit.",
+        ),
         RoundError::Unfinished => (
             "round_unfinished",
             "A playtest round did not complete within its limits.",

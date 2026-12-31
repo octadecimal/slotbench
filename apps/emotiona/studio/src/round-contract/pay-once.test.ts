@@ -204,6 +204,57 @@ describe("Slice 11 Studio payOnce and untilNoWin integration", () => {
     ).toThrow(/\[free-spins · gridEffects\]/);
   });
 
+  it("names the mode and section of every base conflict", async () => {
+    const base = makePayOnceBaseDraft({ untilNoWin: true });
+    const winRules = base.winRules!;
+    const gridEffects = base.gridEffects!;
+    const conflicts = [
+      {
+        draft: {
+          ...base,
+          winRules: {
+            ...winRules,
+            wilds: [{ symbolId: "star", excludes: [], ownPay: false }],
+          },
+        },
+        message:
+          /^\[base · winRules\] Pay once per symbol does not allow wild symbols/u,
+      },
+      {
+        draft: {
+          ...base,
+          winRules: {
+            ...winRules,
+            rules: winRules.rules.map((rule) => ({ ...rule, payOnce: false })),
+          },
+        },
+        message: /^\[base · gridEffects\] Until no win cascades require/u,
+      },
+      {
+        draft: {
+          ...base,
+          gridEffects: {
+            ...gridEffects,
+            actions: [
+              {
+                id: "held",
+                kind: "hold" as const,
+                select: { kind: "symbol" as const, id: "cherry" },
+              },
+            ],
+          },
+        },
+        message: /^\[base · gridEffects\] Until no win excludes/u,
+      },
+    ];
+    for (const { draft, message } of conflicts) {
+      expect(() => decodeLinesDraft(draft)).toThrow(message);
+      await expect(
+        (async () => resolveLines(linesAuthoringJson(draft)))(),
+      ).rejects.toThrow(message);
+    }
+  });
+
   it("disables repeat-limit sweeps when untilNoWin is enabled while keeping refill weight sweeps", () => {
     const untilDraft = makePayOnceBaseDraft({ untilNoWin: true });
     const params = sweepParameters(untilDraft, "base");

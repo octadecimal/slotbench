@@ -2416,50 +2416,62 @@ describe("maximumReturn event-ledger settlement guards", () => {
       cascadeFrame?.transformation?.before[4]?.[0],
     );
 
-    // 2. Same real payOnce + untilNoWin package with unclassifiedAttempts = 1 blocks Verified and allows Development.
-    const buildWithUnclassified = (kind: "verified" | "development") =>
-      repackWithRecomputedDigests(payOnceTar, (manifest, parts) => {
-        manifest["kind"] = kind;
-        const targets = JSON.parse(decodeUtf8Strict(parts[2]!.body)) as {
-          allocation: FrozenAllocation;
-          settings: GenerationSettings;
-          checkpoint: Checkpoint & {
-            unclassifiedAttempts?: number;
+    // 2. Same real payOnce + untilNoWin package with a known failure, met by the
+    // scan or only by the feasibility probe, blocks Verified and allows Development.
+    const failureCounts = [
+      "unclassifiedAttempts",
+      "unscannedProbeFailures",
+    ] as const;
+    for (const count of failureCounts) {
+      const buildWithUnclassified = (kind: "verified" | "development") =>
+        repackWithRecomputedDigests(payOnceTar, (manifest, parts) => {
+          manifest["kind"] = kind;
+          const targets = JSON.parse(decodeUtf8Strict(parts[2]!.body)) as {
+            allocation: FrozenAllocation;
+            settings: GenerationSettings;
+            checkpoint: Checkpoint & {
+              unclassifiedAttempts?: number;
+              unscannedProbeFailures?: number;
+            };
           };
-        };
-        targets.checkpoint.unclassifiedAttempts = 1;
-        parts[2]!.body = encodeCanonicalJsonLine(
-          JSON.parse(JSON.stringify(targets)) as JsonObject,
-        );
-
-        const replayPart = parts.find((p) => p.path === "replay-evidence.json");
-        if (replayPart !== undefined) {
-          const replayObj = JSON.parse(
-            decodeUtf8Strict(replayPart.body),
-          ) as Record<string, unknown>;
-          replayObj["checkpointSha256"] = computeCheckpointSha256(
-            targets.checkpoint,
+          targets.checkpoint[count] = 1;
+          parts[2]!.body = encodeCanonicalJsonLine(
+            JSON.parse(JSON.stringify(targets)) as JsonObject,
           );
-          replayPart.body = encodeCanonicalJsonLine(replayObj as JsonObject);
-        }
-      });
 
-    const verifiedResult = verifyArchive(buildWithUnclassified("verified"));
-    expect(verifiedResult.ok).toBe(false);
-    if (!verifiedResult.ok) {
-      expect(verifiedResult.error.message).toMatch(/unclassified/);
-    }
+          const replayPart = parts.find(
+            (p) => p.path === "replay-evidence.json",
+          );
+          if (replayPart !== undefined) {
+            const replayObj = JSON.parse(
+              decodeUtf8Strict(replayPart.body),
+            ) as Record<string, unknown>;
+            replayObj["checkpointSha256"] = computeCheckpointSha256({
+              ...targets.checkpoint,
+              unclassifiedAttempts:
+                targets.checkpoint.unclassifiedAttempts ?? 0,
+            });
+            replayPart.body = encodeCanonicalJsonLine(replayObj as JsonObject);
+          }
+        });
 
-    const devResult = verifyArchive(buildWithUnclassified("development"));
-    expect(
-      devResult.ok,
-      devResult.ok
-        ? ""
-        : `${devResult.error.stage}: ${devResult.error.message}`,
-    ).toBe(true);
-    if (devResult.ok && devResult.archive.kind === "run-package") {
-      expect(devResult.archive.math.hasUntilNoWin).toBe(true);
-      expect(devResult.archive.packageKind).toBe("development");
+      const verifiedResult = verifyArchive(buildWithUnclassified("verified"));
+      expect(verifiedResult.ok).toBe(false);
+      if (!verifiedResult.ok) {
+        expect(verifiedResult.error.message).toMatch(/unclassified/);
+      }
+
+      const devResult = verifyArchive(buildWithUnclassified("development"));
+      expect(
+        devResult.ok,
+        devResult.ok
+          ? ""
+          : `${devResult.error.stage}: ${devResult.error.message}`,
+      ).toBe(true);
+      if (devResult.ok && devResult.archive.kind === "run-package") {
+        expect(devResult.archive.math.hasUntilNoWin).toBe(true);
+        expect(devResult.archive.packageKind).toBe("development");
+      }
     }
   });
 });

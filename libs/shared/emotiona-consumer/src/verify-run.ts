@@ -872,7 +872,7 @@ function parseCheckpoint(raw: JsonValue | undefined): Checkpoint {
   assertExactKeys(
     obj,
     ["runHash", "ranges", "retainedOrdinals"],
-    ["unclassifiedAttempts", "maximumReturn"],
+    ["unclassifiedAttempts", "unscannedProbeFailures", "maximumReturn"],
     "targets.checkpoint",
   );
   const runHash = asString(obj["runHash"], "checkpoint.runHash");
@@ -914,6 +914,16 @@ function parseCheckpoint(raw: JsonValue | undefined): Checkpoint {
       throw new Error("noncanonical checkpoint unclassifiedAttempts");
     }
   }
+  let unscannedProbeFailures = 0;
+  if (Object.hasOwn(obj, "unscannedProbeFailures")) {
+    unscannedProbeFailures = asU32(
+      obj["unscannedProbeFailures"],
+      "checkpoint.unscannedProbeFailures",
+    );
+    if (unscannedProbeFailures === 0) {
+      throw new Error("noncanonical checkpoint unscannedProbeFailures");
+    }
+  }
   let maximumReturn: MaximumReturnStats | undefined;
   if (Object.hasOwn(obj, "maximumReturn")) {
     maximumReturn = parseMaximumReturnStats(
@@ -926,6 +936,7 @@ function parseCheckpoint(raw: JsonValue | undefined): Checkpoint {
     ranges,
     retainedOrdinals,
     unclassifiedAttempts,
+    unscannedProbeFailures,
     maximumReturn,
   };
 }
@@ -2643,7 +2654,8 @@ export function verifyRunArchive(
     if (
       manifest.kind === "verified" &&
       math.hasUntilNoWin === true &&
-      checkpoint.unclassifiedAttempts > 0
+      (checkpoint.unclassifiedAttempts > 0 ||
+        (checkpoint.unscannedProbeFailures ?? 0) > 0)
     ) {
       throw new Error(
         "unclassified attempts block verified export for until-no-win cascades",

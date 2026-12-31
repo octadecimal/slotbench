@@ -143,6 +143,8 @@ export interface Checkpoint {
   readonly ranges: readonly SeedRange[];
   readonly retainedOrdinals: readonly number[];
   readonly unclassifiedAttempts: number;
+  /** Failed feasibility probes that the scan did not reach. */
+  readonly unscannedProbeFailures?: number;
   readonly maximumReturn: MaximumReturnStats | undefined;
 }
 

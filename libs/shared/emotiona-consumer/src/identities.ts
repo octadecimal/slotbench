@@ -167,11 +167,14 @@ export function encodeCheckpointRustOrder(checkpoint: Checkpoint): string {
     checkpoint.unclassifiedAttempts === 0
       ? ""
       : `,"unclassifiedAttempts":${checkpoint.unclassifiedAttempts}`;
+  const unscanned = checkpoint.unscannedProbeFailures ?? 0;
+  const unscannedField =
+    unscanned === 0 ? "" : `,"unscannedProbeFailures":${unscanned}`;
   const maxReturnField =
     checkpoint.maximumReturn === undefined
       ? ""
       : `,"maximumReturn":${encodeMaximumReturnStatsRustOrder(checkpoint.maximumReturn)}`;
-  return `{"runHash":${encodeJsonString(checkpoint.runHash)},"ranges":[${ranges}],"retainedOrdinals":[${ordinals}]${unclassifiedField}${maxReturnField}}`;
+  return `{"runHash":${encodeJsonString(checkpoint.runHash)},"ranges":[${ranges}],"retainedOrdinals":[${ordinals}]${unclassifiedField}${unscannedField}${maxReturnField}}`;
 }
 
 function compareBigInt(a: bigint, b: bigint): number {

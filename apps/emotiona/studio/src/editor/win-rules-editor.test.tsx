@@ -578,6 +578,15 @@ it("authors Pay once per symbol on Ways with exact span awards and rejects inval
   expect(payOnceToggle).not.toBeChecked();
   await user.click(payOnceToggle);
   expect(payOnceToggle).toBeChecked();
+  // Paying once neither multiplies matches per reel nor substitutes wilds.
+  expect(document.body).toHaveTextContent(
+    "Sum adds one award for each qualifying symbol.",
+  );
+  expect(document.body).toHaveTextContent(
+    /pays once for its longest run of consecutive reels/u,
+  );
+  expect(document.body).not.toHaveTextContent(/Multiply counts per reel/u);
+  expect(document.body).not.toHaveTextContent(/wild substitutions/u);
 
   await user.click(screen.getByRole("button", { name: "Apply win rules" }));
   const rule = draft.revision.get().value.winRules?.rules[0];

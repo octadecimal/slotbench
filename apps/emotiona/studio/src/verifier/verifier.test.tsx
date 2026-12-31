@@ -235,7 +235,9 @@ function makeTarFile(bytes: Uint8Array, name: string): File {
   return file;
 }
 
-function motionArchive(): VerifiedRunArchive {
+// `refilled` is the symbol drawn into the removed cell at reel 1, row 2. "A"
+// repeats the removed symbol, so the cascade records no change there.
+function motionArchive(refilled = "COIN"): VerifiedRunArchive {
   // Keep the fixture's pool and payout ledger. Add synthetic zero-delta events to
   // its first (zero-return) round so each grid transition can be asserted by hand.
   const parts = unpackTar(BUNDLED_SAMPLES[1]!.getBytes());
@@ -254,19 +256,19 @@ function motionArchive(): VerifiedRunArchive {
     ["A", "A"],
   ];
   const dropped = [
-    ["A", "COIN"],
+    ["A", refilled],
     ["COIN", "A"],
     ["COIN", "A"],
     ["A", "A"],
   ];
   const recolored = [
-    ["A", "COIN"],
+    ["A", refilled],
     ["COIN", "A"],
     ["A", "A"],
     ["A", "A"],
   ];
   const expanded = [
-    ["A", "COIN"],
+    ["A", refilled],
     ["COIN", "A"],
     ["A", "A"],
     ["COIN", "COIN"],
@@ -336,11 +338,16 @@ function motionArchive(): VerifiedRunArchive {
         },
       ],
     },
-    transform("cascade", base, dropped, [
-      [0, 1],
-      [1, 0],
-      [1, 1],
-    ]),
+    transform(
+      "cascade",
+      base,
+      dropped,
+      [
+        [0, 1],
+        [1, 0],
+        [1, 1],
+      ].filter(([reel, row]) => base[reel!]![row!] !== dropped[reel!]![row!]),
+    ),
     transform("mystery", dropped, recolored, [[2, 0]]),
     transform("expand", recolored, expanded, [
       [3, 0],
@@ -611,6 +618,42 @@ describe("Offline Archive Verifier (/verify)", () => {
         .querySelector(".gm-anim-drop"),
     ).toBeNull();
   });
+
+  it.each([
+    ["a different", "COIN", ["0,1", "1,0", "1,1"]],
+    ["an identical", "A", ["1,0", "1,1"]],
+  ])(
+    "marks removed cells before and recorded changes after %s refill",
+    (_, refilled, changed) => {
+      const archive = motionArchive(refilled);
+      const cascade = projectRoundTimeline(archive, 0).findIndex(
+        (frame) => frame.transformation?.operation === "cascade",
+      );
+      render(
+        <RoundReplay
+          archive={archive}
+          selectedPoolIndex={0}
+          onSelectPoolIndex={vi.fn()}
+        />,
+      );
+      fireEvent.change(screen.getByLabelText("Event timeline scrubber"), {
+        target: { value: String(cascade) },
+      });
+      const marked = (label: string, name: string) =>
+        Array.from(
+          screen.getByLabelText(label).querySelectorAll<HTMLElement>(name),
+          (cell) => cell.dataset.pos,
+        ).sort();
+      expect(marked("Grid before transformation", ".is-win")).toEqual([
+        "0,1",
+        "1,1",
+      ]);
+      // Reel 2, row 1 only moved under gravity: changed, but never removed.
+      expect(marked("Grid after transformation", ".is-changed")).toEqual(
+        changed,
+      );
+    },
+  );
 
   it.each([0.5, 1, 2, 4])(
     "animates only forward replay playback at %d×",

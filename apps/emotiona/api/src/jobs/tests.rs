@@ -6005,3 +6005,56 @@ async fn lines_optimizer_v2_evolves_v8_buy_bonus_wager_cost_and_checkpoint_v4() 
         json!(emotiona_contract::optimization::CHECKPOINT_VERSION)
     );
 }
+
+#[test]
+fn job_playtest_overflow_of_successful_spins_is_not_a_ledger_failure() {
+    let store = Store::new();
+    let auth = &store.auth;
+    store.owner("a");
+    let account = account(auth);
+    let job_id = id(1);
+    real(auth, &account, 1, 4).unwrap();
+    worker::tick(auth, false, || true).unwrap();
+    let digest_of = |kind| {
+        store::artifact(auth, &account, &job_id, kind, false)
+            .unwrap()
+            .0
+    };
+    let (input_digest, result_digest) = (digest_of("input"), digest_of("result"));
+    let state = crate::AppState {
+        auth: auth.clone(),
+        release: "test".into(),
+        run_limit: Arc::new(Semaphore::new(1)),
+        run_gate: None,
+        generation_stub: false,
+        generation_checkpoints: Arc::default(),
+    };
+    for source in ["natural", "final"] {
+        let play = |count: u32, budget: usize| {
+            let input = serde_json::from_value(json!({
+                "owner": "a",
+                "inputDigest": input_digest,
+                "resultDigest": result_digest,
+                "source": source,
+                "sessionSeed": vec![7u8; 32],
+                "startIndex": 0,
+                "count": count
+            }))
+            .unwrap();
+            super::playtest::execute_job_playtest(&state, &account, &job_id, input, budget)
+        };
+        let one = play(1, 8 << 20).unwrap().len();
+        match play(3, one) {
+            Err(Error::SampleUnavailable(message)) => {
+                assert!(message.contains("batch exceeds"), "{source}: {message}");
+            }
+            other => panic!("{source}: {:?}", other.map(|bytes| bytes.len())),
+        }
+        match play(1, 16) {
+            Err(Error::RoundFailed { detail, .. }) => {
+                assert_eq!(detail.reason, "round_ledger_limit", "{source}");
+            }
+            other => panic!("{source}: {:?}", other.map(|bytes| bytes.len())),
+        }
+    }
+}
