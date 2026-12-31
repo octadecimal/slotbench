@@ -31,8 +31,8 @@ export function spinDistance(
 ): number {
   const t = ms - reel * (motion?.startStagger ?? 0);
   if (t <= 0) return 0;
-  const pullDistance = motion?.pullDistance ?? 0;
-  const pullMs = pullDistance > 0 ? (motion?.pullMs ?? 0) : 0;
+  const pullMs = motion?.pullMs ?? 0;
+  const pullDistance = pullMs > 0 ? (motion?.pullDistance ?? 0) : 0;
   if (pullMs > 0 && t < pullMs) {
     return -pullDistance * 0.5 * (1 - Math.cos((Math.PI * t) / pullMs));
   }
@@ -53,8 +53,8 @@ export function spinVelocity(
 ): number {
   const t = ms - reel * (motion?.startStagger ?? 0);
   if (t <= 0) return 0;
-  const pullDistance = motion?.pullDistance ?? 0;
-  const pullMs = pullDistance > 0 ? (motion?.pullMs ?? 0) : 0;
+  const pullMs = motion?.pullMs ?? 0;
+  const pullDistance = pullMs > 0 ? (motion?.pullDistance ?? 0) : 0;
   if (pullMs > 0 && t < pullMs) {
     return (
       -(pullDistance * Math.PI * Math.sin((Math.PI * t) / pullMs)) /

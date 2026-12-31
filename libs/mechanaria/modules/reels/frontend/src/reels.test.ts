@@ -37,6 +37,8 @@ function play(
   options?: {
     readonly grid?: readonly (readonly string[])[];
     readonly symbols?: readonly string[];
+    readonly columns?: number;
+    readonly reducedMotion?: boolean;
   },
 ) {
   const clock = createStandInClock();
@@ -49,12 +51,15 @@ function play(
       reels: {
         element: "reels",
         opening,
-        columns: 3,
+        columns: options?.columns ?? 3,
         rows: 3,
         ...(options?.symbols && { symbols: options.symbols }),
       },
     },
   });
+  if (options?.reducedMotion) {
+    stage.setReducedMotion(true);
+  }
   const audio = createStandInAudio(clock.system, bank);
   /** Time that passed without a frame, as in a page that nobody sees. */
   let unseen = 0;
@@ -103,9 +108,10 @@ function play(
       ) as System;
     },
   });
+  const columnCount = options?.columns ?? 3;
   /** How far each reel is from rest, in cells. */
   const places = () =>
-    [0, 1, 2].map((column) => {
+    Array.from({ length: columnCount }, (_, column) => {
       const { pose } = stage.system.element(area).reel(column);
       expect(pose).toMatchObject({ x: 0, opacity: 1, visible: true });
       return pose.y / cell;
@@ -855,5 +861,123 @@ describe("weighted reels and tension", () => {
     expect(shadeOf()).toBeLessThan(1);
     running.snap();
     expect(shadeOf()).toBe(1);
+  });
+
+  it("decays blur smoothly at most 1/120 ms on landing (with spring, without spring, and in reducedMotion) and cuts at once on stopAtOnce", async () => {
+    for (const variant of ["spring", "no-spring", "reduced"] as const) {
+      const settings = {
+        ...weightedDefaults,
+        springMs: variant === "no-spring" ? 0 : 320,
+      };
+      const { stage, call, advance } = play(settings, undefined, {
+        symbols: ["top", "a", "b", "c"],
+        reducedMotion: variant === "reduced",
+      });
+      const blurs: number[] = [];
+      const reel0 = stage.system.element(area).reel(0);
+      reel0.onRoll((frame) => {
+        if (frame && frame !== "move") {
+          blurs.push(frame.blur ?? 0);
+        }
+      });
+
+      call("spin");
+      await advance(600);
+      call("stop");
+      await advance(2500);
+
+      // Must reach full blur and decay smoothly (never drop more than 16/120 + epsilon in one 16 ms frame).
+      expect(Math.max(...blurs), variant).toBeGreaterThan(0.95);
+      for (let i = 1; i < blurs.length; i += 1) {
+        const drop = blurs[i - 1]! - blurs[i]!;
+        expect(
+          drop,
+          `${variant}: frame ${i} dropped from ${blurs[i - 1]} to ${blurs[i]}`,
+        ).toBeLessThanOrEqual(16 / 120 + 0.02);
+      }
+      expect(blurs.at(-1), `${variant} ends at 0 blur`).toBe(0);
+    }
+
+    // Pressing stopAtOnce cuts blur to 0 immediately.
+    const { stage, call, advance } = play(weightedDefaults, undefined, {
+      symbols: ["top", "a", "b", "c"],
+    });
+    let lastBlur = -1;
+    stage.system
+      .element(area)
+      .reel(0)
+      .onRoll((frame) => {
+        if (frame && frame !== "move") lastBlur = frame.blur ?? 0;
+      });
+    call("spin");
+    await advance(700);
+    expect(lastBlur).toBeGreaterThan(0.9);
+    call("stopAtOnce");
+    expect(lastBlur).toBe(0);
+  });
+
+  it("keeps reel velocity continuous without jumping when a third special symbol ends tension", async () => {
+    const grid = [
+      ["top", "a", "b"],
+      ["top", "a", "b"],
+      ["top", "a", "b"],
+      ["a", "b", "c"],
+      ["a", "b", "c"],
+    ];
+    const { stage, call, advance } = play(
+      {
+        ...weightedDefaults,
+        tensionSymbol: "top",
+        tensionCount: 3,
+        tensionFirstMs: 800,
+        tensionNextMs: 1200,
+      },
+      undefined,
+      {
+        grid,
+        symbols: ["top", "a", "b", "c"],
+        columns: 5,
+      },
+    );
+    const distances: { ms: number; d: number }[] = [];
+    let elapsed = 0;
+    const reel3 = stage.system.element(area).reel(3);
+    reel3.onRoll((frame) => {
+      if (frame && frame !== "move" && !frame.settled) {
+        distances.push({ ms: elapsed, d: frame.distance });
+      }
+    });
+
+    call("spin");
+    await advance(600, () => {
+      elapsed += 16;
+    });
+    call("stop");
+    // Advance until reel 3 lands (after reel 2 lands with 3rd top symbol around 2560 ms).
+    await advance(3500, () => {
+      elapsed += 16;
+    });
+
+    // Check frame-to-frame speed continuity on reel 3 while it is running/re-planned (before its own landing).
+    const velocities: { ms: number; v: number }[] = [];
+    for (let i = 1; i < distances.length; i += 1) {
+      const dt = distances[i]!.ms - distances[i - 1]!.ms;
+      if (dt > 0) {
+        velocities.push({
+          ms: distances[i]!.ms,
+          v: ((distances[i]!.d - distances[i - 1]!.d) / dt) * 1000,
+        });
+      }
+    }
+    // Check around tension end (~2300..2800 ms): no sudden velocity jump > 0.5 cells/s between consecutive 16 ms frames.
+    const aroundReplan = velocities.filter((x) => x.ms >= 2200 && x.ms <= 2800);
+    expect(aroundReplan.length).toBeGreaterThan(5);
+    for (let i = 1; i < aroundReplan.length; i += 1) {
+      const dv = Math.abs(aroundReplan[i]!.v - aroundReplan[i - 1]!.v);
+      expect(
+        dv,
+        `speed jumped from ${aroundReplan[i - 1]!.v.toFixed(2)} to ${aroundReplan[i]!.v.toFixed(2)} at ${aroundReplan[i]!.ms} ms`,
+      ).toBeLessThan(0.5);
+    }
   });
 });

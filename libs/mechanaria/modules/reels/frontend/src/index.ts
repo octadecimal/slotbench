@@ -43,6 +43,8 @@ interface Spin {
   tensionHits: number;
   tensionActive: boolean;
   tensionFinished: boolean;
+  readonly blur: number[];
+  readonly blurAt: number[];
   readonly callOffFrames: () => void;
 }
 
@@ -75,10 +77,9 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
   const minSpinMs = numberSetting("minSpinMs", 1200);
   const springMs = numberSetting("springMs", 320);
   const blurSpeed = numberSetting("blurSpeed", 14) / 1000;
+  const blurFadeMs = 120;
   const blurOf = (velocity: number) =>
-    blurSpeed > 0
-      ? Math.min(1, Math.max(0, Math.abs(velocity) / blurSpeed))
-      : 0;
+    blurSpeed > 0 ? Math.min(1, Math.max(0, velocity / blurSpeed)) : 0;
   const tensionSymbol = textSetting("tensionSymbol", "");
   const tensionCount = numberSetting("tensionCount", 0);
   const tensionFirstMs = numberSetting("tensionFirstMs", 800);
@@ -221,6 +222,7 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
         const newLandsAt = listed
           ? Math.max(
               Math.ceil(curDist + strip.length + overhang),
+              Math.ceil(curDist + 0.55 * curVel * newLandsIn),
               Math.round(curDist + 0.5 * (curVel + endVel) * newLandsIn),
             )
           : 0;
@@ -230,7 +232,7 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
           fromDistance: curDist,
           landsAt: newLandsAt,
           landsIn: newLandsIn,
-          ...(decelerate && { startVelocity: curVel }),
+          startVelocity: curVel,
           landed: false,
         };
       }
@@ -248,6 +250,21 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
       for (const done of waiting.splice(0)) done();
     };
 
+    const stepBlur = (
+      mine: Spin,
+      reel: number,
+      now: number,
+      targetBlur: number,
+    ) => {
+      const prev = mine.blur[reel] ?? 0;
+      const prevAt = mine.blurAt[reel] ?? now;
+      const dt = Math.max(0, now - prevAt);
+      const next = Math.min(1, Math.max(targetBlur, prev - dt / blurFadeMs));
+      mine.blur[reel] = next;
+      mine.blurAt[reel] = now;
+      return next;
+    };
+
     const onFrame = (now: number) => {
       const mine = spin;
       if (!mine) return;
@@ -257,12 +274,19 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
         for (const [reel, part] of parts.entries()) {
           const from = spinning(strip, ms, motion, reel);
           const distance = listed ? spinning(travel, ms, motion, reel) : from;
-          const blur = blurOf(spinVelocity(strip.speed, ms, motion, reel));
+          const blur = stepBlur(
+            mine,
+            reel,
+            now,
+            blurOf(spinVelocity(strip.speed, ms, motion, reel)),
+          );
           const frame = listed ? { distance, blur } : undefined;
           part.place(from, frame);
         }
         const lastPullMs =
-          (motion.pullDistance ?? 0) > 0 ? (motion.pullMs ?? 0) : 0;
+          (motion.pullDistance ?? 0) > 0 && (motion.pullMs ?? 0) > 0
+            ? (motion.pullMs ?? 0)
+            : 0;
         const allFullMs =
           Math.max(0, parts.length - 1) * (motion.startStagger ?? 0) +
           lastPullMs +
@@ -321,18 +345,29 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
             },
             ms,
           );
+          const targetBlur = ms < plan.landsIn ? blurOf(velocity) : 0;
+          const blur = stepBlur(mine, reel, now, targetBlur);
           if (distance === undefined) {
-            part.place(undefined, {
-              distance: plan.landsAt,
-              landsAt: plan.landsAt,
-              settled: true,
-              blur: 0,
-            });
+            if (blur > 1e-4) {
+              part.place(0, {
+                distance: plan.landsAt,
+                landsAt: plan.landsAt,
+                blur,
+              });
+            } else {
+              mine.blur[reel] = 0;
+              part.place(undefined, {
+                distance: plan.landsAt,
+                landsAt: plan.landsAt,
+                settled: true,
+                blur: 0,
+              });
+            }
           } else {
             part.place(0, {
               distance,
               landsAt: plan.landsAt,
-              blur: blurOf(velocity),
+              blur,
             });
           }
         } else {
@@ -478,10 +513,11 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
           const started = !spin;
           const reduced = stageSystem.reducedMotion;
           // The first frame moves them. Until then they are at rest, as is seen.
+          const startedAt = clock.now();
           const mine =
             spin ??
             (spin = {
-              since: clock.now(),
+              since: startedAt,
               motion: {
                 pullDistance: reduced ? 0 : configuredPullDistance,
                 pullMs,
@@ -494,6 +530,8 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
               tensionHits: 0,
               tensionActive: false,
               tensionFinished: false,
+              blur: parts.map(() => 0),
+              blurAt: parts.map(() => startedAt),
               callOffFrames: clock.eachFrame(onFrame),
             });
           if (started && parts.length > 0) {

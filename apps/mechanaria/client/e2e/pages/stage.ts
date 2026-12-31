@@ -37,12 +37,15 @@ declare global {
       bgHex: string,
       symHex: string,
     ) => Promise<{
+      readonly samplePoint: [number, number];
       readonly rollBlur: (blur: number) => void;
-      readonly measureSmearStep: () => {
+      readonly measureSmearStep: () => Promise<{
         readonly maxAlphaStep: number;
         readonly centerAlpha: number;
         readonly centerRgb: readonly [number, number, number];
-      };
+        readonly fullTileTopAlpha: number;
+        readonly fullTileBottomAlpha: number;
+      }>;
       readonly stop: () => void;
     }>;
     images: Assets;
@@ -203,7 +206,7 @@ window.openBlurProofStage = async (targetCanvas, bgHex, symHex) => {
           : symAssetIds.has(id)
             ? symBytes
             : stageAssets.image(id),
-      sound: () => undefined,
+      sound: (id) => stageAssets.sound(id),
     },
     scenes: { [customScene.id]: customScene },
     onStage: [customScene.id],
@@ -223,13 +226,36 @@ window.openBlurProofStage = async (targetCanvas, bgHex, symHex) => {
       reel.roll(0, { distance: 0, blur });
       localStage.draw();
     },
-    measureSmearStep() {
-      const built = buildSymbolBlur(
+    async measureSmearStep() {
+      // 1. Full-cell opaque square keeps full cover at top and bottom edges.
+      const fullBuilt = buildSymbolBlur(
         symBitmap,
         symSize.width,
         symSize.height,
         20,
       );
+      if (!fullBuilt) throw new Error("buildSymbolBlur returned undefined");
+      const fullRaw = fullBuilt.texture.source.resource as Uint8Array;
+      const fullMidX = Math.floor(fullBuilt.width / 2);
+      const fullTileTopAlpha = fullRaw[fullMidX * 4 + 3]!;
+      const fullTileBottomAlpha =
+        fullRaw[((fullBuilt.height - 1) * fullBuilt.width + fullMidX) * 4 + 3]!;
+      fullBuilt.texture.destroy(true);
+
+      // 2. Padded opaque square (transparent top/bottom margin) verifies smooth smear.
+      const padC = new OffscreenCanvas(symSize.width, symSize.height);
+      const padCtx = padC.getContext("2d")!;
+      const padY = Math.max(4, Math.floor(symSize.height / 8));
+      padCtx.fillStyle = symHex;
+      padCtx.fillRect(0, padY, symSize.width, symSize.height - padY * 2);
+      const padBitmap = await createImageBitmap(padC);
+      const built = buildSymbolBlur(
+        padBitmap,
+        symSize.width,
+        symSize.height,
+        20,
+      );
+      padBitmap.close();
       if (!built) throw new Error("buildSymbolBlur returned undefined");
       const raw = built.texture.source.resource as Uint8Array;
       const midX = Math.floor(built.width / 2);
@@ -247,7 +273,13 @@ window.openBlurProofStage = async (targetCanvas, bgHex, symHex) => {
         raw[midIdx + 2]!,
       ] as const;
       built.texture.destroy(true);
-      return { maxAlphaStep, centerAlpha, centerRgb };
+      return {
+        maxAlphaStep,
+        centerAlpha,
+        centerRgb,
+        fullTileTopAlpha,
+        fullTileBottomAlpha,
+      };
     },
     stop() {
       symBitmap.close();

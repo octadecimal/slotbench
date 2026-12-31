@@ -403,20 +403,38 @@ export function buildSymbolBlur(
     premul[i + 3] = a;
   }
 
+  let topOpaque = true;
+  let bottomOpaque = true;
+  const topEdgeY = smearRadius;
+  const bottomEdgeY = smearRadius + shownH - 1;
+  for (let x = 0; x < rawW; x += 1) {
+    if (src[(topEdgeY * rawW + x) * 4 + 3]! < 250) topOpaque = false;
+    if (src[(bottomEdgeY * rawW + x) * 4 + 3]! < 250) bottomOpaque = false;
+    if (!topOpaque && !bottomOpaque) break;
+  }
+  const clampEdges = topOpaque && bottomOpaque;
+  const yStart = clampEdges ? topEdgeY : 0;
+  const yEnd = clampEdges ? bottomEdgeY : rawH - 1;
+
   const out = new Uint8Array(rawW * rawH * 4);
   let minX = rawW;
   let minY = rawH;
   let maxX = -1;
   let maxY = -1;
-  for (let y = 0; y < rawH; y += 1) {
+  for (let y = yStart; y <= yEnd; y += 1) {
     for (let x = 0; x < rawW; x += 1) {
       let r = 0;
       let g = 0;
       let b = 0;
       let a = 0;
       for (let s = -halfSteps; s <= halfSteps; s += 1) {
-        const sy = y + s;
-        if (sy < 0 || sy >= rawH) continue;
+        let sy = y + s;
+        if (clampEdges) {
+          if (sy < topEdgeY) sy = topEdgeY;
+          else if (sy > bottomEdgeY) sy = bottomEdgeY;
+        } else if (sy < 0 || sy >= rawH) {
+          continue;
+        }
         const w = weights[s + halfSteps]!;
         const idx = (sy * rawW + x) * 4;
         r += w * premul[idx]!;

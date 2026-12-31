@@ -923,15 +923,17 @@ test("motion blur keeps evenly colored symbol brightness across blur 0..1 on lig
       );
 
       if (boardName === "light" && symName === "white") {
-        const smear = await page.evaluate(() => {
+        const smear = await page.evaluate(async () => {
           const api = Reflect.get(window, "__blurApi") as {
-            measureSmearStep: () => {
+            measureSmearStep: () => Promise<{
               maxAlphaStep: number;
               centerAlpha: number;
               centerRgb: readonly [number, number, number];
-            };
+              fullTileTopAlpha: number;
+              fullTileBottomAlpha: number;
+            }>;
           };
-          return api.measureSmearStep();
+          return await api.measureSmearStep();
         });
         expect(
           smear.maxAlphaStep,
@@ -941,6 +943,14 @@ test("motion blur keeps evenly colored symbol brightness across blur 0..1 on lig
           smear.centerAlpha,
           "middle of smeared symbol must stay full opacity",
         ).toBeGreaterThanOrEqual(253);
+        expect(
+          smear.fullTileTopAlpha,
+          "full-cell tile keeps full cover at top edge",
+        ).toBe(255);
+        expect(
+          smear.fullTileBottomAlpha,
+          "full-cell tile keeps full cover at bottom edge",
+        ).toBe(255);
       }
 
       const samplePoint = await page.evaluate(() => {

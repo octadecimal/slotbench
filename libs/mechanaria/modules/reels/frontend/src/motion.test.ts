@@ -97,4 +97,15 @@ describe("motion", () => {
     );
     expect(landingAt(params, landsIn + 320).distance).toBeUndefined();
   });
+
+  it("treats pullMs 0 with a non-zero pullDistance as no pull (never jumps negatively)", () => {
+    const speed = 0.028;
+    const motion = { pullDistance: 0.14, pullMs: 0, startStagger: 0 };
+    expect(spinDistance(speed, 0, motion, 0)).toBe(0);
+    expect(spinDistance(speed, 1, motion, 0)).toBeGreaterThanOrEqual(0);
+    expect(spinDistance(speed, 100, motion, 0)).toBeCloseTo(
+      spinDistance(speed, 100, { pullDistance: 0, pullMs: 0 }, 0),
+      10,
+    );
+  });
 });

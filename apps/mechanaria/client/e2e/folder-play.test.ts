@@ -166,19 +166,6 @@ for (const layout of ["landscape", "portrait"] as const) {
     }) => {
       const folder = await copy("sample-six");
       await tileReels(folder, tiles);
-      const gameFile = join(folder, "game.json");
-      const gameJson = JSON.parse(await readFile(gameFile, "utf8")) as {
-        frontend: {
-          children: Record<string, { settings?: Record<string, unknown> }>;
-        };
-      };
-      if (gameJson.frontend.children["reelSet"]) {
-        gameJson.frontend.children["reelSet"].settings = {
-          ...gameJson.frontend.children["reelSet"].settings,
-          blurSpeed: 0,
-        };
-      }
-      await writeFile(gameFile, JSON.stringify(gameJson));
       const dev = await client(folder);
       try {
         const address = dev.resolvedUrls?.local[0];
