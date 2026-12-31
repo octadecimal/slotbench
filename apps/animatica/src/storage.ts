@@ -669,13 +669,16 @@ export const OFFERED_FRAMES_KINDS: Readonly<Record<FramesKind, boolean>> = {
   burst: false,
 };
 
-export async function startPictureMaker(params: {
-  readonly kind: FramesKind;
-  readonly clipName: string;
-  readonly subject: string;
-  readonly style: string;
-  readonly forEffectId?: string;
-}): Promise<PictureMakerActionView> {
+export async function startPictureMaker(
+  params: {
+    readonly kind: FramesKind;
+    readonly clipName: string;
+    readonly subject: string;
+    readonly style: string;
+    readonly forEffectId?: string;
+  },
+  expectedRunId?: string | null,
+): Promise<PictureMakerActionView> {
   if (!OFFERED_FRAMES_KINDS[params.kind]) {
     throw new Error("This kind of picture is not offered.");
   }
@@ -687,6 +690,7 @@ export async function startPictureMaker(params: {
     ...(params.forEffectId !== undefined
       ? { forEffectId: params.forEffectId }
       : {}),
+    ...(expectedRunId !== undefined ? { expectedRunId } : {}),
   };
   return parseServerAnswer(
     pmActionSchema,

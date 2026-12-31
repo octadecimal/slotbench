@@ -145,6 +145,7 @@ export function MakeFramesPanel({
 
   const knownRunIdRef = useRef(knownRunId);
   knownRunIdRef.current = knownRunId;
+  const hasRequestedStartRef = useRef(false);
   const pendingStartRef = useRef<
     Parameters<typeof startPictureMaker>[0] | null
   >(null);
@@ -178,7 +179,7 @@ export function MakeFramesPanel({
             run.status === "waiting-queue" ||
             matchesTarget
           : knownRunIdRef.current === undefined &&
-            pendingStartRef.current === null &&
+            !hasRequestedStartRef.current &&
             run.status !== "running" &&
             run.status !== "waiting-queue" &&
             matchesTarget);
@@ -221,12 +222,16 @@ export function MakeFramesPanel({
   }, [syncFromState]);
 
   const submitStart = useCallback(
-    async (request: Parameters<typeof startPictureMaker>[0]) => {
+    async (
+      request: Parameters<typeof startPictureMaker>[0],
+      expectedRunId?: string | null,
+    ) => {
+      hasRequestedStartRef.current = true;
       pendingStartRef.current = request;
       setSubmitting(true);
       setQueuedStartPending(false);
       try {
-        const res = await startPictureMaker(request);
+        const res = await startPictureMaker(request, expectedRunId);
         if (res.ok) {
           knownRunIdRef.current = res.run.runId;
           setKnownRunId(res.run.runId);
@@ -272,16 +277,10 @@ export function MakeFramesPanel({
   const isOwnRun =
     serverRun !== null &&
     OFFERED_FRAMES_KINDS[serverRun.kind] &&
-    (knownRunId === serverRun.runId
-      ? serverRun.status === "running" ||
-        serverRun.status === "waiting-queue" ||
-        serverRunMatchesTarget
-      : knownRunId === undefined &&
-        !queuedStartPending &&
-        !submitting &&
-        serverRun.status !== "running" &&
-        serverRun.status !== "waiting-queue" &&
-        serverRunMatchesTarget);
+    knownRunId === serverRun.runId &&
+    (serverRun.status === "running" ||
+      serverRun.status === "waiting-queue" ||
+      serverRunMatchesTarget);
 
   const ownRun: PictureMakerRunView | null = isOwnRun ? serverRun : null;
   const otherTabBusy =
@@ -327,10 +326,15 @@ export function MakeFramesPanel({
   useEffect(() => {
     const request = pendingStartRef.current;
     if (!queuedStartPending || submitting || !request || !pmState) return;
-    if (pmState.hostState === "ready") {
+    if (pmState.hostState === "busy") return;
+    const run = pmState.run;
+    if (
+      pmState.hostState === "ready" &&
+      (run === null || !OFFERED_FRAMES_KINDS[run.kind])
+    ) {
       pendingFocusRef.current = "stop";
-      void submitStart(request);
-    } else if (pmState.hostState === "away") {
+      void submitStart(request, run?.runId ?? null);
+    } else {
       pendingStartRef.current = null;
       setQueuedStartPending(false);
     }
@@ -754,8 +758,10 @@ export function MakeFramesPanel({
 
             {isHostBusy ? (
               <p className="note" style={{ marginBottom: "8px" }}>
-                The picture maker is making something else. This starts by
-                itself afterwards.
+                The picture maker is making something else.
+                {ownRun?.status === "waiting-queue"
+                  ? " This starts by itself afterwards."
+                  : null}
               </p>
             ) : null}
 

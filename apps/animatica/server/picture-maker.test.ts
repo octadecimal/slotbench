@@ -691,6 +691,51 @@ describe("picture maker server state machine and fake host scenarios", () => {
     }
   }, 30_000);
 
+  it("protects finished pictures when an automatic start has a stale run ID", async () => {
+    const fake = await startFakePictureMaker();
+    onTestFinished(() => fake.close());
+    const { repository, gameFolder } = await makePocketLinesRepo();
+    const studio = await startServer({
+      repository,
+      gameFolder,
+      pictureMakerOrigin: fake.origin,
+      pictureMakerOptions: FAST_MAKER_OPTIONS,
+    });
+    const turn = {
+      kind: "turn",
+      clipName: "Coin",
+      subject: "Gold coin",
+      style: "Flat shapes.",
+    };
+    const first = await ask(studio.port, {
+      method: "POST",
+      path: "/picture-maker/start",
+      body: JSON.stringify(turn),
+    });
+    expect(first.status).toBe(200);
+    const id = okRunRespSchema.parse(JSON.parse(first.body)).run.runId;
+    const finished = await pollUntilSettled(studio.port);
+    expect(finished.run?.versions.map(({ status }) => status)).toEqual([
+      "ready",
+      "ready",
+      "ready",
+      "ready",
+    ]);
+
+    const stale = await ask(studio.port, {
+      method: "POST",
+      path: "/picture-maker/start",
+      body: JSON.stringify({ ...turn, expectedRunId: null }),
+    });
+    expect(stale.status).toBe(409);
+    expect((await pollUntilSettled(studio.port)).run).toMatchObject({
+      runId: id,
+      status: "ready",
+      versions: finished.run?.versions,
+    });
+    expect(fake.getStats().generationSubmissions).toHaveLength(4);
+  });
+
   it("reports exact reasons for clipped and non-spreading generated bursts", async () => {
     const fake = await startFakePictureMaker({
       burstVariants: ["edge", "no-spread"],
