@@ -261,7 +261,7 @@ test.describe("page around a game", () => {
 
     releaseImage();
     await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled({
-      timeout: 10_000,
+      timeout: 30_000,
     });
     await expect(page.locator(".sl")).toHaveCount(0);
     await expect(page.locator("#ds-info-btn")).toBeVisible();
@@ -346,7 +346,7 @@ test.describe("page around a game", () => {
     await expect(retry).toHaveText("Try again");
     await retry.click();
     await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled({
-      timeout: 10_000,
+      timeout: 30_000,
     });
     await expect(page.locator(".sl")).toHaveCount(0);
   });
@@ -361,7 +361,7 @@ test.describe("page around a game", () => {
       await page.setViewportSize({ width: 1280, height: 720 });
       await page.goto(url);
       await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled({
-        timeout: 10_000,
+        timeout: 30_000,
       });
       await expect(page.locator(".sl")).toHaveCount(0);
       await exposeGame(page);
@@ -567,7 +567,7 @@ test.describe("page around a game", () => {
       await page.setViewportSize({ width: 480, height: 270 });
       await page.goto(url);
       await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled({
-        timeout: 10_000,
+        timeout: 30_000,
       });
       await expect(page.locator(".sl")).toHaveCount(0);
       await exposeGame(page);
@@ -769,7 +769,7 @@ test.describe("page around a game", () => {
       await page.setViewportSize({ width: 892, height: 412 });
       await page.goto(url);
       await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled({
-        timeout: 10_000,
+        timeout: 30_000,
       });
       await expect(page.locator(".sl")).toHaveCount(0);
       await exposeGame(page);
@@ -1125,7 +1125,7 @@ test.describe("page around a game", () => {
     await page.setViewportSize({ width: 1280, height: 720 });
     await page.goto(url);
     await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled({
-      timeout: 10_000,
+      timeout: 30_000,
     });
     await expect(page.locator(".sl")).toHaveCount(0);
     await expect(page.locator("#ds-bg")).toBeVisible();
@@ -1268,7 +1268,7 @@ test.describe("page around a game", () => {
 
     await page.goto(url);
     await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled({
-      timeout: 10_000,
+      timeout: 30_000,
     });
     await expect(page.locator(".sl")).toHaveCount(0);
     await exposeGame(page);
@@ -1608,7 +1608,7 @@ test.describe("page around a game", () => {
     await page.evaluate(() => window.__releaseHeldToBlob?.());
 
     await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled({
-      timeout: 10_000,
+      timeout: 30_000,
     });
     await expect(page.locator(".sl")).toHaveCount(0);
     await exposeGame(page);

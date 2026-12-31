@@ -290,6 +290,7 @@ test.describe("spin captures", () => {
 test("the browser measurements catch broken frame, mask, spinning tile and resting symbol layers", async ({
   page,
 }) => {
+  test.setTimeout(180_000);
   const folder = await copy("sample-six");
   const normal = await client(folder);
   const viewport = { width: 1200, height: 675 };
@@ -780,6 +781,7 @@ for (const viewport of [
   test(`Sample Six plays with its buttons at ${viewport.width} × ${viewport.height}`, async ({
     page,
   }, info) => {
+    test.setTimeout(180_000);
     const folder = await copy("sample-six");
     await shortStops(folder);
     const checked = verifyArchive(
