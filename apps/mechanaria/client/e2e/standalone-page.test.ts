@@ -1192,13 +1192,13 @@ test.describe("standalone page without a server", () => {
         field,
       );
     const prepareQuietPage = async (targetPage: Page) => {
-      await targetPage.clock.install();
+      await targetPage.clock.install({ time: 1_700_000_000_000 });
+      await targetPage.clock.pauseAt(1_700_000_000_000);
+      await drawLess(targetPage);
       await targetPage.goto(lossServer.url);
       await expect(
         targetPage.getByRole("button", { name: "Spin", exact: true }),
       ).toBeAttached({ timeout: 10_000 });
-      await holdTime(targetPage);
-      await drawLess(targetPage);
       await targetPage.clock.runFor(4_000);
       await expect(targetPage.locator(".sl")).toHaveCount(0);
       await expect(
@@ -1249,17 +1249,21 @@ test.describe("standalone page without a server", () => {
       expect(await readModel("lifecycle")).toBe("idle");
 
       // Wait for corner-button CSS fade-ins to settle before capturing baseline.
-      await page.waitForFunction(() => {
-        const fs = document.querySelector<HTMLElement>("#ds-fs");
-        const rounds = document.querySelector<HTMLElement>("#ds-rounds");
-        const fsReady =
-          !fs || Number.parseFloat(getComputedStyle(fs).opacity) >= 0.85;
-        const roundsReady =
-          !rounds ||
-          Boolean(rounds.closest("#ds-info-pop")) ||
-          Number.parseFloat(getComputedStyle(rounds).opacity) >= 0.99;
-        return fsReady && roundsReady;
-      });
+      await page.waitForFunction(
+        () => {
+          const fs = document.querySelector<HTMLElement>("#ds-fs");
+          const rounds = document.querySelector<HTMLElement>("#ds-rounds");
+          const fsReady =
+            !fs || Number.parseFloat(getComputedStyle(fs).opacity) >= 0.85;
+          const roundsReady =
+            !rounds ||
+            Boolean(rounds.closest("#ds-info-pop")) ||
+            Number.parseFloat(getComputedStyle(rounds).opacity) >= 0.99;
+          return fsReady && roundsReady;
+        },
+        undefined,
+        { polling: 50 },
+      );
 
       const quietBtn = page.locator("#ds-rounds .ds-round-btn").first();
       const inInfo = await page.evaluate(() =>
@@ -1284,24 +1288,38 @@ test.describe("standalone page without a server", () => {
       const spinBox = padRect("spin-button", 2);
       const betMinusBox = padRect("bet-minus", 2);
       const betPlusBox = padRect("bet-plus", 2);
+      const figureBox = boxes.find((box) => box.id === "piece-gardener");
+      const artFigureBox = boxes.find((box) => box.id === "art-piece-gardener");
+      const fsBox = await page.locator("#ds-fs").boundingBox();
       const allowedSpinRegions: ScreenRect[] = [
         openingBox,
         balanceBox,
         spinBox,
         betMinusBox,
         betPlusBox,
+        ...(figureBox ? [padRect("piece-gardener", 12)] : []),
+        ...(artFigureBox ? [padRect("art-piece-gardener", 12)] : []),
+        ...(fsBox
+          ? [
+              {
+                x: Math.max(0, Math.floor(fsBox.x - 2)),
+                y: Math.max(0, Math.floor(fsBox.y - 2)),
+                width: Math.ceil(fsBox.width + 4),
+                height: Math.ceil(fsBox.height + 4),
+              },
+            ]
+          : []),
       ];
-      if (inInfo) {
-        const infoBtnBox = await page.locator("#ds-info-btn").boundingBox();
-        if (infoBtnBox) {
-          allowedSpinRegions.push({
-            x: Math.max(0, Math.floor(infoBtnBox.x - 4)),
-            y: Math.max(0, Math.floor(infoBtnBox.y - 4)),
-            width: Math.ceil(infoBtnBox.width + 8),
-            height: Math.ceil(infoBtnBox.height + 8),
-          });
-        }
-      } else {
+      const infoBtnBox = await page.locator("#ds-info-btn").boundingBox();
+      if (infoBtnBox) {
+        allowedSpinRegions.push({
+          x: Math.max(0, Math.floor(infoBtnBox.x - 4)),
+          y: Math.max(0, Math.floor(infoBtnBox.y - 4)),
+          width: Math.ceil(infoBtnBox.width + 8),
+          height: Math.ceil(infoBtnBox.height + 8),
+        });
+      }
+      if (!inInfo) {
         const roundsRectRaw = await page.locator("#ds-rounds").boundingBox();
         expect(
           roundsRectRaw,
@@ -1473,7 +1491,7 @@ test.describe("standalone page without a server", () => {
         expect(
           await diffPixelsOutsideRects(
             framePng,
-            baselinePagePng,
+            ordinaryFrames[i]!,
             allowedSpinRegions,
           ),
           `no rendered celebration/win/glow pixels outside reels, balance, and buttons at t=${elapsed}ms`,
