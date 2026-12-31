@@ -783,6 +783,7 @@ export async function runRotateCheck(options: {
   readonly directions?: readonly (readonly [ViewportSize, ViewportSize])[];
   readonly maxRoundMs?: number;
   readonly injectFaultScript?: string;
+  readonly injectFaultScripts?: readonly string[];
   readonly artifactsDir?: string;
   readonly cpuThrottleRate?: number;
   readonly log?: (line: string) => void;
@@ -829,6 +830,7 @@ export async function runRotateCheck(options: {
       startSize: ViewportSize,
       restSize: ViewportSize,
       otherSize: ViewportSize | undefined,
+      faultScript: string | undefined,
     ): Promise<Map<string, RoundCapture>> => {
       const id = ++sessionId;
       const dataDir = join(tempDir, `session-${id}`);
@@ -859,7 +861,7 @@ export async function runRotateCheck(options: {
           page,
           client!.url,
           startSize,
-          options.injectFaultScript,
+          faultScript,
         );
 
         let currentSize = startSize;
@@ -981,56 +983,47 @@ export async function runRotateCheck(options: {
       uniqueSizes.set(formatViewport(restSize), restSize);
     }
     const straightBySize = new Map<string, Map<string, RoundCapture>>();
+    const straightFault = options.injectFaultScripts
+      ? undefined
+      : options.injectFaultScript;
     for (const [key, size] of uniqueSizes) {
-      straightBySize.set(key, await playSession(size, size, undefined));
+      straightBySize.set(
+        key,
+        await playSession(size, size, undefined, straightFault),
+      );
     }
 
     // Run each rotated direction (starting in startSize, rotating to restSize and back, ending in restSize).
-    for (const [startSize, restSize] of directions) {
-      const restKey = formatViewport(restSize);
-      const baseMap = straightBySize.get(restKey)!;
-      const rotatedMap = await playSession(startSize, restSize, startSize);
-      for (const roundName of roundNames) {
-        const base = baseMap.get(roundName);
-        const rotated = rotatedMap.get(roundName);
-        if (!base || !rotated) {
-          const line = `round ${roundName}, ${restKey}: did not run because an earlier round did not reach idle`;
-          lines.push(line);
-          log(line);
-          allOk = false;
-          continue;
-        }
-        const compared = await comparePictures(rotated.restPng, base.restPng);
-        const blankOrBlack =
-          (await isImageBlankOrBlack(base.restPng)) ||
-          (await isImageBlankOrBlack(rotated.restPng));
-        const pictureFailed =
-          blankOrBlack ||
-          (compared.different > 0 && compared.largest > MAX_PIXEL_DELTA);
-        let diff = compareRotateRuns(
-          roundName,
+    const faultRuns: readonly (string | undefined)[] =
+      options.injectFaultScripts ?? [options.injectFaultScript];
+    for (const faultScript of faultRuns) {
+      for (const [startSize, restSize] of directions) {
+        const restKey = formatViewport(restSize);
+        const baseMap = straightBySize.get(restKey)!;
+        const rotatedMap = await playSession(
+          startSize,
           restSize,
-          base.record,
-          rotated.record,
-          {
-            different: compared.different,
-            largest: compared.largest,
-            blankOrBlack,
-          },
+          startSize,
+          faultScript,
         );
-        if (
-          pictureFailed &&
-          diff &&
-          (diff.includes("empty or all black") ||
-            diff.includes("differs from opening in that layout"))
-        ) {
-          artifactRoot ??=
-            options.artifactsDir ??
-            (await mkdtemp(join(tmpdir(), "mechanaria-rotate-diff-")));
-          const caseSlug = `${roundName.replace(/[^a-zA-Z0-9._-]+/g, "-")}-${restSize.width}x${restSize.height}`;
-          const caseDir = join(artifactRoot, caseSlug);
-          await saveFailurePictures(caseDir, base.restPng, rotated.restPng);
-          diff = compareRotateRuns(
+        for (const roundName of roundNames) {
+          const base = baseMap.get(roundName);
+          const rotated = rotatedMap.get(roundName);
+          if (!base || !rotated) {
+            const line = `round ${roundName}, ${restKey}: did not run because an earlier round did not reach idle`;
+            lines.push(line);
+            log(line);
+            allOk = false;
+            continue;
+          }
+          const compared = await comparePictures(rotated.restPng, base.restPng);
+          const blankOrBlack =
+            (await isImageBlankOrBlack(base.restPng)) ||
+            (await isImageBlankOrBlack(rotated.restPng));
+          const pictureFailed =
+            blankOrBlack ||
+            (compared.different > 0 && compared.largest > MAX_PIXEL_DELTA);
+          let diff = compareRotateRuns(
             roundName,
             restSize,
             base.record,
@@ -1039,16 +1032,40 @@ export async function runRotateCheck(options: {
               different: compared.different,
               largest: compared.largest,
               blankOrBlack,
-              savedDir: caseDir,
             },
           );
+          if (
+            pictureFailed &&
+            diff &&
+            (diff.includes("empty or all black") ||
+              diff.includes("differs from opening in that layout"))
+          ) {
+            artifactRoot ??=
+              options.artifactsDir ??
+              (await mkdtemp(join(tmpdir(), "mechanaria-rotate-diff-")));
+            const caseSlug = `${roundName.replace(/[^a-zA-Z0-9._-]+/g, "-")}-${restSize.width}x${restSize.height}`;
+            const caseDir = join(artifactRoot, caseSlug);
+            await saveFailurePictures(caseDir, base.restPng, rotated.restPng);
+            diff = compareRotateRuns(
+              roundName,
+              restSize,
+              base.record,
+              rotated.record,
+              {
+                different: compared.different,
+                largest: compared.largest,
+                blankOrBlack,
+                savedDir: caseDir,
+              },
+            );
+          }
+          const line =
+            diff ??
+            `round ${roundName}, ${restKey}: ok (${rotated.record.steps.length} steps, ${rotated.record.sounds.length} sounds)`;
+          lines.push(line);
+          log(line);
+          if (diff) allOk = false;
         }
-        const line =
-          diff ??
-          `round ${roundName}, ${restKey}: ok (${rotated.record.steps.length} steps, ${rotated.record.sounds.length} sounds)`;
-        lines.push(line);
-        log(line);
-        if (diff) allOk = false;
       }
     }
   } finally {

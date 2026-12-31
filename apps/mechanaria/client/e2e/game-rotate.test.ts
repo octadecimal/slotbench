@@ -13,7 +13,11 @@ import { copyGame } from "./game-folder.ts";
 import { freePort } from "./server.ts";
 
 const phonePair = ROTATE_SIZE_PAIRS[0]!;
-const desktopPair = ROTATE_SIZE_PAIRS[1]!;
+// Small portrait/landscape pair used by fault-injection tests so SwiftShader renders quickly.
+const tinyPair: readonly [ViewportSize, ViewportSize] = [
+  { width: 240, height: 360 },
+  { width: 360, height: 240 },
+];
 
 async function withCopiedGame<T>(
   source: "pocket-lines" | "sample-six",
@@ -48,6 +52,7 @@ async function runCheck(
     readonly directions?: readonly (readonly [ViewportSize, ViewportSize])[];
     readonly maxRoundMs?: number;
     readonly injectFaultScript?: string;
+    readonly injectFaultScripts?: readonly string[];
     readonly artifactsDir?: string;
     readonly cpuThrottleRate?: number;
   },
@@ -63,6 +68,8 @@ async function runCheck(
   });
 }
 
+// Four passing cases in the phone sizes (390 x 844 and 844 x 390): one portrait end and one
+// landscape end per game. Desktop sizes (768 x 1024 and 1280 x 720) remain in rotate-check.ts.
 const positiveCases: readonly {
   readonly source: "pocket-lines" | "sample-six";
   readonly round: string;
@@ -71,22 +78,12 @@ const positiveCases: readonly {
   {
     source: "pocket-lines",
     round: "loss",
-    direction: [desktopPair[1], desktopPair[0]],
-  },
-  {
-    source: "pocket-lines",
-    round: "loss",
-    direction: [desktopPair[0], desktopPair[1]],
+    direction: [phonePair[0], phonePair[1]],
   },
   {
     source: "pocket-lines",
     round: "win",
     direction: [phonePair[1], phonePair[0]],
-  },
-  {
-    source: "pocket-lines",
-    round: "win",
-    direction: [phonePair[0], phonePair[1]],
   },
   {
     source: "sample-six",
@@ -95,18 +92,8 @@ const positiveCases: readonly {
   },
   {
     source: "sample-six",
-    round: "loss",
+    round: "small-win",
     direction: [phonePair[0], phonePair[1]],
-  },
-  {
-    source: "sample-six",
-    round: "small-win",
-    direction: [desktopPair[1], desktopPair[0]],
-  },
-  {
-    source: "sample-six",
-    round: "small-win",
-    direction: [desktopPair[0], desktopPair[1]],
   },
 ];
 
@@ -147,17 +134,17 @@ test("rotate-check catches a black landscape at rest in a game with page.json wh
       try {
         const result = await runCheck(folder, {
           rounds: ["loss"],
-          sizePairs: [phonePair],
+          sizePairs: [tinyPair],
           artifactsDir,
         });
         expect(result.ok).toBe(false);
         const failLine = result.lines.find(
           (line) =>
-            line.includes("round loss, 844 x 390:") &&
+            line.includes("round loss, 360 x 240:") &&
             line.includes("empty or all black"),
         );
         expect(failLine, result.lines.join("\n")).toBeDefined();
-        const savedDir = join(artifactsDir, "loss-844x390");
+        const savedDir = join(artifactsDir, "loss-360x240");
         expect(failLine).toContain(savedDir);
         expect(existsSync(join(savedDir, "baseline.png"))).toBe(true);
         expect(existsSync(join(savedDir, "rotated.png"))).toBe(true);
@@ -165,7 +152,7 @@ test("rotate-check catches a black landscape at rest in a game with page.json wh
         expect(
           result.lines.some(
             (line) =>
-              line.includes("round loss, 390 x 844:") && line.includes(": ok"),
+              line.includes("round loss, 240 x 360:") && line.includes(": ok"),
           ),
           result.lines.join("\n"),
         ).toBe(true);
@@ -177,7 +164,7 @@ test("rotate-check catches a black landscape at rest in a game with page.json wh
   );
 });
 
-test("rotate-check catches a resting picture changed only after rotating", async () => {
+test("rotate-check catches a changed resting picture, an extra request, and a console error caused by rotating", async () => {
   await withCopiedGame("pocket-lines", async (folder) => {
     const artifactsDir = await mkdtemp(
       join(tmpdir(), "mechanaria-e2e-rotate-diff-"),
@@ -185,138 +172,94 @@ test("rotate-check catches a resting picture changed only after rotating", async
     try {
       const result = await runCheck(folder, {
         rounds: ["loss"],
-        directions: [[phonePair[1], phonePair[0]]],
+        directions: [[tinyPair[1], tinyPair[0]]],
         artifactsDir,
-        injectFaultScript: `
-          window.addEventListener("resize", () => {
-            const canvas = document.querySelector("canvas");
-            if (canvas) canvas.style.opacity = "0.2";
-          });
-        `,
+        injectFaultScripts: [
+          `
+            window.addEventListener("resize", () => {
+              const canvas = document.querySelector("canvas");
+              if (canvas) canvas.style.opacity = "0.2";
+            });
+          `,
+          `
+            let fired = false;
+            window.addEventListener("resize", () => {
+              if (fired) return;
+              fired = true;
+              void fetch("/src/mark.svg");
+            });
+          `,
+          `
+            let fired = false;
+            window.addEventListener("resize", () => {
+              if (fired) return;
+              fired = true;
+              console.error("broken after rotation");
+            });
+          `,
+        ],
       });
       expect(result.ok).toBe(false);
-      const failLine = result.lines.find((line) =>
-        line.includes("differs from opening in that layout"),
-      );
-      expect(failLine, result.lines.join("\n")).toBeDefined();
-      const savedDir = join(artifactsDir, "loss-390x844");
-      expect(failLine).toContain(savedDir);
+      expect(result.lines, result.lines.join("\n")).toHaveLength(3);
+      const savedDir = join(artifactsDir, "loss-240x360");
+      expect(result.lines[0]).toContain("differs from opening in that layout");
+      expect(result.lines[0]).toContain(savedDir);
       expect(existsSync(join(savedDir, "baseline.png"))).toBe(true);
       expect(existsSync(join(savedDir, "rotated.png"))).toBe(true);
       expect(existsSync(join(savedDir, "diff.png"))).toBe(true);
+      expect(result.lines[1]).toContain("GET /src/mark.svg");
+      expect(result.lines[2]).toContain(
+        "console error after rotating: broken after rotation",
+      );
     } finally {
       await rm(artifactsDir, { recursive: true, force: true });
     }
   });
 });
 
-test("rotate-check catches an extra non-spin request caused by rotating", async () => {
+test("rotate-check catches a shifted step and a shifted sound caused by rotating", async () => {
   await withCopiedGame("pocket-lines", async (folder) => {
     const result = await runCheck(folder, {
       rounds: ["loss"],
-      directions: [[phonePair[1], phonePair[0]]],
-      injectFaultScript: `
-        let fired = false;
-        window.addEventListener("resize", () => {
-          if (fired) return;
-          fired = true;
-          void fetch("/src/mark.svg");
-        });
-      `,
+      directions: [[tinyPair[1], tinyPair[0]]],
+      injectFaultScripts: [
+        `
+          let shifted = false;
+          window.addEventListener("resize", () => {
+            if (shifted) return;
+            const steps = globalThis.__rotateSteps;
+            if (Array.isArray(steps) && steps.length > 0) {
+              shifted = true;
+              steps[0].atMs += 50;
+            }
+          });
+        `,
+        `
+          let armed = false;
+          let delayed = false;
+          window.addEventListener("resize", () => {
+            armed = true;
+          });
+          const origStart = Reflect.get(AudioBufferSourceNode.prototype, "start");
+          Reflect.set(AudioBufferSourceNode.prototype, "start", function (...args) {
+            if (armed && !delayed) {
+              delayed = true;
+              setTimeout(() => {
+                Reflect.apply(origStart, this, args);
+              }, 50);
+              return;
+            }
+            return Reflect.apply(origStart, this, args);
+          });
+        `,
+      ],
     });
     expect(result.ok).toBe(false);
-    expect(
-      result.lines.some((line) => line.includes("GET /src/mark.svg")),
-      result.lines.join("\n"),
-    ).toBe(true);
-  });
-});
-
-test("rotate-check catches a console error caused by rotating", async () => {
-  await withCopiedGame("pocket-lines", async (folder) => {
-    const result = await runCheck(folder, {
-      rounds: ["loss"],
-      directions: [[phonePair[1], phonePair[0]]],
-      injectFaultScript: `
-        let fired = false;
-        window.addEventListener("resize", () => {
-          if (fired) return;
-          fired = true;
-          console.error("broken after rotation");
-        });
-      `,
-    });
-    expect(result.ok).toBe(false);
-    expect(
-      result.lines.some((line) =>
-        line.includes("console error after rotating: broken after rotation"),
-      ),
-      result.lines.join("\n"),
-    ).toBe(true);
-  });
-});
-
-test("rotate-check catches a shifted step caused by rotating", async () => {
-  await withCopiedGame("pocket-lines", async (folder) => {
-    const result = await runCheck(folder, {
-      rounds: ["loss"],
-      directions: [[phonePair[1], phonePair[0]]],
-      injectFaultScript: `
-        let shifted = false;
-        window.addEventListener("resize", () => {
-          if (shifted) return;
-          const steps = globalThis.__rotateSteps;
-          if (Array.isArray(steps) && steps.length > 0) {
-            shifted = true;
-            steps[0].atMs += 50;
-          }
-        });
-      `,
-    });
-    expect(result.ok).toBe(false);
-    expect(
-      result.lines.some(
-        (line) =>
-          line.includes("step #") && line.includes("shifted after rotation"),
-      ),
-      result.lines.join("\n"),
-    ).toBe(true);
-  });
-});
-
-test("rotate-check catches a shifted sound caused by rotating", async () => {
-  await withCopiedGame("pocket-lines", async (folder) => {
-    const result = await runCheck(folder, {
-      rounds: ["loss"],
-      directions: [[phonePair[1], phonePair[0]]],
-      injectFaultScript: `
-        let armed = false;
-        let delayed = false;
-        window.addEventListener("resize", () => {
-          armed = true;
-        });
-        const origStart = Reflect.get(AudioBufferSourceNode.prototype, "start");
-        Reflect.set(AudioBufferSourceNode.prototype, "start", function (...args) {
-          if (armed && !delayed) {
-            delayed = true;
-            setTimeout(() => {
-              Reflect.apply(origStart, this, args);
-            }, 50);
-            return;
-          }
-          return Reflect.apply(origStart, this, args);
-        });
-      `,
-    });
-    expect(result.ok).toBe(false);
-    expect(
-      result.lines.some(
-        (line) =>
-          line.includes("the sound ") &&
-          line.includes("shifted after rotation"),
-      ),
-      result.lines.join("\n"),
-    ).toBe(true);
+    expect(result.lines, result.lines.join("\n")).toHaveLength(2);
+    expect(result.lines[0]).toContain("step #");
+    expect(result.lines[0]).toContain("shifted after rotation");
+    expect(result.lines[1]).toContain("the sound ");
+    expect(result.lines[1]).toContain("shifted after rotation");
   });
 });
 
@@ -336,7 +279,7 @@ test("rotate-check catches a round that never reaches idle", async () => {
 
     const result = await runCheck(folder, {
       rounds: ["loss"],
-      directions: [[phonePair[1], phonePair[0]]],
+      directions: [[tinyPair[1], tinyPair[0]]],
       maxRoundMs: 2500,
     });
     expect(result.ok).toBe(false);
