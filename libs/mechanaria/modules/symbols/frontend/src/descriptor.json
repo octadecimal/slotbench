@@ -97,70 +97,35 @@
   "events": {
     "clipStarted": {
       "with": {
-        "clip": {
-          "type": "text"
-        },
-        "subject": {
-          "type": "data"
-        },
-        "position": {
-          "type": "data"
-        },
-        "play": {
-          "type": "number"
-        }
+        "clip": { "type": "text" },
+        "subject": { "type": "data" },
+        "position": { "type": "data" },
+        "play": { "type": "number" }
       }
     },
     "clipMarker": {
       "with": {
-        "clip": {
-          "type": "text"
-        },
-        "subject": {
-          "type": "data"
-        },
-        "position": {
-          "type": "data"
-        },
-        "play": {
-          "type": "number"
-        },
-        "marker": {
-          "type": "text"
-        },
-        "at": {
-          "type": "number"
-        }
+        "clip": { "type": "text" },
+        "subject": { "type": "data" },
+        "position": { "type": "data" },
+        "play": { "type": "number" },
+        "marker": { "type": "text" },
+        "at": { "type": "number" }
       }
     },
     "clipEnded": {
       "with": {
-        "clip": {
-          "type": "text"
-        },
-        "subject": {
-          "type": "data"
-        },
-        "position": {
-          "type": "data"
-        },
-        "play": {
-          "type": "number"
-        },
-        "reason": {
-          "type": "text"
-        },
-        "problem": {
-          "type": "text",
-          "optional": true
-        }
+        "clip": { "type": "text" },
+        "subject": { "type": "data" },
+        "position": { "type": "data" },
+        "play": { "type": "number" },
+        "reason": { "type": "text" },
+        "problem": { "type": "text", "optional": true }
       }
     },
     "clipsEnded": {
       "with": {
-        "clip": {
-          "type": "text"
-        }
+        "clip": { "type": "text" }
       }
     },
     "movingSet": {},
