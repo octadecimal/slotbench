@@ -228,20 +228,30 @@ test.describe("Slice 11: New menu and Make Frames flows", () => {
     try {
       await page.setViewportSize({ width: 1440, height: 900 });
       await page.goto(studio.url);
-      await openScenePanel(page);
+      await page
+        .getByRole("navigation", { name: "Scene elements" })
+        .getByRole("button", { name: /^The scene/ })
+        .press("Enter");
 
-      await page.getByRole("button", { name: "New", exact: true }).click();
+      await page
+        .getByRole("button", { name: "New", exact: true })
+        .press("Enter");
       await page
         .getByRole("dialog", { name: "New clip for the scene" })
         .getByRole("button", { name: /^Something that turns/ })
-        .click();
+        .press("Enter");
       await page.locator("#g-text").fill("A gold coin with a honeycomb on it");
-      await page.getByRole("button", { name: "Soft painting" }).click();
-      await page.getByRole("button", { name: "Make 4 versions" }).click();
+      await page.getByRole("button", { name: "Soft painting" }).press("Enter");
+      await page
+        .getByRole("button", { name: "Make 4 versions" })
+        .press("Enter");
 
       await expect(page.locator("button.cand")).toHaveCount(3);
       await expect(page.locator(".cand.fail")).toHaveCount(1);
       await expect(page.locator(".cand.fail")).toContainText("Didn’t work");
+      await expect(page.locator(".cand.fail")).toContainText(
+        "It was cut off at the edge.",
+      );
       expect(studio.fakeMaker?.getStats().generationSubmissions.length).toBe(4);
 
       studio.fakeMaker?.setFailMode("none");
@@ -310,6 +320,78 @@ test.describe("Slice 11: New menu and Make Frames flows", () => {
       studio.fakeMaker?.setQueueDepth(0);
 
       guard.assertClean();
+    } finally {
+      await studio.close();
+    }
+  });
+
+  test("starts the pending turn after an older burst finishes on the server", async ({
+    page,
+  }) => {
+    const studio = await startSlice11Studio({
+      game: "sample",
+      fakeMakerOptions: { delayMs: 0, queueDepth: 1 },
+    });
+    try {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      const startUrl = `${studio.url}/picture-maker/start`;
+      await page.route(
+        startUrl,
+        async (route) => {
+          const burst = await page.request.post(startUrl, {
+            headers: { origin: studio.url },
+            data: {
+              kind: "burst",
+              clipName: "Older splash",
+              subject: "A splash of honey",
+              style: "Soft painting",
+            },
+          });
+          expect(burst.ok()).toBe(true);
+          await route.continue();
+        },
+        { times: 1 },
+      );
+      await page.goto(studio.url);
+      await page
+        .getByRole("navigation", { name: "Scene elements" })
+        .getByRole("button", { name: /^The scene/ })
+        .press("Enter");
+      await page
+        .getByRole("button", { name: "New", exact: true })
+        .press("Enter");
+      await page
+        .getByRole("button", { name: /^Something that turns/ })
+        .press("Enter");
+      const subject = page.locator("#g-text");
+      await subject.fill("A silver coin with a bee");
+      await page.getByRole("button", { name: "Soft painting" }).press("Enter");
+      const busy = page.waitForResponse(
+        (res) => res.url() === startUrl && res.status() === 409,
+      );
+      await page
+        .getByRole("button", { name: "Make 4 versions" })
+        .press("Enter");
+      await busy;
+      await expect(
+        page.getByRole("button", { name: "Waiting…" }),
+      ).toBeDisabled();
+
+      const subsequentStart = page.waitForResponse(
+        (res) => res.url() === startUrl && res.status() === 200,
+      );
+      studio.fakeMaker?.setQueueDepth(0);
+      const turn = pmStartRespSchema.parse(
+        await (await subsequentStart).json(),
+      );
+      expect(turn.ok).toBe(true);
+      await expect(subject).toHaveValue("A silver coin with a bee");
+      await expect(page.locator("button.cand")).toHaveCount(4);
+      expect(
+        studio.fakeMaker
+          ?.getStats()
+          .generationSubmissions.filter((entry) => entry.jobKind === "turn"),
+      ).toHaveLength(4);
     } finally {
       await studio.close();
     }

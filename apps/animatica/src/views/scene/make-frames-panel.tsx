@@ -145,8 +145,9 @@ export function MakeFramesPanel({
 
   const knownRunIdRef = useRef(knownRunId);
   knownRunIdRef.current = knownRunId;
-  const queuedStartRef = useRef(queuedStartPending);
-  queuedStartRef.current = queuedStartPending;
+  const pendingStartRef = useRef<
+    Parameters<typeof startPictureMaker>[0] | null
+  >(null);
 
   useEffect(() => {
     headingRef.current?.focus({ preventScroll: true });
@@ -177,6 +178,7 @@ export function MakeFramesPanel({
             run.status === "waiting-queue" ||
             matchesTarget
           : knownRunIdRef.current === undefined &&
+            pendingStartRef.current === null &&
             run.status !== "running" &&
             run.status !== "waiting-queue" &&
             matchesTarget);
@@ -209,14 +211,53 @@ export function MakeFramesPanel({
   );
 
   const pollState = useCallback(async () => {
+    const polledRunId = knownRunIdRef.current;
     try {
-      const next = await fetchPictureMakerState(knownRunIdRef.current);
-      syncFromState(next);
-      return next;
+      const next = await fetchPictureMakerState(polledRunId);
+      if (polledRunId === knownRunIdRef.current) syncFromState(next);
     } catch {
-      return null;
+      // Keep the last picture maker state until the next successful poll.
     }
   }, [syncFromState]);
+
+  const submitStart = useCallback(
+    async (request: Parameters<typeof startPictureMaker>[0]) => {
+      pendingStartRef.current = request;
+      setSubmitting(true);
+      setQueuedStartPending(false);
+      try {
+        const res = await startPictureMaker(request);
+        if (res.ok) {
+          knownRunIdRef.current = res.run.runId;
+          setKnownRunId(res.run.runId);
+          if (sceneTitle) writeKnownRunId(sceneTitle, res.run.runId);
+          setPmState({
+            configured: true,
+            hostState: res.run.status === "waiting-queue" ? "busy" : "ready",
+            run: res.run,
+          });
+        } else if (res.why === "busy") {
+          setPmState({
+            configured: true,
+            hostState: "busy",
+            run: res.run ?? null,
+          });
+          setQueuedStartPending(true);
+          return;
+        } else if (res.why === "away") {
+          void pollState();
+        } else {
+          setActionError(res.message);
+        }
+      } catch {
+        setActionError("Could not reach the studio’s server.");
+      } finally {
+        setSubmitting(false);
+      }
+      pendingStartRef.current = null;
+    },
+    [pollState, sceneTitle],
+  );
 
   useEffect(() => {
     void pollState();
@@ -236,6 +277,8 @@ export function MakeFramesPanel({
         serverRun.status === "waiting-queue" ||
         serverRunMatchesTarget
       : knownRunId === undefined &&
+        !queuedStartPending &&
+        !submitting &&
         serverRun.status !== "running" &&
         serverRun.status !== "waiting-queue" &&
         serverRunMatchesTarget);
@@ -274,21 +317,24 @@ export function MakeFramesPanel({
   useEffect(() => {
     if (!isWaiting) return;
     const timer = window.setInterval(() => {
-      void pollState().then((next) => {
-        if (
-          next &&
-          queuedStartRef.current &&
-          next.run === null &&
-          next.hostState === "ready"
-        ) {
-          setQueuedStartPending(false);
-        }
-      });
+      void pollState();
     }, 350);
     return () => {
       window.clearInterval(timer);
     };
   }, [isWaiting, pollState]);
+
+  useEffect(() => {
+    const request = pendingStartRef.current;
+    if (!queuedStartPending || submitting || !request || !pmState) return;
+    if (pmState.hostState === "ready") {
+      pendingFocusRef.current = "stop";
+      void submitStart(request);
+    } else if (pmState.hostState === "away") {
+      pendingStartRef.current = null;
+      setQueuedStartPending(false);
+    }
+  }, [pmState, queuedStartPending, submitStart, submitting]);
 
   // Audition selected candidate live on the existing Pixi canvas; clear on unmount.
   const selectedVersion =
@@ -389,44 +435,19 @@ export function MakeFramesPanel({
     setActionError(null);
     setRestartedBanner(false);
     pendingFocusRef.current = "stop";
-    setSubmitting(true);
     setSelectedIndex(null);
     saveSceneArtStyle(effectiveStyle);
     setEditingStyle(false);
     headingRef.current?.focus({ preventScroll: true });
-    try {
-      const res = await startPictureMaker({
-        kind,
-        clipName: clipName.trim() || FRAMES_DEFAULTS[kind].defaultName,
-        subject: subject.trim(),
-        style: effectiveStyle,
-        ...(target.forEffectId !== undefined
-          ? { forEffectId: target.forEffectId }
-          : {}),
-      });
-      if (res.ok) {
-        knownRunIdRef.current = res.run.runId;
-        setKnownRunId(res.run.runId);
-        if (sceneTitle) writeKnownRunId(sceneTitle, res.run.runId);
-        setQueuedStartPending(false);
-        setPmState((prev) => ({
-          configured: prev?.configured ?? true,
-          hostState: res.run.status === "waiting-queue" ? "busy" : "ready",
-          run: res.run,
-        }));
-      } else if (res.why === "busy") {
-        setQueuedStartPending(true);
-        void pollState();
-      } else if (res.why === "away") {
-        void pollState();
-      } else {
-        setActionError(res.message);
-      }
-    } catch {
-      setActionError("Could not reach the studio’s server.");
-    } finally {
-      setSubmitting(false);
-    }
+    await submitStart({
+      kind,
+      clipName: clipName.trim() || FRAMES_DEFAULTS[kind].defaultName,
+      subject: subject.trim(),
+      style: effectiveStyle,
+      ...(target.forEffectId !== undefined
+        ? { forEffectId: target.forEffectId }
+        : {}),
+    });
   };
 
   const handleStop = async () => {

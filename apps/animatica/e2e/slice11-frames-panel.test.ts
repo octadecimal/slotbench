@@ -58,6 +58,7 @@ const sceneStoreSnapshotSchema = z.looseObject({
       z.string(),
       z.looseObject({
         source: z.looseObject({ file: z.string() }),
+        size: z.number().optional(),
       }),
     )
     .optional(),
@@ -208,9 +209,12 @@ test.describe("Slice 11: Frames panel, sliders, phone memory, and Used by", () =
       await page.clock.install();
       await page.setViewportSize({ width: 1440, height: 900 });
       await page.goto(studio.url);
-      await openScenePanel(page);
+      await page
+        .getByRole("navigation", { name: "Scene elements" })
+        .getByRole("button", { name: /^The scene/ })
+        .press("Enter");
       const clip = page.locator(".crow .clip", { hasText: "honey splash" });
-      await clip.click();
+      await clip.press("Enter");
       await expect(page.locator(".frs-cell").first()).toBeVisible();
       const activePicture = page.locator(".frs > div.on");
       await page.evaluate(() => window.__animatica?.seek(80));
@@ -227,20 +231,38 @@ test.describe("Slice 11: Frames panel, sliders, phone memory, and Used by", () =
       await expect(page.locator("#o-fps")).toHaveText("30 a second");
       await page.locator("#s-px").press("Home");
       await expect(page.locator("#o-px")).toHaveText("32 px");
-      await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
+      const savedBurst = async () => {
+        const snapshot = await fetchSceneStore(page);
+        const frames = snapshot.motion?.clips.find(
+          ({ id }) => id === "saved-burst",
+        );
+        return {
+          fps: frames?.fps,
+          count: frames?.count,
+          size: frames?.sheet
+            ? snapshot.framesRecords?.[frames.sheet]?.size
+            : undefined,
+        };
+      };
+      await expect.poll(savedBurst).toMatchObject({ fps: 30, size: 32 });
       await page.locator("#s-count").press("Home");
       await expect(page.locator("#o-count")).toHaveText("4");
+      await expect.poll(savedBurst).toMatchObject({ count: 4, size: 32 });
       const saved = page.locator(".top-bar .saved");
       await expect(saved).toHaveText("Saved");
-      await page.getByRole("button", { name: "Back", exact: true }).click();
-      await page.getByRole("button", { name: "More for honey splash" }).click();
-      await page.getByRole("menuitem", { name: "Remove" }).click();
+      await page
+        .getByRole("button", { name: "Back", exact: true })
+        .press("Enter");
+      await page
+        .getByRole("button", { name: "More for honey splash" })
+        .press("Enter");
+      await page.getByRole("menuitem", { name: "Remove" }).press("Enter");
       await expect(clip).toHaveCount(0);
       await page
         .locator(".top-bar")
         .getByRole("button", { name: "Undo", exact: true })
-        .click();
-      await clip.click();
+        .press("Enter");
+      await clip.press("Enter");
       await expect(page.locator(".frs-cell")).toHaveCount(4);
       await expect(saved).toHaveText("Saved");
       guard.assertClean();
@@ -256,7 +278,6 @@ test.describe("Slice 11: Frames panel, sliders, phone memory, and Used by", () =
     test(`keeps the coin thumbnail square at ${width.toString()} px`, async ({
       page,
     }) => {
-      test.setTimeout(8_000);
       const studio = await startSlice11Studio({
         game: "sample",
         withPictureMaker: false,

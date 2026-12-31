@@ -307,6 +307,71 @@ describe("effect-rules", () => {
     expect(radiusAt(1450)).toBe(0);
   });
 
+  it.each([14, 15, 20])(
+    "preserves travel Spread after saving a %i px radial burst",
+    (width) => {
+      const ready = createReadyEffect("burst", "burst-id", "burst");
+      let clip: LiveEffect = {
+        ...ready,
+        recipe: { ...asParticles(ready), spread: [width, width] },
+      };
+      const steps = [
+        { percent: 10, speed: [4, 125] },
+        { percent: 50, speed: [20, 625] },
+        { percent: 100, speed: [40, 1250] },
+      ];
+      for (const { percent, speed } of steps) {
+        clip = applyEffectControl(clip, { kind: "width", value: percent });
+        clip = applyEffectControl(clip, { kind: "lasts", seconds: 1.8 });
+        clip = applyEffectControl(clip, { kind: "size", value: 140 });
+        clip = applyEffectControl(clip, { kind: "amount", value: 48 });
+        clip = changeEffectPlace(clip, { kind: "screen" });
+        const saved = MotionDocument.parse(
+          JSON.parse(
+            JSON.stringify({ schemaVersion: 1, rigs: [], clips: [clip] }),
+          ),
+        ).clips[0];
+        if (saved?.kind !== "effect") throw new Error("Expected saved effect");
+        expect(saved.place).toEqual({ kind: "screen" });
+        expect(readEffectControls(saved)).toMatchObject({
+          widthPct: percent,
+          amount: 48,
+          sizePct: 140,
+          lastsSec: 1.8,
+        });
+        expect(asParticles(saved)).toMatchObject({
+          speed,
+          spread: [width, width],
+        });
+        clip = changeEffectPlace(saved, { kind: "game" });
+      }
+    },
+  );
+
+  it.each([
+    { speed: [0, 0] as [number, number], recipeSpread: {}, initial: 0 },
+    {
+      speed: [0, 110] as [number, number],
+      recipeSpread: { spread: [20, 20] as [number, number] },
+      initial: 17,
+    },
+  ])(
+    "keeps legacy emission width for speeds $speed",
+    ({ speed, recipeSpread, initial }) => {
+      const ready = createReadyEffect("burst", "burst-id", "burst");
+      const recipe = { ...asParticles(ready) };
+      delete recipe.spread;
+      const clip: LiveEffect = {
+        ...ready,
+        recipe: { ...recipe, ...recipeSpread, speed },
+      };
+      expect(readEffectControls(clip)).toMatchObject({ widthPct: initial });
+      const changed = applyEffectControl(clip, { kind: "width", value: 50 });
+      expect(asParticles(changed)).toMatchObject({ speed, spread: [60, 60] });
+      expect(readEffectControls(changed)).toMatchObject({ widthPct: 50 });
+    },
+  );
+
   it("opening an effect changes no byte and never mutates frozen inputs", () => {
     for (const clip of allEffects) {
       const before = JSON.stringify(clip);

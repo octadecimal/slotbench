@@ -593,19 +593,24 @@ function particleTravelTime(recipe: ParticleRecipe): number {
 const BURST_TRAVEL_TIME = particleTravelTime(BURST_RECIPE);
 const BURST_TRAVEL = BURST_RECIPE.speed[1] * BURST_TRAVEL_TIME;
 
-function travelSpread(recipe: ParticleRecipe): number | undefined {
-  if (recipe.emission.kind !== "burst") return undefined;
+function usesTravelSpread(recipe: ParticleRecipe): boolean {
+  if (recipe.emission.kind !== "burst") return false;
   const [slow, fast] = recipe.speed;
-  const travel = fast * particleTravelTime(recipe);
   const originWidth = Math.max(...(recipe.spread ?? [0, 0]));
   // A broad speed range distinguishes expanding bursts from twinkles even
   // after their starting area has been narrowed with the existing control.
   const broadSpeedRange =
     fast * BURST_RECIPE.speed[0] >= (slow * BURST_RECIPE.speed[1]) / 2;
   const spreadsInAllDirections = recipe.angle[1] - recipe.angle[0] >= 6.2;
-  return broadSpeedRange && spreadsInAllDirections && travel >= 2 * originWidth
-    ? travel
-    : undefined;
+  // Compare the origin with the preset's fixed travel so scaling velocity
+  // does not switch the control to editing the starting area.
+  return (
+    slow > 0 &&
+    fast > 0 &&
+    broadSpeedRange &&
+    spreadsInAllDirections &&
+    originWidth <= BURST_TRAVEL / 10
+  );
 }
 
 /**
@@ -767,11 +772,11 @@ export function readEffectControls(
   const keepsGoing = clip.length === null;
   const minLastsMs = minLastsMsForRecipe(clip.recipe);
   const minLastsSec = Number((Math.ceil(minLastsMs / 100) / 10).toFixed(1));
-  const usesTravelSpread =
-    clip.recipe.kind === "particles" && travelSpread(clip.recipe) !== undefined;
+  const travelSpread =
+    clip.recipe.kind === "particles" && usesTravelSpread(clip.recipe);
   const lastsSec =
     clip.length !== null
-      ? usesTravelSpread
+      ? travelSpread
         ? Math.round(clip.length / 100) / 10
         : Number((clip.length / 1000).toFixed(1))
       : Number(
@@ -842,11 +847,11 @@ export function readEffectControls(
   const speedPct = Math.round((stdLife / midLife) * 100);
   const stdSpread = standardSpreadForPlace(clip.place, screenWidth);
   const curSpread = measuredSpreadWidth(recipe.spread);
-  const travel = travelSpread(recipe);
-  const widthPct =
-    travel === undefined
-      ? Math.round(Number(((curSpread / stdSpread) * 100).toFixed(6)))
-      : Math.round((travel / BURST_TRAVEL) * 100);
+  const widthPct = travelSpread
+    ? Math.round(
+        ((recipe.speed[1] * particleTravelTime(recipe)) / BURST_TRAVEL) * 100,
+      )
+    : Math.round(Number(((curSpread / stdSpread) * 100).toFixed(6)));
   const curSpin = Math.max(Math.abs(recipe.spin[0]), Math.abs(recipe.spin[1]));
   const spinPct = Math.round(
     (curSpin / EFFECT_STANDARDS.SPIN_RAD_PER_SEC) * 100,
@@ -881,7 +886,7 @@ export function readEffectControls(
   if (widthPct > 120) {
     disabled.width = `Stored width (${widthPct.toString()}%) is above 120%.`;
   } else if (
-    travel === undefined &&
+    !travelSpread &&
     hasUnscalableDirection(recipe, clip.place, screenWidth)
   ) {
     disabled.width =
@@ -972,10 +977,7 @@ export function changeEffectPlace(
 ): LiveEffect {
   const cloned = cloneEffect(clip);
   const place = clonePlace(nextPlace);
-  if (
-    cloned.recipe.kind !== "particles" ||
-    travelSpread(cloned.recipe) !== undefined
-  ) {
+  if (cloned.recipe.kind !== "particles" || usesTravelSpread(cloned.recipe)) {
     return { ...cloned, place };
   }
   const oldStd = standardSpreadForPlace(cloned.place, screenWidth);
@@ -1253,7 +1255,7 @@ export function buildEffectFromBase(
     ? [baseRecipe.spread[0], baseRecipe.spread[1]]
     : undefined;
   let angle: [number, number] = [baseRecipe.angle[0], baseRecipe.angle[1]];
-  if (widthChanged && travelSpread(baseRecipe) !== undefined) {
+  if (widthChanged && usesTravelSpread(baseRecipe)) {
     const target =
       (Math.max(10, values.widthPct) / 100) * BURST_RECIPE.speed[1];
     const fastest =
