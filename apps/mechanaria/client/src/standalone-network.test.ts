@@ -739,4 +739,60 @@ describe("standalone responder", () => {
       expect(resumed.value.lastRound).toBeUndefined();
     }
   });
+
+  it.each([
+    ["broken total (fractional)", { total: "500001" }],
+    ["broken total (non-numeric)", { total: "not-a-number" }],
+    ["broken wager (zero)", { wager: "0" }],
+    ["broken wager (non-numeric)", { wager: "not-a-number" }],
+  ] as const)(
+    "refuses a round with %s without changing balance or storage",
+    async (_label, patch) => {
+      const mem = makeMemory();
+      const signal = new AbortController().signal;
+      const mutableData: StandaloneData = structuredClone(baseData);
+      const responder = createStandaloneResponder({
+        data: mutableData,
+        storage: mem.storage,
+        randomBytes: (len) => new Uint8Array(len),
+      });
+      const sess = checkSession(
+        await responder.post("/api/session", {}, signal),
+      );
+      expect(sess.ok).toBe(true);
+      if (!sess.ok) return;
+
+      mutableData.rounds[0] = {
+        ...structuredClone(bigWinRound),
+        ...patch,
+      };
+      const storageKey = `mechanaria:standalone:${mutableData.mathIdentity}`;
+      const beforeStorage = mem.store.get(storageKey);
+
+      const spinRaw = await responder.post(
+        "/api/spin",
+        {
+          sessionId: sess.value.sessionId,
+          requestId: "req-broken-total-wager",
+          bet: "100",
+        },
+        signal,
+      );
+      expect(checkRoundAnswer(spinRaw).ok).toBe(false);
+      expect(mem.store.get(storageKey)).toBe(beforeStorage);
+
+      const resumed = checkSession(
+        await responder.post(
+          "/api/session",
+          { sessionId: sess.value.sessionId },
+          signal,
+        ),
+      );
+      expect(resumed.ok).toBe(true);
+      if (resumed.ok) {
+        expect(resumed.value.balance).toBe("1000");
+        expect(resumed.value.lastRound).toBeUndefined();
+      }
+    },
+  );
 });

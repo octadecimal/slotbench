@@ -263,6 +263,7 @@ export function createNetwork({
         checked.problems.some(
           (problem) =>
             typeof problem.rule === "number" ||
+            problem.at === "lastRound" ||
             problem.at.startsWith("lastRound/"),
         );
     if (permanent) {
@@ -356,6 +357,15 @@ export function createNetwork({
     if (tellAskedEnd) tellEnd(lastRound);
   };
 
+  const failConnection = (error: GameConnectionError) => {
+    over.abort();
+    if (error instanceof CheckUnsupportedError && check?.unsupported) {
+      check.unsupported(error);
+    } else {
+      game?.failed(error);
+    }
+  };
+
   /**
    * Quietly looks for a kept spin that had not landed when the page opened. The player
    * can play meanwhile, so it touches nothing until the round is closed, and leaves the
@@ -378,9 +388,13 @@ export function createNetwork({
           signal,
         );
         signal.throwIfAborted();
+        if (answer instanceof PermanentInvalidAnswer) {
+          memory.write({ sessionId });
+          failConnection(new GameConnectionError(answer.error.message));
+          return;
+        }
         // This page cannot use this server. Another one may still find the spin.
         if (
-          answer instanceof PermanentInvalidAnswer ||
           answer === "check-unsupported" ||
           answer === "old-server" ||
           answer === "different-game"
@@ -506,12 +520,7 @@ export function createNetwork({
         finish = await work();
       } catch (error) {
         if (!(error instanceof GameConnectionError)) throw error;
-        over.abort();
-        if (error instanceof CheckUnsupportedError && check?.unsupported) {
-          check.unsupported(error);
-        } else {
-          game?.failed(error);
-        }
+        failConnection(error);
         return;
       } finally {
         asking = undefined;
