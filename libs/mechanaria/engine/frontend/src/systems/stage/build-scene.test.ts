@@ -1518,13 +1518,37 @@ describe("buildScene", () => {
     }
   });
 
-  it("moves an element middle-to-middle to a reel cell or moved element across layout turns", async () => {
-    const doc = sampleDocument();
-    // Give hud a scale and rotation, and button a rotation and portrait position.
-    doc.layouts.landscape.placements.hud.scaleX = 0.5;
-    doc.layouts.landscape.placements.hud.scaleY = 0.5;
-    doc.layouts.landscape.placements.button.rotation = Math.PI / 4;
+  it("moves an element middle-to-middle to a reel cell or moved element across layout rotations", async () => {
+    const base = sampleDocument();
+    const doc = {
+      ...base,
+      layouts: {
+        ...base.layouts,
+        landscape: {
+          ...base.layouts.landscape,
+          placements: {
+            ...base.layouts.landscape.placements,
+            hud: place(10, 20, { scaleX: 0.5, scaleY: 0.5 }),
+            button: place(5, 5, { rotation: Math.PI / 4 }),
+            frame: place(40, 20),
+            reels: place(0, 0),
+          },
+        },
+        portrait: {
+          size: { width: 200, height: 400 },
+          safeArea: { x: 10, y: 20, width: 180, height: 360 },
+          placements: {
+            ...base.layouts.landscape.placements,
+            hud: place(30, 260, { scaleX: 0.75, scaleY: 0.75 }),
+            button: place(15, 10, { rotation: -Math.PI / 6 }),
+            frame: place(20, 120),
+            reels: place(10, 140),
+          },
+        },
+      },
+    };
     const scene = readScene(doc);
+    expect(scene.portrait).toBeDefined();
     const textures = sceneTextures(scene);
     const built = buildScene(scene, textures, () => {});
     const clock = createStandInClock();
@@ -1542,6 +1566,7 @@ describe("buildScene", () => {
     const frame = built.elements.get("frame")!;
 
     // Travel to reel cell (1, 0) in landscape.
+    const landscapeCell = reels.cellCenter(1, 0);
     const travel = running.call("moveTo", {
       element: { scene: "table", element: "button" },
       target: { column: 1, row: 0 },
@@ -1549,16 +1574,23 @@ describe("buildScene", () => {
     });
     clock.advance(96);
     await travel;
-    expect(btn.sceneCenter().x).toBeCloseTo(reels.cellCenter(1, 0).x, 3);
-    expect(btn.sceneCenter().y).toBeCloseTo(reels.cellCenter(1, 0).y, 3);
+    expect(btn.sceneCenter().x).toBeCloseTo(landscapeCell.x, 3);
+    expect(btn.sceneCenter().y).toBeCloseTo(landscapeCell.y, 3);
 
-    // Turn to portrait: button stays centered on portrait's reel cell (1, 0).
-    built.turn(true);
+    // Rotate to portrait: layout coordinates genuinely differ and button follows portrait cell (1, 0).
+    expect(built.turn(true)).toBe(true);
     built.layoutChanged();
-    expect(btn.sceneCenter().x).toBeCloseTo(reels.cellCenter(1, 0).x, 3);
-    expect(btn.sceneCenter().y).toBeCloseTo(reels.cellCenter(1, 0).y, 3);
+    const portraitCell = reels.cellCenter(1, 0);
+    expect(
+      Math.hypot(
+        portraitCell.x - landscapeCell.x,
+        portraitCell.y - landscapeCell.y,
+      ),
+    ).toBeGreaterThan(50);
+    expect(btn.sceneCenter().x).toBeCloseTo(portraitCell.x, 3);
+    expect(btn.sceneCenter().y).toBeCloseTo(portraitCell.y, 3);
 
-    // Move frame itself, then move button to frame's current middle.
+    // Move frame itself in portrait, then move button to frame's current middle.
     await running.call("move", {
       element: { scene: "table", element: "frame" },
       x: 40,
@@ -1568,13 +1600,21 @@ describe("buildScene", () => {
       element: { scene: "table", element: "button" },
       target: { element: "frame" },
     });
-    expect(btn.sceneCenter().x).toBeCloseTo(frame.sceneCenter().x, 3);
-    expect(btn.sceneCenter().y).toBeCloseTo(frame.sceneCenter().y, 3);
+    const portraitFrame = frame.sceneCenter();
+    expect(btn.sceneCenter().x).toBeCloseTo(portraitFrame.x, 3);
+    expect(btn.sceneCenter().y).toBeCloseTo(portraitFrame.y, 3);
 
-    // Turn back to landscape: button follows frame's moved position in landscape.
-    built.turn(false);
+    // Rotate back to landscape: button follows frame's moved position in landscape.
+    expect(built.turn(false)).toBe(true);
     built.layoutChanged();
-    expect(btn.sceneCenter().x).toBeCloseTo(frame.sceneCenter().x, 3);
-    expect(btn.sceneCenter().y).toBeCloseTo(frame.sceneCenter().y, 3);
+    const landscapeFrame = frame.sceneCenter();
+    expect(
+      Math.hypot(
+        landscapeFrame.x - portraitFrame.x,
+        landscapeFrame.y - portraitFrame.y,
+      ),
+    ).toBeGreaterThan(50);
+    expect(btn.sceneCenter().x).toBeCloseTo(landscapeFrame.x, 3);
+    expect(btn.sceneCenter().y).toBeCloseTo(landscapeFrame.y, 3);
   });
 });
