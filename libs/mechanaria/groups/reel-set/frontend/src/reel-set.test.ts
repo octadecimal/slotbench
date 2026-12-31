@@ -7,6 +7,7 @@ import { buildGraph } from "mechanaria-engine-core/graph";
 import { checkMathFacts } from "mechanaria-engine-core/math";
 import { createStandInClock } from "mechanaria-engine-core/systems/clock";
 import { createStandInAudio } from "mechanaria-engine-core/systems/frontend/audio";
+import { createStandInInput } from "mechanaria-engine-core/systems/frontend/input";
 import {
   createStandInStage,
   type Box,
@@ -1323,5 +1324,215 @@ describe("stopped reels keep their landed symbols until the next spin", () => {
     expect(() =>
       expectReelAtRestWithResult(0, expectedGrid[0]!, parts, visible),
     ).toThrow();
+  });
+
+  it("pairs every tensionStarted with exactly one tensionEnded on player skip, jump, reload, and landing", async () => {
+    const tensionRound = structuredClone(rounds.loss);
+    for (const ev of tensionRound.events) {
+      if (ev.payload.kind === "grid-revealed") {
+        // Two matching symbols on reels 0 and 1 trigger tension on reels 2..4.
+        ev.payload.columns = [
+          ["cherry", "lemon", "plum"],
+          ["cherry", "lemon", "plum"],
+          ["lemon", "plum", "bell"],
+          ["lemon", "plum", "bell"],
+          ["lemon", "plum", "bell"],
+        ];
+      }
+    }
+    const tensionGame = mustPass(
+      "The tension game",
+      checkGame({
+        schemaVersion: 1,
+        title: "Tension skip parity",
+        math: { identity: math.identity },
+        scenes: { table: { revision: "1" } },
+        stage: ["table"],
+        frontend: {
+          children: {
+            reelSet: {
+              library: group.name,
+              version: group.version,
+              references: {
+                "reels.root": root,
+                "symbols.root": root,
+                "reels.background": { scene: "table", element: "bg" },
+              },
+              settings: {
+                stagger: 280,
+                tensionSymbol: "cherry",
+                tensionCount: 3,
+                tensionFirstMs: 800,
+                tensionNextMs: 1200,
+                tensionDarken: 0.42,
+              },
+            },
+          },
+          orchestrations: game.frontend.orchestrations,
+        },
+        backend: {},
+      }),
+    );
+    const tensionScenes = {
+      table: {
+        grid: { columns: 5, rows: 3 },
+        symbols: new Set(["cherry", "lemon", "plum", "bell"]),
+        elements: [
+          { id: "bg", name: "background", children: [] },
+          {
+            id: "reel-area",
+            name: "reel area",
+            children: [{ id: "reel-cells", name: "cells", children: [] }],
+          },
+        ],
+      },
+    };
+
+    const runScenario = async (
+      kind: "skip-32" | "skip-400" | "skip-1100" | "jump" | "reload" | "land",
+    ) => {
+      const clock = createStandInClock();
+      const stage = createStandInStage(clock.system, {
+        table: {
+          elements: {
+            bg: opening,
+            "reel-area": opening,
+            "reel-cells": opening,
+          },
+          reels: {
+            element: "reel-cells",
+            opening,
+            columns: 5,
+            rows: 3,
+            symbols: ["cherry", "lemon", "plum", "bell"],
+          },
+        },
+      });
+      const input = createStandInInput();
+      const reported: unknown[] = [];
+      const graph = mustPass(
+        "The tension graph",
+        buildGraph({
+          game: tensionGame,
+          side: "frontend",
+          libraries,
+          systems: [clock, stage, input, createStandInAudio(clock.system, {})],
+          engineFields,
+          scenes: tensionScenes,
+          report: (f) => void reported.push(f),
+        }),
+      );
+      const engine = createEngine({
+        graph,
+        clock: clock.system,
+        report: (f) => void reported.push(f),
+      });
+      // Wire the player's own Space skip control just like the client.
+      input.running.listen((event) => {
+        if (event === "spinPressed") engine.skip();
+      });
+
+      let startedCount = 0;
+      let endedCount = 0;
+      graph.scope.targets["reelSet"]!.running.listen((event) => {
+        if (event === "tensionStarted") startedCount += 1;
+        if (event === "tensionEnded") endedCount += 1;
+      });
+      const shadeOf = () =>
+        stage.snapshot().scenes["table"]?.elements["bg"]?.shade ?? 1;
+      const settle = async () => {
+        for (let t = 0; t < 40; t += 1) await Promise.resolve();
+      };
+      const stepFrames = async (ms: number) => {
+        for (let elapsed = 0; elapsed < ms; elapsed += 16) {
+          clock.advance(16);
+          await settle();
+        }
+      };
+
+      engine.start({
+        balance: "4800",
+        currency: "USD",
+        language: "en",
+        rules: {
+          betLevels: ["200"],
+          minimumSpinMs: 0,
+          autoplay: false,
+          turbo: false,
+        },
+      });
+      const answer: RoundAnswer = {
+        outcome: "settled",
+        requestId: "req-tension",
+        bet: "200",
+        balance: "4600",
+        round: tensionRound,
+      };
+      engine.present(answer);
+
+      // Advance until tensionStarted fires (reel 1 lands with 2nd cherry).
+      for (let i = 0; i < 200 && startedCount === 0; i += 1) {
+        clock.advance(16);
+        await settle();
+      }
+      expect(startedCount, `${kind}: tensionStarted must fire`).toBe(1);
+      expect(endedCount, `${kind}: tension still active`).toBe(0);
+
+      if (kind === "skip-32") {
+        await stepFrames(32);
+        expect(shadeOf()).toBeLessThan(1);
+        input.pressSpace();
+        expect(shadeOf(), `${kind}: darkening clears at once on skip`).toBe(1);
+      } else if (kind === "skip-400") {
+        await stepFrames(400);
+        expect(shadeOf()).toBeCloseTo(0.58, 2);
+        input.pressSpace();
+        expect(shadeOf(), `${kind}: darkening clears at once on skip`).toBe(1);
+      } else if (kind === "skip-1100") {
+        await stepFrames(1100);
+        expect(shadeOf()).toBeCloseTo(0.58, 2);
+        input.pressSpace();
+        expect(shadeOf(), `${kind}: darkening clears at once on skip`).toBe(1);
+      } else if (kind === "jump") {
+        await stepFrames(400);
+        expect(shadeOf()).toBeCloseTo(0.58, 2);
+        engine.jumpTo(1);
+        expect(shadeOf(), `${kind}: darkening clears at once on jump`).toBe(1);
+      } else if (kind === "reload") {
+        await stepFrames(400);
+        expect(shadeOf()).toBeCloseTo(0.58, 2);
+        engine.resumeAt(answer, Infinity);
+        expect(shadeOf(), `${kind}: darkening clears at once on reload`).toBe(
+          1,
+        );
+      } else {
+        for (
+          let i = 0;
+          i < 500 && graph.model.reader.read("lifecycle") !== "idle";
+          i += 1
+        ) {
+          clock.advance(16);
+          await settle();
+        }
+        expect(shadeOf(), `${kind}: darkening cleared by rest`).toBe(1);
+      }
+
+      await stepFrames(400);
+      expect(reported, `${kind}: no reported errors`).toEqual([]);
+      expect(startedCount, `${kind}: tensionStarted count`).toBe(1);
+      expect(endedCount, `${kind}: tensionEnded count`).toBe(1);
+      engine.stop();
+    };
+
+    for (const kind of [
+      "skip-32",
+      "skip-400",
+      "skip-1100",
+      "jump",
+      "reload",
+      "land",
+    ] as const) {
+      await runScenario(kind);
+    }
   });
 });

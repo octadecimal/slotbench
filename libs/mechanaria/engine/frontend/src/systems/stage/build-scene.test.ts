@@ -1677,4 +1677,40 @@ describe("buildScene", () => {
       expect(textProviders.size).toBe(0);
     }
   });
+
+  it("keeps sharp stripPadding separate from blur reach so non-blur spins match main", () => {
+    const doc = sampleDocument();
+    const compact = {
+      ...doc,
+      variants: [
+        ...doc.variants,
+        {
+          ...variant("sym-sun", 24, 24, { assetId: "sun" }),
+          pivot: { x: 12, y: 12 },
+        },
+      ],
+      symbols: [
+        {
+          id: "sun",
+          name: "sun",
+          assetId: "sun",
+          variantId: "sym-sun",
+          scale: 0.8,
+        },
+      ],
+    };
+    const scene = readScene(compact);
+    const textures = sceneTextures(scene);
+    const table = buildScene(scene, textures, () => {});
+    const padding = table.elements.get("reels")!.grid.stripPadding!;
+    // Without smearRadius, cell-sized symbols (like Pocket Lines) need above=1, below=0;
+    // blur adds its vertical smear reach only in blurAbove/blurBelow.
+    expect(padding).toEqual({
+      above: 1,
+      below: 0,
+      blurAbove: 2,
+      blurBelow: 1,
+    });
+    table.dispose();
+  });
 });

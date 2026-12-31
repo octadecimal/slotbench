@@ -4,7 +4,7 @@ import type {
   ReelGrid,
 } from "mechanaria-engine-core/systems/frontend/stage";
 import { around, boxThrough, identity, relative } from "./matrix.ts";
-import type { SceneLayout, SceneElement } from "./read-scene.ts";
+import type { Scene, SceneLayout, SceneElement } from "./read-scene.ts";
 
 /** What an element is at rest, in its own coordinates. */
 export interface RestBox {
@@ -91,4 +91,65 @@ export function restBoxes(scene: SceneLayout): ReadonlyMap<string, RestBox> {
       { own, grid: gridIn(toScene) },
     ]),
   );
+}
+
+/** Vertical motion-blur radius (in scene pixels) for a reel cell of `cellHeight`. */
+export function symbolSmearRadius(cellHeight: number): number {
+  return Math.max(4, Math.round(cellHeight * 0.25));
+}
+
+/**
+ * Extra strip rows needed above and below the reel opening across the scene's looks:
+ * sharp `above`/`below` (matching non-blur reels) and blurred `blurAbove`/`blurBelow`
+ * (including vertical smear overhang). Shared by the stage builder and picture budget.
+ */
+export function reelStripPadding(scene: Scene): {
+  readonly above: number;
+  readonly below: number;
+  readonly blurAbove: number;
+  readonly blurBelow: number;
+  readonly smearRadius: number;
+} {
+  const cellHeight = scene.grid.opening.height / Math.max(1, scene.grid.rows);
+  const smearRadius = symbolSmearRadius(cellHeight);
+  let above = 1;
+  let below = 0;
+  let blurAbove = 1;
+  let blurBelow = 1;
+  for (const layout of [
+    scene,
+    ...[...(scene.looks?.values() ?? [])].map(({ landscape }) => landscape),
+  ]) {
+    for (const { symbol, shadow } of layout.symbols.values()) {
+      for (const image of shadow ? [symbol, shadow] : [symbol]) {
+        const box = boxThrough(image.transform, {
+          x: 0,
+          y: 0,
+          width: image.width,
+          height: image.height,
+        });
+        above = Math.max(
+          above,
+          Math.ceil((box.y + box.height) / cellHeight + 0.5),
+        );
+        below = Math.max(below, Math.ceil(-box.y / cellHeight - 0.5));
+        const extra = image === symbol ? smearRadius : 0;
+        blurAbove = Math.max(
+          blurAbove,
+          Math.ceil((box.y + box.height + extra) / cellHeight + 0.5),
+        );
+        blurBelow = Math.max(
+          blurBelow,
+          Math.ceil((-box.y + extra) / cellHeight - 0.5),
+        );
+      }
+    }
+  }
+  return {
+    above,
+    below,
+    blurAbove: Math.max(blurAbove, above),
+    blurBelow: Math.max(blurBelow, below),
+    smearRadius,
+  };
 }

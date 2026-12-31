@@ -183,8 +183,13 @@ export interface ReelGrid {
   readonly symbols: ReadonlySet<string>;
   /** The scene's grid at rest: a list for each reel, from the top. */
   readonly rest: readonly (readonly string[])[];
-  /** Extra strip rows needed above and below the opening for pictures and shadows. */
-  readonly stripPadding?: { readonly above: number; readonly below: number };
+  /** Extra strip rows needed above and below the opening for pictures and shadows (and blur when used). */
+  readonly stripPadding?: {
+    readonly above: number;
+    readonly below: number;
+    readonly blurAbove?: number;
+    readonly blurBelow?: number;
+  };
 }
 
 /** Identifies one strip slot on a reel so fallback drawing and text can scale and lift with their cell. */

@@ -18,6 +18,7 @@ import { toMinorUnits, type RecordedRound } from "mechanaria-engine-core/wire";
 import type { Matrix } from "@slotbench/scene";
 import { fitFrameBox, momentAt } from "mechanaria-engine-frontend/motion";
 import {
+  reelStripPadding,
   restBoxes,
   type Scene,
   type SceneLayout,
@@ -723,11 +724,12 @@ export function measureMomentLayers(args: {
           readonly height: number;
           readonly rawBox: Box;
         }[] = [];
+        const stripPadding = reelStripPadding(scene);
         const cellHeightLocal =
           firstGrid.opening.height / Math.max(1, layout.grid.rows);
-        const cellHeightWorld =
-          cellHeightLocal * Math.hypot(reelsNode.world.b, reelsNode.world.d);
-        const smearRadius = Math.max(4, Math.round(cellHeightWorld * 0.25));
+        const smearRadius =
+          stripPadding.smearRadius *
+          Math.hypot(reelsNode.world.b, reelsNode.world.d);
         const reelMetrics = Array.from(
           { length: layout.grid.columns },
           (_, col) => {
@@ -741,23 +743,40 @@ export function measureMomentLayers(args: {
             return {
               localOffsetY,
               blur,
-              includeAbove: localOffsetY > 1e-3 || blur > 0,
-              includeBelow: localOffsetY < -1e-3 || blur > 0,
+              maxAbove:
+                blur > 0
+                  ? stripPadding.blurAbove
+                  : localOffsetY > 1e-3
+                    ? stripPadding.above
+                    : 0,
+              maxBelow:
+                blur > 0
+                  ? stripPadding.blurBelow
+                  : localOffsetY < -1e-3
+                    ? stripPadding.below
+                    : 0,
             };
           },
         );
         const rowOrder = [
           ...Array.from({ length: layout.grid.rows }, (_, r) => r),
-          -1,
-          layout.grid.rows,
+          ...Array.from({ length: stripPadding.blurAbove }, (_, i) => -(i + 1)),
+          ...Array.from(
+            { length: stripPadding.blurBelow },
+            (_, i) => layout.grid.rows + i,
+          ),
         ];
         for (const row of rowOrder) {
           const inGrid = row >= 0 && row < layout.grid.rows;
           for (let col = 0; col < layout.grid.columns; col++) {
-            const { localOffsetY, blur, includeAbove, includeBelow } =
+            const { localOffsetY, blur, maxAbove, maxBelow } =
               reelMetrics[col]!;
-            if (row === -1 && !includeAbove) continue;
-            if (row === layout.grid.rows && !includeBelow) continue;
+            if (row < 0 && -row > maxAbove) continue;
+            if (
+              row >= layout.grid.rows &&
+              row - layout.grid.rows + 1 > maxBelow
+            )
+              continue;
             const idx = row * layout.grid.columns + col;
             const winner = inGrid ? winnerByIdx.get(idx) : undefined;
             const topCell = firstGrid.cells[col]?.[0];

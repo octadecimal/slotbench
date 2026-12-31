@@ -90,7 +90,16 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
   const listed = (cells?.grid.symbols.size ?? 0) > 0;
   const travel = { ...strip, length: Infinity };
   const padding = cells?.grid.stripPadding;
-  const overhang = Math.max((padding?.above ?? 1) - 1, padding?.below ?? 0);
+  const padAbove =
+    blurSpeed > 0
+      ? (padding?.blurAbove ?? padding?.above ?? 1)
+      : (padding?.above ?? 1);
+  const padBelow =
+    blurSpeed > 0
+      ? (padding?.blurBelow ?? padding?.below ?? 0)
+      : (padding?.below ?? 0);
+  const overhang = Math.max(padAbove - 1, padBelow);
+  const hasSpring = springMs > 0;
 
   return createRunning(descriptor, (announce) => {
     let spin: Spin | undefined;
@@ -386,7 +395,7 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
 
         if (!plan.landed && ms >= plan.landsIn) {
           plan.landed = true;
-          stopSound?.play();
+          if (hasSpring) stopSound?.play();
           if (tensionSymbol !== "" && tensionCount >= 2) {
             mine.tensionHits += countSymbolOnReel(reel, tensionSymbol);
             const hasRemaining = landing.some((p, i) => i > reel && !p.landed);
@@ -443,19 +452,26 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
               if (spin !== mine) return;
             }
           }
-          if (moving[reel]) {
-            moving[reel] = false;
-            publishMoving();
+          if (hasSpring) {
+            if (moving[reel]) {
+              moving[reel] = false;
+              publishMoving();
+              if (spin !== mine) return;
+            }
+            announce("reelLanded", { reel, positions: positionsOf(reel) });
             if (spin !== mine) return;
           }
-          announce("reelLanded", { reel, positions: positionsOf(reel) });
-          if (spin !== mine) return;
         }
 
         if (!part.isAtRest()) continue;
+        if (!hasSpring) stopSound?.play();
         if (moving[reel]) {
           moving[reel] = false;
           publishMoving();
+          if (spin !== mine) return;
+        }
+        if (!hasSpring) {
+          announce("reelLanded", { reel, positions: positionsOf(reel) });
           if (spin !== mine) return;
         }
         announce("reelStopped", { reel, positions: positionsOf(reel) });
@@ -578,11 +594,16 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
       },
       snap() {
         snaps += 1;
-        end();
+        const ended = end();
         resetDarken();
         stopSound?.stop();
         moving.fill(false);
         for (const part of parts) part.place(undefined);
+        if (ended?.tensionActive) {
+          ended.tensionActive = false;
+          ended.tensionFinished = true;
+          announce("tensionEnded", {});
+        }
       },
     };
   });

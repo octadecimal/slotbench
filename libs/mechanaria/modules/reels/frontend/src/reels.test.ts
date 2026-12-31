@@ -13,7 +13,10 @@ import {
   audio as audioContract,
   createStandInAudio,
 } from "mechanaria-engine-core/systems/frontend/audio";
-import { createStandInStage } from "mechanaria-engine-core/systems/frontend/stage";
+import {
+  createStandInStage,
+  type ReelGrid,
+} from "mechanaria-engine-core/systems/frontend/stage";
 import { describe, expect, it } from "vitest";
 import descriptor from "./descriptor.json" with { type: "json" };
 import { reels } from "./index.ts";
@@ -37,6 +40,7 @@ function play(
   options?: {
     readonly grid?: readonly (readonly string[])[];
     readonly symbols?: readonly string[];
+    readonly stripPadding?: ReelGrid["stripPadding"];
     readonly columns?: number;
     readonly reducedMotion?: boolean;
   },
@@ -54,6 +58,7 @@ function play(
         columns: options?.columns ?? 3,
         rows: 3,
         ...(options?.symbols && { symbols: options.symbols }),
+        ...(options?.stripPadding && { stripPadding: options.stripPadding }),
       },
     },
   });
@@ -489,7 +494,7 @@ describe("the sounds", () => {
   it.each([120, 0])(
     "last from the start of a spin until the last reel is at rest, with a stagger of %i",
     async (stagger) => {
-      const { call, allEvents, playing, started, advance, isAtRest } = play({
+      const { call, heard, playing, started, advance, isAtRest } = play({
         stagger,
       });
       call("spin");
@@ -500,9 +505,7 @@ describe("the sounds", () => {
       await advance(long, () => {
         expect(playing().includes(spin)).toBe(!isAtRest());
         // One for each reel that has landed so far.
-        const landed = allEvents.filter((event) =>
-          event.startsWith("reelLanded"),
-        );
+        const landed = heard.filter((event) => event.startsWith("reelStopped"));
         expect(started()).toEqual([spin, ...landed.map(() => stop)]);
       });
       expect(started()).toEqual([spin, stop, stop, stop]);
@@ -513,17 +516,12 @@ describe("the sounds", () => {
   it.each(["a snap", "stopAtOnce"])(
     "end with %s, also that of a reel that has just landed",
     async (how) => {
-      const { call, running, allEvents, playing, started, advance } = play();
+      const { call, running, heard, playing, started, advance } = play();
       call("spin");
       await advance(500);
       call("stop");
-      await advance(150);
-      expect(allEvents).toEqual([
-        "movingChanged",
-        "spinning",
-        "movingChanged",
-        "reelLanded 0",
-      ]);
+      await advance(350);
+      expect(heard).toEqual(["spinning", "reelStopped 0"]);
       expect(playing()).toEqual([spin, stop]);
       if (how === "a snap") running.snap();
       else call("stopAtOnce");
@@ -675,12 +673,12 @@ describe("per-reel moving state", () => {
       "moving:[true,true,true]",
       "moving:[false,true,true]",
       "landed:0",
+      "stopped:0",
       "moving:[false,false,true]",
       "landed:1",
-      "stopped:0",
+      "stopped:1",
       "moving:[false,false,false]",
       "landed:2",
-      "stopped:1",
       "stopped:2",
     ]);
   });
@@ -968,7 +966,8 @@ describe("weighted reels and tension", () => {
       elapsed += 16;
     });
 
-    // Check frame-to-frame speed continuity on reel 3 while it is running/re-planned (before its own landing).
+    // Check frame-to-frame speed continuity across the whole spin after speed-up (including
+    // stop-planning rounding, at most 3%), and around tension end (< 0.5 cells/s).
     const velocities: { ms: number; v: number }[] = [];
     for (let i = 1; i < distances.length; i += 1) {
       const dt = distances[i]!.ms - distances[i - 1]!.ms;
@@ -979,7 +978,17 @@ describe("weighted reels and tension", () => {
         });
       }
     }
-    // Check around tension end (~2300..2800 ms): no sudden velocity jump > 0.5 cells/s between consecutive 16 ms frames.
+    const cruiseToEnd = velocities.filter((x) => x.ms >= 760 && x.ms <= 2800);
+    expect(cruiseToEnd.length).toBeGreaterThan(20);
+    for (let i = 1; i < cruiseToEnd.length; i += 1) {
+      const prevV = cruiseToEnd[i - 1]!.v;
+      const curV = cruiseToEnd[i]!.v;
+      const relStep = Math.abs(curV - prevV) / Math.max(prevV, curV, 1);
+      expect(
+        relStep,
+        `whole-spin speed step from ${prevV.toFixed(2)} to ${curV.toFixed(2)} at ${cruiseToEnd[i]!.ms} ms exceeds 3%`,
+      ).toBeLessThanOrEqual(0.03);
+    }
     const aroundReplan = velocities.filter((x) => x.ms >= 2200 && x.ms <= 2800);
     expect(aroundReplan.length).toBeGreaterThan(5);
     for (let i = 1; i < aroundReplan.length; i += 1) {
@@ -991,7 +1000,7 @@ describe("weighted reels and tension", () => {
     }
   });
 
-  it("matches origin/main exact times (1120 ms rest) and places when all new settings are 0", async () => {
+  it("matches origin/main places, landsAt, moving events, and stop sounds with symbols and real padding when all new settings are 0", async () => {
     // origin/main settings for 5 reels with Pocket Lines' old stagger (140 ms), bounce 0.12, speed 28.
     const zeroNew = {
       speed: 28,
@@ -1009,52 +1018,217 @@ describe("weighted reels and tension", () => {
       tensionNextMs: 0,
       tensionDarken: 0,
     };
-    const { clock, call, running, places, advance } = play(zeroNew, undefined, {
-      columns: 5,
-    });
-    const eventTimes: [string, number][] = [];
+    // Exact Pocket Lines stripPadding from buildScene (sharp above=1, below=0; blur adds reach only when blurSpeed > 0).
+    const pocketLinesPadding = {
+      above: 1,
+      below: 0,
+      blurAbove: 2,
+      blurBelow: 1,
+    };
+    const symbolList = ["a", "b", "c", "d", "e", "f"];
+
+    // Test a stop asked for at several moments (128 ms before full speed, 256 ms at full speed, 400 ms past full speed).
+    const expectedCases: readonly {
+      readonly stopAt: number;
+      readonly landsAt0: number;
+      readonly firstStopAt: number;
+      readonly lastStopAt: number;
+      readonly stopTimes: readonly number[];
+    }[] = [
+      {
+        stopAt: 128,
+        landsAt0: 7,
+        firstStopAt: 544,
+        lastStopAt: 1104,
+        stopTimes: [544, 688, 832, 976, 1104],
+      },
+      {
+        stopAt: 256,
+        landsAt0: 8,
+        firstStopAt: 560,
+        lastStopAt: 1120,
+        stopTimes: [560, 704, 848, 992, 1120],
+      },
+      {
+        stopAt: 400,
+        landsAt0: 12,
+        firstStopAt: 704,
+        lastStopAt: 1264,
+        stopTimes: [704, 848, 992, 1136, 1264],
+      },
+    ];
+
+    for (const c of expectedCases) {
+      const { clock, stage, call, running, places, started, advance } = play(
+        zeroNew,
+        undefined,
+        {
+          columns: 5,
+          symbols: symbolList,
+          stripPadding: pocketLinesPadding,
+        },
+      );
+      let landsAt0: number | undefined;
+      stage.system
+        .element(area)
+        .reel(0)
+        .onRoll((frame) => {
+          if (frame && frame !== "move" && frame.landsAt !== undefined) {
+            landsAt0 ??= frame.landsAt;
+          }
+        });
+      const eventTimes: [string, number][] = [];
+      const movingTimes: [boolean[], number][] = [];
+      const stopSoundTimes: number[] = [];
+      let prevStops = 0;
+      running.listen((event, data) => {
+        if (event === "movingChanged") {
+          movingTimes.push([
+            [...(data["reels"] as boolean[])],
+            clock.system.now(),
+          ]);
+        } else if (
+          event === "spinning" ||
+          event === "reelStopped" ||
+          event === "stopped"
+        ) {
+          eventTimes.push([
+            event === "reelStopped"
+              ? `${event} ${Number(data["reel"])}`
+              : event,
+            clock.system.now(),
+          ]);
+        }
+      });
+      const trackSounds = () => {
+        const count = started().filter((s) => s === "reel-stop").length;
+        while (prevStops < count) {
+          stopSoundTimes.push(clock.system.now());
+          prevStops += 1;
+        }
+      };
+
+      const samples = new Map<number, number[]>();
+      call("spin");
+      await advance(c.stopAt, () => {
+        trackSounds();
+        if (clock.system.now() === 128) samples.set(128, places());
+      });
+      call("stop");
+      await advance(1400, () => {
+        trackSounds();
+        const t = clock.system.now();
+        if (t === c.lastStopAt - 16 || t === c.lastStopAt) {
+          samples.set(t, places());
+        }
+      });
+
+      expect(landsAt0, `stopAt=${c.stopAt}: reel 0 landsAt`).toBe(c.landsAt0);
+      expect(
+        stopSoundTimes,
+        `stopAt=${c.stopAt}: reel-stop sound timestamps`,
+      ).toEqual(c.stopTimes);
+      expect(
+        movingTimes.map(([, t]) => t),
+        `stopAt=${c.stopAt}: movingChanged timestamps`,
+      ).toEqual([0, ...c.stopTimes]);
+      expect(
+        eventTimes,
+        `stopAt=${c.stopAt}: spinning / reelStopped / stopped timestamps`,
+      ).toEqual([
+        ["spinning", 256],
+        ["reelStopped 0", c.stopTimes[0]!],
+        ["reelStopped 1", c.stopTimes[1]!],
+        ["reelStopped 2", c.stopTimes[2]!],
+        ["reelStopped 3", c.stopTimes[3]!],
+        ["reelStopped 4", c.stopTimes[4]!],
+        ["stopped", c.lastStopAt],
+      ]);
+      // At 128 ms (during 250 ms speedup): distance = (0.028 * 128^2) / 500 = 0.917504 cells on all reels.
+      for (const p of samples.get(128)!) {
+        expect(p).toBeCloseTo((0.028 * 128 * 128) / 500, 6);
+      }
+      // 16 ms before rest (during reel 4's 180 ms bounce): reel 4 is still bouncing (> 0).
+      expect(samples.get(c.lastStopAt - 16)![4]).toBeGreaterThan(0);
+      // At rest: all reels at 0.
+      expect(samples.get(c.lastStopAt)).toEqual([0, 0, 0, 0, 0]);
+    }
+  });
+
+  it("without a spring, darkening eases back to exactly 1.0 within 320 ms and an early spin continues from current brightness", async () => {
+    const bg = { scene: "table", element: "bg" };
+    const { clock, stage, call, running, advance } = play(
+      {
+        ...weightedDefaults,
+        bounce: 0,
+        tensionSymbol: "top",
+        tensionCount: 3,
+        tensionDarken: 0.42,
+      },
+      {
+        cells: area,
+        background: bg,
+        spinLoop: { sound: "reel-spin" },
+        stopSound: { sound: "reel-stop" },
+      },
+      {
+        grid: [
+          ["top", "a", "b"],
+          ["top", "a", "b"],
+          ["a", "b", "c"],
+        ],
+        symbols: ["top", "a", "b", "c"],
+      },
+    );
+    const shadeOf = () =>
+      stage.snapshot().scenes["table"]?.elements["bg"]?.shade ?? 1;
+    let lastLandAt = -1;
     running.listen((event, data) => {
-      if (
-        event === "spinning" ||
-        event === "reelStopped" ||
-        event === "stopped"
-      ) {
-        eventTimes.push([
-          event === "reelStopped" ? `${event} ${Number(data["reel"])}` : event,
-          clock.system.now(),
-        ]);
+      if (event === "reelLanded" && data["reel"] === 2) {
+        lastLandAt = clock.system.now();
       }
     });
-    const samples: Map<number, number[]> = new Map();
+
+    // 1. Complete ease-out without interruption: reaches exactly 1.0 within 320 ms of last landing.
     call("spin");
-    // Wait for spinning (256 ms) then call stop, matching a round where grid arrives at full speed.
-    await advance(256, () => {
-      if (clock.system.now() === 128) samples.set(128, places());
-    });
+    await advance(600);
     call("stop");
-    await advance(1000, () => {
-      const t = clock.system.now();
-      if (t === 1104 || t === 1120) samples.set(t, places());
-    });
-    // Exact origin/main event timestamps: spinning at 256 ms, stop begins at 272 ms,
-    // reelStopped 0..4 at 560..1120 ms, stopped at 1120 ms.
-    expect(eventTimes).toEqual([
-      ["spinning", 256],
-      ["reelStopped 0", 560],
-      ["reelStopped 1", 704],
-      ["reelStopped 2", 848],
-      ["reelStopped 3", 992],
-      ["reelStopped 4", 1120],
-      ["stopped", 1120],
-    ]);
-    // At 128 ms (during 250 ms speedup): distance = (0.028 * 128^2) / 500 = 0.917504 cells on all reels.
-    for (const p of samples.get(128)!) {
-      expect(p).toBeCloseTo((0.028 * 128 * 128) / 500, 6);
+    for (let i = 0; i < 400 && lastLandAt < 0; i += 1) {
+      await advance(16);
     }
-    // At 1104 ms (during reel 4's 180 ms bounce, 16 ms before rest): reel 4 is still bouncing (> 0).
-    expect(samples.get(1104)![4]).toBeGreaterThan(0);
-    // At 1120 ms: all reels at rest (0).
-    expect(samples.get(1120)).toEqual([0, 0, 0, 0, 0]);
+    expect(lastLandAt).toBeGreaterThan(0);
+    expect(shadeOf()).toBeLessThan(1);
+    await advance(320);
+    expect(
+      shadeOf(),
+      "shade reaches exact 1.0 within 320 ms of last landing",
+    ).toBe(1);
+
+    // 2. Start a new spin mid-ease-out (128 ms after last landing): starts from current
+    //    brightness without jumping down and finishes reaching exact 1.0 without staying dark.
+    lastLandAt = -1;
+    call("spin");
+    await advance(600);
+    call("stop");
+    for (let i = 0; i < 400 && lastLandAt < 0; i += 1) {
+      await advance(16);
+    }
+    await advance(128);
+    const midShade = shadeOf();
+    expect(midShade).toBeGreaterThan(0.58);
+    expect(midShade).toBeLessThan(1);
+
+    call("spin");
+    await advance(16);
+    const afterSpinStart = shadeOf();
+    expect(
+      afterSpinStart,
+      "early spin continues brightening from current shade instead of snapping dark",
+    ).toBeGreaterThanOrEqual(midShade);
+    await advance(256);
+    expect(shadeOf(), "early spin reaches exact 1.0 without staying dark").toBe(
+      1,
+    );
   });
 
   it("ends tension at the last reel's landing so darkening clears completely by rest, and never announces tensionEnded twice", async () => {

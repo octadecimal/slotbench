@@ -14,6 +14,7 @@ import {
   Texture,
 } from "pixi.js";
 import {
+  reelStripPadding,
   restBoxes,
   type Scene,
   type SceneLayout,
@@ -328,8 +329,8 @@ export function buildScene(
       }
     });
   };
-  const cellHeight = scene.grid.opening.height / Math.max(1, scene.grid.rows);
-  const smearRadius = Math.max(4, Math.round(cellHeight * 0.25));
+  const { above, below, blurAbove, blurBelow, smearRadius } =
+    reelStripPadding(scene);
   let blursBuilt = false;
   const ensureSymbolBlurs = () => {
     if (blursBuilt || !prepareSymbolBlurs) return;
@@ -469,29 +470,6 @@ export function buildScene(
     portrait: [] as (() => void)[],
   };
 
-  let above = 1;
-  let below = 1;
-  for (const layout of [
-    scene,
-    ...[...(scene.looks?.values() ?? [])].map(({ landscape }) => landscape),
-  ]) {
-    for (const { symbol, shadow } of layout.symbols.values()) {
-      for (const image of shadow ? [symbol, shadow] : [symbol]) {
-        const box = boxThrough(image.transform, {
-          x: 0,
-          y: 0,
-          width: image.width,
-          height: image.height,
-        });
-        const extra = image === symbol ? smearRadius : 0;
-        above = Math.max(
-          above,
-          Math.ceil((box.y + box.height + extra) / cellHeight + 0.5),
-        );
-        below = Math.max(below, Math.ceil((-box.y + extra) / cellHeight - 0.5));
-      }
-    }
-  }
   ensureSymbolBlurs();
 
   function build(
@@ -503,7 +481,10 @@ export function buildScene(
     const first = landscape.place(id);
     const reelGrid =
       kind === "reels" && first.grid.symbols.size > 0
-        ? { ...first.grid, stripPadding: { above, below } }
+        ? {
+            ...first.grid,
+            stripPadding: { above, below, blurAbove, blurBelow },
+          }
         : first.grid;
     const container = new Container();
     for (const child of children

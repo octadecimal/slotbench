@@ -205,9 +205,12 @@ function symbolsOn(area: StageElement) {
   const strips = cells.map((own, column) => {
     const part = area.reel(column);
     // Attach from the top down so lower rows lie in front of upper ones.
-    const rollingAbove = stripPadding?.above ?? 1;
+    const rollingAbove = stripPadding?.blurAbove ?? stripPadding?.above ?? 1;
     const above = Math.max(rows, rollingAbove);
-    const below = Math.max(1, stripPadding?.below ?? 0);
+    const below = Math.max(
+      1,
+      stripPadding?.blurBelow ?? stripPadding?.below ?? 0,
+    );
     const top = own[0]!;
     const boxes = listed
       ? Array.from(
