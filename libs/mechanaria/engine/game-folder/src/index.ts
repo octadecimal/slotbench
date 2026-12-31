@@ -375,8 +375,43 @@ export async function readGameFolder(folder: string) {
         problem(name, `The checksum does not match ${identityFile}.`);
       }
     }
-    if (math && facts && !isDeepStrictEqual(math.facts, facts)) {
-      problem(factsFile, "The facts do not match the math package.");
+    if (math && facts) {
+      if (
+        facts.grid.reels !== math.facts.grid.reels ||
+        facts.grid.rows !== math.facts.grid.rows
+      ) {
+        problem(
+          factsFile,
+          `The math facts have ${facts.grid.reels} by ${facts.grid.rows}, and the math package has ${math.facts.grid.reels} by ${math.facts.grid.rows}.`,
+        );
+      } else if (!isDeepStrictEqual(math.facts, facts)) {
+        problem(factsFile, "The facts do not match the math package.");
+      }
+    }
+  }
+
+  const targetGrid = math?.facts.grid ?? facts?.grid;
+  if (scene && targetGrid) {
+    const checkSceneLayout = (
+      layoutName: string,
+      grid: { readonly columns: number; readonly rows: number },
+    ) => {
+      if (grid.columns !== targetGrid.reels || grid.rows !== targetGrid.rows) {
+        problem(
+          sceneFile,
+          `The scene's ${layoutName} layout has ${grid.columns} by ${grid.rows}, and the math has ${targetGrid.reels} by ${targetGrid.rows}.`,
+        );
+      }
+    };
+    checkSceneLayout("landscape", scene.grid);
+    if (scene.portrait) checkSceneLayout("portrait", scene.portrait.grid);
+    if (scene.looks) {
+      for (const [lookId, look] of scene.looks) {
+        checkSceneLayout(`look "${lookId}" landscape`, look.landscape.grid);
+        if (look.portrait) {
+          checkSceneLayout(`look "${lookId}" portrait`, look.portrait.grid);
+        }
+      }
     }
   }
 
@@ -408,6 +443,35 @@ export async function readGameFolder(folder: string) {
     if (!round) continue;
     if (identity && round.snapshotId !== identity.mathHash) {
       problem(name, "The recorded round belongs to other math.");
+    }
+    if (targetGrid) {
+      const roundGrid =
+        round.dimensions ??
+        (() => {
+          const revealed = round.events.find(
+            (e) => e.payload.kind === "grid-revealed",
+          );
+          if (
+            revealed?.payload.kind === "grid-revealed" &&
+            revealed.payload.columns.length > 0
+          ) {
+            return {
+              reels: revealed.payload.columns.length,
+              rows: revealed.payload.columns[0]?.length ?? 0,
+            };
+          }
+          return undefined;
+        })();
+      if (
+        roundGrid &&
+        (roundGrid.reels !== targetGrid.reels ||
+          roundGrid.rows !== targetGrid.rows)
+      ) {
+        problem(
+          name,
+          `The recorded round has ${roundGrid.reels} by ${roundGrid.rows}, and the math has ${targetGrid.reels} by ${targetGrid.rows}.`,
+        );
+      }
     }
     rounds.set(file.slice(0, -5), round);
   }

@@ -25,13 +25,38 @@ import { answersByKind } from "./answers-by-kind.ts";
 import { jumpWarnings } from "./jump-warnings.ts";
 import { symbolProblems } from "./symbol-problems.ts";
 
+interface CheckedGrid {
+  readonly columns: number;
+  readonly rows: number;
+}
+
+interface CheckedLook {
+  readonly landscape: { readonly grid: CheckedGrid };
+  readonly portrait?: { readonly grid: CheckedGrid };
+}
+
 /** A scene as the check needs it. What a scene reader gives can be passed in as it is. */
 export interface CheckedScene extends SceneTree {
-  readonly grid: { readonly columns: number; readonly rows: number };
+  readonly grid: CheckedGrid;
+  readonly portrait?: { readonly grid: CheckedGrid };
   readonly symbols: { has(id: string): boolean } | readonly string[];
-  readonly looks?: { has(id: string): boolean } | readonly string[];
+  readonly looks?:
+    | ReadonlyMap<string, CheckedLook>
+    | { has(id: string): boolean }
+    | readonly string[];
   readonly clips?: readonly ClipFact[];
   readonly warnings?: readonly { readonly message: string }[];
+}
+
+function isLookMap(
+  looks: CheckedScene["looks"],
+): looks is ReadonlyMap<string, CheckedLook> {
+  return (
+    looks !== undefined &&
+    !Array.isArray(looks) &&
+    "entries" in looks &&
+    typeof looks.entries === "function"
+  );
 }
 
 /** What one side of a game is checked with. Nothing here runs. */
@@ -323,12 +348,38 @@ function gridProblems(
   scenes: Readonly<Record<string, CheckedScene>>,
 ): Problem[] {
   return Object.keys(game.scenes).flatMap((id): Problem[] => {
-    const grid = own(scenes, id)?.grid;
-    if (grid?.columns === reels && grid.rows === rows) return [];
-    const message = grid
-      ? `The scene has ${grid.columns} reels of ${grid.rows}, and the math has ${reels} of ${rows}.`
-      : `Nobody gave the scene "${id}", so its grid is not known.`;
-    return [{ rule: sameGrid, at: `scenes/${id}`, message }];
+    const scene = own(scenes, id);
+    if (!scene) {
+      return [
+        {
+          rule: sameGrid,
+          at: `scenes/${id}`,
+          message: `Nobody gave the scene "${id}", so its grid is not known.`,
+        },
+      ];
+    }
+    const found: Problem[] = [];
+    const checkLayout = (
+      layoutName: string | undefined,
+      grid: { readonly columns: number; readonly rows: number },
+    ) => {
+      if (grid.columns === reels && grid.rows === rows) return;
+      const message = layoutName
+        ? `The scene's ${layoutName} layout has ${grid.columns} reels of ${grid.rows} (${grid.columns} by ${grid.rows}), and the math has ${reels} of ${rows} (${reels} by ${rows}).`
+        : `The scene has ${grid.columns} reels of ${grid.rows}, and the math has ${reels} of ${rows}.`;
+      found.push({ rule: sameGrid, at: `scenes/${id}`, message });
+    };
+    checkLayout(undefined, scene.grid);
+    if (scene.portrait) checkLayout("portrait", scene.portrait.grid);
+    if (isLookMap(scene.looks)) {
+      for (const [lookId, look] of scene.looks.entries()) {
+        checkLayout(`look "${lookId}" landscape`, look.landscape.grid);
+        if (look.portrait) {
+          checkLayout(`look "${lookId}" portrait`, look.portrait.grid);
+        }
+      }
+    }
+    return found;
   });
 }
 

@@ -317,6 +317,7 @@ export async function openPageGame(
           data: await mod.loadStandaloneData(
             new URL(standaloneHref, page.baseURI).href,
             signal,
+            files.facts.grid,
           ),
         }))
       : undefined;
@@ -363,6 +364,7 @@ export async function openPageGame(
       const { mod, data } = standaloneResult.value;
       standaloneResponder = mod.createStandaloneResponder({
         data,
+        expectedGrid: files.facts.grid,
         storage: () => guardedTabStorage,
         checkRoundName: () => requestedCheckRound,
         takeChosenRound: () => {

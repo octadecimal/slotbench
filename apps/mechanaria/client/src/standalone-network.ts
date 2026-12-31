@@ -49,17 +49,23 @@ function makeSessionId(): string {
 export async function loadStandaloneData(
   url: string,
   signal?: AbortSignal,
+  expectedGrid?: { readonly reels: number; readonly rows: number },
 ): Promise<StandaloneData> {
   const response = await fetch(url, signal ? { signal } : undefined);
   if (!response.ok) {
     throw new Error(`standalone.json: The server says ${response.status}.`);
   }
   const raw: unknown = await response.json();
-  return mustPass("The standalone game data", checkStandaloneData(raw));
+  return mustPass(
+    "The standalone game data",
+    checkStandaloneData(raw, expectedGrid),
+  );
 }
 
 export interface StandaloneResponderOptions {
   readonly data: StandaloneData;
+  /** Optional expected math grid dimensions checked before answering any spin. */
+  readonly expectedGrid?: { readonly reels: number; readonly rows: number };
   /** Tab storage (`sessionStorage` in browser). Checked strictly on every read. */
   readonly storage: () => TabStorage;
   readonly checkRoundName?: () => string | undefined;
@@ -93,17 +99,24 @@ function jsonResponse(body: unknown, status = 200): Response {
  */
 export function createStandaloneResponder({
   data,
+  expectedGrid,
   storage,
   checkRoundName,
   takeChosenRound,
   randomBytes,
 }: StandaloneResponderOptions): StandaloneResponder {
-  const sampler = createWeightedSampler(data.weights);
-  const storageKey = `mechanaria:standalone:${data.mathIdentity}`;
-  const allowedBets = new Set(data.rules.betLevels);
+  const checkedData = mustPass(
+    "The standalone game data",
+    checkStandaloneData(data, expectedGrid),
+  );
+  const sampler = createWeightedSampler(checkedData.weights);
+  const storageKey = `mechanaria:standalone:${checkedData.mathIdentity}`;
+  const allowedBets = new Set(checkedData.rules.betLevels);
   const validRounds = new Set<string>([
-    ...data.rounds.map((r) => JSON.stringify(r)),
-    ...Object.values(data.recordedRounds ?? {}).map((r) => JSON.stringify(r)),
+    ...checkedData.rounds.map((r) => JSON.stringify(r)),
+    ...Object.values(checkedData.recordedRounds ?? {}).map((r) =>
+      JSON.stringify(r),
+    ),
   ]);
   let storageWarned = false;
   const warnStorageOnce = (error: unknown) => {

@@ -1,8 +1,9 @@
 import { z } from "zod";
-import { check, type Checked } from "../contract/index.ts";
+import { check, type Checked, type Problem } from "../contract/index.ts";
 import { moneySchema } from "./amounts.ts";
 import { checkPlanSchema, sessionSchema } from "./messages.ts";
-import { recordedRoundSchema } from "./round.ts";
+import { recordedRoundSchema, type RecordedRound } from "./round.ts";
+import { roundProblems } from "./round-rules.ts";
 
 const positiveWholeNumber = z.string().regex(/^[1-9][0-9]*$/);
 
@@ -24,10 +25,31 @@ export const standaloneDataSchema = z
 
 export type StandaloneData = z.infer<typeof standaloneDataSchema>;
 
-/** Validates standalone game data at the browser boundary. */
-export function checkStandaloneData(json: unknown): Checked<StandaloneData> {
+function roundGridSize(
+  round: RecordedRound,
+): { readonly reels: number; readonly rows: number } | undefined {
+  if (round.dimensions) return round.dimensions;
+  for (const event of round.events) {
+    if (
+      event.payload.kind === "grid-revealed" &&
+      event.payload.columns.length > 0
+    ) {
+      return {
+        reels: event.payload.columns.length,
+        rows: event.payload.columns[0]?.length ?? 0,
+      };
+    }
+  }
+  return undefined;
+}
+
+/** Validates standalone game data at the browser boundary, including round rules on every round. */
+export function checkStandaloneData(
+  json: unknown,
+  expectedGrid?: { readonly reels: number; readonly rows: number },
+): Checked<StandaloneData> {
   return check(standaloneDataSchema, json, (data) => {
-    const problems = [];
+    const problems: Problem[] = [];
     if (data.weights.length !== data.rounds.length) {
       problems.push({
         rule: "schema" as const,
@@ -48,6 +70,45 @@ export function checkStandaloneData(json: unknown): Checked<StandaloneData> {
           });
         }
       }
+    }
+    let referenceGrid = expectedGrid;
+    const referenceLabel = expectedGrid ? "the math" : "round 0 of the package";
+    const checkRoundEntry = (
+      prefix: string,
+      label: string,
+      round: RecordedRound,
+    ) => {
+      for (const p of roundProblems(round)) {
+        problems.push({
+          rule: p.rule,
+          at: `${prefix}/${p.at}`,
+          message: p.message,
+        });
+      }
+      const size = roundGridSize(round);
+      if (!size) return;
+      if (!referenceGrid) {
+        referenceGrid = size;
+      } else if (
+        size.reels !== referenceGrid.reels ||
+        size.rows !== referenceGrid.rows
+      ) {
+        problems.push({
+          rule: 24,
+          at: prefix,
+          message: `${label} has ${size.reels} by ${size.rows}, and ${referenceLabel} has ${referenceGrid.reels} by ${referenceGrid.rows}.`,
+        });
+      }
+    };
+    for (const [index, round] of data.rounds.entries()) {
+      checkRoundEntry(`rounds/${index}`, `Package round ${index}`, round);
+    }
+    for (const [name, round] of Object.entries(data.recordedRounds ?? {})) {
+      checkRoundEntry(
+        `recordedRounds/${name}`,
+        `Recorded round "${name}"`,
+        round,
+      );
     }
     return problems;
   });

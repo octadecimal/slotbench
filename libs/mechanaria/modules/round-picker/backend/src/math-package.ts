@@ -76,13 +76,30 @@ export function acceptArchive(
       const [first] = checked.problems;
       throw refuse(`Its round ${index}, at ${first?.at}: ${first?.message}`);
     }
+    const roundGrid =
+      checked.value.dimensions ??
+      (() => {
+        const revealed = checked.value.events.find(
+          (e) => e.payload.kind === "grid-revealed",
+        );
+        if (
+          revealed?.payload.kind === "grid-revealed" &&
+          revealed.payload.columns.length > 0
+        ) {
+          return {
+            reels: revealed.payload.columns.length,
+            rows: revealed.payload.columns[0]?.length ?? 0,
+          };
+        }
+        return undefined;
+      })();
     if (
-      checked.value.dimensions &&
-      (checked.value.dimensions.reels !== dimensions.reels ||
-        checked.value.dimensions.rows !== dimensions.rows)
+      roundGrid &&
+      (roundGrid.reels !== dimensions.reels ||
+        roundGrid.rows !== dimensions.rows)
     ) {
       throw refuse(
-        `Its round ${index} has dimensions ${checked.value.dimensions.reels} by ${checked.value.dimensions.rows}, which differ from the math's ${dimensions.reels} by ${dimensions.rows}.`,
+        `Its round ${index} has dimensions ${roundGrid.reels} by ${roundGrid.rows}, which differ from the math's ${dimensions.reels} by ${dimensions.rows}.`,
       );
     }
     return checked.value;

@@ -494,4 +494,35 @@ describe("standalone responder", () => {
       warn.mockRestore();
     }
   });
+
+  it("refuses invalid package rounds and recorded rounds on open before answering any spin or saving balance", () => {
+    const brokenPackageRound = structuredClone(bigWinRound);
+    brokenPackageRound.total = "99999999"; // breaks rule 20
+    const mem1 = makeMemory();
+    expect(() =>
+      createStandaloneResponder({
+        data: { ...baseData, rounds: [brokenPackageRound] },
+        storage: mem1.storage,
+      }),
+    ).toThrow(/rounds\/0\/total|events pay/i);
+    expect(mem1.store.size).toBe(0);
+
+    const brokenRecordedRound = structuredClone(bigWinRound);
+    brokenRecordedRound.events = brokenRecordedRound.events.map((e) =>
+      e.payload.kind === "award-applied"
+        ? { ...e, delta: "0", runningTotal: "0" }
+        : e,
+    );
+    const mem2 = makeMemory();
+    expect(() =>
+      createStandaloneResponder({
+        data: {
+          ...baseData,
+          recordedRounds: { bad: brokenRecordedRound },
+        },
+        storage: mem2.storage,
+      }),
+    ).toThrow(/recordedRounds\/bad/i);
+    expect(mem2.store.size).toBe(0);
+  });
 });

@@ -441,4 +441,22 @@ describe("symbol pictures in rule 54", () => {
       ],
     ]);
   });
+
+  it("refuses a scene whose portrait layout grid differs from the math", () => {
+    const { errors } = gameCheck({
+      game: demo,
+      side: "frontend",
+      world,
+      math,
+      scenes: {
+        "pocket-table": {
+          ...pocket,
+          portrait: { grid: { columns: 5, rows: 2 } },
+        },
+      },
+    });
+    expect(errors.map(({ rule, message }) => [rule, message])).toEqual([
+      [53, expect.stringMatching(/portrait.*5 by 2.*5 by 3/i)],
+    ]);
+  });
 });
