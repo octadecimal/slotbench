@@ -133,7 +133,14 @@ const checksum = await motionChecksum(readMotion(made));
 const after = nameOf(checksum);
 await rm(join(folder, before));
 await writeFile(join(folder, after), `${JSON.stringify(made, null, 2)}\n`);
-await writeFile(sceneFile, sceneText.replace(scene.animation.motion, checksum));
+// The scene also records the picture that each rig was fitted to.
+let text = sceneText.replace(scene.animation.motion, checksum);
+for (const id of ours) {
+  if (text.includes(`"variant": "${id}-1"`)) continue;
+  const fitted = { target: { kind: "element", id }, variant: `${id}-1` };
+  text = text.replace('"fitted": [', `"fitted": [${JSON.stringify(fitted)},`);
+}
+await writeFile(sceneFile, text);
 const listFile = join(folder, "made.json");
 const list = await readFile(listFile, "utf8");
 await writeFile(listFile, list.replace(before, after));

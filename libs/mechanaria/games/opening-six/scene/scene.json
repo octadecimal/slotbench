@@ -2109,6 +2109,14 @@
     "pictures": ["piece-gardener-cheer-1"],
     "fitted": [
       {
+        "target": { "kind": "element", "id": "tall-water" },
+        "variant": "tall-water-1"
+      },
+      {
+        "target": { "kind": "element", "id": "tall-top" },
+        "variant": "tall-top-1"
+      },
+      {
         "target": { "kind": "element", "id": "piece-gardener" },
         "variant": "piece-gardener-1"
       },

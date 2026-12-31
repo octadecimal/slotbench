@@ -2160,6 +2160,8 @@ describe("celebration check across all games", async () => {
   it("opening-six celebrates nothing it has not won, also in a loss with an opening", async () => {
     const folder = await readGameFolder(join(gamesRoot, "opening-six"));
     expect([...folder.rounds.keys()]).toContain("loss-open");
+    // With a warning, the scene would be drawn without its movements.
+    expect(folder.warnings).toEqual([]);
     expect(await checkCelebration(folder)).toEqual([]);
   });
 
