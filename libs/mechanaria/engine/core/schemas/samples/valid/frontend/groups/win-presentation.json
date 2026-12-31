@@ -114,14 +114,80 @@
           ]
         },
         {
-          "block": "call",
-          "target": "counter",
-          "trigger": "countTo",
-          "with": {
-            "amount": {
-              "from": "target"
+          "block": "if",
+          "condition": {
+            "left": {
+              "from": "settled.celebrates"
+            },
+            "is": "equal",
+            "right": {
+              "value": true
             }
-          }
+          },
+          "then": [
+            {
+              "block": "call",
+              "target": "counter",
+              "trigger": "countTo",
+              "with": {
+                "amount": {
+                  "from": "target"
+                }
+              }
+            }
+          ],
+          "else": [
+            {
+              "block": "if",
+              "condition": {
+                "left": {
+                  "from": "settled.aboveBet"
+                },
+                "is": "equal",
+                "right": {
+                  "value": false
+                }
+              },
+              "then": [
+                {
+                  "block": "call",
+                  "target": "counter",
+                  "trigger": "countTo",
+                  "with": {
+                    "amount": {
+                      "from": "target"
+                    }
+                  }
+                }
+              ],
+              "else": [
+                {
+                  "block": "if",
+                  "condition": {
+                    "left": {
+                      "from": "target"
+                    },
+                    "is": "below",
+                    "right": {
+                      "from": "settled.win"
+                    }
+                  },
+                  "then": [
+                    {
+                      "block": "call",
+                      "target": "counter",
+                      "trigger": "countTo",
+                      "with": {
+                        "amount": {
+                          "from": "target"
+                        }
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
         }
       ]
     },

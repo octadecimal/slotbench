@@ -2409,11 +2409,6 @@ async function writeGame(
                     {
                       block: "call",
                       target: "winPresentation.counter",
-                      trigger: "reset",
-                    },
-                    {
-                      block: "call",
-                      target: "winPresentation.counter",
                       trigger: "countTo",
                       with: { amount: { from: "settled.win" } },
                     },

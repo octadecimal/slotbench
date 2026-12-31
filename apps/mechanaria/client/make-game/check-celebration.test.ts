@@ -2375,12 +2375,157 @@ describe("celebration check across all games", async () => {
       network.stop();
     }
 
-    // checkCelebration catches figure jump, logo, or particles firing before the total exceeds the bet.
+    // Verify skip, jump, reload, and mid-count rotation on two-wins (0.50 -> 5.50) keep monotonic amounts and exact totals.
+    const twoWinsRound = folder.rounds.get("two-wins")!;
+    {
+      const scenes = scenesOf({ scene: folder.scene });
+      const openTwoWins = () => {
+        const ctx = openHeadlessGame({
+          game: folder.game,
+          scenes,
+          libraries: registry,
+          reelsCellsByScene: new Map([["pocket-table", "reel-cells"]]),
+          post: (path, msg) => {
+            if (path === "/api/session") {
+              return Promise.resolve({
+                sessionId: "c".repeat(32),
+                balance: "100000",
+                currency: "EUR",
+                language: "en",
+                rules: {
+                  betLevels: ["100", "200", "500", "1000"],
+                  minimumSpinMs: 0,
+                  autoplay: false,
+                  turbo: false,
+                },
+              });
+            }
+            if (path === "/api/spin") {
+              const req = msg as { requestId: string; bet: string };
+              return Promise.resolve({
+                outcome: "settled",
+                requestId: req.requestId,
+                bet: req.bet,
+                balance: "100450",
+                round: twoWinsRound,
+              });
+            }
+            return Promise.reject(new Error(`Unexpected ${path}`));
+          },
+        });
+        const winText = () => {
+          const att =
+            ctx.stage.snapshot().scenes["pocket-table"]?.elements["win-value"]
+              ?.attached ?? [];
+          const found = att.find((a) => "text" in a);
+          return found && "text" in found ? found.text : "";
+        };
+        return { ...ctx, winText };
+      };
+
+      // 1. Live play with mid-celebration rotation: never drops, rises smoothly from €0.50 to €5.50.
+      const live = openTwoWins();
+      live.network.start(live.engine);
+      await live.until(() => live.read("lifecycle") === "idle");
+      live.input.press({ scene: "pocket-table", element: "spin-button" });
+      await live.until(() => live.read("lifecycle") === "presenting");
+      let maxSeen = 0n;
+      let rotated = false;
+      const roundCompletedIdx = twoWinsRound.events.length - 1;
+      for (let i = 0; i < 1500; i += 1) {
+        await settleMicrotasks(12);
+        const cur = Number(live.read("round.cursor"));
+        if (!rotated && cur >= roundCompletedIdx) {
+          live.stage.turn(true);
+          rotated = true;
+        }
+        const t = live.winText();
+        const digits = t.replace(/[^0-9]/g, "");
+        const val = digits ? BigInt(digits) : 0n;
+        expect(val).toBeGreaterThanOrEqual(maxSeen);
+        if (val > maxSeen) maxSeen = val;
+        if (live.read("lifecycle") === "idle") break;
+        live.clock.advance(16);
+      }
+      expect(rotated).toBe(true);
+      expect(live.winText()).toBe("€5.50");
+      expect(live.read("shown.win")).toBe("550");
+
+      // 2. Jump to right after the 2nd award (before round-completed): holds €0.50, then walkOn counts to €5.50 without dropping.
+      const secondAwardIdx = twoWinsRound.events
+        .map((e, idx) => (e.payload.kind === "award-applied" ? idx : -1))
+        .filter((idx) => idx >= 0)
+        .at(-1)!;
+      live.engine.jumpTo(secondAwardIdx + 1);
+      await settleMicrotasks(12);
+      expect(live.winText()).toBe("€0.50");
+      live.engine.walkOn();
+      let jumpMax = 50n;
+      for (let i = 0; i < 1000; i += 1) {
+        await settleMicrotasks(12);
+        const digits = live.winText().replace(/[^0-9]/g, "");
+        const val = digits ? BigInt(digits) : 0n;
+        expect(val).toBeGreaterThanOrEqual(jumpMax);
+        if (val > jumpMax) jumpMax = val;
+        if (live.read("lifecycle") === "idle") break;
+        live.clock.advance(16);
+      }
+      expect(live.winText()).toBe("€5.50");
+
+      // 3. Skip mid-cascade and reload (resumeAt) both settle at €5.50.
+      live.engine.jumpTo(secondAwardIdx);
+      live.engine.walkOn();
+      await settleMicrotasks(12);
+      live.engine.skip();
+      await settleMicrotasks(12);
+      expect(live.winText()).toBe("€5.50");
+      expect(live.read("shown.win")).toBe("550");
+
+      live.engine.resumeAt({
+        outcome: "settled",
+        requestId: "reload-two-wins",
+        bet: "100",
+        balance: "100450",
+        round: twoWinsRound,
+      });
+      await settleMicrotasks(12);
+      expect(live.winText()).toBe("€5.50");
+      expect(live.read("shown.win")).toBe("550");
+      expect(live.failures).toEqual([]);
+      live.engine.stop();
+      live.network.stop();
+    }
+
     const twoWinsOnly = {
       ...folder,
-      rounds: new Map([["two-wins", folder.rounds.get("two-wins")!]]),
-      math: { rounds: [folder.rounds.get("two-wins")!] },
+      rounds: new Map([["two-wins", twoWinsRound]]),
+      math: { rounds: [twoWinsRound] },
     };
+
+    // checkCelebration refuses any game whose displayed win amount drops within a round.
+    const droppingProblems = await checkCelebration(
+      withGame(twoWinsOnly, (g) => {
+        const fe = g["frontend"] as {
+          orchestrations: Record<
+            string,
+            { do: { then?: { then?: unknown[] }[] }[] }
+          >;
+        };
+        const celebrate = fe.orchestrations["celebrateCount"]!;
+        const inner = celebrate.do[0]!.then![0]!.then!;
+        inner.unshift({
+          block: "call",
+          target: "winPresentation.counter",
+          trigger: "reset",
+        });
+      }),
+    );
+    expect(
+      droppingProblems.some((p) => p.includes("shown win amount dropped")),
+      `expected checkCelebration to flag dropping win amount, got: ${droppingProblems.join("; ")}`,
+    ).toBe(true);
+
+    // checkCelebration catches figure jump, logo, or particles firing before the total exceeds the bet.
     for (const [orchName, expectedClip] of [
       ["figureOnWin", "win-medium"],
       ["logoOnWin", "logo-win"],

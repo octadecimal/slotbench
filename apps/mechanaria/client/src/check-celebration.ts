@@ -1446,6 +1446,162 @@ function compareCase(
   return [...issues];
 }
 
+function winningStepCount(round: RecordedRound): number {
+  let count = 0;
+  for (const event of round.events) {
+    if (
+      event.payload.kind === "win-rules-evaluated" &&
+      event.payload.candidates.some((c) => c.disposition === "accepted")
+    ) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+function parseDisplayedMinor(text: string): bigint | undefined {
+  if (text === "") return 0n;
+  const digits = text.replace(/[^0-9]/g, "");
+  return digits.length > 0 ? BigInt(digits) : undefined;
+}
+
+async function checkMonotonicAmounts(
+  game: Game,
+  scenes: Readonly<Record<string, Scene>>,
+  parts: ResolvedParts,
+  libraries: readonly Library[],
+  sources: readonly { readonly label: string; readonly round: RecordedRound }[],
+): Promise<string[]> {
+  if (sources.length === 0 || parts.winReadoutElements.size === 0) return [];
+  const problems: string[] = [];
+  const betLevels = betLevelsOf(game);
+  const defaultBet = betLevels[0] ?? "100";
+  const hasPortrait = Object.values(scenes).some(
+    (scene) => scene.portrait !== undefined,
+  );
+  const layouts: readonly ("landscape" | "portrait")[] = hasPortrait
+    ? ["landscape", "portrait"]
+    : ["landscape"];
+
+  for (const layout of layouts) {
+    let nextRound: RecordedRound | undefined;
+    const session = {
+      sessionId: "a".repeat(32),
+      balance: "100000",
+      currency: "EUR",
+      language: "en",
+      rules: { betLevels, minimumSpinMs: 0, autoplay: false, turbo: false },
+    };
+    const fmt = { currency: session.currency, language: session.language };
+    let runningBalance = BigInt(session.balance);
+    const { engine, network, input, stage, clock, read } = openHeadlessGame({
+      game,
+      scenes,
+      libraries,
+      reelsCellsByScene: parts.reelsCellsByScene,
+      post: (path, message) => {
+        if (path === "/api/session") {
+          return Promise.resolve({
+            ...session,
+            balance: String(runningBalance),
+          });
+        }
+        if (path === "/api/spin") {
+          const req = message as { requestId: string; bet: string };
+          const r = nextRound!;
+          const win = toMinorUnits(r.total, req.bet, r.wager) ?? "0";
+          runningBalance = runningBalance - BigInt(req.bet) + BigInt(win);
+          return Promise.resolve({
+            outcome: "settled",
+            requestId: req.requestId,
+            bet: req.bet,
+            balance: String(runningBalance),
+            round: r,
+          });
+        }
+        return Promise.reject(new Error(`Unexpected ${path}`));
+      },
+    });
+
+    if (layout === "portrait") stage.turn(true);
+    network.start(engine);
+    for (let i = 0; i < 100; i += 1) {
+      await settleMicrotasks(12);
+      if (read("lifecycle") === "idle") break;
+      clock.advance(16);
+    }
+
+    const readWinText = (): string => {
+      const snap = stage.snapshot();
+      for (const key of parts.winReadoutElements) {
+        const el = elementAt(snap, key);
+        const textAtt = el?.attached.find((a) => "text" in a);
+        if (textAtt && "text" in textAtt) return textAtt.text;
+      }
+      return "";
+    };
+
+    for (const { label, round } of sources) {
+      // Snap cleanly to idle with 0 win between rounds so no prior round's soft fade overlaps.
+      engine.start({
+        balance: String(runningBalance),
+        currency: session.currency,
+        language: session.language,
+        rules: session.rules,
+      });
+      await settleMicrotasks(8);
+
+      nextRound = round;
+      const expectedMinor = BigInt(
+        toMinorUnits(round.total, defaultBet, round.wager) ?? "0",
+      );
+      const expectedFormatted =
+        expectedMinor === 0n ? "" : formatMoney(String(expectedMinor), fmt);
+      const spinStart = clock.system.now();
+      input.press(parts.spinButton);
+      for (let i = 0; i < 100; i += 1) {
+        await settleMicrotasks(12);
+        if (read("lifecycle") === "presenting") break;
+        clock.advance(16);
+      }
+
+      let maxSeen = 0n;
+      let maxSeenText = "";
+      let dropped = false;
+      for (let i = 0; i < 2000; i += 1) {
+        await settleMicrotasks(12);
+        const text = readWinText();
+        const parsed = parseDisplayedMinor(text);
+        if (parsed !== undefined) {
+          if (parsed < maxSeen && !dropped) {
+            dropped = true;
+            problems.push(
+              `${label} (${layout}): shown win amount dropped from ${maxSeenText || "(empty)"} to ${text || "(empty)"} at ${clock.system.now() - spinStart} ms.`,
+            );
+          } else if (parsed > maxSeen) {
+            maxSeen = parsed;
+            maxSeenText = text;
+          }
+        }
+        if (read("lifecycle") === "idle") break;
+        clock.advance(16);
+      }
+      await settleMicrotasks(12);
+      const finalText = readWinText();
+      if (finalText !== expectedFormatted) {
+        problems.push(
+          `${label} (${layout}): round ended showing ${finalText || "(empty)"}, expected ${expectedFormatted || "(empty)"}.`,
+        );
+      }
+    }
+
+    engine.stop();
+    network.stop();
+  }
+
+  return problems;
+}
+
 export async function checkCelebration({
   game,
   scene,
@@ -1573,5 +1729,38 @@ export async function checkCelebration({
       ),
     );
   }
+
+  // Verify shown win amounts never decrease within a round and end at the round's total, in both layouts.
+  const seenMonotonic = new Set<string>();
+  const monotonicSources: {
+    readonly label: string;
+    readonly round: RecordedRound;
+  }[] = [];
+  for (const [name, round] of rounds.entries()) {
+    if (winningStepCount(round) === 0) continue;
+    const key = canonicalJson(round);
+    if (seenMonotonic.has(key)) continue;
+    seenMonotonic.add(key);
+    monotonicSources.push({ label: `monotonic ${name}`, round });
+  }
+  for (const [index, round] of (math?.rounds ?? []).entries()) {
+    if (winningStepCount(round) < 2) continue;
+    const key = canonicalJson(round);
+    if (seenMonotonic.has(key)) continue;
+    seenMonotonic.add(key);
+    monotonicSources.push({
+      label: `monotonic package round ${index}`,
+      round,
+    });
+  }
+  problems.push(
+    ...(await checkMonotonicAmounts(
+      game,
+      scenes,
+      parts,
+      libraries,
+      monotonicSources,
+    )),
+  );
   return problems;
 }

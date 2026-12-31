@@ -55,6 +55,9 @@ interface Round {
   readonly cap: bigint | null;
   readonly hasFalls: boolean;
   readonly celebrates: boolean;
+  readonly settledWin: string;
+  /** The running total before the final paying wave of a celebrating cascade round. */
+  readonly beforeLastWin: string;
   /** The settled balance. */
   readonly balance: bigint;
   /** The part of it that is there without the win. */
@@ -172,7 +175,15 @@ export function createEngine({
   /** Puts the cursor after an event, with what the player has seen by then. */
   const pass = (to: number) => {
     cursor = to;
-    const win = round?.events[to - 1]?.runningTotal ?? "0";
+    const rawWin = round?.events[to - 1]?.runningTotal ?? "0";
+    const win =
+      round &&
+      round.hasFalls &&
+      round.celebrates &&
+      to < round.events.length &&
+      rawWin === round.settledWin
+        ? round.beforeLastWin
+        : rawWin;
     write("shown.win", win);
     const { balance = 0n, rest = 0n } = round ?? {};
     const there = rest + BigInt(win);
@@ -343,6 +354,30 @@ export function createEngine({
     const hasFalls = events.some(
       (event) => event.payload.kind === "grid-transformed",
     );
+    let beforeLastWin = "0";
+    if (hasFalls && settled["settled.celebrates"]) {
+      let lastPaid = -1;
+      for (let i = events.length - 1; i >= 0; i -= 1) {
+        const event = events[i]!;
+        if (
+          event.payload.kind === "award-applied" &&
+          BigInt(event.delta) > 0n
+        ) {
+          lastPaid = i;
+          break;
+        }
+      }
+      if (lastPaid >= 0) {
+        let waveStart = lastPaid;
+        while (
+          waveStart > 0 &&
+          events[waveStart - 1]!.payload.kind === "award-applied"
+        ) {
+          waveStart -= 1;
+        }
+        beforeLastWin = events[waveStart - 1]?.runningTotal ?? "0";
+      }
+    }
     const cap =
       recorded.rules.cap === null
         ? null
@@ -353,6 +388,8 @@ export function createEngine({
       cap,
       hasFalls,
       celebrates: settled["settled.celebrates"],
+      settledWin: win,
+      beforeLastWin,
       balance: BigInt(balance),
       rest: rest < 0n ? 0n : rest,
       before: graph.fieldsSetByRound.map((field) => [field, read(field)]),
