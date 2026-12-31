@@ -47,7 +47,8 @@ Send the preview before dispatch. The owner has given a standing request to
 keep production at the current dev release, so a forward promotion to dev needs
 no further approval. A rollback or any other target needs the owner's current
 explicit request. A request for only a preview does not authorize deployment.
-Recheck releases immediately before dispatch. If changed, preview again.
+Recheck releases immediately before dispatch. If changed, preview again. For a
+rollback or any target other than dev, also ask for fresh approval.
 
 Check `gh api --paginate 'repos/octadecimal/slotbench/actions/workflows/promote.yml/runs?per_page=100' --jq '.workflow_runs[] | select(.status != "completed") | .id'`.
 Stop if any run is unfinished or the check fails. Record UTC time and recent
