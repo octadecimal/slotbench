@@ -133,18 +133,20 @@ async function startStack(gameFolder: string, dataDir: string) {
 
 async function fetchCheckPlan(baseUrl: string): Promise<CheckPlan> {
   const res = await fetch(new URL("./api/check/plan", baseUrl));
-  if (!res.ok) {
-    throw new Error(
-      `GET /api/check/plan returned HTTP ${res.status} (start server with --check).`,
-    );
+  if (res.ok) {
+    const checked = checkGameFingerprint(await res.json());
+    if (checked.ok && checked.value.check) return checked.value.check;
   }
-  const checked = checkGameFingerprint(await res.json());
-  if (!checked.ok || !checked.value.check) {
-    throw new Error(
-      "The answering server did not advertise recorded check rounds on GET /api/check/plan (start server with --check).",
-    );
+  const standaloneRes = await fetch(new URL("./game/standalone.json", baseUrl));
+  if (standaloneRes.ok) {
+    const standalone = (await standaloneRes.json()) as {
+      readonly checkPlan?: CheckPlan;
+    };
+    if (standalone.checkPlan) return standalone.checkPlan;
   }
-  return checked.value.check;
+  throw new Error(
+    `GET /api/check/plan returned HTTP ${res.status} (start server with --check, or pass a standalone page).`,
+  );
 }
 
 function withParam(url: string, param: string): string {
