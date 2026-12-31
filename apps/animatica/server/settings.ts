@@ -16,6 +16,44 @@ export function configuredGameFolder(): string {
   );
 }
 
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
+
+/**
+ * The image host origin read from ANIMATICA_PICTURE_MAKER.
+ * Must be a bare loopback http(s) origin with no credentials, path, query, or hash.
+ * Returns undefined when unset; throws a plain sentence for any non-loopback or invalid value.
+ */
+export function configuredPictureMaker(
+  raw: string | undefined = process.env["ANIMATICA_PICTURE_MAKER"],
+): string | undefined {
+  if (raw === undefined) return undefined;
+  const trimmed = raw.trim();
+  if (trimmed === "") return undefined;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error(
+      `ANIMATICA_PICTURE_MAKER is "${trimmed}". Give a local loopback address such as http://127.0.0.1:8188.`,
+    );
+  }
+  const barePath = parsed.pathname === "" || parsed.pathname === "/";
+  if (
+    (parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
+    !LOOPBACK_HOSTS.has(parsed.hostname.toLowerCase()) ||
+    parsed.username !== "" ||
+    parsed.password !== "" ||
+    !barePath ||
+    parsed.search !== "" ||
+    parsed.hash !== ""
+  ) {
+    throw new Error(
+      `ANIMATICA_PICTURE_MAKER is "${trimmed}". Only a local loopback address (127.0.0.1, localhost, or [::1]) with no path is allowed.`,
+    );
+  }
+  return parsed.origin;
+}
+
 /** The port of a command, and the setting that moves it. */
 export interface CommandPort {
   readonly setting: string;

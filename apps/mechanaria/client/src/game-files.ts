@@ -1,5 +1,5 @@
 import { check, mustPass } from "mechanaria-engine-core/contract";
-import { checkGame, checkPage } from "mechanaria-engine-core/document";
+import { checkGame } from "mechanaria-engine-core/document";
 import { checkMathFacts } from "mechanaria-engine-core/math";
 import { assetManifestSchema } from "mechanaria-engine-core/systems/frontend/assets";
 import {
@@ -11,6 +11,8 @@ import type { GameFiles } from "./game-parts.ts";
 
 export interface PageGame extends GameFiles {
   readonly assetsAt: string;
+  /** Unvalidated raw `page.json` parsed lazily by `page-host.ts` when present. */
+  readonly rawPage?: unknown;
 }
 
 /** Reads the documents again at the browser boundary. */
@@ -21,11 +23,9 @@ export async function loadPageGame(
   const read = async <Value>(
     file: string,
     accept: (json: unknown) => Value,
-    optional = false,
-  ): Promise<Value | undefined> => {
+  ): Promise<Value> => {
     try {
       const response = await fetch(new URL(file, base));
-      if (optional && response.status === 404) return undefined;
       if (!response.ok) throw new Error(`The server says ${response.status}.`);
       return accept(await response.json());
     } catch (cause) {
@@ -35,21 +35,16 @@ export async function loadPageGame(
       );
     }
   };
-  const mustRead = async <Value>(
-    file: string,
-    accept: (json: unknown) => Value,
-  ): Promise<Value> => (await read(file, accept, false)) as Value;
-  const hasPage = page.querySelector('link[href="./game/page.json"]') !== null;
-  const [game, pageConfig, baseScene, facts, manifest] = await Promise.all([
-    mustRead("game.json", (json) => mustPass("The game", checkGame(json))),
-    hasPage
-      ? read("page.json", (json) => mustPass("The page", checkPage(json)), true)
-      : Promise.resolve(undefined),
-    mustRead("scene/scene.json", readScene),
-    mustRead("math/facts.json", (json) =>
+  const [game, rawPage, baseScene, facts, manifest] = await Promise.all([
+    read("game.json", (json) => mustPass("The game", checkGame(json))),
+    page.querySelector('link[href="./game/page.json"]')
+      ? read("page.json", (json) => json)
+      : undefined,
+    read("scene/scene.json", readScene),
+    read("math/facts.json", (json) =>
       mustPass("The math facts", checkMathFacts(json)),
     ),
-    mustRead("assets/manifest.json", (json) =>
+    read("assets/manifest.json", (json) =>
       mustPass("The asset manifest", check(assetManifestSchema, json)),
     ),
   ]);
@@ -68,7 +63,7 @@ export async function loadPageGame(
   });
   return {
     game,
-    ...(pageConfig !== undefined && { page: pageConfig }),
+    ...(rawPage !== undefined && { rawPage }),
     scene,
     facts,
     manifest,

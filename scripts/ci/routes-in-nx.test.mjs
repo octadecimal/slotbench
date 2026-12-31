@@ -256,7 +256,7 @@ const cases = {
     changes: { 'libs/shared/image-host/src/client.ts': edit },
     runs: ['animatica', ...scenaria, 'other_projects'],
     checks: {
-      animatica: 'animatica-parts-trial',
+      animatica: 'animatica,animatica-parts-trial',
       scenaria: 'scenaria,scenaria-libs',
       other_projects: 'shared-image-host,shared-pictures',
     },
@@ -477,7 +477,7 @@ const cases = {
   'a push of a Scenaria library': { event: 'push', changes: { 'libs/scenaria/scene/index.ts': edit }, version: 'uncounted', runs: scenaria, ships: true },
   'a push of the shared image-host library': {
     event: 'push', changes: { 'libs/shared/image-host/src/client.ts': edit }, version: 'uncounted',
-    runs: ['animatica', ...scenaria, 'other_projects'], checks: { animatica: 'animatica-parts-trial', scenaria: 'scenaria,scenaria-libs', other_projects: 'shared-image-host,shared-pictures' }, ships: true,
+    runs: ['animatica', ...scenaria, 'other_projects'], checks: { animatica: 'animatica,animatica-parts-trial', scenaria: 'scenaria,scenaria-libs', other_projects: 'shared-image-host,shared-pictures' }, ships: true,
   },
   "a push of the shared image-host library's documents": {
     event: 'push', changes: { 'libs/shared/image-host/README.md': edit }, version: 'uncounted', runs: [], ships: false,

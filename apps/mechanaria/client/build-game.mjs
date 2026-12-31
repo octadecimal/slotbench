@@ -86,7 +86,15 @@ async function mustOwnTarget(target) {
 }
 
 async function buildGame() {
-  const { MECHANARIA_GAME: game, MECHANARIA_OUT: output } = process.env;
+  const {
+    MECHANARIA_GAME: game,
+    MECHANARIA_OUT: output,
+    MECHANARIA_STANDALONE: standaloneEnv,
+  } = process.env;
+  const standalone =
+    process.argv.includes("--standalone") ||
+    standaloneEnv === "1" ||
+    standaloneEnv === "true";
   if (!game || !output)
     throw new Error("Set MECHANARIA_GAME and MECHANARIA_OUT for build-game.");
   const target = await destination(fromCaller(output));
@@ -112,7 +120,11 @@ async function buildGame() {
     const next = join(scratch, "next");
     const backup = join(scratch, "previous");
     await build({
-      ...(await clientConfig({ folder: fromCaller(game), output: next })),
+      ...(await clientConfig({
+        folder: fromCaller(game),
+        output: next,
+        standalone,
+      })),
       configFile: false,
       cacheDir: join(scratch, "vite"),
       logLevel: "warn",

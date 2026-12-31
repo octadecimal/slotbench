@@ -9,6 +9,8 @@ import {
   SceneDownloadSummary,
 } from "./download-summary.tsx";
 import { EffectPanel } from "./effect-panel.tsx";
+import { FramesPanel } from "./frames-panel.tsx";
+import { MakeFramesPanel } from "./make-frames-panel.tsx";
 import { MomentPanel } from "./moment-panel.tsx";
 import { MovementPanel } from "./movement-panel.tsx";
 import { SequencePanel } from "./sequence-panel.tsx";
@@ -55,6 +57,8 @@ export function DetailsPanel() {
     openEffectId,
     openEffect,
     openMovementId,
+    openFramesId,
+    makeFramesTarget,
     playing,
     playOrToggleClip,
     openSequence,
@@ -71,6 +75,21 @@ export function DetailsPanel() {
     downloadSectionRef,
   } = studio;
   const { sizes } = docState;
+
+  if (makeFramesTarget !== null) {
+    return <MakeFramesPanel target={makeFramesTarget} />;
+  }
+
+  const openFramesClip =
+    openFramesId !== null
+      ? docState.motion?.clips.find(
+          (c) => c.id === openFramesId && c.kind === "frames",
+        )
+      : undefined;
+
+  if (openFramesClip && openFramesClip.kind === "frames") {
+    return <FramesPanel clip={openFramesClip} />;
+  }
 
   const openEffectClip =
     openEffectId !== null

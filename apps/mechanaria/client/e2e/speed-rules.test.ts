@@ -862,6 +862,7 @@ async function captureAtRate(
     await expect(
       page.getByRole("button", { name: "Spin", exact: true }),
     ).toBeEnabled();
+    await expect(page.locator(".sl")).toHaveCount(0);
     await page.clock.pauseAt(1_700_000_060_000);
     await startRound(page);
 

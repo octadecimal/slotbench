@@ -30,10 +30,24 @@ import { drawLess, holdTime, startRound } from "./time.ts";
 const configFile = fileURLToPath(
   new URL("../vite.config.mjs", import.meta.url),
 );
+let workerViteCache: string;
 let temp: string;
 let serverPort: string;
 let server: ReturnType<typeof createServer>;
 const copy = (source?: string) => copyGame(temp, source);
+
+test.beforeAll(async ({ browserName }, info) => {
+  void browserName;
+  workerViteCache = await mkdtemp(
+    join(tmpdir(), `mechanaria-vite-w${info.workerIndex}-`),
+  );
+});
+
+test.afterAll(async () => {
+  if (workerViteCache) {
+    await rm(workerViteCache, { recursive: true, force: true });
+  }
+});
 
 test.beforeEach(async () => {
   serverPort = await freePort();
@@ -54,7 +68,7 @@ async function client(folder: string) {
   try {
     const dev = await vite({
       configFile,
-      cacheDir: join(temp, "vite"),
+      cacheDir: workerViteCache,
       server: { port: 0, watch: null, hmr: false },
     });
     await dev.listen(0);
@@ -365,271 +379,369 @@ test("the browser measurements catch broken frame, mask, spinning tile and resti
   }
 });
 
-for (const start of [
-  { width: 640, height: 360 },
-  { width: 1280, height: 720 },
-  { width: 390, height: 844 },
-  { width: 360, height: 640 },
-]) {
-  // Two tests, because a slow machine without a graphics card needs minutes for all rounds.
-  for (const part of [
-    "keeps the times of other rounds",
-    "plays its feature",
-  ] as const)
-    test(`Sample Six ${part} at ${start.width} × ${start.height}`, async ({
-      page,
-    }, info) => {
-      // Rounds with a picture at each step take longer where the browser draws in software.
-      test.setTimeout(240_000);
-      const folder = await copy("sample-six");
-      const dev = await client(folder);
-      const tall = { width: 390, height: 844 };
-      const wide = { width: 640, height: 360 };
-      const portrait = start.height > start.width;
-      try {
-        const address = dev.resolvedUrls?.local[0];
-        if (!address) throw new Error("The client did not start.");
-        await listenToSpeakers(page);
-        await page.setViewportSize(start);
-        await page.clock.install();
-        await server.start({
-          game: folder,
-          rounds:
-            part === "plays its feature"
-              ? "feature,small-win,feature,feature,feature"
-              : "loss,small-win",
-        });
-        await page.route(/\/src\/open-game\.ts(?:\?|$)/, async (route) => {
-          const response = await route.fetch();
-          const source = await response.text();
-          const listener = "input.running.listen(";
-          expect(source).toContain(listener);
-          await route.fulfill({
-            response,
-            body: source.replace(
-              listener,
-              "window.jumpInRound = (step) => engine.jumpTo(step); " + listener,
-            ),
+test.describe("Sample Six rounds", () => {
+  let sharedSampleSixRoot: string;
+  let sharedSampleSix: string;
+
+  test.beforeAll(async () => {
+    sharedSampleSixRoot = await mkdtemp(join(tmpdir(), "mechanaria-s6-"));
+    sharedSampleSix = await copyGame(sharedSampleSixRoot, "sample-six");
+  });
+
+  test.afterAll(async () => {
+    if (sharedSampleSixRoot) {
+      await rm(sharedSampleSixRoot, { recursive: true, force: true });
+    }
+  });
+
+  for (const start of [
+    { width: 640, height: 360 },
+    { width: 1280, height: 720 },
+    { width: 390, height: 844 },
+    { width: 360, height: 640 },
+  ]) {
+    // Split 1280 × 720 further because 4× more pixels in software WebGL otherwise approaches the CI timeout.
+    const parts =
+      start.width === 1280
+        ? ([
+            "keeps the time of a loss",
+            "keeps the time of a small win",
+            "plays its feature",
+            "skips, reloads, and jumps its feature",
+          ] as const)
+        : ([
+            "keeps the times of other rounds",
+            "plays its feature and controls",
+          ] as const);
+    for (const part of parts)
+      test(`Sample Six ${part} at ${start.width} × ${start.height}`, async ({
+        page,
+      }, info) => {
+        // Rounds with a picture at each step take longer where the browser draws in software.
+        test.setTimeout(240_000);
+        const folder = sharedSampleSix;
+        const dev = await client(folder);
+        const tall = { width: 390, height: 844 };
+        const wide = { width: 640, height: 360 };
+        const portrait = start.height > start.width;
+        const needsJump =
+          part === "plays its feature and controls" ||
+          part === "skips, reloads, and jumps its feature";
+        try {
+          const address = dev.resolvedUrls?.local[0];
+          if (!address) throw new Error("The client did not start.");
+          await listenToSpeakers(page);
+          await page.setViewportSize(start);
+          await page.clock.install();
+          await server.start({
+            game: folder,
+            rounds:
+              part === "plays its feature and controls"
+                ? "feature,small-win,feature,feature,feature"
+                : part === "plays its feature"
+                  ? "feature,small-win"
+                  : part === "skips, reloads, and jumps its feature"
+                    ? "feature,feature,feature"
+                    : part === "keeps the time of a loss"
+                      ? "loss"
+                      : part === "keeps the time of a small win"
+                        ? "small-win"
+                        : "loss,small-win",
           });
-        });
-        const ready = session(page);
-        await page.goto(address);
-        await ready;
-        const spin = page.getByRole("button", { name: "Spin", exact: true });
-        const up = page.getByRole("button", { name: "Raise the bet" });
-        await expect(up).toBeEnabled();
-        await holdTime(page);
-        const canvas = page.locator("canvas");
-        const picture = async (capture?: string) =>
-          canvas.screenshot(capture ? { path: info.outputPath(capture) } : {});
-        const hasPlate = async (capture?: string) => {
-          const {
-            data,
-            info: { channels },
-          } = await sharp(await picture(capture))
-            .raw()
-            .toBuffer({ resolveWithObject: true });
-          let pixels = 0;
-          for (let i = 0; i < data.length; i += channels) {
-            if (data[i] === 42 && data[i + 1] === 25 && data[i + 2] === 62)
-              pixels++;
+          if (needsJump) {
+            await page.route(/\/src\/open-game\.ts(?:\?|$)/, async (route) => {
+              const response = await route.fetch();
+              const source = await response.text();
+              const listener = "input.running.listen(";
+              expect(source).toContain(listener);
+              await route.fulfill({
+                response,
+                body: source.replace(
+                  listener,
+                  "window.jumpInRound = (step) => engine.jumpTo(step); " +
+                    listener,
+                ),
+              });
+            });
           }
-          return pixels > 1_000;
-        };
-        const hasSecondBackground = async () => {
-          const {
-            data,
-            info: { channels },
-          } = await sharp(await picture())
-            .raw()
-            .toBuffer({ resolveWithObject: true });
-          let pixels = 0;
-          for (let i = 0; i < data.length; i += channels) {
-            const r = data[i]!;
-            const g = data[i + 1]!;
-            const b = data[i + 2]!;
-            const bare = r === 46 && g === 64 && b === 94;
-            // Under the 22% black sheet on this medium feature win, (46, 64, 94) becomes ~(36, 50, 73).
-            const sheeted =
-              Math.abs(r - 36) <= 2 &&
-              Math.abs(g - 50) <= 2 &&
-              Math.abs(b - 73) <= 2;
-            if (bare || sheeted) pixels++;
-          }
-          return pixels > 1_000;
-        };
-        const figure = async (shot: Buffer) => {
-          const { width, height } = start;
-          const landmark = portrait
-            ? {
-                x: 0.018,
-                y:
-                  (height - (width * 800) / 448) / 2 / height +
-                  (490 * width) / 448 / height,
-                width: 0.24,
-                height: (132 * width) / 448 / height,
+          const ready = session(page);
+          await page.goto(address);
+          await ready;
+          const spin = page.getByRole("button", { name: "Spin", exact: true });
+          const up = page.getByRole("button", { name: "Raise the bet" });
+          await expect(up).toBeEnabled();
+          await holdTime(page);
+          const canvas = page.locator("canvas");
+          const picture = async (capture?: string) =>
+            canvas.screenshot(
+              capture ? { path: info.outputPath(capture) } : {},
+            );
+          const inspectPicture = async (capture?: string) => {
+            const shot = await picture(capture);
+            const {
+              data,
+              info: { channels },
+            } = await sharp(shot).raw().toBuffer({ resolveWithObject: true });
+            let platePixels = 0;
+            let secondBgPixels = 0;
+            for (let i = 0; i < data.length; i += channels) {
+              const r = data[i]!;
+              const g = data[i + 1]!;
+              const b = data[i + 2]!;
+              if (r === 42 && g === 25 && b === 62) platePixels++;
+              const bare = r === 46 && g === 64 && b === 94;
+              // Under the 22% black sheet on this medium feature win, (46, 64, 94) becomes ~(36, 50, 73).
+              const sheeted =
+                Math.abs(r - 36) <= 2 &&
+                Math.abs(g - 50) <= 2 &&
+                Math.abs(b - 73) <= 2;
+              if (bare || sheeted) secondBgPixels++;
+            }
+            return {
+              shot,
+              hasPlate: platePixels > 1_000,
+              hasSecondBackground: secondBgPixels > 1_000,
+            };
+          };
+          const figure = async (shot: Buffer) => {
+            const { width, height } = start;
+            const landmark = portrait
+              ? {
+                  x: 0.018,
+                  y:
+                    (height - (width * 800) / 448) / 2 / height +
+                    (490 * width) / 448 / height,
+                  width: 0.24,
+                  height: (132 * width) / 448 / height,
+                }
+              : { x: 0.75, y: 0.36, width: 0.109, height: 0.3 };
+            return sharp(shot)
+              .extract({
+                left: Math.round(landmark.x * width),
+                top: Math.round(landmark.y * height),
+                width: Math.round(landmark.width * width),
+                height: Math.round(landmark.height * height),
+              })
+              .raw()
+              .toBuffer();
+          };
+          const finishAt = async (started: number) => {
+            for (let i = 0; i < 160; i++) {
+              if (await up.isEnabled())
+                return (await page.evaluate(() => Date.now())) - started;
+              await page.clock.runFor(50);
+            }
+            throw new Error("The round never reached idle.");
+          };
+          const finishRound = async () => {
+            for (let i = 0; i < 80; i++) {
+              if (await up.isEnabled()) return;
+              await page.clock.runFor(250);
+            }
+            throw new Error("The round never reached idle.");
+          };
+          const soundCount = async (sound: string) =>
+            (await soundsInOrder(page)).filter((id) => id === sound).length;
+          const advanceUntil = async (
+            sound: string,
+            count: number,
+            initialSkipMs = 0,
+          ) => {
+            if (initialSkipMs > 0) await page.clock.runFor(initialSkipMs);
+            for (let i = 0; i < 70 && (await soundCount(sound)) < count; i++)
+              await page.clock.runFor(100);
+            expect(await soundCount(sound), sound).toBe(count);
+          };
+          const runLossTiming = async () => {
+            const lossStarted = await page.evaluate(() => Date.now());
+            await startRound(page);
+            await page.clock.runFor(300);
+            await picture("spin.png");
+            // Loss finishes in [1100, 1200] ms; jump the calm mid-spin window before 50 ms stepping.
+            await page.clock.runFor(700);
+            const lossAt = await finishAt(lossStarted);
+            expect(lossAt).toBeGreaterThanOrEqual(1100);
+            expect(lossAt).toBeLessThanOrEqual(1200);
+            expect((await inspectPicture()).hasPlate).toBe(false);
+          };
+          const runSmallWinTiming = async (restingFigure: Buffer) => {
+            const lineStarted = await page.evaluate(() => Date.now());
+            await startRound(page);
+            await advanceUntil("line-win", 1, 900);
+            const onLine = await inspectPicture();
+            expect(onLine.hasPlate).toBe(false);
+            expect(onLine.hasSecondBackground).toBe(false);
+            await advanceUntil("count-up-tick", 1);
+            expect(
+              (await figure(await picture("line.png"))).equals(restingFigure),
+            ).toBe(false);
+            // Line win finishes in [2400, 2550] ms; jumping to 2300 ms still catches any early finish (< 2400 ms).
+            const lineElapsed =
+              (await page.evaluate(() => Date.now())) - lineStarted;
+            if (lineElapsed < 2300) {
+              await page.clock.runFor(2300 - lineElapsed);
+            }
+            const lineAt = await finishAt(lineStarted);
+            expect(lineAt).toBeGreaterThanOrEqual(2400);
+            expect(lineAt).toBeLessThanOrEqual(2550);
+            expect(await soundCount("620 ms")).toBe(0);
+            await page.clock.runFor(400);
+            const restoredFigure = await figure(await picture());
+            let diff = 0;
+            for (let i = 0; i < restingFigure.length; i += 4) {
+              if (
+                Math.abs(restoredFigure[i]! - restingFigure[i]!) > 12 ||
+                Math.abs(restoredFigure[i + 1]! - restingFigure[i + 1]!) > 12 ||
+                Math.abs(restoredFigure[i + 2]! - restingFigure[i + 2]!) > 12
+              ) {
+                diff += 1;
               }
-            : { x: 0.75, y: 0.36, width: 0.109, height: 0.3 };
-          return sharp(shot)
-            .extract({
-              left: Math.round(landmark.x * width),
-              top: Math.round(landmark.y * height),
-              width: Math.round(landmark.width * width),
-              height: Math.round(landmark.height * height),
-            })
-            .raw()
-            .toBuffer();
-        };
-        const finishAt = async (started: number) => {
-          for (let i = 0; i < 160; i++) {
-            if (await up.isEnabled())
-              return (await page.evaluate(() => Date.now())) - started;
-            await page.clock.runFor(50);
+            }
+            expect(diff / (restingFigure.length / 4)).toBeLessThan(0.35);
+          };
+          if (
+            part === "keeps the times of other rounds" ||
+            part === "keeps the time of a loss" ||
+            part === "keeps the time of a small win"
+          ) {
+            const restState = await inspectPicture("rest.png");
+            expect(restState.hasPlate).toBe(false);
+            expect(restState.hasSecondBackground).toBe(false);
+            const restingFigure = await figure(restState.shot);
+            const expectedClosed: [string, string][] = [];
+            if (part !== "keeps the time of a small win") {
+              await runLossTiming();
+              expectedClosed.push(["settled", "0"]);
+            }
+            if (part !== "keeps the time of a loss") {
+              await runSmallWinTiming(restingFigure);
+              expectedClosed.push(["settled", "2000000"]);
+            }
+            expect(server.closed().map(({ as, total }) => [as, total])).toEqual(
+              expectedClosed,
+            );
+            return;
           }
-          throw new Error("The round never reached idle.");
-        };
-        const soundCount = async (sound: string) =>
-          (await soundsInOrder(page)).filter((id) => id === sound).length;
-        const advanceUntil = async (sound: string, count: number) => {
-          for (let i = 0; i < 70 && (await soundCount(sound)) < count; i++)
-            await page.clock.runFor(100);
-          expect(await soundCount(sound), sound).toBe(count);
-        };
-        expect(await hasPlate("rest.png")).toBe(false);
-        expect(await hasSecondBackground()).toBe(false);
-        if (part === "keeps the times of other rounds") {
-          const restingFigure = await figure(await picture());
-          const lossStarted = await page.evaluate(() => Date.now());
-          await startRound(page);
-          await page.clock.runFor(300);
-          await picture("spin.png");
-          const lossAt = await finishAt(lossStarted);
-          expect(lossAt).toBeGreaterThanOrEqual(1100);
-          expect(lossAt).toBeLessThanOrEqual(1200);
-          expect(await hasPlate()).toBe(false);
-          const lineStarted = await page.evaluate(() => Date.now());
-          await startRound(page);
-          await advanceUntil("line-win", 1);
-          expect(await hasPlate()).toBe(false);
-          expect(await hasSecondBackground()).toBe(false);
-          await advanceUntil("count-up-tick", 1);
-          expect(
-            (await figure(await picture("line.png"))).equals(restingFigure),
-          ).toBe(false);
-          const lineAt = await finishAt(lineStarted);
-          expect(lineAt).toBeGreaterThanOrEqual(2400);
-          expect(lineAt).toBeLessThanOrEqual(2550);
-          expect(await soundCount("620 ms")).toBe(0);
-          await page.clock.runFor(400);
-          const restoredFigure = await figure(await picture());
-          let diff = 0;
-          for (let i = 0; i < restingFigure.length; i += 4) {
-            if (
-              Math.abs(restoredFigure[i]! - restingFigure[i]!) > 12 ||
-              Math.abs(restoredFigure[i + 1]! - restingFigure[i + 1]!) > 12 ||
-              Math.abs(restoredFigure[i + 2]! - restingFigure[i + 2]!) > 12
-            ) {
-              diff += 1;
+
+          // No time is measured here, and these rounds need only some of their pictures.
+          await drawLess(page);
+          const expectedClosed: [string, string][] = [];
+          let featureSounds = 0;
+          if (
+            part === "plays its feature" ||
+            part === "plays its feature and controls"
+          ) {
+            const restState = await inspectPicture("rest.png");
+            expect(restState.hasPlate).toBe(false);
+            expect(restState.hasSecondBackground).toBe(false);
+            await startRound(page);
+            await advanceUntil("620 ms", ++featureSounds, 900);
+            await page.clock.runFor(1050);
+            const feat1 = await inspectPicture("feature.png");
+            expect(feat1.hasPlate).toBe(true);
+            expect(feat1.hasSecondBackground).toBe(true);
+            await page.setViewportSize(portrait ? wide : tall);
+            const turned1 = await inspectPicture("turned.png");
+            expect(turned1.hasPlate).toBe(true);
+            expect(turned1.hasSecondBackground).toBe(true);
+            await page.clock.runFor(1450);
+            expect((await inspectPicture()).hasPlate).toBe(true);
+            await page.clock.runFor(1300);
+            await expect(up).toBeEnabled();
+            await page.clock.runFor(650);
+            const afterFeat1 = await inspectPicture();
+            expect(afterFeat1.hasPlate).toBe(false);
+            expect(afterFeat1.hasSecondBackground).toBe(false);
+            await page.setViewportSize(start);
+            const nextLineSound = (await soundCount("line-win")) + 1;
+            await startRound(page);
+            await advanceUntil("line-win", nextLineSound, 900);
+            expect((await inspectPicture()).hasPlate).toBe(false);
+            await finishRound();
+            await expect(up).toBeEnabled();
+            expect((await inspectPicture()).hasPlate).toBe(false);
+            expect(await soundCount("620 ms")).toBe(featureSounds);
+            expectedClosed.push(["settled", "4000000"], ["settled", "2000000"]);
+          }
+
+          if (
+            part === "skips, reloads, and jumps its feature" ||
+            part === "plays its feature and controls"
+          ) {
+            await startRound(page);
+            await advanceUntil("620 ms", ++featureSounds, 900);
+            await page.clock.runFor(320);
+            expect((await inspectPicture()).hasPlate).toBe(true);
+            await expect(spin).toBeEnabled();
+            await page.keyboard.press("Space");
+            await expect(up).toBeEnabled();
+            const afterSkip = await inspectPicture();
+            expect(afterSkip.hasPlate).toBe(false);
+            expect(afterSkip.hasSecondBackground).toBe(false);
+
+            await startRound(page);
+            await advanceUntil("620 ms", ++featureSounds, 900);
+            await page.clock.runFor(320);
+            expect((await inspectPicture()).hasPlate).toBe(true);
+            const resumed = session(page);
+            await page.reload();
+            await resumed;
+            await expect(up).toBeEnabled();
+            const afterReload = await inspectPicture();
+            expect(afterReload.hasPlate).toBe(false);
+            expect(afterReload.hasSecondBackground).toBe(false);
+
+            await startRound(page);
+            await advanceUntil("620 ms", 1, 900);
+            await page.clock.runFor(320);
+            expect((await inspectPicture()).hasPlate).toBe(true);
+            await page.evaluate(() => {
+              const jump = Reflect.get(window, "jumpInRound") as (
+                step: number,
+              ) => void;
+              jump(9);
+            });
+            const afterJump = await inspectPicture();
+            expect(afterJump.hasPlate).toBe(false);
+            expect(afterJump.hasSecondBackground).toBe(true);
+            await page.keyboard.press("Space");
+            await expect(up).toBeEnabled();
+            expect((await inspectPicture()).hasSecondBackground).toBe(false);
+            expectedClosed.push(
+              ["settled", "4000000"],
+              ["settled", "4000000"],
+              ["settled", "4000000"],
+            );
+          }
+
+          expect(server.closed().map(({ as, total }) => [as, total])).toEqual(
+            expectedClosed,
+          );
+
+          if (
+            start.width === 390 &&
+            part === "plays its feature and controls" &&
+            process.env.MECHANARIA_3A_CLIP === "1"
+          ) {
+            await server.kill();
+            server.forget();
+            await server.start({ game: folder, rounds: "feature" });
+            const fresh = session(page);
+            await page.reload();
+            await fresh;
+            await expect(up).toBeEnabled();
+            await startRound(page);
+            for (let frame = 0; frame < 54; frame++) {
+              await picture(`clip/${String(frame).padStart(3, "0")}.png`);
+              await page.clock.runFor(100);
             }
           }
-          expect(diff / (restingFigure.length / 4)).toBeLessThan(0.35);
-          expect(server.closed().map(({ as, total }) => [as, total])).toEqual([
-            ["settled", "0"],
-            ["settled", "2000000"],
-          ]);
-          return;
+        } finally {
+          await dev.close();
         }
-
-        // No time is measured here, and these rounds need only some of their pictures.
-        await drawLess(page);
-        await startRound(page);
-        await advanceUntil("620 ms", 1);
-        await page.clock.runFor(1050);
-        expect(await hasPlate("feature.png")).toBe(true);
-        expect(await hasSecondBackground()).toBe(true);
-        await page.setViewportSize(portrait ? wide : tall);
-        expect(await hasPlate("turned.png")).toBe(true);
-        expect(await hasSecondBackground()).toBe(true);
-        await page.clock.runFor(1450);
-        expect(await hasPlate()).toBe(true);
-        await page.clock.runFor(1300);
-        await expect(up).toBeEnabled();
-        await page.clock.runFor(650);
-        expect(await hasPlate()).toBe(false);
-        expect(await hasSecondBackground()).toBe(false);
-        await page.setViewportSize(start);
-        const nextLineSound = (await soundCount("line-win")) + 1;
-        await startRound(page);
-        await advanceUntil("line-win", nextLineSound);
-        expect(await hasPlate()).toBe(false);
-        await page.clock.runFor(16_000);
-        await expect(up).toBeEnabled();
-        expect(await hasPlate()).toBe(false);
-        expect(await soundCount("620 ms")).toBe(1);
-
-        await startRound(page);
-        await advanceUntil("620 ms", 2);
-        await page.clock.runFor(320);
-        expect(await hasPlate()).toBe(true);
-        await expect(spin).toBeEnabled();
-        await page.keyboard.press("Space");
-        await expect(up).toBeEnabled();
-        expect(await hasPlate()).toBe(false);
-        expect(await hasSecondBackground()).toBe(false);
-
-        await startRound(page);
-        await advanceUntil("620 ms", 3);
-        await page.clock.runFor(320);
-        expect(await hasPlate()).toBe(true);
-        const resumed = session(page);
-        await page.reload();
-        await resumed;
-        await expect(up).toBeEnabled();
-        expect(await hasPlate()).toBe(false);
-        expect(await hasSecondBackground()).toBe(false);
-
-        await startRound(page);
-        await advanceUntil("620 ms", 1);
-        await page.clock.runFor(320);
-        expect(await hasPlate()).toBe(true);
-        await page.evaluate(() => {
-          const jump = Reflect.get(window, "jumpInRound") as (
-            step: number,
-          ) => void;
-          jump(9);
-        });
-        expect(await hasPlate()).toBe(false);
-        expect(await hasSecondBackground()).toBe(true);
-        await page.keyboard.press("Space");
-        await expect(up).toBeEnabled();
-        expect(await hasSecondBackground()).toBe(false);
-        expect(server.closed().map(({ as, total }) => [as, total])).toEqual([
-          ["settled", "4000000"],
-          ["settled", "2000000"],
-          ["settled", "4000000"],
-          ["settled", "4000000"],
-          ["settled", "4000000"],
-        ]);
-
-        if (start.width === 390 && process.env.MECHANARIA_3A_CLIP === "1") {
-          await server.kill();
-          server.forget();
-          await server.start({ game: folder, rounds: "feature" });
-          const fresh = session(page);
-          await page.reload();
-          await fresh;
-          await expect(up).toBeEnabled();
-          await startRound(page);
-          for (let frame = 0; frame < 54; frame++) {
-            await picture(`clip/${String(frame).padStart(3, "0")}.png`);
-            await page.clock.runFor(100);
-          }
-        }
-      } finally {
-        await dev.close();
-      }
-    });
-}
+      });
+  }
+});
 
 test("dev checks the frontend before serving the game", async () => {
   const folder = await copy();
@@ -1129,7 +1241,8 @@ async function markedCellsIn(
         }
         if (rowHasGold) goldRows++;
       }
-      const hasBox = goldRows >= Math.max(4, Math.floor((dyEnd - dyStart) * 0.6));
+      const hasBox =
+        goldRows >= Math.max(4, Math.floor((dyEnd - dyStart) * 0.6));
       if (hasBox) found.push([reel, row]);
     }
   }
@@ -1209,6 +1322,7 @@ test("Sample Six keeps all winning gold boxes through count, turn, and jump unti
     const up = page.getByRole("button", { name: "Raise the bet" });
     await expect(up).toBeEnabled();
     await holdTime(page);
+    await drawLess(page);
 
     for (const [name, round] of cases) {
       if (!round) continue;
@@ -1227,6 +1341,7 @@ test("Sample Six keeps all winning gold boxes through count, turn, and jump unti
       ).length;
       await page.setViewportSize({ width: 640, height: 360 });
       await startRound(page);
+      await page.clock.runFor(1000);
       for (let i = 0; i < 80; i++) {
         const ticks = (await soundsInOrder(page)).filter(
           (s) => s === "count-up-tick",
@@ -1450,8 +1565,7 @@ test.describe("Pocket Lines animations and lazy motion loading", () => {
     }
   }
 
-  async function openBuilt(folder: string, name: string) {
-    const out = join(temp, name);
+  async function buildFolder(folder: string, out: string) {
     await promisify(execFile)(
       process.execPath,
       [join(clientRoot, "build-game.mjs")],
@@ -1460,6 +1574,9 @@ test.describe("Pocket Lines animations and lazy motion loading", () => {
         env: { ...process.env, MECHANARIA_GAME: folder, MECHANARIA_OUT: out },
       },
     );
+  }
+
+  async function serveBuilt(out: string) {
     const previousPort = process.env.MECHANARIA_SERVER_PORT;
     const previousOut = process.env.MECHANARIA_OUT;
     process.env.MECHANARIA_SERVER_PORT = serverPort;
@@ -1480,7 +1597,47 @@ test.describe("Pocket Lines animations and lazy motion loading", () => {
     }
   }
 
+  async function openBuilt(folder: string, name: string) {
+    const out = join(temp, name);
+    await buildFolder(folder, out);
+    return serveBuilt(out);
+  }
+
+  let sharedAnimRoot: string;
+  let sharedOrphanFolder: string;
+  let sharedHalfBytes: Uint8Array;
+  let sharedBuiltValidOut: string;
+  let sharedBuiltMotionChunks: string[];
+
+  test.beforeAll(async ({ browserName }, info) => {
+    void browserName;
+    sharedAnimRoot = await mkdtemp(
+      join(tmpdir(), `mechanaria-anim-w${info.workerIndex}-`),
+    );
+    sharedOrphanFolder = await copyGame(sharedAnimRoot, "pocket-lines");
+    const spinBytes = await readFile(
+      join(sharedOrphanFolder, "assets/images/spin.png"),
+    );
+    sharedHalfBytes = spinBytes.subarray(0, Math.floor(spinBytes.length / 2));
+    await addOrphanAnimationPicture(sharedOrphanFolder, spinBytes);
+    sharedBuiltValidOut = join(sharedAnimRoot, "built-valid");
+    await buildFolder(sharedOrphanFolder, sharedBuiltValidOut);
+    sharedBuiltMotionChunks = (
+      await readdir(join(sharedBuiltValidOut, "assets"))
+    )
+      .filter((file) => /^motion-.*\.js$/.test(file))
+      .sort();
+  });
+
+  test.afterAll(async () => {
+    if (sharedAnimRoot) {
+      await rm(sharedAnimRoot, { recursive: true, force: true });
+    }
+  });
+
   for (const mode of ["served", "built"] as const) {
+    const clockedPages = new WeakSet<Page>();
+    const slowerPages = new WeakSet<Page>();
     const playBrokenCheck = async (
       page: Page,
       url: string,
@@ -1493,6 +1650,10 @@ test.describe("Pocket Lines animations and lazy motion loading", () => {
           warnings.push(msg.text());
         }
       };
+      if (!clockedPages.has(page)) {
+        await page.clock.install();
+        clockedPages.add(page);
+      }
       page.on("console", onConsole);
       try {
         const ready = session(page);
@@ -1505,110 +1666,134 @@ test.describe("Pocket Lines animations and lazy motion loading", () => {
           warnings.some((text) => expectedWarning.test(text)),
           `expected warning matching ${String(expectedWarning)}, got: ${warnings.join(" | ")}`,
         ).toBe(true);
-        const spin = page.waitForResponse(
-          (response) => new URL(response.url()).pathname === "/api/spin",
-        );
-        await page.keyboard.press("Space");
-        await spin;
+        await holdTime(page);
+        if (!slowerPages.has(page)) {
+          await drawLess(page);
+          slowerPages.add(page);
+        }
+        await startRound(page);
+        // Let the win round finish naturally by advancing the held clock without skipping.
+        for (let i = 0; i < 64 && !(await up.isEnabled()); i += 1) {
+          await page.clock.runFor(250);
+        }
         await expect(up).toBeEnabled();
         await expect.poll(() => server.closed()).toHaveLength(roundCount);
         return warnings;
       } finally {
         page.off("console", onConsole);
+        await page.clock.resume();
       }
     };
 
-    test(`animation-only request failures open cleanly and complete a round in the ${mode} game while required art stays strict`, async ({
+    const openOrphanClient = async () =>
+      mode === "served"
+        ? { srv: await client(sharedOrphanFolder), out: undefined }
+        : serveBuilt(sharedBuiltValidOut);
+
+    const requestFailureCases = [
+      {
+        name: "aborted animation-only picture",
+        expectedWarning: /orphan\.png/,
+        install: (page: Page) =>
+          page.route("**/game/assets/images/orphan.png", (route) =>
+            route.abort(),
+          ),
+      },
+      {
+        name: "half animation-only picture",
+        expectedWarning: /orphan/,
+        install: (page: Page) =>
+          page.route("**/game/assets/images/orphan.png", (route) =>
+            route.fulfill({
+              contentType: "image/png",
+              body: Buffer.from(sharedHalfBytes),
+            }),
+          ),
+      },
+      {
+        name: "aborted motion JSON",
+        expectedWarning: /scene\/motion-[0-9a-f]{8}\.json/,
+        install: (page: Page) =>
+          page.route(/\/game\/scene\/motion-[0-9a-f]{8}\.json$/, (route) =>
+            route.abort(),
+          ),
+      },
+    ] as const;
+
+    for (const failure of requestFailureCases) {
+      test(`${failure.name} opens cleanly and completes a round in the ${mode} game`, async ({
+        page,
+      }) => {
+        await page.setViewportSize({ width: 640, height: 360 });
+        const opened = await openOrphanClient();
+        const address = opened.srv.resolvedUrls?.local[0];
+        if (!address) throw new Error(`The ${mode} client did not start.`);
+        try {
+          await server.start({ game: sharedOrphanFolder, rounds: "win" });
+          await failure.install(page);
+          await playBrokenCheck(page, address, failure.expectedWarning, 1);
+        } finally {
+          await opened.srv.close();
+        }
+      });
+    }
+
+    for (const importSlot of ["first", "remaining"] as const) {
+      test(`aborted ${importSlot} motion import opens cleanly and completes a round in the ${mode} game`, async ({
+        page,
+      }) => {
+        await page.setViewportSize({ width: 640, height: 360 });
+        const opened = await openOrphanClient();
+        const address = opened.srv.resolvedUrls?.local[0];
+        if (!address) throw new Error(`The ${mode} client did not start.`);
+        const allPatterns: readonly RegExp[] =
+          mode === "served"
+            ? [
+                /\/engine\/frontend\/src\/motion\/index\.ts(?:\?|$)/,
+                /\/systems\/stage\/motion\.ts(?:\?|$)/,
+              ]
+            : sharedBuiltMotionChunks.map(
+                (file) =>
+                  new RegExp(`/assets/${file.replaceAll(".", "\\.")}(?:\\?|$)`),
+              );
+        expect(allPatterns.length).toBeGreaterThanOrEqual(2);
+        const patterns =
+          importSlot === "first"
+            ? allPatterns.slice(0, 1)
+            : allPatterns.slice(1);
+        try {
+          await server.start({
+            game: sharedOrphanFolder,
+            rounds: Array.from({ length: patterns.length }, () => "win").join(
+              ",",
+            ),
+          });
+          let roundsCompleted = 0;
+          for (const pattern of patterns) {
+            await page.route(pattern, (route) => route.abort());
+            await playBrokenCheck(
+              page,
+              address,
+              /motion|Failed to fetch dynamically imported module|import/i,
+              ++roundsCompleted,
+            );
+            await page.unroute(pattern);
+          }
+        } finally {
+          await opened.srv.close();
+        }
+      });
+    }
+
+    test(`aborted required scene picture refuses to start in the ${mode} game`, async ({
       page,
     }) => {
       await page.setViewportSize({ width: 640, height: 360 });
-      const folder = await copy("pocket-lines");
-      const spinBytes = await readFile(join(folder, "assets/images/spin.png"));
-      const halfBytes = spinBytes.subarray(0, Math.floor(spinBytes.length / 2));
-      await addOrphanAnimationPicture(folder, spinBytes);
-
-      const opened =
-        mode === "served"
-          ? { srv: await client(folder), out: undefined }
-          : await openBuilt(folder, "built-valid");
+      const opened = await openOrphanClient();
       const address = opened.srv.resolvedUrls?.local[0];
       if (!address) throw new Error(`The ${mode} client did not start.`);
-
-      const importPatterns: {
-        readonly label: string;
-        readonly pattern: RegExp;
-      }[] =
-        mode === "served"
-          ? [
-              {
-                label: "motion reader import",
-                pattern: /\/engine\/frontend\/src\/motion\/index\.ts(?:\?|$)/,
-              },
-              {
-                label: "motion player import",
-                pattern: /\/systems\/stage\/motion\.ts(?:\?|$)/,
-              },
-            ]
-          : (await readdir(join(opened.out!, "assets")))
-              .filter((file) => /^motion-.*\.js$/.test(file))
-              .sort()
-              .map((file) => ({
-                label: file,
-                pattern: new RegExp(
-                  `/assets/${file.replaceAll(".", "\\.")}(?:\\?|$)`,
-                ),
-              }));
-      expect(importPatterns.length).toBeGreaterThanOrEqual(2);
-
       try {
-        await server.start({
-          game: folder,
-          rounds: Array.from(
-            { length: 4 + importPatterns.length },
-            () => "win",
-          ).join(","),
-        });
-        let roundsCompleted = 0;
-
-        // 1. Animation-only picture aborted in browser (missing).
-        await page.route("**/game/assets/images/orphan.png", (route) =>
-          route.abort(),
-        );
-        await playBrokenCheck(page, address, /orphan\.png/, ++roundsCompleted);
-        await page.unroute("**/game/assets/images/orphan.png");
-
-        // 2. Animation-only half a picture served to browser (decode failure).
-        await page.route("**/game/assets/images/orphan.png", (route) =>
-          route.fulfill({ contentType: "image/png", body: halfBytes }),
-        );
-        await playBrokenCheck(page, address, /orphan/, ++roundsCompleted);
-        await page.unroute("**/game/assets/images/orphan.png");
-
-        // 3. Motion JSON file aborted in browser.
-        await page.route(/\/game\/scene\/motion-[0-9a-f]{8}\.json$/, (route) =>
-          route.abort(),
-        );
-        await playBrokenCheck(
-          page,
-          address,
-          /scene\/motion-[0-9a-f]{8}\.json/,
-          ++roundsCompleted,
-        );
-        await page.unroute(/\/game\/scene\/motion-[0-9a-f]{8}\.json$/);
-
-        // 4. Each dynamic JavaScript import for animation aborted individually.
-        for (const { pattern } of importPatterns) {
-          await page.route(pattern, (route) => route.abort());
-          await playBrokenCheck(
-            page,
-            address,
-            /motion|Failed to fetch dynamically imported module|import/i,
-            ++roundsCompleted,
-          );
-          await page.unroute(pattern);
-        }
-
-        // 5. Required scene picture aborted: game must still refuse to start.
+        await server.start({ game: sharedOrphanFolder, rounds: "win" });
         await page.route("**/game/assets/images/spin.png", (route) =>
           route.abort(),
         );
@@ -1616,7 +1801,6 @@ test.describe("Pocket Lines animations and lazy motion loading", () => {
         await expect(page.getByRole("alert")).toContainText(
           "Could not load images/spin.png.",
         );
-        await page.unroute("**/game/assets/images/spin.png");
       } finally {
         await opened.srv.close();
       }

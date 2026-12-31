@@ -150,12 +150,15 @@ test("Space means spin once while it is held, and does nothing else", async ({
   // A smooth scroll would take a moment.
   await page.waitForTimeout(200);
   expect(await page.evaluate(() => scrollY)).toBe(0);
-  // Not the control that was used last, which Enter still presses.
+  // A focused page button keeps its own Space and Enter; blurring returns Space to spin.
   const menu = page.getByRole("button", { name: "Menu" });
   await menu.click();
   await keyboard.press("Space");
   await keyboard.press("Enter");
-  expect(await heard(page)).toEqual(["menu", "spinPressed", "menu"]);
+  expect(await heard(page)).toEqual(["menu", "menu", "menu"]);
+  await menu.evaluate((el: HTMLElement) => el.blur());
+  await keyboard.press("Space");
+  expect(await heard(page)).toEqual(["spinPressed"]);
   // With another key it is no spin, and still presses nothing.
   for (const other of ["Shift", "Control", "Alt", "Meta"]) {
     await keyboard.press(`${other}+Space`);

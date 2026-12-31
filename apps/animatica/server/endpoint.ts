@@ -1,15 +1,42 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type {
-  PictureSubject,
-  ReplaceTarget,
-  SceneStore,
+import {
+  ANIMATICA_SOURCE_FILE_PATTERN,
+  FRAMES_COUNT_MAX,
+  FRAMES_COUNT_MIN,
+  FRAMES_SIZE_MAX,
+  FRAMES_SIZE_MIN,
+  FRAMES_SUBJECT_MAX_CHARS,
+  FramesKindSchema,
+  KEEP_PAGE_ID_PATTERN,
+  makePictureId,
+  SCENE_ART_FIELD_MAX_CHARS,
+  type PictureSubject,
+  type ReplaceTarget,
+  type SceneStore,
 } from "@slotbench/animatica-document";
 import { MotionDocument } from "@slotbench/motion";
 import { Id, SceneAnimation, SymbolId, VariantRef } from "@slotbench/scene";
 import type { Connect } from "vite";
 import { z } from "zod";
 import { sceneStoreAddress } from "../src/storage.ts";
-import { jsonOf, Unavailable } from "./json-file.ts";
+import { buildSheetFromSource } from "./frames-sheet.ts";
+import { jsonOf, sha256Buffer, Unavailable } from "./json-file.ts";
+import {
+  createPictureMakerService,
+  type PictureMakerService,
+} from "./picture-maker.ts";
+import { sniffPictureMediaType } from "./pictures.ts";
+import type { SceneFolderStore } from "./scene-folder.ts";
+
+export const pictureMakerAddress = "/picture-maker";
+
+function hasFramesSource(
+  store: SceneStore,
+): store is Pick<SceneFolderStore, "readFramesSource"> & SceneStore {
+  return (
+    "readFramesSource" in store && typeof store.readFramesSource === "function"
+  );
+}
 
 type Answer =
   | {
@@ -18,7 +45,8 @@ type Answer =
       readonly body: object;
     }
   | {
-      readonly kind: "png";
+      readonly kind: "image";
+      readonly contentType: "image/png" | "image/webp";
       readonly status: number;
       readonly body: Uint8Array;
     };
@@ -46,6 +74,7 @@ const replaceTargetSchema = z.discriminatedUnion("kind", [
 ]);
 
 const fittedSchema = SceneAnimation.shape.fitted;
+const pageIdSchema = z.string().regex(KEEP_PAGE_ID_PATTERN);
 
 const saveAnimationsSchema = z.strictObject({
   revision: z.string().min(1),
@@ -53,12 +82,33 @@ const saveAnimationsSchema = z.strictObject({
   pictures: z.array(Id),
   fitted: fittedSchema,
   keepPictures: z.array(Id).optional(),
+  pageId: pageIdSchema.optional(),
 });
 
 const base64String = z
   .string()
   .min(1)
   .regex(/^[A-Za-z0-9+/]+={0,2}$/);
+
+const newFramesRecordJsonSchema = z.strictObject({
+  kind: FramesKindSchema,
+  subject: z.string().trim().min(1).max(FRAMES_SUBJECT_MAX_CHARS),
+  art: z.strictObject({
+    style: z.string().trim().min(1).max(SCENE_ART_FIELD_MAX_CHARS),
+  }),
+  seed: z.number().int().min(0).max(0xffffffff),
+  count: z.number().int().min(FRAMES_COUNT_MIN).max(FRAMES_COUNT_MAX),
+  size: z.number().int().min(FRAMES_SIZE_MIN).max(FRAMES_SIZE_MAX),
+  sourcePngBase64: base64String.optional(),
+  source: z.strictObject({
+    file: z.string().regex(ANIMATICA_SOURCE_FILE_PATTERN).optional(),
+    frames: z.number().int().min(1).max(64),
+    columns: z.number().int().min(1).max(64),
+    frameWidth: z.number().int().min(1).max(4096),
+    frameHeight: z.number().int().min(1).max(4096),
+    maxVisibleSide: z.number().int().min(1).max(4096),
+  }),
+});
 
 const addPicturesJsonSchema = z.strictObject({
   revision: z.string().min(1),
@@ -73,6 +123,8 @@ const addPicturesJsonSchema = z.strictObject({
             height: z.number().int().positive(),
           })
           .optional(),
+        deliveryFormat: z.enum(["png", "webp"]).optional(),
+        framesRecord: newFramesRecordJsonSchema.optional(),
       }),
     )
     .min(1)
@@ -80,6 +132,7 @@ const addPicturesJsonSchema = z.strictObject({
   motion: MotionDocument.optional(),
   fitted: fittedSchema.optional(),
   keepPictures: z.array(Id).optional(),
+  pageId: pageIdSchema.optional(),
 });
 
 const replacePictureJsonSchema = z.strictObject({
@@ -94,7 +147,44 @@ const replacePictureJsonSchema = z.strictObject({
     })
     .optional(),
   keepPictures: z.array(Id).optional(),
+  pageId: pageIdSchema.optional(),
 });
+
+const rebuildFramesJsonSchema = z.strictObject({
+  sheetId: Id,
+  count: z.number().int().min(FRAMES_COUNT_MIN).max(FRAMES_COUNT_MAX),
+  size: z.number().int().min(FRAMES_SIZE_MIN).max(FRAMES_SIZE_MAX),
+});
+
+const pmStartSchema = z.strictObject({
+  kind: FramesKindSchema,
+  clipName: z.string().max(120),
+  subject: z.string().max(FRAMES_SUBJECT_MAX_CHARS),
+  style: z.string().max(SCENE_ART_FIELD_MAX_CHARS),
+  forEffectId: Id.optional(),
+});
+
+const pmRunIdSchema = z.strictObject({
+  runId: z.uuid(),
+});
+
+const pmRetrySchema = z.strictObject({
+  runId: z.uuid(),
+  index: z.number().int().min(0).max(3),
+});
+
+const pmKeepSchema = z.strictObject({
+  runId: z.uuid(),
+  index: z.number().int().min(0).max(3),
+  revision: z.string().min(1),
+  clipName: z.string().max(120).optional(),
+  keepPictures: z.array(Id).optional(),
+  pageId: pageIdSchema.optional(),
+});
+
+const pmPreviewRoute = new RegExp(
+  `^${pictureMakerAddress}/runs/([0-9a-f-]{36})/versions/([0-3])\\.webp$`,
+);
 
 const pictureReadRoute = new RegExp(
   `^${sceneStoreAddress}/pictures/([a-zA-Z0-9][a-zA-Z0-9_-]*)$`,
@@ -138,27 +228,34 @@ function refusalStatus(
   return why === "refused" ? 422 : 409;
 }
 
-/** Serves the scene store to Animatica's own page over fixed local routes. */
+/** Serves the scene store and picture maker to Animatica's own page over fixed local routes. */
 export function endpoint(
   store: SceneStore,
   report: (error: Error) => void,
+  pictureMaker?: PictureMakerService,
 ): (
   request: IncomingMessage,
   response: ServerResponse,
   next: Connect.NextFunction,
 ) => void {
+  const maker =
+    pictureMaker ?? createPictureMakerService({ store, origin: undefined });
   return (request, response, next) => {
     const url = request.url ?? "";
-    if (
-      url !== sceneStoreAddress &&
-      !url.startsWith(`${sceneStoreAddress}/`) &&
-      !url.startsWith(`${sceneStoreAddress}?`)
-    ) {
+    const isSceneStore =
+      url === sceneStoreAddress ||
+      url.startsWith(`${sceneStoreAddress}/`) ||
+      url.startsWith(`${sceneStoreAddress}?`);
+    const isPictureMaker =
+      url === pictureMakerAddress ||
+      url.startsWith(`${pictureMakerAddress}/`) ||
+      url.startsWith(`${pictureMakerAddress}?`);
+    if (!isSceneStore && !isPictureMaker) {
       next();
       return;
     }
 
-    answer(request, store)
+    answer(request, store, maker)
       .catch((reason: unknown) => {
         const error =
           reason instanceof Error ? reason : new Error(String(reason));
@@ -171,9 +268,9 @@ export function endpoint(
         );
       })
       .then((result) => {
-        if (result.kind === "png") {
+        if (result.kind === "image") {
           response.writeHead(result.status, {
-            "content-type": "image/png",
+            "content-type": result.contentType,
             "cache-control": "no-store",
             ...(request.complete ? {} : { connection: "close" }),
           });
@@ -193,6 +290,7 @@ export function endpoint(
 async function answer(
   request: IncomingMessage,
   store: SceneStore,
+  maker: PictureMakerService,
 ): Promise<Answer> {
   // Node keeps the first of two Host headers; reject duplicates.
   if (request.headersDistinct["host"]?.length !== 1) {
@@ -246,6 +344,9 @@ async function answer(
       ...(parsed.data.keepPictures !== undefined
         ? { keepPictures: parsed.data.keepPictures }
         : {}),
+      ...(parsed.data.pageId !== undefined
+        ? { pageId: parsed.data.pageId }
+        : {}),
     });
     if (saved.ok) return { kind: "json", status: 200, body: saved };
     return { kind: "json", status: refusalStatus(saved.why), body: saved };
@@ -263,7 +364,12 @@ async function answer(
     }
     try {
       const bytes = await store.readPicture(pictureId);
-      return { kind: "png", status: 200, body: bytes };
+      return {
+        kind: "image",
+        contentType: sniffPictureMediaType(bytes),
+        status: 200,
+        body: bytes,
+      };
     } catch (error) {
       if (error instanceof Unavailable && error.reason === "not-found") {
         return refused(404, error.message);
@@ -300,6 +406,34 @@ async function answer(
         ...(p.expectedSize !== undefined
           ? { expectedSize: p.expectedSize }
           : {}),
+        ...(p.deliveryFormat !== undefined
+          ? { deliveryFormat: p.deliveryFormat }
+          : {}),
+        ...(p.framesRecord !== undefined
+          ? {
+              framesRecord: {
+                kind: p.framesRecord.kind,
+                subject: p.framesRecord.subject,
+                art: p.framesRecord.art,
+                seed: p.framesRecord.seed,
+                count: p.framesRecord.count,
+                size: p.framesRecord.size,
+                ...(p.framesRecord.sourcePngBase64 !== undefined
+                  ? { sourcePng: decodeBase64(p.framesRecord.sourcePngBase64) }
+                  : {}),
+                source: {
+                  ...(p.framesRecord.source.file !== undefined
+                    ? { file: p.framesRecord.source.file }
+                    : {}),
+                  frames: p.framesRecord.source.frames,
+                  columns: p.framesRecord.source.columns,
+                  frameWidth: p.framesRecord.source.frameWidth,
+                  frameHeight: p.framesRecord.source.frameHeight,
+                  maxVisibleSide: p.framesRecord.source.maxVisibleSide,
+                },
+              },
+            }
+          : {}),
       })),
       ...(parsed.data.motion !== undefined
         ? { motion: parsed.data.motion }
@@ -309,6 +443,9 @@ async function answer(
         : {}),
       ...(parsed.data.keepPictures !== undefined
         ? { keepPictures: parsed.data.keepPictures }
+        : {}),
+      ...(parsed.data.pageId !== undefined
+        ? { pageId: parsed.data.pageId }
         : {}),
     });
     if (result.ok) return { kind: "json", status: 200, body: result };
@@ -358,15 +495,249 @@ async function answer(
       ...(parsed.data.keepPictures !== undefined
         ? { keepPictures: parsed.data.keepPictures }
         : {}),
+      ...(parsed.data.pageId !== undefined
+        ? { pageId: parsed.data.pageId }
+        : {}),
     });
     if (result.ok) return { kind: "json", status: 200, body: result };
     return { kind: "json", status: refusalStatus(result.why), body: result };
+  }
+
+  // Route 5: POST /scene-store/frames/rebuild (pure, read-only sheet build from saved source; touches nothing on disk)
+  if (url === `${sceneStoreAddress}/frames/rebuild`) {
+    if (request.method !== "POST") {
+      return refused(405, "Rebuild a frames sheet with POST.");
+    }
+    if (mediaType(request) !== "application/json") {
+      return refused(415, "Send the frames rebuild settings as JSON.");
+    }
+    if (!hasFramesSource(store)) {
+      return refused(501, "This scene store does not keep frames sources.");
+    }
+    const received = await bodyBytesOf(request);
+    if (!("bytes" in received)) return received;
+    const parsed = rebuildFramesJsonSchema.safeParse(
+      jsonOf(received.bytes.toString("utf8")),
+    );
+    if (!parsed.success) {
+      return refused(
+        400,
+        "Send the sheetId, count and size, and nothing else.",
+      );
+    }
+    const source = await store.readFramesSource(parsed.data.sheetId);
+    if (!source) {
+      return refused(
+        422,
+        "This clip's original pictures are missing, so only Speed can be changed.",
+      );
+    }
+    const built = await buildSheetFromSource({
+      kind: source.record.kind,
+      sourcePng: source.sourcePng,
+      sourceMeta: source.record.source,
+      count: parsed.data.count,
+      size: parsed.data.size,
+      fps: 1,
+    });
+    const nextSheetId = makePictureId(
+      { kind: "scene" },
+      sha256Buffer(built.storedPng),
+    );
+    return {
+      kind: "json",
+      status: 200,
+      body: {
+        ok: true,
+        sheetId: nextSheetId,
+        pngBase64: built.storedPng.toString("base64"),
+        width: built.width,
+        height: built.height,
+        count: built.count,
+        columns: built.columns,
+        effectiveSize: built.effectiveSize,
+        deliveryBytes: built.deliveryWebp.byteLength,
+        framesRecord: {
+          kind: source.record.kind,
+          subject: source.record.subject,
+          art: source.record.art,
+          seed: source.record.seed,
+          count: built.count,
+          size: built.effectiveSize,
+          source: source.record.source,
+        },
+      },
+    };
+  }
+
+  // Picture maker routes (all under the same Host/Origin/method/size/form checks)
+  if (
+    url === pictureMakerAddress ||
+    url.startsWith(`${pictureMakerAddress}/`) ||
+    url.startsWith(`${pictureMakerAddress}?`)
+  ) {
+    return answerPictureMaker(request, url, maker);
   }
 
   return refused(
     404,
     "Animatica has one scene folder, and a request cannot name a path.",
   );
+}
+
+async function answerPictureMaker(
+  request: IncomingMessage,
+  url: string,
+  maker: PictureMakerService,
+): Promise<Answer> {
+  const reads = request.method === "GET";
+  const parsedUrl = new URL(url, "http://127.0.0.1");
+  const pathname = parsedUrl.pathname;
+
+  if (pathname === `${pictureMakerAddress}/state`) {
+    if (!reads) return refused(405, "Read picture maker state with GET.");
+    const knownRunId = parsedUrl.searchParams.get("runId") ?? undefined;
+    if (knownRunId !== undefined && !z.uuid().safeParse(knownRunId).success) {
+      return refused(400, "Invalid run id.");
+    }
+    return {
+      kind: "json",
+      status: 200,
+      body: await maker.getState(knownRunId),
+    };
+  }
+
+  const previewMatch = pmPreviewRoute.exec(pathname);
+  if (previewMatch) {
+    if (!reads) return refused(405, "Read candidate pictures with GET.");
+    const runId = previewMatch[1];
+    const idx = Number(previewMatch[2]);
+    if (!runId || !Number.isInteger(idx)) {
+      return refused(404, "Version picture was not found.");
+    }
+    const bytes = maker.readCandidatePreview(runId, idx);
+    if (!bytes) return refused(404, "Version picture was not found.");
+    return {
+      kind: "image",
+      contentType: "image/webp",
+      status: 200,
+      body: bytes,
+    };
+  }
+
+  if (request.method !== "POST") {
+    return refused(405, "Use POST for picture maker actions.");
+  }
+  if (mediaType(request) !== "application/json") {
+    return refused(415, "Send picture maker requests as JSON.");
+  }
+  const received = await bodyBytesOf(request);
+  if (!("bytes" in received)) return received;
+  const rawJson = jsonOf(received.bytes.toString("utf8"));
+
+  if (pathname === `${pictureMakerAddress}/start`) {
+    const parsed = pmStartSchema.safeParse(rawJson);
+    if (!parsed.success) {
+      return refused(
+        400,
+        "Send kind, clipName, subject and style within their limits, and nothing else.",
+      );
+    }
+    const res = await maker.start({
+      kind: parsed.data.kind,
+      clipName: parsed.data.clipName,
+      subject: parsed.data.subject,
+      style: parsed.data.style,
+      ...(parsed.data.forEffectId !== undefined
+        ? { forEffectId: parsed.data.forEffectId }
+        : {}),
+    });
+    if (res.ok) return { kind: "json", status: 200, body: res };
+    const status = res.why === "busy" ? 409 : res.why === "away" ? 503 : 400;
+    return { kind: "json", status, body: res };
+  }
+
+  if (pathname === `${pictureMakerAddress}/stop`) {
+    const parsed = pmRunIdSchema.safeParse(rawJson);
+    if (!parsed.success) return refused(400, "Send the runId.");
+    const res = maker.stop(parsed.data.runId);
+    return { kind: "json", status: res.ok ? 200 : 404, body: res };
+  }
+
+  if (pathname === `${pictureMakerAddress}/resume`) {
+    const parsed = pmRunIdSchema.safeParse(rawJson);
+    if (!parsed.success) return refused(400, "Send the runId.");
+    const res = await maker.resume(parsed.data.runId);
+    if (res.ok) return { kind: "json", status: 200, body: res };
+    const status =
+      res.why === "busy"
+        ? 409
+        : res.why === "away"
+          ? 503
+          : res.why === "not-found"
+            ? 404
+            : 400;
+    return { kind: "json", status, body: res };
+  }
+
+  if (pathname === `${pictureMakerAddress}/retry`) {
+    const parsed = pmRetrySchema.safeParse(rawJson);
+    if (!parsed.success)
+      return refused(400, "Send the runId and version index.");
+    const res = await maker.retry(parsed.data.runId, parsed.data.index);
+    if (res.ok) return { kind: "json", status: 200, body: res };
+    const status =
+      res.why === "busy"
+        ? 409
+        : res.why === "away"
+          ? 503
+          : res.why === "not-found"
+            ? 404
+            : 400;
+    return { kind: "json", status, body: res };
+  }
+
+  if (pathname === `${pictureMakerAddress}/discard`) {
+    const parsed = z
+      .strictObject({ runId: z.uuid().optional() })
+      .safeParse(rawJson);
+    if (!parsed.success) return refused(400, "Send an optional runId.");
+    return {
+      kind: "json",
+      status: 200,
+      body: maker.discard(parsed.data.runId),
+    };
+  }
+
+  if (pathname === `${pictureMakerAddress}/keep`) {
+    const parsed = pmKeepSchema.safeParse(rawJson);
+    if (!parsed.success) {
+      return refused(
+        400,
+        "Send runId, index, revision and optional clipName, and nothing else.",
+      );
+    }
+    const res = await maker.keep({
+      runId: parsed.data.runId,
+      index: parsed.data.index,
+      revision: parsed.data.revision,
+      ...(parsed.data.clipName !== undefined
+        ? { clipName: parsed.data.clipName }
+        : {}),
+      ...(parsed.data.keepPictures !== undefined
+        ? { keepPictures: parsed.data.keepPictures }
+        : {}),
+      ...(parsed.data.pageId !== undefined
+        ? { pageId: parsed.data.pageId }
+        : {}),
+    });
+    if (res.ok) return { kind: "json", status: 200, body: res };
+    const status =
+      res.why === "not-found" ? 404 : res.why === "refused" ? 422 : 409;
+    return { kind: "json", status, body: res };
+  }
+
+  return refused(404, "Unknown picture maker route.");
 }
 
 async function handleRawAddPicture(
@@ -385,12 +756,16 @@ async function handleRawAddPicture(
   const keepPictures = parseKeepPicturesHeader(
     singleHeader(request, "x-animatica-keep-pictures"),
   );
+  const rawPageId = singleHeader(request, "x-animatica-page-id");
+  const parsedPageId =
+    rawPageId === undefined ? undefined : pageIdSchema.safeParse(rawPageId);
   if (
     !revision ||
     expectedWidth === "invalid" ||
     expectedHeight === "invalid" ||
     (expectedWidth === undefined) !== (expectedHeight === undefined) ||
-    keepPictures === "invalid"
+    keepPictures === "invalid" ||
+    (parsedPageId !== undefined && !parsedPageId.success)
   ) {
     return refused(400, "Invalid picture upload headers.");
   }
@@ -419,6 +794,7 @@ async function handleRawAddPicture(
       },
     ],
     ...(keepPictures !== undefined ? { keepPictures } : {}),
+    ...(parsedPageId?.success ? { pageId: parsedPageId.data } : {}),
   });
   if (result.ok) return { kind: "json", status: 200, body: result };
   return { kind: "json", status: refusalStatus(result.why), body: result };
@@ -438,11 +814,15 @@ async function handleRawReplacePicture(
   const keepPictures = parseKeepPicturesHeader(
     singleHeader(request, "x-animatica-keep-pictures"),
   );
+  const rawPageId = singleHeader(request, "x-animatica-page-id");
+  const parsedPageId =
+    rawPageId === undefined ? undefined : pageIdSchema.safeParse(rawPageId);
   if (
     !revision ||
     !expectedPictureId ||
     !Id.safeParse(expectedPictureId).success ||
-    keepPictures === "invalid"
+    keepPictures === "invalid" ||
+    (parsedPageId !== undefined && !parsedPageId.success)
   ) {
     return refused(400, "Invalid picture replacement headers.");
   }
@@ -464,6 +844,7 @@ async function handleRawReplacePicture(
     expectedPictureId,
     png: new Uint8Array(received.bytes),
     ...(keepPictures !== undefined ? { keepPictures } : {}),
+    ...(parsedPageId?.success ? { pageId: parsedPageId.data } : {}),
   });
   if (result.ok) return { kind: "json", status: 200, body: result };
   return { kind: "json", status: refusalStatus(result.why), body: result };

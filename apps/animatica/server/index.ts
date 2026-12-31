@@ -5,8 +5,12 @@ import { relative } from "node:path";
 import type { Plugin } from "vite";
 import { endpoint } from "./endpoint.ts";
 import { freshCopy } from "./fresh-copy.ts";
+import {
+  createPictureMakerService,
+  type PictureMakerServiceOptions,
+} from "./picture-maker.ts";
 import { openSceneFolder } from "./scene-folder.ts";
-import type { CommandPort } from "./settings.ts";
+import { configuredPictureMaker, type CommandPort } from "./settings.ts";
 
 export interface SceneFolderPluginOptions {
   /** The repository root that the game folder must stay inside. */
@@ -16,6 +20,11 @@ export interface SceneFolderPluginOptions {
   readonly copies?: string | undefined;
   /** The sole port that this server command may listen on. */
   readonly listensOn: CommandPort;
+  /** Optional explicit picture maker origin override (validated as loopback). */
+  readonly pictureMakerOrigin?: string | undefined;
+  /** Optional tuning for picture maker tests (polling interval, sizes, timeouts). */
+  readonly pictureMakerOptions?:
+    Omit<PictureMakerServiceOptions, "store" | "origin"> | undefined;
 }
 
 /** Serves one game folder's SceneStore to Animatica while Vite runs in dev/edit mode. */
@@ -24,6 +33,8 @@ export function sceneFolderPlugin({
   gameFolder,
   copies,
   listensOn,
+  pictureMakerOrigin,
+  pictureMakerOptions,
 }: SceneFolderPluginOptions): Plugin {
   return {
     name: "animatica:scene-folder",
@@ -31,7 +42,7 @@ export function sceneFolderPlugin({
     apply: "serve",
     // Refuse cross-origin reads of Vite assets and internal sockets.
     config: () => ({ server: { cors: false } }),
-    async configureServer({ config, middlewares }) {
+    async configureServer({ config, middlewares, httpServer }) {
       middlewares.use("/__open-in-editor", (_request, response) => {
         response.writeHead(404).end();
       });
@@ -46,6 +57,10 @@ export function sceneFolderPlugin({
           `This command listens on port ${listensOn.port.toString()} only, so Vite's own options cannot move it. Set ${listensOn.setting} instead.`,
         );
       }
+      const makerOrigin =
+        pictureMakerOrigin !== undefined
+          ? configuredPictureMaker(pictureMakerOrigin)
+          : configuredPictureMaker();
       const root = await realpath(repository);
       const shown = (path: string) => relative(root, path);
       const original = await openSceneFolder(repository, gameFolder);
@@ -68,10 +83,22 @@ export function sceneFolderPlugin({
           `Opened a fresh copy: ${shown(store.path)}\nSaving does not change ${shown(original.path)}`,
         );
       }
+      const pictureMaker = createPictureMakerService({
+        store,
+        origin: makerOrigin,
+        ...pictureMakerOptions,
+      });
+      httpServer?.once("close", () => {
+        pictureMaker.dispose();
+      });
       middlewares.use(
-        endpoint(store, (error) => {
-          config.logger.error(error.message, { error });
-        }),
+        endpoint(
+          store,
+          (error) => {
+            config.logger.error(error.message, { error });
+          },
+          pictureMaker,
+        ),
       );
     },
   };

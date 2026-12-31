@@ -23,6 +23,7 @@ export interface CheckOverlayOptions {
   readonly stage: PageStage;
   readonly setCheckRound?: (roundName: string | undefined) => void;
   readonly triggerSpin?: () => void;
+  readonly fetchPlan?: () => Promise<CheckPlan | undefined>;
   readonly onCheckUnsupported?: (
     listener: (error: Error) => void,
   ) => () => void;
@@ -49,6 +50,7 @@ export function startCheckOverlay({
   stage,
   setCheckRound = () => {},
   triggerSpin,
+  fetchPlan,
   onCheckUnsupported,
 }: CheckOverlayOptions): () => void {
   const box = page.createElement("div");
@@ -100,7 +102,9 @@ export function startCheckOverlay({
   void (async () => {
     let plan: CheckPlan | undefined;
     try {
-      plan = await raceUnsupported(fetchCheckPlan(page.baseURI));
+      plan = await raceUnsupported(
+        fetchPlan ? fetchPlan() : fetchCheckPlan(page.baseURI),
+      );
     } catch (error) {
       if (!cancelled) {
         const message = error instanceof Error ? error.message : String(error);

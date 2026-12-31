@@ -19,8 +19,9 @@ export interface PageInput extends RunningSystem<Input> {
   readonly triggerSpin: () => void;
 }
 
-/** What takes the keys itself, so that Space there is a space or a choice. */
-const typedIn = "input, textarea, select, [contenteditable]";
+/** Controls of the page that keep their own Space; only the game surface spins with it. */
+const pageControl =
+  "button,a[href],summary,input,textarea,select,[contenteditable],[role][tabindex]";
 
 /**
  * The pointer and the keys of a page. A canvas gives nothing to the keyboard or to a
@@ -66,7 +67,7 @@ export function createInput({
     button.textContent = area.name;
     button.hidden = area.name === "";
     // One that is `disabled` would lose the focus at every spin.
-    button.ariaDisabled = String(!area.on);
+    button.ariaDisabled = String(userInputBlocked || !area.on);
   });
 
   let press: { readonly area: PressArea; readonly pointer: number } | undefined;
@@ -132,10 +133,15 @@ export function createInput({
       const [area] = [...buttons].find(([, one]) => one === target) ?? [];
       const isSpace = code === "Space";
       if (!isSpace && !(area && key === "Enter")) return;
-      if (event.defaultPrevented) return;
-      if (target instanceof window.Element && target.closest(typedIn)) return;
-      // Neither scrolls the page nor presses the control that has the focus. The browser
-      // would press it only when Space goes up, when a press may mean something else.
+      if (
+        event.defaultPrevented ||
+        (!area &&
+          target instanceof window.Element &&
+          target.closest(pageControl))
+      ) {
+        return;
+      }
+      // Neither scrolls the page nor triggers a second click on keyup for a game button.
       event.preventDefault();
       if (isSpace) isSpaceTaken = true;
       if (userInputBlocked) return;
@@ -166,6 +172,9 @@ export function createInput({
     setUserInputBlocked(blocked: boolean) {
       userInputBlocked = blocked;
       if (blocked) end(false);
+      for (const [area, button] of buttons) {
+        button.ariaDisabled = String(blocked || !area.on);
+      }
     },
     triggerSpin() {
       announce("spinPressed");

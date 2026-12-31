@@ -71,6 +71,8 @@ export interface StageOptions {
   readonly maxSharpness?: MaxSharpness | undefined;
   /** Maximum time to wait for an optional preload step before opening anyway. */
   readonly preloadTimeoutMs?: number | undefined;
+  /** Optional progress callback called as existing startup steps complete. */
+  readonly onProgress?: (done: number, total: number) => void;
 }
 
 export interface PageStage extends StageRun {
@@ -147,9 +149,19 @@ async function openStage(
     maxFrameRate,
     maxSharpness,
     preloadTimeoutMs,
+    onProgress,
   }: StageOptions,
   taken: (() => void)[],
 ): Promise<Omit<PageStage, "stop">> {
+  const hasAnimations = Object.values(scenes).some(
+    (scene) => scene.motion !== undefined,
+  );
+  const totalSteps = hasAnimations ? 6 : 5;
+  let doneSteps = 0;
+  const reportStep = () => {
+    doneSteps += 1;
+    onProgress?.(doneSteps, totalSteps);
+  };
   const {
     textures,
     emptyImages,
@@ -159,6 +171,7 @@ async function openStage(
     decodeExtra,
   } = await loadTextures(Object.values(scenes), assets);
   taken.push(close);
+  reportStep();
   if (used.has(canvas)) {
     throw new Error(
       "The canvas has had a stage, and the browser draws for one only. Give the next stage a new canvas.",
@@ -173,6 +186,7 @@ async function openStage(
     stopped = true;
     renderer.destroy();
   });
+  reportStep();
   const root = new Container();
 
   let stageMotion: StageMotion | undefined;
@@ -518,6 +532,7 @@ async function openStage(
   const element = elementFinder(
     new Map([...built].map(([id, { built }]) => [id, built.elements])),
   );
+  reportStep();
 
   // Only load animation pictures and the motion player when a scene carries validated
   // animations. All optional steps run in parallel under one shared deadline so loading
@@ -586,6 +601,7 @@ async function openStage(
         }
       }
     }
+    reportStep();
   }
 
   applyFit = () => {
@@ -647,6 +663,7 @@ async function openStage(
     for (const { built } of turned) built.layoutChanged();
   };
   prepareGpu();
+  reportStep();
   applyFit();
   changed();
   const resizes = new ResizeObserver(() => {
@@ -733,6 +750,7 @@ async function openStage(
   if (!renderer.context.isLost) {
     draw();
   }
+  reportStep();
 
   return {
     ...stage,

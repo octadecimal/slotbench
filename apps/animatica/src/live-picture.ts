@@ -11,6 +11,8 @@ import {
 import {
   clipEnd,
   clipSubject,
+  fitFrameBox,
+  resolvePlace,
   scenePictures,
   type Clip,
   type MotionDocument,
@@ -47,6 +49,7 @@ import {
   Matrix,
   Mesh,
   MeshGeometry,
+  Rectangle,
   RenderLayer,
   Sprite,
   Texture,
@@ -69,6 +72,15 @@ export type SoloTarget =
   | { readonly kind: "element"; readonly id: string }
   | { readonly kind: "symbol"; readonly id: string }
   | null;
+
+export interface CandidateFramesPreview {
+  readonly url: string;
+  readonly count: number;
+  readonly columns: number;
+  readonly fps: number;
+  readonly repeat: boolean;
+  readonly size: number;
+}
 
 export interface PictureLoadError {
   readonly pictureId: string;
@@ -115,6 +127,8 @@ export interface LivePictureStats {
   readonly frameIntervalsMs: readonly number[];
   readonly drawDurationsMs: readonly number[];
   readonly frontChildren: number;
+  readonly heldTextureCount: number;
+  readonly heldBitmapCount: number;
   readonly elementMeshX: Readonly<
     Record<string, { readonly atRest: boolean; readonly x: number | null }>
   >;
@@ -184,6 +198,8 @@ export interface LivePictureController {
   seekSequence(timeMs: number): void;
   getSequenceTimeMs(): number | null;
   getMovementTimeMs(): number | null;
+  getFramesFrameIndex(): number | null;
+  setCandidatePreview(preview: CandidateFramesPreview | null): void;
   resize(): void;
   getStats(): LivePictureStats;
   resetStats(): void;
@@ -339,9 +355,25 @@ function collectRequiredPictureIds(
   motion: MotionDocument | undefined,
 ): Set<string> {
   const ids = sceneArtworkPictureIds(scene);
-  for (const id of scene.animation?.pictures ?? []) ids.add(id);
   for (const id of motionPictureIds(motion)) ids.add(id);
   return ids;
+}
+
+function detectPictureMime(bytes: Uint8Array): "image/webp" | "image/png" {
+  if (
+    bytes.byteLength >= 12 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return "image/webp";
+  }
+  return "image/png";
 }
 
 async function decodeBitmapTexture(
@@ -352,7 +384,7 @@ async function decodeBitmapTexture(
   const copy = new Uint8Array(bytes.byteLength);
   copy.set(bytes);
   const bitmap = await createImageBitmap(
-    new Blob([copy], { type: "image/png" }),
+    new Blob([copy], { type: detectPictureMime(bytes) }),
     {
       premultiplyAlpha: "premultiply",
       colorSpaceConversion: "none",
@@ -389,7 +421,7 @@ async function decodeRawRgba(bytes: Uint8Array): Promise<{
   const copy = new Uint8Array(bytes.byteLength);
   copy.set(bytes);
   const bitmap = await createImageBitmap(
-    new Blob([copy], { type: "image/png" }),
+    new Blob([copy], { type: detectPictureMime(bytes) }),
     {
       premultiplyAlpha: "none",
       colorSpaceConversion: "none",
@@ -663,6 +695,17 @@ export async function createLivePicture(
   let playing = options.playing;
   let soloTarget: SoloTarget = null;
   let activeSoloClip: ActiveSoloClip | undefined;
+  let unloadedLoadsInFlight = 0;
+  let pendingPlayClip:
+    | {
+        readonly clipId: string;
+        readonly playOptions?: {
+          readonly loop?: boolean;
+          readonly timeMs?: number;
+          readonly playing?: boolean;
+        };
+      }
+    | undefined;
   let pausedSoloAnchor:
     | {
         readonly clipId: string;
@@ -694,6 +737,7 @@ export async function createLivePicture(
   let currentElementSlots = new Map<string, ElementSlot>();
   let currentFronts: readonly Container[] = [];
   let destroyed = false;
+  const isDestroyed = (): boolean => destroyed;
   let contextLost = false;
   let lastReportedParticles = -1;
   let lastDrawnParticles = 0;
@@ -799,6 +843,26 @@ export async function createLivePicture(
     pickCanvas = undefined;
   };
 
+  const pruneUnusedTextures = (motion: MotionDocument | undefined) => {
+    const needed = collectRequiredPictureIds(scene, motion);
+    for (const id of [...textures.keys()]) {
+      if (needed.has(id)) continue;
+      const tex = textures.get(id);
+      textures.delete(id);
+      if (tex && !tex.destroyed) tex.destroy(true);
+      const bmp = bitmapByImageId.get(id);
+      if (bmp) {
+        bitmapByImageId.delete(id);
+        bmp.close();
+        const idx = bitmaps.indexOf(bmp);
+        if (idx !== -1) bitmaps.splice(idx, 1);
+      }
+      alphaCache.delete(id);
+      rawBytesCache.delete(id);
+      rawRgbaCache.delete(id);
+    }
+  };
+
   // Load every referenced picture once; one bad picture costs only itself and is recorded.
   const ensurePicturesLoaded = async (motion: MotionDocument | undefined) => {
     const ids = collectRequiredPictureIds(scene, motion);
@@ -809,8 +873,9 @@ export async function createLivePicture(
       missing.map(async (id) => {
         try {
           const bytes = await loadPicture(id);
-          rawBytesCache.set(id, bytes);
+          if (destroyed) return;
           if (id === scene.grid.maskId) {
+            rawBytesCache.set(id, bytes);
             // The reel mask is decoded and size-checked by buildMaskTexture below.
             return;
           }
@@ -819,11 +884,30 @@ export async function createLivePicture(
             smooth,
             expectedVariantSize.get(id),
           );
+          if (
+            isDestroyed() ||
+            !collectRequiredPictureIds(scene, currentMotion).has(id)
+          ) {
+            texture.destroy(true);
+            bitmap.close();
+            return;
+          }
+          const prevTex = textures.get(id);
+          if (prevTex && prevTex !== texture && !prevTex.destroyed) {
+            prevTex.destroy(true);
+          }
+          const prevBmp = bitmapByImageId.get(id);
+          if (prevBmp && prevBmp !== bitmap) {
+            prevBmp.close();
+            const idx = bitmaps.indexOf(prevBmp);
+            if (idx !== -1) bitmaps.splice(idx, 1);
+          }
+          rawBytesCache.set(id, bytes);
           textures.set(id, texture);
           bitmapByImageId.set(id, bitmap);
           bitmaps.push(bitmap);
         } catch {
-          recordPictureError(id);
+          if (!destroyed) recordPictureError(id);
         }
       }),
     );
@@ -1008,6 +1092,18 @@ export async function createLivePicture(
   let symbolPrimaryBounds = new Map<string, Box>();
   let screenFrontRef: Container | undefined;
   let frontByElementRef = new Map<string, Container>();
+  let candidatePreviewSpec: CandidateFramesPreview | null = null;
+  let candidatePreviewGen = 0;
+  let candidateStartAtMs = 0;
+  let candidatePreviewAssets:
+    | {
+        readonly spec: CandidateFramesPreview;
+        readonly source: ImageSource;
+        readonly bitmap: ImageBitmap;
+        readonly textures: readonly Texture[];
+        readonly sprite: Sprite;
+      }
+    | undefined;
   let idleSchedule: IdleScheduleEntry[] = [];
   let drawnCells: readonly { column: number; row: number; symbol: string }[] =
     [];
@@ -2509,10 +2605,90 @@ export async function createLivePicture(
     return { activeIds, activeTargets, suppressedTargetKeys };
   }
 
+  function destroyCandidatePreviewAssets() {
+    if (!candidatePreviewAssets) return;
+    const assets = candidatePreviewAssets;
+    candidatePreviewAssets = undefined;
+    if (assets.sprite.parent) {
+      assets.sprite.parent.removeChild(assets.sprite);
+    }
+    assets.sprite.destroy();
+    for (const tex of assets.textures) {
+      tex.destroy(false);
+    }
+    assets.source.destroy();
+    assets.bitmap.close();
+  }
+
+  function updateCandidatePreviewDisplay() {
+    if (!candidatePreviewAssets) return;
+    const { spec, textures: frameTextures, sprite } = candidatePreviewAssets;
+    if (
+      activeMomentState !== undefined ||
+      soloTarget !== null ||
+      !screenFrontRef
+    ) {
+      sprite.visible = false;
+      return;
+    }
+    if (sprite.parent !== screenFrontRef) {
+      screenFrontRef.addChild(sprite);
+    }
+    // Finding 11: fit candidate into the exact same middle reel cell box via resolvePlace + fitFrameBox
+    // as @slotbench/motion's frameDrawing uses after "Use this version" (zero size change on keep).
+    const layoutSize = activeLayoutSize(scene, currentLayout);
+    const defaultPlace: Place = {
+      kind: "reel",
+      column: Math.floor(scene.grid.columns / 2),
+      row: Math.floor(scene.grid.rows / 2),
+    };
+    const resolved = resolvePlace(
+      scene,
+      defaultPlace,
+      undefined,
+      currentLayout,
+      currentLook,
+    );
+    const targetBox =
+      resolved.kind === "placed"
+        ? resolved.box
+        : { x: 0, y: 0, width: layoutSize.width, height: layoutSize.height };
+    const fitToBox = (tex: Texture) => {
+      sprite.texture = tex;
+      const b = fitFrameBox(targetBox, tex.width, tex.height);
+      sprite.position.set(b.x + b.width / 2, b.y + b.height / 2);
+      sprite.scale.set(b.width / Math.max(1, tex.width));
+    };
+    const elapsedMs = Math.max(0, clockMs - candidateStartAtMs);
+    const durationMs = (spec.count / Math.max(1, spec.fps)) * 1000;
+    if (spec.repeat) {
+      const idx =
+        Math.floor((elapsedMs / 1000) * spec.fps) % Math.max(1, spec.count);
+      const tex = frameTextures[idx] ?? frameTextures[0];
+      if (tex) fitToBox(tex);
+      sprite.visible = true;
+    } else {
+      const roundMs = durationMs + SOLO_LOOP_PAUSE_MS;
+      const pos = elapsedMs % Math.max(1, roundMs);
+      if (pos >= durationMs) {
+        sprite.visible = false;
+      } else {
+        const idx = Math.min(
+          spec.count - 1,
+          Math.floor((pos / 1000) * spec.fps),
+        );
+        const tex = frameTextures[idx] ?? frameTextures[0];
+        if (tex) fitToBox(tex);
+        sprite.visible = true;
+      }
+    }
+  }
+
   function hasActiveIdle(): boolean {
     if (destroyed || contextLost) return false;
     if (activeMomentState && !activeMomentState.done) return true;
     if (activeSoloClip !== undefined) return true;
+    if (candidatePreviewSpec !== null) return true;
     if (openEaseUntil !== undefined) return true;
     if (soloTarget !== null) {
       const soloKey = `${soloTarget.kind}:${soloTarget.id}`;
@@ -2832,7 +3008,11 @@ export async function createLivePicture(
   }
 
   function supportsPausedSoloAnchor(clip: Clip): boolean {
-    return clip.kind === "movement" || clip.kind === "effect";
+    return (
+      clip.kind === "movement" ||
+      clip.kind === "effect" ||
+      clip.kind === "frames"
+    );
   }
 
   function setPausedAnchorFromSaved(
@@ -3128,6 +3308,7 @@ export async function createLivePicture(
       lastReportedParticles = drawnParticles;
       onParticleCount(drawnParticles);
     }
+    updateCandidatePreviewDisplay();
     app.render();
     drawCount += 1;
     if (recordDuration) {
@@ -3484,9 +3665,19 @@ export async function createLivePicture(
     },
 
     playClip(clipId, playOptions) {
-      if (destroyed || !player || !previewMotion) return false;
-      const clip = previewMotion.clips.find((c) => c.id === clipId);
-      if (!clip) return false;
+      if (destroyed) return false;
+      const clip = previewMotion?.clips.find((c) => c.id === clipId);
+      if (!player || !previewMotion || !clip) {
+        if (unloadedLoadsInFlight > 0) {
+          pendingPlayClip = {
+            clipId,
+            ...(playOptions !== undefined ? { playOptions } : {}),
+          };
+          return true;
+        }
+        return false;
+      }
+      pendingPlayClip = undefined;
       const loop = playOptions?.loop ?? false;
       const rawTimeMs =
         playOptions?.timeMs !== undefined && Number.isFinite(playOptions.timeMs)
@@ -3542,6 +3733,7 @@ export async function createLivePicture(
 
     stopClip(stopOptions) {
       if (destroyed) return;
+      pendingPlayClip = undefined;
       if (
         stopOptions?.saveTime &&
         activeSoloClip &&
@@ -3703,13 +3895,39 @@ export async function createLivePicture(
         if (soloRemoved) {
           onActiveClipChange?.(null);
         }
+        if (pendingPlayClip && player && previewMotion) {
+          const pending = pendingPlayClip;
+          const pendingClip = previewMotion.clips.find(
+            (c) => c.id === pending.clipId,
+          );
+          if (pendingClip) {
+            pendingPlayClip = undefined;
+            const loop = pending.playOptions?.loop ?? false;
+            const rawTimeMs =
+              pending.playOptions?.timeMs !== undefined &&
+              Number.isFinite(pending.playOptions.timeMs)
+                ? Math.max(0, pending.playOptions.timeMs)
+                : 0;
+            const effective = effectiveSavedProgressMs(pendingClip, rawTimeMs);
+            const startAt = clockMs - effective;
+            if (startSoloClipOnPlayer(pendingClip, startAt, loop, startAt)) {
+              const nextPlaying = pending.playOptions?.playing ?? true;
+              if (activeSoloClip) {
+                restoreSoloTiming(activeSoloClip, effective, clockMs);
+              }
+              playing = nextPlaying;
+              setPausedAnchorFromSaved(pendingClip, nextPlaying, rawTimeMs);
+            }
+          }
+        }
+        pruneUnusedTextures(currentMotion);
         requestDraw();
         emitStatus();
         if (shouldRun()) scheduleNext();
         else stopLoop();
       };
 
-      // If newly playable clips reference pictures not decoded yet (e.g. after repair), load them.
+      // If newly playable clips reference pictures not decoded yet (e.g. after repair or new sheet), load them.
       if (nextMotion) {
         const needed = collectRequiredPictureIds(scene, nextMotion);
         let hasUnloaded = false;
@@ -3720,9 +3938,12 @@ export async function createLivePicture(
           }
         }
         if (hasUnloaded) {
-          void ensurePicturesLoaded(nextMotion).then(() => {
+          unloadedLoadsInFlight += 1;
+          void ensurePicturesLoaded(nextMotion).finally(() => {
+            unloadedLoadsInFlight = Math.max(0, unloadedLoadsInFlight - 1);
             applyUpdate();
           });
+          return;
         }
       }
       applyUpdate();
@@ -3820,6 +4041,118 @@ export async function createLivePicture(
       return Math.min(fullTime, soloProgressMs(activeSoloClip, clockMs));
     },
 
+    getFramesFrameIndex() {
+      if (
+        activeMomentState !== undefined ||
+        !activeSoloClip ||
+        activeSoloClip.clip.kind !== "frames"
+      ) {
+        return null;
+      }
+      const clip = activeSoloClip.clip;
+      const elapsedMs = soloProgressMs(activeSoloClip, clockMs);
+      if (!clip.repeat) {
+        const end = clipEnd(clip);
+        if (elapsedMs >= end) return null;
+        return Math.min(
+          clip.count - 1,
+          Math.floor((elapsedMs / 1000) * clip.fps),
+        );
+      }
+      return (
+        Math.floor((elapsedMs / 1000) * clip.fps) % Math.max(1, clip.count)
+      );
+    },
+
+    setCandidatePreview(preview) {
+      if (destroyed) return;
+      const same =
+        preview !== null &&
+        candidatePreviewSpec !== null &&
+        preview.url === candidatePreviewSpec.url &&
+        preview.count === candidatePreviewSpec.count &&
+        preview.columns === candidatePreviewSpec.columns &&
+        preview.fps === candidatePreviewSpec.fps &&
+        preview.repeat === candidatePreviewSpec.repeat &&
+        preview.size === candidatePreviewSpec.size;
+      if (same) return;
+      candidatePreviewGen += 1;
+      const myGen = candidatePreviewGen;
+      candidatePreviewSpec = preview;
+      destroyCandidatePreviewAssets();
+      if (preview === null) {
+        requestDraw();
+        emitStatus();
+        if (!shouldRun()) stopLoop();
+        return;
+      }
+      candidateStartAtMs = clockMs;
+      void fetch(preview.url, { cache: "no-store" })
+        .then(async (res) => {
+          if (!res.ok) throw new Error("Failed to load candidate preview.");
+          return new Uint8Array(await res.arrayBuffer());
+        })
+        .then(async (bytes) => {
+          const copy = new Uint8Array(bytes.byteLength);
+          copy.set(bytes);
+          const bitmap = await createImageBitmap(
+            new Blob([copy], { type: detectPictureMime(bytes) }),
+            {
+              premultiplyAlpha: "premultiply",
+              colorSpaceConversion: "none",
+            },
+          );
+          if (destroyed || myGen !== candidatePreviewGen) {
+            bitmap.close();
+            return;
+          }
+          const cols = Math.max(1, preview.columns);
+          const rows = Math.max(1, Math.ceil(preview.count / cols));
+          const cellW = Math.max(1, Math.floor(bitmap.width / cols));
+          const cellH = Math.max(1, Math.floor(bitmap.height / rows));
+          const source = new ImageSource({
+            resource: bitmap,
+            alphaMode: "premultiplied-alpha",
+            autoGenerateMipmaps: smooth,
+            scaleMode: smooth ? "linear" : "nearest",
+          });
+          const frameTextures: Texture[] = [];
+          for (let i = 0; i < preview.count; i += 1) {
+            const col = i % cols;
+            const row = Math.floor(i / cols);
+            frameTextures.push(
+              new Texture({
+                source,
+                frame: new Rectangle(col * cellW, row * cellH, cellW, cellH),
+              }),
+            );
+          }
+          const firstTex = frameTextures[0];
+          if (!firstTex) {
+            source.destroy();
+            bitmap.close();
+            return;
+          }
+          const sprite = new Sprite(firstTex);
+          sprite.anchor.set(0.5, 0.5);
+          candidatePreviewAssets = {
+            spec: preview,
+            source,
+            bitmap,
+            textures: frameTextures,
+            sprite,
+          };
+          candidateStartAtMs = clockMs;
+          updateCandidatePreviewDisplay();
+          requestDraw();
+          emitStatus();
+          if (shouldRun()) scheduleNext();
+        })
+        .catch(() => {
+          // Ignore stale or failed candidate preview fetches.
+        });
+    },
+
     resize: resizeToContainer,
 
     getStats() {
@@ -3875,6 +4208,8 @@ export async function createLivePicture(
         frameIntervalsMs: [...frameIntervalsMs],
         drawDurationsMs: [...drawDurationsMs],
         frontChildren,
+        heldTextureCount: textures.size,
+        heldBitmapCount: bitmapByImageId.size,
         elementMeshX,
         reelCellDrawnCount,
       };
@@ -3908,6 +4243,7 @@ export async function createLivePicture(
         player.destroy();
         player = undefined;
       }
+      destroyCandidatePreviewAssets();
       idleSchedule = [];
       if (sceneRoot) {
         sceneRoot.destroy({ children: true, texture: false });

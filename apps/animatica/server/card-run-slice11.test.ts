@@ -1,0 +1,322 @@
+import { execFile } from "node:child_process";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import process from "node:process";
+import { describe, expect, it } from "vitest";
+import { z } from "zod";
+import { startFakePictureMaker } from "./fake-picture-maker.ts";
+
+const scriptPath = resolve(
+  import.meta.dirname,
+  "../scripts/card-run-slice11.mjs",
+);
+
+const cardSummarySchema = z.object({
+  mode: z.enum(["fake-dry-run", "real-host"]),
+  totalElapsedMs: z.number(),
+  budgetMs: z.number(),
+  fakeHostStats: z
+    .object({
+      generationSubmissions: z.array(z.enum(["turn", "burst"])),
+      totalPromptPosts: z.number(),
+      interruptRequests: z.number(),
+      queueMutateRequests: z.number(),
+    })
+    .optional(),
+  burst6: z.object({
+    count: z.number(),
+    fps: z.number(),
+    lengthMs: z.number(),
+    webpBytes: z.number(),
+  }),
+  burst12: z.object({
+    count: z.number(),
+    fps: z.number(),
+    lengthMs: z.number(),
+    webpBytes: z.number(),
+  }),
+});
+
+function runCli(
+  args: readonly string[],
+  extraEnv?: Readonly<Record<string, string>>,
+): Promise<{
+  readonly code: number;
+  readonly stdout: string;
+  readonly stderr: string;
+}> {
+  return new Promise((resolveDone) => {
+    execFile(
+      process.execPath,
+      ["--experimental-strip-types", scriptPath, ...args],
+      {
+        timeout: 60_000,
+        env: extraEnv ? { ...process.env, ...extraEnv } : process.env,
+      },
+      (err, stdout, stderr) => {
+        const code =
+          err &&
+          typeof err === "object" &&
+          "code" in err &&
+          typeof err.code === "number"
+            ? err.code
+            : err
+              ? 1
+              : 0;
+        resolveDone({ code, stdout, stderr });
+      },
+    );
+  });
+}
+
+describe("card-run-slice11 script (Finding 7)", () => {
+  it("submits exactly 1 turn and 1 burst generation, never interrupts host, and builds equal-duration 12/24 fps comparison with symbols", async () => {
+    const outDir = await mkdtemp(join(tmpdir(), "animatica-card-test-"));
+    try {
+      const res = await runCli([
+        "--fake",
+        "--out",
+        outDir,
+        "--fake-delay-ms",
+        "5",
+      ]);
+      expect(res.code, res.stderr).toBe(0);
+      const summary = cardSummarySchema.parse(
+        JSON.parse(await readFile(join(outDir, "results.json"), "utf8")),
+      );
+
+      // Exactly 1 turn + 1 burst generation (never 4+4), zero interrupts or queue mutations!
+      expect(summary.fakeHostStats?.generationSubmissions).toEqual([
+        "turn",
+        "burst",
+      ]);
+      expect(summary.fakeHostStats?.interruptRequests).toBe(0);
+      expect(summary.fakeHostStats?.queueMutateRequests).toBe(0);
+      expect(summary.burst6.fps).toBe(12);
+      expect(summary.burst6.lengthMs).toBe(500);
+      expect(summary.burst12.fps).toBe(24);
+      expect(summary.burst12.lengthMs).toBe(500);
+
+      // Compare page shows 6@12/s beside 12@24/s on one shared clock, real aspect placement, symbols with dark outlines, and both WebP sizes!
+      const html = await readFile(join(outDir, "burst-compare.html"), "utf8");
+      expect(html).toContain("6 pictures at 12 a second");
+      expect(html).toContain("12 pictures at 24 a second");
+      expect(html).toContain("DURATION_MS = 500");
+      expect(html).toContain("fps: 12");
+      expect(html).toContain("fps: 24");
+      expect(html).toContain("beside Pocket Lines symbols with dark outlines");
+      expect(html).toContain('alt="cherry"');
+      expect(html).toContain('alt="lemon"');
+      expect(html).toContain(`${summary.burst6.webpBytes.toString()} B`);
+      expect(html).toContain(`${summary.burst12.webpBytes.toString()} B`);
+      expect(html).not.toContain("width: 200px; height: 200px;");
+    } finally {
+      await rm(outDir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("refuses to start a job that cannot fit in remaining budget and reports plainly if an accepted job may still be running", async () => {
+    const outDir = await mkdtemp(join(tmpdir(), "animatica-card-budget-"));
+    try {
+      // Case A: insufficient headroom before even starting turn -> starts 0 jobs.
+      const resA = await runCli([
+        "--fake",
+        "--out",
+        outDir,
+        "--budget-ms",
+        "200",
+        "--min-turn-ms",
+        "500",
+      ]);
+      expect(resA.code).not.toBe(0);
+      expect(resA.stderr).toContain("No new job was sent to the host");
+
+      // Case B: budget expires while turn job is running on host -> stops local wait without interrupting host and says plainly!
+      const resB = await runCli([
+        "--fake",
+        "--out",
+        outDir,
+        "--budget-ms",
+        "600",
+        "--min-turn-ms",
+        "10",
+        "--fake-delay-ms",
+        "3000",
+      ]);
+      expect(resB.code).not.toBe(0);
+      expect(resB.stderr).toContain("may still be running on the host");
+    } finally {
+      await rm(outDir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("Fault 6: carries deadline into queue probe, model check, and submission; submits nothing past deadline and warns about running job only when submitted", async () => {
+    const startDelayedProxy = async (options: {
+      readonly targetOrigin: string;
+      readonly delayFirstPathPrefix?: string;
+      readonly delayMs?: number;
+    }) => {
+      let delayedOnce = false;
+      let firstMatchedAt: number | undefined;
+      let promptPosts = 0;
+      const server = createServer((req, res) => {
+        void (async () => {
+          const urlPath = req.url ?? "/";
+          if (req.method === "POST" && urlPath === "/prompt") {
+            promptPosts += 1;
+          }
+          if (
+            !delayedOnce &&
+            options.delayFirstPathPrefix !== undefined &&
+            urlPath.startsWith(options.delayFirstPathPrefix) &&
+            (options.delayMs ?? 0) > 0
+          ) {
+            delayedOnce = true;
+            firstMatchedAt = Date.now();
+            await new Promise<void>((r) => {
+              const t = setTimeout(r, options.delayMs);
+              req.on("close", () => {
+                clearTimeout(t);
+                r();
+              });
+            });
+            if (req.destroyed || res.destroyed) return;
+          }
+          const chunks: Uint8Array[] = [];
+          for await (const chunk of req) {
+            if (chunk instanceof Uint8Array) {
+              chunks.push(chunk);
+            } else if (typeof chunk === "string") {
+              chunks.push(Buffer.from(chunk));
+            }
+          }
+          const body = chunks.length > 0 ? Buffer.concat(chunks) : undefined;
+          const headers: Record<string, string> = {};
+          for (const [k, v] of Object.entries(req.headers)) {
+            if (typeof v === "string" && k.toLowerCase() !== "host") {
+              headers[k] = v;
+            }
+          }
+          try {
+            const upstream = await fetch(`${options.targetOrigin}${urlPath}`, {
+              method: req.method ?? "GET",
+              headers,
+              ...(body !== undefined &&
+              req.method !== "GET" &&
+              req.method !== "HEAD"
+                ? { body }
+                : {}),
+            });
+            const buf = Buffer.from(await upstream.arrayBuffer());
+            if (!res.destroyed) {
+              res.writeHead(upstream.status, {
+                "content-type":
+                  upstream.headers.get("content-type") ??
+                  "application/octet-stream",
+              });
+              res.end(buf);
+            }
+          } catch {
+            if (!res.destroyed) res.destroy();
+          }
+        })();
+      });
+      await new Promise<void>((resolveListen) => {
+        server.listen(0, "127.0.0.1", resolveListen);
+      });
+      const addr = server.address();
+      if (!addr || typeof addr === "string") {
+        throw new Error("Expected TCP address");
+      }
+      return {
+        origin: `http://127.0.0.1:${addr.port.toString()}`,
+        getPromptPosts: () => promptPosts,
+        getFirstMatchedAt: () => firstMatchedAt,
+        close: async () => {
+          server.closeAllConnections();
+          await new Promise<void>((r) => {
+            server.close(() => {
+              r();
+            });
+          });
+        },
+      };
+    };
+
+    const outDir = await mkdtemp(join(tmpdir(), "animatica-card-f6-"));
+    const fake = await startFakePictureMaker({ delayMs: 2500 });
+    try {
+      // 6a: First GET /queue delayed by 900 ms against 500 ms budget -> aborts at deadline (~500 ms), 0 submissions, no false "may still be running" note!
+      const proxyQueue = await startDelayedProxy({
+        targetOrigin: fake.origin,
+        delayFirstPathPrefix: "/queue",
+        delayMs: 900,
+      });
+      try {
+        const res = await runCli(
+          ["--out", outDir, "--budget-ms", "500", "--min-turn-ms", "10"],
+          { ANIMATICA_PICTURE_MAKER: proxyQueue.origin },
+        );
+        const fromFirstQueueMs =
+          proxyQueue.getFirstMatchedAt() !== undefined
+            ? Date.now() - (proxyQueue.getFirstMatchedAt() ?? Date.now())
+            : 0;
+        expect(res.code).not.toBe(0);
+        expect(proxyQueue.getPromptPosts()).toBe(0);
+        expect(fake.getStats().totalPromptPosts).toBe(0);
+        expect(fromFirstQueueMs).toBeLessThan(800);
+        expect(res.stderr).not.toContain("may still be running");
+        expect(res.stderr).toContain("No job was sent to the host");
+      } finally {
+        await proxyQueue.close();
+      }
+
+      // 6b: First GET /object_info/ (model check) delayed by 900 ms against 500 ms budget -> aborts at deadline, 0 submissions, no false warning!
+      const proxyModels = await startDelayedProxy({
+        targetOrigin: fake.origin,
+        delayFirstPathPrefix: "/object_info/",
+        delayMs: 900,
+      });
+      try {
+        const res = await runCli(
+          ["--out", outDir, "--budget-ms", "500", "--min-turn-ms", "10"],
+          { ANIMATICA_PICTURE_MAKER: proxyModels.origin },
+        );
+        const fromFirstModelMs =
+          proxyModels.getFirstMatchedAt() !== undefined
+            ? Date.now() - (proxyModels.getFirstMatchedAt() ?? Date.now())
+            : 0;
+        expect(res.code).not.toBe(0);
+        expect(proxyModels.getPromptPosts()).toBe(0);
+        expect(fake.getStats().totalPromptPosts).toBe(0);
+        expect(fromFirstModelMs).toBeLessThan(800);
+        expect(res.stderr).not.toContain("may still be running");
+        expect(res.stderr).toContain("No job was sent to the host");
+      } finally {
+        await proxyModels.close();
+      }
+
+      // 6c: Queue & models fast, job IS submitted and takes 2500 ms against 600 ms budget -> warns plainly and never interrupts host!
+      const proxySlowJob = await startDelayedProxy({
+        targetOrigin: fake.origin,
+      });
+      try {
+        const res = await runCli(
+          ["--out", outDir, "--budget-ms", "600", "--min-turn-ms", "10"],
+          { ANIMATICA_PICTURE_MAKER: proxySlowJob.origin },
+        );
+        expect(res.code).not.toBe(0);
+        expect(proxySlowJob.getPromptPosts()).toBeGreaterThanOrEqual(1);
+        expect(fake.getStats().interruptRequests).toBe(0);
+        expect(res.stderr).toContain("may still be running on the host");
+      } finally {
+        await proxySlowJob.close();
+      }
+    } finally {
+      await fake.close();
+      await rm(outDir, { recursive: true, force: true });
+    }
+  }, 30_000);
+});

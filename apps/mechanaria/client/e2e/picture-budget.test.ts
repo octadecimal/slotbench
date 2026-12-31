@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { copyFile, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -35,6 +35,7 @@ declare global {
     __prepareGpuCutAt?: number;
     __digitsRequestedWhileLost?: boolean;
     __notifyDecodeExtra?: () => Promise<void>;
+    __liveFilterCalls?: () => number;
     __visibleCanvasAudit?: {
       readonly flush: () => void;
       readonly allFramesBase64: () => readonly {
@@ -2013,5 +2014,113 @@ test.describe("picture budget and preload", () => {
     } finally {
       await ctxRealFail.close();
     }
+  });
+
+  test("Sample Six with all page parts switched on uploads zero extra textures and draws zero blurs during rounds", async ({
+    page,
+  }) => {
+    const pageTemp = await mkdtemp(join(workerTemp, "s6-page-"));
+    const s6WithPage = await copyGame(pageTemp, "sample-six");
+    await copyFile(
+      fileURLToPath(
+        new URL(
+          "../../../../libs/mechanaria/games/sample-six/page.json",
+          import.meta.url,
+        ),
+      ),
+      join(s6WithPage, "page.json"),
+    );
+    const rounds = ["loss", "big-win", "feature", "loss", "small-win"].join(
+      ",",
+    );
+    await startGameServer(s6WithPage, rounds);
+    const url = await clientUrl(s6WithPage, "s6-with-page");
+    await page.clock.install();
+    await installWebGLMeter(page);
+    await page.setViewportSize(compactLand);
+    await page.goto(url);
+    // Advance past the loading screen so the game and all page parts are live.
+    await expect(page.locator(".sl")).toBeVisible();
+    await page.clock.runFor(4000);
+    await expect(page.locator(".sl")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled();
+    await expect(page.locator("#ds-bg")).toBeVisible();
+    await page.waitForFunction(() => {
+      const imgs = [
+        ...document.querySelectorAll<HTMLImageElement>("#ds-bg .ds-bg-layer"),
+      ];
+      return (
+        imgs.length >= 2 &&
+        imgs.every((img) => img.complete && img.naturalWidth > 0)
+      );
+    });
+    await expect(page.locator("#ds-info-btn")).toBeVisible();
+    await expect(page.locator(".sb-credit")).toBeVisible();
+
+    await holdTime(page);
+    await drawLess(page);
+    await resetMeter(page);
+
+    // Track any live 2D filter/blur during rounds (borders must already be baked).
+    await page.evaluate(() => {
+      let liveFilterCalls = 0;
+      const desc = Object.getOwnPropertyDescriptor(
+        CanvasRenderingContext2D.prototype,
+        "filter",
+      );
+      if (desc && typeof desc.set === "function") {
+        Object.defineProperty(CanvasRenderingContext2D.prototype, "filter", {
+          configurable: true,
+          get(this: CanvasRenderingContext2D): unknown {
+            return typeof desc.get === "function"
+              ? desc.get.call(this)
+              : undefined;
+          },
+          set(this: CanvasRenderingContext2D, value: string) {
+            if (value && value !== "none") liveFilterCalls += 1;
+            desc.set?.call(this, value);
+          },
+        });
+      }
+      window.__liveFilterCalls = () => liveFilterCalls;
+    });
+
+    const perRound: RoundAudit[] = [];
+    for (let i = 0; i < 5; i++) {
+      const before = await readMeter(page);
+      await playFastRound(page);
+      const after = await readMeter(page);
+      perRound.push({
+        round: i,
+        phase: "round",
+        texturesCreated: after.texturesCreated - before.texturesCreated,
+        uploads: after.uploads.slice(before.uploads.length),
+      });
+    }
+
+    const liveFilters = await page.evaluate(
+      () => window.__liveFilterCalls?.() ?? 0,
+    );
+    expect(liveFilters, "no live 2D blur/filter during rounds").toBe(0);
+
+    const roundList = rounds.split(",");
+    const snap = await readMeter(page);
+    assertTwentyRoundBudget(snap, perRound, {
+      maxCanvases: 2,
+      maxTexturesCreated: 4,
+      maxNullAllocations: 1,
+      maxCanvasUploads: 15,
+      maxLabelCanvasHeight: 128,
+      maxDistinctTextTexIds: 5,
+      allowedWordPattern: /^(?:€[\d,.]+|[A-Za-z][A-Za-z0-9 !+-]*)$/,
+      maxCanvasUploadsForRound: (round) => {
+        const kind = roundList[round];
+        if (kind === "loss") return 1;
+        if (kind === "feature") return 3;
+        return 2;
+      },
+      allowedNullRounds: new Set([0]),
+      allowedNewTextureRounds: new Set([0, 2]),
+    });
   });
 });

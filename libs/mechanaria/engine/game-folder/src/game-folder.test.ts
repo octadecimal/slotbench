@@ -200,6 +200,38 @@ it("reads optional page.json without changing the fingerprint and refuses invali
   await expect(readGameFolder(folder)).rejects.toThrow(
     /page\.json:.*maxSharpness\/desktop/s,
   );
+
+  await writeFile(
+    join(folder, "page.json"),
+    JSON.stringify({
+      loading: { poweredBy: true },
+      borders: true,
+      fullscreen: true,
+      credit: true,
+      info: {
+        title: "Pocket Lines",
+        summary: "Test summary.",
+        points: ["Point one."],
+      },
+      recordedRounds: [{ round: "win", label: "Win" }],
+      noIndex: true,
+    }),
+  );
+  const fullPage = await readGameFolder(folder);
+  expect(fullPage.fingerprint).toBe(baseline.fingerprint);
+  expect(fullPage.page?.recordedRounds).toEqual([
+    { round: "win", label: "Win" },
+  ]);
+
+  await writeFile(
+    join(folder, "page.json"),
+    JSON.stringify({
+      recordedRounds: [{ round: "no-such-round", label: "Missing" }],
+    }),
+  );
+  await expect(readGameFolder(folder)).rejects.toThrow(
+    /page\.json:.*recordedRounds\/0\/round.*no-such-round/s,
+  );
 });
 
 it("accepts a game without recorded rounds", async () => {

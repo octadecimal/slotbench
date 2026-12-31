@@ -63,6 +63,10 @@ const allowed: Record<string, Import> = {
     from: folderReader,
     code: uses("mechanaria-wallet-backend"),
   },
+  "the folder reader checks a backend group's settings": {
+    from: folderReader,
+    code: uses("mechanaria-operator-backend"),
+  },
   "the server can read a game folder": {
     from: server,
     code: uses("mechanaria-game-folder"),

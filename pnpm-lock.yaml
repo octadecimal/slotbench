@@ -237,9 +237,15 @@ importers:
       '@playwright/test':
         specifier: 1.66.0
         version: 1.66.0
+      '@slotbench/image-host':
+        specifier: workspace:*
+        version: link:../../libs/shared/image-host
       '@slotbench/lint':
         specifier: workspace:*
         version: link:../../libs/shared/lint
+      '@slotbench/pictures':
+        specifier: workspace:*
+        version: link:../../libs/shared/pictures
       '@types/node':
         specifier: 24.19.5
         version: 24.19.5
@@ -1037,15 +1043,30 @@ importers:
       '@slotbench/scene':
         specifier: workspace:*
         version: link:../../../shared/scene
+      mechanaria-engine-backend:
+        specifier: workspace:*
+        version: link:../backend
       mechanaria-engine-core:
         specifier: workspace:*
         version: link:../core
       mechanaria-engine-frontend:
         specifier: workspace:*
         version: link:../frontend
+      mechanaria-play-money-operator-backend:
+        specifier: workspace:*
+        version: link:../../groups/play-money-operator/backend
       mechanaria-round-picker-backend:
         specifier: workspace:*
         version: link:../../modules/round-picker/backend
+      mechanaria-round-store-backend:
+        specifier: workspace:*
+        version: link:../../modules/round-store/backend
+      mechanaria-session-backend:
+        specifier: workspace:*
+        version: link:../../modules/session/backend
+      mechanaria-wallet-backend:
+        specifier: workspace:*
+        version: link:../../modules/wallet/backend
       sharp:
         specifier: 0.35.6
         version: 0.35.6(@types/node@24.19.5)
