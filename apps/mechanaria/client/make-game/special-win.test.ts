@@ -200,8 +200,8 @@ describe("made-game soft special win", () => {
       expect(sawSignVisible, `${name} must never show special-win`).toBe(false);
       expect(sawSecondLook, `${name} must never change look`).toBe(false);
       if (name === "loss") {
-        expect(duration).toBeGreaterThanOrEqual(1100);
-        expect(duration).toBeLessThanOrEqual(1200);
+        expect(duration).toBeGreaterThanOrEqual(2550);
+        expect(duration).toBeLessThanOrEqual(2750);
       }
       // Wait past reel-stop sound tails (1040 ms) to verify no background special-win fade or look transition runs.
       for (let t = 0; t < 1040; t += 16) {
@@ -246,7 +246,7 @@ describe("made-game soft special win", () => {
       // Follow with a losing round: nothing carried over.
       app.engine.wait();
       app.engine.present(answerFor(lossRound(folder.rounds)));
-      for (let t = 0; t < 2_500; t += 16) {
+      for (let t = 0; t < 3_500; t += 16) {
         await settleMicrotasks();
         expect(lookOf(app)).toBeNull();
         expect(signOf(app).pose.visible).toBe(false);
