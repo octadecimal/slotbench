@@ -18,7 +18,7 @@ export const winRules = {
     windUpScaleY: 0.83,
     windUpScaleX: 1.1,
     airScaleY: 1.09,
-    airScaleX: 0.92,
+    airScaleX: 0.91,
     landingScaleY: 0.87,
     landingScaleX: 1.07,
     mediumJumpMs: 860,

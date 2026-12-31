@@ -1,5 +1,11 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { momentAt, readMotion } from "mechanaria-engine-frontend/motion";
+import {
+  momentAt,
+  motionFileName,
+  readMotion,
+} from "mechanaria-engine-frontend/motion";
 import { readGameFolder } from "mechanaria-game-folder";
 import { describe, expect, it, vi } from "vitest";
 import { scenesOf } from "../src/game-parts.ts";
@@ -66,25 +72,158 @@ describe("figure motion", () => {
           if (footY < feet.y - 1) firstAirTime = Math.min(firstAirTime, t);
           if (
             clipName === "win-medium" &&
-            t <= clip.length * winRules.figure.windUpShare
+            t <= winRules.figure.mediumJumpMs * winRules.figure.windUpShare
           ) {
             expect(Math.abs(footY - feet.y)).toBeLessThanOrEqual(1);
           }
           if (
             clipName === "win-medium" &&
-            t >= clip.length * (1 - winRules.figure.landingShare)
+            t >=
+              winRules.figure.mediumJumpMs *
+                (1 - winRules.figure.landingShare) &&
+            t <= winRules.figure.mediumJumpMs
           ) {
             expect(Math.abs(footY - feet.y)).toBeLessThanOrEqual(1);
           }
         }
         if (clipName === "win-medium" || clipName === "win-big") {
           expect(sawLowestSquash).toBe(true);
+          expect(Number.isFinite(firstAirTime)).toBe(true);
           expect(firstAirTime).toBeGreaterThan(0);
+          expect(firstAirTime).toBeLessThan(winRules.figure.mediumJumpMs);
         }
         if (clipName !== "way-back") expect(sawCheer).toBe(true);
       }
     },
   );
+
+  it("flies along a continuous parabola (fastest at push-off and landing, no quarter-stops), uses 0.91 width at push-off, and sways after medium jump", () => {
+    const f = winRules.figure;
+    expect(f.airScaleX).toBe(0.91);
+    expect(f.airScaleY).toBe(1.09);
+
+    const medium = clips.find((c) => c.name === "win-medium")!;
+    expect(medium.length).toBe(winRules.lengths.medium);
+
+    // Push-off scale at windUpEnd.
+    const pushOffMs = f.mediumJumpMs * f.windUpShare;
+    const pushMoment = momentAt(motion, medium, pushOffMs)!;
+    const pushPart = pushMoment.parts[0]!;
+    const pushW = pushPart.points[1]![0] - pushPart.points[0]![0];
+    const pushH = pushPart.points[2]![1] - pushPart.points[0]![1];
+    expect(pushW / 150).toBeCloseTo(0.91, 2);
+    expect(pushH / 195).toBeCloseTo(1.09, 2);
+
+    // Sample medium flight every 16 ms: matches exact parabola within 1 px and never stalls mid-ascent.
+    const airStart = pushOffMs;
+    const airDur = f.mediumJumpMs * f.airShare;
+    const jumpPx = Math.min(f.mediumJumpHeight * 195, 100);
+    const ys: { u: number; y: number }[] = [];
+    for (let t = airStart; t <= airStart + airDur; t += 16) {
+      const u = (t - airStart) / airDur;
+      const m = momentAt(motion, medium, t)!;
+      const footY = (m.parts[0]!.points[2]![1] + m.parts[0]!.points[3]![1]) / 2;
+      const lift = feet.y - footY;
+      const exact = 4 * jumpPx * u * (1 - u);
+      expect(Math.abs(lift - exact)).toBeLessThanOrEqual(1);
+      ys.push({ u, y: lift });
+    }
+    // Velocity during first half of ascent (u < 0.25) is strictly greater than second half (0.25..0.5),
+    // and every ascent step moves upward (no quarter-stop).
+    const ascentDeltas: { u: number; dy: number }[] = [];
+    for (let i = 1; i < ys.length; i += 1) {
+      const prev = ys[i - 1]!;
+      const cur = ys[i]!;
+      const midU = (prev.u + cur.u) / 2;
+      if (midU < 0.45) {
+        const dy = cur.y - prev.y;
+        expect(dy).toBeGreaterThan(0.5);
+        ascentDeltas.push({ u: midU, dy });
+      }
+    }
+    const earlyAvg =
+      ascentDeltas.filter((d) => d.u < 0.2).reduce((sum, d) => sum + d.dy, 0) /
+      ascentDeltas.filter((d) => d.u < 0.2).length;
+    const lateAvg =
+      ascentDeltas
+        .filter((d) => d.u >= 0.25 && d.u < 0.45)
+        .reduce((sum, d) => sum + d.dy, 0) /
+      ascentDeltas.filter((d) => d.u >= 0.25 && d.u < 0.45).length;
+    expect(earlyAvg).toBeGreaterThan(lateAvg * 1.5);
+
+    // Medium jump sways after 860 ms until 2200 ms.
+    let maxTilt = 0;
+    for (let t = f.mediumJumpMs + 50; t < winRules.lengths.medium; t += 50) {
+      const m = momentAt(motion, medium, t)!;
+      const topLeft = m.parts[0]!.points[0]!;
+      const topRight = m.parts[0]!.points[1]!;
+      maxTilt = Math.max(maxTilt, Math.abs(topRight[1] - topLeft[1]));
+    }
+    expect(maxTilt).toBeGreaterThan(1);
+  });
+
+  it("reads the real made-folder joint and keeps feet within 1 px in both layouts at 16 and 50 ms", async () => {
+    const opened = await readGameFolder(sampleSixDir);
+    const scene = scenesOf(opened)["pocket-table"]!;
+    const motionSha = scene.document.animation?.motion;
+    expect(motionSha).toBeDefined();
+    const doc = readMotion(
+      JSON.parse(
+        await readFile(join(sampleSixDir, motionFileName(motionSha!)), "utf8"),
+      ),
+    );
+    const figRigs = doc.rigs.filter(
+      (r) => r.target.kind === "element" && r.target.id === "piece-gardener",
+    );
+    expect(figRigs.length).toBeGreaterThanOrEqual(1);
+    for (const figRig of figRigs) {
+      const feetBone = figRig.bones.find((b) => b.id === "feet")!;
+      const outH = figRig.variant.crop.output.height;
+      // Joint must lie on the trimmed picture's bottom edge, not below it (e.g. 209 vs 195).
+      expect(Math.abs(feetBone.joint.y - outH)).toBeLessThanOrEqual(0.5);
+      for (const clipName of [
+        "win-small",
+        "win-medium",
+        "win-big",
+        "way-back",
+      ] as const) {
+        const clip = doc.clips.find(
+          (c) =>
+            c.kind === "movement" &&
+            c.name === clipName &&
+            c.target.kind === "element" &&
+            c.target.id === "piece-gardener",
+        )!;
+        if (clip.kind !== "movement") continue;
+        for (const step of [16, 50]) {
+          for (let t = 0; t <= clip.length; t += step) {
+            const m = momentAt(doc, clip, t)!;
+            const part = m.parts[0]!;
+            const footY = (part.points[2]![1] + part.points[3]![1]) / 2;
+            const onGround =
+              clipName === "win-small" ||
+              clipName === "way-back" ||
+              (clipName === "win-medium" &&
+                (t <=
+                  winRules.figure.mediumJumpMs * winRules.figure.windUpShare ||
+                  t >=
+                    winRules.figure.mediumJumpMs *
+                      (1 - winRules.figure.landingShare)));
+            if (onGround) {
+              expect(Math.abs(footY - outH)).toBeLessThanOrEqual(1);
+            }
+          }
+        }
+      }
+    }
+    // figureOnWin and logoOnWin start on win-rules-evaluated (with the first box), not award-applied.
+    expect(opened.game.frontend.orchestrations["figureOnWin"]?.on).toEqual({
+      round: "win-rules-evaluated",
+    });
+    expect(opened.game.frontend.orchestrations["logoOnWin"]?.on).toEqual({
+      round: "win-rules-evaluated",
+    });
+  });
 
   it("changes only the picture at strength 0 when keepPictures is set", () => {
     const medium = clips.find((c) => c.name === "win-medium")!;
@@ -92,7 +231,7 @@ describe("figure motion", () => {
     const afterPush = momentAt(
       motion,
       medium,
-      medium.length * winRules.figure.windUpShare + 10,
+      winRules.figure.mediumJumpMs * winRules.figure.windUpShare + 10,
       { strength: 0 },
     )!;
     expect(rest.parts[0]!.picture).toBeUndefined();
@@ -106,8 +245,7 @@ describe("figure motion", () => {
     const game = structuredClone(opened.game);
     game.frontend.orchestrations["testReelClip"] = {
       title: "Play figure clip on reel stop",
-      on: { round: "grid-revealed" },
-      phase: "main",
+      on: { target: "reelSet", event: "reelStopped" },
       do: [
         {
           block: "call",

@@ -959,8 +959,8 @@ async function writeGame(
         crop,
         trimmed,
         feetFrac: {
-          x: (fx - trimmed.x) / trimmed.width,
-          y: (fy - trimmed.y) / trimmed.height,
+          x: Math.max(0, Math.min(1, (fx - trimmed.x) / trimmed.width)),
+          y: 1,
         },
       };
     };
@@ -1819,7 +1819,7 @@ async function writeGame(
     ...(logoInfo && {
       logoOnWin: {
         title: "Swell the logo on a win",
-        on: { round: "award-applied" },
+        on: { round: "win-rules-evaluated" },
         phase: "main",
         do: whenCelebrates([playClip("game-logo", "logo-win")]),
       },
@@ -1827,7 +1827,7 @@ async function writeGame(
     ...(figureInfo && {
       figureOnWin: {
         title: "Jump and cheer on a win",
-        on: { round: "award-applied" },
+        on: { round: "win-rules-evaluated" },
         phase: "main",
         do: whenCelebrates([
           stopClip(figureInfo.elementId, "way-back", true),

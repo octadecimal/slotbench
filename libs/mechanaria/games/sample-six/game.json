@@ -284,7 +284,7 @@
       },
       "logoOnWin": {
         "title": "Swell the logo on a win",
-        "on": { "round": "award-applied" },
+        "on": { "round": "win-rules-evaluated" },
         "phase": "main",
         "do": [
           {
@@ -314,7 +314,7 @@
       },
       "figureOnWin": {
         "title": "Jump and cheer on a win",
-        "on": { "round": "award-applied" },
+        "on": { "round": "win-rules-evaluated" },
         "phase": "main",
         "do": [
           {

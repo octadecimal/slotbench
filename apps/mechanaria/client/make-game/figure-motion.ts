@@ -21,23 +21,54 @@ function jumpKeyframes(
     (startMs + localShare * durationMs) / totalMs;
   const windUpEnd = f.windUpShare;
   const airEnd = windUpEnd + f.airShare;
-  const airMid = (windUpEnd + airEnd) / 2;
-  const airUp = windUpEnd + f.airShare * 0.25;
-  const airDown = windUpEnd + f.airShare * 0.75;
   const landingMid = airEnd + f.landingShare * 0.5;
-  return [
+  // Sample the parabolic arc densely (~14 ms steps) so per-segment smoothstep never
+  // stalls mid-flight; velocity is highest at push-off and landing and zero at apex.
+  const airSteps = Math.max(16, Math.ceil((durationMs * f.airShare) / 14));
+  const keys: { readonly at: number; readonly pose: Pose }[] = [
     {
       at: at(windUpEnd * 0.8),
       pose: [0, 0, 0, f.windUpScaleX, f.windUpScaleY],
     },
     { at: at(windUpEnd), pose: [0, 0, 0, f.airScaleX, f.airScaleY] },
-    { at: at(airUp), pose: [0, -0.75 * jumpPx, 0, 0.96, 1.04] },
-    { at: at(airMid), pose: [0, -jumpPx, 0, 1, 1] },
-    { at: at(airDown), pose: [0, -0.75 * jumpPx, 0, 0.96, 1.04] },
-    { at: at(airEnd), pose: [0, 0, 0, 0.95, 1.04] },
+  ];
+  for (let step = 1; step <= airSteps; step += 1) {
+    const u = step / airSteps;
+    const y = step === airSteps ? 0 : -4 * jumpPx * u * (1 - u);
+    const s = u <= 0.5 ? (1 - 2 * u) ** 2 : (2 * u - 1) ** 2;
+    const sx = u <= 0.5 ? 1 - (1 - f.airScaleX) * s : 1 - 0.05 * s;
+    const sy = u <= 0.5 ? 1 + (f.airScaleY - 1) * s : 1 + 0.05 * s;
+    keys.push({
+      at: at(windUpEnd + f.airShare * u),
+      pose: [0, y, 0, sx, sy],
+    });
+  }
+  keys.push(
     { at: at(landingMid), pose: [0, 0, 0, f.landingScaleX, f.landingScaleY] },
     { at: at(1), pose: restPose },
-  ];
+  );
+  return keys;
+}
+
+function appendSwayKeyframes(
+  keys: { readonly at: number; readonly pose: Pose }[],
+  startMs: number,
+  totalMs: number,
+) {
+  if (totalMs <= startMs) return;
+  const swayMs = totalMs - startMs;
+  const swaySpan = swayMs / totalMs;
+  const startAt = startMs / totalMs;
+  const cycles = Math.max(1, Math.round(swayMs / 800));
+  for (let c = 0; c < cycles; c += 1) {
+    const base = startAt + (swaySpan * c) / cycles;
+    const span = swaySpan / cycles;
+    keys.push(
+      { at: base + span * 0.25, pose: [0, 0, -0.025, 1.01, 0.99] },
+      { at: base + span * 0.65, pose: [0, 0, 0.025, 0.99, 1.01] },
+    );
+  }
+  keys.push({ at: 1, pose: restPose });
 }
 
 /** Builds a single-bone (`feet`), single-part (`body`) rig for a figure with an alternate `cheer` picture. */
@@ -81,11 +112,20 @@ export function buildFigureClips(
   const f = winRules.figure;
   const target = { kind: "element" as const, id: elementId };
   const mediumJumpPx = Math.min(f.mediumJumpHeight * figureHeight, maxJumpPx);
+  const mediumTotalMs = winRules.lengths.medium;
+  const mediumKeys: { readonly at: number; readonly pose: Pose }[] = [
+    { at: 0, pose: restPose },
+    ...jumpKeyframes(0, f.mediumJumpMs, mediumTotalMs, mediumJumpPx),
+  ];
+  appendSwayKeyframes(mediumKeys, f.mediumJumpMs, mediumTotalMs);
+
   const bigBasePx = Math.min(f.bigJumpHeight * figureHeight, maxJumpPx);
   const bigTotalMs = winRules.lengths.big;
   const bigJumpsEndMs = f.bigJumpShares.length * f.bigJumpMs;
 
-  const bigKeys: { at: number; pose: Pose }[] = [{ at: 0, pose: restPose }];
+  const bigKeys: { readonly at: number; readonly pose: Pose }[] = [
+    { at: 0, pose: restPose },
+  ];
   for (const [index, share] of f.bigJumpShares.entries()) {
     const startMs = index * f.bigJumpMs;
     const keys = jumpKeyframes(
@@ -99,15 +139,7 @@ export function buildFigureClips(
       if (key.at > bigKeys.at(-1)!.at) bigKeys.push(key);
     }
   }
-  if (bigTotalMs > bigJumpsEndMs) {
-    const swaySpan = (bigTotalMs - bigJumpsEndMs) / bigTotalMs;
-    const startAt = bigJumpsEndMs / bigTotalMs;
-    bigKeys.push(
-      { at: startAt + swaySpan * 0.25, pose: [0, 0, -0.025, 1.01, 0.99] },
-      { at: startAt + swaySpan * 0.65, pose: [0, 0, 0.025, 0.99, 1.01] },
-      { at: 1, pose: restPose },
-    );
-  }
+  appendSwayKeyframes(bigKeys, bigJumpsEndMs, bigTotalMs);
 
   return [
     {
@@ -169,26 +201,21 @@ export function buildFigureClips(
       id: `${elementId}-win-medium`,
       name: "win-medium",
       target,
-      length: f.mediumJumpMs,
+      length: mediumTotalMs,
       strength: 1,
       hold: 10_000,
       easing: "even",
       keepPictures: true,
-      bones: [
-        {
-          boneId: "feet",
-          keys: [
-            { at: 0, pose: restPose },
-            ...jumpKeyframes(0, f.mediumJumpMs, f.mediumJumpMs, mediumJumpPx),
-          ],
-        },
-      ],
+      bones: [{ boneId: "feet", keys: mediumKeys }],
       pictures: [
         {
           partId: "body",
           keys: [
             { at: 0, picture: null },
-            { at: f.windUpShare, picture: "cheer" },
+            {
+              at: (f.windUpShare * f.mediumJumpMs) / mediumTotalMs,
+              picture: "cheer",
+            },
           ],
         },
       ],
