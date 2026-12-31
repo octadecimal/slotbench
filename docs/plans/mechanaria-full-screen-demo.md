@@ -254,7 +254,7 @@ The owner wants this in every game: a world in which something happens without a
 
 ## Order
 
-- **Needed from the play plan:** Slices 5, 5a, 5c, 5d, 5b, 5e, 6, 8, 7 and 7a, in that order. Slices 7 and 7a became part of it when the owner chose how this game shows its symbols and wins (Decision 5).
+- **Needed from the play plan:** Slices 5, 5a, 5c, 5d, 5b, 5e, 6, 8, 9, 10, 7 and 7a, in that order. Slices 9 and 10, the falling symbols, came in on Dec 30, 2026 and go before everything that is open here. Slices 7 and 7a became part of it when the owner chose how this game shows its symbols and wins (Decision 5).
 - **Slice 1 can start at once,** beside the play plan's Slice 5c, or right after it. It has to be merged before Slice 1a, which measures with it. Both change the stage, so the later one rebases.
 - **Slice 1a right after the play plan's Slice 5d,** which needs Slice 1, and before its Slices 5b and 6. So the budget counts the soft change of look too. Slice 5b repairs how pictures come back to the graphics card, and Slice 1a changes how they get there. So 5b comes second and does its work once.
 - **Slice 2 after Slice 1a.** Sample Six passes the speed check only then. It needs nothing of the wins.
@@ -262,20 +262,21 @@ The owner wants this in every game: a world in which something happens without a
 - **Slice 3a after Slice 3. Slice 3b after Slice 3a and the play plan's Slice 7,** which gives the winning symbols their clips. Both can be built beside the play plan's Slice 7a.
 - **Slice 2a after Slice 2** and the play plan's Slices 5e and 8, whose tension gets its shade. It can be built beside Slice 3 or the play plan's Slice 7, and the later one rebases.
 - **Slice 3c after Slices 2a and 3,** whose light on the ground it uses. It goes before Slices 3a and 3b, because the light of the hours is seen all the time and the throw rarely. **After it Slice 3e,** which also needs the play plan's Slice 7a, **and Slice 3d.**
-- **Slice 4 last.** Its pictures can be made from now on, and need no code. It needs Slice 3c. It does not depend on Slices 3a, 3b, 3d and 3e. What is not merged of them by Jan 9 comes later, each in a pull request of its own, and the demo goes on without it.
+- **Slice 4 last.** Its pictures can be made from now on, and need no code. It needs Slice 3c. It does not depend on Slices 3a, 3b, 3d and 3e, nor on the play plan's Slice 7a. What is not merged of them by Jan 9 comes later, each in a pull request of its own, and the demo goes on without it.
 - **At most two of the slices of all plans are built at once,** as everywhere.
 
 | By | Merged |
 | --- | --- |
-| Jan 2 | play plan 5a and 5c; Slice 1; play plan 5d; Slice 1a; play plan 5b and 5e |
-| Jan 5 | Slice 2; play plan 6 and 8; the pictures are ready |
-| Jan 7 | play plan 7; Slices 2a, 3 and 3c |
-| Jan 9 | play plan 7a; of Slices 3a, 3b, 3e and 3d those that are ready. Slice 4 can be looked at. The check of this plan |
+| Dec 30 | play plan 5a and 5c; Slice 1; play plan 5d; Slice 1a; play plan 5b and 5e; Slice 2 |
+| Jan 2 | play plan 6, 8 and 9; the pictures are ready |
+| Jan 5 | play plan 10; Slice 2a |
+| Jan 8 | Slices 3 and 3c; play plan 7 |
+| Jan 9 to 11 | Slice 4 can be looked at. The check of this plan. Of play plan 7a and Slices 3a, 3b, 3e and 3d those that are ready |
 | Jan 12 | the owner has looked at it, and what they found is mended |
 
 On Dec 28, twelve slices of Mechanaria were merged. So the code fits into this time, but with the hours there is little room left. The pictures are there.
 
-**If it gets tight,** these are left out first, in this order: the sound of the place (Slice 3d), the world that lives (Slice 3e, and in it all events but one first), the throw (Slices 3a and 3b together), the glint on symbols and the way a symbol's light fills, the tremble during tension, the medium win's own movement. None of them may be replaced by something that is not true.
+**If it gets tight,** these are left out first, in this order: the sound of the place (Slice 3d), the world that lives (Slice 3e, and in it all events but one first), the throw (Slices 3a and 3b together), the glint on symbols and the way a symbol's light fills, the tremble during tension, the medium win's own movement. The falling symbols, the slow light and the hours always stay. None of them may be replaced by something that is not true.
 
 ## Slices
 
@@ -474,7 +475,7 @@ This is the part of [the hours](#the-hours-of-a-day) that the stage needs. It kn
 
 - **Status:** authorized on Dec 29, 2026
 - **Merge:** after testing
-- **Depends on:** Slice 2, Slice 3, Slice 3c, mechanaria-play-a-game/5e, mechanaria-play-a-game/7, mechanaria-play-a-game/7a
+- **Depends on:** Slice 2, Slice 3, Slice 3c, mechanaria-play-a-game/5e, mechanaria-play-a-game/7, mechanaria-play-a-game/10
 - **Gates:** the demo's pictures are ready with their list and checksums, as [below](#the-pictures-of-slice-4); the symbols are the final ones that the coordinator sent
 - **Touches:** `apps/mechanaria/**`, `libs/mechanaria/games/sample-six/**`, `docs/plans/mechanaria-full-screen-demo.md`
 
