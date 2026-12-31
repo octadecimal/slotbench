@@ -1,3 +1,4 @@
+import type { Matrix as SceneMatrix } from "@slotbench/scene";
 import type { Json } from "mechanaria-engine-core/contract";
 import {
   reelOf,
@@ -23,6 +24,12 @@ import {
   type TextNode,
   type TextRoom,
 } from "mechanaria-engine-core/systems/frontend/stage";
+import {
+  boxThrough,
+  identity,
+  multiply,
+  relative,
+} from "../../scene/matrix.ts";
 import { BoxLayer } from "./draw-boxes.ts";
 import { createDigitText } from "./digit-text.ts";
 import { runSyncPreloadStep } from "./preload.ts";
@@ -882,6 +889,8 @@ export class DrawnElement extends DrawnPart implements StageElement {
     ((state: SymbolWinState | undefined) => void) | undefined;
   readonly #prepareSymbolGlows: (() => void) | undefined;
   readonly #onLookChanged: (() => void) | undefined;
+  #localMatrix: SceneMatrix = identity;
+  #parentElement: DrawnElement | undefined;
 
   constructor(
     sceneId: string,
@@ -978,6 +987,55 @@ export class DrawnElement extends DrawnPart implements StageElement {
     super.lookChanged();
     for (const reel of this.#reels) reel.lookChanged();
     this.#onLookChanged?.();
+  }
+  setTransform(local: SceneMatrix, parentElement?: DrawnElement) {
+    this.#localMatrix = local;
+    this.#parentElement = parentElement;
+  }
+  get parent(): DrawnElement | undefined {
+    return this.#parentElement;
+  }
+  currentWorld(
+    pose: { readonly x: number; readonly y: number } = this.pose,
+  ): SceneMatrix {
+    const local = {
+      ...this.#localMatrix,
+      tx: this.#localMatrix.tx + pose.x,
+      ty: this.#localMatrix.ty + pose.y,
+    };
+    const parent = this.#parentElement?.currentWorld();
+    return parent ? multiply(parent, local) : local;
+  }
+  #centerOf(box: Box, world: SceneMatrix) {
+    const b = boxThrough(world, box);
+    return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+  }
+  sceneCenter(pose: { readonly x: number; readonly y: number } = this.pose) {
+    return this.#centerOf(this.rest, this.currentWorld(pose));
+  }
+  cellCenter(column: number, row: number) {
+    const cell = this.grid.cells[column]?.[row];
+    if (!cell) {
+      throw new Error(
+        `Reel cell (${column}, ${row}) is outside the reels of "${this.#sceneId}".`,
+      );
+    }
+    return this.#centerOf(cell, this.currentWorld());
+  }
+  poseForSceneCenter(target: { readonly x: number; readonly y: number }) {
+    const rest = this.sceneCenter({ x: 0, y: 0 });
+    const dx = target.x - rest.x;
+    const dy = target.y - rest.y;
+    const parent = this.#parentElement?.currentWorld();
+    if (!parent) return { x: dx, y: dy };
+    const rel = relative(parent, {
+      ...identity,
+      tx: parent.tx + dx,
+      ty: parent.ty + dy,
+    });
+    return Number.isFinite(rel.tx) && Number.isFinite(rel.ty)
+      ? { x: rel.tx, y: rel.ty }
+      : { x: dx, y: dy };
   }
 }
 

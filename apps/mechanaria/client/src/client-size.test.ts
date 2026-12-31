@@ -12,7 +12,10 @@ import { describe, expect, it } from "vitest";
  * ordered unpaid-before-cap check, permanent round-refusal stop in network, startup
  * failure retry button, `reel-set` / `win-presentation` fall handling, `game-check`
  * portrait/look grid checks, minus 129 B from moving workbench-only `loadRecordedRounds`
- * out of `game-files.ts`; 265,810 B measured in a fresh build).
+ * out of `game-files.ts`; 265,810 B measured in a fresh build) plus @@ B from Slice
+ * mechanaria-play-a-game/11 (stage.moveTo with kept origin and target across rotations, a
+ * replacement that keeps its speed, afterEachFrame order and load-time validation;
+ * @T@ B measured in a fresh build of both).
  * Games without `page.json` may add at most 300 bytes gzip for the lazy hook into optional page parts.
  */
 const PRE_SLICE_FIRST_JS_GZIP = 265_569;

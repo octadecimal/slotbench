@@ -31,6 +31,7 @@ export function createClock(options?: ClockOptions): PageClock {
       ? 1000 / options.maxFrameRate
       : undefined;
   const listeners = new Set<(now: number) => void>();
+  const lateListeners = new Set<(now: number) => void>();
   const afters = new Set<(now: number) => void>();
   const frameObservers = new Set<(frame: ClockFrame) => void>();
   const movingObservers = new Set<(moving: boolean, atMs: number) => void>();
@@ -55,6 +56,7 @@ export function createClock(options?: ClockOptions): PageClock {
     for (const observer of [...movingObservers]) observer(moving, at);
   };
 
+  const hasListeners = () => listeners.size + lateListeners.size > 0;
   const cancelFrame = () => {
     if (asked !== undefined) cancelAnimationFrame(asked);
     if (afterAsked !== undefined) cancelAnimationFrame(afterAsked);
@@ -77,7 +79,7 @@ export function createClock(options?: ClockOptions): PageClock {
     ) {
       return;
     }
-    if (listeners.size === 0) {
+    if (!hasListeners()) {
       due = 0;
       return;
     }
@@ -102,8 +104,11 @@ export function createClock(options?: ClockOptions): PageClock {
     frameStartMs = now();
     frameTime = frameStartMs;
     frameRafTime = rafTime;
-    frameMoving = listeners.size > 0;
+    frameMoving = hasListeners();
     for (const run of [...listeners]) if (listeners.has(run)) run(frameTime);
+    for (const run of [...lateListeners]) {
+      if (lateListeners.has(run)) run(frameTime);
+    }
   };
   const completeFrame = () => {
     if (!stopped && frameObservers.size > 0) {
@@ -116,7 +121,7 @@ export function createClock(options?: ClockOptions): PageClock {
       };
       for (const observer of [...frameObservers]) observer(info);
     }
-    if (listeners.size === 0) setMoving(false);
+    if (!hasListeners()) setMoving(false);
     ask();
   };
   const finish = () => {
@@ -131,7 +136,7 @@ export function createClock(options?: ClockOptions): PageClock {
         cancelAnimationFrame(finishAsked);
         finishAsked = undefined;
       }
-      if (listeners.size === 0) setMoving(false);
+      if (!hasListeners()) setMoving(false);
       ask();
       return;
     }
@@ -149,6 +154,25 @@ export function createClock(options?: ClockOptions): PageClock {
       return;
     }
     completeFrame();
+  };
+  const subscribeFrame = (
+    set: Set<(now: number) => void>,
+    run: (now: number) => void,
+  ) => {
+    if (stopped) return () => {};
+    const listener = (time: number) => run(time);
+    set.add(listener);
+    setMoving(true);
+    ask();
+    return () => {
+      set.delete(listener);
+      if (!hasListeners()) {
+        if (asked !== undefined) cancelFrame();
+        if (!inFrame && afterAsked === undefined && finishAsked === undefined) {
+          setMoving(false);
+        }
+      }
+    };
   };
   return {
     contract: clock,
@@ -172,26 +196,8 @@ export function createClock(options?: ClockOptions): PageClock {
           timers.delete(timer);
         };
       },
-      eachFrame(run) {
-        if (stopped) return () => {};
-        const listener = (time: number) => run(time);
-        listeners.add(listener);
-        setMoving(true);
-        ask();
-        return () => {
-          listeners.delete(listener);
-          if (listeners.size === 0) {
-            if (asked !== undefined) cancelFrame();
-            if (
-              !inFrame &&
-              afterAsked === undefined &&
-              finishAsked === undefined
-            ) {
-              setMoving(false);
-            }
-          }
-        };
-      },
+      eachFrame: (run) => subscribeFrame(listeners, run),
+      afterEachFrame: (run) => subscribeFrame(lateListeners, run),
       afterFrame(run) {
         if (stopped || !inFrame) return undefined;
         afters.add(run);
@@ -218,6 +224,7 @@ export function createClock(options?: ClockOptions): PageClock {
       for (const timer of timers) clearTimeout(timer);
       timers.clear();
       listeners.clear();
+      lateListeners.clear();
       setMoving(false);
       afters.clear();
       frameObservers.clear();

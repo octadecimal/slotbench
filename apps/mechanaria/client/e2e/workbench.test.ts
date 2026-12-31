@@ -19,7 +19,7 @@ test("a person moves and hides an element, and a snap returns it to rest", async
 
   const stage = page.getByRole("article", { name: "stage" });
   const log = page.getByRole("log");
-  const move = stage.getByRole("form", { name: "move" });
+  const move = stage.getByRole("form", { name: "move", exact: true });
   await move.getByLabel("element").selectOption("spin-button");
   await move.getByLabel("x").fill("-200");
   await move.getByLabel("y").fill("-100");
@@ -50,6 +50,7 @@ test("every trigger of every system has a button, and a mistake is logged", asyn
     "reorder",
     "setLook",
     "move",
+    "moveTo",
     "fade",
     "show",
     "hide",
@@ -62,6 +63,57 @@ test("every trigger of every system has a button, and a mistake is logged", asyn
   await stage.getByRole("button", { name: "bringOn" }).click();
   await expect(page.getByRole("log")).toContainText(
     'bringOn failed: The scene "pocket-table" is already on stage.',
+  );
+});
+
+test("a person uses moveTo in the workbench with a cell, an element, and a refused target", async ({
+  page,
+}) => {
+  await ready(page, "/workbench.html?only=systems");
+  const rest = await picture(page);
+  const diffFrom = async (from: Buffer) =>
+    (await compare(page, await picture(page), from, nothing)).different;
+  expect(await diffFrom(rest)).toBe(0);
+
+  const stage = page.getByRole("article", { name: "stage" });
+  const log = page.getByRole("log");
+  const moveTo = stage.getByRole("form", { name: "moveTo", exact: true });
+
+  // Move spin-button to reel cell (0, 0).
+  await moveTo.getByLabel("element").selectOption("spin-button");
+  await moveTo.getByLabel("target").fill('{"column":0,"row":0}');
+  await moveTo.getByRole("button").click();
+  await expect(log.locator("div").first()).toContainText(
+    'stage moved {"element":{"scene":"pocket-table","element":"spin-button"}}',
+  );
+  const atCell = await picture(page);
+  expect(await diffFrom(rest)).toBeGreaterThan(1000);
+
+  // Move spin-button to another element (win-readout).
+  await moveTo.getByLabel("target").fill('{"element":"win-readout"}');
+  await moveTo.getByRole("button").click();
+  await expect(log.locator("div").first()).toContainText(
+    'stage moved {"element":{"scene":"pocket-table","element":"spin-button"}}',
+  );
+  expect(await diffFrom(rest)).toBeGreaterThan(1000);
+  expect(await diffFrom(atCell)).toBeGreaterThan(1000);
+
+  // Snap returns the moved element to rest.
+  await stage.getByRole("button", { name: "Snap" }).click();
+  await expect(log.locator("div").first()).toContainText("stage snapped");
+  expect(await diffFrom(rest)).toBe(0);
+
+  // Wrong targets are refused in plain words.
+  await moveTo.getByLabel("target").fill('{"element":"no-such-piece"}');
+  await moveTo.getByRole("button").click();
+  await expect(log.locator("div").first()).toContainText(
+    'moveTo failed: The scene "pocket-table" has no element "no-such-piece".',
+  );
+
+  await moveTo.getByLabel("target").fill('{"column":99,"row":0}');
+  await moveTo.getByRole("button").click();
+  await expect(log.locator("div").first()).toContainText(
+    'moveTo failed: Reel cell (99, 0) is outside the reels of "pocket-table".',
   );
 });
 

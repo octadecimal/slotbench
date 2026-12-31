@@ -18,6 +18,7 @@ const withServer = [
 const folderTests = [
   "**/folder-play.test.ts",
   "**/falling-six.test.ts",
+  "**/game-rotate.test.ts",
   "**/page-around-game.test.ts",
   "**/standalone-page.test.ts",
 ];

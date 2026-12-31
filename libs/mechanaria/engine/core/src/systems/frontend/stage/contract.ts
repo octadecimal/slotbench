@@ -304,6 +304,53 @@ export function parseReelPosition(
   return { ok: true, position: { column, row } };
 }
 
+/** Target for `stage.moveTo`: another element in the same scene, or a cell of its reels. */
+export type MoveToTarget =
+  | { readonly element: string }
+  | { readonly column: number; readonly row: number };
+
+/** Parses a `moveTo` target given as `{ element }` (or `{ scene, element }`) or `{ column, row }`. */
+export function parseMoveToTarget(
+  value: Json | undefined,
+  scene?: string,
+  movingElement?: string,
+):
+  | { readonly ok: true; readonly target: MoveToTarget }
+  | { readonly ok: false; readonly problem: string } {
+  const bad = "The moveTo target must be { element } or { column, row }.";
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return { ok: false, problem: bad };
+  }
+  const record = value as Record<string, unknown>;
+  if ("element" in record) {
+    const { element: el, scene: sc } = record;
+    if (
+      typeof el !== "string" ||
+      !el ||
+      (sc !== undefined && (typeof sc !== "string" || !sc))
+    ) {
+      return { ok: false, problem: bad };
+    }
+    if (scene !== undefined && sc !== undefined && sc !== scene) {
+      return {
+        ok: false,
+        problem: `The moveTo target "${el}" must be in scene "${scene}".`,
+      };
+    }
+    if (movingElement !== undefined && el === movingElement) {
+      return {
+        ok: false,
+        problem: `Cannot move element "${movingElement}" to itself.`,
+      };
+    }
+    return { ok: true, target: { element: el } };
+  }
+  const cell = parseReelPosition(value);
+  return cell.ok && cell.position
+    ? { ok: true, target: cell.position }
+    : { ok: false, problem: cell.ok ? bad : cell.problem };
+}
+
 export interface SymbolClipOptions {
   readonly blend?: number;
   readonly strength?: number;
@@ -579,6 +626,23 @@ export const stage: SystemContract<Stage> = {
       move: {
         about: "Moves an element to a distance from its rest position.",
         with: { ...element, x: { type: "number" }, y: { type: "number" }, ms },
+        finishes: "moved",
+      },
+      moveTo: {
+        about: "Moves an element to another element or a reel cell.",
+        with: {
+          ...element,
+          target: {
+            type: "data",
+            about: "`{ element }` or `{ column, row }`.",
+          },
+          ms,
+          arc: {
+            type: "number",
+            optional: true,
+            about: "Bow height, in parts of the distance.",
+          },
+        },
         finishes: "moved",
       },
       fade: {

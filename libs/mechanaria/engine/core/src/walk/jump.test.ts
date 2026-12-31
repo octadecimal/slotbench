@@ -436,4 +436,137 @@ describe("a jump", () => {
     stage.engine.skip();
     expect(stage.read("lifecycle")).toBe("idle");
   });
+
+  it("places a moveTo element at its target on resume, jump, and skip", async () => {
+    const gem = { scene: "table", element: "gem" };
+    const setup = () => {
+      const clock = createStandInClock();
+      const stage = createStandInStage(clock.system, {
+        table: {
+          elements: {
+            gem: { x: 0, y: 0, width: 20, height: 20 },
+            drum: { x: 100, y: 40, width: 40, height: 40 },
+          },
+        },
+      });
+      const { engine, reported } = play(
+        {
+          orchestrations: {
+            travel: onRound("grid-revealed", [
+              {
+                block: "call",
+                target: "stage",
+                trigger: "moveTo",
+                with: {
+                  element: { value: gem },
+                  target: { value: { element: "drum" } },
+                  ms: { value: 400 },
+                },
+              },
+            ]),
+          },
+        },
+        {
+          systems: [stage],
+          scenes: {
+            table: {
+              elements: [
+                { id: "gem", name: "gem", children: [] },
+                { id: "drum", name: "drum", children: [] },
+              ],
+            },
+          },
+        },
+      );
+      return {
+        clock,
+        engine,
+        reported,
+        gemPose: () => stage.system.element(gem).pose,
+      };
+    };
+
+    const round = rounds.win;
+    const during =
+      round.events.findIndex(
+        ({ payload }) => payload.kind === "grid-revealed",
+      ) + 1;
+
+    const resumed = setup();
+    // Reload / resume after grid-revealed puts gem at drum's center: (120 - 10, 60 - 10) = (110, 50).
+    resumed.engine.resumeAt(answer(round), during);
+    expect(resumed.reported).toEqual([]);
+    expect(resumed.gemPose()).toMatchObject({ x: 110, y: 50 });
+
+    // Jump back to step 0 restores gem to rest.
+    resumed.engine.jumpTo(0);
+    expect(resumed.gemPose()).toMatchObject({ x: 0, y: 0 });
+
+    // Jump forward to during puts gem at drum's center again.
+    resumed.engine.jumpTo(during);
+    expect(resumed.gemPose()).toMatchObject({ x: 110, y: 50 });
+
+    // Skip mid-flight in a fresh round puts gem at drum's center (away from rest),
+    // proving moveTo replayed during skip rather than merely snapping back to 0, 0.
+    const skipped = setup();
+    skipped.engine.present(answer(round));
+    await settle();
+    skipped.clock.advance(200);
+    await settle();
+    expect(skipped.gemPose().x).toBeGreaterThan(0);
+    expect(skipped.gemPose().x).toBeLessThan(110);
+    skipped.engine.skip();
+    expect(skipped.gemPose()).toMatchObject({ x: 110, y: 50 });
+    expect(skipped.clock.waiting()).toBe(0);
+  });
+
+  it("leaves plain stage.move unchanged on resume, jump, and skip in a round without moveTo (A4)", () => {
+    const clock = createStandInClock();
+    const stage = createStandInStage(clock.system, {
+      table: {
+        elements: {
+          gem: { x: 0, y: 0, width: 20, height: 20 },
+        },
+      },
+    });
+    const gem = { scene: "table", element: "gem" };
+    const { engine } = play(
+      {
+        orchestrations: {
+          slide: onRound("grid-revealed", [
+            {
+              block: "call",
+              target: "stage",
+              trigger: "move",
+              with: {
+                element: { value: gem },
+                x: { value: 80 },
+                y: { value: 40 },
+              },
+            },
+          ]),
+        },
+      },
+      {
+        systems: [stage],
+        scenes: {
+          table: {
+            elements: [{ id: "gem", name: "gem", children: [] }],
+          },
+        },
+      },
+    );
+    const gemPose = () => stage.system.element(gem).pose;
+    const round = rounds.win;
+    const during =
+      round.events.findIndex(
+        ({ payload }) => payload.kind === "grid-revealed",
+      ) + 1;
+    engine.resumeAt(answer(round), during);
+    expect(gemPose()).toMatchObject({ x: 0, y: 0 });
+    engine.jumpTo(during);
+    expect(gemPose()).toMatchObject({ x: 0, y: 0 });
+    engine.skip();
+    expect(gemPose()).toMatchObject({ x: 0, y: 0 });
+  });
 });
