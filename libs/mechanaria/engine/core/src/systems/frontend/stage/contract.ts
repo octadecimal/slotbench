@@ -160,6 +160,8 @@ export interface ReelFrame {
   readonly landsAt?: number;
   /** The reel finished landing at this distance. */
   readonly settled?: true;
+  /** Motion blur strength in `0..1` for this frame (0 = sharp, 1 = full blur). */
+  readonly blur?: number;
 }
 
 export interface ReelPart extends StagePart {

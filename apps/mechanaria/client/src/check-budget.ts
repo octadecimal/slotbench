@@ -754,16 +754,43 @@ function measureMomentLayers(args: {
                 width: symLook.symbol.width,
                 height: symLook.symbol.height,
               });
-              pushLayer(
-                makeLayer(
-                  `symbol:${symLook.symbol.id}`,
-                  "symbol",
-                  clipToOpening(rawBox),
-                  canvasW,
-                  canvasH,
-                  maskMultiplier,
-                ),
-              );
+              const blur = reelSnap?.reels[col]?.blur ?? 0;
+              if (blur < 1) {
+                pushLayer(
+                  makeLayer(
+                    `symbol:${symLook.symbol.id}`,
+                    "symbol",
+                    clipToOpening(rawBox),
+                    canvasW,
+                    canvasH,
+                    maskMultiplier,
+                  ),
+                );
+              }
+              if (blur > 0) {
+                const cellHeightWorld =
+                  (firstGrid.opening.height / Math.max(1, layout.grid.rows)) *
+                  Math.hypot(reelsNode.world.b, reelsNode.world.d);
+                const smearRadius = Math.max(
+                  4,
+                  Math.round(cellHeightWorld * 0.25),
+                );
+                pushLayer(
+                  makeLayer(
+                    `symbol-blur:${symLook.symbol.id}`,
+                    "symbol",
+                    clipToOpening({
+                      x: rawBox.x,
+                      y: rawBox.y - smearRadius,
+                      width: rawBox.width,
+                      height: rawBox.height + smearRadius * 2,
+                    }),
+                    canvasW,
+                    canvasH,
+                    maskMultiplier,
+                  ),
+                );
+              }
               const info = imageInfo?.get(symLook.symbol.id);
               const srcW = info?.width ?? symLook.symbol.width;
               const srcH = info?.height ?? symLook.symbol.height;
@@ -782,7 +809,7 @@ function measureMomentLayers(args: {
                   rawBox.height,
                 );
               }
-              if (symLook.shadow) {
+              if (symLook.shadow && blur < 1) {
                 const shScale = sw ? sw.nonWinnerScale : 1;
                 const shm = symLook.shadow.transform;
                 const shWorld = multiplyMatrix(reelsNode.world, {

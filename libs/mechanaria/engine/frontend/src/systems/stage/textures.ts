@@ -24,6 +24,21 @@ export interface SymbolGlow {
   readonly padY: number;
 }
 
+export interface SymbolBlur {
+  readonly texture: Texture;
+  readonly offsetX: number;
+  readonly offsetY: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface SymbolBlurSpec {
+  readonly imageId: string;
+  readonly width: number;
+  readonly height: number;
+  readonly smearRadius: number;
+}
+
 /**
  * Decodes every image of the scenes, into a texture for each image id, plus a coverage
  * texture for any scene whose reels carry a mask. `close` lets go of them all. When one
@@ -70,6 +85,8 @@ export async function loadTextures(scenes: readonly Scene[], assets: Assets) {
   const symbolGlows = new Map<string, SymbolGlow>();
   const ownedGlows = new Set<SymbolGlow>();
   const glowsByTexture = new Map<Texture, SymbolGlow>();
+  const symbolBlurs = new Map<string, SymbolBlur>();
+  const ownedBlurs = new Set<SymbolBlur>();
   let closed = false;
   const close = () => {
     if (closed) return;
@@ -88,6 +105,11 @@ export async function loadTextures(scenes: readonly Scene[], assets: Assets) {
     ownedGlows.clear();
     glowsByTexture.clear();
     symbolGlows.clear();
+    for (const blur of ownedBlurs) {
+      blur.texture.destroy(true);
+    }
+    ownedBlurs.clear();
+    symbolBlurs.clear();
   };
   const textures = new Map<string, Texture>();
   const emptyImages = new Set<string>();
@@ -266,13 +288,153 @@ export async function loadTextures(scenes: readonly Scene[], assets: Assets) {
     return result;
   };
 
+  /**
+   * Builds pre-baked vertical motion-blur textures for symbols at their exact displayed
+   * scene dimensions, deduplicating identical source textures and sizes across looks.
+   */
+  const prepareSymbolBlurs = (
+    specs: Iterable<SymbolBlurSpec>,
+  ): ReadonlyMap<string, SymbolBlur> => {
+    const result = new Map<string, SymbolBlur>();
+    if (closed) return result;
+    const newlyBuilt = new Map<string, SymbolBlur>();
+    try {
+      for (const spec of specs) {
+        const texture = textures.get(spec.imageId);
+        if (!texture || texture.destroyed || emptyImages.has(spec.imageId)) {
+          continue;
+        }
+        const shownW = Math.max(1, Math.round(spec.width));
+        const shownH = Math.max(1, Math.round(spec.height));
+        const radius = Math.max(2, Math.round(spec.smearRadius));
+        const key = `${texture.uid}:${shownW}x${shownH}:${radius}`;
+        let blur = symbolBlurs.get(key) ?? newlyBuilt.get(key);
+        if (!blur) {
+          blur = buildSymbolBlur(
+            texture.source.resource as ImageBitmap,
+            shownW,
+            shownH,
+            radius,
+          );
+          if (blur) newlyBuilt.set(key, blur);
+        }
+        if (blur) {
+          result.set(`${spec.imageId}:${shownW}x${shownH}:${radius}`, blur);
+        }
+      }
+    } catch (error) {
+      for (const blur of newlyBuilt.values()) {
+        blur.texture.destroy(true);
+      }
+      throw error;
+    }
+    for (const [key, blur] of newlyBuilt) {
+      ownedBlurs.add(blur);
+      symbolBlurs.set(key, blur);
+    }
+    return result;
+  };
+
   return {
     textures,
     emptyImages: emptyImages as ReadonlySet<string>,
     reelMasks,
     prepareSymbolGlows,
+    prepareSymbolBlurs,
     close,
     decodeExtra,
+  };
+}
+
+/**
+ * Builds one pre-baked vertical motion-blur texture from shifted and thinned copies of
+ * `bitmap` at its displayed size `shownW` × `shownH`, trimming empty transparent edges.
+ */
+function buildSymbolBlur(
+  bitmap: ImageBitmap,
+  shownW: number,
+  shownH: number,
+  smearRadius: number,
+): SymbolBlur | undefined {
+  if (
+    bitmap.width <= 0 ||
+    bitmap.height <= 0 ||
+    (typeof OffscreenCanvas === "undefined" && typeof document === "undefined")
+  ) {
+    return undefined;
+  }
+  const rawW = shownW;
+  const rawH = shownH + smearRadius * 2;
+  const ctx =
+    typeof OffscreenCanvas !== "undefined"
+      ? new OffscreenCanvas(rawW, rawH).getContext("2d")
+      : (() => {
+          const canvas = document.createElement("canvas");
+          canvas.width = rawW;
+          canvas.height = rawH;
+          return canvas.getContext("2d");
+        })();
+  if (!ctx) return undefined;
+  ctx.clearRect(0, 0, rawW, rawH);
+
+  // Draw shifted and thinned copies without ctx.filter (Safari-safe).
+  const halfSteps = 5;
+  const rawWeights: number[] = [];
+  let weightSum = 0;
+  for (let i = -halfSteps; i <= halfSteps; i += 1) {
+    const w = Math.exp(-(i * i) / (2 * 2.4 * 2.4));
+    rawWeights.push(w);
+    weightSum += w;
+  }
+  for (let idx = 0; idx < rawWeights.length; idx += 1) {
+    const step = idx - halfSteps;
+    const dy = (step / halfSteps) * smearRadius;
+    ctx.globalAlpha = Math.min(1, (rawWeights[idx]! / weightSum) * 1.6);
+    ctx.drawImage(bitmap, 0, smearRadius + dy, shownW, shownH);
+  }
+  ctx.globalAlpha = 1;
+
+  const { data } = ctx.getImageData(0, 0, rawW, rawH);
+  let minX = rawW;
+  let minY = rawH;
+  let maxX = -1;
+  let maxY = -1;
+  for (let y = 0; y < rawH; y += 1) {
+    const row = y * rawW;
+    for (let x = 0; x < rawW; x += 1) {
+      if (data[(row + x) * 4 + 3]! > 0) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+  if (maxX < minX || maxY < minY) return undefined;
+  const trimW = maxX - minX + 1;
+  const trimH = maxY - minY + 1;
+  const trimmed = new Uint8Array(trimW * trimH * 4);
+  for (let y = 0; y < trimH; y += 1) {
+    const srcStart = ((minY + y) * rawW + minX) * 4;
+    trimmed.set(data.subarray(srcStart, srcStart + trimW * 4), y * trimW * 4);
+  }
+
+  return {
+    texture: new Texture({
+      source: new BufferImageSource({
+        width: trimW,
+        height: trimH,
+        resource: trimmed,
+        format: "rgba8unorm",
+        alphaMode: "no-premultiply-alpha",
+        scaleMode: "linear",
+        autoGenerateMipmaps: false,
+      }),
+    }),
+    offsetX: minX - rawW / 2,
+    offsetY: minY - rawH / 2,
+    width: trimW,
+    height: trimH,
   };
 }
 

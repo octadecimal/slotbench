@@ -1450,4 +1450,96 @@ describe("buildScene", () => {
     table.dispose();
     expect(slot00.parentRenderLayer).toBeNull();
   });
+
+  it("cross-fades sharp and pre-baked smeared symbol sprites by blur and clears on rest", () => {
+    const scene = readScene(wholeGame);
+    const textures = sceneTextures(scene);
+    const blurTex = new Texture();
+    const symbolId = [...scene.symbols.keys()][0]!;
+    const restoreCallbacks: (() => void)[] = [];
+    const uploaded: Texture[][] = [];
+    const table = buildScene(
+      scene,
+      textures,
+      () => {},
+      new Texture(),
+      false,
+      "table",
+      () => undefined,
+      {
+        registerRestore: (cb) => {
+          restoreCallbacks.push(cb);
+          return () => {};
+        },
+        uploadTextures: (list) => {
+          uploaded.push([...list]);
+          return true;
+        },
+      },
+      undefined,
+      undefined,
+      (specs) => {
+        const out = new Map<
+          string,
+          {
+            readonly texture: Texture;
+            readonly offsetX: number;
+            readonly offsetY: number;
+            readonly width: number;
+            readonly height: number;
+          }
+        >();
+        for (const s of specs) {
+          out.set(`${s.imageId}:${s.width}x${s.height}:${s.smearRadius}`, {
+            texture: blurTex,
+            offsetX: -32,
+            offsetY: -48,
+            width: 64,
+            height: 96,
+          });
+        }
+        return out;
+      },
+    );
+    const reelsEl = table.elements.get("reels")!;
+    const reel0 = reelsEl.reel(0);
+    const attached = reel0.container.children.at(-1)!;
+    const beforeAttach = attached.children.length;
+    const node = reel0.attachSymbol({ x: 150, y: 150 }, 0);
+    node.show(symbolId);
+
+    const sharpSprite = attached.children[beforeAttach] as Sprite;
+    const blurSprite = attached.children[beforeAttach + 1] as Sprite;
+
+    expect(sharpSprite.visible).toBe(true);
+    expect(sharpSprite.alpha).toBe(1);
+    expect(blurSprite.visible).toBe(false);
+
+    // Partial blur: both sharp and smeared sprites are visible with complementary alpha.
+    reel0.roll(10, { distance: 0.1, blur: 0.4 });
+    expect(sharpSprite.visible).toBe(true);
+    expect(sharpSprite.alpha).toBeCloseTo(0.6, 5);
+    expect(blurSprite.visible).toBe(true);
+    expect(blurSprite.alpha).toBeCloseTo(0.4, 5);
+
+    // Full blur: only smeared sprite is visible.
+    reel0.roll(20, { distance: 0.2, blur: 1 });
+    expect(sharpSprite.visible).toBe(false);
+    expect(blurSprite.visible).toBe(true);
+    expect(blurSprite.alpha).toBe(1);
+
+    // Rest clears blur.
+    reel0.roll(0, { distance: 3, landsAt: 3, settled: true, blur: 0 });
+    expect(sharpSprite.visible).toBe(true);
+    expect(sharpSprite.alpha).toBe(1);
+    expect(blurSprite.visible).toBe(false);
+
+    // Restore hook re-uploads blur texture.
+    expect(restoreCallbacks.length).toBeGreaterThan(0);
+    const beforeRestore = uploaded.length;
+    for (const cb of restoreCallbacks) cb();
+    expect(uploaded.length).toBeGreaterThan(beforeRestore);
+
+    table.dispose();
+  });
 });

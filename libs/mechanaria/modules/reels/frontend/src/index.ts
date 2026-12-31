@@ -73,6 +73,11 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
   const startStagger = numberSetting("startStagger", 80);
   const minSpinMs = numberSetting("minSpinMs", 1200);
   const springMs = numberSetting("springMs", 320);
+  const blurSpeed = numberSetting("blurSpeed", 14) / 1000;
+  const blurOf = (velocity: number) =>
+    blurSpeed > 0
+      ? Math.min(1, Math.max(0, Math.abs(velocity) / blurSpeed))
+      : 0;
   const tensionSymbol = textSetting("tensionSymbol", "");
   const tensionCount = numberSetting("tensionCount", 0);
   const tensionFirstMs = numberSetting("tensionFirstMs", 800);
@@ -198,7 +203,8 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
         for (const [reel, part] of parts.entries()) {
           const from = spinning(strip, ms, motion, reel);
           const distance = listed ? spinning(travel, ms, motion, reel) : from;
-          const frame = listed ? { distance } : undefined;
+          const blur = blurOf(spinVelocity(strip.speed, ms, motion, reel));
+          const frame = listed ? { distance, blur } : undefined;
           part.place(from, frame);
         }
         const lastPullMs =
@@ -248,7 +254,7 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
         if (!plan) continue;
         const ms = now - plan.since;
         if (listed) {
-          const { distance } = landingAt(
+          const { distance, velocity } = landingAt(
             {
               fromDistance: plan.fromDistance,
               landsAt: plan.landsAt,
@@ -266,9 +272,14 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
               distance: plan.landsAt,
               landsAt: plan.landsAt,
               settled: true,
+              blur: 0,
             });
           } else {
-            part.place(0, { distance, landsAt: plan.landsAt });
+            part.place(0, {
+              distance,
+              landsAt: plan.landsAt,
+              blur: blurOf(velocity),
+            });
           }
         } else {
           const offset = stopping(

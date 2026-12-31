@@ -30,7 +30,12 @@ import {
   type SymbolLook,
 } from "./drawn-part.ts";
 import { runSyncPreloadStep } from "./preload.ts";
-import type { CroppedMask, SymbolGlow } from "./textures.ts";
+import type {
+  CroppedMask,
+  SymbolBlur,
+  SymbolBlurSpec,
+  SymbolGlow,
+} from "./textures.ts";
 
 const pixiMatrix = ({ a, b, c, d, tx, ty }: Matrix) =>
   new PixiMatrix(a, b, c, d, tx, ty);
@@ -148,6 +153,9 @@ export function buildScene(
   prepareSymbolGlows?: (
     imageIds: Iterable<string>,
   ) => ReadonlyMap<string, SymbolGlow>,
+  prepareSymbolBlurs?: (
+    specs: Iterable<SymbolBlurSpec>,
+  ) => ReadonlyMap<string, SymbolBlur>,
 ) {
   const maskTexture =
     reelMask === undefined
@@ -310,6 +318,72 @@ export function buildScene(
       }
     });
   };
+  const cellHeight = scene.grid.opening.height / Math.max(1, scene.grid.rows);
+  const smearRadius = Math.max(4, Math.round(cellHeight * 0.25));
+  let blursBuilt = false;
+  const ensureSymbolBlurs = () => {
+    if (blursBuilt || !prepareSymbolBlurs) return;
+    blursBuilt = true;
+    runSyncPreloadStep("Symbol blur preload", () => {
+      const allLooks = [normal, ...looks.values()];
+      const specs: SymbolBlurSpec[] = [];
+      for (const entry of allLooks) {
+        for (const { symbol } of entry.symbolSpecs.values()) {
+          if (emptyImages?.has(symbol.id)) continue;
+          const shownBox = boxThrough(symbol.transform, {
+            x: 0,
+            y: 0,
+            width: symbol.width,
+            height: symbol.height,
+          });
+          specs.push({
+            imageId: symbol.id,
+            width: Math.max(1, Math.round(shownBox.width)),
+            height: Math.max(1, Math.round(shownBox.height)),
+            smearRadius,
+          });
+        }
+      }
+      if (specs.length === 0) return;
+      const builtBlurs = prepareSymbolBlurs(specs);
+      if (builtBlurs.size === 0) return;
+      for (const entry of allLooks) {
+        for (const [symId, { symbol }] of entry.symbolSpecs) {
+          const shownBox = boxThrough(symbol.transform, {
+            x: 0,
+            y: 0,
+            width: symbol.width,
+            height: symbol.height,
+          });
+          const key = `${symbol.id}:${Math.max(1, Math.round(shownBox.width))}x${Math.max(1, Math.round(shownBox.height))}:${smearRadius}`;
+          const blur = builtBlurs.get(key);
+          const existing = entry.symbols.get(symId);
+          if (blur && existing) {
+            entry.symbols.set(symId, {
+              ...existing,
+              blur: {
+                texture: blur.texture,
+                tint: symbol.tint,
+                matrix: new PixiMatrix(1, 0, 0, 1, blur.offsetX, blur.offsetY),
+              },
+            });
+          }
+        }
+      }
+      const blurTextures = [
+        ...new Set([...builtBlurs.values()].map((b) => b.texture)),
+      ];
+      if (blurTextures.length > 0) {
+        const unregTex = gpuHooks?.registerTextures?.(() => blurTextures);
+        if (unregTex) cleanupCallbacks.push(unregTex);
+        const unregRestore = gpuHooks?.registerRestore?.(() => {
+          gpuHooks?.uploadTextures?.(blurTextures);
+        });
+        if (unregRestore) cleanupCallbacks.push(unregRestore);
+        gpuHooks?.uploadTextures?.(blurTextures);
+      }
+    });
+  };
   let look = normal;
   type PreparedLook = typeof normal;
   type ArtPicture =
@@ -377,7 +451,6 @@ export function buildScene(
     portrait: [] as (() => void)[],
   };
 
-  const cellHeight = scene.grid.opening.height / scene.grid.rows;
   let above = 1;
   let below = 1;
   for (const layout of [
@@ -392,14 +465,16 @@ export function buildScene(
           width: image.width,
           height: image.height,
         });
+        const extra = image === symbol ? smearRadius : 0;
         above = Math.max(
           above,
-          Math.ceil((box.y + box.height) / cellHeight + 0.5),
+          Math.ceil((box.y + box.height + extra) / cellHeight + 0.5),
         );
-        below = Math.max(below, Math.ceil(-box.y / cellHeight - 0.5));
+        below = Math.max(below, Math.ceil((-box.y + extra) / cellHeight - 0.5));
       }
     }
   }
+  ensureSymbolBlurs();
 
   function build(
     element: SceneElement,

@@ -7,6 +7,7 @@ import {
   type CellSlotRef,
   type DrawingNode,
   type Pose,
+  type ReelFrame,
   type ReelGrid,
   type ReelPart,
   type Shape,
@@ -45,6 +46,7 @@ export interface SymbolLook {
   readonly symbol: SymbolImageLook;
   readonly shadow?: SymbolImageLook;
   readonly glow?: SymbolImageLook;
+  readonly blur?: SymbolImageLook;
 }
 
 interface CanvasPoint {
@@ -190,6 +192,14 @@ export class DrawnPart implements StagePart {
   }
   lookChanged() {
     for (const refresh of this.#symbolNodes) refresh();
+  }
+  #blur = 0;
+  protected setBlur(blur: number) {
+    const clamped = Math.min(1, Math.max(0, blur));
+    if (clamped === this.#blur) return;
+    this.#blur = clamped;
+    for (const refresh of this.#symbolNodes) refresh();
+    this.#changed();
   }
   shownAt(row: number): string | undefined {
     return this.#shownByRow.get(row)?.();
@@ -537,6 +547,9 @@ export class DrawnPart implements StagePart {
   ): SymbolNode {
     const symbolSprite = new Sprite({ visible: false });
     const shadowSprite = new Sprite({ visible: false });
+    const blurSprite = this.#shadowContainer
+      ? new Sprite({ visible: false })
+      : undefined;
     const reelOptions = this.#reelOptions;
     const inShownGrid =
       reelOptions !== undefined &&
@@ -558,11 +571,11 @@ export class DrawnPart implements StagePart {
         homeSlot = new Container();
         cellContainer = new Container();
         rigParent = new Container();
-        cellContainer.addChild(symbolSprite, rigParent);
+        cellContainer.addChild(symbolSprite, rigParent, blurSprite!);
         homeSlot.addChild(cellContainer);
         this.#attached.addChild(homeSlot);
       } else {
-        this.#attached.addChild(symbolSprite);
+        this.#attached.addChild(symbolSprite, blurSprite!);
       }
     } else {
       slot = new Container();
@@ -612,16 +625,41 @@ export class DrawnPart implements StagePart {
       sprite.visible = true;
     };
     const refresh = () => {
+      const blur = this.#blur;
       if (shown === undefined) {
         symbolSprite.visible = false;
+        if (blurSprite) blurSprite.visible = false;
         shadowSprite.visible = false;
       } else {
         const look = this.#symbols().get(shown)!;
-        place(symbolSprite, look.symbol);
-        symbolSprite.renderable =
-          row === undefined || !this.#hiddenRows.has(row);
-        if (look.shadow) place(shadowSprite, look.shadow);
-        else shadowSprite.visible = false;
+        const hasBlur =
+          blur > 0 && blurSprite !== undefined && look.blur !== undefined;
+        const sharpAlpha = hasBlur ? Math.max(0, 1 - blur) : 1;
+        if (sharpAlpha > 0) {
+          place(symbolSprite, look.symbol);
+          symbolSprite.alpha = sharpAlpha;
+          symbolSprite.renderable =
+            row === undefined || !this.#hiddenRows.has(row);
+          if (look.shadow) {
+            place(shadowSprite, look.shadow);
+            shadowSprite.alpha = sharpAlpha;
+          } else {
+            shadowSprite.visible = false;
+          }
+        } else {
+          symbolSprite.visible = false;
+          shadowSprite.visible = false;
+        }
+        if (blurSprite) {
+          if (hasBlur && look.blur) {
+            place(blurSprite, look.blur);
+            blurSprite.alpha = Math.min(1, blur);
+            blurSprite.renderable =
+              row === undefined || !this.#hiddenRows.has(row);
+          } else {
+            blurSprite.visible = false;
+          }
+        }
       }
     };
     const readShown = () => shown;
@@ -723,6 +761,7 @@ export class DrawnPart implements StagePart {
           if (!shadowSprite.destroyed) shadowSprite.destroy();
         } else {
           if (!symbolSprite.destroyed) symbolSprite.destroy();
+          if (blurSprite && !blurSprite.destroyed) blurSprite.destroy();
           if (!shadowSprite.destroyed) shadowSprite.destroy();
         }
         this.#changed();
@@ -777,9 +816,13 @@ export class DrawnPart implements StagePart {
 export class DrawnReel extends DrawnPart implements ReelPart {
   readonly #travel = reelTravel((x, y) => super.move(x, y));
   override move(x: number, y: number) {
+    this.setBlur(0);
     this.#travel.move(x, y);
   }
-  readonly roll = this.#travel.roll;
+  roll(y: number, frame?: ReelFrame) {
+    this.#travel.roll(y, frame);
+    this.setBlur(frame && !frame.settled ? (frame.blur ?? 0) : 0);
+  }
   readonly onRoll = this.#travel.onRoll;
 }
 

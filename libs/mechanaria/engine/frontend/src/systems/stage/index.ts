@@ -167,6 +167,7 @@ async function openStage(
     emptyImages,
     reelMasks,
     prepareSymbolGlows,
+    prepareSymbolBlurs,
     close,
     decodeExtra,
   } = await loadTextures(Object.values(scenes), assets);
@@ -520,6 +521,7 @@ async function openStage(
             gpuHooks,
             emptyImages,
             prepareSymbolGlows,
+            prepareSymbolBlurs,
           ),
         },
       ] as const;
