@@ -142,9 +142,14 @@ const scenes = {
 const box = { x: 0, y: 0, width: 500, height: 300 };
 
 /** The game over stand-ins, from a session with a balance of 5000. */
-function open(cheer = false, timeForEachWin = 60, quiet?: "box" | "amount") {
+function open(
+  cheer = false,
+  timeForEachWin = 60,
+  quiet?: "box" | "amount",
+  style: "boxes" | "symbols" = "boxes",
+) {
   const timed =
-    timeForEachWin === 60 && quiet === undefined
+    timeForEachWin === 60 && quiet === undefined && style === "boxes"
       ? game
       : mustPass(
           "The changed game",
@@ -152,7 +157,7 @@ function open(cheer = false, timeForEachWin = 60, quiet?: "box" | "amount") {
             JSON.parse(
               JSON.stringify(game).replace(
                 '"timeForEachWin":60',
-                `"timeForEachWin":${timeForEachWin}${quiet ? `,"highlight.quiet":"${quiet}"` : ""}`,
+                `"timeForEachWin":${timeForEachWin},"highlight.style":"${style}"${quiet ? `,"highlight.quiet":"${quiet}"` : ""}`,
               ),
             ),
           ),
@@ -326,6 +331,8 @@ function open(cheer = false, timeForEachWin = 60, quiet?: "box" | "amount") {
       return amount && "scale" in amount ? (amount.scale ?? 1) : 1;
     },
     turn: stage.turn.bind(stage),
+    /** Everything that the stage holds, also the winning symbols. */
+    everything: () => stage.snapshot(),
     /** The opacity of each box on screen, by the column and the row of its cell. */
     boxes: (): Readonly<Record<string, number>> => {
       const outlines = attached("outlines");
@@ -1040,23 +1047,35 @@ describe("the boxes of a win that may celebrate nothing", () => {
     },
   );
 
-  it.each(counts)(
-    "show the same for a hundredth above the bet on %i line(s) with both words",
-    async (count) => {
+  it.each(
+    (["boxes", "symbols"] as const).flatMap((style) =>
+      counts.map((count) => [style, count] as const),
+    ),
+  )(
+    "show the same with %s for a hundredth above the bet on %i line(s) with both words",
+    async (style, count) => {
       const seen = [];
       for (const quiet of ["box", "amount"] as const) {
-        const game = open(false, 600, quiet);
+        const game = open(false, 600, quiet, style);
         game.present(paying(1_010_000, count));
         const steps = [];
         for (let at = 0; at <= 4000; at += 4) {
           await new Promise((resolve) => setImmediate(resolve));
-          steps.push({ boxes: game.boxes(), ...game.screen() });
+          steps.push({
+            boxes: game.boxes(),
+            ...game.screen(),
+            stage: game.everything(),
+          });
           game.clock.advance(4);
         }
         expect(game.reported).toEqual([]);
         seen.push(steps);
       }
-      expect(Object.keys(seen[0]![100]!.boxes).length).toBeGreaterThan(0);
+      if (style === "boxes") {
+        expect(Object.keys(seen[0]![100]!.boxes).length).toBeGreaterThan(0);
+      } else {
+        expect(seen[0]![100]!.stage).not.toEqual(seen[0]![0]!.stage);
+      }
       expect(seen[1]).toEqual(seen[0]);
     },
   );
