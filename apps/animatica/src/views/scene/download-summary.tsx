@@ -155,7 +155,7 @@ export function ElementDownloadSummary({
   elSizes,
   motionPlayerBytes,
 }: {
-  readonly selectedItem: SceneItem;
+  readonly selectedItem: Pick<SceneItem, "target">;
   readonly elSizes: ElementSizeEntry;
   readonly motionPlayerBytes: number | "not-known";
 }) {
@@ -203,9 +203,16 @@ export function ElementDownloadSummary({
           each clip’s row.
         </p>
       ) : elSizes.hasRig &&
-        elSizes.meshBytes !== "not-known" &&
-        elSizes.meshBytes > 0 ? (
-        <p className="panel-note" style={{ marginTop: 4 }}>
+        (elSizes.meshBytes === "not-known" || elSizes.meshBytes > 0) ? (
+        // Unseen until the mesh has a number, so nothing below it moves then.
+        <p
+          className="panel-note"
+          style={{
+            marginTop: 4,
+            visibility:
+              elSizes.meshBytes === "not-known" ? "hidden" : undefined,
+          }}
+        >
           The mesh is already paid for.
         </p>
       ) : selectedItem.target.kind === "scene" ? (
