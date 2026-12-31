@@ -110,6 +110,18 @@ function hasQuietBeginning(round: RecordedRound): boolean {
   return firstAbove !== undefined && firstAbove > firstEval;
 }
 
+/**
+ * Where an open reel is in the loop of its clip depends on how long ago it opened, not
+ * on what the round pays. The time counts until the picture stands.
+ */
+function withoutLoopTime(
+  one: ElementSnapshot["reels"][number]["attached"][number],
+) {
+  if (!("state" in one) || one.state?.rise !== 1 || !one.state.clip) return one;
+  const { row } = one.state.clip;
+  return { ...one, state: { ...one.state, clip: { row } } };
+}
+
 function sameValue(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;
   if (typeof a !== "object" || typeof b !== "object" || !a || !b) return false;
@@ -1119,8 +1131,10 @@ function compareCase(
     for (let col = 0; col < qReels.length; col += 1) {
       const qReel = qReels[col]!;
       const lReel = lReels[col]!;
-      const { attached: qReelAtt, ...qReelRest } = qReel;
-      const { attached: lReelAtt, ...lReelRest } = lReel;
+      const { attached: qAll, ...qReelRest } = qReel;
+      const { attached: lAll, ...lReelRest } = lReel;
+      const qReelAtt = qAll.map(withoutLoopTime);
+      const lReelAtt = lAll.map(withoutLoopTime);
       if (!sameValue(qReelRest, lReelRest)) {
         fail(`Reel ${col} state changed: ${key}`);
       }

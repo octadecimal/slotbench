@@ -59,7 +59,12 @@
           "stagger": 280,
           "tensionSymbol": "top",
           "tensionCount": 3,
-          "tallSymbol": "top"
+          "tallSymbol": "top",
+          "leaveFrom": 260,
+          "leaveBy": 585,
+          "leaveRow": 100,
+          "leaveSink": 0.34,
+          "waterline": 0.16
         },
         "references": {
           "reels.root": { "scene": "pocket-table", "element": "reel-area" },

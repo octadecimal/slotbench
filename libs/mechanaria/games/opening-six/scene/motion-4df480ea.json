@@ -1,28 +1,60 @@
 {
-  "schemaVersion": 1,
   "rigs": [
     {
-      "target": { "kind": "element", "id": "piece-gardener" },
+      "target": {
+        "id": "piece-gardener",
+        "kind": "element"
+      },
       "variant": {
         "id": "piece-gardener-1",
         "assetId": "piece-gardener",
         "sourceId": "piece-gardener-1",
         "crop": {
-          "source": { "width": 147, "height": 195 },
-          "region": { "width": 147, "height": 195, "x": 0, "y": 0 },
-          "output": { "width": 147, "height": 195 }
+          "source": {
+            "width": 147,
+            "height": 195
+          },
+          "region": {
+            "width": 147,
+            "height": 195,
+            "x": 0,
+            "y": 0
+          },
+          "output": {
+            "width": 147,
+            "height": 195
+          }
         },
-        "pivot": { "x": 0, "y": 0 }
+        "pivot": {
+          "x": 0,
+          "y": 0
+        }
       },
       "bones": [
-        { "id": "feet", "name": "feet", "joint": { "x": 72, "y": 195 } }
+        {
+          "id": "feet",
+          "name": "feet",
+          "joint": {
+            "x": 72,
+            "y": 195
+          }
+        }
       ],
       "parts": [
         {
           "id": "body",
           "pictureId": "piece-gardener-1",
-          "region": { "width": 147, "height": 195, "x": 0, "y": 0 },
-          "pictures": { "cheer": { "pictureId": "piece-gardener-cheer-1" } },
+          "region": {
+            "width": 147,
+            "height": 195,
+            "x": 0,
+            "y": 0
+          },
+          "pictures": {
+            "cheer": {
+              "pictureId": "piece-gardener-cheer-1"
+            }
+          },
           "mesh": {
             "vertices": [
               [0, 0, [["feet", 1]]],
@@ -36,32 +68,239 @@
       ]
     },
     {
-      "target": { "kind": "element", "id": "game-logo" },
+      "target": {
+        "id": "game-logo",
+        "kind": "element"
+      },
       "variant": {
         "id": "game-logo-1",
         "assetId": "game-logo",
         "sourceId": "game-logo-1",
         "crop": {
-          "source": { "width": 230, "height": 66 },
-          "region": { "width": 230, "height": 66, "x": 0, "y": 0 },
-          "output": { "width": 230, "height": 66 }
+          "source": {
+            "width": 230,
+            "height": 66
+          },
+          "region": {
+            "width": 230,
+            "height": 66,
+            "x": 0,
+            "y": 0
+          },
+          "output": {
+            "width": 230,
+            "height": 66
+          }
         },
-        "pivot": { "x": 0, "y": 0 }
+        "pivot": {
+          "x": 0,
+          "y": 0
+        }
       },
       "bones": [
-        { "id": "center", "name": "center", "joint": { "x": 115, "y": 33 } }
+        {
+          "id": "center",
+          "name": "center",
+          "joint": {
+            "x": 115,
+            "y": 33
+          }
+        }
       ],
       "parts": [
         {
           "id": "body",
           "pictureId": "game-logo-1",
-          "region": { "width": 230, "height": 66, "x": 0, "y": 0 },
+          "region": {
+            "width": 230,
+            "height": 66,
+            "x": 0,
+            "y": 0
+          },
           "mesh": {
             "vertices": [
               [0, 0, [["center", 1]]],
               [230, 0, [["center", 1]]],
               [230, 66, [["center", 1]]],
               [0, 66, [["center", 1]]]
+            ],
+            "indices": [0, 1, 2, 0, 2, 3]
+          }
+        }
+      ]
+    },
+    {
+      "target": {
+        "kind": "element",
+        "id": "tall-top"
+      },
+      "variant": {
+        "id": "tall-top-1",
+        "assetId": "tall-top",
+        "sourceId": "tall-top-1",
+        "crop": {
+          "source": {
+            "width": 100,
+            "height": 270
+          },
+          "region": {
+            "width": 100,
+            "height": 270,
+            "x": 0,
+            "y": 0
+          },
+          "output": {
+            "width": 100,
+            "height": 270
+          }
+        },
+        "pivot": {
+          "x": 50,
+          "y": 135
+        }
+      },
+      "bones": [
+        {
+          "id": "top",
+          "name": "top",
+          "joint": {
+            "x": 50,
+            "y": 90
+          }
+        },
+        {
+          "id": "middle",
+          "name": "middle",
+          "joint": {
+            "x": 50,
+            "y": 180
+          }
+        },
+        {
+          "id": "bottom",
+          "name": "bottom",
+          "joint": {
+            "x": 50,
+            "y": 270
+          }
+        }
+      ],
+      "parts": [
+        {
+          "id": "top",
+          "pictureId": "tall-top-1",
+          "region": {
+            "width": 100,
+            "height": 90,
+            "x": 0,
+            "y": 0
+          },
+          "mesh": {
+            "vertices": [
+              [0, 0, [["top", 1]]],
+              [100, 0, [["top", 1]]],
+              [100, 90, [["top", 1]]],
+              [0, 90, [["top", 1]]]
+            ],
+            "indices": [0, 1, 2, 0, 2, 3]
+          }
+        },
+        {
+          "id": "middle",
+          "pictureId": "tall-top-1",
+          "region": {
+            "width": 100,
+            "height": 90,
+            "x": 0,
+            "y": 90
+          },
+          "mesh": {
+            "vertices": [
+              [0, 90, [["middle", 1]]],
+              [100, 90, [["middle", 1]]],
+              [100, 180, [["middle", 1]]],
+              [0, 180, [["middle", 1]]]
+            ],
+            "indices": [0, 1, 2, 0, 2, 3]
+          }
+        },
+        {
+          "id": "bottom",
+          "pictureId": "tall-top-1",
+          "region": {
+            "width": 100,
+            "height": 90,
+            "x": 0,
+            "y": 180
+          },
+          "mesh": {
+            "vertices": [
+              [0, 180, [["bottom", 1]]],
+              [100, 180, [["bottom", 1]]],
+              [100, 270, [["bottom", 1]]],
+              [0, 270, [["bottom", 1]]]
+            ],
+            "indices": [0, 1, 2, 0, 2, 3]
+          }
+        }
+      ]
+    },
+    {
+      "target": {
+        "kind": "element",
+        "id": "tall-water"
+      },
+      "variant": {
+        "id": "tall-water-1",
+        "assetId": "tall-water",
+        "sourceId": "tall-water-1",
+        "crop": {
+          "source": {
+            "width": 100,
+            "height": 270
+          },
+          "region": {
+            "width": 100,
+            "height": 270,
+            "x": 0,
+            "y": 0
+          },
+          "output": {
+            "width": 100,
+            "height": 270
+          }
+        },
+        "pivot": {
+          "x": 50,
+          "y": 135
+        }
+      },
+      "bones": [
+        {
+          "id": "pool",
+          "name": "pool",
+          "joint": {
+            "x": 50,
+            "y": 270
+          }
+        }
+      ],
+      "parts": [
+        {
+          "id": "pool",
+          "pictureId": "tall-water-1",
+          "region": {
+            "width": 100,
+            "height": 270,
+            "x": 0,
+            "y": 0
+          },
+          "mesh": {
+            "vertices": [
+              [0, 0, [["pool", 1]]],
+              [100, 0, [["pool", 1]]],
+              [100, 270, [["pool", 1]]],
+              [0, 270, [["pool", 1]]]
             ],
             "indices": [0, 1, 2, 0, 2, 3]
           }
@@ -74,11 +313,18 @@
       "kind": "effect",
       "id": "particles-small-back",
       "name": "particles-small-back",
-      "place": { "kind": "element", "id": "game-background" },
+      "place": {
+        "kind": "element",
+        "id": "game-background"
+      },
       "length": 2700,
       "recipe": {
         "kind": "particles",
-        "emission": { "kind": "burst", "count": 8, "duration": 500 },
+        "emission": {
+          "kind": "burst",
+          "count": 8,
+          "duration": 500
+        },
         "life": [1400, 2200],
         "speed": [180, 320],
         "angle": [1.4507963267948965, 1.6907963267948967],
@@ -100,18 +346,27 @@
           [1, 0]
         ],
         "color": [[0, 16762442]],
-        "sprite": { "kind": "shape", "shape": "circle" }
+        "sprite": {
+          "kind": "shape",
+          "shape": "circle"
+        }
       }
     },
     {
       "kind": "effect",
       "id": "particles-small-front",
       "name": "particles-small-front",
-      "place": { "kind": "screen" },
+      "place": {
+        "kind": "screen"
+      },
       "length": 2700,
       "recipe": {
         "kind": "particles",
-        "emission": { "kind": "burst", "count": 8, "duration": 500 },
+        "emission": {
+          "kind": "burst",
+          "count": 8,
+          "duration": 500
+        },
         "life": [1400, 2200],
         "speed": [180, 320],
         "angle": [1.4507963267948965, 1.6907963267948967],
@@ -133,7 +388,10 @@
           [1, 0]
         ],
         "color": [[0, 16762442]],
-        "sprite": { "kind": "shape", "shape": "circle" }
+        "sprite": {
+          "kind": "shape",
+          "shape": "circle"
+        }
       }
     },
     {
@@ -161,11 +419,18 @@
       "kind": "effect",
       "id": "particles-medium-back",
       "name": "particles-medium-back",
-      "place": { "kind": "element", "id": "game-background" },
+      "place": {
+        "kind": "element",
+        "id": "game-background"
+      },
       "length": 3200,
       "recipe": {
         "kind": "particles",
-        "emission": { "kind": "burst", "count": 22, "duration": 1000 },
+        "emission": {
+          "kind": "burst",
+          "count": 22,
+          "duration": 1000
+        },
         "life": [1400, 2200],
         "speed": [180, 320],
         "angle": [1.4507963267948965, 1.6907963267948967],
@@ -187,18 +452,27 @@
           [1, 0]
         ],
         "color": [[0, 16762442]],
-        "sprite": { "kind": "shape", "shape": "circle" }
+        "sprite": {
+          "kind": "shape",
+          "shape": "circle"
+        }
       }
     },
     {
       "kind": "effect",
       "id": "particles-medium-front",
       "name": "particles-medium-front",
-      "place": { "kind": "screen" },
+      "place": {
+        "kind": "screen"
+      },
       "length": 3200,
       "recipe": {
         "kind": "particles",
-        "emission": { "kind": "burst", "count": 22, "duration": 1000 },
+        "emission": {
+          "kind": "burst",
+          "count": 22,
+          "duration": 1000
+        },
         "life": [1400, 2200],
         "speed": [180, 320],
         "angle": [1.4507963267948965, 1.6907963267948967],
@@ -220,7 +494,10 @@
           [1, 0]
         ],
         "color": [[0, 16762442]],
-        "sprite": { "kind": "shape", "shape": "circle" }
+        "sprite": {
+          "kind": "shape",
+          "shape": "circle"
+        }
       }
     },
     {
@@ -248,11 +525,18 @@
       "kind": "effect",
       "id": "particles-big-back",
       "name": "particles-big-back",
-      "place": { "kind": "element", "id": "game-background" },
+      "place": {
+        "kind": "element",
+        "id": "game-background"
+      },
       "length": 3700,
       "recipe": {
         "kind": "particles",
-        "emission": { "kind": "burst", "count": 48, "duration": 1500 },
+        "emission": {
+          "kind": "burst",
+          "count": 48,
+          "duration": 1500
+        },
         "life": [1400, 2200],
         "speed": [180, 320],
         "angle": [1.4507963267948965, 1.6907963267948967],
@@ -274,18 +558,27 @@
           [1, 0]
         ],
         "color": [[0, 16762442]],
-        "sprite": { "kind": "shape", "shape": "circle" }
+        "sprite": {
+          "kind": "shape",
+          "shape": "circle"
+        }
       }
     },
     {
       "kind": "effect",
       "id": "particles-big-front",
       "name": "particles-big-front",
-      "place": { "kind": "screen" },
+      "place": {
+        "kind": "screen"
+      },
       "length": 2700,
       "recipe": {
         "kind": "particles",
-        "emission": { "kind": "burst", "count": 48, "duration": 500 },
+        "emission": {
+          "kind": "burst",
+          "count": 48,
+          "duration": 500
+        },
         "life": [1400, 2200],
         "speed": [180, 320],
         "angle": [1.4507963267948965, 1.6907963267948967],
@@ -307,7 +600,10 @@
           [1, 0]
         ],
         "color": [[0, 16762442]],
-        "sprite": { "kind": "shape", "shape": "circle" }
+        "sprite": {
+          "kind": "shape",
+          "shape": "circle"
+        }
       }
     },
     {
@@ -332,31 +628,49 @@
       "markers": []
     },
     {
+      "target": {
+        "id": "piece-gardener",
+        "kind": "element"
+      },
       "kind": "movement",
       "id": "piece-gardener-idle",
       "name": "idle",
-      "target": { "kind": "element", "id": "piece-gardener" },
       "length": 2800,
       "strength": 1,
       "hold": 0,
       "easing": "soft",
-      "loop": { "start": 0, "end": 2800 },
+      "loop": {
+        "start": 0,
+        "end": 2800
+      },
       "bones": [
         {
           "boneId": "feet",
           "keys": [
-            { "at": 0, "pose": [0, 0, 0, 1, 1] },
-            { "at": 0.5, "pose": [0, 0, 0, 1, 1.01] },
-            { "at": 1, "pose": [0, 0, 0, 1, 1] }
+            {
+              "at": 0,
+              "pose": [0, 0, 0, 1, 1]
+            },
+            {
+              "at": 0.5,
+              "pose": [0, 0, 0, 1, 1.01]
+            },
+            {
+              "at": 1,
+              "pose": [0, 0, 0, 1, 1]
+            }
           ]
         }
       ]
     },
     {
+      "target": {
+        "id": "piece-gardener",
+        "kind": "element"
+      },
       "kind": "movement",
       "id": "piece-gardener-win-small",
       "name": "win-small",
-      "target": { "kind": "element", "id": "piece-gardener" },
       "length": 420,
       "strength": 1,
       "hold": 10000,
@@ -365,9 +679,18 @@
         {
           "boneId": "feet",
           "keys": [
-            { "at": 0, "pose": [0, 0, 0, 1, 1] },
-            { "at": 0.45, "pose": [0, 0, 0, 1.06, 0.89] },
-            { "at": 1, "pose": [0, 0, 0, 1, 1] }
+            {
+              "at": 0,
+              "pose": [0, 0, 0, 1, 1]
+            },
+            {
+              "at": 0.45,
+              "pose": [0, 0, 0, 1.06, 0.89]
+            },
+            {
+              "at": 1,
+              "pose": [0, 0, 0, 1, 1]
+            }
           ]
         }
       ],
@@ -375,30 +698,51 @@
         {
           "partId": "body",
           "keys": [
-            { "at": 0, "picture": null },
-            { "at": 0.45, "picture": "cheer" }
+            {
+              "at": 0,
+              "picture": null
+            },
+            {
+              "at": 0.45,
+              "picture": "cheer"
+            }
           ]
         }
       ],
       "keepPictures": true
     },
     {
+      "target": {
+        "id": "piece-gardener",
+        "kind": "element"
+      },
       "kind": "movement",
       "id": "piece-gardener-win-medium",
       "name": "win-medium",
-      "target": { "kind": "element", "id": "piece-gardener" },
       "length": 1660,
       "strength": 1,
       "hold": 0,
       "easing": "even",
-      "loop": { "start": 860, "end": 1660 },
+      "loop": {
+        "start": 860,
+        "end": 1660
+      },
       "bones": [
         {
           "boneId": "feet",
           "keys": [
-            { "at": 0, "pose": [0, 0, 0, 1, 1] },
-            { "at": 0.12433734939759036, "pose": [0, 0, 0, 1.1, 0.83] },
-            { "at": 0.15542168674698795, "pose": [0, 0, 0, 0.91, 1.09] },
+            {
+              "at": 0,
+              "pose": [0, 0, 0, 1, 1]
+            },
+            {
+              "at": 0.12433734939759036,
+              "pose": [0, 0, 0, 1.1, 0.83]
+            },
+            {
+              "at": 0.15542168674698795,
+              "pose": [0, 0, 0, 0.91, 1.09]
+            },
             {
               "at": 0.16371084337349398,
               "pose": [
@@ -604,12 +948,30 @@
                 0, -4.546285714285715, 0, 0.9555510204081633, 1.0444489795918368
               ]
             },
-            { "at": 0.44554216867469887, "pose": [0, 0, 0, 0.95, 1.05] },
-            { "at": 0.48180722891566274, "pose": [0, 0, 0, 1.07, 0.87] },
-            { "at": 0.5180722891566265, "pose": [0, 0, 0, 1, 1] },
-            { "at": 0.6385542168674698, "pose": [0, 0, -0.025, 1.01, 0.99] },
-            { "at": 0.8313253012048193, "pose": [0, 0, 0.025, 0.99, 1.01] },
-            { "at": 1, "pose": [0, 0, 0, 1, 1] }
+            {
+              "at": 0.44554216867469887,
+              "pose": [0, 0, 0, 0.95, 1.05]
+            },
+            {
+              "at": 0.48180722891566274,
+              "pose": [0, 0, 0, 1.07, 0.87]
+            },
+            {
+              "at": 0.5180722891566265,
+              "pose": [0, 0, 0, 1, 1]
+            },
+            {
+              "at": 0.6385542168674698,
+              "pose": [0, 0, -0.025, 1.01, 0.99]
+            },
+            {
+              "at": 0.8313253012048193,
+              "pose": [0, 0, 0.025, 0.99, 1.01]
+            },
+            {
+              "at": 1,
+              "pose": [0, 0, 0, 1, 1]
+            }
           ]
         }
       ],
@@ -617,30 +979,51 @@
         {
           "partId": "body",
           "keys": [
-            { "at": 0, "picture": null },
-            { "at": 0.15542168674698795, "picture": "cheer" }
+            {
+              "at": 0,
+              "picture": null
+            },
+            {
+              "at": 0.15542168674698795,
+              "picture": "cheer"
+            }
           ]
         }
       ],
       "keepPictures": true
     },
     {
+      "target": {
+        "id": "piece-gardener",
+        "kind": "element"
+      },
       "kind": "movement",
       "id": "piece-gardener-win-big",
       "name": "win-big",
-      "target": { "kind": "element", "id": "piece-gardener" },
       "length": 2720,
       "strength": 1,
       "hold": 0,
       "easing": "even",
-      "loop": { "start": 1920, "end": 2720 },
+      "loop": {
+        "start": 1920,
+        "end": 2720
+      },
       "bones": [
         {
           "boneId": "feet",
           "keys": [
-            { "at": 0, "pose": [0, 0, 0, 1, 1] },
-            { "at": 0.05647058823529411, "pose": [0, 0, 0, 1.1, 0.83] },
-            { "at": 0.07058823529411765, "pose": [0, 0, 0, 0.91, 1.09] },
+            {
+              "at": 0,
+              "pose": [0, 0, 0, 1, 1]
+            },
+            {
+              "at": 0.05647058823529411,
+              "pose": [0, 0, 0, 1.1, 0.83]
+            },
+            {
+              "at": 0.07058823529411765,
+              "pose": [0, 0, 0, 0.91, 1.09]
+            },
             {
               "at": 0.07565610859728507,
               "pose": [
@@ -717,7 +1100,10 @@
                 0, -46.52307692307692, 0, 0.9994674556213018, 1.0005325443786983
               ]
             },
-            { "at": 0.13647058823529412, "pose": [0, -46.8, 0, 1, 1] },
+            {
+              "at": 0.13647058823529412,
+              "pose": [0, -46.8, 0, 1, 1]
+            },
             {
               "at": 0.14153846153846153,
               "pose": [
@@ -795,11 +1181,26 @@
                 0, -6.923076923076918, 0, 0.9573964497041421, 1.042603550295858
               ]
             },
-            { "at": 0.20235294117647062, "pose": [0, 0, 0, 0.95, 1.05] },
-            { "at": 0.21882352941176472, "pose": [0, 0, 0, 1.07, 0.87] },
-            { "at": 0.23529411764705882, "pose": [0, 0, 0, 1, 1] },
-            { "at": 0.2917647058823529, "pose": [0, 0, 0, 1.1, 0.83] },
-            { "at": 0.3058823529411765, "pose": [0, 0, 0, 0.91, 1.09] },
+            {
+              "at": 0.20235294117647062,
+              "pose": [0, 0, 0, 0.95, 1.05]
+            },
+            {
+              "at": 0.21882352941176472,
+              "pose": [0, 0, 0, 1.07, 0.87]
+            },
+            {
+              "at": 0.23529411764705882,
+              "pose": [0, 0, 0, 1, 1]
+            },
+            {
+              "at": 0.2917647058823529,
+              "pose": [0, 0, 0, 1.1, 0.83]
+            },
+            {
+              "at": 0.3058823529411765,
+              "pose": [0, 0, 0, 0.91, 1.09]
+            },
             {
               "at": 0.3109502262443439,
               "pose": [
@@ -876,7 +1277,10 @@
                 0, -28.84430769230769, 0, 0.9994674556213018, 1.0005325443786983
               ]
             },
-            { "at": 0.37176470588235294, "pose": [0, -29.016, 0, 1, 1] },
+            {
+              "at": 0.37176470588235294,
+              "pose": [0, -29.016, 0, 1, 1]
+            },
             {
               "at": 0.3768325791855204,
               "pose": [
@@ -953,11 +1357,26 @@
                 0, -4.2923076923076895, 0, 0.9573964497041421, 1.042603550295858
               ]
             },
-            { "at": 0.43764705882352944, "pose": [0, 0, 0, 0.95, 1.05] },
-            { "at": 0.45411764705882357, "pose": [0, 0, 0, 1.07, 0.87] },
-            { "at": 0.47058823529411764, "pose": [0, 0, 0, 1, 1] },
-            { "at": 0.5270588235294117, "pose": [0, 0, 0, 1.1, 0.83] },
-            { "at": 0.5411764705882353, "pose": [0, 0, 0, 0.91, 1.09] },
+            {
+              "at": 0.43764705882352944,
+              "pose": [0, 0, 0, 0.95, 1.05]
+            },
+            {
+              "at": 0.45411764705882357,
+              "pose": [0, 0, 0, 1.07, 0.87]
+            },
+            {
+              "at": 0.47058823529411764,
+              "pose": [0, 0, 0, 1, 1]
+            },
+            {
+              "at": 0.5270588235294117,
+              "pose": [0, 0, 0, 1.1, 0.83]
+            },
+            {
+              "at": 0.5411764705882353,
+              "pose": [0, 0, 0, 0.91, 1.09]
+            },
             {
               "at": 0.5462443438914028,
               "pose": [
@@ -1036,7 +1455,10 @@
                 1.0005325443786983
               ]
             },
-            { "at": 0.6070588235294118, "pose": [0, -15.912, 0, 1, 1] },
+            {
+              "at": 0.6070588235294118,
+              "pose": [0, -15.912, 0, 1, 1]
+            },
             {
               "at": 0.6121266968325791,
               "pose": [
@@ -1113,12 +1535,30 @@
                 0, -2.3538461538461526, 0, 0.9573964497041421, 1.042603550295858
               ]
             },
-            { "at": 0.6729411764705883, "pose": [0, 0, 0, 0.95, 1.05] },
-            { "at": 0.6894117647058824, "pose": [0, 0, 0, 1.07, 0.87] },
-            { "at": 0.7058823529411765, "pose": [0, 0, 0, 1, 1] },
-            { "at": 0.7794117647058824, "pose": [0, 0, -0.025, 1.01, 0.99] },
-            { "at": 0.8970588235294118, "pose": [0, 0, 0.025, 0.99, 1.01] },
-            { "at": 1, "pose": [0, 0, 0, 1, 1] }
+            {
+              "at": 0.6729411764705883,
+              "pose": [0, 0, 0, 0.95, 1.05]
+            },
+            {
+              "at": 0.6894117647058824,
+              "pose": [0, 0, 0, 1.07, 0.87]
+            },
+            {
+              "at": 0.7058823529411765,
+              "pose": [0, 0, 0, 1, 1]
+            },
+            {
+              "at": 0.7794117647058824,
+              "pose": [0, 0, -0.025, 1.01, 0.99]
+            },
+            {
+              "at": 0.8970588235294118,
+              "pose": [0, 0, 0.025, 0.99, 1.01]
+            },
+            {
+              "at": 1,
+              "pose": [0, 0, 0, 1, 1]
+            }
           ]
         }
       ],
@@ -1126,18 +1566,27 @@
         {
           "partId": "body",
           "keys": [
-            { "at": 0, "picture": null },
-            { "at": 0.07058823529411765, "picture": "cheer" }
+            {
+              "at": 0,
+              "picture": null
+            },
+            {
+              "at": 0.07058823529411765,
+              "picture": "cheer"
+            }
           ]
         }
       ],
       "keepPictures": true
     },
     {
+      "target": {
+        "id": "piece-gardener",
+        "kind": "element"
+      },
       "kind": "movement",
       "id": "piece-gardener-way-back",
       "name": "way-back",
-      "target": { "kind": "element", "id": "piece-gardener" },
       "length": 360,
       "strength": 1,
       "hold": 0,
@@ -1146,9 +1595,18 @@
         {
           "boneId": "feet",
           "keys": [
-            { "at": 0, "pose": [0, 0, 0, 1, 1] },
-            { "at": 0.45, "pose": [0, 0, 0, 1.05, 0.9] },
-            { "at": 1, "pose": [0, 0, 0, 1, 1] }
+            {
+              "at": 0,
+              "pose": [0, 0, 0, 1, 1]
+            },
+            {
+              "at": 0.45,
+              "pose": [0, 0, 0, 1.05, 0.9]
+            },
+            {
+              "at": 1,
+              "pose": [0, 0, 0, 1, 1]
+            }
           ]
         }
       ],
@@ -1156,18 +1614,27 @@
         {
           "partId": "body",
           "keys": [
-            { "at": 0, "picture": "cheer" },
-            { "at": 0.45, "picture": null }
+            {
+              "at": 0,
+              "picture": "cheer"
+            },
+            {
+              "at": 0.45,
+              "picture": null
+            }
           ]
         }
       ],
       "keepPictures": true
     },
     {
+      "target": {
+        "id": "game-logo",
+        "kind": "element"
+      },
       "kind": "movement",
       "id": "game-logo-win",
       "name": "logo-win",
-      "target": { "kind": "element", "id": "game-logo" },
       "length": 700,
       "strength": 1,
       "hold": 0,
@@ -1176,15 +1643,188 @@
         {
           "boneId": "center",
           "keys": [
-            { "at": 0, "pose": [0, 0, 0, 1, 1] },
+            {
+              "at": 0,
+              "pose": [0, 0, 0, 1, 1]
+            },
             {
               "at": 0.4,
               "pose": [0, 0, 0, 1.1400000000000001, 1.1400000000000001]
             },
-            { "at": 1, "pose": [0, 0, 0, 1, 1] }
+            {
+              "at": 1,
+              "pose": [0, 0, 0, 1, 1]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "movement",
+      "id": "tall-top-opens",
+      "name": "opens",
+      "target": {
+        "kind": "element",
+        "id": "tall-top"
+      },
+      "length": 2400,
+      "strength": 1,
+      "hold": 0,
+      "easing": "soft",
+      "loop": {
+        "start": 1000,
+        "end": 2400
+      },
+      "bones": [
+        {
+          "boneId": "bottom",
+          "keys": [
+            {
+              "at": 0,
+              "pose": [0, 0, 0, 0.3, 0.1]
+            },
+            {
+              "at": 0.041666666666666664,
+              "pose": [0, 0, 0, 0.3, 0.1]
+            },
+            {
+              "at": 0.13333333333333333,
+              "pose": [0, 0, 0, 1.04, 1.06]
+            },
+            {
+              "at": 0.175,
+              "pose": [0, 0, 0, 1, 1]
+            },
+            {
+              "at": 0.4166666666666667,
+              "pose": [0, 0, 0, 1, 1]
+            },
+            {
+              "at": 0.7083333333333334,
+              "pose": [0, 0, 0.015, 1.01, 1.015]
+            },
+            {
+              "at": 1,
+              "pose": [0, 0, 0, 1, 1]
+            }
+          ]
+        },
+        {
+          "boneId": "middle",
+          "keys": [
+            {
+              "at": 0,
+              "pose": [0, 0, 0, 0.3, 0.1]
+            },
+            {
+              "at": 0.08333333333333333,
+              "pose": [0, 0, 0, 0.3, 0.1]
+            },
+            {
+              "at": 0.175,
+              "pose": [0, 0, 0, 1.04, 1.06]
+            },
+            {
+              "at": 0.21666666666666667,
+              "pose": [0, 0, 0, 1, 1]
+            },
+            {
+              "at": 0.4166666666666667,
+              "pose": [0, 0, 0, 1, 1]
+            },
+            {
+              "at": 0.7083333333333334,
+              "pose": [0, 0, -0.012, 1.01, 1.015]
+            },
+            {
+              "at": 1,
+              "pose": [0, 0, 0, 1, 1]
+            }
+          ]
+        },
+        {
+          "boneId": "top",
+          "keys": [
+            {
+              "at": 0,
+              "pose": [0, 0, 0, 0.3, 0.1]
+            },
+            {
+              "at": 0.125,
+              "pose": [0, 0, 0, 0.3, 0.1]
+            },
+            {
+              "at": 0.21666666666666667,
+              "pose": [0, 0, 0, 1.04, 1.06]
+            },
+            {
+              "at": 0.25833333333333336,
+              "pose": [0, 0, 0, 1, 1]
+            },
+            {
+              "at": 0.4166666666666667,
+              "pose": [0, 0, 0, 1, 1]
+            },
+            {
+              "at": 0.7083333333333334,
+              "pose": [0, 0, 0.015, 1.01, 1.015]
+            },
+            {
+              "at": 1,
+              "pose": [0, 0, 0, 1, 1]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "movement",
+      "id": "tall-water-opens",
+      "name": "opens",
+      "target": {
+        "kind": "element",
+        "id": "tall-water"
+      },
+      "length": 2400,
+      "strength": 1,
+      "hold": 0,
+      "easing": "soft",
+      "loop": {
+        "start": 1000,
+        "end": 2400
+      },
+      "bones": [
+        {
+          "boneId": "pool",
+          "keys": [
+            {
+              "at": 0,
+              "pose": [0, 0, 0, 0.3, 0.1]
+            },
+            {
+              "at": 0.16666666666666666,
+              "pose": [0, 0, 0, 1.04, 1.06]
+            },
+            {
+              "at": 0.20833333333333334,
+              "pose": [0, 0, 0, 1, 1]
+            },
+            {
+              "at": 0.4166666666666667,
+              "pose": [0, 0, 0, 1, 1]
+            },
+            {
+              "at": 0.7083333333333334,
+              "pose": [0, 0, 0, 1.01, 1.015]
+            },
+            {
+              "at": 1,
+              "pose": [0, 0, 0, 1, 1]
+            }
           ]
         }
       ]
     }
-  ]
+  ],
+  "schemaVersion": 1
 }

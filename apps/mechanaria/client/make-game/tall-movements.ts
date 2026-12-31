@@ -1,0 +1,139 @@
+// Gives the tall picture of Opening Six, and the one beneath it, a short movement:
+//   node apps/mechanaria/client/make-game/tall-movements.ts libs/mechanaria/games/opening-six
+import { readFile, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { argv } from "node:process";
+import { motionChecksum, readMotion } from "mechanaria-engine-frontend/motion";
+import * as z from "zod";
+
+/** The size of both pictures, which tall-pictures.ts draws. */
+const width = 100;
+const height = 270;
+const row = height / 3;
+const length = 2400;
+/** From here on it only breathes. */
+const loopStart = 1000;
+
+/** How a bone is moved: by x and y, turned, and grown along x and y. */
+type Pose = readonly [number, number, number, number, number];
+const still: Pose = [0, 0, 0, 1, 1];
+const at = (ms: number, pose: Pose) => ({ at: ms / length, pose });
+
+/** A part of a picture that grows from `from` to `full` and then breathes. */
+function grow(from: number, full: number, sway: number) {
+  const bud: Pose = [0, 0, 0, 0.3, 0.1];
+  const breathing: Pose = [0, 0, sway, 1.01, 1.015];
+  return [
+    at(0, bud),
+    ...(from > 0 ? [at(from, bud)] : []),
+    at(full - 100, [0, 0, 0, 1.04, 1.06]),
+    at(full, still),
+    at(loopStart, still),
+    at((loopStart + length) / 2, breathing),
+    at(length, still),
+  ];
+}
+
+/** A picture as a rig of parts, each with its own bone at its lower edge. */
+function rig(
+  id: string,
+  parts: readonly { id: string; y: number; h: number }[],
+) {
+  return {
+    target: { kind: "element", id },
+    variant: {
+      id: `${id}-1`,
+      assetId: id,
+      sourceId: `${id}-1`,
+      crop: {
+        source: { width, height },
+        region: { width, height, x: 0, y: 0 },
+        output: { width, height },
+      },
+      pivot: { x: width / 2, y: height / 2 },
+    },
+    bones: parts.map((part) => ({
+      id: part.id,
+      name: part.id,
+      joint: { x: width / 2, y: part.y + part.h },
+    })),
+    parts: parts.map((part) => ({
+      id: part.id,
+      pictureId: `${id}-1`,
+      region: { width, height: part.h, x: 0, y: part.y },
+      mesh: {
+        vertices: [
+          [0, part.y],
+          [width, part.y],
+          [width, part.y + part.h],
+          [0, part.y + part.h],
+        ].map(([x, y]) => [x, y, [[part.id, 1]]]),
+        indices: [0, 1, 2, 0, 2, 3],
+      },
+    })),
+  };
+}
+
+function opens(id: string, bones: Record<string, ReturnType<typeof grow>>) {
+  return {
+    kind: "movement",
+    id: `${id}-opens`,
+    name: "opens",
+    target: { kind: "element", id },
+    length,
+    strength: 1,
+    hold: 0,
+    easing: "soft",
+    loop: { start: loopStart, end: length },
+    bones: Object.entries(bones).map(([boneId, keys]) => ({ boneId, keys })),
+  };
+}
+
+const folder = argv[2];
+if (folder === undefined) throw new Error("Name the folder of the game.");
+const sceneFile = join(folder, "scene/scene.json");
+const sceneText = await readFile(sceneFile, "utf8");
+const scene = z
+  .looseObject({ animation: z.looseObject({ motion: z.string() }) })
+  .parse(JSON.parse(sceneText));
+const nameOf = (checksum: string) =>
+  `scene/motion-${checksum.slice(0, 8)}.json`;
+const before = nameOf(scene.animation.motion);
+const target = z.looseObject({ id: z.string() });
+const entry = z.looseObject({ target: target.optional() });
+const motion = z
+  .looseObject({ rigs: z.array(entry), clips: z.array(entry) })
+  .parse(JSON.parse(await readFile(join(folder, before), "utf8")));
+const ours = ["tall-top", "tall-water"];
+const others = (list: z.infer<typeof entry>[]) =>
+  list.filter((one) => !ours.includes(one.target?.id ?? ""));
+const made = {
+  ...motion,
+  rigs: [
+    ...others(motion.rigs),
+    // From the bottom up, so that the lowest row is there first.
+    rig("tall-top", [
+      { id: "top", y: 0, h: row },
+      { id: "middle", y: row, h: row },
+      { id: "bottom", y: 2 * row, h: row },
+    ]),
+    rig("tall-water", [{ id: "pool", y: 0, h: height }]),
+  ],
+  clips: [
+    ...others(motion.clips),
+    opens("tall-top", {
+      bottom: grow(100, 420, 0.015),
+      middle: grow(200, 520, -0.012),
+      top: grow(300, 620, 0.015),
+    }),
+    opens("tall-water", { pool: grow(0, 500, 0) }),
+  ],
+};
+const checksum = await motionChecksum(readMotion(made));
+const after = nameOf(checksum);
+await rm(join(folder, before));
+await writeFile(join(folder, after), `${JSON.stringify(made, null, 2)}\n`);
+await writeFile(sceneFile, sceneText.replace(scene.animation.motion, checksum));
+const listFile = join(folder, "made.json");
+const list = await readFile(listFile, "utf8");
+await writeFile(listFile, list.replace(before, after));
