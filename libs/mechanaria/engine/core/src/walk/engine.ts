@@ -53,6 +53,8 @@ interface Round {
   readonly events: readonly RecordedEvent[];
   readonly bet: bigint;
   readonly cap: bigint | null;
+  readonly hasFalls: boolean;
+  readonly celebrates: boolean;
   /** The settled balance. */
   readonly balance: bigint;
   /** The part of it that is there without the win. */
@@ -179,15 +181,24 @@ export function createEngine({
       "settled.aboveBet",
       round ? isAboveBet(round.events, to - 1, round.bet, round.cap) : false,
     );
+    if (round?.hasFalls) {
+      write(
+        "settled.celebrates",
+        to >= round.events.length ? round.celebrates : false,
+      );
+    }
     write("round.cursor", to);
   };
 
-  const syncAboveBetForCursor = () => {
-    if (round) {
-      write(
-        "settled.aboveBet",
-        isAboveBet(round.events, cursor, round.bet, round.cap),
-      );
+  const syncCursorFields = () => {
+    if (!round) return;
+    write(
+      "settled.aboveBet",
+      isAboveBet(round.events, cursor, round.bet, round.cap),
+    );
+    if (round.hasFalls) {
+      const atEnd = round.events[cursor]?.payload.kind === "round-completed";
+      write("settled.celebrates", atEnd ? round.celebrates : false);
     }
   };
 
@@ -207,7 +218,7 @@ export function createEngine({
       else graph.snap(end);
       return;
     }
-    syncAboveBetForCursor();
+    syncCursorFields();
     const run = graph.start(next.phases);
     walking = run;
     run.done.then(
@@ -236,7 +247,7 @@ export function createEngine({
       next && cursor < step;
       next = nextAnswers()
     ) {
-      syncAboveBetForCursor();
+      syncCursorFields();
       try {
         goThrough(stepsOfAnswers(next.phases, model), write);
       } catch (failure) {
@@ -329,6 +340,9 @@ export function createEngine({
       const message = `The balance of ${balance} is less than the win of ${win}.`;
       report(new Error(message));
     }
+    const hasFalls = events.some(
+      (event) => event.payload.kind === "grid-transformed",
+    );
     const cap =
       recorded.rules.cap === null
         ? null
@@ -337,6 +351,8 @@ export function createEngine({
       events,
       bet: BigInt(bet),
       cap,
+      hasFalls,
+      celebrates: settled["settled.celebrates"],
       balance: BigInt(balance),
       rest: rest < 0n ? 0n : rest,
       before: graph.fieldsSetByRound.map((field) => [field, read(field)]),
@@ -344,6 +360,7 @@ export function createEngine({
     };
     writeMany({
       ...settled,
+      ...(hasFalls && { "settled.celebrates": false }),
       "settled.balance": balance,
     });
     write("round.events", events);

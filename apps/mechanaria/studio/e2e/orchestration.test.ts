@@ -15,6 +15,7 @@ const listed = {
     "Start the amount again",
     "Clear the last marks",
     "Clear the last marks before the grid falls",
+    "Celebrate a round with falls",
     "Clear the marks when the round ends",
     "Clear everything",
   ],

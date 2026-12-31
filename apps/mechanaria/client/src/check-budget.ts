@@ -1752,8 +1752,11 @@ export async function checkBudget(
         );
       }
     }
+    const maxNonDigitChanges =
+      3 +
+      round.events.filter((e) => e.payload.kind === "grid-transformed").length;
     for (const [elId, info] of nonDigitTextChanges) {
-      if (info.changes > 3) {
+      if (info.changes > maxNonDigitChanges) {
         problems.add(
           `${label}: layer text:${elId} redrew non-digit text ${info.changes} times during one round (draw counting amounts from ready digits).`,
         );

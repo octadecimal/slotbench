@@ -179,6 +179,45 @@
         "on": { "round": "round-completed" },
         "nothing": true
       },
+      "checkFalls": {
+        "title": "Check whether the round has falls",
+        "on": { "round": "round-started" },
+        "phase": "before",
+        "do": [
+          {
+            "block": "set",
+            "field": "falls.present",
+            "to": { "value": false }
+          },
+          {
+            "block": "set",
+            "field": "specialWin.won",
+            "to": { "value": false }
+          },
+          {
+            "block": "for-each",
+            "item": "entry",
+            "in": { "from": "round.events" },
+            "do": [
+              {
+                "block": "if",
+                "condition": {
+                  "left": { "from": "entry.payload.kind" },
+                  "is": "equal",
+                  "right": { "value": "grid-transformed" }
+                },
+                "then": [
+                  {
+                    "block": "set",
+                    "field": "falls.present",
+                    "to": { "value": true }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
       "poseOnWin": {
         "title": "Show the winning pose",
         "on": { "round": "award-applied" },
@@ -187,71 +226,187 @@
           {
             "block": "if",
             "condition": {
-              "left": { "from": "settled.celebrates" },
+              "left": { "from": "falls.present" },
+              "is": "equal",
+              "right": { "value": false }
+            },
+            "then": [
+              {
+                "block": "if",
+                "condition": {
+                  "left": { "from": "settled.celebrates" },
+                  "is": "equal",
+                  "right": { "value": true }
+                },
+                "then": [
+                  {
+                    "block": "call",
+                    "target": "stage",
+                    "trigger": "fade",
+                    "with": {
+                      "element": {
+                        "value": {
+                          "scene": "pocket-table",
+                          "element": "win-pose"
+                        }
+                      },
+                      "to": { "value": 0 }
+                    }
+                  },
+                  {
+                    "block": "call",
+                    "target": "stage",
+                    "trigger": "show",
+                    "with": {
+                      "element": {
+                        "value": {
+                          "scene": "pocket-table",
+                          "element": "win-pose"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "block": "call",
+                    "target": "stage",
+                    "trigger": "fade",
+                    "with": {
+                      "element": {
+                        "value": {
+                          "scene": "pocket-table",
+                          "element": "win-pose"
+                        }
+                      },
+                      "to": { "value": 1 },
+                      "ms": { "value": 150 }
+                    }
+                  },
+                  {
+                    "block": "call",
+                    "target": "stage",
+                    "trigger": "fade",
+                    "with": {
+                      "element": {
+                        "value": {
+                          "scene": "pocket-table",
+                          "element": "piece-gardener"
+                        }
+                      },
+                      "to": { "value": 0 },
+                      "ms": { "value": 150 }
+                    }
+                  },
+                  {
+                    "block": "call",
+                    "target": "stage",
+                    "trigger": "hide",
+                    "with": {
+                      "element": {
+                        "value": {
+                          "scene": "pocket-table",
+                          "element": "piece-gardener"
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "celebratePose": {
+        "title": "Show the winning pose after falls",
+        "on": { "round": "round-completed" },
+        "phase": "main",
+        "do": [
+          {
+            "block": "if",
+            "condition": {
+              "left": { "from": "falls.present" },
               "is": "equal",
               "right": { "value": true }
             },
             "then": [
               {
-                "block": "call",
-                "target": "stage",
-                "trigger": "fade",
-                "with": {
-                  "element": {
-                    "value": { "scene": "pocket-table", "element": "win-pose" }
-                  },
-                  "to": { "value": 0 }
-                }
-              },
-              {
-                "block": "call",
-                "target": "stage",
-                "trigger": "show",
-                "with": {
-                  "element": {
-                    "value": { "scene": "pocket-table", "element": "win-pose" }
-                  }
-                }
-              },
-              {
-                "block": "call",
-                "target": "stage",
-                "trigger": "fade",
-                "with": {
-                  "element": {
-                    "value": { "scene": "pocket-table", "element": "win-pose" }
-                  },
-                  "to": { "value": 1 },
-                  "ms": { "value": 150 }
-                }
-              },
-              {
-                "block": "call",
-                "target": "stage",
-                "trigger": "fade",
-                "with": {
-                  "element": {
-                    "value": {
-                      "scene": "pocket-table",
-                      "element": "piece-gardener"
+                "block": "if",
+                "condition": {
+                  "left": { "from": "settled.celebrates" },
+                  "is": "equal",
+                  "right": { "value": true }
+                },
+                "then": [
+                  {
+                    "block": "call",
+                    "target": "stage",
+                    "trigger": "fade",
+                    "with": {
+                      "element": {
+                        "value": {
+                          "scene": "pocket-table",
+                          "element": "win-pose"
+                        }
+                      },
+                      "to": { "value": 0 }
                     }
                   },
-                  "to": { "value": 0 },
-                  "ms": { "value": 150 }
-                }
-              },
-              {
-                "block": "call",
-                "target": "stage",
-                "trigger": "hide",
-                "with": {
-                  "element": {
-                    "value": {
-                      "scene": "pocket-table",
-                      "element": "piece-gardener"
+                  {
+                    "block": "call",
+                    "target": "stage",
+                    "trigger": "show",
+                    "with": {
+                      "element": {
+                        "value": {
+                          "scene": "pocket-table",
+                          "element": "win-pose"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "block": "call",
+                    "target": "stage",
+                    "trigger": "fade",
+                    "with": {
+                      "element": {
+                        "value": {
+                          "scene": "pocket-table",
+                          "element": "win-pose"
+                        }
+                      },
+                      "to": { "value": 1 },
+                      "ms": { "value": 150 }
+                    }
+                  },
+                  {
+                    "block": "call",
+                    "target": "stage",
+                    "trigger": "fade",
+                    "with": {
+                      "element": {
+                        "value": {
+                          "scene": "pocket-table",
+                          "element": "piece-gardener"
+                        }
+                      },
+                      "to": { "value": 0 },
+                      "ms": { "value": 150 }
+                    }
+                  },
+                  {
+                    "block": "call",
+                    "target": "stage",
+                    "trigger": "hide",
+                    "with": {
+                      "element": {
+                        "value": {
+                          "scene": "pocket-table",
+                          "element": "piece-gardener"
+                        }
+                      }
                     }
                   }
-                }
+                ]
               }
             ]
           }
@@ -369,7 +524,7 @@
           {
             "block": "if",
             "condition": {
-              "left": { "from": "settled.celebrates" },
+              "left": { "from": "falls.present" },
               "is": "equal",
               "right": { "value": true }
             },
@@ -397,76 +552,257 @@
                         "then": [
                           {
                             "block": "set",
-                            "field": "specialWin.pending",
+                            "field": "specialWin.won",
                             "to": { "value": true }
-                          },
-                          {
-                            "block": "set",
-                            "field": "specialWin.active",
-                            "to": { "value": true }
-                          },
-                          {
-                            "block": "call",
-                            "target": "stage",
-                            "trigger": "fade",
-                            "with": {
-                              "element": {
-                                "value": {
-                                  "scene": "pocket-table",
-                                  "element": "special-win"
-                                }
-                              },
-                              "to": { "value": 0 }
-                            }
-                          },
-                          {
-                            "block": "call",
-                            "target": "stage",
-                            "trigger": "show",
-                            "with": {
-                              "element": {
-                                "value": {
-                                  "scene": "pocket-table",
-                                  "element": "special-win"
-                                }
-                              }
-                            }
-                          },
-                          {
-                            "block": "call",
-                            "target": "stage",
-                            "trigger": "fade",
-                            "wait": false,
-                            "with": {
-                              "element": {
-                                "value": {
-                                  "scene": "pocket-table",
-                                  "element": "special-win"
-                                }
-                              },
-                              "to": { "value": 1 },
-                              "ms": { "value": 300 }
-                            }
-                          },
-                          {
-                            "block": "call",
-                            "target": "audio",
-                            "trigger": "play",
-                            "wait": false,
-                            "with": { "sound": { "value": "special-win" } }
-                          },
-                          {
-                            "block": "call",
-                            "target": "stage",
-                            "trigger": "setLook",
-                            "with": {
-                              "scene": { "value": "pocket-table" },
-                              "look": { "value": "second" },
-                              "ms": { "value": 600 }
-                            }
                           }
                         ]
                       }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "else": [
+              {
+                "block": "if",
+                "condition": {
+                  "left": { "from": "settled.celebrates" },
+                  "is": "equal",
+                  "right": { "value": true }
+                },
+                "then": [
+                  {
+                    "block": "for-each",
+                    "item": "win",
+                    "in": { "from": "event.payload.candidates" },
+                    "do": [
+                      {
+                        "block": "if",
+                        "condition": {
+                          "left": { "from": "win.ruleId" },
+                          "is": "equal",
+                          "right": { "value": "feature" }
+                        },
+                        "then": [
+                          {
+                            "block": "if",
+                            "condition": {
+                              "left": { "from": "win.disposition" },
+                              "is": "equal",
+                              "right": { "value": "accepted" }
+                            },
+                            "then": [
+                              {
+                                "block": "set",
+                                "field": "specialWin.pending",
+                                "to": { "value": true }
+                              },
+                              {
+                                "block": "set",
+                                "field": "specialWin.active",
+                                "to": { "value": true }
+                              },
+                              {
+                                "block": "call",
+                                "target": "stage",
+                                "trigger": "fade",
+                                "with": {
+                                  "element": {
+                                    "value": {
+                                      "scene": "pocket-table",
+                                      "element": "special-win"
+                                    }
+                                  },
+                                  "to": { "value": 0 }
+                                }
+                              },
+                              {
+                                "block": "call",
+                                "target": "stage",
+                                "trigger": "show",
+                                "with": {
+                                  "element": {
+                                    "value": {
+                                      "scene": "pocket-table",
+                                      "element": "special-win"
+                                    }
+                                  }
+                                }
+                              },
+                              {
+                                "block": "call",
+                                "target": "stage",
+                                "trigger": "fade",
+                                "wait": false,
+                                "with": {
+                                  "element": {
+                                    "value": {
+                                      "scene": "pocket-table",
+                                      "element": "special-win"
+                                    }
+                                  },
+                                  "to": { "value": 1 },
+                                  "ms": { "value": 300 }
+                                }
+                              },
+                              {
+                                "block": "call",
+                                "target": "audio",
+                                "trigger": "play",
+                                "wait": false,
+                                "with": { "sound": { "value": "special-win" } }
+                              },
+                              {
+                                "block": "call",
+                                "target": "stage",
+                                "trigger": "setLook",
+                                "with": {
+                                  "scene": { "value": "pocket-table" },
+                                  "look": { "value": "second" },
+                                  "ms": { "value": 600 }
+                                }
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "celebrateWinSound": {
+        "title": "Play the win sound after falls",
+        "on": { "round": "round-completed" },
+        "phase": "main",
+        "do": [
+          {
+            "block": "if",
+            "condition": {
+              "left": { "from": "falls.present" },
+              "is": "equal",
+              "right": { "value": true }
+            },
+            "then": [
+              {
+                "block": "if",
+                "condition": {
+                  "left": { "from": "settled.celebrates" },
+                  "is": "equal",
+                  "right": { "value": true }
+                },
+                "then": [
+                  {
+                    "block": "call",
+                    "target": "audio",
+                    "trigger": "play",
+                    "wait": false,
+                    "with": { "sound": { "value": "line-win" } }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "celebrateFeature": {
+        "title": "Announce a special win after falls",
+        "on": { "round": "round-completed" },
+        "phase": "main",
+        "do": [
+          {
+            "block": "if",
+            "condition": {
+              "left": { "from": "falls.present" },
+              "is": "equal",
+              "right": { "value": true }
+            },
+            "then": [
+              {
+                "block": "if",
+                "condition": {
+                  "left": { "from": "settled.celebrates" },
+                  "is": "equal",
+                  "right": { "value": true }
+                },
+                "then": [
+                  {
+                    "block": "if",
+                    "condition": {
+                      "left": { "from": "specialWin.won" },
+                      "is": "equal",
+                      "right": { "value": true }
+                    },
+                    "then": [
+                      {
+                        "block": "set",
+                        "field": "specialWin.active",
+                        "to": { "value": true }
+                      },
+                      {
+                        "block": "call",
+                        "target": "stage",
+                        "trigger": "fade",
+                        "with": {
+                          "element": {
+                            "value": {
+                              "scene": "pocket-table",
+                              "element": "special-win"
+                            }
+                          },
+                          "to": { "value": 0 }
+                        }
+                      },
+                      {
+                        "block": "call",
+                        "target": "stage",
+                        "trigger": "show",
+                        "with": {
+                          "element": {
+                            "value": {
+                              "scene": "pocket-table",
+                              "element": "special-win"
+                            }
+                          }
+                        }
+                      },
+                      {
+                        "block": "call",
+                        "target": "stage",
+                        "trigger": "fade",
+                        "wait": false,
+                        "with": {
+                          "element": {
+                            "value": {
+                              "scene": "pocket-table",
+                              "element": "special-win"
+                            }
+                          },
+                          "to": { "value": 1 },
+                          "ms": { "value": 300 }
+                        }
+                      },
+                      {
+                        "block": "call",
+                        "target": "audio",
+                        "trigger": "play",
+                        "wait": false,
+                        "with": { "sound": { "value": "special-win" } }
+                      },
+                      {
+                        "block": "call",
+                        "target": "stage",
+                        "trigger": "setLook",
+                        "with": {
+                          "scene": { "value": "pocket-table" },
+                          "look": { "value": "second" },
+                          "ms": { "value": 600 }
+                        }
+                      },
+                      { "block": "wait-for-time", "ms": 2500 }
                     ]
                   }
                 ]
@@ -589,7 +925,9 @@
     },
     "fields": {
       "specialWin.pending": { "type": "boolean", "start": false },
-      "specialWin.active": { "type": "boolean", "start": false }
+      "specialWin.active": { "type": "boolean", "start": false },
+      "falls.present": { "type": "boolean", "start": false },
+      "specialWin.won": { "type": "boolean", "start": false }
     }
   },
   "backend": {

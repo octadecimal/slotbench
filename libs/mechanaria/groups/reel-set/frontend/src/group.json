@@ -103,6 +103,10 @@
           "to": {
             "from": "event.payload.after"
           }
+        },
+        {
+          "block": "wait-for-time",
+          "ms": 250
         }
       ]
     },

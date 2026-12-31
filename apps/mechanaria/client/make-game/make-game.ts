@@ -1294,20 +1294,102 @@ async function writeGame(
       then,
     },
   ];
+  const hasCascadeMath = list.math === "falling-six";
+  const whenFalls = (expected: boolean, then: readonly unknown[]) => [
+    {
+      block: "if",
+      condition: {
+        left: { from: "falls.present" },
+        is: "equal",
+        right: { value: expected },
+      },
+      then,
+    },
+  ];
+  const showPoseBlocks = pose
+    ? [
+        fade("win-pose", 0),
+        call("show", "win-pose"),
+        fade("win-pose", 1, 150),
+        fade("piece-" + pose.insteadOf, 0, 150),
+        call("hide", "piece-" + pose.insteadOf),
+      ]
+    : [];
+  const showFeatureBlocks = [
+    fade(feature, 0),
+    call("show", feature),
+    fade(feature, 1, winRules.specialSignFadeMs, false),
+    {
+      block: "call",
+      target: "audio",
+      trigger: "play",
+      wait: false,
+      with: { sound: { value: feature } },
+    },
+    ...(secondLook
+      ? [switchLook(secondLook, winRules.specialLookMs)]
+      : [
+          {
+            block: "wait-for-time",
+            ms: winRules.specialLookMs,
+          },
+        ]),
+  ];
+  const cascadeCheckOrchestration = hasCascadeMath
+    ? {
+        checkFalls: {
+          title: "Check whether the round has falls",
+          on: { round: "round-started" },
+          phase: "before",
+          do: [
+            { block: "set", field: "falls.present", to: { value: false } },
+            { block: "set", field: "specialWin.won", to: { value: false } },
+            {
+              block: "for-each",
+              item: "entry",
+              in: { from: "round.events" },
+              do: [
+                {
+                  block: "if",
+                  condition: {
+                    left: { from: "entry.payload.kind" },
+                    is: "equal",
+                    right: { value: "grid-transformed" },
+                  },
+                  then: [
+                    {
+                      block: "set",
+                      field: "falls.present",
+                      to: { value: true },
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      }
+    : {};
   const orchestrations = pose
     ? {
         poseOnWin: {
           title: "Show the winning pose",
           on: { round: "award-applied" },
           phase: "main",
-          do: whenCelebrates([
-            fade("win-pose", 0),
-            call("show", "win-pose"),
-            fade("win-pose", 1, 150),
-            fade("piece-" + pose.insteadOf, 0, 150),
-            call("hide", "piece-" + pose.insteadOf),
-          ]),
+          do: hasCascadeMath
+            ? whenFalls(false, whenCelebrates(showPoseBlocks))
+            : whenCelebrates(showPoseBlocks),
         },
+        ...(hasCascadeMath
+          ? {
+              celebratePose: {
+                title: "Show the winning pose after falls",
+                on: { round: "round-completed" },
+                phase: "main",
+                do: whenFalls(true, whenCelebrates(showPoseBlocks)),
+              },
+            }
+          : {}),
         restorePose: {
           title: "Restore the figure",
           on: { round: "round-completed" },
@@ -1386,6 +1468,12 @@ async function writeGame(
       fields: {
         "specialWin.pending": { type: "boolean", start: false },
         "specialWin.active": { type: "boolean", start: false },
+        ...(hasCascadeMath
+          ? {
+              "falls.present": { type: "boolean", start: false },
+              "specialWin.won": { type: "boolean", start: false },
+            }
+          : {}),
       },
       children: {
         ...pocketGame.frontend.children,
@@ -1439,69 +1527,186 @@ async function writeGame(
             return [name, existing];
           }),
         ),
+        ...cascadeCheckOrchestration,
         ...orchestrations,
         announceFeature: {
           title: "Announce a special win",
           on: { round: "win-rules-evaluated" },
           phase: "before",
-          do: whenCelebrates([
-            {
-              block: "for-each",
-              item: "win",
-              in: { from: "event.payload.candidates" },
-              do: [
+          do: hasCascadeMath
+            ? [
                 {
                   block: "if",
                   condition: {
-                    left: { from: "win.ruleId" },
+                    left: { from: "falls.present" },
                     is: "equal",
-                    right: { value: "feature" },
+                    right: { value: true },
                   },
                   then: [
                     {
+                      block: "for-each",
+                      item: "win",
+                      in: { from: "event.payload.candidates" },
+                      do: [
+                        {
+                          block: "if",
+                          condition: {
+                            left: { from: "win.ruleId" },
+                            is: "equal",
+                            right: { value: "feature" },
+                          },
+                          then: [
+                            {
+                              block: "if",
+                              condition: {
+                                left: { from: "win.disposition" },
+                                is: "equal",
+                                right: { value: "accepted" },
+                              },
+                              then: [
+                                {
+                                  block: "set",
+                                  field: "specialWin.won",
+                                  to: { value: true },
+                                },
+                              ],
+                            },
+                          ],
+                        },
+                      ],
+                    },
+                  ],
+                  else: whenCelebrates([
+                    {
+                      block: "for-each",
+                      item: "win",
+                      in: { from: "event.payload.candidates" },
+                      do: [
+                        {
+                          block: "if",
+                          condition: {
+                            left: { from: "win.ruleId" },
+                            is: "equal",
+                            right: { value: "feature" },
+                          },
+                          then: [
+                            {
+                              block: "if",
+                              condition: {
+                                left: { from: "win.disposition" },
+                                is: "equal",
+                                right: { value: "accepted" },
+                              },
+                              then: [
+                                {
+                                  block: "set",
+                                  field: "specialWin.pending",
+                                  to: { value: true },
+                                },
+                                {
+                                  block: "set",
+                                  field: "specialWin.active",
+                                  to: { value: true },
+                                },
+                                ...showFeatureBlocks,
+                              ],
+                            },
+                          ],
+                        },
+                      ],
+                    },
+                  ]),
+                },
+              ]
+            : whenCelebrates([
+                {
+                  block: "for-each",
+                  item: "win",
+                  in: { from: "event.payload.candidates" },
+                  do: [
+                    {
                       block: "if",
                       condition: {
-                        left: { from: "win.disposition" },
+                        left: { from: "win.ruleId" },
                         is: "equal",
-                        right: { value: "accepted" },
+                        right: { value: "feature" },
                       },
                       then: [
                         {
-                          block: "set",
-                          field: "specialWin.pending",
-                          to: { value: true },
+                          block: "if",
+                          condition: {
+                            left: { from: "win.disposition" },
+                            is: "equal",
+                            right: { value: "accepted" },
+                          },
+                          then: [
+                            {
+                              block: "set",
+                              field: "specialWin.pending",
+                              to: { value: true },
+                            },
+                            {
+                              block: "set",
+                              field: "specialWin.active",
+                              to: { value: true },
+                            },
+                            ...showFeatureBlocks,
+                          ],
                         },
+                      ],
+                    },
+                  ],
+                },
+              ]),
+        },
+        ...(hasCascadeMath
+          ? {
+              celebrateWinSound: {
+                title: "Play the win sound after falls",
+                on: { round: "round-completed" },
+                phase: "main",
+                do: whenFalls(
+                  true,
+                  whenCelebrates([
+                    {
+                      block: "call",
+                      target: "audio",
+                      trigger: "play",
+                      wait: false,
+                      with: { sound: { value: "line-win" } },
+                    },
+                  ]),
+                ),
+              },
+              celebrateFeature: {
+                title: "Announce a special win after falls",
+                on: { round: "round-completed" },
+                phase: "main",
+                do: whenFalls(
+                  true,
+                  whenCelebrates([
+                    {
+                      block: "if",
+                      condition: {
+                        left: { from: "specialWin.won" },
+                        is: "equal",
+                        right: { value: true },
+                      },
+                      then: [
                         {
                           block: "set",
                           field: "specialWin.active",
                           to: { value: true },
                         },
-                        fade(feature, 0),
-                        call("show", feature),
-                        fade(feature, 1, winRules.specialSignFadeMs, false),
-                        {
-                          block: "call",
-                          target: "audio",
-                          trigger: "play",
-                          wait: false,
-                          with: { sound: { value: feature } },
-                        },
-                        ...(secondLook
-                          ? [switchLook(secondLook, winRules.specialLookMs)]
-                          : [
-                              {
-                                block: "wait-for-time",
-                                ms: winRules.specialLookMs,
-                              },
-                            ]),
+                        ...showFeatureBlocks,
+                        { block: "wait-for-time", ms: 2500 },
                       ],
                     },
-                  ],
-                },
-              ],
-            },
-          ]),
-        },
+                  ]),
+                ),
+              },
+            }
+          : {}),
         holdFeature: {
           title: "Keep the announcement during the award",
           on: { round: "award-applied" },

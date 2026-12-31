@@ -17,6 +17,10 @@ import {
   checkCelebration,
   type CelebrationCheckInput,
 } from "../src/check-celebration.ts";
+import { scenesOf } from "../src/game-parts.ts";
+import { openHeadlessGame, settleMicrotasks } from "../src/headless-game.ts";
+import { registry } from "../src/registry.ts";
+import { checkRecordedRound } from "mechanaria-engine-core/wire";
 
 // The check plays many rounds, which takes a slow machine a while.
 vi.setConfig({ testTimeout: 90_000 });
@@ -2080,5 +2084,159 @@ describe("celebration check across all games", async () => {
       }),
     );
     expect(starsOnlyProblems).toEqual([]);
+  });
+
+  it("falling-six big-win celebrates once at the end after quiet steps, and a round ending on a win at cap does the same", async () => {
+    const folder = await readGameFolder(join(gamesRoot, "falling-six"));
+    const bigWin = folder.rounds.get("big-win")!;
+    expect(bigWin).toBeDefined();
+
+    const playCascade = async (round: typeof bigWin) => {
+      const scenes = scenesOf({ scene: folder.scene });
+      const { network, engine, input, audio, stage, clock, failures, read } =
+        openHeadlessGame({
+          game: folder.game,
+          scenes,
+          libraries: registry,
+          reelsCellsByScene: new Map([["pocket-table", "reel-cells"]]),
+          post: (path, msg) => {
+            if (path === "/api/session") {
+              return Promise.resolve({
+                sessionId: "a".repeat(32),
+                balance: "100000",
+                currency: "EUR",
+                language: "en",
+                rules: {
+                  betLevels: ["100", "200", "500", "1000"],
+                  minimumSpinMs: 0,
+                  autoplay: false,
+                  turbo: false,
+                },
+              });
+            }
+            const req = msg as Readonly<Record<string, unknown>>;
+            const win = (BigInt(round.total) * 100n) / BigInt(round.wager);
+            return Promise.resolve({
+              outcome: "settled",
+              requestId:
+                typeof req["requestId"] === "string" ? req["requestId"] : "",
+              bet: "100",
+              balance: String(100_000n - 100n + win),
+              round,
+            });
+          },
+        });
+      const stepUntil = async (max: number, stop: () => boolean) => {
+        for (let i = 0; i < max; i++) {
+          await settleMicrotasks(24);
+          if (stop()) return;
+          clock.advance(16);
+        }
+      };
+      network.start(engine);
+      await stepUntil(100, () => read("lifecycle") === "idle");
+
+      const firstEvalIdx = round.events.findIndex(
+        (e) => e.payload.kind === "win-rules-evaluated",
+      );
+      const roundCompletedIdx = round.events.length - 1;
+      input.press({ scene: "pocket-table", element: "spin-button" });
+      await stepUntil(200, () => read("lifecycle") === "presenting");
+      await stepUntil(
+        500,
+        () => (read("round.cursor") as number) >= firstEvalIdx,
+      );
+
+      const startMs = clock.system.now();
+      const soundsBeforeEnd: string[] = [];
+      const soundsAtEnd: string[] = [];
+      let boxesDuringEndCelebration = false;
+      let lastSound = audio.started().length;
+
+      for (let i = 0; i < 1500; i++) {
+        await settleMicrotasks(24);
+        const cur = read("round.cursor") as number;
+        const fresh = audio.started().slice(lastSound);
+        lastSound = audio.started().length;
+        if (cur < roundCompletedIdx) {
+          soundsBeforeEnd.push(...fresh);
+        } else {
+          soundsAtEnd.push(...fresh);
+          if (read("lifecycle") === "presenting") {
+            const outlines =
+              stage.snapshot().scenes["pocket-table"]?.elements["win-outlines"];
+            const shapes =
+              outlines?.attached.flatMap((a) =>
+                "shapes" in a ? a.shapes : [],
+              ) ?? [];
+            if (shapes.length > 0) boxesDuringEndCelebration = true;
+          }
+        }
+        if (read("lifecycle") === "idle") break;
+        clock.advance(16);
+      }
+
+      const durationMs = clock.system.now() - startMs;
+      const result = {
+        failures,
+        lifecycle: read("lifecycle"),
+        settledWin: read("settled.win"),
+        shownWin: read("shown.win"),
+        durationMs,
+        soundsBeforeEnd,
+        soundsAtEnd,
+        boxesDuringEndCelebration,
+      };
+      engine.stop();
+      network.stop();
+      return result;
+    };
+
+    const bigRes = await playCascade(bigWin);
+    expect(bigRes.failures).toEqual([]);
+    expect(bigRes.lifecycle).toBe("idle");
+    expect(bigRes.shownWin).toBe("800");
+    expect(bigRes.soundsBeforeEnd).toEqual([]);
+    expect(bigRes.soundsAtEnd.filter((s) => s === "line-win")).toHaveLength(1);
+    expect(
+      bigRes.soundsAtEnd.filter((s) => s === "count-up-tick"),
+    ).toHaveLength(1);
+    expect(bigRes.soundsAtEnd.filter((s) => s === "special-win")).toHaveLength(
+      1,
+    );
+    expect(bigRes.boxesDuringEndCelebration).toBe(false);
+    expect(bigRes.durationMs).toBeLessThan(10_000);
+
+    // A cascade round that reaches its cap right after a win (no trailing fall or empty eval)
+    // still plays its single celebration at the end.
+    const secondAwardIdx = bigWin.events.findIndex(
+      (e, i) => i > 10 && e.payload.kind === "award-applied",
+    );
+    const cappedEvents = bigWin.events.slice(0, secondAwardIdx + 1).concat({
+      ...bigWin.events.at(-1)!,
+      sequence: secondAwardIdx + 1,
+      runningTotal: bigWin.events[secondAwardIdx]!.runningTotal,
+    });
+    const cappedRound = mustPass(
+      "Capped cascade round",
+      checkRecordedRound({
+        ...bigWin,
+        total: bigWin.events[secondAwardIdx]!.runningTotal,
+        rules: {
+          ...bigWin.rules,
+          cap: bigWin.events[secondAwardIdx]!.runningTotal,
+        },
+        events: cappedEvents,
+      }),
+    );
+    const capRes = await playCascade(cappedRound);
+    expect(capRes.failures).toEqual([]);
+    expect(capRes.lifecycle).toBe("idle");
+    expect(capRes.shownWin).toBe("250");
+    expect(capRes.soundsBeforeEnd).toEqual([]);
+    expect(capRes.soundsAtEnd.filter((s) => s === "line-win")).toHaveLength(1);
+    expect(
+      capRes.soundsAtEnd.filter((s) => s === "count-up-tick"),
+    ).toHaveLength(1);
   });
 });
