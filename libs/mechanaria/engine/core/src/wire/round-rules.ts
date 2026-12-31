@@ -153,6 +153,8 @@ export function roundProblems({
   let opened = false;
   let fell = false;
   let countedSinceOpening = false;
+  // Unlike `evaluatedSinceGrid`, this stays set when the reels land again.
+  let counted = false;
 
   const checkUnpaidAccepted = (at: string) => {
     if (!evaluatedSinceGrid || transformedSinceEval || hadBadAward) return;
@@ -309,6 +311,7 @@ export function roundProblems({
       paid.clear();
       drawsSinceEval.clear();
       evaluatedSinceGrid = true;
+      counted = true;
       transformedSinceEval = false;
       hadBadAward = false;
     }
@@ -427,7 +430,7 @@ export function roundProblems({
             `${at}/payload/kind`,
             "An opening comes after the reels have landed.",
           );
-        } else if (evaluatedSinceGrid) {
+        } else if (counted) {
           report(
             24,
             `${at}/payload/kind`,

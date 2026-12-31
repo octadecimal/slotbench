@@ -190,6 +190,39 @@ describe("an opening", () => {
     );
   });
 
+  it.each(["a paid win", "a count of nothing"])(
+    "refuses an opening after %s, also when the reels landed again",
+    (earlier) => {
+      const round = openingRound();
+      const [, landed, , count, award] = round.events;
+      const paid = earlier === "a paid win";
+      const first = structuredClone(count!);
+      const candidates = first.payload["candidates"] as { id: string }[];
+      first.payload["candidates"] = paid
+        ? candidates.map((win) => ({ ...win, id: "earlier" }))
+        : [];
+      const pay = structuredClone(award!);
+      pay.payload["id"] = "earlier";
+      round.events.splice(
+        2,
+        0,
+        first,
+        ...(paid ? [pay] : []),
+        structuredClone(landed!),
+      );
+      if (paid) {
+        // What the earlier win paid stays in the total from then on.
+        for (const event of round.events.slice(4)) {
+          event.runningTotal = String(1_000_000 + Number(event.runningTotal));
+        }
+        round.total = "2000000";
+      }
+      expect(messages(renumbered(round))).toEqual([
+        "An opening comes before the wins are counted, not after.",
+      ]);
+    },
+  );
+
   it("refuses two openings", () => {
     const round = openingRound();
     round.events.splice(3, 0, structuredClone(round.events[2]!));
