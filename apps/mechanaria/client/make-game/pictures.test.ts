@@ -729,6 +729,25 @@ describe("checkPicturesList", () => {
     }
   });
 
+  it("accepts wins.quiet box or amount, in both styles, and refuses another word by name", () => {
+    for (const style of ["boxes", "symbols"]) {
+      for (const quiet of ["box", "amount"]) {
+        const doc = pictureListExample();
+        doc["wins"] = { style, quiet };
+        expect(checkPicturesList(doc).ok, `${style} ${quiet}`).toBe(true);
+      }
+    }
+
+    const bad = pictureListExample();
+    bad["wins"] = { quiet: "glow" };
+    const result = checkPicturesList(bad);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.problems.map((p) => p.at)).toEqual(["wins/quiet"]);
+      expect(result.problems[0]?.message).toContain('"glow"');
+    }
+  });
+
   it("accepts the three sample math packages and refuses an unknown math by name", () => {
     for (const math of ["sample-six", "falling-six", "opening-six"]) {
       const doc = pictureListExample();
