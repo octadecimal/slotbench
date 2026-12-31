@@ -727,6 +727,9 @@ class RecordedElement extends RecordedPart implements StageElement {
   get name() {
     return this.#name;
   }
+  sceneCenter(pose: { readonly x: number; readonly y: number } = this.pose) {
+    return { x: -this.scene.x + pose.x, y: -this.scene.y + pose.y };
+  }
   openReels() {
     return this.#reels.flatMap((reel, column) => (reel.isOpen ? [column] : []));
   }

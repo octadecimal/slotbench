@@ -17,6 +17,7 @@ import {
   createTallReels,
   openData,
   tallReels,
+  waveDelays,
   type Reel,
   type TallReels,
 } from "./tall.ts";
@@ -35,6 +36,7 @@ export const symbols = defineModule(descriptor, (context, descriptor) => {
   const tallSymbol = context.settings["tallSymbol"] as string;
   const picture = stageSystem.element(context.references["tall"]);
   const beneath = stageSystem.element(context.references["tallUnder"]);
+  const waveFrom = stageSystem.element(context.references["waveFrom"]);
   if (cells && board && picture && tallSymbol) {
     tall = createTallReels({
       area: cells,
@@ -57,7 +59,15 @@ export const symbols = defineModule(descriptor, (context, descriptor) => {
       cells?.grid.rows ?? 0,
     );
     if (problem) throw new Error(`The reels cannot open. ${problem}`);
-    return { reels: tallReels(tallSymbol, before, reels), ms };
+    const found = tallReels(tallSymbol, before, reels);
+    if (!waveFrom || !cells) return { reels: found, ms };
+    const wave = {
+      from: waveFrom,
+      ms: context.settings["waveMs"] as number,
+      flat: context.settings["waveFlat"] as number,
+      early: context.settings["waveEarly"] as number,
+    };
+    return { reels: waveDelays(wave, cells, tallSymbol, found), ms };
   };
   const moving = Array.from({ length: cells?.grid.columns ?? 0 }, () => false);
   let snapEpoch = 0;

@@ -29,6 +29,7 @@ describe("the demo", () => {
     expect(places(warnings)).toEqual([
       "30 at frontend/children/reelSet/references/symbols.tall",
       "30 at frontend/children/reelSet/references/symbols.tallUnder",
+      "30 at frontend/children/reelSet/references/symbols.waveFrom",
       "54 at frontend/children/reelSet",
       "54 at frontend/children/reelSet",
       "54 at frontend/children/winPresentation",

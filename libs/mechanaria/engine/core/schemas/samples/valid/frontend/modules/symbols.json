@@ -15,6 +15,29 @@
       "title": "Symbol with a tall picture",
       "about": "Every reel that an opening fills with it shows the tall picture.",
       "default": ""
+    },
+    "waveMs": {
+      "type": "number",
+      "title": "Time of the wave",
+      "about": "What the wave needs to the farthest of the reels that open.",
+      "default": 500,
+      "unit": "ms",
+      "min": 0
+    },
+    "waveFlat": {
+      "type": "number",
+      "title": "Flatness of the wave",
+      "about": "How many times shorter a way up or down looks than one to the side.",
+      "default": 1,
+      "min": 0
+    },
+    "waveEarly": {
+      "type": "number",
+      "title": "Opening before the wave",
+      "about": "How long before the wave is there a reel begins to open.",
+      "default": 0,
+      "unit": "ms",
+      "min": 0
     }
   },
   "triggers": {
@@ -163,6 +186,12 @@
       "kind": "element",
       "title": "Picture beneath the tall one",
       "part": "tallUnder",
+      "optional": true
+    },
+    "waveFrom": {
+      "kind": "element",
+      "title": "Where the wave starts",
+      "part": "waveFrom",
       "optional": true
     }
   },

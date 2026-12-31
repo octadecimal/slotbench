@@ -26,6 +26,7 @@ function game(
   options: {
     readonly references?: readonly string[];
     readonly settings?: Data;
+    readonly figure?: typeof opening;
   } = {},
 ) {
   const time = createStandInClock();
@@ -35,6 +36,7 @@ function game(
         reels: opening,
         tall: { ...opening, width: 100, visible: false },
         under: { ...opening, width: 100, visible: false },
+        ...(options.figure && { figure: options.figure }),
       },
       reels: {
         element: "reels",
@@ -54,11 +56,15 @@ function game(
     cells: "reels",
     tall: "tall",
     tallUnder: "under",
+    waveFrom: "figure",
   };
   const running = symbols.create({
     settings: {
       grid: "shown.grid",
       tallSymbol: "star",
+      waveMs: 500,
+      waveFlat: 1,
+      waveEarly: 0,
       ...(options.settings as Record<string, string | number>),
     },
     references: Object.fromEntries(
@@ -365,5 +371,106 @@ describe("a jump", () => {
     jump(it, restore, false);
     expect(it.tall(0)).toEqual(standing);
     expect(it.seen(0, 1)).toBe(0);
+  });
+});
+
+describe("a wave", () => {
+  // The figure is left of the reels, level with the middle row. The reels are 100 wide
+  // and their rows 100 high, and the figure's centre is at -50, 150.
+  const figure = { x: -100, y: 100, width: 100, height: 100 };
+  const wave = (settings: Data = {}) =>
+    game({
+      references: ["cells", "tall", "waveFrom"],
+      settings: { waveMs: 1_000, ...settings },
+      figure,
+    });
+  /** When each reel's picture first shows, to the frame. */
+  const moments = async (it: ReturnType<typeof game>, after?: Json) => {
+    const done = it.open(after);
+    const shown: (number | undefined)[] = [undefined, undefined, undefined];
+    for (let at = 0; at <= 1_600; at += 16) {
+      for (const column of [0, 1, 2]) {
+        if (shown[column] === undefined && it.tall(column)) shown[column] = at;
+      }
+      await it.advance(16);
+    }
+    await done;
+    return shown;
+  };
+  /** The part of the wave's time after which it has gone this part of its way. */
+  const part = (way: number) => way ** (1 / 0.78);
+  const within = (shown: (number | undefined)[], expected: number[]) => {
+    for (const [column, at] of expected.entries()) {
+      expect(shown[column]! - at).toBeGreaterThanOrEqual(0);
+      expect(shown[column]! - at).toBeLessThanOrEqual(16);
+    }
+  };
+
+  it("opens one reel at the end of its time", async () => {
+    const it = wave();
+    within([(await moments(it, [landed[0]!, full, landed[2]!]))[1]], [1_000]);
+  });
+
+  it("opens the nearest first and the farthest at the end, slowing as it goes", async () => {
+    // Reel 0 is full and nearest in its middle row, 100 away. Reel 1 landed in the
+    // middle row, 200 away, and reel 2 in the lowest, hypot(300, 100) away.
+    const far = Math.hypot(300, 100);
+    within(await moments(wave()), [
+      1_000 * part(100 / far),
+      1_000 * part(200 / far),
+      1_000,
+    ]);
+  });
+
+  it("can run on flat ground, where a way up or down counts for more", async () => {
+    const far = Math.hypot(300, 300);
+    within(await moments(wave({ waveFlat: 3 })), [
+      1_000 * part(100 / far),
+      1_000 * part(200 / far),
+      1_000,
+    ]);
+  });
+
+  it("can let an opening begin before it is there, but never before the call", async () => {
+    const far = Math.hypot(300, 100);
+    within(await moments(wave({ waveEarly: 400 })), [
+      0,
+      1_000 * part(200 / far) - 400,
+      600,
+    ]);
+  });
+
+  it("shows the symbols of a reel until the wave is there, and says it is over after the last", async () => {
+    const it = wave();
+    const done = it.open();
+    await it.advance(400);
+    expect(it.seen(2, 2)).toBe(1);
+    expect(it.seen(0, 2)).toBe(0);
+    await it.advance(800);
+    expect(it.events).toEqual([]);
+    await it.advance(400);
+    await done;
+    expect(it.events).toEqual(["opened"]);
+  });
+
+  it("is not there with less movement: all come at once", async () => {
+    const it = wave();
+    it.stage.setReducedMotion(true);
+    expect(await moments(it)).toEqual([0, 0, 0]);
+  });
+
+  it("is over at once for a jump between two openings", async () => {
+    const it = wave();
+    const restore = it.running.replay!.remember();
+    void it.open();
+    await it.advance(400);
+    restore();
+    it.running.replay!.apply("open", {
+      before: landed,
+      after: [full, full, full],
+    });
+    it.running.snap();
+    expect([0, 1, 2].map(it.tall)).toEqual([standing, standing, standing]);
+    expect(it.seen(2, 2)).toBe(0);
   });
 });

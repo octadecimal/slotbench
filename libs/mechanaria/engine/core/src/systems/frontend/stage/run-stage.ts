@@ -29,14 +29,6 @@ export interface RestingElement extends StageElement {
   show(visible: boolean, byTrigger?: boolean): void;
   resetVisibility(): void;
   readonly parent?: RestingElement | undefined;
-  sceneCenter?(pose?: { readonly x: number; readonly y: number }): {
-    readonly x: number;
-    readonly y: number;
-  };
-  cellCenter?(
-    column: number,
-    row: number,
-  ): { readonly x: number; readonly y: number };
   poseForSceneCenter?(target: { readonly x: number; readonly y: number }): {
     readonly x: number;
     readonly y: number;

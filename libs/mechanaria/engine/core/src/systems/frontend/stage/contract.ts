@@ -122,6 +122,16 @@ export interface StagePart {
 export interface StageElement extends StagePart {
   /** The reels on which a tall picture stands, from 0. Empty outside a reel area. */
   openReels(): readonly number[];
+  /** Where its middle is in the scene, in the current layout. */
+  sceneCenter?(pose?: { readonly x: number; readonly y: number }): {
+    readonly x: number;
+    readonly y: number;
+  };
+  /** Where the middle of a cell of its reels is in the scene, in the current layout. */
+  cellCenter?(
+    column: number,
+    row: number,
+  ): { readonly x: number; readonly y: number };
   /** The reel area in this element's coordinates, in the current layout. */
   readonly grid: ReelGrid;
   /** Distinct reel grids across the scene's layouts (landscape and portrait), for prebuilding box stamps. */

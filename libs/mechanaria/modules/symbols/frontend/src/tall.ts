@@ -61,6 +61,50 @@ export interface TallReel {
   readonly column: number;
   readonly before: Reel;
   readonly after: Reel;
+  /** How long after `open` its picture starts to rise. */
+  readonly delay?: number;
+}
+
+/** A wave that opens the reels one after another. */
+export interface Wave {
+  /** The element of the scene that it starts from. */
+  readonly from: StageElement;
+  /** The time it needs to the farthest of the reels that open. */
+  readonly ms: number;
+  /** How many times shorter a way up or down looks than one to the side. */
+  readonly flat: number;
+  /** How long before the wave is there an opening begins. */
+  readonly early: number;
+}
+
+/**
+ * When each reel starts to open. The wave reaches a reel at the middle of the cell in
+ * which `symbol` landed, the nearest if there are several. It slows as it goes: after a
+ * part p of its time it has gone p to the power of 0.78 of its way.
+ */
+export function waveDelays(
+  wave: Wave,
+  area: StageElement,
+  symbol: string,
+  reels: readonly TallReel[],
+): TallReel[] {
+  const from = wave.from.sceneCenter?.();
+  if (!from) return [...reels];
+  const ways = reels.map(({ column, before }) => {
+    const rows = Array.from({ length: area.grid.rows }, (_, row) => row);
+    const landed = rows.filter((row) => before[row] === symbol);
+    return Math.min(
+      ...(landed.length ? landed : rows).map((row) => {
+        const cell = area.cellCenter!(column, row);
+        return Math.hypot(cell.x - from.x, (cell.y - from.y) * wave.flat);
+      }),
+    );
+  });
+  const farthest = Math.max(...ways);
+  return reels.map((reel, index) => {
+    const part = farthest > 0 ? (ways[index]! / farthest) ** (1 / 0.78) : 1;
+    return { ...reel, delay: Math.max(0, wave.ms * part - wave.early) };
+  });
 }
 
 /** The reels of an opening: those that the grid after it fills with `symbol`. */
@@ -162,10 +206,11 @@ export function createTallReels({
   return {
     open(opening, ms, still) {
       const start = clock.now();
-      for (const { column, before, after } of opening) {
+      for (const { column, before, after, delay = 0 } of opening) {
         open.set(column, {
           ...standing({ column, before, after }),
-          start,
+          // With less movement there is no wave, and all come at once.
+          start: still ? start : start + delay,
           ms,
           still,
         });
