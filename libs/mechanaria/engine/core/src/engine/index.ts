@@ -59,6 +59,12 @@ export const engineFields: Fields = {
     about: "True only when what the round pays is more than its bet.",
     start: false,
   },
+  "settled.aboveBet": {
+    type: "boolean",
+    about:
+      "True when the round's total so far, including the wins at or before the cursor, is strictly above its bet.",
+    start: false,
+  },
   "shown.bet": { type: "money", start: "0" },
   "shown.balance": { type: "money", start: "0" },
   "shown.win": { type: "money", start: "0" },

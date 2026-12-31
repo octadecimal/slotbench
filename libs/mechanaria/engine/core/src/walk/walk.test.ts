@@ -467,3 +467,154 @@ describe("settled.celebrates", () => {
     ]);
   });
 });
+
+describe("settled.aboveBet", () => {
+  const makeTwoStepRound = (secondWinAmount: string, cap: string | null) =>
+    ({
+      ...rounds.win,
+      wager: "1000000",
+      rules: { cap, stepLimit: 4096 },
+      total: String(
+        (() => {
+          const first = 500000n;
+          const second = BigInt(secondWinAmount);
+          if (cap === null) return first + second;
+          const c = BigInt(cap);
+          const s = first + second;
+          return s < c ? s : c;
+        })(),
+      ),
+      events: [
+        {
+          sequence: 0,
+          modePath: ["base"],
+          delta: "0",
+          runningTotal: "0",
+          payload: { kind: "round-started" },
+        },
+        {
+          sequence: 1,
+          modePath: ["base"],
+          delta: "0",
+          runningTotal: "0",
+          payload: {
+            kind: "win-rules-evaluated",
+            candidates: [
+              {
+                id: "win-0",
+                ruleId: "line",
+                lineId: "top",
+                symbolId: "cherry",
+                positions: [
+                  [0, 0],
+                  [1, 0],
+                  [2, 0],
+                ],
+                base: "500000",
+                bonuses: [],
+                multiplier: "1",
+                amount: "500000",
+                disposition: "accepted",
+              },
+            ],
+          },
+        },
+        {
+          sequence: 2,
+          modePath: ["base"],
+          delta: "500000",
+          runningTotal: "500000",
+          payload: { kind: "award-applied", id: "win-0", requested: "500000" },
+        },
+        {
+          sequence: 3,
+          modePath: ["base"],
+          delta: "0",
+          runningTotal: "500000",
+          payload: {
+            kind: "win-rules-evaluated",
+            candidates: [
+              {
+                id: "win-1",
+                ruleId: "line",
+                lineId: "mid",
+                symbolId: "cherry",
+                positions: [
+                  [0, 1],
+                  [1, 1],
+                  [2, 1],
+                ],
+                base: secondWinAmount,
+                bonuses: [],
+                multiplier: "1",
+                amount: secondWinAmount,
+                disposition: "accepted",
+              },
+            ],
+          },
+        },
+        {
+          sequence: 4,
+          modePath: ["base"],
+          delta: String(
+            cap === null
+              ? BigInt(secondWinAmount)
+              : BigInt(secondWinAmount) < BigInt(cap) - 500000n
+                ? BigInt(secondWinAmount)
+                : BigInt(cap) - 500000n,
+          ),
+          runningTotal: String(
+            cap === null
+              ? 500000n + BigInt(secondWinAmount)
+              : 500000n + BigInt(secondWinAmount) < BigInt(cap)
+                ? 500000n + BigInt(secondWinAmount)
+                : BigInt(cap),
+          ),
+          payload: {
+            kind: "award-applied",
+            id: "win-1",
+            requested: secondWinAmount,
+          },
+        },
+        {
+          sequence: 5,
+          modePath: ["base"],
+          delta: "0",
+          runningTotal: String(
+            cap === null
+              ? 500000n + BigInt(secondWinAmount)
+              : 500000n + BigInt(secondWinAmount) < BigInt(cap)
+                ? 500000n + BigInt(secondWinAmount)
+                : BigInt(cap),
+          ),
+          payload: { kind: "round-completed", reason: "finished" },
+        },
+      ],
+    }) satisfies typeof rounds.win;
+
+  it("counts the win being shown before award-applied, respects the cap, and rewinds on jump and reload", () => {
+    const stage = play(frontend, options);
+    const above = makeTwoStepRound("600000", null); // 0.5x then 0.6x -> 1.1x > 1x
+    const exactBet = makeTwoStepRound("500000", null); // 0.5x then 0.5x -> 1.0x (not above bet)
+    const cappedAtBet = makeTwoStepRound("600000", "1000000"); // 0.5x + 0.6x capped at 1.0x
+
+    // Two rounds identical up to step 3 answer the same at step 3 (0.5x <= 1x -> false)
+    stage.engine.resumeAt(answer(above, { bet: "200" }), 3);
+    expect(stage.read("settled.aboveBet")).toBe(false);
+    stage.engine.resumeAt(answer(exactBet, { bet: "200" }), 3);
+    expect(stage.read("settled.aboveBet")).toBe(false);
+
+    // At step 4 (after second win-rules-evaluated), above is true, exactBet and cappedAtBet are false
+    stage.engine.resumeAt(answer(above, { bet: "200" }), 4);
+    expect(stage.read("settled.aboveBet")).toBe(true);
+    // Rewind via jumpTo back to step 2 -> false again
+    stage.engine.jumpTo(2);
+    expect(stage.read("settled.aboveBet")).toBe(false);
+
+    stage.engine.resumeAt(answer(exactBet, { bet: "200" }), 4);
+    expect(stage.read("settled.aboveBet")).toBe(false);
+
+    stage.engine.resumeAt(answer(cappedAtBet, { bet: "200" }), 4);
+    expect(stage.read("settled.aboveBet")).toBe(false);
+  });
+});

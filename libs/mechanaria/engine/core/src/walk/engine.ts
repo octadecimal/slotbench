@@ -51,6 +51,8 @@ export interface Engine {
 /** The recorded round that the model holds. */
 interface Round {
   readonly events: readonly RecordedEvent[];
+  readonly bet: bigint;
+  readonly cap: bigint | null;
   /** The settled balance. */
   readonly balance: bigint;
   /** The part of it that is there without the win. */
@@ -58,6 +60,44 @@ interface Round {
   /** What the fields that its answers set were before it. */
   readonly before: readonly (readonly [field: string, value: Json])[];
   readonly restoreDisplay: () => void;
+}
+
+/** Whether the round's total through event `upTo` (inclusive), counting accepted wins of any `win-rules-evaluated` before their awards, is strictly above `bet`. */
+function isAboveBet(
+  events: readonly RecordedEvent[],
+  upTo: number,
+  bet: bigint,
+  cap: bigint | null,
+): boolean {
+  if (upTo < 0 || events.length === 0) return false;
+  const end = Math.min(upTo, events.length - 1);
+  let running = 0n;
+  let pending: { id: string; amount: string }[] = [];
+  const paid = new Set<string>();
+  for (let i = 0; i <= end; i += 1) {
+    const event = events[i]!;
+    const { payload } = event;
+    if (payload.kind === "win-rules-evaluated") {
+      pending = payload.candidates
+        .filter((c) => c.disposition === "accepted")
+        .map((c) => ({ id: c.id, amount: c.amount }));
+      paid.clear();
+    } else if (payload.kind === "award-applied") {
+      running = BigInt(event.runningTotal);
+      paid.add(payload.id);
+    }
+  }
+  for (const win of pending) {
+    if (paid.has(win.id)) continue;
+    const requested = BigInt(win.amount);
+    if (cap === null) {
+      running += requested;
+    } else {
+      const left = cap - running;
+      if (left > 0n) running += requested < left ? requested : left;
+    }
+  }
+  return running > bet;
 }
 
 export function createEngine({
@@ -135,7 +175,20 @@ export function createEngine({
     const { balance = 0n, rest = 0n } = round ?? {};
     const there = rest + BigInt(win);
     write("shown.balance", String(there < balance ? there : balance));
+    write(
+      "settled.aboveBet",
+      round ? isAboveBet(round.events, to - 1, round.bet, round.cap) : false,
+    );
     write("round.cursor", to);
+  };
+
+  const syncAboveBetForCursor = () => {
+    if (round) {
+      write(
+        "settled.aboveBet",
+        isAboveBet(round.events, cursor, round.bet, round.cap),
+      );
+    }
   };
 
   /** Stops where it is. */
@@ -154,6 +207,7 @@ export function createEngine({
       else graph.snap(end);
       return;
     }
+    syncAboveBetForCursor();
     const run = graph.start(next.phases);
     walking = run;
     run.done.then(
@@ -182,6 +236,7 @@ export function createEngine({
       next && cursor < step;
       next = nextAnswers()
     ) {
+      syncAboveBetForCursor();
       try {
         goThrough(stepsOfAnswers(next.phases, model), write);
       } catch (failure) {
@@ -252,6 +307,7 @@ export function createEngine({
       "settled.win": "0",
       "settled.winMultiple": winMultiple("0", "1"),
       "settled.celebrates": false,
+      "settled.aboveBet": false,
       "settled.balance": balance,
       "shown.win": "0",
       "shown.balance": balance,
@@ -273,8 +329,14 @@ export function createEngine({
       const message = `The balance of ${balance} is less than the win of ${win}.`;
       report(new Error(message));
     }
+    const cap =
+      recorded.rules.cap === null
+        ? null
+        : (BigInt(recorded.rules.cap) * BigInt(bet)) / BigInt(recorded.wager);
     round = {
       events,
+      bet: BigInt(bet),
+      cap,
       balance: BigInt(balance),
       rest: rest < 0n ? 0n : rest,
       before: graph.fieldsSetByRound.map((field) => [field, read(field)]),
