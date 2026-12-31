@@ -10,7 +10,7 @@ import type {
   TallState,
 } from "mechanaria-engine-core/systems/frontend/stage";
 
-/** How long a symbol takes to fade, once the picture's upper edge reaches it. */
+/** How long a symbol takes to fade, while the picture's upper edge crosses its place. */
 const leaveMs = 120;
 /** How long the picture takes to come with less movement. */
 const stillMs = 120;
@@ -159,12 +159,9 @@ export function createTallReels({
     rolled: 0,
   });
 
-  /** When the picture stands and the last old symbol is gone. */
+  /** When the picture stands. The last old symbol is gone by then. */
   const endOf = ({ start, ms, still }: Opening) =>
-    start +
-    (still
-      ? stillMs
-      : Math.max(ms, ms * reachedAt((rows - 1) / rows) + leaveMs));
+    start + (still ? stillMs : ms);
 
   const stateOf = (one: Opening, now: number): TallState | undefined => {
     const { start, ms, still, rolled } = one;
@@ -226,8 +223,17 @@ export function createTallReels({
       const one = open.get(column);
       if (!one) return undefined;
       const { start, ms, still } = one;
-      const reached = still ? 0 : ms * reachedAt((rows - 1 - row) / rows);
-      return 1 - clamp((clock.now() - start - reached) / leaveMs);
+      const since = clock.now() - start;
+      if (still) return 1 - clamp(since / stillMs);
+      // It is gone only when the edge has passed the top of its place, so that the
+      // place never stands empty.
+      const gone = ms * reachedAt((rows - row) / rows);
+      if (since >= gone) return 0;
+      const from = Math.max(
+        ms * reachedAt((rows - 1 - row) / rows),
+        gone - leaveMs,
+      );
+      return 1 - clamp((since - from) / (gone - from));
     },
     rolled(column, seen) {
       const one = open.get(column);

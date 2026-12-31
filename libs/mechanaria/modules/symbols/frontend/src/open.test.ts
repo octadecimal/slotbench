@@ -267,16 +267,25 @@ describe("the climb", () => {
     expect(steps.at(-1)!).toBeLessThan(steps[2]!);
   });
 
-  it("fades each old symbol as its upper edge reaches it, within 120 ms", async () => {
-    const { seen, advance } = await opened(0);
-    expect([seen(0, 0), seen(0, 1), seen(0, 2)]).toEqual([1, 1, 1]);
-    await advance(64);
-    // The lowest is reached at once, and the others not yet.
-    expect(seen(0, 2)).toBeCloseTo(1 - 64 / 120);
-    expect([seen(0, 0), seen(0, 1)]).toEqual([1, 1]);
-    await advance(64);
-    expect(seen(0, 2)).toBe(0);
-    await advance(384);
+  it("lets an old symbol go only once the picture covers its whole place", async () => {
+    const { tall, seen, advance } = await opened(0);
+    // How many pictures, one every 16 ms, each row is seen fading in.
+    const fading = [0, 0, 0];
+    for (let at = 0; at <= 512; at += 16) {
+      for (const row of [0, 1, 2]) {
+        // The top of this row, as a share of the way of the picture's upper edge.
+        const covered = tall(0)!.rise * 3 >= 3 - row - 1e-9;
+        if (covered) expect(seen(0, row)).toBe(0);
+        else expect(seen(0, row)).toBeGreaterThan(0);
+        if (seen(0, row) > 0 && seen(0, row) < 1) fading[row]! += 1;
+      }
+      await advance(16);
+    }
+    for (const frames of fading) {
+      expect(frames).toBeGreaterThan(0);
+      // Within 120 ms: no more than eight pictures, one every 16 ms.
+      expect(frames).toBeLessThanOrEqual(8);
+    }
     for (const row of [-1, 0, 1, 2, 3]) expect(seen(0, row)).toBe(0);
   });
 
@@ -445,7 +454,7 @@ describe("a wave", () => {
     const done = it.open();
     await it.advance(400);
     expect(it.seen(2, 2)).toBe(1);
-    expect(it.seen(0, 2)).toBe(0);
+    expect(it.seen(0, 2)).toBeLessThan(1);
     await it.advance(800);
     expect(it.events).toEqual([]);
     await it.advance(400);
