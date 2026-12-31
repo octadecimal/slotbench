@@ -1409,7 +1409,7 @@ test.describe("wins in three sizes", () => {
     };
 
     await holdTime(page);
-    let cheerCrop: RawImage | undefined;
+    let cheerCrop: Buffer | undefined;
     const winSizes = ["medium", "small", "big", "highest"] as const;
     for (const size of winSizes) {
       await startVerifiedSpin(page, srv);
@@ -1433,7 +1433,7 @@ test.describe("wins in three sizes", () => {
         ["after 1.5s breathe", afterBreathe],
       ] as const) {
         const diffToRest = countPixelDiff(sample, restCrop);
-        const diffToCheer = countPixelDiff(sample, cheerCrop);
+        const diffToCheer = countPixelDiff(sample, cheerCrop!);
         expect(
           diffToRest,
           `${size} ${label} shows resting picture rather than cheering`,
@@ -1461,7 +1461,7 @@ test.describe("wins in three sizes", () => {
         }
         const lossSample = cropRect(await grabRaw(page), figureArea);
         const diffToRest = countPixelDiff(lossSample, restCrop);
-        const diffToCheer = countPixelDiff(lossSample, cheerCrop);
+        const diffToCheer = countPixelDiff(lossSample, cheerCrop!);
         expect(
           diffToRest,
           `loss after ${size} at ${t}ms shows resting picture rather than cheering`,
