@@ -28,6 +28,7 @@ import type { elementFinder } from "./find.ts";
 export interface RestingElement extends StageElement {
   show(visible: boolean, byTrigger?: boolean): void;
   resetVisibility(): void;
+  readonly parent?: RestingElement | undefined;
   sceneCenter?(pose?: { readonly x: number; readonly y: number }): {
     readonly x: number;
     readonly y: number;
@@ -207,16 +208,9 @@ export function runStage(parts: StageParts): StageRun {
     "element" in target
       ? find({ scene: sceneId, element: target.element })
       : parts.findReels?.(sceneId);
-  const targetSceneCenter = (
-    sceneId: string,
-    target: MoveToTarget,
-    prevTarget?: Point,
-  ): Point => {
+  const targetSceneCenter = (sceneId: string, target: MoveToTarget): Point => {
     if ("element" in target) {
-      return (
-        prevTarget ??
-        sceneCenterOf(find({ scene: sceneId, element: target.element }))
-      );
+      return sceneCenterOf(find({ scene: sceneId, element: target.element }));
     }
     const reels = parts.findReels?.(sceneId);
     if (!reels?.cellCenter) {
@@ -236,16 +230,15 @@ export function runStage(parts: StageParts): StageRun {
     way: MoveWay,
     share: number,
     prevTarget?: Point,
+    prevOrigin?: Point,
   ) => {
     way.lastShare = share;
     const e = share * share * (3 - 2 * share);
     const h10 = share * (1 - share) * (1 - share);
-    const s = (way.lastStart = originSceneCenter(part, way.origin));
-    const t = (way.lastEnd = targetSceneCenter(
-      way.sceneId,
-      way.target,
-      prevTarget,
-    ));
+    const s = (way.lastStart =
+      prevOrigin ?? originSceneCenter(part, way.origin));
+    const t = (way.lastEnd =
+      prevTarget ?? targetSceneCenter(way.sceneId, way.target));
     const dx = t.x - s.x;
     const dy = t.y - s.y;
     movePartToCenter(part, {
@@ -279,12 +272,29 @@ export function runStage(parts: StageParts): StageRun {
     }
   };
   const syncMoveTos = (now?: number) => {
-    const prev = new Map<RestingElement, Point>();
+    const prevEnd = new Map<RestingElement, Point>();
+    const prevStart = new Map<RestingElement, Point>();
     if (now !== undefined) {
-      for (const part of activeWays.keys()) prev.set(part, sceneCenterOf(part));
+      for (const [part, way] of activeWays) {
+        prevEnd.set(part, targetSceneCenter(way.sceneId, way.target));
+        if ("target" in way.origin) {
+          prevStart.set(
+            part,
+            targetSceneCenter(way.origin.sceneId, way.origin.target),
+          );
+        }
+      }
     }
     const done = new Set<RestingElement>();
     const seen = new Set<RestingElement>();
+    const visitAncestors = (p: RestingElement | undefined): boolean => {
+      let cycle = false;
+      for (let cur = p; cur; cur = cur.parent) {
+        if (seen.has(cur)) cycle = true;
+        else visit(cur);
+      }
+      return cycle;
+    };
     const visit = (part: RestingElement) => {
       if (done.has(part)) return;
       const way = activeWays.get(part);
@@ -292,23 +302,25 @@ export function runStage(parts: StageParts): StageRun {
         way || now !== undefined ? undefined : arrivedMoveTo.get(part);
       if (!way && !arrived) return;
       seen.add(part);
+      visitAncestors(part.parent);
       const ref = way ?? arrived!;
-      const dep = targetPartOf(ref.sceneId, ref.target);
-      let prevTarget: Point | undefined;
-      if (dep) {
-        if (seen.has(dep)) prevTarget = prev.get(dep);
-        else visit(dep);
-      }
-      if (way && "target" in way.origin) {
-        const odep = targetPartOf(way.origin.sceneId, way.origin.target);
-        if (odep && !seen.has(odep)) visit(odep);
-      }
+      const targetCycle = visitAncestors(targetPartOf(ref.sceneId, ref.target));
+      const originCycle =
+        way && "target" in way.origin
+          ? visitAncestors(targetPartOf(way.origin.sceneId, way.origin.target))
+          : false;
       seen.delete(part);
       done.add(part);
       if (way) {
         const share =
           now === undefined ? way.lastShare : shareOf(way.start, way.ms, now);
-        stepWay(part, way, share, prevTarget);
+        stepWay(
+          part,
+          way,
+          share,
+          targetCycle ? prevEnd.get(part) : undefined,
+          originCycle ? prevStart.get(part) : undefined,
+        );
         if (now !== undefined && share === 1) {
           arrivedMoveTo.set(part, { sceneId: way.sceneId, target: way.target });
           way.finish(true);

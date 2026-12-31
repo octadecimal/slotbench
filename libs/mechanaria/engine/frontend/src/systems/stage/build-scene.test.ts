@@ -7,6 +7,7 @@ import {
 import { Container, Graphics, RenderLayer, Sprite, Texture } from "pixi.js";
 import { describe, expect, it } from "vitest";
 import { readScene } from "../../scene/index.ts";
+import { createClock } from "../clock/index.ts";
 import { buildScene } from "./build-scene.ts";
 
 const place = (x: number, y: number, more: object = {}) => ({
@@ -1616,5 +1617,207 @@ describe("buildScene", () => {
     ).toBeGreaterThan(50);
     expect(btn.sceneCenter().x).toBeCloseTo(landscapeFrame.x, 3);
     expect(btn.sceneCenter().y).toBeCloseTo(landscapeFrame.y, 3);
+  });
+
+  it("tracks moving targets and moving target parents identically in either call order on both clocks", async () => {
+    const runOrder = async (
+      order: "child-first" | "parent-first",
+      useFrontendClock: boolean,
+    ) => {
+      const scene = readScene(sampleDocument());
+      const textures = sceneTextures(scene);
+      const built = buildScene(scene, textures, () => {});
+      let nowMs = 0;
+      const rafQueue: ((t: number) => void)[] = [];
+      const origRaf = globalThis.requestAnimationFrame;
+      const origCancel = globalThis.cancelAnimationFrame;
+      const origPerf = globalThis.performance;
+      let pageClock: ReturnType<typeof createClock> | undefined;
+      const standInClock = createStandInClock(0);
+      let clock = standInClock.system;
+
+      if (useFrontendClock) {
+        globalThis.requestAnimationFrame = (cb) => {
+          rafQueue.push(cb);
+          return rafQueue.length;
+        };
+        globalThis.cancelAnimationFrame = (id) => {
+          rafQueue[id - 1] = () => {};
+        };
+        Object.defineProperty(globalThis, "performance", {
+          configurable: true,
+          value: { timeOrigin: 0, now: () => nowMs },
+        });
+        pageClock = createClock();
+        clock = pageClock.system;
+      }
+
+      try {
+        const { running, dispose } = runStage({
+          element: elementFinder(new Map([["table", built.elements]])),
+          clock,
+          scenes: ["table"],
+          onStage: ["table"],
+          arrange() {},
+          findReels: () => built.elements.get("reels"),
+        });
+
+        const frame = built.elements.get("frame")!;
+        const button = built.elements.get("button")!;
+        const hud = built.elements.get("hud")!;
+        const frameRef = { scene: "table", element: "frame" };
+        const hudRef = { scene: "table", element: "hud" };
+
+        let workStop: (() => void) | undefined;
+        let p1: Promise<unknown>;
+        let p2: Promise<unknown>;
+
+        if (order === "child-first") {
+          p1 = running.call("moveTo", {
+            element: frameRef,
+            target: { element: "button" },
+            ms: 160,
+          });
+          if (useFrontendClock) {
+            // Simulate 0.25 ms of frame work before the target's parent moves in the same picture.
+            workStop = clock.eachFrame(() => {
+              nowMs += 0.25;
+            });
+          }
+          p2 = running.call("moveTo", {
+            element: hudRef,
+            target: { element: "back" },
+            ms: 160,
+          });
+        } else {
+          if (useFrontendClock) {
+            workStop = clock.eachFrame(() => {
+              nowMs += 0.25;
+            });
+          }
+          p2 = running.call("moveTo", {
+            element: hudRef,
+            target: { element: "back" },
+            ms: 160,
+          });
+          p1 = running.call("moveTo", {
+            element: frameRef,
+            target: { element: "button" },
+            ms: 160,
+          });
+        }
+
+        const stepFrame = () => {
+          if (useFrontendClock) {
+            nowMs = Math.floor(nowMs / 16 + 1) * 16;
+            const batch = rafQueue.splice(0);
+            for (const cb of batch) cb(nowMs);
+          } else {
+            standInClock.advance(16);
+          }
+        };
+
+        for (let i = 0; i < 10; i++) stepFrame();
+        workStop?.();
+        await Promise.all([p1, p2]);
+
+        const endFrame = frame.sceneCenter();
+        const endButton = button.sceneCenter();
+        const endHud = hud.sceneCenter();
+        const endBack = built.elements.get("back")!.sceneCenter();
+        expect(endHud.x).toBeCloseTo(endBack.x, 3);
+        expect(endHud.y).toBeCloseTo(endBack.y, 3);
+        expect(endFrame.x).toBeCloseTo(endButton.x, 3);
+        expect(endFrame.y).toBeCloseTo(endButton.y, 3);
+        dispose?.();
+        built.dispose();
+        return endFrame;
+      } finally {
+        pageClock?.stop();
+        if (useFrontendClock) {
+          globalThis.requestAnimationFrame = origRaf;
+          globalThis.cancelAnimationFrame = origCancel;
+          Object.defineProperty(globalThis, "performance", {
+            configurable: true,
+            value: origPerf,
+          });
+        }
+      }
+    };
+
+    const standInChildFirst = await runOrder("child-first", false);
+    const standInParentFirst = await runOrder("parent-first", false);
+    expect(standInChildFirst.x).toBeCloseTo(standInParentFirst.x, 3);
+    expect(standInChildFirst.y).toBeCloseTo(standInParentFirst.y, 3);
+
+    const frontendChildFirst = await runOrder("child-first", true);
+    const frontendParentFirst = await runOrder("parent-first", true);
+    expect(frontendChildFirst.x).toBeCloseTo(frontendParentFirst.x, 3);
+    expect(frontendChildFirst.y).toBeCloseTo(frontendParentFirst.y, 3);
+    expect(frontendChildFirst.x).toBeCloseTo(standInChildFirst.x, 3);
+    expect(frontendChildFirst.y).toBeCloseTo(standInChildFirst.y, 3);
+
+    // Frontend clock with 0.25 ms of frame work before an external eachFrame moves the target:
+    // moveTo still lands on the target's final 160 ms position (0 px off, not 16 px off).
+    const scene = readScene(sampleDocument());
+    const built = buildScene(scene, sceneTextures(scene), () => {});
+    let nowMs = 0;
+    const rafQueue: ((t: number) => void)[] = [];
+    const origRaf = globalThis.requestAnimationFrame;
+    const origCancel = globalThis.cancelAnimationFrame;
+    const origPerf = globalThis.performance;
+    globalThis.requestAnimationFrame = (cb) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    };
+    globalThis.cancelAnimationFrame = (id) => {
+      rafQueue[id - 1] = () => {};
+    };
+    Object.defineProperty(globalThis, "performance", {
+      configurable: true,
+      value: { timeOrigin: 0, now: () => nowMs },
+    });
+    const pageClock = createClock();
+    try {
+      const { running, dispose } = runStage({
+        element: elementFinder(new Map([["table", built.elements]])),
+        clock: pageClock.system,
+        scenes: ["table"],
+        onStage: ["table"],
+        arrange() {},
+        findReels: () => built.elements.get("reels"),
+      });
+      const frame = built.elements.get("frame")!;
+      const button = built.elements.get("button")!;
+      const hud = built.elements.get("hud")!;
+      const travel = running.call("moveTo", {
+        element: { scene: "table", element: "frame" },
+        target: { element: "button" },
+        ms: 160,
+      });
+      const stopExt = pageClock.system.eachFrame((t) => {
+        nowMs += 0.25;
+        hud.move(t, 0);
+      });
+      for (let i = 0; i < 10; i++) {
+        nowMs = Math.floor(nowMs / 16 + 1) * 16;
+        for (const cb of rafQueue.splice(0)) cb(nowMs);
+      }
+      stopExt();
+      await travel;
+      expect(hud.pose.x).toBeCloseTo(160, 3);
+      expect(frame.sceneCenter().x).toBeCloseTo(button.sceneCenter().x, 3);
+      expect(frame.sceneCenter().y).toBeCloseTo(button.sceneCenter().y, 3);
+      dispose?.();
+      built.dispose();
+    } finally {
+      pageClock.stop();
+      globalThis.requestAnimationFrame = origRaf;
+      globalThis.cancelAnimationFrame = origCancel;
+      Object.defineProperty(globalThis, "performance", {
+        configurable: true,
+        value: origPerf,
+      });
+    }
   });
 });

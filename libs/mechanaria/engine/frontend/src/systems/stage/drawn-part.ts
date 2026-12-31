@@ -937,6 +937,9 @@ export class DrawnElement extends DrawnPart implements StageElement {
     this.#localMatrix = local;
     this.#parentElement = parentElement;
   }
+  get parent(): DrawnElement | undefined {
+    return this.#parentElement;
+  }
   currentWorld(
     pose: { readonly x: number; readonly y: number } = this.pose,
   ): SceneMatrix {
