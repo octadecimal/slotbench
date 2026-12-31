@@ -818,7 +818,6 @@ async function captureAtRate(
   const page = await ctx.newPage();
   try {
     await page.clock.install({ time: 1_700_000_000_000 });
-    await page.clock.pauseAt(1_700_000_000_000);
     await page.addInitScript((rate: number) => {
       const step = 1000 / rate;
       let origin = -1;
@@ -863,7 +862,29 @@ async function captureAtRate(
       page.getByRole("button", { name: "Spin", exact: true }),
     ).toBeEnabled();
     await expect(page.locator(".sl")).toHaveCount(0);
-    await page.clock.pauseAt(1_700_000_060_000);
+    await page.addScriptTag({
+      type: "module",
+      content: 'import { game } from "/src/index.ts"; window.__srGame = game;',
+    });
+    await page.waitForFunction(() => "__srGame" in window);
+    await page.clock.pauseAt(await page.evaluate(() => Date.now() + 60_000));
+    // Align idle breathing phase across 60/120/144 Hz runs regardless of load speed.
+    const alignMs = await page.evaluate(() => {
+      const g = (
+        window as {
+          __srGame?: { stage: { read: (name: string) => unknown } };
+        }
+      ).__srGame;
+      const idles = g?.stage.read("idle") as { start?: number }[] | undefined;
+      const start = idles?.[0]?.start;
+      if (start === undefined) return 0;
+      const breatheMs = 2800;
+      const phase =
+        (((performance.now() - start) % breatheMs) + breatheMs) % breatheMs;
+      // Land at the flat peak (1400 ms) of the soft-eased breathing curve so sub-ms rounding has zero effect.
+      return Math.round((1400 - phase + breatheMs) % breatheMs);
+    });
+    if (alignMs > 0) await page.clock.runFor(alignMs);
     await startRound(page);
 
     // Step through the time before the capture at exact `hz` ticks without paying
