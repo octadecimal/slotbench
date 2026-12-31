@@ -9,8 +9,6 @@ import {
 } from "./fake-picture-maker.ts";
 import {
   buildFramesPrompt,
-  BURST_NEGATIVE_PROMPT,
-  BURST_NO_OUTLINES_SENTENCE,
   stripOutlinesForBurst,
 } from "./picture-maker-prompt.ts";
 import {
@@ -179,45 +177,67 @@ describe("configuredPictureMaker loopback validation", () => {
 });
 
 describe("buildFramesPrompt word-for-word", () => {
-  it("builds the exact turn request carrying how the scene is drawn", () => {
-    const built = buildFramesPrompt({
-      kind: "turn",
-      subject: "A gold coin with a honeycomb on it",
-      style: "Cartoon with dark outlines, bright even light, strong contrast.",
-    });
-    expect(built).toEqual({
+  const turnTail =
+    " Its front shows exactly what is described here, large and clear, and nothing else. Center it, seen straight from the front unless described otherwise, fully visible with clear room around it on all sides. Isolate it on a plain flat cool gray background (#82898c), with no floor or cast shadow. No added letters, numbers, text, currency signs or symbols. Style: Cartoon.";
+  const burstTail =
+    " The center is empty black at first. Then the burst starts small and opens quickly outward in all directions. Pieces fly apart, then thin out and go out like light, leaving pure black. Fixed camera. At its largest the burst fills about two thirds of the picture, with wide empty black space on all four sides. Keep the entire burst inside the frame on a pure black background with no floor or horizon. No added fire, smoke, ashes or text. Style: Cartoon. Everything is made of light and color, without outlines.";
+
+  it("builds the exact turn request", () => {
+    expect(
+      buildFramesPrompt({
+        kind: "turn",
+        subject: "A gold coin with a honeycomb on it",
+        style: "Cartoon.",
+      }),
+    ).toEqual({
       ok: true,
       subject: "A gold coin with a honeycomb on it",
-      style: "Cartoon with dark outlines, bright even light, strong contrast.",
+      style: "Cartoon.",
       prompt:
-        "A single A gold coin with a honeycomb on it, centered in the middle, whole, with clear room around it on all sides, seen straight from the front, isolated on a plain flat cool gray background (#82898c), no floor, no cast shadow, no text. Style: Cartoon with dark outlines, bright even light, strong contrast.",
+        "One object: A gold coin with a honeycomb on it. Its front shows exactly what is described here, large and clear, and nothing else. Center it, seen straight from the front unless described otherwise, fully visible with clear room around it on all sides. Isolate it on a plain flat cool gray background (#82898c), with no floor or cast shadow. No added letters, numbers, text, currency signs or symbols. Style: Cartoon.",
     });
   });
 
-  it("builds the exact burst request on pure black and leaves dark outlines out", () => {
+  it("builds the exact burst request, including the negative prompt", () => {
     expect(
-      stripOutlinesForBurst(
-        "Cartoon with dark outlines, bright even light, strong contrast.",
-      ),
-    ).toBe("Cartoon, bright even light, strong contrast.");
-
-    const built = buildFramesPrompt({
-      kind: "burst",
-      subject: "A splash of warm honey",
-      style: "Cartoon with dark outlines, bright even light, strong contrast.",
-    });
-    expect(built).toEqual({
+      buildFramesPrompt({
+        kind: "burst",
+        subject: "A puff of dust",
+        style: "Cartoon.",
+      }),
+    ).toEqual({
       ok: true,
-      subject: "A splash of warm honey",
-      style: "Cartoon with dark outlines, bright even light, strong contrast.",
-      prompt: `One sudden radial burst of A splash of warm honey, centered in the middle, whole, with clear room around it on all sides, expanding quickly from the center and fading out at the end, fixed camera, isolated on a plain uniform pure black background, no floor, no text. Style: Cartoon, bright even light, strong contrast. ${BURST_NO_OUTLINES_SENTENCE}`,
-      negativePrompt: BURST_NEGATIVE_PROMPT,
+      subject: "A puff of dust",
+      style: "Cartoon.",
+      prompt:
+        "One burst: A puff of dust. The center is empty black at first. Then the burst starts small and opens quickly outward in all directions. Pieces fly apart, then thin out and go out like light, leaving pure black. Fixed camera. At its largest the burst fills about two thirds of the picture, with wide empty black space on all four sides. Keep the entire burst inside the frame on a pure black background with no floor or horizon. No added fire, smoke, ashes or text. Style: Cartoon. Everything is made of light and color, without outlines.",
+      negativePrompt:
+        "persistent candle flame, fire droplet, emoji, fire logo, outline, solid colored background, camera movement, repeated burst, captions, watermark, outlines, dark outlines, black outlines",
     });
-    if (built.ok) {
-      expect(
-        built.prompt.replace(BURST_NO_OUTLINES_SENTENCE, "").toLowerCase(),
-      ).not.toContain("outline");
-    }
+  });
+
+  it.each([
+    "fireworks",
+    "a fireball exploding",
+    "flaming rings",
+    "stardust",
+    "777s",
+    "a die showing six",
+    "an ace of spades",
+    "a sign saying WIN",
+    "a crown at an angle",
+    "a 4-leaf clover",
+    "a coin with a dollar sign",
+  ])("leaves the instructions around %s the same", (subject) => {
+    const style = "Cartoon.";
+    expect(buildFramesPrompt({ kind: "turn", subject, style })).toMatchObject({
+      subject,
+      prompt: ["One object: ", subject, ".", turnTail].join(""),
+    });
+    expect(buildFramesPrompt({ kind: "burst", subject, style })).toMatchObject({
+      subject,
+      prompt: ["One burst: ", subject, ".", burstTail].join(""),
+    });
   });
 
   it("refuses empty subject, empty style, and text over 200 / 240 characters", () => {
@@ -670,6 +690,86 @@ describe("picture maker server state machine and fake host scenarios", () => {
       expect(fake.getStats().generationSubmissions).toHaveLength(5);
     }
   }, 30_000);
+
+  it("protects finished pictures when an automatic start has a stale run ID", async () => {
+    const fake = await startFakePictureMaker();
+    onTestFinished(() => fake.close());
+    const { repository, gameFolder } = await makePocketLinesRepo();
+    const studio = await startServer({
+      repository,
+      gameFolder,
+      pictureMakerOrigin: fake.origin,
+      pictureMakerOptions: FAST_MAKER_OPTIONS,
+    });
+    const turn = {
+      kind: "turn",
+      clipName: "Coin",
+      subject: "Gold coin",
+      style: "Flat shapes.",
+    };
+    const first = await ask(studio.port, {
+      method: "POST",
+      path: "/picture-maker/start",
+      body: JSON.stringify(turn),
+    });
+    expect(first.status).toBe(200);
+    const id = okRunRespSchema.parse(JSON.parse(first.body)).run.runId;
+    const finished = await pollUntilSettled(studio.port);
+    expect(finished.run?.versions.map(({ status }) => status)).toEqual([
+      "ready",
+      "ready",
+      "ready",
+      "ready",
+    ]);
+
+    const stale = await ask(studio.port, {
+      method: "POST",
+      path: "/picture-maker/start",
+      body: JSON.stringify({ ...turn, expectedRunId: null }),
+    });
+    expect(stale.status).toBe(409);
+    expect((await pollUntilSettled(studio.port)).run).toMatchObject({
+      runId: id,
+      status: "ready",
+      versions: finished.run?.versions,
+    });
+    expect(fake.getStats().generationSubmissions).toHaveLength(4);
+  });
+
+  it("reports exact reasons for clipped and non-spreading generated bursts", async () => {
+    const fake = await startFakePictureMaker({
+      burstVariants: ["edge", "no-spread"],
+    });
+    onTestFinished(() => fake.close());
+    const { repository, gameFolder } = await makePocketLinesRepo();
+    const studio = await startServer({
+      repository,
+      gameFolder,
+      pictureMakerOrigin: fake.origin,
+      pictureMakerOptions: FAST_MAKER_OPTIONS,
+    });
+    const started = await ask(studio.port, {
+      method: "POST",
+      path: "/picture-maker/start",
+      body: JSON.stringify({
+        kind: "burst",
+        clipName: "Honey splash",
+        subject: "Honey splashing out from the middle",
+        style: "Soft painting",
+      }),
+    });
+    expect(started.status).toBe(200);
+    const settled = await pollUntilSettled(studio.port);
+    expect(settled.run?.status).toBe("ready");
+    expect(
+      settled.run?.versions.map(({ status, error }) => ({ status, error })),
+    ).toEqual([
+      { status: "failed", error: "It was cut off at the edge." },
+      { status: "failed", error: "It didn’t spread out." },
+      { status: "ready", error: undefined },
+      { status: "ready", error: undefined },
+    ]);
+  });
 
   it("reports restarted and sends zero submissions after a server restart", async () => {
     const fake = await startFakePictureMaker({ delayMs: 80 });

@@ -20,11 +20,11 @@ import {
 import sharp from "sharp";
 
 /**
- * The three measured failure limits for generated frames pictures, calibrated with
+ * Failure limits for generated frames pictures, calibrated with
  * `C:\code\animatica-trial\evidence\effects\` (read-only):
  * - Good coin cutout (`coin-mask-12-0.png`): 43.11% visible pixels, 0.00% edge touches (0 / 3068).
  * - Failed burst take 1 (`explosion-10-*.png`, static candle flame): 14.54% visible, 0.0242 mean neighbor diff (6 frames).
- * - Good burst take 2 (`explosion-2-10-*.png`, radial explosion): 76.31% visible, 0.1389 mean neighbor diff (6 frames).
+ * - Burst take 2 (`explosion-2-10-*.png`, radial explosion): 76.31% visible, 0.1389 mean neighbor diff (6 frames).
  */
 export const FRAMES_FAILURE_LIMITS = {
   /** Minimum share of pixels with alpha >= 24; below this, nothing visible came out. */
@@ -33,6 +33,13 @@ export const FRAMES_FAILURE_LIMITS = {
   maxTurnEdgeVisibleFraction: 0.01,
   /** Minimum mean normalized brightness-alpha difference between neighboring frames of a 6-frame burst sample; below this, it hardly moved. */
   minBurstNeighborDiff: 0.05,
+  /** Max bright perimeter share. The trial reached 39.0%, and the first real run reached 7.9%. */
+  maxBurstEdgeVisibleFraction: 0.01,
+  burstEdgeAlphaThreshold: 64,
+  /** Min growth in radius. Measured first/peak radii (half-width = 1): trial 1.00/1.00, first real run 0.82/0.95. */
+  minBurstRadiusGrowth: 1.3,
+  burstRadiusLightFraction: 0.9,
+  minBurstFrameLightFraction: 0.02,
   /** Alpha cutoff (of 255) that counts a pixel as visible. */
   visibleAlphaThreshold: 24,
 } as const;
@@ -122,15 +129,66 @@ export function checkTurnSourceQuality(
 
 export interface BurstQualityResult {
   readonly ok: boolean;
-  readonly code?: "nothing-visible" | "hardly-differs";
+  readonly code?:
+    "nothing-visible" | "touches-edge" | "hardly-differs" | "did-not-spread";
   readonly reason?: string;
   readonly maxVisibleFraction: number;
   readonly meanNeighborDiff: number;
 }
 
+function measureBurstFrame({ width, height, data }: PixelPicture) {
+  const centerX = (width - 1) / 2;
+  const centerY = (height - 1) / 2;
+  const alphaByDistance = new Map<number, number>();
+  let light = 0;
+  let visible = 0;
+  let edgeVisible = 0;
+  const edgePixels =
+    width * height - Math.max(0, width - 2) * Math.max(0, height - 2);
+  for (let y = 0; y < height; y += 1) {
+    const dySquared = (y - centerY) ** 2;
+    const onRowEdge = y === 0 || y === height - 1;
+    for (let x = 0; x < width; x += 1) {
+      const alpha = data[(y * width + x) * 4 + 3] ?? 0;
+      if (alpha === 0) continue;
+      light += alpha;
+      if (alpha >= FRAMES_FAILURE_LIMITS.visibleAlphaThreshold) visible += 1;
+      if (
+        alpha >= FRAMES_FAILURE_LIMITS.burstEdgeAlphaThreshold &&
+        (onRowEdge || x === 0 || x === width - 1)
+      ) {
+        edgeVisible += 1;
+      }
+      const distance = (x - centerX) ** 2 + dySquared;
+      alphaByDistance.set(
+        distance,
+        (alphaByDistance.get(distance) ?? 0) + alpha,
+      );
+    }
+  }
+  let cumulativeLight = 0;
+  let radius = 0;
+  const targetLight = light * FRAMES_FAILURE_LIMITS.burstRadiusLightFraction;
+  for (const [distance, alpha] of [...alphaByDistance].sort(
+    ([a], [b]) => a - b,
+  )) {
+    cumulativeLight += alpha;
+    if (cumulativeLight >= targetLight) {
+      radius = Math.sqrt(distance);
+      break;
+    }
+  }
+  return {
+    light,
+    radius,
+    visibleFraction: visible / (width * height),
+    edgeFraction: edgeVisible / edgePixels,
+  };
+}
+
 /**
- * Measures visibility and frame-to-frame motion on kept full-size burst frames
- * (after brightness extraction and outer 8% edge fade, sampled at the default 6 frames).
+ * Checks each kept frame before edge fade. The separate motion check compares
+ * the faded playback sample at the default 6 frames.
  */
 export function checkBurstSourceQuality(
   rawFrames: readonly PixelPicture[],
@@ -146,42 +204,32 @@ export function checkBurstSourceQuality(
     };
   }
   const sampleCount = Math.min(FRAMES_DEFAULTS.burst.count, rawFrames.length);
-  const indices = pickSourceFrameIndices(rawFrames.length, sampleCount);
-  const extracted: PixelPicture[] = [];
-  for (const idx of indices) {
-    const raw = rawFrames[idx];
-    if (!raw) continue;
-    const rgba = extractBrightnessAlpha(
-      raw.data,
-      { width: raw.width, height: raw.height },
-      brightnessFloor,
-    );
-    extracted.push(
-      applyBurstEdgeFade({
-        width: raw.width,
-        height: raw.height,
-        data: rgba,
-      }),
-    );
-  }
-
-  const threshold = FRAMES_FAILURE_LIMITS.visibleAlphaThreshold;
+  const indices = new Set(
+    pickSourceFrameIndices(rawFrames.length, sampleCount),
+  );
+  const sampled: PixelPicture[] = [];
   let maxVisibleFraction = 0;
-  for (const frame of extracted) {
-    const total = frame.width * frame.height;
-    let vis = 0;
-    for (let i = 3; i < frame.data.length; i += 4) {
-      if ((frame.data[i] ?? 0) >= threshold) vis += 1;
-    }
-    const frac = total > 0 ? vis / total : 0;
-    if (frac > maxVisibleFraction) maxVisibleFraction = frac;
-  }
+  let maxEdgeFraction = 0;
+  let peakLight = 0;
+  const frames = rawFrames.map((raw, index) => {
+    const frame = {
+      width: raw.width,
+      height: raw.height,
+      data: extractBrightnessAlpha(raw.data, raw, brightnessFloor),
+    };
+    const measured = measureBurstFrame(frame);
+    maxVisibleFraction = Math.max(maxVisibleFraction, measured.visibleFraction);
+    maxEdgeFraction = Math.max(maxEdgeFraction, measured.edgeFraction);
+    peakLight = Math.max(peakLight, measured.light);
+    if (indices.has(index)) sampled.push(applyBurstEdgeFade(frame));
+    return measured;
+  });
 
   let diffSum = 0;
   let pairCount = 0;
-  for (let i = 1; i < extracted.length; i += 1) {
-    const prev = extracted[i - 1];
-    const curr = extracted[i];
+  for (let i = 1; i < sampled.length; i += 1) {
+    const prev = sampled[i - 1];
+    const curr = sampled[i];
     if (!prev || !curr) continue;
     const total = curr.width * curr.height;
     let absDiff = 0;
@@ -202,11 +250,38 @@ export function checkBurstSourceQuality(
       meanNeighborDiff,
     };
   }
+  if (maxEdgeFraction > FRAMES_FAILURE_LIMITS.maxBurstEdgeVisibleFraction) {
+    return {
+      ok: false,
+      code: "touches-edge",
+      reason: "It was cut off at the edge.",
+      maxVisibleFraction,
+      meanNeighborDiff,
+    };
+  }
   if (meanNeighborDiff < FRAMES_FAILURE_LIMITS.minBurstNeighborDiff) {
     return {
       ok: false,
       code: "hardly-differs",
       reason: "It hardly moved.",
+      maxVisibleFraction,
+      meanNeighborDiff,
+    };
+  }
+  const visible = frames.filter(
+    ({ light }) =>
+      light >= peakLight * FRAMES_FAILURE_LIMITS.minBurstFrameLightFraction,
+  );
+  const firstRadius = visible[0]?.radius ?? 0;
+  const largestRadius = Math.max(...visible.map(({ radius }) => radius));
+  if (
+    largestRadius === 0 ||
+    largestRadius < firstRadius * FRAMES_FAILURE_LIMITS.minBurstRadiusGrowth
+  ) {
+    return {
+      ok: false,
+      code: "did-not-spread",
+      reason: "It didn’t spread out.",
       maxVisibleFraction,
       meanNeighborDiff,
     };

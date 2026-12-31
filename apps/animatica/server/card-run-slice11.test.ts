@@ -1,10 +1,11 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import process from "node:process";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { startFakePictureMaker } from "./fake-picture-maker.ts";
 
@@ -71,7 +72,203 @@ function runCli(
   });
 }
 
+const cardScriptSchema = z.object({
+  runCardScript: z.custom<
+    (options: Readonly<Record<string, unknown>>) => Promise<unknown>
+  >((value) => typeof value === "function"),
+});
+
 describe("card-run-slice11 script (Finding 7)", () => {
+  // The clock is moved by hand when the stand-in reaches the moment in question,
+  // so a slow or busy computer cannot change which case is tested.
+  it.each([
+    {
+      scenario: "too little time after the queue clears",
+      posts: 2,
+      kept: true,
+      reason: "deadline",
+      warning: false,
+    },
+    {
+      scenario: "deadline during the queue wait",
+      posts: 2,
+      kept: true,
+      reason: "deadline",
+      warning: false,
+    },
+    {
+      scenario: "deadline during the second call",
+      posts: 3,
+      kept: true,
+      reason: "deadline",
+      warning: true,
+    },
+    {
+      scenario: "lost connection during the first call",
+      posts: 2,
+      kept: false,
+      reason: "connection-lost",
+      warning: true,
+    },
+  ])(
+    "records $scenario",
+    async ({ scenario, posts, kept, reason, warning }) => {
+      const outDir = await mkdtemp(join(tmpdir(), "animatica-card-stop-"));
+      const fake = await startFakePictureMaker({
+        delayMs: 5,
+        failMode: reason === "connection-lost" ? "lost-answer" : "none",
+      });
+      const realNow = Date.now.bind(Date);
+      let clockOffsetMs = 0;
+      const clock = vi
+        .spyOn(Date, "now")
+        .mockImplementation(() => realNow() + clockOffsetMs);
+      const errors = vi.spyOn(console, "error").mockReturnValue(undefined);
+      const logs = vi.spyOn(console, "log").mockReturnValue(undefined);
+      let queueReached: Promise<void> | undefined;
+      try {
+        fake.onGenerationSubmit((count) => {
+          if (
+            count === 2 &&
+            (scenario === "too little time after the queue clears" ||
+              scenario === "deadline during the queue wait")
+          ) {
+            fake.holdQueue();
+            queueReached = fake.waitForHeldQueue(1, 60_000).then(() => {
+              if (scenario === "deadline during the queue wait") {
+                clockOffsetMs = 600_000;
+                return;
+              }
+              // About 30 s are left, and a burst needs 60 s.
+              clockOffsetMs = 570_000;
+              fake.releaseQueue();
+            });
+          }
+          if (count === 3 && scenario === "deadline during the second call") {
+            fake.setDelayMs(3_600_000);
+            clockOffsetMs = 600_000;
+          }
+        });
+        const { runCardScript } = cardScriptSchema.parse(
+          await vi.importActual(scriptPath),
+        );
+        const running = runCardScript({
+          fake: true,
+          origin: fake.origin,
+          outDir,
+          bursts: 2,
+          budgetMs: 600_000,
+          minTurnHeadroomMs: 60_000,
+          minBurstHeadroomMs: 60_000,
+        });
+        if (kept) await running;
+        else
+          await expect(running).rejects.toThrow("No burst version succeeded.");
+        await queueReached;
+        const printed = errors.mock.calls.flat().join("\n");
+        expect(printed).toContain(`Stopped making burst versions: ${reason}.`);
+        expect(printed).toContain(
+          warning
+            ? "A burst job may have been sent and may still be running on the host."
+            : "No job of ours is open on the host.",
+        );
+        expect(fake.getStats().generationSubmissions).toHaveLength(posts);
+        const summary = z
+          .object({
+            stopReason: z.string(),
+            hostJobMayBeRunning: z.boolean(),
+            selectedBurstIndex: z.number().optional(),
+          })
+          .parse(
+            JSON.parse(await readFile(join(outDir, "results.json"), "utf8")),
+          );
+        expect(summary).toEqual({
+          stopReason: reason,
+          hostJobMayBeRunning: warning,
+          ...(kept ? { selectedBurstIndex: 0 } : {}),
+        });
+        expect(existsSync(join(outDir, "burst-compare.html"))).toBe(kept);
+      } finally {
+        clock.mockRestore();
+        errors.mockRestore();
+        logs.mockRestore();
+        fake.releaseQueue();
+        await fake.close();
+        await rm(outDir, { recursive: true, force: true });
+      }
+    },
+    60_000,
+  );
+
+  it.each([1, 2])(
+    "keeps the coin and records the failed first burst when asked for %i version(s)",
+    async (count) => {
+      const outDir = await mkdtemp(join(tmpdir(), "animatica-card-burst-"));
+      const fake = await startFakePictureMaker({
+        delayMs: 5,
+        burstVariants: ["still"],
+      });
+      try {
+        let coinReadyAtBurstStart = false;
+        fake.onGenerationSubmit((submissions) => {
+          if (submissions === 2) {
+            coinReadyAtBurstStart =
+              existsSync(join(outDir, "coin-turn.png")) &&
+              existsSync(join(outDir, "coin-turn.webp"));
+          }
+        });
+        const res = await runCli(
+          ["--out", outDir, "--bursts", count.toString()],
+          { ANIMATICA_PICTURE_MAKER: fake.origin },
+        );
+        expect(res.stderr).toContain("Burst version 1: It hardly moved.");
+        expect(res.code).toBe(count === 1 ? 1 : 0);
+        expect(coinReadyAtBurstStart).toBe(true);
+        const raw = join(outDir, "raw");
+        expect(
+          (await readFile(join(raw, "turn.png"))).byteLength,
+        ).toBeGreaterThan(0);
+        expect(
+          (await readFile(join(raw, "turn-mask.png"))).byteLength,
+        ).toBeGreaterThan(0);
+        for (let i = 1; i <= count; i += 1) {
+          expect(
+            await readdir(join(raw, `burst-${i.toString()}`)),
+          ).toHaveLength(25);
+        }
+        const recorded = z
+          .object({
+            coin: z.object({ pngBytes: z.number().positive() }),
+            burstVersions: z.array(
+              z.object({
+                index: z.number(),
+                status: z.string(),
+                error: z.string().optional(),
+              }),
+            ),
+            selectedBurstIndex: z.number().optional(),
+            error: z.string().optional(),
+          })
+          .parse(
+            JSON.parse(await readFile(join(outDir, "results.json"), "utf8")),
+          );
+        expect(recorded.burstVersions).toEqual([
+          { index: 0, status: "failed", error: "It hardly moved." },
+          ...(count === 2 ? [{ index: 1, status: "ready" }] : []),
+        ]);
+        expect(recorded.selectedBurstIndex).toBe(count === 2 ? 1 : undefined);
+        expect(existsSync(join(outDir, "burst-compare.html"))).toBe(
+          count === 2,
+        );
+        if (count === 1) expect(recorded.error).toContain("It hardly moved.");
+      } finally {
+        await fake.close();
+        await rm(outDir, { recursive: true, force: true });
+      }
+    },
+    30_000,
+  );
+
   it("submits exactly 1 turn and 1 burst generation, never interrupts host, and builds equal-duration 12/24 fps comparison with symbols", async () => {
     const outDir = await mkdtemp(join(tmpdir(), "animatica-card-test-"));
     try {
@@ -246,13 +443,13 @@ describe("card-run-slice11 script (Finding 7)", () => {
     };
 
     const outDir = await mkdtemp(join(tmpdir(), "animatica-card-f6-"));
-    const fake = await startFakePictureMaker({ delayMs: 2500 });
+    const fake = await startFakePictureMaker({ delayMs: 60_000 });
     try {
-      // 6a: First GET /queue delayed by 900 ms against 500 ms budget -> aborts at deadline (~500 ms), 0 submissions, no false "may still be running" note!
+      // 6a: First GET /queue delayed by 20 s against 500 ms budget -> aborts at deadline (~500 ms), 0 submissions, no false "may still be running" note!
       const proxyQueue = await startDelayedProxy({
         targetOrigin: fake.origin,
         delayFirstPathPrefix: "/queue",
-        delayMs: 900,
+        delayMs: 20_000,
       });
       try {
         const res = await runCli(
@@ -266,18 +463,18 @@ describe("card-run-slice11 script (Finding 7)", () => {
         expect(res.code).not.toBe(0);
         expect(proxyQueue.getPromptPosts()).toBe(0);
         expect(fake.getStats().totalPromptPosts).toBe(0);
-        expect(fromFirstQueueMs).toBeLessThan(800);
+        expect(fromFirstQueueMs).toBeLessThan(10_000);
         expect(res.stderr).not.toContain("may still be running");
         expect(res.stderr).toContain("No job was sent to the host");
       } finally {
         await proxyQueue.close();
       }
 
-      // 6b: First GET /object_info/ (model check) delayed by 900 ms against 500 ms budget -> aborts at deadline, 0 submissions, no false warning!
+      // 6b: First GET /object_info/ (model check) delayed by 20 s against 500 ms budget -> aborts at deadline, 0 submissions, no false warning!
       const proxyModels = await startDelayedProxy({
         targetOrigin: fake.origin,
         delayFirstPathPrefix: "/object_info/",
-        delayMs: 900,
+        delayMs: 20_000,
       });
       try {
         const res = await runCli(
@@ -291,20 +488,20 @@ describe("card-run-slice11 script (Finding 7)", () => {
         expect(res.code).not.toBe(0);
         expect(proxyModels.getPromptPosts()).toBe(0);
         expect(fake.getStats().totalPromptPosts).toBe(0);
-        expect(fromFirstModelMs).toBeLessThan(800);
+        expect(fromFirstModelMs).toBeLessThan(10_000);
         expect(res.stderr).not.toContain("may still be running");
-        expect(res.stderr).toContain("No job was sent to the host");
+        expect(res.stderr).toContain("No job of ours is open on the host.");
       } finally {
         await proxyModels.close();
       }
 
-      // 6c: Queue & models fast, job IS submitted and takes 2500 ms against 600 ms budget -> warns plainly and never interrupts host!
+      // 6c: Queue & models fast, job IS submitted and takes 60 s against 2 s budget -> warns plainly and never interrupts host!
       const proxySlowJob = await startDelayedProxy({
         targetOrigin: fake.origin,
       });
       try {
         const res = await runCli(
-          ["--out", outDir, "--budget-ms", "600", "--min-turn-ms", "10"],
+          ["--out", outDir, "--budget-ms", "2000", "--min-turn-ms", "10"],
           { ANIMATICA_PICTURE_MAKER: proxySlowJob.origin },
         );
         expect(res.code).not.toBe(0);

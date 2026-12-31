@@ -162,6 +162,7 @@ const pmStartSchema = z.strictObject({
   subject: z.string().max(FRAMES_SUBJECT_MAX_CHARS),
   style: z.string().max(SCENE_ART_FIELD_MAX_CHARS),
   forEffectId: Id.optional(),
+  expectedRunId: z.uuid().nullable().optional(),
 });
 
 const pmRunIdSchema = z.strictObject({
@@ -650,6 +651,9 @@ async function answerPictureMaker(
       style: parsed.data.style,
       ...(parsed.data.forEffectId !== undefined
         ? { forEffectId: parsed.data.forEffectId }
+        : {}),
+      ...(parsed.data.expectedRunId !== undefined
+        ? { expectedRunId: parsed.data.expectedRunId }
         : {}),
     });
     if (res.ok) return { kind: "json", status: 200, body: res };
