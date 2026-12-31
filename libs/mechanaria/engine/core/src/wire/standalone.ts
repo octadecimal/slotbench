@@ -2,6 +2,7 @@ import { z } from "zod";
 import { check, type Checked, type Problem } from "../contract/index.ts";
 import { moneySchema } from "./amounts.ts";
 import { checkPlanSchema, sessionSchema } from "./messages.ts";
+import { eventsInMinorUnits } from "./money.ts";
 import { recordedRoundSchema, type RecordedRound } from "./round.ts";
 import { roundProblems } from "./round-rules.ts";
 
@@ -43,10 +44,11 @@ function roundGridSize(
   return undefined;
 }
 
-/** Validates standalone game data at the browser boundary, including round rules on every round. */
+/** Validates standalone game data at the browser boundary, including round rules, events, and offered bets on every round. */
 export function checkStandaloneData(
   json: unknown,
   expectedGrid?: { readonly reels: number; readonly rows: number },
+  expectedEvents?: readonly string[],
 ): Checked<StandaloneData> {
   return check(standaloneDataSchema, json, (data) => {
     const problems: Problem[] = [];
@@ -71,6 +73,7 @@ export function checkStandaloneData(
         }
       }
     }
+    const allowedEvents = expectedEvents ? new Set(expectedEvents) : undefined;
     let referenceGrid = expectedGrid;
     const referenceLabel = expectedGrid ? "the math" : "round 0 of the package";
     const checkRoundEntry = (
@@ -84,6 +87,29 @@ export function checkStandaloneData(
           at: `${prefix}/${p.at}`,
           message: p.message,
         });
+      }
+      if (allowedEvents) {
+        for (const [index, event] of round.events.entries()) {
+          if (!allowedEvents.has(event.payload.kind)) {
+            problems.push({
+              rule: 24,
+              at: `${prefix}/events/${index}/payload/kind`,
+              message: `${label} carries "${event.payload.kind}", which the math facts do not list.`,
+            });
+          }
+        }
+      }
+      for (const bet of data.rules.betLevels) {
+        const scaled = eventsInMinorUnits(round, bet);
+        if (!scaled.ok) {
+          for (const p of scaled.problems) {
+            problems.push({
+              rule: p.rule,
+              at: `${prefix}/${p.at}`,
+              message: p.message,
+            });
+          }
+        }
       }
       const size = roundGridSize(round);
       if (!size) return;

@@ -91,6 +91,12 @@ const postJson = async (
 
 class GameConnectionError extends Error {}
 class CheckUnsupportedError extends GameConnectionError {}
+class PermanentInvalidAnswer {
+  readonly error: Error;
+  constructor(error: Error) {
+    this.error = error;
+  }
+}
 
 const differentGame = () =>
   new GameConnectionError(
@@ -155,14 +161,19 @@ export function createNetwork({
       signal.addEventListener("abort", end, { once: true });
     });
 
-  /** Asks once. Without an answer that can be used, it is `lost`. */
+  /** Asks once. Without an answer that can be used, it is `lost` (or permanent invalid). */
   const askOnce = async <Answer>(
     path: string,
     message: object | undefined,
     checkAnswer: (json: unknown) => Checked<Answer>,
     baseSignal = over.signal,
   ): Promise<
-    Answer | WireError["error"] | "lost" | "old-server" | "check-unsupported"
+    | Answer
+    | WireError["error"]
+    | PermanentInvalidAnswer
+    | "lost"
+    | "old-server"
+    | "check-unsupported"
   > => {
     const late = new AbortController();
     const callOff = clock.after(patience, () => late.abort());
@@ -214,7 +225,13 @@ export function createNetwork({
     if (baseSignal.aborted) return "lost";
     // Only the places, because what is there may be the session's id.
     const places = checked.problems.map(({ at }) => at || "the top").join(", ");
-    report(new Error(`The answer from ${path} is not valid, at ${places}.`));
+    const failure = new Error(
+      `The answer from ${path} is not valid, at ${places}.`,
+    );
+    report(failure);
+    if (checked.problems.some((problem) => typeof problem.rule === "number")) {
+      return new PermanentInvalidAnswer(failure);
+    }
     return "lost";
   };
 
@@ -234,6 +251,9 @@ export function createNetwork({
     for (let tries = 0; ; tries += 1) {
       const answer = await askOnce(path, message, checkAnswer);
       over.signal.throwIfAborted();
+      if (answer instanceof PermanentInvalidAnswer) {
+        throw new GameConnectionError(answer.error.message);
+      }
       if (answer === "check-unsupported") {
         throw new CheckUnsupportedError(
           "This server does not hand out recorded rounds (start with --check). No bets were placed.",
@@ -324,6 +344,7 @@ export function createNetwork({
         signal.throwIfAborted();
         // This page cannot use this server. Another one may still find the spin.
         if (
+          answer instanceof PermanentInvalidAnswer ||
           answer === "check-unsupported" ||
           answer === "old-server" ||
           answer === "different-game"
@@ -409,15 +430,21 @@ export function createNetwork({
    */
   const spin = async (sessionId: string, asked: Asked): Promise<() => void> => {
     memory.write({ sessionId, asked });
-    const answer = await ask(
-      spinPath,
-      { sessionId, ...asked },
-      checkAnswerTo(asked, validateRound),
-      // Another round is open, such as one from a copy of this tab. It will close.
-      (one) =>
-        one === "round-open" ||
-        (typeof one === "object" && one.outcome === "pending"),
-    );
+    let answer: RoundAnswer | WireError["error"];
+    try {
+      answer = await ask(
+        spinPath,
+        { sessionId, ...asked },
+        checkAnswerTo(asked, validateRound),
+        // Another round is open, such as one from a copy of this tab. It will close.
+        (one) =>
+          one === "round-open" ||
+          (typeof one === "object" && one.outcome === "pending"),
+      );
+    } catch (error) {
+      if (error instanceof GameConnectionError) memory.write({ sessionId });
+      throw error;
+    }
     memory.write({ sessionId });
     // If a `--check` server restarted with an empty journal, re-open a check session and
     // re-send the exact requested round name instead of dropping the spin.

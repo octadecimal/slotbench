@@ -1101,3 +1101,71 @@ it("never says the session's id in a report", async () => {
   expect(failures.map(String).join()).toContain("at balance");
   expect(failures.map(String).join()).not.toContain(id);
 });
+
+it("stops and reports a permanent round refusal instead of retrying it without end", async () => {
+  const badRound = structuredClone(round);
+  const evalEvent = badRound.events.find(
+    (e) =>
+      e.payload.kind === "win-rules-evaluated" &&
+      e.payload.candidates.length > 0,
+  );
+  expect(evalEvent).toBeDefined();
+  if (evalEvent && evalEvent.payload.kind === "win-rules-evaluated") {
+    evalEvent.payload.candidates[0]!.base = "500001";
+  }
+
+  const clock = createStandInClock();
+  const sent: { path: string; message: Record<string, string> }[] = [];
+  const failures: unknown[] = [];
+  const gameErrors: Error[] = [];
+  const network = createNetwork({
+    clock: clock.system,
+    storage: () => ({
+      getItem: (key) => kept.get(key) ?? null,
+      setItem: (key, value) => void kept.set(key, value),
+    }),
+    report: (failure) => failures.push(failure),
+    game: {
+      base: "http://localhost/",
+      fingerprint: "a".repeat(64),
+      mathIdentity: "math-bad-round",
+      failed: (err) => gameErrors.push(err),
+    },
+    get: () => Promise.resolve(Response.json({ fingerprint: "a".repeat(64) })),
+    post: (path, message) => {
+      const asked = message as Record<string, string>;
+      sent.push({ path, message: asked });
+      if (path === "/api/session") return Promise.resolve(session());
+      return Promise.resolve({
+        outcome: "settled",
+        requestId: asked["requestId"],
+        bet: asked["bet"],
+        balance: "900",
+        round: badRound,
+      });
+    },
+  });
+  const log: string[] = [];
+  network.running.listen((event) => log.push(event));
+  network.start({
+    start: () => {},
+    wait: () => {},
+    present: ({ outcome }) => log.push(`present ${outcome}`),
+    resumeAt: () => {},
+  });
+  await settle();
+
+  void network.running.call("requestRound", { bet: "100" });
+  await settle();
+  for (let passed = 0; passed < 20_000; passed += 50) {
+    clock.advance(50);
+    await settle();
+  }
+
+  // Must have tried /api/spin ONCE, not retried forever as "lost".
+  expect(sent.filter(({ path }) => path === "/api/spin")).toHaveLength(1);
+  expect(gameErrors).toHaveLength(1);
+  expect(gameErrors[0]?.message).toMatch(/not valid.*round\/events/i);
+  expect(log).not.toContain("disconnected");
+  expect(log).not.toContain("present settled");
+});

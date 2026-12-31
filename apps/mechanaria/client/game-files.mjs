@@ -156,9 +156,16 @@ async function builtFiles(out) {
   }
   try {
     const standaloneBytes = await read("standalone.json");
+    const factsJson = JSON.parse(
+      (await read("math/facts.json")).toString("utf8"),
+    );
     mustPass(
       "The standalone game data",
-      checkStandaloneData(JSON.parse(standaloneBytes.toString("utf8"))),
+      checkStandaloneData(
+        JSON.parse(standaloneBytes.toString("utf8")),
+        factsJson?.grid,
+        factsJson?.events,
+      ),
     );
     paths.add("standalone.json");
   } catch (error) {

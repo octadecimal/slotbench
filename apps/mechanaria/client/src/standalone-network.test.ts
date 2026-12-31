@@ -525,4 +525,123 @@ describe("standalone responder", () => {
     ).toThrow(/recordedRounds\/bad/i);
     expect(mem2.store.size).toBe(0);
   });
+
+  it("refuses before the first spin a recorded candidate with base 500001 that leaves a fraction for an offered bet", () => {
+    const fractionalBase = structuredClone(bigWinRound);
+    const evalEvent = fractionalBase.events.find(
+      (e) =>
+        e.payload.kind === "win-rules-evaluated" &&
+        e.payload.candidates.length > 0,
+    );
+    expect(evalEvent).toBeDefined();
+    if (evalEvent && evalEvent.payload.kind === "win-rules-evaluated") {
+      evalEvent.payload.candidates[0]!.base = "500001";
+    }
+    const mem = makeMemory();
+    expect(() =>
+      createStandaloneResponder({
+        data: {
+          ...baseData,
+          recordedRounds: {
+            ...baseData.recordedRounds,
+            fractional: fractionalBase,
+          },
+        },
+        storage: mem.storage,
+      }),
+    ).toThrow(/recordedRounds\/fractional.*base|fraction/i);
+    expect(mem.store.size).toBe(0);
+  });
+
+  it("refuses before the first spin a recorded round with a fall when facts.events omits grid-transformed", () => {
+    const fallingRound = recordedRoundSchema.parse(
+      JSON.parse(
+        readFileSync(
+          new URL(
+            "../../../../libs/mechanaria/games/falling-six/math/rounds/one-win.json",
+            import.meta.url,
+          ),
+          "utf8",
+        ),
+      ),
+    );
+    const mem = makeMemory();
+    expect(() =>
+      createStandaloneResponder({
+        data: {
+          ...baseData,
+          recordedRounds: {
+            ...baseData.recordedRounds,
+            fall: fallingRound,
+          },
+        },
+        expectedEvents: [
+          "round-started",
+          "spin-started",
+          "drawn",
+          "grid-revealed",
+          "win-rules-evaluated",
+          "award-applied",
+          "round-completed",
+        ],
+        storage: mem.storage,
+      }),
+    ).toThrow(/recordedRounds\/fall.*grid-transformed/i);
+    expect(mem.store.size).toBe(0);
+  });
+
+  it("keeps the balance unchanged in memory and storage when a settled round fails answer validation", async () => {
+    const mem = makeMemory();
+    const signal = new AbortController().signal;
+    const mutableData: StandaloneData = structuredClone(baseData);
+    const responder = createStandaloneResponder({
+      data: mutableData,
+      storage: mem.storage,
+      randomBytes: (len) => new Uint8Array(len),
+    });
+    const sess = checkSession(await responder.post("/api/session", {}, signal));
+    expect(sess.ok).toBe(true);
+    if (!sess.ok) return;
+
+    // Mutate the candidate base after open to simulate a round that fails minor-unit scaling on spin.
+    const winRound = structuredClone(bigWinRound);
+    const evalEvent = winRound.events.find(
+      (e) =>
+        e.payload.kind === "win-rules-evaluated" &&
+        e.payload.candidates.length > 0,
+    );
+    if (evalEvent && evalEvent.payload.kind === "win-rules-evaluated") {
+      evalEvent.payload.candidates[0]!.base = "500001";
+    }
+    mutableData.rounds[0] = winRound;
+
+    const beforeStorage = mem.store.get(
+      `mechanaria:standalone:${mutableData.mathIdentity}`,
+    );
+    await responder.post(
+      "/api/spin",
+      {
+        sessionId: sess.value.sessionId,
+        requestId: "req-bad-round",
+        bet: "100",
+      },
+      signal,
+    );
+    const afterStorage = mem.store.get(
+      `mechanaria:standalone:${mutableData.mathIdentity}`,
+    );
+    expect(afterStorage).toBe(beforeStorage);
+    const resumed = checkSession(
+      await responder.post(
+        "/api/session",
+        { sessionId: sess.value.sessionId },
+        signal,
+      ),
+    );
+    expect(resumed.ok).toBe(true);
+    if (resumed.ok) {
+      expect(resumed.value.balance).toBe("1000");
+      expect(resumed.value.lastRound).toBeUndefined();
+    }
+  });
 });

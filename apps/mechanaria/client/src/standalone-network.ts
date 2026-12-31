@@ -1,11 +1,13 @@
 import { mustPass } from "mechanaria-engine-core/contract";
 import {
-  checkRoundAnswer,
+  checkRoundAnswerWith,
   checkSessionStart,
   checkSpinRequest,
   checkStandaloneData,
   createWeightedSampler,
   moneySchema,
+  roundProblems,
+  roundProblemsBase,
   toMinorUnits,
   type CheckPlan,
   type RandomBytesSource,
@@ -50,6 +52,7 @@ export async function loadStandaloneData(
   url: string,
   signal?: AbortSignal,
   expectedGrid?: { readonly reels: number; readonly rows: number },
+  expectedEvents?: readonly string[],
 ): Promise<StandaloneData> {
   const response = await fetch(url, signal ? { signal } : undefined);
   if (!response.ok) {
@@ -58,7 +61,7 @@ export async function loadStandaloneData(
   const raw: unknown = await response.json();
   return mustPass(
     "The standalone game data",
-    checkStandaloneData(raw, expectedGrid),
+    checkStandaloneData(raw, expectedGrid, expectedEvents),
   );
 }
 
@@ -66,6 +69,8 @@ export interface StandaloneResponderOptions {
   readonly data: StandaloneData;
   /** Optional expected math grid dimensions checked before answering any spin. */
   readonly expectedGrid?: { readonly reels: number; readonly rows: number };
+  /** Optional math-facts event list checked before answering any spin. */
+  readonly expectedEvents?: readonly string[];
   /** Tab storage (`sessionStorage` in browser). Checked strictly on every read. */
   readonly storage: () => TabStorage;
   readonly checkRoundName?: () => string | undefined;
@@ -100,6 +105,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 export function createStandaloneResponder({
   data,
   expectedGrid,
+  expectedEvents,
   storage,
   checkRoundName,
   takeChosenRound,
@@ -107,8 +113,12 @@ export function createStandaloneResponder({
 }: StandaloneResponderOptions): StandaloneResponder {
   const checkedData = mustPass(
     "The standalone game data",
-    checkStandaloneData(data, expectedGrid),
+    checkStandaloneData(data, expectedGrid, expectedEvents),
   );
+  const validateRound =
+    expectedEvents && !expectedEvents.includes("grid-transformed")
+      ? roundProblemsBase
+      : roundProblems;
   const sampler = createWeightedSampler(checkedData.weights);
   const storageKey = `mechanaria:standalone:${checkedData.mathIdentity}`;
   const allowedBets = new Set(checkedData.rules.betLevels);
@@ -129,7 +139,7 @@ export function createStandaloneResponder({
   };
 
   const checkStoredAnswer = (raw: unknown): RoundAnswer | undefined => {
-    const checked = checkRoundAnswer(raw);
+    const checked = checkRoundAnswerWith(raw, validateRound);
     if (!checked.ok) return undefined;
     const answer = checked.value;
     if (answer.outcome === "pending") return undefined;
@@ -353,6 +363,10 @@ export function createStandaloneResponder({
       balance: nextBalance,
       round,
     };
+    const checkedSettled = checkRoundAnswerWith(settled, validateRound);
+    if (!checkedSettled.ok) {
+      return settled;
+    }
     state.balance = nextBalance;
     state.lastRound = settled;
     recordAnswer(state, settled);

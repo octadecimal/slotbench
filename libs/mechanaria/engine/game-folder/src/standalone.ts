@@ -202,20 +202,24 @@ export function prepareStandaloneData(
 
   return mustPass(
     "The standalone game data",
-    checkStandaloneData({
-      schemaVersion: 1,
-      fingerprint,
-      mathIdentity: math.facts.identity,
-      startBalance: validated.startBalance,
-      currency: validated.currency,
-      language: validated.language,
-      rules: validated.rules,
-      weights: math.weights.map((w) => w.toString()),
-      rounds: [...math.rounds],
-      ...(checkPlan && checkPlan.moments.length > 0 && { checkPlan }),
-      ...(Object.keys(namedRounds).length > 0 && {
-        recordedRounds: namedRounds,
-      }),
-    }),
+    checkStandaloneData(
+      {
+        schemaVersion: 1,
+        fingerprint,
+        mathIdentity: math.facts.identity,
+        startBalance: validated.startBalance,
+        currency: validated.currency,
+        language: validated.language,
+        rules: validated.rules,
+        weights: math.weights.map((w) => w.toString()),
+        rounds: [...math.rounds],
+        ...(checkPlan && checkPlan.moments.length > 0 && { checkPlan }),
+        ...(Object.keys(namedRounds).length > 0 && {
+          recordedRounds: namedRounds,
+        }),
+      },
+      math.facts.grid,
+      math.facts.events,
+    ),
   );
 }
