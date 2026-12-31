@@ -40,15 +40,14 @@ const openViaHost = async (
   page: Document,
   loading: PageGame | Promise<PageGame>,
 ) => {
-  let host: typeof import("./page-host.ts");
   try {
-    host = await import("./page-host.ts");
+    const { openPageGame } = await import("./page-host.ts");
+    return await openPageGame(page, loading, hostHelpers);
   } catch (error) {
     report(error);
     showFailure(page, error);
     return undefined;
   }
-  return host.openPageGame(page, loading, hostHelpers);
 };
 
 /**
