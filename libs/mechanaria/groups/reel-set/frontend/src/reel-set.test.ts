@@ -1042,6 +1042,186 @@ describe("symbol clips in reel-set", () => {
     for (let i = 0; i < 25; i += 1) await frame();
     expect(stage.running.read("playing")).toEqual([]);
   });
+
+  it("leaks no hint of hidden reels in pictures, sounds, times, or darkness before the first hidden symbol enters the opening", async () => {
+    const runHidden = async (grid: readonly (readonly string[])[]) => {
+      const clock = createStandInClock();
+      const stage = createStandInStage(clock.system, {
+        table: {
+          elements: {
+            "reel-area": opening,
+            "reel-cells": opening,
+            bg: opening,
+          },
+          reels: {
+            element: "reel-cells",
+            opening,
+            columns: 5,
+            rows: 3,
+            symbols: ["top", "a", "b", "c", "d", "e"],
+          },
+        },
+      });
+      const bank = {
+        "reel-spin": { kind: "effect", loops: true, volume: 1 },
+        "reel-stop": { kind: "effect", loops: false, volume: 1 },
+      } as const;
+      const audio = createStandInAudio(clock.system, bank);
+      const tensionGame = mustPass(
+        "Tension game",
+        checkGame({
+          schemaVersion: 1,
+          title: "Hidden parity",
+          math: { identity: math.identity },
+          scenes: { table: { revision: "1" } },
+          stage: ["table"],
+          sounds: {
+            "reel-spin": { title: "Spin", kind: "effect", loops: true },
+            "reel-stop": { title: "Stop", kind: "effect" },
+          },
+          frontend: {
+            children: {
+              reelSet: {
+                library: group.name,
+                version: group.version,
+                references: {
+                  "reels.root": root,
+                  "symbols.root": root,
+                  "reels.background": { scene: "table", element: "bg" },
+                  "reels.spinLoop": { sound: "reel-spin" },
+                  "reels.stopSound": { sound: "reel-stop" },
+                },
+                settings: {
+                  tensionSymbol: "top",
+                  tensionCount: 3,
+                  tensionFirstMs: 800,
+                  tensionNextMs: 1200,
+                  tensionDarken: 0.42,
+                },
+              },
+            },
+            orchestrations: game.frontend.orchestrations,
+          },
+          backend: {},
+        }),
+      );
+      const graph = mustPass(
+        "The tension graph",
+        buildGraph({
+          game: tensionGame,
+          side: "frontend",
+          libraries,
+          systems: [clock, stage, audio],
+          engineFields,
+          scenes: {
+            ...scenes,
+            table: {
+              ...scenes.table,
+              elements: [
+                ...scenes.table.elements,
+                { id: "bg", name: "background", children: [] },
+              ],
+            },
+          },
+          report: () => {},
+        }),
+      );
+      const running = graph.scope.targets["reelSet"]!.running;
+      const area = stage.system.element({
+        scene: "table",
+        element: "reel-cells",
+      });
+      const parts = Array.from({ length: 5 }, (_, c) => area.reel(c));
+      const events: [number, string, unknown][] = [];
+      let reel2ResultEntered = false;
+      parts[2]!.onRoll((f) => {
+        if (
+          f &&
+          f !== "move" &&
+          f.landsAt !== undefined &&
+          f.distance + 3 > f.landsAt
+        ) {
+          reel2ResultEntered = true;
+        }
+      });
+      running.listen((event, data) => {
+        events.push([clock.system.now(), event, data]);
+      });
+
+      const startGrid = [
+        ["a", "b", "c"],
+        ["b", "c", "d"],
+        ["c", "d", "e"],
+        ["d", "e", "a"],
+        ["e", "a", "b"],
+      ];
+      graph.model.write("shown.grid", startGrid);
+      void running.call("spin");
+      for (let i = 0; i < 36; i += 1) {
+        clock.advance(16);
+        await Promise.resolve();
+      }
+      graph.model.write("shown.grid", grid);
+      void running.call("stop");
+
+      const frames: {
+        readonly t: number;
+        readonly shade: number;
+        readonly sounds: readonly string[];
+        readonly pictures: readonly (readonly {
+          readonly y: number;
+          readonly symbol: string | undefined;
+        }[])[];
+        readonly poses: readonly number[];
+      }[] = [];
+
+      while (!reel2ResultEntered && clock.system.now() < 4000) {
+        clock.advance(16);
+        await Promise.resolve();
+        if (reel2ResultEntered) break;
+        frames.push({
+          t: clock.system.now(),
+          shade: stage.snapshot().scenes["table"]?.elements["bg"]?.shade ?? 1,
+          sounds: [...audio.started()],
+          pictures: parts.map((p) =>
+            stage
+              .attached(p)
+              .flatMap((one) =>
+                "symbol" in one
+                  ? [{ y: one.center.y, symbol: one.symbol }]
+                  : [],
+              ),
+          ),
+          poses: parts.map((p) => p.pose.y),
+        });
+      }
+      return {
+        frames,
+        events: events.filter(([t]) => t <= (frames.at(-1)?.t ?? 0)),
+      };
+    };
+
+    const tensionHit = await runHidden([
+      ["top", "a", "b"],
+      ["top", "b", "c"],
+      ["top", "c", "d"], // 3rd top on reel 2!
+      ["e", "a", "b"],
+      ["d", "e", "a"],
+    ]);
+    const tensionMiss = await runHidden([
+      ["top", "a", "b"],
+      ["top", "b", "c"],
+      ["e", "d", "c"], // no top on reels 2..4!
+      ["a", "b", "c"],
+      ["b", "c", "d"],
+    ]);
+
+    expect(tensionHit.frames.length).toBeGreaterThan(80);
+    // Must have entered tension on reel 1 landing before reel 2's result enters the opening.
+    expect(tensionHit.frames.some((f) => f.shade < 1)).toBe(true);
+    expect(tensionHit.events).toEqual(tensionMiss.events);
+    expect(tensionHit.frames).toEqual(tensionMiss.frames);
+  });
 });
 
 describe("stopped reels keep their landed symbols until the next spin", () => {

@@ -777,3 +777,39 @@ it("shows a symbol below the last row from the very first spin on, including dur
     .roll(0.86 * 80, { distance: -0.14 });
   expect(pictures(0).at(-1)?.symbol).toBeDefined();
 });
+
+it("attaches every strip slot with its signed grid row so row -1 can be hidden during pull-back", () => {
+  const attachedRows: (number | undefined)[] = [];
+  const clock = createStandInClock();
+  const stage = createStandInStage(clock.system, {
+    table: {
+      elements: { reels: opening },
+      reels: {
+        element: "reels",
+        opening,
+        columns: 2,
+        rows: 3,
+        symbols: ["cherry", "lemon", "bell", "star"],
+      },
+    },
+  });
+  const baseElement = stage.system.element(area);
+  const reel0 = baseElement.reel(0);
+  const originalAttachSymbol = reel0.attachSymbol.bind(reel0);
+  reel0.attachSymbol = (center, row) => {
+    attachedRows.push(row);
+    return originalAttachSymbol(center, row);
+  };
+  const model = createModel({
+    "shown.grid": { type: "data", start: grid },
+    lifecycle: { type: "text", start: "idle" },
+  });
+  symbols.create({
+    settings: { grid: "shown.grid" },
+    references: { cells: area },
+    model: model.reader,
+    word: (key) => key,
+    system: <System>() => stage.system as System,
+  });
+  expect(attachedRows).toEqual([-3, -2, -1, 0, 1, 2, 3]);
+});

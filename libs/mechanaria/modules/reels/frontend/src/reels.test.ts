@@ -1056,4 +1056,95 @@ describe("weighted reels and tension", () => {
     // At 1120 ms: all reels at rest (0).
     expect(samples.get(1120)).toEqual([0, 0, 0, 0, 0]);
   });
+
+  it("ends tension at the last reel's landing so darkening clears completely by rest, and never announces tensionEnded twice", async () => {
+    const bg = { scene: "table", element: "bg" };
+    const { clock, stage, call, running, advance } = play(
+      {
+        ...weightedDefaults,
+        tensionSymbol: "top",
+        tensionCount: 3,
+        tensionDarken: 0.42,
+      },
+      {
+        cells: area,
+        background: bg,
+        spinLoop: { sound: "reel-spin" },
+        stopSound: { sound: "reel-stop" },
+      },
+      {
+        // Tension miss: 2 tops on reels 0 and 1, none on reels 2..4.
+        grid: [
+          ["top", "a", "b"],
+          ["top", "a", "b"],
+          ["a", "b", "c"],
+          ["a", "b", "c"],
+          ["a", "b", "c"],
+        ],
+        symbols: ["top", "a", "b", "c"],
+        columns: 5,
+      },
+    );
+    const shadeOf = () =>
+      stage.snapshot().scenes["table"]?.elements["bg"]?.shade ?? 1;
+    let lastLandAt = -1;
+    let tensionEndAt = -1;
+    let tensionEndCount = 0;
+    let shadeAtStopped = -1;
+    running.listen((event, data) => {
+      if (event === "reelLanded" && data["reel"] === 4) {
+        lastLandAt = clock.system.now();
+      } else if (event === "tensionEnded") {
+        tensionEndAt = clock.system.now();
+        tensionEndCount += 1;
+      } else if (event === "stopped") {
+        shadeAtStopped = shadeOf();
+      }
+    });
+
+    call("spin");
+    await advance(600);
+    call("stop");
+    await advance(6000);
+
+    expect(lastLandAt).toBeGreaterThan(0);
+    // Tension ends on the exact landing frame of the last reel (not 320 ms later at reelStopped).
+    expect(tensionEndAt).toBe(lastLandAt);
+    expect(tensionEndCount).toBe(1);
+    // By the time the last reel finishes its 320 ms spring and reaches rest, darkening is completely gone.
+    expect(shadeAtStopped).toBe(1);
+  });
+
+  it("does not start tension when a single reel landing already brings all required special symbols", async () => {
+    const { call, allEvents, advance } = play(
+      {
+        ...weightedDefaults,
+        tensionSymbol: "top",
+        tensionCount: 3,
+        tensionDarken: 0.42,
+      },
+      {
+        cells: area,
+        background: { scene: "table", element: "bg" },
+        spinLoop: { sound: "reel-spin" },
+        stopSound: { sound: "reel-stop" },
+      },
+      {
+        // Reel 0 alone brings all 3 special symbols.
+        grid: [
+          ["top", "top", "top"],
+          ["a", "b", "c"],
+          ["a", "b", "c"],
+        ],
+        symbols: ["top", "a", "b", "c"],
+        columns: 3,
+      },
+    );
+    call("spin");
+    await advance(600);
+    call("stop");
+    await advance(3000);
+    expect(allEvents).not.toContain("tensionStarted");
+    expect(allEvents).not.toContain("tensionEnded");
+  });
 });

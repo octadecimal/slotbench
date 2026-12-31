@@ -235,10 +235,7 @@ function symbolsOn(area: StageElement) {
       };
       const slot = { row: gridRow, center };
       const drawing = part.attachDrawing(slot);
-      const picture = part.attachSymbol(
-        center,
-        gridRow >= 0 ? gridRow : undefined,
-      );
+      const picture = part.attachSymbol(center, gridRow);
       const word = part.attachText({
         size: cell.height / 5,
         color: ink,

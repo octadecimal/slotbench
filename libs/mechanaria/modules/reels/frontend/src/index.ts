@@ -394,6 +394,7 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
               !mine.tensionActive &&
               !mine.tensionFinished &&
               mine.tensionHits >= tensionCount - 1 &&
+              mine.tensionHits < tensionCount &&
               hasRemaining
             ) {
               mine.tensionActive = true;
@@ -420,18 +421,23 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
               }
               announce("tensionStarted", {});
               if (spin !== mine) return;
-            } else if (mine.tensionActive && mine.tensionHits >= tensionCount) {
+            } else if (
+              mine.tensionActive &&
+              (mine.tensionHits >= tensionCount || !hasRemaining)
+            ) {
               mine.tensionActive = false;
               mine.tensionFinished = true;
-              reanchorRemaining(
-                mine,
-                reel,
-                now,
-                (j) =>
-                  now +
-                  Math.max(strip.length / strip.speed, (j - reel) * stagger),
-                false,
-              );
+              if (hasRemaining) {
+                reanchorRemaining(
+                  mine,
+                  reel,
+                  now,
+                  (j) =>
+                    now +
+                    Math.max(strip.length / strip.speed, (j - reel) * stagger),
+                  false,
+                );
+              }
               easeDarkenTo(0);
               announce("tensionEnded", {});
               if (spin !== mine) return;
@@ -463,6 +469,16 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
         easeDarkenTo(0);
         announce("tensionEnded", {});
         if (spin !== mine) return;
+      }
+      if (
+        !mine.tensionActive &&
+        darkenTarget === 0 &&
+        stopDarkenFrames !== undefined &&
+        now - darkenSince >= darkenFadeMs
+      ) {
+        stopDarkenFrames();
+        stopDarkenFrames = undefined;
+        applyDarken(0);
       }
       end();
       settle(mine.stops);

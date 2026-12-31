@@ -1549,4 +1549,65 @@ describe("buildScene", () => {
 
     table.dispose();
   });
+
+  it("hides top-row and bottom-row promoted winners during pull-back and forward roll so each is drawn once", () => {
+    const scene = readScene(wholeGame);
+    const textures = sceneTextures(scene);
+    const symbolId = [...scene.symbols.keys()][0]!;
+    const table = buildScene(
+      scene,
+      textures,
+      () => {},
+      new Texture(),
+      false,
+      "table",
+    );
+    const reelsEl = table.elements.get("reels")!;
+    const reel0 = reelsEl.reel(0);
+    const attached = reel0.container.children.at(-1)!;
+    const cellH = reelsEl.grid.opening.height / Math.max(1, reelsEl.grid.rows);
+    const spritesByRow = new Map<number, Sprite>();
+    for (const row of [-1, 0, 1, 2, 3]) {
+      const idx = attached.children.length;
+      const node = reel0.attachSymbol({ x: 150, y: 150 + row * cellH }, row);
+      node.show(symbolId);
+      spritesByRow.set(row, attached.children[idx] as Sprite);
+    }
+
+    // Promote both top row (0) and bottom row (2) winners while tracking roll.
+    reelsEl.setSymbolWin({
+      sheetOpacity: 0.4,
+      nonWinnerScale: 0.96,
+      winners: [
+        { reel: 0, row: 0, brightness: 1, glowOpacity: 0.8, scale: 1.03 },
+        { reel: 0, row: 2, brightness: 1, glowOpacity: 0.8, scale: 1.03 },
+      ],
+      trackRoll: true,
+    });
+
+    // At rest (whole = 0): rows 0 and 2 are hidden on the reel strip, others stay renderable.
+    expect(spritesByRow.get(-1)!.renderable).toBe(true);
+    expect(spritesByRow.get(0)!.renderable).toBe(false);
+    expect(spritesByRow.get(1)!.renderable).toBe(true);
+    expect(spritesByRow.get(2)!.renderable).toBe(false);
+    expect(spritesByRow.get(3)!.renderable).toBe(true);
+
+    // Pull-back (distance = -0.14 -> whole = -1): row 0 slides into slot -1 and row 2 into slot 1.
+    reel0.roll(0.86 * cellH, { distance: -0.14 });
+    expect(spritesByRow.get(-1)!.renderable).toBe(false);
+    expect(spritesByRow.get(0)!.renderable).toBe(true);
+    expect(spritesByRow.get(1)!.renderable).toBe(false);
+    expect(spritesByRow.get(2)!.renderable).toBe(true);
+    expect(spritesByRow.get(3)!.renderable).toBe(true);
+
+    // Forward roll past 1 cell (distance = 1.1 -> whole = 1): row 0 slides into slot 1 and row 2 into slot 3.
+    reel0.roll(0.1 * cellH, { distance: 1.1 });
+    expect(spritesByRow.get(-1)!.renderable).toBe(true);
+    expect(spritesByRow.get(0)!.renderable).toBe(true);
+    expect(spritesByRow.get(1)!.renderable).toBe(false);
+    expect(spritesByRow.get(2)!.renderable).toBe(true);
+    expect(spritesByRow.get(3)!.renderable).toBe(false);
+
+    table.dispose();
+  });
 });
