@@ -2643,6 +2643,368 @@ describe("real Pixi stage motion behavior", () => {
     }
   });
 
+  it("changes look in one picture (no blend pair) for packed poses, differently packed or different-region looks, and multi-part figures", async () => {
+    const isMesh = (node: Container): node is Mesh => node instanceof Mesh;
+    const meshesOf = (built: BuiltStageScene, elementId: string) => {
+      const container = built.elements.get(elementId)?.container;
+      if (!container) return [];
+      const out: {
+        readonly label: string | undefined;
+        readonly alpha: number;
+        readonly renderable: boolean;
+        readonly u0: number;
+        readonly u1: number;
+      }[] = [];
+      const walk = (node: Container) => {
+        if (isMesh(node)) {
+          const uvs = node.geometry.uvs;
+          out.push({
+            label: node.texture.label,
+            alpha: node.alpha,
+            renderable: node.renderable,
+            u0: uvs[0] ?? 0,
+            u1: uvs[2] ?? 0,
+          });
+        }
+        for (const child of node.children) walk(child);
+      };
+      walk(container);
+      return out;
+    };
+
+    const withCustomHeroRigs = async (
+      buildRigs: (base: {
+        readonly land: Rig;
+        readonly bonus: Rig;
+      }) => readonly Rig[],
+      extraTextures: readonly string[],
+      cheerClips = false,
+    ) => {
+      const {
+        scene: baseScene,
+        textures,
+        motionDoc,
+      } = await buildJumpFixture({
+        portraitHeroBonus: true,
+        cheerPicture: cheerClips,
+      });
+      const land = motionDoc.rigs.find(
+        (r) => r.target.kind === "element" && r.variant.id === "hero-a-land",
+      )!;
+      const bonus = motionDoc.rigs.find(
+        (r) => r.target.kind === "element" && r.variant.id === "hero-a-bonus",
+      )!;
+      const nextRigs = [
+        ...motionDoc.rigs.filter(
+          (r) =>
+            !(
+              r.target.kind === "element" &&
+              r.target.id === "hero-a" &&
+              (r.variant.id === "hero-a-land" ||
+                r.variant.id === "hero-a-bonus")
+            ),
+        ),
+        ...buildRigs({ land, bonus }),
+      ];
+      const nextDoc: MotionDocument = { ...motionDoc, rigs: nextRigs };
+      const nextChecksum = await motionChecksum(nextDoc);
+      const patchedDoc = {
+        ...baseScene.document,
+        animation: {
+          ...baseScene.document.animation!,
+          motion: nextChecksum,
+          pictures: [
+            ...(baseScene.document.animation?.pictures ?? []),
+            ...extraTextures,
+          ],
+        },
+      };
+      const scene = await loadSceneMotion(readScene(patchedDoc), nextDoc);
+      for (const id of extraTextures) {
+        const tex = new Texture();
+        tex.label = id;
+        textures.set(id, tex);
+      }
+      return { scene, textures };
+    };
+
+    // 1. Two poses packed in one texture: cheer stays whole until way-back swaps it,
+    //    and every 16 ms frame draws exactly one whole mesh with its own sub-region UVs.
+    {
+      const atlasSize = { width: 160, height: 120 };
+      const restPacked = {
+        size: atlasSize,
+        region: { x: 0, y: 0, width: 80, height: 120 },
+      };
+      const cheerPacked = {
+        size: atlasSize,
+        region: { x: 80, y: 0, width: 80, height: 120 },
+      };
+      const { scene, textures } = await withCustomHeroRigs(
+        ({ land, bonus }) => [
+          {
+            ...land,
+            parts: land.parts.map((p) => ({
+              ...p,
+              pictureId: "hero-a-land-sheet",
+              packed: restPacked,
+              pictures: {
+                cheer: { pictureId: "hero-a-land-sheet", packed: cheerPacked },
+              },
+            })),
+          },
+          {
+            ...bonus,
+            parts: bonus.parts.map((p) => ({
+              ...p,
+              pictureId: "hero-a-bonus-sheet",
+              packed: restPacked,
+              pictures: {
+                cheer: { pictureId: "hero-a-bonus-sheet", packed: cheerPacked },
+              },
+            })),
+          },
+        ],
+        ["hero-a-land-sheet", "hero-a-bonus-sheet"],
+        true,
+      );
+      const { clock, stage, built, draw, dispose } = openRealStage(
+        scene,
+        textures,
+      );
+      try {
+        await stage.running.call("setLook", { scene: "arena", look: "bonus" });
+        void stage.running.call("playClip", {
+          element: { scene: "arena", element: "hero-a" },
+          clip: "win-cheer",
+        });
+        clock.advance(200);
+        draw();
+
+        const toNormal = stage.running.call("setLook", {
+          scene: "arena",
+          ms: 600,
+        });
+        await stage.running.call("stopClip", {
+          element: { scene: "arena", element: "hero-a" },
+          clip: "win-cheer",
+          quiet: true,
+        });
+        const wayBack = stage.running.call("playClip", {
+          element: { scene: "arena", element: "hero-a" },
+          clip: "way-back",
+        });
+
+        for (let t = 0; t <= 640; t += 16) {
+          if (t > 0) clock.advance(16);
+          draw();
+          const all = meshesOf(built, "hero-a");
+          expect(all, `packed poses t=${t} ms: one mesh only`).toHaveLength(1);
+          expect(all[0]!.alpha, `packed poses t=${t} ms: whole`).toBe(1);
+          expect(all[0]!.renderable, `packed poses t=${t} ms: visible`).toBe(
+            true,
+          );
+          expect(all[0]!.label).toBe("hero-a-land-sheet");
+          if (t < 162) {
+            expect(all[0]!.u0, `t=${t} ms: cheer sub-region`).toBeCloseTo(
+              0.5,
+              4,
+            );
+            expect(all[0]!.u1, `t=${t} ms: cheer sub-region`).toBeCloseTo(1, 4);
+          } else {
+            expect(all[0]!.u0, `t=${t} ms: rest sub-region`).toBeCloseTo(0, 4);
+            expect(all[0]!.u1, `t=${t} ms: rest sub-region`).toBeCloseTo(
+              0.5,
+              4,
+            );
+          }
+        }
+        await Promise.all([toNormal, wayBack]);
+      } finally {
+        dispose();
+      }
+    }
+
+    // 2a. Two looks packed differently in their textures: single whole mesh with its own UVs.
+    {
+      const atlasSize = { width: 160, height: 120 };
+      const { scene, textures } = await withCustomHeroRigs(
+        ({ land, bonus }) => [
+          {
+            ...land,
+            parts: land.parts.map((p) => ({
+              ...p,
+              packed: {
+                size: atlasSize,
+                region: { x: 0, y: 0, width: 80, height: 120 },
+              },
+            })),
+          },
+          {
+            ...bonus,
+            parts: bonus.parts.map((p) => ({
+              ...p,
+              packed: {
+                size: atlasSize,
+                region: { x: 80, y: 0, width: 80, height: 120 },
+              },
+            })),
+          },
+        ],
+        [],
+      );
+      const { clock, stage, built, draw, dispose } = openRealStage(
+        scene,
+        textures,
+      );
+      try {
+        draw();
+        const toBonus = stage.running.call("setLook", {
+          scene: "arena",
+          look: "bonus",
+          ms: 600,
+        });
+        for (const step of [0, 16, 288, 192, 128]) {
+          if (step > 0) clock.advance(step);
+          draw();
+          const all = meshesOf(built, "hero-a");
+          expect(all, `differently packed step=${step}`).toHaveLength(1);
+          expect(all[0]!.label).toBe("hero-a-bonus");
+          expect(all[0]!.alpha).toBe(1);
+          expect(all[0]!.renderable).toBe(true);
+          expect(all[0]!.u0).toBeCloseTo(0.5, 4);
+          expect(all[0]!.u1).toBeCloseTo(1, 4);
+        }
+        await toBonus;
+      } finally {
+        dispose();
+      }
+    }
+
+    // 2b. Unpacked single-part looks with differing part regions: no fade pair (shared geometry would mismatch).
+    {
+      const { scene, textures } = await withCustomHeroRigs(
+        ({ land, bonus }) => [
+          land,
+          {
+            ...bonus,
+            parts: bonus.parts.map((p) => ({
+              ...p,
+              region: { x: 0, y: 0, width: 80, height: 100 },
+            })),
+          },
+        ],
+        [],
+      );
+      const { clock, stage, built, draw, dispose } = openRealStage(
+        scene,
+        textures,
+      );
+      try {
+        draw();
+        const toBonus = stage.running.call("setLook", {
+          scene: "arena",
+          look: "bonus",
+          ms: 600,
+        });
+        for (const step of [0, 304, 320]) {
+          if (step > 0) clock.advance(step);
+          draw();
+          const all = meshesOf(built, "hero-a");
+          expect(all, `different region step=${step}`).toHaveLength(1);
+          expect(all[0]!.label).toBe("hero-a-bonus");
+          expect(all[0]!.alpha).toBe(1);
+          expect(all[0]!.renderable).toBe(true);
+        }
+        await toBonus;
+      } finally {
+        dispose();
+      }
+    }
+
+    // 3. Multi-part figure where one look has an extra part (normal: body + hat, bonus: body only):
+    //    never creates a blend pair or squeezes the whole picture onto the unmatched part.
+    {
+      const { scene, textures } = await withCustomHeroRigs(
+        ({ land, bonus }) => [
+          {
+            ...land,
+            parts: [
+              land.parts[0]!,
+              {
+                id: "hat",
+                pictureId: "hero-a-hat",
+                region: { x: 10, y: 0, width: 60, height: 30 },
+                mesh: {
+                  vertices: [
+                    [10, 0, [["torso", 1]]],
+                    [70, 0, [["torso", 1]]],
+                    [70, 30, [["torso", 1]]],
+                    [10, 30, [["torso", 1]]],
+                  ],
+                  indices: [0, 1, 2, 0, 2, 3],
+                },
+              },
+            ],
+          },
+          bonus,
+        ],
+        ["hero-a-hat"],
+      );
+      const { clock, stage, built, draw, dispose } = openRealStage(
+        scene,
+        textures,
+      );
+      try {
+        draw();
+        expect(meshesOf(built, "hero-a").map((m) => m.label)).toEqual([
+          "hero-a-land",
+          "hero-a-hat",
+        ]);
+
+        // Normal (2 parts) -> Bonus (1 part): only bonus's single part, whole.
+        const toBonus = stage.running.call("setLook", {
+          scene: "arena",
+          look: "bonus",
+          ms: 600,
+        });
+        for (const step of [0, 16, 288, 320]) {
+          if (step > 0) clock.advance(step);
+          draw();
+          const all = meshesOf(built, "hero-a");
+          expect(all, `2-part -> 1-part step=${step}`).toHaveLength(1);
+          expect(all[0]!.label).toBe("hero-a-bonus");
+          expect(all[0]!.alpha).toBe(1);
+          expect(all[0]!.renderable).toBe(true);
+        }
+        await toBonus;
+
+        // Bonus (1 part) -> Normal (2 parts): only normal's 2 parts, whole, zero blend meshes.
+        const toNormal = stage.running.call("setLook", {
+          scene: "arena",
+          ms: 600,
+        });
+        for (const step of [0, 16, 288, 320]) {
+          if (step > 0) clock.advance(step);
+          draw();
+          const all = meshesOf(built, "hero-a");
+          expect(all, `1-part -> 2-part step=${step}`).toHaveLength(2);
+          expect(all.map((m) => m.label)).toEqual([
+            "hero-a-land",
+            "hero-a-hat",
+          ]);
+          for (const m of all) {
+            expect(m.alpha).toBe(1);
+            expect(m.renderable).toBe(true);
+          }
+        }
+        await toNormal;
+      } finally {
+        dispose();
+      }
+    }
+  });
+
   it("plays a named-picture clip on the stage, switches faces across a look change, and includes portrait named pictures in required animation pictures", async () => {
     const { scene, textures, motionDoc } = await buildJumpFixture();
     const withNamed: MotionDocument = {

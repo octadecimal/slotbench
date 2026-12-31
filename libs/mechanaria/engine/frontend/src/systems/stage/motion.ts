@@ -228,6 +228,15 @@ function copyMeshTransform(dst: Mesh, src: Mesh): void {
   dst.pivot.copyFrom(src.pivot);
 }
 
+const hasPackedPicture = (part: Rig["parts"][number]) =>
+  part.packed !== undefined ||
+  Object.values(part.pictures ?? {}).some((alt) => alt.packed !== undefined);
+
+const sameRegion = (
+  a: Rig["parts"][number]["region"],
+  b: Rig["parts"][number]["region"],
+) => a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+
 interface RigLookTransition {
   readonly baseLook: string | undefined;
   readonly topLook: string | undefined;
@@ -915,6 +924,9 @@ export function createStageMotion(
     );
     const baseIsTop = entry.built.lookId === tr.topLook;
     for (const binding of entry.boundRigs.values()) {
+      if (binding.rig.parts.length !== 1) continue;
+      const part = binding.rig.parts[0]!;
+      if (hasPackedPicture(part)) continue;
       const baseVar = baseShown.get(`element:${binding.elementId}`);
       const topVar = topShown.get(`element:${binding.elementId}`);
       if (!baseVar || !topVar || baseVar === topVar) continue;
@@ -926,6 +938,32 @@ export function createStageMotion(
           rig.target.id === binding.elementId &&
           rig.variant.id === otherVar,
       );
+      if (otherRig) {
+        if (otherRig.parts.length !== 1) continue;
+        const otherPart = otherRig.parts[0]!;
+        if (
+          hasPackedPicture(otherPart) ||
+          !sameRegion(part.region, otherPart.region)
+        ) {
+          continue;
+        }
+      } else {
+        const out = binding.rig.variant.crop.output;
+        if (
+          !sameRegion(part.region, {
+            x: 0,
+            y: 0,
+            width: out.width,
+            height: out.height,
+          })
+        ) {
+          continue;
+        }
+      }
+      const otherPicId = otherRig?.parts[0]?.pictureId ?? otherVar;
+      const otherTex = textures.get(otherPicId);
+      if (!otherTex || otherTex === Texture.EMPTY) continue;
+      const restTexture = textures.get(part.pictureId);
       const otherTint = artworkTintFor(
         entry.scene,
         binding.elementId,
@@ -936,26 +974,19 @@ export function createStageMotion(
       for (const [index, layer] of binding.layers.entries()) {
         if (layer.kind !== "artwork") continue;
         const band = binding.bands[index];
-        if (!band) continue;
-        const artMeshes = band.children.filter(
+        const baseMesh = band?.children.find(
           (child): child is Mesh => child instanceof Mesh,
         );
-        for (const [partIndex, baseMesh] of artMeshes.entries()) {
-          const part = binding.rig.parts[partIndex];
-          const restTexture = part ? textures.get(part.pictureId) : undefined;
-          const otherPicId = otherRig?.parts[partIndex]?.pictureId ?? otherVar;
-          const otherTex = textures.get(otherPicId);
-          if (!otherTex || otherTex === Texture.EMPTY) continue;
-          const siblingMesh = new Mesh({
-            geometry: baseMesh.geometry,
-            texture: otherTex,
-          });
-          siblingMesh.tint = otherTint;
-          copyMeshTransform(siblingMesh, baseMesh);
-          const baseIdx = band.getChildIndex(baseMesh);
-          band.addChildAt(siblingMesh, baseIsTop ? baseIdx : baseIdx + 1);
-          tr.pairs.push({ baseMesh, siblingMesh, baseIsTop, restTexture });
-        }
+        if (!band || !baseMesh) continue;
+        const siblingMesh = new Mesh({
+          geometry: baseMesh.geometry,
+          texture: otherTex,
+        });
+        siblingMesh.tint = otherTint;
+        copyMeshTransform(siblingMesh, baseMesh);
+        const baseIdx = band.getChildIndex(baseMesh);
+        band.addChildAt(siblingMesh, baseIsTop ? baseIdx : baseIdx + 1);
+        tr.pairs.push({ baseMesh, siblingMesh, baseIsTop, restTexture });
       }
     }
     syncLookTransition(entry);
