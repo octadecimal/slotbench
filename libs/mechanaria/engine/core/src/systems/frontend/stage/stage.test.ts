@@ -919,3 +919,109 @@ it("resolves a moving target after other motions of the same frame and handles m
   expect(Number.isFinite(a.pose.x)).toBe(true);
   expect(Number.isFinite(b.pose.x)).toBe(true);
 });
+
+it("keeps plain move timing and immediate event order identical to main", async () => {
+  const clock = createStandInClock();
+  const standIn = createStandInStage(clock.system, {
+    table: {
+      size: { x: 0, y: 0, width: 1000, height: 600 },
+      elements: {
+        a: { x: 0, y: 0, width: 20, height: 20 },
+        b: { x: 100, y: 0, width: 20, height: 20 },
+      },
+    },
+  });
+  const aRef = { scene: "table", element: "a" };
+  const bRef = { scene: "table", element: "b" };
+  const a = standIn.system.element(aRef);
+  const b = standIn.system.element(bRef);
+
+  // Two 160 ms moves started 8 ms apart: at 168 ms, the second one has finished at 80.
+  const first = standIn.running.call("move", {
+    element: aRef,
+    x: 160,
+    y: 0,
+    ms: 160,
+  });
+  clock.advance(8);
+  const second = standIn.running.call("move", {
+    element: bRef,
+    x: 80,
+    y: 0,
+    ms: 160,
+  });
+  clock.advance(160);
+  expect(a.pose.x).toBe(160);
+  expect(b.pose.x).toBe(80);
+  await Promise.all([first, second]);
+
+  // Immediate fade, move, hide announce in main's order: elementHidden, faded, moved.
+  const events: string[] = [];
+  const leave = standIn.running.listen((event) => events.push(event));
+  await Promise.all([
+    standIn.running.call("fade", { element: aRef, to: 0.5 }),
+    standIn.running.call("move", { element: aRef, x: 10, y: 0 }),
+    standIn.running.call("hide", { element: aRef }),
+  ]);
+  leave();
+  expect(events).toEqual(["elementHidden", "faded", "moved"]);
+});
+
+it("keeps an arrived moveTo object where it arrived when its target keeps moving and another way targets it", async () => {
+  const clock = createStandInClock();
+  const standIn = createStandInStage(clock.system, {
+    table: {
+      size: { x: 0, y: 0, width: 1000, height: 600 },
+      elements: {
+        a: { x: 0, y: 0, width: 20, height: 20 },
+        b: { x: 100, y: 0, width: 20, height: 20 },
+        c: { x: 0, y: 100, width: 20, height: 20 },
+      },
+    },
+  });
+  const aRef = { scene: "table", element: "a" };
+  const bRef = { scene: "table", element: "b" };
+  const cRef = { scene: "table", element: "c" };
+  const a = standIn.system.element(aRef);
+  const b = standIn.system.element(bRef);
+  const c = standIn.system.element(cRef);
+
+  // A travels to B in 160 ms while B moves by +320 over 320 ms.
+  const aToB = standIn.running.call("moveTo", {
+    element: aRef,
+    target: { element: "b" },
+    ms: 160,
+  });
+  const moveB = standIn.running.call("move", {
+    element: bRef,
+    x: 320,
+    y: 0,
+    ms: 320,
+  });
+
+  clock.advance(160);
+  await aToB;
+  // At 160 ms, B is at +160 (scene x = 270), so A arrived at pose.x = 260.
+  expect(b.pose.x).toBeCloseTo(160);
+  expect(a.pose.x).toBeCloseTo(260);
+
+  // Finish B's move (+320, scene x = 430). A must stay where it arrived (260).
+  clock.advance(160);
+  await moveB;
+  expect(b.pose.x).toBeCloseTo(320);
+  expect(a.pose.x).toBeCloseTo(260);
+
+  // Now C travels toward A. A must NOT jump by 160 px to B's later position!
+  const cToA = standIn.running.call("moveTo", {
+    element: cRef,
+    target: { element: "a" },
+    ms: 160,
+  });
+  clock.advance(16);
+  expect(a.pose.x).toBeCloseTo(260);
+  clock.advance(144);
+  await cToA;
+  expect(a.pose.x).toBeCloseTo(260);
+  expect(c.pose.x).toBeCloseTo(260);
+  expect(c.pose.y).toBeCloseTo(-100);
+});

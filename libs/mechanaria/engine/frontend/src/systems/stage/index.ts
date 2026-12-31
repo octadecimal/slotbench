@@ -517,8 +517,6 @@ async function openStage(
     canvas.clientWidth > 0 && canvas.clientHeight > canvas.clientWidth;
   let symbolHost: SymbolClipHost | undefined;
   const host = () => symbolHost;
-  let notifyMove: (() => void) | undefined;
-  const onElementMoved = () => notifyMove?.();
   const built = new Map(
     Object.entries(scenes).map(([id, scene]) => {
       const maskId = scene.reelClip?.imageId;
@@ -538,7 +536,6 @@ async function openStage(
             gpuHooks,
             emptyImages,
             prepareSymbolGlows,
-            onElementMoved,
           ),
         },
       ] as const;
@@ -707,12 +704,6 @@ async function openStage(
     onStage,
     reducedMotion,
     findReels: (id) => built.get(id)?.built.reelsElement,
-    onPartMoved(listener) {
-      notifyMove = listener;
-      return () => {
-        if (notifyMove === listener) notifyMove = undefined;
-      };
-    },
     ...(initialLooks && { initialLooks }),
     ...(stageMotion && {
       createClips: stageMotion.createClips(idle),

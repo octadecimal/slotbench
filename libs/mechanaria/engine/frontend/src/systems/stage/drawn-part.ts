@@ -836,7 +836,6 @@ export class DrawnElement extends DrawnPart implements StageElement {
     ((state: SymbolWinState | undefined) => void) | undefined;
   readonly #prepareSymbolGlows: (() => void) | undefined;
   readonly #onLookChanged: (() => void) | undefined;
-  readonly #onMoved: (() => void) | undefined;
   #localMatrix: SceneMatrix = identity;
   #parentElement: DrawnElement | undefined;
 
@@ -859,7 +858,6 @@ export class DrawnElement extends DrawnPart implements StageElement {
       readonly prepareSymbolGlows?: () => void;
       readonly onLookChanged: () => void;
     },
-    onMoved?: () => void,
   ) {
     super(
       container,
@@ -884,11 +882,6 @@ export class DrawnElement extends DrawnPart implements StageElement {
     this.#setSymbolWin = symbolWinHooks?.setSymbolWin;
     this.#prepareSymbolGlows = symbolWinHooks?.prepareSymbolGlows;
     this.#onLookChanged = symbolWinHooks?.onLookChanged;
-    this.#onMoved = onMoved;
-  }
-  override move(x: number, y: number) {
-    super.move(x, y);
-    this.#onMoved?.();
   }
   reel(column: number) {
     return reelOf(this.#id, this.#reels, column);
