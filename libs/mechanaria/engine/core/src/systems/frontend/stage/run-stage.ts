@@ -115,10 +115,25 @@ export interface StageRun extends RunningSystem<Stage> {
   readonly dispose?: () => void;
 }
 
+interface Point {
+  readonly x: number;
+  readonly y: number;
+}
+
+type MoveOrigin =
+  | { readonly kind: "rest" }
+  | {
+      readonly kind: "target";
+      readonly sceneId: string;
+      readonly target: MoveToTarget;
+    }
+  | ({ readonly kind: "pose" } & Point);
+
 interface Motion {
   /** Stops it where it is, and never says that it finished. */
   readonly cancel: () => void;
   readonly end: () => void;
+  readonly velocity?: () => Point;
 }
 
 /** Gives a stage its triggers. */
@@ -248,7 +263,7 @@ export function runStage(parts: StageParts): StageRun {
     layoutUnsubscribes.set(part, part.onLayout(syncAllMoveTos));
   };
 
-  const applyMoveToImmediate = (data: Data): Data => {
+  const parseMoveToCall = (data: Data) => {
     const reference = mustPass(
       "The element",
       check(referenceTargetSchema, data["element"]),
@@ -263,17 +278,31 @@ export function runStage(parts: StageParts): StageRun {
       reference.element,
       data["target"],
     );
+    return { reference, part, target };
+  };
+
+  const moveToNow = (
+    part: RestingElement,
+    sceneId: string,
+    target: MoveToTarget,
+  ) => {
     motions.move.get(part)?.end();
     arrivedMoveTo.delete(part);
     watchLayout(part);
-    const pose = poseForCenterOf(
-      part,
-      targetSceneCenter(reference.scene, target),
-    );
+    const pose = poseForCenterOf(part, targetSceneCenter(sceneId, target));
     part.move(pose.x, pose.y);
-    arrivedMoveTo.set(part, { sceneId: reference.scene, target });
-    return { element: data["element"] as Data };
+    arrivedMoveTo.set(part, { sceneId, target });
   };
+
+  const originSceneCenter = (
+    part: RestingElement,
+    origin: MoveOrigin,
+  ): Point =>
+    origin.kind === "rest"
+      ? sceneCenterOf(part, { x: 0, y: 0 })
+      : origin.kind === "target"
+        ? targetSceneCenter(origin.sceneId, origin.target)
+        : sceneCenterOf(part, origin);
 
   /** The element of a trigger, and what its event carries. */
   const change = (kind: keyof typeof changed, { element }: Data) => {
@@ -370,22 +399,37 @@ export function runStage(parts: StageParts): StageRun {
     part: StagePart,
     ms: number,
     step: (share: number) => void,
+    velocity?: () => Point,
   ) => {
     motions[kind].get(part)?.end();
-    if (!(ms > 0)) return step(1);
-    return new Promise<void>((resolve) => {
+    if (!(ms > 0)) {
+      step(1);
+      return true;
+    }
+    return new Promise<boolean>((resolve) => {
       const start = clock.now();
-      const cancel = clock.eachFrame((now) => {
-        const share = Math.min(1, (now - start) / ms);
+      let settled = false;
+      const cancelFrame = clock.eachFrame((now) => {
+        const share = Math.min(1, Math.max(0, (now - start) / ms));
         step(share);
-        if (share === 1) end();
+        if (share === 1) finish(true);
       });
-      const end = () => {
-        cancel();
-        motions[kind].delete(part);
-        resolve();
+      const cancel = () => {
+        cancelFrame();
+        if (motions[kind].get(part) === motion) motions[kind].delete(part);
       };
-      motions[kind].set(part, { cancel, end });
+      const finish = (completed: boolean) => {
+        if (settled) return;
+        settled = true;
+        cancel();
+        resolve(completed);
+      };
+      const motion: Motion = {
+        cancel,
+        end: () => finish(false),
+        ...(velocity && { velocity }),
+      };
+      motions[kind].set(part, motion);
     });
   };
 
@@ -504,70 +548,97 @@ export function runStage(parts: StageParts): StageRun {
           const [part, element] = change("move", data);
           arrivedMoveTo.delete(part);
           const { x, y } = part.pose;
-          await animate("move", part, data["ms"] as number, (share) =>
-            part.move(
-              x + ((data["x"] as number) - x) * share,
-              y + ((data["y"] as number) - y) * share,
-            ),
+          const toX = data["x"] as number;
+          const toY = data["y"] as number;
+          const ms = data["ms"] as number;
+          await animate(
+            "move",
+            part,
+            ms,
+            (share) => part.move(x + (toX - x) * share, y + (toY - y) * share),
+            ms > 0
+              ? () => {
+                  const s = sceneCenterOf(part, { x, y });
+                  const e = sceneCenterOf(part, { x: toX, y: toY });
+                  return { x: (e.x - s.x) / ms, y: (e.y - s.y) / ms };
+                }
+              : undefined,
           );
           return element;
         },
         async moveTo(data) {
-          const reference = mustPass(
-            "The element",
-            check(referenceTargetSchema, data["element"]),
-          );
-          if (!("element" in reference)) {
-            throw new Error("moveTo requires a scene element.");
-          }
-          const part = find(reference);
-          changed.move.add(part);
-          const target = resolveMoveToTarget(
-            reference.scene,
-            reference.element,
-            data["target"],
-          );
+          const { reference, part, target } = parseMoveToCall(data);
           const arc = (data["arc"] as number | undefined) ?? 0;
           const requestedMs = (data["ms"] as number | undefined) ?? 0;
           const ms = reducedMotion() ? 0 : requestedMs;
-          motions.move.get(part)?.end();
-          arrivedMoveTo.delete(part);
-          watchLayout(part);
+          const prevMotion = motions.move.get(part);
+          const prevArrived = arrivedMoveTo.get(part);
+          const v0 = prevMotion?.velocity?.() ?? { x: 0, y: 0 };
+          const origin: MoveOrigin = prevMotion
+            ? { kind: "pose", x: part.pose.x, y: part.pose.y }
+            : prevArrived
+              ? {
+                  kind: "target",
+                  sceneId: prevArrived.sceneId,
+                  target: prevArrived.target,
+                }
+              : part.pose.x === 0 && part.pose.y === 0
+                ? { kind: "rest" }
+                : { kind: "pose", x: part.pose.x, y: part.pose.y };
           if (!(ms > 0)) {
-            const pose = poseForCenterOf(
-              part,
-              targetSceneCenter(reference.scene, target),
-            );
-            part.move(pose.x, pose.y);
-            arrivedMoveTo.set(part, { sceneId: reference.scene, target });
+            moveToNow(part, reference.scene, target);
             return { element: data["element"] as Data };
           }
-          const startPose = { x: part.pose.x, y: part.pose.y };
+          prevMotion?.end();
+          arrivedMoveTo.delete(part);
+          watchLayout(part);
           let lastShare = 0;
+          let lastStart = originSceneCenter(part, origin);
+          let lastEnd = targetSceneCenter(reference.scene, target);
           const stepAt = (share: number) => {
             lastShare = share;
             const e = smoothstep(share);
-            const startScene = sceneCenterOf(part, startPose);
-            const endScene = targetSceneCenter(reference.scene, target);
+            const h10 = share * (1 - share) * (1 - share);
+            lastStart = originSceneCenter(part, origin);
+            lastEnd = targetSceneCenter(reference.scene, target);
             const dist = Math.hypot(
-              endScene.x - startScene.x,
-              endScene.y - startScene.y,
+              lastEnd.x - lastStart.x,
+              lastEnd.y - lastStart.y,
             );
-            const x = startScene.x + (endScene.x - startScene.x) * e;
+            const x =
+              lastStart.x + (lastEnd.x - lastStart.x) * e + v0.x * ms * h10;
             const y =
-              startScene.y +
-              (endScene.y - startScene.y) * e -
+              lastStart.y +
+              (lastEnd.y - lastStart.y) * e +
+              v0.y * ms * h10 -
               arc * dist * 4 * e * (1 - e);
             const pose = poseForCenterOf(part, { x, y });
             part.move(pose.x, pose.y);
           };
-          activeMoveTo.set(part, () => stepAt(lastShare));
+          const velocity = (): Point => {
+            const u = lastShare;
+            const deDt = (6 * u * (1 - u)) / ms;
+            const dh10Factor = (1 - u) * (1 - 3 * u);
+            const dx = lastEnd.x - lastStart.x;
+            const dy = lastEnd.y - lastStart.y;
+            const e = smoothstep(u);
+            const dist = Math.hypot(dx, dy);
+            const arcDyDt = -arc * dist * 4 * (1 - 2 * e) * deDt;
+            return {
+              x: dx * deDt + v0.x * dh10Factor,
+              y: dy * deDt + v0.y * dh10Factor + arcDyDt,
+            };
+          };
+          const update = () => stepAt(lastShare);
+          activeMoveTo.set(part, update);
+          let completed: boolean;
           try {
-            await animate("move", part, ms, stepAt);
+            completed =
+              (await animate("move", part, ms, stepAt, velocity)) === true;
           } finally {
-            activeMoveTo.delete(part);
+            if (activeMoveTo.get(part) === update) activeMoveTo.delete(part);
           }
-          if (lastShare === 1) {
+          if (completed) {
             arrivedMoveTo.set(part, { sceneId: reference.scene, target });
           }
           return { element: data["element"] as Data };
@@ -762,9 +833,9 @@ export function runStage(parts: StageParts): StageRun {
               data["look"] as string | undefined,
             );
           } else if (trigger === "moveTo") {
-            applyMoveToImmediate(data);
-            const ref = check(referenceTargetSchema, data["element"]);
-            if (ref.ok) replayedMove.add(find(ref.value));
+            const { reference, part, target } = parseMoveToCall(data);
+            moveToNow(part, reference.scene, target);
+            replayedMove.add(part);
           } else if (trigger === "move") {
             const [part] = change("move", data);
             motions.move.get(part)?.end();

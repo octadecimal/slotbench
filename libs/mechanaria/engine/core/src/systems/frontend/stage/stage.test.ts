@@ -688,9 +688,9 @@ it("chains move and moveTo without jumping, works while hidden, and arrives at o
   expect(pose().x).toBeCloseTo(-47.5);
   expect(pose().y).toBeCloseTo(-117.5);
   clock.advance(48);
-  // Halfway between (-47.5, -117.5) and (110, -107.5) is (31.25, -112.5).
-  expect(pose().x).toBeCloseTo(31.25);
-  expect(pose().y).toBeCloseTo(-112.5);
+  // Halfway along second moveTo, carrying first's velocity at 48 ms: v0 = (-175 * 1.5 / 96, -195 * 1.5 / 96), h10(0.5) = 0.125.
+  expect(pose().x).toBeCloseTo(31.25 - 175 * 1.5 * 0.125);
+  expect(pose().y).toBeCloseTo(-112.5 - 195 * 1.5 * 0.125);
   clock.advance(48);
   await second;
   expect(pose().x).toBeCloseTo(110);
@@ -722,4 +722,124 @@ it("chains move and moveTo without jumping, works while hidden, and arrives at o
   expect(pose().x).toBeCloseTo(-90);
   expect(pose().y).toBeCloseTo(-182.5);
   expect(system.element(note).pose).toMatchObject({ x: 0, y: 0 });
+});
+
+it("keeps a cell start target across a turn while travelling to another element (A1)", async () => {
+  const clock = createStandInClock();
+  const standIn = createStandInStage(clock.system, {
+    table: {
+      size: { x: 0, y: 0, width: 1000, height: 600 },
+      elements: {
+        gem: { x: 400, y: 500, width: 40, height: 40 },
+        cells: { x: 100, y: 100, width: 300, height: 150 },
+        drum: { x: 800, y: 100, width: 80, height: 80 },
+      },
+      reels: {
+        element: "cells",
+        opening: { x: 100, y: 100, width: 300, height: 150 },
+        columns: 3,
+        rows: 2,
+      },
+      portrait: {
+        size: { x: 0, y: 0, width: 600, height: 1000 },
+        elements: {
+          gem: { x: 500, y: 800, width: 40, height: 40 },
+          cells: { x: 60, y: 400, width: 300, height: 150 },
+          drum: { x: 200, y: 60, width: 80, height: 80 },
+        },
+      },
+    },
+  });
+  const gemRef = { scene: "table", element: "gem" };
+  const gem = standIn.system.element(gemRef);
+  // Put gem at cell (0, 0) at once.
+  await standIn.running.call("moveTo", {
+    element: gemRef,
+    target: { column: 0, row: 0 },
+  });
+  // Travel from cell (0, 0) to drum over 96 ms.
+  const travel = standIn.running.call("moveTo", {
+    element: gemRef,
+    target: { element: "drum" },
+    ms: 96,
+  });
+  // Halfway in landscape: cell (0,0) center (150, 137.5) -> drum center (840, 140) => mid (495, 138.75).
+  clock.advance(48);
+  expect(-gem.scene.x + gem.pose.x).toBeCloseTo(495);
+  expect(-gem.scene.y + gem.pose.y).toBeCloseTo(138.75);
+
+  // Turn to portrait: cell (0,0) center (110, 437.5) -> drum center (240, 100) => mid (175, 268.75).
+  standIn.turn(true);
+  expect(-gem.scene.x + gem.pose.x).toBeCloseTo(175);
+  expect(-gem.scene.y + gem.pose.y).toBeCloseTo(268.75);
+
+  clock.advance(48);
+  await travel;
+  expect(-gem.scene.x + gem.pose.x).toBeCloseTo(240);
+  expect(-gem.scene.y + gem.pose.y).toBeCloseTo(100);
+});
+
+it("keeps speed when a moveTo replaces another and keeps the successor live across a turn (A2)", async () => {
+  const clock = createStandInClock();
+  const standIn = createStandInStage(clock.system, {
+    table: {
+      size: { x: 0, y: 0, width: 1000, height: 600 },
+      elements: {
+        gem: { x: 0, y: 0, width: 20, height: 20 },
+        a: { x: 300, y: 0, width: 20, height: 20 },
+        b: { x: 300, y: 300, width: 20, height: 20 },
+      },
+      portrait: {
+        size: { x: 0, y: 0, width: 600, height: 1000 },
+        elements: {
+          gem: { x: 0, y: 0, width: 20, height: 20 },
+          a: { x: 300, y: 0, width: 20, height: 20 },
+          b: { x: 100, y: 700, width: 20, height: 20 },
+        },
+      },
+    },
+  });
+  const gemRef = { scene: "table", element: "gem" };
+  const gem = standIn.system.element(gemRef);
+
+  // Move from (10, 10) to a (310, 10) over 160 ms. At 80 ms (u = 0.5), speed is 1.5 * 300 / 160 = 2.8125 px/ms.
+  const first = standIn.running.call("moveTo", {
+    element: gemRef,
+    target: { element: "a" },
+    ms: 160,
+  });
+  clock.advance(80);
+  expect(gem.pose.x).toBeCloseTo(150);
+  expect(gem.pose.y).toBeCloseTo(0);
+
+  // Replace with moveTo b (310, 310) over 160 ms.
+  let firstResolved = 0;
+  void first.then(() => {
+    firstResolved += 1;
+  });
+  const second = standIn.running.call("moveTo", {
+    element: gemRef,
+    target: { element: "b" },
+    ms: 160,
+  });
+  await first;
+  expect(firstResolved).toBe(1);
+
+  // One frame (16 ms, u = 0.1): x must carry initial speed v0 = 2.8125 px/ms:
+  // 150 + 150 * smoothstep(0.1) + 2.8125 * 160 * 0.1 * 0.9^2 = 150 + 4.2 + 36.45 = 190.65.
+  clock.advance(16);
+  expect(gem.pose.x).toBeCloseTo(190.65, 2);
+
+  // After awaiting first, first's finally must NOT have deleted second from activeMoveTo:
+  // turning to portrait must immediately update gem toward portrait b (110, 710).
+  standIn.turn(true);
+  const u = 0.1;
+  const e = u * u * (3 - 2 * u);
+  const expectedPortraitY = 0 + 700 * e;
+  expect(gem.pose.y).toBeCloseTo(expectedPortraitY, 2);
+
+  clock.advance(144);
+  await second;
+  expect(gem.pose.x).toBeCloseTo(100);
+  expect(gem.pose.y).toBeCloseTo(700);
 });
