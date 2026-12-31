@@ -311,4 +311,46 @@ describe("comparing the model", () => {
     expect(allShown(rows("1"))).toBe(true);
     expect(allShown(rows(null))).toBe(false);
   });
+
+  it("describes a grid-transformed event with its name, mark, and detail", async () => {
+    const transformed: PlayedRound = {
+      ...made,
+      answer: {
+        ...made.answer,
+        round: {
+          ...made.answer.round,
+          events: [
+            {
+              modePath: ["base"],
+              delta: "0",
+              runningTotal: "0",
+              payload: {
+                kind: "grid-transformed",
+                ...{
+                  action: "cascade",
+                  operation: "cascade",
+                  before: [["a", "b"]],
+                  after: [["b", "c"]],
+                  positions: [
+                    [0, 0],
+                    [0, 1],
+                  ],
+                  held: [],
+                  drawSequences: [0],
+                  collected: "0",
+                },
+              },
+            },
+          ],
+        },
+      },
+    };
+    const read = readRound(transformed, await graph(false));
+    expect(read.events[0]).toMatchObject({
+      kind: "grid-transformed",
+      name: "grid transformed",
+      short: "fall",
+      detail: "2 cells change by cascade",
+    });
+  });
 });

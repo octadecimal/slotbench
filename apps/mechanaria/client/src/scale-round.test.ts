@@ -3,7 +3,7 @@ import {
   type RecordedRound,
 } from "mechanaria-engine-core/wire";
 import { describe, expect, it } from "vitest";
-import { scaleRound } from "./scale-round.ts";
+import { makeLossFrom, scaleRound } from "./scale-round.ts";
 
 const candidate = (id: string, amount: string) => ({
   id,
@@ -462,5 +462,139 @@ describe("scaleRound", () => {
     expect(() => scaleRound(capped, 3_000_000n, 100n)).toThrow(
       /Cannot scale a round where a cap left a win partly or wholly unpaid/,
     );
+  });
+
+  it("turns a cascade win into a loss with no falls", () => {
+    const cascadeWin: RecordedRound = {
+      ...baseRound("1000000", []),
+      evaluatorVersion: 8,
+      dimensions: { reels: 3, rows: 2 },
+      events: [
+        {
+          sequence: 0,
+          modePath: ["base"],
+          delta: "0",
+          runningTotal: "0",
+          payload: { kind: "round-started", dimensions: { reels: 3, rows: 2 } },
+        },
+        {
+          sequence: 1,
+          modePath: ["base"],
+          delta: "0",
+          runningTotal: "0",
+          payload: {
+            kind: "grid-revealed",
+            stops: [0, 0, 0],
+            columns: [
+              ["b", "a"],
+              ["c", "a"],
+              ["d", "a"],
+            ],
+          },
+        },
+        {
+          sequence: 2,
+          modePath: ["base"],
+          delta: "0",
+          runningTotal: "0",
+          payload: {
+            kind: "win-rules-evaluated",
+            candidates: [
+              {
+                ...candidate("w0", "1000000"),
+                positions: [
+                  [0, 1],
+                  [1, 1],
+                  [2, 1],
+                ],
+              },
+            ],
+          },
+        },
+        {
+          sequence: 3,
+          modePath: ["base"],
+          delta: "1000000",
+          runningTotal: "1000000",
+          payload: { kind: "award-applied", id: "w0", requested: "1000000" },
+        },
+        {
+          sequence: 4,
+          modePath: ["base"],
+          delta: "0",
+          runningTotal: "1000000",
+          payload: { kind: "drawn", id: "r0", bound: 2, value: 0, rejected: 0 },
+        },
+        {
+          sequence: 5,
+          modePath: ["base"],
+          delta: "0",
+          runningTotal: "1000000",
+          payload: { kind: "drawn", id: "r1", bound: 2, value: 0, rejected: 0 },
+        },
+        {
+          sequence: 6,
+          modePath: ["base"],
+          delta: "0",
+          runningTotal: "1000000",
+          payload: { kind: "drawn", id: "r2", bound: 2, value: 0, rejected: 0 },
+        },
+        {
+          sequence: 7,
+          modePath: ["base"],
+          delta: "0",
+          runningTotal: "1000000",
+          payload: {
+            kind: "grid-transformed",
+            action: "cascade",
+            operation: "cascade",
+            before: [
+              ["b", "a"],
+              ["c", "a"],
+              ["d", "a"],
+            ],
+            after: [
+              ["a", "b"],
+              ["b", "c"],
+              ["c", "d"],
+            ],
+            positions: [
+              [0, 0],
+              [0, 1],
+              [1, 0],
+              [1, 1],
+              [2, 0],
+              [2, 1],
+            ],
+            held: [],
+            drawSequences: [4, 5, 6],
+            collected: "0",
+          },
+        },
+        {
+          sequence: 8,
+          modePath: ["base"],
+          delta: "0",
+          runningTotal: "1000000",
+          payload: { kind: "win-rules-evaluated", candidates: [] },
+        },
+        {
+          sequence: 9,
+          modePath: ["base"],
+          delta: "0",
+          runningTotal: "1000000",
+          payload: { kind: "round-completed", reason: "finished" },
+        },
+      ],
+    };
+
+    const loss = makeLossFrom(cascadeWin);
+    expect(loss.total).toBe("0");
+    expect(loss.events.map((e) => e.payload.kind)).toEqual([
+      "round-started",
+      "grid-revealed",
+      "win-rules-evaluated",
+      "round-completed",
+    ]);
   });
 });

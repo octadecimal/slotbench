@@ -67,10 +67,11 @@ const elementAt = (snapshot: StageSnapshot, key: string) => {
 const near = (a: number, b: number) => Math.abs(a - b) <= 1e-3;
 
 function acceptedWins(round: RecordedRound) {
-  const ev = round.events.find((e) => e.payload.kind === "win-rules-evaluated");
-  return ev && ev.payload.kind === "win-rules-evaluated"
-    ? ev.payload.candidates.filter((c) => c.disposition === "accepted")
-    : [];
+  return round.events.flatMap((e) =>
+    e.payload.kind === "win-rules-evaluated"
+      ? e.payload.candidates.filter((c) => c.disposition === "accepted")
+      : [],
+  );
 }
 
 function sameValue(a: unknown, b: unknown): boolean {

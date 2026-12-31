@@ -89,6 +89,7 @@ const words: Readonly<Record<string, EventWords>> = {
   drawn: { name: "stop drawn", short: "draw" },
   "grid-revealed": { name: "grid revealed", short: "grid" },
   "win-rules-evaluated": { name: "wins evaluated", short: "wins" },
+  "grid-transformed": { name: "grid transformed", short: "fall" },
   "award-applied": { name: "award applied", short: "award" },
   "round-completed": { name: "round completed", short: "end" },
 };
@@ -231,6 +232,10 @@ function detailOf(
         )
         .join(", ");
     }
+    case "grid-transformed":
+      return event.positions.length
+        ? `${event.positions.length} cells change by ${event.operation}`
+        : `The grid transforms by ${event.operation}`;
     case "award-applied":
       return `+${money(delta)}, ${money(runningTotal)} in this round`;
     case "round-completed": {
