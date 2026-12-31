@@ -342,18 +342,21 @@ export function createStandaloneResponder({
       if (persist) saveTabState(state);
       return voided;
     }
-    const winStr = toMinorUnits(round.total, bet, round.wager);
+    const winStr =
+      typeof round.total === "string" &&
+      /^[0-9]+$/.test(round.total) &&
+      typeof round.wager === "string" &&
+      /^[1-9][0-9]*$/.test(round.wager)
+        ? toMinorUnits(round.total, bet, round.wager)
+        : undefined;
     if (winStr === undefined) {
-      const voided: RoundAnswer = {
-        outcome: "voided",
+      return {
+        outcome: "settled",
         requestId,
         bet,
         balance: state.balance,
+        round,
       };
-      state.lastRound = voided;
-      recordAnswer(state, voided);
-      if (persist) saveTabState(state);
-      return voided;
     }
     const nextBalance = String(balanceBefore - betAmount + BigInt(winStr));
     const settled: RoundAnswer = {

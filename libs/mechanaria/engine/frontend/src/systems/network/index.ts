@@ -98,6 +98,29 @@ class PermanentInvalidAnswer {
   }
 }
 
+function matchesSpinRequest(
+  json: unknown,
+  message: object | undefined,
+): boolean {
+  if (
+    !message ||
+    !("requestId" in message) ||
+    !("bet" in message) ||
+    json === null ||
+    typeof json !== "object"
+  ) {
+    return false;
+  }
+  const asked = message as {
+    readonly requestId: unknown;
+    readonly bet: unknown;
+  };
+  return (
+    Reflect.get(json, "requestId") === asked.requestId &&
+    Reflect.get(json, "bet") === asked.bet
+  );
+}
+
 const differentGame = () =>
   new GameConnectionError(
     "The page and server have different games. Open the same game's folder on both.",
@@ -229,7 +252,16 @@ export function createNetwork({
       `The answer from ${path} is not valid, at ${places}.`,
     );
     report(failure);
-    if (checked.problems.some((problem) => typeof problem.rule === "number")) {
+    const isSpin = message !== undefined && "requestId" in message;
+    const permanent = isSpin
+      ? matchesSpinRequest(json, message)
+      : !checked.problems.some((problem) => problem.at === "sessionId") &&
+        checked.problems.some(
+          (problem) =>
+            typeof problem.rule === "number" ||
+            problem.at.startsWith("lastRound/"),
+        );
+    if (permanent) {
       return new PermanentInvalidAnswer(failure);
     }
     return "lost";

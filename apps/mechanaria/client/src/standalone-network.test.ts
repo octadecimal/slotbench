@@ -644,4 +644,99 @@ describe("standalone responder", () => {
       expect(resumed.value.lastRound).toBeUndefined();
     }
   });
+
+  it("refuses unsupported operation (expand) on open and keeps balance unchanged if mutated after open", async () => {
+    const expandRound = structuredClone(bigWinRound) as Record<string, unknown>;
+    expandRound["evaluatorVersion"] = 8;
+    expandRound["dimensions"] = { reels: 5, rows: 3 };
+    const events = structuredClone(bigWinRound.events) as Record<
+      string,
+      unknown
+    >[];
+    events.splice(events.length - 1, 0, {
+      sequence: events.length - 1,
+      modePath: ["base"],
+      delta: "0",
+      runningTotal: bigWinRound.total,
+      payload: {
+        kind: "grid-transformed",
+        action: "expand",
+        operation: "expand",
+        before: [
+          ["a", "b", "c"],
+          ["a", "b", "c"],
+          ["a", "b", "c"],
+          ["a", "b", "c"],
+          ["a", "b", "c"],
+        ],
+        after: [
+          ["a", "b", "c"],
+          ["a", "b", "c"],
+          ["a", "b", "c"],
+          ["a", "b", "c"],
+          ["a", "b", "c"],
+        ],
+        positions: [],
+        held: [],
+        drawSequences: [],
+        collected: "0",
+      },
+    });
+    events.forEach((e, i) => {
+      e["sequence"] = i;
+    });
+    expandRound["events"] = events;
+
+    const memOpen = makeMemory();
+    expect(() =>
+      createStandaloneResponder({
+        data: {
+          ...baseData,
+          recordedRounds: {
+            ...baseData.recordedRounds,
+            expand: expandRound as StandaloneData["rounds"][number],
+          },
+        },
+        storage: memOpen.storage,
+      }),
+    ).toThrow(/expand|operation|cascade/i);
+    expect(memOpen.store.size).toBe(0);
+
+    const memSpin = makeMemory();
+    const signal = new AbortController().signal;
+    const mutableData: StandaloneData = structuredClone(baseData);
+    const responder = createStandaloneResponder({
+      data: mutableData,
+      storage: memSpin.storage,
+      randomBytes: (len) => new Uint8Array(len),
+    });
+    const sess = checkSession(await responder.post("/api/session", {}, signal));
+    expect(sess.ok).toBe(true);
+    if (!sess.ok) return;
+
+    mutableData.rounds[0] = expandRound as StandaloneData["rounds"][number];
+    const beforeStorage = memSpin.store.get(
+      `mechanaria:standalone:${mutableData.mathIdentity}`,
+    );
+    await responder.post(
+      "/api/spin",
+      { sessionId: sess.value.sessionId, requestId: "req-expand", bet: "100" },
+      signal,
+    );
+    expect(
+      memSpin.store.get(`mechanaria:standalone:${mutableData.mathIdentity}`),
+    ).toBe(beforeStorage);
+    const resumed = checkSession(
+      await responder.post(
+        "/api/session",
+        { sessionId: sess.value.sessionId },
+        signal,
+      ),
+    );
+    expect(resumed.ok).toBe(true);
+    if (resumed.ok) {
+      expect(resumed.value.balance).toBe("1000");
+      expect(resumed.value.lastRound).toBeUndefined();
+    }
+  });
 });
