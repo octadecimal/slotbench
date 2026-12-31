@@ -36,6 +36,14 @@ let serverPort: string;
 let server: ReturnType<typeof createServer>;
 const copy = (source?: string) => copyGame(temp, source);
 
+async function alignBreathing(page: Page) {
+  // Snap at the start of a picture: otherwise the breathing can be one picture off between two captures.
+  const late = await page.evaluate(() => performance.now() % 16);
+  if (late > 0) await page.clock.runFor(Math.ceil(16 - late));
+  await page.evaluate(() => (Reflect.get(window, "snapStage") as () => void)());
+  await page.clock.runFor(16);
+}
+
 test.beforeAll(async ({ browserName }, info) => {
   void browserName;
   workerViteCache = await mkdtemp(
@@ -603,10 +611,7 @@ test.describe("Sample Six rounds", () => {
             expect(await soundCount("620 ms")).toBe(0);
             await page.clock.runFor(400);
             // Align to the exact same breathing phase (t = 16 ms after snap) as restState.
-            await page.evaluate(() =>
-              (Reflect.get(window, "snapStage") as () => void)(),
-            );
-            await page.clock.runFor(16);
+            await alignBreathing(page);
             expect(await figure(await picture())).toEqual(restingFigure);
           };
           if (
@@ -615,10 +620,7 @@ test.describe("Sample Six rounds", () => {
             part === "keeps the time of a small win"
           ) {
             if (part !== "keeps the time of a loss") {
-              await page.evaluate(() =>
-                (Reflect.get(window, "snapStage") as () => void)(),
-              );
-              await page.clock.runFor(16);
+              await alignBreathing(page);
             }
             const restState = await inspectPicture("rest.png");
             expect(restState.hasPlate).toBe(false);
@@ -2228,12 +2230,7 @@ test.describe("quiet rounds in the browser", () => {
         (f) => (Reflect.get(window, "readModel") as (k: string) => unknown)(f),
         field,
       );
-    const alignBreathing = async () => {
-      await page.evaluate(() =>
-        (Reflect.get(window, "snapStage") as () => void)(),
-      );
-      await page.clock.runFor(16);
-    };
+    const align = () => alignBreathing(page);
     const ready = session(page);
     await page.goto(address);
     await ready;
@@ -2243,7 +2240,7 @@ test.describe("quiet rounds in the browser", () => {
     return {
       dev,
       readModel,
-      alignBreathing,
+      alignBreathing: align,
       up,
       canvas: page.locator("canvas"),
     };
