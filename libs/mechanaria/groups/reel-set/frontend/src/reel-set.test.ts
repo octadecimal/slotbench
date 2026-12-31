@@ -110,6 +110,7 @@ function play(
   stripPadding?: ReelGrid["stripPadding"],
   clips?: readonly ClipFact[],
   legacyReels = true,
+  own: Record<string, unknown> = {},
 ) {
   const clock = createStandInClock();
   const stage = createStandInStage(clock.system, {
@@ -169,7 +170,7 @@ function play(
                 },
               },
             },
-            orchestrations: game.frontend.orchestrations,
+            orchestrations: { ...game.frontend.orchestrations, ...own },
           },
           backend: {},
         }),
@@ -282,8 +283,12 @@ function play(
   };
 }
 
-function playRound(name: keyof typeof rounds, ids: readonly string[] = []) {
-  const played = play(ids);
+function playRound(
+  name: keyof typeof rounds,
+  ids: readonly string[] = [],
+  own: Record<string, unknown> = {},
+) {
+  const played = play(ids, false, false, undefined, undefined, true, own);
   const { graph, clock, report, read, until } = played;
   const engine = createEngine({ graph, clock: clock.system, report });
   engine.start({
@@ -1395,6 +1400,110 @@ describe("stopped reels keep their landed symbols until the next spin", () => {
     for (const column of watchedReels) {
       expectReelAtRestWithResult(column, afterGrid[column]!, parts, visible);
     }
+  });
+
+  /**
+   * The winning round, with reels that land on the losing grid and then exchange it
+   * for the winning one.
+   */
+  function openingRound(answer: RoundAnswer) {
+    if (answer.outcome !== "settled") throw new Error("expected settled round");
+    const round = answer.round;
+    const events = round.events.flatMap((event) =>
+      event.payload.kind === "grid-revealed"
+        ? [
+            {
+              ...event,
+              payload: { ...event.payload, columns: gridOf("loss") },
+            },
+            {
+              ...event,
+              payload: {
+                kind: "grid-transformed" as const,
+                action: "open",
+                operation: "expand" as const,
+                before: gridOf("loss"),
+                after: gridOf("win"),
+                positions: [] as [number, number][],
+                held: [] as [number, number][],
+                drawSequences: [] as number[],
+                collected: "0" as const,
+              },
+            },
+          ]
+        : [event],
+    );
+    return {
+      ...round,
+      events: events.map((event, sequence) => ({ ...event, sequence })),
+    };
+  }
+
+  /** Plays it and says when the last reel stood, the grid changed and the round ended. */
+  async function timesOf(
+    opens: boolean,
+    own: Record<string, unknown> = {},
+  ): Promise<{ stood: number; changed: number; ended: number }> {
+    const played = playRound("win", pictureIds(6), own);
+    const { engine, answer, frame, read, isMoving, clock } = played;
+    if (answer.outcome !== "settled") throw new Error("expected settled round");
+    engine.present(opens ? { ...answer, round: openingRound(answer) } : answer);
+    let stood = 0;
+    let changed = 0;
+    let moved = false;
+    while (read("lifecycle") !== "idle") {
+      await frame();
+      if (isMoving()) {
+        moved = true;
+        stood = 0;
+      } else if (moved && !stood) stood = clock.system.now();
+      if (!changed && sameGrid(read("shown.grid"), gridOf("win"))) {
+        changed = clock.system.now();
+      }
+    }
+    return { stood, changed, ended: clock.system.now() };
+  }
+  const sameGrid = (a: unknown, b: unknown) =>
+    JSON.stringify(a) === JSON.stringify(b);
+
+  it("exchanges the grid for an opening as soon as the reels stand, and takes no longer", async () => {
+    const opened = await timesOf(true);
+    expect(opened.changed).toBeGreaterThanOrEqual(opened.stood);
+    expect(opened.changed - opened.stood).toBeLessThanOrEqual(16);
+    const plain = await timesOf(false);
+    expect(opened.ended).toBe(plain.ended);
+  });
+
+  it("lets a game's own step before the opening delay it", async () => {
+    const opened = await timesOf(true, {
+      tap: {
+        title: "Tap before the reels open",
+        on: { round: "grid-transformed" },
+        phase: "before",
+        do: [{ block: "wait-for-time", ms: 500 }],
+      },
+    });
+    expect(opened.changed - opened.stood).toBeGreaterThanOrEqual(500);
+    expect(opened.changed - opened.stood).toBeLessThanOrEqual(532);
+  });
+
+  it("lands in the opened grid on a press during the step before it", async () => {
+    const played = playRound("win", pictureIds(6), {
+      tap: {
+        title: "Tap before the reels open",
+        on: { round: "grid-transformed" },
+        phase: "before",
+        do: [{ block: "wait-for-time", ms: 5_000 }],
+      },
+    });
+    const { engine, answer, frame, read, until } = played;
+    engine.present({ ...answer, round: openingRound(answer) });
+    await until(() => sameGrid(read("shown.grid"), gridOf("loss")));
+    for (let frames = 0; frames < 90; frames += 1) await frame();
+    expect(read("shown.grid")).toEqual(gridOf("loss"));
+    engine.skip();
+    await until(() => read("lifecycle") === "idle");
+    expect(read("shown.grid")).toEqual(gridOf("win"));
   });
 
   it("pairs every tensionStarted with exactly one tensionEnded on player skip, jump, reload, and landing", async () => {
