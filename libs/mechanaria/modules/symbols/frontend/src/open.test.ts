@@ -252,9 +252,9 @@ it("plays no clip on the cells of an open reel, and ends at once", async () => {
     await running.call("playClip", { clip: "win", positions: [[column, 0]] });
     return events;
   };
-  // A reel that is not open says how its clip went, and an open one says nothing.
+  // A reel that is not open says how its clip went. An open one only says that all are over.
   expect(await played(1)).toContain("clipEnded");
-  expect(await played(0)).toEqual([]);
+  expect(await played(0)).toEqual(["clipsEnded"]);
 });
 
 it("is described with its new trigger", () => {
