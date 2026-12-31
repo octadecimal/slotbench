@@ -246,6 +246,9 @@ function migrateGridEffectsConfig(
         ),
       }),
     actions,
+    ...(gridEffects.roundCounter !== undefined && {
+      roundCounter: structuredClone(gridEffects.roundCounter),
+    }),
   };
 }
 
@@ -653,6 +656,10 @@ export function resizeDraftDimensions(
     ...(draft.autoGridEffectsWinRules !== undefined && {
       autoGridEffectsWinRules: draft.autoGridEffectsWinRules,
     }),
+    ...(gridEffects?.roundCounter !== undefined &&
+      draft.autoRoundCounter !== undefined && {
+        autoRoundCounter: draft.autoRoundCounter,
+      }),
     ...(lockedStops !== undefined && { lockedStops }),
     ...(draft.source !== undefined && { source: draft.source }),
     ...(draft.cellWeights !== undefined && { cellWeights: draft.cellWeights }),

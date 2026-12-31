@@ -1803,6 +1803,38 @@ fn write_modes_sections(
     }
 
     // Grid effects, refill weights, coin values
+    let has_round_counter = sheet.modes.iter().any(|m| {
+        m.grid_effects
+            .as_ref()
+            .and_then(|g| g.round_counter.as_ref())
+            .is_some()
+    });
+    if has_round_counter {
+        write_section_header(
+            writer,
+            first_section,
+            "[MODE_ROUND_COUNTER]",
+            &["mode_id", "marker_symbol_id", "wild_symbol_id", "threshold"],
+        )?;
+        for mode in &sheet.modes {
+            if let Some(rc) = mode
+                .grid_effects
+                .as_ref()
+                .and_then(|g| g.round_counter.as_ref())
+            {
+                write_row(
+                    writer,
+                    &[
+                        Cell::Text(&mode.mode_id),
+                        Cell::Text(&rc.marker_symbol_id),
+                        Cell::Text(&rc.wild_symbol_id),
+                        Cell::Numeric(rc.threshold.to_string()),
+                    ],
+                )?;
+            }
+        }
+    }
+
     let has_grid_effects = sheet.modes.iter().any(|m| m.grid_effects.is_some());
     if has_grid_effects {
         write_section_header(

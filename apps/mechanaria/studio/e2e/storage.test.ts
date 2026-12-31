@@ -58,7 +58,7 @@ test("undo, redo and save work from the top bar and keyboard", async ({
 }) => {
   await page.goto(shell);
   await expect(status(page, "Saved")).toBeVisible();
-  await expect(stagger(page)).toHaveValue("140");
+  await expect(stagger(page)).toHaveValue("280");
   await expect(button(page, "Undo")).toBeDisabled();
   await expect(button(page, "Redo")).toBeDisabled();
   await expect(button(page, "Save")).toBeDisabled();
@@ -67,7 +67,7 @@ test("undo, redo and save work from the top bar and keyboard", async ({
   await expect(status(page, "Unsaved changes")).toBeVisible();
   await button(page, "Undo").click();
   await expect(button(page, "Undo")).toBeFocused();
-  await expect(stagger(page)).toHaveValue("140");
+  await expect(stagger(page)).toHaveValue("280");
   await button(page, "Redo").click();
   await expect(stagger(page)).toHaveValue("160");
 
@@ -79,17 +79,17 @@ test("undo, redo and save work from the top bar and keyboard", async ({
   await expect(field).toHaveValue("160");
   await expect(status(page, "Unsaved changes")).toBeVisible();
   await field.press("Control+z");
-  await expect(field).toHaveValue("140");
+  await expect(field).toHaveValue("280");
   await field.press("End");
   await field.pressSequentially("0");
   await field.press("Control+Shift+z");
-  await expect(field).toHaveValue("1400");
+  await expect(field).toHaveValue("2800");
   await expect(button(page, "Redo")).toBeEnabled();
   await field.press("Control+z");
   await field.press("Control+Shift+z");
   await expect(field).toHaveValue("160");
   await field.press("Meta+z");
-  await expect(field).toHaveValue("140");
+  await expect(field).toHaveValue("280");
   await page.keyboard.press("Meta+Shift+z");
   await expect(field).toHaveValue("160");
 
@@ -379,7 +379,7 @@ test("the long title and warning fit, including while a reload is pending", asyn
     page.getByRole("heading", { name: pocketLines.title }),
   ).toBeVisible();
   await expect(status(page, "Saved")).toBeVisible();
-  await expect(stagger(page)).toHaveValue("140");
+  await expect(stagger(page)).toHaveValue("280");
   await expect(button(page, "Save")).toBeDisabled();
   await expect(button(page, "Redo")).toBeDisabled();
   expect(

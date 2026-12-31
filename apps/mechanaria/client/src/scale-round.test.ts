@@ -463,4 +463,64 @@ describe("scaleRound", () => {
       /Cannot scale a round where a cap left a win partly or wholly unpaid/,
     );
   });
+
+  it("keeps shares non-negative when targetTotal is smaller than candidates * unit", () => {
+    const round = {
+      ...baseRound("2000", [
+        {
+          sequence: 0,
+          modePath: ["base"],
+          delta: "0",
+          runningTotal: "0",
+          payload: { kind: "round-started" },
+        },
+        {
+          sequence: 1,
+          modePath: ["base"],
+          delta: "0",
+          runningTotal: "0",
+          payload: { kind: "spin-started" },
+        },
+        {
+          sequence: 2,
+          modePath: ["base"],
+          delta: "0",
+          runningTotal: "0",
+          payload: {
+            kind: "win-rules-evaluated",
+            candidates: [candidate("a1", "1000"), candidate("a2", "1000")],
+          },
+        },
+        {
+          sequence: 3,
+          modePath: ["base"],
+          delta: "1000",
+          runningTotal: "1000",
+          payload: { kind: "award-applied", id: "a1", requested: "1000" },
+        },
+        {
+          sequence: 4,
+          modePath: ["base"],
+          delta: "1000",
+          runningTotal: "2000",
+          payload: { kind: "award-applied", id: "a2", requested: "1000" },
+        },
+        {
+          sequence: 5,
+          modePath: ["base"],
+          delta: "0",
+          runningTotal: "2000",
+          payload: { kind: "round-completed", reason: "finished" },
+        },
+      ]),
+      wager: "1000",
+    };
+
+    const scaled = scaleRound(round, 5n, 100n);
+    const awards = scaled.events
+      .filter((e) => e.payload.kind === "award-applied")
+      .map((e) => BigInt(e.delta));
+    expect(awards.every((a) => a >= 0n)).toBe(true);
+    expect(awards.reduce((sum, a) => sum + a, 0n)).toBe(5n);
+  });
 });

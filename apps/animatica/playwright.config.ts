@@ -12,7 +12,8 @@ export default defineConfig({
   forbidOnly: Boolean(process.env.CI),
   // CI divides the tests among several runners, one by one instead of file by file.
   fullyParallel: Boolean(process.env.CI),
-  timeout: 60_000,
+  // GitHub draws in software and its machines differ by a factor of two. The limit only ends a test that hangs.
+  timeout: process.env.CI ? 120_000 : 60_000,
   expect: { timeout: 15_000 },
   use: { baseURL: url, browserName: "chromium", trace: "retain-on-failure" },
   webServer: {

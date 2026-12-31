@@ -12,12 +12,13 @@ import {
   maxGridWeight,
   maxUntilNoWinRepeats,
   repeatsV8,
+  roundCounterThreshold,
 } from "../round-contract/grid-effects";
 import type {
   GridEffectActionV8,
   GridEffectsConfigV8,
 } from "../round-contract/grid-effects";
-import { classicWinRules } from "../round-contract/win-rules";
+import { classicWinRules, winRulesWorkFor } from "../round-contract/win-rules";
 import {
   activeCells,
   fullLayoutFor,
@@ -28,7 +29,7 @@ import { formatAmount } from "../round-player/frame";
 import { FeatureTest } from "./feature-test";
 import { draftDimensions } from "../model/grid-dimensions";
 import { StageInspector } from "../stage-kit/inspector-slot";
-import { withoutGridEffects } from "../model/lines-draft";
+import { activeLines, withoutGridEffects } from "../model/lines-draft";
 import type { LinesDraft, LinesSymbol } from "../model/lines-draft";
 
 const labels = {
@@ -70,6 +71,14 @@ export function normalizeGridEffectsForSave(
   config: GridEffectsConfigV8,
   symbols: readonly LinesSymbol[],
 ): GridEffectsConfigV8 {
+  if (config.roundCounter !== undefined) {
+    return {
+      repeat: "none",
+      limit: 0,
+      actions: [],
+      roundCounter: config.roundCounter,
+    };
+  }
   const needsRefill = gridEffectsNeedsRefill(config);
   const untilNoWin = config.repeat === "cascade" && config.untilNoWin === true;
   const limit = untilNoWin
@@ -89,6 +98,446 @@ export function normalizeGridEffectsForSave(
     ...(refill !== undefined && refill.length > 0 ? { refill } : {}),
     actions: config.actions,
   };
+}
+
+const CROSSING_PRIZE_RULE_ID = "crossing-prize";
+
+function roundCounterCombinations(
+  strips: readonly (readonly string[])[],
+): bigint {
+  return strips.reduce((acc, strip) => acc * BigInt(strip.length), 1n);
+}
+
+/**
+ * Non-destructive compatibility check for enabling a paid-round counter.
+ * Returns actionable guidance strings without mutating any authored game data.
+ */
+export function roundCounterEligibilityIssues(
+  draft: LinesDraft,
+): readonly string[] {
+  const issues: string[] = [];
+  if (draft.freeSpins !== undefined || draft.holdSpin !== undefined) {
+    issues.push(
+      "Disable Free Spins and Hold & Spin before enabling a paid-round counter.",
+    );
+  }
+  if (
+    draft.wagerModes?.some((m) => m.enabled) ||
+    draft.activeWagerModeId !== undefined
+  ) {
+    issues.push(
+      "Disable Ante Bet and Buy Bonus wager modes before enabling a paid-round counter.",
+    );
+  }
+  if (draft.source === "independent") {
+    issues.push(
+      "Switch Reels to cyclic strips before enabling a paid-round counter.",
+    );
+  }
+  if (
+    draft.gridEffects &&
+    draft.gridEffects.roundCounter === undefined &&
+    (draft.gridEffects.repeat !== "none" ||
+      draft.gridEffects.limit !== 0 ||
+      draft.gridEffects.actions.length > 0)
+  ) {
+    issues.push(
+      "Set Repeat behavior to No repeat and remove ordered grid actions before enabling a paid-round counter.",
+    );
+  }
+  if (
+    (draft.lockedStops?.length ?? 0) > 0 ||
+    (draft.reelConstraints?.length ?? 0) > 0
+  ) {
+    issues.push(
+      "Clear locked stops and reel constraints before enabling a paid-round counter.",
+    );
+  }
+
+  const enabled = draft.symbols.filter(({ enabled: on }) => on);
+  if (enabled.length < 2) {
+    issues.push("Enable at least two symbols for a paid-round counter.");
+    return issues;
+  }
+
+  const existingWinRules = draft.winRules ?? classicWinRules;
+  const wildsOnStrip = existingWinRules.wilds.filter((w) =>
+    draft.strips.some((strip) => strip.includes(w.symbolId)),
+  );
+  if (wildsOnStrip.length > 0) {
+    issues.push(
+      `Remove configured wild symbols (${wildsOnStrip.map((w) => w.symbolId).join(", ")}) from all reel strips.`,
+    );
+  }
+
+  const offStripWildCandidates = enabled.filter(
+    (s) =>
+      !draft.strips.some((strip) => strip.includes(s.id)) &&
+      draft.awards.every((award) => award.symbolId !== s.id),
+  );
+  if (offStripWildCandidates.length === 0) {
+    issues.push(
+      "Keep at least one enabled symbol off all reel strips with no own line awards to act as the conversion wild.",
+    );
+  }
+
+  const wildId = offStripWildCandidates[0]?.id;
+  const markerCandidates = enabled.filter(
+    (s) =>
+      s.id !== wildId && draft.strips.some((strip) => strip.includes(s.id)),
+  );
+  if (markerCandidates.length === 0) {
+    issues.push(
+      "Place at least one marker symbol on the reel strips so threshold 7 is reachable from 0.",
+    );
+  }
+
+  const combinations = roundCounterCombinations(draft.strips);
+  if (combinations > 1_000_000n) {
+    issues.push(
+      `Shorten cyclic strips to at most 1,000,000 total stop combinations (currently ${combinations.toLocaleString()}).`,
+    );
+  } else {
+    const dimensions = draftDimensions(draft);
+    const work = winRulesWorkFor(
+      existingWinRules,
+      {
+        symbols: enabled.map(({ id }) => id),
+        lines: activeLines(draft.lines),
+        awards: draft.awards.map(({ symbolId, count, multiplier }) => ({
+          symbolId,
+          count,
+          amount: String(
+            Math.max(1, Math.round(Number(multiplier) * 1_000_000)),
+          ),
+        })),
+      },
+      dimensions,
+      existingWinRules.layout,
+    );
+    const pathChecks = 2n * combinations * BigInt(work);
+    if (pathChecks > 10_000_000n) {
+      issues.push(
+        `Reduce strip lengths or active rules to stay within 10,000,000 path checks across both branches (currently ${pathChecks.toLocaleString()}).`,
+      );
+    }
+  }
+
+  if (existingWinRules.between !== "sum") {
+    issues.push(
+      "Set Win Rules between-rule resolution to Sum so crossing prizes combine with line wins.",
+    );
+  }
+  if (existingWinRules.rules.some((rule) => rule.exclusive)) {
+    issues.push(
+      "Disable exclusive Win Rules so line wins cannot suppress a crossing prize.",
+    );
+  }
+  if (
+    existingWinRules.multipliers.some(
+      (m) =>
+        m.scope === "grid" || (wildId !== undefined && m.symbolId === wildId),
+    )
+  ) {
+    issues.push(
+      "Remove grid-wide or conversion-wild multipliers before enabling a paid-round counter.",
+    );
+  }
+
+  return issues;
+}
+
+function isCounterCrossingRuleFor(
+  rule: NonNullable<LinesDraft["winRules"]>["rules"][number],
+  wildSymbolId: string | undefined,
+): boolean {
+  return (
+    wildSymbolId !== undefined &&
+    rule.id === CROSSING_PRIZE_RULE_ID &&
+    rule.kind === "scatter" &&
+    rule.symbols.length === 1 &&
+    rule.symbols[0] === wildSymbolId
+  );
+}
+
+export function applyRoundCounterConfig(
+  draft: LinesDraft,
+  markerSymbolId: string,
+  wildSymbolId: string,
+  options?: { readonly crossingPrizeMicros?: string | null },
+): LinesDraft {
+  const issues = roundCounterEligibilityIssues(draft);
+  if (issues.length > 0) {
+    throw new Error(
+      issues[0] ?? "Draft is incompatible with paid-round counter.",
+    );
+  }
+  const enabled = draft.symbols.filter(({ enabled: on }) => on);
+  if (
+    markerSymbolId === wildSymbolId ||
+    !enabled.some((s) => s.id === markerSymbolId) ||
+    !enabled.some((s) => s.id === wildSymbolId)
+  ) {
+    throw new Error(
+      "Choose distinct enabled marker and off-strip wild symbols.",
+    );
+  }
+  if (draft.strips.some((strip) => strip.includes(wildSymbolId))) {
+    throw new Error(
+      `Wild symbol ${wildSymbolId} must stay off all reel strips.`,
+    );
+  }
+  if (draft.awards.some((award) => award.symbolId === wildSymbolId)) {
+    throw new Error(
+      `Remove own line awards for wild symbol ${wildSymbolId} before selecting it.`,
+    );
+  }
+  if (!draft.strips.some((strip) => strip.includes(markerSymbolId))) {
+    throw new Error(
+      `Marker symbol ${markerSymbolId} must appear on at least one reel strip so threshold 7 is reachable from 0.`,
+    );
+  }
+
+  const existingWinRules = draft.winRules ?? classicWinRules;
+  const currentRcWildId = draft.gridEffects?.roundCounter?.wildSymbolId;
+  const prevAuto = draft.autoRoundCounter;
+  const isCounterOwnedCrossing = (
+    r: (typeof existingWinRules.rules)[number],
+  ): boolean =>
+    prevAuto?.crossingPrize === true &&
+    isCounterCrossingRuleFor(r, currentRcWildId);
+
+  const otherWilds = existingWinRules.wilds.filter(
+    (w) =>
+      w.symbolId !== wildSymbolId &&
+      (prevAuto?.wildSymbolId !== w.symbolId ||
+        currentRcWildId === undefined ||
+        currentRcWildId === wildSymbolId ||
+        w.symbolId !== currentRcWildId ||
+        draft.strips.some((strip) => strip.includes(w.symbolId)) ||
+        existingWinRules.rules.some(
+          (r) => !isCounterOwnedCrossing(r) && r.symbols.includes(w.symbolId),
+        )),
+  );
+  const existingWild = existingWinRules.wilds.find(
+    (w) => w.symbolId === wildSymbolId,
+  );
+  const existingCrossing = existingWinRules.rules.find(isCounterOwnedCrossing);
+  const hasForeignCrossingId = existingWinRules.rules.some(
+    (r) => r.id === CROSSING_PRIZE_RULE_ID && !isCounterOwnedCrossing(r),
+  );
+  // Preserve current counter-owned crossing-prize state across marker/wild edits (never re-enable if opted out!).
+  const crossingAmount =
+    options?.crossingPrizeMicros === undefined
+      ? (existingCrossing?.awards[0]?.amount ?? null)
+      : options.crossingPrizeMicros;
+  const baseRules = existingWinRules.rules.filter(
+    (r) => !isCounterOwnedCrossing(r),
+  );
+  if (crossingAmount !== null) {
+    if (hasForeignCrossingId) {
+      throw new Error(
+        `Rename or remove the existing "${CROSSING_PRIZE_RULE_ID}" win rule before enabling the optional flat crossing prize.`,
+      );
+    }
+    if (existingWinRules.between !== "sum") {
+      throw new Error(
+        "Set Win Rules between = sum before enabling the optional flat crossing prize.",
+      );
+    }
+    if (baseRules.some((r) => r.exclusive || !r.overlap)) {
+      throw new Error(
+        "Allow overlap and disable exclusive on existing Win Rules before enabling the optional flat crossing prize.",
+      );
+    }
+    if (existingWild && !existingWild.ownPay) {
+      throw new Error(
+        `Enable ownPay on wild symbol ${wildSymbolId} in Win Rules before enabling the optional flat crossing prize.`,
+      );
+    }
+  }
+
+  const wildIsOwnedByCounter =
+    existingWild === undefined || prevAuto?.wildSymbolId === wildSymbolId;
+  const nextWilds = [
+    ...otherWilds,
+    existingWild
+      ? existingWild
+      : {
+          symbolId: wildSymbolId,
+          excludes: [],
+          ownPay: true,
+        },
+  ];
+  const nextRules =
+    crossingAmount !== null
+      ? [
+          ...baseRules,
+          {
+            id: CROSSING_PRIZE_RULE_ID,
+            kind: "scatter" as const,
+            direction: "left-to-right" as const,
+            minimum: 1,
+            priority: 5,
+            exclusive: false,
+            overlap: true,
+            within: "highest" as const,
+            symbols: [wildSymbolId],
+            awards: [{ count: 1, amount: crossingAmount }],
+          },
+        ]
+      : baseRules;
+  const nextWinRules = {
+    ...existingWinRules,
+    wilds: nextWilds,
+    rules: nextRules,
+  };
+  const nextAuto: {
+    winRules?: true;
+    wildSymbolId?: string;
+    crossingPrize?: true;
+  } = {};
+  if (draft.winRules === undefined || prevAuto?.winRules === true) {
+    nextAuto.winRules = true;
+  }
+  if (wildIsOwnedByCounter) {
+    nextAuto.wildSymbolId = wildSymbolId;
+  }
+  if (crossingAmount !== null) {
+    nextAuto.crossingPrize = true;
+  }
+
+  // Validate 10M path-check bound with the resulting Win Rules WITHOUT truncating strips.
+  const combinations = roundCounterCombinations(draft.strips);
+  const dimensions = draftDimensions(draft);
+  const work = winRulesWorkFor(
+    nextWinRules,
+    {
+      symbols: enabled.map(({ id }) => id),
+      lines: activeLines(draft.lines),
+      awards: draft.awards.map(({ symbolId, count, multiplier }) => ({
+        symbolId,
+        count,
+        amount: String(Math.max(1, Math.round(Number(multiplier) * 1_000_000))),
+      })),
+    },
+    dimensions,
+    existingWinRules.layout,
+  );
+  if (2n * combinations * BigInt(work) > 10_000_000n) {
+    throw new Error(
+      "Paid-round counter exceeds the 10,000,000 path-check limit across both branches.",
+    );
+  }
+
+  const { autoRoundCounter: _removedAuto, ...draftBase } = draft;
+  void _removedAuto;
+  return {
+    ...draftBase,
+    winRules: nextWinRules,
+    ...(Object.keys(nextAuto).length > 0 && { autoRoundCounter: nextAuto }),
+    gridEffects: {
+      repeat: "none",
+      limit: 0,
+      actions: [],
+      roundCounter: {
+        markerSymbolId,
+        wildSymbolId,
+        threshold: roundCounterThreshold,
+      },
+    },
+  };
+}
+
+export function enableRoundCounter(draft: LinesDraft): LinesDraft {
+  const issues = roundCounterEligibilityIssues(draft);
+  if (issues.length > 0) {
+    throw new Error(
+      issues[0] ?? "Draft is incompatible with paid-round counter.",
+    );
+  }
+  const enabled = draft.symbols.filter(({ enabled: on }) => on);
+  const offStripWilds = enabled.filter(
+    (s) =>
+      !draft.strips.some((strip) => strip.includes(s.id)) &&
+      draft.awards.every((award) => award.symbolId !== s.id),
+  );
+  const wildCandidate =
+    offStripWilds.find((s) =>
+      draft.winRules?.wilds.some((w) => w.symbolId === s.id),
+    )?.id ??
+    offStripWilds.find((s) => /wild|^w$/i.test(s.id) || /wild/i.test(s.name))
+      ?.id ??
+    offStripWilds[0]!.id;
+  const markerCandidate = enabled.find(
+    (s) =>
+      s.id !== wildCandidate &&
+      draft.strips.some((strip) => strip.includes(s.id)),
+  )!.id;
+  const existingWinRules = draft.winRules ?? classicWinRules;
+  const existingWild = existingWinRules.wilds.find(
+    (w) => w.symbolId === wildCandidate,
+  );
+  const canAddDefaultCrossing =
+    existingWinRules.between === "sum" &&
+    (existingWild === undefined || existingWild.ownPay) &&
+    existingWinRules.rules.every(
+      (r) =>
+        !r.exclusive &&
+        r.overlap &&
+        r.id !== CROSSING_PRIZE_RULE_ID &&
+        (r.kind === "line" || !r.symbols.includes(wildCandidate)),
+    );
+  return applyRoundCounterConfig(draft, markerCandidate, wildCandidate, {
+    crossingPrizeMicros: canAddDefaultCrossing ? "2000000" : null,
+  });
+}
+
+export function disableRoundCounter(draft: LinesDraft): LinesDraft {
+  const rc = draft.gridEffects?.roundCounter;
+  if (!rc) return draft;
+  const auto = draft.autoRoundCounter;
+  const {
+    gridEffects: _removedGridEffects,
+    autoRoundCounter: _removedAuto,
+    ...rest
+  } = draft;
+  void _removedGridEffects;
+  void _removedAuto;
+  const next: { -readonly [K in keyof LinesDraft]: LinesDraft[K] } = {
+    ...rest,
+  };
+  if (draft.winRules) {
+    const remainingRules =
+      auto?.crossingPrize === true
+        ? draft.winRules.rules.filter(
+            (rule) => !isCounterCrossingRuleFor(rule, rc.wildSymbolId),
+          )
+        : draft.winRules.rules;
+    const canRemoveWild =
+      auto?.wildSymbolId === rc.wildSymbolId &&
+      !draft.strips.some((strip) => strip.includes(rc.wildSymbolId)) &&
+      !draft.awards.some((award) => award.symbolId === rc.wildSymbolId) &&
+      !remainingRules.some((rule) => rule.symbols.includes(rc.wildSymbolId)) &&
+      !draft.winRules.multipliers.some((m) => m.symbolId === rc.wildSymbolId);
+    const updatedWinRules = {
+      ...draft.winRules,
+      wilds: canRemoveWild
+        ? draft.winRules.wilds.filter((w) => w.symbolId !== rc.wildSymbolId)
+        : draft.winRules.wilds,
+      rules: remainingRules,
+    };
+    if (
+      auto?.winRules === true &&
+      updatedWinRules.layout === undefined &&
+      JSON.stringify(updatedWinRules) === JSON.stringify(classicWinRules)
+    ) {
+      delete next.winRules;
+    } else {
+      next.winRules = updatedWinRules;
+    }
+  }
+  return next;
 }
 
 function centerActiveCell(
@@ -822,6 +1271,14 @@ export function GridEffectsEditor({
 }) {
   const [view, setView] = useState<(typeof views)[number]>("Flow");
   const symbols = value.symbols.filter(({ enabled }) => enabled);
+  const roundCounter = config.roundCounter;
+  const crossingRule =
+    value.autoRoundCounter?.crossingPrize === true
+      ? value.winRules?.rules.find((r) =>
+          isCounterCrossingRuleFor(r, roundCounter?.wildSymbolId),
+        )
+      : undefined;
+  const crossingAmountMicros = crossingRule?.awards[0]?.amount ?? null;
   function change(label: string, next: GridEffectsConfigV8) {
     edit(label, (current) => ({ ...current, gridEffects: next }));
   }
@@ -832,10 +1289,19 @@ export function GridEffectsEditor({
         <div className="studio-feature-inspector">
           <h2>Grid effects</h2>
           <p>
-            Actions run in order before Win Rules, including after each refill
-            or respin.
+            {roundCounter
+              ? "Paid-round counter carries 0–6 markers across paid spins, converts at 7 via Mystery, and resets to 0."
+              : "Actions run in order before Win Rules, including after each refill or respin."}
           </p>
           <div className="studio-preview-line">
+            <div className="studio-feature-row">
+              <span>Paid-round counter</span>
+              <b>
+                {roundCounter
+                  ? `${roundCounter.markerSymbolId} → ${roundCounter.wildSymbolId} (at ${roundCounter.threshold})`
+                  : "Off"}
+              </b>
+            </div>
             <div className="studio-feature-row">
               <span>Repeat behavior</span>
               <b>
@@ -905,16 +1371,30 @@ export function GridEffectsEditor({
         <>
           <ol className="studio-grid-effect-flow" aria-label="Grid effect flow">
             <li>Reveal starting grid</li>
-            {config.actions.map((action) => (
-              <li key={action.id}>
-                {actionLabel(action.kind)}
-                {action.kind === "hold" && action.scope === "feature"
-                  ? " (Free Spins)"
-                  : ""}
-                {action.values &&
-                  ` (${action.values.map(([amount]) => formatAmount(BigInt(amount))).join(", ")})`}
-              </li>
-            ))}
+            {roundCounter ? (
+              <>
+                <li>
+                  Add visible {roundCounter.markerSymbolId} markers to saved
+                  counter (0–6)
+                </li>
+                <li>
+                  At {roundCounter.threshold}+: convert all visible{" "}
+                  {roundCounter.markerSymbolId} to {roundCounter.wildSymbolId}{" "}
+                  via Mystery and reset counter to 0
+                </li>
+              </>
+            ) : (
+              config.actions.map((action) => (
+                <li key={action.id}>
+                  {actionLabel(action.kind)}
+                  {action.kind === "hold" && action.scope === "feature"
+                    ? " (Free Spins)"
+                    : ""}
+                  {action.values &&
+                    ` (${action.values.map(([amount]) => formatAmount(BigInt(amount))).join(", ")})`}
+                </li>
+              ))
+            )}
             <li>Evaluate and credit Win Rules</li>
             <li>
               {config.repeat === "cascade"
@@ -939,17 +1419,206 @@ export function GridEffectsEditor({
         </>
       )}
       {view === "Rules" && (
-        <GridEffectsConfigForm
-          config={config}
-          symbols={symbols}
-          dimensions={draftDimensions(value)}
-          allowFeatureScope={false}
-          onSave={change}
-        />
+        <>
+          <fieldset
+            className="studio-feature-card"
+            aria-label="Paid-round counter"
+          >
+            <legend>Paid-round counter (0–6 → 7)</legend>
+            <p className="studio-note">
+              Optional. Carry a bounded counter across paid rounds on small
+              cyclic strips (no features or repeats). At 7+, Mystery converts
+              visible markers to an off-strip wild before Win Rules and resets
+              the counter to 0.
+            </p>
+            {!roundCounter ? (
+              (() => {
+                const blockers = roundCounterEligibilityIssues(value);
+                return (
+                  <div className="studio-feature-fields">
+                    {blockers.length > 0 && (
+                      <div
+                        role="note"
+                        aria-label="Paid-round counter requirements"
+                      >
+                        <p className="studio-note">
+                          Resolve these items before enabling a paid-round
+                          counter (your current game settings will not be
+                          discarded automatically):
+                        </p>
+                        <ul className="studio-note">
+                          {blockers.map((reason) => (
+                            <li key={reason}>{reason}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                    <div className="studio-preview-actions">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        wrap
+                        disabled={blockers.length > 0}
+                        onClick={() =>
+                          edit("Enable paid-round counter", enableRoundCounter)
+                        }
+                      >
+                        Enable paid-round counter
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })()
+            ) : (
+              <div className="studio-feature-fields">
+                <label>
+                  Marker symbol
+                  <select
+                    aria-label="Counter marker symbol"
+                    value={roundCounter.markerSymbolId}
+                    onChange={(event) => {
+                      const nextMarker = event.currentTarget.value;
+                      if (nextMarker === roundCounter.wildSymbolId) return;
+                      edit("Set counter marker symbol", (current) =>
+                        applyRoundCounterConfig(
+                          current,
+                          nextMarker,
+                          roundCounter.wildSymbolId,
+                        ),
+                      );
+                    }}
+                  >
+                    {symbols
+                      .filter((s) => s.id !== roundCounter.wildSymbolId)
+                      .map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name} ({s.id})
+                        </option>
+                      ))}
+                  </select>
+                </label>
+                <label>
+                  Off-strip wild symbol
+                  <select
+                    aria-label="Counter wild symbol"
+                    value={roundCounter.wildSymbolId}
+                    onChange={(event) => {
+                      const nextWild = event.currentTarget.value;
+                      if (nextWild === roundCounter.markerSymbolId) return;
+                      edit("Set counter wild symbol", (current) =>
+                        applyRoundCounterConfig(
+                          current,
+                          roundCounter.markerSymbolId,
+                          nextWild,
+                        ),
+                      );
+                    }}
+                  >
+                    {symbols
+                      .filter((s) => s.id !== roundCounter.markerSymbolId)
+                      .map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name} ({s.id})
+                        </option>
+                      ))}
+                  </select>
+                </label>
+                <label className="studio-checkbox">
+                  <input
+                    type="checkbox"
+                    checked={crossingAmountMicros !== null}
+                    onChange={(event) => {
+                      const checked = event.currentTarget.checked;
+                      edit(
+                        checked
+                          ? "Enable 2× crossing prize"
+                          : "Remove crossing prize",
+                        (current) =>
+                          applyRoundCounterConfig(
+                            current,
+                            roundCounter.markerSymbolId,
+                            roundCounter.wildSymbolId,
+                            {
+                              crossingPrizeMicros: checked ? "2000000" : null,
+                            },
+                          ),
+                      );
+                    }}
+                  />
+                  Include proposed flat crossing prize (scatter on wild, default
+                  2×)
+                </label>
+                {crossingAmountMicros !== null && (
+                  <label>
+                    Crossing prize (wager ×)
+                    <input
+                      type="number"
+                      aria-label="Crossing prize multiplier"
+                      min={1}
+                      max={1000}
+                      step={1}
+                      value={Math.max(
+                        1,
+                        Math.round(Number(crossingAmountMicros) / 1_000_000),
+                      )}
+                      onChange={(event) => {
+                        const mult = Math.max(
+                          1,
+                          Math.min(
+                            1000,
+                            Math.trunc(Number(event.currentTarget.value) || 1),
+                          ),
+                        );
+                        edit("Set crossing prize", (current) =>
+                          applyRoundCounterConfig(
+                            current,
+                            roundCounter.markerSymbolId,
+                            roundCounter.wildSymbolId,
+                            {
+                              crossingPrizeMicros: (
+                                BigInt(mult) * 1_000_000n
+                              ).toString(),
+                            },
+                          ),
+                        );
+                      }}
+                    />
+                  </label>
+                )}
+                <div className="studio-preview-actions">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    wrap
+                    onClick={() =>
+                      edit("Disable paid-round counter", disableRoundCounter)
+                    }
+                  >
+                    Disable paid-round counter
+                  </Button>
+                </div>
+              </div>
+            )}
+          </fieldset>
+          {roundCounter ? (
+            <p className="studio-note">
+              Repeats and other grid actions are disabled while the paid-round
+              counter is active.
+            </p>
+          ) : (
+            <GridEffectsConfigForm
+              config={config}
+              symbols={symbols}
+              dimensions={draftDimensions(value)}
+              allowFeatureScope={false}
+              onSave={change}
+            />
+          )}
+        </>
       )}
       {view === "Test" && <FeatureTest key={revisionId} value={value} />}
       <FeatureActions
-        canEnable={symbols.length > 0}
+        canEnable={symbols.length > 0 && !roundCounter}
         onEnableFreeSpins={onEnableFreeSpins}
         onEnableHoldSpin={onEnableHoldSpin}
         disable={[

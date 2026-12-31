@@ -313,8 +313,9 @@ export function flameOnProp(
   scene: BuiltScene,
   lampId: string,
   images: ReadonlyMap<string, Uint8Array>,
+  layout: 'landscape' | 'portrait' = 'landscape',
 ): string | undefined {
-  const { nodes, sprites } = drawScene(scene, 0, { lighting: false });
+  const { nodes, sprites } = drawScene(scene, 0, { lighting: false, layout });
   const flame = nodes.get(lampId)?.world;
   if (!flame) return undefined;
   const ownerByArtwork = new Map<string, string>();

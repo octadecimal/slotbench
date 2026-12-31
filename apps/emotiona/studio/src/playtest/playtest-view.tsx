@@ -36,6 +36,7 @@ import { linesMode } from "../model/mode-overrides";
 import type { PlaytestWorkspaceProps } from "../model/registry";
 import { inkOn, themeKitStage } from "../model/theme-kit";
 import type { VisualThemeKit } from "../model/theme-kit";
+import { useStudioSavedGameId } from "../stage-kit/saved-game-id";
 import "../stage-kit/theme-kit.css";
 import {
   activeWagerMode,
@@ -67,15 +68,147 @@ import {
   type PlaytestChoreography,
 } from "./choreography";
 import {
+  PlaytestRequestError,
   fetchJobPlaytest,
   fetchNaturalPlaytest,
+  fetchRoundCounterSpin,
+  fetchRoundCounterState,
   freshPlaytestSeed,
   maxPlaytestStepsForDraft,
   roundWagerMicros,
   roundWagerMode,
   type PlaytestRound,
+  type PlaytestRoundCounterInfo,
   type PlaytestSource,
 } from "./client";
+import type { MaximumReturnPolicy } from "../round-contract/maximum-return";
+
+interface PendingRoundCounterSpin {
+  readonly roundId: string;
+  readonly revisionKey: string;
+  readonly mathHash: string;
+  readonly stakeMicros: string;
+  readonly expectedEntryCounter: number;
+  readonly sessionSeed: string;
+  readonly spinIndex: number;
+  readonly stepLimit: number;
+  readonly cap: string;
+  readonly policy?: MaximumReturnPolicy | undefined;
+  readonly initialBalanceMicros: string;
+}
+
+const NON_COMMITTED_SPIN_ERROR_CODES = new Set([
+  "invalid_run_spec",
+  "invalid_spec",
+  "invalid_round_counter",
+  "invalid_round_rules",
+  "invalid_rules",
+  "invalid_round_state",
+  "round_ledger_limit",
+  "round_evaluation_failed",
+  "stale_revision_state",
+  "stale_counter_state",
+  "round_id_conflict",
+  "non_exact_stake_payout",
+]);
+
+const unsavedDraftCopyIds = new WeakMap<object, string>();
+
+function unsavedCopyIdFor(draftObj: object): string {
+  let id = unsavedDraftCopyIds.get(draftObj);
+  if (!id) {
+    id = crypto.randomUUID();
+    unsavedDraftCopyIds.set(draftObj, id);
+  }
+  return id;
+}
+
+function sanitizeScopeToken(raw: string): string {
+  const cleaned = raw.replace(/[^A-Za-z0-9_.-]/gu, "_").slice(0, 64);
+  return cleaned.length > 0 ? cleaned : "default";
+}
+
+function buildCounterRevisionKey(
+  savedGameId: string | undefined,
+  draftObj: object,
+  mathHash: string,
+): string {
+  if (savedGameId !== undefined && savedGameId.length > 0) {
+    return `saved:${sanitizeScopeToken(savedGameId)}:${mathHash}`;
+  }
+  return `unsaved:${sanitizeScopeToken(unsavedCopyIdFor(draftObj))}:${mathHash}`;
+}
+
+function pendingRoundStorageKey(
+  owner: string,
+  revisionKey: string,
+  stakeMicros: bigint,
+): string {
+  return `emotiona:rc-pending:${sanitizeScopeToken(owner || "anon")}:${revisionKey}:${stakeMicros.toString()}`;
+}
+
+function readPendingRound(
+  owner: string,
+  revisionKey: string,
+  stakeMicros: bigint,
+): PendingRoundCounterSpin | null {
+  try {
+    const raw = window.localStorage.getItem(
+      pendingRoundStorageKey(owner, revisionKey, stakeMicros),
+    );
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PendingRoundCounterSpin>;
+    if (
+      typeof parsed.roundId === "string" &&
+      parsed.revisionKey === revisionKey &&
+      typeof parsed.mathHash === "string" &&
+      parsed.stakeMicros === stakeMicros.toString() &&
+      typeof parsed.expectedEntryCounter === "number" &&
+      typeof parsed.sessionSeed === "string" &&
+      typeof parsed.spinIndex === "number" &&
+      typeof parsed.stepLimit === "number" &&
+      typeof parsed.cap === "string" &&
+      typeof parsed.initialBalanceMicros === "string"
+    ) {
+      return parsed as PendingRoundCounterSpin;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function writePendingRound(
+  owner: string,
+  pending: PendingRoundCounterSpin,
+): void {
+  try {
+    window.localStorage.setItem(
+      pendingRoundStorageKey(
+        owner,
+        pending.revisionKey,
+        BigInt(pending.stakeMicros),
+      ),
+      JSON.stringify(pending),
+    );
+  } catch {
+    // Storage unavailable; ref still preserves in-memory pending roundId.
+  }
+}
+
+function clearPendingRound(
+  owner: string,
+  revisionKey: string,
+  stakeMicros: bigint,
+): void {
+  try {
+    window.localStorage.removeItem(
+      pendingRoundStorageKey(owner, revisionKey, stakeMicros),
+    );
+  } catch {
+    // Ignore storage removal errors.
+  }
+}
 import { initialDrop, stepMotion } from "./motion";
 import {
   decodeNaturalPlaytestReference,
@@ -305,6 +438,191 @@ export function PlaytestView({
   const [anteEnabled, setAnteEnabled] = useState<boolean>(
     () => activeWagerMode(draftValue)?.kind === "ante-bet",
   );
+  const savedGameId = useStudioSavedGameId();
+  const hasRoundCounter = draftValue.gridEffects?.roundCounter !== undefined;
+  const counterRevisionKey = useMemo(
+    () =>
+      hasRoundCounter && draftMathHash
+        ? buildCounterRevisionKey(savedGameId, draft, draftMathHash)
+        : null,
+    [hasRoundCounter, savedGameId, draft, draftMathHash],
+  );
+  const [counterStakeMicros, setCounterStakeMicros] =
+    useState<bigint>(1_000_000n);
+  const [persistedCounter, setPersistedCounter] = useState<number>(0);
+  const [lastCounterInfo, setLastCounterInfo] =
+    useState<PlaytestRoundCounterInfo | null>(null);
+  const [counterHydrating, setCounterHydrating] = useState<boolean>(
+    () => draftValue.gridEffects?.roundCounter !== undefined,
+  );
+  const [counterHydrationError, setCounterHydrationError] = useState<
+    string | null
+  >(null);
+  const [counterHydrationTick, setCounterHydrationTick] = useState<number>(0);
+  const persistedCounterRef = useRef<number>(0);
+  const counterStakeMicrosRef = useRef<bigint>(1_000_000n);
+  const counterRevisionKeyRef = useRef<string | null>(null);
+  const counterHydratingRef = useRef<boolean>(counterHydrating);
+  const counterHydrationErrorRef = useRef<string | null>(null);
+  const counterHydrationSeqRef = useRef<number>(0);
+  const pendingCounterSpinRef = useRef<PendingRoundCounterSpin | null>(null);
+  persistedCounterRef.current = persistedCounter;
+  counterStakeMicrosRef.current = counterStakeMicros;
+  counterRevisionKeyRef.current = counterRevisionKey;
+  counterHydratingRef.current = counterHydrating;
+  counterHydrationErrorRef.current = counterHydrationError;
+
+  useEffect(() => {
+    if (!hasRoundCounter) {
+      setCounterHydrating(false);
+      setCounterHydrationError(null);
+      return;
+    }
+    if (!counterRevisionKey || !draftMathHash) {
+      setCounterHydrating(true);
+      setCounterHydrationError(null);
+      return;
+    }
+    const seq = ++counterHydrationSeqRef.current;
+    const controller = new AbortController();
+    setCounterHydrating(true);
+    setCounterHydrationError(null);
+    setLastCounterInfo(null);
+
+    const activeOwner = owner;
+    const activeRevisionKey = counterRevisionKey;
+    const activeMathHash = draftMathHash;
+    const activeStake = counterStakeMicros;
+
+    const pending =
+      pendingCounterSpinRef.current?.revisionKey === activeRevisionKey &&
+      pendingCounterSpinRef.current.stakeMicros === activeStake.toString()
+        ? pendingCounterSpinRef.current
+        : readPendingRound(activeOwner, activeRevisionKey, activeStake);
+    pendingCounterSpinRef.current = pending;
+
+    const reconcileFromState = async () => {
+      const res = await fetchRoundCounterState(
+        {
+          revisionKey: activeRevisionKey,
+          stakeMicros: activeStake,
+          initialBalanceMicros: startBankrollMicros,
+        },
+        controller.signal,
+      );
+      if (controller.signal.aborted || seq !== counterHydrationSeqRef.current) {
+        return;
+      }
+      persistedCounterRef.current = res.counter;
+      setPersistedCounter(res.counter);
+      balanceMicrosRef.current = res.balanceMicros;
+      setBalanceMicros(res.balanceMicros);
+      setCounterHydrationError(null);
+    };
+
+    const hydrate = async () => {
+      try {
+        if (pending && pending.mathHash === activeMathHash) {
+          try {
+            const replayed = await fetchRoundCounterSpin(
+              {
+                roundId: pending.roundId,
+                draft: authoringJsonRef.current,
+                mathHash: activeMathHash,
+                revisionKey: activeRevisionKey,
+                stakeMicros: activeStake,
+                expectedEntryCounter: pending.expectedEntryCounter,
+                sessionSeed: pending.sessionSeed,
+                spinIndex: pending.spinIndex,
+                rules: {
+                  stepLimit: pending.stepLimit,
+                  cap: BigInt(pending.cap),
+                },
+                ...(pending.policy !== undefined
+                  ? { policy: pending.policy }
+                  : {}),
+                initialBalanceMicros: BigInt(pending.initialBalanceMicros),
+              },
+              controller.signal,
+            );
+            if (
+              controller.signal.aborted ||
+              seq !== counterHydrationSeqRef.current
+            ) {
+              return;
+            }
+            clearPendingRound(activeOwner, activeRevisionKey, activeStake);
+            pendingCounterSpinRef.current = null;
+            persistedCounterRef.current = replayed.exitCounter;
+            setPersistedCounter(replayed.exitCounter);
+            balanceMicrosRef.current = replayed.balanceMicros;
+            setBalanceMicros(replayed.balanceMicros);
+            setLastCounterInfo({
+              entry: replayed.entryCounter,
+              visible: replayed.visibleMarkers,
+              exit: replayed.exitCounter,
+              converted: replayed.converted,
+              replayed: replayed.replayed,
+              stakeMicros: replayed.stakeMicros,
+            });
+            // Always reconcile live counter & shared wallet balance from server state after
+            // replaying an older settlement, since another stake may have moved the shared wallet.
+            await reconcileFromState();
+            return;
+          } catch (err: unknown) {
+            if (
+              controller.signal.aborted ||
+              seq !== counterHydrationSeqRef.current
+            ) {
+              return;
+            }
+            if (
+              err instanceof PlaytestRequestError &&
+              err.code !== undefined &&
+              NON_COMMITTED_SPIN_ERROR_CODES.has(err.code)
+            ) {
+              clearPendingRound(activeOwner, activeRevisionKey, activeStake);
+              pendingCounterSpinRef.current = null;
+              await reconcileFromState();
+              return;
+            }
+            throw err;
+          }
+        }
+        await reconcileFromState();
+      } catch (err: unknown) {
+        if (
+          controller.signal.aborted ||
+          seq !== counterHydrationSeqRef.current
+        ) {
+          return;
+        }
+        const message =
+          err instanceof Error
+            ? err.message
+            : "Could not sync persisted paid-round counter state.";
+        setCounterHydrationError(message);
+      } finally {
+        if (
+          !controller.signal.aborted &&
+          seq === counterHydrationSeqRef.current
+        ) {
+          setCounterHydrating(false);
+        }
+      }
+    };
+
+    void hydrate();
+    return () => controller.abort();
+  }, [
+    hasRoundCounter,
+    counterRevisionKey,
+    draftMathHash,
+    counterStakeMicros,
+    owner,
+    startBankrollMicros,
+    counterHydrationTick,
+  ]);
   const [runWagerCache, setRunWagerCache] = useState<{
     readonly key: string;
     readonly mode: WagerMode | undefined;
@@ -607,8 +925,12 @@ export function PlaytestView({
       }
       nextFetchIndexRef.current = 0;
       committedCountRef.current = 0;
-      balanceMicrosRef.current = targetStart;
-      setBalanceMicros(targetStart);
+      if (draftValueRef.current.gridEffects?.roundCounter === undefined) {
+        balanceMicrosRef.current = targetStart;
+        setBalanceMicros(targetStart);
+      } else {
+        setCounterHydrationTick((tick) => tick + 1);
+      }
       setHistory([]);
       setRailTab("session");
       setInspectedIndex(null);
@@ -752,24 +1074,126 @@ export function PlaytestView({
             ? (currentDraft.wagerTargets?.[selectedWagerModeId]?.cap ??
               currentDraft.targets.cap)
             : currentDraft.targets.cap;
-        const batch = await fetchNaturalPlaytest(
-          {
-            draft: targetAuthoringJson,
-            mathHash,
-            sessionSeed: sessionSeedRef.current,
-            startIndex,
-            count: desiredCount,
-            rules: {
-              stepLimit: maxPlaytestStepsForDraft(parsedDraftObj),
-              cap: modeCap,
+        if (currentDraft.gridEffects?.roundCounter !== undefined) {
+          if (counterHydratingRef.current) {
+            throw new Error(
+              "Waiting for persisted paid-round counter state to sync.",
+            );
+          }
+          if (counterHydrationErrorRef.current !== null) {
+            throw new Error(counterHydrationErrorRef.current);
+          }
+          const stake = counterStakeMicrosRef.current;
+          const revisionKey =
+            counterRevisionKeyRef.current ??
+            buildCounterRevisionKey(savedGameId, draft, mathHash);
+          const activeOwner = ownerRef.current;
+          const existingPending =
+            pendingCounterSpinRef.current?.revisionKey === revisionKey &&
+            pendingCounterSpinRef.current.stakeMicros === stake.toString() &&
+            pendingCounterSpinRef.current.mathHash === mathHash
+              ? pendingCounterSpinRef.current
+              : readPendingRound(activeOwner, revisionKey, stake);
+          const spinIntent: PendingRoundCounterSpin =
+            existingPending && existingPending.mathHash === mathHash
+              ? existingPending
+              : {
+                  roundId: `pt-${crypto.randomUUID()}`,
+                  revisionKey,
+                  mathHash,
+                  stakeMicros: stake.toString(),
+                  expectedEntryCounter: persistedCounterRef.current,
+                  sessionSeed: sessionSeedRef.current,
+                  spinIndex: startIndex,
+                  stepLimit: maxPlaytestStepsForDraft(parsedDraftObj),
+                  cap: modeCap.toString(),
+                  ...(currentDraft.maximumReturnPolicy !== undefined
+                    ? { policy: currentDraft.maximumReturnPolicy }
+                    : {}),
+                  initialBalanceMicros: startBankrollMicros.toString(),
+                };
+          pendingCounterSpinRef.current = spinIntent;
+          writePendingRound(activeOwner, spinIntent);
+
+          let spinResult;
+          try {
+            spinResult = await fetchRoundCounterSpin(
+              {
+                roundId: spinIntent.roundId,
+                draft: targetAuthoringJson,
+                mathHash,
+                revisionKey: spinIntent.revisionKey,
+                stakeMicros: stake,
+                expectedEntryCounter: spinIntent.expectedEntryCounter,
+                sessionSeed: spinIntent.sessionSeed,
+                spinIndex: spinIntent.spinIndex,
+                rules: {
+                  stepLimit: spinIntent.stepLimit,
+                  cap: BigInt(spinIntent.cap),
+                },
+                ...(spinIntent.policy !== undefined
+                  ? { policy: spinIntent.policy }
+                  : {}),
+                initialBalanceMicros: BigInt(spinIntent.initialBalanceMicros),
+              },
+              controller.signal,
+            );
+          } catch (err: unknown) {
+            if (
+              err instanceof PlaytestRequestError &&
+              err.code !== undefined &&
+              NON_COMMITTED_SPIN_ERROR_CODES.has(err.code)
+            ) {
+              clearPendingRound(activeOwner, revisionKey, stake);
+              pendingCounterSpinRef.current = null;
+              if (err.code === "stale_counter_state") {
+                setCounterHydrationTick((tick) => tick + 1);
+              }
+            }
+            throw err;
+          }
+
+          clearPendingRound(activeOwner, revisionKey, stake);
+          pendingCounterSpinRef.current = null;
+
+          if (
+            epoch === sessionEpochRef.current &&
+            !controller.signal.aborted &&
+            counterRevisionKeyRef.current === revisionKey &&
+            counterStakeMicrosRef.current === stake
+          ) {
+            persistedCounterRef.current = spinResult.exitCounter;
+            setPersistedCounter(spinResult.exitCounter);
+            setLastCounterInfo({
+              entry: spinResult.entryCounter,
+              visible: spinResult.visibleMarkers,
+              exit: spinResult.exitCounter,
+              converted: spinResult.converted,
+              replayed: spinResult.replayed,
+              stakeMicros: spinResult.stakeMicros,
+            });
+          }
+          rounds = [spinResult.round];
+        } else {
+          const batch = await fetchNaturalPlaytest(
+            {
+              draft: targetAuthoringJson,
+              mathHash,
+              sessionSeed: sessionSeedRef.current,
+              startIndex,
+              count: desiredCount,
+              rules: {
+                stepLimit: maxPlaytestStepsForDraft(parsedDraftObj),
+                cap: modeCap,
+              },
+              ...(currentDraft.maximumReturnPolicy !== undefined
+                ? { policy: currentDraft.maximumReturnPolicy }
+                : {}),
             },
-            ...(currentDraft.maximumReturnPolicy !== undefined
-              ? { policy: currentDraft.maximumReturnPolicy }
-              : {}),
-          },
-          controller.signal,
-        );
-        rounds = batch.rounds;
+            controller.signal,
+          );
+          rounds = batch.rounds;
+        }
       } else {
         const run = selectedRunRef.current;
         const report = runReportRef.current;
@@ -1083,7 +1507,10 @@ export function PlaytestView({
       if (epoch !== sessionEpochRef.current) return;
 
       // Phase 3: Commit round & render settled frame
-      const nextBalance = balanceMicrosRef.current - roundCost + round.payout;
+      const nextBalance =
+        round.serverBalanceMicros !== undefined
+          ? round.serverBalanceMicros
+          : balanceMicrosRef.current - roundCost + round.payout;
       balanceMicrosRef.current = nextBalance;
       committedCountRef.current += 1;
       setBalanceMicros(nextBalance);
@@ -1605,6 +2032,71 @@ export function PlaytestView({
           >
             {sourceResolution.notice.actionLabel}
           </button>
+        </div>
+      )}
+
+      {hasRoundCounter && (
+        <div
+          className="pt-notice"
+          role="status"
+          aria-label="Paid-round counter status"
+        >
+          <span>
+            <strong>
+              Counter {persistedCounter}/
+              {draftValue.gridEffects?.roundCounter?.threshold ?? 7}
+            </strong>
+            {counterHydrating && " · Syncing persisted counter…"}
+            {!counterHydrating && lastCounterInfo && (
+              <>
+                {" · "}
+                Entry {lastCounterInfo.entry} + {lastCounterInfo.visible}{" "}
+                markers → Exit {lastCounterInfo.exit}
+                {lastCounterInfo.converted
+                  ? " · Mystery converted markers to wilds (reset to 0)"
+                  : ""}
+                {lastCounterInfo.replayed ? " · Reconciled retry" : ""}
+              </>
+            )}
+          </span>
+          {counterHydrationError && (
+            <button
+              type="button"
+              className="pt-mini-icon-btn"
+              onClick={() => setCounterHydrationTick((tick) => tick + 1)}
+            >
+              Retry sync
+            </button>
+          )}
+          <label
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "0.4rem",
+            }}
+          >
+            Stake
+            <select
+              aria-label="Paid-round counter stake"
+              disabled={spinning || counterHydrating}
+              value={counterStakeMicros.toString()}
+              onChange={(event) => {
+                const nextStake = BigInt(event.currentTarget.value);
+                setCounterStakeMicros(nextStake);
+                setLastCounterInfo(null);
+              }}
+            >
+              <option value="1000000">1×</option>
+              <option value="2000000">2×</option>
+              <option value="5000000">5×</option>
+            </select>
+          </label>
+        </div>
+      )}
+
+      {counterHydrationError && (
+        <div className="pt-error-banner" role="alert">
+          <span>{counterHydrationError}</span>
         </div>
       )}
 

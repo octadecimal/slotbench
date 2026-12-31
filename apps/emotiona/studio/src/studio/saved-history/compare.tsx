@@ -193,6 +193,15 @@ export function adopt(
     adoptFeatures && !source.gridEffects
       ? withoutGridEffects(holdSpinBase)
       : holdSpinBase;
+  const payoutOwner = adoptPayouts ? source : current;
+  const finalWildId = (adoptFeatures ? source.gridEffects : base.gridEffects)
+    ?.roundCounter?.wildSymbolId;
+  const autoRoundCounter =
+    finalWildId !== undefined &&
+    payoutOwner.autoRoundCounter !== undefined &&
+    payoutOwner.gridEffects?.roundCounter?.wildSymbolId === finalWildId
+      ? payoutOwner.autoRoundCounter
+      : undefined;
   const candidate: Record<string, unknown> = {
     ...base,
     ...(adoptPayouts && {
@@ -208,6 +217,7 @@ export function adopt(
         : undefined,
     }),
     ...(adoptFeatures && adopted.features),
+    autoRoundCounter,
     ...(choices.includes("presentation") && {
       symbols: current.symbols.map((symbol) => ({
         ...symbol,

@@ -16,8 +16,9 @@ import {
 } from "mechanaria-engine-core/systems/frontend/stage";
 import { toMinorUnits, type RecordedRound } from "mechanaria-engine-core/wire";
 import type { Matrix } from "@slotbench/scene";
-import { fitFrameBox } from "mechanaria-engine-frontend/motion";
+import { fitFrameBox, momentAt } from "mechanaria-engine-frontend/motion";
 import {
+  reelStripPadding,
   restBoxes,
   type Scene,
   type SceneLayout,
@@ -348,7 +349,7 @@ interface DrawnSizeTracker {
   maxH: number;
 }
 
-function measureMomentLayers(args: {
+export function measureMomentLayers(args: {
   readonly scene: Scene;
   readonly layoutName: "landscape" | "portrait";
   readonly lookId: string | undefined;
@@ -359,6 +360,7 @@ function measureMomentLayers(args: {
   readonly moment: string;
   readonly activeMotionClips?: readonly {
     readonly clipName: string;
+    readonly elapsed?: number;
     readonly position?: { readonly column: number; readonly row: number };
   }[];
   readonly problems: Set<string>;
@@ -722,11 +724,70 @@ function measureMomentLayers(args: {
           readonly height: number;
           readonly rawBox: Box;
         }[] = [];
-        for (let row = 0; row < layout.grid.rows; row++) {
+        const stripPadding = reelStripPadding(scene);
+        const cellHeightLocal =
+          firstGrid.opening.height / Math.max(1, layout.grid.rows);
+        const smearRadius =
+          stripPadding.smearRadius *
+          Math.hypot(reelsNode.world.b, reelsNode.world.d);
+        const reelMetrics = Array.from(
+          { length: layout.grid.columns },
+          (_, col) => {
+            const snapReel = reelSnap?.reels[col];
+            const localOffsetY =
+              snapReel && snapReel.rest.height > 0
+                ? (snapReel.pose.y / snapReel.rest.height) *
+                  firstGrid.opening.height
+                : 0;
+            const blur = snapReel?.blur ?? 0;
+            return {
+              localOffsetY,
+              blur,
+              maxAbove:
+                blur > 0
+                  ? stripPadding.blurAbove
+                  : localOffsetY > 1e-3
+                    ? stripPadding.above
+                    : 0,
+              maxBelow:
+                blur > 0
+                  ? stripPadding.blurBelow
+                  : localOffsetY < -1e-3
+                    ? stripPadding.below
+                    : 0,
+            };
+          },
+        );
+        const rowOrder = [
+          ...Array.from({ length: layout.grid.rows }, (_, r) => r),
+          ...Array.from({ length: stripPadding.blurAbove }, (_, i) => -(i + 1)),
+          ...Array.from(
+            { length: stripPadding.blurBelow },
+            (_, i) => layout.grid.rows + i,
+          ),
+        ];
+        for (const row of rowOrder) {
+          const inGrid = row >= 0 && row < layout.grid.rows;
           for (let col = 0; col < layout.grid.columns; col++) {
+            const { localOffsetY, blur, maxAbove, maxBelow } =
+              reelMetrics[col]!;
+            if (row < 0 && -row > maxAbove) continue;
+            if (
+              row >= layout.grid.rows &&
+              row - layout.grid.rows + 1 > maxBelow
+            )
+              continue;
             const idx = row * layout.grid.columns + col;
-            const winner = winnerByIdx.get(idx);
-            const cellLocal = firstGrid.cells[col]?.[row];
+            const winner = inGrid ? winnerByIdx.get(idx) : undefined;
+            const topCell = firstGrid.cells[col]?.[0];
+            const baseCell = inGrid
+              ? firstGrid.cells[col]?.[row]
+              : topCell
+                ? { ...topCell, y: topCell.y + row * cellHeightLocal }
+                : undefined;
+            const cellLocal = baseCell
+              ? { ...baseCell, y: baseCell.y + localOffsetY }
+              : undefined;
             const live = liveCellAt(col, row, cellLocal);
             const symbolId = winner?.symbol ?? live.symbol;
             const symLook =
@@ -754,16 +815,41 @@ function measureMomentLayers(args: {
                 width: symLook.symbol.width,
                 height: symLook.symbol.height,
               });
-              pushLayer(
-                makeLayer(
-                  `symbol:${symLook.symbol.id}`,
-                  "symbol",
-                  clipToOpening(rawBox),
-                  canvasW,
-                  canvasH,
-                  maskMultiplier,
-                ),
-              );
+              if (blur < 1) {
+                const clipped = clipToOpening(rawBox);
+                if (clipped.width > 0 && clipped.height > 0) {
+                  pushLayer(
+                    makeLayer(
+                      `symbol:${symLook.symbol.id}`,
+                      "symbol",
+                      clipped,
+                      canvasW,
+                      canvasH,
+                      maskMultiplier,
+                    ),
+                  );
+                }
+              }
+              if (blur > 0) {
+                const clippedBlur = clipToOpening({
+                  x: rawBox.x,
+                  y: rawBox.y - smearRadius,
+                  width: rawBox.width,
+                  height: rawBox.height + smearRadius * 2,
+                });
+                if (clippedBlur.width > 0 && clippedBlur.height > 0) {
+                  pushLayer(
+                    makeLayer(
+                      `symbol-blur:${symLook.symbol.id}`,
+                      "symbol",
+                      clippedBlur,
+                      canvasW,
+                      canvasH,
+                      maskMultiplier,
+                    ),
+                  );
+                }
+              }
               const info = imageInfo?.get(symLook.symbol.id);
               const srcW = info?.width ?? symLook.symbol.width;
               const srcH = info?.height ?? symLook.symbol.height;
@@ -793,19 +879,23 @@ function measureMomentLayers(args: {
                   tx: cxLocal + shm.tx * shScale,
                   ty: cyLocal + shm.ty * shScale,
                 });
-                shadowJobs.push({
-                  imageId: symLook.shadow.id,
+                const shBox = boxThrough(shWorld, {
+                  x: 0,
+                  y: 0,
                   width: symLook.shadow.width,
                   height: symLook.shadow.height,
-                  rawBox: boxThrough(shWorld, {
-                    x: 0,
-                    y: 0,
+                });
+                const shClipped = clipToOpening(shBox);
+                if (shClipped.width > 0 && shClipped.height > 0) {
+                  shadowJobs.push({
+                    imageId: symLook.shadow.id,
                     width: symLook.shadow.width,
                     height: symLook.shadow.height,
-                  }),
-                });
+                    rawBox: shBox,
+                  });
+                }
               }
-            } else if (cellLocal) {
+            } else if (cellLocal && inGrid) {
               const centerLocal = {
                 x: cellLocal.x + cellLocal.width / 2,
                 y: cellLocal.y + cellLocal.height / 2,
@@ -1141,6 +1231,139 @@ function measureMomentLayers(args: {
   if (motion) {
     // Check multi-part AlphaFilter rigs (opacity < 1 on a rig with > 1 part)
     for (const rig of motion.rigs) {
+      if (rig.target.kind === "element") {
+        let rigEl: SceneElement | undefined;
+        walkElements(layout.elements, (el) => {
+          if (el.id === rig.target.id) rigEl = el;
+        });
+        const sprite =
+          layout.elementSprites.get(rig.target.id) ??
+          rigEl?.children
+            ?.map((child) => layout.elementSprites.get(child.id))
+            .find((s) => s !== undefined);
+        if (sprite && sprite.imageId === rig.variant.id) {
+          const baseBox = boxThrough(sprite.transform, {
+            x: 0,
+            y: 0,
+            width: sprite.size.width,
+            height: sprite.size.height,
+          });
+          // If an active movement clip scales this rig, count its largest extent.
+          let maxScaleX = 1;
+          let maxScaleY = 1;
+          let maxRise = 0;
+          const activeOnRig = activeMotionClips?.filter((c) => {
+            const clip = motion.clips.find((m) => m.name === c.clipName);
+            return (
+              clip?.kind === "movement" &&
+              clip.target.kind === "element" &&
+              clip.target.id === rig.target.id
+            );
+          });
+          if (activeOnRig?.length) {
+            for (const c of activeOnRig) {
+              const clip = motion.clips.find((m) => m.name === c.clipName);
+              if (clip?.kind !== "movement") continue;
+              let sampleElapsed = c.elapsed;
+              if (sampleElapsed !== undefined && clip.loop) {
+                const loopEnd = Math.min(
+                  clip.loop.end,
+                  clip.length + clip.hold,
+                );
+                if (sampleElapsed >= loopEnd && loopEnd > clip.loop.start) {
+                  sampleElapsed =
+                    clip.loop.start +
+                    ((sampleElapsed - loopEnd) % (loopEnd - clip.loop.start));
+                }
+              }
+              const u =
+                sampleElapsed !== undefined && clip.length > 0
+                  ? Math.max(0, Math.min(1, sampleElapsed / clip.length))
+                  : undefined;
+              for (const track of clip.bones) {
+                if (u !== undefined && track.keys.length > 0) {
+                  let prevKey = track.keys[0]!;
+                  let nextKey = track.keys.at(-1)!;
+                  for (const key of track.keys) {
+                    if (key.at <= u) prevKey = key;
+                    if (key.at >= u) {
+                      nextKey = key;
+                      break;
+                    }
+                  }
+                  const span = nextKey.at - prevKey.at;
+                  const frac = span > 0 ? (u - prevKey.at) / span : 0;
+                  const poseY =
+                    prevKey.pose[1] +
+                    (nextKey.pose[1] - prevKey.pose[1]) * frac;
+                  const poseSX =
+                    prevKey.pose[3] +
+                    (nextKey.pose[3] - prevKey.pose[3]) * frac;
+                  const poseSY =
+                    prevKey.pose[4] +
+                    (nextKey.pose[4] - prevKey.pose[4]) * frac;
+                  maxScaleX = Math.max(maxScaleX, poseSX);
+                  maxScaleY = Math.max(maxScaleY, poseSY);
+                  maxRise = Math.max(maxRise, -poseY);
+                } else {
+                  for (const key of track.keys) {
+                    maxScaleX = Math.max(maxScaleX, key.pose[3]);
+                    maxScaleY = Math.max(maxScaleY, key.pose[4]);
+                    maxRise = Math.max(maxRise, -key.pose[1]);
+                  }
+                }
+              }
+            }
+            const scaledW = baseBox.width * maxScaleX;
+            const scaledH =
+              baseBox.height * maxScaleY +
+              (maxRise * baseBox.height) / Math.max(1, sprite.size.height);
+            const extraArea =
+              scaledW * scaledH - baseBox.width * baseBox.height;
+            if (extraArea > 0) {
+              const side = Math.sqrt(extraArea);
+              pushLayer(
+                makeLayer(
+                  `motion:${rig.target.id}`,
+                  "sprite",
+                  {
+                    x: baseBox.x + (baseBox.width - side) / 2,
+                    y: Math.max(0, baseBox.y - side),
+                    width: side,
+                    height: side,
+                  },
+                  canvasW,
+                  canvasH,
+                  1,
+                  "active movement extent",
+                ),
+              );
+            }
+          }
+          for (const part of rig.parts) {
+            if (!part.pictures) continue;
+            for (const alt of Object.values(part.pictures)) {
+              const info = imageInfo?.get(alt.pictureId);
+              if (
+                info &&
+                info.width > 1 &&
+                info.height > 1 &&
+                baseBox.width > 0 &&
+                baseBox.height > 0
+              ) {
+                recordDrawnSize(
+                  alt.pictureId,
+                  `element:${rig.target.id} (${alt.pictureId})`,
+                  info.width,
+                  info.height,
+                  baseBox.width,
+                  baseBox.height,
+                );
+              }
+            }
+          }
+        }
+      }
       if (rig.parts.length > 1 && rig.target.kind === "element") {
         const node = layout.nodes.get(rig.target.id);
         const sprite = layout.elementSprites.get(rig.target.id);
@@ -1216,11 +1439,40 @@ function measureMomentLayers(args: {
     const countEffectClip = (
       clip: (typeof motion.clips)[number],
       pos?: { readonly column: number; readonly row: number },
+      elapsed?: number,
+      preSampled?: ReturnType<typeof momentAt>,
     ) => {
       if (clip.kind === "sequence") {
+        const seqMoment =
+          elapsed !== undefined
+            ? momentAt(
+                motion,
+                clip,
+                elapsed,
+                pos ? { position: pos } : undefined,
+              )
+            : undefined;
+        const sampledByBlock = new Map(
+          seqMoment?.kind === "sequence"
+            ? seqMoment.blocks.map((b) => [b.id, b.moment] as const)
+            : [],
+        );
         for (const block of clip.blocks) {
+          if (
+            elapsed !== undefined &&
+            (elapsed < block.start || elapsed >= block.start + block.length)
+          ) {
+            continue;
+          }
           const child = clipsById.get(block.clipId);
-          if (child) countEffectClip(child, pos);
+          if (child) {
+            countEffectClip(
+              child,
+              pos,
+              elapsed !== undefined ? elapsed - block.start : undefined,
+              sampledByBlock.get(block.id),
+            );
+          }
         }
         return;
       }
@@ -1293,14 +1545,33 @@ function measureMomentLayers(args: {
           );
         }
       } else if (clip.recipe.kind === "particles") {
-        const count =
-          clip.recipe.emission.kind === "burst"
-            ? clip.recipe.emission.count
-            : Math.ceil(
-                (clip.recipe.emission.rate *
-                  (clip.recipe.life[1] ?? clip.length)) /
-                  1000,
-              );
+        let count: number;
+        if (elapsed !== undefined) {
+          const sampled =
+            preSampled ??
+            momentAt(
+              motion,
+              clip,
+              elapsed,
+              pos ? { position: pos } : undefined,
+            );
+          count =
+            sampled &&
+            sampled.kind === "effect" &&
+            sampled.recipe.kind === "particles"
+              ? sampled.recipe.particles.length
+              : 0;
+        } else {
+          count =
+            clip.recipe.emission.kind === "burst"
+              ? clip.recipe.emission.count
+              : Math.ceil(
+                  (clip.recipe.emission.rate *
+                    (clip.recipe.life[1] ?? clip.length)) /
+                    1000,
+                );
+        }
+        if (count <= 0) return;
         const maxSize = Math.max(...clip.recipe.size.map(([, s]) => s), 1);
         // Each particle draws a square of `maxSize x maxSize`.
         const artBox = resolveArtBox();
@@ -1324,7 +1595,7 @@ function measureMomentLayers(args: {
 
     for (const active of activeMotionClips) {
       const clip = motion.clips.find((c) => c.name === active.clipName);
-      if (clip) countEffectClip(clip, active.position);
+      if (clip) countEffectClip(clip, active.position, active.elapsed);
     }
     // Also check any declared full-screen filter effect (e.g. a sheen placed on the
     // whole screen or a background element) even if not active at this specific frame.
@@ -1457,6 +1728,7 @@ function pickRepresentativeRounds(
     );
 
   add("loss", rounds.get("loss") ?? pool.find((r) => BigInt(r.total) === 0n));
+  add("tension", rounds.get("tension-miss"));
   add(
     "small-win",
     rounds.get("small-win") ??
@@ -1623,22 +1895,42 @@ export async function checkBudget(
 
     const worstByLayout = new Map<
       string,
-      { report: MomentBudgetReport; peakCost: number }
+      { report: MomentBudgetReport; peakCost: number; sheetOpacity: number }
     >();
     const stampKeysPerElement = new Map<string, Set<string>>();
     const nonDigitTextChanges = new Map<
       string,
       { last: string; changes: number }
     >();
+    const playStarts = new Map<number, number>();
     let lastLook: string | undefined;
     let transitionBase: string | undefined;
     let transitionUntilStep = -1;
+    let prevMinShade = 1;
+    let tensionStartStep = -1;
+    let tensionEndStep = -1;
 
     input.press(spinButton);
     for (let step = 0; step < 500; step++) {
       await settleMicrotasks(20);
       const snap = stage.snapshot();
       const lifecycle = read("lifecycle");
+      const sceneElements = snap.scenes[inputData.scene.id]?.elements ?? {};
+      let minShade = 1;
+      for (const elSnap of Object.values(sceneElements)) {
+        const s = elSnap.shade ?? 1;
+        if (s < minShade) minShade = s;
+      }
+      if (tensionStartStep === -1 && minShade < 0.999) {
+        tensionStartStep = step;
+      } else if (
+        tensionStartStep !== -1 &&
+        tensionEndStep === -1 &&
+        minShade > prevMinShade + 1e-4
+      ) {
+        tensionEndStep = step;
+      }
+      prevMinShade = minShade;
       const currentLook = snap.scenes[inputData.scene.id]?.look ?? undefined;
       if (currentLook !== lastLook) {
         transitionBase = lastLook ?? "normal";
@@ -1685,9 +1977,11 @@ export async function checkBudget(
       }
 
       // Collect active motion clips at this frame.
+      const nowMs = step * 16;
       const activeClips = Array.isArray(snap.playing)
         ? (
             snap.playing as readonly {
+              readonly play?: number;
               readonly clip?: string;
               readonly position?: {
                 readonly column?: number;
@@ -1696,19 +1990,51 @@ export async function checkBudget(
             }[]
           )
             .filter((p) => typeof p.clip === "string")
-            .map((p) => ({
-              clipName: p.clip!,
-              ...(p.position &&
-                typeof p.position.column === "number" &&
-                typeof p.position.row === "number" && {
-                  position: { column: p.position.column, row: p.position.row },
-                }),
-            }))
+            .map((p) => {
+              let elapsed: number | undefined;
+              if (typeof p.play === "number") {
+                let start = playStarts.get(p.play);
+                if (start === undefined) {
+                  start = nowMs;
+                  playStarts.set(p.play, start);
+                }
+                elapsed = Math.max(0, nowMs - start);
+              }
+              return {
+                clipName: p.clip!,
+                ...(elapsed !== undefined && { elapsed }),
+                ...(p.position &&
+                  typeof p.position.column === "number" &&
+                  typeof p.position.row === "number" && {
+                    position: {
+                      column: p.position.column,
+                      row: p.position.row,
+                    },
+                  }),
+              };
+            })
         : [];
 
       // Check every drawn 16 ms frame during spin/win so single-frame faults and
       // round-only pictures (like win poses) are always measured.
-      const momentName = label === "loss" && step < 75 ? "spin" : label;
+      const momentName = label === "loss" && step < 170 ? "spin" : label;
+      const extraMoments: string[] = [];
+      if (
+        label === "tension" &&
+        tensionStartStep !== -1 &&
+        step >= tensionStartStep &&
+        step <= tensionStartStep + 30
+      ) {
+        extraMoments.push("tension-start");
+      }
+      if (
+        label === "tension" &&
+        tensionEndStep !== -1 &&
+        step >= tensionEndStep &&
+        step <= tensionEndStep + 25
+      ) {
+        extraMoments.push("tension-end");
+      }
       for (const layoutName of layouts) {
         const stepProblems = new Set<string>();
         const report = measureMomentLayers({
@@ -1729,8 +2055,32 @@ export async function checkBudget(
         for (const p of stepProblems) problems.add(p);
         const key = `${layoutName}:${momentName}`;
         const prev = worstByLayout.get(key);
-        if (!prev || report.totalCost > prev.peakCost) {
-          worstByLayout.set(key, { report, peakCost: report.totalCost });
+        const sheetOpacity =
+          Object.values(snap.scenes[inputData.scene.id]?.elements ?? {}).find(
+            (e) => e.symbolWin !== undefined,
+          )?.symbolWin?.sheetOpacity ?? 0;
+        if (
+          !prev ||
+          report.totalCost > prev.peakCost ||
+          (report.totalCost === prev.peakCost &&
+            sheetOpacity > prev.sheetOpacity)
+        ) {
+          worstByLayout.set(key, {
+            report,
+            peakCost: report.totalCost,
+            sheetOpacity,
+          });
+        }
+        for (const extra of extraMoments) {
+          const extraKey = `${layoutName}:${extra}`;
+          const prevExtra = worstByLayout.get(extraKey);
+          if (!prevExtra || report.totalCost > prevExtra.peakCost) {
+            worstByLayout.set(extraKey, {
+              report: { ...report, moment: extra },
+              peakCost: report.totalCost,
+              sheetOpacity,
+            });
+          }
         }
       }
 

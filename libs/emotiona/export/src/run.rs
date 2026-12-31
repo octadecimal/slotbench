@@ -32,7 +32,7 @@ use crate::{
 };
 
 pub use capabilities::{EventCapability, required_event_capabilities};
-mod capabilities;
+pub(crate) mod capabilities;
 
 #[cfg(test)]
 mod tests;

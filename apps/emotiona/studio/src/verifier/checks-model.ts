@@ -132,6 +132,17 @@ export function getVerdict(result: VerificationResult): VerdictInfo {
       announcement: "Illustrative v1 archive passed all offline checks.",
     };
   }
+  if (archive.kind === "round-counter-package") {
+    return {
+      tone: "verified",
+      uiStatus: "passed",
+      chipLabel: "Verified v10",
+      title: "State-conditioned v10 archive verified",
+      subtitle:
+        "All USTAR framing, digests, exact stationary Markov weights, group coverage, and v2 stateful ledgers passed offline checks.",
+      announcement: "State-conditioned v10 archive passed all offline checks.",
+    };
+  }
   if (archive.packageKind === "development") {
     const count = archive.seedShortfalls.length;
     const plural = count === 1 ? "" : "s";
@@ -264,6 +275,20 @@ export function extractHashes(archive: VerifiedArchive): readonly HashRow[] {
       },
     ];
   }
+  if (archive.kind === "round-counter-package") {
+    return [
+      {
+        key: "mathHash",
+        label: IDENTITY_NAMES.mathHash,
+        value: archive.mathHash,
+      },
+      {
+        key: "packageHash",
+        label: "Package",
+        value: archive.packageHash,
+      },
+    ];
+  }
   const rows: HashRow[] = [
     {
       key: "mathHash",
@@ -343,7 +368,8 @@ export function buildCheckFacts(
     }
     case "canonicalJson": {
       const recordCap =
-        archive.kind === "run-package" && archive.math.isComposed
+        (archive.kind === "run-package" && archive.math.isComposed) ||
+        archive.kind === "round-counter-package"
           ? MAX_RECORD_V8
           : MAX_RECORD;
       return [
@@ -358,6 +384,23 @@ export function buildCheckFacts(
         title: item.value,
       }));
     case "distributionMath":
+      if (archive.kind === "round-counter-package") {
+        return [
+          { label: "Total mass per state", value: "1/1" },
+          {
+            label: "Stationary RTP",
+            value: formatSharePercentExact(archive.stateTable.stationaryRtp, 4),
+          },
+          {
+            label: "Stationary hit rate",
+            value: formatSharePercentExact(
+              archive.stateTable.stationaryHitRate,
+              4,
+            ),
+          },
+          { label: "Chain period", value: String(archive.stateTable.period) },
+        ];
+      }
       if (stats === null) return [];
       return [
         { label: "Total mass", value: "1/1" },
@@ -371,6 +414,9 @@ export function buildCheckFacts(
     case "supplements":
       if (archive.kind === "v1-illustrative") {
         return [{ label: "Supplements", value: "None in v1" }];
+      }
+      if (archive.kind === "round-counter-package") {
+        return [{ label: "Supplements", value: "None in v10" }];
       }
       return [
         {
@@ -389,6 +435,18 @@ export function buildCheckFacts(
         },
       ];
     case "eventLedger":
+      if (archive.kind === "round-counter-package") {
+        return [
+          {
+            label: "Stateful v2 rounds",
+            value: `${archive.pool.length} of ${archive.pool.length}`,
+          },
+          {
+            label: "Events",
+            value: `${archive.odds.eventCount} of ${archive.odds.eventCount}`,
+          },
+        ];
+      }
       if (stats === null) return [];
       return [
         {

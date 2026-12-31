@@ -3099,22 +3099,54 @@ describe("SavedHistory in-draft lifecycle and cross-tab recovery", () => {
 
   describe("autosave recovery", () => {
     const realSetTimeout = globalThis.setTimeout;
+    const realDigest = crypto.subtle.digest.bind(crypto.subtle);
     let activeUnmount: (() => void) | undefined;
 
+    const saveCount = (server: ReturnType<typeof createMockGamesServer>) =>
+      server.operations.filter((op) => op.type === "saveVersionedDraft").length;
+
+    const isSaveIdle = () => {
+      const btn = screen.queryByRole("button", { name: "Delete permanently" });
+      return btn !== null && !(btn as HTMLButtonElement).disabled;
+    };
+
     async function settleWithFakeTimers(predicate: () => boolean) {
-      for (let i = 0; i < 50; i += 1) {
+      for (let i = 0; i < 80; i += 1) {
         if (predicate()) return;
         await act(async () => {
           await new Promise((resolve) => realSetTimeout(resolve, 10));
         });
       }
+      if (!predicate()) {
+        throw new Error(
+          "Timed out waiting for fake-timer autosave predicate to settle.",
+        );
+      }
     }
+
+    async function awaitSaveSettled(
+      server: ReturnType<typeof createMockGamesServer>,
+      expectedCount: number,
+    ) {
+      await settleWithFakeTimers(
+        () => saveCount(server) >= expectedCount && isSaveIdle(),
+      );
+    }
+
+    const delayDigest = () =>
+      vi
+        .spyOn(crypto.subtle, "digest")
+        .mockImplementation(async (algo, data) => {
+          await new Promise((resolve) => realSetTimeout(resolve, 15));
+          return realDigest(algo, data);
+        });
 
     afterEach(() => {
       activeUnmount?.();
       activeUnmount = undefined;
       vi.clearAllTimers();
       vi.useRealTimers();
+      vi.restoreAllMocks();
     });
 
     it("recovers automatically after a transient failure with no further edits", async () => {
@@ -3151,6 +3183,7 @@ describe("SavedHistory in-draft lifecycle and cross-tab recovery", () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(800);
       });
+      await awaitSaveSettled(server, 1);
       expect(
         server.operations.filter((op) => op.type === "saveVersionedDraft"),
       ).toHaveLength(1);
@@ -3159,6 +3192,7 @@ describe("SavedHistory in-draft lifecycle and cross-tab recovery", () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(2_000);
       });
+      await awaitSaveSettled(server, 2);
       const saves = server.operations.filter(
         (op) => op.type === "saveVersionedDraft",
       );
@@ -3203,6 +3237,7 @@ describe("SavedHistory in-draft lifecycle and cross-tab recovery", () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(800);
       });
+      await awaitSaveSettled(server, 1);
       expect(
         server.operations.filter((op) => op.type === "saveVersionedDraft"),
       ).toHaveLength(1);
@@ -3219,6 +3254,7 @@ describe("SavedHistory in-draft lifecycle and cross-tab recovery", () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(2_000);
       });
+      await awaitSaveSettled(server, 3);
       expect(draft.dirty.get()).toBe(false);
       expect(server.games.get(GAME_1)?.editor).toContain("Second Gem");
     });
@@ -3276,7 +3312,7 @@ describe("SavedHistory in-draft lifecycle and cross-tab recovery", () => {
         await vi.advanceTimersByTimeAsync(800);
       });
       await settleWithFakeTimers(
-        () => server.games.get(GAME_1)?.draftVersion === 2,
+        () => server.games.get(GAME_1)?.draftVersion === 2 && isSaveIdle(),
       );
       expect(server.games.get(GAME_1)?.draftVersion).toBe(2);
       expect(draft.dirty.get()).toBe(true);
@@ -3295,10 +3331,9 @@ describe("SavedHistory in-draft lifecycle and cross-tab recovery", () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(1_500);
       });
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(1_500);
-      });
-      await settleWithFakeTimers(() => !draft.dirty.get());
+      await settleWithFakeTimers(
+        () => saveCount(server) >= 3 && !draft.dirty.get() && isSaveIdle(),
+      );
       expect(draft.dirty.get()).toBe(false);
       expect(server.games.get(GAME_1)?.draftVersion).toBe(3);
       expect(server.games.get(GAME_1)?.editor).toContain("Gem Two");
@@ -3345,7 +3380,7 @@ describe("SavedHistory in-draft lifecycle and cross-tab recovery", () => {
         () =>
           screen.queryByRole("button", {
             name: "Compare with latest saved draft",
-          }) !== null,
+          }) !== null && isSaveIdle(),
       );
       expect(
         screen.getByRole("button", {
@@ -3398,6 +3433,7 @@ describe("SavedHistory in-draft lifecycle and cross-tab recovery", () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(800);
       });
+      await awaitSaveSettled(server, 1);
       expect(
         server.operations.filter((op) => op.type === "saveVersionedDraft"),
       ).toHaveLength(1);
@@ -3414,6 +3450,7 @@ describe("SavedHistory in-draft lifecycle and cross-tab recovery", () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(800);
       });
+      await awaitSaveSettled(server, 2);
       expect(
         server.operations.filter((op) => op.type === "saveVersionedDraft"),
       ).toHaveLength(2);
@@ -3434,6 +3471,7 @@ describe("SavedHistory in-draft lifecycle and cross-tab recovery", () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(1_000);
       });
+      await awaitSaveSettled(server, 3);
       expect(
         server.operations.filter((op) => op.type === "saveVersionedDraft"),
       ).toHaveLength(3);
@@ -3583,6 +3621,7 @@ describe("SavedHistory in-draft lifecycle and cross-tab recovery", () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(800);
       });
+      await awaitSaveSettled(server, 1);
       expect(
         server.operations.filter((op) => op.type === "saveVersionedDraft"),
       ).toHaveLength(1);
@@ -3650,17 +3689,17 @@ describe("SavedHistory in-draft lifecycle and cross-tab recovery", () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(800);
       });
+      await awaitSaveSettled(server, 1);
       expect(
         server.operations.filter((op) => op.type === "saveVersionedDraft"),
       ).toHaveLength(1);
 
       // User presses Save manually -> hits transient 503 -> autosave must resume retrying
       phase = "503";
-      await act(async () => {
+      act(() => {
         fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
-        await Promise.resolve();
-        await Promise.resolve();
       });
+      await awaitSaveSettled(server, 2);
       expect(
         server.operations.filter((op) => op.type === "saveVersionedDraft"),
       ).toHaveLength(2);
@@ -3670,6 +3709,7 @@ describe("SavedHistory in-draft lifecycle and cross-tab recovery", () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(2_000);
       });
+      await awaitSaveSettled(server, 3);
       expect(
         server.operations.filter((op) => op.type === "saveVersionedDraft"),
       ).toHaveLength(3);
@@ -3712,10 +3752,10 @@ describe("SavedHistory in-draft lifecycle and cross-tab recovery", () => {
         }));
         draft.holdSaving("replaced");
       });
-      await act(async () => {
+      act(() => {
         fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
-        await vi.advanceTimersByTimeAsync(0);
       });
+      await awaitSaveSettled(server, 1);
       expect(saveCalls).toBe(1);
 
       // Edit again and trigger manual save to replay Replacement 1
@@ -3727,10 +3767,10 @@ describe("SavedHistory in-draft lifecycle and cross-tab recovery", () => {
           ),
         }));
       });
-      await act(async () => {
+      act(() => {
         fireEvent.click(screen.getByRole("button", { name: "Retry save" }));
-        await vi.advanceTimersByTimeAsync(0);
       });
+      await settleWithFakeTimers(() => saveCalls === 2);
       expect(saveCalls).toBe(2);
 
       // While Replacement 1 replay is in flight, Replacement 2 arrives
@@ -3744,10 +3784,10 @@ describe("SavedHistory in-draft lifecycle and cross-tab recovery", () => {
         draft.holdSaving("replaced");
       });
 
-      await act(async () => {
+      act(() => {
         replayGate.settle(Response.json({ gameId: GAME_1, draftVersion: 2 }));
-        await vi.advanceTimersByTimeAsync(0);
       });
+      await settleWithFakeTimers(() => isSaveIdle());
 
       // Replacement 2 must still be held, dirty, and never auto-saved
       expect(draft.savingHeld.get()).toBe("replaced");
@@ -3756,6 +3796,67 @@ describe("SavedHistory in-draft lifecycle and cross-tab recovery", () => {
         await vi.advanceTimersByTimeAsync(900);
       });
       expect(saveCalls).toBe(2);
+    });
+
+    it("settles deterministic retries and follow-up edits even when crypto.subtle.digest resolves asynchronously after fake timers advance", async () => {
+      vi.useFakeTimers();
+      delayDigest();
+      const server = createMockGamesServer([makeGame(GAME_1, "My Slot")]);
+      let failFirst = true;
+      server.setIntercept((op) => {
+        if (op.type === "saveVersionedDraft" && failFirst) {
+          failFirst = false;
+          return Response.json(
+            {
+              error: {
+                code: "internal_error",
+                message: "502 Bad Gateway",
+                path: null,
+              },
+            },
+            { status: 502 },
+          );
+        }
+        return undefined;
+      });
+      const { draft, view } = renderHistory();
+      activeUnmount = view.unmount;
+
+      act(() => {
+        draft.edit("Edit 1", (value) => ({
+          ...value,
+          symbols: value.symbols.map((s, i) =>
+            i === 0 ? { ...s, name: "Slow Digest 1" } : s,
+          ),
+        }));
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(800);
+      });
+      await awaitSaveSettled(server, 1);
+      expect(saveCount(server)).toBe(1);
+      expect(draft.dirty.get()).toBe(true);
+
+      act(() => {
+        draft.edit("Edit 2", (value) => ({
+          ...value,
+          symbols: value.symbols.map((s, i) =>
+            i === 0 ? { ...s, name: "Slow Digest 2" } : s,
+          ),
+        }));
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2_000);
+      });
+      await awaitSaveSettled(server, 3);
+      const saves = server.operations.filter(
+        (op) => op.type === "saveVersionedDraft",
+      );
+      expect(saves).toHaveLength(3);
+      expect(saves[1]?.operationId).toBe(saves[0]?.operationId);
+      expect(saves[2]?.operationId).not.toBe(saves[0]?.operationId);
+      expect(draft.dirty.get()).toBe(false);
+      expect(server.games.get(GAME_1)?.editor).toContain("Slow Digest 2");
     });
   });
 

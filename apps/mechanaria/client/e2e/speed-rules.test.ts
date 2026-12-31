@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
+import sharp from "sharp";
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { createServer as vite } from "vite";
 import { copyGame } from "./game-folder.ts";
@@ -19,9 +20,23 @@ const repoRoot = fileURLToPath(new URL("../../../..", import.meta.url));
 const sampleSixSource = resolve(repoRoot, "libs/mechanaria/games/sample-six");
 const ansiPattern = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, "g");
 
+let workerViteCache: string;
 let temp: string;
 let serverPort: string;
 let server: ReturnType<typeof createServer>;
+
+test.beforeAll(async ({ browserName }, info) => {
+  void browserName;
+  workerViteCache = await mkdtemp(
+    join(tmpdir(), `mechanaria-speed-vite-w${info.workerIndex}-`),
+  );
+});
+
+test.afterAll(async () => {
+  if (workerViteCache) {
+    await rm(workerViteCache, { recursive: true, force: true });
+  }
+});
 
 test.beforeEach(async () => {
   serverPort = await freePort();
@@ -42,7 +57,7 @@ async function startClient(folder: string, portForServer = serverPort) {
   try {
     const dev = await vite({
       configFile,
-      cacheDir: join(temp, "vite"),
+      cacheDir: workerViteCache,
       server: { port: 0, watch: null, hmr: false },
     });
     await dev.listen(0);
@@ -731,6 +746,8 @@ test("F4 + B2: hidden page draws nothing for 5 s, returns with rendered reels un
   await server.start({ rounds: "loss,loss" });
   const { dev, url } = await startClient(folder);
   try {
+    // Small, because a machine without a graphics card draws every picture of two rounds here.
+    await page.setViewportSize({ width: 480, height: 270 });
     await page.clock.install();
     await page.goto(`${url}?speed-probe&fps`);
     await waitForProbe(page);
@@ -738,7 +755,7 @@ test("F4 + B2: hidden page draws nothing for 5 s, returns with rendered reels un
 
     // Play the first identical loss round uninterrupted to capture the exact expected settled frame.
     await startRound(page);
-    await page.clock.runFor(1700);
+    await page.clock.runFor(3000);
     await expect
       .poll(() =>
         page.evaluate(() => window.__mechanariaSpeedProbe!.lifecycle()),
@@ -810,8 +827,8 @@ async function captureAtRate(
   browser: Browser,
   url: string,
   hz: number,
-  targetMs: number,
-): Promise<Buffer> {
+  timesMs: readonly [number, ...number[]],
+): Promise<Buffer[]> {
   const ctx = await browser.newContext({
     viewport: { width: 480, height: 270 },
   });
@@ -856,6 +873,14 @@ async function captureAtRate(
       window.cancelAnimationFrame = (id) => {
         active.delete(id);
       };
+      // Counts the pictures from this moment on: after the jump of the held clock they would
+      // otherwise come every millisecond, at any rate.
+      Reflect.set(window, "restartFrames", () => {
+        window.clearTimeout(pendingTimer);
+        pendingTimer = undefined;
+        origin = -1;
+        if (frameCbs.length > 0) schedule();
+      });
     }, hz);
     await page.goto(url);
     await expect(
@@ -863,12 +888,24 @@ async function captureAtRate(
     ).toBeEnabled();
     await expect(page.locator(".sl")).toHaveCount(0);
     await page.clock.pauseAt(1_700_000_060_000);
+    // Restart idle breathing at the exact paused clock so 60/120/144 Hz runs share the same phase.
+    await page.addScriptTag({
+      type: "module",
+      content: 'import { game } from "/src/index.ts"; window.__srGame = game;',
+    });
+    await page.waitForFunction(() => "__srGame" in window);
+    await page.evaluate(() => {
+      (
+        window as { __srGame?: { stage: { snap: () => void } } }
+      ).__srGame?.stage.snap();
+      (Reflect.get(window, "restartFrames") as () => void)();
+    });
     await startRound(page);
 
     // Step through the time before the capture at exact `hz` ticks without paying
-    // for intermediate SwiftShader WebGL renders, then unhide for the final 50 ms
-    // (total elapsed is always exact `targetMs`, a multiple of 1/60, 1/120, and 1/144 s).
-    const leadHiddenMs = targetMs - 50;
+    // for intermediate SwiftShader WebGL renders, then unhide for the 50 ms before the
+    // first picture that is compared.
+    const leadHiddenMs = timesMs[0] - 50;
     const setHidden = (next: boolean) =>
       page.evaluate((value) => {
         Object.defineProperty(document, "hidden", {
@@ -880,35 +917,43 @@ async function captureAtRate(
     await setHidden(true);
     await page.clock.runFor(leadHiddenMs);
     await setHidden(false);
-    await page.clock.runFor(50);
-    return await page.locator("canvas").screenshot();
+    const canvas = page.locator("canvas");
+    const shots: Buffer[] = [];
+    let atMs = leadHiddenMs;
+    for (const timeMs of timesMs) {
+      await page.clock.runFor(timeMs - atMs);
+      atMs = timeMs;
+      // The clock is held, so the picture stands still. The browser may show the last one a moment later.
+      let shot = await canvas.screenshot();
+      await expect(async () => {
+        const next = await canvas.screenshot();
+        const still = next.equals(shot);
+        shot = next;
+        expect(still).toBe(true);
+      }).toPass();
+      shots.push(shot);
+    }
+    return shots;
   } finally {
     await ctx.close();
   }
 }
 
-async function assertPairSamePicture(
-  browser: Browser,
-  folder: string,
-  round: string,
-  targetMs: number,
-  otherHz: 120 | 144,
-  label: string,
-) {
-  const port = await freePort();
-  const srv = createServer(port);
-  await srv.start({ game: folder, rounds: `${round},${round}` });
-  const { dev, url } = await startClient(folder, port);
-  try {
-    const shot60 = await captureAtRate(browser, url, 60, targetMs);
-    const shotOther = await captureAtRate(browser, url, otherHz, targetMs);
-    expect(shotOther.equals(shot60), `${label} (${otherHz} vs 60 Hz)`).toBe(
-      true,
+/** Pixels that differ clearly, beyond the rounding of a soft edge. */
+async function clearlyDifferent(a: Buffer, b: Buffer): Promise<number> {
+  const [left, right] = await Promise.all(
+    [a, b].map((png) => sharp(png).removeAlpha().raw().toBuffer()),
+  );
+  if (!left || !right || left.length !== right.length) return Infinity;
+  let count = 0;
+  for (let i = 0; i < left.length; i += 3) {
+    const differs = [0, 1, 2].some(
+      (channel) =>
+        Math.abs((left[i + channel] ?? 0) - (right[i + channel] ?? 0)) > 8,
     );
-  } finally {
-    await dev.close();
-    await srv.end();
+    if (differs) count++;
   }
+  return count;
 }
 
 for (const gameCase of [
@@ -919,25 +964,57 @@ for (const gameCase of [
     round: "big-win",
   },
 ]) {
-  for (const part of [
-    { label: "spin", atMs: 250 },
-    { label: "win", atMs: 1500 },
-  ]) {
-    for (const otherHz of [120, 144] as const) {
-      test(`F5: same picture at 60 and ${otherHz} Hz during ${part.label} (${gameCase.name})`, async ({
-        browser,
-      }) => {
-        const folder = await gameCase.folder();
-        await assertPairSamePicture(
-          browser,
-          folder,
-          gameCase.round,
-          part.atMs,
-          otherHz,
-          `${gameCase.name} ${part.label}`,
-        );
+  for (const otherHz of [120, 144] as const) {
+    const capturePair = async (
+      browser: Browser,
+      timesAt60: readonly [number, ...number[]],
+      timesAtOther: readonly [number, ...number[]],
+    ) => {
+      const folder = await gameCase.folder();
+      const port = await freePort();
+      const srv = createServer(port);
+      await srv.start({
+        game: folder,
+        rounds: `${gameCase.round},${gameCase.round}`,
       });
-    }
+      const { dev, url } = await startClient(folder, port);
+      try {
+        return {
+          at60: await captureAtRate(browser, url, 60, timesAt60),
+          atOther: await captureAtRate(browser, url, otherHz, timesAtOther),
+        };
+      } finally {
+        await dev.close();
+        await srv.end();
+      }
+    };
+
+    test(`F5: same picture at 60 and ${otherHz} Hz during spin (${gameCase.name})`, async ({
+      browser,
+    }) => {
+      // 250 ms is a whole number of pictures at each rate.
+      const { at60, atOther } = await capturePair(browser, [250], [250]);
+      expect(atOther[0]?.equals(at60[0] ?? Buffer.alloc(0))).toBe(true);
+    });
+
+    // A win starts with the first picture after the reels stop, so at 60 Hz it runs later than at
+    // a faster rate, by less than one picture (16.7 ms).
+    test(`F5: same win within one picture at 60 and ${otherHz} Hz (${gameCase.name})`, async ({
+      browser,
+    }) => {
+      const { at60, atOther } = await capturePair(
+        browser,
+        [3000],
+        [2960, 2984, 2988, 2992, 2996, 3000],
+      );
+      const reference = at60[0] ?? Buffer.alloc(0);
+      const [early = 0, ...near] = await Promise.all(
+        atOther.map((shot) => clearlyDifferent(shot, reference)),
+      );
+      expect(Math.min(...near)).toBeLessThan(400);
+      // The same count sees a win that is 40 ms off.
+      expect(early).toBeGreaterThan(800);
+    });
   }
 }
 

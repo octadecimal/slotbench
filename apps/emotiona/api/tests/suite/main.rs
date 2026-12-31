@@ -27,6 +27,7 @@ mod par_sheet;
 mod playtest;
 mod reels;
 mod replay;
+mod round_counter;
 mod service;
 mod serving;
 mod symbols;

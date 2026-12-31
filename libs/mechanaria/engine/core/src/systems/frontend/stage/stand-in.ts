@@ -6,6 +6,7 @@ import type {
   ClipFact,
   DrawingNode,
   Pose,
+  ReelFrame,
   ReelGrid,
   ReelPart,
   Shape,
@@ -67,6 +68,8 @@ export interface PartSnapshot {
   readonly visibleAtRest: boolean;
   readonly pose: Pose;
   readonly attached: readonly Attached[];
+  readonly blur?: number;
+  readonly shade?: number;
 }
 
 /** Snapshot of one scene element, including its reels when it is a reel area. */
@@ -230,6 +233,10 @@ export function createStandInStage(
     onStage,
     arrange() {},
     reducedMotion: () => reduced,
+    findReels: (scene) => {
+      const reelsId = scenes[scene]?.reels?.element;
+      return reelsId ? built.get(scene)?.get(reelsId) : undefined;
+    },
   });
   const liftedOf = (scene: string) =>
     [...(liftedByScene.get(scene)?.values() ?? [])].sort(
@@ -369,9 +376,13 @@ class RecordedPart implements StagePart {
       if (this.#listeners.has(listener)) listener();
     }
   }
+  #shade = 1;
   show(visible: boolean, byTrigger = false) {
     this.#visibility = byTrigger ? "trigger" : "module";
     this.pose = { ...this.pose, visible };
+  }
+  shade(brightness: number) {
+    this.#shade = Math.min(1, Math.max(0, brightness));
   }
   resetVisibility() {
     if (this.#visibility !== "trigger") return;
@@ -572,6 +583,7 @@ class RecordedPart implements StagePart {
       visibleAtRest: this.visibleAtRest,
       pose: { ...this.pose },
       attached: attachedOf(this),
+      ...(this.#shade < 1 && { shade: this.#shade }),
     };
   }
   #attach(what: "text" | "drawing" | "symbol", start: Attached) {
@@ -590,15 +602,27 @@ class RecordedPart implements StagePart {
 
 class RecordedReel extends RecordedPart implements ReelPart {
   readonly #travel = reelTravel((x, y) => super.move(x, y));
+  #blur = 0;
   override move(x: number, y: number) {
+    this.#blur = 0;
     this.#travel.move(x, y);
   }
-  readonly roll = this.#travel.roll;
+  roll(y: number, frame?: ReelFrame) {
+    this.#blur = frame && !frame.settled ? (frame.blur ?? 0) : 0;
+    this.#travel.roll(y, frame);
+  }
   readonly onRoll = this.#travel.onRoll;
+  override partSnapshot(
+    attachedOf: (part: RecordedPart) => readonly Attached[],
+  ): PartSnapshot {
+    const base = super.partSnapshot(attachedOf);
+    return this.#blur > 0 ? { ...base, blur: this.#blur } : base;
+  }
 }
 
 class RecordedElement extends RecordedPart implements StageElement {
   grid: ReelGrid;
+  #displayGrid: ReelGrid;
   readonly #sceneId: string;
   readonly #name: string;
   readonly #reels: readonly RecordedReel[];
@@ -623,6 +647,7 @@ class RecordedElement extends RecordedPart implements StageElement {
     this.#symbolHost = symbolHost;
     this.#part = part;
     this.grid = grid;
+    this.#displayGrid = grid;
     this.#reels =
       reels?.element === name
         ? reelBoxes(this.grid).map(
@@ -688,9 +713,22 @@ class RecordedElement extends RecordedPart implements StageElement {
     );
   }
   place({ rest, grid, visible, scene }: ReturnType<typeof measure>) {
+    this.#displayGrid = grid;
     if (!this.#reels.length) this.grid = grid;
     this.setRest(this.#reels.length ? this.rest : rest, visible, scene);
     for (const reel of this.#reels) reel.setRest(reel.rest, visible, scene);
+  }
+  cellCenter(column: number, row: number) {
+    const cell = this.#displayGrid.cells[column]?.[row];
+    if (!cell) {
+      throw new Error(
+        `Reel cell (${column}, ${row}) is outside the reels of "${this.#sceneId}".`,
+      );
+    }
+    return {
+      x: -this.scene.x + this.pose.x + cell.x + cell.width / 2,
+      y: -this.scene.y + this.pose.y + cell.y + cell.height / 2,
+    };
   }
   override layoutChanged() {
     super.layoutChanged();

@@ -7,8 +7,12 @@ import {
   gridCascadeLimit,
   hasFeatureScopedHold,
   hasLockActions,
+  maxRoundCounterCombinations,
+  maxRoundCounterPathChecks,
 } from "./grid-effects";
 import type { GridEffectsConfigV8 } from "./grid-effects";
+import { winRulesWorkFor } from "./win-rules";
+import type { WinRulesV8 } from "./win-rules";
 
 export const composedEvaluatorVersion = 8;
 export const maxComposedBytes = 1024 * 1024;
@@ -549,4 +553,138 @@ export function activePositions(
     }
   }
   return out;
+}
+
+export function validateRoundCounter(
+  base: {
+    readonly symbols: readonly string[];
+    readonly strips: readonly (readonly string[])[] | null | undefined;
+    readonly independentWeights:
+      readonly (readonly [string, number])[] | null | undefined;
+    readonly lines: readonly {
+      readonly id: string;
+      readonly rows: readonly number[];
+    }[];
+    readonly awards: readonly {
+      readonly symbolId: string;
+      readonly count: number;
+      readonly amount: string;
+    }[];
+    readonly winRules: WinRulesV8;
+    readonly gridEffects: GridEffectsConfigV8 | null;
+  },
+  features: readonly FeatureConfig[],
+  wagerMode: WagerMode | undefined,
+  dimensions: GridDimensions,
+  layout: Layout | undefined,
+): void {
+  const rc = base.gridEffects?.roundCounter;
+  if (!rc) return;
+  ensure(features.length === 0, "Paid-round counter excludes features.");
+  ensure(
+    wagerMode === undefined,
+    "Paid-round counter excludes alternate wager modes.",
+  );
+  ensure(
+    base.strips !== null &&
+      base.strips !== undefined &&
+      (base.independentWeights === null ||
+        base.independentWeights === undefined),
+    "Paid-round counter requires small cyclic strips.",
+  );
+  ensure(
+    base.gridEffects !== null &&
+      base.gridEffects.repeat === "none" &&
+      base.gridEffects.limit === 0 &&
+      base.gridEffects.actions.length === 0,
+    "Paid-round counter excludes repeats and other grid actions.",
+  );
+  ensure(
+    base.strips.every(
+      (strip) =>
+        !strip.includes(rc.wildSymbolId) &&
+        base.winRules.wilds.every((wild) => !strip.includes(wild.symbolId)),
+    ),
+    "Paid-round counter requires all wild symbols to stay off the strips.",
+  );
+  ensure(
+    base.winRules.wilds.some((w) => w.symbolId === rc.wildSymbolId),
+    "Paid-round counter wild symbol must be configured in Win Rules wilds.",
+  );
+  ensure(
+    base.awards.every((award) => award.symbolId !== rc.wildSymbolId),
+    "Exclude the wild symbol's own line awards for a paid-round counter.",
+  );
+  const wildTargetRules = base.winRules.rules.filter(
+    (rule) => rule.kind !== "line" && rule.symbols.includes(rc.wildSymbolId),
+  );
+  ensure(
+    wildTargetRules.length <= 1,
+    "Paid-round counter allows at most one optional crossing-prize scatter rule targeting wildSymbolId.",
+  );
+  const crossingRule = wildTargetRules[0];
+  if (crossingRule !== undefined) {
+    ensure(
+      crossingRule.kind === "scatter" && crossingRule.within !== "sum",
+      "Paid-round counter crossing prize must be a single non-summing scatter rule.",
+    );
+    ensure(
+      base.winRules.wilds.some(
+        (w) => w.symbolId === rc.wildSymbolId && w.ownPay,
+      ),
+      "Paid-round counter crossing prize requires wild ownPay = true.",
+    );
+    ensure(
+      base.winRules.between === "sum",
+      "Paid-round counter crossing prize requires Win Rules between = sum.",
+    );
+    ensure(
+      base.winRules.rules.every((rule) => !rule.exclusive && rule.overlap),
+      "Paid-round counter crossing prize requires all rules to allow overlap and not be exclusive.",
+    );
+    ensure(
+      base.winRules.multipliers.every(
+        (m) => m.symbolId !== rc.wildSymbolId && m.scope !== "grid",
+      ),
+      "Paid-round counter crossing prize cannot be scaled by wild or grid multipliers.",
+    );
+  }
+
+  let totalCombinations = 1n;
+  for (const strip of base.strips) {
+    ensure(strip.length > 0, "Empty strip.");
+    totalCombinations *= BigInt(strip.length);
+    ensure(
+      totalCombinations <= BigInt(maxRoundCounterCombinations),
+      "Paid-round counter exceeds the 1,000,000 combination enumeration limit.",
+    );
+  }
+  const work = winRulesWorkFor(
+    base.winRules,
+    { symbols: base.symbols, lines: base.lines, awards: base.awards },
+    dimensions,
+    layout,
+  );
+  ensure(
+    2n * totalCombinations * BigInt(work) <= BigInt(maxRoundCounterPathChecks),
+    "Paid-round counter exceeds the 10,000,000 path-check enumeration limit across both branches.",
+  );
+
+  let canShowMarker = false;
+  for (let reel = 0; reel < dimensions.reels && !canShowMarker; reel += 1) {
+    const strip = base.strips[reel]!;
+    for (let stop = 0; stop < strip.length && !canShowMarker; stop += 1) {
+      for (let row = 0; row < dimensions.rows; row += 1) {
+        if (layout && !isActive(layout, [reel, row])) continue;
+        if (strip[(stop + row) % strip.length] === rc.markerSymbolId) {
+          canShowMarker = true;
+          break;
+        }
+      }
+    }
+  }
+  ensure(
+    canShowMarker,
+    "Threshold 7 is unreachable from 0 because no active cell can reveal the marker symbol.",
+  );
 }

@@ -7,6 +7,7 @@ import {
 import { Container, Graphics, RenderLayer, Sprite, Texture } from "pixi.js";
 import { describe, expect, it } from "vitest";
 import { readScene } from "../../scene/index.ts";
+import { createClock } from "../clock/index.ts";
 import { buildScene } from "./build-scene.ts";
 
 const place = (x: number, y: number, more: object = {}) => ({
@@ -1449,5 +1450,684 @@ describe("buildScene", () => {
     expect(slot00.parentRenderLayer).not.toBeNull();
     table.dispose();
     expect(slot00.parentRenderLayer).toBeNull();
+  });
+
+  it("cross-fades sharp and pre-baked smeared symbol sprites by blur and clears on rest", () => {
+    const scene = readScene(wholeGame);
+    const textures = sceneTextures(scene);
+    const blurTex = new Texture();
+    const symbolId = [...scene.symbols.keys()][0]!;
+    const restoreCallbacks: (() => void)[] = [];
+    const uploaded: Texture[][] = [];
+    const table = buildScene(
+      scene,
+      textures,
+      () => {},
+      new Texture(),
+      false,
+      "table",
+      () => undefined,
+      {
+        registerRestore: (cb) => {
+          restoreCallbacks.push(cb);
+          return () => {};
+        },
+        uploadTextures: (list) => {
+          uploaded.push([...list]);
+          return true;
+        },
+      },
+      undefined,
+      undefined,
+      (specs) => {
+        const out = new Map<
+          string,
+          {
+            readonly texture: Texture;
+            readonly offsetX: number;
+            readonly offsetY: number;
+            readonly width: number;
+            readonly height: number;
+          }
+        >();
+        for (const s of specs) {
+          out.set(`${s.imageId}:${s.width}x${s.height}:${s.smearRadius}`, {
+            texture: blurTex,
+            offsetX: -32,
+            offsetY: -48,
+            width: 64,
+            height: 96,
+          });
+        }
+        return out;
+      },
+    );
+    const reelsEl = table.elements.get("reels")!;
+    const reel0 = reelsEl.reel(0);
+    const attached = reel0.container.children.at(-1)!;
+    const beforeAttach = attached.children.length;
+    const node = reel0.attachSymbol({ x: 150, y: 150 }, 0);
+    node.show(symbolId);
+
+    const sharpSprite = attached.children[beforeAttach] as Sprite;
+    const blurSprite = attached.children[beforeAttach + 1] as Sprite;
+
+    expect(sharpSprite.visible).toBe(true);
+    expect(sharpSprite.alpha).toBe(1);
+    expect(blurSprite.visible).toBe(false);
+
+    // First half of blur: sharp stays full while smeared fades in over it.
+    reel0.roll(10, { distance: 0.1, blur: 0.4 });
+    expect(sharpSprite.visible).toBe(true);
+    expect(sharpSprite.alpha).toBe(1);
+    expect(blurSprite.visible).toBe(true);
+    expect(blurSprite.alpha).toBeCloseTo(0.8, 5);
+
+    // Second half of blur: smeared stays full while sharp fades out underneath.
+    reel0.roll(15, { distance: 0.15, blur: 0.75 });
+    expect(sharpSprite.visible).toBe(true);
+    expect(sharpSprite.alpha).toBeCloseTo(0.5, 5);
+    expect(blurSprite.visible).toBe(true);
+    expect(blurSprite.alpha).toBe(1);
+
+    // Full blur: only smeared sprite is visible.
+    reel0.roll(20, { distance: 0.2, blur: 1 });
+    expect(sharpSprite.visible).toBe(false);
+    expect(blurSprite.visible).toBe(true);
+    expect(blurSprite.alpha).toBe(1);
+
+    // Rest clears blur.
+    reel0.roll(0, { distance: 3, landsAt: 3, settled: true, blur: 0 });
+    expect(sharpSprite.visible).toBe(true);
+    expect(sharpSprite.alpha).toBe(1);
+    expect(blurSprite.visible).toBe(false);
+
+    // Restore hook re-uploads blur texture.
+    expect(restoreCallbacks.length).toBeGreaterThan(0);
+    const beforeRestore = uploaded.length;
+    for (const cb of restoreCallbacks) cb();
+    expect(uploaded.length).toBeGreaterThan(beforeRestore);
+
+    table.dispose();
+  });
+
+  it("hides top-row and bottom-row promoted winners during pull-back and forward roll so each is drawn once", () => {
+    const scene = readScene(wholeGame);
+    const textures = sceneTextures(scene);
+    const symbolId = [...scene.symbols.keys()][0]!;
+    const table = buildScene(
+      scene,
+      textures,
+      () => {},
+      new Texture(),
+      false,
+      "table",
+    );
+    const reelsEl = table.elements.get("reels")!;
+    const reel0 = reelsEl.reel(0);
+    const attached = reel0.container.children.at(-1)!;
+    const cellH = reelsEl.grid.opening.height / Math.max(1, reelsEl.grid.rows);
+    const spritesByRow = new Map<number, Sprite>();
+    for (const row of [-1, 0, 1, 2, 3]) {
+      const idx = attached.children.length;
+      const node = reel0.attachSymbol({ x: 150, y: 150 + row * cellH }, row);
+      node.show(symbolId);
+      spritesByRow.set(row, attached.children[idx] as Sprite);
+    }
+
+    // Promote both top row (0) and bottom row (2) winners while tracking roll.
+    reelsEl.setSymbolWin({
+      sheetOpacity: 0.4,
+      nonWinnerScale: 0.96,
+      winners: [
+        { reel: 0, row: 0, brightness: 1, glowOpacity: 0.8, scale: 1.03 },
+        { reel: 0, row: 2, brightness: 1, glowOpacity: 0.8, scale: 1.03 },
+      ],
+      trackRoll: true,
+    });
+
+    // At rest (whole = 0): rows 0 and 2 are hidden on the reel strip, others stay renderable.
+    expect(spritesByRow.get(-1)!.renderable).toBe(true);
+    expect(spritesByRow.get(0)!.renderable).toBe(false);
+    expect(spritesByRow.get(1)!.renderable).toBe(true);
+    expect(spritesByRow.get(2)!.renderable).toBe(false);
+    expect(spritesByRow.get(3)!.renderable).toBe(true);
+
+    // Pull-back (distance = -0.14 -> whole = -1): row 0 slides into slot -1 and row 2 into slot 1.
+    reel0.roll(0.86 * cellH, { distance: -0.14 });
+    expect(spritesByRow.get(-1)!.renderable).toBe(false);
+    expect(spritesByRow.get(0)!.renderable).toBe(true);
+    expect(spritesByRow.get(1)!.renderable).toBe(false);
+    expect(spritesByRow.get(2)!.renderable).toBe(true);
+    expect(spritesByRow.get(3)!.renderable).toBe(true);
+
+    // Forward roll past 1 cell (distance = 1.1 -> whole = 1): row 0 slides into slot 1 and row 2 into slot 3.
+    reel0.roll(0.1 * cellH, { distance: 1.1 });
+    expect(spritesByRow.get(-1)!.renderable).toBe(true);
+    expect(spritesByRow.get(0)!.renderable).toBe(true);
+    expect(spritesByRow.get(1)!.renderable).toBe(false);
+    expect(spritesByRow.get(2)!.renderable).toBe(true);
+    expect(spritesByRow.get(3)!.renderable).toBe(false);
+
+    table.dispose();
+  });
+
+  it("F10: built.dispose() destroys the scene container, BoxLayer, DigitTextLayer, and unregisters gpuHooks across 20 cycles", () => {
+    const textureProviders = new Set<() => unknown>();
+    const restoreCallbacks = new Set<() => void>();
+    const textProviders = new Set<() => string>();
+    const gpuHooks = {
+      registerTextures: (fn: () => readonly Texture[]) => {
+        textureProviders.add(fn);
+        return () => {
+          textureProviders.delete(fn);
+        };
+      },
+      registerRestore: (fn: () => void) => {
+        restoreCallbacks.add(fn);
+        return () => {
+          restoreCallbacks.delete(fn);
+        };
+      },
+      registerText: (fn: () => string) => {
+        textProviders.add(fn);
+        return () => {
+          textProviders.delete(fn);
+        };
+      },
+    };
+    const scene = readScene(wholeGame);
+    const textures = sceneTextures(scene);
+    for (let i = 0; i < 20; i++) {
+      const built = buildScene(
+        scene,
+        textures,
+        () => {},
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        gpuHooks,
+      );
+      const reelEl = built.elements.get("reels")!;
+      const drawing = reelEl.attachDrawing();
+      drawing.draw([
+        {
+          shape: "rectangle",
+          x: 0,
+          y: 0,
+          width: 40,
+          height: 40,
+          fill: "#ffffff",
+        },
+      ]);
+      const digits = reelEl.attachText({
+        size: 24,
+        color: "#ffffff",
+        digits: true,
+      });
+      void digits;
+      expect(built.container.destroyed).toBe(false);
+      expect(textureProviders.size).toBeGreaterThan(0);
+      expect(textProviders.size).toBeGreaterThan(0);
+
+      built.dispose();
+      expect(built.container.destroyed).toBe(true);
+      expect(textureProviders.size).toBe(0);
+      expect(restoreCallbacks.size).toBe(0);
+      expect(textProviders.size).toBe(0);
+    }
+  });
+
+  it("moves an element middle-to-middle to a reel cell or moved element across layout rotations", async () => {
+    const base = sampleDocument();
+    const doc = {
+      ...base,
+      layouts: {
+        ...base.layouts,
+        landscape: {
+          ...base.layouts.landscape,
+          placements: {
+            ...base.layouts.landscape.placements,
+            hud: place(10, 20, { scaleX: 0.5, scaleY: 0.5 }),
+            button: place(5, 5, { rotation: Math.PI / 4 }),
+            frame: place(40, 20),
+            reels: place(0, 0),
+          },
+        },
+        portrait: {
+          size: { width: 200, height: 400 },
+          safeArea: { x: 10, y: 20, width: 180, height: 360 },
+          placements: {
+            ...base.layouts.landscape.placements,
+            hud: place(30, 260, { scaleX: 0.75, scaleY: 0.75 }),
+            button: place(15, 10, { rotation: -Math.PI / 6 }),
+            frame: place(20, 120),
+            reels: place(10, 140),
+          },
+        },
+      },
+    };
+    const scene = readScene(doc);
+    expect(scene.portrait).toBeDefined();
+    const textures = sceneTextures(scene);
+    const built = buildScene(scene, textures, () => {});
+    const clock = createStandInClock();
+    const { running } = runStage({
+      element: elementFinder(new Map([["table", built.elements]])),
+      clock: clock.system,
+      scenes: ["table"],
+      onStage: ["table"],
+      arrange() {},
+      findReels: () => built.elements.get("reels"),
+    });
+
+    const btn = built.elements.get("button")!;
+    const reels = built.elements.get("reels")!;
+    const frame = built.elements.get("frame")!;
+
+    // Travel to reel cell (1, 0) in landscape.
+    const landscapeCell = reels.cellCenter(1, 0);
+    const travel = running.call("moveTo", {
+      element: { scene: "table", element: "button" },
+      target: { column: 1, row: 0 },
+      ms: 96,
+    });
+    clock.advance(96);
+    await travel;
+    expect(btn.sceneCenter().x).toBeCloseTo(landscapeCell.x, 3);
+    expect(btn.sceneCenter().y).toBeCloseTo(landscapeCell.y, 3);
+
+    // Rotate to portrait: layout coordinates genuinely differ and button follows portrait cell (1, 0).
+    expect(built.turn(true)).toBe(true);
+    built.layoutChanged();
+    const portraitCell = reels.cellCenter(1, 0);
+    expect(
+      Math.hypot(
+        portraitCell.x - landscapeCell.x,
+        portraitCell.y - landscapeCell.y,
+      ),
+    ).toBeGreaterThan(50);
+    expect(btn.sceneCenter().x).toBeCloseTo(portraitCell.x, 3);
+    expect(btn.sceneCenter().y).toBeCloseTo(portraitCell.y, 3);
+
+    // Move frame itself in portrait, then move button to frame's current middle.
+    await running.call("move", {
+      element: { scene: "table", element: "frame" },
+      x: 40,
+      y: -25,
+    });
+    await running.call("moveTo", {
+      element: { scene: "table", element: "button" },
+      target: { element: "frame" },
+    });
+    const portraitFrame = frame.sceneCenter();
+    expect(btn.sceneCenter().x).toBeCloseTo(portraitFrame.x, 3);
+    expect(btn.sceneCenter().y).toBeCloseTo(portraitFrame.y, 3);
+
+    // Rotate back to landscape: button follows frame's moved position in landscape.
+    expect(built.turn(false)).toBe(true);
+    built.layoutChanged();
+    const landscapeFrame = frame.sceneCenter();
+    expect(
+      Math.hypot(
+        landscapeFrame.x - portraitFrame.x,
+        landscapeFrame.y - portraitFrame.y,
+      ),
+    ).toBeGreaterThan(50);
+    expect(btn.sceneCenter().x).toBeCloseTo(landscapeFrame.x, 3);
+    expect(btn.sceneCenter().y).toBeCloseTo(landscapeFrame.y, 3);
+  });
+
+  it("tracks moving targets and moving target parents identically in either call order on both clocks", async () => {
+    const runOrder = async (
+      order: "child-first" | "parent-first",
+      useFrontendClock: boolean,
+    ) => {
+      const scene = readScene(sampleDocument());
+      const textures = sceneTextures(scene);
+      const built = buildScene(scene, textures, () => {});
+      let nowMs = 0;
+      const rafQueue: ((t: number) => void)[] = [];
+      const origRaf = globalThis.requestAnimationFrame;
+      const origCancel = globalThis.cancelAnimationFrame;
+      const origPerf = globalThis.performance;
+      let pageClock: ReturnType<typeof createClock> | undefined;
+      const standInClock = createStandInClock(0);
+      let clock = standInClock.system;
+
+      if (useFrontendClock) {
+        globalThis.requestAnimationFrame = (cb) => {
+          rafQueue.push(cb);
+          return rafQueue.length;
+        };
+        globalThis.cancelAnimationFrame = (id) => {
+          rafQueue[id - 1] = () => {};
+        };
+        Object.defineProperty(globalThis, "performance", {
+          configurable: true,
+          value: { timeOrigin: 0, now: () => nowMs },
+        });
+        pageClock = createClock();
+        clock = pageClock.system;
+      }
+
+      try {
+        const { running, dispose } = runStage({
+          element: elementFinder(new Map([["table", built.elements]])),
+          clock,
+          scenes: ["table"],
+          onStage: ["table"],
+          arrange() {},
+          findReels: () => built.elements.get("reels"),
+        });
+
+        const frame = built.elements.get("frame")!;
+        const button = built.elements.get("button")!;
+        const hud = built.elements.get("hud")!;
+        const frameRef = { scene: "table", element: "frame" };
+        const hudRef = { scene: "table", element: "hud" };
+
+        let workStop: (() => void) | undefined;
+        let p1: Promise<unknown>;
+        let p2: Promise<unknown>;
+
+        if (order === "child-first") {
+          p1 = running.call("moveTo", {
+            element: frameRef,
+            target: { element: "button" },
+            ms: 160,
+          });
+          if (useFrontendClock) {
+            // Simulate 0.25 ms of frame work before the target's parent moves in the same picture.
+            workStop = clock.eachFrame(() => {
+              nowMs += 0.25;
+            });
+          }
+          p2 = running.call("moveTo", {
+            element: hudRef,
+            target: { element: "back" },
+            ms: 160,
+          });
+        } else {
+          if (useFrontendClock) {
+            workStop = clock.eachFrame(() => {
+              nowMs += 0.25;
+            });
+          }
+          p2 = running.call("moveTo", {
+            element: hudRef,
+            target: { element: "back" },
+            ms: 160,
+          });
+          p1 = running.call("moveTo", {
+            element: frameRef,
+            target: { element: "button" },
+            ms: 160,
+          });
+        }
+
+        const stepFrame = () => {
+          if (useFrontendClock) {
+            nowMs = Math.floor(nowMs / 16 + 1) * 16;
+            const batch = rafQueue.splice(0);
+            for (const cb of batch) cb(nowMs);
+          } else {
+            standInClock.advance(16);
+          }
+        };
+
+        for (let i = 0; i < 10; i++) stepFrame();
+        workStop?.();
+        await Promise.all([p1, p2]);
+
+        const endFrame = frame.sceneCenter();
+        const endButton = button.sceneCenter();
+        const endHud = hud.sceneCenter();
+        const endBack = built.elements.get("back")!.sceneCenter();
+        expect(endHud.x).toBeCloseTo(endBack.x, 3);
+        expect(endHud.y).toBeCloseTo(endBack.y, 3);
+        expect(endFrame.x).toBeCloseTo(endButton.x, 3);
+        expect(endFrame.y).toBeCloseTo(endButton.y, 3);
+        dispose?.();
+        built.dispose();
+        return endFrame;
+      } finally {
+        pageClock?.stop();
+        if (useFrontendClock) {
+          globalThis.requestAnimationFrame = origRaf;
+          globalThis.cancelAnimationFrame = origCancel;
+          Object.defineProperty(globalThis, "performance", {
+            configurable: true,
+            value: origPerf,
+          });
+        }
+      }
+    };
+
+    const standInChildFirst = await runOrder("child-first", false);
+    const standInParentFirst = await runOrder("parent-first", false);
+    expect(standInChildFirst.x).toBeCloseTo(standInParentFirst.x, 3);
+    expect(standInChildFirst.y).toBeCloseTo(standInParentFirst.y, 3);
+
+    const frontendChildFirst = await runOrder("child-first", true);
+    const frontendParentFirst = await runOrder("parent-first", true);
+    expect(frontendChildFirst.x).toBeCloseTo(frontendParentFirst.x, 3);
+    expect(frontendChildFirst.y).toBeCloseTo(frontendParentFirst.y, 3);
+    expect(frontendChildFirst.x).toBeCloseTo(standInChildFirst.x, 3);
+    expect(frontendChildFirst.y).toBeCloseTo(standInChildFirst.y, 3);
+
+    // Frontend clock with 0.25 ms of frame work before an external eachFrame moves the target:
+    // moveTo still lands on the target's final 160 ms position (0 px off, not 16 px off).
+    const scene = readScene(sampleDocument());
+    const built = buildScene(scene, sceneTextures(scene), () => {});
+    let nowMs = 0;
+    const rafQueue: ((t: number) => void)[] = [];
+    const origRaf = globalThis.requestAnimationFrame;
+    const origCancel = globalThis.cancelAnimationFrame;
+    const origPerf = globalThis.performance;
+    globalThis.requestAnimationFrame = (cb) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    };
+    globalThis.cancelAnimationFrame = (id) => {
+      rafQueue[id - 1] = () => {};
+    };
+    Object.defineProperty(globalThis, "performance", {
+      configurable: true,
+      value: { timeOrigin: 0, now: () => nowMs },
+    });
+    const pageClock = createClock();
+    try {
+      const { running, dispose } = runStage({
+        element: elementFinder(new Map([["table", built.elements]])),
+        clock: pageClock.system,
+        scenes: ["table"],
+        onStage: ["table"],
+        arrange() {},
+        findReels: () => built.elements.get("reels"),
+      });
+      const frame = built.elements.get("frame")!;
+      const button = built.elements.get("button")!;
+      const hud = built.elements.get("hud")!;
+      const travel = running.call("moveTo", {
+        element: { scene: "table", element: "frame" },
+        target: { element: "button" },
+        ms: 160,
+      });
+      const stopExt = pageClock.system.eachFrame((t) => {
+        nowMs += 0.25;
+        hud.move(t, 0);
+      });
+      for (let i = 0; i < 10; i++) {
+        nowMs = Math.floor(nowMs / 16 + 1) * 16;
+        for (const cb of rafQueue.splice(0)) cb(nowMs);
+      }
+      stopExt();
+      await travel;
+      expect(hud.pose.x).toBeCloseTo(160, 3);
+      expect(frame.sceneCenter().x).toBeCloseTo(button.sceneCenter().x, 3);
+      expect(frame.sceneCenter().y).toBeCloseTo(button.sceneCenter().y, 3);
+      dispose?.();
+      built.dispose();
+    } finally {
+      pageClock.stop();
+      globalThis.requestAnimationFrame = origRaf;
+      globalThis.cancelAnimationFrame = origCancel;
+      Object.defineProperty(globalThis, "performance", {
+        configurable: true,
+        value: origPerf,
+      });
+    }
+  });
+
+  it("keeps sharp stripPadding separate from blur reach so non-blur spins match main", () => {
+    const doc = sampleDocument();
+    const compact = {
+      ...doc,
+      variants: [
+        ...doc.variants,
+        {
+          ...variant("sym-sun", 24, 24, { assetId: "sun" }),
+          pivot: { x: 12, y: 12 },
+        },
+      ],
+      symbols: [
+        {
+          id: "sun",
+          name: "sun",
+          assetId: "sun",
+          variantId: "sym-sun",
+          scale: 0.8,
+        },
+      ],
+    };
+    const scene = readScene(compact);
+    const textures = sceneTextures(scene);
+    const table = buildScene(scene, textures, () => {});
+    const padding = table.elements.get("reels")!.grid.stripPadding!;
+    // Without smearRadius, cell-sized symbols (like Pocket Lines) need above=1, below=0;
+    // blur adds its vertical smear reach only in blurAbove/blurBelow.
+    expect(padding).toEqual({
+      above: 1,
+      below: 0,
+      blurAbove: 2,
+      blurBelow: 1,
+    });
+    table.dispose();
+  });
+
+  it("does not jump when an arrived element starts a new moveTo after its former target's parent moved, including across a rotation", async () => {
+    const base = sampleDocument();
+    const doc = {
+      ...base,
+      layouts: {
+        ...base.layouts,
+        landscape: {
+          ...base.layouts.landscape,
+          placements: {
+            ...base.layouts.landscape.placements,
+            // Place button center at (200, 100), matching frame and back in landscape.
+            hud: place(155, 65),
+            button: place(5, 5),
+          },
+        },
+        portrait: {
+          size: { width: 200, height: 400 },
+          safeArea: { x: 10, y: 20, width: 180, height: 360 },
+          placements: {
+            ...base.layouts.landscape.placements,
+            hud: place(10, 260),
+            button: place(5, 5),
+            frame: place(0, 100),
+            back: place(-10, 40),
+          },
+        },
+      },
+    };
+    const scene = readScene(doc);
+    const built = buildScene(scene, sceneTextures(scene), () => {});
+    const clock = createStandInClock();
+    const { running, dispose } = runStage({
+      element: elementFinder(new Map([["table", built.elements]])),
+      clock: clock.system,
+      scenes: ["table"],
+      onStage: ["table"],
+      arrange() {},
+      findReels: () => built.elements.get("reels"),
+    });
+
+    const frame = built.elements.get("frame")!;
+    const button = built.elements.get("button")!;
+    const back = built.elements.get("back")!;
+    const frameRef = { scene: "table", element: "frame" };
+    const hudRef = { scene: "table", element: "hud" };
+
+    // Frame starts at (200, 100), arrives at button (200, 100).
+    expect(frame.sceneCenter().x).toBeCloseTo(200, 3);
+    expect(frame.sceneCenter().y).toBeCloseTo(100, 3);
+    await running.call("moveTo", {
+      element: frameRef,
+      target: { element: "button" },
+    });
+    expect(frame.sceneCenter().x).toBeCloseTo(200, 3);
+    expect(frame.sceneCenter().y).toBeCloseTo(100, 3);
+
+    // Move button's parent (hud) by +160 px; frame stays at (200, 100).
+    await running.call("move", { element: hudRef, x: 160, y: 0 });
+    expect(button.sceneCenter().x).toBeCloseTo(360, 3);
+    expect(frame.sceneCenter().x).toBeCloseTo(200, 3);
+
+    // Frame sets off toward back (200, 100) in 160 ms: first picture must stay at (200, 100),
+    // not jump to (355.52, 100).
+    const stay = running.call("moveTo", {
+      element: frameRef,
+      target: { element: "back" },
+      ms: 160,
+    });
+    clock.advance(16);
+    expect(frame.sceneCenter().x).toBeCloseTo(200, 3);
+    expect(frame.sceneCenter().y).toBeCloseTo(100, 3);
+    clock.advance(144);
+    await stay;
+
+    // Now test rotating mid-flight when frame left a former target whose parent moved on:
+    // Move hud so button is at (260, 100), bring frame there (pose.x = 60), then move hud on to +220 (button at 420).
+    await running.call("move", { element: hudRef, x: 60, y: 0 });
+    await running.call("moveTo", {
+      element: frameRef,
+      target: { element: "button" },
+    });
+    expect(frame.pose.x).toBeCloseTo(60, 3);
+    await running.call("move", { element: hudRef, x: 220, y: 0 });
+
+    const travel = running.call("moveTo", {
+      element: frameRef,
+      target: { element: "back" },
+      ms: 160,
+    });
+    clock.advance(80);
+    // Rotate to portrait halfway through (u = 0.5): start stays offset (60, 0) from portrait frame rest.
+    expect(built.turn(true)).toBe(true);
+    built.layoutChanged();
+    const portraitRest = frame.sceneCenter({ x: 0, y: 0 });
+    const portraitStart = { x: portraitRest.x + 60, y: portraitRest.y };
+    const portraitBack = back.sceneCenter();
+    expect(frame.sceneCenter().x).toBeCloseTo(
+      (portraitStart.x + portraitBack.x) / 2,
+      3,
+    );
+    expect(frame.sceneCenter().y).toBeCloseTo(
+      (portraitStart.y + portraitBack.y) / 2,
+      3,
+    );
+
+    clock.advance(80);
+    await travel;
+    expect(frame.sceneCenter().x).toBeCloseTo(portraitBack.x, 3);
+    expect(frame.sceneCenter().y).toBeCloseTo(portraitBack.y, 3);
+
+    dispose?.();
+    built.dispose();
   });
 });

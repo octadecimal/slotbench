@@ -7,7 +7,7 @@
 
 Proposed on Dec 26, 2026 from a design discussion with the owner and an approved mockup study. Merging this plan authorizes its slices, with the merge policies below. Slices 14 to 17 and 19 also wait for the owner to approve a revised mockup, which Slice 1 makes, and Slice 18a waits for one that Slice 17a makes. Slice 18 also changes Scenaria's database, so it waits for a maintenance window that the owner agrees to. Slices 18 and 19 change Scenaria, so [merging them deploys www.scenaria.app](../../apps/scenaria/AGENTS.md#deployment). Nothing here deploys Animatica, which runs only on the owner's machines.
 
-[Planning index](../plans.md) · [Decisions](#decisions) · [The approved mockup](#the-approved-mockup) · [Design](#design) · [For the owner to settle](#for-the-owner-to-settle) · [What can start together](#what-can-start-together) · [Slices](#slices) · [Building from this plan](#building-from-this-plan) · [Set aside](#considered-and-set-aside) · [Risks](#risks)
+[Planning index](../plans.md) · [Decisions](#decisions) · [The approved mockup](#the-approved-mockup) · [Design](#design) · [For the owner to settle](#for-the-owner-to-settle) · [What can start together](#what-can-start-together) · [Slices](#slices) · [Waiting](#waiting-until-after-january-12-2027) · [Building from this plan](#building-from-this-plan) · [Set aside](#considered-and-set-aside) · [Risks](#risks)
 
 **If something referenced here cannot be opened, stop.** This is the owner's standing rule: *"The thread should halt if it can't find referenced materials in all cases, now and forever"* (Dec 26, 2026). It covers every mockup, evidence file, record, linked plan and path that this plan or a brief for it names, on either machine, for planners, coordinators, builders and reviewers. A file whose checksum does not match counts as not found. Report the exact path, the machine and what it was needed for, then wait. Never continue from memory, from a slice's text alone, from a similar file or from an older revision. [Referenced material](../../AGENTS.md#referenced-material) has the rule for the whole repository. The [list with checksums](#the-approved-mockup) is below.
 
@@ -718,6 +718,18 @@ The slice covers:
 4. Ask for a wave that needs a cut, check its parts, correct one, and approve it.
 5. Change that character's picture. Follow the flag, compare, and keep the previous one. Then accept the new one.
 6. Play a round in the demo at desktop and phone widths. What moved in Animatica moves there.
+
+## Waiting until after January 12, 2027
+
+On Dec 31, 2026 the movements of a whole game, Bloom Turtle, were put together in Animatica as it was then. These gaps showed up, smallest first. None is authorized or a slice yet. After January 12 each one is planned with the owner first. The times are estimates up to the merge, with review and CI.
+
+1. **A sequence ends after 15 s at the latest.** It can't stay on its last picture until it is told to stop, and it can't contain another sequence. So "tap and bud" had to be put together by hand from the parts of "tap". About 3 to 4 hours.
+2. **A person can't bring in their own drawings,** and an effect can't use just any picture. The ripple's ring and the water under the flowers were added by a script. About 4 to 6 hours.
+3. **No soft change between two drawings, and no color blend.** In-between pictures, a warming color and a slow fade-in had to be made beforehand. The change-over between two clips always takes 0.12 s. About a day. It changes the shared player, so Mechanaria has to agree first.
+4. **Joints, poses and new movements can't be made in the app.** Slices [7a](#slice-7a-place-joints) to [9](#slice-9-change-a-clip-by-chat) and [14](#slice-14-check-and-correct-parts) to [16](#slice-16-replace-a-picture-with-a-redraw) cover part of it. Putting a figure together from separate pieces is not planned. Several days.
+5. **Both layouts share one grid of reels.** In Portrait the rows stand closer together than they are painted. No estimate yet. It changes the [shared scene format](shared-scene-format.md), and merging it deploys www.scenaria.app.
+
+One more stays as it is for now: the preview of a big win makes up its own winning line and dims the rest, so it doesn't show the stop that is in the scene. Changing it may differ from the approved mockup.
 
 ## Building from this plan
 

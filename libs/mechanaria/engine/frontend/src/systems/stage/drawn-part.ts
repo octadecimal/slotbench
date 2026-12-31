@@ -1,3 +1,4 @@
+import type { Matrix as SceneMatrix } from "@slotbench/scene";
 import type { Json } from "mechanaria-engine-core/contract";
 import {
   reelOf,
@@ -7,6 +8,7 @@ import {
   type CellSlotRef,
   type DrawingNode,
   type Pose,
+  type ReelFrame,
   type ReelGrid,
   type ReelPart,
   type Shape,
@@ -22,6 +24,12 @@ import {
   type TextNode,
   type TextRoom,
 } from "mechanaria-engine-core/systems/frontend/stage";
+import {
+  boxThrough,
+  identity,
+  multiply,
+  relative,
+} from "../../scene/matrix.ts";
 import { BoxLayer } from "./draw-boxes.ts";
 import { createDigitText } from "./digit-text.ts";
 import { runSyncPreloadStep } from "./preload.ts";
@@ -45,6 +53,7 @@ export interface SymbolLook {
   readonly symbol: SymbolImageLook;
   readonly shadow?: SymbolImageLook;
   readonly glow?: SymbolImageLook;
+  readonly blur?: SymbolImageLook;
 }
 
 interface CanvasPoint {
@@ -128,6 +137,7 @@ export class DrawnPart implements StagePart {
   readonly #sceneId: string;
   readonly #symbolHost: () => SymbolClipHost | undefined;
   readonly #gpuHooks: DrawnPartGpuHooks | undefined;
+  readonly #onShade: ((brightness: number) => void) | undefined;
   #rest: Box;
   #scene: Box;
   #atRest: Pose = { x: 0, y: 0, opacity: 1, visible: true };
@@ -147,6 +157,7 @@ export class DrawnPart implements StagePart {
     symbolHost: () => SymbolClipHost | undefined = () => undefined,
     scene: Box = rest,
     gpuHooks?: DrawnPartGpuHooks,
+    onShade?: (brightness: number) => void,
   ) {
     this.container = container;
     this.#changed = changed;
@@ -156,6 +167,7 @@ export class DrawnPart implements StagePart {
     this.#sceneId = reelOptions?.sceneId ?? sceneId;
     this.#symbolHost = reelOptions?.symbolHost ?? symbolHost;
     this.#gpuHooks = gpuHooks;
+    this.#onShade = onShade;
     this.#rest = rest;
     this.#scene = scene;
     container.addChild(this.#attached);
@@ -190,6 +202,14 @@ export class DrawnPart implements StagePart {
   }
   lookChanged() {
     for (const refresh of this.#symbolNodes) refresh();
+  }
+  #blur = 0;
+  protected setBlur(blur: number) {
+    const clamped = Math.min(1, Math.max(0, blur));
+    if (clamped === this.#blur) return;
+    this.#blur = clamped;
+    for (const refresh of this.#symbolNodes) refresh();
+    this.#changed();
   }
   shownAt(row: number): string | undefined {
     return this.#shownByRow.get(row)?.();
@@ -253,6 +273,9 @@ export class DrawnPart implements StagePart {
     this.pose = { ...this.pose, visible };
     this.#apply();
   }
+  shade(brightness: number) {
+    this.#onShade?.(Math.min(1, Math.max(0, brightness)));
+  }
   resetVisibility() {
     if (this.#visibility !== "trigger") return;
     this.#visibility = undefined;
@@ -260,6 +283,7 @@ export class DrawnPart implements StagePart {
     this.#apply();
   }
   #apply() {
+    if (this.container.destroyed) return;
     const { x, y, opacity, visible } = this.pose;
     this.container.position.set(this.#atRest.x + x, this.#atRest.y + y);
     this.container.alpha = this.#atRest.opacity * opacity;
@@ -317,6 +341,7 @@ export class DrawnPart implements StagePart {
       );
       parent.addChild(digitLayer.container);
       let destroyed = false;
+      let explicitlyRemoved = false;
       let factor = 1;
       const fit = () => {
         const { x, y, width, height } =
@@ -340,30 +365,44 @@ export class DrawnPart implements StagePart {
         }
       });
       const leave = typeof within === "object" ? undefined : this.onLayout(fit);
+      const cleanup = () => {
+        if (destroyed) return;
+        destroyed = true;
+        leave?.();
+        unregisterRestore?.();
+        unregisterText?.();
+        digitLayer.destroy();
+      };
+      digitLayer.container.once("destroyed", cleanup);
       return {
         write: (words) => {
-          if (destroyed) throw removed("text");
+          if (explicitlyRemoved) throw removed("text");
+          if (destroyed) return;
           digitLayer.write(words);
           fit();
         },
         scale: (next) => {
-          if (destroyed) throw removed("text");
+          if (explicitlyRemoved) throw removed("text");
+          if (destroyed) return;
           factor = next;
           fit();
         },
         fade: (opacity) => {
-          if (destroyed) throw removed("text");
+          if (explicitlyRemoved) throw removed("text");
+          if (destroyed) return;
           digitLayer.container.alpha = opacity;
           this.#changed();
         },
         prepare: (sample, locale) => {
-          if (destroyed) throw removed("text");
+          if (explicitlyRemoved) throw removed("text");
+          if (destroyed) return;
           runSyncPreloadStep("Digit atlas preload", () =>
             digitLayer.prepare(sample, locale),
           );
         },
         maxScale: (words, room?: number | TextRoom) => {
-          if (destroyed) throw removed("text");
+          if (explicitlyRemoved) throw removed("text");
+          if (destroyed) return 1;
           const { width, height } =
             typeof within === "function"
               ? within(this.rest)
@@ -400,12 +439,9 @@ export class DrawnPart implements StagePart {
           return fitScale > 0 ? Math.max(0.5, allowed / fitScale) : 1;
         },
         remove: () => {
+          explicitlyRemoved = true;
           if (destroyed) return;
-          destroyed = true;
-          leave?.();
-          unregisterRestore?.();
-          unregisterText?.();
-          digitLayer.destroy();
+          cleanup();
           this.#changed();
         },
       };
@@ -440,26 +476,35 @@ export class DrawnPart implements StagePart {
     const unregisterText = this.#gpuHooks?.registerText?.(() =>
       !text.destroyed && text.visible ? text.text : "",
     );
+    let explicitlyRemoved = false;
     const leave = typeof within === "object" ? undefined : this.onLayout(fit);
+    text.once("destroyed", () => {
+      leave?.();
+      unregisterText?.();
+    });
     return {
       write: (words) => {
-        if (text.destroyed) throw removed("text");
+        if (explicitlyRemoved) throw removed("text");
+        if (text.destroyed) return;
         text.text = words;
         text.visible = words !== "";
         fit();
       },
       scale: (next) => {
-        if (text.destroyed) throw removed("text");
+        if (explicitlyRemoved) throw removed("text");
+        if (text.destroyed) return;
         factor = next;
         fit();
       },
       fade: (opacity) => {
-        if (text.destroyed) throw removed("text");
+        if (explicitlyRemoved) throw removed("text");
+        if (text.destroyed) return;
         text.alpha = opacity;
         this.#changed();
       },
       maxScale: (words, room?: number | TextRoom) => {
-        if (text.destroyed) throw removed("text");
+        if (explicitlyRemoved) throw removed("text");
+        if (text.destroyed) return 1;
         const { width, height } =
           typeof within === "function"
             ? within(this.rest)
@@ -493,6 +538,7 @@ export class DrawnPart implements StagePart {
         return fitScale > 0 ? Math.max(0.5, allowed / fitScale) : 1;
       },
       remove() {
+        explicitlyRemoved = true;
         leave?.();
         unregisterText?.();
         remove();
@@ -508,6 +554,13 @@ export class DrawnPart implements StagePart {
     const parent = slot ? this.#fallbackSlot(slot) : this.#attached;
     parent.addChild(layer.container);
     let destroyed = false;
+    const cleanup = () => {
+      if (destroyed) return;
+      destroyed = true;
+      unregister?.();
+      layer.destroy();
+    };
+    layer.container.once("destroyed", cleanup);
     return {
       draw: (shapes) => {
         if (destroyed) throw removed("drawing");
@@ -523,9 +576,7 @@ export class DrawnPart implements StagePart {
       },
       remove: () => {
         if (destroyed) return;
-        destroyed = true;
-        unregister?.();
-        layer.destroy();
+        cleanup();
         this.#changed();
       },
     };
@@ -537,6 +588,9 @@ export class DrawnPart implements StagePart {
   ): SymbolNode {
     const symbolSprite = new Sprite({ visible: false });
     const shadowSprite = new Sprite({ visible: false });
+    const blurSprite = this.#shadowContainer
+      ? new Sprite({ visible: false })
+      : undefined;
     const reelOptions = this.#reelOptions;
     const inShownGrid =
       reelOptions !== undefined &&
@@ -558,11 +612,11 @@ export class DrawnPart implements StagePart {
         homeSlot = new Container();
         cellContainer = new Container();
         rigParent = new Container();
-        cellContainer.addChild(symbolSprite, rigParent);
+        cellContainer.addChild(symbolSprite, rigParent, blurSprite!);
         homeSlot.addChild(cellContainer);
         this.#attached.addChild(homeSlot);
       } else {
-        this.#attached.addChild(symbolSprite);
+        this.#attached.addChild(symbolSprite, blurSprite!);
       }
     } else {
       slot = new Container();
@@ -612,16 +666,45 @@ export class DrawnPart implements StagePart {
       sprite.visible = true;
     };
     const refresh = () => {
+      const blur = this.#blur;
       if (shown === undefined) {
         symbolSprite.visible = false;
+        if (blurSprite) blurSprite.visible = false;
         shadowSprite.visible = false;
       } else {
         const look = this.#symbols().get(shown)!;
-        place(symbolSprite, look.symbol);
-        symbolSprite.renderable =
-          row === undefined || !this.#hiddenRows.has(row);
-        if (look.shadow) place(shadowSprite, look.shadow);
-        else shadowSprite.visible = false;
+        const hasBlur =
+          blur > 0 && blurSprite !== undefined && look.blur !== undefined;
+        const sharpAlpha = hasBlur
+          ? blur <= 0.5
+            ? 1
+            : Math.min(1, Math.max(0, 2 - 2 * blur))
+          : 1;
+        const blurAlpha = hasBlur ? Math.min(1, 2 * blur) : 0;
+        if (look.shadow) {
+          place(shadowSprite, look.shadow);
+          shadowSprite.alpha = 1;
+        } else {
+          shadowSprite.visible = false;
+        }
+        if (sharpAlpha > 0) {
+          place(symbolSprite, look.symbol);
+          symbolSprite.alpha = sharpAlpha;
+          symbolSprite.renderable =
+            row === undefined || !this.#hiddenRows.has(row);
+        } else {
+          symbolSprite.visible = false;
+        }
+        if (blurSprite) {
+          if (hasBlur && blurAlpha > 0 && look.blur) {
+            place(blurSprite, look.blur);
+            blurSprite.alpha = blurAlpha;
+            blurSprite.renderable =
+              row === undefined || !this.#hiddenRows.has(row);
+          } else {
+            blurSprite.visible = false;
+          }
+        }
       }
     };
     const readShown = () => shown;
@@ -634,6 +717,16 @@ export class DrawnPart implements StagePart {
       this.#shownByRow.set(row, readShown);
     }
     this.#symbolNodes.add(refresh);
+    const cleanupSymbol = () => {
+      if (isRemoved) return;
+      isRemoved = true;
+      this.#symbolNodes.delete(refresh);
+      if (row !== undefined && this.#shownByRow.get(row) === readShown) {
+        this.#shownByRow.delete(row);
+      }
+      unregisterCell?.();
+    };
+    symbolSprite.once("destroyed", cleanupSymbol);
     return {
       show: (id) => {
         if (isRemoved) throw removed("symbol");
@@ -709,12 +802,7 @@ export class DrawnPart implements StagePart {
       },
       remove: () => {
         if (isRemoved) return;
-        isRemoved = true;
-        this.#symbolNodes.delete(refresh);
-        if (row !== undefined && this.#shownByRow.get(row) === readShown) {
-          this.#shownByRow.delete(row);
-        }
-        unregisterCell?.();
+        cleanupSymbol();
         if (slot) slot.destroy({ children: true });
         else if (homeSlot && cellContainer) {
           if (!cellContainer.destroyed)
@@ -723,6 +811,7 @@ export class DrawnPart implements StagePart {
           if (!shadowSprite.destroyed) shadowSprite.destroy();
         } else {
           if (!symbolSprite.destroyed) symbolSprite.destroy();
+          if (blurSprite && !blurSprite.destroyed) blurSprite.destroy();
           if (!shadowSprite.destroyed) shadowSprite.destroy();
         }
         this.#changed();
@@ -777,9 +866,13 @@ export class DrawnPart implements StagePart {
 export class DrawnReel extends DrawnPart implements ReelPart {
   readonly #travel = reelTravel((x, y) => super.move(x, y));
   override move(x: number, y: number) {
+    this.setBlur(0);
     this.#travel.move(x, y);
   }
-  readonly roll = this.#travel.roll;
+  roll(y: number, frame?: ReelFrame) {
+    this.#travel.roll(y, frame);
+    this.setBlur(frame && !frame.settled ? (frame.blur ?? 0) : 0);
+  }
   readonly onRoll = this.#travel.onRoll;
 }
 
@@ -796,6 +889,8 @@ export class DrawnElement extends DrawnPart implements StageElement {
     ((state: SymbolWinState | undefined) => void) | undefined;
   readonly #prepareSymbolGlows: (() => void) | undefined;
   readonly #onLookChanged: (() => void) | undefined;
+  #localMatrix: SceneMatrix = identity;
+  #parentElement: DrawnElement | undefined;
 
   constructor(
     sceneId: string,
@@ -816,6 +911,7 @@ export class DrawnElement extends DrawnPart implements StageElement {
       readonly prepareSymbolGlows?: () => void;
       readonly onLookChanged: () => void;
     },
+    onShade?: (brightness: number) => void,
   ) {
     super(
       container,
@@ -828,6 +924,7 @@ export class DrawnElement extends DrawnPart implements StageElement {
       symbolHost,
       rest,
       gpuHooks,
+      onShade,
     );
     this.#sceneId = sceneId;
     this.#id = id;
@@ -890,6 +987,55 @@ export class DrawnElement extends DrawnPart implements StageElement {
     super.lookChanged();
     for (const reel of this.#reels) reel.lookChanged();
     this.#onLookChanged?.();
+  }
+  setTransform(local: SceneMatrix, parentElement?: DrawnElement) {
+    this.#localMatrix = local;
+    this.#parentElement = parentElement;
+  }
+  get parent(): DrawnElement | undefined {
+    return this.#parentElement;
+  }
+  currentWorld(
+    pose: { readonly x: number; readonly y: number } = this.pose,
+  ): SceneMatrix {
+    const local = {
+      ...this.#localMatrix,
+      tx: this.#localMatrix.tx + pose.x,
+      ty: this.#localMatrix.ty + pose.y,
+    };
+    const parent = this.#parentElement?.currentWorld();
+    return parent ? multiply(parent, local) : local;
+  }
+  #centerOf(box: Box, world: SceneMatrix) {
+    const b = boxThrough(world, box);
+    return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+  }
+  sceneCenter(pose: { readonly x: number; readonly y: number } = this.pose) {
+    return this.#centerOf(this.rest, this.currentWorld(pose));
+  }
+  cellCenter(column: number, row: number) {
+    const cell = this.grid.cells[column]?.[row];
+    if (!cell) {
+      throw new Error(
+        `Reel cell (${column}, ${row}) is outside the reels of "${this.#sceneId}".`,
+      );
+    }
+    return this.#centerOf(cell, this.currentWorld());
+  }
+  poseForSceneCenter(target: { readonly x: number; readonly y: number }) {
+    const rest = this.sceneCenter({ x: 0, y: 0 });
+    const dx = target.x - rest.x;
+    const dy = target.y - rest.y;
+    const parent = this.#parentElement?.currentWorld();
+    if (!parent) return { x: dx, y: dy };
+    const rel = relative(parent, {
+      ...identity,
+      tx: parent.tx + dx,
+      ty: parent.ty + dy,
+    });
+    return Number.isFinite(rel.tx) && Number.isFinite(rel.ty)
+      ? { x: rel.tx, y: rel.ty }
+      : { x: dx, y: dy };
   }
 }
 

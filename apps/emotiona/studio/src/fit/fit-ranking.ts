@@ -89,14 +89,29 @@ export const fitRtp = ({
   rounds,
   eligibleRounds,
   wager,
+  exactRtp,
 }: FitMetrics) => {
+  if (exactRtp !== undefined) {
+    return fraction(BigInt(exactRtp.numerator), BigInt(exactRtp.denominator));
+  }
   const scored = eligibleRounds ?? rounds;
   const wagerMicros = wager !== undefined ? BigInt(wager) : baseWager;
   return scored <= 0
     ? fraction(0n)
     : fraction(BigInt(totalUnits), BigInt(scored) * wagerMicros);
 };
-export const fitHit = ({ hits, rounds, eligibleRounds }: FitMetrics) => {
+export const fitHit = ({
+  hits,
+  rounds,
+  eligibleRounds,
+  exactHitRate,
+}: FitMetrics) => {
+  if (exactHitRate !== undefined) {
+    return fraction(
+      BigInt(exactHitRate.numerator),
+      BigInt(exactHitRate.denominator),
+    );
+  }
   const scored = eligibleRounds ?? rounds;
   return scored <= 0 ? fraction(0n) : fraction(BigInt(hits), BigInt(scored));
 };

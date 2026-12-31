@@ -82,6 +82,7 @@ export function resolvePlace(
     };
   }
   const { elements } = scene.hierarchy;
+  const reelsId = elements.find((e) => e.kind === "reels")?.id;
   if (place.kind === "element") {
     const byId = new Map(elements.map((element) => [element.id, element]));
     if (!byId.has(place.id))
@@ -95,7 +96,6 @@ export function resolvePlace(
       }
     }
     const included = new Set(pending);
-    const reelsId = elements.find((e) => e.kind === "reels")?.id;
     const box = bounds([
       ...sprites.filter(
         (sprite) =>
@@ -120,7 +120,6 @@ export function resolvePlace(
   if (!isGridPosition(scene.grid, cell)) {
     return { kind: "refused", reason: "position-out-of-grid" };
   }
-  const reelsId = elements.find((e) => e.kind === "reels")?.id;
   const resolved = layoutDrawing(scene, layout, look).cells[
     row * columns + column
   ];

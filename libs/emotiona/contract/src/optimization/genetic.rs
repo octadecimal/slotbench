@@ -324,24 +324,52 @@ impl ExactLoss {
         if let Some(target) = target_rtp
             && weights.rtp > 0
         {
-            let total_scaled = BigUint::from(metrics.total_units) * BigUint::from(PPM);
-            let target_scaled =
-                BigUint::from(target.0) * BigUint::from(rounds) * BigUint::from(wager);
-            let gap = if total_scaled >= target_scaled {
-                total_scaled - target_scaled
+            let term = if let Some(exact) = &metrics.exact_rtp {
+                let actual_scaled = exact.numerator() * BigUint::from(PPM);
+                let target_scaled = BigUint::from(target.0) * exact.denominator();
+                let gap = if actual_scaled >= target_scaled {
+                    actual_scaled - target_scaled
+                } else {
+                    target_scaled - actual_scaled
+                };
+                Ratio::new(
+                    gap * BigUint::from(weights.rtp),
+                    exact.denominator() * BigUint::from(ODDS_GAP_DENOM),
+                )
             } else {
-                target_scaled - total_scaled
+                let total_scaled = BigUint::from(metrics.total_units) * BigUint::from(PPM);
+                let target_scaled =
+                    BigUint::from(target.0) * BigUint::from(rounds) * BigUint::from(wager);
+                let gap = if total_scaled >= target_scaled {
+                    total_scaled - target_scaled
+                } else {
+                    target_scaled - total_scaled
+                };
+                Ratio::new(gap * BigUint::from(weights.rtp), rtp_den)
             };
-            let term = Ratio::new(gap * BigUint::from(weights.rtp), rtp_den);
             acc += term;
         }
 
         if let Some(target_hit) = target_hit_ppm
             && weights.hit > 0
         {
-            let gap = (u128::from(metrics.hits) * u128::from(PPM))
-                .abs_diff(u128::from(target_hit) * rounds);
-            let term = Ratio::new(BigUint::from(gap) * BigUint::from(weights.hit), hit_den);
+            let term = if let Some(exact) = &metrics.exact_hit_rate {
+                let actual_scaled = exact.numerator() * BigUint::from(PPM);
+                let target_scaled = BigUint::from(target_hit) * exact.denominator();
+                let gap = if actual_scaled >= target_scaled {
+                    actual_scaled - target_scaled
+                } else {
+                    target_scaled - actual_scaled
+                };
+                Ratio::new(
+                    gap * BigUint::from(weights.hit),
+                    exact.denominator() * BigUint::from(ODDS_GAP_DENOM),
+                )
+            } else {
+                let gap = (u128::from(metrics.hits) * u128::from(PPM))
+                    .abs_diff(u128::from(target_hit) * rounds);
+                Ratio::new(BigUint::from(gap) * BigUint::from(weights.hit), hit_den)
+            };
             acc += term;
         }
 
@@ -1021,6 +1049,7 @@ pub struct GeneticReport {
 
 enum EvalPlan {
     ExactClassic { stops: Vec<[u32; 5]> },
+    ExactRoundCounter,
     SampledClassicFixedStops { stops: Vec<[u32; 5]> },
     SampledSeeds { seeds: Vec<Seed> },
 }
@@ -1060,55 +1089,65 @@ impl<'a> GeneticSearch<'a> {
             && source.free_spins().is_none()
             && source.grid_effects().is_none();
 
-        let (eval_plan, exact) =
-            if is_pure_classic_cyclic && settings.strip_arrangements.is_empty() {
-                let lengths = definition.strips.each_ref().map(|strip| {
-                    NonZeroU32::new(strip.len() as u32).expect("validated strip lengths")
-                });
-                let combinations = lengths.iter().try_fold(1_u64, |acc, length| {
-                    acc.checked_mul(u64::from(length.get()))
-                });
-                let paths = definition.lines.len().max(1) as u64;
-                let exact_cap = MAX_EXACT_STOPS.min(MAX_PATH_CHECKS / paths);
-                if let Some(combinations) = combinations
-                    && combinations <= exact_cap
-                {
-                    let stops = (0..combinations)
-                        .map(|mut index| {
-                            let mut tuple = [0; 5];
-                            for (stop, length) in tuple.iter_mut().zip(lengths).rev() {
-                                *stop = (index % u64::from(length.get())) as u32;
-                                index /= u64::from(length.get());
-                            }
-                            tuple
-                        })
-                        .collect();
-                    (EvalPlan::ExactClassic { stops }, true)
-                } else {
-                    let seeds = derive_seeds(
-                        b"emotiona-ga-train-v2",
-                        settings.sample_seed,
-                        settings.config.training_rounds,
-                    );
-                    let mut stops = Vec::with_capacity(seeds.len());
-                    for seed in seeds {
-                        let mut stream = DrawStream::new(source.stream_version(), seed).ok()?;
+        let (eval_plan, exact) = if source.has_round_counter() {
+            let analysis = source
+                .composed()?
+                .try_round_counter_analysis()
+                .ok()
+                .flatten()?;
+            if analysis.validate_cap(Some(settings.cap)).is_err() {
+                return None;
+            }
+            (EvalPlan::ExactRoundCounter, true)
+        } else if is_pure_classic_cyclic && settings.strip_arrangements.is_empty() {
+            let lengths = definition
+                .strips
+                .each_ref()
+                .map(|strip| NonZeroU32::new(strip.len() as u32).expect("validated strip lengths"));
+            let combinations = lengths.iter().try_fold(1_u64, |acc, length| {
+                acc.checked_mul(u64::from(length.get()))
+            });
+            let paths = definition.lines.len().max(1) as u64;
+            let exact_cap = MAX_EXACT_STOPS.min(MAX_PATH_CHECKS / paths);
+            if let Some(combinations) = combinations
+                && combinations <= exact_cap
+            {
+                let stops = (0..combinations)
+                    .map(|mut index| {
                         let mut tuple = [0; 5];
-                        for (stop, length) in tuple.iter_mut().zip(lengths) {
-                            *stop = stream.draw(length).ok()?.value;
+                        for (stop, length) in tuple.iter_mut().zip(lengths).rev() {
+                            *stop = (index % u64::from(length.get())) as u32;
+                            index /= u64::from(length.get());
                         }
-                        stops.push(tuple);
-                    }
-                    (EvalPlan::SampledClassicFixedStops { stops }, false)
-                }
+                        tuple
+                    })
+                    .collect();
+                (EvalPlan::ExactClassic { stops }, true)
             } else {
                 let seeds = derive_seeds(
                     b"emotiona-ga-train-v2",
                     settings.sample_seed,
                     settings.config.training_rounds,
                 );
-                (EvalPlan::SampledSeeds { seeds }, false)
-            };
+                let mut stops = Vec::with_capacity(seeds.len());
+                for seed in seeds {
+                    let mut stream = DrawStream::new(source.stream_version(), seed).ok()?;
+                    let mut tuple = [0; 5];
+                    for (stop, length) in tuple.iter_mut().zip(lengths) {
+                        *stop = stream.draw(length).ok()?.value;
+                    }
+                    stops.push(tuple);
+                }
+                (EvalPlan::SampledClassicFixedStops { stops }, false)
+            }
+        } else {
+            let seeds = derive_seeds(
+                b"emotiona-ga-train-v2",
+                settings.sample_seed,
+                settings.config.training_rounds,
+            );
+            (EvalPlan::SampledSeeds { seeds }, false)
+        };
 
         Some(Self {
             source,
@@ -1142,6 +1181,11 @@ impl<'a> GeneticSearch<'a> {
             EvalPlan::ExactClassic { stops } | EvalPlan::SampledClassicFixedStops { stops } => {
                 stops.len()
             }
+            EvalPlan::ExactRoundCounter => self
+                .source
+                .composed()
+                .and_then(|c| c.try_round_counter_analysis().ok().flatten())
+                .map_or(0, |a| a.total_combinations as usize),
             EvalPlan::SampledSeeds { seeds } => seeds.len(),
         }
     }
@@ -1471,7 +1515,7 @@ impl<'a> GeneticSearch<'a> {
                 Some(EvalPlan::SampledClassicFixedStops { stops })
             }
             EvalPlan::SampledSeeds { .. } => Some(EvalPlan::SampledSeeds { seeds }),
-            EvalPlan::ExactClassic { .. } => None,
+            EvalPlan::ExactClassic { .. } | EvalPlan::ExactRoundCounter => None,
         }
     }
 
@@ -1965,23 +2009,49 @@ impl<'a> GeneticSearch<'a> {
         }
         let rounds = u128::from(scored);
         if let (Some(tol), Some(target)) = (rtp_tol, self.settings.target_rtp) {
-            let total_scaled = BigUint::from(metrics.total_units) * BigUint::from(PPM);
-            let rw = BigUint::from(rounds) * BigUint::from(wager);
-            let target_scaled = BigUint::from(target.0) * &rw;
-            let gap = if total_scaled >= target_scaled {
-                total_scaled - target_scaled
+            if let Some(exact) = &metrics.exact_rtp {
+                let actual_scaled = exact.numerator() * BigUint::from(PPM);
+                let target_scaled = BigUint::from(target.0) * exact.denominator();
+                let gap = if actual_scaled >= target_scaled {
+                    actual_scaled - target_scaled
+                } else {
+                    target_scaled - actual_scaled
+                };
+                if gap > BigUint::from(tol) * exact.denominator() {
+                    return false;
+                }
             } else {
-                target_scaled - total_scaled
-            };
-            if gap > BigUint::from(tol) * rw {
-                return false;
+                let total_scaled = BigUint::from(metrics.total_units) * BigUint::from(PPM);
+                let rw = BigUint::from(rounds) * BigUint::from(wager);
+                let target_scaled = BigUint::from(target.0) * &rw;
+                let gap = if total_scaled >= target_scaled {
+                    total_scaled - target_scaled
+                } else {
+                    target_scaled - total_scaled
+                };
+                if gap > BigUint::from(tol) * rw {
+                    return false;
+                }
             }
         }
         if let (Some(tol), Some(target_hit)) = (hit_tol, self.settings.target_hit_ppm) {
-            let gap = (u128::from(metrics.hits) * u128::from(PPM))
-                .abs_diff(u128::from(target_hit) * rounds);
-            if gap > u128::from(tol) * rounds {
-                return false;
+            if let Some(exact) = &metrics.exact_hit_rate {
+                let actual_scaled = exact.numerator() * BigUint::from(PPM);
+                let target_scaled = BigUint::from(target_hit) * exact.denominator();
+                let gap = if actual_scaled >= target_scaled {
+                    actual_scaled - target_scaled
+                } else {
+                    target_scaled - actual_scaled
+                };
+                if gap > BigUint::from(tol) * exact.denominator() {
+                    return false;
+                }
+            } else {
+                let gap = (u128::from(metrics.hits) * u128::from(PPM))
+                    .abs_diff(u128::from(target_hit) * rounds);
+                if gap > u128::from(tol) * rounds {
+                    return false;
+                }
             }
         }
         true
@@ -2452,6 +2522,7 @@ impl<'a> GeneticSearch<'a> {
             EvalPlan::ExactClassic { stops } | EvalPlan::SampledClassicFixedStops { stops } => {
                 measure_classic_stops(snapshot, stops, self.settings.cap)
             }
+            EvalPlan::ExactRoundCounter => measure_round_counter(snapshot, self.settings.cap),
             EvalPlan::SampledSeeds { seeds } => {
                 measure_seeds_fast_with_pool(snapshot, seeds, self.settings.cap, pool)
                     .map(|(m, _, p)| (m, p))
@@ -2506,6 +2577,9 @@ impl<'a> GeneticSearch<'a> {
         seeds: &[Seed],
         pool: &ComputePool,
     ) -> Option<(Metrics, Option<HoldoutConfidence>, BTreeSet<RoundAward>)> {
+        if snapshot.has_round_counter() {
+            return measure_round_counter(snapshot, self.settings.cap).map(|(m, p)| (m, None, p));
+        }
         measure_seeds_fast_with_pool(snapshot, seeds, self.settings.cap, pool)
     }
 
@@ -2530,22 +2604,44 @@ impl<'a> GeneticSearch<'a> {
         if wager == 0 {
             return Some(Rejection::IncompleteNaturalEvidence);
         }
-        let total_scaled = BigUint::from(metrics.total_units) * BigUint::from(PPM);
-        let rw = BigUint::from(rounds) * BigUint::from(wager);
-        if c.min_rtp
-            .is_some_and(|min| total_scaled < BigUint::from(min.0) * &rw)
-            || c.max_rtp
-                .is_some_and(|max| total_scaled > BigUint::from(max.0) * &rw)
-        {
-            return Some(Rejection::RtpBounds);
+        if let Some(exact) = &metrics.exact_rtp {
+            let actual_scaled = exact.numerator() * BigUint::from(PPM);
+            if c.min_rtp
+                .is_some_and(|min| actual_scaled < BigUint::from(min.0) * exact.denominator())
+                || c.max_rtp
+                    .is_some_and(|max| actual_scaled > BigUint::from(max.0) * exact.denominator())
+            {
+                return Some(Rejection::RtpBounds);
+            }
+        } else {
+            let total_scaled = BigUint::from(metrics.total_units) * BigUint::from(PPM);
+            let rw = BigUint::from(rounds) * BigUint::from(wager);
+            if c.min_rtp
+                .is_some_and(|min| total_scaled < BigUint::from(min.0) * &rw)
+                || c.max_rtp
+                    .is_some_and(|max| total_scaled > BigUint::from(max.0) * &rw)
+            {
+                return Some(Rejection::RtpBounds);
+            }
         }
-        let hits = u128::from(metrics.hits) * u128::from(PPM);
-        if c.min_hit_ppm
-            .is_some_and(|min| hits < u128::from(min) * rounds)
-            || c.max_hit_ppm
-                .is_some_and(|max| hits > u128::from(max) * rounds)
-        {
-            return Some(Rejection::HitBounds);
+        if let Some(exact) = &metrics.exact_hit_rate {
+            let actual_scaled = exact.numerator() * BigUint::from(PPM);
+            if c.min_hit_ppm
+                .is_some_and(|min| actual_scaled < BigUint::from(min) * exact.denominator())
+                || c.max_hit_ppm
+                    .is_some_and(|max| actual_scaled > BigUint::from(max) * exact.denominator())
+            {
+                return Some(Rejection::HitBounds);
+            }
+        } else {
+            let hits = u128::from(metrics.hits) * u128::from(PPM);
+            if c.min_hit_ppm
+                .is_some_and(|min| hits < u128::from(min) * rounds)
+                || c.max_hit_ppm
+                    .is_some_and(|max| hits > u128::from(max) * rounds)
+            {
+                return Some(Rejection::HitBounds);
+            }
         }
         if c.required_payouts
             .iter()
@@ -2596,6 +2692,12 @@ fn tournament_select<'a>(
 }
 
 pub fn metrics_rtp_ppm(metrics: &Metrics) -> u64 {
+    if let Some(exact) = &metrics.exact_rtp {
+        let num_big = exact.numerator() * BigUint::from(PPM);
+        let den_big = exact.denominator();
+        let rounded = (&num_big * 2_u32 + den_big) / (den_big * 2_u32);
+        return rounded.to_u64().unwrap_or(u64::MAX);
+    }
     let scored = metrics.scored_rounds();
     let wager = u128::from(metrics.wager.0);
     if scored == 0 || wager == 0 {
@@ -2617,6 +2719,12 @@ pub fn metrics_rtp_ppm(metrics: &Metrics) -> u64 {
 }
 
 pub fn metrics_hit_ppm(metrics: &Metrics) -> u32 {
+    if let Some(exact) = &metrics.exact_hit_rate {
+        let num_big = exact.numerator() * BigUint::from(PPM);
+        let den_big = exact.denominator();
+        let rounded = (&num_big * 2_u32 + den_big) / (den_big * 2_u32);
+        return rounded.to_u32().unwrap_or(PPM).min(PPM);
+    }
     let scored = metrics.scored_rounds();
     if scored == 0 {
         return 0;
@@ -2624,6 +2732,56 @@ pub fn metrics_hit_ppm(metrics: &Metrics) -> u32 {
     let rounds = u64::from(scored);
     let num = u64::from(metrics.hits) * u64::from(PPM);
     ((num * 2 + rounds) / (2 * rounds)).min(u64::from(PPM)) as u32
+}
+
+fn measure_round_counter(
+    snapshot: &ResolvedSnapshot,
+    cap: Amount,
+) -> Option<(Metrics, BTreeSet<RoundAward>)> {
+    let analysis = snapshot
+        .composed()?
+        .try_round_counter_analysis()
+        .ok()
+        .flatten()?;
+    if analysis.validate_cap(Some(cap)).is_err() {
+        return None;
+    }
+    let rounds = u32::try_from(analysis.total_combinations).ok()?;
+    let rounds_big = BigUint::from(rounds);
+    let wager = snapshot.wager();
+    let rtp_num = analysis.stationary_rtp.numerator() * &rounds_big * BigUint::from(wager.0);
+    let rtp_den = analysis.stationary_rtp.denominator();
+    let max_units = u128::from(cap.0).saturating_mul(u128::from(rounds));
+    let total_units = ((&rtp_num * 2_u32 + rtp_den) / (rtp_den * 2_u32))
+        .to_u128()?
+        .min(max_units);
+    let hit_num = analysis.stationary_hit_rate.numerator() * &rounds_big;
+    let hit_den = analysis.stationary_hit_rate.denominator();
+    let hits = ((&hit_num * 2_u32 + hit_den) / (hit_den * 2_u32))
+        .to_u32()?
+        .min(rounds);
+    let payouts: BTreeSet<RoundAward> = analysis
+        .stationary_payouts
+        .keys()
+        .map(|&p| RoundAward::from(p))
+        .collect();
+    let distinct_payouts = payouts.len();
+    let metrics = Metrics {
+        rounds,
+        eligible_rounds: Some(rounds),
+        hits,
+        total_units,
+        wager,
+        distinct_payouts,
+        max_payout: Some(RoundAward(u128::from(analysis.max_combined_award.0))),
+        clipped: 0,
+        over_limit: 0,
+        excluded: 0,
+        unclassified: 0,
+        exact_rtp: Some(analysis.stationary_rtp.clone()),
+        exact_hit_rate: Some(analysis.stationary_hit_rate.clone()),
+    };
+    Some((metrics, payouts))
 }
 
 fn measure_classic_stops(
@@ -2675,6 +2833,8 @@ fn measure_classic_stops(
             excluded,
             unclassified: 0,
             max_payout,
+            exact_rtp: None,
+            exact_hit_rate: None,
         }
     } else {
         Metrics::basic(rounds, hits, total_units, payouts.len()).with_wager(wager)
@@ -2872,6 +3032,8 @@ impl SeedAccumulator {
             excluded: self.excluded,
             unclassified: self.unclassified,
             max_payout: policy.is_some().then_some(self.max_payout).flatten(),
+            exact_rtp: None,
+            exact_hit_rate: None,
         };
         let confidence = compute_holdout_confidence(&metrics, self.m2);
         (metrics, confidence, self.payouts.clone())
@@ -3188,6 +3350,8 @@ fn measure_composed_training_cv_inner(
         excluded,
         unclassified: 0,
         max_payout: policy.is_some().then_some(max_payout).flatten(),
+        exact_rtp: None,
+        exact_hit_rate: None,
     };
     Some((metrics, payouts))
 }

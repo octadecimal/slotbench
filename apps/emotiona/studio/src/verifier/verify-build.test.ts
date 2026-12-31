@@ -14,9 +14,8 @@ const REPO_ROOT = resolve(import.meta.dirname, "../../../../..").replaceAll(
 
 // The whole first load of Studio, uncompressed so the numbers don't depend on a
 // compressor. Raise them deliberately, in the pull request that needs it.
-// Slice 11 (payOnce Ways, untilNoWin cascades, v8 contract validation, and
-// round-failure decoding in the editor closure): measured 1,334,253 B (+5,153 B).
-const STUDIO_JS_BUDGET = 1_334_500;
+// Raised for paid-round counter contract validation and Grid Effects controls.
+const STUDIO_JS_BUDGET = 1_350_000;
 const STUDIO_CSS_BUDGET = 268_000;
 
 // Stages, the tour player and the account pages load on demand. The account

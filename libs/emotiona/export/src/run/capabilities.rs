@@ -17,6 +17,7 @@ pub enum EventCapability {
     GridTransformations,
     LockedCoins,
     AlternateWager,
+    RoundCounter,
 }
 
 /// Event capabilities a seeded archive must declare for this resolved snapshot.
@@ -28,6 +29,8 @@ pub fn required_event_capabilities(
         let mut capabilities = Vec::new();
         if composed.has_features() {
             capabilities.push(FeatureTransitions);
+            capabilities.push(ScopedVariables);
+        } else if composed.has_round_counter() {
             capabilities.push(ScopedVariables);
         }
         if composed.has_topology() {
@@ -41,6 +44,9 @@ pub fn required_event_capabilities(
         }
         if composed.wager_mode.is_some() {
             capabilities.push(AlternateWager);
+        }
+        if composed.has_round_counter() {
+            capabilities.push(RoundCounter);
         }
         return Ok(capabilities);
     }
@@ -60,7 +66,7 @@ pub fn required_event_capabilities(
     })
 }
 
-pub(super) fn check_events(capabilities: &[EventCapability], events: &[Event]) -> io::Result<()> {
+pub(crate) fn check_events(capabilities: &[EventCapability], events: &[Event]) -> io::Result<()> {
     use EventCapability::*;
     for event in events {
         match &event.payload {
@@ -99,10 +105,20 @@ pub(super) fn check_events(capabilities: &[EventCapability], events: &[Event]) -
                     )?;
                 }
             }
-            Payload::RoundStarted { wager_mode, .. } => {
+            Payload::RoundStarted {
+                wager_mode,
+                entry_counter,
+                ..
+            } => {
                 if wager_mode.is_some() {
                     require(
                         capabilities.contains(&AlternateWager),
+                        "event requires an undeclared capability",
+                    )?;
+                }
+                if entry_counter.is_some() {
+                    require(
+                        capabilities.contains(&RoundCounter),
                         "event requires an undeclared capability",
                     )?;
                 }

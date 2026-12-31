@@ -104,6 +104,7 @@ fn reconstruct_hold_spin_from_events_only(round: &GeneratedRound) {
         Payload::RoundStarted {
             dimensions,
             wager_mode,
+            entry_counter: _,
         } => {
             assert_eq!(*dimensions, Some(dims));
             assert_eq!(*wager_mode, None);

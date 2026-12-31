@@ -56,6 +56,27 @@
       },
       "finishes": "moved"
     },
+    "moveTo": {
+      "about": "Moves an element to another element or a reel cell.",
+      "with": {
+        "element": { "type": "element" },
+        "target": {
+          "type": "data",
+          "about": "`{ element }` or `{ column, row }`."
+        },
+        "ms": {
+          "type": "number",
+          "about": "How long it takes. At once when there is none.",
+          "optional": true
+        },
+        "arc": {
+          "type": "number",
+          "about": "Bow height, in parts of the distance.",
+          "optional": true
+        }
+      },
+      "finishes": "moved"
+    },
     "fade": {
       "about": "Fades an element. 1 is as at rest, and 0 cannot be seen.",
       "with": {
@@ -139,6 +160,16 @@
         "clip": {
           "type": "text",
           "about": "Only stop playings of this clip name.",
+          "optional": true
+        },
+        "quiet": {
+          "type": "boolean",
+          "about": "Do not report an error if no matching clip is playing.",
+          "optional": true
+        },
+        "fadeMs": {
+          "type": "number",
+          "about": "Fade active effects out softly over this duration in ms.",
           "optional": true
         },
         "position": {

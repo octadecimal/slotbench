@@ -52,7 +52,7 @@ export function sampleMovement(movement: Movement, time: number, scale = 1) {
   const sampled = (frames: NonNullable<Movement["whole"]>) =>
     mixPose(rest, sample(frames, at), strength);
   const pictures =
-    strength > 0 && movement.pictures
+    (strength > 0 || movement.keepPictures) && movement.pictures
       ? new Map(
           movement.pictures.map(({ partId, keys }) => [
             partId,

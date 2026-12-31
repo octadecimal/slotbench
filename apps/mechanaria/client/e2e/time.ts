@@ -6,7 +6,22 @@ import { expect, type Page } from "@playwright/test";
  * get here.
  */
 export const holdTime = async (page: Page) =>
-  page.clock.pauseAt(await page.evaluate(() => Date.now() + 60_000));
+  page.clock.pauseAt(
+    await page.evaluate(() => Math.ceil((Date.now() + 60_000) / 50) * 50),
+  );
+
+/**
+ * Holds the page clock after loading and optionally steps down frame rate with
+ * `drawLess` so tests that do not measure free-running breathing avoid continuous
+ * SwiftShader redraws between steps.
+ */
+export async function settleClock(
+  page: Page,
+  options?: { readonly drawLess?: boolean },
+) {
+  await holdTime(page);
+  if (options?.drawLess) await drawLess(page);
+}
 
 /**
  * Starts a round and waits until the page has taken the server's answer. Held time that
@@ -36,10 +51,11 @@ export async function drawLess(page: Page) {
     const cancel = window.cancelAnimationFrame.bind(window);
     const waiting = new Set<number>();
     window.requestAnimationFrame = (draw) => {
+      const wait = 50 - (Math.floor(Date.now()) % 50) || 50;
       const id = window.setTimeout(() => {
         waiting.delete(id);
         draw(performance.now());
-      }, 50);
+      }, wait);
       waiting.add(id);
       return id;
     };

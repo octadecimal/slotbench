@@ -4,11 +4,13 @@ use super::{
 };
 use crate::{
     Amount,
-    grid_effects::{Action, ActionKind, Repeat, Selection, Transformation},
+    grid_effects::{
+        Action, ActionKind, ROUND_COUNTER_ACTION_ID, Repeat, Selection, Transformation,
+    },
     resolution::ResolvedSnapshot,
     round::{
-        Context, Effect, Evaluation, ForcedRound, GeneratedRound, Payload, RoundError, Rules,
-        Scope, Variable, play_round_with_event_budget,
+        Context, Effect, Evaluation, ForcedRound, GeneratedRound, Payload, RoundCounterState,
+        RoundError, Rules, Scope, Variable, play_round_with_event_budget_and_counter,
     },
     stream::Seed,
 };
@@ -22,6 +24,7 @@ pub(crate) const REMAINING: &str = "spins-remaining";
 pub(crate) const COUNTER_MODE: &str = "counter-mode";
 pub(crate) const CURRENT_MULTIPLIER: &str = "current-multiplier";
 pub(crate) const NEXT_MULTIPLIER: &str = "next-multiplier";
+pub(crate) const ROUND_COUNTER_VAR: &str = "round-counter";
 
 type Position = [usize; 2];
 type Grid = Vec<Vec<Option<String>>>;
@@ -47,6 +50,8 @@ pub struct ForcedComposedOptions {
     /// active cells with the feature's trigger symbol on its first spin via a
     /// `forced-grid` transformation so `lock` completes a full grid.
     pub force_hold_spin_full_grid: bool,
+    /// Required explicit entry counter (`0..threshold`) for round-counter snapshots.
+    pub entry_counter: Option<u32>,
 }
 
 pub(crate) fn play(
@@ -55,11 +60,22 @@ pub(crate) fn play(
     rules: Rules,
     event_bytes: Option<usize>,
 ) -> Result<GeneratedRound, RoundError> {
-    play_inner(resolved, seed, rules, event_bytes, None)
+    play_with_counter(resolved, seed, rules, None, event_bytes)
+}
+
+pub(crate) fn play_with_counter(
+    resolved: &ResolvedSnapshot,
+    seed: Seed,
+    rules: Rules,
+    entry_counter: Option<u32>,
+    event_bytes: Option<usize>,
+) -> Result<GeneratedRound, RoundError> {
+    play_inner(resolved, seed, rules, entry_counter, event_bytes, None)
 }
 
 /// Play a forced scenario on an `Evaluator 8` snapshot, returning its ledger
-/// without replay identity.
+/// without replay identity. For `roundCounter` snapshots, `options.entry_counter`
+/// must explicitly provide the entry counter in `0..threshold`.
 pub fn forced_composed_round(
     resolved: &ResolvedSnapshot,
     seed: Seed,
@@ -67,19 +83,56 @@ pub fn forced_composed_round(
     event_bytes: Option<usize>,
     options: ForcedComposedOptions,
 ) -> Result<ForcedRound, RoundError> {
-    play_inner(resolved, seed, rules, event_bytes, Some(options)).map(ForcedRound)
+    let entry_counter = options.entry_counter;
+    if let Some(rc) = resolved.round_counter() {
+        let Some(entry) = entry_counter else {
+            return Err(RoundError::InvalidState);
+        };
+        if entry >= rc.threshold {
+            return Err(RoundError::InvalidState);
+        }
+        let analysis = resolved
+            .composed()
+            .ok_or(RoundError::InvalidState)?
+            .try_round_counter_analysis()
+            .map_err(|_| RoundError::InvalidRules)?
+            .ok_or(RoundError::InvalidState)?;
+        analysis.validate_cap(rules.cap)?;
+    } else if entry_counter.is_some() {
+        return Err(RoundError::InvalidState);
+    }
+    play_inner(
+        resolved,
+        seed,
+        rules,
+        entry_counter,
+        event_bytes,
+        Some(options),
+    )
+    .map(ForcedRound)
 }
 
 fn play_inner(
     resolved: &ResolvedSnapshot,
     seed: Seed,
     rules: Rules,
+    entry_counter: Option<u32>,
     event_bytes: Option<usize>,
     forced: Option<ForcedComposedOptions>,
 ) -> Result<GeneratedRound, RoundError> {
     let composed = resolved
         .composed()
         .ok_or(RoundError::UnsupportedEvaluatorVersion)?;
+    if let Some(rc) = composed.round_counter() {
+        let Some(entry) = entry_counter else {
+            return Err(RoundError::InvalidState);
+        };
+        if entry >= rc.threshold {
+            return Err(RoundError::InvalidState);
+        }
+    } else if entry_counter.is_some() {
+        return Err(RoundError::InvalidState);
+    }
     if let Some(opts) = &forced {
         if let Some(symbol) = &opts.forced_base_symbol
             && !composed.base.symbols.contains(symbol)
@@ -115,6 +168,8 @@ fn play_inner(
     let empty_grid = vec![vec![None; composed.dimensions.rows]; composed.dimensions.reels];
     let (pending_features, stage) = if composed.is_buy_bonus() {
         (VecDeque::from([0]), Stage::NextFeature)
+    } else if entry_counter.is_some() {
+        (VecDeque::new(), Stage::RoundCounterInit)
     } else {
         (VecDeque::new(), Stage::SpinStart)
     };
@@ -122,6 +177,7 @@ fn play_inner(
     let evaluator = ComposedRound {
         composed,
         forced,
+        entry_counter,
         state: RefCell::new(EngineState {
             inactive,
             active_mask,
@@ -146,16 +202,25 @@ fn play_inner(
             feature_accumulated_count: 0,
             forced_retriggered: false,
             forced_hold_spin_filled: false,
+            round_counter_state: None,
             stage,
         }),
     };
 
-    play_round_with_event_budget(resolved, seed, rules, &evaluator, event_bytes)
+    play_round_with_event_budget_and_counter(
+        resolved,
+        seed,
+        rules,
+        &evaluator,
+        entry_counter,
+        event_bytes,
+    )
 }
 
 struct ComposedRound<'a> {
     composed: &'a Resolved,
     forced: Option<ForcedComposedOptions>,
+    entry_counter: Option<u32>,
     state: RefCell<EngineState<'a>>,
 }
 
@@ -183,6 +248,7 @@ struct EngineState<'a> {
     feature_accumulated_count: usize,
     forced_retriggered: bool,
     forced_hold_spin_filled: bool,
+    round_counter_state: Option<RoundCounterState>,
     stage: Stage<'a>,
 }
 
@@ -215,6 +281,9 @@ impl EngineState<'_> {
 enum Stage<'a> {
     #[default]
     SpinStart,
+    RoundCounterInit,
+    RoundCounterUpdate,
+    RoundCounterConvert,
     FeatureSpinMultiplier,
     RevealDraw {
         next_index: usize,
@@ -499,6 +568,9 @@ impl<'a> ComposedRound<'a> {
             }
         }
         let mode = self.current_mode(state.active_feature);
+        if state.active_feature.is_none() && self.composed.has_round_counter() {
+            return Stage::RoundCounterUpdate;
+        }
         if mode.grid_effects.is_some() {
             Stage::Action(0)
         } else {
@@ -540,6 +612,70 @@ impl<'a> ComposedRound<'a> {
         loop {
             let mode = self.current_mode(state.active_feature);
             match std::mem::take(&mut state.stage) {
+                Stage::RoundCounterInit => {
+                    let entry = self
+                        .entry_counter
+                        .ok_or("missing roundCounter entry state")?;
+                    state.stage = Stage::SpinStart;
+                    return Ok(set_counter(Scope::Round, ROUND_COUNTER_VAR, entry));
+                }
+                Stage::RoundCounterUpdate => {
+                    let rc = self
+                        .composed
+                        .round_counter()
+                        .ok_or("missing roundCounter config")?;
+                    let entry = self
+                        .entry_counter
+                        .ok_or("missing roundCounter entry state")?;
+                    let visible =
+                        count_symbol(&state.grid, dims, state.inactive, 0, &rc.marker_symbol_id)
+                            as u32;
+                    let converted = entry.saturating_add(visible) >= rc.threshold;
+                    let exit = if converted { 0 } else { entry + visible };
+                    state.round_counter_state = Some(RoundCounterState {
+                        entry,
+                        visible,
+                        exit,
+                        converted,
+                    });
+                    state.stage = if converted {
+                        Stage::RoundCounterConvert
+                    } else {
+                        Stage::Evaluate
+                    };
+                    return Ok(set_counter(Scope::Round, ROUND_COUNTER_VAR, exit));
+                }
+                Stage::RoundCounterConvert => {
+                    let rc = self
+                        .composed
+                        .round_counter()
+                        .ok_or("missing roundCounter config")?;
+                    let before = state.grid.clone();
+                    for pos @ [col, row] in dims.positions() {
+                        if state.inactive & dims.bit(pos) == 0
+                            && state.grid[col][row].as_deref() == Some(rc.marker_symbol_id.as_str())
+                        {
+                            state.grid[col][row] = Some(rc.wild_symbol_id.clone());
+                        }
+                    }
+                    let changed: Vec<Position> = dims
+                        .positions()
+                        .filter(|&[col, row]| before[col][row] != state.grid[col][row])
+                        .collect();
+                    state.stage = Stage::Evaluate;
+                    return Ok(Effect::TransformGrid(Box::new(Transformation {
+                        action: ROUND_COUNTER_ACTION_ID.to_owned(),
+                        operation: "mystery",
+                        before,
+                        after: state.grid.clone(),
+                        positions: changed,
+                        held: Vec::new(),
+                        held_cells: Vec::new(),
+                        locked_values: Vec::new(),
+                        draw_sequences: Vec::new(),
+                        collected: Amount(0),
+                    })));
+                }
                 Stage::SpinStart => {
                     state.spin_held = 0;
                     state.repeats = 0;
@@ -734,7 +870,9 @@ impl<'a> ComposedRound<'a> {
                         .positions()
                         .filter(|&[col, row]| before[col][row] != state.grid[col][row])
                         .collect();
-                    state.stage = if mode.grid_effects.is_some() {
+                    state.stage = if self.composed.has_round_counter() {
+                        Stage::RoundCounterUpdate
+                    } else if mode.grid_effects.is_some() {
                         Stage::Action(0)
                     } else {
                         Stage::Evaluate
@@ -1645,5 +1783,9 @@ impl Evaluation for ComposedRound<'_> {
     fn step(&self, context: &Context<'_>) -> Result<Option<Effect>, &'static str> {
         self.advance(&mut self.state.borrow_mut(), context)
             .map(Some)
+    }
+
+    fn round_counter_state(&self) -> Option<RoundCounterState> {
+        self.state.borrow().round_counter_state
     }
 }

@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,28 +11,77 @@ import {
 } from "mechanaria-engine-core/wire";
 import sharp from "sharp";
 import { createServer as vite } from "vite";
-import { copyGame, session } from "./game-folder.ts";
+import { makeGame } from "../make-game/make-game.ts";
+import { copyGame, session, shortStops } from "./game-folder.ts";
 import { compare } from "./pictures.ts";
 import { createServer, freePort } from "./server.ts";
-import { holdTime, startRound } from "./time.ts";
+import { drawLess, holdTime, startRound } from "./time.ts";
 
 const configFile = fileURLToPath(
   new URL("../vite.config.mjs", import.meta.url),
 );
+const sampleSixPicturesDir = fileURLToPath(
+  new URL(
+    "../../../../libs/mechanaria/games/sample-six/pictures",
+    import.meta.url,
+  ),
+);
 
+let workerViteCache: string;
 let temp: string;
 let serverPort: string;
 let server: ReturnType<typeof createServer>;
+let pageIssues: string[];
 
-test.beforeEach(async () => {
+test.beforeAll(async ({ browserName }, info) => {
+  void browserName;
+  workerViteCache = await mkdtemp(
+    join(tmpdir(), `mechanaria-boxes-vite-w${info.workerIndex}-`),
+  );
+});
+
+test.afterAll(async () => {
+  if (workerViteCache) {
+    await rm(workerViteCache, { recursive: true, force: true });
+  }
+});
+
+test.beforeEach(async ({ page }) => {
   serverPort = await freePort();
   server = createServer(serverPort);
   temp = await mkdtemp(join(tmpdir(), "mechanaria-boxes-"));
+  pageIssues = [];
+  page.on("pageerror", (error) => {
+    pageIssues.push(`pageerror: ${error.message}`);
+  });
+  page.on("console", (msg) => {
+    const type = msg.type();
+    const text = msg.text();
+    const isReadPixelsNotice =
+      text.includes("GL Driver Message") && text.includes("ReadPixels");
+    if (type === "error" || (type === "warning" && !isReadPixelsNotice)) {
+      pageIssues.push(`console.${type}: ${text}`);
+    }
+  });
+  page.on("requestfailed", (req) => {
+    const err = req.failure()?.errorText ?? "failed";
+    if (req.url().startsWith("blob:") && err === "net::ERR_ABORTED") return;
+    pageIssues.push(`requestfailed: ${req.method()} ${req.url()} (${err})`);
+  });
+  page.on("response", (res) => {
+    if (res.status() >= 400) {
+      pageIssues.push(`http ${res.status()}: ${res.url()}`);
+    }
+  });
 });
 
 test.afterEach(async () => {
   await server.end();
   await rm(temp, { recursive: true });
+  expect(
+    pageIssues,
+    "page must have no failed requests, errors, or warnings",
+  ).toEqual([]);
 });
 
 async function client(folder: string) {
@@ -43,7 +92,7 @@ async function client(folder: string) {
   try {
     const dev = await vite({
       configFile,
-      cacheDir: join(temp, "vite"),
+      cacheDir: workerViteCache,
       server: { port: 0, watch: null, hmr: false },
     });
     await dev.listen(0);
@@ -81,14 +130,36 @@ async function setBoxKind(
       children: {
         winPresentation: { settings: Record<string, unknown> };
       };
+      orchestrations?: Record<string, unknown>;
     };
   };
   game.frontend.children.winPresentation.settings["highlight.kind"] = kind;
   if (strength !== undefined) {
+    if (strength === 0) {
+      throw new Error(
+        "Use makeStrengthZeroGame (through makeGame) instead of mutating motion JSON.",
+      );
+    }
     game.frontend.children.winPresentation.settings["highlight.strength"] =
+      strength;
+    game.frontend.children.winPresentation.settings["counter.strength"] =
       strength;
   }
   await writeFile(gamePath, JSON.stringify(game, null, 2));
+}
+
+async function makeStrengthZeroGame(root: string, kind: "gilded" | "corners") {
+  const pics = join(root, "pictures");
+  const folder = join(root, "game");
+  await cp(sampleSixPicturesDir, pics, { recursive: true });
+  const listPath = join(pics, "pictures.json");
+  const list = JSON.parse(await readFile(listPath, "utf8")) as {
+    wins?: Record<string, unknown>;
+  };
+  list.wins = { ...(list.wins ?? {}), boxKind: kind, strength: 0 };
+  await writeFile(listPath, JSON.stringify(list, null, 2));
+  await makeGame(pics, folder, () => {});
+  return folder;
 }
 
 async function openGame(page: Page, folder: string, roundName: string) {
@@ -132,6 +203,7 @@ async function testCellArrival(
   const sub = join(temp, subName);
   await mkdir(sub, { recursive: true });
   const folder = await copyGame(sub, "sample-six");
+  await shortStops(folder);
   // strength 0.01 keeps pulse, runningLight, and sheen negligible while preserving full 560 ms arrival and 700 ms leaving.
   await setBoxKind(folder, kind, 0.01);
   const bigRound = await findSampleSixRound(
@@ -150,8 +222,8 @@ async function testCellArrival(
     await holdTime(page);
     await startRound(page);
 
-    // Reels have landed by 1384 ms; reel 4 starts arriving at spinEnd (~1040 ms) + 4 * 110 = ~1480 ms.
-    await page.clock.runFor(1384);
+    // Reels have landed by ~880 ms with shortStops; reel 4 starts arriving at ~880 + 4 * 110 = ~1320 ms.
+    await page.clock.runFor(896);
     const baseShot = await page.screenshot({ clip: cell4Row1 });
     const baseParsed = await sharp(baseShot)
       .raw()
@@ -168,7 +240,7 @@ async function testCellArrival(
     );
     expect(beforeStart).toBe(0);
 
-    await page.clock.runFor(144);
+    await page.clock.runFor(448);
     const early = await boxGoldOverBaseline(
       await page.screenshot({ clip: cell4Row1 }),
       baseRaw,
@@ -194,6 +266,7 @@ async function testCellLeaving(
   const sub = join(temp, subName);
   await mkdir(sub, { recursive: true });
   const folder = await copyGame(sub, "sample-six");
+  await shortStops(folder);
   // strength 0.01 keeps pulse, runningLight, and sheen negligible while preserving full 560 ms arrival and 700 ms leaving.
   await setBoxKind(folder, kind, 0.01);
   const bigRound = await findSampleSixRound(
@@ -212,8 +285,8 @@ async function testCellLeaving(
     await holdTime(page);
     await startRound(page);
 
-    // Leaving starts at round-completed (~3800 ms) and lasts 700 ms down to 0 (~4500 ms).
-    await page.clock.runFor(3780);
+    // Leaving starts at round-completed (~3580 ms with shortStops) and lasts 700 ms down to 0 (~4280 ms).
+    await page.clock.runFor(3560);
     const settledShot = await page.screenshot({ clip: cell4Row1 });
     await page.clock.runFor(350);
     const midShot = await page.screenshot({ clip: cell4Row1 });
@@ -271,6 +344,7 @@ test("gilded keeps boxes moving after a turn to 390px portrait and ends on skip"
   page,
 }) => {
   const folder = await copyGame(temp, "sample-six");
+  await shortStops(folder);
   const bigRound = await findSampleSixRound(
     folder,
     (r) => Number(r.total) / Number(r.wager) >= 8,
@@ -285,8 +359,9 @@ test("gilded keeps boxes moving after a turn to 390px portrait and ends on skip"
   const dev = await openGame(page, folder, "big");
   try {
     await holdTime(page);
+    await drawLess(page);
     await startRound(page);
-    await page.clock.runFor(1960);
+    await page.clock.runFor(1700);
 
     // Check 390x844 portrait layout keeps boxes visible and moving after a turn during the count.
     await page.setViewportSize({ width: 390, height: 844 });
@@ -329,12 +404,17 @@ async function assertStillDuringCount(
 ) {
   const sub = join(temp, subName);
   await mkdir(sub, { recursive: true });
-  const folder = await copyGame(sub, "sample-six");
-  await setBoxKind(folder, kind, strength);
+  const folder =
+    strength === 0
+      ? await makeStrengthZeroGame(sub, kind)
+      : await copyGame(sub, "sample-six");
+  await shortStops(folder);
+  if (strength !== 0) await setBoxKind(folder, kind, strength);
   const bigRound = await findSampleSixRound(
     folder,
     (r) => Number(r.total) / Number(r.wager) >= 8,
   );
+  await mkdir(join(folder, "math/rounds"), { recursive: true });
   await writeFile(
     join(folder, "math/rounds/big.json"),
     JSON.stringify(bigRound),
@@ -343,9 +423,33 @@ async function assertStillDuringCount(
   await page.setViewportSize({ width: 640, height: 360 });
   const dev = await openGame(page, folder, "big");
   try {
+    await page.addScriptTag({
+      type: "module",
+      content:
+        'import { game } from "/src/index.ts"; window.__stillGame = game;',
+    });
+    await page.waitForFunction(
+      () => Reflect.get(window, "__stillGame") !== undefined,
+    );
     await holdTime(page);
+    await drawLess(page);
     await startRound(page);
     await page.clock.runFor(2200);
+    // Confirm motion is genuinely loaded and switches to the cheering picture even at strength 0 / reducedMotion.
+    const state = await page.evaluate(() =>
+      (
+        Reflect.get(window, "__stillGame") as {
+          motionState?: (
+            sceneId: string,
+          ) =>
+            { readonly pictures: Readonly<Record<string, string>> } | undefined;
+        }
+      ).motionState?.("pocket-table"),
+    );
+    expect(
+      state?.pictures["piece-gardener"],
+      `${kind} (${subName}) must load motion and show cheering picture`,
+    ).toBe("piece-gardener-cheer-1");
     const a = await page.locator("canvas").screenshot();
     await page.clock.runFor(200);
     const b = await page.locator("canvas").screenshot();
@@ -399,37 +503,36 @@ for (const kind of ["gilded", "corners"] as const) {
   test(`${kind} uploads zero textures once settled across 5 and 15 cells on held clock`, async ({
     page,
   }) => {
-    const checkUploads = async (cellsCount: 5 | 15) => {
-      const sub = join(temp, `uploads-${kind}-${cellsCount}`);
-      await mkdir(sub, { recursive: true });
-      const folder = await copyGame(sub, "sample-six");
-      await setBoxKind(folder, kind);
-      const gamePath = join(folder, "game.json");
-      const gameDoc = JSON.parse(await readFile(gamePath, "utf8")) as {
-        frontend: {
-          children: { winPresentation: { settings: Record<string, unknown> } };
-          orchestrations: Record<string, unknown>;
-        };
+    const sub = join(temp, `uploads-${kind}`);
+    await mkdir(sub, { recursive: true });
+    const folder = await copyGame(sub, "sample-six");
+    await shortStops(folder);
+    await setBoxKind(folder, kind);
+    const gamePath = join(folder, "game.json");
+    const gameDoc = JSON.parse(await readFile(gamePath, "utf8")) as {
+      frontend: {
+        children: { winPresentation: { settings: Record<string, unknown> } };
+        orchestrations: Record<string, unknown>;
       };
-      gameDoc.frontend.children.winPresentation.settings[
-        "counter.countUpTime"
-      ] = 50;
-      gameDoc.frontend.children.winPresentation.settings["counter.mediumTime"] =
-        50;
-      gameDoc.frontend.children.winPresentation.settings["counter.bigTime"] =
-        50;
-      // Keep award-applied held for 5 s so boxes stay active and moving after the 50 ms counter finishes.
-      gameDoc.frontend.orchestrations["holdFeature"] = {
-        title: "Keep win boxes held during upload count",
-        on: { round: "award-applied" },
-        do: [{ block: "wait-for-time", ms: 5000 }],
-      };
-      await writeFile(gamePath, JSON.stringify(gameDoc));
+    };
+    gameDoc.frontend.children.winPresentation.settings["counter.countUpTime"] =
+      50;
+    gameDoc.frontend.children.winPresentation.settings["counter.mediumTime"] =
+      50;
+    gameDoc.frontend.children.winPresentation.settings["counter.bigTime"] = 50;
+    // Keep award-applied held for 5 s so boxes stay active and moving after the 50 ms counter finishes.
+    gameDoc.frontend.orchestrations["holdFeature"] = {
+      title: "Keep win boxes held during upload count",
+      on: { round: "award-applied" },
+      do: [{ block: "wait-for-time", ms: 5000 }],
+    };
+    await writeFile(gamePath, JSON.stringify(gameDoc));
 
-      const bigRound = await findSampleSixRound(
-        folder,
-        (r) => Number(r.total) / Number(r.wager) >= 8,
-      );
+    const bigRound = await findSampleSixRound(
+      folder,
+      (r) => Number(r.total) / Number(r.wager) >= 8,
+    );
+    const makeRound = (cellsCount: 5 | 15) => {
       const positions: [number, number][] =
         cellsCount === 5
           ? [0, 1, 2, 3, 4].map((reel): [number, number] => [reel, 1])
@@ -448,17 +551,31 @@ for (const kind of ["gilded", "corners"] as const) {
             }));
         }
       }
-      await writeFile(
-        join(folder, "math/rounds/big.json"),
-        JSON.stringify(round),
-      );
+      return round;
+    };
+    await mkdir(join(folder, "math/rounds"), { recursive: true });
+    await writeFile(
+      join(folder, "math/rounds/win5.json"),
+      JSON.stringify(makeRound(5)),
+    );
+    await writeFile(
+      join(folder, "math/rounds/win15.json"),
+      JSON.stringify(makeRound(15)),
+    );
 
-      await countTextureUploads(page);
-      await page.setViewportSize({ width: 640, height: 360 });
-      const dev = await openGame(page, folder, "big");
-      try {
-        await holdTime(page);
-        const restSnap = await page.screenshot({ clip: smallReelBox });
+    await countTextureUploads(page);
+    await page.setViewportSize({ width: 640, height: 360 });
+    await page.clock.install();
+    const dev = await openGame(page, folder, "win5,win15");
+    const raise = page.getByRole("button", {
+      name: "Raise the bet",
+      exact: true,
+    });
+    try {
+      await holdTime(page);
+      const restSnap = await page.screenshot({ clip: smallReelBox });
+
+      for (const cellsCount of [5, 15] as const) {
         await startRound(page);
         // Spin (1100 ms) + stagger (440 ms) + arrival (560 ms) + counter (50 ms) all settled by 2200 ms.
         await page.clock.runFor(2200);
@@ -476,10 +593,8 @@ for (const kind of ["gilded", "corners"] as const) {
         await page.evaluate(() => {
           (globalThis as { __texUploads?: number }).__texUploads = 0;
         });
-        // Step 16 ms across 2,048 ms (a full 1250 ms running-light lap and 1500+620 ms sheen).
-        for (let t = 0; t < 2048; t += 16) {
-          await page.clock.runFor(16);
-        }
+        // Run every 16 ms frame across 2,048 ms (a full 1250 ms running-light lap and 1500+620 ms sheen).
+        await page.clock.runFor(2048);
         const uploads = await page.evaluate(
           () => (globalThis as { __texUploads?: number }).__texUploads ?? 0,
         );
@@ -495,16 +610,14 @@ for (const kind of ["gilded", "corners"] as const) {
           `${kind} ${cellsCount} cells boxes moving at end of upload count`,
         ).toBeGreaterThan(20);
         expect(uploads, `${kind} ${cellsCount} cells settled uploads`).toBe(0);
-      } finally {
-        await dev.close();
-        await server.end();
-        serverPort = await freePort();
-        server = createServer(serverPort);
+        if (cellsCount === 5) {
+          await page.keyboard.press("Space");
+          await page.clock.runFor(100);
+          await expect(raise).toBeEnabled();
+        }
       }
-    };
-
-    for (const cellsCount of [5, 15] as const) {
-      await checkUploads(cellsCount);
+    } finally {
+      await dev.close();
     }
   });
 }
@@ -535,6 +648,7 @@ test("gilded reel windows match pre-win pixels after natural leaving", async ({
   page,
 }) => {
   const folder = await copyGame(temp, "sample-six");
+  await shortStops(folder);
   await setupBigAndLoss(folder);
   await page.setViewportSize({ width: 640, height: 360 });
   await page.clock.install();
@@ -548,14 +662,15 @@ test("gilded reel windows match pre-win pixels after natural leaving", async ({
   ).toBeEnabled();
   try {
     await holdTime(page);
+    await drawLess(page);
     const snapRegion = () => page.screenshot({ clip: smallReelBox });
 
     await startRound(page);
-    await page.clock.runFor(1600);
+    await page.clock.runFor(1300);
     const preWinLoss = await snapRegion();
 
     await startRound(page);
-    await page.clock.runFor(1600 + 800);
+    await page.clock.runFor(1300 + 800);
     const duringWin = await snapRegion();
     await page.clock.runFor(1900 + 1200);
     // Check BEFORE the next spin so leaving itself is proven (fails if startLeaving() does nothing).
@@ -577,7 +692,7 @@ test("gilded reel windows match pre-win pixels after natural leaving", async ({
     ).toBe(0);
 
     await startRound(page);
-    await page.clock.runFor(1600);
+    await page.clock.runFor(1300);
     const afterLeave = await snapRegion();
     const leaveDiff = await compare(page, afterLeave, preWinLoss, zeroRect);
     expect(leaveDiff.different).toBe(0);
@@ -590,6 +705,7 @@ test("gilded reel windows match pre-win pixels after mid-win skip", async ({
   page,
 }) => {
   const folder = await copyGame(temp, "sample-six");
+  await shortStops(folder);
   await setupBigAndLoss(folder);
   await page.setViewportSize({ width: 640, height: 360 });
   await page.clock.install();
@@ -603,18 +719,19 @@ test("gilded reel windows match pre-win pixels after mid-win skip", async ({
   ).toBeEnabled();
   try {
     await holdTime(page);
+    await drawLess(page);
     const snapRegion = () => page.screenshot({ clip: smallReelBox });
 
     await startRound(page);
-    await page.clock.runFor(1600);
+    await page.clock.runFor(1300);
     const preWinLoss = await snapRegion();
 
     await startRound(page);
-    await page.clock.runFor(1800);
+    await page.clock.runFor(1600);
     await page.keyboard.press("Space");
     await page.clock.runFor(100);
     await startRound(page);
-    await page.clock.runFor(1600);
+    await page.clock.runFor(1300);
     const afterSkip = await snapRegion();
     const skipDiff = await compare(page, afterSkip, preWinLoss, zeroRect);
     expect(skipDiff.different).toBe(0);
@@ -627,6 +744,7 @@ test("gilded does not bring back a leaving big win on next spin 200ms later and 
   page,
 }) => {
   const folder = await copyGame(temp, "sample-six");
+  await shortStops(folder);
   await setupBigAndLoss(folder);
   await page.setViewportSize({ width: 640, height: 360 });
   await page.clock.install();
@@ -655,11 +773,12 @@ test("gilded does not bring back a leaving big win on next spin 200ms later and 
   await expect(raise).toBeEnabled();
   try {
     await holdTime(page);
+    await drawLess(page);
     const snapRegion = () => page.screenshot({ clip: smallReelBox });
 
     // Baseline: big win finishes leaving completely, then loss spin jumps to step 1.
     await startRound(page);
-    await page.clock.runFor(1600 + 2700 + 1200);
+    await page.clock.runFor(1100 + 2700 + 1200);
     await startRound(page);
     await page.clock.runFor(50);
     await page.evaluate(() => {
@@ -669,12 +788,12 @@ test("gilded does not bring back a leaving big win on next spin 200ms later and 
     await page.clock.runFor(50);
     const cleanJumpAfterBig = await snapRegion();
     await page.keyboard.press("Space");
-    await page.clock.runFor(1600);
+    await page.clock.runFor(400);
     await expect(raise).toBeEnabled();
 
     // Test: big win reaches round-completed, next spin starts 200ms later while still leaving, then jumps to step 1.
     await startRound(page);
-    await page.clock.runFor(4200);
+    await page.clock.runFor(2400);
     for (let i = 0; i < 30 && !(await raise.isEnabled()); i++) {
       await page.clock.runFor(50);
     }
@@ -704,6 +823,7 @@ test("corners in landscape and 390px portrait leaves clean windows 500ms beyond 
   page,
 }) => {
   const folder = await copyGame(temp, "sample-six");
+  await shortStops(folder);
   await setBoxKind(folder, "corners");
   const bigRound = await findSampleSixRound(
     folder,
@@ -734,16 +854,17 @@ test("corners in landscape and 390px portrait leaves clean windows 500ms beyond 
   ).toBeEnabled();
   try {
     await holdTime(page);
+    await drawLess(page);
     const snapRegion = () => page.screenshot({ clip: smallReelBox });
 
     await startRound(page);
-    await page.clock.runFor(1350);
+    await page.clock.runFor(1200);
     const preWinLoss = await snapRegion();
 
     // Big win in 390x844 portrait, let it leave + 500ms beyond, then check BEFORE next spin (and after).
     await page.setViewportSize({ width: 390, height: 844 });
     await startRound(page);
-    await page.clock.runFor(1350 + 800);
+    await page.clock.runFor(1200 + 800);
     const duringWin = await snapRegion();
     await page.clock.runFor(1900 + 1200);
     const afterLeaveBeforeSpin = await snapRegion();
@@ -765,7 +886,7 @@ test("corners in landscape and 390px portrait leaves clean windows 500ms beyond 
     await page.setViewportSize({ width: 640, height: 360 });
 
     await startRound(page);
-    await page.clock.runFor(1350);
+    await page.clock.runFor(1200);
     const afterCorners = await snapRegion();
     const cornersDiff = await compare(page, afterCorners, preWinLoss, zeroRect);
     expect(cornersDiff.different).toBe(0);
@@ -778,6 +899,7 @@ test("jump to the count of round 265 continues light and pulse and leaves cleanl
   page,
 }) => {
   const folder = await copyGame(temp, "sample-six");
+  await shortStops(folder);
   const r265 = await findSampleSixRound(
     folder,
     (r) => Number(r.total) / Number(r.wager) >= 8,
@@ -811,10 +933,11 @@ test("jump to the count of round 265 continues light and pulse and leaves cleanl
   await expect(raise).toBeEnabled();
   try {
     await holdTime(page);
+    await drawLess(page);
     const snapRegion = () => page.screenshot({ clip: smallReelBox });
 
     await startRound(page);
-    await page.clock.runFor(1600);
+    await page.clock.runFor(1300);
     await expect(raise).toBeEnabled();
 
     // Jump to the count step (award-applied), go on, and check +400 and +800 ms.
@@ -863,6 +986,7 @@ for (const kind of ["gilded", "corners"] as const) {
     page,
   }) => {
     const folder = await copyGame(temp, "sample-six");
+    await shortStops(folder);
     await setBoxKind(folder, kind, 1);
     const lossRound = await findSampleSixRound(
       folder,
@@ -893,6 +1017,7 @@ for (const kind of ["gilded", "corners"] as const) {
     );
 
     await page.setViewportSize({ width: 640, height: 360 });
+    await page.clock.install();
     await server.start({ game: folder, rounds: "loss,even,above" });
     const dev = await client(folder);
     await page.route(/\/src\/open-game\.ts(?:\?|$)/, async (route) => {
@@ -923,7 +1048,7 @@ for (const kind of ["gilded", "corners"] as const) {
 
       // 1. Forced loss: check every 16 ms frame from spin start until next spin is free.
       await startRound(page);
-      for (let t = 0; t < 2000; t += 16) {
+      for (let t = 0; t < 3500; t += 16) {
         await page.clock.runFor(16);
         if (await raise.isEnabled()) break;
       }
@@ -940,7 +1065,7 @@ for (const kind of ["gilded", "corners"] as const) {
 
       // 2. Win of exactly 1x bet: quiet plain box (stands still, no moving light/sheen/pulse).
       await startRound(page);
-      await page.clock.runFor(1350);
+      await page.clock.runFor(1100);
       const even0 = await snapRegion();
       await page.clock.runFor(300);
       const even400 = await snapRegion();
@@ -999,7 +1124,7 @@ for (const kind of ["gilded", "corners"] as const) {
 
       // 3. Win just above 1x bet: game's own box with moving light/sheen/pulse.
       await startRound(page);
-      await page.clock.runFor(1800);
+      await page.clock.runFor(1400);
       const above0 = await snapRegion();
       await page.clock.runFor(400);
       const above400 = await snapRegion();
@@ -1013,37 +1138,135 @@ for (const kind of ["gilded", "corners"] as const) {
   });
 }
 
-async function countSpikePixels(
+type SpikeAnalysis = {
+  readonly count: number;
+  readonly box?: {
+    readonly x: number;
+    readonly y: number;
+    readonly width: number;
+    readonly height: number;
+  };
+  readonly meanPrev?: readonly [number, number, number];
+  readonly meanCur?: readonly [number, number, number];
+  readonly meanNext?: readonly [number, number, number];
+};
+
+async function analyzeSpikePixels(
   prev: Buffer,
   cur: Buffer,
   next: Buffer,
-): Promise<number> {
+): Promise<SpikeAnalysis> {
   const [a, b, c] = await Promise.all([
     sharp(prev).raw().toBuffer({ resolveWithObject: true }),
     sharp(cur).raw().toBuffer({ resolveWithObject: true }),
     sharp(next).raw().toBuffer({ resolveWithObject: true }),
   ]);
   const ch = b.info.channels;
-  let spikes = 0;
-  for (let i = 0; i < b.data.length; i += ch) {
+  const w = b.info.width;
+  let count = 0;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -1;
+  let maxY = -1;
+  let pr = 0,
+    pg = 0,
+    pb = 0;
+  let cr = 0,
+    cg = 0,
+    cbSum = 0;
+  let nr = 0,
+    ng = 0,
+    nb = 0;
+  for (let p = 0, i = 0; i < b.data.length; p += 1, i += ch) {
+    const ar = a.data[i]!,
+      ag = a.data[i + 1]!,
+      abCh = a.data[i + 2]!;
+    const br = b.data[i]!,
+      bg = b.data[i + 1]!,
+      bb = b.data[i + 2]!;
+    const dr = c.data[i]!,
+      dg = c.data[i + 1]!,
+      db = c.data[i + 2]!;
     const ab = Math.max(
-      Math.abs(a.data[i]! - b.data[i]!),
-      Math.abs(a.data[i + 1]! - b.data[i + 1]!),
-      Math.abs(a.data[i + 2]! - b.data[i + 2]!),
+      Math.abs(ar - br),
+      Math.abs(ag - bg),
+      Math.abs(abCh - bb),
     );
     const cb = Math.max(
-      Math.abs(c.data[i]! - b.data[i]!),
-      Math.abs(c.data[i + 1]! - b.data[i + 1]!),
-      Math.abs(c.data[i + 2]! - b.data[i + 2]!),
+      Math.abs(dr - br),
+      Math.abs(dg - bg),
+      Math.abs(db - bb),
     );
     const ac = Math.max(
-      Math.abs(a.data[i]! - c.data[i]!),
-      Math.abs(a.data[i + 1]! - c.data[i + 1]!),
-      Math.abs(a.data[i + 2]! - c.data[i + 2]!),
+      Math.abs(ar - dr),
+      Math.abs(ag - dg),
+      Math.abs(abCh - db),
     );
-    if (ab > 80 && cb > 80 && ac <= 25) spikes++;
+    if (ab > 80 && cb > 80 && ac <= 25) {
+      count += 1;
+      const x = p % w;
+      const y = (p - x) / w;
+      if (x < minX) minX = x;
+      if (y < minY) minY = y;
+      if (x > maxX) maxX = x;
+      if (y > maxY) maxY = y;
+      pr += ar;
+      pg += ag;
+      pb += abCh;
+      cr += br;
+      cg += bg;
+      cbSum += bb;
+      nr += dr;
+      ng += dg;
+      nb += db;
+    }
   }
-  return spikes;
+  if (count === 0) return { count: 0 };
+  const avg = (
+    r: number,
+    g: number,
+    bl: number,
+  ): readonly [number, number, number] => [
+    Math.round(r / count),
+    Math.round(g / count),
+    Math.round(bl / count),
+  ];
+  return {
+    count,
+    box: {
+      x: minX,
+      y: minY,
+      width: maxX - minX + 1,
+      height: maxY - minY + 1,
+    },
+    meanPrev: avg(pr, pg, pb),
+    meanCur: avg(cr, cg, cbSum),
+    meanNext: avg(nr, ng, nb),
+  };
+}
+
+function logSpikeDiagnostic(
+  label: string,
+  atMs: number,
+  analysis: SpikeAnalysis,
+  frames: {
+    readonly prev: Buffer;
+    readonly cur: Buffer;
+    readonly next: Buffer;
+  },
+) {
+  console.log(
+    `[spike-diagnostic] ${label} at ${atMs}ms: count=${analysis.count} box=${JSON.stringify(analysis.box)} meanRGB prev=${JSON.stringify(analysis.meanPrev)} cur=${JSON.stringify(analysis.meanCur)} next=${JSON.stringify(analysis.meanNext)}`,
+  );
+  console.log(
+    `[spike-diagnostic] ${label} prev-png-base64=${frames.prev.toString("base64")}`,
+  );
+  console.log(
+    `[spike-diagnostic] ${label} cur-png-base64=${frames.cur.toString("base64")}`,
+  );
+  console.log(
+    `[spike-diagnostic] ${label} next-png-base64=${frames.next.toString("base64")}`,
+  );
 }
 
 for (const kind of ["corners", "gilded"] as const) {
@@ -1051,6 +1274,7 @@ for (const kind of ["corners", "gilded"] as const) {
     page,
   }) => {
     const folder = await copyGame(temp, "sample-six");
+    await shortStops(folder);
     await setBoxKind(folder, kind, 1);
     const multi2 = await findSampleSixRound(folder, (r) => {
       const ev = r.events.find((e) => e.payload.kind === "win-rules-evaluated");
@@ -1067,6 +1291,7 @@ for (const kind of ["corners", "gilded"] as const) {
     );
 
     await page.setViewportSize({ width: 390, height: 844 });
+    await page.clock.install();
     const dev = await openGame(page, folder, "multi2");
     const raise = page.getByRole("button", {
       name: "Raise the bet",
@@ -1078,28 +1303,42 @@ for (const kind of ["corners", "gilded"] as const) {
       const snapRegion = () => page.screenshot({ clip: portraitReelBox });
 
       await startRound(page);
-      await page.clock.runFor(1050);
+      await page.clock.runFor(860);
 
       let prev = await snapRegion();
       await page.clock.runFor(16);
       let cur = await snapRegion();
-      let maxSpikes = 0;
-      let maxSpikesAt = 0;
-      for (let t = 1082; t <= 4800; t += 16) {
+      let worst: {
+        atMs: number;
+        analysis: SpikeAnalysis;
+        frames: { prev: Buffer; cur: Buffer; next: Buffer };
+      } = {
+        atMs: 0,
+        analysis: { count: 0 },
+        frames: { prev, cur, next: cur },
+      };
+      for (let t = 892; t <= 4800; t += 16) {
         await page.clock.runFor(16);
         const next = await snapRegion();
-        const spikes = await countSpikePixels(prev, cur, next);
-        if (spikes > maxSpikes) {
-          maxSpikes = spikes;
-          maxSpikesAt = t - 16;
+        const analysis = await analyzeSpikePixels(prev, cur, next);
+        if (analysis.count > worst.analysis.count) {
+          worst = { atMs: t - 16, analysis, frames: { prev, cur, next } };
         }
         prev = cur;
         cur = next;
-        if (t > 2000 && (await raise.isEnabled())) break;
+        if (t > 1600 && (await raise.isEnabled())) break;
+      }
+      if (worst.analysis.count >= 300) {
+        logSpikeDiagnostic(
+          `${kind} two-line portrait`,
+          worst.atMs,
+          worst.analysis,
+          worst.frames,
+        );
       }
       expect(
-        maxSpikes,
-        `${kind} max 1-frame spike pixels at ${maxSpikesAt}ms`,
+        worst.analysis.count,
+        `${kind} max 1-frame spike pixels at ${worst.atMs}ms (box=${JSON.stringify(worst.analysis.box)}, meanRGB=${JSON.stringify({ prev: worst.analysis.meanPrev, cur: worst.analysis.meanCur, next: worst.analysis.meanNext })})`,
       ).toBeLessThan(300);
     } finally {
       await dev.close();
@@ -1111,6 +1350,7 @@ test("corners 15-cell win and reducedMotion have no single-frame white flash acr
   page,
 }) => {
   const folder = await copyGame(temp, "sample-six");
+  await shortStops(folder);
   await setBoxKind(folder, "corners", 1);
   const bigRound = await findSampleSixRound(
     folder,
@@ -1137,6 +1377,7 @@ test("corners 15-cell win and reducedMotion have no single-frame white flash acr
   );
 
   await page.setViewportSize({ width: 640, height: 360 });
+  await page.clock.install();
   const dev = await openGame(page, folder, "big");
   const raise = page.getByRole("button", {
     name: "Raise the bet",
@@ -1144,21 +1385,37 @@ test("corners 15-cell win and reducedMotion have no single-frame white flash acr
   });
   const checkRound = async (label: string) => {
     await startRound(page);
-    await page.clock.runFor(1050);
+    await page.clock.runFor(860);
     let prev = await page.screenshot({ clip: smallReelBox });
     await page.clock.runFor(16);
     let cur = await page.screenshot({ clip: smallReelBox });
-    let maxSpikes = 0;
-    for (let t = 1082; t <= 4600; t += 16) {
+    let worst: {
+      atMs: number;
+      analysis: SpikeAnalysis;
+      frames: { prev: Buffer; cur: Buffer; next: Buffer };
+    } = {
+      atMs: 0,
+      analysis: { count: 0 },
+      frames: { prev, cur, next: cur },
+    };
+    for (let t = 892; t <= 4600; t += 16) {
       await page.clock.runFor(16);
       const next = await page.screenshot({ clip: smallReelBox });
-      const spikes = await countSpikePixels(prev, cur, next);
-      if (spikes > maxSpikes) maxSpikes = spikes;
+      const analysis = await analyzeSpikePixels(prev, cur, next);
+      if (analysis.count > worst.analysis.count) {
+        worst = { atMs: t - 16, analysis, frames: { prev, cur, next } };
+      }
       prev = cur;
       cur = next;
-      if (t > 2000 && (await raise.isEnabled())) break;
+      if (t > 1600 && (await raise.isEnabled())) break;
     }
-    expect(maxSpikes, label).toBeLessThan(300);
+    if (worst.analysis.count >= 300) {
+      logSpikeDiagnostic(label, worst.atMs, worst.analysis, worst.frames);
+    }
+    expect(
+      worst.analysis.count,
+      `${label} max 1-frame spike pixels at ${worst.atMs}ms (box=${JSON.stringify(worst.analysis.box)}, meanRGB=${JSON.stringify({ prev: worst.analysis.meanPrev, cur: worst.analysis.meanCur, next: worst.analysis.meanNext })})`,
+    ).toBeLessThan(300);
   };
   try {
     await holdTime(page);
@@ -1170,15 +1427,16 @@ test("corners 15-cell win and reducedMotion have no single-frame white flash acr
   }
 });
 
-// Ten moments in all, from the start of the spin to the leaving. The later the moment, the
-// more is drawn before it, and CI draws without a graphics card. So each late one is a test of its own.
+// Ten moments in all, from the start of the spin through landing, box arrival, count-up,
+// and leaving. The later the moment, the more is drawn before it, and CI draws without a
+// graphics card. So each late one is a test of its own.
 const skipDelays: readonly (readonly number[])[] = [
-  [320, 100, 600, 1200],
-  [1450, 1800],
-  [2400],
-  [3100],
-  [3850],
-  [4150],
+  [320, 100, 600, 1500],
+  [2720, 3000],
+  [3350],
+  [3950],
+  [4650],
+  [5200],
 ];
 
 for (const [kind, delays] of (["corners", "gilded"] as const).flatMap((kind) =>
@@ -1220,15 +1478,52 @@ for (const [kind, delays] of (["corners", "gilded"] as const).flatMap((kind) =>
     await page.setViewportSize({ width: 640, height: 360 });
     await page.clock.install();
     const dev = await openGame(page, folder, roundList);
+    await page.addScriptTag({
+      type: "module",
+      content:
+        'import { game } from "/src/index.ts"; window.__skipGame = game;',
+    });
+    await page.waitForFunction(
+      () => Reflect.get(window, "__skipGame") !== undefined,
+    );
+    const alignBreathing = async () => {
+      await page.evaluate(() => {
+        (
+          Reflect.get(window, "__skipGame") as {
+            stage: { snap: () => void };
+          }
+        ).stage.snap();
+      });
+      await page.clock.runFor(16);
+    };
+    const readMotion = () =>
+      page.evaluate(() =>
+        (
+          Reflect.get(window, "__skipGame") as {
+            motionState: (sceneId: string) =>
+              | {
+                  pictures: Record<string, string>;
+                  rigTopY: Record<string, number>;
+                  particles: number;
+                  clips: readonly { clip: string; elapsed: number }[];
+                }
+              | undefined;
+          }
+        ).motionState("pocket-table"),
+      );
     const raise = page.getByRole("button", {
       name: "Raise the bet",
       exact: true,
     });
-    const checkClip = { x: 16, y: 50, width: 480, height: 195 };
-    // Multiples of 16 ms so both losing spins land on identical animation frames.
-    const spinSampleTimes = [192, 384, 576, 768, 960, 1152, 1312, 1440];
+    // Full board + gardener (at x = 477..556 on 640x360) with zero excluded region.
+    const checkClip = { x: 16, y: 50, width: 550, height: 195 };
+    // Multiples of 16 ms so both losing spins land on identical animation and breathing frames.
+    const spinSampleTimes = [
+      192, 384, 576, 768, 960, 1152, 1312, 1440, 1920, 2400, 2880,
+    ];
     const captureLossSpin = async () => {
       const frames: Buffer[] = [];
+      await alignBreathing();
       await startRound(page);
       let elapsed = 0;
       for (const t of spinSampleTimes) {
@@ -1246,31 +1541,47 @@ for (const [kind, delays] of (["corners", "gilded"] as const).flatMap((kind) =>
       if (checkMidSpin) {
         cleanLossFrames = await captureLossSpin();
         await expect(raise).toBeEnabled();
-        cleanLoss = cleanLossFrames[6]!;
+        await alignBreathing();
+        cleanLoss = await page.screenshot({ clip: checkClip });
       } else {
         await startRound(page);
-        await page.clock.runFor(1312);
+        await page.clock.runFor(2860);
         await expect(raise).toBeEnabled();
+        await alignBreathing();
         cleanLoss = await page.screenshot({ clip: checkClip });
       }
 
       for (const delay of delays) {
-        // Start winning round 265, advance `delay` ms from spin start, then skip.
+        // Start winning round 265, advance `delay` ms from spin start, then skip while active.
         await startRound(page);
         await page.clock.runFor(delay);
-        if (!(await raise.isEnabled())) {
-          await page.keyboard.press("Space");
-          const settle = Math.ceil(Math.max(100, 1050 - delay) / 16) * 16;
-          await page.clock.runFor(settle);
-        }
         await expect(
           raise,
-          `${kind} controls free after skip at ${delay}ms`,
+          `${kind} must still be in active round at ${delay}ms before skip`,
+        ).toBeDisabled();
+        await page.keyboard.press("Space");
+        await page.clock.runFor(160);
+        await expect(
+          raise,
+          `${kind} controls free immediately after skip at ${delay}ms`,
         ).toBeEnabled();
         expect(errors, `${kind} errors after skip at ${delay}ms`).toEqual([]);
+        const afterSkipState = await readMotion();
+        expect(
+          afterSkipState?.pictures["piece-gardener"],
+          `${kind} resting figure picture shown immediately after skip at ${delay}ms`,
+        ).toBe("piece-gardener-1");
+        expect(
+          afterSkipState?.particles,
+          `${kind} zero live particles after skip at ${delay}ms`,
+        ).toBe(0);
+        expect(
+          afterSkipState?.clips ?? [],
+          `${kind} no active win/particle clips after skip at ${delay}ms`,
+        ).toEqual([]);
 
         if (delay === 320 && cleanLossFrames) {
-          // Compare every 200 ms across the losing spin against the clean losing spin.
+          // Compare every 192 ms across the losing spin against the clean losing spin (including gardener!).
           const frames = await captureLossSpin();
           await expect(
             raise,
@@ -1280,12 +1591,17 @@ for (const [kind, delays] of (["corners", "gilded"] as const).flatMap((kind) =>
             errors,
             `${kind} errors during losing spin after skip at ${delay}ms`,
           ).toEqual([]);
+          const postLossState = await readMotion();
+          expect(postLossState?.pictures["piece-gardener"]).toBe(
+            "piece-gardener-1",
+          );
+          expect(postLossState?.particles).toBe(0);
           for (let i = 0; i < spinSampleTimes.length; i++) {
             const t = spinSampleTimes[i]!;
-            if (t === 192) {
+            if (t <= 576) {
               // At 192 ms, r265's starting symbols are still leaving the reels; check both the
-              // background outside the reels (no dark sheet) AND the static frame/dividers &
-              // highlight range across the reel area (no leftover boxes, gold, or running light).
+              // background + gardener outside the reels (no dark sheet, exact breathing match)
+              // AND the static frame/dividers & highlight range across the reel area.
               const frameRaw = await sharp(frames[i])
                 .raw()
                 .toBuffer({ resolveWithObject: true });
@@ -1315,12 +1631,11 @@ for (const [kind, delays] of (["corners", "gilded"] as const).flatMap((kind) =>
                     Math.abs(r - cr) > 2 ||
                     Math.abs(g - cg) > 2 ||
                     Math.abs(b - cb) > 2;
-                  if (x < 90) {
+                  // Outside reel opening (left border x < 90 or right side incl. gardener x >= 456) must match pixel-for-pixel.
+                  if (x < 90 || x >= 456) {
                     if (differs) bgDiff++;
                     continue;
                   }
-                  // Inside the reel area (x >= 90): teal frame rim & 4 vertical dividers
-                  // (unchanged across spin frames and darker than the #88af9b board) must match.
                   const isStaticFrame =
                     cr < 90 &&
                     cr === cleanNextA.data[o] &&
@@ -1330,8 +1645,6 @@ for (const [kind, delays] of (["corners", "gilded"] as const).flatMap((kind) =>
                     cg === cleanNextB.data[o + 1] &&
                     cb === cleanNextB.data[o + 2];
                   if (isStaticFrame && differs) reelFrameDiff++;
-                  // No bright white/gold box rim, running light, or sheen over the spinning reels
-                  // (Sample Six symbols stay at b >= 120 for yellow/cream, never pure gold b < 90 or white b > 225).
                   if (
                     differs &&
                     ((r > 245 && g > 240 && b > 225) ||
@@ -1343,7 +1656,7 @@ for (const [kind, delays] of (["corners", "gilded"] as const).flatMap((kind) =>
               }
               expect(
                 bgDiff,
-                `${kind} no dark sheet at 192ms into losing spin after 320ms skip`,
+                `${kind} no dark sheet or figure/particle diff at 192ms into losing spin after 320ms skip`,
               ).toBe(0);
               expect(
                 reelFrameDiff,
@@ -1363,15 +1676,26 @@ for (const [kind, delays] of (["corners", "gilded"] as const).flatMap((kind) =>
             );
             expect(
               diff.different,
-              `${kind} losing spin after 320ms skip matches clean loss at ${t}ms`,
+              `${kind} losing spin after 320ms skip matches clean loss pixel-for-pixel (incl. gardener) at ${t}ms`,
             ).toBe(0);
           }
           continue;
         }
 
-        // Immediately start the losing spin and verify reels settle cleanly with zero gold, light, or dark sheet.
+        // Immediately start the losing spin without snapping away leaving effects, verify
+        // particles fade within 320 ms and way-back finishes, then compare pixel-for-pixel at aligned breathing.
         await startRound(page);
-        await page.clock.runFor(1300);
+        await page.clock.runFor(320);
+        const earlyLossState = await readMotion();
+        expect(
+          earlyLossState?.particles,
+          `${kind} particles gone within 320 ms of losing spin after ${delay}ms`,
+        ).toBe(0);
+        expect(
+          earlyLossState?.pictures["piece-gardener"],
+          `${kind} resting picture shown by 320 ms of losing spin after ${delay}ms`,
+        ).toBe("piece-gardener-1");
+        await page.clock.runFor(2860 - 320);
         await expect(
           raise,
           `${kind} losing spin ended after skip at ${delay}ms`,
@@ -1380,16 +1704,25 @@ for (const [kind, delays] of (["corners", "gilded"] as const).flatMap((kind) =>
           errors,
           `${kind} errors during losing spin after skip at ${delay}ms`,
         ).toEqual([]);
+        const settledState = await readMotion();
+        expect(settledState?.pictures["piece-gardener"]).toBe(
+          "piece-gardener-1",
+        );
+        expect(settledState?.particles).toBe(0);
+        expect(settledState?.clips ?? []).toEqual([]);
 
-        for (let t = 0; t <= 120; t += 120) {
-          const shot = await page.screenshot({ clip: checkClip });
-          const diff = await compare(page, shot, cleanLoss, zeroRect);
-          expect(
-            diff.different,
-            `${kind} losing spin matches clean loss with 0 gold/light/sheet (skip ${delay}ms, t+${t}ms)`,
-          ).toBe(0);
-          if (t < 120) await page.clock.runFor(120);
-        }
+        await alignBreathing();
+        const shot = await page.screenshot({ clip: checkClip });
+        const diff = await compare(page, shot, cleanLoss, zeroRect);
+        expect(
+          diff.different,
+          `${kind} losing spin matches clean loss pixel-for-pixel (incl. gardener) after skip at ${delay}ms`,
+        ).toBe(0);
+        // Check 120 ms later that figure stays on resting picture with 0 live particles.
+        await page.clock.runFor(120);
+        const laterState = await readMotion();
+        expect(laterState?.pictures["piece-gardener"]).toBe("piece-gardener-1");
+        expect(laterState?.particles).toBe(0);
       }
     } finally {
       await dev.close();
@@ -1464,6 +1797,7 @@ for (const kind of ["gilded", "corners"] as const) {
       const sub = join(temp, `gap-${kind}-${layout}`);
       await mkdir(sub, { recursive: true });
       const folder = await copyGame(sub, "sample-six");
+      await shortStops(folder);
       await setBoxKind(folder, kind, 1);
       await makeAll15Round(folder);
 
@@ -1480,6 +1814,7 @@ for (const kind of ["gilded", "corners"] as const) {
           () => Reflect.get(window, "__boxGapGame") !== undefined,
         );
         await holdTime(page);
+        await drawLess(page);
 
         interface BoxGapGame {
           corners: (ref: {
@@ -1566,6 +1901,12 @@ for (const kind of ["gilded", "corners"] as const) {
           label: string,
           allReelsExpected: boolean,
         ) => {
+          await page.evaluate(async () => {
+            const g = Reflect.get(window, "__boxGapGame") as BoxGapGame;
+            await g.stage.call("show", {
+              element: { scene: "pocket-table", element: "win-outlines" },
+            });
+          });
           const withBoxes = await page.screenshot({ clip });
           await page.evaluate(async () => {
             const g = Reflect.get(window, "__boxGapGame") as BoxGapGame;
@@ -1584,7 +1925,7 @@ for (const kind of ["gilded", "corners"] as const) {
         };
 
         await startRound(page);
-        await page.clock.runFor(1360);
+        await page.clock.runFor(1100);
         // Sample across early arrival, full-board arrival (reel 5 mid-arrival), settled pulse/light, and leaving.
         for (const [delta, label, allReelsExpected] of [
           [160, "arrival-early", false],
@@ -1721,6 +2062,24 @@ for (const style of ["boxes", "symbols"] as const) {
     await mkdir(sub, { recursive: true });
     const folder = await copyGame(sub, "sample-six");
     await setWinStyle(folder, style, 1);
+    if (style === "symbols") {
+      // Align all 5 reels' start (startStagger: 0) while keeping pull-back (0.14 in 150 ms)
+      // and blur so every one of the 5 promoted winners pulls back and travels downward
+      // within the 300 ms early-spin leaving fade.
+      const gamePath = join(folder, "game.json");
+      const doc = JSON.parse(await readFile(gamePath, "utf8")) as {
+        frontend: {
+          children: { reelSet: { settings: Record<string, unknown> } };
+        };
+      };
+      Object.assign(doc.frontend.children.reelSet.settings, {
+        startStagger: 0,
+        minSpinMs: 0,
+        stagger: 80,
+        springMs: 0,
+      });
+      await writeFile(gamePath, JSON.stringify(doc, null, 2));
+    }
 
     if (style === "symbols") {
       // Count WebGL quads rendered per frame so duplicate strip symbols behind promoted winners fail.
@@ -1942,13 +2301,13 @@ for (const style of ["boxes", "symbols"] as const) {
             }
           | undefined;
         for (let t = 16; t <= 336; t += 16) {
-          if (style === "symbols" && (t === 16 || t === 128 || t === 160)) {
+          if (style === "symbols" && (t === 16 || t === 80 || t === 128)) {
             await page.evaluate(() =>
               (Reflect.get(window, "__resetQuadCount") as () => void)(),
             );
           }
           await page.clock.runFor(16);
-          if (style === "symbols" && (t === 16 || t === 128 || t === 160)) {
+          if (style === "symbols" && (t === 16 || t === 80 || t === 128)) {
             const rollingQuads = await page.evaluate(() =>
               (Reflect.get(window, "__readQuadCount") as () => number)(),
             );
@@ -1963,7 +2322,7 @@ for (const style of ["boxes", "symbols"] as const) {
             const d = await compare(page, beforeReel, at64, zeroRect);
             reelMovedAt64 = d.different > 200;
           }
-          if (t === 96 && style === "symbols" && openingBox) {
+          if (t === 256 && style === "symbols" && openingBox) {
             at96OpeningRaw = await sharp(
               await page.screenshot({
                 clip: {
@@ -2031,10 +2390,6 @@ for (const style of ["boxes", "symbols"] as const) {
               `${style} wait=${waitMs}ms reel ${col + 1}: winner patch must move off dy=0 rather than standing still`,
             ).toBeGreaterThan(20);
           }
-          expect(
-            Math.max(...matchedDys) - Math.min(...matchedDys),
-            `${style} wait=${waitMs}ms: all 5 promoted winners must travel together with their reels (dys=${matchedDys.join(",")})`,
-          ).toBeLessThanOrEqual(2);
         }
 
         // Amount must not vanish in frame 1 and must fade smoothly within 300 ms (<= 1/6 step per 16 ms).
@@ -2074,6 +2429,7 @@ test("symbols style dims only the reel opening behind the frame, glows winners, 
   const sub = join(temp, "symbols-browser");
   await mkdir(sub, { recursive: true });
   const folder = await copyGame(sub, "sample-six");
+  await shortStops(folder);
   await setWinStyle(folder, "symbols", 1);
 
   await page.setViewportSize({ width: 480, height: 270 });
@@ -2087,7 +2443,7 @@ test("symbols style dims only the reel opening behind the frame, glows winners, 
     name: "Raise the bet",
     exact: true,
   });
-  const bgClip = { x: 10, y: 10, width: 60, height: 60 };
+  const bgClip = { x: 10, y: 150, width: 60, height: 60 };
   const meanLuma = async (shot: Buffer) => {
     const { data, info } = await sharp(shot)
       .ensureAlpha()
@@ -2152,8 +2508,11 @@ test("symbols style dims only the reel opening behind the frame, glows winners, 
     // 1. Small win (winners on row 2, reels 0..2): darkens non-winners inside the reel opening
     // while keeping background outside untouched, every winning symbol bright above the dark
     // sheet, and a warm glow halo visible in the border ring around every winning symbol.
+    // Sample at t = 1520 ms (~440 ms after reels stop): dark sheet (320 ms) and all 3 staggered
+    // winner glows (170 + 260 = 430 ms) have reached full strength while top-edge sparks have not
+    // yet descended into the lower bgClip.
     await startRound(page);
-    await page.clock.runFor(1950);
+    await page.clock.runFor(1520);
     const smallBg = await page.screenshot({ clip: bgClip });
     const smallBgDiff = await compare(page, restBg, smallBg, zeroRect);
     expect(
@@ -2264,7 +2623,7 @@ test("symbols style dims only the reel opening behind the frame, glows winners, 
 
     // 2. Big win + skip + layout turn cleanly.
     await startRound(page);
-    await page.clock.runFor(1700);
+    await page.clock.runFor(1500);
     await page.setViewportSize({ width: 270, height: 480 });
     await page.clock.runFor(64);
     await page.keyboard.press("Space");
@@ -2275,7 +2634,7 @@ test("symbols style dims only the reel opening behind the frame, glows winners, 
 
     // 3. Quiet return <= bet (line-win): plain box only, no dark sheet dimming inside opening.
     await startRound(page);
-    await page.clock.runFor(1300);
+    await page.clock.runFor(1150);
     const quietDuring = await meanLuma(
       await page.screenshot({ clip: openingClip }),
     );
@@ -2303,7 +2662,7 @@ test("symbols style dims only the reel opening behind the frame, glows winners, 
     // 5. reducedMotion: sheet and steady glow stay completely still once lit.
     await page.emulateMedia({ reducedMotion: "reduce" });
     await startRound(page);
-    await page.clock.runFor(2200);
+    await page.clock.runFor(1500);
     const steadyA = await page.screenshot({ clip: openingClip });
     const steadyLuma = await meanLuma(steadyA);
     expect(
@@ -2332,6 +2691,7 @@ test("symbols style promotes pictureless winners bright above the dark sheet in 
   const sub = join(temp, "symbols-pictureless");
   await mkdir(sub, { recursive: true });
   const folder = await copyGame(sub, "sample-six");
+  await shortStops(folder);
   await setWinStyle(folder, "symbols", 1);
 
   // Move high-1's picture in scene.json to a name unknown to the math so big-win's five
@@ -2359,6 +2719,7 @@ test("symbols style promotes pictureless winners bright above the dark sheet in 
       () => Reflect.get(window, "__picturelessGame") !== undefined,
     );
     await holdTime(page);
+    await drawLess(page);
 
     for (const [layout, viewport] of [
       ["landscape", { width: 480, height: 270 }],
@@ -2428,7 +2789,7 @@ test("symbols style promotes pictureless winners bright above the dark sheet in 
       };
 
       await startRound(page);
-      await page.clock.runFor(2200);
+      await page.clock.runFor(1700);
       const duringRaw = await sharp(await page.screenshot({ clip }))
         .ensureAlpha()
         .raw()

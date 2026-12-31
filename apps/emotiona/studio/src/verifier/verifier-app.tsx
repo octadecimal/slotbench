@@ -30,6 +30,10 @@ import { ArchiveFilesPanel } from "./archive-files";
 import { PoolPanel } from "./pool";
 import { SectionChrome } from "./section-chrome";
 import { OfflinePlaytest } from "./offline-playtest";
+import {
+  RoundCounterOfflinePlaytest,
+  RoundCounterPoolPanel,
+} from "./round-counter-verifier";
 import { RoundReplay } from "./round-replay";
 import { BUNDLED_SAMPLES, type BundledSample } from "./samples";
 import { Scorecard } from "./scorecard";
@@ -160,7 +164,10 @@ export function VerifierApp() {
       const nextId = loadSeqRef.current + 1;
       loadSeqRef.current = nextId;
       const checks = listChecks(result.report);
-      const stats = result.ok ? computePoolStats(result.archive) : null;
+      const stats =
+        result.ok && result.archive.kind !== "round-counter-package"
+          ? computePoolStats(result.archive)
+          : null;
       setLoaded({
         id: nextId,
         filename,
@@ -609,7 +616,9 @@ export function VerifierApp() {
                 </div>
               )}
 
-              {loaded.result.ok && loaded.stats !== null ? (
+              {loaded.result.ok &&
+              (loaded.stats !== null ||
+                loaded.result.archive.kind === "round-counter-package") ? (
                 <VisualKitProvider
                   key={loaded.id}
                   visualKit={
@@ -645,11 +654,19 @@ export function VerifierApp() {
                         aria-labelledby="verifier-tab-pool"
                         className="verifier-tabpanel"
                       >
-                        <PoolPanel
-                          archive={loaded.result.archive}
-                          stats={loaded.stats}
-                          onInspectRound={jumpToReplay}
-                        />
+                        {loaded.result.archive.kind ===
+                        "round-counter-package" ? (
+                          <RoundCounterPoolPanel
+                            archive={loaded.result.archive}
+                            onInspectRound={jumpToReplay}
+                          />
+                        ) : (
+                          <PoolPanel
+                            archive={loaded.result.archive}
+                            stats={loaded.stats!}
+                            onInspectRound={jumpToReplay}
+                          />
+                        )}
                       </div>
                     )}
 
@@ -675,13 +692,21 @@ export function VerifierApp() {
                       className="verifier-tabpanel"
                       hidden={activeSection !== "playtest"}
                     >
-                      <OfflinePlaytest
-                        archive={loaded.result.archive}
-                        stats={loaded.stats}
-                        onInspectRound={jumpToReplay}
-                        visible={activeSection === "playtest"}
-                        onControlsAvailable={setHasPlaytestControls}
-                      />
+                      {loaded.result.archive.kind ===
+                      "round-counter-package" ? (
+                        <RoundCounterOfflinePlaytest
+                          archive={loaded.result.archive}
+                          onInspectRound={jumpToReplay}
+                        />
+                      ) : (
+                        <OfflinePlaytest
+                          archive={loaded.result.archive}
+                          stats={loaded.stats!}
+                          onInspectRound={jumpToReplay}
+                          visible={activeSection === "playtest"}
+                          onControlsAvailable={setHasPlaytestControls}
+                        />
+                      )}
                     </div>
 
                     {activeSection === "files" && (

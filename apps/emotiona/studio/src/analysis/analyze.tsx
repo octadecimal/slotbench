@@ -37,6 +37,7 @@ import {
   type ParameterSweepInspectorState,
 } from "./parameter-sweep";
 import { readAnalysisRun } from "./read-run";
+import { RoundCounterAnalysisPanel } from "../runs/round-counter-panel";
 import { AnalysisReport } from "./view";
 import { analyzeActionState } from "../model/analyze-actions";
 import "./experiments.css";
@@ -292,6 +293,9 @@ function SelectedAnalysis({
     : undefined;
   return (
     <>
+      {revision.value.gridEffects?.roundCounter && (
+        <RoundCounterAnalysisPanel draft={revision.value} />
+      )}
       {!phoneResults && picker && (
         <div className="analyze-run-field">{picker}</div>
       )}
@@ -407,8 +411,12 @@ export function Analyze({
     </section>
   );
   if (!selection) {
+    const draftVal = draft.revision.get().value;
     return (
       <>
+        {draftVal.gridEffects?.roundCounter && (
+          <RoundCounterAnalysisPanel draft={draftVal} />
+        )}
         {empty}
         <StageInspector width="narrow" title="Range inspector">
           <p className="analysis-inspector-empty">

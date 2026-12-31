@@ -58,6 +58,7 @@ import {
   packageFiles,
 } from "./package";
 import { ParSheetWorkspace } from "./par-sheet-view";
+import { RoundCounterAnalysisPanel } from "../runs/round-counter-panel";
 import "./export.css";
 import "./readiness.css";
 
@@ -245,6 +246,9 @@ function DraftExport({
   const effectiveDraftView = view === "PAR sheet" ? "PAR sheet" : "Readiness";
   return (
     <div className="studio-export-flow">
+      {revision.value.gridEffects?.roundCounter && (
+        <RoundCounterAnalysisPanel draft={revision.value} showPackageDownload />
+      )}
       {!(shellSections && effectiveDraftView === "PAR sheet") && (
         <div className="studio-export-top">
           <div className="studio-export-meta">

@@ -70,6 +70,7 @@ export const READY_EFFECTS: readonly ReadyEffectMeta[] = [
  * - SIZE_COIN_PX (48 px): Standard peak particle size for coins, frames, and pictures at 100% Size.
  * - SIZE_SPARKLE_PX (24 px): Standard peak particle size for stars at 100% Size.
  * - SIZE_EMBER_PX (10 px): Standard peak particle size for circles at 100% Size.
+ * - SIZE_LIGHT_PX (26 px): Standard peak particle size for soft lights at 100% Size.
  * - DEFAULT_LASTS_MS (3000 ms): Fallback length when turning "Keeps going" off without a prior length.
  * - MIN_STREAM_EMIT_MS (100 ms): Minimum emission window before pieces finish fading out at clip end.
  */
@@ -84,6 +85,7 @@ export const EFFECT_STANDARDS = {
   SIZE_COIN_PX: 48,
   SIZE_SPARKLE_PX: 24,
   SIZE_EMBER_PX: 10,
+  SIZE_LIGHT_PX: 26,
   DEFAULT_LASTS_MS: 3000,
   MIN_STREAM_EMIT_MS: 100,
 } as const;
@@ -345,23 +347,24 @@ const BURST_RECIPE: ParticleRecipe = {
   spin: [-1.5, 1.5],
   spread: [14, 14],
   size: [
-    [0, 2],
-    [0.12, 13],
-    [0.35, 7],
-    [0.7, 4],
+    [0, 5],
+    [0.12, 34],
+    [0.35, 18],
+    [0.7, 10],
     [1, 0],
   ],
   opacity: [
     [0, 0],
-    [0.08, 1],
-    [0.5, 0.9],
+    [0.08, 0.35],
+    [0.3, 1],
+    [0.55, 0.9],
     [1, 0],
   ],
   color: [
-    [0, 0xfff4e6],
+    [0, 0xffc060],
     [0.22, 0xffc53a],
   ],
-  sprite: { kind: "shape", shape: "circle" },
+  sprite: { kind: "shape", shape: "light" },
 };
 
 export function createReadyEffect(
@@ -472,9 +475,9 @@ export function createReadyEffect(
           spin: [0, 0],
           spread: [screenSpreadW, screenH],
           size: [
-            [0, 6],
-            [0.2, 10],
-            [1, 2],
+            [0, 16],
+            [0.2, 26],
+            [1, 5],
           ],
           opacity: [
             [0, 0],
@@ -483,10 +486,10 @@ export function createReadyEffect(
             [1, 0],
           ],
           color: [
-            [0, 0xff8a2b],
-            [1, 0xffb469],
+            [0, 0xf04c08],
+            [1, 0xff7020],
           ],
-          sprite: { kind: "shape", shape: "circle" },
+          sprite: { kind: "shape", shape: "light" },
         },
       };
     case "sheen":
@@ -560,6 +563,7 @@ export function standardSizeForSprite(
   if (sprite.kind === "shape") {
     if (sprite.shape === "star") return EFFECT_STANDARDS.SIZE_SPARKLE_PX;
     if (sprite.shape === "circle") return EFFECT_STANDARDS.SIZE_EMBER_PX;
+    if (sprite.shape === "light") return EFFECT_STANDARDS.SIZE_LIGHT_PX;
   }
   return EFFECT_STANDARDS.SIZE_COIN_PX;
 }
@@ -1444,7 +1448,7 @@ export function buildEffectFromBase(
     place: clonePlace(baseClip.place),
     length,
     recipe: {
-      kind: "particles",
+      ...baseRecipe,
       emission,
       life,
       speed,

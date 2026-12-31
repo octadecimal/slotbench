@@ -81,6 +81,7 @@ impl Auth {
         crate::jobs::migrate(&mut connection)?;
         crate::jobs::migrate_exports(&mut connection)?;
         crate::chat::migrate_keys(&mut connection)?;
+        crate::round_counter::migrate(&mut connection)?;
         connection.execute_batch("PRAGMA journal_mode = WAL;")?;
         Ok(Auth {
             shared: Arc::new(Shared {

@@ -104,6 +104,8 @@ export interface StagePart {
   fade(opacity: number): void;
   /** Overrides the layout's visibility, through turns and snaps, until a trigger does. */
   show(visible: boolean): void;
+  /** Multiplies this element's brightness (`0..1`, `1` = normal) via tint without adding a layer. */
+  shade?(brightness: number): void;
   /** Sets or clears symbol-win presentation inside a reel area (dark sheet + promoted winners). */
   setSymbolWin?(state: SymbolWinState | undefined): void;
   /** Prebuilds and uploads symbol glow textures for `symbols` win presentation. */
@@ -160,6 +162,8 @@ export interface ReelFrame {
   readonly landsAt?: number;
   /** The reel finished landing at this distance. */
   readonly settled?: true;
+  /** Motion blur strength in `0..1` for this frame (0 = sharp, 1 = full blur). */
+  readonly blur?: number;
 }
 
 export interface ReelPart extends StagePart {
@@ -179,8 +183,13 @@ export interface ReelGrid {
   readonly symbols: ReadonlySet<string>;
   /** The scene's grid at rest: a list for each reel, from the top. */
   readonly rest: readonly (readonly string[])[];
-  /** Extra strip rows needed above and below the opening for pictures and shadows. */
-  readonly stripPadding?: { readonly above: number; readonly below: number };
+  /** Extra strip rows needed above and below the opening for pictures and shadows (and blur when used). */
+  readonly stripPadding?: {
+    readonly above: number;
+    readonly below: number;
+    readonly blurAbove?: number;
+    readonly blurBelow?: number;
+  };
 }
 
 /** Identifies one strip slot on a reel so fallback drawing and text can scale and lift with their cell. */
@@ -293,6 +302,53 @@ export function parseReelPosition(
     };
   }
   return { ok: true, position: { column, row } };
+}
+
+/** Target for `stage.moveTo`: another element in the same scene, or a cell of its reels. */
+export type MoveToTarget =
+  | { readonly element: string }
+  | { readonly column: number; readonly row: number };
+
+/** Parses a `moveTo` target given as `{ element }` (or `{ scene, element }`) or `{ column, row }`. */
+export function parseMoveToTarget(
+  value: Json | undefined,
+  scene?: string,
+  movingElement?: string,
+):
+  | { readonly ok: true; readonly target: MoveToTarget }
+  | { readonly ok: false; readonly problem: string } {
+  const bad = "The moveTo target must be { element } or { column, row }.";
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return { ok: false, problem: bad };
+  }
+  const record = value as Record<string, unknown>;
+  if ("element" in record) {
+    const { element: el, scene: sc } = record;
+    if (
+      typeof el !== "string" ||
+      !el ||
+      (sc !== undefined && (typeof sc !== "string" || !sc))
+    ) {
+      return { ok: false, problem: bad };
+    }
+    if (scene !== undefined && sc !== undefined && sc !== scene) {
+      return {
+        ok: false,
+        problem: `The moveTo target "${el}" must be in scene "${scene}".`,
+      };
+    }
+    if (movingElement !== undefined && el === movingElement) {
+      return {
+        ok: false,
+        problem: `Cannot move element "${movingElement}" to itself.`,
+      };
+    }
+    return { ok: true, target: { element: el } };
+  }
+  const cell = parseReelPosition(value);
+  return cell.ok && cell.position
+    ? { ok: true, target: cell.position }
+    : { ok: false, problem: cell.ok ? bad : cell.problem };
 }
 
 export interface SymbolClipOptions {
@@ -572,6 +628,23 @@ export const stage: SystemContract<Stage> = {
         with: { ...element, x: { type: "number" }, y: { type: "number" }, ms },
         finishes: "moved",
       },
+      moveTo: {
+        about: "Moves an element to another element or a reel cell.",
+        with: {
+          ...element,
+          target: {
+            type: "data",
+            about: "`{ element }` or `{ column, row }`.",
+          },
+          ms,
+          arc: {
+            type: "number",
+            optional: true,
+            about: "Bow height, in parts of the distance.",
+          },
+        },
+        finishes: "moved",
+      },
       fade: {
         about: "Fades an element. 1 is as at rest, and 0 cannot be seen.",
         with: { ...element, to: { type: "number" }, ms },
@@ -620,6 +693,16 @@ export const stage: SystemContract<Stage> = {
             type: "text",
             optional: true,
             about: "Only stop playings of this clip name.",
+          },
+          quiet: {
+            type: "boolean",
+            optional: true,
+            about: "Do not report an error if no matching clip is playing.",
+          },
+          fadeMs: {
+            type: "number",
+            optional: true,
+            about: "Fade active effects out softly over this duration in ms.",
           },
           position: reelPosition,
         },

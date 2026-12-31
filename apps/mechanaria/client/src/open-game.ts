@@ -220,6 +220,9 @@ export async function openGame(
     stage: stage.running,
     texts: () => stage.texts(),
     corners: (ref: Parameters<typeof stage.corners>[0]) => stage.corners(ref),
+    ...(import.meta.env.DEV
+      ? { motionState: (sceneId: string) => stage.motionState?.(sceneId) }
+      : {}),
     /** Closes the game. Another one needs a new canvas. */
     stop() {
       if (stopped) return;

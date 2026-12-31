@@ -11,12 +11,21 @@ import {
   stage,
   symbolGlowDimensions,
 } from "mechanaria-engine-core/systems/frontend/stage";
-import { readScene, restBoxes } from "mechanaria-engine-frontend/scene";
+import {
+  readScene,
+  reelStripPadding,
+  restBoxes,
+} from "mechanaria-engine-frontend/scene";
 import { readGameFolder } from "mechanaria-game-folder";
 import sharp from "sharp";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { checkBudget, type ImagePixelInfo } from "../src/check-budget.ts";
+import {
+  checkBudget,
+  measureMomentLayers,
+  type ImagePixelInfo,
+} from "../src/check-budget.ts";
 import { scenesOf } from "../src/game-parts.ts";
+import { openHeadlessGame } from "../src/headless-game.ts";
 import { readGameImageInfo } from "./budget-images.ts";
 import { makeGame } from "./make-game.ts";
 import { picturesSchema } from "./pictures.ts";
@@ -476,13 +485,13 @@ describe("picture cost budget", () => {
     ).toBe(true);
   });
 
-  it("rejects a win-only picture (win-pose-1) at four times its drawn size during played rounds", async () => {
+  it("rejects a win-only picture (piece-gardener-cheer-1) at four times its drawn size during played rounds", async () => {
     const brokenInfo = new Map(sampleSixInfo);
-    const winPose = sampleSixInfo.get("win-pose-1")!;
-    brokenInfo.set("win-pose-1", {
-      ...winPose,
-      width: winPose.width * 4,
-      height: winPose.height * 4,
+    const cheer = sampleSixInfo.get("piece-gardener-cheer-1")!;
+    brokenInfo.set("piece-gardener-cheer-1", {
+      ...cheer,
+      width: cheer.width * 4,
+      height: cheer.height * 4,
     });
     const result = await checkBudget({
       game: sampleSix.game,
@@ -493,9 +502,9 @@ describe("picture cost budget", () => {
     });
     expect(
       result.problems.some(
-        (p) => p.includes("win-pose-1") && p.includes("overscale"),
+        (p) => p.includes("piece-gardener-cheer-1") && p.includes("overscale"),
       ),
-      `expected win-pose-1 4x overscale to be caught, got: ${JSON.stringify(result.problems)}`,
+      `expected piece-gardener-cheer-1 4x overscale to be caught, got: ${JSON.stringify(result.problems)}`,
     ).toBe(true);
   });
 
@@ -1177,7 +1186,11 @@ describe("picture cost budget", () => {
         for (const [from, to] of Object.entries(renames)) {
           raw = raw.replaceAll(`"${from}"`, `"${to}"`);
         }
-        return readScene(JSON.parse(raw));
+        return {
+          ...readScene(JSON.parse(raw)),
+          ...(baseScene.motion && { motion: baseScene.motion }),
+          ...(baseScene.clips && { clips: baseScene.clips }),
+        };
       };
 
       // Case 1: Only `high-1` (all 5 row-1 winners in big-win) has no picture.
@@ -1311,6 +1324,152 @@ describe("picture cost budget", () => {
       }
     } finally {
       await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("counts the 4th visible symbol and taller smeared height during spin, tension-start, and tension-end", async () => {
+    const scene = scenesOf(sampleSix)["pocket-table"]!;
+    const result = await checkBudget({
+      game: sampleSix.game,
+      scene,
+      rounds: sampleSix.rounds,
+      math: sampleSix.math,
+      imageInfo: sampleSixInfo,
+    });
+    expect(result.problems).toEqual([]);
+    for (const layoutName of ["landscape", "portrait"] as const) {
+      const rest = result.moments.find(
+        (m) => m.layout === layoutName && m.moment === "rest",
+      )!;
+      const spin = result.moments.find(
+        (m) => m.layout === layoutName && m.moment === "spin",
+      )!;
+      const tensionStart = result.moments.find(
+        (m) => m.layout === layoutName && m.moment === "tension-start",
+      );
+      const tensionEnd = result.moments.find(
+        (m) => m.layout === layoutName && m.moment === "tension-end",
+      );
+      expect(
+        tensionStart,
+        `${layoutName} must report tension-start`,
+      ).toBeDefined();
+      expect(tensionEnd, `${layoutName} must report tension-end`).toBeDefined();
+
+      // At rest, 3 rows x 5 columns = 15 sharp symbol layers.
+      const restSharp = rest.layers.filter((l) => l.name.startsWith("symbol:"));
+      expect(restSharp).toHaveLength(15);
+
+      // In spin, reels in motion carry a 4th symbol in the opening AND blurred height,
+      // so the worst moment has >= 20 smeared layers (4 rows x 5 cols) and higher cost than rest.
+      const spinBlur = spin.layers.filter((l) =>
+        l.name.startsWith("symbol-blur:"),
+      );
+      expect(
+        spinBlur.length,
+        `${layoutName} spin worst frame counts 4th symbol on moving reels`,
+      ).toBeGreaterThanOrEqual(20);
+      expect(spin.totalCost).toBeGreaterThan(rest.totalCost);
+
+      // Tension start and tension end both have moving/cross-fading reels and taller smear.
+      expect(
+        tensionStart!.layers.filter((l) => l.name.startsWith("symbol-blur:"))
+          .length,
+        `${layoutName} tension-start counts blurred symbols on remaining moving reels`,
+      ).toBeGreaterThanOrEqual(12);
+      expect(
+        tensionEnd!.layers.filter((l) => l.name.startsWith("symbol-blur:"))
+          .length,
+        `${layoutName} tension-end counts blurred symbols during tension exit`,
+      ).toBeGreaterThanOrEqual(4);
+    }
+  });
+
+  it("counts live particles with the motion player's own seeded rule at 1,216 ms and 1,312 ms of Sample Six big win", () => {
+    const scene = scenesOf(sampleSix)["pocket-table"]!;
+    const sumParticles = (elapsed: number) => {
+      const report = measureMomentLayers({
+        scene,
+        layoutName: "landscape",
+        lookId: undefined,
+        imageInfo: sampleSixInfo,
+        options: {
+          skipEmptyStandIns: true,
+          cropReelMask: true,
+          restLimit: 4,
+          peakLimit: 6,
+          maxOverscale: 2.5,
+        },
+        moment: "big-win",
+        activeMotionClips: [{ clipName: "particles-big", elapsed }],
+        problems: new Set(),
+        drawnSizes: new Map(),
+      });
+      return report.layers
+        .filter((l) => l.kind === "particles")
+        .reduce((sum, l) => {
+          const match = /\(x(\d+)\)$/.exec(l.name);
+          return sum + (match ? Number(match[1]) : 0);
+        }, 0);
+    };
+    expect(sumParticles(1216), "live particles at 1,216 ms").toBe(70);
+    expect(sumParticles(1312), "live particles at 1,312 ms").toBe(81);
+  });
+
+  it("counts blurred symbol pixels from row -2 through openHeadlessGame using the stage's own strip padding rows", async () => {
+    const scene = scenesOf(sampleSix)["pocket-table"]!;
+    const expectedPadding = reelStripPadding(scene);
+    const headless = openHeadlessGame({
+      game: sampleSix.game,
+      scenes: { [scene.id]: scene },
+      post: () => Promise.resolve({ status: 200, body: {} }),
+    });
+    const reelEl = headless.stage.system.element({
+      scene: scene.id,
+      element: "reel-cells",
+    });
+    expect(
+      reelEl.grid.stripPadding,
+      "headless game passes stage's own reelStripPadding to the stand-in stage",
+    ).toEqual({
+      above: expectedPadding.above,
+      below: expectedPadding.below,
+      blurAbove: expectedPadding.blurAbove,
+      blurBelow: expectedPadding.blurBelow,
+    });
+    const reel0Attached =
+      headless.stage.snapshot().scenes[scene.id]?.elements["reel-cells"]
+        ?.reels[0]?.attached ?? [];
+    const cellH = scene.grid.opening.height / scene.grid.rows;
+    const hasRowMinus2 = reel0Attached.some(
+      (item) =>
+        "center" in item && item.center.y < scene.grid.opening.y - cellH - 1e-3,
+    );
+    expect(
+      hasRowMinus2,
+      "symbols attaches row -2 on the headless stage for blurred overhang",
+    ).toBe(true);
+    headless.engine.stop();
+
+    const result = await checkBudget({
+      game: sampleSix.game,
+      scene,
+      rounds: sampleSix.rounds,
+      math: sampleSix.math,
+      imageInfo: sampleSixInfo,
+    });
+    expect(result.problems).toEqual([]);
+    for (const layoutName of ["landscape", "portrait"] as const) {
+      const spin = result.moments.find(
+        (m) => m.layout === layoutName && m.moment === "spin",
+      )!;
+      const blurLayers = spin.layers.filter((l) =>
+        l.name.startsWith("symbol-blur:"),
+      );
+      expect(
+        blurLayers.length,
+        `${layoutName} spin peak through headless game counts row -2 blurred layers (24 vs 22 without row -2)`,
+      ).toBeGreaterThanOrEqual(24);
     }
   });
 });

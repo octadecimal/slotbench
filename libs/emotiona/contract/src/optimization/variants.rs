@@ -272,6 +272,7 @@ impl Variants {
                         features,
                         wager_mode: comp.wager_mode.clone(),
                         fast: std::sync::OnceLock::new(),
+                        round_counter_analysis: std::sync::OnceLock::new(),
                     };
                     let composed_bytes =
                         encode_composed_math(&next_resolved, source.stream_version())

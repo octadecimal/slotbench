@@ -14,7 +14,10 @@ use emotiona_contract::{
     grid_effects::{EVALUATOR_VERSION as GRID_EFFECTS_VERSION, test_grid_effects},
     maximum_return::RoundMaximumReturn,
     resolution::resolve_lines,
-    round::{ForcedRound, RoundError, Rules, play_resolved_round_bounded},
+    round::{
+        ForcedRound, RoundCounterState, RoundError, Rules, play_resolved_round_bounded,
+        play_resolved_round_with_counter_bounded,
+    },
     stream::Seed,
 };
 use serde::Deserialize;
@@ -44,12 +47,18 @@ struct Input<'a> {
     force_final_spin_reset: bool,
     #[serde(default, rename = "forceHoldSpinFullGrid")]
     force_hold_spin_full_grid: bool,
+    #[serde(default, rename = "entryCounter")]
+    entry_counter: Option<u32>,
 }
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Scenario<'a> {
     kind: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    snapshot_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    round_counter: Option<RoundCounterState>,
     #[serde(skip_serializing_if = "Option::is_none")]
     rules: Option<Rules>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -99,8 +108,11 @@ fn calculate_round(body: &[u8], forced: bool) -> Result<Response, ApiError> {
     let snapshot = resolve_lines(input.draft.get()).map_err(|_| ApiError::invalid_spec("draft"))?;
     let encode_scenario = |kind, trace: &ForcedRound| {
         let maximum_return = trace.maximum_return();
+        let round_counter = trace.round_counter();
         encode_round(&Scenario {
             kind,
+            snapshot_id: round_counter.map(|_| trace.snapshot_id()),
+            round_counter,
             rules: (input.include_execution_evidence || maximum_return.is_some())
                 .then_some(input.rules),
             events: trace.events(),
@@ -124,6 +136,7 @@ fn calculate_round(body: &[u8], forced: bool) -> Result<Response, ApiError> {
                 force_final_spin_retrigger: input.force_final_spin_retrigger,
                 force_final_spin_reset: input.force_final_spin_reset,
                 force_hold_spin_full_grid: input.force_hold_spin_full_grid,
+                entry_counter: input.entry_counter,
             };
             let trace = forced_composed_round(
                 &snapshot,
@@ -153,9 +166,19 @@ fn calculate_round(body: &[u8], forced: bool) -> Result<Response, ApiError> {
             encode_scenario("forced-final-spin", &trace)
         }
         (false, _, None, false) => {
-            let round =
+            let round = if snapshot.has_round_counter() || input.entry_counter.is_some() {
+                play_resolved_round_with_counter_bounded(
+                    &snapshot,
+                    input.seed,
+                    input.rules,
+                    input.entry_counter,
+                    Some(MAX_RESPONSE_BYTES),
+                )
+                .map_err(fail)?
+            } else {
                 play_resolved_round_bounded(&snapshot, input.seed, input.rules, MAX_RESPONSE_BYTES)
-                    .map_err(fail)?;
+                    .map_err(fail)?
+            };
             encode_round(&round)
         }
         (true, _, _, _) => return Err(ApiError::invalid_spec("draft")),
@@ -183,6 +206,10 @@ fn round_error(error: RoundError, is_composed: bool, math_hash: &str, seed_ref: 
         RoundError::InvalidRules => (
             "invalid_round_rules",
             "Set a positive cap and valid step limit.",
+        ),
+        RoundError::InvalidState => (
+            "invalid_round_state",
+            "Provide an explicit entryCounter (0–6) for paid-round counter games, and omit it for stateless games.",
         ),
         RoundError::StepLimit => (
             "round_step_limit",

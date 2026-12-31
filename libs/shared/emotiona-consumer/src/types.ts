@@ -2,7 +2,8 @@ import type { JsonObject } from "./canonical-json.js";
 import type { Share } from "./rational.js";
 import type { VerifiedVisualKit } from "./visual-kit.js";
 
-export type ArchiveKind = "v1-illustrative" | "run-package";
+export type ArchiveKind =
+  "v1-illustrative" | "run-package" | "round-counter-package";
 export type RunPackageKind = "verified" | "development";
 
 export type EventCapability =
@@ -11,7 +12,14 @@ export type EventCapability =
   | "topology-win-rules"
   | "grid-transformations"
   | "locked-coins"
-  | "alternate-wager";
+  | "alternate-wager"
+  | "round-counter";
+
+export interface RoundCounterConfig {
+  readonly markerSymbolId: string;
+  readonly wildSymbolId: string;
+  readonly threshold: number;
+}
 
 export type WagerMode =
   | {
@@ -210,6 +218,7 @@ export interface ParsedMathSummary {
   readonly wagerMode: WagerMode | undefined;
   readonly wager: bigint;
   readonly hasUntilNoWin?: boolean;
+  readonly roundCounter?: RoundCounterConfig | undefined;
   readonly requiredEventCapabilities: readonly EventCapability[];
   readonly mathHash: string;
 }
@@ -308,7 +317,78 @@ export interface VerifiedRunArchive {
   readonly visualKit?: VerifiedVisualKit;
 }
 
-export type VerifiedArchive = VerifiedV1Archive | VerifiedRunArchive;
+export interface RoundCounterGroupSpec {
+  readonly exit: number;
+  readonly payout: bigint;
+  readonly count: bigint;
+  readonly mass: Share;
+  readonly retainedSeeds: number;
+}
+
+export interface RoundCounterStateSpec {
+  readonly entry: number;
+  readonly stationaryWeight: Share;
+  readonly meanReturn: Share;
+  readonly hitRate: Share;
+  readonly exitProbabilities: readonly Share[];
+  readonly groups: readonly RoundCounterGroupSpec[];
+}
+
+export interface RoundCounterStateTable {
+  readonly threshold: number;
+  readonly totalCombinations: bigint;
+  readonly maxCombinedAward: bigint;
+  readonly cap: bigint;
+  readonly period: number;
+  readonly reachableStates: readonly number[];
+  readonly minDistinctSeedsPerGroup: number;
+  readonly stationaryRtp: Share;
+  readonly stationaryHitRate: Share;
+  readonly states: readonly RoundCounterStateSpec[];
+}
+
+export interface RoundCounterManifestMeta {
+  readonly markerSymbolId: string;
+  readonly wildSymbolId: string;
+  readonly threshold: number;
+  readonly totalCombinations: bigint;
+  readonly maxCombinedAward: bigint;
+  readonly cap: bigint;
+  readonly period: number;
+  readonly reachableStates: readonly number[];
+  readonly minDistinctSeedsPerGroup: number;
+}
+
+export interface RoundCounterPoolRound {
+  readonly entry: number;
+  readonly exit: number;
+  readonly ordinal: number;
+  readonly seed: readonly number[];
+  readonly payout: bigint;
+  readonly groupMass: Share;
+  readonly weight: Share;
+}
+
+export interface VerifiedRoundCounterArchive {
+  readonly kind: "round-counter-package";
+  readonly version: 10;
+  readonly packageKind: RunPackageKind;
+  readonly origin: RunOrigin;
+  readonly math: ParsedMathSummary;
+  readonly mathHash: string;
+  readonly packageHash: string;
+  readonly requiredEventCapabilities: readonly EventCapability[];
+  readonly odds: RunOdds;
+  readonly wager: bigint;
+  readonly roundCounter: RoundCounterManifestMeta;
+  readonly stateTable: RoundCounterStateTable;
+  readonly pool: readonly RoundCounterPoolRound[];
+  readonly rounds: readonly JsonObject[];
+  readonly files: readonly ArchiveFileEntry[];
+}
+
+export type VerifiedArchive =
+  VerifiedV1Archive | VerifiedRunArchive | VerifiedRoundCounterArchive;
 
 export type VerificationStageName =
   | "container"

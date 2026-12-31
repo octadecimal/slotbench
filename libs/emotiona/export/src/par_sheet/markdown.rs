@@ -1537,6 +1537,16 @@ fn write_single_mode(mode: &ModeSpec, writer: &mut impl Write) -> io::Result<()>
             "#### Grid Effects\n\n**Repeat:** {} · **Limit:** {} · **Refill Total Weight:** {}\n",
             repeat_text, ge.limit, ge.refill_total_weight
         )?;
+        if let Some(rc) = &ge.round_counter {
+            writeln!(
+                writer,
+                "**Paid-Round Counter:** marker `{}` → wild `{}` at threshold {} (states 0–{})\n",
+                escape_markdown(&rc.marker_symbol_id),
+                escape_markdown(&rc.wild_symbol_id),
+                rc.threshold,
+                rc.threshold.saturating_sub(1)
+            )?;
+        }
         if !ge.refill.is_empty() {
             let rows: Vec<Vec<String>> = ge
                 .refill

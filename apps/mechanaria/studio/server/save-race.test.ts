@@ -42,7 +42,7 @@ async function changedGame() {
   const place = await makeRepository(text);
   const game = await openGameFile(place.repository, place.file);
   const { version } = await game.read();
-  const after = text.replace('"stagger": 140', '"stagger": 200');
+  const after = text.replace('"stagger": 280', '"stagger": 200');
   vi.mocked(rename).mockClear();
   vi.mocked(writeFile).mockClear();
   return {

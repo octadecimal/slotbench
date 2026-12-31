@@ -26,7 +26,7 @@ const endings = [
 
 /** The sample with another stagger, which is on a line of its own. */
 const withStagger = (text: string, stagger: number) =>
-  text.replace('"stagger": 140', `"stagger": ${stagger}`);
+  text.replace('"stagger": 280', `"stagger": ${stagger}`);
 
 const parse = (text: string): unknown => JSON.parse(text);
 
@@ -289,19 +289,19 @@ async function expectRefused(content: string | Buffer, why: string) {
 it.each([
   [
     "a number that is too long",
-    '"stagger": 140',
+    '"stagger": 280',
     '"stagger": 9007199254740993',
     "LINE has 9007199254740993, and the studio would write 9007199254740992.",
   ],
   [
     "a number with a needless zero",
-    '"stagger": 140',
+    '"stagger": 280',
     '"stagger": 1.0',
     "LINE has 1.0, and the studio would write 1.",
   ],
   [
     "a number with a needless plus",
-    '"stagger": 140',
+    '"stagger": 280',
     '"stagger": 1e+21',
     "LINE has 1e+21, and the studio would write 1e21.",
   ],

@@ -1,4 +1,5 @@
 import type { Json } from "mechanaria-engine-core/contract";
+import { stage } from "mechanaria-engine-core/systems/frontend/stage";
 import { expect, it } from "vitest";
 import {
   openStandIn,
@@ -30,6 +31,7 @@ const world = {
       events: { played: { with: {} } },
       reads: {},
     },
+    stage.descriptor,
   ],
 };
 
@@ -269,4 +271,32 @@ it("names the mode only when the math has just one", async () => {
   expect(
     readOrchestrations(two).byAt.get(top + "started")?.mode,
   ).toBeUndefined();
+});
+
+it("lists and describes stage.moveTo with its parameters and finishing event", async () => {
+  const { byAt } = await read(
+    one(
+      call("stage", "moveTo", {
+        wait: true,
+        with: {
+          element: { value: { scene: "table", element: "gem" } },
+          target: { value: { column: 1, row: 0 } },
+          ms: { value: 400 },
+          arc: { value: 0.25 },
+        },
+      }),
+    ),
+  );
+  const block = byAt.get(top + "one")?.blocks[0];
+  expect(block?.detail).toEqual({
+    kind: "call",
+    target: { name: "stage", kind: "system", title: "stage" },
+    signature: "moveTo(element, target, ms, arc)",
+    args: '{"scene":"table","element":"gem"}, {"column":1,"row":0}, 400, 0.25',
+    named:
+      'element: {"scene":"table","element":"gem"}, target: {"column":1,"row":0}, ms: 400, arc: 0.25',
+    finishes: "moved",
+    wait: true,
+  });
+  expect(block?.then).toBe("wait for moved");
 });

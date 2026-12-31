@@ -12,6 +12,7 @@ use emotiona_contract::{
     lines::{EnumerationError, LINES_EVALUATOR_VERSION, enumerate_round_awards},
     maximum_return::{MaximumReturnPolicy, PolicyKind, RoundAward},
     resolution::ResolvedSnapshot,
+    round_counter::RoundCounterAnalysis,
     win_rules,
 };
 use serde::{Deserialize, Serialize};
@@ -115,6 +116,7 @@ enum Distribution {
         combinations: String,
         limit: u64,
     },
+    RoundCounter(Box<RoundCounterAnalysis>),
     Unsupported {
         evaluator_version: u32,
     },
@@ -173,6 +175,15 @@ pub(super) async fn natural(
 }
 
 fn distribution(snapshot: &ResolvedSnapshot, cap: Amount, limit: u64) -> Result<Distribution> {
+    if let Some(composed) = snapshot.composed() {
+        match composed.try_round_counter_analysis() {
+            Ok(Some(analysis)) => {
+                return Ok(Distribution::RoundCounter(Box::new(analysis.clone())));
+            }
+            Ok(None) => {}
+            Err(msg) => return Err(Error::ExportBlocked(msg.to_owned())),
+        }
+    }
     let evaluator_version = snapshot.snapshot().evaluator_version;
     if snapshot.is_multi_spin()
         || !matches!(

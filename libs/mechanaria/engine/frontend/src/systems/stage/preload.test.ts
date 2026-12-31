@@ -719,3 +719,56 @@ describe("decodeExtra late bitmap cleanup and shared deadline", () => {
     }
   });
 });
+
+describe("loadTextures decodeExtra", () => {
+  it("keeps both names when two concurrent decodeExtra calls share the same bytes", async () => {
+    const sharedBytes = new Uint8Array([1, 2, 3]);
+    const otherBytes = new Uint8Array([4, 5, 6]);
+    let releaseC!: () => void;
+    const waitC = new Promise<void>((resolve) => {
+      releaseC = resolve;
+    });
+    vi.stubGlobal("createImageBitmap", () =>
+      Promise.resolve({
+        width: 2,
+        height: 2,
+        close() {},
+      }),
+    );
+    try {
+      const assets = {
+        scene: () => Promise.resolve(new Uint8Array()),
+        image: () => new Uint8Array(),
+        extraImage: async (id: string) => {
+          if (id === "c") await waitC;
+          return id === "c" ? otherBytes : sharedBytes;
+        },
+        sound: () => new Uint8Array(),
+        motion: () => Promise.resolve(new Uint8Array()),
+      };
+      const loaded = await loadTextures([], assets);
+      try {
+        const p1 = loaded.decodeExtra(["a", "c"], async (id) => {
+          if (id === "c") {
+            await waitC;
+            return otherBytes;
+          }
+          return sharedBytes;
+        });
+        const p2 = loaded.decodeExtra(["b"], () =>
+          Promise.resolve(sharedBytes),
+        );
+        await p2;
+        releaseC();
+        await p1;
+        expect(loaded.textures.get("a")).toBeDefined();
+        expect(loaded.textures.get("b")).toBeDefined();
+        expect(loaded.textures.get("c")).toBeDefined();
+      } finally {
+        loaded.close();
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});

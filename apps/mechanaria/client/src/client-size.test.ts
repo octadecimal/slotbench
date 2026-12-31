@@ -1,12 +1,18 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 /**
- * First-load JavaScript of Pocket Lines (gzip, level 9) on `origin/main` after #948
- * (commit `74aec4581a`, measured with the same Vite build). Games without `page.json`
- * may add at most 300 bytes gzip for the lazy hook into optional page parts.
+ * First-load JavaScript of Pocket Lines (gzip, level 9): 259,539 B pre-#952 baseline plus
+ * 392 B from Slice mechanaria-play-a-game/6 (259,931 B on main at 62a11364d, where actual
+ * firstJs.gzip is 260,172 B) plus 3,446 B from Slice mechanaria-play-a-game/8 (263,377 B on
+ * main at c15ce1f50, where recorded firstJs.gzip in client-size.json is 263,618 B) plus
+ * 2,437 B from Slice mechanaria-play-a-game/11 compared against main's recorded 263,618 B
+ * (stage.moveTo with kept origin/target across rotations, velocity-preserving replacement,
+ * silent replaced moveTo, afterEachFrame topological sync, replay/snap isolation, and
+ * load-time validation; 266,055 B measured in a fresh build).
+ * Games without `page.json` may add at most 300 bytes gzip for the lazy hook into optional page parts.
  */
-const PRE_SLICE_FIRST_JS_GZIP = 259_539;
+const PRE_SLICE_FIRST_JS_GZIP = 265_814;
 const MAX_HOOK_GROWTH_GZIP = 300;
 
 interface SizeFileEntry {
@@ -35,5 +41,20 @@ describe("client-size.json base budget", () => {
       totalGzip,
       `Pocket Lines first-load JS (${totalGzip} B gzip) must stay <= ${PRE_SLICE_FIRST_JS_GZIP + MAX_HOOK_GROWTH_GZIP} B gzip (pre-slice ${PRE_SLICE_FIRST_JS_GZIP} B + ${MAX_HOOK_GROWTH_GZIP} B hook)`,
     ).toBeLessThanOrEqual(PRE_SLICE_FIRST_JS_GZIP + MAX_HOOK_GROWTH_GZIP);
+  });
+
+  it("omits the dev-only motionState test hook from built bundles", () => {
+    const assetsDir = new URL("../dist/assets/", import.meta.url);
+    if (!existsSync(assetsDir)) return;
+    for (const file of readdirSync(assetsDir)) {
+      if (!file.endsWith(".js")) continue;
+      const code = readFileSync(new URL(file, assetsDir), "utf8");
+      for (const forbidden of ["motionState", "rigTopY", "playMeta"]) {
+        expect(
+          code,
+          `built bundle ${file} must not ship dev-only identifier ${forbidden}`,
+        ).not.toContain(forbidden);
+      }
+    }
   });
 });

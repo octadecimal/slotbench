@@ -221,6 +221,10 @@ fn round_error(
             "invalid_round_rules",
             "Set a positive cap and valid step limit.",
         ),
+        RoundError::InvalidState => (
+            "invalid_round_state",
+            "Paid-round counter games must use the stateful counter Playtest endpoint.",
+        ),
         RoundError::StepLimit => (
             "round_step_limit",
             "The round did not complete within its step budget.",
