@@ -130,16 +130,20 @@ const differentGame = () =>
 const checkAnswerTo =
   (asked: Asked, validateRound?: RoundValidator) =>
   (json: unknown): Checked<RoundAnswer> => {
-    const checked = checkRoundAnswerWith(json, validateRound);
-    if (!checked.ok) return checked;
-    const problems = (["requestId", "bet"] as const)
-      .filter((at) => checked.value[at] !== asked[at])
-      .map((at) => ({
-        rule: "schema" as const,
-        at,
-        message: "It is not what was asked.",
-      }));
-    return problems.length > 0 ? { ok: false, problems } : checked;
+    if (json !== null && typeof json === "object") {
+      const mismatch = (["requestId", "bet"] as const)
+        .filter((at) => {
+          const got: unknown = Reflect.get(json, at);
+          return typeof got === "string" && got !== asked[at];
+        })
+        .map((at) => ({
+          rule: "schema" as const,
+          at,
+          message: "It is not what was asked.",
+        }));
+      if (mismatch.length > 0) return { ok: false, problems: mismatch };
+    }
+    return checkRoundAnswerWith(json, validateRound);
   };
 
 const isPending = ({ lastRound }: Session) => lastRound?.outcome === "pending";

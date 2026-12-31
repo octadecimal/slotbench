@@ -1282,3 +1282,15 @@ it("still retries with the same requestId when an answer cannot be read as a rep
     "roundReceived",
   ]);
 });
+
+it("compares requestId and bet before checking round rules so a reply for bet 101 when 100 was asked is ignored and retried", async () => {
+  const network = await started({ ...settled, bet: "101" }, settled);
+  await network.spin("100");
+  await network.advance(250);
+  expect(network.sent).toHaveLength(2);
+  expect(network.sent[1]).toEqual(network.sent[0]);
+  expect(network.log).toEqual(["wait", "present settled", "roundReceived"]);
+  expect(network.failures.map(String)).toEqual([
+    "Error: The answer from /api/spin is not valid, at bet.",
+  ]);
+});
