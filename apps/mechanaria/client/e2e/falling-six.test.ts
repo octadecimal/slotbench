@@ -502,6 +502,14 @@ test.describe("standalone falling-six", () => {
 
       await bigWinBtn.click();
       await expect(bigWinBtn).toBeDisabled();
+      // A Space that comes too soon skips nothing. Chromium leaves the keys on a button that
+      // was just turned off until a later frame, and the page keeps a button's Space for the
+      // button. Only a round that is on screen can be skipped. A round that plays out instead
+      // is still fading its win out when the button is back.
+      await expect(bigWinBtn).not.toBeFocused();
+      await page.waitForFunction(
+        () => window.__readStandaloneModel?.("lifecycle") === "presenting",
+      );
       // Skip straight to the end of the cascading big-win so the standalone test stays fast on CI.
       await page.keyboard.press("Space");
       await expect(bigWinBtn).toBeEnabled({ timeout: 30_000 });
