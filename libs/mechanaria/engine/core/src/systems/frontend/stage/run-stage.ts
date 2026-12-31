@@ -196,13 +196,18 @@ export function runStage(parts: StageParts): StageRun {
       x: -part.scene.x + pose.x,
       y: -part.scene.y + pose.y,
     };
-  const movePartToCenter = (part: RestingElement, target: Point) => {
+  const poseFor = (part: RestingElement, target: Point) => {
     const rest = part.poseForSceneCenter ? ZERO : sceneCenterOf(part, ZERO);
-    const pose = part.poseForSceneCenter?.(target) ?? {
-      x: target.x - rest.x,
-      y: target.y - rest.y,
-    };
-    part.move(pose.x, pose.y);
+    return (
+      part.poseForSceneCenter?.(target) ?? {
+        x: target.x - rest.x,
+        y: target.y - rest.y,
+      }
+    );
+  };
+  const movePartToCenter = (part: RestingElement, target: Point) => {
+    const { x, y } = poseFor(part, target);
+    part.move(x, y);
   };
   const targetPartOf = (sceneId: string, target: MoveToTarget) =>
     "element" in target
@@ -225,6 +230,31 @@ export function runStage(parts: StageParts): StageRun {
     "target" in origin
       ? targetSceneCenter(origin.sceneId, origin.target)
       : sceneCenterOf(part, origin);
+  const hermite = (
+    u: number,
+    dx: number,
+    dy: number,
+    v0: Point,
+    ms: number,
+    arc = 0,
+    vel = false,
+  ): Point => {
+    const e = u * u * (3 - 2 * u);
+    const a = arc * Math.hypot(dx, dy) * 4;
+    if (vel) {
+      const de = (6 * u * (1 - u)) / ms;
+      const dh = (1 - u) * (1 - 3 * u);
+      return {
+        x: dx * de + v0.x * dh,
+        y: dy * de + v0.y * dh - a * (1 - 2 * e) * de,
+      };
+    }
+    const h10 = u * (1 - u) * (1 - u);
+    return {
+      x: dx * e + v0.x * ms * h10,
+      y: dy * e + v0.y * ms * h10 - a * e * (1 - e),
+    };
+  };
   const stepWay = (
     part: RestingElement,
     way: MoveWay,
@@ -233,38 +263,23 @@ export function runStage(parts: StageParts): StageRun {
     prevOrigin?: Point,
   ) => {
     way.lastShare = share;
-    const e = share * share * (3 - 2 * share);
-    const h10 = share * (1 - share) * (1 - share);
     const s = (way.lastStart =
       prevOrigin ?? originSceneCenter(part, way.origin));
     const t = (way.lastEnd =
       prevTarget ?? targetSceneCenter(way.sceneId, way.target));
-    const dx = t.x - s.x;
-    const dy = t.y - s.y;
-    movePartToCenter(part, {
-      x: s.x + dx * e + way.v0.x * way.ms * h10,
-      y:
-        s.y +
-        dy * e +
-        way.v0.y * way.ms * h10 -
-        way.arc * Math.hypot(dx, dy) * 4 * e * (1 - e),
-    });
+    const d = hermite(share, t.x - s.x, t.y - s.y, way.v0, way.ms, way.arc);
+    movePartToCenter(part, { x: s.x + d.x, y: s.y + d.y });
   };
-  const wayVelocity = (way: MoveWay): Point => {
-    const u = way.lastShare;
-    const e = u * u * (3 - 2 * u);
-    const de = (6 * u * (1 - u)) / way.ms;
-    const dh = (1 - u) * (1 - 3 * u);
-    const dx = way.lastEnd.x - way.lastStart.x;
-    const dy = way.lastEnd.y - way.lastStart.y;
-    return {
-      x: dx * de + way.v0.x * dh,
-      y:
-        dy * de +
-        way.v0.y * dh -
-        way.arc * Math.hypot(dx, dy) * 4 * (1 - 2 * e) * de,
-    };
-  };
+  const wayVelocity = (way: MoveWay): Point =>
+    hermite(
+      way.lastShare,
+      way.lastEnd.x - way.lastStart.x,
+      way.lastEnd.y - way.lastStart.y,
+      way.v0,
+      way.ms,
+      way.arc,
+      true,
+    );
   const stopWayFrameIfIdle = () => {
     if (activeWays.size === 0 && wayFrameCancel) {
       wayFrameCancel();
@@ -272,17 +287,15 @@ export function runStage(parts: StageParts): StageRun {
     }
   };
   const syncMoveTos = (now?: number) => {
-    const prevEnd = new Map<RestingElement, Point>();
-    const prevStart = new Map<RestingElement, Point>();
+    const prev = new Map<MoveWay, { readonly t: Point; readonly s?: Point }>();
     if (now !== undefined) {
-      for (const [part, way] of activeWays) {
-        prevEnd.set(part, targetSceneCenter(way.sceneId, way.target));
-        if ("target" in way.origin) {
-          prevStart.set(
-            part,
-            targetSceneCenter(way.origin.sceneId, way.origin.target),
-          );
-        }
+      for (const way of activeWays.values()) {
+        prev.set(way, {
+          t: targetSceneCenter(way.sceneId, way.target),
+          ...("target" in way.origin && {
+            s: targetSceneCenter(way.origin.sceneId, way.origin.target),
+          }),
+        });
       }
     }
     const done = new Set<RestingElement>();
@@ -314,12 +327,13 @@ export function runStage(parts: StageParts): StageRun {
       if (way) {
         const share =
           now === undefined ? way.lastShare : shareOf(way.start, way.ms, now);
+        const snap = prev.get(way);
         stepWay(
           part,
           way,
           share,
-          targetCycle ? prevEnd.get(part) : undefined,
-          originCycle ? prevStart.get(part) : undefined,
+          targetCycle ? snap?.t : undefined,
+          originCycle ? snap?.s : undefined,
         );
         if (now !== undefined && share === 1) {
           arrivedMoveTo.set(part, { sceneId: way.sceneId, target: way.target });
@@ -336,17 +350,18 @@ export function runStage(parts: StageParts): StageRun {
       for (const part of [...arrivedMoveTo.keys()]) visit(part);
     }
     for (const part of [...activeWays.keys()]) visit(part);
-    stopWayFrameIfIdle();
   };
   const ensureWayFrame = () => {
     wayFrameCancel ??= (clock.afterEachFrame ?? clock.eachFrame)((now) => {
       syncMoveTos(now);
     });
   };
-  const syncAllMoveTos = () => syncMoveTos();
   const watchLayout = (part: RestingElement) => {
     if (!layoutUnsubscribes.has(part)) {
-      layoutUnsubscribes.set(part, part.onLayout(syncAllMoveTos));
+      layoutUnsubscribes.set(
+        part,
+        part.onLayout(() => syncMoveTos()),
+      );
     }
   };
   const readRef = (value: Json | undefined) =>
@@ -434,6 +449,37 @@ export function runStage(parts: StageParts): StageRun {
     return data;
   };
 
+  /** Calls `step` with 0 to 1 as time passes. A new motion ends the one before it. */
+  const animate = <K>(
+    map: Map<K, Motion>,
+    key: K,
+    ms: number,
+    step: (share: number) => void,
+    velocity?: () => Point,
+  ) => {
+    map.get(key)?.end();
+    if (!(ms > 0)) return step(1);
+    return new Promise<void>((resolve) => {
+      const start = clock.now();
+      const cancel = clock.eachFrame((now) => {
+        const share = shareOf(start, ms, now);
+        step(share);
+        if (share === 1) end();
+      });
+      const end = () => {
+        cancel();
+        if (map.get(key) === motion) map.delete(key);
+        resolve();
+      };
+      const motion: Motion = {
+        cancel,
+        end,
+        ...(velocity && { velocity }),
+      };
+      map.set(key, motion);
+    });
+  };
+
   const setLook = (
     scene: string,
     look: string | undefined,
@@ -443,54 +489,9 @@ export function runStage(parts: StageParts): StageRun {
     const { data, proceed } = beginLook(scene, look);
     if (!proceed) return data;
     parts.showLook?.(scene, look, 0);
-    return new Promise<Data>((resolve) => {
-      const start = clock.now();
-      const cancelFrame = clock.eachFrame((now) => {
-        const share = shareOf(start, ms, now);
-        parts.showLook?.(scene, look, share);
-        if (share === 1) end();
-      });
-      const cancel = () => {
-        cancelFrame();
-        lookMotions.delete(scene);
-      };
-      const end = () => {
-        cancel();
-        resolve(data);
-      };
-      lookMotions.set(scene, { cancel, end });
-    });
-  };
-
-  /** Calls `step` with 0 to 1 as time passes. A new motion ends the one before it. */
-  const animate = (
-    kind: keyof typeof motions,
-    part: StagePart,
-    ms: number,
-    step: (share: number) => void,
-    velocity?: () => Point,
-  ) => {
-    motions[kind].get(part)?.end();
-    if (!(ms > 0)) return step(1);
-    return new Promise<void>((resolve) => {
-      const start = clock.now();
-      const cancel = clock.eachFrame((now) => {
-        const share = Math.min(1, (now - start) / ms);
-        step(share);
-        if (share === 1) end();
-      });
-      const end = () => {
-        cancel();
-        if (motions[kind].get(part) === motion) motions[kind].delete(part);
-        resolve();
-      };
-      const motion: Motion = {
-        cancel,
-        end,
-        ...(velocity && { velocity }),
-      };
-      motions[kind].set(part, motion);
-    });
+    return animate(lookMotions, scene, ms, (share) =>
+      parts.showLook?.(scene, look, share),
+    )!.then(() => data);
   };
 
   const missingNoClips = (
@@ -611,54 +612,32 @@ export function runStage(parts: StageParts): StageRun {
           const toX = data["x"] as number;
           const toY = data["y"] as number;
           const ms = data["ms"] as number;
-          const prevWay = activeWays.get(part);
-          if (prevWay && ms > 0) {
-            const vScene = wayVelocity(prevWay);
-            const rest = part.poseForSceneCenter
-              ? sceneCenterOf(part, ZERO)
-              : ZERO;
-            const vp =
-              part.poseForSceneCenter?.({
-                x: rest.x + vScene.x,
-                y: rest.y + vScene.y,
-              }) ?? vScene;
-            let lastShare = 0;
-            await animate(
-              "move",
-              part,
-              ms,
-              (u) => {
-                lastShare = u;
-                const e = u * u * (3 - 2 * u);
-                const h10 = u * (1 - u) * (1 - u);
-                part.move(
-                  x + (toX - x) * e + vp.x * ms * h10,
-                  y + (toY - y) * e + vp.y * ms * h10,
-                );
-              },
-              () => {
-                const u = lastShare;
-                const de = (6 * u * (1 - u)) / ms;
-                const dh = (1 - u) * (1 - 3 * u);
-                const s = sceneCenterOf(part, { x, y });
-                const e = sceneCenterOf(part, { x: toX, y: toY });
-                return {
-                  x: (e.x - s.x) * de + vScene.x * dh,
-                  y: (e.y - s.y) * de + vScene.y * dh,
-                };
-              },
-            );
-            return element;
-          }
+          const prevWay = ms > 0 ? activeWays.get(part) : undefined;
+          const vScene = prevWay && wayVelocity(prevWay);
+          const rest = vScene ? sceneCenterOf(part, ZERO) : ZERO;
+          const vp =
+            vScene &&
+            poseFor(part, { x: rest.x + vScene.x, y: rest.y + vScene.y });
+          let lastShare = 0;
           await animate(
-            "move",
+            motions.move,
             part,
             ms,
-            (share) => part.move(x + (toX - x) * share, y + (toY - y) * share),
+            (u) => {
+              lastShare = u;
+              if (vp) {
+                const d = hermite(u, toX - x, toY - y, vp, ms);
+                part.move(x + d.x, y + d.y);
+              } else {
+                part.move(x + (toX - x) * u, y + (toY - y) * u);
+              }
+            },
             () => {
               const s = sceneCenterOf(part, { x, y });
               const e = sceneCenterOf(part, { x: toX, y: toY });
-              return { x: (e.x - s.x) / ms, y: (e.y - s.y) / ms };
+              return vScene
+                ? hermite(lastShare, e.x - s.x, e.y - s.y, vScene, ms, 0, true)
+                : { x: (e.x - s.x) / ms, y: (e.y - s.y) / ms };
             },
           );
           return element;
@@ -724,7 +703,7 @@ export function runStage(parts: StageParts): StageRun {
         async fade(data) {
           const [part, element] = change("fade", data);
           const { opacity } = part.pose;
-          await animate("fade", part, data["ms"] as number, (share) =>
+          await animate(motions.fade, part, data["ms"] as number, (share) =>
             part.fade(opacity + ((data["to"] as number) - opacity) * share),
           );
           return element;
@@ -792,8 +771,6 @@ export function runStage(parts: StageParts): StageRun {
       snap() {
         cancelAll(motions.move);
         cancelAll(motions.fade);
-        activeWays.clear();
-        stopWayFrameIfIdle();
         for (const [scene, { cancel }] of [...lookMotions]) {
           cancel();
           parts.showLook?.(scene, display.looks.get(scene));
@@ -850,8 +827,6 @@ export function runStage(parts: StageParts): StageRun {
     dispose() {
       cancelAll(motions.move);
       cancelAll(motions.fade);
-      activeWays.clear();
-      stopWayFrameIfIdle();
       arrivedMoveTo.clear();
       for (const unsub of layoutUnsubscribes.values()) unsub();
       layoutUnsubscribes.clear();
@@ -864,10 +839,7 @@ export function runStage(parts: StageParts): StageRun {
         remember() {
           const beforeLooks = new Map(display.looks);
           const beforeMoved = new Map(
-            [...changed.move].map((part) => [
-              part,
-              { x: part.pose.x, y: part.pose.y },
-            ]),
+            [...changed.move].map((part) => [part, part.pose]),
           );
           const beforeArrived = new Map(arrivedMoveTo);
           return () => {
@@ -876,8 +848,6 @@ export function runStage(parts: StageParts): StageRun {
             clips?.snap();
             replayedMove.clear();
             cancelAll(motions.move);
-            activeWays.clear();
-            stopWayFrameIfIdle();
             arrivedMoveTo.clear();
             for (const part of changed.move) {
               const prev = beforeMoved.get(part);
@@ -906,7 +876,6 @@ export function runStage(parts: StageParts): StageRun {
           } else if (trigger === "move") {
             const part = find(readRef(data["element"]));
             if (!replayedMove.has(part) && !arrivedMoveTo.has(part)) return;
-            changed.move.add(part);
             motions.move.get(part)?.end();
             arrivedMoveTo.delete(part);
             part.move(data["x"] as number, data["y"] as number);

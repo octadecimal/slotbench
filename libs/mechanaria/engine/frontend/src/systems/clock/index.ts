@@ -56,6 +56,7 @@ export function createClock(options?: ClockOptions): PageClock {
     for (const observer of [...movingObservers]) observer(moving, at);
   };
 
+  const hasListeners = () => listeners.size + lateListeners.size > 0;
   const cancelFrame = () => {
     if (asked !== undefined) cancelAnimationFrame(asked);
     if (afterAsked !== undefined) cancelAnimationFrame(afterAsked);
@@ -78,7 +79,7 @@ export function createClock(options?: ClockOptions): PageClock {
     ) {
       return;
     }
-    if (listeners.size === 0 && lateListeners.size === 0) {
+    if (!hasListeners()) {
       due = 0;
       return;
     }
@@ -103,7 +104,7 @@ export function createClock(options?: ClockOptions): PageClock {
     frameStartMs = now();
     frameTime = frameStartMs;
     frameRafTime = rafTime;
-    frameMoving = listeners.size > 0 || lateListeners.size > 0;
+    frameMoving = hasListeners();
     for (const run of [...listeners]) if (listeners.has(run)) run(frameTime);
     for (const run of [...lateListeners]) {
       if (lateListeners.has(run)) run(frameTime);
@@ -120,7 +121,7 @@ export function createClock(options?: ClockOptions): PageClock {
       };
       for (const observer of [...frameObservers]) observer(info);
     }
-    if (listeners.size === 0 && lateListeners.size === 0) setMoving(false);
+    if (!hasListeners()) setMoving(false);
     ask();
   };
   const finish = () => {
@@ -135,7 +136,7 @@ export function createClock(options?: ClockOptions): PageClock {
         cancelAnimationFrame(finishAsked);
         finishAsked = undefined;
       }
-      if (listeners.size === 0 && lateListeners.size === 0) setMoving(false);
+      if (!hasListeners()) setMoving(false);
       ask();
       return;
     }
@@ -165,7 +166,7 @@ export function createClock(options?: ClockOptions): PageClock {
     ask();
     return () => {
       set.delete(listener);
-      if (listeners.size === 0 && lateListeners.size === 0) {
+      if (!hasListeners()) {
         if (asked !== undefined) cancelFrame();
         if (!inFrame && afterAsked === undefined && finishAsked === undefined) {
           setMoving(false);
