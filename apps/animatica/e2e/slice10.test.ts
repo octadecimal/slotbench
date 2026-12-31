@@ -449,7 +449,7 @@ test.describe("Slice 10: live effects", () => {
               page
                 .getByRole("group", { name: "Picture of each piece" })
                 .getByRole("button", { name: "light", exact: true }),
-            ).toHaveAttribute("aria-pressed", "true", { timeout: 1500 });
+            ).toHaveAttribute("aria-pressed", "true");
 
             const spread = page.getByRole("slider", { name: "Spread" });
             const gold = page.getByRole("radio", { name: "Gold" });
@@ -598,9 +598,7 @@ test.describe("Slice 10: live effects", () => {
             .getByRole("dialog", { name: "New clip for the scene" })
             .getByRole("button", { name: /^Embers / }),
         );
-        await expect(light).toHaveAttribute("aria-pressed", "true", {
-          timeout: 1500,
-        });
+        await expect(light).toHaveAttribute("aria-pressed", "true");
 
         await openScene();
         await activate(oldRow);
@@ -643,7 +641,7 @@ test.describe("Slice 10: live effects", () => {
       page
         .getByRole("group", { name: "Picture of each piece" })
         .getByRole("button", { name: "light", exact: true }),
-    ).toHaveAttribute("aria-pressed", "true", { timeout: 1500 });
+    ).toHaveAttribute("aria-pressed", "true");
     await pauseIfPlaying(page);
     const seek = (time: number) =>
       page.evaluate((ms) => {

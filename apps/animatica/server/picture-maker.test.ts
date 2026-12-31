@@ -1,5 +1,6 @@
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
+import { createReadyEffect } from "@slotbench/animatica-document";
 import type { Frames, LiveEffect, MotionDocument } from "@slotbench/motion";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { z } from "zod";
@@ -462,6 +463,113 @@ describe("picture maker server state machine and fake host scenarios", () => {
       settled.run?.versions[1]?.seed,
     );
   });
+
+  it.each([
+    { kind: "embers", before: 10, after: 48 },
+    { kind: "burst", before: 34, after: 62.76923076923077 },
+    { kind: "sparkle", before: 24, after: 48 },
+    { kind: "coins", before: 48, after: 48 },
+  ] as const)(
+    "preserves $kind Size when keeping a new picture",
+    async ({ kind, before, after }) => {
+      const fake = await startFakePictureMaker();
+      onTestFinished(() => fake.close());
+      const { repository, gameFolder } = await makePocketLinesRepo();
+      const store = await openSceneFolder(repository, gameFolder);
+      const service = createPictureMakerService({
+        store,
+        origin: fake.origin,
+        ...FAST_MAKER_OPTIONS,
+      });
+      onTestFinished(() => {
+        service.dispose();
+      });
+
+      const effect = createReadyEffect(kind, kind, kind);
+      if (effect.recipe.kind !== "particles")
+        throw new Error("Expected particles");
+      if (kind === "embers") {
+        effect.recipe.sprite = { kind: "shape", shape: "circle" };
+        effect.recipe.size = [
+          [0, 6],
+          [0.2, 10],
+          [1, 2],
+        ];
+        effect.recipe.edge = "bottom";
+        effect.recipe.sway = [15, 2000];
+      }
+      expect(Math.max(...effect.recipe.size.map(([, size]) => size))).toBe(
+        before,
+      );
+
+      const opened = await store.open();
+      const motion = opened.motion ?? {
+        schemaVersion: 1 as const,
+        rigs: [],
+        clips: [],
+      };
+      const saved = await store.saveAnimations({
+        revision: opened.revision,
+        motion: { ...motion, clips: [...motion.clips, effect] },
+        pictures: opened.scene.animation?.pictures ?? [],
+        fitted: opened.scene.animation?.fitted ?? [],
+      });
+      if (!saved.ok) throw new Error(saved.message);
+      const started = await service.start({
+        kind: "turn",
+        clipName: "gold coin",
+        subject: "A gold coin",
+        style: "Flat shapes.",
+        forEffectId: effect.id,
+      });
+      if (!started.ok) throw new Error(started.message);
+      const runId = started.run.runId;
+      await waitForRunStatus(service, runId, "ready");
+      const kept = await service.keep({
+        runId,
+        index: 0,
+        revision: saved.revision,
+      });
+      if (!kept.ok) throw new Error(kept.message);
+
+      const reopened = await store.open();
+      const updated = reopened.motion?.clips.find(
+        (clip) => clip.id === effect.id,
+      );
+      if (updated?.kind !== "effect" || updated.recipe.kind !== "particles")
+        throw new Error("Expected the saved particle effect");
+      const frames = reopened.motion?.clips.find(
+        (clip) => clip.id === kept.clipId,
+      );
+      if (frames?.kind !== "frames")
+        throw new Error("Expected the saved frames clip");
+      expect(
+        Math.max(...updated.recipe.size.map(([, size]) => size)),
+      ).toBeCloseTo(after, 10);
+      expect(updated.recipe.size.map(([at]) => at)).toEqual(
+        effect.recipe.size.map(([at]) => at),
+      );
+      expect(updated).toEqual({
+        ...effect,
+        recipe: {
+          ...effect.recipe,
+          size: updated.recipe.size,
+          sprite: {
+            kind: "frames",
+            sheet: kept.sheetId,
+            count: frames.count,
+            columns: frames.columns,
+            fps: frames.fps,
+          },
+        },
+      });
+      expect(
+        reopened.motion?.clips.filter(
+          (clip) => clip.id !== effect.id && clip.id !== frames.id,
+        ),
+      ).toEqual(motion.clips);
+    },
+  );
 
   it("handles slow host, busy queue that drains automatically, second-tab busy refusal, stop, and resume without extra submissions", async () => {
     const fake = await startFakePictureMaker({

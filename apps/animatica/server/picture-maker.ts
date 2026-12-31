@@ -1,6 +1,7 @@
 import { randomInt, randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import {
+  changeEffectSprite,
   FRAMES_DEFAULTS,
   freeFramesClipId,
   freeFramesClipName,
@@ -21,7 +22,7 @@ import {
   type ImageHostPicture,
   type ImageSize,
 } from "@slotbench/image-host";
-import type { Frames, LiveEffect, MotionDocument } from "@slotbench/motion";
+import type { Frames, MotionDocument } from "@slotbench/motion";
 import {
   buildMakeFramesBurstJob,
   buildMakeFramesTurnJob,
@@ -1338,20 +1339,13 @@ export function createPictureMakerService(
             c.kind === "effect" &&
             c.recipe.kind === "particles"
           ) {
-            const updated: LiveEffect = {
-              ...c,
-              recipe: {
-                ...c.recipe,
-                sprite: {
-                  kind: "frames",
-                  sheet: sheetId,
-                  count: cand.count,
-                  columns: cand.columns,
-                  fps: cand.fps,
-                },
-              },
-            };
-            return updated;
+            return changeEffectSprite(c, {
+              kind: "frames",
+              sheet: sheetId,
+              count: cand.count,
+              columns: cand.columns,
+              fps: cand.fps,
+            });
           }
           return c;
         });
