@@ -130,6 +130,27 @@ export function motionGzipBytes(motion: MotionDocument | undefined): number {
   return gzip(JSON.stringify(motion), { level: 9 }).byteLength;
 }
 
+/** How many motion documents keep their size, so that Undo and Redo find theirs. */
+const REMEMBERED = 16;
+const rememberedBytes = new Map<string, number>();
+
+/**
+ * `motionGzipBytes`, compressed once for each content. A save publishes the same
+ * document again, and Undo returns to one that was measured before.
+ */
+function rememberedGzipBytes(motion: MotionDocument | undefined): number {
+  if (!motion) return 0;
+  const json = JSON.stringify(motion);
+  const bytes = rememberedBytes.get(json) ?? motionGzipBytes(motion);
+  rememberedBytes.delete(json);
+  rememberedBytes.set(json, bytes);
+  const oldest = rememberedBytes.keys().next();
+  if (rememberedBytes.size > REMEMBERED && !oldest.done) {
+    rememberedBytes.delete(oldest.value);
+  }
+  return bytes;
+}
+
 function uniqueDeliveryBytes(
   pictureIds: Iterable<string>,
   pictureFiles: Readonly<Record<string, PictureFile>>,
@@ -276,7 +297,7 @@ export function computeSizeTotals(
   const animationPictureBytes: number | "not-known" =
     animPics.missing.length > 0 ? "not-known" : animPics.bytes;
 
-  const motionBytes = motionGzipBytes(motion);
+  const motionBytes = rememberedGzipBytes(motion);
   const animationBytes: number | "not-known" =
     options?.motionError !== undefined || animationPictureBytes === "not-known"
       ? "not-known"
