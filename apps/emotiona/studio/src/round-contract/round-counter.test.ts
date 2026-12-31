@@ -6,11 +6,13 @@ import {
   applyRoundCounterConfig,
   disableRoundCounter,
   enableRoundCounter,
+  roundCounterEligibilityIssues,
 } from "../editor/grid-effects-editor";
 import {
   decodeLinesDraft,
   linesAuthoringJson,
   symbolRemovalBlocker,
+  type LinesDraft,
 } from "../model/lines-draft";
 import { orchardLines } from "../model/lines-starter";
 import { exportDefinition, previewDefinition } from "../library/imports";
@@ -352,11 +354,36 @@ describe("Studio round-contract paid-round counter parity", () => {
     ).toThrow(/arithmetic mismatch/i);
   });
 
-  it("authors, protects symbol references, exports, and re-imports round-counter drafts cleanly", () => {
-    const enabled = enableRoundCounter(orchardLines);
+  it("blocks incompatible drafts non-destructively, preserves optional crossing-prize opt-out across marker edits, and round-trips cleanly", () => {
+    // 1. Default orchardLines has 18^5 > 1,000,000 combinations and all symbols on strips:
+    //    must block with actionable guidance and NEVER silently truncate strips!
+    const orchardIssues = roundCounterEligibilityIssues(orchardLines);
+    expect(orchardIssues.length).toBeGreaterThan(0);
+    expect(() => enableRoundCounter(orchardLines)).toThrow();
+
+    // 2. Compatible small cyclic-strip draft with off-strip wild (seven) and no wild own line awards:
+    const compatibleBase: LinesDraft = {
+      ...orchardLines,
+      strips: [
+        ["cherry", "lemon", "bell", "star"],
+        ["cherry", "lemon", "bell", "star"],
+        ["cherry", "lemon", "bell"],
+        ["lemon", "bell"],
+        ["lemon", "bell"],
+      ],
+      awards: orchardLines.awards.filter((a) => a.symbolId !== "seven"),
+    };
+    const originalBaseCanonical = resolveLinesMath(
+      linesAuthoringJson(compatibleBase),
+    ).canonicalMath;
+    expect(roundCounterEligibilityIssues(compatibleBase)).toEqual([]);
+
+    const enabled = enableRoundCounter(compatibleBase);
     const rc = enabled.gridEffects?.roundCounter;
     expect(rc).toBeDefined();
     expect(rc?.threshold).toBe(7);
+    // Strips must be preserved verbatim (zero truncation!).
+    expect(enabled.strips).toEqual(compatibleBase.strips);
 
     // Authoring JSON resolves cleanly without JSON editing.
     const json = linesAuthoringJson(enabled);
@@ -377,19 +404,134 @@ describe("Studio round-contract paid-round counter parity", () => {
     const decoded = decodeLinesDraft(reimported);
     expect(decoded.gridEffects?.roundCounter).toEqual(rc);
 
-    // Optional crossing prize can be toggled off while keeping counter valid.
+    // Optional crossing prize can be toggled off AND stays off when changing marker symbol!
     const noCrossing = applyRoundCounterConfig(
       enabled,
       rc!.markerSymbolId,
       rc!.wildSymbolId,
       { crossingPrizeMicros: null },
     );
+    expect(
+      noCrossing.winRules?.rules.some((r) => r.id === "crossing-prize"),
+    ).toBe(false);
+    const changedMarker = applyRoundCounterConfig(
+      noCrossing,
+      "lemon",
+      rc!.wildSymbolId,
+    );
+    expect(changedMarker.gridEffects?.roundCounter?.markerSymbolId).toBe(
+      "lemon",
+    );
+    expect(
+      changedMarker.winRules?.rules.some((r) => r.id === "crossing-prize"),
+    ).toBe(false);
     expect(() =>
-      resolveLinesMath(linesAuthoringJson(noCrossing)),
+      resolveLinesMath(linesAuthoringJson(changedMarker)),
     ).not.toThrow();
 
-    // Disabling restores ordinary gridEffects cleanly.
+    // Safe disable removes both roundCounter and optional crossing-prize rule without altering strips!
     const disabled = disableRoundCounter(enabled);
     expect(disabled.gridEffects?.roundCounter).toBeUndefined();
+    expect(
+      disabled.winRules?.rules.some((r) => r.id === "crossing-prize"),
+    ).toBe(false);
+    expect(disabled.strips).toEqual(compatibleBase.strips);
+
+    // Preserves legacy canonical math when roundCounter is absent!
+    expect(
+      resolveLinesMath(linesAuthoringJson(compatibleBase)).canonicalMath,
+    ).toBe(originalBaseCanonical);
+  });
+
+  it("rejects secondary wild on strips and suppressed or multiplied crossing prizes identically to Rust", () => {
+    const baseDraft = {
+      version: 1,
+      evaluatorVersion: 8,
+      streamVersion: 1,
+      id: "rc-parity-checks",
+      modeId: "base",
+      dimensions: { reels: 5, rows: 3 },
+      winRules: {
+        between: "sum",
+        stack: "highest",
+        wilds: [
+          { symbolId: "W", excludes: [], ownPay: true },
+          { symbolId: "A", excludes: [], ownPay: true },
+        ],
+        multipliers: [],
+        rules: [
+          {
+            id: "lines",
+            kind: "line",
+            direction: "left-to-right",
+            minimum: 3,
+            priority: 10,
+            exclusive: false,
+            overlap: true,
+            within: "highest-per-path",
+            symbols: [],
+            awards: [],
+          },
+          {
+            id: "crossing-prize",
+            kind: "scatter",
+            direction: "left-to-right",
+            minimum: 1,
+            priority: 5,
+            exclusive: false,
+            overlap: true,
+            within: "highest",
+            symbols: ["W"],
+            awards: [{ count: 1, amount: "2000000" }],
+          },
+        ],
+      },
+      gridEffects: {
+        repeat: "none",
+        limit: 0,
+        actions: [],
+        roundCounter: {
+          markerSymbolId: "M",
+          wildSymbolId: "W",
+          threshold: 7,
+        },
+      },
+      modes: [
+        {
+          id: "base",
+          symbols: ["A", "B", "M", "W"],
+          strips: [["M", "B"], ["M", "B"], ["A", "B"], ["B"], ["B"]],
+          lines: [{ id: "mid", rows: [1, 1, 1, 1, 1] }],
+          awards: [
+            { symbolId: "A", count: 3, amount: ["10"], quantize: "exact" },
+          ],
+        },
+      ],
+      features: [],
+    };
+    // Secondary wild A appears on strip 2 -> must reject!
+    expect(() => resolveLinesMath(JSON.stringify(baseDraft))).toThrow(
+      /all wild symbols to stay off/i,
+    );
+
+    // Exclusive line rule suppressing crossing prize -> must reject!
+    const exclusiveDraft = structuredClone(baseDraft);
+    exclusiveDraft.winRules.wilds = [
+      { symbolId: "W", excludes: [], ownPay: true },
+    ];
+    exclusiveDraft.winRules.rules[0]!.exclusive = true;
+    expect(() => resolveLinesMath(JSON.stringify(exclusiveDraft))).toThrow(
+      /exclusive/i,
+    );
+
+    // Wild multiplier scaling crossing prize -> must reject!
+    const multDraft = structuredClone(baseDraft);
+    multDraft.winRules.wilds = [{ symbolId: "W", excludes: [], ownPay: true }];
+    multDraft.winRules.multipliers = [
+      { symbolId: "W", factor: 2, scope: "match" } as never,
+    ];
+    expect(() => resolveLinesMath(JSON.stringify(multDraft))).toThrow(
+      /multipliers/i,
+    );
   });
 });

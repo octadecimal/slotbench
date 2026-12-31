@@ -881,25 +881,60 @@ async fn analysis_feasibility_exact_payouts_and_v10_package_endpoints() {
     assert_eq!(evidence[1]["method"], "impossible");
     assert_eq!(evidence[1]["payout"], "5000000");
 
-    // 4. v10 package export produces verifiable archive bytes.
+    // 4. v10 package export produces verifiable archive bytes when mandatory Targets,
+    //    approved mathHash, RTP/hit tolerances, and cap all match.
+    let mbbb_snapshot = resolve_lines(&mbbb.to_string()).unwrap();
+    let mbbb_plan = json!({
+        "cap": "2000000",
+        "hitRate": { "numerator": "234375", "denominator": "1153984" },
+        "rtp": { "numerator": "234375", "denominator": "576992" },
+        "exacts": [
+            { "payout": "0", "probability": { "numerator": "919609", "denominator": "1153984" } }
+        ],
+        "ranges": [
+            {
+                "lower": "1",
+                "upper": "2000000",
+                "probability": { "numerator": "234375", "denominator": "1153984" },
+                "mean": { "numerator": "2", "denominator": "1" }
+            }
+        ]
+    });
+    let mbbb_rtp = json!({ "numerator": "234375", "denominator": "576992" });
+    let mbbb_hit = json!({ "numerator": "234375", "denominator": "1153984" });
     let (status, tar_bytes) = post_bytes(
         site.router(),
         PACKAGE_PATH,
         &cookie,
         json!({
-            "draft": draft,
-            "cap": "12000000",
+            "draft": mbbb,
+            "cap": "2000000",
             "minDistinctSeedsPerGroup": 2,
-            "maxSearchPerState": 5000
+            "maxSearchPerState": 5000,
+            "plan": mbbb_plan,
+            "expectedMathHash": mbbb_snapshot.math_hash(),
+            "approvedRtp": mbbb_rtp,
+            "approvedHitRate": mbbb_hit,
+            "rtpTolerancePpm": 0,
+            "hitTolerancePpm": 0
         }),
     )
     .await;
-    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "unexpected package error: {}",
+        String::from_utf8_lossy(&tar_bytes)
+    );
     let verified = read_round_counter_package(tar_bytes.as_slice(), None).unwrap();
     assert_eq!(verified.state_table.states.len(), 7);
     assert!(verified.pool.len() >= 14);
 
-    // 5. v10 package export blocks when cap < maxCombinedAward or unbounded/impossible settings!
+    // 5. v10 package export blocks when cap < maxCombinedAward (2x cap on 12x fixture),
+    //    unbounded/impossible settings, missing plan, or infeasible/reweighting Targets!
+    let draft_snapshot = resolve_lines(&draft.to_string()).unwrap();
+    let draft_rtp = analysis["stationaryRtp"].clone();
+    let draft_hit = analysis["stationaryHitRate"].clone();
     let (status, blocked_cap) = post_json(
         site.router(),
         PACKAGE_PATH,
@@ -908,22 +943,86 @@ async fn analysis_feasibility_exact_payouts_and_v10_package_endpoints() {
             "draft": draft,
             "cap": "2000000",
             "minDistinctSeedsPerGroup": 2,
-            "maxSearchPerState": 5000
+            "maxSearchPerState": 5000,
+            "plan": mbbb_plan,
+            "expectedMathHash": draft_snapshot.math_hash(),
+            "approvedRtp": draft_rtp,
+            "approvedHitRate": draft_hit
         }),
     )
     .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{blocked_cap}");
     assert_eq!(blocked_cap["error"]["code"], "round_counter_export_blocked");
 
+    let (status, blocked_missing_plan) = post_json(
+        site.router(),
+        PACKAGE_PATH,
+        &cookie,
+        json!({
+            "draft": mbbb,
+            "cap": "2000000",
+            "minDistinctSeedsPerGroup": 2,
+            "maxSearchPerState": 5000,
+            "expectedMathHash": mbbb_snapshot.math_hash(),
+            "approvedRtp": mbbb_rtp,
+            "approvedHitRate": mbbb_hit
+        }),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{blocked_missing_plan}"
+    );
+
+    let (status, blocked_reweight_plan) = post_json(
+        site.router(),
+        PACKAGE_PATH,
+        &cookie,
+        json!({
+            "draft": mbbb,
+            "cap": "2000000",
+            "minDistinctSeedsPerGroup": 2,
+            "maxSearchPerState": 5000,
+            "plan": {
+                "cap": "2000000",
+                "hitRate": null,
+                "rtp": null,
+                "exacts": [
+                    { "payout": "0", "probability": { "numerator": "1", "denominator": "2" } },
+                    { "payout": "2000000", "probability": { "numerator": "1", "denominator": "2" } }
+                ],
+                "ranges": []
+            },
+            "expectedMathHash": mbbb_snapshot.math_hash(),
+            "approvedRtp": mbbb_rtp,
+            "approvedHitRate": mbbb_hit
+        }),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{blocked_reweight_plan}"
+    );
+    assert_eq!(
+        blocked_reweight_plan["error"]["code"],
+        "round_counter_export_blocked"
+    );
+
     let (status, blocked_huge) = post_json(
         site.router(),
         PACKAGE_PATH,
         &cookie,
         json!({
-            "draft": draft,
-            "cap": "12000000",
+            "draft": mbbb,
+            "cap": "2000000",
             "minDistinctSeedsPerGroup": 1_000_000,
-            "maxSearchPerState": 5000
+            "maxSearchPerState": 5000,
+            "plan": mbbb_plan,
+            "expectedMathHash": mbbb_snapshot.math_hash(),
+            "approvedRtp": mbbb_rtp,
+            "approvedHitRate": mbbb_hit
         }),
     )
     .await;
@@ -932,4 +1031,204 @@ async fn analysis_feasibility_exact_payouts_and_v10_package_endpoints() {
         blocked_huge["error"]["code"],
         "round_counter_export_blocked"
     );
+
+    // 6. v10 package export enforces approved mathHash and RTP tolerance.
+    let (status, bad_hash) = post_json(
+        site.router(),
+        PACKAGE_PATH,
+        &cookie,
+        json!({
+            "draft": mbbb,
+            "cap": "2000000",
+            "minDistinctSeedsPerGroup": 2,
+            "maxSearchPerState": 5000,
+            "plan": mbbb_plan,
+            "expectedMathHash": "0".repeat(64),
+            "approvedRtp": mbbb_rtp,
+            "approvedHitRate": mbbb_hit
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{bad_hash}");
+    assert_eq!(bad_hash["error"]["code"], "stale_revision_state");
+
+    let (status, bad_tol) = post_json(
+        site.router(),
+        PACKAGE_PATH,
+        &cookie,
+        json!({
+            "draft": mbbb,
+            "cap": "2000000",
+            "minDistinctSeedsPerGroup": 2,
+            "maxSearchPerState": 5000,
+            "plan": mbbb_plan,
+            "expectedMathHash": mbbb_snapshot.math_hash(),
+            "approvedRtp": { "numerator": "99", "denominator": "100" },
+            "approvedHitRate": mbbb_hit,
+            "rtpTolerancePpm": 100
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{bad_tol}");
+    assert_eq!(bad_tol["error"]["code"], "round_counter_export_blocked");
+
+    // 7. counter-spin rejects explicit maximumReturnPolicy that disagrees with draft.
+    let (status, bad_policy) = post_json(
+        site.router(),
+        COUNTER_SPIN_PATH,
+        &cookie,
+        json!({
+            "roundId": "bad-policy-1",
+            "draft": mbbb,
+            "revisionKey": format!("pol:{}", mbbb_snapshot.math_hash()),
+            "stakeMicros": "1000000",
+            "expectedEntryCounter": 0,
+            "sessionSeed": vec![1_u8; 32],
+            "spinIndex": 0,
+            "rules": { "stepLimit": 16, "cap": "2000000" },
+            "policy": { "version": 1, "kind": "capped-continuation" }
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{bad_policy}");
+    assert_eq!(bad_policy["error"]["code"], "stale_revision_state");
+}
+
+#[tokio::test]
+async fn optimizer_job_reports_exact_stationary_metrics_for_27_and_over_4096_stops() {
+    let site = site();
+    let cookie = sign_in(site.router(), common::MEMBER, PASSWORD).await;
+    let (stop, shutdown) = tokio::sync::oneshot::channel();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let server = tokio::spawn(emotiona_api::serve(
+        listener,
+        site.config(),
+        async move {
+            let _ = shutdown.await;
+        },
+        std::time::Duration::from_secs(2),
+    ));
+
+    let cases: [(&str, &str, Vec<Vec<&str>>, u64); 2] = [
+        (
+            "20000000000000000000000000000027",
+            "rc-opt-27",
+            vec![
+                vec!["M", "A", "B"],
+                vec!["M", "A", "B"],
+                vec!["M", "A", "B"],
+                vec!["B"],
+                vec!["B"],
+            ],
+            27,
+        ),
+        (
+            "20000000000000000000000000006561",
+            "rc-opt-6561",
+            vec![
+                vec!["M", "A", "B", "A", "B", "A", "B", "A", "B"],
+                vec!["M", "A", "B", "A", "B", "A", "B", "A", "B"],
+                vec!["M", "A", "B", "A", "B", "A", "B", "A", "B"],
+                vec!["M", "A", "B", "A", "B", "A", "B", "A", "B"],
+                vec!["B"],
+            ],
+            6_561,
+        ),
+    ];
+
+    for (job_id, name, strips, expected_stops) in cases {
+        let mut draft = counter_draft();
+        draft["id"] = json!(name);
+        draft["modes"][0]["strips"] = json!(strips);
+        let (status, created) = post_json(
+            site.router(),
+            "/api/generation/jobs",
+            &cookie,
+            json!({
+                "version": 1,
+                "id": job_id,
+                "owner": common::MEMBER,
+                "ephemeral": true,
+                "driver": "lines-optimizer-v2",
+                "draft": draft,
+                "settings": {
+                    "config": {
+                        "preset": "custom",
+                        "generations": 1,
+                        "populationSize": 4,
+                        "trainingRounds": 32,
+                        "holdoutRounds": 256,
+                        "holdoutTopK": 2
+                    },
+                    "maxSeconds": 30,
+                    "sampleSeed": vec![7_u8; 32],
+                    "cap": "20000000",
+                    "targetRtp": "960000",
+                    "priority": { "rtp": 100, "hit": 0, "edits": 0, "diversity": 0 },
+                    "awards": [
+                        { "symbolId": "A", "count": 3, "min": "5000000", "max": "15000000", "increment": "1000000" }
+                    ]
+                }
+            }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{name}: {created}");
+
+        // Poll progress until result is ready.
+        let mut final_progress = Value::Null;
+        for _ in 0..150 {
+            let response = signed_in(site.router(), &cookie)
+                .oneshot(
+                    same_origin("GET", &format!("/api/generation/jobs/{job_id}/progress"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let bytes = to_bytes(response.into_body(), 1 << 23).await.unwrap();
+            final_progress = serde_json::from_slice(&bytes).unwrap();
+            if final_progress["state"] == "succeeded" || final_progress["state"] == "failed" {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert_eq!(
+            final_progress["state"], "succeeded",
+            "{name}: {final_progress}"
+        );
+        assert_eq!(final_progress["method"], "exact", "{name}");
+        assert_eq!(final_progress["trainingRounds"], expected_stops, "{name}");
+        assert_eq!(
+            final_progress["baselineTrainingMetrics"]["rounds"], expected_stops,
+            "{name}"
+        );
+        assert!(
+            final_progress["baselineTrainingMetrics"]["exactRtp"]["numerator"].is_string(),
+            "{name}: {final_progress}"
+        );
+
+        let response = signed_in(site.router(), &cookie)
+            .oneshot(
+                same_origin("GET", &format!("/api/generation/jobs/{job_id}/result"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = to_bytes(response.into_body(), 1 << 23).await.unwrap();
+        let result: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(result["method"], "exact", "{name}");
+        assert_eq!(result["trainingRounds"], expected_stops, "{name}");
+        assert_eq!(
+            result["baselineMetrics"]["rounds"], expected_stops,
+            "{name}"
+        );
+        assert!(result["baselineMetrics"]["exactRtp"]["numerator"].is_string());
+        assert!(result["baselineMetrics"]["exactHitRate"]["numerator"].is_string());
+    }
+
+    let _ = stop.send(());
+    assert!(server.await.unwrap().unwrap());
 }

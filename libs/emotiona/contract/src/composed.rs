@@ -278,7 +278,8 @@ pub struct Resolved {
     pub features: Vec<FeatureConfig>,
     pub wager_mode: Option<WagerMode>,
     pub(crate) fast: OnceLock<fast::FastComposed>,
-    pub(crate) round_counter_analysis: OnceLock<crate::round_counter::RoundCounterAnalysis>,
+    pub(crate) round_counter_analysis:
+        OnceLock<Result<crate::round_counter::RoundCounterAnalysis, &'static str>>,
 }
 
 impl Resolved {
@@ -297,14 +298,21 @@ impl Resolved {
         self.round_counter().is_some()
     }
 
-    pub fn round_counter_analysis(&self) -> Option<&crate::round_counter::RoundCounterAnalysis> {
+    pub fn try_round_counter_analysis(
+        &self,
+    ) -> Result<Option<&crate::round_counter::RoundCounterAnalysis>, &'static str> {
         if !self.has_round_counter() {
-            return None;
+            return Ok(None);
         }
-        Some(self.round_counter_analysis.get_or_init(|| {
-            crate::round_counter::enumerate_resolved(self)
-                .expect("validated round counter snapshot always enumerates")
-        }))
+        self.round_counter_analysis
+            .get_or_init(|| crate::round_counter::enumerate_resolved(self))
+            .as_ref()
+            .map(Some)
+            .map_err(|err| *err)
+    }
+
+    pub fn round_counter_analysis(&self) -> Option<&crate::round_counter::RoundCounterAnalysis> {
+        self.try_round_counter_analysis().ok().flatten()
     }
 
     pub fn wager(&self) -> Amount {
@@ -429,6 +437,36 @@ pub(crate) fn validate_round_counter(
             .all(|award| award.symbol_id != rc.wild_symbol_id),
         "roundCounter excludes wild own line awards",
     )?;
+    // If an optional crossing-prize scatter rule targets the wild symbol, ensure it cannot
+    // be suppressed by exclusive/priority rules or altered by multipliers.
+    let has_crossing_scatter = base.win_rules.rules().iter().any(|rule| {
+        rule.kind == crate::win_rules::Kind::Scatter
+            && rule.symbols.iter().any(|sym| sym == &rc.wild_symbol_id)
+    });
+    if has_crossing_scatter {
+        require(
+            base.win_rules.between() == crate::win_rules::Between::Sum,
+            "roundCounter crossing prize requires Win Rules between = sum",
+        )?;
+        require(
+            base.win_rules.rules().iter().all(|rule| !rule.exclusive),
+            "roundCounter crossing prize cannot be paired with exclusive rules",
+        )?;
+        require(
+            base.win_rules.rules().iter().all(|rule| {
+                rule.kind != crate::win_rules::Kind::Scatter
+                    || !rule.symbols.iter().any(|sym| sym == &rc.wild_symbol_id)
+                    || rule.overlap
+            }),
+            "roundCounter crossing prize scatter rule must allow overlap",
+        )?;
+        require(
+            base.win_rules.multipliers().iter().all(|m| {
+                m.symbol_id != rc.wild_symbol_id && m.scope != crate::win_rules::Scope::Grid
+            }),
+            "roundCounter crossing prize cannot be scaled by wild or grid multipliers",
+        )?;
+    }
 
     let mut combinations = 1_u128;
     for strip in strips {

@@ -1,10 +1,16 @@
+import { verifyArchive } from "@emotiona/consumer";
 import { Button } from "@slotbench/ui/button";
 import { panelClassName } from "@slotbench/ui/panel";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { sendStudioRequest } from "../auth/service-transport";
+import { resolveActiveTargets } from "../model/active-targets";
+import { buildAllocationLedger } from "../model/lines-allocation";
 import { linesAuthoringJson, type LinesDraft } from "../model/lines-draft";
+import { resolveLines } from "../round-contract/resolution";
 import {
+  blockerText,
   decodeRoundCounterAnalysis,
+  feasibilityPlan,
   type RoundCounterAnalysisReport,
 } from "./feasibility-client";
 
@@ -34,11 +40,69 @@ async function fetchRoundCounterAnalysis(
   return decodeRoundCounterAnalysis(await response.json());
 }
 
+async function fetchTargetsBlockers(
+  draftJson: string,
+  plan: ReturnType<typeof feasibilityPlan>,
+  signal: AbortSignal,
+): Promise<readonly string[]> {
+  const response = await sendStudioRequest(
+    "/api/studio/lines-feasibility",
+    JSON.stringify({
+      draft: JSON.parse(draftJson) as unknown,
+      plan,
+    }),
+    signal,
+  );
+  if (!response.ok) {
+    const data: unknown = await response.json().catch(() => null);
+    const msg =
+      data &&
+      typeof data === "object" &&
+      "error" in data &&
+      data.error &&
+      typeof data.error === "object" &&
+      "message" in data.error &&
+      typeof data.error.message === "string"
+        ? data.error.message
+        : "Could not verify Targets feasibility before export.";
+    return [msg];
+  }
+  const data: unknown = await response.json();
+  if (
+    !data ||
+    typeof data !== "object" ||
+    !("assessment" in data) ||
+    !data.assessment ||
+    typeof data.assessment !== "object" ||
+    !("blockers" in data.assessment) ||
+    !Array.isArray(data.assessment.blockers)
+  ) {
+    return ["Targets feasibility response was invalid."];
+  }
+  return data.assessment.blockers.map((b) => {
+    try {
+      return blockerText(b);
+    } catch {
+      return "Targets feasibility check has an unresolved blocker.";
+    }
+  });
+}
+
 async function downloadRoundCounterPackage(
   params: {
     readonly draftJson: string;
     readonly capMicros: bigint;
     readonly minDistinctSeedsPerGroup: number;
+    readonly plan: ReturnType<typeof feasibilityPlan>;
+    readonly expectedMathHash: string;
+    readonly approvedRtp: {
+      readonly numerator: bigint;
+      readonly denominator: bigint;
+    };
+    readonly approvedHitRate: {
+      readonly numerator: bigint;
+      readonly denominator: bigint;
+    };
     readonly maxSearchPerState?: number;
   },
   signal: AbortSignal,
@@ -52,6 +116,18 @@ async function downloadRoundCounterPackage(
       draft: JSON.parse(params.draftJson) as unknown,
       cap: params.capMicros.toString(),
       minDistinctSeedsPerGroup: params.minDistinctSeedsPerGroup,
+      plan: params.plan,
+      expectedMathHash: params.expectedMathHash,
+      approvedRtp: {
+        numerator: params.approvedRtp.numerator.toString(),
+        denominator: params.approvedRtp.denominator.toString(),
+      },
+      approvedHitRate: {
+        numerator: params.approvedHitRate.numerator.toString(),
+        denominator: params.approvedHitRate.denominator.toString(),
+      },
+      rtpTolerancePpm: 0,
+      hitTolerancePpm: 0,
       ...(params.maxSearchPerState !== undefined && {
         maxSearchPerState: params.maxSearchPerState,
       }),
@@ -111,6 +187,10 @@ export function RoundCounterAnalysisPanel({
   readonly showPackageDownload?: boolean;
 }) {
   const [report, setReport] = useState<RoundCounterAnalysisReport | null>(null);
+  const [resolvedHash, setResolvedHash] = useState<string | null>(null);
+  const [targetsBlockers, setTargetsBlockers] = useState<
+    readonly string[] | null
+  >(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -127,21 +207,75 @@ export function RoundCounterAnalysisPanel({
     }
   })();
 
+  const targetsPlanState = useMemo(() => {
+    if (!showPackageDownload || !draft.gridEffects?.roundCounter) {
+      return { plan: null, error: null as string | null };
+    }
+    try {
+      const resolvedTargets = resolveActiveTargets(draft);
+      const ledger = buildAllocationLedger(
+        resolvedTargets.mix,
+        resolvedTargets.wager,
+      );
+      if (ledger.unresolved.numerator > 0n) {
+        return {
+          plan: null,
+          error:
+            "Export blocked: Targets allocation is incomplete. Assign 100% probability in Targets matching the exact stationary distribution.",
+        };
+      }
+      return { plan: feasibilityPlan(ledger), error: null as string | null };
+    } catch (err: unknown) {
+      return {
+        plan: null,
+        error:
+          err instanceof Error
+            ? `Export blocked: ${err.message}`
+            : "Export blocked: Targets allocation is invalid.",
+      };
+    }
+  }, [draft, showPackageDownload]);
+
+  const targetsPlanKey = useMemo(
+    () =>
+      targetsPlanState.plan ? JSON.stringify(targetsPlanState.plan) : null,
+    [targetsPlanState.plan],
+  );
+
   useEffect(() => {
     if (!authoringJson || !draft.gridEffects?.roundCounter) {
       setReport(null);
+      setResolvedHash(null);
+      setTargetsBlockers(null);
       return;
     }
     const controller = new AbortController();
     setLoading(true);
     setError(null);
-    fetchRoundCounterAnalysis(authoringJson, controller.signal)
-      .then((res) => {
-        if (!controller.signal.aborted) setReport(res);
+    setTargetsBlockers(null);
+    const planForCheck =
+      showPackageDownload && targetsPlanState.plan
+        ? targetsPlanState.plan
+        : null;
+    Promise.all([
+      fetchRoundCounterAnalysis(authoringJson, controller.signal),
+      resolveLines(authoringJson),
+      planForCheck
+        ? fetchTargetsBlockers(authoringJson, planForCheck, controller.signal)
+        : Promise.resolve(null),
+    ])
+      .then(([res, resolved, blockers]) => {
+        if (!controller.signal.aborted) {
+          setReport(res);
+          setResolvedHash(resolved.mathHash);
+          setTargetsBlockers(blockers);
+        }
       })
       .catch((err: unknown) => {
         if (!controller.signal.aborted) {
           setReport(null);
+          setResolvedHash(null);
+          setTargetsBlockers(null);
           setError(
             err instanceof Error
               ? err.message
@@ -153,21 +287,57 @@ export function RoundCounterAnalysisPanel({
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [authoringJson, draft.gridEffects?.roundCounter]);
+  }, [
+    authoringJson,
+    draft.gridEffects?.roundCounter,
+    showPackageDownload,
+    targetsPlanKey,
+    targetsPlanState.plan,
+  ]);
 
   if (!draft.gridEffects?.roundCounter) return null;
 
-  const minCapUnits = report
-    ? Math.max(1, Math.ceil(Number(report.maxCombinedAward) / 1_000_000))
-    : 12;
-  const effectiveCapMicros =
-    draft.targets.cap >= (report?.maxCombinedAward ?? 0n) &&
-    draft.targets.cap % 1_000_000n === 0n
-      ? draft.targets.cap
-      : BigInt(minCapUnits) * 1_000_000n;
+  const configuredCap = draft.targets.cap;
+  const capIsWholeWager =
+    configuredCap > 0n && configuredCap % 1_000_000n === 0n;
+  const capCoversMax =
+    report !== null && configuredCap >= report.maxCombinedAward;
+  const capBlocker =
+    report === null
+      ? null
+      : !capIsWholeWager
+        ? `Export blocked: Targets cap (${(Number(configuredCap) / 1_000_000).toFixed(2)}×) must be a positive whole wager multiple.`
+        : !capCoversMax
+          ? `Export blocked: Targets cap (${(Number(configuredCap) / 1_000_000).toFixed(0)}×) is below the largest combined award (${(Number(report.maxCombinedAward) / 1_000_000).toFixed(2)}×). Raise the cap in Targets before exporting.`
+          : null;
+  const targetsBlocker =
+    capBlocker !== null
+      ? null
+      : targetsPlanState.error !== null
+        ? targetsPlanState.error
+        : targetsBlockers !== null && targetsBlockers.length > 0
+          ? `Export blocked by Targets: ${targetsBlockers[0]}`
+          : null;
+  const exportBlocker = capBlocker ?? targetsBlocker;
+  const exportReady =
+    !downloading &&
+    !loading &&
+    exportBlocker === null &&
+    resolvedHash !== null &&
+    targetsPlanState.plan !== null &&
+    targetsBlockers !== null &&
+    targetsBlockers.length === 0;
 
   async function handleDownloadV10() {
-    if (!authoringJson) return;
+    if (
+      !authoringJson ||
+      !report ||
+      !resolvedHash ||
+      !targetsPlanState.plan ||
+      exportBlocker !== null
+    ) {
+      return;
+    }
     setDownloading(true);
     setDownloadError(null);
     setDownloadStatus(null);
@@ -176,11 +346,39 @@ export function RoundCounterAnalysisPanel({
       const { bytes, packageHash } = await downloadRoundCounterPackage(
         {
           draftJson: authoringJson,
-          capMicros: effectiveCapMicros,
+          capMicros: configuredCap,
           minDistinctSeedsPerGroup: minSeeds,
+          plan: targetsPlanState.plan,
+          expectedMathHash: resolvedHash,
+          approvedRtp: report.stationaryRtp,
+          approvedHitRate: report.stationaryHitRate,
         },
         controller.signal,
       );
+      // Verify the exact returned bytes offline with the consumer reader before release.
+      const checked = verifyArchive(bytes);
+      if (!checked.ok || checked.archive.kind !== "round-counter-package") {
+        throw new Error(
+          checked.ok
+            ? "Returned archive is not a v10 round-counter package."
+            : `Offline consumer verification blocked download: ${checked.error.message}`,
+        );
+      }
+      const st = checked.archive.stateTable;
+      if (
+        checked.archive.mathHash !== resolvedHash ||
+        st.cap !== configuredCap ||
+        st.minDistinctSeedsPerGroup !== minSeeds ||
+        st.stationaryRtp.numerator !== report.stationaryRtp.numerator ||
+        st.stationaryRtp.denominator !== report.stationaryRtp.denominator ||
+        st.stationaryHitRate.numerator !== report.stationaryHitRate.numerator ||
+        st.stationaryHitRate.denominator !==
+          report.stationaryHitRate.denominator
+      ) {
+        throw new Error(
+          "Returned package disagrees with the approved draft revision, cap, coverage, or stationary metrics.",
+        );
+      }
       const blob = new Blob([new Uint8Array(bytes)], {
         type: "application/x-tar",
       });
@@ -275,10 +473,10 @@ export function RoundCounterAnalysisPanel({
             <div style={{ marginTop: "1rem" }}>
               <h3>v10 state-conditioned package</h3>
               <p className="ui-label">
-                Export is blocked unless every positive (entry, exit, payout)
-                group has at least the configured distinct-seed minimum and a
-                whole-wager cap covering{" "}
-                {(Number(report.maxCombinedAward) / 1_000_000).toFixed(0)}×.
+                Export requires feasible Targets, a whole-wager cap covering{" "}
+                {(Number(report.maxCombinedAward) / 1_000_000).toFixed(0)}×, and
+                at least the configured distinct-seed minimum for every positive
+                (entry, exit, payout) group.
               </p>
               <div className="studio-feature-fields">
                 <label>
@@ -305,7 +503,7 @@ export function RoundCounterAnalysisPanel({
                 <div className="studio-preview-actions">
                   <Button
                     type="button"
-                    disabled={downloading}
+                    disabled={!exportReady}
                     onClick={() => void handleDownloadV10()}
                   >
                     {downloading
@@ -314,6 +512,7 @@ export function RoundCounterAnalysisPanel({
                   </Button>
                 </div>
               </div>
+              {exportBlocker && <p role="alert">{exportBlocker}</p>}
               {downloadStatus && <p role="status">{downloadStatus}</p>}
               {downloadError && <p role="alert">{downloadError}</p>}
             </div>

@@ -1336,4 +1336,38 @@ mod tests {
         );
         assert!(huge_search.is_err());
     }
+
+    #[test]
+    fn golden_round_counter_v10_fixture_matches_rust_encoder() {
+        let snap = sample_snapshot();
+        let bytes = encode_round_counter_package(
+            Kind::Verified,
+            sample_origin(),
+            &snap,
+            RoundCounterPackageSettings {
+                cap: Amount(12 * BASE_WAGER.0),
+                min_distinct_seeds_per_group: 2,
+                seed_prefix: [7_u8; 24],
+                max_search_per_state: 4_096,
+            },
+            16 * 1024 * 1024,
+        )
+        .expect("golden v10 package encodes");
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/round-counter-v10.tar");
+        if std::env::var_os("UPDATE_GOLDEN_FIXTURES").is_some() {
+            std::fs::write(&path, &bytes).expect("write golden v10 fixture");
+        }
+        let committed =
+            std::fs::read(&path).expect("committed round-counter-v10.tar fixture exists");
+        assert_eq!(bytes, committed, "round-counter-v10.tar drift detected");
+        let verified = read_round_counter_package(committed.as_slice(), None)
+            .expect("golden v10 fixture verifies in Rust");
+        assert_eq!(verified.version, ROUND_COUNTER_ARCHIVE_VERSION);
+        assert_eq!(verified.state_table.total_combinations, 32);
+        assert_eq!(
+            verified.state_table.max_combined_award,
+            Amount(12 * BASE_WAGER.0)
+        );
+    }
 }

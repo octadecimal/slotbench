@@ -163,10 +163,17 @@ fn natural_support(
     cap: Amount,
     enumeration_limit: u64,
 ) -> Result<NaturalSupport, SupportError> {
-    if let Some(analysis) = snapshot
-        .composed()
-        .and_then(|composed| composed.round_counter_analysis())
-    {
+    if snapshot.has_round_counter() {
+        let analysis = snapshot
+            .composed()
+            .ok_or(SupportError::Enumeration(
+                EnumerationError::UnsupportedEvaluator,
+            ))?
+            .try_round_counter_analysis()
+            .map_err(|_| SupportError::Enumeration(EnumerationError::InvalidCap))?
+            .ok_or(SupportError::Enumeration(
+                EnumerationError::UnsupportedEvaluator,
+            ))?;
         if analysis.validate_cap(Some(cap)).is_err() {
             return Err(SupportError::Enumeration(EnumerationError::InvalidCap));
         }

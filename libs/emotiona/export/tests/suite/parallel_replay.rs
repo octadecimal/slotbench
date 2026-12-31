@@ -16,7 +16,8 @@ use emotiona_contract::{
     round::play_resolved_round,
 };
 use emotiona_export::{
-    Kind, Origin, RunPackage, encode_run_package, read_run_package, read_run_package_with_pool,
+    Kind, Origin, RunPackage, encode_run_package, read_round_counter_package, read_run_package,
+    read_run_package_with_pool,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -242,6 +243,24 @@ fn every_golden_archive_version_reads_identically() {
         }
         let bytes = std::fs::read(&path).unwrap();
         let label = path.display().to_string();
+        if path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with("round-counter-v10"))
+        {
+            let package = read_round_counter_package(bytes.as_slice(), None)
+                .unwrap_or_else(|error| panic!("{label}: {error}"));
+            assert_eq!(package.version, 10);
+            assert!(package.round.is_none());
+            for row in [package.pool.first(), package.pool.last()] {
+                let ordinal = row.unwrap().ordinal;
+                let selected = read_round_counter_package(bytes.as_slice(), Some(ordinal))
+                    .unwrap_or_else(|error| panic!("{label} {ordinal}: {error}"));
+                assert!(selected.round.is_some());
+            }
+            versions.push(package.version);
+            continue;
+        }
         let package = assert_accepted(&label, &bytes, None);
         assert!(package.round.is_none());
         for row in [package.pool.first(), package.pool.last()] {
@@ -253,7 +272,7 @@ fn every_golden_archive_version_reads_identically() {
     }
     versions.sort_unstable();
     versions.dedup();
-    assert_eq!(versions, [2, 3, 4, 5, 6, 7, 8, 9]);
+    assert_eq!(versions, [2, 3, 4, 5, 6, 7, 8, 9, 10]);
 }
 
 #[test]

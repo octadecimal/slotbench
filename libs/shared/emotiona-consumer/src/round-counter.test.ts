@@ -1,5 +1,8 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  InMemoryTransactionalRoundStore,
   PoolSampler,
   ROUND_COUNTER_ARCHIVE_VERSION,
   RoundPlayerController,
@@ -14,13 +17,135 @@ import {
   encodeCanonicalJsonLine,
   encodeUtf8,
   makeShare,
-  shareEquals,
   sha256Hex,
   verifyArchive,
   type JsonObject,
   type JsonValue,
   type VerifiedRoundCounterArchive,
 } from "./index.js";
+
+const REPO_ROOT = resolve(import.meta.dirname, "../../../..");
+const REAL_V10_FIXTURE_PATH = resolve(
+  REPO_ROOT,
+  "libs/emotiona/export/tests/fixtures/round-counter-v10.tar",
+);
+
+function loadRealRustV10Fixture(): Uint8Array {
+  return new Uint8Array(readFileSync(REAL_V10_FIXTURE_PATH));
+}
+
+const utf8Decoder = new TextDecoder("utf-8");
+
+function unpackTar(archive: Uint8Array): TarPart[] {
+  const parts: TarPart[] = [];
+  let offset = 0;
+  while (offset + USTAR_BLOCK_SIZE <= archive.length) {
+    const header = archive.subarray(offset, offset + USTAR_BLOCK_SIZE);
+    if (header.every((b) => b === 0)) break;
+    const nulIdx = header.indexOf(0);
+    const path = utf8Decoder.decode(
+      header.subarray(0, nulIdx === -1 ? 100 : nulIdx),
+    );
+    const sizeText = utf8Decoder.decode(header.subarray(124, 135));
+    const size = Number.parseInt(sizeText, 8);
+    const bodyStart = offset + USTAR_BLOCK_SIZE;
+    const body = new Uint8Array(archive.subarray(bodyStart, bodyStart + size));
+    parts.push({ path, body });
+    const padded = Math.ceil(size / USTAR_BLOCK_SIZE) * USTAR_BLOCK_SIZE;
+    offset = bodyStart + padded;
+  }
+  return parts;
+}
+
+function repackV10WithRefreshedDigests(
+  archive: Uint8Array,
+  mutate: (ctx: {
+    readonly manifest: MutableJson;
+    readonly stateTable: MutableJson;
+    readonly poolRows: MutableJson[];
+    readonly rounds: MutableJson[];
+  }) => void,
+): Uint8Array {
+  const parts = unpackTar(archive);
+  const manifest = JSON.parse(
+    utf8Decoder.decode(parts[0]!.body),
+  ) as MutableJson;
+  const defBytes = parts[1]!.body;
+  const stateTable = JSON.parse(
+    utf8Decoder.decode(parts[2]!.body),
+  ) as MutableJson;
+  const poolRows = utf8Decoder
+    .decode(parts[3]!.body)
+    .trimEnd()
+    .split("\n")
+    .filter((l) => l.length > 0)
+    .map((l) => JSON.parse(l) as MutableJson);
+  const rounds = utf8Decoder
+    .decode(parts[4]!.body)
+    .trimEnd()
+    .split("\n")
+    .filter((l) => l.length > 0)
+    .map((l) => JSON.parse(l) as MutableJson);
+
+  mutate({ manifest, stateTable, poolRows, rounds });
+
+  const stateTableBytes = encodeCanonicalJsonLine(stateTable);
+  const poolChunks = poolRows.map((r) => encodeCanonicalJsonLine(r));
+  const poolBytes = new Uint8Array(
+    poolChunks.reduce((acc, c) => acc + c.length, 0),
+  );
+  let pOff = 0;
+  for (const c of poolChunks) {
+    poolBytes.set(c, pOff);
+    pOff += c.length;
+  }
+  const eventChunks = rounds.map((r) => encodeCanonicalJsonLine(r));
+  const eventsBytes = new Uint8Array(
+    eventChunks.reduce((acc, c) => acc + c.length, 0),
+  );
+  let eOff = 0;
+  for (const c of eventChunks) {
+    eventsBytes.set(c, eOff);
+    eOff += c.length;
+  }
+
+  const mathHash = manifest["mathHash"] as string;
+  manifest["packageHash"] = computeRoundCounterPackageHash(
+    mathHash,
+    stateTableBytes,
+    poolBytes,
+  );
+  manifest["files"] = [
+    {
+      bytes: defBytes.length.toString(),
+      path: "definition.json",
+      sha256: sha256Hex(defBytes),
+    },
+    {
+      bytes: stateTableBytes.length.toString(),
+      path: "state-table.json",
+      sha256: sha256Hex(stateTableBytes),
+    },
+    {
+      bytes: poolBytes.length.toString(),
+      path: "pool.ndjson",
+      sha256: sha256Hex(poolBytes),
+    },
+    {
+      bytes: eventsBytes.length.toString(),
+      path: "events.ndjson",
+      sha256: sha256Hex(eventsBytes),
+    },
+  ];
+  const manifestBytes = encodeCanonicalJsonLine(manifest);
+  return packTar([
+    { path: "manifest.json", body: manifestBytes },
+    { path: "definition.json", body: defBytes },
+    { path: "state-table.json", body: stateTableBytes },
+    { path: "pool.ndjson", body: poolBytes },
+    { path: "events.ndjson", body: eventsBytes },
+  ]);
+}
 
 type MutableJson = Record<string, JsonValue>;
 
@@ -509,8 +634,21 @@ function buildValidV10ArchiveParts(mutate?: {
 }
 
 describe("v10 state-conditioned round-counter packages", () => {
-  it("verifies a valid v10 archive and rejects flat PoolSampler/computePoolStats", () => {
-    const tar = buildValidV10ArchiveParts();
+  it("rejects self-consistent 75% / 2-stop / 4x state table when definition strips yield 9 stops and 50% RTP", () => {
+    // Definition strips [["B","M","B"],["B","M","B"],["B"],["B"],["B"]] yield 9 stops,
+    // 2 visible markers per stop, 2x crossing prize only -> 50% stationary RTP.
+    // Fabricated state-table claims 2 stops, 4x award, and 75% RTP with valid digests/packageHash.
+    const fabricated = buildValidV10ArchiveParts();
+    const res = verifyArchive(fabricated);
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.error.stage).toBe("distributionMath");
+      expect(res.error.message).toMatch(/disagrees with definition\.json/i);
+    }
+  });
+
+  it("verifies a real Rust-emitted v10 archive and rejects flat PoolSampler/computePoolStats", () => {
+    const tar = loadRealRustV10Fixture();
     const result = verifyArchive(tar);
     expect(result.ok).toBe(true);
     if (!result.ok) {
@@ -520,13 +658,9 @@ describe("v10 state-conditioned round-counter packages", () => {
     expect(result.archive.version).toBe(10);
     const archive = result.archive as VerifiedRoundCounterArchive;
     expect(archive.stateTable.states).toHaveLength(7);
-    expect(archive.stateTable.period).toBe(4);
-    expect(
-      shareEquals(archive.stateTable.stationaryRtp, makeShare(3n, 4n)),
-    ).toBe(true);
-    expect(
-      shareEquals(archive.stateTable.stationaryHitRate, makeShare(1n, 4n)),
-    ).toBe(true);
+    expect(archive.stateTable.totalCombinations).toBe(32n);
+    expect(archive.stateTable.maxCombinedAward).toBe(12_000_000n);
+    expect(archive.stateTable.reachableStates).toEqual([0, 1, 2, 3, 4, 5, 6]);
     expect(archive.requiredEventCapabilities).toEqual([
       "scoped-variables",
       "grid-transformations",
@@ -542,31 +676,32 @@ describe("v10 state-conditioned round-counter packages", () => {
       archive,
       archive.pool.length - 1,
     );
-    expect(ctrl.getState().totalFrames).toBeGreaterThanOrEqual(6);
+    expect(ctrl.getState().totalFrames).toBeGreaterThanOrEqual(4);
     ctrl.dispose();
   });
 
-  it("rejects cross-file pool-vs-events mismatch even when all digests and packageHash pass", () => {
-    const tar = buildValidV10ArchiveParts({
-      poolRows: (rows, rounds) => {
-        // State 6 has two positive groups: (exit=0, payout=2x) and (exit=0, payout=4x).
-        const idx2x = rows.findIndex(
+  it("rejects cross-file pool-vs-events mismatch on real Rust fixture even when all digests and packageHash pass", () => {
+    const tar = repackV10WithRefreshedDigests(
+      loadRealRustV10Fixture(),
+      ({ poolRows, rounds }) => {
+        // State 6 has both 2x and 12x positive groups.
+        const idx2x = poolRows.findIndex(
           (r) => r["entry"] === 6 && r["payout"] === "2000000",
         );
-        const idx4x = rows.findIndex(
-          (r) => r["entry"] === 6 && r["payout"] === "4000000",
+        const idx12x = poolRows.findIndex(
+          (r) => r["entry"] === 6 && r["payout"] === "12000000",
         );
         expect(idx2x).toBeGreaterThanOrEqual(0);
-        expect(idx4x).toBeGreaterThanOrEqual(0);
+        expect(idx12x).toBeGreaterThanOrEqual(0);
         // Swap seeds and authentic round ledgers between the two groups!
-        const tmpSeed = rows[idx2x]!["seed"]!;
-        rows[idx2x]!["seed"] = rows[idx4x]!["seed"]!;
-        rows[idx4x]!["seed"] = tmpSeed;
+        const tmpSeed = poolRows[idx2x]!["seed"]!;
+        poolRows[idx2x]!["seed"] = poolRows[idx12x]!["seed"]!;
+        poolRows[idx12x]!["seed"] = tmpSeed;
         const tmpRound = rounds[idx2x]!;
-        rounds[idx2x] = rounds[idx4x]!;
-        rounds[idx4x] = tmpRound;
+        rounds[idx2x] = rounds[idx12x]!;
+        rounds[idx12x] = tmpRound;
       },
-    });
+    );
     const res = verifyArchive(tar);
     expect(res.ok).toBe(false);
     if (!res.ok) {
@@ -575,13 +710,24 @@ describe("v10 state-conditioned round-counter packages", () => {
     }
   });
 
-  it("rejects duplicate seeds within a positive group even with valid digests and packageHash", () => {
-    const tar = buildValidV10ArchiveParts({
-      poolRows: (rows, rounds) => {
-        rows[1]!["seed"] = rows[0]!["seed"]!;
-        rounds[1] = rounds[0]!;
+  it("rejects duplicate seeds within a positive group on real Rust fixture even with valid digests and packageHash", () => {
+    const tar = repackV10WithRefreshedDigests(
+      loadRealRustV10Fixture(),
+      ({ poolRows, rounds }) => {
+        const firstIdx = 0;
+        const first = poolRows[firstIdx]!;
+        const secondIdx = poolRows.findIndex(
+          (r, i) =>
+            i !== firstIdx &&
+            r["entry"] === first["entry"] &&
+            r["exit"] === first["exit"] &&
+            r["payout"] === first["payout"],
+        );
+        expect(secondIdx).toBeGreaterThan(0);
+        poolRows[secondIdx]!["seed"] = first["seed"]!;
+        rounds[secondIdx] = rounds[firstIdx]!;
       },
-    });
+    );
     const res = verifyArchive(tar);
     expect(res.ok).toBe(false);
     if (!res.ok) {
@@ -590,12 +736,67 @@ describe("v10 state-conditioned round-counter packages", () => {
     }
   });
 
-  it("rejects altered weight, altered award, missing round, and broken stationary weights", () => {
-    // Altered weight
-    const badWeight = buildValidV10ArchiveParts({
-      poolRows: (rows) => {
-        (rows[0]!["weight"] as MutableJson)["numerator"] = "99";
-      },
+  it("rejects altered stops, Mystery transform, win credits, weights, awards, missing rounds, and stationary weights with refreshed digests", () => {
+    const base = loadRealRustV10Fixture();
+
+    // 1. Altered revealed stops in events.ndjson (even with refreshed digests/packageHash)
+    const badStops = repackV10WithRefreshedDigests(base, ({ rounds }) => {
+      const events = rounds[0]!["events"] as MutableJson[];
+      const reveal = events.find(
+        (e) => (e["payload"] as MutableJson)["kind"] === "grid-revealed",
+      );
+      expect(reveal).toBeDefined();
+      const stops = (reveal!["payload"] as MutableJson)["stops"] as number[];
+      stops[0] = (stops[0]! + 1) % 4;
+    });
+    const rStops = verifyArchive(badStops);
+    expect(rStops.ok).toBe(false);
+    if (!rStops.ok) {
+      expect(rStops.error.stage).toBe("eventLedger");
+      expect(rStops.error.message).toMatch(/DrawStream replay/i);
+    }
+
+    // 2. Altered Mystery transform in a converting round
+    const badTransform = repackV10WithRefreshedDigests(base, ({ rounds }) => {
+      const convRound = rounds.find(
+        (r) => (r["roundCounter"] as MutableJson)["converted"] === true,
+      );
+      expect(convRound).toBeDefined();
+      const events = convRound!["events"] as MutableJson[];
+      const tx = events.find(
+        (e) => (e["payload"] as MutableJson)["kind"] === "grid-transformed",
+      );
+      expect(tx).toBeDefined();
+      ((tx!["payload"] as MutableJson)["positions"] as unknown[]).pop();
+    });
+    const rTransform = verifyArchive(badTransform);
+    expect(rTransform.ok).toBe(false);
+    if (!rTransform.ok) {
+      expect(rTransform.error.stage).toBe("eventLedger");
+      expect(rTransform.error.message).toMatch(/Mystery transformation/i);
+    }
+
+    // 3. Altered award-applied credit id
+    const badCredit = repackV10WithRefreshedDigests(base, ({ rounds }) => {
+      const winRound = rounds.find((r) => r["total"] !== "0");
+      expect(winRound).toBeDefined();
+      const events = winRound!["events"] as MutableJson[];
+      const awardEv = events.find(
+        (e) => (e["payload"] as MutableJson)["kind"] === "award-applied",
+      );
+      expect(awardEv).toBeDefined();
+      (awardEv!["payload"] as MutableJson)["id"] = "win-999";
+    });
+    const rCredit = verifyArchive(badCredit);
+    expect(rCredit.ok).toBe(false);
+    if (!rCredit.ok) {
+      expect(rCredit.error.stage).toBe("eventLedger");
+      expect(rCredit.error.message).toMatch(/award-applied credits/i);
+    }
+
+    // 4. Altered weight
+    const badWeight = repackV10WithRefreshedDigests(base, ({ poolRows }) => {
+      (poolRows[0]!["weight"] as MutableJson)["numerator"] = "99";
     });
     const rWeight = verifyArchive(badWeight);
     expect(rWeight.ok).toBe(false);
@@ -603,11 +804,9 @@ describe("v10 state-conditioned round-counter packages", () => {
       expect(rWeight.error.stage).toBe("distributionMath");
     }
 
-    // Altered award in events.ndjson
-    const badAward = buildValidV10ArchiveParts({
-      rounds: (rounds) => {
-        rounds[0]!["total"] = "999000000";
-      },
+    // 5. Altered award in events.ndjson
+    const badAward = repackV10WithRefreshedDigests(base, ({ rounds }) => {
+      rounds[0]!["total"] = "999000000";
     });
     const rAward = verifyArchive(badAward);
     expect(rAward.ok).toBe(false);
@@ -615,11 +814,9 @@ describe("v10 state-conditioned round-counter packages", () => {
       expect(rAward.error.stage).toBe("eventLedger");
     }
 
-    // Missing round in events.ndjson
-    const missingRound = buildValidV10ArchiveParts({
-      rounds: (rounds) => {
-        rounds.pop();
-      },
+    // 6. Missing round in events.ndjson
+    const missingRound = repackV10WithRefreshedDigests(base, ({ rounds }) => {
+      rounds.pop();
     });
     const rMissing = verifyArchive(missingRound);
     expect(rMissing.ok).toBe(false);
@@ -628,13 +825,11 @@ describe("v10 state-conditioned round-counter packages", () => {
       expect(rMissing.error.message).toMatch(/missing round/i);
     }
 
-    // Broken stationary balance (pi_0 = 1/2, pi_2 = 0)
-    const badPi = buildValidV10ArchiveParts({
-      stateTable: (st) => {
-        const states = st["states"] as MutableJson[];
-        states[0]!["stationaryWeight"] = { denominator: "2", numerator: "1" };
-        states[2]!["stationaryWeight"] = { denominator: "1", numerator: "0" };
-      },
+    // 7. Broken stationary balance
+    const badPi = repackV10WithRefreshedDigests(base, ({ stateTable }) => {
+      const states = stateTable["states"] as MutableJson[];
+      states[0]!["stationaryWeight"] = { denominator: "2", numerator: "1" };
+      states[1]!["stationaryWeight"] = { denominator: "1", numerator: "0" };
     });
     const rPi = verifyArchive(badPi);
     expect(rPi.ok).toBe(false);
@@ -643,8 +838,8 @@ describe("v10 state-conditioned round-counter packages", () => {
     }
   });
 
-  it("samples via two-stage unbiased StatefulPoolSampler and enforces host idempotency, retries, stake switching, and rollback", () => {
-    const tar = buildValidV10ArchiveParts();
+  it("samples via two-stage unbiased StatefulPoolSampler on real Rust fixture and enforces single-transaction host idempotency, concurrency, rollback, crash & restart", async () => {
+    const tar = loadRealRustV10Fixture();
     const res = verifyArchive(tar);
     expect(res.ok).toBe(true);
     if (!res.ok || res.archive.kind !== "round-counter-package") {
@@ -654,41 +849,39 @@ describe("v10 state-conditioned round-counter packages", () => {
     const sampler = new StatefulPoolSampler(archive);
     const seed = deriveSeedFromString("stateful-sampler-check");
 
-    // Stage 1 + Stage 2 sampling at state 6 covers both 2x and 4x groups and both distinct seeds.
+    // Stage 1 + Stage 2 sampling at state 6 covers 0x (0 markers), 2x (converting), and 12x (converting + AAA line).
     const payouts = new Set<bigint>();
     const ordinals = new Set<number>();
-    for (let i = 0; i < 40; i += 1) {
+    for (let i = 0; i < 80; i += 1) {
       const s = sampler.sampleBySeed(6, seed, i);
       expect(s.entry).toBe(6);
-      expect(s.exit).toBe(0);
-      expect(s.converted).toBe(true);
       payouts.add(s.payout);
       ordinals.add(s.ordinal);
     }
+    expect(payouts.has(0n)).toBe(true);
     expect(payouts.has(2_000_000n)).toBe(true);
-    expect(payouts.has(4_000_000n)).toBe(true);
-    expect(ordinals.size).toBe(4);
+    expect(payouts.has(12_000_000n)).toBe(true);
+    expect(ordinals.size).toBeGreaterThanOrEqual(4);
 
-    // Reference host: atomic debit/settlement/counter, retries, stale rejection, stake switching, rollback.
-    let balance = 100_000_000n;
-    let debitedRounds = 0;
-    let failWalletNext = false;
-    const host = new StatefulRoundHost(archive, {
-      settleAtomic: ({ wagerMicros, payoutMicros }) => {
-        if (failWalletNext) {
-          throw new Error("simulated wallet outage");
+    // Transactional persistent host: single-tx debit/payout/counter/idempotency, concurrency, rollback, crash & restart.
+    let failCommitNext = false;
+    const store = new InMemoryTransactionalRoundStore({
+      defaultBalanceMicros: 100_000_000n,
+      beforeCommit: async () => {
+        // Yield once to exercise real async serialization across concurrent requests.
+        await Promise.resolve();
+        if (failCommitNext) {
+          throw new Error("simulated transactional outage");
         }
-        balance = balance - wagerMicros + payoutMicros;
-        debitedRounds += 1;
       },
     });
+    const host = new StatefulRoundHost(archive, store);
 
     const rev = archive.mathHash;
-    // Spin 1..4 on 1x stake: 0 -> 2 -> 4 -> 6 -> 0 (converts on spin 4!)
     let expected = 0;
     let lastSettlement;
     for (let step = 0; step < 4; step += 1) {
-      const s = host.playRound({
+      const s = await host.playRound({
         roundId: `r-${step}`,
         playerId: "p1",
         gameRevision: rev,
@@ -699,54 +892,60 @@ describe("v10 state-conditioned round-counter packages", () => {
       });
       expect(s.replayed).toBe(false);
       expect(s.entryCounter).toBe(expected);
-      expect(s.converted).toBe(step === 3);
       expected = s.exitCounter;
       lastSettlement = s;
     }
-    expect(expected).toBe(0);
-    expect(debitedRounds).toBe(4);
+    expect(store.getDebitedRounds("p1")).toBe(4);
 
-    // Retry under original roundId r-3: returns identical result with replayed: true, zero extra debit!
-    const retry = host.playRound({
-      roundId: "r-3",
-      playerId: "p1",
-      gameRevision: rev,
-      normalizedStakeMicros: 1_000_000n,
-      expectedEntryCounter: 6,
-      seed32: seed,
-      counter: 3,
-    });
-    expect(retry.replayed).toBe(true);
-    expect(retry.payoutMicros).toBe(lastSettlement?.payoutMicros);
-    expect(debitedRounds).toBe(4);
+    // Concurrent duplicate requests under same roundId: serialized atomically -> single debit!
+    const [c1, c2] = await Promise.all([
+      host.playRound({
+        roundId: "r-concurrent",
+        playerId: "p1",
+        gameRevision: rev,
+        normalizedStakeMicros: 1_000_000n,
+        expectedEntryCounter: expected,
+        seed32: seed,
+        counter: 50,
+      }),
+      host.playRound({
+        roundId: "r-concurrent",
+        playerId: "p1",
+        gameRevision: rev,
+        normalizedStakeMicros: 1_000_000n,
+        expectedEntryCounter: expected,
+        seed32: seed,
+        counter: 50,
+      }),
+    ]);
+    expect(c1.replayed).toBe(false);
+    expect(c2.replayed).toBe(true);
+    expect(c2.exitCounter).toBe(c1.exitCounter);
+    expect(c2.payoutMicros).toBe(c1.payoutMicros);
+    expect(store.getDebitedRounds("p1")).toBe(5);
+    expect(c1.exitCounter).toBe(await host.getCounter("p1", rev, 1_000_000n));
 
     // Conflicting parameters on existing roundId -> round_id_conflict
-    expect(() =>
+    if (!lastSettlement) {
+      throw new Error("expected lastSettlement");
+    }
+    await expect(
       host.playRound({
         roundId: "r-3",
         playerId: "p1",
         gameRevision: rev,
         normalizedStakeMicros: 1_000_000n,
-        expectedEntryCounter: 6,
+        expectedEntryCounter: lastSettlement.entryCounter,
         seed32: seed,
         counter: 99,
       }),
-    ).toThrow(StatefulHostError);
+    ).rejects.toThrow(StatefulHostError);
 
-    // Advance 1x stake to counter 2, switch to 2x stake (starts at 0 -> 2), return to 1x (still 2!)
-    host.playRound({
-      roundId: "r-stake1-a",
-      playerId: "p1",
-      gameRevision: rev,
-      normalizedStakeMicros: 1_000_000n,
-      expectedEntryCounter: 0,
-      seed32: seed,
-      counter: 10,
-    });
-    expect(host.getCounter("p1", rev, 1_000_000n)).toBe(2);
-    expect(host.getCounter("p1", rev, 2_000_000n)).toBe(0);
+    // Stake switching: isolate 1x and 2x stakes cleanly.
+    const stake1Before = await host.getCounter("p1", rev, 1_000_000n);
+    expect(await host.getCounter("p1", rev, 2_000_000n)).toBe(0);
 
-    host.playRound({
+    const s2 = await host.playRound({
       roundId: "r-stake2-a",
       playerId: "p1",
       gameRevision: rev,
@@ -755,39 +954,70 @@ describe("v10 state-conditioned round-counter packages", () => {
       seed32: seed,
       counter: 11,
     });
-    expect(host.getCounter("p1", rev, 2_000_000n)).toBe(2);
-    expect(host.getCounter("p1", rev, 1_000_000n)).toBe(2);
+    expect(await host.getCounter("p1", rev, 2_000_000n)).toBe(s2.exitCounter);
+    expect(await host.getCounter("p1", rev, 1_000_000n)).toBe(stake1Before);
 
     // Stale counter rejection leaves counter and balance untouched.
-    const balBefore = balance;
-    expect(() =>
+    const wrongExpected = (stake1Before + 1) % 7;
+    const balBefore = store.getBalance("p1");
+    await expect(
       host.playRound({
         roundId: "r-stale",
         playerId: "p1",
         gameRevision: rev,
         normalizedStakeMicros: 1_000_000n,
-        expectedEntryCounter: 0,
+        expectedEntryCounter: wrongExpected,
         seed32: seed,
         counter: 12,
       }),
-    ).toThrow(/Stale counter/i);
-    expect(balance).toBe(balBefore);
+    ).rejects.toThrow(/Stale counter/i);
+    expect(store.getBalance("p1")).toBe(balBefore);
 
-    // Wallet failure rolls back counter and settlement completely!
-    failWalletNext = true;
-    expect(() =>
+    // Commit failure rolls back debit, payout, counter, AND settlement completely!
+    failCommitNext = true;
+    await expect(
       host.playRound({
         roundId: "r-interrupted",
         playerId: "p1",
         gameRevision: rev,
         normalizedStakeMicros: 1_000_000n,
-        expectedEntryCounter: 2,
+        expectedEntryCounter: stake1Before,
         seed32: seed,
         counter: 13,
       }),
-    ).toThrow(/wallet outage/i);
-    expect(host.getCounter("p1", rev, 1_000_000n)).toBe(2);
-    expect(balance).toBe(balBefore);
-    expect(debitedRounds).toBe(6);
+    ).rejects.toThrow(/transactional outage/i);
+    expect(await host.getCounter("p1", rev, 1_000_000n)).toBe(stake1Before);
+    expect(store.getBalance("p1")).toBe(balBefore);
+    expect(store.getDebitedRounds("p1")).toBe(6);
+
+    // Crash & restart recovery: reconstruct store + host purely from durable snapshot!
+    failCommitNext = false;
+    const persistedJson = JSON.stringify(store.exportSnapshot());
+    const restartedStore = new InMemoryTransactionalRoundStore({
+      snapshot: JSON.parse(persistedJson) as ReturnType<
+        InMemoryTransactionalRoundStore["exportSnapshot"]
+      >,
+    });
+    const restartedHost = new StatefulRoundHost(archive, restartedStore);
+    expect(await restartedHost.getCounter("p1", rev, 1_000_000n)).toBe(
+      stake1Before,
+    );
+    expect(await restartedHost.getCounter("p1", rev, 2_000_000n)).toBe(
+      s2.exitCounter,
+    );
+    // Retrying committed round r-concurrent after restart returns replayed: true with zero extra debit!
+    const afterRestartRetry = await restartedHost.playRound({
+      roundId: "r-concurrent",
+      playerId: "p1",
+      gameRevision: rev,
+      normalizedStakeMicros: 1_000_000n,
+      expectedEntryCounter: c1.entryCounter,
+      seed32: seed,
+      counter: 50,
+    });
+    expect(afterRestartRetry.replayed).toBe(true);
+    expect(afterRestartRetry.exitCounter).toBe(c1.exitCounter);
+    expect(restartedStore.getDebitedRounds("p1")).toBe(6);
+    expect(restartedStore.getBalance("p1")).toBe(balBefore);
   });
 });

@@ -75,6 +75,7 @@ export interface PlaytestRound {
   readonly playback: RoundPlayback;
   readonly poolOutcome?: PlaytestPoolOutcome;
   readonly roundCounter?: PlaytestRoundCounterInfo;
+  readonly serverBalanceMicros?: bigint;
 }
 
 export function roundWagerMicros(round: PlaytestRound): bigint {
@@ -740,11 +741,22 @@ export async function fetchRoundCounterState(
     await response.json(),
     "revisionKey stakeMicros counter threshold balanceMicros debitedRounds",
   );
+  const revisionKey = String(wire.revisionKey);
+  const stakeMicros = amount(wire.stakeMicros);
+  const counter = index(wire.counter);
+  const threshold = index(wire.threshold);
+  ensure(
+    revisionKey === params.revisionKey &&
+      stakeMicros === params.stakeMicros &&
+      threshold > 0 &&
+      counter < threshold,
+    "counter-state response disagrees with requested revision or stake",
+  );
   return {
-    revisionKey: String(wire.revisionKey),
-    stakeMicros: amount(wire.stakeMicros),
-    counter: index(wire.counter),
-    threshold: index(wire.threshold),
+    revisionKey,
+    stakeMicros,
+    counter,
+    threshold,
     balanceMicros: BigInt(String(wire.balanceMicros)),
     debitedRounds: index(wire.debitedRounds),
   };
@@ -761,6 +773,7 @@ export async function fetchRoundCounterSpin(
     readonly sessionSeed: string;
     readonly spinIndex: number;
     readonly rules: PlaytestRules;
+    readonly policy?: MaximumReturnPolicy | undefined;
     readonly initialBalanceMicros?: bigint;
   },
   signal: AbortSignal,
@@ -780,6 +793,7 @@ export async function fetchRoundCounterSpin(
       sessionSeed: encodeSessionSeed(params.sessionSeed),
       spinIndex: params.spinIndex,
       rules: validateRules(params.rules, maxPlaytestStepsForDraft(draftObj)),
+      ...(params.policy !== undefined ? { policy: params.policy } : {}),
       ...(params.initialBalanceMicros !== undefined && {
         initialBalanceMicros: Number(params.initialBalanceMicros),
       }),
@@ -794,6 +808,8 @@ export async function fetchRoundCounterSpin(
     "version roundId revisionKey stakeMicros replayed entryCounter visibleMarkers exitCounter converted wagerMicros payoutMicros balanceMicros debitedRounds seedTag round",
   );
   version(wire.version);
+  const responseRoundId = String(wire.roundId);
+  const responseRevisionKey = String(wire.revisionKey);
   const entryCounter = index(wire.entryCounter);
   const visibleMarkers = index(wire.visibleMarkers);
   const exitCounter = index(wire.exitCounter);
@@ -801,15 +817,61 @@ export async function fetchRoundCounterSpin(
   const stakeMicros = amount(wire.stakeMicros);
   const wagerMicrosVal = amount(wire.wagerMicros);
   const payoutMicros = amount(wire.payoutMicros);
-  const roundWire = wire.round as Record<string, unknown>;
+  const balanceMicros = BigInt(String(wire.balanceMicros));
+  const roundObj = wire.round as Record<string, unknown> | null;
+  const hasMaxReturn =
+    roundObj !== null &&
+    typeof roundObj === "object" &&
+    "maximumReturn" in roundObj &&
+    roundObj.maximumReturn !== undefined;
+  const hasLayout =
+    roundObj !== null &&
+    typeof roundObj === "object" &&
+    "layout" in roundObj &&
+    roundObj.layout !== undefined;
+  const roundWire = object(
+    wire.round,
+    `version evaluatorVersion streamVersion snapshotId seed wager total dimensions${hasLayout ? " layout" : ""} rules${hasMaxReturn ? " maximumReturn" : ""} roundCounter events`,
+  );
+  ensure(
+    responseRoundId === params.roundId &&
+      responseRevisionKey === params.revisionKey &&
+      stakeMicros === params.stakeMicros &&
+      wagerMicrosVal === params.stakeMicros &&
+      entryCounter === params.expectedEntryCounter,
+    "counter-spin response disagrees with requested roundId, revision, stake, or entryCounter",
+  );
+  ensure(
+    roundWire.version === 2 && String(roundWire.snapshotId) === params.mathHash,
+    "counter-spin round ledger disagrees with snapshotId or stateful version 2",
+  );
+  const roundRc = object(
+    roundWire.roundCounter,
+    "entry visible exit converted",
+  );
+  ensure(
+    index(roundRc.entry) === entryCounter &&
+      index(roundRc.visible) === visibleMarkers &&
+      index(roundRc.exit) === exitCounter &&
+      Boolean(roundRc.converted) === converted,
+    "counter-spin response settlement disagrees with roundCounter ledger",
+  );
+  const rawWager = amount(roundWire.wager);
+  const rawTotal = BigInt(String(roundWire.total));
+  ensure(
+    rawWager > 0n &&
+      (rawTotal * stakeMicros) % rawWager === 0n &&
+      (rawTotal * stakeMicros) / rawWager === payoutMicros,
+    "counter-spin payoutMicros disagrees with scaled round ledger total",
+  );
   const playback = readPlayback({
     kind: "natural",
     protocol: "seeded-v1",
-    round: roundWire,
+    round: wire.round,
     expectedExecution: {
       stepLimit: params.rules.stepLimit,
       cap: params.rules.cap,
-      policy: undefined,
+      policy: params.policy,
     },
   });
   const seedBytes = array(roundWire.seed, index, 32);
@@ -822,6 +884,7 @@ export async function fetchRoundCounterSpin(
     snapshotId: String(roundWire.snapshotId),
     seed: seedBytes,
     playback,
+    serverBalanceMicros: balanceMicros,
     roundCounter: {
       entry: entryCounter,
       visible: visibleMarkers,
@@ -832,8 +895,8 @@ export async function fetchRoundCounterSpin(
     },
   };
   return {
-    roundId: String(wire.roundId),
-    revisionKey: String(wire.revisionKey),
+    roundId: responseRoundId,
+    revisionKey: responseRevisionKey,
     stakeMicros,
     replayed: Boolean(wire.replayed),
     entryCounter,
@@ -842,7 +905,7 @@ export async function fetchRoundCounterSpin(
     converted,
     wagerMicros: wagerMicrosVal,
     payoutMicros,
-    balanceMicros: BigInt(String(wire.balanceMicros)),
+    balanceMicros,
     debitedRounds: index(wire.debitedRounds),
     round: playtestRound,
   };

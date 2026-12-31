@@ -175,11 +175,14 @@ pub(super) async fn natural(
 }
 
 fn distribution(snapshot: &ResolvedSnapshot, cap: Amount, limit: u64) -> Result<Distribution> {
-    if let Some(analysis) = snapshot
-        .composed()
-        .and_then(|composed| composed.round_counter_analysis())
-    {
-        return Ok(Distribution::RoundCounter(Box::new(analysis.clone())));
+    if let Some(composed) = snapshot.composed() {
+        match composed.try_round_counter_analysis() {
+            Ok(Some(analysis)) => {
+                return Ok(Distribution::RoundCounter(Box::new(analysis.clone())));
+            }
+            Ok(None) => {}
+            Err(msg) => return Err(Error::ExportBlocked(msg.to_owned())),
+        }
     }
     let evaluator_version = snapshot.snapshot().evaluator_version;
     if snapshot.is_multi_spin()

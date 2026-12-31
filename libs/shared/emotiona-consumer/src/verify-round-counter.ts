@@ -41,6 +41,13 @@ import {
   wagerRatio,
   type Share,
 } from "./rational.js";
+import {
+  analyzeRoundCounterDefinition,
+  parseRoundCounterDefinition,
+  replayRoundCounterSeed,
+  type Position,
+  type RoundCounterMathDef,
+} from "./round-counter-eval.js";
 import { sha256Hex } from "./sha256.js";
 import type {
   ArchiveFileEntry,
@@ -408,6 +415,47 @@ function seedHex(seed: readonly number[]): string {
   return seed.map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+function columnsEqual(
+  raw: unknown,
+  expected: readonly (readonly (string | null)[])[],
+): boolean {
+  if (!Array.isArray(raw) || raw.length !== expected.length) {
+    return false;
+  }
+  for (let r = 0; r < expected.length; r += 1) {
+    const col: unknown = raw[r];
+    const expCol = expected[r]!;
+    if (!Array.isArray(col) || col.length !== expCol.length) {
+      return false;
+    }
+    for (let c = 0; c < expCol.length; c += 1) {
+      if (col[c] !== expCol[c]) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+function positionsEqual(raw: unknown, expected: readonly Position[]): boolean {
+  if (!Array.isArray(raw) || raw.length !== expected.length) {
+    return false;
+  }
+  for (let i = 0; i < expected.length; i += 1) {
+    const pos: unknown = raw[i];
+    const exp = expected[i]!;
+    if (
+      !Array.isArray(pos) ||
+      pos.length !== 2 ||
+      pos[0] !== exp[0] ||
+      pos[1] !== exp[1]
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function verifyRoundEventLedger(
   roundObj: JsonObject,
   row: RoundCounterPoolRound,
@@ -415,6 +463,7 @@ function verifyRoundEventLedger(
   wager: bigint,
   cap: bigint,
   threshold: number,
+  def: RoundCounterMathDef,
   index: number,
 ): number {
   const label = `events[${index}]`;
@@ -424,6 +473,33 @@ function verifyRoundEventLedger(
       "eventLedger",
       `${label} must be version 2 stateful round (got ${version})`,
     );
+  }
+  const evaluatorVersion = asU32(
+    roundObj["evaluatorVersion"],
+    `${label}.evaluatorVersion`,
+  );
+  const streamVersion = asU32(
+    roundObj["streamVersion"],
+    `${label}.streamVersion`,
+  );
+  if (evaluatorVersion !== 8 || streamVersion !== 1) {
+    fail(
+      "eventLedger",
+      `${label} requires evaluatorVersion 8 and streamVersion 1`,
+    );
+  }
+  const dimsObj = asJsonObject(roundObj["dimensions"], `${label}.dimensions`);
+  if (
+    asU32(dimsObj["reels"], `${label}.dimensions.reels`) !==
+      def.dimensions.reels ||
+    asU32(dimsObj["rows"], `${label}.dimensions.rows`) !== def.dimensions.rows
+  ) {
+    fail("eventLedger", `${label}.dimensions disagree with definition.json`);
+  }
+  const rulesObj = asJsonObject(roundObj["rules"], `${label}.rules`);
+  const roundCap = parseAmountU64(rulesObj["cap"], `${label}.rules.cap`);
+  if (roundCap !== cap) {
+    fail("eventLedger", `${label}.rules.cap disagrees with state-table cap`);
   }
   const snapshotId = asString(roundObj["snapshotId"], `${label}.snapshotId`);
   if (snapshotId !== mathHash) {
@@ -445,6 +521,19 @@ function verifyRoundEventLedger(
     );
   }
 
+  // Deterministic replay directly from definition.json + seed + entry.
+  const replay = replayRoundCounterSeed(def, row.seed, row.entry, cap);
+  if (
+    replay.exit !== row.exit ||
+    replay.totalPayout !== row.payout ||
+    replay.totalPayout !== roundTotal
+  ) {
+    fail(
+      "eventLedger",
+      `definition-replayed outcome disagrees with pool row at ${label}`,
+    );
+  }
+
   const rcObj = asJsonObject(roundObj["roundCounter"], `${label}.roundCounter`);
   assertExactKeys(
     rcObj,
@@ -463,13 +552,15 @@ function verifyRoundEventLedger(
   const expectedExit = expectedConverted ? 0 : rcEntry + rcVisible;
   if (
     rcEntry !== row.entry ||
+    rcVisible !== replay.visible ||
     rcExit !== row.exit ||
+    rcConverted !== replay.converted ||
     rcConverted !== expectedConverted ||
     rcExit !== expectedExit
   ) {
     fail(
       "eventLedger",
-      `replayed round disagrees with pool row counter state at ${label}`,
+      `replayed round disagrees with definition or pool row counter state at ${label}`,
     );
   }
 
@@ -479,9 +570,17 @@ function verifyRoundEventLedger(
   }
   let running = 0n;
   let sawStart = false;
+  let sawReveal = false;
+  let sawWinRules = false;
+  let winRulesSeq = -1;
   let sawComplete = false;
   let sawMystery = false;
   let lastCounterVar: number | undefined;
+  const observedCredits: {
+    readonly id: string;
+    readonly requested: bigint;
+    readonly credited: bigint;
+  }[] = [];
 
   for (let i = 0; i < events.length; i += 1) {
     const ev = asJsonObject(events[i], `${label}.events[${i}]`);
@@ -525,7 +624,33 @@ function verifyRoundEventLedger(
       }
       sawStart = true;
     }
-    if (kind === "variable-set") {
+    if (kind === "grid-revealed") {
+      if (sawReveal) {
+        fail("eventLedger", `${label} contains duplicate grid-revealed event`);
+      }
+      const stopsArr = asJsonArray(
+        payload["stops"],
+        `${label}.events[${i}].payload.stops`,
+      ).map((v, sIdx) =>
+        asU32(v, `${label}.events[${i}].payload.stops[${sIdx}]`),
+      );
+      if (
+        stopsArr.length !== replay.stops.length ||
+        stopsArr.some((s, r) => s !== replay.stops[r])
+      ) {
+        fail(
+          "eventLedger",
+          `${label} revealed stops disagree with DrawStream replay`,
+        );
+      }
+      if (!columnsEqual(payload["columns"], replay.initialColumns)) {
+        fail(
+          "eventLedger",
+          `${label} revealed grid disagrees with cyclic strip replay`,
+        );
+      }
+      sawReveal = true;
+    } else if (kind === "variable-set") {
       if (payload["scope"] === "round" && payload["id"] === "round-counter") {
         const valObj = asJsonObject(
           payload["value"],
@@ -556,8 +681,94 @@ function verifyRoundEventLedger(
         if (draws.length !== 0) {
           fail("eventLedger", `round-counter-mystery must consume zero draws`);
         }
+        if (
+          !replay.converted ||
+          replay.convertedColumns === null ||
+          !columnsEqual(payload["before"], replay.initialColumns) ||
+          !columnsEqual(payload["after"], replay.convertedColumns) ||
+          !positionsEqual(payload["positions"], replay.changedPositions)
+        ) {
+          fail(
+            "eventLedger",
+            `${label} Mystery transformation disagrees with definition replay`,
+          );
+        }
         sawMystery = true;
+      } else {
+        fail(
+          "eventLedger",
+          `${label} contains unexpected grid transformation ${action}/${operation}`,
+        );
       }
+    } else if (kind === "win-rules-evaluated") {
+      if (sawWinRules) {
+        fail(
+          "eventLedger",
+          `${label} contains duplicate win-rules-evaluated event`,
+        );
+      }
+      winRulesSeq = i;
+      const candsRaw = asJsonArray(
+        payload["candidates"],
+        `${label}.events[${i}].payload.candidates`,
+      );
+      if (candsRaw.length !== replay.candidates.length) {
+        fail(
+          "eventLedger",
+          `${label} win-rules-evaluated candidate count disagrees with definition`,
+        );
+      }
+      for (let cIdx = 0; cIdx < replay.candidates.length; cIdx += 1) {
+        const got = asJsonObject(
+          candsRaw[cIdx],
+          `${label}.events[${i}].payload.candidates[${cIdx}]`,
+        );
+        const exp = replay.candidates[cIdx]!;
+        const expectedId = `grid-${i}.${exp.id}`;
+        const gotId = asString(got["id"], `candidate[${cIdx}].id`);
+        const gotRule = asString(got["ruleId"], `candidate[${cIdx}].ruleId`);
+        const gotSym = asString(got["symbolId"], `candidate[${cIdx}].symbolId`);
+        const gotDisp = asString(
+          got["disposition"],
+          `candidate[${cIdx}].disposition`,
+        );
+        const gotAmt = parseAmountU64(
+          got["amount"],
+          `candidate[${cIdx}].amount`,
+        );
+        const gotLine =
+          got["lineId"] === null
+            ? null
+            : asString(got["lineId"], `candidate[${cIdx}].lineId`);
+        if (
+          gotId !== expectedId ||
+          gotRule !== exp.ruleId ||
+          gotLine !== exp.lineId ||
+          gotSym !== exp.symbolId ||
+          gotDisp !== exp.disposition ||
+          gotAmt !== exp.amount
+        ) {
+          fail(
+            "eventLedger",
+            `${label} win-rules-evaluated candidate[${cIdx}] disagrees with definition`,
+          );
+        }
+      }
+      sawWinRules = true;
+    } else if (kind === "award-applied") {
+      const awardId = asString(
+        payload["id"],
+        `${label}.events[${i}].payload.id`,
+      );
+      const awardRequested = parseAmountU64(
+        payload["requested"],
+        `${label}.events[${i}].payload.requested`,
+      );
+      observedCredits.push({
+        id: awardId,
+        requested: awardRequested,
+        credited: delta,
+      });
     } else if (kind === "round-completed") {
       if (i !== events.length - 1) {
         fail(
@@ -569,8 +780,25 @@ function verifyRoundEventLedger(
     }
   }
 
-  if (!sawStart || !sawComplete) {
-    fail("eventLedger", `${label} missing round-started or round-completed`);
+  if (!sawStart || !sawReveal || !sawWinRules || !sawComplete) {
+    fail(
+      "eventLedger",
+      `${label} missing required round-started, grid-revealed, win-rules-evaluated, or round-completed event`,
+    );
+  }
+  if (
+    observedCredits.length !== replay.acceptedCredits.length ||
+    observedCredits.some(
+      (c, cIdx) =>
+        c.id !== `grid-${winRulesSeq}.${replay.acceptedCredits[cIdx]!.id}` ||
+        c.requested !== replay.acceptedCredits[cIdx]!.requested ||
+        c.credited !== replay.acceptedCredits[cIdx]!.credited,
+    )
+  ) {
+    fail(
+      "eventLedger",
+      `${label} award-applied credits disagree with definition replay`,
+    );
   }
   if (running !== roundTotal) {
     fail(
@@ -799,7 +1027,36 @@ export function verifyRoundCounterArchive(
     );
   }
 
-  // 4) Exact state-table distribution & Markov stationary math verification.
+  // 3b) Parse full definition.json and derive exact stop enumeration & Markov distribution.
+  let roundCounterDef: RoundCounterMathDef;
+  let derived;
+  try {
+    roundCounterDef = parseRoundCounterDefinition(defBytes);
+    derived = analyzeRoundCounterDefinition(roundCounterDef);
+  } catch (err) {
+    fail(
+      "distributionMath",
+      err instanceof Error ? err.message : "invalid round-counter definition",
+    );
+  }
+
+  // 4) Exact state-table distribution & Markov stationary math verification against definition.json.
+  if (
+    stateTable.totalCombinations !== derived.totalCombinations ||
+    stateTable.maxCombinedAward !== derived.maxCombinedAward ||
+    stateTable.period !== derived.period ||
+    stateTable.reachableStates.length !== derived.reachableStates.length ||
+    stateTable.reachableStates.some(
+      (s, i) => s !== derived.reachableStates[i],
+    ) ||
+    !shareEquals(stateTable.stationaryRtp, derived.stationaryRtp) ||
+    !shareEquals(stateTable.stationaryHitRate, derived.stationaryHitRate)
+  ) {
+    fail(
+      "distributionMath",
+      "state-table summary disagrees with definition.json enumeration",
+    );
+  }
   if (
     stateTable.totalCombinations <= 0n ||
     stateTable.cap === 0n ||
@@ -912,16 +1169,45 @@ export function verifyRoundCounterArchive(
         );
       }
       groupLookup.set(`${s}:${group.exit}:${group.payout.toString()}`, group);
+      const derivedGroup = derived.groups[s]!.get(
+        `${group.exit}:${group.payout.toString()}`,
+      );
+      if (derivedGroup === undefined || derivedGroup.count !== group.count) {
+        fail(
+          "distributionMath",
+          `state ${s} group (${group.exit}, ${group.payout}) count disagrees with definition.json`,
+        );
+      }
+    }
+
+    if (st.groups.length !== derived.groups[s]!.size) {
+      fail(
+        "distributionMath",
+        `state ${s} group coverage disagrees with definition.json`,
+      );
+    }
+    if (
+      !shareEquals(st.stationaryWeight, derived.stationaryWeights[s]!) ||
+      !shareEquals(st.meanReturn, derived.stateMeanReturns[s]!) ||
+      !shareEquals(st.hitRate, derived.stateHitRates[s]!)
+    ) {
+      fail(
+        "distributionMath",
+        `state ${s} stationary weight, meanReturn, or hitRate disagrees with definition.json`,
+      );
     }
 
     if (!shareEquals(groupMassTotal, ONE_SHARE)) {
       fail("distributionMath", `state ${s} group masses do not sum to 1/1`);
     }
     for (let e = 0; e < stateTable.threshold; e += 1) {
-      if (!shareEquals(exitMassSums[e]!, st.exitProbabilities[e]!)) {
+      if (
+        !shareEquals(exitMassSums[e]!, st.exitProbabilities[e]!) ||
+        !shareEquals(st.exitProbabilities[e]!, derived.transitions[s]![e]!)
+      ) {
         fail(
           "distributionMath",
-          `state ${s} exitProbability[${e}] disagrees with group mass sum`,
+          `state ${s} exitProbability[${e}] disagrees with definition.json or group mass sum`,
         );
       }
     }
@@ -1075,6 +1361,7 @@ export function verifyRoundCounterArchive(
         wager,
         stateTable.cap,
         stateTable.threshold,
+        roundCounterDef,
         idx,
       );
       rounds.push(roundObj);

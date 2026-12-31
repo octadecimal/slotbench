@@ -110,6 +110,16 @@ function wagerAmount(value: unknown) {
   return raw;
 }
 
+function exactShare(value: unknown): {
+  readonly numerator: string;
+  readonly denominator: string;
+} {
+  const wire = record(value);
+  const numerator = string(wire.numerator, /^(0|[1-9]\d*)$/u);
+  const denominator = string(wire.denominator, /^[1-9]\d*$/u);
+  return { numerator, denominator };
+}
+
 function metrics(
   value: unknown,
   rounds: number,
@@ -136,6 +146,24 @@ function metrics(
   if (eligibleRounds === 0 && (totalUnits !== "0" || hits !== 0)) {
     return invalid();
   }
+  const exactRtp =
+    wire.exactRtp === undefined ? undefined : exactShare(wire.exactRtp);
+  const exactHitRate =
+    wire.exactHitRate === undefined ? undefined : exactShare(wire.exactHitRate);
+  if (exactHitRate !== undefined) {
+    if (BigInt(exactHitRate.numerator) > BigInt(exactHitRate.denominator)) {
+      return invalid();
+    }
+  }
+  if (exactRtp !== undefined && !allowUncapped) {
+    const wagerMicros = wager !== undefined ? BigInt(wager) : baseWager;
+    if (
+      BigInt(exactRtp.numerator) * wagerMicros >
+      cap * BigInt(exactRtp.denominator)
+    ) {
+      return invalid();
+    }
+  }
   const clipped =
     wire.clipped === undefined
       ? undefined
@@ -156,13 +184,17 @@ function metrics(
     return invalid();
   }
   const minDistinct = eligibleRounds === 0 ? 0 : 1;
+  const maxDistinct =
+    exactRtp !== undefined ? Math.max(eligibleRounds, 10_000) : eligibleRounds;
   return {
     rounds: actualRounds,
     totalUnits,
     hits,
-    distinctPayouts: integer(wire.distinctPayouts, minDistinct, eligibleRounds),
+    distinctPayouts: integer(wire.distinctPayouts, minDistinct, maxDistinct),
     ...(wager !== undefined && { wager }),
     ...(wire.eligibleRounds !== undefined && { eligibleRounds }),
+    ...(exactRtp !== undefined && { exactRtp }),
+    ...(exactHitRate !== undefined && { exactHitRate }),
     ...(clipped !== undefined && { clipped }),
     ...(overLimit !== undefined && { overLimit }),
     ...(excluded !== undefined && { excluded }),
@@ -923,11 +955,13 @@ export function decodeGeneticProgress(
     return invalid();
   const seedCount = integer(wire.seedCount, 1, 25_002);
   const cursor = integer(wire.cursor, 0, seedCount);
-  const trainingRounds = integer(wire.trainingRounds, 1, 4_096);
+  const method = choice(wire.method, ["sampled", "exact"]);
+  const maxAllowedTraining = method === "exact" ? 1_000_000 : 4_096;
+  const trainingRounds = integer(wire.trainingRounds, 1, maxAllowedTraining);
   const holdoutRounds = integer(wire.holdoutRounds, 0, 32_768);
   const allowUncapped = Boolean(expected.allowUncapped);
   const untilTarget = wire.untilTarget === true;
-  const maxTrainingRounds = untilTarget ? 4_096 : undefined;
+  const maxTrainingRounds = untilTarget ? maxAllowedTraining : undefined;
   return {
     id: expected.id,
     state: choice(wire.state, [
@@ -947,7 +981,7 @@ export function decodeGeneticProgress(
     cursor,
     seedCount,
     since: integer(wire.since, 0, 25_001),
-    method: choice(wire.method, ["sampled", "exact"]),
+    method,
     trainingRounds,
     holdoutRounds,
     ...(wire.confirmRounds !== undefined && {
@@ -978,7 +1012,11 @@ export function decodeGeneticProgress(
       trainingEpoch: integer(wire.trainingEpoch, 0, 100_000),
     }),
     ...(wire.activeTrainingRounds !== undefined && {
-      activeTrainingRounds: integer(wire.activeTrainingRounds, 1, 4_096),
+      activeTrainingRounds: integer(
+        wire.activeTrainingRounds,
+        1,
+        maxAllowedTraining,
+      ),
     }),
     totalGenerations: integer(wire.totalGenerations, 0, 25_000),
     generationsCompleted: integer(wire.generationsCompleted, 0, 25_000),
@@ -1051,7 +1089,8 @@ export function decodeGeneticReport(
     expected.expectedPolicyKind !== undefined
       ? expected.expectedPolicyKind === "natural-limit"
       : maximumReturnPolicy?.kind === "natural-limit";
-  const trainingRounds = integer(wire.trainingRounds, 1, 4_096);
+  const maxAllowedTraining = method === "exact" ? 1_000_000 : 4_096;
+  const trainingRounds = integer(wire.trainingRounds, 1, maxAllowedTraining);
   const holdoutRounds = integer(wire.holdoutRounds, 0, 32_768);
   const targetStop =
     wire.targetStop === undefined || wire.targetStop === null
@@ -1061,7 +1100,8 @@ export function decodeGeneticReport(
     wire.confirmRounds === undefined || wire.confirmRounds === null
       ? undefined
       : integer(wire.confirmRounds, 32_000, 512_000);
-  const maxTrainingRounds = targetStop !== undefined ? 4_096 : undefined;
+  const maxTrainingRounds =
+    targetStop !== undefined ? maxAllowedTraining : undefined;
   const maxHoldoutRounds =
     confirmRounds !== undefined
       ? Math.max(holdoutRounds, confirmRounds)

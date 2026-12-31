@@ -209,33 +209,38 @@ A `v10` archive (`archive.kind === "round-counter-package"`) carries a bounded `
 
 - **Offline verification (`verifyArchive`)** verifies exact rational unit row sums (`sum(exitProbabilities) = 1/1`), exact group masses (`count / totalCombinations`), exact stationary weights (`pi^T * P = pi^T` on the recurrent class reachable from `0`, including periodic chains), `stationaryRtp`, `stationaryHitRate`, distinct-seed coverage per positive `(entry, exit, payout)` group, and cross-file ledger consistency between `pool.ndjson` and `events.ndjson` (version `2`, `snapshotId === mathHash`, `wager`, `seed`, `roundCounter.{entry,exit}`, and `total === payout`).
 - **Two-stage unbiased sampling (`StatefulPoolSampler`)** samples for the player's current entry state (`0..6`) by first choosing a positive `(exit, payout)` group using its exact `BigInt` rational group mass and then choosing uniformly among the distinct retained seeds in that group. Independent-spin variance estimates (`computePoolStats`) are intentionally disabled; use `archive.stateTable.stationaryRtp`, `stationaryHitRate`, and per-state `meanReturn`.
-- **Paid-consumer host responsibilities (`StatefulRoundHost` reference):**
-  1. Persist the counter (`0..6`) keyed by `(player, gameRevision, normalizedStake)`. Start at `0` and restore on resume or when returning to an earlier stake.
+- **Paid-consumer host responsibilities (`StatefulRoundHost` & `StatefulRoundStore`):**
+  1. Persist the counter (`0..6`), wallet debit/credit, and settlement record inside a **single atomic transaction** (`StatefulRoundStore.runTransaction`) keyed by `(player, gameRevision, normalizedStake)` and original `roundId`. Start at `0` and restore on resume or when returning to an earlier stake.
   2. Reject stale `gameRevision` or stale `expectedEntryCounter` before debiting, drawing, or advancing state.
   3. Commit wager debit, payout settlement, and counter update atomically under the original `roundId`.
   4. Make retries idempotent under the original `roundId`: returning the exact original settlement without another debit, award, or counter advance, and rejecting conflicting parameters on an already-settled `roundId`.
-  5. Roll back counter and settlement completely if wallet debit or round execution fails mid-flight.
+  5. Roll back counter, wallet, and settlement completely if commit or round execution fails mid-flight.
 
 ```ts
-import { StatefulRoundHost, verifyArchive } from "@emotiona/consumer";
+import {
+  InMemoryTransactionalRoundStore,
+  StatefulRoundHost,
+  verifyArchive,
+} from "@emotiona/consumer";
 
 const verified = verifyArchive(v10TarBytes);
 if (!verified.ok || verified.archive.kind !== "round-counter-package") {
   throw new Error("Expected a verified v10 round-counter package");
 }
 
-const host = new StatefulRoundHost(verified.archive, {
-  settleAtomic: ({ roundId, playerId, wagerMicros, payoutMicros }) => {
-    // Commit debit + credit atomically in the host ledger under roundId.
-  },
+// Production hosts implement StatefulRoundStore backed by a SQL/ACID transaction;
+// InMemoryTransactionalRoundStore is a serializing transactional reference store.
+const store = new InMemoryTransactionalRoundStore({
+  defaultBalanceMicros: 100_000_000n,
 });
+const host = new StatefulRoundHost(verified.archive, store);
 
-const entry = host.getCounter(
+const entry = await host.getCounter(
   "player-1",
   verified.archive.mathHash,
   1_000_000n,
 );
-const settlement = host.playRound({
+const settlement = await host.playRound({
   roundId: "spin-0001",
   playerId: "player-1",
   gameRevision: verified.archive.mathHash,

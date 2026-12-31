@@ -190,7 +190,9 @@ pub(crate) fn enumerate_resolved(
         for entry in 0..threshold {
             let converted = entry + visible_markers >= threshold;
             let (exit, payout) = if converted {
-                conversion_counts[entry] += 1;
+                conversion_counts[entry] = conversion_counts[entry]
+                    .checked_add(1)
+                    .ok_or("roundCounter conversion count overflow")?;
                 (0_usize, conv_payout)
             } else {
                 (entry + visible_markers, plain_payout)
@@ -198,13 +200,22 @@ pub(crate) fn enumerate_resolved(
             if payout > max_combined_award {
                 max_combined_award = payout;
             }
-            transition_counts[entry][exit] += 1;
-            *groups[entry]
+            transition_counts[entry][exit] = transition_counts[entry][exit]
+                .checked_add(1)
+                .ok_or("roundCounter transition count overflow")?;
+            let group_count = groups[entry]
                 .entry((exit as u32, Amount(payout)))
-                .or_default() += 1;
-            state_return_sums[entry] += u128::from(payout);
+                .or_default();
+            *group_count = group_count
+                .checked_add(1)
+                .ok_or("roundCounter group count overflow")?;
+            state_return_sums[entry] = state_return_sums[entry]
+                .checked_add(u128::from(payout))
+                .ok_or("roundCounter aggregate payout overflow")?;
             if payout > 0 {
-                state_hit_counts[entry] += 1;
+                state_hit_counts[entry] = state_hit_counts[entry]
+                    .checked_add(1)
+                    .ok_or("roundCounter hit count overflow")?;
             }
         }
 
@@ -461,7 +472,8 @@ pub fn fast_outcome_with_counter(
         return Err(RoundError::InvalidState);
     }
     let analysis = resolved
-        .round_counter_analysis()
+        .try_round_counter_analysis()
+        .map_err(|_| RoundError::InvalidRules)?
         .ok_or(RoundError::InvalidState)?;
     analysis.validate_cap(Some(cap))?;
 

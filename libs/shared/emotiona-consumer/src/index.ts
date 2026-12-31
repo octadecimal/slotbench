@@ -127,6 +127,7 @@ export {
 export { verifyArchive, type VerifyArchiveOptions } from "./verify.js";
 
 export {
+  InMemoryTransactionalRoundStore,
   MAX_ATTEMPTS,
   MAX_INTEGER_BITS,
   POOL_SAMPLER_DOMAIN,
@@ -149,10 +150,14 @@ export {
   type RandomBytesProvider,
   type SampledRound,
   type StatefulHostErrorCode,
+  type StatefulRoundCommitParams,
   type StatefulRoundRequest,
   type StatefulRoundSettlement,
+  type StatefulRoundSettlementRecord,
+  type StatefulRoundStore,
+  type StatefulRoundTransaction,
   type StatefulSampledRound,
-  type StatefulWalletCallbacks,
+  type TransactionalStoreSnapshot,
 } from "./sampler.js";
 
 export {

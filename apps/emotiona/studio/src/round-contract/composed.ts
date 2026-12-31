@@ -600,8 +600,12 @@ export function validateRoundCounter(
     "Paid-round counter excludes repeats and other grid actions.",
   );
   ensure(
-    base.strips.every((strip) => !strip.includes(rc.wildSymbolId)),
-    "Paid-round counter wild symbol must stay off the strips.",
+    base.strips.every(
+      (strip) =>
+        !strip.includes(rc.wildSymbolId) &&
+        base.winRules.wilds.every((wild) => !strip.includes(wild.symbolId)),
+    ),
+    "Paid-round counter requires all wild symbols to stay off the strips.",
   );
   ensure(
     base.winRules.wilds.some((w) => w.symbolId === rc.wildSymbolId),
@@ -611,6 +615,34 @@ export function validateRoundCounter(
     base.awards.every((award) => award.symbolId !== rc.wildSymbolId),
     "Exclude the wild symbol's own line awards for a paid-round counter.",
   );
+  const hasCrossingScatter = base.winRules.rules.some(
+    (rule) => rule.kind === "scatter" && rule.symbols.includes(rc.wildSymbolId),
+  );
+  if (hasCrossingScatter) {
+    ensure(
+      base.winRules.between === "sum",
+      "Paid-round counter crossing prize requires Win Rules between = sum.",
+    );
+    ensure(
+      base.winRules.rules.every((rule) => !rule.exclusive),
+      "Paid-round counter crossing prize cannot be paired with exclusive rules.",
+    );
+    ensure(
+      base.winRules.rules.every(
+        (rule) =>
+          rule.kind !== "scatter" ||
+          !rule.symbols.includes(rc.wildSymbolId) ||
+          rule.overlap,
+      ),
+      "Paid-round counter crossing prize scatter rule must allow overlap.",
+    );
+    ensure(
+      base.winRules.multipliers.every(
+        (m) => m.symbolId !== rc.wildSymbolId && m.scope !== "grid",
+      ),
+      "Paid-round counter crossing prize cannot be scaled by wild or grid multipliers.",
+    );
+  }
 
   let totalCombinations = 1n;
   for (const strip of base.strips) {

@@ -152,9 +152,21 @@ fn feasibility_report(
         .allocation
         .as_ref()
         .map(|allocation| allocation.plan_hash());
-    let round_counter = snapshot
+    let round_counter = match snapshot
         .composed()
-        .and_then(|composed| composed.round_counter_analysis());
+        .map(emotiona_contract::composed::Resolved::try_round_counter_analysis)
+    {
+        Some(Ok(analysis)) => analysis,
+        Some(Err(msg)) => {
+            return Err(ApiError::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "invalid_round_counter",
+                msg,
+                Some("draft"),
+            ));
+        }
+        None => None,
+    };
     encode(&Report {
         identity: evidence.identity(),
         support,

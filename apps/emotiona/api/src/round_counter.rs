@@ -1,3 +1,8 @@
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex, OnceLock},
+};
+
 use axum::{
     Extension, Router,
     body::Body,
@@ -10,11 +15,13 @@ use axum::{
     routing::post,
 };
 use emotiona_contract::{
-    Amount,
+    Amount, Share,
     composed::BASE_WAGER,
+    feasibility::{PlanInput, assess, inspect_support},
+    maximum_return::MaximumReturnPolicy,
     resolution::resolve_lines,
     round::{GeneratedRound, RoundError, Rules, play_resolved_round_with_counter_bounded},
-    round_counter::{ROUND_COUNTER_THRESHOLD, enumerate_round_counter},
+    round_counter::{ROUND_COUNTER_THRESHOLD, RoundCounterAnalysis, enumerate_round_counter},
     stream::Seed,
 };
 use emotiona_export::{
@@ -36,6 +43,38 @@ use crate::{
 
 const MAX_PACKAGE_BYTES: usize = 32 * 1024 * 1024;
 const DEFAULT_WALLET_BALANCE: i64 = 100_000_000;
+const MAX_ANALYSIS_CACHE_ENTRIES: usize = 64;
+
+fn cached_round_counter_analysis(
+    snapshot: &emotiona_contract::resolution::ResolvedSnapshot,
+) -> Result<Arc<RoundCounterAnalysis>, &'static str> {
+    static CACHE: OnceLock<Mutex<BTreeMap<String, Arc<RoundCounterAnalysis>>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(BTreeMap::new()));
+    let key = snapshot.math_hash();
+    if let Ok(guard) = cache.lock()
+        && let Some(hit) = guard.get(key)
+    {
+        return Ok(Arc::clone(hit));
+    }
+    let analysis = Arc::new(enumerate_round_counter(snapshot)?);
+    if let Ok(mut guard) = cache.lock() {
+        if guard.len() >= MAX_ANALYSIS_CACHE_ENTRIES {
+            guard.clear();
+        }
+        guard.insert(key.to_owned(), Arc::clone(&analysis));
+    }
+    Ok(analysis)
+}
+
+fn share_within_ppm(actual: &Share, target: &Share, tolerance_ppm: u32) -> bool {
+    let diff = if actual >= target {
+        actual - target
+    } else {
+        target - actual
+    };
+    let bound = Share::new(u64::from(tolerance_ppm), 1_000_000).expect("nonzero denominator");
+    diff <= bound
+}
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS playtest_round_counters (
@@ -116,7 +155,7 @@ async fn analysis(State(state): State<AppState>, request: Request) -> Result<Res
                 .map_err(|_| ApiError::invalid_spec("analysis"))?;
             let snapshot =
                 resolve_lines(input.draft.get()).map_err(|_| ApiError::invalid_spec("draft"))?;
-            let report = enumerate_round_counter(&snapshot).map_err(|msg| {
+            let report = cached_round_counter_analysis(&snapshot).map_err(|msg| {
                 ApiError::new(
                     StatusCode::UNPROCESSABLE_ENTITY,
                     "invalid_round_counter",
@@ -124,7 +163,7 @@ async fn analysis(State(state): State<AppState>, request: Request) -> Result<Res
                     Some("draft"),
                 )
             })?;
-            let mut response = encode(&report)?;
+            let mut response = encode(report.as_ref())?;
             response
                 .headers_mut()
                 .insert(CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
@@ -149,6 +188,14 @@ struct PackageInput<'a> {
     run_id: Option<String>,
     #[serde(default)]
     revision_id: Option<String>,
+    plan: PlanInput,
+    expected_math_hash: String,
+    approved_rtp: Share,
+    approved_hit_rate: Share,
+    #[serde(default)]
+    rtp_tolerance_ppm: Option<u32>,
+    #[serde(default)]
+    hit_tolerance_ppm: Option<u32>,
 }
 
 async fn package(State(state): State<AppState>, request: Request) -> Result<Response, ApiError> {
@@ -168,6 +215,92 @@ async fn package(State(state): State<AppState>, request: Request) -> Result<Resp
                     "invalid_round_counter",
                     "v10 package requires a paid-round counter game.",
                     Some("draft"),
+                ));
+            }
+            if input.expected_math_hash != snapshot.math_hash() {
+                return Err(ApiError::new(
+                    StatusCode::CONFLICT,
+                    "stale_revision_state",
+                    "The approved run mathHash does not match the submitted draft.",
+                    Some("expectedMathHash"),
+                ));
+            }
+            let analysis = cached_round_counter_analysis(&snapshot).map_err(|msg| {
+                ApiError::new(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "invalid_round_counter",
+                    msg,
+                    Some("draft"),
+                )
+            })?;
+            if analysis.validate_cap(Some(input.cap)).is_err() {
+                return Err(ApiError::new(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "round_counter_export_blocked",
+                    format!(
+                        "Cap must be a whole wager multiple covering the largest combined award ({}).",
+                        analysis.max_combined_award.0
+                    ),
+                    Some("cap"),
+                ));
+            }
+            // Enforce mandatory Targets feasibility & tolerance checks before serialization.
+            if input.plan.cap != input.cap {
+                return Err(ApiError::new(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "round_counter_export_blocked",
+                    "Targets cap disagrees with requested package cap.",
+                    Some("plan"),
+                ));
+            }
+            let evidence = inspect_support(
+                &snapshot,
+                input.plan.cap,
+                emotiona_contract::round_counter::MAX_ROUND_COUNTER_COMBINATIONS,
+                &[],
+                0,
+            )
+            .map_err(|err| {
+                ApiError::new(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "round_counter_export_blocked",
+                    format!("Could not verify Targets evidence: {err:?}"),
+                    Some("plan"),
+                )
+            })?;
+            let assessment = assess(&snapshot, &input.plan, &evidence);
+            if !assessment.blockers.is_empty() {
+                return Err(ApiError::new(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "round_counter_export_blocked",
+                    "Targets feasibility check has unresolved blockers; export is blocked.",
+                    Some("plan"),
+                ));
+            }
+            let rtp_tol = input.rtp_tolerance_ppm.unwrap_or(0);
+            let hit_tol = input.hit_tolerance_ppm.unwrap_or(0);
+            if rtp_tol > 50_000 || hit_tol > 50_000 {
+                return Err(ApiError::new(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "round_counter_export_blocked",
+                    "Approved run tolerance exceeds the 5% (50,000 ppm) ceiling.",
+                    Some("rtpTolerancePpm"),
+                ));
+            }
+            if !share_within_ppm(&analysis.stationary_rtp, &input.approved_rtp, rtp_tol) {
+                return Err(ApiError::new(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "round_counter_export_blocked",
+                    "Stationary RTP is outside the approved run tolerance.",
+                    Some("approvedRtp"),
+                ));
+            }
+            if !share_within_ppm(&analysis.stationary_hit_rate, &input.approved_hit_rate, hit_tol) {
+                return Err(ApiError::new(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "round_counter_export_blocked",
+                    "Stationary hit rate is outside the approved run tolerance.",
+                    Some("approvedHitRate"),
                 ));
             }
             let max_search = input.max_search_per_state.unwrap_or(50_000);
@@ -202,7 +335,8 @@ async fn package(State(state): State<AppState>, request: Request) -> Result<Resp
                     Some("package"),
                 )
             })?;
-            // Required download check: reopen and verify the exact bytes before release!
+            // Required download check: reopen serialized bytes via consumer reader, replay every
+            // retained seed, and compare against the approved analysis/run before release.
             let verified = read_round_counter_package(bytes.as_slice(), None).map_err(|err| {
                 ApiError::new(
                     StatusCode::UNPROCESSABLE_ENTITY,
@@ -211,6 +345,20 @@ async fn package(State(state): State<AppState>, request: Request) -> Result<Resp
                     Some("package"),
                 )
             })?;
+            if verified.math_hash != snapshot.math_hash()
+                || verified.state_table.stationary_rtp != analysis.stationary_rtp
+                || verified.state_table.stationary_hit_rate != analysis.stationary_hit_rate
+                || verified.state_table.cap != input.cap
+                || verified.state_table.min_distinct_seeds_per_group
+                    != input.min_distinct_seeds_per_group
+            {
+                return Err(ApiError::new(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "round_counter_export_blocked",
+                    "Reopened package disagrees with the approved run analysis.",
+                    Some("package"),
+                ));
+            }
             let mut response = Response::new(Body::from(bytes));
             response
                 .headers_mut()
@@ -326,6 +474,8 @@ struct CounterSpinInput<'a> {
     spin_index: u32,
     rules: Rules,
     #[serde(default)]
+    policy: Option<MaximumReturnPolicy>,
+    #[serde(default)]
     initial_balance_micros: Option<i64>,
 }
 
@@ -378,25 +528,27 @@ async fn counter_spin(
 
 fn request_digest(
     math_hash: &str,
-    revision_key: &str,
-    stake_micros: Amount,
-    expected_entry_counter: u32,
-    session_seed: Seed,
-    spin_index: u32,
-    rules: Rules,
+    input: &CounterSpinInput<'_>,
+    policy: Option<MaximumReturnPolicy>,
 ) -> String {
     let mut hasher = Sha256::new();
     hasher.update(b"emotiona-playtest-counter-spin-v1\0");
     hasher.update(math_hash.as_bytes());
     hasher.update(b"\0");
-    hasher.update(revision_key.as_bytes());
+    hasher.update(input.revision_key.as_bytes());
     hasher.update(b"\0");
-    hasher.update(stake_micros.0.to_be_bytes());
-    hasher.update(expected_entry_counter.to_be_bytes());
-    hasher.update(session_seed);
-    hasher.update(spin_index.to_be_bytes());
-    hasher.update(rules.step_limit.to_be_bytes());
-    hasher.update(rules.cap.map_or(0_u64, |c| c.0).to_be_bytes());
+    hasher.update(input.stake_micros.0.to_be_bytes());
+    hasher.update(input.expected_entry_counter.to_be_bytes());
+    hasher.update(input.session_seed);
+    hasher.update(input.spin_index.to_be_bytes());
+    hasher.update(input.rules.step_limit.to_be_bytes());
+    hasher.update(input.rules.cap.map_or(0_u64, |c| c.0).to_be_bytes());
+    if let Some(p) = policy
+        && let Ok(encoded) = serde_json::to_vec(&p)
+    {
+        hasher.update(b"\0");
+        hasher.update(encoded);
+    }
     format!("{:x}", hasher.finalize())
 }
 
@@ -449,15 +601,47 @@ fn execute_counter_spin(
         ));
     }
 
-    let digest = request_digest(
-        snapshot.math_hash(),
-        &input.revision_key,
-        input.stake_micros,
-        input.expected_entry_counter,
-        input.session_seed,
-        input.spin_index,
+    if let Some(requested_policy) = &input.policy
+        && snapshot.maximum_return_policy() != Some(*requested_policy)
+    {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "stale_revision_state",
+            "Requested maximumReturnPolicy disagrees with the submitted draft.",
+            Some("policy"),
+        ));
+    }
+
+    // Precompute analysis (cached by math_hash) and evaluate deterministic round BEFORE
+    // acquiring the SQLite mutex so zero enumeration or replay runs while holding the DB lock.
+    let analysis = cached_round_counter_analysis(&snapshot).map_err(|msg| {
+        ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid_round_counter",
+            msg,
+            Some("draft"),
+        )
+    })?;
+    analysis
+        .validate_cap(input.rules.cap)
+        .map_err(map_round_error)?;
+
+    let derived = spin_seed(input.session_seed, input.spin_index);
+    let round = play_resolved_round_with_counter_bounded(
+        &snapshot,
+        derived,
         input.rules,
-    );
+        Some(input.expected_entry_counter),
+        Some(MAX_RESPONSE_BYTES),
+    )
+    .map_err(map_round_error)?;
+    let rc_state = round.round_counter().ok_or_else(ApiError::internal)?;
+    let payout_micros = scale_payout_for_stake(round.total().0, input.stake_micros.0)?;
+    let payout_i64 =
+        i64::try_from(payout_micros).map_err(|_| ApiError::invalid_spec("stakeMicros"))?;
+
+    let effective_policy = input.policy.or_else(|| snapshot.maximum_return_policy());
+    let digest = request_digest(snapshot.math_hash(), &input, effective_policy);
     let now = auth.now_secs();
     let stake_i64 = input.stake_micros.0 as i64;
 
@@ -514,22 +698,7 @@ fn execute_counter_spin(
         ));
     }
 
-    // 3. Execute deterministic round at current_counter (validating cap & state).
-    let derived = spin_seed(input.session_seed, input.spin_index);
-    let round = play_resolved_round_with_counter_bounded(
-        &snapshot,
-        derived,
-        input.rules,
-        Some(current_counter),
-        Some(MAX_RESPONSE_BYTES),
-    )
-    .map_err(map_round_error)?;
-    let rc_state = round.round_counter().ok_or_else(ApiError::internal)?;
-    let payout_micros = scale_payout_for_stake(round.total().0, input.stake_micros.0)?;
-    let payout_i64 =
-        i64::try_from(payout_micros).map_err(|_| ApiError::invalid_spec("stakeMicros"))?;
-
-    // 4. Read/update wallet balance atomically with counter and settlement.
+    // 3. Read/update wallet balance atomically with counter and settlement (precomputed above).
     let default_balance = input
         .initial_balance_micros
         .unwrap_or(DEFAULT_WALLET_BALANCE);

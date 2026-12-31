@@ -1,4 +1,8 @@
+import path from "node:path";
 import { expect, test } from "@playwright/test";
+import { exportDefinition } from "../src/library/imports";
+import { decodeLinesDraft, type LinesDraft } from "../src/model/lines-draft";
+import { orchardLines } from "../src/model/lines-starter";
 import {
   expectRaisedSelection,
   isPhoneViewport,
@@ -9,6 +13,49 @@ import {
   undoDraft,
 } from "./studio-panels";
 import { setMaximumReturnPolicy } from "./targets-controls";
+
+const V10_FIXTURE_PATH = path.resolve(
+  import.meta.dirname,
+  "../../../../libs/emotiona/export/tests/fixtures/round-counter-v10.tar",
+);
+
+function makeCompatible12xDefinitionJson(): string {
+  const base = decodeLinesDraft(orchardLines);
+  const compatible: LinesDraft = {
+    ...base,
+    strips: [
+      ["bell", "lemon", "lemon", "lemon"],
+      ["bell", "lemon", "lemon", "lemon"],
+      ["cherry", "lemon"],
+      ["lemon"],
+      ["lemon"],
+    ],
+    lines: [{ id: "mid", rows: [1, 1, 1, 1, 1] }],
+    awards: [{ symbolId: "cherry", count: 3, multiplier: "10" }],
+    targets: {
+      cap: 12_000_000n,
+      zero: {
+        share: { kind: "locked", value: { numerator: 3n, denominator: 4n } },
+      },
+      ranges: [
+        {
+          lower: 1n,
+          upper: 12_000_000n,
+          share: { kind: "locked", value: { numerator: 1n, denominator: 4n } },
+          exacts: [],
+          remainder: {
+            share: {
+              kind: "flexible",
+              value: { numerator: 1n, denominator: 1n },
+            },
+            mean: { numerator: 2n, denominator: 1n },
+          },
+        },
+      ],
+    },
+  };
+  return exportDefinition(compatible);
+}
 
 test("authors ordered grid actions, replays a real round and reopens the same math", async ({
   page,
@@ -149,34 +196,102 @@ test("settles an authored cascade cleanly at its repeat limit", async ({
   ).toBeVisible();
 });
 
-test("authors paid-round counter, checks feasibility-only Targets, Analyze stationary table, and stateful Playtest", async ({
+test("blocks incompatible drafts non-destructively, authors paid-round counter on compatible 12x strips, checks Targets/Analyze/Export/Playtest, and verifies real v10 archive offline", async ({
   page,
 }) => {
+  test.setTimeout(120_000);
   await page.goto("/?studio-preview=game");
   const click = (name: string) =>
     page.getByRole("button", { name, exact: true }).click();
+
+  // 1. Starter 5x3 Lines exceeds stop/action limits -> MUST block with guidance
+  //    instead of silently truncating strips or discarding actions!
   await click("Start 5×3 Lines");
   const hash = page.getByLabel("Math hash");
   await click("Features");
   await click("Enable Grid effects");
   await click("Rules");
-  await click("Enable paid-round counter");
+  await expect(hash).toHaveText(/^[0-9a-f]{64}$/);
+  const starterHash = await hash.textContent();
   await expect(
-    page.getByRole("combobox", { name: "Counter marker symbol" }),
+    page.getByRole("note", { name: "Paid-round counter requirements" }),
   ).toBeVisible();
   await expect(
-    page.getByRole("combobox", { name: "Counter wild symbol" }),
+    page.getByRole("button", {
+      name: "Enable paid-round counter",
+      exact: true,
+    }),
+  ).toBeDisabled();
+  await expect(hash).toHaveText(starterHash ?? "");
+
+  // 2. Import a compatible small-strip 12x draft (MBBB/MBBB/AB/B/B) via Studio Library.
+  await page.goto("/");
+  const library = page.getByRole("region", { name: "Library controls" });
+  await page.getByText("Personal library", { exact: true }).click();
+  await page.getByText("Import definition or table", { exact: true }).click();
+  await library
+    .getByLabel("Import text")
+    .fill(makeCompatible12xDefinitionJson());
+  await library.getByRole("button", { name: "Preview import" }).click();
+  await library
+    .getByLabel("New draft name")
+    .fill(isPhoneViewport(page) ? "Counter 12x phone" : "Counter 12x desktop");
+  await library.getByRole("button", { name: "Create imported draft" }).click();
+
+  // 3. Follow the non-destructive guidance (remove starter action & repeat) before enabling counter.
+  await click("Features");
+  await click("Enable Grid effects");
+  await click("Rules");
+  await expect(
+    page.getByRole("note", { name: "Paid-round counter requirements" }),
   ).toBeVisible();
-  if (isPhoneViewport(page)) {
-    // Also exercise removing the optional flat crossing prize (distinct mathHash
-    // isolates persisted counter state from the desktop project's run).
-    const crossingBox = page.getByRole("checkbox", {
-      name: /proposed flat crossing prize/i,
-    });
+  await click("Remove action 1");
+  await page.getByLabel("Repeat behavior").selectOption("none");
+  await click("Apply repeat and weights");
+  const enableBtn = page.getByRole("button", {
+    name: "Enable paid-round counter",
+    exact: true,
+  });
+  await expect(enableBtn).toBeEnabled();
+  await enableBtn.click();
+
+  const markerSelect = page.getByRole("combobox", {
+    name: "Counter marker symbol",
+  });
+  const wildSelect = page.getByRole("combobox", {
+    name: "Counter wild symbol",
+  });
+  await expect(markerSelect).toBeVisible();
+  await expect(wildSelect).toBeVisible();
+
+  // Set marker = bell, wild = seven (matches 12x combined award: 10x cherry + 2x crossing).
+  await wildSelect.selectOption("seven");
+  await markerSelect.selectOption("bell");
+
+  // Verify crossing prize opt-out persists across marker edits (keyboard toggle!).
+  const crossingBox = page.getByRole("checkbox", {
+    name: /proposed flat crossing prize/i,
+  });
+  await expect(crossingBox).toBeChecked();
+  await crossingBox.focus();
+  await page.keyboard.press("Space");
+  await expect(crossingBox).not.toBeChecked();
+  await markerSelect.selectOption("lemon");
+  await expect(crossingBox).not.toBeChecked();
+  await markerSelect.selectOption("bell");
+  await expect(crossingBox).not.toBeChecked();
+  if (!isPhoneViewport(page)) {
+    // Re-enable optional crossing prize on desktop so desktop tests 12.00x combined award
+    // and phone tests the crossing-prize-off 10.00x variant.
+    await crossingBox.focus();
+    await page.keyboard.press("Space");
     await expect(crossingBox).toBeChecked();
-    await crossingBox.uncheck();
-    await expect(crossingBox).not.toBeChecked();
   }
+
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(page.viewportSize()?.width ?? 0);
+
   await expect(hash).toHaveText(/^[0-9a-f]{64}$/);
   const counterHash = await hash.textContent();
 
@@ -187,12 +302,17 @@ test("authors paid-round counter, checks feasibility-only Targets, Analyze stati
   await expect(hash).toHaveText(counterHash ?? "");
 
   // Save & reopen preserves exact mathHash and counter settings.
-  await saveDraft(page, "Paid-round counter fixture");
+  await saveDraft(
+    page,
+    isPhoneViewport(page)
+      ? "Paid-round counter 12x phone"
+      : "Paid-round counter 12x desktop",
+  );
   await page.reload();
   await click("Features");
   await expect(hash).toHaveText(counterHash ?? "");
 
-  // Targets shows feasibility-only notice and disables independent-spin volatility.
+  // 4. Targets shows feasibility-only notice and disables independent-spin volatility.
   await openStage(page, "Targets");
   await expect(
     page.getByText(
@@ -200,13 +320,33 @@ test("authors paid-round counter, checks feasibility-only Targets, Analyze stati
     ),
   ).toBeVisible();
 
-  // Analyze renders exact stationary Markov weights table.
+  // 5. Analyze renders exact stationary Markov weights table and largest combined award.
   await openStage(page, "Analyze");
   await expect(
     page.getByRole("table", { name: "Stationary state weights" }),
   ).toBeVisible();
+  await expect(
+    page.getByRole("region", {
+      name: "Paid-round counter exact stationary analysis",
+    }),
+  ).toContainText(isPhoneViewport(page) ? "10.00×" : "12.00×");
 
-  // Playtest carries counter state forward across spins and isolates stakes.
+  // 6. Export enforces mandatory Targets feasibility gate before download.
+  await openStage(page, "Export");
+  await expect(
+    page.getByRole("button", {
+      name: /Download v10 state-conditioned package/i,
+    }),
+  ).toBeDisabled();
+  await expect(
+    page
+      .getByRole("region", {
+        name: "Paid-round counter exact stationary analysis",
+      })
+      .getByRole("alert"),
+  ).toContainText(/Export blocked by Targets/i);
+
+  // 7. Playtest carries counter state forward across spins and isolates 1x -> 2x -> 1x stakes.
   await playtestTrigger(page).click();
   const counterStatus = page.getByRole("status", {
     name: "Paid-round counter status",
@@ -214,11 +354,27 @@ test("authors paid-round counter, checks feasibility-only Targets, Analyze stati
   await expect(counterStatus).toContainText("Counter 0/7");
   await page.getByRole("button", { name: /^Spin/u }).click();
   await expect(counterStatus).toContainText(/Entry 0 \+/);
-  // Switch stake to 2x -> isolated counter starts at 0/7.
+  const afterFirstSpinText = (await counterStatus.textContent()) ?? "";
+  const exitMatch = /Exit (\d)/u.exec(afterFirstSpinText);
+  const stake1Exit = exitMatch ? exitMatch[1] : "0";
+
   const stakeSelect = page.getByRole("combobox", {
     name: "Paid-round counter stake",
   });
   await expect(stakeSelect).toBeEnabled();
   await stakeSelect.selectOption("2000000");
   await expect(counterStatus).toContainText("Counter 0/7");
+  await stakeSelect.selectOption("1000000");
+  await expect(counterStatus).toContainText(`Counter ${stake1Exit}/7`);
+
+  // 8. Verify real Rust-emitted v10 package offline on /verify (definition-driven replay!).
+  await page.goto("/verify", { waitUntil: "networkidle" });
+  await page
+    .getByLabel("Choose an Emotiona .tar archive")
+    .setInputFiles(V10_FIXTURE_PATH);
+  await expect(page.getByText(/Verified/i).first()).toBeVisible();
+  await page.getByRole("tab", { name: /Pool/i }).click();
+  await expect(
+    page.getByRole("region", { name: "v10 state-conditioned Markov table" }),
+  ).toContainText("32 stops");
 });

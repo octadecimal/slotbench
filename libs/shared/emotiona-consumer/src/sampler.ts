@@ -1059,35 +1059,132 @@ export interface StatefulRoundSettlement {
   readonly round: JsonObject;
 }
 
-export interface StatefulWalletCallbacks {
-  readonly settleAtomic: (params: {
-    readonly roundId: string;
-    readonly playerId: string;
-    readonly wagerMicros: bigint;
-    readonly payoutMicros: bigint;
-  }) => void;
+export interface StatefulRoundSettlementRecord {
+  readonly digest: string;
+  readonly settlement: StatefulRoundSettlement;
+}
+
+export interface StatefulRoundCommitParams {
+  readonly roundId: string;
+  readonly digest: string;
+  readonly playerId: string;
+  readonly gameRevision: string;
+  readonly normalizedStakeMicros: bigint;
+  readonly entryCounter: number;
+  readonly exitCounter: number;
+  readonly wagerMicros: bigint;
+  readonly payoutMicros: bigint;
+  readonly settlement: StatefulRoundSettlement;
+}
+
+export interface StatefulRoundTransaction {
+  readonly getCounter: (
+    playerId: string,
+    gameRevision: string,
+    normalizedStakeMicros: bigint,
+  ) => Promise<number> | number;
+  readonly getSettlement: (
+    roundId: string,
+  ) =>
+    | Promise<StatefulRoundSettlementRecord | undefined>
+    | StatefulRoundSettlementRecord
+    | undefined;
+  readonly commitRound: (
+    params: StatefulRoundCommitParams,
+  ) => Promise<void> | void;
 }
 
 /**
- * Reference paid-consumer host enforcing atomic `(player, gameRevision, stake)`
- * counter persistence (`0..6`), idempotent retries under the original `roundId`,
- * stale-state rejection, stake-switch isolation, and rollback on failure.
+ * Single-transaction persistence contract for paid-round counter hosts.
+ * Implementations must execute debit, payout credit, `(player, gameRevision, stake)`
+ * counter update, and `roundId` idempotency persistence inside one atomic transaction,
+ * rolling back every change on failure.
  */
-export class StatefulRoundHost {
-  readonly sampler: StatefulPoolSampler;
-  private readonly counters = new Map<string, number>();
-  private readonly settlements = new Map<
-    string,
-    { readonly digest: string; readonly settlement: StatefulRoundSettlement }
-  >();
-  private readonly wallet: StatefulWalletCallbacks | undefined;
+export interface StatefulRoundStore {
+  readonly getCounter: (
+    playerId: string,
+    gameRevision: string,
+    normalizedStakeMicros: bigint,
+  ) => Promise<number> | number;
+  readonly runTransaction: <T>(
+    work: (tx: StatefulRoundTransaction) => Promise<T> | T,
+  ) => Promise<T>;
+}
 
-  constructor(
-    archive: VerifiedRoundCounterArchive,
-    wallet?: StatefulWalletCallbacks,
-  ) {
-    this.sampler = new StatefulPoolSampler(archive);
-    this.wallet = wallet;
+export interface TransactionalStoreSnapshot {
+  readonly balances: Readonly<Record<string, string>>;
+  readonly debitedRounds: Readonly<Record<string, number>>;
+  readonly counters: Readonly<Record<string, number>>;
+  readonly settlements: Readonly<
+    Record<
+      string,
+      {
+        readonly digest: string;
+        readonly settlement: {
+          readonly roundId: string;
+          readonly playerId: string;
+          readonly gameRevision: string;
+          readonly normalizedStakeMicros: string;
+          readonly replayed: boolean;
+          readonly entryCounter: number;
+          readonly exitCounter: number;
+          readonly converted: boolean;
+          readonly wagerMicros: string;
+          readonly payoutMicros: string;
+          readonly poolIndex: number;
+          readonly ordinal: number;
+          readonly round: JsonObject;
+        };
+      }
+    >
+  >;
+}
+
+/**
+ * Reference serialized transactional store supporting atomic debit/payout/counter/idempotency
+ * commits, full rollback on failure, and durable JSON snapshot save/restore across restarts.
+ */
+export class InMemoryTransactionalRoundStore implements StatefulRoundStore {
+  private balances = new Map<string, bigint>();
+  private debitedRounds = new Map<string, number>();
+  private counters = new Map<string, number>();
+  private settlements = new Map<string, StatefulRoundSettlementRecord>();
+  private lockTail: Promise<void> = Promise.resolve();
+  private readonly defaultBalanceMicros: bigint;
+  private readonly beforeCommitHook:
+    ((params: StatefulRoundCommitParams) => Promise<void> | void) | undefined;
+
+  constructor(options?: {
+    readonly defaultBalanceMicros?: bigint;
+    readonly beforeCommit?: (
+      params: StatefulRoundCommitParams,
+    ) => Promise<void> | void;
+    readonly snapshot?: TransactionalStoreSnapshot;
+  }) {
+    this.defaultBalanceMicros = options?.defaultBalanceMicros ?? 100_000_000n;
+    this.beforeCommitHook = options?.beforeCommit;
+    if (options?.snapshot !== undefined) {
+      for (const [k, v] of Object.entries(options.snapshot.balances)) {
+        this.balances.set(k, BigInt(v));
+      }
+      for (const [k, v] of Object.entries(options.snapshot.debitedRounds)) {
+        this.debitedRounds.set(k, v);
+      }
+      for (const [k, v] of Object.entries(options.snapshot.counters)) {
+        this.counters.set(k, v);
+      }
+      for (const [k, rec] of Object.entries(options.snapshot.settlements)) {
+        this.settlements.set(k, {
+          digest: rec.digest,
+          settlement: {
+            ...rec.settlement,
+            normalizedStakeMicros: BigInt(rec.settlement.normalizedStakeMicros),
+            wagerMicros: BigInt(rec.settlement.wagerMicros),
+            payoutMicros: BigInt(rec.settlement.payoutMicros),
+          },
+        });
+      }
+    }
   }
 
   private stateKey(
@@ -1096,6 +1193,14 @@ export class StatefulRoundHost {
     normalizedStakeMicros: bigint,
   ): string {
     return `${playerId}\0${gameRevision}\0${normalizedStakeMicros.toString()}`;
+  }
+
+  getBalance(playerId: string): bigint {
+    return this.balances.get(playerId) ?? this.defaultBalanceMicros;
+  }
+
+  getDebitedRounds(playerId: string): number {
+    return this.debitedRounds.get(playerId) ?? 0;
   }
 
   getCounter(
@@ -1110,7 +1215,123 @@ export class StatefulRoundHost {
     );
   }
 
-  playRound(request: StatefulRoundRequest): StatefulRoundSettlement {
+  exportSnapshot(): TransactionalStoreSnapshot {
+    const balances: Record<string, string> = {};
+    for (const [k, v] of this.balances) balances[k] = v.toString();
+    const debitedRounds: Record<string, number> = {};
+    for (const [k, v] of this.debitedRounds) debitedRounds[k] = v;
+    const counters: Record<string, number> = {};
+    for (const [k, v] of this.counters) counters[k] = v;
+    const settlements: Record<
+      string,
+      TransactionalStoreSnapshot["settlements"][string]
+    > = {};
+    for (const [k, rec] of this.settlements) {
+      settlements[k] = {
+        digest: rec.digest,
+        settlement: {
+          ...rec.settlement,
+          normalizedStakeMicros:
+            rec.settlement.normalizedStakeMicros.toString(),
+          wagerMicros: rec.settlement.wagerMicros.toString(),
+          payoutMicros: rec.settlement.payoutMicros.toString(),
+        },
+      };
+    }
+    return { balances, debitedRounds, counters, settlements };
+  }
+
+  async runTransaction<T>(
+    work: (tx: StatefulRoundTransaction) => Promise<T> | T,
+  ): Promise<T> {
+    const prev = this.lockTail;
+    let release!: () => void;
+    this.lockTail = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await prev;
+
+    // Stage copies so any error rolls back all balance, counter, and settlement writes atomically.
+    const stagedBalances = new Map(this.balances);
+    const stagedDebited = new Map(this.debitedRounds);
+    const stagedCounters = new Map(this.counters);
+    const stagedSettlements = new Map(this.settlements);
+
+    const tx: StatefulRoundTransaction = {
+      getCounter: (playerId, gameRevision, stake) =>
+        stagedCounters.get(this.stateKey(playerId, gameRevision, stake)) ?? 0,
+      getSettlement: (roundId) => stagedSettlements.get(roundId),
+      commitRound: async (params) => {
+        if (stagedSettlements.has(params.roundId)) {
+          throw new StatefulHostError(
+            "round_id_conflict",
+            "roundId already committed in transaction",
+          );
+        }
+        const currentBalance =
+          stagedBalances.get(params.playerId) ?? this.defaultBalanceMicros;
+        const nextBalance =
+          currentBalance - params.wagerMicros + params.payoutMicros;
+        const nextDebited = (stagedDebited.get(params.playerId) ?? 0) + 1;
+        stagedBalances.set(params.playerId, nextBalance);
+        stagedDebited.set(params.playerId, nextDebited);
+        stagedCounters.set(
+          this.stateKey(
+            params.playerId,
+            params.gameRevision,
+            params.normalizedStakeMicros,
+          ),
+          params.exitCounter,
+        );
+        stagedSettlements.set(params.roundId, {
+          digest: params.digest,
+          settlement: params.settlement,
+        });
+        if (this.beforeCommitHook !== undefined) {
+          await this.beforeCommitHook(params);
+        }
+      },
+    };
+
+    try {
+      const result = await work(tx);
+      // Single atomic commit swap.
+      this.balances = stagedBalances;
+      this.debitedRounds = stagedDebited;
+      this.counters = stagedCounters;
+      this.settlements = stagedSettlements;
+      return result;
+    } finally {
+      release();
+    }
+  }
+}
+
+/**
+ * Reference paid-consumer host delegating all state, wallet debit/payout,
+ * and `roundId` idempotency persistence to a single atomic `StatefulRoundStore`
+ * transaction — with zero post-commit in-memory shadow state.
+ */
+export class StatefulRoundHost {
+  readonly sampler: StatefulPoolSampler;
+  readonly store: StatefulRoundStore;
+
+  constructor(archive: VerifiedRoundCounterArchive, store: StatefulRoundStore) {
+    this.sampler = new StatefulPoolSampler(archive);
+    this.store = store;
+  }
+
+  async getCounter(
+    playerId: string,
+    gameRevision: string,
+    normalizedStakeMicros: bigint,
+  ): Promise<number> {
+    return this.store.getCounter(playerId, gameRevision, normalizedStakeMicros);
+  }
+
+  async playRound(
+    request: StatefulRoundRequest,
+  ): Promise<StatefulRoundSettlement> {
     if (request.normalizedStakeMicros <= 0n) {
       throw new StatefulHostError(
         "invalid_stake",
@@ -1128,87 +1349,93 @@ export class StatefulRoundHost {
       `${request.playerId}\0${request.gameRevision}\0${request.normalizedStakeMicros.toString()}\0${request.expectedEntryCounter}\0${request.seed32 !== undefined ? bytesToHex(request.seed32) : ""}\0${String(request.counter ?? "")}`,
     );
 
-    // 1. Idempotent retry under original roundId.
-    const existing = this.settlements.get(request.roundId);
-    if (existing !== undefined) {
-      if (existing.digest !== reqDigest) {
+    return this.store.runTransaction(async (tx) => {
+      // 1. Idempotent retry under original roundId inside the transaction.
+      const existing = await tx.getSettlement(request.roundId);
+      if (existing !== undefined) {
+        if (existing.digest !== reqDigest) {
+          throw new StatefulHostError(
+            "round_id_conflict",
+            "roundId was already settled with different parameters",
+          );
+        }
+        return { ...existing.settlement, replayed: true };
+      }
+
+      // 2. Reject stale counter state before drawing or debiting.
+      const currentCounter = await tx.getCounter(
+        request.playerId,
+        request.gameRevision,
+        request.normalizedStakeMicros,
+      );
+      if (currentCounter !== request.expectedEntryCounter) {
         throw new StatefulHostError(
-          "round_id_conflict",
-          "roundId was already settled with different parameters",
+          "stale_counter_state",
+          `Stale counter: expected ${request.expectedEntryCounter}, current persisted counter is ${currentCounter}`,
         );
       }
-      return { ...existing.settlement, replayed: true };
-    }
 
-    // 2. Reject stale counter state before drawing or debiting.
-    const key = this.stateKey(
-      request.playerId,
-      request.gameRevision,
-      request.normalizedStakeMicros,
-    );
-    const currentCounter = this.counters.get(key) ?? 0;
-    if (currentCounter !== request.expectedEntryCounter) {
-      throw new StatefulHostError(
-        "stale_counter_state",
-        `Stale counter: expected ${request.expectedEntryCounter}, current persisted counter is ${currentCounter}`,
-      );
-    }
+      // 3. Two-stage exact sampling at currentCounter.
+      const sampled =
+        request.seed32 !== undefined
+          ? this.sampler.sampleBySeed(
+              currentCounter,
+              request.seed32,
+              request.counter,
+            )
+          : this.sampler.sampleRandom(currentCounter, request.randomBytes);
 
-    // 3. Two-stage exact sampling at currentCounter.
-    const sampled =
-      request.seed32 !== undefined
-        ? this.sampler.sampleBySeed(
-            currentCounter,
-            request.seed32,
-            request.counter,
-          )
-        : this.sampler.sampleRandom(currentCounter, request.randomBytes);
+      const wager = this.sampler.archive.wager;
+      const scaledNum = sampled.payout * request.normalizedStakeMicros;
+      if (scaledNum % wager !== 0n) {
+        throw new StatefulHostError(
+          "invalid_stake",
+          "Scaled payout is not an exact micro-unit integer for the selected stake",
+        );
+      }
+      const payoutMicros = scaledNum / wager;
 
-    const wager = this.sampler.archive.wager;
-    const scaledNum = sampled.payout * request.normalizedStakeMicros;
-    if (scaledNum % wager !== 0n) {
-      throw new StatefulHostError(
-        "invalid_stake",
-        "Scaled payout is not an exact micro-unit integer for the selected stake",
-      );
-    }
-    const payoutMicros = scaledNum / wager;
+      const settlement: StatefulRoundSettlement = {
+        roundId: request.roundId,
+        playerId: request.playerId,
+        gameRevision: request.gameRevision,
+        normalizedStakeMicros: request.normalizedStakeMicros,
+        replayed: false,
+        entryCounter: sampled.entry,
+        exitCounter: sampled.exit,
+        converted: sampled.converted,
+        wagerMicros: request.normalizedStakeMicros,
+        payoutMicros,
+        poolIndex: sampled.poolIndex,
+        ordinal: sampled.ordinal,
+        round: sampled.round,
+      };
 
-    // 4. Commit wallet debit/credit + counter + settlement atomically (rollback if wallet throws).
-    if (this.wallet !== undefined) {
+      // 4. Commit debit, payout, counter, and settlement in one atomic transaction.
       try {
-        this.wallet.settleAtomic({
+        await tx.commitRound({
           roundId: request.roundId,
+          digest: reqDigest,
           playerId: request.playerId,
+          gameRevision: request.gameRevision,
+          normalizedStakeMicros: request.normalizedStakeMicros,
+          entryCounter: sampled.entry,
+          exitCounter: sampled.exit,
           wagerMicros: request.normalizedStakeMicros,
           payoutMicros,
+          settlement,
         });
       } catch (err) {
+        if (err instanceof StatefulHostError) {
+          throw err;
+        }
         throw new StatefulHostError(
           "wallet_failed",
-          err instanceof Error ? err.message : "Wallet settlement failed",
+          err instanceof Error ? err.message : "Transaction commit failed",
         );
       }
-    }
 
-    const settlement: StatefulRoundSettlement = {
-      roundId: request.roundId,
-      playerId: request.playerId,
-      gameRevision: request.gameRevision,
-      normalizedStakeMicros: request.normalizedStakeMicros,
-      replayed: false,
-      entryCounter: sampled.entry,
-      exitCounter: sampled.exit,
-      converted: sampled.converted,
-      wagerMicros: request.normalizedStakeMicros,
-      payoutMicros,
-      poolIndex: sampled.poolIndex,
-      ordinal: sampled.ordinal,
-      round: sampled.round,
-    };
-
-    this.counters.set(key, sampled.exit);
-    this.settlements.set(request.roundId, { digest: reqDigest, settlement });
-    return settlement;
+      return settlement;
+    });
   }
 }

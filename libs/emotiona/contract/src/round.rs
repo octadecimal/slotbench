@@ -544,7 +544,9 @@ pub fn play_resolved_round_with_counter_bounded(
         }
         let analysis = resolved
             .composed()
-            .and_then(|c| c.round_counter_analysis())
+            .ok_or(RoundError::InvalidState)?
+            .try_round_counter_analysis()
+            .map_err(|_| RoundError::InvalidRules)?
             .ok_or(RoundError::InvalidState)?;
         analysis.validate_cap(rules.cap)?;
     } else if entry_counter.is_some() {

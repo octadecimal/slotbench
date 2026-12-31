@@ -1062,7 +1062,11 @@ impl<'a> GeneticSearch<'a> {
             && source.grid_effects().is_none();
 
         let (eval_plan, exact) = if source.has_round_counter() {
-            let analysis = source.composed()?.round_counter_analysis()?;
+            let analysis = source
+                .composed()?
+                .try_round_counter_analysis()
+                .ok()
+                .flatten()?;
             if analysis.validate_cap(Some(settings.cap)).is_err() {
                 return None;
             }
@@ -1152,7 +1156,7 @@ impl<'a> GeneticSearch<'a> {
             EvalPlan::ExactRoundCounter => self
                 .source
                 .composed()
-                .and_then(|c| c.round_counter_analysis())
+                .and_then(|c| c.try_round_counter_analysis().ok().flatten())
                 .map_or(0, |a| a.total_combinations as usize),
             EvalPlan::SampledSeeds { seeds } => seeds.len(),
         }
@@ -2612,6 +2616,12 @@ fn tournament_select<'a>(
 }
 
 pub fn metrics_rtp_ppm(metrics: &Metrics) -> u64 {
+    if let Some(exact) = &metrics.exact_rtp {
+        let num_big = exact.numerator() * BigUint::from(PPM);
+        let den_big = exact.denominator();
+        let rounded = (&num_big * 2_u32 + den_big) / (den_big * 2_u32);
+        return rounded.to_u64().unwrap_or(u64::MAX);
+    }
     let scored = metrics.scored_rounds();
     let wager = u128::from(metrics.wager.0);
     if scored == 0 || wager == 0 {
@@ -2633,6 +2643,12 @@ pub fn metrics_rtp_ppm(metrics: &Metrics) -> u64 {
 }
 
 pub fn metrics_hit_ppm(metrics: &Metrics) -> u32 {
+    if let Some(exact) = &metrics.exact_hit_rate {
+        let num_big = exact.numerator() * BigUint::from(PPM);
+        let den_big = exact.denominator();
+        let rounded = (&num_big * 2_u32 + den_big) / (den_big * 2_u32);
+        return rounded.to_u32().unwrap_or(PPM).min(PPM);
+    }
     let scored = metrics.scored_rounds();
     if scored == 0 {
         return 0;
@@ -2646,21 +2662,28 @@ fn measure_round_counter(
     snapshot: &ResolvedSnapshot,
     cap: Amount,
 ) -> Option<(Metrics, BTreeSet<RoundAward>)> {
-    const SCALE: u32 = PPM;
-    let analysis = snapshot.composed()?.round_counter_analysis()?;
+    let analysis = snapshot
+        .composed()?
+        .try_round_counter_analysis()
+        .ok()
+        .flatten()?;
     if analysis.validate_cap(Some(cap)).is_err() {
         return None;
     }
-    let scale_big = BigUint::from(SCALE);
+    let rounds = u32::try_from(analysis.total_combinations).ok()?;
+    let rounds_big = BigUint::from(rounds);
     let wager = snapshot.wager();
-    let rtp_num = analysis.stationary_rtp.numerator() * &scale_big * BigUint::from(wager.0);
+    let rtp_num = analysis.stationary_rtp.numerator() * &rounds_big * BigUint::from(wager.0);
     let rtp_den = analysis.stationary_rtp.denominator();
-    let total_units = ((&rtp_num * 2_u32 + rtp_den) / (rtp_den * 2_u32)).to_u128()?;
-    let hit_num = analysis.stationary_hit_rate.numerator() * &scale_big;
+    let max_units = u128::from(cap.0).saturating_mul(u128::from(rounds));
+    let total_units = ((&rtp_num * 2_u32 + rtp_den) / (rtp_den * 2_u32))
+        .to_u128()?
+        .min(max_units);
+    let hit_num = analysis.stationary_hit_rate.numerator() * &rounds_big;
     let hit_den = analysis.stationary_hit_rate.denominator();
     let hits = ((&hit_num * 2_u32 + hit_den) / (hit_den * 2_u32))
         .to_u32()?
-        .min(SCALE);
+        .min(rounds);
     let payouts: BTreeSet<RoundAward> = analysis
         .stationary_payouts
         .keys()
@@ -2668,8 +2691,8 @@ fn measure_round_counter(
         .collect();
     let distinct_payouts = payouts.len();
     let metrics = Metrics {
-        rounds: SCALE,
-        eligible_rounds: Some(SCALE),
+        rounds,
+        eligible_rounds: Some(rounds),
         hits,
         total_units,
         wager,
@@ -2679,6 +2702,8 @@ fn measure_round_counter(
         over_limit: 0,
         excluded: 0,
         unclassified: 0,
+        exact_rtp: Some(analysis.stationary_rtp.clone()),
+        exact_hit_rate: Some(analysis.stationary_hit_rate.clone()),
     };
     Some((metrics, payouts))
 }
@@ -2732,6 +2757,8 @@ fn measure_classic_stops(
             excluded,
             unclassified: 0,
             max_payout,
+            exact_rtp: None,
+            exact_hit_rate: None,
         }
     } else {
         Metrics::basic(rounds, hits, total_units, payouts.len()).with_wager(wager)
@@ -2929,6 +2956,8 @@ impl SeedAccumulator {
             excluded: self.excluded,
             unclassified: self.unclassified,
             max_payout: policy.is_some().then_some(self.max_payout).flatten(),
+            exact_rtp: None,
+            exact_hit_rate: None,
         };
         let confidence = compute_holdout_confidence(&metrics, self.m2);
         (metrics, confidence, self.payouts.clone())
@@ -3245,6 +3274,8 @@ fn measure_composed_training_cv_inner(
         excluded,
         unclassified: 0,
         max_payout: policy.is_some().then_some(max_payout).flatten(),
+        exact_rtp: None,
+        exact_hit_rate: None,
     };
     Some((metrics, payouts))
 }

@@ -552,10 +552,16 @@ pub fn assess(
     evidence: &SupportEvidence,
 ) -> Assessment {
     let wager = snapshot.wager();
-    if let Some(analysis) = snapshot
-        .composed()
-        .and_then(|composed| composed.round_counter_analysis())
-    {
+    if snapshot.has_round_counter() {
+        let Some(analysis) = (match snapshot
+            .composed()
+            .map(crate::composed::Resolved::try_round_counter_analysis)
+        {
+            Some(Ok(Some(analysis))) => Some(analysis),
+            _ => return Assessment::blocked(vec![Blocker::InvalidCap], Vec::new()),
+        }) else {
+            return Assessment::blocked(vec![Blocker::InvalidCap], Vec::new());
+        };
         if analysis.validate_cap(Some(plan.cap)).is_err() {
             return Assessment::blocked(vec![Blocker::InvalidCap], Vec::new());
         }
@@ -605,16 +611,50 @@ pub fn assess(
             );
         }
         // Targets checks feasibility only for round-counter games; disable payout reweighting.
-        let positive_exacts: BTreeMap<Amount, &Share> = exacts
-            .iter()
-            .filter(|(_, e)| !e.probability.is_zero())
-            .map(|(&payout, e)| (payout, &e.probability))
-            .collect();
-        let matches_stationary_exacts = plan.ranges.iter().all(|r| r.probability.is_zero())
-            && positive_exacts.len() == analysis.stationary_payouts.len()
-            && positive_exacts
-                .iter()
-                .all(|(payout, prob)| analysis.stationary_payouts.get(payout) == Some(*prob))
+        // Accept both exact-only plans and range plans whose exact carve-outs + remaining range
+        // probabilities and conditional means match the exact stationary Markov distribution.
+        let exacts_match_stationary = exacts.iter().all(|(payout, exact)| {
+            let actual = analysis
+                .stationary_payouts
+                .get(payout)
+                .cloned()
+                .unwrap_or_else(Share::zero);
+            exact.probability == actual
+        });
+        let mut covered_remaining: BTreeSet<Amount> = BTreeSet::new();
+        let mut ranges_match_stationary = true;
+        for range in &plan.ranges {
+            let mut range_prob = Share::zero();
+            let mut range_contrib = Share::zero();
+            for (&payout, prob) in &analysis.stationary_payouts {
+                if !excluded.contains(&payout) && payout >= range.lower && payout <= range.upper {
+                    covered_remaining.insert(payout);
+                    range_prob = &range_prob + prob;
+                    if payout.0 > 0 {
+                        let mult = Share::wager_mean_for(u128::from(payout.0), 1, wager);
+                        range_contrib = &range_contrib + &(prob * &mult);
+                    }
+                }
+            }
+            if range.probability != range_prob {
+                ranges_match_stationary = false;
+                break;
+            }
+            if let Some(req_mean) = &range.mean {
+                let req_contrib = &range.probability * req_mean;
+                if req_contrib != range_contrib {
+                    ranges_match_stationary = false;
+                    break;
+                }
+            }
+        }
+        let all_stationary_covered = analysis
+            .stationary_payouts
+            .keys()
+            .all(|payout| excluded.contains(payout) || covered_remaining.contains(payout));
+        let matches_stationary = exacts_match_stationary
+            && ranges_match_stationary
+            && all_stationary_covered
             && plan
                 .rtp
                 .as_ref()
@@ -623,7 +663,7 @@ pub fn assess(
                 .hit_rate
                 .as_ref()
                 .is_none_or(|req| req == &analysis.stationary_hit_rate);
-        if !matches_stationary_exacts {
+        if !matches_stationary {
             blockers.push(Blocker::ReweightingDisabled);
         }
         if !blockers.is_empty() {

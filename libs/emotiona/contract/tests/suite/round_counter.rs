@@ -1322,3 +1322,393 @@ fn feasibility_support_and_exact_payouts_report_stationary_shares_and_round_vers
         ]
     );
 }
+
+#[test]
+fn feasibility_accepts_matching_ranges_after_exact_carve_outs_and_rejects_reweighting() {
+    let draft = json!({
+        "version": 1,
+        "evaluatorVersion": 8,
+        "streamVersion": 1,
+        "id": "rc-mbbb-range",
+        "modeId": "base",
+        "dimensions": { "reels": 5, "rows": 3 },
+        "winRules": {
+            "between": "sum",
+            "stack": "highest",
+            "wilds": [{ "symbolId": "W", "excludes": ["A", "B", "M"], "ownPay": true }],
+            "multipliers": [],
+            "rules": [
+                {
+                    "id": "lines",
+                    "kind": "line",
+                    "direction": "left-to-right",
+                    "minimum": 3,
+                    "priority": 10,
+                    "exclusive": false,
+                    "overlap": true,
+                    "within": "highest-per-path",
+                    "symbols": [],
+                    "awards": []
+                },
+                {
+                    "id": "crossing-prize",
+                    "kind": "scatter",
+                    "direction": "left-to-right",
+                    "minimum": 1,
+                    "priority": 5,
+                    "exclusive": false,
+                    "overlap": true,
+                    "within": "highest",
+                    "symbols": ["W"],
+                    "awards": [{ "count": 1, "amount": "2000000" }]
+                }
+            ]
+        },
+        "gridEffects": {
+            "repeat": "none",
+            "limit": 0,
+            "actions": [],
+            "roundCounter": {
+                "markerSymbolId": "M",
+                "wildSymbolId": "W",
+                "threshold": 7
+            }
+        },
+        "modes": [{
+            "id": "base",
+            "symbols": ["A", "B", "M", "W"],
+            "strips": [
+                ["M", "B", "B", "B"],
+                ["M", "B", "B", "B"],
+                ["B"],
+                ["B"],
+                ["B"]
+            ],
+            "lines": [{ "id": "mid", "rows": [1, 1, 1, 1, 1] }],
+            "awards": [{ "symbolId": "A", "count": 3, "amount": ["10"], "quantize": "exact" }]
+        }],
+        "features": []
+    });
+    let snap = resolve_lines(&draft.to_string()).expect("valid MBBB");
+    let cap = Amount(10 * BASE_WAGER.0);
+    let evidence =
+        emotiona_contract::feasibility::inspect_support(&snap, cap, 0, &[], 100).expect("evidence");
+    let p0 = Share::new(919_609, 1_153_984).unwrap();
+    let p2 = Share::new(234_375, 1_153_984).unwrap();
+    let rtp = Share::new(234_375, 576_992).unwrap();
+
+    // 1. Exact 0x carve-out + remaining 234375/1153984 in [1x, 5x] range with mean 2 -> ACCEPTED!
+    let matching_plan = emotiona_contract::feasibility::PlanInput {
+        cap,
+        hit_rate: Some(p2.clone()),
+        rtp: Some(rtp.clone()),
+        exacts: vec![emotiona_contract::feasibility::ExactTarget {
+            payout: Amount(0),
+            probability: p0.clone(),
+            minima: Default::default(),
+        }],
+        ranges: vec![emotiona_contract::feasibility::RangeTarget {
+            lower: Amount(BASE_WAGER.0),
+            upper: Amount(5 * BASE_WAGER.0),
+            probability: p2.clone(),
+            mean: Some(Share::new(2, 1).unwrap()),
+            minima: Default::default(),
+            range_minima: Default::default(),
+        }],
+    };
+    let ok = emotiona_contract::feasibility::assess(&snap, &matching_plan, &evidence);
+    assert!(
+        ok.blockers.is_empty(),
+        "matching range after exact carve-out must pass feasibility: {:?}",
+        ok.blockers
+    );
+
+    // 2. Genuine reweighting (50% / 50%) -> REJECTED with ReweightingDisabled!
+    let reweighted = emotiona_contract::feasibility::PlanInput {
+        cap,
+        hit_rate: Some(Share::new(1, 2).unwrap()),
+        rtp: Some(Share::new(1, 1).unwrap()),
+        exacts: vec![emotiona_contract::feasibility::ExactTarget {
+            payout: Amount(0),
+            probability: Share::new(1, 2).unwrap(),
+            minima: Default::default(),
+        }],
+        ranges: vec![emotiona_contract::feasibility::RangeTarget {
+            lower: Amount(BASE_WAGER.0),
+            upper: Amount(5 * BASE_WAGER.0),
+            probability: Share::new(1, 2).unwrap(),
+            mean: Some(Share::new(2, 1).unwrap()),
+            minima: Default::default(),
+            range_minima: Default::default(),
+        }],
+    };
+    let blocked = emotiona_contract::feasibility::assess(&snap, &reweighted, &evidence);
+    assert!(
+        blocked
+            .blockers
+            .contains(&emotiona_contract::feasibility::Blocker::ReweightingDisabled),
+        "reweighted range must be rejected: {:?}",
+        blocked.blockers
+    );
+
+    // 3. Wrong mean inside range -> REJECTED!
+    let bad_mean = emotiona_contract::feasibility::PlanInput {
+        cap,
+        hit_rate: Some(p2.clone()),
+        rtp: None,
+        exacts: vec![emotiona_contract::feasibility::ExactTarget {
+            payout: Amount(0),
+            probability: p0,
+            minima: Default::default(),
+        }],
+        ranges: vec![emotiona_contract::feasibility::RangeTarget {
+            lower: Amount(BASE_WAGER.0),
+            upper: Amount(5 * BASE_WAGER.0),
+            probability: p2,
+            mean: Some(Share::new(3, 1).unwrap()),
+            minima: Default::default(),
+            range_minima: Default::default(),
+        }],
+    };
+    let blocked_mean = emotiona_contract::feasibility::assess(&snap, &bad_mean, &evidence);
+    assert!(
+        !blocked_mean.blockers.is_empty(),
+        "range with impossible/shifted mean must be blocked"
+    );
+}
+
+#[test]
+fn round_counter_rejects_suppressed_or_multiplied_crossing_prize() {
+    let make_draft = |between: &str, exclusive: bool, multipliers: serde_json::Value| {
+        json!({
+            "version": 1,
+            "evaluatorVersion": 8,
+            "streamVersion": 1,
+            "id": "rc-crossing-guard",
+            "modeId": "base",
+            "dimensions": { "reels": 5, "rows": 3 },
+            "winRules": {
+                "between": between,
+                "stack": "highest",
+                "wilds": [{ "symbolId": "W", "excludes": [], "ownPay": true }],
+                "multipliers": multipliers,
+                "rules": [
+                    {
+                        "id": "lines",
+                        "kind": "line",
+                        "direction": "left-to-right",
+                        "minimum": 3,
+                        "priority": 10,
+                        "exclusive": exclusive,
+                        "overlap": true,
+                        "within": "highest-per-path",
+                        "symbols": [],
+                        "awards": []
+                    },
+                    {
+                        "id": "crossing-prize",
+                        "kind": "scatter",
+                        "direction": "left-to-right",
+                        "minimum": 1,
+                        "priority": 5,
+                        "exclusive": false,
+                        "overlap": true,
+                        "within": "highest",
+                        "symbols": ["W"],
+                        "awards": [{ "count": 1, "amount": "2000000" }]
+                    }
+                ]
+            },
+            "gridEffects": {
+                "repeat": "none",
+                "limit": 0,
+                "actions": [],
+                "roundCounter": {
+                    "markerSymbolId": "M",
+                    "wildSymbolId": "W",
+                    "threshold": 7
+                }
+            },
+            "modes": [{
+                "id": "base",
+                "symbols": ["A", "B", "M", "W"],
+                "strips": [["M", "B"], ["M", "B"], ["A", "B"], ["B"], ["B"]],
+                "lines": [{ "id": "mid", "rows": [1, 1, 1, 1, 1] }],
+                "awards": [{ "symbolId": "A", "count": 3, "amount": ["10"], "quantize": "exact" }]
+            }],
+            "features": []
+        })
+    };
+
+    assert!(resolve_lines(&make_draft("priority", false, json!([])).to_string()).is_err());
+    assert!(resolve_lines(&make_draft("sum", true, json!([])).to_string()).is_err());
+    assert!(
+        resolve_lines(
+            &make_draft(
+                "sum",
+                false,
+                json!([{ "symbolId": "W", "factor": 2, "scope": "match" }])
+            )
+            .to_string()
+        )
+        .is_err()
+    );
+    assert!(resolve_lines(&make_draft("sum", false, json!([])).to_string()).is_ok());
+}
+
+#[test]
+fn optimizer_reports_exact_stationary_metrics_for_small_and_over_4096_stop_games() {
+    // 1) 27 stops (3 x 3 x 3 x 1 x 1)
+    let small_draft = json!({
+        "version": 1,
+        "evaluatorVersion": 8,
+        "streamVersion": 1,
+        "id": "rc-opt-27",
+        "modeId": "base",
+        "dimensions": { "reels": 5, "rows": 3 },
+        "winRules": {
+            "between": "sum",
+            "stack": "highest",
+            "wilds": [{ "symbolId": "W", "excludes": [], "ownPay": true }],
+            "multipliers": [],
+            "rules": [
+                {
+                    "id": "lines",
+                    "kind": "line",
+                    "direction": "left-to-right",
+                    "minimum": 3,
+                    "priority": 10,
+                    "exclusive": false,
+                    "overlap": true,
+                    "within": "highest-per-path",
+                    "symbols": [],
+                    "awards": []
+                },
+                {
+                    "id": "crossing-prize",
+                    "kind": "scatter",
+                    "direction": "left-to-right",
+                    "minimum": 1,
+                    "priority": 5,
+                    "exclusive": false,
+                    "overlap": true,
+                    "within": "highest",
+                    "symbols": ["W"],
+                    "awards": [{ "count": 1, "amount": "2000000" }]
+                }
+            ]
+        },
+        "gridEffects": {
+            "repeat": "none",
+            "limit": 0,
+            "actions": [],
+            "roundCounter": {
+                "markerSymbolId": "M",
+                "wildSymbolId": "W",
+                "threshold": 7
+            }
+        },
+        "modes": [{
+            "id": "base",
+            "symbols": ["A", "B", "M", "W"],
+            "strips": [
+                ["M", "B", "B"],
+                ["M", "B", "B"],
+                ["A", "B", "B"],
+                ["B"],
+                ["B"]
+            ],
+            "lines": [{ "id": "mid", "rows": [1, 1, 1, 1, 1] }],
+            "awards": [{ "symbolId": "A", "count": 3, "amount": ["10"], "quantize": "exact" }]
+        }],
+        "features": []
+    });
+    let small_snap = resolve_lines(&small_draft.to_string()).expect("27-stop snapshot");
+    let small_settings = GeneticSettings {
+        config: GeneticConfig {
+            generations: 2,
+            population_size: 4,
+            ..GeneticConfig::quick()
+        },
+        max_seconds: Some(60),
+        sample_seed: [7_u8; 32],
+        cap: Amount(20 * BASE_WAGER.0),
+        target_rtp: Some(Amount(960_000)),
+        target_hit_ppm: None,
+        priority: PriorityWeights::prioritize_rtp(),
+        awards: vec![AwardBounds {
+            symbol_id: "A".into(),
+            count: 3,
+            min: BASE_WAGER,
+            max: Amount(18 * BASE_WAGER.0),
+            increment: BASE_WAGER,
+        }],
+        counts: Vec::new(),
+        ties: Vec::new(),
+        award_order: Vec::new(),
+        stop_locks: Vec::new(),
+        count_locks: Vec::new(),
+        base_weights: None,
+        feature_weights: None,
+        strip_arrangements: Vec::new(),
+        rule_awards: Vec::new(),
+        rule_award_ties: Vec::new(),
+        rule_award_order: Vec::new(),
+        grid_refill_weights: None,
+        grid_collect_weights: Vec::new(),
+        free_spins_rules: None,
+        mirror_feature_source: None,
+        inherited_from_base: BTreeMap::new(),
+        mode_genes: BTreeMap::new(),
+        wager_cost: None,
+        constraints: Constraints::default(),
+    };
+    let small_search = GeneticSearch::new(&small_snap, &small_settings).expect("27-stop search");
+    assert_eq!(small_search.training_rounds(), 27);
+    let mut small_cp = small_search.initial_checkpoint();
+    while small_search.step(&mut small_cp) {}
+    let small_report = small_search.report(&small_cp, None, false);
+    assert_eq!(small_report.training_rounds, 27);
+    let small_base = small_report
+        .baseline_metrics
+        .as_ref()
+        .expect("baseline metrics");
+    assert_eq!(small_base.rounds, 27);
+    let small_analysis = enumerate_round_counter(&small_snap).unwrap();
+    assert_eq!(
+        small_base.exact_rtp.as_ref(),
+        Some(&small_analysis.stationary_rtp)
+    );
+    assert_eq!(
+        small_base.exact_hit_rate.as_ref(),
+        Some(&small_analysis.stationary_hit_rate)
+    );
+
+    // 2) > 4,096 stops (9 x 9 x 9 x 9 x 1 = 6,561 stops)
+    let mut large_draft = small_draft.clone();
+    large_draft["id"] = json!("rc-opt-6561");
+    large_draft["modes"][0]["strips"] = json!([
+        ["M", "B", "B", "B", "B", "B", "B", "B", "B"],
+        ["M", "B", "B", "B", "B", "B", "B", "B", "B"],
+        ["A", "B", "B", "B", "B", "B", "B", "B", "B"],
+        ["B", "B", "B", "B", "B", "B", "B", "B", "B"],
+        ["B"]
+    ]);
+    let large_snap = resolve_lines(&large_draft.to_string()).expect("6561-stop snapshot");
+    let large_search = GeneticSearch::new(&large_snap, &small_settings).expect("6561-stop search");
+    assert_eq!(large_search.training_rounds(), 6_561);
+    let mut large_cp = large_search.initial_checkpoint();
+    while large_search.step(&mut large_cp) {}
+    let large_report = large_search.report(&large_cp, None, false);
+    assert_eq!(large_report.training_rounds, 6_561);
+    let large_base = large_report
+        .baseline_metrics
+        .as_ref()
+        .expect("large baseline metrics");
+    assert_eq!(large_base.rounds, 6_561);
+    let large_analysis = enumerate_round_counter(&large_snap).unwrap();
+    assert_eq!(
+        large_base.exact_rtp.as_ref(),
+        Some(&large_analysis.stationary_rtp)
+    );
+}

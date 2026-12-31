@@ -9,7 +9,7 @@ use std::{collections::BTreeSet, num::NonZeroU32};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Amount,
+    Amount, Share,
     composed::BASE_WAGER,
     lines::CyclicLines,
     maximum_return::RoundAward,
@@ -155,6 +155,10 @@ pub struct Metrics {
     pub unclassified: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_payout: Option<RoundAward>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exact_rtp: Option<Share>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exact_hit_rate: Option<Share>,
 }
 
 impl Metrics {
@@ -171,6 +175,8 @@ impl Metrics {
             excluded: 0,
             unclassified: 0,
             max_payout: None,
+            exact_rtp: None,
+            exact_hit_rate: None,
         }
     }
 
