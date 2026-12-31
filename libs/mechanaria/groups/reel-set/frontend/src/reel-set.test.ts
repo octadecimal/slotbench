@@ -163,7 +163,8 @@ function play(
                   pullMs: 0,
                   startStagger: 0,
                   minSpinMs: 0,
-                  springMs: 180,
+                  springMs: 0,
+                  blurSpeed: 0,
                 },
               },
             },
@@ -970,6 +971,76 @@ describe("symbol clips in reel-set", () => {
     expect(stage.running.read("playing")).toEqual([]);
     expect(heard.includes("stopped")).toBe(true);
     expect(reported).toEqual([]);
+  });
+
+  it("starts land clip on reelLanded while the reel is still springing, while still refusing clips on running reels", async () => {
+    const { graph, stage, running, frame, heard, reported } = play(
+      ["cherry", "lemon"],
+      false,
+      false,
+      undefined,
+      symbolClips,
+      false, // weighted defaults: 320 ms spring, 280 ms stagger
+    );
+    let now = 0;
+    const landTimes = new Map<number, number>();
+    const stopTimes = new Map<number, number>();
+    const clipStartTimes = new Map<number, number>();
+    const refused: number[] = [];
+
+    running.listen((event, data) => {
+      if (event === "reelLanded") {
+        const reel = data["reel"] as number;
+        landTimes.set(reel, now);
+        void running.call("playClip", {
+          clip: "land",
+          positions: data["positions"] as [number, number][],
+        });
+      } else if (event === "reelStopped") {
+        stopTimes.set(data["reel"] as number, now);
+      } else if (event === "clipStarted") {
+        const pos = data["position"] as { column: number; row: number };
+        if (!clipStartTimes.has(pos.column)) {
+          clipStartTimes.set(pos.column, now);
+        }
+      } else if (event === "clipEnded" && data["reason"] === "refused") {
+        const pos = data["position"] as { column: number; row: number };
+        refused.push(pos.column);
+      }
+    });
+
+    graph.model.write("shown.grid", gridOf("win"));
+    void running.call("spin");
+    for (let i = 0; i < 40; i += 1) {
+      now += 16;
+      await frame();
+    }
+    void running.call("stop");
+
+    let testedRunningRefusal = false;
+    while (!heard.includes("stopped") && now < 4000) {
+      now += 16;
+      await frame();
+      // Right after reel 0 lands (and is still springing!), reel 4 is still running and must refuse clips.
+      if (landTimes.has(0) && !testedRunningRefusal) {
+        testedRunningRefusal = true;
+        expect(stopTimes.has(0)).toBe(false);
+        await running.call("playClip", { clip: "win", positions: [[4, 0]] });
+      }
+    }
+
+    expect(testedRunningRefusal).toBe(true);
+    expect(refused).toEqual([4]);
+    // Every reel's land clip started at its exact reelLanded time (~320 ms before reelStopped).
+    for (let col = 0; col < 5; col += 1) {
+      expect(clipStartTimes.get(col)).toBe(landTimes.get(col));
+      expect(stopTimes.get(col)! - landTimes.get(col)!).toBeGreaterThanOrEqual(
+        300,
+      );
+    }
+    expect(reported).toEqual([]);
+    for (let i = 0; i < 25; i += 1) await frame();
+    expect(stage.running.read("playing")).toEqual([]);
   });
 });
 

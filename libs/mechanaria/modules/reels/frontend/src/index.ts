@@ -437,6 +437,11 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
               if (spin !== mine) return;
             }
           }
+          if (moving[reel]) {
+            moving[reel] = false;
+            publishMoving();
+            if (spin !== mine) return;
+          }
           announce("reelLanded", { reel, positions: positionsOf(reel) });
           if (spin !== mine) return;
         }

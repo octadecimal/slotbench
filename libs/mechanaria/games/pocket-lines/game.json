@@ -62,7 +62,7 @@
         "library": "mechanaria-reel-set-frontend",
         "version": "0.1.0",
         "settings": {
-          "stagger": 140
+          "stagger": 280
         },
         "references": {
           "reels.root": {
@@ -356,10 +356,10 @@
         ]
       },
       "landSymbols": {
-        "title": "Bounce symbols when a reel stops",
+        "title": "Bounce symbols when a reel lands",
         "on": {
           "target": "reelSet",
-          "event": "reelStopped"
+          "event": "reelLanded"
         },
         "do": [
           {

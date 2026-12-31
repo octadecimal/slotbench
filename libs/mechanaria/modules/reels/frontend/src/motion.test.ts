@@ -26,7 +26,7 @@ describe("motion", () => {
     }
 
     const landsIn = 3 / 0.028 + 120;
-    const stopParams = { from: 1.5, landsIn, bounce: 0.12, bounceMs: 180 };
+    const stopParams = { from: 1.5, landsIn, bounce: 0.12, bounceMs: 0 };
     const mainStopping: readonly (readonly [number, number | undefined])[] = [
       [0, 1.5],
       [100, (1.5 + (7.5 * 100) / landsIn) % 3],

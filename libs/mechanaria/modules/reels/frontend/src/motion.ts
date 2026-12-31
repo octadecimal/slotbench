@@ -103,8 +103,9 @@ export function stopping(
     const distance = lengths * length - from;
     return (from + (distance * ms) / landsIn) % length;
   }
-  if (bounce === 0 || bounceMs <= 0) return undefined;
-  const share = (ms - landsIn) / bounceMs;
+  if (bounce === 0) return undefined;
+  const effectiveBounceMs = bounceMs > 0 ? bounceMs : defaultBounceMs;
+  const share = (ms - landsIn) / effectiveBounceMs;
   if (share >= 1) return undefined;
   return bounce * Math.sin(Math.PI * share);
 }
@@ -147,13 +148,15 @@ export function landingAt(
       velocity: delta / landsIn,
     };
   }
-  if (bounce === 0 || bounceMs <= 0) {
+  if (bounce === 0) {
     return { distance: undefined, velocity: 0 };
   }
-  const share = (ms - landsIn) / bounceMs;
+  const effectiveBounceMs = bounceMs > 0 ? bounceMs : defaultBounceMs;
+  const share = (ms - landsIn) / effectiveBounceMs;
   if (share >= 1) return { distance: undefined, velocity: 0 };
   return {
     distance: landsAt + bounce * Math.sin(Math.PI * share),
-    velocity: (bounce * Math.PI * Math.cos(Math.PI * share)) / bounceMs,
+    velocity:
+      (bounce * Math.PI * Math.cos(Math.PI * share)) / effectiveBounceMs,
   };
 }

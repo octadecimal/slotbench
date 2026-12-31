@@ -78,7 +78,7 @@ function play(
       pullMs: 0,
       startStagger: 0,
       minSpinMs: 0,
-      springMs: 180,
+      springMs: 0,
       blurSpeed: 0,
       tensionSymbol: "",
       tensionCount: 0,
@@ -518,7 +518,12 @@ describe("the sounds", () => {
       await advance(500);
       call("stop");
       await advance(150);
-      expect(allEvents).toEqual(["movingChanged", "spinning", "reelLanded 0"]);
+      expect(allEvents).toEqual([
+        "movingChanged",
+        "spinning",
+        "movingChanged",
+        "reelLanded 0",
+      ]);
       expect(playing()).toEqual([spin, stop]);
       if (how === "a snap") running.snap();
       else call("stopAtOnce");
@@ -643,16 +648,18 @@ describe("per-reel moving state", () => {
     ]);
   });
 
-  it("announces movingChanged before reelStopped and includes the reel's cell positions", async () => {
+  it("announces movingChanged before reelLanded and reelStopped and includes the reel's cell positions", async () => {
     const { call, running, advance } = play();
     const order: string[] = [];
     let positions0: unknown;
     running.listen((event, data) => {
       if (event === "movingChanged") {
         order.push(`moving:${JSON.stringify(data["reels"])}`);
+      } else if (event === "reelLanded") {
+        order.push(`landed:${Number(data["reel"])}`);
+        if (data["reel"] === 0) positions0 = data["positions"];
       } else if (event === "reelStopped") {
         order.push(`stopped:${Number(data["reel"])}`);
-        if (data["reel"] === 0) positions0 = data["positions"];
       }
     });
     call("spin");
@@ -667,10 +674,13 @@ describe("per-reel moving state", () => {
     expect(order).toEqual([
       "moving:[true,true,true]",
       "moving:[false,true,true]",
-      "stopped:0",
+      "landed:0",
       "moving:[false,false,true]",
-      "stopped:1",
+      "landed:1",
+      "stopped:0",
       "moving:[false,false,false]",
+      "landed:2",
+      "stopped:1",
       "stopped:2",
     ]);
   });
@@ -807,7 +817,7 @@ describe("weighted reels and tension", () => {
     const land0Idx = allEvents.indexOf("reelLanded 0");
     const stop0Idx = allEvents.indexOf("reelStopped 0");
     expect(land0Idx).toBeGreaterThan(-1);
-    expect(stop0Idx).toBe(land0Idx + 2); // reelLanded -> movingChanged -> reelStopped on same frame
+    expect(stop0Idx).toBe(land0Idx + 1); // movingChanged -> reelLanded -> reelStopped on same frame
   });
 
   it("eases background darkening in during tension and out on end, stopAtOnce, or snap", async () => {
@@ -867,7 +877,7 @@ describe("weighted reels and tension", () => {
     for (const variant of ["spring", "no-spring", "reduced"] as const) {
       const settings = {
         ...weightedDefaults,
-        springMs: variant === "no-spring" ? 0 : 320,
+        bounce: variant === "no-spring" ? 0 : 0.12,
       };
       const { stage, call, advance } = play(settings, undefined, {
         symbols: ["top", "a", "b", "c"],
@@ -979,5 +989,71 @@ describe("weighted reels and tension", () => {
         `speed jumped from ${aroundReplan[i - 1]!.v.toFixed(2)} to ${aroundReplan[i]!.v.toFixed(2)} at ${aroundReplan[i]!.ms} ms`,
       ).toBeLessThan(0.5);
     }
+  });
+
+  it("matches origin/main exact times (1120 ms rest) and places when all new settings are 0", async () => {
+    // origin/main settings for 5 reels with Pocket Lines' old stagger (140 ms), bounce 0.12, speed 28.
+    const zeroNew = {
+      speed: 28,
+      stagger: 140,
+      bounce: 0.12,
+      pullDistance: 0,
+      pullMs: 0,
+      startStagger: 0,
+      minSpinMs: 0,
+      springMs: 0,
+      blurSpeed: 0,
+      tensionSymbol: "",
+      tensionCount: 0,
+      tensionFirstMs: 0,
+      tensionNextMs: 0,
+      tensionDarken: 0,
+    };
+    const { clock, call, running, places, advance } = play(zeroNew, undefined, {
+      columns: 5,
+    });
+    const eventTimes: [string, number][] = [];
+    running.listen((event, data) => {
+      if (
+        event === "spinning" ||
+        event === "reelStopped" ||
+        event === "stopped"
+      ) {
+        eventTimes.push([
+          event === "reelStopped" ? `${event} ${Number(data["reel"])}` : event,
+          clock.system.now(),
+        ]);
+      }
+    });
+    const samples: Map<number, number[]> = new Map();
+    call("spin");
+    // Wait for spinning (256 ms) then call stop, matching a round where grid arrives at full speed.
+    await advance(256, () => {
+      if (clock.system.now() === 128) samples.set(128, places());
+    });
+    call("stop");
+    await advance(1000, () => {
+      const t = clock.system.now();
+      if (t === 1104 || t === 1120) samples.set(t, places());
+    });
+    // Exact origin/main event timestamps: spinning at 256 ms, stop begins at 272 ms,
+    // reelStopped 0..4 at 560..1120 ms, stopped at 1120 ms.
+    expect(eventTimes).toEqual([
+      ["spinning", 256],
+      ["reelStopped 0", 560],
+      ["reelStopped 1", 704],
+      ["reelStopped 2", 848],
+      ["reelStopped 3", 992],
+      ["reelStopped 4", 1120],
+      ["stopped", 1120],
+    ]);
+    // At 128 ms (during 250 ms speedup): distance = (0.028 * 128^2) / 500 = 0.917504 cells on all reels.
+    for (const p of samples.get(128)!) {
+      expect(p).toBeCloseTo((0.028 * 128 * 128) / 500, 6);
+    }
+    // At 1104 ms (during reel 4's 180 ms bounce, 16 ms before rest): reel 4 is still bouncing (> 0).
+    expect(samples.get(1104)![4]).toBeGreaterThan(0);
+    // At 1120 ms: all reels at rest (0).
+    expect(samples.get(1120)).toEqual([0, 0, 0, 0, 0]);
   });
 });
