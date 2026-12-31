@@ -178,7 +178,7 @@ describe("configuredPictureMaker loopback validation", () => {
 
 describe("buildFramesPrompt word-for-word", () => {
   const turnTail =
-    " Center it, seen straight from the front unless described otherwise, fully visible with clear room around it on all sides. Isolate it on a plain flat cool gray background (#82898c), with no floor or cast shadow. No added letters, numbers or text. Style: Cartoon.";
+    " Its front shows exactly what is described here, large and clear, and nothing else. Center it, seen straight from the front unless described otherwise, fully visible with clear room around it on all sides. Isolate it on a plain flat cool gray background (#82898c), with no floor or cast shadow. No added letters, numbers, text, currency signs or symbols. Style: Cartoon.";
   const burstTail =
     " The center is empty black at first. Then the burst starts small and opens quickly outward in all directions. Pieces fly apart, then thin out and go out like light, leaving pure black. Fixed camera. At its largest the burst fills about two thirds of the picture, with wide empty black space on all four sides. Keep the entire burst inside the frame on a pure black background with no floor or horizon. No added fire, smoke, ashes or text. Style: Cartoon. Everything is made of light and color, without outlines.";
 
@@ -186,15 +186,15 @@ describe("buildFramesPrompt word-for-word", () => {
     expect(
       buildFramesPrompt({
         kind: "turn",
-        subject: "A gold coin",
+        subject: "A gold coin with a honeycomb on it",
         style: "Cartoon.",
       }),
     ).toEqual({
       ok: true,
-      subject: "A gold coin",
+      subject: "A gold coin with a honeycomb on it",
       style: "Cartoon.",
       prompt:
-        "One object: A gold coin. Center it, seen straight from the front unless described otherwise, fully visible with clear room around it on all sides. Isolate it on a plain flat cool gray background (#82898c), with no floor or cast shadow. No added letters, numbers or text. Style: Cartoon.",
+        "One object: A gold coin with a honeycomb on it. Its front shows exactly what is described here, large and clear, and nothing else. Center it, seen straight from the front unless described otherwise, fully visible with clear room around it on all sides. Isolate it on a plain flat cool gray background (#82898c), with no floor or cast shadow. No added letters, numbers, text, currency signs or symbols. Style: Cartoon.",
     });
   });
 
@@ -227,6 +227,7 @@ describe("buildFramesPrompt word-for-word", () => {
     "a sign saying WIN",
     "a crown at an angle",
     "a 4-leaf clover",
+    "a coin with a dollar sign",
   ])("leaves the instructions around %s the same", (subject) => {
     const style = "Cartoon.";
     expect(buildFramesPrompt({ kind: "turn", subject, style })).toMatchObject({

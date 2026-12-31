@@ -37,7 +37,7 @@ test.describe("Slice 11: New menu and Make Frames flows", () => {
       ).toBeVisible();
       await expect(
         smallGroup.getByRole("button", { name: /^Burst or splash/ }),
-      ).toBeVisible();
+      ).toHaveCount(0);
       await expect(smallGroup).toContainText(
         "These cost the most to download.",
       );
@@ -217,43 +217,12 @@ test.describe("Slice 11: New menu and Make Frames flows", () => {
     }
   });
 
-  test("Bugfix: a clipped burst and a burst that only fades show their reasons", async ({
+  test("turn failed version 3 retry submits once per click", async ({
     page,
   }) => {
     const studio = await startSlice11Studio({
       game: "sample",
-      fakeMakerOptions: { delayMs: 0, burstVariants: ["edge", "no-spread"] },
-    });
-    try {
-      await page.setViewportSize({ width: 1440, height: 900 });
-      await page.emulateMedia({ reducedMotion: "reduce" });
-      await page.goto(studio.url);
-      await openScenePanel(page);
-      await page.getByRole("button", { name: "New", exact: true }).click();
-      await page
-        .getByRole("dialog", { name: "New clip for the scene" })
-        .getByRole("button", { name: /^Burst or splash/ })
-        .click();
-      await page.locator("#g-text").fill("Honey splashing out from the middle");
-      await page.getByRole("button", { name: "Soft painting" }).click();
-      await page.getByRole("button", { name: "Make 4 versions" }).click();
-
-      const finished = page.locator("button.cand, .cand.fail");
-      await expect(finished).toHaveCount(4);
-      expect(await page.locator(".cand.fail .muted").allTextContents()).toEqual(
-        ["It was cut off at the edge.", "It didn’t spread out."],
-      );
-    } finally {
-      await studio.close();
-    }
-  });
-
-  test("burst failed version 3 retry submits once per click", async ({
-    page,
-  }) => {
-    const studio = await startSlice11Studio({
-      game: "sample",
-      fakeMakerOptions: { delayMs: 5, failMode: "still-version-3" },
+      fakeMakerOptions: { delayMs: 0, failMode: "edge-version-3" },
     });
     const guard = attachConsoleGuard(page);
     try {
@@ -264,9 +233,9 @@ test.describe("Slice 11: New menu and Make Frames flows", () => {
       await page.getByRole("button", { name: "New", exact: true }).click();
       await page
         .getByRole("dialog", { name: "New clip for the scene" })
-        .getByRole("button", { name: /^Burst or splash/ })
+        .getByRole("button", { name: /^Something that turns/ })
         .click();
-      await page.locator("#g-text").fill("Honey splashing out from the middle");
+      await page.locator("#g-text").fill("A gold coin with a honeycomb on it");
       await page.getByRole("button", { name: "Soft painting" }).click();
       await page.getByRole("button", { name: "Make 4 versions" }).click();
 
@@ -304,9 +273,9 @@ test.describe("Slice 11: New menu and Make Frames flows", () => {
         {
           headers: { origin: studio.url },
           data: {
-            kind: "burst",
-            clipName: "Honey splash",
-            subject: "Honey splashing out from the middle",
+            kind: "turn",
+            clipName: "Coin turn",
+            subject: "A gold coin with a honeycomb on it",
             style: "Soft painting",
           },
         },
@@ -325,7 +294,7 @@ test.describe("Slice 11: New menu and Make Frames flows", () => {
       await page.getByRole("button", { name: "New", exact: true }).click();
       await page
         .getByRole("dialog", { name: "New clip for the scene" })
-        .getByRole("button", { name: /^Burst or splash/ })
+        .getByRole("button", { name: /^Something that turns/ })
         .click();
       await expect(page.locator(".make-frames-panel")).toContainText(
         "Waiting for its turn",
@@ -351,52 +320,67 @@ test.describe("Slice 11: New menu and Make Frames flows", () => {
   }) => {
     const studio = await startSlice11Studio({
       game: "sample",
-      fakeMakerOptions: { delayMs: 5 },
+      fakeMakerOptions: { delayMs: 0 },
     });
     const guard = attachConsoleGuard(page);
+    const scene = page
+      .getByRole("navigation", { name: "Scene elements" })
+      .getByRole("button", { name: /^The scene/ });
     try {
       await page.setViewportSize({ width: 1440, height: 900 });
       await page.goto(studio.url);
-      await openScenePanel(page);
+      await scene.press("Enter");
 
       studio.fakeMaker?.onGenerationSubmit((n) => {
         if (n === 1) studio.fakeMaker?.setQueueDepth(1);
       });
 
-      await page.getByRole("button", { name: "New", exact: true }).click();
+      await page
+        .getByRole("button", { name: "New", exact: true })
+        .press("Enter");
       await page
         .getByRole("dialog", { name: "New clip for the scene" })
-        .getByRole("button", { name: /^Burst or splash/ })
-        .click();
-      await page.locator("#g-text").fill("Honey splashing out from the middle");
-      await page.getByRole("button", { name: "Soft painting" }).click();
-      await page.getByRole("button", { name: "Make 4 versions" }).click();
+        .getByRole("button", { name: /^Something that turns/ })
+        .press("Enter");
+      await page.locator("#g-text").fill("A gold coin with a honeycomb on it");
+      await page.getByRole("button", { name: "Soft painting" }).press("Enter");
+      await page
+        .getByRole("button", { name: "Make 4 versions" })
+        .press("Enter");
       await expect(page.locator("button.cand")).toHaveCount(1, {
         timeout: 15_000,
       });
 
       // Leave panel and come back -> same run is still alive!
-      await page.getByRole("button", { name: "Back", exact: true }).click();
-      await page.getByRole("button", { name: "New", exact: true }).click();
+      await page
+        .getByRole("button", { name: "Back", exact: true })
+        .press("Enter");
+      await page
+        .getByRole("button", { name: "New", exact: true })
+        .press("Enter");
       await page
         .getByRole("dialog", { name: "New clip for the scene" })
-        .getByRole("button", { name: /^Burst or splash/ })
-        .click();
+        .getByRole("button", { name: /^Something that turns/ })
+        .press("Enter");
       await expect(page.locator(".cands")).toBeVisible();
 
       // Step back so no active poll races the restart, restart server -> stopped without resubmitting!
-      await page.getByRole("button", { name: "Back", exact: true }).click();
+      await page
+        .getByRole("button", { name: "Back", exact: true })
+        .press("Enter");
       const subsBeforeRestart =
         studio.fakeMaker?.getStats().generationSubmissions.length ?? 0;
       studio.fakeMaker?.setQueueDepth(0);
       await studio.restartServer();
       await page.reload();
-      await openScenePanel(page);
-      await page.getByRole("button", { name: "New", exact: true }).click();
+      await scene.press("Enter");
+      await page
+        .getByRole("button", { name: "New", exact: true })
+        .press("Enter");
       await page
         .getByRole("dialog", { name: "New clip for the scene" })
-        .getByRole("button", { name: /^Burst or splash/ })
-        .click();
+        .getByRole("button", { name: /^Something that turns/ })
+        .press("Enter");
       await expect(page.locator(".make-frames-panel")).toContainText(
         "The connection to the picture maker broke off.",
       );

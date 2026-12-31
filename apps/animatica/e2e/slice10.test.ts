@@ -8,7 +8,7 @@ import {
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { extname, join, resolve } from "node:path";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { createReadyEffect } from "@slotbench/animatica-document";
 import {
   MotionDocument,
@@ -18,6 +18,7 @@ import {
 } from "@slotbench/motion";
 import { BuiltScene } from "@slotbench/scene";
 import { z } from "zod";
+import { attachConsoleGuard } from "./slice11-harness.ts";
 
 const sampleRoot = resolve(import.meta.dirname, "../sample");
 const pocketRoot = resolve(
@@ -390,6 +391,129 @@ function makeOutOfRangeSparkleMotion(
 
 test.describe("Slice 10: live effects", () => {
   test.describe.configure({ mode: "parallel" });
+
+  for (const viewport of [
+    { width: 1440, height: 900 },
+    { width: 390, height: 844 },
+  ]) {
+    for (const hasTouch of [false, true]) {
+      test.describe(`Burst at ${viewport.width.toString()} px by ${hasTouch ? "touch" : "click"}`, () => {
+        test.use({ viewport, hasTouch });
+
+        test("plays, edits, undoes each edit and opens the saved recipe", async ({
+          page,
+        }) => {
+          test.setTimeout(8_000);
+          const guard = attachConsoleGuard(page);
+          const bundle = loadBundle(pocketRoot, false);
+          const activate = (control: Locator) =>
+            hasTouch ? control.tap() : control.click();
+          await page.clock.install();
+          await mountMockStore(page, { ...bundle, title: "Pocket Lines" });
+          await page.goto("/");
+          const openScene = async () => {
+            const elements = page.getByRole("button", { name: "Elements" });
+            if (
+              viewport.width === 390 &&
+              (await elements.getAttribute("aria-expanded")) !== "true"
+            ) {
+              await activate(elements);
+            }
+            await activate(
+              page
+                .getByRole("navigation", { name: "Scene elements" })
+                .getByRole("button", { name: /^The scene/ }),
+            );
+          };
+          await openScene();
+          await activate(
+            page.getByRole("button", { name: "New", exact: true }),
+          );
+          const dialog = page.getByRole("dialog", {
+            name: "New clip for the scene",
+          });
+          const effects = dialog.getByRole("group", { name: "Live effects" });
+          await expect(effects.locator("button b")).toHaveText([
+            "Coins",
+            "Sparkle",
+            "Burst",
+            "Embers",
+            "Sheen",
+            "Glow",
+          ]);
+          await activate(effects.getByRole("button", { name: /^Burst / }));
+
+          const spread = page.getByRole("slider", { name: "Spread" });
+          const gold = page.getByRole("radio", { name: "Gold" });
+          const ice = page.getByRole("radio", { name: "Ice" });
+          await expect(page.locator(".fx-size-lead")).toHaveText(
+            "Adds 0.1 KB.",
+          );
+          await expect(page.locator("#where")).toHaveValue("game");
+          await expect(spread).toHaveValue("100");
+          for (const name of ["Amount", "Spread", "Size", "Lasts"]) {
+            const slider = page.getByRole("slider", { name, exact: true });
+            await expect(slider).toBeEnabled();
+            expect(
+              await slider.evaluate(
+                (input: HTMLInputElement) =>
+                  input.valueAsNumber >= Number(input.min) &&
+                  input.valueAsNumber <= Number(input.max),
+              ),
+              name,
+            ).toBe(true);
+          }
+          await expect(
+            page.getByRole("button", { name: "Pause everything" }),
+          ).toBeVisible();
+          await pauseIfPlaying(page);
+          const seek = (time: number) =>
+            page.evaluate((ms) => {
+              window.__animatica?.seek(ms);
+              return window.__animatica?.getLiveStats()?.particleCount ?? 0;
+            }, time);
+          await seek(0);
+          await captureRestFrame(page);
+          expect(await seek(50)).toBeGreaterThan(0);
+          const startPixels = await countChangedPixelsFromRest(page);
+          expect(startPixels).toBeGreaterThan(0);
+          expect(await seek(330)).toBeGreaterThan(0);
+          expect(await countChangedPixelsFromRest(page)).toBeGreaterThan(
+            startPixels,
+          );
+          expect(await seek(1451)).toBe(0);
+          expect(await countChangedPixelsFromRest(page)).toBe(0);
+
+          await spread.press("End");
+          await expect(spread).toHaveValue("120");
+          await activate(ice);
+          await expect(ice).toHaveAttribute("aria-checked", "true");
+          const bar = page.locator(".top-bar");
+          const undo = bar.getByRole("button", { name: "Undo", exact: true });
+          const redo = bar.getByRole("button", { name: "Redo", exact: true });
+          await activate(undo);
+          await expect(gold).toHaveAttribute("aria-checked", "true");
+          await expect(spread).toHaveValue("120");
+          await activate(undo);
+          await expect(spread).toHaveValue("100");
+          await activate(redo);
+          await expect(spread).toHaveValue("120");
+          await activate(redo);
+          await expect(ice).toHaveAttribute("aria-checked", "true");
+          await expect(bar.locator(".saved")).toHaveText("Saved");
+
+          await page.reload();
+          await openScene();
+          await activate(
+            page.getByRole("button", { name: /^burst Live effect/ }),
+          );
+          await expect(spread).toHaveValue("120");
+          await expect(ice).toHaveAttribute("aria-checked", "true");
+          guard.assertClean();
+        });
+      });
+    }
+  }
 
   for (const [title, root] of [
     ["Pocket Lines", pocketRoot],

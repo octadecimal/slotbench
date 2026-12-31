@@ -195,6 +195,93 @@ async function installRouteQueueGate(
 }
 
 test.describe("Slice 11: Frames panel, sliders, phone memory, and Used by", () => {
+  test("a saved non-looping burst still plays, can be edited, removed and restored", async ({
+    page,
+  }) => {
+    const studio = await startSlice11Studio({
+      game: "sample",
+      withPictureMaker: false,
+      seedFrames: [{ id: "saved-burst", name: "honey splash", kind: "burst" }],
+    });
+    const guard = attachConsoleGuard(page);
+    try {
+      await page.clock.install();
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto(studio.url);
+      await openScenePanel(page);
+      const clip = page.locator(".crow .clip", { hasText: "honey splash" });
+      await clip.click();
+      await expect(page.locator(".frs-cell").first()).toBeVisible();
+      const activePicture = page.locator(".frs > div.on");
+      await page.evaluate(() => window.__animatica?.seek(80));
+      await page.clock.runFor(16);
+      const earlyPicture = await activePicture.getAttribute("aria-label");
+      await page.evaluate(() => window.__animatica?.seek(240));
+      await page.clock.runFor(16);
+      await expect(activePicture).not.toHaveAttribute(
+        "aria-label",
+        earlyPicture ?? "",
+      );
+
+      await page.locator("#s-fps").press("End");
+      await expect(page.locator("#o-fps")).toHaveText("30 a second");
+      await page.locator("#s-px").press("Home");
+      await expect(page.locator("#o-px")).toHaveText("32 px");
+      await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
+      await page.locator("#s-count").press("Home");
+      await expect(page.locator("#o-count")).toHaveText("4");
+      const saved = page.locator(".top-bar .saved");
+      await expect(saved).toHaveText("Saved");
+      await page.getByRole("button", { name: "Back", exact: true }).click();
+      await page.getByRole("button", { name: "More for honey splash" }).click();
+      await page.getByRole("menuitem", { name: "Remove" }).click();
+      await expect(clip).toHaveCount(0);
+      await page
+        .locator(".top-bar")
+        .getByRole("button", { name: "Undo", exact: true })
+        .click();
+      await clip.click();
+      await expect(page.locator(".frs-cell")).toHaveCount(4);
+      await expect(saved).toHaveText("Saved");
+      guard.assertClean();
+    } finally {
+      await studio.close();
+    }
+  });
+
+  for (const [width, height] of [
+    [1440, 900],
+    [390, 844],
+  ] as const) {
+    test(`keeps the coin thumbnail square at ${width.toString()} px`, async ({
+      page,
+    }) => {
+      test.setTimeout(8_000);
+      const studio = await startSlice11Studio({
+        game: "sample",
+        withPictureMaker: false,
+        seedFrames: [{ id: "seeded-coin", name: "coin turn", kind: "turn" }],
+      });
+      const guard = attachConsoleGuard(page);
+      try {
+        await page.setViewportSize({ width, height });
+        await page.goto(studio.url);
+        await openScenePanel(page);
+        await page.locator(".crow .clip", { hasText: "coin turn" }).click();
+        const cell = await page.locator(".frs-cell").first().boundingBox();
+        expect(cell, "the strip shows a measurable coin cell").not.toBeNull();
+        if (!cell) throw new Error("Coin thumbnail is missing");
+        expect(
+          Math.abs(cell.width - cell.height),
+          `coin cell is ${cell.width.toString()} × ${cell.height.toString()} px`,
+        ).toBeLessThanOrEqual(0.5);
+        guard.assertClean();
+      } finally {
+        await studio.close();
+      }
+    });
+  }
+
   test("shows exact phone memory (W×H×4), active strip highlight, and Speed slider up to 30 a second", async ({
     page,
   }) => {

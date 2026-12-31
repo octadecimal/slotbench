@@ -9,7 +9,8 @@ import {
 
 export const PARTICLE_LIMIT = particleLimit;
 
-export type ReadyEffectKind = "coins" | "sparkle" | "embers" | "sheen" | "glow";
+export type ReadyEffectKind =
+  "coins" | "sparkle" | "burst" | "embers" | "sheen" | "glow";
 
 export interface ReadyEffectMeta {
   readonly kind: ReadyEffectKind;
@@ -30,6 +31,12 @@ export const READY_EFFECTS: readonly ReadyEffectMeta[] = [
     label: "Sparkle",
     description: "A short twinkle where the game picks",
     baseName: "sparkle",
+  },
+  {
+    kind: "burst",
+    label: "Burst",
+    description: "Lights fly out, spread and fade",
+    baseName: "burst",
   },
   {
     kind: "embers",
@@ -327,6 +334,36 @@ function cloneEffect(clip: LiveEffect): LiveEffect {
   };
 }
 
+const BURST_RECIPE: ParticleRecipe = {
+  kind: "particles",
+  emission: { kind: "burst", count: 54, duration: 150 },
+  life: [280, 1300],
+  speed: [40, 1250],
+  angle: [0, Math.PI * 2],
+  drag: 4.4,
+  gravity: 60,
+  spin: [-1.5, 1.5],
+  spread: [14, 14],
+  size: [
+    [0, 2],
+    [0.12, 13],
+    [0.35, 7],
+    [0.7, 4],
+    [1, 0],
+  ],
+  opacity: [
+    [0, 0],
+    [0.08, 1],
+    [0.5, 0.9],
+    [1, 0],
+  ],
+  color: [
+    [0, 0xfff4e6],
+    [0.22, 0xffc53a],
+  ],
+  sprite: { kind: "shape", shape: "circle" },
+};
+
 export function createReadyEffect(
   kind: ReadyEffectKind,
   id: string,
@@ -407,6 +444,15 @@ export function createReadyEffect(
           ],
           sprite: { kind: "shape", shape: "star" },
         },
+      };
+    case "burst":
+      return {
+        kind: "effect",
+        id,
+        name,
+        place: { kind: "game" },
+        length: minLastsMsForRecipe(BURST_RECIPE),
+        recipe: cloneRecipe(BURST_RECIPE),
       };
     case "embers":
       return {
@@ -534,6 +580,32 @@ function measuredSpreadWidth(
 ): number {
   if (!spread) return 0;
   return spread[0] > 0 ? spread[0] : spread[1];
+}
+
+/** Distance due to launch velocity, per unit of speed, at the longest lifetime. */
+function particleTravelTime(recipe: ParticleRecipe): number {
+  const seconds = recipe.life[1] / 1000;
+  return recipe.drag === 0
+    ? seconds
+    : -Math.expm1(-recipe.drag * seconds) / recipe.drag;
+}
+
+const BURST_TRAVEL_TIME = particleTravelTime(BURST_RECIPE);
+const BURST_TRAVEL = BURST_RECIPE.speed[1] * BURST_TRAVEL_TIME;
+
+function travelSpread(recipe: ParticleRecipe): number | undefined {
+  if (recipe.emission.kind !== "burst") return undefined;
+  const [slow, fast] = recipe.speed;
+  const travel = fast * particleTravelTime(recipe);
+  const originWidth = Math.max(...(recipe.spread ?? [0, 0]));
+  // A broad speed range distinguishes expanding bursts from twinkles even
+  // after their starting area has been narrowed with the existing control.
+  const broadSpeedRange =
+    fast * BURST_RECIPE.speed[0] >= (slow * BURST_RECIPE.speed[1]) / 2;
+  const spreadsInAllDirections = recipe.angle[1] - recipe.angle[0] >= 6.2;
+  return broadSpeedRange && spreadsInAllDirections && travel >= 2 * originWidth
+    ? travel
+    : undefined;
 }
 
 /**
@@ -695,9 +767,13 @@ export function readEffectControls(
   const keepsGoing = clip.length === null;
   const minLastsMs = minLastsMsForRecipe(clip.recipe);
   const minLastsSec = Number((Math.ceil(minLastsMs / 100) / 10).toFixed(1));
+  const usesTravelSpread =
+    clip.recipe.kind === "particles" && travelSpread(clip.recipe) !== undefined;
   const lastsSec =
     clip.length !== null
-      ? Number((clip.length / 1000).toFixed(1))
+      ? usesTravelSpread
+        ? Math.round(clip.length / 100) / 10
+        : Number((clip.length / 1000).toFixed(1))
       : Number(
           (
             Math.max(EFFECT_STANDARDS.DEFAULT_LASTS_MS, minLastsMs) / 1000
@@ -766,9 +842,11 @@ export function readEffectControls(
   const speedPct = Math.round((stdLife / midLife) * 100);
   const stdSpread = standardSpreadForPlace(clip.place, screenWidth);
   const curSpread = measuredSpreadWidth(recipe.spread);
-  const widthPct = Math.round(
-    Number(((curSpread / stdSpread) * 100).toFixed(6)),
-  );
+  const travel = travelSpread(recipe);
+  const widthPct =
+    travel === undefined
+      ? Math.round(Number(((curSpread / stdSpread) * 100).toFixed(6)))
+      : Math.round((travel / BURST_TRAVEL) * 100);
   const curSpin = Math.max(Math.abs(recipe.spin[0]), Math.abs(recipe.spin[1]));
   const spinPct = Math.round(
     (curSpin / EFFECT_STANDARDS.SPIN_RAD_PER_SEC) * 100,
@@ -802,7 +880,10 @@ export function readEffectControls(
   }
   if (widthPct > 120) {
     disabled.width = `Stored width (${widthPct.toString()}%) is above 120%.`;
-  } else if (hasUnscalableDirection(recipe, clip.place, screenWidth)) {
+  } else if (
+    travel === undefined &&
+    hasUnscalableDirection(recipe, clip.place, screenWidth)
+  ) {
     disabled.width =
       "This direction range cannot scale evenly with Width without losing it.";
   }
@@ -891,7 +972,10 @@ export function changeEffectPlace(
 ): LiveEffect {
   const cloned = cloneEffect(clip);
   const place = clonePlace(nextPlace);
-  if (cloned.recipe.kind !== "particles") {
+  if (
+    cloned.recipe.kind !== "particles" ||
+    travelSpread(cloned.recipe) !== undefined
+  ) {
     return { ...cloned, place };
   }
   const oldStd = standardSpreadForPlace(cloned.place, screenWidth);
@@ -1169,7 +1253,14 @@ export function buildEffectFromBase(
     ? [baseRecipe.spread[0], baseRecipe.spread[1]]
     : undefined;
   let angle: [number, number] = [baseRecipe.angle[0], baseRecipe.angle[1]];
-  if (widthChanged) {
+  if (widthChanged && travelSpread(baseRecipe) !== undefined) {
+    const target =
+      (Math.max(10, values.widthPct) / 100) * BURST_RECIPE.speed[1];
+    const fastest =
+      target *
+      (BURST_TRAVEL_TIME / particleTravelTime({ ...baseRecipe, life, drag }));
+    speed = [(speed[0] / speed[1]) * fastest, fastest];
+  } else if (widthChanged) {
     const stdSpread = standardSpreadForPlace(baseClip.place, base.screenWidth);
     const target = (Math.max(0, values.widthPct) / 100) * stdSpread;
     const cur = measuredSpreadWidth(baseRecipe.spread);

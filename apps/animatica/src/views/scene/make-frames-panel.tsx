@@ -17,6 +17,7 @@ import {
 import { StudioIcon } from "../../icons.tsx";
 import {
   fetchPictureMakerState,
+  OFFERED_FRAMES_KINDS,
   resumePictureMaker,
   retryPictureMakerVersion,
   startPictureMaker,
@@ -170,6 +171,7 @@ export function MakeFramesPanel({
         (run.forEffectId ?? undefined) === target.forEffectId;
       const ownRun =
         run !== null &&
+        OFFERED_FRAMES_KINDS[run.kind] &&
         (knownRunIdRef.current === run.runId
           ? run.status === "running" ||
             run.status === "waiting-queue" ||
@@ -228,6 +230,7 @@ export function MakeFramesPanel({
     (serverRun.forEffectId ?? undefined) === target.forEffectId;
   const isOwnRun =
     serverRun !== null &&
+    OFFERED_FRAMES_KINDS[serverRun.kind] &&
     (knownRunId === serverRun.runId
       ? serverRun.status === "running" ||
         serverRun.status === "waiting-queue" ||

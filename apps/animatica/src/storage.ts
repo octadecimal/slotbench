@@ -662,6 +662,13 @@ export async function fetchPictureMakerState(
   );
 }
 
+// Five generated bursts were unusable. Offer burst again once four of four
+// pass the page's checks and look good.
+export const OFFERED_FRAMES_KINDS: Readonly<Record<FramesKind, boolean>> = {
+  turn: true,
+  burst: false,
+};
+
 export async function startPictureMaker(params: {
   readonly kind: FramesKind;
   readonly clipName: string;
@@ -669,6 +676,9 @@ export async function startPictureMaker(params: {
   readonly style: string;
   readonly forEffectId?: string;
 }): Promise<PictureMakerActionView> {
+  if (!OFFERED_FRAMES_KINDS[params.kind]) {
+    throw new Error("This kind of picture is not offered.");
+  }
   const body = {
     kind: params.kind,
     clipName: params.clipName,

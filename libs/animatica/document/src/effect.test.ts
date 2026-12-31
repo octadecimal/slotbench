@@ -234,6 +234,79 @@ describe("effect-rules", () => {
   ).map((c) => deepFreeze(c));
   const allEffects = [...readyClips, ...sampleEffects, ...pocketEffects];
 
+  it("offers a game-placed Burst whose Spread scales travel and returns exactly to the original recipe", () => {
+    const preset = READY_EFFECTS.find(({ kind }) => kind === "burst");
+    expect(preset).toMatchObject({
+      label: "Burst",
+      description: "Lights fly out, spread and fade",
+      baseName: "burst",
+    });
+    if (!preset) throw new Error("Burst preset is missing");
+    const burst = createReadyEffect(preset.kind, "burst-id", "renamed effect");
+    const base = createEffectBase(burst);
+    expect(burst.place).toEqual({ kind: "game" });
+    expect(burst.length).toBe(1450);
+    expect(base.controls).toMatchObject({
+      amount: 54,
+      widthPct: 100,
+      sizePct: 130,
+      color: 0xffc53a,
+      lastsSec: 1.5,
+      disabled: {},
+    });
+    const narrowed = applyEffectControl(burst, { kind: "width", value: 10 });
+    expect(asParticles(narrowed)).toEqual({
+      ...asParticles(burst),
+      speed: [4, 125],
+    });
+    expect(readEffectControls(narrowed)).toMatchObject({ widthPct: 10 });
+    expect(applyEffectControl(narrowed, { kind: "width", value: 100 })).toEqual(
+      burst,
+    );
+    expect(buildEffectFromBase(base, { widthPct: 100 })).toEqual(burst);
+    for (const place of [
+      { kind: "screen" },
+      { kind: "reel", column: 2, row: 1 },
+    ] as const) {
+      expect(changeEffectPlace(burst, place)).toEqual({ ...burst, place });
+    }
+    const tinted = applyEffectControl(burst, {
+      kind: "color",
+      color: 0x7fdcf0,
+    });
+    const [start, finish] = asParticles(tinted).color;
+    expect(start?.[0]).toBe(0);
+    expect(start?.[1]).not.toBe(0x7fdcf0);
+    expect(finish).toEqual([0.22, 0x7fdcf0]);
+
+    const doc = MotionDocument.parse({
+      schemaVersion: 1,
+      rigs: [],
+      clips: [burst],
+    });
+    const radiusAt = (timeMs: number) => {
+      const moment = momentAt(doc, burst, timeMs, {
+        position: { column: 0, row: 0 },
+      });
+      if (
+        !moment ||
+        moment.kind !== "effect" ||
+        moment.recipe.kind !== "particles"
+      )
+        return 0;
+      return Math.max(
+        0,
+        ...moment.recipe.particles
+          .filter((particle) => particle.opacity > 0)
+          .map(({ x, y }) => Math.hypot(x, y)),
+      );
+    };
+    const startRadius = radiusAt(50);
+    expect(startRadius).toBeGreaterThan(0);
+    expect(radiusAt(330)).toBeGreaterThan(2 * startRadius);
+    expect(radiusAt(1450)).toBe(0);
+  });
+
   it("opening an effect changes no byte and never mutates frozen inputs", () => {
     for (const clip of allEffects) {
       const before = JSON.stringify(clip);
