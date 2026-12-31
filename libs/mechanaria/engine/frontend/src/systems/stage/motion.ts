@@ -206,6 +206,24 @@ interface BoundRig {
   bands: readonly Container[];
 }
 
+const lookFadeSplit = 2 / 3;
+const smoothstep = (u: number) => u * u * (3 - 2 * u);
+
+interface RigLookBlendPair {
+  readonly baseMesh: Mesh;
+  readonly siblingMesh: Mesh;
+  readonly baseIsTop: boolean;
+}
+
+interface RigLookTransition {
+  readonly baseLook: string | undefined;
+  readonly topLook: string | undefined;
+  readonly startU: number;
+  readonly endU: number;
+  u: number;
+  readonly pairs: RigLookBlendPair[];
+}
+
 interface ScenePlayer {
   readonly scene: Scene;
   readonly motion: MotionDocument;
@@ -224,7 +242,7 @@ interface ScenePlayer {
     number,
     { readonly start: number; readonly duration: number }
   >;
-  readonly lookBlends: Mesh[];
+  lookTransition: RigLookTransition | undefined;
   readonly symbolTargets: readonly RigTarget[];
   readonly symbolRest: Map<string, SymbolCellRestState>;
   readonly liftedOrder: WeakMap<Container, readonly [number, number]>;
@@ -620,7 +638,7 @@ export function createStageMotion(
       playMeta: new Map(),
       frontContainers,
       fadingPlays: new Map(),
-      lookBlends: [],
+      lookTransition: undefined,
       symbolTargets,
       symbolRest,
       liftedOrder: new WeakMap(),
@@ -811,17 +829,110 @@ export function createStageMotion(
     }
   };
 
-  const clearLookBlends = (entry: ScenePlayer) => {
-    for (const overlay of entry.lookBlends.splice(0)) {
-      if (!overlay.destroyed) overlay.removeFromParent();
+  const detachLookBlendMeshes = (entry: ScenePlayer) => {
+    const tr = entry.lookTransition;
+    if (!tr) return;
+    for (const pair of tr.pairs.splice(0)) {
+      if (!pair.siblingMesh.destroyed) {
+        pair.siblingMesh.removeFromParent();
+        pair.siblingMesh.destroy();
+      }
+      if (!pair.baseMesh.destroyed) {
+        pair.baseMesh.alpha = 1;
+        pair.baseMesh.renderable = true;
+      }
     }
+  };
+
+  const clearLookTransition = (entry: ScenePlayer) => {
+    detachLookBlendMeshes(entry);
+    entry.lookTransition = undefined;
+  };
+
+  const applyLookTransitionAlphas = (entry: ScenePlayer) => {
+    const tr = entry.lookTransition;
+    if (!tr) return;
+    const u = Math.min(1, Math.max(0, tr.u));
+    const topAlpha = u >= lookFadeSplit ? 1 : smoothstep(u / lookFadeSplit);
+    const baseAlpha =
+      u <= lookFadeSplit
+        ? 1
+        : 1 - smoothstep((u - lookFadeSplit) / (1 - lookFadeSplit));
+    for (const pair of tr.pairs) {
+      if (pair.baseMesh.destroyed || pair.siblingMesh.destroyed) continue;
+      if (pair.baseIsTop) {
+        pair.siblingMesh.alpha = baseAlpha;
+        pair.siblingMesh.renderable = baseAlpha > 0;
+        pair.baseMesh.alpha = topAlpha;
+        pair.baseMesh.renderable = topAlpha > 0;
+      } else {
+        pair.baseMesh.alpha = baseAlpha;
+        pair.baseMesh.renderable = baseAlpha > 0;
+        pair.siblingMesh.alpha = topAlpha;
+        pair.siblingMesh.renderable = topAlpha > 0;
+      }
+    }
+  };
+
+  const attachLookBlendMeshes = (entry: ScenePlayer) => {
+    const tr = entry.lookTransition;
+    if (!tr) return;
+    detachLookBlendMeshes(entry);
+    const baseShown = shownPicturesFor(
+      entry.scene.document,
+      entry.motion,
+      entry.built.layoutName,
+      tr.baseLook,
+      availableTextures,
+    );
+    const topShown = shownPicturesFor(
+      entry.scene.document,
+      entry.motion,
+      entry.built.layoutName,
+      tr.topLook,
+      availableTextures,
+    );
+    const baseIsTop = entry.built.lookId === tr.topLook;
+    for (const binding of entry.boundRigs.values()) {
+      const baseVar = baseShown.get(`element:${binding.elementId}`);
+      const topVar = topShown.get(`element:${binding.elementId}`);
+      if (!baseVar || !topVar || baseVar === topVar) continue;
+      const otherVar = baseIsTop ? baseVar : topVar;
+      const otherLook = baseIsTop ? tr.baseLook : tr.topLook;
+      const otherTex = textures.get(otherVar);
+      if (!otherTex || otherTex === Texture.EMPTY) continue;
+      const otherTint = artworkTintFor(
+        entry.scene,
+        binding.elementId,
+        otherVar,
+        entry.built.layoutName,
+        otherLook,
+      );
+      for (const [index, layer] of binding.layers.entries()) {
+        if (layer.kind !== "artwork") continue;
+        const band = binding.bands[index];
+        const baseMesh = band?.children.find(
+          (child): child is Mesh => child instanceof Mesh,
+        );
+        if (!band || !baseMesh) continue;
+        const siblingMesh = new Mesh({
+          geometry: baseMesh.geometry,
+          texture: otherTex,
+        });
+        siblingMesh.tint = otherTint;
+        const baseIdx = band.getChildIndex(baseMesh);
+        band.addChildAt(siblingMesh, baseIsTop ? baseIdx : baseIdx + 1);
+        tr.pairs.push({ baseMesh, siblingMesh, baseIsTop });
+      }
+    }
+    applyLookTransitionAlphas(entry);
   };
 
   const beforeViewChange = (sceneId: string) => {
     if (destroyed) return;
     const entry = players.get(sceneId);
     if (!entry) return;
-    clearLookBlends(entry);
+    detachLookBlendMeshes(entry);
     // Release active followers before the scene updates rest transforms/looks, while
     // preserving every active play in `plays`.
     entry.player.update({
@@ -854,6 +965,7 @@ export function createStageMotion(
     };
     entry.player.update(entry.motion);
     captureBoundBands(entry);
+    attachLookBlendMeshes(entry);
     syncBoundBands(entry);
     changed();
   };
@@ -1050,7 +1162,40 @@ export function createStageMotion(
         applyLook();
         return;
       }
-      clearLookBlends(entry);
+      const prevLook = entry.built.lookId;
+      const prevTransition = entry.lookTransition;
+      clearLookTransition(entry);
+      let nextTransition: RigLookTransition | undefined;
+      if (soft) {
+        if (prevTransition && nextLook === prevTransition.baseLook) {
+          nextTransition = {
+            baseLook: prevTransition.baseLook,
+            topLook: prevTransition.topLook,
+            startU: prevTransition.u,
+            endU: 0,
+            u: prevTransition.u,
+            pairs: [],
+          };
+        } else if (prevTransition && nextLook === prevTransition.topLook) {
+          nextTransition = {
+            baseLook: prevTransition.baseLook,
+            topLook: prevTransition.topLook,
+            startU: prevTransition.u,
+            endU: 1,
+            u: prevTransition.u,
+            pairs: [],
+          };
+        } else if (nextLook !== prevLook) {
+          nextTransition = {
+            baseLook: prevLook,
+            topLook: nextLook,
+            startU: 0,
+            endU: 1,
+            u: 0,
+            pairs: [],
+          };
+        }
+      }
       const nextShown = shownPicturesFor(
         entry.scene.document,
         entry.motion,
@@ -1059,7 +1204,6 @@ export function createStageMotion(
         availableTextures,
       );
       const replacing = new Set<string>();
-      const prevTextures = new Map<string, Texture>();
       let needsRebind = false;
       for (const rig of entry.motion.rigs) {
         if (rig.target.kind !== "element") continue;
@@ -1069,12 +1213,6 @@ export function createStageMotion(
         if (prev?.variantId !== rig.variant.id) {
           needsRebind = true;
           replacing.add(rig.target.id);
-          if (soft && prev) {
-            const tex = textures.get(prev.variantId);
-            if (tex && tex !== Texture.EMPTY) {
-              prevTextures.set(rig.target.id, tex);
-            }
-          }
         }
       }
       if (needsRebind) {
@@ -1112,23 +1250,12 @@ export function createStageMotion(
         captureBoundBands(entry);
         for (const binding of entry.boundRigs.values()) {
           updateArtworkTint(entry, binding);
-          const oldTex = prevTextures.get(binding.elementId);
-          if (soft && oldTex) {
-            for (const [index, layer] of binding.layers.entries()) {
-              if (layer.kind !== "artwork") continue;
-              const band = binding.bands[index];
-              const baseMesh = band?.children.find(
-                (child): child is Mesh => child instanceof Mesh,
-              );
-              if (!band || !baseMesh) continue;
-              const overlay = new Mesh({
-                geometry: baseMesh.geometry,
-                texture: oldTex,
-              });
-              overlay.alpha = 1;
-              band.addChild(overlay);
-              entry.lookBlends.push(overlay);
-            }
+        }
+        if (nextTransition) {
+          entry.lookTransition = nextTransition;
+          attachLookBlendMeshes(entry);
+          if (nextTransition.pairs.length === 0) {
+            entry.lookTransition = undefined;
           }
         }
         syncBoundBands(entry);
@@ -1166,14 +1293,14 @@ export function createStageMotion(
     stepLook(sceneId, progress) {
       if (destroyed) return;
       const entry = players.get(sceneId);
-      if (!entry || entry.lookBlends.length === 0) return;
+      if (!entry || !entry.lookTransition) return;
       if (progress >= 1) {
-        clearLookBlends(entry);
+        clearLookTransition(entry);
       } else {
-        const remaining = 1 - Math.max(0, Math.min(1, progress));
-        for (const overlay of entry.lookBlends) {
-          if (!overlay.destroyed) overlay.alpha = remaining;
-        }
+        const p = Math.max(0, Math.min(1, progress));
+        const tr = entry.lookTransition;
+        tr.u = tr.startU + (tr.endU - tr.startU) * p;
+        applyLookTransitionAlphas(entry);
       }
       changed();
     },
@@ -1336,7 +1463,7 @@ export function createStageMotion(
         for (const cleanup of entry.liftedCleanup.values()) cleanup();
         entry.liftedCleanup.clear();
         entry.player.destroy();
-        clearLookBlends(entry);
+        clearLookTransition(entry);
         clearSymbolRest(entry);
         entry.playIds.clear();
         entry.playMeta.clear();

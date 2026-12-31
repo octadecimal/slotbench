@@ -102,6 +102,7 @@ async function buildJumpFixture(options?: {
   swapLayers?: boolean;
   portraitNoRigForHeroA?: boolean;
   bonusNoRigForHeroA?: boolean;
+  portraitHeroBonus?: boolean;
   heroBShadowLook?: boolean;
   staticBannerLook?: boolean;
 }) {
@@ -554,6 +555,9 @@ async function buildJumpFixture(options?: {
           }),
           ...(options?.staticBannerLook && { banner: "banner-2" }),
         },
+        ...(options?.portraitHeroBonus && {
+          portraitPictures: { "hero-a": "hero-a-bonus" },
+        }),
       },
     ],
     variants: [
@@ -1910,12 +1914,15 @@ describe("real Pixi stage motion behavior", () => {
     }
   });
 
-  it("softly fades a rigged figure across a timed look transition when its picture changes", async () => {
-    const { scene, textures } = await buildJumpFixture();
-    const { clock, stage, built, draw, dispose } = openRealStage(
+  it("softly fades a rigged figure across a timed look transition with the same curve as static pieces, surviving reversal and layout turn", async () => {
+    const { scene, textures } = await buildJumpFixture({
+      portraitHeroBonus: true,
+    });
+    const { clock, stage, built, turn, draw, dispose } = openRealStage(
       scene,
       textures,
     );
+    const smoothstep = (x: number) => x * x * (3 - 2 * x);
     const meshesOf = (
       elementId: string,
     ): { readonly label: string | undefined; readonly alpha: number }[] => {
@@ -1945,25 +1952,78 @@ describe("real Pixi stage motion behavior", () => {
         ms: 600,
       });
       draw();
+      // At u = 0: old picture stays whole underneath (alpha 1); new picture on top starts at alpha 0
+      // so transparent areas of the old picture never reveal the new picture abruptly.
       const atStart = meshesOf("hero-a");
       expect(atStart).toHaveLength(2);
-      expect(atStart[0]?.label).toBe("hero-a-bonus");
-      expect(atStart[1]?.label).toBe("hero-a-land");
-      expect(atStart[1]?.alpha).toBe(1);
+      expect(atStart[0]?.label).toBe("hero-a-land");
+      expect(atStart[0]?.alpha).toBe(1);
+      expect(atStart[1]?.label).toBe("hero-a-bonus");
+      expect(atStart[1]?.alpha).toBe(0);
 
-      clock.advance(300);
+      // At 16 ms (u = 16/600): new picture eases in smoothly (< 0.01), old stays whole (alpha 1).
+      clock.advance(16);
+      draw();
+      const at16 = meshesOf("hero-a");
+      expect(at16[0]?.label).toBe("hero-a-land");
+      expect(at16[0]?.alpha).toBe(1);
+      expect(at16[1]?.label).toBe("hero-a-bonus");
+      expect(at16[1]!.alpha).toBeCloseTo(smoothstep(16 / 600 / (2 / 3)), 4);
+      expect(at16[1]!.alpha).toBeLessThan(0.01);
+
+      // At 304 ms (u = 304/600): old still alpha 1 underneath, new at smoothstep(u / (2/3)) on top.
+      clock.advance(288);
       draw();
       const atMid = meshesOf("hero-a");
       expect(atMid).toHaveLength(2);
-      expect(atMid[1]!.alpha).toBeGreaterThan(0.2);
-      expect(atMid[1]!.alpha).toBeLessThan(0.8);
+      expect(atMid[0]?.label).toBe("hero-a-land");
+      expect(atMid[0]?.alpha).toBe(1);
+      expect(atMid[1]?.label).toBe("hero-a-bonus");
+      expect(atMid[1]!.alpha).toBeCloseTo(smoothstep(304 / 600 / (2 / 3)), 4);
 
-      clock.advance(350);
+      // Turn to portrait mid-transition: continues transition in portrait instead of ending it!
+      turn(true);
       draw();
-      await toBonus;
+      const afterTurn = meshesOf("hero-a");
+      expect(afterTurn).toHaveLength(2);
+      expect(afterTurn[0]?.label).toBe("hero-a-port");
+      expect(afterTurn[0]?.alpha).toBe(1);
+      expect(afterTurn[1]?.label).toBe("hero-a-bonus");
+      expect(afterTurn[1]!.alpha).toBeCloseTo(atMid[1]!.alpha, 4);
+
+      // At 496 ms (inside final third): new picture is whole (alpha 1), old fades out below it.
+      clock.advance(192);
+      draw();
+      const at496 = meshesOf("hero-a");
+      expect(at496).toHaveLength(2);
+      expect(at496[0]?.label).toBe("hero-a-port");
+      expect(at496[0]!.alpha).toBeCloseTo(
+        1 - smoothstep((496 / 600 - 2 / 3) / (1 / 3)),
+        4,
+      );
+      expect(at496[1]?.label).toBe("hero-a-bonus");
+      expect(at496[1]?.alpha).toBe(1);
+
+      // Reverse mid-transition back to normal look: exact same layers & alphas (zero jump).
+      const backNormal = stage.running.call("setLook", {
+        scene: "arena",
+        ms: 600,
+      });
+      draw();
+      const onReverse = meshesOf("hero-a");
+      expect(onReverse).toHaveLength(2);
+      expect(onReverse[0]?.label).toBe("hero-a-port");
+      expect(onReverse[0]!.alpha).toBeCloseTo(at496[0]!.alpha, 4);
+      expect(onReverse[1]?.label).toBe("hero-a-bonus");
+      expect(onReverse[1]!.alpha).toBeCloseTo(at496[1]!.alpha, 4);
+
+      clock.advance(640);
+      draw();
+      await Promise.all([toBonus, backNormal]);
       const atEnd = meshesOf("hero-a");
       expect(atEnd).toHaveLength(1);
-      expect(atEnd[0]?.label).toBe("hero-a-bonus");
+      expect(atEnd[0]?.label).toBe("hero-a-port");
+      expect(atEnd[0]?.alpha).toBe(1);
     } finally {
       dispose();
     }
