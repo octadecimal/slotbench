@@ -2173,3 +2173,92 @@ export async function sharedShapePictures() {
   appB.destroy();
   return results;
 }
+
+export function edgeParticlesInLayouts() {
+  const base = makeRigFixtureScene();
+  const scene = BuiltScene.parse({
+    ...base,
+    layouts: {
+      landscape: {
+        ...base.layouts.landscape,
+        size: { width: 300, height: 160 },
+        safeArea: { x: 0, y: 0, width: 300, height: 160 },
+      },
+      portrait: {
+        ...(base.layouts.portrait ?? base.layouts.landscape),
+        size: { width: 160, height: 300 },
+        safeArea: { x: 0, y: 0, width: 160, height: 300 },
+      },
+    },
+  });
+  const makeClip = (id: string, edge: "top" | "bottom") => ({
+    kind: "effect" as const,
+    id,
+    name: id,
+    place: { kind: "screen" as const },
+    length: 1000,
+    recipe: {
+      kind: "particles" as const,
+      emission: { kind: "burst" as const, count: 24, duration: 0 },
+      life: [1000, 1000] as [number, number],
+      speed: [0, 0] as [number, number],
+      angle: [0, 0] as [number, number],
+      drag: 0,
+      gravity: 0,
+      spin: [0, 0] as [number, number],
+      edge,
+      size: [[0, 12]] as [number, number][],
+      opacity: [[0, 1]] as [number, number][],
+      color: [[0, 0xffffff]] as [number, number][],
+      sprite: { kind: "shape" as const, shape: "circle" as const },
+    },
+  });
+  const motion = readMotion({
+    schemaVersion: 1,
+    rigs: [],
+    clips: [makeClip("top", "top"), makeClip("bottom", "bottom")],
+  });
+  const measure = (
+    layout: "landscape" | "portrait",
+    name: "top" | "bottom",
+  ) => {
+    const root = new Container();
+    const player = playMotion(
+      {
+        layout: scene,
+        pictures: new Map(),
+        view: { layout },
+        front: () => root,
+        artwork: () => undefined,
+        rig: () => undefined,
+      },
+      motion,
+    );
+    player.play(name, 0, { seed: 42 });
+    player.draw(100);
+    const view = root.children[0]!;
+    const xs: number[] = [];
+    const ys: number[] = [];
+    for (const child of view.children) {
+      if (child.visible) {
+        xs.push(view.x + child.x);
+        ys.push(view.y + child.y);
+      }
+    }
+    player.destroy();
+    root.destroy({ children: true });
+    return {
+      count: xs.length,
+      minX: Math.min(...xs),
+      maxX: Math.max(...xs),
+      minY: Math.min(...ys),
+      maxY: Math.max(...ys),
+    };
+  };
+  return {
+    landscapeTop: measure("landscape", "top"),
+    landscapeBottom: measure("landscape", "bottom"),
+    portraitTop: measure("portrait", "top"),
+    portraitBottom: measure("portrait", "bottom"),
+  };
+}

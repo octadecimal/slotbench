@@ -23,15 +23,21 @@ import {
   AlphaFilter,
   Container,
   Mesh,
+  Sprite,
   type Filter,
-  type Sprite,
   Texture,
 } from "pixi.js";
 import { shownPicturesFor } from "../../motion/index.ts";
 import type { Scene } from "../../scene/index.ts";
 import { multiply } from "../../scene/matrix.ts";
-import type { BuiltStageScene } from "./build-scene.ts";
+import { lookFadeAlphas, type BuiltStageScene } from "./build-scene.ts";
 import type { SymbolCellSlot } from "./drawn-part.ts";
+
+declare global {
+  interface ImportMeta {
+    readonly env: { readonly DEV: boolean };
+  }
+}
 
 class CellRestHandle extends Container {
   readonly #onRenderable: (value: boolean) => void;
@@ -198,12 +204,46 @@ interface BoundLayer {
 interface BoundRig {
   readonly elementId: string;
   readonly variantId: string;
+  readonly rig: Rig;
   readonly parent: Container;
   readonly rest: RestGroup;
   readonly layers: readonly BoundLayer[];
   readonly rigLayers: readonly RigLayer[];
   readonly followers: readonly string[];
   bands: readonly Container[];
+}
+
+interface RigLookBlendPair {
+  readonly baseMesh: Mesh;
+  readonly siblingMesh: Mesh;
+  readonly baseIsTop: boolean;
+  readonly restTexture: Texture | undefined;
+}
+
+function copyMeshTransform(dst: Mesh, src: Mesh): void {
+  dst.position.copyFrom(src.position);
+  dst.scale.copyFrom(src.scale);
+  dst.rotation = src.rotation;
+  dst.skew.copyFrom(src.skew);
+  dst.pivot.copyFrom(src.pivot);
+}
+
+const hasPackedPicture = (part: Rig["parts"][number]) =>
+  part.packed !== undefined ||
+  Object.values(part.pictures ?? {}).some((alt) => alt.packed !== undefined);
+
+const sameRegion = (
+  a: Rig["parts"][number]["region"],
+  b: Rig["parts"][number]["region"],
+) => a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+
+interface RigLookTransition {
+  readonly baseLook: string | undefined;
+  readonly topLook: string | undefined;
+  readonly startU: number;
+  readonly endU: number;
+  u: number;
+  readonly pairs: RigLookBlendPair[];
 }
 
 interface ScenePlayer {
@@ -215,6 +255,16 @@ interface ScenePlayer {
   readonly motionScene: MotionScene;
   readonly player: MotionPlayer;
   readonly playIds: Map<number, number>;
+  readonly playMeta?: Map<
+    number,
+    { readonly clip: string; readonly start: number; readonly idle: boolean }
+  >;
+  readonly frontContainers: Set<Container>;
+  readonly fadingPlays: Map<
+    number,
+    { readonly start: number; readonly duration: number }
+  >;
+  lookTransition: RigLookTransition | undefined;
   readonly symbolTargets: readonly RigTarget[];
   readonly symbolRest: Map<string, SymbolCellRestState>;
   readonly liftedOrder: WeakMap<Container, readonly [number, number]>;
@@ -248,6 +298,16 @@ function missingGamePosition(
   return undefined;
 }
 
+export interface StageMotionState {
+  readonly pictures: Readonly<Record<string, string>>;
+  readonly rigTopY: Readonly<Record<string, number>>;
+  readonly particles: number;
+  readonly clips: readonly {
+    readonly clip: string;
+    readonly elapsed: number;
+  }[];
+}
+
 export interface StageMotion {
   readonly hooks: StageMotionHooks;
   createClips(
@@ -264,7 +324,10 @@ export interface StageMotion {
     sceneId: string,
     nextLook: string | undefined,
     applyLook: () => void,
+    soft?: boolean,
   ): void;
+  stepLook(sceneId: string, progress: number): void;
+  readonly inspect?: (sceneId: string) => StageMotionState | undefined;
   drawNow(time?: number): void;
   prepareGlows(): readonly Texture[];
   prepare(): {
@@ -386,12 +449,17 @@ export function createStageMotion(
       return handle;
     };
 
+    const frontContainers = new Set<Container>();
     const motionScene: MotionScene = {
       layout: scene.document,
       pictures: textures,
       shownPictures: shownOf(),
       view: viewOf(),
-      front: (elementId) => built.frontContainer(elementId),
+      front: (elementId) => {
+        const container = built.frontContainer(elementId);
+        if (container) frontContainers.add(container);
+        return container;
+      },
       glowLayer: (place) =>
         place.kind === "reel" ? built.reelGlowLayer : undefined,
       artwork: (place) => {
@@ -523,6 +591,7 @@ export function createStageMotion(
           boundRigs.set(el.id, {
             elementId: el.id,
             variantId: rig.variant.id,
+            rig,
             parent,
             rest,
             layers: boundLayers,
@@ -550,6 +619,7 @@ export function createStageMotion(
         boundRigs.set(el.id, {
           elementId: el.id,
           variantId: rig.variant.id,
+          rig,
           parent,
           rest,
           layers: [{ childId: el.id, kind: "artwork", restOpacity: 1 }],
@@ -589,6 +659,10 @@ export function createStageMotion(
       motionScene,
       player,
       playIds: new Map(),
+      ...(import.meta.env.DEV ? { playMeta: new Map() } : {}),
+      frontContainers,
+      fadingPlays: new Map(),
+      lookTransition: undefined,
       symbolTargets,
       symbolRest,
       liftedOrder: new WeakMap(),
@@ -779,10 +853,150 @@ export function createStageMotion(
     }
   };
 
+  const detachLookBlendMeshes = (entry: ScenePlayer) => {
+    const tr = entry.lookTransition;
+    if (!tr) return;
+    for (const pair of tr.pairs.splice(0)) {
+      if (!pair.siblingMesh.destroyed) {
+        pair.siblingMesh.removeFromParent();
+        pair.siblingMesh.destroy();
+      }
+      if (!pair.baseMesh.destroyed) {
+        pair.baseMesh.alpha = 1;
+        pair.baseMesh.renderable = true;
+      }
+    }
+  };
+
+  const clearLookTransition = (entry: ScenePlayer) => {
+    detachLookBlendMeshes(entry);
+    entry.lookTransition = undefined;
+  };
+
+  const syncLookTransition = (entry: ScenePlayer) => {
+    const tr = entry.lookTransition;
+    if (!tr) return;
+    const [baseAlpha, topAlpha] = lookFadeAlphas(tr.u);
+    for (const pair of tr.pairs) {
+      if (pair.baseMesh.destroyed || pair.siblingMesh.destroyed) continue;
+      copyMeshTransform(pair.siblingMesh, pair.baseMesh);
+      if (
+        pair.restTexture !== undefined &&
+        pair.baseMesh.texture !== pair.restTexture
+      ) {
+        pair.baseMesh.alpha = 1;
+        pair.baseMesh.renderable = true;
+        pair.siblingMesh.alpha = 0;
+        pair.siblingMesh.renderable = false;
+        continue;
+      }
+      if (pair.baseIsTop) {
+        pair.siblingMesh.alpha = baseAlpha;
+        pair.siblingMesh.renderable = baseAlpha > 0;
+        pair.baseMesh.alpha = topAlpha;
+        pair.baseMesh.renderable = topAlpha > 0;
+      } else {
+        pair.baseMesh.alpha = baseAlpha;
+        pair.baseMesh.renderable = baseAlpha > 0;
+        pair.siblingMesh.alpha = topAlpha;
+        pair.siblingMesh.renderable = topAlpha > 0;
+      }
+    }
+  };
+
+  const attachLookBlendMeshes = (entry: ScenePlayer) => {
+    const tr = entry.lookTransition;
+    if (!tr) return;
+    detachLookBlendMeshes(entry);
+    const baseShown = shownPicturesFor(
+      entry.scene.document,
+      entry.motion,
+      entry.built.layoutName,
+      tr.baseLook,
+      availableTextures,
+    );
+    const topShown = shownPicturesFor(
+      entry.scene.document,
+      entry.motion,
+      entry.built.layoutName,
+      tr.topLook,
+      availableTextures,
+    );
+    const baseIsTop = entry.built.lookId === tr.topLook;
+    for (const binding of entry.boundRigs.values()) {
+      if (binding.rig.parts.length !== 1) continue;
+      const part = binding.rig.parts[0]!;
+      if (hasPackedPicture(part)) continue;
+      const baseVar = baseShown.get(`element:${binding.elementId}`);
+      const topVar = topShown.get(`element:${binding.elementId}`);
+      if (!baseVar || !topVar || baseVar === topVar) continue;
+      const otherVar = baseIsTop ? baseVar : topVar;
+      const otherLook = baseIsTop ? tr.baseLook : tr.topLook;
+      const otherRig = entry.motion.rigs.find(
+        (rig) =>
+          rig.target.kind === "element" &&
+          rig.target.id === binding.elementId &&
+          rig.variant.id === otherVar,
+      );
+      if (otherRig) {
+        if (otherRig.parts.length !== 1) continue;
+        const otherPart = otherRig.parts[0]!;
+        if (
+          hasPackedPicture(otherPart) ||
+          !sameRegion(part.region, otherPart.region)
+        ) {
+          continue;
+        }
+      } else {
+        const out = binding.rig.variant.crop.output;
+        if (
+          !sameRegion(part.region, {
+            x: 0,
+            y: 0,
+            width: out.width,
+            height: out.height,
+          })
+        ) {
+          continue;
+        }
+      }
+      const otherPicId = otherRig?.parts[0]?.pictureId ?? otherVar;
+      const otherTex = textures.get(otherPicId);
+      if (!otherTex || otherTex === Texture.EMPTY) continue;
+      const restTexture = textures.get(part.pictureId);
+      const otherTint = artworkTintFor(
+        entry.scene,
+        binding.elementId,
+        otherVar,
+        entry.built.layoutName,
+        otherLook,
+      );
+      for (const [index, layer] of binding.layers.entries()) {
+        if (layer.kind !== "artwork") continue;
+        const band = binding.bands[index];
+        const baseMesh = band?.children.find(
+          (child): child is Mesh => child instanceof Mesh,
+        );
+        if (!band || !baseMesh) continue;
+        const siblingMesh = new Mesh({
+          geometry: baseMesh.geometry,
+          texture: otherTex,
+        });
+        siblingMesh.tint = otherTint;
+        copyMeshTransform(siblingMesh, baseMesh);
+        const baseIdx = band.getChildIndex(baseMesh);
+        band.addChildAt(siblingMesh, baseIsTop ? baseIdx : baseIdx + 1);
+        tr.pairs.push({ baseMesh, siblingMesh, baseIsTop, restTexture });
+      }
+    }
+    syncLookTransition(entry);
+  };
+
   const beforeViewChange = (sceneId: string) => {
     if (destroyed) return;
     const entry = players.get(sceneId);
     if (!entry) return;
+    detachLookBlendMeshes(entry);
     // Release active followers before the scene updates rest transforms/looks, while
     // preserving every active play in `plays`.
     entry.player.update({
@@ -815,6 +1029,7 @@ export function createStageMotion(
     };
     entry.player.update(entry.motion);
     captureBoundBands(entry);
+    attachLookBlendMeshes(entry);
     syncBoundBands(entry);
     changed();
   };
@@ -832,7 +1047,23 @@ export function createStageMotion(
         ...(options.strength !== undefined && { strength: options.strength }),
       });
       if (playerId !== undefined) {
+        if (options.subject.kind === "scene") {
+          for (const [fadingId] of entry.fadingPlays) {
+            entry.player.stop(fadingId, undefined, false);
+          }
+          entry.fadingPlays.clear();
+          for (const c of entry.frontContainers) {
+            if (!c.destroyed) c.alpha = 1;
+          }
+        }
         entry.playIds.set(playId, playerId);
+        if (import.meta.env.DEV) {
+          entry.playMeta?.set(playId, {
+            clip: options.clip,
+            start: options.start,
+            idle: Boolean(options.idle),
+          });
+        }
       }
     },
     missingPosition(sceneId, clipName, subject) {
@@ -859,13 +1090,19 @@ export function createStageMotion(
           : `Scene "${sceneId}" clip "${clip.name}" needs a position from the game and got none, so the clip isn't shown.`,
       );
     },
-    stop(sceneId, playId, time, redraw) {
+    stop(sceneId, playId, time, redraw, fadeMs) {
       if (destroyed) return;
       const entry = players.get(sceneId);
       if (!entry) return;
       const playerId = entry.playIds.get(playId);
       if (playerId === undefined) return;
       entry.playIds.delete(playId);
+      if (import.meta.env.DEV) entry.playMeta?.delete(playId);
+      if (fadeMs !== undefined && fadeMs > 0 && time !== undefined) {
+        entry.fadingPlays.set(playerId, { start: time, duration: fadeMs });
+        return time + fadeMs;
+      }
+      entry.fadingPlays.delete(playerId);
       return entry.player.stop(playerId, time, redraw);
     },
     cutSymbolEase(sceneId, target, time) {
@@ -897,6 +1134,7 @@ export function createStageMotion(
     end(sceneId, playId) {
       const entry = players.get(sceneId);
       entry?.playIds.delete(playId);
+      if (import.meta.env.DEV) entry?.playMeta?.delete(playId);
     },
     clear(sceneId) {
       if (destroyed) return;
@@ -904,16 +1142,50 @@ export function createStageMotion(
         const entry = players.get(sceneId);
         if (!entry) return;
         entry.playIds.clear();
+        if (import.meta.env.DEV) entry.playMeta?.clear();
+        entry.fadingPlays.clear();
+        clearLookTransition(entry);
+        for (const c of entry.frontContainers) {
+          if (!c.destroyed) c.alpha = 1;
+        }
         entry.player.clear();
         return;
       }
       for (const entry of players.values()) {
         entry.playIds.clear();
+        if (import.meta.env.DEV) entry.playMeta?.clear();
+        entry.fadingPlays.clear();
+        clearLookTransition(entry);
+        for (const c of entry.frontContainers) {
+          if (!c.destroyed) c.alpha = 1;
+        }
         entry.player.clear();
       }
     },
     step(now) {
       if (destroyed) return;
+      for (const entry of players.values()) {
+        for (const [playerId, fade] of entry.fadingPlays) {
+          const progress = Math.max(
+            0,
+            Math.min(1, (now - fade.start) / fade.duration),
+          );
+          const remaining = 1 - progress;
+          if (remaining <= 0) {
+            entry.fadingPlays.delete(playerId);
+            entry.player.stop(playerId, undefined, false);
+            if (entry.fadingPlays.size === 0) {
+              for (const c of entry.frontContainers) {
+                if (!c.destroyed) c.alpha = 1;
+              }
+            }
+          } else {
+            for (const c of entry.frontContainers) {
+              if (!c.destroyed) c.alpha = remaining;
+            }
+          }
+        }
+      }
       changed(now);
     },
   };
@@ -948,7 +1220,7 @@ export function createStageMotion(
     setSymbolLifted,
     beforeViewChange,
     afterViewChange,
-    changeLook(sceneId, nextLook, applyLook) {
+    changeLook(sceneId, nextLook, applyLook, soft = false) {
       if (destroyed) {
         applyLook();
         return;
@@ -957,6 +1229,40 @@ export function createStageMotion(
       if (!entry) {
         applyLook();
         return;
+      }
+      const prevLook = entry.built.lookId;
+      const prevTransition = entry.lookTransition;
+      clearLookTransition(entry);
+      let nextTransition: RigLookTransition | undefined;
+      if (soft) {
+        if (prevTransition && nextLook === prevTransition.baseLook) {
+          nextTransition = {
+            baseLook: prevTransition.baseLook,
+            topLook: prevTransition.topLook,
+            startU: prevTransition.u,
+            endU: 0,
+            u: prevTransition.u,
+            pairs: [],
+          };
+        } else if (prevTransition && nextLook === prevTransition.topLook) {
+          nextTransition = {
+            baseLook: prevTransition.baseLook,
+            topLook: prevTransition.topLook,
+            startU: prevTransition.u,
+            endU: 1,
+            u: prevTransition.u,
+            pairs: [],
+          };
+        } else if (nextLook !== prevLook) {
+          nextTransition = {
+            baseLook: prevLook,
+            topLook: nextLook,
+            startU: 0,
+            endU: 1,
+            u: 0,
+            pairs: [],
+          };
+        }
       }
       const nextShown = shownPicturesFor(
         entry.scene.document,
@@ -971,7 +1277,8 @@ export function createStageMotion(
         if (rig.target.kind !== "element") continue;
         const wanted = nextShown.get(`element:${rig.target.id}`);
         if (wanted !== rig.variant.id) continue;
-        if (entry.boundRigs.get(rig.target.id)?.variantId !== rig.variant.id) {
+        const prev = entry.boundRigs.get(rig.target.id);
+        if (prev?.variantId !== rig.variant.id) {
           needsRebind = true;
           replacing.add(rig.target.id);
         }
@@ -1012,6 +1319,10 @@ export function createStageMotion(
         for (const binding of entry.boundRigs.values()) {
           updateArtworkTint(entry, binding);
         }
+        if (nextTransition) {
+          entry.lookTransition = nextTransition;
+          attachLookBlendMeshes(entry);
+        }
         syncBoundBands(entry);
         changed();
         return;
@@ -1041,9 +1352,92 @@ export function createStageMotion(
           entry.suppressed.add(binding.elementId);
         }
       }
+      if (nextTransition) {
+        entry.lookTransition = nextTransition;
+        attachLookBlendMeshes(entry);
+      }
       syncBoundBands(entry);
       changed();
     },
+    stepLook(sceneId, progress) {
+      if (destroyed) return;
+      const entry = players.get(sceneId);
+      if (!entry || !entry.lookTransition) return;
+      if (progress >= 1) {
+        clearLookTransition(entry);
+      } else {
+        const p = Math.max(0, Math.min(1, progress));
+        const tr = entry.lookTransition;
+        tr.u = tr.startU + (tr.endU - tr.startU) * p;
+        syncLookTransition(entry);
+      }
+      changed();
+    },
+    ...(import.meta.env.DEV
+      ? {
+          inspect(sceneId: string) {
+            if (destroyed) return undefined;
+            const entry = players.get(sceneId);
+            if (!entry) return undefined;
+            const pictures: Record<string, string> = {};
+            const rigTopY: Record<string, number> = {};
+            const siblingMeshes = new Set<Container>(
+              entry.lookTransition?.pairs.map((pair) => pair.siblingMesh) ?? [],
+            );
+            for (const [elementId, binding] of entry.boundRigs) {
+              for (const [index, layer] of binding.layers.entries()) {
+                if (layer.kind !== "artwork") continue;
+                const band = binding.bands[index];
+                const mesh = band?.children.find(
+                  (child): child is Mesh =>
+                    !siblingMeshes.has(child) && child instanceof Mesh,
+                );
+                if (!mesh) continue;
+                let picId = mesh.texture.label ?? "";
+                for (const [id, tex] of textures) {
+                  if (tex === mesh.texture) {
+                    picId = id;
+                    break;
+                  }
+                }
+                pictures[elementId] = picId;
+                const pos = mesh.geometry.positions;
+                if (pos && pos.length >= 2) {
+                  let minY = Infinity;
+                  for (let i = 1; i < pos.length; i += 2) {
+                    const y = pos[i]!;
+                    if (y < minY) minY = y;
+                  }
+                  if (Number.isFinite(minY)) rigTopY[elementId] = minY;
+                }
+                break;
+              }
+            }
+            let particles = 0;
+            const countSprites = (node: Container, alphaAcc: number) => {
+              if (node.destroyed || !node.visible) return;
+              const a = alphaAcc * node.alpha;
+              if (a <= 0.001) return;
+              if (node instanceof Sprite) {
+                particles += 1;
+                return;
+              }
+              for (const child of node.children) countSprites(child, a);
+            };
+            for (const container of entry.frontContainers) {
+              countSprites(container, 1);
+            }
+            const now = clockNow();
+            const clips = [...(entry.playMeta?.values() ?? [])]
+              .filter((m) => !m.idle)
+              .map((m) => ({
+                clip: m.clip,
+                elapsed: Math.max(0, now - m.start),
+              }));
+            return { pictures, rigTopY, particles, clips };
+          },
+        }
+      : {}),
     drawNow(time) {
       if (destroyed) return;
       const at = time ?? clockNow();
@@ -1051,6 +1445,7 @@ export function createStageMotion(
         entry.player.draw(at);
         entry.player.forget(at);
         syncBoundBands(entry);
+        syncLookTransition(entry);
       }
     },
     prepareGlows() {
@@ -1149,8 +1544,10 @@ export function createStageMotion(
         for (const cleanup of entry.liftedCleanup.values()) cleanup();
         entry.liftedCleanup.clear();
         entry.player.destroy();
+        clearLookTransition(entry);
         clearSymbolRest(entry);
         entry.playIds.clear();
+        if (import.meta.env.DEV) entry.playMeta?.clear();
         entry.boundRigs.clear();
         entry.suppressed.clear();
         for (const rest of entry.restGroups.splice(0)) {

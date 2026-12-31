@@ -7,12 +7,12 @@
     "assets/images/bet-plate-landscape.png",
     "assets/images/bet-plate-portrait.png",
     "assets/images/clear.png",
+    "assets/images/figures/piece-gardener-1.png",
+    "assets/images/figures/piece-gardener-cheer-1.png",
     "assets/images/pictures/board.png",
     "assets/images/pictures/frame-evening.png",
     "assets/images/pictures/frame-shadow.png",
     "assets/images/pictures/frame.png",
-    "assets/images/pictures/gardener-cheers.png",
-    "assets/images/pictures/gardener.png",
     "assets/images/pictures/ground-shadow.png",
     "assets/images/pictures/high-1.png",
     "assets/images/pictures/high-2.png",
@@ -48,6 +48,7 @@
     "assets/sounds/special-win.wav",
     "game.json",
     "made.json",
+    "scene/motion-2af7fe7c.json",
     "scene/scene.json"
   ]
 }

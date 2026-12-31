@@ -736,8 +736,11 @@ it("regenerates Sample Six from its carved frame, including both looks", async (
         }),
       })
       .parse(JSON.parse(await readFile(join(target, "game.json"), "utf8")));
-    expect(game.frontend.orchestrations["poseOnWin"]).toMatchObject({
-      on: { round: "award-applied" },
+    expect(game.frontend.orchestrations["poseOnWin"]).toBeUndefined();
+    expect(game.frontend.orchestrations["restorePose"]).toBeUndefined();
+    expect(game.frontend.orchestrations["resetPoseOnSpin"]).toBeUndefined();
+    expect(game.frontend.orchestrations["figureOnWin"]).toMatchObject({
+      on: { round: "win-rules-evaluated" },
       phase: "main",
       do: [
         {
@@ -747,77 +750,12 @@ it("regenerates Sample Six from its carved frame, including both looks", async (
             is: "equal",
             right: { value: true },
           },
-          then: [
-            {
-              block: "call",
-              trigger: "fade",
-              with: {
-                element: { value: { element: "win-pose" } },
-                to: { value: 0 },
-              },
-            },
-            {
-              block: "call",
-              trigger: "show",
-              with: { element: { value: { element: "win-pose" } } },
-            },
-            {
-              block: "call",
-              trigger: "fade",
-              with: {
-                element: { value: { element: "win-pose" } },
-                to: { value: 1 },
-                ms: { value: 150 },
-              },
-            },
-            {
-              block: "call",
-              trigger: "fade",
-              with: {
-                element: { value: { element: "piece-gardener" } },
-                to: { value: 0 },
-                ms: { value: 150 },
-              },
-            },
-            {
-              block: "call",
-              trigger: "hide",
-              with: { element: { value: { element: "piece-gardener" } } },
-            },
-          ],
         },
       ],
     });
-    expect(game.frontend.orchestrations["restorePose"]).toMatchObject({
+    expect(game.frontend.orchestrations["restoreFigure"]).toMatchObject({
       on: { round: "round-completed" },
       phase: "after",
-      do: [
-        {
-          block: "call",
-          trigger: "show",
-          with: { element: { value: { element: "piece-gardener" } } },
-        },
-        {
-          block: "call",
-          trigger: "fade",
-          wait: false,
-          with: {
-            element: { value: { element: "piece-gardener" } },
-            to: { value: 1 },
-            ms: { value: 100 },
-          },
-        },
-        {
-          block: "call",
-          trigger: "fade",
-          wait: false,
-          with: {
-            element: { value: { element: "win-pose" } },
-            to: { value: 0 },
-            ms: { value: 300 },
-          },
-        },
-      ],
     });
     const assets = await filesIn(pictures);
     const sizes = await Promise.all(
@@ -867,11 +805,11 @@ it("keeps the earlier background-only scene and assets byte for byte", async () 
     const game = join(root, "game");
     await makeGame(input, game);
     // These trees match Slice 1a's trimmed transparent borders and symbol shadows alongside
-    // the control and special-win placement from Slices 3a and 4a.
+    // Slice 6's combined figure canvas and motion document.
     for (const [dir, expected] of Object.entries({
-      scene: "fc09202a734ba22d543623174f1567cf1a41441754d605257effbea2bf632b11",
+      scene: "5699ebb039ff4e756f81abb615a352d9696b7f994de24fba65f08985078ae18e",
       assets:
-        "cfb905f2a168264f2fdbe206cbea272360d2c7d3240255ae307e61c77574d1a8",
+        "6289805eae491f9d909766c945fa059ac23bc05c52654c792d0b6dfa408f28a5",
     })) {
       const hash = createHash("sha256");
       for (const file of (await filesIn(join(game, dir))).sort()) {
@@ -981,9 +919,14 @@ it.each(["landscape", "portrait"] as const)(
           [picked.pieces[1]!.shadow!.picture],
         ],
       ] as const;
-      expect(nodes.get("win-pose")?.visible).toBe(false);
+      expect(nodes.has("win-pose")).toBe(false);
       for (const [id, rawBox, paths] of expected) {
-        const box = await trimmedBoxFor(rawBox, paths);
+        const box = await trimmedBoxFor(
+          rawBox,
+          id === "art-piece-gardener"
+            ? [...paths, picked.winPose!.picture]
+            : paths,
+        );
         const sprite = sprites.find(({ elementId }) => id === elementId)!;
         const first = transformPoint(sprite.transform, { x: 0, y: 0 });
         const last = transformPoint(sprite.transform, {

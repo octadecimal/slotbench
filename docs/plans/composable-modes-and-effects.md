@@ -1,9 +1,9 @@
 # Per-mode overrides and composable Free Spins × Grid Effects
 
-**Status:** complete
+**Status:** active
 **Area:** Emotiona
 
-Establishes a unified composable round contract (`Evaluator 8`), per-mode Game authoring overrides (cyclic reel strips, independent weights, paytable, paylines, win rules, and grid effects with inherit/override/revert/detach semantics), and full **Free Spins × Grid Effects × Hold & Spin** composition across Studio, Generation, Playtest, Analyze, Export, and `lines-optimizer-v2`. Authorized by the owner on 2026-12-18 for best-judgment architecture (no backwards-compatibility constraints on Studio emission), Claude Opus reviews, and merge on green across all slices. All nine slices merged on 2026-12-18 (#329, #333, #338, #339, #341, #342, #343, #348, and #351).
+Slices 1–9 established Evaluator 8 and per-mode editing. They were authorized and merged on 2026-12-18 (#329, #333, #338, #339, #341, #342, #343, #348 and #351). Development of slices 10–16 is authorized. The game rules below remain proposed. Review each change independently and merge only after the current revision passes its checks. Production promotion is separate.
 
 [Planning index](../plans.md) · [Game and Studio](../emotiona/studio-design/game.md) · [Mathematics and execution](../emotiona/studio-design/math.md) · [Studio features and round state](studio-features.md) · [Real-game optimization extensions](optimize-real-games.md)
 
@@ -81,9 +81,30 @@ Establishes a unified composable round contract (`Evaluator 8`), per-mode Game a
   - `apps/studio/src/studio-preview/{lines-draft,mode-overrides,production,host,shell,symbols-library,reels-editor,reel-inspector,paytable,paytable-inspector,paylines,lines-scenario,feature-editor,grid-effects-editor,feature-test,saved-history,fit-settings,fit-candidate,fit-service,fit-view}.ts(x)`.
   - `apps/studio/src/playtest/{client,cabinet,telemetry,inspector,playtest-view}.ts(x)`.
 
+## Deliver editable saved games
+
+Each approved game needs its own private, editable Studio game in the owner's account, a named revision and a working Playtest. Start with the four mechanics already supported. Test a single automatic prize spin with distinct equal-value outcomes, a doubling substitute on one centre line, locks with resetting respins and expansion on every affected reel. Confirm the selected rules, awards, targets and artwork for each title before delivery. Keep example definitions and private delivery records out of the repository.
+
+1. Prepare one Studio editor JSON file per game, up to 256 KiB. Record the file checksum, expected math and target hashes and a reproducible example of the mechanic. Rehearse import, naming, reopening and Playtest with test accounts and test data on the development site. Use [Studio's library checks](../../apps/emotiona/studio/e2e/studio-library.spec.ts) for the import path.
+2. Use the production site for the owner's permanent games once its release supports each definition and the owner authorizes the import. Only the owner signs in to that account. From **Personal library**, open **Import definition or table**, select **Versioned Lines definition**, then **Or choose a file**. Review the preview, set **New draft name** and select **Create imported draft**. This creates a private game. Record its ID privately and reopen it for later edits. A second import creates another game.
+3. Attach required artwork in the destination game. Definition files can reference asset IDs without carrying the image files. Check the artwork, then use **Revisions** → **Name revision**. In a fresh session, open the game from the owner's list, confirm the saved revision and both hashes, and reproduce the expected mechanic and payout in Playtest. Record the result per game. A prepared file alone does not complete delivery.
+4. Keep sharing off until the owner approves it for that game. [Sharing a revision](../emotiona/studio-design/revisions.md) makes the game public. Any signed-in member with the link can copy the named design and artwork into a private game. Studio shows the title and owner username. Results and later draft changes stay outside that copy. After approval, use a second test account on the same site to follow the link, select **Copy to your games**, reopen the copy and verify the mechanic without changing the original.
+
+[Promotion](../../deploy/ci/README.md) installs the verified software release. The [dev instance](../../deploy/vps/README.md#dev-instance) has separate storage for test data. Its accounts, games, assets, runs and links stay there. Promotion leaves existing production saves in place. Reopen and check those games after promotion. Import only titles still missing from production. No database transfer or new gallery is required.
+
 ## Slices
 
-The nine slices maintain continuous production deployability on `main` (never breaking existing Studio workflows between merges) while keeping every PR tightly scoped and independently reviewable by Claude Opus.
+Build 11, 10, 12, 13, 14, then 15. Slice 16 can start alongside 11. Keep their branches separate and check the shared event readers after integration. Slices 14 and 15 can each build on 13. Integrate 14 first.
+
+#### Shared checks for slices 10 through 15
+
+Start each slice with hand calculations, both evaluators and the serialized contract. Then connect Studio, reporting and export. Both parts must pass together.
+
+- Open every reference needed for the work and verify any recorded checksum before starting. If a reference is missing or differs, stop and report its exact path, machine and purpose. Carry this rule into every brief and handoff.
+- In `libs/emotiona/contract/src/`, validate both authoring and canonical input in `resolution/composed.rs` and `composed.rs`. Match Studio's `apps/emotiona/studio/src/round-contract/` readers in `resolution.ts` and `composed.ts`. New options require v8. Reject malformed or misplaced fields. Omit unused options, preserve equal-to-base elision and prove unchanged bytes, hashes and seeded events for existing fixtures. Changing effective math must change the hash and invalidate stale results.
+- In Studio's `model/lines-draft/`, cover `authoring.ts`, `resize.ts` and `references.ts`, plus `model/mode-overrides.ts`, `library/imports.ts` and `chat/describe-game.ts`. Test base and inherited, overridden and reverted child modes where supported. Verify clear rejection of unsupported combinations. Author without JSON by keyboard and at phone width, undo, redo, save, reopen and import. Run `apps/emotiona/studio/e2e/studio-grid-effects.spec.ts` against the API.
+- Extend `libs/emotiona/contract/tests/suite/` tests in `composed_wire.rs`, `composed_engine.rs` and `composed_optimization.rs` and `apps/emotiona/api/tests/suite/composed_v8.rs`. Check hand calculations first, then compare `composed/engine.rs` with `composed/fast.rs` over thousands of seeds, including forced feature training. Compare raw and credited awards, eligibility, draw counts and failures. Exercise all maximum-return policies. Keep new settings fixed in `optimization/genome.rs`, Studio's `fit/fit-settings.ts` and `analysis/sweep.ts`. Continue fitting eligible unlocked awards and weights.
+- Trace Generate and Playtest through replay, Analyze (`generation/breakdown.rs`) and Targets (`targets/round-evidence.ts`). Reconcile actual credits by rule, action and mode. In `libs/emotiona/export/src/`, include the settings in `par_sheet/modes.rs` and Markdown, CSV and HTML output. Reopen identical exported bytes through `run.rs` and `libs/shared/emotiona-consumer/src/verify-run.ts`. Verify capabilities, hashes, exact weights and totals, replay every retained seed in Rust and check offline playback in `/verify`. Reject a changed award, missing round or changed weight per the [download checks](../emotiona/studio-design/math.md#required-checks-before-download).
 
 ### Slice 1: `v8` wire format, variable dimensions, exact Ways aggregation, and per-mode resolution
 
@@ -210,6 +231,152 @@ Rules:
 - Key all per-mode genes by `modeId`, respect `inheritedFromBase` flags so base mutations propagate only to inherited sections and never clobber independent overrides, and enforce byte-identical `mathHash` parity between Rust `snapshot_for(&genome)` and Studio `linesAuthoringJson` (including eliding equal-to-base overrides).
 - Restrict the conditional-expectation feature estimator (base micro-batch empirical `P(trigger_k)` and real trigger states + forced-entry feature micro-batches, falling back to natural training when low-cap base+feature coupling applies) strictly to GA training fitness ranking; run all `16k` screening and `256k` deep confirmation evaluations solely on unbiased natural rounds so reported holdout RTP, hit rate, and 95% confidence intervals remain 100% mathematically honest.
 - Render conditional per-mode gene toggles and before → after diffs inside the existing zero-scroll Evolution Cockpit (`<= 800px` at `1280×800`, `<= 900px` at `1440×900`, `>= 44px` phone touch targets), verified with Rust tests, Vitest tests, and Playwright E2E coverage.
+
+### Slice 11: Pay once per symbol across consecutive reels
+
+- **Status:** authorized on Dec 30, 2026
+- **Merge:** on green
+- **Depends on:** Slice 9
+- **Risk:** shared protocol
+- **Touches:** `libs/emotiona/**`, `libs/shared/emotiona-consumer/**`, `apps/emotiona/**`, `docs/emotiona/**`
+
+**Outcome** A symbol pays once for its longest run from the left. Any active row counts. Several different symbols can win together.
+
+**Changes for members** Add **Pay once per symbol** to Ways in `editor/win-rules-editor.tsx` and **Until no win** to Cascades in `editor/grid-effects-editor.tsx`. Keep the existing defaults. Show the safety bound and failure behavior. Keep independent cell weights for the initial reveal and separate refill weights editable.
+
+- In `win_rules.rs` and Studio's `round-contract/win-rules.ts`, propose an optional `payOnce` flag for left-to-right Ways. Require at least three reels, minimum three, one positive award per span from three through reel count, sum within and across rules, overlap allowed and no exclusivity. Use disjoint symbol groups for different rates. Reject wilds, symbol multipliers, conflicting rules and resizes that invalidate the table. Explain conflicts by mode. Route even masked 5×3 drafts with this option through v8.
+- In `win_rules/topology.rs` and `win_rules/fast.rs`, scan active cells by reel until the first gap for each eligible symbol. Emit one candidate with the exact span award, all matching positions in reel then row order and no path count. Budget one candidate per symbol. Use 1 for `max_ways_for_count` and its TypeScript equivalent only with `payOnce`.
+- Five reels contain `AAB | AB | AAB | B | A`. With A paying 7 for three and B paying 11 for four, pay 18 and remove five A cells and four B cells together. The last A survives. A longer run takes only its own rate even if lower. Test a missing first reel, two reels, a gap, simultaneous wins and masked cells. Highlight removals from the preceding evaluation's accepted positions. The transformation records only changed cells and misses identical refills.
+- In `grid_effects.rs` and `round-contract/grid-effects.ts`, propose `untilNoWin` only on cascades using these rules. Require a fixed limit of 32 falls and exclude Hold and Lock in this mode so every winner can fall. Preserve ordinary cascade and respin limits of 1–8 and their settlement behavior. Disable limit sweeps here. Apply gravity within active segments, draw independently for each vacancy in canonical order and evaluate again.
+- Settle on a losing grid, including after fall 32. A win after fall 32 raises `Effect::GridRepeatLimit` in `round.rs` and the matching fast error before crediting that win or drawing again. Discard provisional credits. Preserve immediate hard-cap completion and existing continuation and exclusion policies. At the fast step margin replay the same seed with the full evaluator to decide the actual 16,384-step limit. Fall back to natural scoring when forced training cannot finish exactly.
+- Count repeat and step failures as unclassified in `feasibility/support.rs`, `generation/discovery.rs` and `optimization/genetic.rs`. Never score or retain failed attempts. For `untilNoWin` runs only, any unclassified attempt blocks Verified export even with all quotas met. Enforce this at readiness, encoding and reopening in `libs/emotiona/export/src/run.rs` and in the TypeScript verifier. Never redistribute missing mass. At readiness, flag retained rounds over the 2 MiB v8 record bound in `wire.rs`, including the newline. Keep ledger and response errors distinct. Never truncate or replace rounds.
+- In `apps/emotiona/api/src/`, pass the reason, math hash and seed reference or session reference with failing spin index from `seeded_round.rs`, `playtest.rs` and `jobs/playtest.rs` through `jobs/mod.rs` and `lib.rs` (`ErrorBody`). Log the failed attempt through existing diagnostics. Decode both error paths in Studio's `runs/client.ts` and `playtest/client.ts`. Leave the balance unchanged in `playtest/playtest-view.tsx` and show no incomplete playback.
+- In `libs/shared/emotiona-consumer/README.md`, require a paid consumer to log the original wager ID and failure, return the debited stake exactly once and pay no award. A retry returns the same failure without another refund or a new draw. Test duplicate delivery with a fake consumer. Wallet settlement belongs to the host.
+
+**Done when** The shared checks pass, the painted scenario and both engines agree on the example, a ninth fall succeeds, a losing grid after 32 falls settles and a further win fails visibly with the original identity. Test a failing middle spin in a batch, cap termination, an endless refill, step and byte boundaries, and a full-quota run blocked by one unclassified attempt.
+
+### Slice 10: A pay that rises with each cascade
+
+- **Status:** authorized on Dec 30, 2026
+- **Merge:** on green
+- **Depends on:** Slice 11
+- **Risk:** data
+- **Touches:** `libs/emotiona/**`, `libs/shared/emotiona-consumer/**`, `apps/emotiona/**`, `docs/emotiona/**`
+
+**Outcome** The ordinary paid base spin can use steps 1, 2, 3, 5. Five winning grids worth 10 each pay 10 + 20 + 30 + 50 + 50 = 160. On grid two, wins of 4 and 6 pay 8 and 12. The next spin starts at ×1.
+
+**Changes for members** In `editor/grid-effects-editor.tsx`, offer an optional list on either base cascade policy. Show the last step holding and the reset on the next spin. Defer decreasing lists, feature lists and alternate wagers.
+
+- In `grid_effects.rs` and `round-contract/grid-effects.ts`, accept one to nine positive, nondecreasing integers. Check the largest against base award bounds. Keep the list on base only. Exclude it from inherited and detached feature settings in both resolvers and Studio. Reject explicit child lists. Existing feature multipliers and Buy Bonus behavior stay unchanged.
+- Advance once per winning grid. Multiply each accepted Win Rules credit, including scatters, once. Leave candidate amounts and coin credits unchanged. Respect cap order. Immediately after each winning `win-rules-evaluated` and before its first credit, emit one `variable-set` with scope `spin`, id `cascade-multiplier` and a `counter` value. The previous value starts at null, then carries the preceding counter even at repeated ×5. Count the step in both engines. A losing grid emits no counter. At an immediate hard cap keep the step and the last credit, then omit later credits. The requested amount includes the factor and the delta records the credited amount.
+- Store the ordered list as `gridEffects.cascadeMultipliers` on the base mode. Expose it as optional `archive.math.cascadeMultipliers` in the shared reader. Check the event sequence against the list, including a configured spin with no win. Read the counter in `playtest/choreography.ts` and the consumer's `player.ts`. Derive `scoped-variables` once for a playable list in `run/capabilities.rs`, `export/client.ts` and `identities.ts`. A skipped base adds no capabilities.
+
+**Done when** The shared checks and example pass. Test zero and one win, simultaneous lines, scatter and coin credits, a cap between wins, overflow, missing capability, all ones, rejected decreasing steps and no inheritance into Free Spins. Check unchanged legacy hashes and payouts.
+
+### Slice 12: Collect visible coins when a marker appears
+
+- **Status:** authorized on Dec 30, 2026
+- **Merge:** on green
+- **Depends on:** Slice 10
+- **Risk:** shared protocol
+- **Touches:** `libs/emotiona/**`, `libs/shared/emotiona-consumer/**`, `apps/emotiona/**`, `docs/emotiona/**`
+
+**Outcome** On an ordinary paid grid, three visible symbols labeled 2×, 3× and 5× each have a Collect action with one matching value. With no marker they remain visible and no coin draws occur.
+
+**Proposed rule** Multiply by the visible marker count. Keep the single-collection case below as a comparison. Implement one rule without a selector.
+
+| Alternative | No marker | One marker | Two markers |
+| --- | ---: | ---: | ---: |
+| Collect once | 0× | 10× | 10× |
+| Multiply by visible markers | 0× | 10× | 20× |
+
+**Changes for members** In `editor/grid-effects-editor.tsx`, optionally choose a marker for Collect. Keep unconditional actions unchanged.
+
+- In `grid_effects.rs` and `round-contract/grid-effects.ts`, limit the condition to Collect on a single paid grid without features or repeats. Require an enabled marker. Reject thresholds and conditions on other actions. Count active markers on the initial grid once, even if an earlier action removes one. With zero markers skip selection, draws, transformation and credit.
+- Draw and remove each selected coin once. Issue one credit per matching action under the existing cap. Collect once needs no new event fields or capability.
+- Only for multiplication, scale the subtotal by the initial count. Two markers yield credits of 4×, 6× and 10× with three draws. Bound the largest value times both cell counts against `u64` using `u128` and `bigint`. Require `scaled-collect` and the subtotal and count together in the exact key lists in `grid-effects.ts` and `verify-run.ts`. Check product and capped credit in `seeded.ts`. Both package readers check counts and draws against the frozen marker and coin tables retained by `identities.ts`.
+
+**Done when** The shared checks and the proposed row pass. Test masked markers, earlier removal, no selected coins, a skipped random selection followed by a draw, weighted values, overflow, cap truncation, altered evidence and unchanged unguarded actions.
+
+### Slice 13: Shift a reel down when a marker is just above it
+
+- **Status:** authorized on Dec 30, 2026
+- **Merge:** on green
+- **Depends on:** Slice 12
+- **Risk:** shared protocol
+- **Touches:** `libs/emotiona/**`, `libs/shared/emotiona-consumer/**`, `apps/emotiona/**`, `docs/emotiona/**`
+
+**Outcome** Pending approval, pay the original grid and pay again if any selected reel moves. On a 5×3 grid the middle row reads `AABAA`. The centre reel shows `A, B, C`. With M immediately above A, shift to `M, A, B`. The new middle row `AAAAA` pays in addition to earlier wins.
+
+**Proposed rule** Score both grids when a shift occurs. Keep the eligible reels editable. The examples below assume both grids pay.
+
+**Changes for members** Choose a marker and any nonempty set of eligible reels in `editor/grid-effects-editor.tsx`. Preview preceding stops in `editor/reels-editor.tsx`. The marker can be non-paying or an existing wild. The shift itself awards nothing.
+
+- In `grid_effects.rs` and `round-contract/grid-effects.ts`, require ordinary-stake cyclic base spins without features, repeats or other actions. Validate an enabled marker, sorted distinct in-range reels and contiguous active rows from the top. Keep inactive rows null. Label painted scenarios as single-grid evaluations because they lack stop history.
+- After initial credits, check `(s + n - 1) % n` once per eligible initial stop `s` on a strip of length `n`. Cue exactly the matches, move them down together without draws and drop the bottom symbols. Evaluate once more even if symbols look unchanged. Without a match there is no cue, move or second evaluation.
+- Key credits by evaluation sequence. Count each evaluation, shift and credit in both engines. Separate identical wins in `generation/breakdown.rs`. A 4× line paying twice returns 8× on one wager, or 6× under a 6× hard cap. A 4× hard cap ends play before the move.
+- Preserve `GridRevealed`. Add both grids and ordered reel, original stop and final stop triples to `GridTransformed`, with no draws. Require `reel-shift` alongside grid transformations. Check stop and window consistency in `seeded.ts`. Both package readers reconstruct moves from frozen strips, eligible reels and marker retained in `identities.ts`. Drive cues and playback in `playtest/choreography.ts`, `round-player/frame.ts` and `player.ts`.
+- Disable strip order and stop count optimization and sweeps for the entire mode in `optimization/genome.rs`, `fit/fit-settings.ts` and `analysis/sweep.ts`. Keep eligible awards adjustable.
+
+**Done when** The shared checks pass. For strips `A | MAA | A`, M wild, only the centre eligible and only AAA paying 4×, stops 0, 1 and 2 pay 4×, 8× and 4×. Reconcile the mean of 16/3× and both contributions in Analyze and PAR. Test reels 2, 3 and 4 together and partly matching, unselected matches, wrap, consecutive markers, identical windows, initial-only wins and altered stops. Verify one draw per reel and cue order.
+
+### Slice 14: Build position levels while every reel keeps moving
+
+- **Status:** authorized on Dec 30, 2026
+- **Merge:** on green
+- **Depends on:** Slice 13
+- **Risk:** shared protocol
+- **Touches:** `libs/emotiona/**`, `libs/shared/emotiona-consumer/**`, `apps/emotiona/**`, `docs/emotiona/**`
+
+**Outcome** Six or more markers anywhere on the initial paid grid start six Free Spins. Each trigger cell starts at level one. Every active cell rolls again each spin. A marker starts an empty position at one or raises its level. Other symbols leave levels unchanged. Ordinary combinations pay on every free spin. Pay occupied positions once at the end.
+
+**Changes for members** In `editor/feature-editor/part-inspector.tsx` and `controls.tsx`, configure additive Free Spins with a marker, threshold, fixed spin count and three positive, strictly increasing tier awards. Reject equal or decreasing awards in both resolvers. Keep existing feature win rules and separate cyclic strips or independent weights. Show moving reels, position levels and final awards in `editor/feature-test.tsx`.
+
+- In `composed.rs`, `round-contract/composed.ts` and `model/lines-draft/{decode-modes,authoring}.ts`, allow retriggers off for this option only. Require initial timing, neutral multiplier and no holds, locks, Reset, repeats, grid actions or Buy Bonus entry. Validate active cells and the marker in both modes.
+- Capture `base_initial_grid` in both engines even without carried holds. Reject forced entry below threshold. Train on actual qualifying masks or use natural rounds. Disable conflicting Free Spins genes and sweeps. Store up to 64 levels separately from held cells. Update once per reveal, including the last, even on a full board. Pending approval, a fourth hit leaves level three unchanged with no extra payment.
+- In `round.rs`, record entry positions and hits with old and new levels. After ordinary credits, reveal each occupied position, tier, amount and credit ID together in reel then row order. Apply `feat-<entrySeq>-level-<col>-<row>` once per cell. Clear on exit. Check tiers and credits in `u64`, and all ordinary awards plus active cells times the maximum tier amount in `u128`. Preserve cap, step and record limits. Fixed tiers consume no draws.
+- Require `position-levels`. In `seeded.ts` verify level arithmetic, unique positions, credit order, totals and hard-cap interruption. Both package readers verify grids against the frozen marker, threshold, spin count and tiers retained in `identities.ts`. Replay in `playtest/choreography.ts`, `round-player/frame.ts` and `player.ts`. Match tier IDs in `generation/discovery.rs`, `generation/breakdown.rs` and `targets/round-evidence.ts`. Keep level changes in experience fingerprints and separate tier and ordinary credits in Analyze, Targets and PAR.
+
+**Done when** The shared checks pass. From six positions hit two once more and another twice. Three at 5×, two at 10× and one at 25× pay 60× once with no line hits, or 64× total with one ordinary 4× win. Test five, six and seven triggers, new positions, fourth hits, masked cells, final-spin changes, full boards, caps, overflow, altered replay and cleanup. Extend Studio's `e2e/studio-features-preview.spec.ts` and `e2e/studio-feature-export.spec.ts`. Preserve legacy Free Spins and Hold & Spin playback and hashes.
+
+**Deferred** A later option could grant one extra spin for three or more markers. An excess hit could upgrade the highest eligible level first, then an empty position, then pay a fixed award only if no position can advance.
+
+### Slice 15: Convert whole symbol types during Free Spins
+
+- **Status:** authorized on Dec 30, 2026
+- **Merge:** on green
+- **Depends on:** Slice 13
+- **Risk:** shared protocol
+- **Touches:** `libs/emotiona/**`, `libs/shared/emotiona-consumer/**`, `apps/emotiona/**`, `docs/emotiona/**`
+
+**Outcome** Three or more markers on the initial paid grid grant eight Free Spins with zero progress. Every three markers collected during Free Spins unlock the next of four symbol types. All copies of unlocked types become the same premium symbol on that reveal and every remaining reveal. Score only the converted grid. The proposal adds two spins per stage, for at most sixteen Free Spins.
+
+**Changes for members** In `editor/feature-editor/part-inspector.tsx`, offer **Convert symbol types** under Free Spins. Choose a marker, four ordered source symbols and a destination. Show progress, next type, unlocked types and added spins in `editor/feature-test.tsx` and Playtest. Replace forced retrigger samples with stage crossings.
+
+- In `composed.rs` and `round-contract/composed.ts`, add a v8 behavior with exactly `kind: "symbol-conversion"`, ordered `sources` and `destination`. Fix the initial trigger threshold at three, starting spins at eight and multiplier at one. Omit retrigger fields. Require a single feature, ordinary wager and no grid actions or repeats in either mode. Share entry validation and cleanup with Slice 14 when available. Neither position levels nor saved player state are needed.
+- Require six distinct enabled symbols in the feature and the marker enabled in base. Protect all references in `model/lines-draft/references.ts`. In `library/feature-trigger.ts`, ensure three markers can land together in base and a marker can still land during Free Spins. Keep source order in canonical math.
+- In `composed/engine.rs` and `composed/fast.rs`, consume one spin and reveal the original grid. Add its active markers once to progress, clamped at 12. Stage equals integer progress divided by three. Keep partial progress. Add two spins per new stage in a single increase, even on the last spin or when no source lands. Convert all active copies of the unlocked types together before one evaluation without extra draws. Match step counts for each variable and transformation. Preserve checked bounds and immediate cap termination. Clear progress on exit or round termination.
+- Use `counter-mode: "symbol-conversion"`. Initialize feature counter `conversion-progress` to zero and record changes before any `spins-remaining` increase. Derive crossed types in order from the old and new counts and the frozen list. Emit one `GridTransformed` exactly when cells change. Reserve `symbol-convert` for its action and operation in `grid_effects.rs` and `round-contract/grid-effects.ts`. Include both grids and exact changed positions with no draws, holds or collection.
+- Require `symbol-conversion` and `grid-transformations` alongside feature transitions and scoped variables in `run/capabilities.rs`, Studio's `export/client.ts` and `identities.ts`, even without Grid Effects. Check progress, spin arithmetic, event order and grid continuity in `round-contract/seeded.ts`. Both package readers verify the exact behavior fields, marker counts, conversions and omissions against the frozen definition. Reject missing capabilities and use outside this feature.
+- Replay in `playtest/choreography.ts` and `player.ts`. In `generation/breakdown.rs`, `analysis/breakdown.ts`, `targets/round-evidence.ts` and PAR report stage reach and spins granted separately from ordinary retriggers and credits. Disable Free Spins rule genes at both levels and the corresponding sweeps. Reject forced final-spin retriggers. Start forced training at zero progress and compare against natural rounds.
+
+**Done when** The shared checks pass. Start at stage zero with two markers and one spin left. One marker lands. Convert both A symbols in `S A S A S` and two more off the line to S. Only `S S S S S` pays 10× and two spins remain. From two markers, five more reach seven, unlocking two types and adding four spins with one marker toward the next stage. Another five finish all four stages. Further markers add nothing. Test later copies at new positions, a losing conversion, inactive cells, the sixteen-spin bound, reset on a second wager, caps, tampering and unchanged legacy replay. Extend `e2e/studio-features-preview.spec.ts` and `e2e/studio-feature-export.spec.ts`.
+
+### Slice 16: Carry a bounded counter across paid rounds
+
+- **Status:** authorized on Dec 30, 2026
+- **Merge:** on green
+- **Depends on:** Slice 9
+- **Risk:** shared protocol
+- **Touches:** `libs/emotiona/**`, `libs/shared/emotiona-consumer/**`, `apps/emotiona/**`, `docs/emotiona/**`
+
+**Outcome** Implement the [proposed counter across paid rounds](../emotiona/studio-design/math.md#separate-proposal-for-a-counter-across-paid-rounds) independently of the cascade changes. Preserve existing packages, saved definitions, hashes and replay when the option is absent.
+
+**Changes for members** Choose the marker in Grid Effects. In Playtest show progress before and after each spin, the conversion and any separate prize. Keep the state with the game revision and stake. Support keyboard and phone editing, undo, redo, save, reopen and import.
+
+**Proposed rule** At seven, convert every marker on the triggering grid, award the configured crossing prize once and clear progress. The example uses 2×. Configure that prize through the existing award table so the amount can change independently of the counter.
+
+**Done when** On marker counts 2, 2, 1, 2, 2 from zero, only spin four converts and the final count is two. Verify the 2× and 12× examples against both evaluators. Test excess markers, a changed stake, interruptions and duplicate settlement. Check exact transition probabilities, stationary return, optimization and Targets against a hand-counted strip. Both readers must reject altered state or incomplete coverage. Replay the retained outcomes and verify the returned package using the [download checks](../emotiona/studio-design/math.md#required-checks-before-download).
 
 ## Risks
 

@@ -4,7 +4,7 @@
  *
  * Uses Animatica's own server code (`openSceneFolder`, `createPictureMakerService`,
  * `buildSheetFromSource`, `configuredPictureMaker`) to:
- *   1. Make 1 turning coin and 1 radial burst (1 generation each via `versionCount: 1`)
+ *   1. Make 1 turning coin and up to 4 versions of a radial burst (with `--bursts`)
  *      on a fresh copy of Pocket Lines
  *   2. Save the sheets, PNG & WebP byte sizes, dimensions, phone memory, and times
  *   3. Build `burst-compare.html`:
@@ -57,7 +57,7 @@ const pocketLinesDir = join(
 );
 
 export class CardBudgetError extends Error {
-  /** Whether an accepted job submitted by this script may still be running on the host. */
+  /** Whether a job from this script may still be running on the host. */
   hostJobMayBeRunning;
   kind;
   constructor(message, options) {
@@ -77,12 +77,17 @@ function parseArgs(argv) {
   let budgetMs = MAX_CARD_MS;
   let fakeDelayMs;
   let minTurnHeadroomMs;
+  let minBurstHeadroomMs;
+  let bursts = 1;
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === "--fake") {
       fake = true;
     } else if (arg === "--out" && argv[i + 1]) {
       outDir = resolve(argv[i + 1]);
+      i += 1;
+    } else if (arg === "--bursts") {
+      bursts = Number(argv[i + 1]);
       i += 1;
     } else if (arg === "--budget-ms" && argv[i + 1]) {
       const parsed = Number(argv[i + 1]);
@@ -102,14 +107,22 @@ function parseArgs(argv) {
         minTurnHeadroomMs = Math.round(parsed);
       }
       i += 1;
+    } else if (arg === "--min-burst-ms" && argv[i + 1]) {
+      const parsed = Number(argv[i + 1]);
+      if (Number.isFinite(parsed) && parsed >= 0) {
+        minBurstHeadroomMs = Math.round(parsed);
+      }
+      i += 1;
     }
   }
   return {
     fake,
     outDir,
     budgetMs,
+    bursts,
     ...(fakeDelayMs !== undefined ? { fakeDelayMs } : {}),
     ...(minTurnHeadroomMs !== undefined ? { minTurnHeadroomMs } : {}),
+    ...(minBurstHeadroomMs !== undefined ? { minBurstHeadroomMs } : {}),
   };
 }
 
@@ -123,38 +136,45 @@ function assertStartBudget(deadlineMs, minRequiredMs, kind) {
   }
 }
 
-async function waitForReadyOrStop(service, runId, kind, deadlineMs) {
+function versionFailure(kind, version) {
+  const label = kind === "turn" ? "Turning coin" : "Burst";
+  return `${label} version ${version.index + 1}: ${version.error ?? "This version did not come out right."}`;
+}
+
+async function waitForReadyOrStop(service, runId, deadlineMs) {
   for (;;) {
     const state = await service.getState(runId);
     const run = state.run;
     if (!run) throw new Error("Picture maker run disappeared.");
-    if (run.status === "ready") {
+    if (run.status === "ready" || run.status === "stopped") {
       return run;
     }
     const remainingMs = deadlineMs - Date.now();
-    const hitDeadline =
-      (run.status === "stopped" && run.stopReason === "deadline") ||
-      remainingMs <= 0;
-    if (hitDeadline) {
-      const submittedToHost = run.submittedToHost === true;
-      // Stop local wait only; never interrupt or remove jobs on the host.
-      if (run.status !== "stopped") {
-        service.stop(runId);
-      }
-      const hostNote = submittedToHost
-        ? `An accepted ${kind} job of ours may still be running on the host (left untouched so other queue work is never disturbed).`
-        : "No job was sent to the host.";
-      throw new CardBudgetError(
-        `Exceeded the card budget while waiting for ${kind}. ${hostNote}`,
-        { hostJobMayBeRunning: submittedToHost, kind },
-      );
-    }
-    if (run.status === "stopped") {
-      return run;
+    if (remainingMs <= 0) {
+      const stopped = service.stop(runId);
+      if (!stopped.ok) throw new Error(stopped.message);
+      return { ...stopped.run, stopReason: "deadline" };
     }
     const sleepMs = Math.min(50, Math.max(1, remainingMs));
     await new Promise((r) => setTimeout(r, sleepMs));
   }
+}
+
+function recordRun(summary, run) {
+  summary[`${run.kind}Versions`] = run.versions;
+  if (run.status !== "stopped") return;
+  summary.stopReason = run.stopReason;
+  const hostJobMayBeOpen = run.submittedToHost === true;
+  summary.hostJobMayBeRunning = hostJobMayBeOpen;
+  const hostNote = hostJobMayBeOpen
+    ? `A ${run.kind} job may have been sent and may still be running on the host. It was left untouched, so other work in the queue isn't disturbed.`
+    : "No job of ours is open on the host.";
+  const unmade = run.versions.filter(
+    (version) => version.status === "pending",
+  ).length;
+  console.error(
+    `Stopped making ${run.kind} versions: ${run.stopReason}. Unmade versions: ${unmade}. ${hostNote}`,
+  );
 }
 
 function formatBytesKb(bytes) {
@@ -325,7 +345,18 @@ export async function runCardScript(options) {
     (fake ? FAKE_MIN_HEADROOM_MS : REAL_MIN_BURST_HEADROOM_MS);
 
   const startedAt = Date.now();
+  const bursts = options.bursts ?? 1;
+  if (!Number.isInteger(bursts) || bursts < 1 || bursts > 4) {
+    throw new Error("--bursts must be a whole number from 1 to 4.");
+  }
   await mkdir(outDir, { recursive: true });
+  const rawDir = join(outDir, "raw");
+  const summary = {
+    mode: fake ? "fake-dry-run" : "real-host",
+    budgetMs,
+    turnVersions: [],
+    burstVersions: [],
+  };
   const tempRepo = await mkdtemp(join(tmpdir(), "animatica-card-repo-"));
   const gameCopy = join(tempRepo, "pocket-lines");
   let fakeMaker = null;
@@ -340,7 +371,7 @@ export async function runCardScript(options) {
     }
 
     let origin;
-    if (fake) {
+    if (fake && options.origin === undefined) {
       fakeMaker = await startFakePictureMaker({
         delayMs: options.fakeDelayMs ?? 15,
         ...(options.fakeMakerOptions ?? {}),
@@ -359,7 +390,20 @@ export async function runCardScript(options) {
     service = createPictureMakerService({
       store,
       origin,
+      minBurstHeadroomMs,
       jobTimeoutMs: Math.max(1000, Math.min(5 * 60_000, budgetMs)),
+      async captureRawPicture(kind, version, frame, { bytes, format }) {
+        const directory =
+          kind === "burst" ? join(rawDir, `burst-${version + 1}`) : rawDir;
+        const name =
+          kind === "burst"
+            ? `frame-${String(frame + 1).padStart(2, "0")}`
+            : frame === 0
+              ? kind
+              : `${kind}-${frame + 1}`;
+        await mkdir(directory, { recursive: true });
+        await writeFile(join(directory, `${name}.${format}`), bytes);
+      },
       ...(fake
         ? {
             turnGenSize: { width: 128, height: 128 },
@@ -399,11 +443,18 @@ export async function runCardScript(options) {
     const turnDone = await waitForReadyOrStop(
       service,
       turnStart.run.runId,
-      "turn",
       deadlineMs,
     );
+    recordRun(summary, turnDone);
     const turnReady = turnDone.versions.find((v) => v.status === "ready");
-    if (!turnReady) throw new Error("No turning coin version succeeded.");
+    if (!turnReady) {
+      const failed = turnDone.versions.find((v) => v.status === "failed");
+      throw new Error(
+        failed
+          ? versionFailure("turn", failed)
+          : "No turning coin version succeeded.",
+      );
+    }
     const opened1 = await store.open();
     const turnKept = await service.keep({
       runId: turnDone.runId,
@@ -414,8 +465,27 @@ export async function runCardScript(options) {
       throw new Error(`Could not keep coin: ${turnKept.message}`);
     }
     const turnElapsedMs = Date.now() - turnT0;
+    const turnPic = turnKept.pictureFiles[turnKept.sheetId];
+    const turnWebp = await readFile(join(gameCopy, "assets", turnPic.file));
+    const turnPng = await readFile(
+      join(gameCopy, "scene", "art", `${turnKept.sheetId}.png`),
+    );
+    await writeFile(join(outDir, "coin-turn.webp"), turnWebp);
+    await writeFile(join(outDir, "coin-turn.png"), turnPng);
+    summary.coin = {
+      elapsedMs: turnElapsedMs,
+      count: FRAMES_DEFAULTS.turn.count,
+      fps: FRAMES_DEFAULTS.turn.fps,
+      size: FRAMES_DEFAULTS.turn.size,
+      webpBytes: turnWebp.byteLength,
+      pngBytes: turnPng.byteLength,
+      phoneMemoryBytes: framesPhoneMemoryBytes(
+        turnPic.width ?? 0,
+        turnPic.height ?? 0,
+      ),
+    };
 
-    // 2. Radial burst — 1 version only (1 generation job).
+    // 2. Generate burst versions in order, with the same deadline as the coin.
     assertStartBudget(deadlineMs, minBurstHeadroomMs, "burst");
     const burstT0 = Date.now();
     const burstStart = await service.start({
@@ -423,7 +493,7 @@ export async function runCardScript(options) {
       clipName: "honey splash",
       subject: "Golden sparks and honey splashing out from the middle",
       style,
-      versionCount: 1,
+      versionCount: bursts,
       deadlineMs,
     });
     if (!burstStart.ok) {
@@ -438,11 +508,19 @@ export async function runCardScript(options) {
     const burstDone = await waitForReadyOrStop(
       service,
       burstStart.run.runId,
-      "burst",
       deadlineMs,
     );
+    recordRun(summary, burstDone);
     const burstReady = burstDone.versions.find((v) => v.status === "ready");
-    if (!burstReady) throw new Error("No burst version succeeded.");
+    if (!burstReady) {
+      const failed = burstDone.versions.find((v) => v.status === "failed");
+      throw new Error(
+        failed
+          ? versionFailure("burst", failed)
+          : "No burst version succeeded.",
+      );
+    }
+    summary.selectedBurstIndex = burstReady.index;
     const opened2 = await store.open();
     const burstKept = await service.keep({
       runId: burstDone.runId,
@@ -457,35 +535,32 @@ export async function runCardScript(options) {
     // 3. Rebuild the SAME burst from its saved source for equal duration (500 ms):
     //    6 pictures at 12 a second vs 12 pictures at 24 a second!
     const burstSource = await store.readFramesSource(burstKept.sheetId);
-    const burst6 = await buildSheetFromSource({
-      kind: "burst",
-      sourcePng: burstSource.sourcePng,
-      sourceMeta: burstSource.record.source,
-      count: 6,
-      size: FRAMES_DEFAULTS.burst.size,
-      fps: 12,
-    });
-    const burst12 = await buildSheetFromSource({
-      kind: "burst",
-      sourcePng: burstSource.sourcePng,
-      sourceMeta: burstSource.record.source,
-      count: 12,
-      size: FRAMES_DEFAULTS.burst.size,
-      fps: 24,
-    });
-
-    const turnPic = turnKept.pictureFiles[turnKept.sheetId];
-    const turnWebp = await readFile(join(gameCopy, "assets", turnPic.file));
-    const turnPng = await readFile(
-      join(gameCopy, "scene", "art", `${turnKept.sheetId}.png`),
-    );
-
-    await writeFile(join(outDir, "coin-turn.webp"), turnWebp);
-    await writeFile(join(outDir, "coin-turn.png"), turnPng);
-    await writeFile(join(outDir, "burst-6.webp"), burst6.deliveryWebp);
-    await writeFile(join(outDir, "burst-6.png"), burst6.storedPng);
-    await writeFile(join(outDir, "burst-12.webp"), burst12.deliveryWebp);
-    await writeFile(join(outDir, "burst-12.png"), burst12.storedPng);
+    async function buildComparisonSheet(count, fps) {
+      const size = FRAMES_DEFAULTS.burst.size;
+      const sheet = await buildSheetFromSource({
+        kind: "burst",
+        sourcePng: burstSource.sourcePng,
+        sourceMeta: burstSource.record.source,
+        count,
+        size,
+        fps,
+      });
+      await writeFile(join(outDir, `burst-${count}.webp`), sheet.deliveryWebp);
+      await writeFile(join(outDir, `burst-${count}.png`), sheet.storedPng);
+      summary[`burst${count}`] = {
+        count,
+        fps,
+        lengthMs: framesLengthMs(count, fps),
+        size,
+        webpBytes: sheet.deliveryWebp.byteLength,
+        pngBytes: sheet.storedPng.byteLength,
+        phoneMemoryBytes: framesPhoneMemoryBytes(sheet.width, sheet.height),
+      };
+      return sheet;
+    }
+    const burst6 = await buildComparisonSheet(6, 12);
+    summary.burst6.elapsedMs = burstElapsedMs;
+    const burst12 = await buildComparisonSheet(12, 24);
 
     // Resolve Pocket Lines' real middle reel cell and surrounding symbol cells!
     const scene = opened2.scene;
@@ -578,68 +653,52 @@ export async function runCardScript(options) {
       burst6RectPct: pctRect(burst6Fitted, sceneSize),
       burst12RectPct: pctRect(burst12Fitted, sceneSize),
     });
-    await writeFile(join(outDir, "burst-compare.html"), html, "utf8");
-
-    const fakeStats = fakeMaker?.getStats();
-    const summary = {
-      mode: fake ? "fake-dry-run" : "real-host",
-      totalElapsedMs: Date.now() - startedAt,
-      budgetMs,
-      ...(fakeStats
-        ? {
-            fakeHostStats: {
-              generationSubmissions: fakeStats.generationSubmissions.map(
-                (s) => s.jobKind,
-              ),
-              totalPromptPosts: fakeStats.totalPromptPosts,
-              interruptRequests: fakeStats.interruptRequests,
-              queueMutateRequests: fakeStats.queueMutateRequests,
-            },
-          }
-        : {}),
-      coin: {
-        elapsedMs: turnElapsedMs,
-        count: FRAMES_DEFAULTS.turn.count,
-        fps: FRAMES_DEFAULTS.turn.fps,
-        size: FRAMES_DEFAULTS.turn.size,
-        webpBytes: turnWebp.byteLength,
-        pngBytes: turnPng.byteLength,
-        phoneMemoryBytes: framesPhoneMemoryBytes(
-          turnPic.width ?? 0,
-          turnPic.height ?? 0,
-        ),
-      },
-      burst6: {
-        elapsedMs: burstElapsedMs,
-        count: 6,
-        fps: 12,
-        lengthMs: framesLengthMs(6, 12),
-        size: FRAMES_DEFAULTS.burst.size,
-        webpBytes: burst6.deliveryWebp.byteLength,
-        pngBytes: burst6.storedPng.byteLength,
-        phoneMemoryBytes: framesPhoneMemoryBytes(burst6.width, burst6.height),
-      },
-      burst12: {
-        count: 12,
-        fps: 24,
-        lengthMs: framesLengthMs(12, 24),
-        size: FRAMES_DEFAULTS.burst.size,
-        webpBytes: burst12.deliveryWebp.byteLength,
-        pngBytes: burst12.storedPng.byteLength,
-        phoneMemoryBytes: framesPhoneMemoryBytes(burst12.width, burst12.height),
-      },
-      comparePage: join(outDir, "burst-compare.html"),
-    };
-    await writeFile(
-      join(outDir, "results.json"),
-      `${JSON.stringify(summary, null, 2)}\n`,
-      "utf8",
-    );
+    const comparePage = join(outDir, "burst-compare.html");
+    await writeFile(comparePage, html, "utf8");
+    summary.comparePage = comparePage;
     return summary;
+  } catch (error) {
+    if (error instanceof CardBudgetError) {
+      summary.stopReason = "deadline";
+      summary.hostJobMayBeRunning = error.hostJobMayBeRunning;
+    }
+    summary.error = error instanceof Error ? error.message : String(error);
+    throw error;
   } finally {
     service?.dispose();
-    if (fakeMaker) await fakeMaker.close();
-    await rm(tempRepo, { recursive: true, force: true });
+    try {
+      for (const [kind, versions] of [
+        ["turn", summary.turnVersions],
+        ["burst", summary.burstVersions],
+      ]) {
+        for (const version of versions) {
+          if (version.status === "failed") {
+            const reason = versionFailure(kind, version);
+            if (reason !== summary.error) console.error(reason);
+          }
+        }
+      }
+      const fakeStats = fakeMaker?.getStats();
+      if (fakeStats) {
+        summary.fakeHostStats = {
+          generationSubmissions: fakeStats.generationSubmissions.map(
+            (submission) => submission.jobKind,
+          ),
+          totalPromptPosts: fakeStats.totalPromptPosts,
+          interruptRequests: fakeStats.interruptRequests,
+          queueMutateRequests: fakeStats.queueMutateRequests,
+        };
+      }
+      summary.totalElapsedMs = Date.now() - startedAt;
+      await writeFile(
+        join(outDir, "results.json"),
+        `${JSON.stringify(summary, null, 2)}\n`,
+        "utf8",
+      );
+    } finally {
+      if (fakeMaker) await fakeMaker.close();
+      await rm(tempRepo, { recursive: true, force: true });
+    }
   }
 }
 

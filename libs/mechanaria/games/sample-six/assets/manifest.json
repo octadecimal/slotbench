@@ -58,18 +58,15 @@
       "levels": [{ "file": "images/pictures/frame-evening.png" }]
     },
     "piece-gardener-1": {
-      "levels": [{ "file": "images/pictures/gardener.png" }]
+      "levels": [{ "file": "images/figures/piece-gardener-1.png" }]
+    },
+    "piece-gardener-cheer-1": {
+      "levels": [{ "file": "images/figures/piece-gardener-cheer-1.png" }]
     },
     "shadow-piece-gardener-1": {
       "levels": [{ "file": "images/pictures/ground-shadow.png" }]
     },
     "game-logo-1": { "levels": [{ "file": "images/pictures/logo.png" }] },
-    "win-pose-1": {
-      "levels": [{ "file": "images/pictures/gardener-cheers.png" }]
-    },
-    "shadow-win-pose-1": {
-      "levels": [{ "file": "images/pictures/ground-shadow.png" }]
-    },
     "game-background-second": {
       "levels": [{ "file": "images/pictures/landscape-evening.png" }]
     },

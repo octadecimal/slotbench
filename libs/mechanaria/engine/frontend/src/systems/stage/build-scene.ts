@@ -75,6 +75,16 @@ function scaleHexTint(hex: string, factor: number): number {
 /** First two thirds fade the new picture in; last third fades the old one out below it. */
 const lookFadeSplit = 2 / 3;
 
+export function lookFadeAlphas(progress: number): readonly [number, number] {
+  const u = Math.min(1, Math.max(0, progress));
+  return [
+    u <= lookFadeSplit
+      ? 1
+      : 1 - smoothstep((u - lookFadeSplit) / (1 - lookFadeSplit)),
+    u >= lookFadeSplit ? 1 : smoothstep(u / lookFadeSplit),
+  ];
+}
+
 function invertible(m: Matrix) {
   const det = m.a * m.d - m.b * m.c;
   const norm = m.a * m.a + m.b * m.b + m.c * m.c + m.d * m.d;
@@ -1061,11 +1071,7 @@ export function buildScene(
     const active = lookTransition;
     if (!active) return;
     const u = Math.min(1, Math.max(0, active.u));
-    const topAlpha = u >= lookFadeSplit ? 1 : smoothstep(u / lookFadeSplit);
-    const baseAlpha =
-      u <= lookFadeSplit
-        ? 1
-        : 1 - smoothstep((u - lookFadeSplit) / (1 - lookFadeSplit));
+    const [baseAlpha, topAlpha] = lookFadeAlphas(u);
     const tintShare = smoothstep(u);
 
     for (const id of active.diffIds) {
@@ -1404,6 +1410,7 @@ export function buildScene(
         if (!node.destroyed) node.destroy({ children: true });
       }
       detachedDisposables.length = 0;
+      if (!container.destroyed) container.destroy({ children: true });
     },
     /** Restores an artwork sprite's local transform to its current look/layout rest matrix. */
     resetArtTransform(id: string) {

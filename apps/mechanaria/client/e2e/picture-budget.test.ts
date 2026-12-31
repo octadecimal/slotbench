@@ -1314,7 +1314,7 @@ test.describe("picture budget and preload", () => {
       const scheduleRafCapture = () => {
         if (rafScheduled) return;
         rafScheduled = true;
-        requestAnimationFrame(() => {
+        queueMicrotask(() => {
           rafScheduled = false;
           captureNow("raf");
         });
@@ -1554,15 +1554,34 @@ test.describe("picture budget and preload", () => {
         body: JSON.stringify(doc),
       });
     });
+    // Hold both loads at their paused start timestamp until startup (openStage + /api/session)
+    // has finished and drawn its first frame, then advance both by the exact same 1,000 ms so
+    // the breathing figure is sampled at identical elapsed times in both loads even under slow CI.
+    const loadBase1 = 1_700_000_000_000;
+    const loadBase2 = 1_700_000_010_000;
+    const settleWarmupLoad = async (sessionDone: Promise<unknown>) => {
+      await sessionDone;
+      await page.waitForFunction(() => {
+        window.__visibleCanvasAudit?.flush();
+        return (
+          (window.__visibleCanvasAudit?.allFramesBase64().length ?? 0) >= 1
+        );
+      });
+      const spin = page.getByRole("button", { name: "Spin" });
+      for (let elapsed = 0; elapsed < 1000; elapsed += 50) {
+        await page.clock.runFor(50);
+      }
+      await expect(spin).toBeEnabled();
+    };
+
+    await page.clock.install({ time: loadBase1 });
+    await page.clock.pauseAt(loadBase1);
     await page.setViewportSize(compactLand);
-    await page.goto(url);
-    await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled();
-    await page.evaluate(
-      () =>
-        new Promise<void>((resolve) =>
-          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-        ),
+    const session1 = page.waitForResponse(
+      (res) => res.url().endsWith("/api/session") && res.ok(),
     );
+    await page.goto(url);
+    await settleWarmupLoad(session1);
     const winlessRefs = await page.evaluate(() => {
       window.__visibleCanvasAudit?.flush();
       return window.__visibleCanvasAudit?.allFramesBase64() ?? [];
@@ -1594,19 +1613,17 @@ test.describe("picture budget and preload", () => {
       await route.continue();
     });
 
+    await page.clock.pauseAt(loadBase2);
     await page.setViewportSize(compactPort);
+    const session2 = page.waitForResponse(
+      (res) => res.url().endsWith("/api/session") && res.ok(),
+    );
     const gotoPromise = page.goto(url);
     await frameRequested;
     await page.setViewportSize(compactLand);
     allowFrame();
     await gotoPromise;
-    await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled();
-    await page.evaluate(
-      () =>
-        new Promise<void>((resolve) =>
-          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-        ),
-    );
+    await settleWarmupLoad(session2);
 
     // Named regions in 480x270 landscape where the real game and winless reference legitimately
     // differ — strictly in the bottom HUD control bar (y >= 216), never over the reels (y <= 170)
@@ -1645,7 +1662,15 @@ test.describe("picture budget and preload", () => {
 
     // Every single pixel of every drawn visible canvas frame before first spin must match
     // the winless reference game with ZERO differing pixels outside the named bottom HUD strip.
+    // Only frames that are completely empty before the first drawing may be skipped.
+    let sawFirstDraw = false;
+    let comparedFrames = 0;
     for (const f of diffs) {
+      if (!sawFirstDraw && f.transparentPx === f.width * f.height) {
+        continue;
+      }
+      sawFirstDraw = true;
+      comparedFrames += 1;
       expect(
         `${f.width}x${f.height}`,
         `visible frame #${f.index} (${f.reason}) drew at ${f.width}x${f.height} (expected resting ${winlessFinal.width}x${winlessFinal.height})`,
@@ -1663,11 +1688,16 @@ test.describe("picture budget and preload", () => {
         `final resting frame #${f.index} (${f.reason}) had ${f.finalOutsideWinReadoutDiffPx} pixel(s) differing from winless reference outside win-readout plate`,
       ).toBe(0);
     }
+    expect(
+      comparedFrames,
+      "must compare at least 1 drawn visible canvas frame before first spin",
+    ).toBeGreaterThanOrEqual(1);
 
     // Unseen big-win warmup must never play a sound.
     expect(await soundsInOrder(page)).toEqual([]);
 
     // Next, fail a picture request on a fresh load: must show an error and never enable Spin with a hole.
+    await page.clock.resume();
     await page.unroute("**/assets/images/pictures/frame.png");
     await page.route("**/assets/images/pictures/frame.png", (route) =>
       route.fulfill({ status: 500, body: "boom" }),

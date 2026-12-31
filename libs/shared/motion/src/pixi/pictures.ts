@@ -82,18 +82,19 @@ export function shapeTexture(shape: "circle" | "star" | "coin") {
       g.addColorStop(1, "#bbb");
       context.fillStyle = g;
     }
-    context.arc(64, 64, 62, 0, Math.PI * 2);
+    const tau = Math.PI * 2;
+    context.arc(64, 64, 62, 0, tau);
     context.fill();
     if (shape === "coin") {
       context.strokeStyle = "#bbb";
       context.lineWidth = 7;
       context.beginPath();
-      context.arc(64, 64, 56, 0, Math.PI * 2);
+      context.arc(64, 64, 56, 0, tau);
       context.stroke();
       context.fillStyle = "#eee";
       context.lineWidth = 3;
       context.beginPath();
-      context.arc(64, 64, 21, 0, Math.PI * 2);
+      context.arc(64, 64, 21, 0, tau);
       context.fill();
       context.stroke();
     }
@@ -135,9 +136,15 @@ export function particleDrawing(
   const pool: Sprite[] = [];
   return {
     view,
-    draw(particles: Particles["particles"], { x, y, width, height }: PlaceBox) {
+    draw(
+      particles: Particles["particles"],
+      { x, y, width, height }: PlaceBox,
+      edge?: "top" | "bottom",
+    ) {
       view.position.set(x + width / 2, y + height / 2);
-      for (const [index, sample] of particles.entries()) {
+      const edgeY = edge ? (edge === "top" ? -height : height) / 2 : 0;
+      for (let index = 0; index < particles.length; index++) {
+        const sample = particles[index]!;
         const frame = frames?.[sample.frame] ?? texture;
         let particle = pool[index];
         if (!particle) {
@@ -147,7 +154,10 @@ export function particleDrawing(
         }
         particle.visible = true;
         particle.texture = frame;
-        particle.position.set(sample.x, sample.y);
+        particle.position.set(
+          sample.x + (sample.edge ?? 0) * width,
+          sample.y + edgeY,
+        );
         const scale = sample.size / Math.max(frame.width, frame.height);
         particle.rotation = isCoin
           ? ((sample.id % 11) - 5) * 0.04

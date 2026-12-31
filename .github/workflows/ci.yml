@@ -291,8 +291,8 @@ jobs:
 
   # The Mechanaria engine: the affected libraries and apps, and the layout of all of them.
   # The browser tests of the client draw every picture with the processor, so each project in
-  # its Playwright settings has a runner of its own. The other part has the checks and the
-  # browser tests of the Studio.
+  # its Playwright settings has a runner of its own, and so do those
+  # of the Studio. The first part has the checks.
   mechanaria:
     name: mechanaria (${{ matrix.part }})
     needs: hygiene
@@ -302,7 +302,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [checks, client pages, client server, client folder, client wins, client boxes, client skips]
+        part: [checks, studio, client pages, client server, client folder, client wins, client boxes, client skips]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -324,12 +324,13 @@ jobs:
           PROJECTS: ${{ fromJSON(needs.hygiene.outputs.route).projects.mechanaria }}
         run: corepack pnpm check --projects="$PROJECTS"
       - name: Install Chromium for the browser tests
+        if: matrix.part != 'checks'
         working-directory: apps/mechanaria/client
         timeout-minutes: 4
         run: bash "$GITHUB_WORKSPACE/scripts/ci/install-playwright.sh" --only-shell chromium
       # One app at a time: some of these tests check timing, and two apps' browsers would share the processor.
       - name: Test every app but the client in a browser
-        if: matrix.part == 'checks'
+        if: matrix.part == 'studio'
         env:
           PROJECTS: ${{ fromJSON(needs.hygiene.outputs.route).projects.mechanaria }}
         run: corepack pnpm exec nx run-many --projects="$PROJECTS" --exclude=mechanaria-client --targets=e2e --parallel=1
@@ -640,7 +641,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [checks, browser 1, browser 2, browser 3]
+        part: [checks, browser 1, browser 2, browser 3, browser 4, browser 5]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -673,7 +674,7 @@ jobs:
           fromJSON(needs.hygiene.outputs.route).projects.animatica == 'tag:product:animatica')
         env:
           PART: ${{ matrix.part }}
-        run: corepack pnpm exec nx run animatica:e2e -- --shard="${PART#browser }/3"
+        run: corepack pnpm exec nx run animatica:e2e -- --shard="${PART#browser }/5"
       - name: Build Mechanaria reader prerequisites for Animatica integration
         if: >-
           matrix.part == 'checks' && (

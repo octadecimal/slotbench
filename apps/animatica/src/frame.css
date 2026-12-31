@@ -4394,8 +4394,8 @@ button.cand:hover {
 }
 
 .frs-cell {
-  width: 80%;
   height: 80%;
+  aspect-ratio: 1;
   position: relative;
   overflow: hidden;
   display: block;

@@ -220,6 +220,102 @@ async function setSliderToValue(
 }
 
 test.describe("Studio Slice 6: Adjust a movement by hand", () => {
+  test("Bugfix: a Strength drag back to its starting value preserves the scene checksum", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot);
+    const saves: unknown[] = [];
+    await mountMockStore(page, {
+      ...bundle,
+      title: "Starlight Meadow",
+      onPut: (body) => saves.push(body),
+    });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    await openMovementClip(page, "Pip the fox", "idle");
+
+    const slider = page.locator("#s-strength");
+    const initial = await slider.inputValue();
+    const box = await slider.boundingBox();
+    if (!box) throw new Error("Expected a visible Strength slider");
+    const { min, max } = await slider.evaluate((el) => ({
+      min: Number(el.getAttribute("min")),
+      max: Number(el.getAttribute("max")),
+    }));
+    const start =
+      box.x + 8 + ((Number(initial) - min) / (max - min)) * (box.width - 16);
+    const y = box.y + box.height / 2;
+    const readDocument = () =>
+      page.evaluate(() => window.__animatica?.getDocumentJson());
+    const before = await readDocument();
+    if (!before) throw new Error("Expected the open document");
+
+    await page.mouse.move(start, y);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width - 8, y);
+    await expect(slider).not.toHaveValue(initial);
+    await page.mouse.move(start, y);
+    await expect(slider).toHaveValue(initial);
+    await page.mouse.up();
+
+    const documentScene = z.object({
+      scene: z.object({ animation: z.object({ motion: z.string() }) }),
+    });
+    await expect
+      .poll(async () => {
+        const after = await readDocument();
+        return after
+          ? documentScene.parse(JSON.parse(after)).scene.animation.motion
+          : null;
+      })
+      .toBe(bundle.motionChecksum);
+    await expect.poll(readDocument).toBe(before);
+    await expect(
+      page.getByRole("button", { name: "Undo", exact: true }),
+    ).toBeDisabled();
+    expect(saves).toHaveLength(0);
+  });
+
+  test("Bugfix: the first fresh arrow press moves the loop handle after window blur", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(sampleRoot);
+    await mountMockStore(page, { ...bundle, title: "Starlight Meadow" });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    await openMovementClip(page, "Pip the fox", "idle");
+
+    const handle = page.locator(".mov-strip .hd.a");
+    const initial = await handle.getAttribute("aria-valuenow");
+    if (initial === null) throw new Error("Expected the loop start value");
+    await handle.focus();
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Input.dispatchKeyEvent", {
+      type: "keyDown",
+      key: "ArrowRight",
+      code: "ArrowRight",
+      windowsVirtualKeyCode: 39,
+    });
+    await expect(handle).not.toHaveAttribute("aria-valuenow", initial);
+    await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+    await expect(handle).toHaveAttribute("aria-valuenow", initial);
+
+    // Blur cancelled the hold. No keyup arrives from the old press.
+    await handle.dispatchEvent("keydown", {
+      key: "ArrowRight",
+      repeat: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    await expect(handle).toHaveAttribute("aria-valuenow", initial);
+
+    await handle.press("ArrowRight");
+    await expect(
+      handle,
+      "fresh ArrowRight moves the loop start on the first press",
+    ).not.toHaveAttribute("aria-valuenow", initial);
+  });
+
   test("scene looks different at 20% and 180%, matches after Undo, holds pose, and loops from start", async ({
     page,
   }) => {

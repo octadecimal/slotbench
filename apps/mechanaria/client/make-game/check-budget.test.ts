@@ -15,7 +15,11 @@ import { readScene, restBoxes } from "mechanaria-engine-frontend/scene";
 import { readGameFolder } from "mechanaria-game-folder";
 import sharp from "sharp";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { checkBudget, type ImagePixelInfo } from "../src/check-budget.ts";
+import {
+  checkBudget,
+  measureMomentLayers,
+  type ImagePixelInfo,
+} from "../src/check-budget.ts";
 import { scenesOf } from "../src/game-parts.ts";
 import { readGameImageInfo } from "./budget-images.ts";
 import { makeGame } from "./make-game.ts";
@@ -476,13 +480,13 @@ describe("picture cost budget", () => {
     ).toBe(true);
   });
 
-  it("rejects a win-only picture (win-pose-1) at four times its drawn size during played rounds", async () => {
+  it("rejects a win-only picture (piece-gardener-cheer-1) at four times its drawn size during played rounds", async () => {
     const brokenInfo = new Map(sampleSixInfo);
-    const winPose = sampleSixInfo.get("win-pose-1")!;
-    brokenInfo.set("win-pose-1", {
-      ...winPose,
-      width: winPose.width * 4,
-      height: winPose.height * 4,
+    const cheer = sampleSixInfo.get("piece-gardener-cheer-1")!;
+    brokenInfo.set("piece-gardener-cheer-1", {
+      ...cheer,
+      width: cheer.width * 4,
+      height: cheer.height * 4,
     });
     const result = await checkBudget({
       game: sampleSix.game,
@@ -493,9 +497,9 @@ describe("picture cost budget", () => {
     });
     expect(
       result.problems.some(
-        (p) => p.includes("win-pose-1") && p.includes("overscale"),
+        (p) => p.includes("piece-gardener-cheer-1") && p.includes("overscale"),
       ),
-      `expected win-pose-1 4x overscale to be caught, got: ${JSON.stringify(result.problems)}`,
+      `expected piece-gardener-cheer-1 4x overscale to be caught, got: ${JSON.stringify(result.problems)}`,
     ).toBe(true);
   });
 
@@ -1177,7 +1181,11 @@ describe("picture cost budget", () => {
         for (const [from, to] of Object.entries(renames)) {
           raw = raw.replaceAll(`"${from}"`, `"${to}"`);
         }
-        return readScene(JSON.parse(raw));
+        return {
+          ...readScene(JSON.parse(raw)),
+          ...(baseScene.motion && { motion: baseScene.motion }),
+          ...(baseScene.clips && { clips: baseScene.clips }),
+        };
       };
 
       // Case 1: Only `high-1` (all 5 row-1 winners in big-win) has no picture.
@@ -1370,5 +1378,36 @@ describe("picture cost budget", () => {
         `${layoutName} tension-end counts blurred symbols during tension exit`,
       ).toBeGreaterThanOrEqual(4);
     }
+  });
+
+  it("counts live particles with the motion player's own seeded rule at 1,216 ms and 1,312 ms of Sample Six big win", () => {
+    const scene = scenesOf(sampleSix)["pocket-table"]!;
+    const sumParticles = (elapsed: number) => {
+      const report = measureMomentLayers({
+        scene,
+        layoutName: "landscape",
+        lookId: undefined,
+        imageInfo: sampleSixInfo,
+        options: {
+          skipEmptyStandIns: true,
+          cropReelMask: true,
+          restLimit: 4,
+          peakLimit: 6,
+          maxOverscale: 2.5,
+        },
+        moment: "big-win",
+        activeMotionClips: [{ clipName: "particles-big", elapsed }],
+        problems: new Set(),
+        drawnSizes: new Map(),
+      });
+      return report.layers
+        .filter((l) => l.kind === "particles")
+        .reduce((sum, l) => {
+          const match = /\(x(\d+)\)$/.exec(l.name);
+          return sum + (match ? Number(match[1]) : 0);
+        }, 0);
+    };
+    expect(sumParticles(1216), "live particles at 1,216 ms").toBe(70);
+    expect(sumParticles(1312), "live particles at 1,312 ms").toBe(81);
   });
 });

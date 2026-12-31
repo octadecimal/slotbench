@@ -662,13 +662,26 @@ export async function fetchPictureMakerState(
   );
 }
 
-export async function startPictureMaker(params: {
-  readonly kind: FramesKind;
-  readonly clipName: string;
-  readonly subject: string;
-  readonly style: string;
-  readonly forEffectId?: string;
-}): Promise<PictureMakerActionView> {
+// Five generated bursts were unusable. Offer burst again once four of four
+// pass the page's checks and look good.
+export const OFFERED_FRAMES_KINDS: Readonly<Record<FramesKind, boolean>> = {
+  turn: true,
+  burst: false,
+};
+
+export async function startPictureMaker(
+  params: {
+    readonly kind: FramesKind;
+    readonly clipName: string;
+    readonly subject: string;
+    readonly style: string;
+    readonly forEffectId?: string;
+  },
+  expectedRunId?: string | null,
+): Promise<PictureMakerActionView> {
+  if (!OFFERED_FRAMES_KINDS[params.kind]) {
+    throw new Error("This kind of picture is not offered.");
+  }
   const body = {
     kind: params.kind,
     clipName: params.clipName,
@@ -677,6 +690,7 @@ export async function startPictureMaker(params: {
     ...(params.forEffectId !== undefined
       ? { forEffectId: params.forEffectId }
       : {}),
+    ...(expectedRunId !== undefined ? { expectedRunId } : {}),
   };
   return parseServerAnswer(
     pmActionSchema,

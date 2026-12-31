@@ -877,6 +877,17 @@ async function captureAtRate(
     ).toBeEnabled();
     await expect(page.locator(".sl")).toHaveCount(0);
     await page.clock.pauseAt(1_700_000_060_000);
+    // Restart idle breathing at the exact paused clock so 60/120/144 Hz runs share the same phase.
+    await page.addScriptTag({
+      type: "module",
+      content: 'import { game } from "/src/index.ts"; window.__srGame = game;',
+    });
+    await page.waitForFunction(() => "__srGame" in window);
+    await page.evaluate(() => {
+      (
+        window as { __srGame?: { stage: { snap: () => void } } }
+      ).__srGame?.stage.snap();
+    });
     await startRound(page);
 
     // Step through the time before the capture at exact `hz` ticks without paying

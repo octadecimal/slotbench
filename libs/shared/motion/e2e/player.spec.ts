@@ -300,3 +300,30 @@ test("shares the three shape textures across simultaneous and sequential players
     });
   }
 });
+
+test("spawns edge particles along top and bottom across the full width in both layouts", async ({
+  page,
+}) => {
+  const r = await page.evaluate(() =>
+    window.motionProbe.edgeParticlesInLayouts(),
+  );
+  expect(r.landscapeTop.count).toBe(24);
+  expect(r.landscapeTop.minY).toBeCloseTo(0);
+  expect(r.landscapeTop.maxY).toBeCloseTo(0);
+  expect(r.landscapeTop.maxX - r.landscapeTop.minX).toBeGreaterThan(200);
+  expect(r.landscapeTop.minX).toBeGreaterThanOrEqual(0);
+  expect(r.landscapeTop.maxX).toBeLessThanOrEqual(300);
+
+  expect(r.landscapeBottom.minY).toBeCloseTo(160);
+  expect(r.landscapeBottom.maxY).toBeCloseTo(160);
+
+  expect(r.portraitTop.count).toBe(24);
+  expect(r.portraitTop.minY).toBeCloseTo(0);
+  expect(r.portraitTop.maxY).toBeCloseTo(0);
+  expect(r.portraitTop.maxX - r.portraitTop.minX).toBeGreaterThan(100);
+  expect(r.portraitTop.minX).toBeGreaterThanOrEqual(0);
+  expect(r.portraitTop.maxX).toBeLessThanOrEqual(160);
+
+  expect(r.portraitBottom.minY).toBeCloseTo(300);
+  expect(r.portraitBottom.maxY).toBeCloseTo(300);
+});

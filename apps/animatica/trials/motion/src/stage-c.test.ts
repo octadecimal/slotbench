@@ -1,3 +1,4 @@
+import { execSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   mkdirSync,
@@ -10,7 +11,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { problems, readMotion } from "@slotbench/motion";
 import { CHANGE_REQUESTS, FIXED_CASES, PICTURE_PAIRS } from "./fixed-set.js";
@@ -27,6 +28,17 @@ import { buildFixedReport, formatFixedReportMarkdown } from "./report.js";
 import { runColdBenchmark, runHandoverBenchmark } from "./runner.js";
 import { scorePicturePairsTotal } from "./scoring.js";
 import { getSubject } from "./subjects.js";
+
+vi.mock(import("node:child_process"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  execSync: vi.fn(() => {
+    throw new Error("Supply a stand-in for the GPU memory query.");
+  }),
+}));
+
+afterEach(() => {
+  expect(execSync).not.toHaveBeenCalled();
+});
 
 describe("Stage C report and judging page", () => {
   it("builds a fixed-set report from stand-in generate and exact records", () => {
@@ -882,6 +894,7 @@ describe("Stage C report and judging page", () => {
           stateDir: coldDir,
           startLlamaServer: () => Promise.resolve(),
           stopLlamaServer: () => Promise.resolve(),
+          queryGpuMemoryUsedMb: () => Promise.resolve(null),
         }),
       ).rejects.toThrow(/already has answers/);
 
@@ -947,6 +960,7 @@ describe("Stage C report and judging page", () => {
             stateDir: join(dir, "cold-stop-check"),
             startLlamaServer: () => Promise.resolve(),
             stopLlamaServer: () => Promise.resolve(),
+            queryGpuMemoryUsedMb: () => Promise.resolve(null),
           }),
         ).rejects.toThrow(/stopped: the card is asked for/);
         expect(promptsBeforeStop).toBe(promptCount);
@@ -999,6 +1013,7 @@ describe("Stage C report and judging page", () => {
             stateDir: join(dir, "cold-fail-both"),
             startLlamaServer: () => Promise.resolve(),
             stopLlamaServer: () => Promise.resolve(),
+            queryGpuMemoryUsedMb: () => Promise.resolve(null),
           }),
         ).rejects.toThrow(/cleanup also failed/);
       } finally {

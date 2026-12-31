@@ -95,6 +95,11 @@ function compare(left: Json, right: Json): number {
     const difference = BigInt(left) - BigInt(right);
     return difference > 0n ? 1 : difference < 0n ? -1 : 0;
   }
+  if (isWinMultiple(left) && isWinMultiple(right)) {
+    const a = BigInt(left.numerator) * BigInt(right.denominator);
+    const b = BigInt(right.numerator) * BigInt(left.denominator);
+    return a > b ? 1 : a < b ? -1 : 0;
+  }
   throw new Error(
     `${JSON.stringify(left)} and ${JSON.stringify(right)} have no order.`,
   );
@@ -102,4 +107,22 @@ function compare(left: Json, right: Json): number {
 
 function isMoney(value: Json): value is string {
   return fitsType("money", value);
+}
+
+function isWinMultiple(
+  value: Json,
+): value is { readonly numerator: string; readonly denominator: string } {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const entries = Object.entries(value);
+  const num = entries.find(([k]) => k === "numerator")?.[1];
+  const den = entries.find(([k]) => k === "denominator")?.[1];
+  return (
+    num !== undefined &&
+    den !== undefined &&
+    isMoney(num) &&
+    isMoney(den) &&
+    BigInt(den) > 0n
+  );
 }

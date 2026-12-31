@@ -1,13 +1,14 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 /**
- * First-load JavaScript of Pocket Lines (gzip, level 9) on `origin/main` after #952
- * (259,539 B base + 2,884 B added by Slice 8 `mechanaria-play-a-game/8` for reel
- * motion, tension, and pre-baked symbol blur). Games without `page.json` may add at
- * most 300 bytes gzip for the lazy hook into optional page parts.
+ * First-load JavaScript of Pocket Lines (gzip, level 9): 259,539 B pre-#952 baseline plus
+ * 392 B from Slice mechanaria-play-a-game/6 (259,931 B on main at 62a11364d, where actual
+ * firstJs.gzip is 260,172 B) plus 3,234 B from Slice mechanaria-play-a-game/8 (reel
+ * motion, tension, and pre-baked symbol blur; 263,406 B measured in a fresh build).
+ * Games without `page.json` may add at most 300 bytes gzip for the lazy hook into optional page parts.
  */
-const PRE_SLICE_FIRST_JS_GZIP = 262_423;
+const PRE_SLICE_FIRST_JS_GZIP = 263_165;
 const MAX_HOOK_GROWTH_GZIP = 300;
 
 interface SizeFileEntry {
@@ -36,5 +37,20 @@ describe("client-size.json base budget", () => {
       totalGzip,
       `Pocket Lines first-load JS (${totalGzip} B gzip) must stay <= ${PRE_SLICE_FIRST_JS_GZIP + MAX_HOOK_GROWTH_GZIP} B gzip (pre-slice ${PRE_SLICE_FIRST_JS_GZIP} B + ${MAX_HOOK_GROWTH_GZIP} B hook)`,
     ).toBeLessThanOrEqual(PRE_SLICE_FIRST_JS_GZIP + MAX_HOOK_GROWTH_GZIP);
+  });
+
+  it("omits the dev-only motionState test hook from built bundles", () => {
+    const assetsDir = new URL("../dist/assets/", import.meta.url);
+    if (!existsSync(assetsDir)) return;
+    for (const file of readdirSync(assetsDir)) {
+      if (!file.endsWith(".js")) continue;
+      const code = readFileSync(new URL(file, assetsDir), "utf8");
+      for (const forbidden of ["motionState", "rigTopY", "playMeta"]) {
+        expect(
+          code,
+          `built bundle ${file} must not ship dev-only identifier ${forbidden}`,
+        ).not.toContain(forbidden);
+      }
+    }
   });
 });

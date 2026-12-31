@@ -157,10 +157,7 @@ export async function loadTextures(scenes: readonly Scene[], assets: Assets) {
       Uint8Array,
       { texture: Texture; empty: boolean }
     >();
-    const addedTextures = new Map<
-      string,
-      { texture: Texture; empty: boolean }
-    >();
+    const addedTextures = new Map<string, Uint8Array>();
     const disposeAdded = () => {
       for (const { texture } of addedDecoded.values()) {
         disposeTexture(texture);
@@ -204,7 +201,7 @@ export async function loadTextures(scenes: readonly Scene[], assets: Assets) {
             addedDecoded.set(bytes, entry);
           }
         }
-        addedTextures.set(id, entry);
+        addedTextures.set(id, bytes);
       }
       if (closed || isCancelled()) {
         disposeAdded();
@@ -218,13 +215,10 @@ export async function loadTextures(scenes: readonly Scene[], assets: Assets) {
           decoded.set(bytes, entry);
         }
       }
-      for (const [id, entry] of addedTextures) {
+      for (const [id, bytes] of addedTextures) {
         if (!textures.has(id)) {
-          const committed = [...decoded.values()].find(
-            (e) => e === entry || e.texture === entry.texture,
-          );
-          const resolved = committed ?? entry;
-          if (!resolved.texture.destroyed) {
+          const resolved = decoded.get(bytes);
+          if (resolved && !resolved.texture.destroyed) {
             textures.set(id, resolved.texture);
             if (resolved.empty) emptyImages.add(id);
           }

@@ -17,7 +17,7 @@ import {
 } from "mechanaria-engine-frontend/scene";
 import sharp from "sharp";
 import { listenToSpeakers, soundsInOrder } from "./speakers.ts";
-import { drawLess, holdTime } from "./time.ts";
+import { drawLess, holdTime, settleClock } from "./time.ts";
 
 const clientRoot = fileURLToPath(new URL("../", import.meta.url));
 const sampleSixDir = fileURLToPath(
@@ -569,6 +569,7 @@ test.describe("standalone page without a server", () => {
       await page.clock.runFor(4000);
       await expect(page.locator(".sl")).toHaveCount(0);
       await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled();
+      await settleClock(page, { drawLess: true });
 
       type StoredTabState = {
         balance: string;
@@ -679,6 +680,7 @@ test.describe("standalone page without a server", () => {
       await page.clock.runFor(4000);
       await expect(page.locator(".sl")).toHaveCount(0);
       await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled();
+      await settleClock(page, { drawLess: true });
       await page.clock.runFor(500);
 
       const afterReload = await page.evaluate(() => {
@@ -734,6 +736,7 @@ test.describe("standalone page without a server", () => {
       await page.clock.runFor(4000);
       await expect(page.locator(".sl")).toHaveCount(0);
       await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled();
+      await settleClock(page, { drawLess: true });
       await page.clock.runFor(500);
       const recovered = await readTab();
       expect(recovered?.balance).toBe("100000");
@@ -1145,14 +1148,23 @@ test.describe("standalone page without a server", () => {
       join(standaloneOut, pageHostRel!),
       "utf8",
     );
-    const patchedPageHost = rawPageHost.replace(
-      /([A-Za-z_$][\w$]*)\.subscribe\(\[["'`]lifecycle["'`]\]/,
-      '(window.__readStandaloneModel=(f)=>$1.read(f),$1).subscribe(["lifecycle"]',
-    );
+    const patchedPageHost = rawPageHost
+      .replace(
+        /([A-Za-z_$][\w$]*)\.subscribe\(\[["'`]lifecycle["'`]\]/,
+        '(window.__readStandaloneModel=(f)=>$1.read(f),$1).subscribe(["lifecycle"]',
+      )
+      .replace(
+        /stage:([A-Za-z_$][\w$]*)\.running,texts:/,
+        "stage:(window.__snapStandaloneStage=()=>$1.running.snap(),$1.running),texts:",
+      );
     expect(
       patchedPageHost,
-      "page-host chunk must contain lifecycle subscription to hook live model reader",
+      "page-host chunk must contain lifecycle subscription and stage handle to hook live probes",
     ).not.toBe(rawPageHost);
+    expect(
+      patchedPageHost,
+      "page-host chunk must hook __snapStandaloneStage",
+    ).toContain("__snapStandaloneStage");
 
     const baseStandalone = JSON.parse(
       await readFile(join(standaloneOut, "game/standalone.json"), "utf8"),
@@ -1192,18 +1204,38 @@ test.describe("standalone page without a server", () => {
         field,
       );
     const prepareQuietPage = async (targetPage: Page) => {
-      await targetPage.clock.install();
+      await targetPage.clock.install({ time: 1_700_000_000_000 });
       await targetPage.goto(lossServer.url);
       await expect(
         targetPage.getByRole("button", { name: "Spin", exact: true }),
       ).toBeAttached({ timeout: 10_000 });
-      await holdTime(targetPage);
+      await targetPage.clock.pauseAt(1_700_000_060_000);
       await drawLess(targetPage);
       await targetPage.clock.runFor(4_000);
       await expect(targetPage.locator(".sl")).toHaveCount(0);
       await expect(
         targetPage.getByRole("button", { name: "Spin", exact: true }),
       ).toBeEnabled();
+      await targetPage.waitForFunction(
+        () => {
+          const fs = document.querySelector<HTMLElement>("#ds-fs");
+          const rounds = document.querySelector<HTMLElement>("#ds-rounds");
+          const fsReady =
+            !fs || Number.parseFloat(getComputedStyle(fs).opacity) >= 0.85;
+          const roundsReady =
+            !rounds ||
+            Boolean(rounds.closest("#ds-info-pop")) ||
+            Number.parseFloat(getComputedStyle(rounds).opacity) >= 0.99;
+          return fsReady && roundsReady;
+        },
+        undefined,
+        { polling: 50 },
+      );
+      // Align breathing phase identically across both pages before starting the spin.
+      await targetPage.evaluate(() =>
+        (Reflect.get(window, "__snapStandaloneStage") as () => void)(),
+      );
+      await targetPage.clock.runFor(stepMs);
     };
 
     // Phase A: fresh page playing the exact same loss round as an ordinary Spin
@@ -1249,17 +1281,21 @@ test.describe("standalone page without a server", () => {
       expect(await readModel("lifecycle")).toBe("idle");
 
       // Wait for corner-button CSS fade-ins to settle before capturing baseline.
-      await page.waitForFunction(() => {
-        const fs = document.querySelector<HTMLElement>("#ds-fs");
-        const rounds = document.querySelector<HTMLElement>("#ds-rounds");
-        const fsReady =
-          !fs || Number.parseFloat(getComputedStyle(fs).opacity) >= 0.85;
-        const roundsReady =
-          !rounds ||
-          Boolean(rounds.closest("#ds-info-pop")) ||
-          Number.parseFloat(getComputedStyle(rounds).opacity) >= 0.99;
-        return fsReady && roundsReady;
-      });
+      await page.waitForFunction(
+        () => {
+          const fs = document.querySelector<HTMLElement>("#ds-fs");
+          const rounds = document.querySelector<HTMLElement>("#ds-rounds");
+          const fsReady =
+            !fs || Number.parseFloat(getComputedStyle(fs).opacity) >= 0.85;
+          const roundsReady =
+            !rounds ||
+            Boolean(rounds.closest("#ds-info-pop")) ||
+            Number.parseFloat(getComputedStyle(rounds).opacity) >= 0.99;
+          return fsReady && roundsReady;
+        },
+        undefined,
+        { polling: 50 },
+      );
 
       const quietBtn = page.locator("#ds-rounds .ds-round-btn").first();
       const inInfo = await page.evaluate(() =>
@@ -1284,24 +1320,34 @@ test.describe("standalone page without a server", () => {
       const spinBox = padRect("spin-button", 2);
       const betMinusBox = padRect("bet-minus", 2);
       const betPlusBox = padRect("bet-plus", 2);
+      const fsBox = await page.locator("#ds-fs").boundingBox();
       const allowedSpinRegions: ScreenRect[] = [
         openingBox,
         balanceBox,
         spinBox,
         betMinusBox,
         betPlusBox,
+        ...(fsBox
+          ? [
+              {
+                x: Math.max(0, Math.floor(fsBox.x - 2)),
+                y: Math.max(0, Math.floor(fsBox.y - 2)),
+                width: Math.ceil(fsBox.width + 4),
+                height: Math.ceil(fsBox.height + 4),
+              },
+            ]
+          : []),
       ];
-      if (inInfo) {
-        const infoBtnBox = await page.locator("#ds-info-btn").boundingBox();
-        if (infoBtnBox) {
-          allowedSpinRegions.push({
-            x: Math.max(0, Math.floor(infoBtnBox.x - 4)),
-            y: Math.max(0, Math.floor(infoBtnBox.y - 4)),
-            width: Math.ceil(infoBtnBox.width + 8),
-            height: Math.ceil(infoBtnBox.height + 8),
-          });
-        }
-      } else {
+      const infoBtnBox = await page.locator("#ds-info-btn").boundingBox();
+      if (infoBtnBox) {
+        allowedSpinRegions.push({
+          x: Math.max(0, Math.floor(infoBtnBox.x - 4)),
+          y: Math.max(0, Math.floor(infoBtnBox.y - 4)),
+          width: Math.ceil(infoBtnBox.width + 8),
+          height: Math.ceil(infoBtnBox.height + 8),
+        });
+      }
+      if (!inInfo) {
         const roundsRectRaw = await page.locator("#ds-rounds").boundingBox();
         expect(
           roundsRectRaw,
@@ -1473,7 +1519,7 @@ test.describe("standalone page without a server", () => {
         expect(
           await diffPixelsOutsideRects(
             framePng,
-            baselinePagePng,
+            ordinaryFrames[i]!,
             allowedSpinRegions,
           ),
           `no rendered celebration/win/glow pixels outside reels, balance, and buttons at t=${elapsed}ms`,

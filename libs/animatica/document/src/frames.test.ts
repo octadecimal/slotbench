@@ -901,6 +901,47 @@ describe("frames-rules", () => {
       };
     };
 
+    for (const rebuildStartsDuringGesture of [true, false]) {
+      const h = await createTwoClipHarness();
+      h.doc.run({ kind: "rename-clip", clipId: "clip-b", name: "B2" });
+      h.doc.undo();
+      expect(h.doc.read().canRedo).toBe(true);
+      if (rebuildStartsDuringGesture) h.doc.beginGesture("hold");
+      let complete!: () => void;
+      const pending = h.doc.requestFramesRebuild({
+        clipId: "clip-a",
+        count: 7,
+        size: 64,
+        makeSheet: () =>
+          new Promise((resolve) => {
+            complete = () => {
+              resolve(h.makeBuilt(sheetA7, 7));
+            };
+          }),
+      });
+      expect(h.doc.read().canRedo).toBe(false);
+      if (!rebuildStartsDuringGesture) {
+        h.doc.beginGesture("hold");
+        await h.doc.requestFramesRebuild({
+          clipId: "clip-a",
+          count: 8,
+          size: 64,
+          makeSheet: () => Promise.resolve(h.makeBuilt(sheetA7, 7)),
+        });
+        expect(h.doc.read().canRedo).toBe(true);
+      }
+      h.doc.endGesture("hold");
+      const redoAtRelease = h.doc.read().canRedo;
+      complete();
+      await pending;
+      expect
+        .soft(
+          redoAtRelease,
+          `rebuild starts during gesture: ${String(rebuildStartsDuringGesture)}`,
+        )
+        .toBe(!rebuildStartsDuringGesture);
+    }
+
     // Timeline 1 (Review Fault 4): A pending (8->7), B pending (6->5), A finishes first, Undo cancels B (keeps A at 7, no Redo!), then B arrives -> dropped.
     {
       const h = await createTwoClipHarness();
