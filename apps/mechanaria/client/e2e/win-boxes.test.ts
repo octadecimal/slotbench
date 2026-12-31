@@ -1324,20 +1324,22 @@ for (const [kind, delays] of (["corners", "gilded"] as const).flatMap((kind) =>
       if (checkMidSpin) {
         cleanLossFrames = await captureLossSpin();
         await expect(raise).toBeEnabled();
-        cleanLoss = cleanLossFrames[6]!;
-      } else {
         await alignBreathing();
+        cleanLoss = await page.screenshot({ clip: checkClip });
+      } else {
         await startRound(page);
         await page.clock.runFor(1312);
         await expect(raise).toBeEnabled();
+        await alignBreathing();
         cleanLoss = await page.screenshot({ clip: checkClip });
       }
 
       for (const delay of delays) {
-        // Start winning round 265, advance `delay` ms from spin start, then skip.
+        // Start winning round 265, advance `delay` ms from spin start, then skip if still running.
         await startRound(page);
         await page.clock.runFor(delay);
-        if (!(await raise.isEnabled())) {
+        const wasSkipped = !(await raise.isEnabled());
+        if (wasSkipped) {
           await page.keyboard.press("Space");
           const settle = Math.ceil(Math.max(100, 1050 - delay) / 16) * 16;
           await page.clock.runFor(settle);
@@ -1348,18 +1350,27 @@ for (const [kind, delays] of (["corners", "gilded"] as const).flatMap((kind) =>
         ).toBeEnabled();
         expect(errors, `${kind} errors after skip at ${delay}ms`).toEqual([]);
         const afterSkipState = await readMotion();
-        expect(
-          afterSkipState?.pictures["piece-gardener"],
-          `${kind} resting figure picture shown immediately after skip at ${delay}ms`,
-        ).toBe("piece-gardener-1");
-        expect(
-          afterSkipState?.particles,
-          `${kind} zero live particles after skip at ${delay}ms`,
-        ).toBe(0);
-        expect(
-          afterSkipState?.clips ?? [],
-          `${kind} no active win/particle clips after skip at ${delay}ms`,
-        ).toEqual([]);
+        if (wasSkipped) {
+          expect(
+            afterSkipState?.pictures["piece-gardener"],
+            `${kind} resting figure picture shown immediately after skip at ${delay}ms`,
+          ).toBe("piece-gardener-1");
+          expect(
+            afterSkipState?.particles,
+            `${kind} zero live particles after skip at ${delay}ms`,
+          ).toBe(0);
+          expect(
+            afterSkipState?.clips ?? [],
+            `${kind} no active win/particle clips after skip at ${delay}ms`,
+          ).toEqual([]);
+        } else {
+          // Round already ended naturally (3850 / 4150 ms): held win-big must already be stopped;
+          // way-back and falling particles may still be leaving and must clear cleanly on the next spin.
+          expect(
+            afterSkipState?.clips.some((c) => c.clip === "win-big") ?? false,
+            `${kind} win-big already stopped at natural end (${delay}ms)`,
+          ).toBe(false);
+        }
 
         if (delay === 320 && cleanLossFrames) {
           // Compare every 192 ms across the losing spin against the clean losing spin (including gardener!).
@@ -1463,10 +1474,20 @@ for (const [kind, delays] of (["corners", "gilded"] as const).flatMap((kind) =>
           continue;
         }
 
-        // Immediately start the losing spin from identical breathing moment and verify exact pixel match including gardener.
-        await alignBreathing();
+        // Immediately start the losing spin without snapping away leaving effects, verify
+        // particles fade within 320 ms and way-back finishes, then compare pixel-for-pixel at aligned breathing.
         await startRound(page);
-        await page.clock.runFor(1312);
+        await page.clock.runFor(320);
+        const earlyLossState = await readMotion();
+        expect(
+          earlyLossState?.particles,
+          `${kind} particles gone within 320 ms of losing spin after ${delay}ms`,
+        ).toBe(0);
+        expect(
+          earlyLossState?.pictures["piece-gardener"],
+          `${kind} resting picture shown by 320 ms of losing spin after ${delay}ms`,
+        ).toBe("piece-gardener-1");
+        await page.clock.runFor(1312 - 320);
         await expect(
           raise,
           `${kind} losing spin ended after skip at ${delay}ms`,
@@ -1480,7 +1501,9 @@ for (const [kind, delays] of (["corners", "gilded"] as const).flatMap((kind) =>
           "piece-gardener-1",
         );
         expect(settledState?.particles).toBe(0);
+        expect(settledState?.clips ?? []).toEqual([]);
 
+        await alignBreathing();
         const shot = await page.screenshot({ clip: checkClip });
         const diff = await compare(page, shot, cleanLoss, zeroRect);
         expect(
