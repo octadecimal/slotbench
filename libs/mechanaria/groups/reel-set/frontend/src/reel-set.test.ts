@@ -1537,6 +1537,42 @@ describe("stopped reels keep their landed symbols until the next spin", () => {
     }
   });
 
+  it("shows the grid of the moment at a jump to each event of a round with three open reels", async () => {
+    const opened = gridOf("loss").map((reel, at) =>
+      at >= 1 && at <= 3 ? reel.map(() => "cherry") : reel,
+    );
+    const threeOpen = (answer: RoundAnswer) => {
+      const round = openingRound(answer);
+      return {
+        ...round,
+        events: round.events.map((event) =>
+          event.payload.kind === "grid-transformed"
+            ? { ...event, payload: { ...event.payload, after: opened } }
+            : event,
+        ),
+      };
+    };
+    const length = threeOpen(playRound("win").answer).events.length;
+    for (let step = 1; step <= length; step += 1) {
+      const played = playRound("win", []);
+      const { engine, answer, seen, untilIdle, reported } = played;
+      const round = threeOpen(answer);
+      const at = (kind: string) =>
+        round.events.findIndex(({ payload }) => payload.kind === kind);
+      engine.present({ ...answer, round });
+      engine.jumpTo(step);
+      if (step > at("grid-revealed")) {
+        expect(seen()).toEqual(
+          step > at("grid-transformed") ? opened : gridOf("loss"),
+        );
+      }
+      engine.walkOn();
+      await untilIdle();
+      expect(seen()).toEqual(opened);
+      expect(reported).toEqual([]);
+    }
+  });
+
   it("opens after the game's own step also when the screen is rotated while it waits", async () => {
     const played = playRound("win", pictureIds(6), tap);
     const { engine, answer, frame, read, until, clock, turn } = played;
