@@ -8,6 +8,7 @@ import { createStandInAudio } from "mechanaria-engine-core/systems/frontend/audi
 import { createStandInInput } from "mechanaria-engine-core/systems/frontend/input";
 import { createStandInStage } from "mechanaria-engine-core/systems/frontend/stage";
 import { createEngine } from "mechanaria-engine-core/walk";
+import { roundProblems } from "mechanaria-engine-core/wire";
 import { restBoxes, type Scene } from "mechanaria-engine-frontend/scene";
 import {
   createNetwork,
@@ -141,6 +142,7 @@ export function openHeadlessGame({
       setItem: (key, value) => void kept.set(key, value),
     }),
     report,
+    validateRound: roundProblems,
     post,
   });
   const graph = mustPass(

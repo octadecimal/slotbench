@@ -1,10 +1,31 @@
+import { mustPass } from "mechanaria-engine-core/contract";
 import { createStandInNetwork } from "mechanaria-engine-core/systems/frontend/network";
-import { loadPageGame, loadRecordedRounds } from "./game-files.ts";
+import {
+  checkRecordedRound,
+  type RecordedRound,
+} from "mechanaria-engine-core/wire";
+import { loadPageGame } from "./game-files.ts";
 import { scenesOf } from "./game-parts.ts";
 import { registry } from "./registry.ts";
 import { showFailure, startSystems } from "./start-systems.ts";
 import { bankOf } from "./workbench/sounds.ts";
 import { showWorkbench } from "./workbench/show-workbench.ts";
+
+/** The workbench's rehearsals are included only on its own page. */
+function loadRecordedRounds(page: Document): Record<string, RecordedRound> {
+  const json: unknown = JSON.parse(
+    page.querySelector("#recorded-rounds")?.textContent ?? "{}",
+  );
+  if (typeof json !== "object" || json === null || Array.isArray(json)) {
+    throw new Error("The recorded rounds must be listed by name.");
+  }
+  return Object.fromEntries(
+    Object.entries(json).map(([name, round]: [string, unknown]) => [
+      name,
+      mustPass(`math/rounds/${name}.json`, checkRecordedRound(round)),
+    ]),
+  );
+}
 
 const files = await loadPageGame(document).catch((error: unknown) => {
   showFailure(document, error);

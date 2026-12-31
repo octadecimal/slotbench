@@ -1,16 +1,10 @@
 import type { Problem } from "../contract/index.ts";
+import { underCap } from "./round-rules-base.ts";
 import type { Candidate, RecordedRound } from "./round.ts";
-
-/** What an award adds to the total: all of it, or what is left under the cap. */
-function underCap(total: bigint, requested: bigint, cap: string | null) {
-  if (cap === null) return requested;
-  const left = BigInt(cap) - total;
-  return requested < left ? requested : left;
-}
 
 const cellKey = ([reel, row]: readonly [number, number]) => `${reel},${row}`;
 
-/** Rules 19 to 21 and 24, which a JSON Schema cannot express. */
+/** Rules 19 to 21 and 24 (including `grid-transformed` cascades), which a JSON Schema cannot express. */
 export function roundProblems({
   evaluatorVersion,
   dimensions,
@@ -87,7 +81,7 @@ export function roundProblems({
   let transformedSinceEval = false;
   let hadBadAward = false;
 
-  const checkUnpaidAccepted = (at: string, reason: string) => {
+  const checkUnpaidAccepted = (at: string) => {
     if (
       !evaluatedSinceGrid ||
       transformedSinceEval ||
@@ -99,7 +93,17 @@ export function roundProblems({
       (c) => c.disposition === "accepted" && !paid.has(c.id),
     );
     if (unpaid) {
-      report(24, at, `The accepted win "${unpaid.id}" ${reason}`);
+      report(24, at, `The accepted win "${unpaid.id}" was never paid.`);
+    }
+  };
+
+  const checkEvalAfterFall = (at: string) => {
+    if (transformedSinceEval) {
+      report(
+        24,
+        at,
+        "A `win-rules-evaluated` event must follow `grid-transformed`.",
+      );
     }
   };
 
@@ -169,25 +173,13 @@ export function roundProblems({
     }
 
     if (payload.kind === "spin-started") {
-      checkUnpaidAccepted(`${at}/payload/kind`, "was never paid.");
-      if (transformedSinceEval) {
-        report(
-          24,
-          `${at}/payload/kind`,
-          "A `win-rules-evaluated` event must follow `grid-transformed`.",
-        );
-      }
+      checkUnpaidAccepted(`${at}/payload/kind`);
+      checkEvalAfterFall(`${at}/payload/kind`);
     }
 
     if (payload.kind === "grid-revealed") {
-      checkUnpaidAccepted(`${at}/payload/kind`, "was never paid.");
-      if (transformedSinceEval) {
-        report(
-          24,
-          `${at}/payload/kind`,
-          "A `win-rules-evaluated` event must follow `grid-transformed`.",
-        );
-      }
+      checkUnpaidAccepted(`${at}/payload/kind`);
+      checkEvalAfterFall(`${at}/payload/kind`);
       if (payload.stops.length !== expectedDimensions.reels) {
         report(
           24,
@@ -207,7 +199,7 @@ export function roundProblems({
     }
 
     if (payload.kind === "win-rules-evaluated") {
-      checkUnpaidAccepted(`${at}/payload/kind`, "was never paid.");
+      checkUnpaidAccepted(`${at}/payload/kind`);
       const seenIds = new Set<string>();
       for (const [ci, c] of payload.candidates.entries()) {
         if (seenIds.has(c.id)) {
@@ -438,14 +430,8 @@ export function roundProblems({
     }
 
     if (payload.kind === "round-completed") {
-      checkUnpaidAccepted(`${at}/payload/kind`, "was never paid.");
-      if (transformedSinceEval) {
-        report(
-          24,
-          `${at}/payload/kind`,
-          "A `win-rules-evaluated` event must follow `grid-transformed`.",
-        );
-      }
+      checkUnpaidAccepted(`${at}/payload/kind`);
+      checkEvalAfterFall(`${at}/payload/kind`);
     }
   }
 

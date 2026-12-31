@@ -364,9 +364,10 @@ function gridProblems(
       grid: { readonly columns: number; readonly rows: number },
     ) => {
       if (grid.columns === reels && grid.rows === rows) return;
-      const message = layoutName
-        ? `The scene's ${layoutName} layout has ${grid.columns} reels of ${grid.rows} (${grid.columns} by ${grid.rows}), and the math has ${reels} of ${rows} (${reels} by ${rows}).`
-        : `The scene has ${grid.columns} reels of ${grid.rows}, and the math has ${reels} of ${rows}.`;
+      const subject = layoutName
+        ? `The scene's ${layoutName} layout`
+        : "The scene";
+      const message = `${subject} has ${grid.columns} reels of ${grid.rows}, and the math has ${reels} of ${rows}.`;
       found.push({ rule: sameGrid, at: `scenes/${id}`, message });
     };
     checkLayout(undefined, scene.grid);

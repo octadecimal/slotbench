@@ -122,11 +122,15 @@ export async function openGame(
     // Human keyboard/pointer/button presses must do nothing during `?check`.
     input.setUserInputBlocked(true);
   }
+  const validateRound = files.facts.events.includes("grid-transformed")
+    ? (await import("./cascade-rules.ts")).roundProblems
+    : undefined;
   const network = createNetwork({
     clock: clock.system,
     storage: () =>
       wantsCheck || wantsProbe ? ephemeralMemory : sessionStorage,
     report,
+    ...(validateRound && { validateRound }),
     ...(useCheckEndpoints && {
       check: {
         roundName: () => requestedCheckRound,

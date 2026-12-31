@@ -11,10 +11,11 @@ import {
 import type { Engine } from "mechanaria-engine-core/walk";
 import {
   checkGameFingerprint,
-  checkRoundAnswer,
-  checkSession,
+  checkRoundAnswerWith,
+  checkSessionWith,
   checkWireError,
   type RoundAnswer,
+  type RoundValidator,
   type Session,
   type WireError,
 } from "mechanaria-engine-core/wire";
@@ -47,6 +48,8 @@ export interface NetworkOptions {
     readonly roundName?: () => string | undefined;
     readonly unsupported?: (failure: Error) => void;
   };
+  /** Loaded lazily for games whose facts declare `grid-transformed`. */
+  readonly validateRound?: RoundValidator;
   /** For tests. */
   readonly post?: Post;
   readonly get?: (path: string, signal: AbortSignal) => Promise<Response>;
@@ -96,9 +99,9 @@ const differentGame = () =>
 
 /** Checks the answer to one spin. One for another spin is of no use. */
 const checkAnswerTo =
-  (asked: Asked) =>
+  (asked: Asked, validateRound?: RoundValidator) =>
   (json: unknown): Checked<RoundAnswer> => {
-    const checked = checkRoundAnswer(json);
+    const checked = checkRoundAnswerWith(json, validateRound);
     if (!checked.ok) return checked;
     const problems = (["requestId", "bet"] as const)
       .filter((at) => checked.value[at] !== asked[at])
@@ -119,9 +122,11 @@ export function createNetwork({
   report,
   game,
   check,
+  validateRound,
   post,
   get,
 }: NetworkOptions): PageNetwork {
+  const checkSession = (json: unknown) => checkSessionWith(json, validateRound);
   const sessionPath = check ? "/api/check/session" : "/api/session";
   const spinPath = check ? "/api/check/spin" : "/api/spin";
   const memory = createMemory(storage, report, game?.mathIdentity);
@@ -407,7 +412,7 @@ export function createNetwork({
     const answer = await ask(
       spinPath,
       { sessionId, ...asked },
-      checkAnswerTo(asked),
+      checkAnswerTo(asked, validateRound),
       // Another round is open, such as one from a copy of this tab. It will close.
       (one) =>
         one === "round-open" ||

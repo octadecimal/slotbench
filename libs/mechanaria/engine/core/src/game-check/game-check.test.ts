@@ -456,7 +456,7 @@ describe("symbol pictures in rule 54", () => {
       },
     });
     expect(errors.map(({ rule, message }) => [rule, message])).toEqual([
-      [53, expect.stringMatching(/portrait.*5 by 2.*5 by 3/i)],
+      [53, expect.stringMatching(/portrait.*5 reels of 2.*5 of 3/i)],
     ]);
   });
 });

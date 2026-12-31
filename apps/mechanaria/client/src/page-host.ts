@@ -440,11 +440,15 @@ export async function openPageGame(
       return () => void checkUnsupportedListeners.delete(listener);
     };
 
+    const validateRound = files.facts.events.includes("grid-transformed")
+      ? (await import("./cascade-rules.ts")).roundProblems
+      : undefined;
     const network = createNetwork({
       clock: clock.system,
       storage: () =>
         wantsCheck || wantsProbe ? ephemeralMemory : guardedTabStorage,
       report,
+      ...(validateRound && { validateRound }),
       ...(standaloneResponder && {
         get: standaloneResponder.get,
         post: standaloneResponder.post,
