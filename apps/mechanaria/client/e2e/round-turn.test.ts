@@ -4,7 +4,7 @@ import type {} from "./pages/round-turn.ts";
 import { compare } from "./pictures.ts";
 import { createServer } from "./server.ts";
 import { listenToSpeakers, soundsInOrder } from "./speakers.ts";
-import { holdTime } from "./time.ts";
+import { drawLess, holdTime } from "./time.ts";
 
 const wide = { width: 400, height: 225 };
 const tall = { width: 400, height: 450 };
@@ -119,6 +119,7 @@ test("turning at each part of a recorded win leaves the round, model, journal an
       await page.clock.runFor(160);
       await turn(wide); // The count is in progress.
       expect(await numberOf("count-up-tick")).toBe(1);
+      await drawLess(page);
       await page.clock.runFor(20_000);
       await expect.poll(() => read(page, "lifecycle")).toBe("idle");
 

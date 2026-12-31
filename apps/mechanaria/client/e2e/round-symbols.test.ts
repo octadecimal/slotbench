@@ -5,7 +5,7 @@ import { expect, type Page } from "@playwright/test";
 import pocketTable from "mechanaria-pocket-lines/scene/scene.json" with { type: "json" };
 import { compare } from "./pictures.ts";
 import { test } from "./server.ts";
-import { holdTime } from "./time.ts";
+import { drawLess, holdTime } from "./time.ts";
 
 async function open(page: Page) {
   await page.goto("/");
@@ -321,6 +321,7 @@ test("Pocket Lines plays a loss and a win in both layouts and responds to all th
   );
 
   // Upright loss.
+  await drawLess(page);
   await page.locator("canvas").click({ position: at(540, 1630) });
   await page.waitForFunction(
     () => window.game.model.read("lifecycle") === "presenting",

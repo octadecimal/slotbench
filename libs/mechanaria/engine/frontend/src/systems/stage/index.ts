@@ -24,6 +24,7 @@ import {
   type Filter,
 } from "pixi.js";
 import { fitScene, type Scene } from "../../scene/index.ts";
+export { buildSymbolBlur, type SymbolBlur } from "./textures.ts";
 import { buildScene } from "./build-scene.ts";
 import { BoxLayer } from "./draw-boxes.ts";
 import type { CanvasCorners, DrawnPartGpuHooks } from "./drawn-part.ts";
@@ -179,6 +180,7 @@ async function openStage(
     emptyImages,
     reelMasks,
     prepareSymbolGlows,
+    prepareSymbolBlurs,
     close,
     decodeExtra,
   } = await loadTextures(Object.values(scenes), assets);
@@ -536,6 +538,7 @@ async function openStage(
             gpuHooks,
             emptyImages,
             prepareSymbolGlows,
+            prepareSymbolBlurs,
           ),
         },
       ] as const;

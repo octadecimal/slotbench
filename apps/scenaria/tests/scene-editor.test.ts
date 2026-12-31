@@ -527,3 +527,45 @@ void test('409 saved scenes behind queued edits or an open conflict are not trea
   await t.waitFor(() => assert.ok(controller.ready));
   assert.equal(reads, 4);
 });
+
+void test('editor-only history steps invalidate stale controller redo commands on branch', async t => {
+  let saved = scene(true);
+  const api = revisions(path => {
+    if (!path) return promiseOf(() => Response.json({ scene: saved }));
+    return promiseOf(() => Response.json({ scene: saved }));
+  });
+  const controller = new SceneController(saved, {
+    ownerId: 'owner', current: () => 'owner',
+    subscribe: () => () => {},
+    api: {
+      ...api,
+      async save(request) {
+        if (request.path !== '/commands') return api.save(request);
+        saved = applyEdit(saved, request.body.command, { actor: 'artist', revisionId: 'rev-' + request.body.command.commandId }).scene;
+        return saved;
+      },
+    },
+  }, () => true);
+  t.after(controller.connect());
+  await t.waitFor(() => assert.ok(controller.ready));
+
+  let kept = false;
+  assert.equal(controller.edit(move), true);
+  await t.waitFor(() => assert.ok(controller.ready));
+  controller.step('undo');
+  await t.waitFor(() => assert.ok(controller.ready));
+  assert.equal(controller.canRedo, true);
+
+  // Recording an editor-only step (Keep here) clears controller redo so the discarded move cannot be redone.
+  controller.recordEditorStep(() => { kept = true; }, () => { kept = false; });
+  assert.equal(kept, true);
+  assert.equal(controller.canRedo, false);
+  assert.equal(controller.canUndo, true);
+
+  controller.step('undo');
+  assert.equal(kept, false);
+  assert.equal(controller.canRedo, true);
+  controller.step('redo');
+  assert.equal(kept, true);
+  assert.notEqual(controller.scene.layouts.landscape.placements.left!.position.x, 78);
+});

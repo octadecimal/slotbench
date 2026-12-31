@@ -2262,6 +2262,119 @@ describe("celebration check across all games", async () => {
     ).toHaveLength(1);
     expect(capRes.clipsAtEnd.filter((c) => c === "way-back")).toHaveLength(1);
 
+    // Tension, pull back, blur, and spring belong only to the first grid; tension darkening never runs into a fall.
+    const featureRound = folder.rounds.get("feature")!;
+    expect(featureRound).toBeDefined();
+    {
+      const scenes = scenesOf({ scene: folder.scene });
+      const { network, engine, input, audio, stage, clock, failures, read } =
+        openHeadlessGame({
+          game: folder.game,
+          scenes,
+          libraries: registry,
+          reelsCellsByScene: new Map([["pocket-table", "reel-cells"]]),
+          post: (path, msg) => {
+            if (path === "/api/session") {
+              return Promise.resolve({
+                sessionId: "b".repeat(32),
+                balance: "100000",
+                currency: "EUR",
+                language: "en",
+                rules: {
+                  betLevels: ["100", "200", "500", "1000"],
+                  minimumSpinMs: 0,
+                  autoplay: false,
+                  turbo: false,
+                },
+              });
+            }
+            if (path === "/api/spin") {
+              const req = msg as { requestId: string; bet: string };
+              return Promise.resolve({
+                outcome: "settled",
+                requestId: req.requestId,
+                bet: req.bet,
+                balance: String(
+                  100_000n -
+                    BigInt(req.bet) +
+                    (BigInt(featureRound.total) * BigInt(req.bet)) /
+                      BigInt(featureRound.wager),
+                ),
+                round: featureRound,
+              });
+            }
+            return Promise.reject(new Error(`Unexpected ${path}`));
+          },
+        });
+      const stepUntil = async (max: number, stop: () => boolean) => {
+        for (let i = 0; i < max; i++) {
+          await settleMicrotasks(24);
+          if (stop()) return;
+          clock.advance(16);
+        }
+      };
+      network.start(engine);
+      await stepUntil(100, () => read("lifecycle") === "idle");
+
+      const firstEvalIdx = featureRound.events.findIndex(
+        (e) => e.payload.kind === "win-rules-evaluated",
+      );
+      const firstFallIdx = featureRound.events.findIndex(
+        (e) => e.payload.kind === "grid-transformed",
+      );
+      expect(firstFallIdx).toBeGreaterThan(firstEvalIdx);
+
+      input.press({ scene: "pocket-table", element: "spin-button" });
+      await stepUntil(200, () => read("lifecycle") === "presenting");
+
+      let minShadeBeforeEval = 1;
+      let minShadeFromFalls = 1;
+      let maxBlurFromFalls = 0;
+      let maxOffsetFromFalls = 0;
+      const reelSoundsFromFalls: string[] = [];
+      let lastSound = audio.started().length;
+
+      for (let i = 0; i < 1500; i++) {
+        await settleMicrotasks(24);
+        const cur = read("round.cursor") as number;
+        const snap = stage.snapshot().scenes["pocket-table"];
+        const bgShade = snap?.elements["game-background"]?.shade ?? 1;
+        const fresh = audio.started().slice(lastSound);
+        lastSound = audio.started().length;
+        if (cur < firstEvalIdx) {
+          if (bgShade < minShadeBeforeEval) minShadeBeforeEval = bgShade;
+        }
+        if (cur >= firstFallIdx) {
+          if (bgShade < minShadeFromFalls) minShadeFromFalls = bgShade;
+          for (const reel of snap?.elements["reel-cells"]?.reels ?? []) {
+            if ((reel.blur ?? 0) > maxBlurFromFalls) {
+              maxBlurFromFalls = reel.blur ?? 0;
+            }
+            if (Math.abs(reel.pose.y) > maxOffsetFromFalls) {
+              maxOffsetFromFalls = Math.abs(reel.pose.y);
+            }
+          }
+          for (const s of fresh) {
+            if (s === "reel-spin" || s === "reel-stop") {
+              reelSoundsFromFalls.push(s);
+            }
+          }
+        }
+        if (read("lifecycle") === "idle") break;
+        clock.advance(16);
+      }
+
+      expect(failures).toEqual([]);
+      expect(read("lifecycle")).toBe("idle");
+      expect(minShadeBeforeEval).toBeLessThan(0.7);
+      expect(minShadeFromFalls).toBe(1);
+      expect(maxBlurFromFalls).toBe(0);
+      expect(maxOffsetFromFalls).toBe(0);
+      expect(reelSoundsFromFalls).toEqual([]);
+      engine.stop();
+      network.stop();
+    }
+
     // checkCelebration catches figure jump, logo, or particles firing before the total exceeds the bet.
     const twoWinsOnly = {
       ...folder,

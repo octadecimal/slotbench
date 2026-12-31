@@ -884,3 +884,104 @@ test("reels spin with one drawing per frame and none when idle", async ({
   expect(result.idleDelta).toBe(0);
   expect(result.perFrame).toEqual([1, 1, 1, 1, 1, 1, 1, 1]);
 });
+
+test("motion blur keeps evenly colored symbol brightness across blur 0..1 on light and dark boards and smears smoothly", async ({
+  page,
+}) => {
+  const MAX_COLOR_DRIFT = 4;
+  const MAX_SMEAR_LINE_STEP = 14;
+  for (const [boardName, bgHex] of [
+    ["light", "#f4f4f4"],
+    ["dark", "#102030"],
+  ] as const) {
+    for (const [symName, symHex] of [
+      ["white", "#f2efe9"],
+      ["yellow", "#eab308"],
+      ["dark", "#243447"],
+    ] as const) {
+      await page.setViewportSize({ width: 1440, height: 810 });
+      await page.evaluate(
+        async ([bg, sym]) => {
+          window.stage.stop();
+          document.querySelector("canvas")?.remove();
+          const c = document.createElement("canvas");
+          c.width = 1440;
+          c.height = 810;
+          c.style.position = "fixed";
+          c.style.left = "0";
+          c.style.top = "0";
+          c.style.width = "1440px";
+          c.style.height = "810px";
+          c.style.background = "#000000";
+          c.style.zIndex = "9999";
+          c.id = "blur-proof-canvas";
+          document.body.appendChild(c);
+          const api = await window.openBlurProofStage!(c, bg, sym);
+          Reflect.set(window, "__blurApi", api);
+        },
+        [bgHex, symHex] as const,
+      );
+
+      if (boardName === "light" && symName === "white") {
+        const smear = await page.evaluate(async () => {
+          const api = Reflect.get(window, "__blurApi") as {
+            measureSmearStep: () => Promise<{
+              maxAlphaStep: number;
+              centerAlpha: number;
+              centerRgb: readonly [number, number, number];
+              fullTileTopAlpha: number;
+              fullTileBottomAlpha: number;
+            }>;
+          };
+          return await api.measureSmearStep();
+        });
+        expect(
+          smear.maxAlphaStep,
+          "smeared square must have no hard line-to-line step",
+        ).toBeLessThanOrEqual(MAX_SMEAR_LINE_STEP);
+        expect(
+          smear.centerAlpha,
+          "middle of smeared symbol must stay full opacity",
+        ).toBeGreaterThanOrEqual(253);
+        expect(
+          smear.fullTileTopAlpha,
+          "full-cell tile keeps full cover at top edge",
+        ).toBe(255);
+        expect(
+          smear.fullTileBottomAlpha,
+          "full-cell tile keeps full cover at bottom edge",
+        ).toBe(255);
+      }
+
+      const samplePoint = await page.evaluate(() => {
+        const api = Reflect.get(window, "__blurApi") as {
+          samplePoint: [number, number];
+        };
+        return api.samplePoint;
+      });
+      const [base] = await colorsAt(page, [samplePoint]);
+      for (let step = 0; step <= 20; step += 1) {
+        const blur = Number((step * 0.05).toFixed(2));
+        await page.evaluate((b) => {
+          const api = Reflect.get(window, "__blurApi") as {
+            rollBlur: (v: number) => void;
+          };
+          api.rollBlur(b);
+        }, blur);
+        const [mid] = await colorsAt(page, [samplePoint]);
+        for (let ch = 0; ch < 3; ch += 1) {
+          expect(
+            Math.abs(mid![ch]! - base![ch]!),
+            `${boardName} board / ${symName} symbol at blur=${blur} channel ${ch}`,
+          ).toBeLessThanOrEqual(MAX_COLOR_DRIFT);
+        }
+      }
+
+      await page.evaluate(() => {
+        const api = Reflect.get(window, "__blurApi") as { stop: () => void };
+        api.stop();
+        document.getElementById("blur-proof-canvas")?.remove();
+      });
+    }
+  }
+});

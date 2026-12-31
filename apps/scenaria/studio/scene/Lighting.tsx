@@ -2,6 +2,7 @@ import { drawScene, isLamp, isSun, propContact, transformPoint } from '@slotbenc
 import { SelectField } from '@slotbench/ui/field';
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
 import type { BuiltScene, Element, Layout, Placement, SceneNight } from '../../../../libs/scenaria/contracts/index.ts';
+import type { LayoutViewName } from '../../../../libs/scenaria/scene/index.ts';
 import { flameOnProp, lightKindOf, readSceneLight, tieSceneLight, type SetLightShadows } from '../../../../libs/scenaria/scene/lights.ts';
 import { Button, capturePointer, FieldError } from '../../../../libs/scenaria/ui/index.tsx';
 import type { Artwork } from './Canvas.tsx';
@@ -16,6 +17,7 @@ export type LightingDraft =
 
 type Controls = {
   scene: BuiltScene; element?: Element | undefined; disabled: boolean; artwork: Artwork;
+  layoutName?: LayoutViewName | undefined; hasSavedPortrait?: boolean | undefined;
   edit: (change: Change) => true | undefined; select: (id: string) => void;
   preview: (draft?: LightingDraft) => void;
 };
@@ -313,14 +315,21 @@ export function AddSceneLight({ scene, element, disabled, select, edit }: Contro
   </fieldset>;
 }
 
-export function SceneLightingFields({ scene, element, disabled, artwork, edit, preview, draft }: Controls & { draft?: LightingDraft | undefined }) {
+export function SceneLightingFields({ scene, element, disabled, artwork, edit, preview, draft, layoutName = 'landscape', hasSavedPortrait = true }: Controls & { draft?: LightingDraft | undefined }) {
   const [tieError, setTieError] = useState('');
   useEffect(() => { setTieError(''); }, [scene.revisionId, element?.id]);
-  const landscapeNodes = useMemo(() => drawScene(scene, 0, { lighting: false, layout: 'landscape' }).nodes, [scene]);
+  const layoutDisabled = disabled || (layoutName === 'portrait' && !hasSavedPortrait);
+  const activeLayout = layoutName === 'portrait' ? (scene.layouts.portrait ?? scene.layouts.landscape) : scene.layouts.landscape;
+  const activeNodes = useMemo(
+    () => drawScene(scene, 0, { lighting: false, layout: layoutDisabled ? 'landscape' : layoutName }).nodes,
+    [scene, layoutName, layoutDisabled],
+  );
   const lampSavedForMemo = element && isLamp(element) ? readSceneLight(scene, element.id) : undefined;
   const nearId = useMemo(
-    () => (element && isLamp(element) && !lampSavedForMemo?.parent ? flameOnProp(scene, element.id, artwork(scene)) : undefined),
-    [scene, element, lampSavedForMemo?.parent, artwork],
+    () => (element && isLamp(element) && !lampSavedForMemo?.parent
+      ? flameOnProp(scene, element.id, artwork(scene), layoutDisabled ? 'landscape' : layoutName)
+      : undefined),
+    [scene, element, lampSavedForMemo?.parent, artwork, layoutName, layoutDisabled],
   );
   const tie = (lampId: string, nextParentId: string | undefined) => {
     const result = tieSceneLight(scene, lampId, nextParentId);
@@ -332,15 +341,15 @@ export function SceneLightingFields({ scene, element, disabled, artwork, edit, p
     edit({ target: lampId, edit: result.edit });
   };
   const lightKind = lightKindOf(element);
-  const ground = scene.layouts.landscape.ground ?? { top: scene.layouts.landscape.size.height / 3, depth: 0.3 };
+  const ground = activeLayout.ground ?? { top: activeLayout.size.height / 3, depth: 0.3 };
   const background = scene.hierarchy.elements.find(node => node.kind === 'background')!;
   const setGround = (value: typeof ground) => edit({
-    target: background.id, edit: { type: 'SetSceneGround', layout: 'landscape', ground: value },
+    target: background.id, edit: { type: 'SetSceneGround', layout: layoutName, ground: value },
   });
   if (!element || element.kind === 'background') {
     if (!scene.hierarchy.elements.some(node => node.kind === 'light')) return null;
-    return <fieldset className="scene-fields" disabled={disabled}>
-      <NumberField label="Ground" value={ground.top} min={0} max={scene.layouts.landscape.size.height}
+    return <fieldset className="scene-fields" disabled={layoutDisabled}>
+      <NumberField label="Ground" value={ground.top} min={0} max={activeLayout.size.height}
         commit={top => setGround({ ...ground, top })} />
       <NumberField label="Ground flatness" value={ground.depth} min={0.1} max={1}
         commit={depth => setGround({ ...ground, depth })} />
@@ -355,7 +364,8 @@ export function SceneLightingFields({ scene, element, disabled, artwork, edit, p
     const parentNode = saved.parent ? scene.hierarchy.elements.find(node => node.id === saved.parent) : undefined;
     const nearProp = nearId ? props.find(node => node.id === nearId) : undefined;
     const otherLit = props.some(node => node.id !== saved.parent && Boolean(node.lit));
-    return <fieldset className="scene-fields" disabled={disabled}>
+    const layoutOpacity = layoutName === 'portrait' ? (saved.portrait?.opacity ?? saved.landscape.opacity) : saved.landscape.opacity;
+    return <fieldset className="scene-fields" disabled={layoutDisabled}>
       {isLamp(element) && <>
         <label>Moves with
           <SelectField value={saved.parent ?? ''} onChange={event => tie(id, event.target.value || undefined)}>
@@ -375,12 +385,14 @@ export function SceneLightingFields({ scene, element, disabled, artwork, edit, p
         {otherLit && <p className="la-note">A piece that carries the lamp takes its shadow from the picture.</p>}
         {tieError && <FieldError id="lighting-tie-error">{tieError}</FieldError>}
       </>}
-      <NumberField label="Strength" value={saved.landscape.opacity} min={0} max={1}
-        commit={opacity => writeLight({ ...saved, landscape: { ...saved.landscape, opacity } })} />
+      <NumberField label="Strength" value={layoutOpacity} min={0} max={1}
+        commit={opacity => writeLight(layoutName === 'portrait'
+          ? { ...saved, portrait: { ...(saved.portrait ?? saved.landscape), opacity } }
+          : { ...saved, landscape: { ...saved.landscape, opacity } })} />
       {isLamp(element) && (() => {
-        const lampWorld = landscapeNodes.get(id)!.world;
+        const lampWorld = activeNodes.get(id)!.world;
         const lampScale = (Math.hypot(lampWorld.a, lampWorld.b) + Math.hypot(lampWorld.c, lampWorld.d)) / 2 || 1;
-        const minSceneHeight = scene.layouts.landscape.size.height * 0.03;
+        const minSceneHeight = activeLayout.size.height * 0.03;
         const minLampHeight = minSceneHeight / lampScale;
         const effectiveFlameY = draft && 'flameY' in draft && draft.flameY !== undefined ? draft.flameY : lampWorld.ty;
         const effectiveScale = draft && 'lampScale' in draft && draft.lampScale !== undefined ? draft.lampScale : lampScale;
@@ -400,7 +412,7 @@ export function SceneLightingFields({ scene, element, disabled, artwork, edit, p
                 : 'The ring is above the ground, so the ground stays dark.'}
             </p>
             {!reachGround && <Button size="small" onClick={() => {
-              const targetFloorY = groundRingFloorY(scene.layouts.landscape, landscapeNodes, saved.parent, effectiveFlameY);
+              const targetFloorY = groundRingFloorY(activeLayout, activeNodes, saved.parent, effectiveFlameY);
               writeLight({ ...saved, element: { ...element, height: (targetFloorY - effectiveFlameY) / effectiveScale } });
             }}>Put it on the ground</Button>}
           </div>
@@ -412,7 +424,7 @@ export function SceneLightingFields({ scene, element, disabled, artwork, edit, p
           commit={rise => writeLight({ ...saved, element: { ...element, sun: { ...element.sun, rise } } })} />
         <label>Direction
           <LightingSlider label="Direction" value={draft && 'direction' in draft ? draft.direction : element.sun.direction}
-            max={359} disabled={disabled} revision={scene.revisionId} className="scene-sun-dial" circular
+            max={359} disabled={layoutDisabled} revision={`${scene.revisionId}:${layoutName}`} className="scene-sun-dial" circular
             preview={direction => preview(direction === undefined ? undefined : { ...element.sun, direction })}
             commit={direction => {
               if (direction !== element.sun.direction) writeLight({ ...saved, element: { ...element, sun: { ...element.sun, direction } } });

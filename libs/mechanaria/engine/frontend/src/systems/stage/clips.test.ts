@@ -3840,8 +3840,8 @@ describe("symbol clips on real Pixi stage", () => {
         }),
       );
       expect(built.liftedLayer).toBeUndefined();
-      // Exactly 2 nodes (symbolSprite + shadowSprite) per attached cell, 0 extra wrapper containers!
-      expect(countNodes(built.container) - beforeAttach).toBe(15 * 2);
+      // Exactly 3 nodes (symbolSprite + blurSprite + shadowSprite) per attached cell, 0 extra wrapper containers!
+      expect(countNodes(built.container) - beforeAttach).toBe(15 * 3);
       const res = await nodes[0]![0]!.playClip("win");
       expect(res).toMatchObject({ clip: "win", reason: "missing" });
     } finally {

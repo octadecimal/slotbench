@@ -33,14 +33,14 @@ export function WorkbenchIcon({ name, small }: {
   </svg>;
 }
 
-export function WorkbenchSection({ label, count, children, open, onToggle }: {
-  label: string; count?: number; children: ReactNode; open: boolean; onToggle: () => void;
+export function WorkbenchSection({ label, count, meta, children, open, onToggle }: {
+  label: string; count?: number; meta?: string | undefined; children: ReactNode; open: boolean; onToggle: () => void;
 }) {
   const id = useId();
   return <>
     <Button tone="quiet" className={'workbench-section' + (count === undefined ? ' placement' : '')}
       aria-expanded={open} aria-controls={id} onClick={onToggle}>
-      <WorkbenchIcon name={open ? 'down' : 'right'} small />{label}{count !== undefined && <span>{count}</span>}
+      <WorkbenchIcon name={open ? 'down' : 'right'} small />{label}{(count ?? meta) !== undefined && <span>{count ?? meta}</span>}
     </Button>
     <div id={id} hidden={!open}>{children}</div>
   </>;

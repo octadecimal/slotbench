@@ -5,7 +5,7 @@ import { prepareSceneDrawing, drawScene, isLamp } from '@slotbench/scene';
 import { BuiltScene } from '../../../libs/scenaria/contracts/index.ts';
 import { checkLightRestore, independent, restorable, restoreScene, sameJson, type Change } from '../../../libs/scenaria/revisions/changes.ts';
 import { applyEdit, EditCommand, LockError, type Edit } from '../../../libs/scenaria/scene/index.ts';
-import { readSceneLight, tieSceneLight } from '../../../libs/scenaria/scene/lights.ts';
+import { flameOnProp, readSceneLight, tieSceneLight } from '../../../libs/scenaria/scene/lights.ts';
 import { SceneController } from '../studio/scene/controller.ts';
 import { changedScene } from '../studio/scene/revisions.ts';
 import { syntheticScene, withDaylight } from '../tools/scene-light/synthetic.ts';
@@ -842,4 +842,38 @@ void test('SetSceneNight edits, undoes, redoes, respects background artwork lock
   assert.throws(() => checkLightRestore(before, darkened.scene, sameJson), /night/i);
   const restored = restoreScene(before, darkened.scene, sameJson, 'restore-night', () => 'rev-restored', true, true);
   assert.deepEqual(restored.scene.night, night);
+});
+
+void test('flameOnProp evaluates the requested layout rather than defaulting to landscape', () => {
+  const base = fixture();
+  const host = base.hierarchy.elements.find(e => e.id === 'host');
+  assert.ok(host?.kind === 'prop');
+  const hostArt = base.hierarchy.elements.find(e => e.id === host.children[0]);
+  assert.ok(hostArt?.kind === 'artwork');
+  base.hierarchy.elements.push(
+    { ...hostArt, id: 'lantern-art', name: 'Lantern art' },
+    { ...host, id: 'lantern-prop', name: 'Lantern prop', children: ['lantern-art'] },
+  );
+  base.hierarchy.roots.push('lantern-prop');
+  base.layouts.landscape.placements['lantern-art'] = structuredClone(base.layouts.landscape.placements[hostArt.id]!);
+  base.layouts.portrait!.placements['lantern-art'] = structuredClone(base.layouts.portrait!.placements[hostArt.id]!);
+  base.layouts.landscape.placements['lantern-prop'] = { position: { x: 40, y: 40 }, scaleX: 1, scaleY: 1, rotation: 0, visible: true, opacity: 1 };
+  base.layouts.landscape.placements['host'] = { position: { x: 260, y: 140 }, scaleX: 1, scaleY: 1, rotation: 0, visible: true, opacity: 1 };
+  base.layouts.portrait!.placements['lantern-prop'] = { position: { x: 900, y: 1800 }, scaleX: 1, scaleY: 1, rotation: 0, visible: true, opacity: 1 };
+  base.layouts.portrait!.placements['host'] = { position: { x: 120, y: 120 }, scaleX: 1, scaleY: 1, rotation: 0, visible: true, opacity: 1 };
+  const withPortrait = apply(base, 'lamp', {
+    type: 'SetSceneLight',
+    lightKind: 'lamp',
+    light: {
+      element: { kind: 'light', id: 'lamp', name: 'Lamp', tint: '#ffb254', reach: 100, height: 10 },
+      landscape: { position: { x: 40, y: 40 }, scaleX: 1, scaleY: 1, rotation: 0, visible: true, opacity: 0.3 },
+      portrait: { position: { x: 120, y: 120 }, scaleX: 1, scaleY: 1, rotation: 0, visible: true, opacity: 0.3 },
+    },
+  }).scene;
+  const images = new Map<string, Uint8Array>();
+  for (const sp of drawScene(withPortrait, 0, { lighting: false }).sprites) {
+    if (sp.imageId) images.set(sp.imageId, new Uint8Array(sp.size.width * sp.size.height * 4).fill(255));
+  }
+  assert.equal(flameOnProp(withPortrait, 'lamp', images, 'landscape'), 'lantern-prop');
+  assert.equal(flameOnProp(withPortrait, 'lamp', images, 'portrait'), 'host');
 });

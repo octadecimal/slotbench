@@ -29,9 +29,21 @@
       }
     },
     "events": {
+      "reelLanded": {
+        "child": "reels",
+        "event": "reelLanded"
+      },
       "reelStopped": {
         "child": "reels",
         "event": "reelStopped"
+      },
+      "tensionStarted": {
+        "child": "reels",
+        "event": "tensionStarted"
+      },
+      "tensionEnded": {
+        "child": "reels",
+        "event": "tensionEnded"
       },
       "clipStarted": {
         "child": "symbols",
@@ -54,6 +66,54 @@
       "stagger": {
         "child": "reels",
         "setting": "stagger"
+      },
+      "bounce": {
+        "child": "reels",
+        "setting": "bounce"
+      },
+      "pullDistance": {
+        "child": "reels",
+        "setting": "pullDistance"
+      },
+      "pullMs": {
+        "child": "reels",
+        "setting": "pullMs"
+      },
+      "startStagger": {
+        "child": "reels",
+        "setting": "startStagger"
+      },
+      "minSpinMs": {
+        "child": "reels",
+        "setting": "minSpinMs"
+      },
+      "springMs": {
+        "child": "reels",
+        "setting": "springMs"
+      },
+      "blurSpeed": {
+        "child": "reels",
+        "setting": "blurSpeed"
+      },
+      "tensionSymbol": {
+        "child": "reels",
+        "setting": "tensionSymbol"
+      },
+      "tensionCount": {
+        "child": "reels",
+        "setting": "tensionCount"
+      },
+      "tensionFirstMs": {
+        "child": "reels",
+        "setting": "tensionFirstMs"
+      },
+      "tensionNextMs": {
+        "child": "reels",
+        "setting": "tensionNextMs"
+      },
+      "tensionDarken": {
+        "child": "reels",
+        "setting": "tensionDarken"
       }
     }
   },

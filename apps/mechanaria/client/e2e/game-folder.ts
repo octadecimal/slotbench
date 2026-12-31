@@ -1,4 +1,4 @@
-import { cp, mkdir } from "node:fs/promises";
+import { cp, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 
@@ -16,6 +16,35 @@ export async function copyGame(temp: string, source = "pocket-lines") {
     ),
   );
   return folder;
+}
+
+/**
+ * Gives a test's own copy of a game short reel stops so tests that check win
+ * presentation, chrome, or recovery do not wait for a full weighted spin.
+ */
+export async function shortStops(folder: string) {
+  const path = join(folder, "game.json");
+  const doc = JSON.parse(await readFile(path, "utf8")) as {
+    frontend?: {
+      children?: {
+        reelSet?: { settings?: Record<string, unknown> };
+      };
+    };
+  };
+  const reelSet = doc.frontend?.children?.reelSet;
+  if (!reelSet) return;
+  reelSet.settings = {
+    ...reelSet.settings,
+    stagger: 80,
+    pullDistance: 0,
+    pullMs: 0,
+    startStagger: 0,
+    minSpinMs: 0,
+    springMs: 0,
+    blurSpeed: 0,
+    tensionCount: 0,
+  };
+  await writeFile(path, JSON.stringify(doc, null, 2));
 }
 
 /** The page has its session. */
