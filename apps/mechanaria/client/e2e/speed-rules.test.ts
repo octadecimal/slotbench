@@ -818,6 +818,7 @@ async function captureAtRate(
   const page = await ctx.newPage();
   try {
     await page.clock.install({ time: 1_700_000_000_000 });
+    await page.clock.pauseAt(1_700_000_000_000);
     await page.addInitScript((rate: number) => {
       const step = 1000 / rate;
       let origin = -1;

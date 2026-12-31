@@ -214,19 +214,32 @@ export async function compareRestPicture(
     .removeAlpha()
     .raw()
     .toBuffer({ resolveWithObject: true });
+  const { readFile } = await import("node:fs/promises");
+  const loadPicture = async (file: string) => {
+    const primary = join(folder, "assets", "images", "pictures", file + ".png");
+    try {
+      return await sharp(await readFile(primary))
+        .ensureAlpha()
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+    } catch {
+      const figurePath = join(
+        folder,
+        "assets",
+        "images",
+        "figures",
+        `piece-${file}-1.png`,
+      );
+      return await sharp(await readFile(figurePath))
+        .ensureAlpha()
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+    }
+  };
   const images = new Map(
     await Promise.all(
       [...new Set(checks.map(({ file }) => file))].map(
-        async (file) =>
-          [
-            file,
-            await sharp(
-              join(folder, "assets", "images", "pictures", file + ".png"),
-            )
-              .ensureAlpha()
-              .raw()
-              .toBuffer({ resolveWithObject: true }),
-          ] as const,
+        async (file) => [file, await loadPicture(file)] as const,
       ),
     ),
   );

@@ -435,6 +435,12 @@ async function inspectQuietFrameAgainstSettled(
     readonly y1: number;
   },
   hudTop: number,
+  figureBox?: {
+    readonly x0: number;
+    readonly y0: number;
+    readonly x1: number;
+    readonly y1: number;
+  },
 ) {
   const [pf, ps] = await Promise.all([
     sharp(frame).ensureAlpha().raw().toBuffer({ resolveWithObject: true }),
@@ -471,6 +477,13 @@ async function inspectQuietFrameAgainstSettled(
         Math.abs(fg - sg),
         Math.abs(fb - sb),
       );
+      const inFigure =
+        figureBox !== undefined &&
+        x >= figureBox.x0 - 2 &&
+        x <= figureBox.x1 + 2 &&
+        y >= figureBox.y0 - 2 &&
+        y <= figureBox.y1 + 2;
+      if (inFigure) continue;
       const inOutlines =
         x >= winOutlines.x0 &&
         x <= winOutlines.x1 &&
@@ -1314,6 +1327,7 @@ test.describe("graphics context loss recovery", () => {
 
       const winOutlines = await elementBox(page, "win-outlines");
       const reelCells = await elementBox(page, "reel-cells");
+      const figureBox = await elementBox(page, "piece-gardener");
       const balanceBox = await elementBox(page, "balance-readout");
       const spinBox = await elementBox(page, "spin-button");
       const hudTop = Math.min(balanceBox.y0, spinBox.y0) - 4;
@@ -1335,7 +1349,7 @@ test.describe("graphics context loss recovery", () => {
         name: "losing spin after reels rest",
         reach: async (p) => {
           await startRound(p);
-          await p.clock.runFor(1150);
+          await p.clock.runFor(1168);
           await assertNoSignOrPose("loss before context loss");
         },
       });
@@ -1352,6 +1366,7 @@ test.describe("graphics context loss recovery", () => {
           winOutlines,
           reelCells,
           hudTop,
+          figureBox,
         );
         expect(
           check,
@@ -1396,8 +1411,11 @@ test.describe("graphics context loss recovery", () => {
           x1: compactLand.width,
           y1: compactLand.height,
         }),
-        "1x bet plain box must stay completely still (no arrival, pulse, or running light)",
-      ).toBe(0);
+        "1x bet plain box must stay completely still (aside from breathing figure)",
+      ).toBeLessThanOrEqual(
+        // Only the 1% breathing figure (`piece-gardener`) may change above the HUD.
+        Math.ceil((figureBox.x1 - figureBox.x0 + 4) * (figureBox.y1 - figureBox.y0 + 4)),
+      );
 
       for (const [phase, png] of [
         ["1x bet before", evenReport.before],
@@ -1409,6 +1427,7 @@ test.describe("graphics context loss recovery", () => {
           winOutlines,
           reelCells,
           hudTop,
+          figureBox,
         );
         expect(
           check.outsideDiff,

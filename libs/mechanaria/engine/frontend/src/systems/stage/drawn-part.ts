@@ -260,6 +260,7 @@ export class DrawnPart implements StagePart {
     this.#apply();
   }
   #apply() {
+    if (this.container.destroyed) return;
     const { x, y, opacity, visible } = this.pose;
     this.container.position.set(this.#atRest.x + x, this.#atRest.y + y);
     this.container.alpha = this.#atRest.opacity * opacity;
@@ -317,6 +318,7 @@ export class DrawnPart implements StagePart {
       );
       parent.addChild(digitLayer.container);
       let destroyed = false;
+      let explicitlyRemoved = false;
       let factor = 1;
       const fit = () => {
         const { x, y, width, height } =
@@ -351,28 +353,33 @@ export class DrawnPart implements StagePart {
       digitLayer.container.once("destroyed", cleanup);
       return {
         write: (words) => {
-          if (destroyed) throw removed("text");
+          if (explicitlyRemoved) throw removed("text");
+          if (destroyed) return;
           digitLayer.write(words);
           fit();
         },
         scale: (next) => {
-          if (destroyed) throw removed("text");
+          if (explicitlyRemoved) throw removed("text");
+          if (destroyed) return;
           factor = next;
           fit();
         },
         fade: (opacity) => {
-          if (destroyed) throw removed("text");
+          if (explicitlyRemoved) throw removed("text");
+          if (destroyed) return;
           digitLayer.container.alpha = opacity;
           this.#changed();
         },
         prepare: (sample, locale) => {
-          if (destroyed) throw removed("text");
+          if (explicitlyRemoved) throw removed("text");
+          if (destroyed) return;
           runSyncPreloadStep("Digit atlas preload", () =>
             digitLayer.prepare(sample, locale),
           );
         },
         maxScale: (words, room?: number | TextRoom) => {
-          if (destroyed) throw removed("text");
+          if (explicitlyRemoved) throw removed("text");
+          if (destroyed) return 1;
           const { width, height } =
             typeof within === "function"
               ? within(this.rest)
@@ -409,6 +416,7 @@ export class DrawnPart implements StagePart {
           return fitScale > 0 ? Math.max(0.5, allowed / fitScale) : 1;
         },
         remove: () => {
+          explicitlyRemoved = true;
           if (destroyed) return;
           cleanup();
           this.#changed();
@@ -445,6 +453,7 @@ export class DrawnPart implements StagePart {
     const unregisterText = this.#gpuHooks?.registerText?.(() =>
       !text.destroyed && text.visible ? text.text : "",
     );
+    let explicitlyRemoved = false;
     const leave = typeof within === "object" ? undefined : this.onLayout(fit);
     text.once("destroyed", () => {
       leave?.();
@@ -452,23 +461,27 @@ export class DrawnPart implements StagePart {
     });
     return {
       write: (words) => {
-        if (text.destroyed) throw removed("text");
+        if (explicitlyRemoved) throw removed("text");
+        if (text.destroyed) return;
         text.text = words;
         text.visible = words !== "";
         fit();
       },
       scale: (next) => {
-        if (text.destroyed) throw removed("text");
+        if (explicitlyRemoved) throw removed("text");
+        if (text.destroyed) return;
         factor = next;
         fit();
       },
       fade: (opacity) => {
-        if (text.destroyed) throw removed("text");
+        if (explicitlyRemoved) throw removed("text");
+        if (text.destroyed) return;
         text.alpha = opacity;
         this.#changed();
       },
       maxScale: (words, room?: number | TextRoom) => {
-        if (text.destroyed) throw removed("text");
+        if (explicitlyRemoved) throw removed("text");
+        if (text.destroyed) return 1;
         const { width, height } =
           typeof within === "function"
             ? within(this.rest)
@@ -502,6 +515,7 @@ export class DrawnPart implements StagePart {
         return fitScale > 0 ? Math.max(0.5, allowed / fitScale) : 1;
       },
       remove() {
+        explicitlyRemoved = true;
         leave?.();
         unregisterText?.();
         remove();
