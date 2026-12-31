@@ -49,6 +49,7 @@ mod lines_scenario;
 mod ops;
 mod par_sheet;
 mod playtest;
+mod round_counter;
 mod seeded_round;
 
 pub use auth::{AccountSummary, Auth, AuthError, Clock, Role};
@@ -346,6 +347,7 @@ pub(crate) fn app_with_checkpoints(
         .route("/api/studio/feature-test", post(seeded_round::test_feature))
         .route("/api/studio/playtest/natural", post(playtest::natural))
         .route("/api/studio/par-sheet", post(par_sheet::draft))
+        .merge(round_counter::routes())
         .route("/api", any(unknown_api_route))
         .route("/api/", any(unknown_api_route))
         .route("/api/{*path}", any(unknown_api_route))

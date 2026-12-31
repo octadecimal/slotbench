@@ -307,6 +307,14 @@ impl ForcedRound {
     pub fn maximum_return(&self) -> Option<RoundMaximumReturn> {
         self.0.maximum_return()
     }
+
+    pub fn snapshot_id(&self) -> &str {
+        self.0.snapshot_id()
+    }
+
+    pub fn round_counter(&self) -> Option<RoundCounterState> {
+        self.0.round_counter()
+    }
 }
 
 impl AsRef<[Event]> for ForcedRound {

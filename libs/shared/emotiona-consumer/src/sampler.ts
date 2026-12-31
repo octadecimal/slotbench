@@ -23,8 +23,13 @@ import {
   wagerShare,
   type Share,
 } from "./rational.js";
-import { bytesToHex, sha256Bytes } from "./sha256.js";
-import type { VerifiedArchive } from "./types.js";
+import { sha256Hex, bytesToHex, sha256Bytes } from "./sha256.js";
+import type {
+  RoundCounterPoolRound,
+  RoundCounterStateSpec,
+  VerifiedArchive,
+  VerifiedRoundCounterArchive,
+} from "./types.js";
 
 /** Maximum bit-length allowed for common denominators and sampling bounds, matching Rust `sampling.rs`. */
 export const MAX_INTEGER_BITS = 16_384;
@@ -266,6 +271,11 @@ export class PoolSampler {
   private readonly byPayout: ReadonlyMap<bigint, readonly PoolRoundEntry[]>;
 
   constructor(archive: VerifiedArchive) {
+    if (archive.kind === "round-counter-package") {
+      throw new PoolSamplerError(
+        "Use StatefulPoolSampler for v10 state-conditioned round-counter packages",
+      );
+    }
     if (archive.pool.length === 0) {
       throw new PoolSamplerError("Cannot construct PoolSampler for empty pool");
     }
@@ -615,6 +625,11 @@ function inspectRoundFlags(
  * cap hit rate, and feature entry rate for any verified archive.
  */
 export function computePoolStats(archive: VerifiedArchive): PoolStats {
+  if (archive.kind === "round-counter-package") {
+    throw new PoolSamplerError(
+      "Independent-spin pool variance is disabled for v10 state-conditioned round-counter packages; use archive.stateTable stationary metrics instead",
+    );
+  }
   if (archive.pool.length === 0) {
     throw new PoolSamplerError("Cannot compute pool stats for empty pool");
   }
@@ -767,4 +782,433 @@ export function computePoolStats(archive: VerifiedArchive): PoolStats {
     featureEntryRate,
     featureEntryRateNumber: shareToNumber(featureEntryRate),
   };
+}
+
+// ---------------------------------------------------------------------------
+// v10 State-Conditioned Two-Stage Sampler & Reference Paid-Consumer Host
+// ---------------------------------------------------------------------------
+
+export interface StatefulSampledRound {
+  readonly entry: number;
+  readonly exit: number;
+  readonly converted: boolean;
+  readonly payout: bigint;
+  readonly poolIndex: number;
+  readonly ordinal: number;
+  readonly round: JsonObject;
+  readonly groupMass: Share;
+  readonly drawAttempts: number;
+}
+
+interface StatefulGroupBucket {
+  readonly exit: number;
+  readonly payout: bigint;
+  readonly mass: Share;
+  readonly entries: readonly {
+    readonly poolIndex: number;
+    readonly row: RoundCounterPoolRound;
+    readonly round: JsonObject;
+  }[];
+}
+
+interface StatefulStateTable {
+  readonly entry: number;
+  readonly totalWeight: bigint;
+  readonly cumulative: readonly bigint[];
+  readonly groups: readonly StatefulGroupBucket[];
+}
+
+/**
+ * Two-stage unbiased BigInt rejection sampler for `v10` state-conditioned
+ * round-counter packages:
+ * 1) Samples a positive `(exit, payout)` group for the current entry state by
+ *    exact group mass (`sum = 1/1`).
+ * 2) Samples uniformly among the distinct retained seeds in that group.
+ */
+export class StatefulPoolSampler {
+  readonly archive: VerifiedRoundCounterArchive;
+  readonly threshold: number;
+  private readonly tables: readonly StatefulStateTable[];
+
+  constructor(archive: VerifiedRoundCounterArchive) {
+    this.archive = archive;
+    this.threshold = archive.stateTable.threshold;
+
+    const bucketsByState = Array.from(
+      { length: this.threshold },
+      () =>
+        new Map<
+          string,
+          { poolIndex: number; row: RoundCounterPoolRound; round: JsonObject }[]
+        >(),
+    );
+    for (let i = 0; i < archive.pool.length; i += 1) {
+      const row = archive.pool[i]!;
+      const round = archive.rounds[i]!;
+      const key = `${row.exit}:${row.payout.toString()}`;
+      const stateMap = bucketsByState[row.entry];
+      if (stateMap === undefined) {
+        throw new PoolSamplerError(
+          `Pool row ${i} entry ${row.entry} out of range`,
+        );
+      }
+      let list = stateMap.get(key);
+      if (list === undefined) {
+        list = [];
+        stateMap.set(key, list);
+      }
+      list.push({ poolIndex: i, row, round });
+    }
+
+    const tables: StatefulStateTable[] = [];
+    for (let s = 0; s < this.threshold; s += 1) {
+      const spec = archive.stateTable.states[s]!;
+      const stateMap = bucketsByState[s]!;
+      const groups: StatefulGroupBucket[] = [];
+      let denominator = 1n;
+
+      for (const g of spec.groups) {
+        const key = `${g.exit}:${g.payout.toString()}`;
+        const entries = stateMap.get(key) ?? [];
+        if (entries.length === 0) {
+          throw new PoolSamplerError(
+            `Missing retained seeds for state ${s} group (${g.exit}, ${g.payout})`,
+          );
+        }
+        const divisor = g.mass.denominator;
+        if (bitLength(divisor) > MAX_INTEGER_BITS) {
+          throw new PoolSamplerError(
+            "Group denominator exceeds MAX_INTEGER_BITS",
+          );
+        }
+        const reduced = denominator / gcd(denominator, divisor);
+        if (bitLength(reduced) + bitLength(divisor) - 1 > MAX_INTEGER_BITS) {
+          throw new PoolSamplerError(
+            "State common denominator exceeds MAX_INTEGER_BITS",
+          );
+        }
+        denominator = reduced * divisor;
+        groups.push({ exit: g.exit, payout: g.payout, mass: g.mass, entries });
+      }
+
+      const cumulative: bigint[] = [];
+      let running = 0n;
+      for (const g of groups) {
+        running += (denominator / g.mass.denominator) * g.mass.numerator;
+        cumulative.push(running);
+      }
+      if (running !== denominator || groups.length === 0) {
+        throw new PoolSamplerError(`State ${s} group masses do not sum to 1/1`);
+      }
+      tables.push({ entry: s, totalWeight: denominator, cumulative, groups });
+    }
+    this.tables = tables;
+  }
+
+  stateSpec(entryState: number): RoundCounterStateSpec {
+    this.assertEntryState(entryState);
+    return this.archive.stateTable.states[entryState]!;
+  }
+
+  private assertEntryState(entryState: number): StatefulStateTable {
+    if (
+      !Number.isInteger(entryState) ||
+      entryState < 0 ||
+      entryState >= this.threshold
+    ) {
+      throw new RangeError(
+        `entryState must be an integer in 0..${this.threshold - 1} (got ${entryState})`,
+      );
+    }
+    return this.tables[entryState]!;
+  }
+
+  private pickGroup(
+    table: StatefulStateTable,
+    draw: bigint,
+  ): StatefulGroupBucket {
+    let lo = 0;
+    let hi = table.cumulative.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (table.cumulative[mid]! <= draw) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    return table.groups[lo]!;
+  }
+
+  sampleBySeed(
+    entryState: number,
+    seed32: Uint8Array,
+    counter?: bigint | number,
+  ): StatefulSampledRound {
+    validateSeed32(seed32);
+    const table = this.assertEntryState(entryState);
+    const normalizedCounter = normalizeCounterU64(counter);
+    const stage1Counter = normalizedCounter * 2n;
+    const stage2Counter = stage1Counter + 1n;
+
+    const s1 = boundedRejectionSample(table.totalWeight, (attempt, bytes) => {
+      fillSeededStream(seed32, stage1Counter, attempt, bytes);
+    });
+    const group = this.pickGroup(table, s1.value);
+    const s2 = boundedRejectionSample(
+      BigInt(group.entries.length),
+      (attempt, bytes) => {
+        fillSeededStream(seed32, stage2Counter, attempt, bytes);
+      },
+    );
+    const picked = group.entries[Number(s2.value)]!;
+    const rc = picked.round["roundCounter"] as JsonObject | undefined;
+    const converted = rc?.["converted"] === true;
+    return {
+      entry: entryState,
+      exit: group.exit,
+      converted,
+      payout: group.payout,
+      poolIndex: picked.poolIndex,
+      ordinal: picked.row.ordinal,
+      round: picked.round,
+      groupMass: group.mass,
+      drawAttempts: s1.attempts + s2.attempts,
+    };
+  }
+
+  sampleRandom(
+    entryState: number,
+    randomBytes?: RandomBytesProvider,
+  ): StatefulSampledRound {
+    const table = this.assertEntryState(entryState);
+    const provider = randomBytes ?? defaultRandomBytes;
+    const fill = (_attempt: number, bytes: Uint8Array): void => {
+      const provided = provider(bytes.length);
+      if (
+        !(provided instanceof Uint8Array) ||
+        provided.length !== bytes.length
+      ) {
+        throw new PoolSamplerError(
+          `randomBytes provider must return a Uint8Array of length ${bytes.length}`,
+        );
+      }
+      bytes.set(provided);
+    };
+    const s1 = boundedRejectionSample(table.totalWeight, fill);
+    const group = this.pickGroup(table, s1.value);
+    const s2 = boundedRejectionSample(BigInt(group.entries.length), fill);
+    const picked = group.entries[Number(s2.value)]!;
+    const rc = picked.round["roundCounter"] as JsonObject | undefined;
+    const converted = rc?.["converted"] === true;
+    return {
+      entry: entryState,
+      exit: group.exit,
+      converted,
+      payout: group.payout,
+      poolIndex: picked.poolIndex,
+      ordinal: picked.row.ordinal,
+      round: picked.round,
+      groupMass: group.mass,
+      drawAttempts: s1.attempts + s2.attempts,
+    };
+  }
+}
+
+export type StatefulHostErrorCode =
+  | "stale_revision_state"
+  | "stale_counter_state"
+  | "round_id_conflict"
+  | "invalid_stake"
+  | "wallet_failed";
+
+export class StatefulHostError extends Error {
+  readonly code: StatefulHostErrorCode;
+
+  constructor(code: StatefulHostErrorCode, message: string) {
+    super(message);
+    this.name = "StatefulHostError";
+    this.code = code;
+  }
+}
+
+export interface StatefulRoundRequest {
+  readonly roundId: string;
+  readonly playerId: string;
+  readonly gameRevision: string;
+  readonly normalizedStakeMicros: bigint;
+  readonly expectedEntryCounter: number;
+  readonly seed32?: Uint8Array;
+  readonly counter?: bigint | number;
+  readonly randomBytes?: RandomBytesProvider;
+}
+
+export interface StatefulRoundSettlement {
+  readonly roundId: string;
+  readonly playerId: string;
+  readonly gameRevision: string;
+  readonly normalizedStakeMicros: bigint;
+  readonly replayed: boolean;
+  readonly entryCounter: number;
+  readonly exitCounter: number;
+  readonly converted: boolean;
+  readonly wagerMicros: bigint;
+  readonly payoutMicros: bigint;
+  readonly poolIndex: number;
+  readonly ordinal: number;
+  readonly round: JsonObject;
+}
+
+export interface StatefulWalletCallbacks {
+  readonly settleAtomic: (params: {
+    readonly roundId: string;
+    readonly playerId: string;
+    readonly wagerMicros: bigint;
+    readonly payoutMicros: bigint;
+  }) => void;
+}
+
+/**
+ * Reference paid-consumer host enforcing atomic `(player, gameRevision, stake)`
+ * counter persistence (`0..6`), idempotent retries under the original `roundId`,
+ * stale-state rejection, stake-switch isolation, and rollback on failure.
+ */
+export class StatefulRoundHost {
+  readonly sampler: StatefulPoolSampler;
+  private readonly counters = new Map<string, number>();
+  private readonly settlements = new Map<
+    string,
+    { readonly digest: string; readonly settlement: StatefulRoundSettlement }
+  >();
+  private readonly wallet: StatefulWalletCallbacks | undefined;
+
+  constructor(
+    archive: VerifiedRoundCounterArchive,
+    wallet?: StatefulWalletCallbacks,
+  ) {
+    this.sampler = new StatefulPoolSampler(archive);
+    this.wallet = wallet;
+  }
+
+  private stateKey(
+    playerId: string,
+    gameRevision: string,
+    normalizedStakeMicros: bigint,
+  ): string {
+    return `${playerId}\0${gameRevision}\0${normalizedStakeMicros.toString()}`;
+  }
+
+  getCounter(
+    playerId: string,
+    gameRevision: string,
+    normalizedStakeMicros: bigint,
+  ): number {
+    return (
+      this.counters.get(
+        this.stateKey(playerId, gameRevision, normalizedStakeMicros),
+      ) ?? 0
+    );
+  }
+
+  playRound(request: StatefulRoundRequest): StatefulRoundSettlement {
+    if (request.normalizedStakeMicros <= 0n) {
+      throw new StatefulHostError(
+        "invalid_stake",
+        "normalizedStakeMicros must be positive",
+      );
+    }
+    if (request.gameRevision !== this.sampler.archive.mathHash) {
+      throw new StatefulHostError(
+        "stale_revision_state",
+        "gameRevision does not match the verified v10 archive mathHash",
+      );
+    }
+
+    const reqDigest = sha256Hex(
+      `${request.playerId}\0${request.gameRevision}\0${request.normalizedStakeMicros.toString()}\0${request.expectedEntryCounter}\0${request.seed32 !== undefined ? bytesToHex(request.seed32) : ""}\0${String(request.counter ?? "")}`,
+    );
+
+    // 1. Idempotent retry under original roundId.
+    const existing = this.settlements.get(request.roundId);
+    if (existing !== undefined) {
+      if (existing.digest !== reqDigest) {
+        throw new StatefulHostError(
+          "round_id_conflict",
+          "roundId was already settled with different parameters",
+        );
+      }
+      return { ...existing.settlement, replayed: true };
+    }
+
+    // 2. Reject stale counter state before drawing or debiting.
+    const key = this.stateKey(
+      request.playerId,
+      request.gameRevision,
+      request.normalizedStakeMicros,
+    );
+    const currentCounter = this.counters.get(key) ?? 0;
+    if (currentCounter !== request.expectedEntryCounter) {
+      throw new StatefulHostError(
+        "stale_counter_state",
+        `Stale counter: expected ${request.expectedEntryCounter}, current persisted counter is ${currentCounter}`,
+      );
+    }
+
+    // 3. Two-stage exact sampling at currentCounter.
+    const sampled =
+      request.seed32 !== undefined
+        ? this.sampler.sampleBySeed(
+            currentCounter,
+            request.seed32,
+            request.counter,
+          )
+        : this.sampler.sampleRandom(currentCounter, request.randomBytes);
+
+    const wager = this.sampler.archive.wager;
+    const scaledNum = sampled.payout * request.normalizedStakeMicros;
+    if (scaledNum % wager !== 0n) {
+      throw new StatefulHostError(
+        "invalid_stake",
+        "Scaled payout is not an exact micro-unit integer for the selected stake",
+      );
+    }
+    const payoutMicros = scaledNum / wager;
+
+    // 4. Commit wallet debit/credit + counter + settlement atomically (rollback if wallet throws).
+    if (this.wallet !== undefined) {
+      try {
+        this.wallet.settleAtomic({
+          roundId: request.roundId,
+          playerId: request.playerId,
+          wagerMicros: request.normalizedStakeMicros,
+          payoutMicros,
+        });
+      } catch (err) {
+        throw new StatefulHostError(
+          "wallet_failed",
+          err instanceof Error ? err.message : "Wallet settlement failed",
+        );
+      }
+    }
+
+    const settlement: StatefulRoundSettlement = {
+      roundId: request.roundId,
+      playerId: request.playerId,
+      gameRevision: request.gameRevision,
+      normalizedStakeMicros: request.normalizedStakeMicros,
+      replayed: false,
+      entryCounter: sampled.entry,
+      exitCounter: sampled.exit,
+      converted: sampled.converted,
+      wagerMicros: request.normalizedStakeMicros,
+      payoutMicros,
+      poolIndex: sampled.poolIndex,
+      ordinal: sampled.ordinal,
+      round: sampled.round,
+    };
+
+    this.counters.set(key, sampled.exit);
+    this.settlements.set(request.roundId, { digest: reqDigest, settlement });
+    return settlement;
+  }
 }

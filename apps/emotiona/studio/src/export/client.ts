@@ -286,9 +286,18 @@ export function requiredEventCapabilitiesForDefinition(
         }
       }
     }
+    const hasRoundCounter =
+      typeof baseGridEffects === "object" &&
+      baseGridEffects !== null &&
+      !Array.isArray(baseGridEffects) &&
+      "roundCounter" in baseGridEffects &&
+      (baseGridEffects as Record<string, unknown>).roundCounter !== undefined &&
+      (baseGridEffects as Record<string, unknown>).roundCounter !== null;
     const capabilities: string[] = [];
     if (hasFeatures) {
       capabilities.push("feature-transitions", "scoped-variables");
+    } else if (hasRoundCounter) {
+      capabilities.push("scoped-variables");
     }
     if (hasTopology) {
       capabilities.push("topology-win-rules");
@@ -301,6 +310,9 @@ export function requiredEventCapabilitiesForDefinition(
     }
     if (wagerMode !== undefined) {
       capabilities.push("alternate-wager");
+    }
+    if (hasRoundCounter) {
+      capabilities.push("round-counter");
     }
     return capabilities;
   }

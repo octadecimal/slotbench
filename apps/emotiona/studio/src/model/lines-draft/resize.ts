@@ -222,6 +222,9 @@ function migrateGridEffectsConfig(
         ),
       }),
     actions,
+    ...(gridEffects.roundCounter !== undefined && {
+      roundCounter: structuredClone(gridEffects.roundCounter),
+    }),
   };
 }
 

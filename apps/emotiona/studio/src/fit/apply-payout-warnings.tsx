@@ -61,6 +61,15 @@ export async function applyPayoutWarnings(
         const label = `${mode?.label ?? "Base"} · ${payout}`;
         if (item.method === "impossible") {
           warnings.push(`${label} is impossible with this game.`);
+        } else if (item.method === "stationary") {
+          if (
+            item.probability.numerator * BigInt(previewSeedBudget) <
+            BigInt(floor) * item.probability.denominator
+          ) {
+            warnings.push(
+              `${label} may be too rare to meet its seed floor of ${floor.toLocaleString()} in ${previewSeedBudget} attempts (stationary chance ${item.probability.numerator.toString()}/${item.probability.denominator.toString()}).`,
+            );
+          }
         } else if (item.hits * previewSeedBudget < floor * item.trials) {
           if (item.method === "sampled" && item.hits === 0) {
             warnings.push(

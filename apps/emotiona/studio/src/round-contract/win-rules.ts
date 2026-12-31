@@ -508,6 +508,41 @@ export function readWinRulesV8(
 }
 
 export type WinRules = ReturnType<typeof readWinRules>;
+export type WinRulesV8 = ReturnType<typeof readWinRulesV8>;
+
+export function winRulesWorkFor(
+  winRules: WinRulesV8,
+  definition: RuleDefinition,
+  dimensions: { readonly reels: number; readonly rows: number },
+  layout: Layout | undefined,
+): number {
+  const canCollapseWays = (rule: WinRulesV8["rules"][number]) =>
+    rule.kind === "ways" &&
+    winRules.multipliers.length === 0 &&
+    !rule.exclusive &&
+    rule.overlap &&
+    winRules.between === "sum" &&
+    (rule.within === "sum" || rule.within === "highest-per-path");
+  let work = 0;
+  for (const rule of winRules.rules) {
+    const awards =
+      rule.kind === "line"
+        ? definition.awards.filter(
+            ({ symbolId, count }) =>
+              count >= rule.minimum &&
+              (rule.symbols.length === 0 || rule.symbols.includes(symbolId)),
+          )
+        : rule.awards;
+    work +=
+      rule.kind === "ways" || rule.kind === "pattern" || rule.kind === "cluster"
+        ? topologyWork(layout, rule, dimensions, canCollapseWays(rule))
+        : awards.length *
+          (rule.kind === "line"
+            ? definition.lines.length * (rule.direction === "both" ? 2 : 1)
+            : rule.symbols.length);
+  }
+  return work;
+}
 export const classicWinRules: WinRules = {
   between: "sum",
   stack: "highest",

@@ -6,6 +6,7 @@
 import { parseCanonicalJsonObject, type JsonObject } from "./canonical-json.js";
 import {
   CORE_ARCHIVE_VERSION,
+  ROUND_COUNTER_ARCHIVE_VERSION,
   VISUAL_KIT_ARCHIVE_VERSION,
 } from "./identities.js";
 import {
@@ -17,6 +18,7 @@ import {
   type VerificationStageResult,
 } from "./types.js";
 import { UstarReader, type UstarEntry } from "./ustar.js";
+import { verifyRoundCounterArchive } from "./verify-round-counter.js";
 import { RUN_MANIFEST_LIMIT, verifyRunArchive } from "./verify-run.js";
 import { StageFailure, verifyV1Archive } from "./verify-v1.js";
 
@@ -129,11 +131,13 @@ export function verifyArchive(
   const archiveKind: ArchiveKind | undefined =
     archiveVersion === 1
       ? "v1-illustrative"
-      : archiveVersion !== undefined &&
-          archiveVersion >= CORE_ARCHIVE_VERSION &&
-          archiveVersion <= VISUAL_KIT_ARCHIVE_VERSION
-        ? "run-package"
-        : undefined;
+      : archiveVersion === ROUND_COUNTER_ARCHIVE_VERSION
+        ? "round-counter-package"
+        : archiveVersion !== undefined &&
+            archiveVersion >= CORE_ARCHIVE_VERSION &&
+            archiveVersion <= VISUAL_KIT_ARCHIVE_VERSION
+          ? "run-package"
+          : undefined;
 
   if (archiveVersion === 1) {
     try {
@@ -212,6 +216,48 @@ export function verifyArchive(
           ok: false,
           archiveKind: "run-package",
           archiveVersion,
+          checks,
+          offlineBoundary: OFFLINE_BOUNDARY,
+        },
+      };
+    }
+  }
+
+  if (archiveVersion === ROUND_COUNTER_ARCHIVE_VERSION) {
+    try {
+      const { archive, checks } = verifyRoundCounterArchive(
+        reader,
+        manifestEntry,
+        manifestObj,
+      );
+      return {
+        ok: true,
+        archive,
+        report: {
+          ok: true,
+          archiveKind: "round-counter-package",
+          archiveVersion: ROUND_COUNTER_ARCHIVE_VERSION,
+          checks,
+          offlineBoundary: OFFLINE_BOUNDARY,
+        },
+      };
+    } catch (err) {
+      const stage = err instanceof StageFailure ? err.stage : "canonicalJson";
+      const message =
+        err instanceof Error
+          ? err.message
+          : "round-counter archive verification failed";
+      const checks =
+        err instanceof StageFailure && err.checks !== undefined
+          ? err.checks
+          : makeFailureChecks(stage, message);
+      return {
+        ok: false,
+        error: { stage, message },
+        report: {
+          ok: false,
+          archiveKind: "round-counter-package",
+          archiveVersion: ROUND_COUNTER_ARCHIVE_VERSION,
           checks,
           offlineBoundary: OFFLINE_BOUNDARY,
         },

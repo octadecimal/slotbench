@@ -1,6 +1,6 @@
 # `@emotiona/consumer`
 
-Zero-runtime-dependency TypeScript/JavaScript SDK for verifying, sampling, and replaying Emotiona `.tar` consumer export archives (`v1` illustrative and `v2`–`v9` seeded, feature, composed per-bucket, and visual-kit packages) completely offline in browsers, Node.js, Deno, Bun, and WebGL JS bridges.
+Zero-runtime-dependency TypeScript/JavaScript SDK for verifying, sampling, and replaying Emotiona `.tar` consumer export archives (`v1` illustrative, `v2`–`v9` seeded, feature, composed per-bucket, and visual-kit packages, and `v10` state-conditioned round-counter packages) completely offline in browsers, Node.js, Deno, Bun, and WebGL JS bridges.
 
 - **Zero runtime dependencies (`dependencies: {}`)**: pure synchronous FIPS 180-4 SHA-256, strict POSIX USTAR framing, canonical UTF-8 JSON/NDJSON validation, exact `BigInt` rational `Share` math, unbiased weighted sampling, and headless round playback.
 - **No async Web Crypto or Node-only imports**: runs identically in insecure HTTP LAN origins, strict CSP sandboxes, workers, and server runtimes.
@@ -202,6 +202,47 @@ function mountKit(root: HTMLElement, visualKit: VerifiedVisualKit) {
 ```
 
 `createVisualKitObjectUrls` needs `img-src blob:` in a Content Security Policy. Without object URLs, for example in server-rendered HTML, use `assetToDataUri(asset)` with an asset from `visualKit.assets` and allow `img-src data:`.
+
+## State-conditioned round-counter packages (`v10`) and paid-consumer host responsibilities
+
+A `v10` archive (`archive.kind === "round-counter-package"`) carries a bounded `0..6` counter across paid rounds (converting at `7` via Mystery and resetting to `0`, discarding excess). It contains `manifest.json`, `definition.json`, `state-table.json`, `pool.ndjson`, and `events.ndjson` (version `2` stateful rounds).
+
+- **Offline verification (`verifyArchive`)** verifies exact rational unit row sums (`sum(exitProbabilities) = 1/1`), exact group masses (`count / totalCombinations`), exact stationary weights (`pi^T * P = pi^T` on the recurrent class reachable from `0`, including periodic chains), `stationaryRtp`, `stationaryHitRate`, distinct-seed coverage per positive `(entry, exit, payout)` group, and cross-file ledger consistency between `pool.ndjson` and `events.ndjson` (version `2`, `snapshotId === mathHash`, `wager`, `seed`, `roundCounter.{entry,exit}`, and `total === payout`).
+- **Two-stage unbiased sampling (`StatefulPoolSampler`)** samples for the player's current entry state (`0..6`) by first choosing a positive `(exit, payout)` group using its exact `BigInt` rational group mass and then choosing uniformly among the distinct retained seeds in that group. Independent-spin variance estimates (`computePoolStats`) are intentionally disabled; use `archive.stateTable.stationaryRtp`, `stationaryHitRate`, and per-state `meanReturn`.
+- **Paid-consumer host responsibilities (`StatefulRoundHost` reference):**
+  1. Persist the counter (`0..6`) keyed by `(player, gameRevision, normalizedStake)`. Start at `0` and restore on resume or when returning to an earlier stake.
+  2. Reject stale `gameRevision` or stale `expectedEntryCounter` before debiting, drawing, or advancing state.
+  3. Commit wager debit, payout settlement, and counter update atomically under the original `roundId`.
+  4. Make retries idempotent under the original `roundId`: returning the exact original settlement without another debit, award, or counter advance, and rejecting conflicting parameters on an already-settled `roundId`.
+  5. Roll back counter and settlement completely if wallet debit or round execution fails mid-flight.
+
+```ts
+import { StatefulRoundHost, verifyArchive } from "@emotiona/consumer";
+
+const verified = verifyArchive(v10TarBytes);
+if (!verified.ok || verified.archive.kind !== "round-counter-package") {
+  throw new Error("Expected a verified v10 round-counter package");
+}
+
+const host = new StatefulRoundHost(verified.archive, {
+  settleAtomic: ({ roundId, playerId, wagerMicros, payoutMicros }) => {
+    // Commit debit + credit atomically in the host ledger under roundId.
+  },
+});
+
+const entry = host.getCounter(
+  "player-1",
+  verified.archive.mathHash,
+  1_000_000n,
+);
+const settlement = host.playRound({
+  roundId: "spin-0001",
+  playerId: "player-1",
+  gameRevision: verified.archive.mathHash,
+  normalizedStakeMicros: 1_000_000n,
+  expectedEntryCounter: entry,
+});
+```
 
 ## Offline verification boundary
 

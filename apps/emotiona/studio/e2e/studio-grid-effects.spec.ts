@@ -3,6 +3,7 @@ import {
   expectRaisedSelection,
   isPhoneViewport,
   openStage,
+  playtestTrigger,
   redoDraft,
   saveDraft,
   undoDraft,
@@ -146,4 +147,78 @@ test("settles an authored cascade cleanly at its repeat limit", async ({
   await expect(
     scenario.getByRole("option", { name: /Round complete/u }),
   ).toBeVisible();
+});
+
+test("authors paid-round counter, checks feasibility-only Targets, Analyze stationary table, and stateful Playtest", async ({
+  page,
+}) => {
+  await page.goto("/?studio-preview=game");
+  const click = (name: string) =>
+    page.getByRole("button", { name, exact: true }).click();
+  await click("Start 5×3 Lines");
+  const hash = page.getByLabel("Math hash");
+  await click("Features");
+  await click("Enable Grid effects");
+  await click("Rules");
+  await click("Enable paid-round counter");
+  await expect(
+    page.getByRole("combobox", { name: "Counter marker symbol" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("combobox", { name: "Counter wild symbol" }),
+  ).toBeVisible();
+  if (isPhoneViewport(page)) {
+    // Also exercise removing the optional flat crossing prize (distinct mathHash
+    // isolates persisted counter state from the desktop project's run).
+    const crossingBox = page.getByRole("checkbox", {
+      name: /proposed flat crossing prize/i,
+    });
+    await expect(crossingBox).toBeChecked();
+    await crossingBox.uncheck();
+    await expect(crossingBox).not.toBeChecked();
+  }
+  await expect(hash).toHaveText(/^[0-9a-f]{64}$/);
+  const counterHash = await hash.textContent();
+
+  // Undo & redo preserve exact counter configuration.
+  await undoDraft(page);
+  await expect(hash).not.toHaveText(counterHash ?? "");
+  await redoDraft(page);
+  await expect(hash).toHaveText(counterHash ?? "");
+
+  // Save & reopen preserves exact mathHash and counter settings.
+  await saveDraft(page, "Paid-round counter fixture");
+  await page.reload();
+  await click("Features");
+  await expect(hash).toHaveText(counterHash ?? "");
+
+  // Targets shows feasibility-only notice and disables independent-spin volatility.
+  await openStage(page, "Targets");
+  await expect(
+    page.getByText(
+      /Paid-round counter active: Targets checks feasibility only/i,
+    ),
+  ).toBeVisible();
+
+  // Analyze renders exact stationary Markov weights table.
+  await openStage(page, "Analyze");
+  await expect(
+    page.getByRole("table", { name: "Stationary state weights" }),
+  ).toBeVisible();
+
+  // Playtest carries counter state forward across spins and isolates stakes.
+  await playtestTrigger(page).click();
+  const counterStatus = page.getByRole("status", {
+    name: "Paid-round counter status",
+  });
+  await expect(counterStatus).toContainText("Counter 0/7");
+  await page.getByRole("button", { name: /^Spin/u }).click();
+  await expect(counterStatus).toContainText(/Entry 0 \+/);
+  // Switch stake to 2x -> isolated counter starts at 0/7.
+  const stakeSelect = page.getByRole("combobox", {
+    name: "Paid-round counter stake",
+  });
+  await expect(stakeSelect).toBeEnabled();
+  await stakeSelect.selectOption("2000000");
+  await expect(counterStatus).toContainText("Counter 0/7");
 });

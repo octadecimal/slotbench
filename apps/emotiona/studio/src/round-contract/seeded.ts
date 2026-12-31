@@ -14,8 +14,38 @@ import { freeSpinsVersion, verifyFreeSpins } from "./free-spins";
 import {
   gridEffectsVersion,
   readGridTransformation,
+  roundCounterThreshold,
   verifyGridEffects,
 } from "./grid-effects";
+
+export interface RoundCounterState {
+  readonly entry: number;
+  readonly visible: number;
+  readonly exit: number;
+  readonly converted: boolean;
+}
+
+function readRoundCounterState(input: unknown): RoundCounterState {
+  const wire = object(input, "entry visible exit converted");
+  const entry = u32(wire.entry);
+  const visible = u32(wire.visible);
+  const exit = u32(wire.exit);
+  ensure(
+    typeof wire.converted === "boolean",
+    "invalid roundCounter converted flag",
+  );
+  ensure(
+    entry < roundCounterThreshold && exit < roundCounterThreshold,
+    "invalid roundCounter state",
+  );
+  const expectedConverted = entry + visible >= roundCounterThreshold;
+  const expectedExit = expectedConverted ? 0 : entry + visible;
+  ensure(
+    wire.converted === expectedConverted && exit === expectedExit,
+    "roundCounter transition arithmetic mismatch",
+  );
+  return { entry, visible, exit, converted: wire.converted };
+}
 
 import { readWinCandidates, winRulesVersion } from "./win-rules";
 import { topologyEvaluatorVersion } from "./topology";
@@ -111,14 +141,24 @@ function readPayload(
         "dimensions" in input && input.dimensions !== undefined;
       const hasWagerMode =
         "wagerMode" in input && input.wagerMode !== undefined;
+      const hasEntryCounter =
+        "entryCounter" in input && input.entryCounter !== undefined;
       const wire = object(
         input,
-        `kind${hasDimensions ? " dimensions" : ""}${hasWagerMode ? " wagerMode" : ""}`,
+        `kind${hasDimensions ? " dimensions" : ""}${hasWagerMode ? " wagerMode" : ""}${hasEntryCounter ? " entryCounter" : ""}`,
       );
+      const entryCounter = hasEntryCounter ? u32(wire.entryCounter) : undefined;
+      if (entryCounter !== undefined) {
+        ensure(
+          entryCounter < roundCounterThreshold,
+          "invalid entryCounter in round-started",
+        );
+      }
       return {
         kind,
         ...(hasDimensions && { dimensions: readDimensions(wire.dimensions) }),
         ...(hasWagerMode && { wagerMode: readWagerMode(wire.wagerMode) }),
+        ...(entryCounter !== undefined && { entryCounter }),
       };
     }
     case "spin-started":
@@ -509,11 +549,25 @@ export function readForcedFeatureTest(
   kind: ForcedFeatureKind,
 ) {
   const hasPolicy = carriesMaximumReturn(input);
+  const hasSnapshotId =
+    typeof input === "object" &&
+    input !== null &&
+    "snapshotId" in input &&
+    input.snapshotId !== undefined;
+  const hasRoundCounter =
+    typeof input === "object" &&
+    input !== null &&
+    "roundCounter" in input &&
+    input.roundCounter !== undefined;
   const wire = object(
     input,
-    `kind rules events${hasPolicy ? " maximumReturn" : ""}`,
+    `kind${hasSnapshotId ? " snapshotId" : ""}${hasRoundCounter ? " roundCounter" : ""} rules events${hasPolicy ? " maximumReturn" : ""}`,
   );
   ensure(wire.kind === kind, "Invalid forced test response.");
+  const roundCounter = hasRoundCounter
+    ? readRoundCounterState(wire.roundCounter)
+    : undefined;
+  const snapshotId = hasSnapshotId ? seededId(wire.snapshotId) : undefined;
   const maximumReturn = readRoundMaximumReturn(wire.maximumReturn);
   ensure(!hasPolicy || maximumReturn, "missing maximum return data");
   const stepCap = kind === "forced-composed" ? maxComposedSteps : maxSteps;
@@ -557,6 +611,8 @@ export function readForcedFeatureTest(
     events: ledger.events,
     maximumReturn,
     forced,
+    ...(snapshotId && { snapshotId }),
+    ...(roundCounter && { roundCounter }),
     ...(dimensions && { dimensions }),
     ...(wagerMode && { wagerMode }),
   };
@@ -572,13 +628,29 @@ export function readSeededRound(
     input !== null &&
     "dimensions" in input &&
     input.dimensions !== undefined;
+  const hasRoundCounter =
+    typeof input === "object" &&
+    input !== null &&
+    "roundCounter" in input &&
+    input.roundCounter !== undefined;
   const wire = object(
     input,
-    `version streamVersion evaluatorVersion${hasDimensions ? " dimensions" : ""} snapshotId seed wager rules total events${hasPolicy ? " maximumReturn" : ""}`,
+    `version streamVersion evaluatorVersion${hasDimensions ? " dimensions" : ""} snapshotId seed wager rules total events${hasRoundCounter ? " roundCounter" : ""}${hasPolicy ? " maximumReturn" : ""}`,
   );
   const maximumReturn = readRoundMaximumReturn(wire.maximumReturn);
   ensure(!hasPolicy || maximumReturn, "missing maximum return data");
-  version(wire.version);
+  const roundVersion = u32(wire.version);
+  ensure(
+    roundVersion === 1 || (roundVersion === 2 && hasRoundCounter),
+    "unsupported round version",
+  );
+  const roundCounter = hasRoundCounter
+    ? readRoundCounterState(wire.roundCounter)
+    : undefined;
+  ensure(
+    (roundVersion === 2) === (roundCounter !== undefined),
+    "round version 2 requires roundCounter state",
+  );
   version(wire.streamVersion);
   const evaluator = u32(wire.evaluatorVersion);
   ensure(
@@ -640,7 +712,51 @@ export function readSeededRound(
         "Ante Bet wagerMode id disagrees with round modePath.",
       );
     }
+    if (roundCounter !== undefined) {
+      ensure(
+        first?.payload.kind === "round-started" &&
+          first.payload.entryCounter === roundCounter.entry,
+        "round-started entryCounter disagrees with roundCounter.entry",
+      );
+      let lastCounter: number | undefined;
+      let sawMystery = false;
+      for (const { payload } of events) {
+        if (
+          payload.kind === "variable-set" &&
+          payload.scope === "round" &&
+          payload.id === "round-counter" &&
+          payload.value.type === "counter"
+        ) {
+          lastCounter = payload.value.value;
+        } else if (
+          payload.kind === "grid-transformed" &&
+          payload.action === "round-counter-mystery" &&
+          payload.operation === "mystery"
+        ) {
+          ensure(
+            payload.drawSequences.length === 0,
+            "round-counter-mystery must consume zero draws",
+          );
+          sawMystery = true;
+        }
+      }
+      ensure(
+        lastCounter === roundCounter.exit,
+        "round-counter variable disagrees with roundCounter.exit",
+      );
+      ensure(
+        sawMystery === roundCounter.converted,
+        "round-counter Mystery transformation disagrees with conversion state",
+      );
+    } else {
+      ensure(
+        first?.payload.kind === "round-started" &&
+          first.payload.entryCounter === undefined,
+        "Unexpected entryCounter in stateless round.",
+      );
+    }
   } else {
+    ensure(roundCounter === undefined, "roundCounter requires Evaluator 8.");
     ensure(
       first?.payload.kind === "round-started" &&
         first.payload.dimensions === undefined,
@@ -746,6 +862,7 @@ export function readSeededRound(
     events,
     wager,
     maximumReturn,
+    ...(roundCounter && { roundCounter }),
     ...(dimensions && { dimensions }),
     ...(wagerMode && { wagerMode }),
   };

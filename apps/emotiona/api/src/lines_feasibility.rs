@@ -1,15 +1,19 @@
+use std::collections::BTreeMap;
+
 use axum::{
     extract::{Request, State},
     http::{HeaderValue, StatusCode, header::CACHE_CONTROL},
     response::Response,
 };
 use emotiona_contract::{
+    Amount, Share,
     feasibility::{
         Assessment, ExactPayoutEvidence, NaturalSupport, PlanInput, SnapshotIdentity, SupportError,
         SupportEvidence, assess, inspect_support,
     },
     lines::EnumerationError,
     resolution::{ResolvedSnapshot, resolve_lines},
+    round_counter::RoundCounterAnalysis,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
@@ -38,8 +42,17 @@ struct Input<'a> {
     rename_all_fields = "camelCase"
 )]
 enum Support {
-    Enumerated { combinations: String },
-    Bounded { combinations: String, limit: u64 },
+    Enumerated {
+        combinations: String,
+    },
+    RoundCounter {
+        combinations: String,
+        stationary_shares: BTreeMap<Amount, Share>,
+    },
+    Bounded {
+        combinations: String,
+        limit: u64,
+    },
     Seeded,
 }
 
@@ -50,6 +63,8 @@ struct Report<'a> {
     support: Support,
     plan_hash: Option<String>,
     assessment: Assessment,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    round_counter: Option<&'a RoundCounterAnalysis>,
 }
 
 #[derive(Serialize)]
@@ -115,6 +130,13 @@ fn feasibility_report(
         NaturalSupport::Enumerated { combinations, .. } => Support::Enumerated {
             combinations: combinations.to_string(),
         },
+        NaturalSupport::RoundCounter {
+            combinations,
+            stationary_shares,
+        } => Support::RoundCounter {
+            combinations: combinations.to_string(),
+            stationary_shares: stationary_shares.clone(),
+        },
         NaturalSupport::Bounded {
             combinations,
             limit,
@@ -130,10 +152,14 @@ fn feasibility_report(
         .allocation
         .as_ref()
         .map(|allocation| allocation.plan_hash());
+    let round_counter = snapshot
+        .composed()
+        .and_then(|composed| composed.round_counter_analysis());
     encode(&Report {
         identity: evidence.identity(),
         support,
         plan_hash,
         assessment,
+        round_counter,
     })
 }

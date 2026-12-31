@@ -65,11 +65,14 @@ import {
 import {
   fetchJobPlaytest,
   fetchNaturalPlaytest,
+  fetchRoundCounterSpin,
+  fetchRoundCounterState,
   freshPlaytestSeed,
   maxPlaytestStepsForDraft,
   roundWagerMicros,
   roundWagerMode,
   type PlaytestRound,
+  type PlaytestRoundCounterInfo,
   type PlaytestSource,
 } from "./client";
 import { initialDrop, stepMotion } from "./motion";
@@ -301,6 +304,40 @@ export function PlaytestView({
   const [anteEnabled, setAnteEnabled] = useState<boolean>(
     () => activeWagerMode(draftValue)?.kind === "ante-bet",
   );
+  const hasRoundCounter = draftValue.gridEffects?.roundCounter !== undefined;
+  const [counterStakeMicros, setCounterStakeMicros] =
+    useState<bigint>(1_000_000n);
+  const [persistedCounter, setPersistedCounter] = useState<number>(0);
+  const [lastCounterInfo, setLastCounterInfo] =
+    useState<PlaytestRoundCounterInfo | null>(null);
+  const persistedCounterRef = useRef<number>(0);
+  const counterStakeMicrosRef = useRef<bigint>(1_000_000n);
+  persistedCounterRef.current = persistedCounter;
+  counterStakeMicrosRef.current = counterStakeMicros;
+
+  useEffect(() => {
+    if (!hasRoundCounter || !draftMathHash) return;
+    const controller = new AbortController();
+    void fetchRoundCounterState(
+      {
+        revisionKey: draftMathHash,
+        stakeMicros: counterStakeMicros,
+        initialBalanceMicros: startBankrollMicros,
+      },
+      controller.signal,
+    )
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        persistedCounterRef.current = res.counter;
+        setPersistedCounter(res.counter);
+        balanceMicrosRef.current = res.balanceMicros;
+        setBalanceMicros(res.balanceMicros);
+      })
+      .catch(() => {
+        // Leave local fallback state intact if counter-state cannot be fetched.
+      });
+    return () => controller.abort();
+  }, [hasRoundCounter, draftMathHash, counterStakeMicros, startBankrollMicros]);
   const [runWagerCache, setRunWagerCache] = useState<{
     readonly key: string;
     readonly mode: WagerMode | undefined;
@@ -748,24 +785,59 @@ export function PlaytestView({
             ? (currentDraft.wagerTargets?.[selectedWagerModeId]?.cap ??
               currentDraft.targets.cap)
             : currentDraft.targets.cap;
-        const batch = await fetchNaturalPlaytest(
-          {
-            draft: targetAuthoringJson,
-            mathHash,
-            sessionSeed: sessionSeedRef.current,
-            startIndex,
-            count: desiredCount,
-            rules: {
-              stepLimit: maxPlaytestStepsForDraft(parsedDraftObj),
-              cap: modeCap,
+        if (currentDraft.gridEffects?.roundCounter !== undefined) {
+          const stake = counterStakeMicrosRef.current;
+          const spinResult = await fetchRoundCounterSpin(
+            {
+              roundId: `pt-${crypto.randomUUID()}`,
+              draft: targetAuthoringJson,
+              mathHash,
+              revisionKey: mathHash,
+              stakeMicros: stake,
+              expectedEntryCounter: persistedCounterRef.current,
+              sessionSeed: sessionSeedRef.current,
+              spinIndex: startIndex,
+              rules: {
+                stepLimit: maxPlaytestStepsForDraft(parsedDraftObj),
+                cap: modeCap,
+              },
+              initialBalanceMicros: startBankrollMicros,
             },
-            ...(currentDraft.maximumReturnPolicy !== undefined
-              ? { policy: currentDraft.maximumReturnPolicy }
-              : {}),
-          },
-          controller.signal,
-        );
-        rounds = batch.rounds;
+            controller.signal,
+          );
+          if (epoch === sessionEpochRef.current && !controller.signal.aborted) {
+            persistedCounterRef.current = spinResult.exitCounter;
+            setPersistedCounter(spinResult.exitCounter);
+            setLastCounterInfo({
+              entry: spinResult.entryCounter,
+              visible: spinResult.visibleMarkers,
+              exit: spinResult.exitCounter,
+              converted: spinResult.converted,
+              replayed: spinResult.replayed,
+              stakeMicros: spinResult.stakeMicros,
+            });
+          }
+          rounds = [spinResult.round];
+        } else {
+          const batch = await fetchNaturalPlaytest(
+            {
+              draft: targetAuthoringJson,
+              mathHash,
+              sessionSeed: sessionSeedRef.current,
+              startIndex,
+              count: desiredCount,
+              rules: {
+                stepLimit: maxPlaytestStepsForDraft(parsedDraftObj),
+                cap: modeCap,
+              },
+              ...(currentDraft.maximumReturnPolicy !== undefined
+                ? { policy: currentDraft.maximumReturnPolicy }
+                : {}),
+            },
+            controller.signal,
+          );
+          rounds = batch.rounds;
+        }
       } else {
         const run = selectedRunRef.current;
         const report = runReportRef.current;
@@ -1599,6 +1671,54 @@ export function PlaytestView({
           >
             {sourceResolution.notice.actionLabel}
           </button>
+        </div>
+      )}
+
+      {hasRoundCounter && (
+        <div
+          className="pt-notice"
+          role="status"
+          aria-label="Paid-round counter status"
+        >
+          <span>
+            <strong>
+              Counter {persistedCounter}/
+              {draftValue.gridEffects?.roundCounter?.threshold ?? 7}
+            </strong>
+            {lastCounterInfo && (
+              <>
+                {" · "}
+                Entry {lastCounterInfo.entry} + {lastCounterInfo.visible}{" "}
+                markers → Exit {lastCounterInfo.exit}
+                {lastCounterInfo.converted
+                  ? " · Mystery converted markers to wilds (reset to 0)"
+                  : ""}
+              </>
+            )}
+          </span>
+          <label
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "0.4rem",
+            }}
+          >
+            Stake
+            <select
+              aria-label="Paid-round counter stake"
+              disabled={spinning}
+              value={counterStakeMicros.toString()}
+              onChange={(event) => {
+                const nextStake = BigInt(event.currentTarget.value);
+                setCounterStakeMicros(nextStake);
+                setLastCounterInfo(null);
+              }}
+            >
+              <option value="1000000">1×</option>
+              <option value="2000000">2×</option>
+              <option value="5000000">5×</option>
+            </select>
+          </label>
         </div>
       )}
 

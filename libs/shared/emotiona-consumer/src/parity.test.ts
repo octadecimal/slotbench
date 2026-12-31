@@ -233,7 +233,7 @@ describe("Rust <-> TypeScript golden fixture parity manifest", () => {
         expect(archive.pool.length).toBe(entry.roundCount);
         expect(archive.eventCount).toBe(entry.eventCount);
         expect(entry.requiredEventCapabilities).toEqual([]);
-      } else {
+      } else if (archive.kind === "run-package") {
         expect(archive.packageKind).toBe(entry.kind);
         expect(archive.mathHash).toBe(entry.mathHash);
         expect(archive.planHash).toBe(entry.planHash);

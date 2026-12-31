@@ -1,5 +1,5 @@
 //! Bounded, snapshot-bound natural support and deterministic seed evidence.
-use super::{DiversityMinima, ExactTarget, MAX_TARGET_BUCKETS};
+use super::{DiversityMinima, ExactTarget, MAX_TARGET_BUCKETS, Share};
 use crate::{
     Amount,
     lines::{EnumerationError, enumerate_round_awards, natural_cells},
@@ -29,11 +29,19 @@ impl SnapshotIdentity {
     pub(super) fn new(snapshot: &ResolvedSnapshot, cap: Amount) -> Self {
         Self {
             math_hash: snapshot.math_hash().to_owned(),
-            round_version: crate::round::ROUND_VERSION,
+            round_version: if snapshot.has_round_counter() {
+                crate::round::STATEFUL_ROUND_VERSION
+            } else {
+                crate::round::ROUND_VERSION
+            },
             evaluator_version: snapshot.snapshot().evaluator_version,
             stream_version: snapshot.stream_version(),
             cap,
         }
+    }
+
+    pub fn round_version(&self) -> u32 {
+        self.round_version
     }
 
     pub fn math_hash(&self) -> &str {
@@ -85,6 +93,10 @@ pub enum ExactPayoutEvidence {
         hits: u64,
         trials: u64,
     },
+    Stationary {
+        payout: Amount,
+        probability: Share,
+    },
     Sampled {
         payout: Amount,
         hits: u32,
@@ -102,6 +114,10 @@ pub enum NaturalSupport {
     Enumerated {
         combinations: u64,
         counts: BTreeMap<Amount, u64>,
+    },
+    RoundCounter {
+        combinations: u64,
+        stationary_shares: BTreeMap<Amount, Share>,
     },
     Bounded {
         combinations: u64,
@@ -154,17 +170,28 @@ fn natural_support(
         if analysis.validate_cap(Some(cap)).is_err() {
             return Err(SupportError::Enumeration(EnumerationError::InvalidCap));
         }
-        let mut counts: BTreeMap<Amount, u64> = BTreeMap::new();
+        let mut stationary_shares: BTreeMap<Amount, Share> = BTreeMap::new();
         for &state in &analysis.reachable_states {
+            let pi_s = &analysis.stationary_weights[state as usize];
+            if pi_s.is_zero() {
+                continue;
+            }
             for (&(_, payout), &count) in &analysis.groups[state as usize] {
-                if count > 0 {
-                    *counts.entry(payout).or_default() += count;
+                if count == 0 {
+                    continue;
+                }
+                let cond =
+                    Share::new(count, analysis.total_combinations).expect("total_combinations > 0");
+                let contribution = pi_s * &cond;
+                if !contribution.is_zero() {
+                    let entry = stationary_shares.entry(payout).or_insert_with(Share::zero);
+                    *entry = &*entry + &contribution;
                 }
             }
         }
-        return Ok(NaturalSupport::Enumerated {
+        return Ok(NaturalSupport::RoundCounter {
             combinations: analysis.total_combinations,
-            counts,
+            stationary_shares,
         });
     }
     let policy = snapshot.maximum_return_policy().map(|policy| policy.kind);
@@ -391,6 +418,18 @@ impl SupportEvidence {
                     hits: counts.get(&payout).copied().unwrap_or_default(),
                     trials: *combinations,
                 });
+            } else if let NaturalSupport::RoundCounter {
+                stationary_shares, ..
+            } = &self.natural
+            {
+                if let Some(probability) = stationary_shares.get(&payout) {
+                    evidence.push(ExactPayoutEvidence::Stationary {
+                        payout,
+                        probability: probability.clone(),
+                    });
+                } else {
+                    evidence.push(ExactPayoutEvidence::Impossible { payout });
+                }
             } else {
                 unresolved.insert(payout, 0);
             }
@@ -433,6 +472,15 @@ impl SupportEvidence {
                     PayoutStatus::Impossible
                 }
             }
+            NaturalSupport::RoundCounter {
+                stationary_shares, ..
+            } => {
+                if stationary_shares.contains_key(&payout) {
+                    PayoutStatus::Reachable
+                } else {
+                    PayoutStatus::Impossible
+                }
+            }
             NaturalSupport::Bounded { .. } | NaturalSupport::Seeded => {
                 if self.bounds(payout, payout, &BTreeSet::new()).is_none() {
                     PayoutStatus::Impossible
@@ -451,6 +499,9 @@ impl SupportEvidence {
     ) -> Option<(Amount, Amount)> {
         match &self.natural {
             NaturalSupport::Enumerated { counts, .. } => bounds_in(counts, lower, upper, excluded),
+            NaturalSupport::RoundCounter {
+                stationary_shares, ..
+            } => bounds_in(stationary_shares, lower, upper, excluded),
             NaturalSupport::Bounded { .. } | NaturalSupport::Seeded => {
                 bounds_in(&self.replays, lower, upper, excluded)
             }
@@ -466,6 +517,11 @@ impl SupportEvidence {
     ) -> Vec<Amount> {
         match &self.natural {
             NaturalSupport::Enumerated { counts, .. } => keys_in(counts, lower, upper, excluded)
+                .take(limit)
+                .collect(),
+            NaturalSupport::RoundCounter {
+                stationary_shares, ..
+            } => keys_in(stationary_shares, lower, upper, excluded)
                 .take(limit)
                 .collect(),
             NaturalSupport::Bounded { .. } | NaturalSupport::Seeded => {
@@ -490,7 +546,7 @@ impl SupportEvidence {
                 ..
             } => (maximum, payout_step, cap_possible),
             NaturalSupport::Seeded => (self.payout_limit, Amount(1), self.clips),
-            NaturalSupport::Enumerated { .. } => {
+            NaturalSupport::Enumerated { .. } | NaturalSupport::RoundCounter { .. } => {
                 return self.witnessed_bounds(lower, upper, excluded);
             }
         };

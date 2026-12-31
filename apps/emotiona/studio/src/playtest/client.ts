@@ -54,6 +54,15 @@ export interface PlaytestPoolOutcome {
   readonly bucketProbability: AllocationFraction;
 }
 
+export interface PlaytestRoundCounterInfo {
+  readonly entry: number;
+  readonly visible: number;
+  readonly exit: number;
+  readonly converted: boolean;
+  readonly replayed?: boolean;
+  readonly stakeMicros?: bigint;
+}
+
 export interface PlaytestRound {
   readonly index: number;
   readonly seedTag: string;
@@ -65,6 +74,7 @@ export interface PlaytestRound {
   readonly seed: readonly number[];
   readonly playback: RoundPlayback;
   readonly poolOutcome?: PlaytestPoolOutcome;
+  readonly roundCounter?: PlaytestRoundCounterInfo;
 }
 
 export function roundWagerMicros(round: PlaytestRound): bigint {
@@ -677,6 +687,165 @@ export async function fetchNaturalPlaytest(
     rules: request.rules,
     ...(request.policy !== undefined ? { policy: request.policy } : {}),
   });
+}
+
+export interface RoundCounterPlaytestState {
+  readonly revisionKey: string;
+  readonly stakeMicros: bigint;
+  readonly counter: number;
+  readonly threshold: number;
+  readonly balanceMicros: bigint;
+  readonly debitedRounds: number;
+}
+
+export interface RoundCounterSpinResult {
+  readonly roundId: string;
+  readonly revisionKey: string;
+  readonly stakeMicros: bigint;
+  readonly replayed: boolean;
+  readonly entryCounter: number;
+  readonly visibleMarkers: number;
+  readonly exitCounter: number;
+  readonly converted: boolean;
+  readonly wagerMicros: bigint;
+  readonly payoutMicros: bigint;
+  readonly balanceMicros: bigint;
+  readonly debitedRounds: number;
+  readonly round: PlaytestRound;
+}
+
+export async function fetchRoundCounterState(
+  params: {
+    readonly revisionKey: string;
+    readonly stakeMicros: bigint;
+    readonly initialBalanceMicros?: bigint;
+  },
+  signal: AbortSignal,
+): Promise<RoundCounterPlaytestState> {
+  const response = await sendStudioRequest(
+    "/api/studio/playtest/counter-state",
+    JSON.stringify({
+      revisionKey: params.revisionKey,
+      stakeMicros: params.stakeMicros.toString(),
+      ...(params.initialBalanceMicros !== undefined && {
+        initialBalanceMicros: Number(params.initialBalanceMicros),
+      }),
+    }),
+    signal,
+  );
+  if (!response.ok) {
+    throw await readNaturalError(response);
+  }
+  const wire = object(
+    await response.json(),
+    "revisionKey stakeMicros counter threshold balanceMicros debitedRounds",
+  );
+  return {
+    revisionKey: String(wire.revisionKey),
+    stakeMicros: amount(wire.stakeMicros),
+    counter: index(wire.counter),
+    threshold: index(wire.threshold),
+    balanceMicros: BigInt(String(wire.balanceMicros)),
+    debitedRounds: index(wire.debitedRounds),
+  };
+}
+
+export async function fetchRoundCounterSpin(
+  params: {
+    readonly roundId: string;
+    readonly draft: string | Readonly<Record<string, unknown>>;
+    readonly mathHash: string;
+    readonly revisionKey: string;
+    readonly stakeMicros: bigint;
+    readonly expectedEntryCounter: number;
+    readonly sessionSeed: string;
+    readonly spinIndex: number;
+    readonly rules: PlaytestRules;
+    readonly initialBalanceMicros?: bigint;
+  },
+  signal: AbortSignal,
+): Promise<RoundCounterSpinResult> {
+  const draftObj =
+    typeof params.draft === "string"
+      ? (JSON.parse(params.draft) as Readonly<Record<string, unknown>>)
+      : params.draft;
+  const response = await sendStudioRequest(
+    "/api/studio/playtest/counter-spin",
+    JSON.stringify({
+      roundId: params.roundId,
+      draft: draftObj,
+      revisionKey: params.revisionKey,
+      stakeMicros: params.stakeMicros.toString(),
+      expectedEntryCounter: params.expectedEntryCounter,
+      sessionSeed: encodeSessionSeed(params.sessionSeed),
+      spinIndex: params.spinIndex,
+      rules: validateRules(params.rules, maxPlaytestStepsForDraft(draftObj)),
+      ...(params.initialBalanceMicros !== undefined && {
+        initialBalanceMicros: Number(params.initialBalanceMicros),
+      }),
+    }),
+    signal,
+  );
+  if (!response.ok) {
+    throw await readNaturalError(response);
+  }
+  const wire = object(
+    await response.json(),
+    "version roundId revisionKey stakeMicros replayed entryCounter visibleMarkers exitCounter converted wagerMicros payoutMicros balanceMicros debitedRounds seedTag round",
+  );
+  version(wire.version);
+  const entryCounter = index(wire.entryCounter);
+  const visibleMarkers = index(wire.visibleMarkers);
+  const exitCounter = index(wire.exitCounter);
+  const converted = Boolean(wire.converted);
+  const stakeMicros = amount(wire.stakeMicros);
+  const wagerMicrosVal = amount(wire.wagerMicros);
+  const payoutMicros = amount(wire.payoutMicros);
+  const roundWire = wire.round as Record<string, unknown>;
+  const playback = readPlayback({
+    kind: "natural",
+    protocol: "seeded-v1",
+    round: roundWire,
+    expectedExecution: {
+      stepLimit: params.rules.stepLimit,
+      cap: params.rules.cap,
+      policy: undefined,
+    },
+  });
+  const seedBytes = array(roundWire.seed, index, 32);
+  const playtestRound: PlaytestRound = {
+    index: params.spinIndex,
+    seedTag: String(wire.seedTag),
+    payout: payoutMicros,
+    wagerMicros: wagerMicrosVal,
+    featureEntries: 0,
+    snapshotId: String(roundWire.snapshotId),
+    seed: seedBytes,
+    playback,
+    roundCounter: {
+      entry: entryCounter,
+      visible: visibleMarkers,
+      exit: exitCounter,
+      converted,
+      replayed: Boolean(wire.replayed),
+      stakeMicros,
+    },
+  };
+  return {
+    roundId: String(wire.roundId),
+    revisionKey: String(wire.revisionKey),
+    stakeMicros,
+    replayed: Boolean(wire.replayed),
+    entryCounter,
+    visibleMarkers,
+    exitCounter,
+    converted,
+    wagerMicros: wagerMicrosVal,
+    payoutMicros,
+    balanceMicros: BigInt(String(wire.balanceMicros)),
+    debitedRounds: index(wire.debitedRounds),
+    round: playtestRound,
+  };
 }
 
 export async function fetchJobPlaytest(

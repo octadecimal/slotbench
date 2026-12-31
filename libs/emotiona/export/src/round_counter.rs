@@ -28,6 +28,12 @@ use crate::{
 
 /// Version of every state-conditioned round-counter archive.
 pub const ROUND_COUNTER_ARCHIVE_VERSION: u32 = 10;
+/// Maximum distinct seeds per `(entry, exit, payout)` group allowed during encoding.
+pub const MAX_MIN_DISTINCT_SEEDS_PER_GROUP: u32 = 256;
+/// Maximum seed search attempts per entry state allowed during encoding.
+pub const MAX_SEARCH_PER_STATE: u32 = 200_000;
+/// Maximum retained pool rounds across all states in one v10 package.
+pub const MAX_POOL_ROUNDS: usize = 16_384;
 
 const ROUND_COUNTER_SEED_DOMAIN: &[u8] = b"emotiona-round-counter-seed-v1\0";
 const PACKAGE_HASH_DOMAIN: &[u8] = b"emotiona-round-counter-package-v1\0";
@@ -256,8 +262,12 @@ pub fn encode_round_counter_package(
         "invalid run provenance",
     )?;
     require(
-        settings.min_distinct_seeds_per_group >= 1,
-        "minDistinctSeedsPerGroup must be at least 1",
+        (1..=MAX_MIN_DISTINCT_SEEDS_PER_GROUP).contains(&settings.min_distinct_seeds_per_group),
+        "minDistinctSeedsPerGroup must be between 1 and 256",
+    )?;
+    require(
+        (1..=MAX_SEARCH_PER_STATE).contains(&settings.max_search_per_state),
+        "maxSearchPerState must be between 1 and 200000",
     )?;
     require(
         snapshot.has_round_counter(),
@@ -267,15 +277,34 @@ pub fn encode_round_counter_package(
     analysis.validate_cap(Some(settings.cap)).map_err(|_| {
         invalid("cap must be a whole wager multiple covering the largest combined award")
     })?;
+    let threshold = analysis.threshold as usize;
+    let min_seeds = settings.min_distinct_seeds_per_group as usize;
+    let max_search = settings.max_search_per_state as usize;
+    let mut total_expected_rows = 0_usize;
+    for entry in 0..threshold {
+        let group_count = analysis.positive_groups(entry as u32).len();
+        let required_for_state = group_count
+            .checked_mul(min_seeds)
+            .ok_or_else(|| invalid("required round-counter pool size overflow"))?;
+        require(
+            required_for_state <= max_search,
+            "maxSearchPerState is smaller than required distinct seeds across positive groups",
+        )?;
+        total_expected_rows = total_expected_rows
+            .checked_add(required_for_state)
+            .ok_or_else(|| invalid("required round-counter pool size overflow"))?;
+    }
+    require(
+        total_expected_rows <= MAX_POOL_ROUNDS,
+        "required round-counter pool size exceeds archive row bound",
+    )?;
     let event_capabilities = capabilities::required_event_capabilities(snapshot)?;
     let rules = Rules {
         step_limit: snapshot.default_step_limit(),
         cap: Some(settings.cap),
     };
 
-    let threshold = analysis.threshold as usize;
-    let min_seeds = settings.min_distinct_seeds_per_group as usize;
-    let mut pool_rows: Vec<RoundCounterPoolRound> = Vec::new();
+    let mut pool_rows: Vec<RoundCounterPoolRound> = Vec::with_capacity(total_expected_rows);
     let mut states_spec: Vec<RoundCounterStateSpec> = Vec::with_capacity(threshold);
     let mut next_ordinal = 0_u32;
 
@@ -739,6 +768,23 @@ pub fn read_round_counter_package(
         let expected =
             play_resolved_round_with_counter(&snapshot, row.seed, rules, Some(row.entry))
                 .map_err(|err| invalid(format!("deterministic replay failed: {err:?}")))?;
+        require(
+            expected.version() == STATEFUL_ROUND_VERSION,
+            "round-counter package requires version 2 stateful rounds",
+        )?;
+        require(
+            expected.snapshot_id() == manifest.math_hash && expected.wager() == manifest.wager,
+            "replayed round identity or wager disagrees with manifest",
+        )?;
+        let expected_rc = expected
+            .round_counter()
+            .ok_or_else(|| invalid("missing roundCounter state on replayed round"))?;
+        require(
+            expected_rc.entry == row.entry
+                && expected_rc.exit == row.exit
+                && expected.total().as_amount() == Some(row.payout),
+            "replayed round disagrees with pool row",
+        )?;
         capabilities::check_events(&expected_caps, expected.events())?;
         let expected_bytes = encode_canonical(&expected)?;
         require(
@@ -910,6 +956,12 @@ mod tests {
     fn repack_with_updated_digests(entries: &[(String, Vec<u8>)]) -> Vec<u8> {
         let mut map: BTreeMap<String, Vec<u8>> = entries.iter().cloned().collect();
         let mut manifest: Value = serde_json::from_slice(&map["manifest.json"]).unwrap();
+        let math_hash = manifest["mathHash"].as_str().unwrap().to_owned();
+        manifest["packageHash"] = Value::String(compute_package_hash(
+            &math_hash,
+            &map["state-table.json"],
+            &map["pool.ndjson"],
+        ));
         for f in manifest["files"].as_array_mut().unwrap() {
             let path = f["path"].as_str().unwrap().to_owned();
             let body = &map[&path];
@@ -1107,5 +1159,181 @@ mod tests {
             let tampered = repack_with_updated_digests(&entries);
             assert!(read_round_counter_package(tampered.as_slice(), None).is_err());
         }
+
+        // 5) Duplicate seed within the same positive group (with valid file digests and packageHash!)
+        {
+            let mut entries = base_entries.clone();
+            let pool = &mut entries
+                .iter_mut()
+                .find(|(n, _)| n == "pool.ndjson")
+                .unwrap()
+                .1;
+            let mut pool_lines: Vec<Value> = pool
+                .split(|&b| b == b'\n')
+                .filter(|l| !l.is_empty())
+                .map(|l| serde_json::from_slice(l).unwrap())
+                .collect();
+            // Rows 0 and 1 belong to the same (entry, exit, payout) group (min_distinct_seeds_per_group = 2).
+            assert_eq!(pool_lines[0]["entry"], pool_lines[1]["entry"]);
+            assert_eq!(pool_lines[0]["exit"], pool_lines[1]["exit"]);
+            assert_eq!(pool_lines[0]["payout"], pool_lines[1]["payout"]);
+            pool_lines[1]["seed"] = pool_lines[0]["seed"].clone();
+            let mut rebuilt_pool = Vec::new();
+            for mut line in pool_lines {
+                line.sort_all_objects();
+                rebuilt_pool.extend_from_slice(&serde_json::to_vec(&line).unwrap());
+                rebuilt_pool.push(b'\n');
+            }
+            *pool = rebuilt_pool;
+            let events = &mut entries
+                .iter_mut()
+                .find(|(n, _)| n == "events.ndjson")
+                .unwrap()
+                .1;
+            let mut event_lines: Vec<Vec<u8>> = events
+                .split(|&b| b == b'\n')
+                .filter(|l| !l.is_empty())
+                .map(<[u8]>::to_vec)
+                .collect();
+            event_lines[1] = event_lines[0].clone();
+            let mut rebuilt_events = Vec::new();
+            for line in event_lines {
+                rebuilt_events.extend_from_slice(&line);
+                rebuilt_events.push(b'\n');
+            }
+            *events = rebuilt_events;
+            let tampered = repack_with_updated_digests(&entries);
+            let err = read_round_counter_package(tampered.as_slice(), None)
+                .expect_err("duplicate seed must fail");
+            assert!(
+                err.to_string().contains("duplicate seed"),
+                "expected duplicate seed error, got: {err}"
+            );
+        }
+
+        // 6) Cross-file pool vs. replay mismatch WITH valid digests, valid packageHash, and
+        //    authentic deterministic events for the swapped seeds!
+        {
+            let mut entries = base_entries.clone();
+            let mut pool_lines: Vec<Value> = entries
+                .iter()
+                .find(|(n, _)| n == "pool.ndjson")
+                .unwrap()
+                .1
+                .split(|&b| b == b'\n')
+                .filter(|l| !l.is_empty())
+                .map(|l| serde_json::from_slice(l).unwrap())
+                .collect();
+            let mut event_lines: Vec<Vec<u8>> = entries
+                .iter()
+                .find(|(n, _)| n == "events.ndjson")
+                .unwrap()
+                .1
+                .split(|&b| b == b'\n')
+                .filter(|l| !l.is_empty())
+                .map(<[u8]>::to_vec)
+                .collect();
+            // Find two rows with the SAME entry state but DIFFERENT (exit, payout) groups!
+            let idx_a = 0_usize;
+            let entry_a = pool_lines[idx_a]["entry"].as_u64().unwrap();
+            let exit_a = pool_lines[idx_a]["exit"].as_u64().unwrap();
+            let payout_a = pool_lines[idx_a]["payout"].as_str().unwrap().to_owned();
+            let idx_b = pool_lines
+                .iter()
+                .position(|row| {
+                    row["entry"].as_u64() == Some(entry_a)
+                        && (row["exit"].as_u64() != Some(exit_a)
+                            || row["payout"].as_str() != Some(payout_a.as_str()))
+                })
+                .expect("two distinct groups for same entry state");
+            // Swap ONLY the seeds in pool.ndjson and swap their authentic events in events.ndjson!
+            // Now every integrity digest, packageHash, eventCount, AND deterministic replay of row.seed
+            // matches events.ndjson — EXCEPT replayed exit/payout disagrees with row.exit/row.payout!
+            let seed_a = pool_lines[idx_a]["seed"].clone();
+            let seed_b = pool_lines[idx_b]["seed"].clone();
+            pool_lines[idx_a]["seed"] = seed_b;
+            pool_lines[idx_b]["seed"] = seed_a;
+            event_lines.swap(idx_a, idx_b);
+
+            let mut rebuilt_pool = Vec::new();
+            for mut line in pool_lines {
+                line.sort_all_objects();
+                rebuilt_pool.extend_from_slice(&serde_json::to_vec(&line).unwrap());
+                rebuilt_pool.push(b'\n');
+            }
+            entries
+                .iter_mut()
+                .find(|(n, _)| n == "pool.ndjson")
+                .unwrap()
+                .1 = rebuilt_pool;
+
+            let mut rebuilt_events = Vec::new();
+            for line in event_lines {
+                rebuilt_events.extend_from_slice(&line);
+                rebuilt_events.push(b'\n');
+            }
+            entries
+                .iter_mut()
+                .find(|(n, _)| n == "events.ndjson")
+                .unwrap()
+                .1 = rebuilt_events;
+
+            let tampered = repack_with_updated_digests(&entries);
+            let err = read_round_counter_package(tampered.as_slice(), None)
+                .expect_err("cross-file pool vs replay mismatch must fail");
+            assert!(
+                err.to_string()
+                    .contains("replayed round disagrees with pool row"),
+                "expected pool-vs-replay mismatch error, got: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn encoder_rejects_unbounded_or_impossible_search_settings_before_allocating() {
+        let snap = sample_snapshot();
+        // Huge min_distinct_seeds_per_group must reject immediately without OOM.
+        let huge = encode_round_counter_package(
+            Kind::Verified,
+            sample_origin(),
+            &snap,
+            RoundCounterPackageSettings {
+                cap: Amount(12 * BASE_WAGER.0),
+                min_distinct_seeds_per_group: u32::MAX,
+                seed_prefix: [9_u8; 24],
+                max_search_per_state: 100,
+            },
+            16 * 1024 * 1024,
+        );
+        assert!(huge.is_err());
+
+        // Zero or oversized max_search_per_state must reject immediately.
+        let zero_search = encode_round_counter_package(
+            Kind::Verified,
+            sample_origin(),
+            &snap,
+            RoundCounterPackageSettings {
+                cap: Amount(12 * BASE_WAGER.0),
+                min_distinct_seeds_per_group: 1,
+                seed_prefix: [9_u8; 24],
+                max_search_per_state: 0,
+            },
+            16 * 1024 * 1024,
+        );
+        assert!(zero_search.is_err());
+
+        let huge_search = encode_round_counter_package(
+            Kind::Verified,
+            sample_origin(),
+            &snap,
+            RoundCounterPackageSettings {
+                cap: Amount(12 * BASE_WAGER.0),
+                min_distinct_seeds_per_group: 1,
+                seed_prefix: [9_u8; 24],
+                max_search_per_state: 1_000_000,
+            },
+            16 * 1024 * 1024,
+        );
+        assert!(huge_search.is_err());
     }
 }

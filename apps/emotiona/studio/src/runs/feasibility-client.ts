@@ -151,6 +151,8 @@ export function blockerText(value: unknown) {
       return `Proven payouts currently support ${ratioText(blocker.minimum, 100n)}% to ${ratioText(blocker.maximum, 100n)}% RTP. ${searchInstruction(blocker.status)}`;
     case "impossible-diversity":
       return `${coverageScope(blocker)} cannot meet the diversity minimum with its eligible stop combinations. Adjust the minimum or the game.`;
+    case "reweighting-disabled":
+      return "Payout reweighting is disabled for paid-round counter games. Targets checks feasibility only.";
     default:
       return invalidReport();
   }
@@ -187,6 +189,99 @@ function needsEvidence(value: unknown) {
   return code === "range-needs-evidence" || code === "rtp-needs-evidence";
 }
 
+export interface RoundCounterAnalysisReport {
+  readonly markerSymbolId: string;
+  readonly wildSymbolId: string;
+  readonly threshold: number;
+  readonly totalCombinations: number;
+  readonly maxCombinedAward: bigint;
+  readonly period: number;
+  readonly reachableStates: readonly number[];
+  readonly stationaryRtp: {
+    readonly numerator: bigint;
+    readonly denominator: bigint;
+  };
+  readonly stationaryHitRate: {
+    readonly numerator: bigint;
+    readonly denominator: bigint;
+  };
+  readonly stationaryWeights: readonly {
+    readonly numerator: bigint;
+    readonly denominator: bigint;
+  }[];
+  readonly stateMeanReturns: readonly {
+    readonly numerator: bigint;
+    readonly denominator: bigint;
+  }[];
+  readonly stateHitRates: readonly {
+    readonly numerator: bigint;
+    readonly denominator: bigint;
+  }[];
+  readonly transitions: readonly (readonly {
+    readonly numerator: bigint;
+    readonly denominator: bigint;
+  }[])[];
+}
+
+function readShareObject(value: unknown): {
+  readonly numerator: bigint;
+  readonly denominator: bigint;
+} {
+  const { numerator, denominator } = record(value);
+  const den = unsigned(denominator);
+  if (den === 0n) invalidReport();
+  return { numerator: unsigned(numerator), denominator: den };
+}
+
+export function decodeRoundCounterAnalysis(
+  raw: unknown,
+): RoundCounterAnalysisReport {
+  const obj = record(raw);
+  const markerSymbolId =
+    typeof obj.markerSymbolId === "string"
+      ? obj.markerSymbolId
+      : invalidReport();
+  const wildSymbolId =
+    typeof obj.wildSymbolId === "string" ? obj.wildSymbolId : invalidReport();
+  const threshold =
+    typeof obj.threshold === "number" ? obj.threshold : invalidReport();
+  const totalCombinations =
+    typeof obj.totalCombinations === "number"
+      ? obj.totalCombinations
+      : invalidReport();
+  const maxCombinedAward = unsigned(obj.maxCombinedAward);
+  const period = typeof obj.period === "number" ? obj.period : invalidReport();
+  if (!Array.isArray(obj.reachableStates)) invalidReport();
+  const reachableStates = obj.reachableStates.map((v: unknown) =>
+    typeof v === "number" ? v : invalidReport(),
+  );
+  if (
+    !Array.isArray(obj.stationaryWeights) ||
+    !Array.isArray(obj.stateMeanReturns) ||
+    !Array.isArray(obj.stateHitRates) ||
+    !Array.isArray(obj.transitions)
+  ) {
+    invalidReport();
+  }
+  return {
+    markerSymbolId,
+    wildSymbolId,
+    threshold,
+    totalCombinations,
+    maxCombinedAward,
+    period,
+    reachableStates,
+    stationaryRtp: readShareObject(obj.stationaryRtp),
+    stationaryHitRate: readShareObject(obj.stationaryHitRate),
+    stationaryWeights: obj.stationaryWeights.map(readShareObject),
+    stateMeanReturns: obj.stateMeanReturns.map(readShareObject),
+    stateHitRates: obj.stateHitRates.map(readShareObject),
+    transitions: obj.transitions.map((row: unknown) =>
+      Array.isArray(row) ? row.map(readShareObject) : invalidReport(),
+    ),
+  };
+}
+
 export async function checkFeasibility(request: string, signal: AbortSignal) {
   const response = await sendStudioRequest(
     "/api/studio/lines-feasibility",
@@ -201,7 +296,12 @@ export async function checkFeasibility(request: string, signal: AbortSignal) {
     throw new Error("Studio could not check feasibility. Try again.");
   const result = record(await response.json());
   const { method } = record(result.support);
-  if (method !== "enumerated" && method !== "bounded" && method !== "seeded")
+  if (
+    method !== "enumerated" &&
+    method !== "round-counter" &&
+    method !== "bounded" &&
+    method !== "seeded"
+  )
     invalidReport();
   const assessment = record(result.assessment);
   if (
@@ -220,6 +320,10 @@ export async function checkFeasibility(request: string, signal: AbortSignal) {
     (typeof planHash !== "string" || !/^[a-f0-9]{64}$/u.test(planHash))
   )
     invalidReport();
+  const roundCounter =
+    result.roundCounter !== undefined && result.roundCounter !== null
+      ? decodeRoundCounterAnalysis(result.roundCounter)
+      : undefined;
   return {
     method,
     blockers: Array.from(assessment.blockers, (blocker: unknown) => ({
@@ -228,6 +332,7 @@ export async function checkFeasibility(request: string, signal: AbortSignal) {
     })),
     frozen: planHash !== null,
     coverage: Array.from(assessment.coverageGaps, coverageText),
+    ...(roundCounter !== undefined && { roundCounter }),
   };
 }
 
@@ -251,9 +356,16 @@ export async function checkExactPayoutEvidence(
   const { exactPayoutEvidence } = record(await response.json());
   if (!Array.isArray(exactPayoutEvidence)) invalidReport();
   return Array.from(exactPayoutEvidence, (row: unknown) => {
-    const { method, payout, hits, trials } = record(row);
+    const { method, payout, hits, trials, probability } = record(row);
     const amount = unsigned(payout);
     if (method === "impossible") return { method, amount } as const;
+    if (method === "stationary") {
+      return {
+        method,
+        amount,
+        probability: readShareObject(probability),
+      } as const;
+    }
     if (
       (method !== "enumerated" && method !== "sampled") ||
       typeof hits !== "number" ||

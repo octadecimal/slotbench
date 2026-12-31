@@ -1133,9 +1133,9 @@ fn genetic_optimizer_scores_both_branches_exactly_and_keeps_round_counter_fixed(
         awards: vec![AwardBounds {
             symbol_id: "A".into(),
             count: 3,
-            min: Amount(1 * BASE_WAGER.0),
+            min: BASE_WAGER,
             max: Amount(60 * BASE_WAGER.0),
-            increment: Amount(1 * BASE_WAGER.0),
+            increment: BASE_WAGER,
         }],
         counts: Vec::new(),
         ties: Vec::new(),
@@ -1183,5 +1183,142 @@ fn genetic_optimizer_scores_both_branches_exactly_and_keeps_round_counter_fixed(
         "optimizer must improve exact stationary RTP toward target: base={:?}, best={:?}",
         base_analysis.stationary_rtp,
         best_analysis.stationary_rtp
+    );
+}
+
+#[test]
+fn feasibility_support_and_exact_payouts_report_stationary_shares_and_round_version_2() {
+    // MBBB / MBBB example: 16 stops, 7 reachable states, only 2x scatter crossing prize.
+    // By hand: per reel P(0 M) = 1/4, P(1 M) = 3/4 -> P(0)=1/16, P(1)=6/16, P(2)=9/16.
+    // Exact stationary P(2x) = 234375 / 1153984, P(0x) = 919609 / 1153984, RTP = 234375 / 576992.
+    let draft = json!({
+        "version": 1,
+        "evaluatorVersion": 8,
+        "streamVersion": 1,
+        "id": "rc-mbbb-stationary",
+        "modeId": "base",
+        "dimensions": { "reels": 5, "rows": 3 },
+        "winRules": {
+            "between": "sum",
+            "stack": "highest",
+            "wilds": [{ "symbolId": "W", "excludes": ["A", "B", "M"], "ownPay": true }],
+            "multipliers": [],
+            "rules": [
+                {
+                    "id": "lines",
+                    "kind": "line",
+                    "direction": "left-to-right",
+                    "minimum": 3,
+                    "priority": 10,
+                    "exclusive": false,
+                    "overlap": true,
+                    "within": "highest-per-path",
+                    "symbols": [],
+                    "awards": []
+                },
+                {
+                    "id": "crossing-prize",
+                    "kind": "scatter",
+                    "direction": "left-to-right",
+                    "minimum": 1,
+                    "priority": 5,
+                    "exclusive": false,
+                    "overlap": true,
+                    "within": "highest",
+                    "symbols": ["W"],
+                    "awards": [{ "count": 1, "amount": "2000000" }]
+                }
+            ]
+        },
+        "gridEffects": {
+            "repeat": "none",
+            "limit": 0,
+            "actions": [],
+            "roundCounter": {
+                "markerSymbolId": "M",
+                "wildSymbolId": "W",
+                "threshold": 7
+            }
+        },
+        "modes": [{
+            "id": "base",
+            "symbols": ["A", "B", "M", "W"],
+            "strips": [
+                ["M", "B", "B", "B"],
+                ["M", "B", "B", "B"],
+                ["B"],
+                ["B"],
+                ["B"]
+            ],
+            "lines": [{ "id": "mid", "rows": [1, 1, 1, 1, 1] }],
+            "awards": [{ "symbolId": "A", "count": 3, "amount": ["10"], "quantize": "exact" }]
+        }],
+        "features": []
+    });
+    let snap = resolve_lines(&draft.to_string()).expect("valid MBBB draft");
+    let analysis = enumerate_round_counter(&snap).expect("exact analysis");
+    let expected_p2 = Share::new(234_375, 1_153_984).unwrap();
+    let expected_p0 = Share::new(919_609, 1_153_984).unwrap();
+    let expected_rtp = Share::new(234_375, 576_992).unwrap();
+    assert_eq!(analysis.stationary_hit_rate, expected_p2);
+    assert_eq!(analysis.stationary_rtp, expected_rtp);
+
+    let cap = Amount(2 * BASE_WAGER.0);
+    let evidence = inspect_support(&snap, cap, 100_000, &[], 0).expect("support");
+    assert_eq!(
+        evidence.identity().round_version(),
+        STATEFUL_ROUND_VERSION,
+        "stateful snapshot identity must record round_version = 2"
+    );
+    match evidence.natural() {
+        emotiona_contract::feasibility::NaturalSupport::RoundCounter {
+            combinations,
+            stationary_shares,
+        } => {
+            assert_eq!(*combinations, 16);
+            assert_eq!(
+                stationary_shares.get(&Amount(2 * BASE_WAGER.0)),
+                Some(&expected_p2)
+            );
+            assert_eq!(stationary_shares.get(&Amount(0)), Some(&expected_p0));
+        }
+        other => panic!("expected NaturalSupport::RoundCounter, got {other:?}"),
+    }
+
+    let targets = vec![
+        emotiona_contract::feasibility::ExactTarget {
+            payout: Amount(0),
+            probability: expected_p0.clone(),
+            minima: Default::default(),
+        },
+        emotiona_contract::feasibility::ExactTarget {
+            payout: Amount(2 * BASE_WAGER.0),
+            probability: expected_p2.clone(),
+            minima: Default::default(),
+        },
+        emotiona_contract::feasibility::ExactTarget {
+            payout: Amount(5 * BASE_WAGER.0),
+            probability: Share::new(1, 100).unwrap(),
+            minima: Default::default(),
+        },
+    ];
+    let exact = evidence
+        .exact_payouts(&snap, &targets)
+        .expect("exact payouts");
+    assert_eq!(
+        exact,
+        vec![
+            emotiona_contract::feasibility::ExactPayoutEvidence::Stationary {
+                payout: Amount(0),
+                probability: expected_p0,
+            },
+            emotiona_contract::feasibility::ExactPayoutEvidence::Stationary {
+                payout: Amount(2 * BASE_WAGER.0),
+                probability: expected_p2,
+            },
+            emotiona_contract::feasibility::ExactPayoutEvidence::Impossible {
+                payout: Amount(5 * BASE_WAGER.0),
+            },
+        ]
     );
 }
