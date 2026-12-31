@@ -5,16 +5,17 @@ import { describe, expect, it } from "vitest";
  * First-load JavaScript of Pocket Lines (gzip, level 9): 259,539 B pre-#952 baseline plus
  * 392 B from Slice mechanaria-play-a-game/6 (259,931 B on main at 62a11364d, actual
  * 260,172 B) plus 3,446 B from Slice mechanaria-play-a-game/8 (263,377 B on main at
- * c15ce1f50, actual 263,618 B) plus 1,841 B from Slice mechanaria-play-a-game/9
+ * c15ce1f50, actual 263,618 B) plus 2,192 B from Slice mechanaria-play-a-game/9
  * (evaluator 8 / `grid-transformed` wire schema and non-cascade Rule 24 checks with full
- * cascade checks split lazily out of first download, engine walk `settled.aboveBet` +
- * deferred cascade `settled.celebrates` + monotonic last-win hold, `reel-set` /
- * `win-presentation` fall handling, `game-check` portrait/look grid checks, minus 129 B
- * from moving workbench-only `loadRecordedRounds` out of `game-files.ts`; 265,459 B
- * measured in a fresh build).
+ * cascade checks split lazily out of first download, shared `roundPresentation` for
+ * `settled.aboveBet` + deferred cascade `settled.celebrates` + monotonic last-win hold,
+ * ordered unpaid-before-cap check, permanent round-refusal stop in network, startup
+ * failure retry button, `reel-set` / `win-presentation` fall handling, `game-check`
+ * portrait/look grid checks, minus 129 B from moving workbench-only `loadRecordedRounds`
+ * out of `game-files.ts`; 265,810 B measured in a fresh build).
  * Games without `page.json` may add at most 300 bytes gzip for the lazy hook into optional page parts.
  */
-const PRE_SLICE_FIRST_JS_GZIP = 265_218;
+const PRE_SLICE_FIRST_JS_GZIP = 265_569;
 const MAX_HOOK_GROWTH_GZIP = 300;
 
 interface SizeFileEntry {
