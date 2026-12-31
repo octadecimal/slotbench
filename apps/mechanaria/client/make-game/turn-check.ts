@@ -20,7 +20,7 @@ const MAX_TIME_DELTA_MS = 17;
 const MAX_PIXEL_DELTA = 2;
 const DEFAULT_MAX_ROUND_MS = 600_000;
 const STEP_MS = 500;
-const SETTLE_MS = 1000;
+const SETTLE_MS = 5000;
 
 export interface ViewportSize {
   readonly width: number;
@@ -274,16 +274,20 @@ export async function isImageBlankOrBlack(png: Buffer): Promise<boolean> {
     .raw()
     .toBuffer({ resolveWithObject: true });
   if (info.width === 0 || info.height === 0) return true;
+  const r0 = data[0] ?? 0;
+  const g0 = data[1] ?? 0;
+  const b0 = data[2] ?? 0;
+  let uniform = true;
+  let allBlack = true;
   for (let i = 0; i < data.length; i += 4) {
-    if (
-      (data[i] ?? 0) > 0 ||
-      (data[i + 1] ?? 0) > 0 ||
-      (data[i + 2] ?? 0) > 0
-    ) {
-      return false;
-    }
+    const r = data[i] ?? 0;
+    const g = data[i + 1] ?? 0;
+    const b = data[i + 2] ?? 0;
+    if (r > 0 || g > 0 || b > 0) allBlack = false;
+    if (r !== r0 || g !== g0 || b !== b0) uniform = false;
+    if (!allBlack && !uniform) return false;
   }
-  return true;
+  return allBlack || uniform;
 }
 
 async function comparePictures(
@@ -398,8 +402,14 @@ async function startServer(
     throw error;
   }
   return {
-    stop() {
+    async stop() {
+      if (proc.exitCode !== null || proc.signalCode !== null) return;
+      const exited = new Promise<void>((res) => proc.once("exit", () => res()));
       proc.kill();
+      await Promise.race([
+        exited,
+        new Promise<void>((res) => setTimeout(res, 2000)),
+      ]);
     },
   };
 }
@@ -472,6 +482,16 @@ const speakerInitScript = `
     });
     return Reflect.apply(start, this, given);
   });
+  // End wall-clock CSS transitions on page chrome/round overlays so held-clock comparisons are exact.
+  const disableCssTransitions = () => {
+    if (document.getElementById("turn-check-no-transitions")) return;
+    const style = document.createElement("style");
+    style.id = "turn-check-no-transitions";
+    style.textContent = "*, *::before, *::after { transition-duration: 0s !important; transition-delay: 0s !important; }";
+    (document.head || document.documentElement).append(style);
+  };
+  if (document.documentElement) disableCssTransitions();
+  document.addEventListener("DOMContentLoaded", disableCssTransitions, { once: true });
 `;
 
 const FIXED_EPOCH = 1_700_000_000_000;
@@ -624,6 +644,7 @@ export async function runTurnCheck(options: {
   readonly serverPort?: number;
   readonly rounds?: readonly string[];
   readonly sizePairs?: readonly (readonly [ViewportSize, ViewportSize])[];
+  readonly directions?: readonly (readonly [ViewportSize, ViewportSize])[];
   readonly maxRoundMs?: number;
   readonly injectFaultScript?: string;
   readonly log?: (line: string) => void;
@@ -634,6 +655,12 @@ export async function runTurnCheck(options: {
   const log = options.log ?? ((line: string) => console.log(line));
   const roundNames = options.rounds ?? listRecordedRounds(gameFolder);
   const sizePairs = options.sizePairs ?? TURN_SIZE_PAIRS;
+  const directions: readonly (readonly [ViewportSize, ViewportSize])[] =
+    options.directions ??
+    sizePairs.flatMap(([sizeA, sizeB]) => [
+      [sizeB, sizeA] as const,
+      [sizeA, sizeB] as const,
+    ]);
   const maxRoundMs = options.maxRoundMs ?? DEFAULT_MAX_ROUND_MS;
   const manifest = JSON.parse(
     readFileSync(join(gameFolder, "assets", "manifest.json"), "utf8"),
@@ -653,202 +680,194 @@ export async function runTurnCheck(options: {
     browser = await chromium.launch({
       args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
     });
-    const context = await browser.newContext();
-    try {
-      const playSession = async (
-        startSize: ViewportSize,
-        restSize: ViewportSize,
-        otherSize: ViewportSize | undefined,
-      ): Promise<Map<string, RoundCapture>> => {
-        const id = ++sessionId;
-        const dataDir = join(tempDir, `session-${id}`);
-        let server: Awaited<ReturnType<typeof startServer>> | undefined;
-        let page: Page | undefined;
-        const captures = new Map<string, RoundCapture>();
-        try {
-          server = await startServer(
-            gameFolder,
-            dataDir,
-            serverPort,
-            roundNames.join(","),
-          );
-          page = await context.newPage();
-          await page.clock.install({ time: FIXED_EPOCH });
-          const collectors = await openInstrumentedPage(
-            page,
-            client!.url,
-            startSize,
-            options.injectFaultScript,
-          );
+    const playSession = async (
+      startSize: ViewportSize,
+      restSize: ViewportSize,
+      otherSize: ViewportSize | undefined,
+    ): Promise<Map<string, RoundCapture>> => {
+      const id = ++sessionId;
+      const dataDir = join(tempDir, `session-${id}`);
+      let server: Awaited<ReturnType<typeof startServer>> | undefined;
+      let context:
+        | Awaited<ReturnType<NonNullable<typeof browser>["newContext"]>>
+        | undefined;
+      let page: Page | undefined;
+      const captures = new Map<string, RoundCapture>();
+      try {
+        server = await startServer(
+          gameFolder,
+          dataDir,
+          serverPort,
+          roundNames.join(","),
+        );
+        // Each session gets its own context so Playwright's fake clock starts from the exact
+        // same performance.now() origin and animation-frame phase on every straight and turned run.
+        context = await browser!.newContext();
+        page = await context.newPage();
+        await page.clock.install({ time: FIXED_EPOCH });
+        const collectors = await openInstrumentedPage(
+          page,
+          client!.url,
+          startSize,
+          options.injectFaultScript,
+        );
 
-          let currentSize = startSize;
-          const modelFields = [
-            ...Object.keys(engineFields),
-            "chosen.bet",
-            "shown.grid",
-          ];
-
-          for (const roundName of roundNames) {
-            const consoleStart = collectors.consoleErrors.length;
-            const pageStart = collectors.pageErrors.length;
-            const failedStart = collectors.failedRequests.length;
-            const includeLoadErrors = captures.size === 0;
-            collectors.resetRound();
-            await page.evaluate(() => {
-              globalThis.__turnRoundStart = Date.now();
-              if (globalThis.__turnSteps) globalThis.__turnSteps.length = 0;
-              if (globalThis.__turnSounds) globalThis.__turnSounds.length = 0;
-            });
-            collectors.setCapturingRequests(true);
-
-            await page.keyboard.press("Space");
-            await page.waitForFunction(
-              () =>
-                globalThis.__turnGame?.model.read("lifecycle") === "presenting",
-            );
-
-            let elapsedMs = 0;
-            let reachedIdle = false;
-            while (elapsedMs < maxRoundMs) {
-              await page.clock.runFor(STEP_MS);
-              elapsedMs += STEP_MS;
-              if (otherSize !== undefined) {
-                currentSize =
-                  currentSize.width === restSize.width &&
-                  currentSize.height === restSize.height
-                    ? otherSize
-                    : restSize;
-                await page.setViewportSize(currentSize);
-                await waitForCanvasSize(page, currentSize);
-              }
-              const lifecycle = await page.evaluate(() =>
-                globalThis.__turnGame?.model.read("lifecycle"),
-              );
-              if (lifecycle === "idle") {
-                reachedIdle = true;
-                break;
-              }
-            }
-
-            if (
-              currentSize.width !== restSize.width ||
-              currentSize.height !== restSize.height
-            ) {
-              currentSize = restSize;
-              await page.setViewportSize(restSize);
-              await waitForCanvasSize(page, restSize);
-            }
-            await page.clock.fastForward(SETTLE_MS);
-            await page.clock.runFor(16);
-            collectors.setCapturingRequests(false);
-
-            const restPng = await page
-              .locator("canvas")
-              .screenshot({ animations: "disabled" });
-            const sounds = await readSoundsInOrder(page, manifest.sounds);
-            const { steps, finalModel, sameCanvas } = await page.evaluate(
-              (fields) => {
-                const finalModel = Object.fromEntries(
-                  fields.map((f) => [f, globalThis.__turnGame?.model.read(f)]),
-                );
-                return {
-                  steps: globalThis.__turnSteps ?? [],
-                  finalModel,
-                  sameCanvas: globalThis.__turnSameCanvas?.() ?? false,
-                };
-              },
-              modelFields,
-            );
-
-            const record: TurnRunRecord = {
-              steps,
-              finalModel,
-              sounds,
-              requests: [...collectors.roundRequests],
-              sameCanvas,
-              reachedIdle,
-              elapsedMs,
-              consoleErrors: includeLoadErrors
-                ? [...collectors.consoleErrors]
-                : collectors.consoleErrors.slice(consoleStart),
-              pageErrors: includeLoadErrors
-                ? [...collectors.pageErrors]
-                : collectors.pageErrors.slice(pageStart),
-              failedRequests: includeLoadErrors
-                ? [...collectors.failedRequests]
-                : collectors.failedRequests.slice(failedStart),
-              restLayout: restSize,
-            };
-            captures.set(roundName, { record, restPng });
-            if (!reachedIdle) break;
-          }
-          return captures;
-        } finally {
-          await page?.close();
-          server?.stop();
-        }
-      };
-
-      // Open one straight baseline game per unique layout size across all rounds.
-      const uniqueSizes = new Map<string, ViewportSize>();
-      for (const [a, b] of sizePairs) {
-        uniqueSizes.set(formatViewport(a), a);
-        uniqueSizes.set(formatViewport(b), b);
-      }
-      const straightBySize = new Map<string, Map<string, RoundCapture>>();
-      for (const [key, size] of uniqueSizes) {
-        straightBySize.set(key, await playSession(size, size, undefined));
-      }
-
-      // For each pair, end once in size A (opened in B) and once in size B (opened in A).
-      for (const [sizeA, sizeB] of sizePairs) {
-        const directions: readonly (readonly [ViewportSize, ViewportSize])[] = [
-          [sizeB, sizeA],
-          [sizeA, sizeB],
+        let currentSize = startSize;
+        const modelFields = [
+          ...Object.keys(engineFields),
+          "chosen.bet",
+          "shown.grid",
         ];
-        for (const [startSize, restSize] of directions) {
-          const restKey = formatViewport(restSize);
-          const baseMap = straightBySize.get(restKey)!;
-          const turnedMap = await playSession(startSize, restSize, startSize);
-          for (const roundName of roundNames) {
-            const base = baseMap.get(roundName);
-            const turned = turnedMap.get(roundName);
-            if (!base || !turned) {
-              const line = `round ${roundName}, ${restKey}: did not run because an earlier round did not reach idle`;
-              lines.push(line);
-              log(line);
-              allOk = false;
-              continue;
+
+        for (const roundName of roundNames) {
+          const consoleStart = collectors.consoleErrors.length;
+          const pageStart = collectors.pageErrors.length;
+          const failedStart = collectors.failedRequests.length;
+          const includeLoadErrors = captures.size === 0;
+          collectors.resetRound();
+          await page.evaluate(() => {
+            globalThis.__turnRoundStart = Date.now();
+            if (globalThis.__turnSteps) globalThis.__turnSteps.length = 0;
+            if (globalThis.__turnSounds) globalThis.__turnSounds.length = 0;
+          });
+          collectors.setCapturingRequests(true);
+
+          await page.keyboard.press("Space");
+          await page.waitForFunction(
+            () =>
+              globalThis.__turnGame?.model.read("lifecycle") === "presenting",
+          );
+
+          let elapsedMs = 0;
+          let reachedIdle = false;
+          while (elapsedMs < maxRoundMs) {
+            await page.clock.runFor(STEP_MS);
+            elapsedMs += STEP_MS;
+            if (otherSize !== undefined) {
+              currentSize =
+                currentSize.width === restSize.width &&
+                currentSize.height === restSize.height
+                  ? otherSize
+                  : restSize;
+              await page.setViewportSize(currentSize);
+              await waitForCanvasSize(page, currentSize);
             }
-            const compared = await comparePictures(
-              turned.restPng,
-              base.restPng,
+            const lifecycle = await page.evaluate(() =>
+              globalThis.__turnGame?.model.read("lifecycle"),
             );
-            const blankOrBlack =
-              (await isImageBlankOrBlack(base.restPng)) ||
-              (await isImageBlankOrBlack(turned.restPng));
-            const diff = compareTurnRuns(
-              roundName,
-              restSize,
-              base.record,
-              turned.record,
-              {
-                different: compared.different,
-                largest: compared.largest,
-                blankOrBlack,
-              },
-            );
-            const line =
-              diff ??
-              `round ${roundName}, ${restKey}: ok (${turned.record.steps.length} steps, ${turned.record.sounds.length} sounds)`;
-            lines.push(line);
-            log(line);
-            if (diff) allOk = false;
+            if (lifecycle === "idle") {
+              reachedIdle = true;
+              break;
+            }
           }
+
+          if (
+            currentSize.width !== restSize.width ||
+            currentSize.height !== restSize.height
+          ) {
+            currentSize = restSize;
+            await page.setViewportSize(restSize);
+            await waitForCanvasSize(page, restSize);
+          }
+          await page.clock.fastForward(SETTLE_MS);
+          await page.clock.runFor(16);
+          collectors.setCapturingRequests(false);
+
+          const restPng = await page
+            .locator("canvas")
+            .screenshot({ animations: "disabled" });
+          const sounds = await readSoundsInOrder(page, manifest.sounds);
+          const { steps, finalModel, sameCanvas } = await page.evaluate(
+            (fields) => {
+              const finalModel = Object.fromEntries(
+                fields.map((f) => [f, globalThis.__turnGame?.model.read(f)]),
+              );
+              return {
+                steps: globalThis.__turnSteps ?? [],
+                finalModel,
+                sameCanvas: globalThis.__turnSameCanvas?.() ?? false,
+              };
+            },
+            modelFields,
+          );
+
+          const record: TurnRunRecord = {
+            steps,
+            finalModel,
+            sounds,
+            requests: [...collectors.roundRequests],
+            sameCanvas,
+            reachedIdle,
+            elapsedMs,
+            consoleErrors: includeLoadErrors
+              ? [...collectors.consoleErrors]
+              : collectors.consoleErrors.slice(consoleStart),
+            pageErrors: includeLoadErrors
+              ? [...collectors.pageErrors]
+              : collectors.pageErrors.slice(pageStart),
+            failedRequests: includeLoadErrors
+              ? [...collectors.failedRequests]
+              : collectors.failedRequests.slice(failedStart),
+            restLayout: restSize,
+          };
+          captures.set(roundName, { record, restPng });
+          if (!reachedIdle) break;
         }
+        return captures;
+      } finally {
+        await page?.close();
+        await context?.close();
+        await server?.stop();
       }
-    } finally {
-      await context.close();
+    };
+
+    // Open one straight baseline game per unique resting layout across all rounds.
+    const uniqueSizes = new Map<string, ViewportSize>();
+    for (const [, restSize] of directions) {
+      uniqueSizes.set(formatViewport(restSize), restSize);
+    }
+    const straightBySize = new Map<string, Map<string, RoundCapture>>();
+    for (const [key, size] of uniqueSizes) {
+      straightBySize.set(key, await playSession(size, size, undefined));
+    }
+
+    // Run each turned direction (starting in startSize, turning to restSize and back, ending in restSize).
+    for (const [startSize, restSize] of directions) {
+      const restKey = formatViewport(restSize);
+      const baseMap = straightBySize.get(restKey)!;
+      const turnedMap = await playSession(startSize, restSize, startSize);
+      for (const roundName of roundNames) {
+        const base = baseMap.get(roundName);
+        const turned = turnedMap.get(roundName);
+        if (!base || !turned) {
+          const line = `round ${roundName}, ${restKey}: did not run because an earlier round did not reach idle`;
+          lines.push(line);
+          log(line);
+          allOk = false;
+          continue;
+        }
+        const compared = await comparePictures(turned.restPng, base.restPng);
+        const blankOrBlack =
+          (await isImageBlankOrBlack(base.restPng)) ||
+          (await isImageBlankOrBlack(turned.restPng));
+        const diff = compareTurnRuns(
+          roundName,
+          restSize,
+          base.record,
+          turned.record,
+          {
+            different: compared.different,
+            largest: compared.largest,
+            blankOrBlack,
+          },
+        );
+        const line =
+          diff ??
+          `round ${roundName}, ${restKey}: ok (${turned.record.steps.length} steps, ${turned.record.sounds.length} sounds)`;
+        lines.push(line);
+        log(line);
+        if (diff) allOk = false;
+      }
     }
   } finally {
     await browser?.close();

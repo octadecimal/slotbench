@@ -1,5 +1,10 @@
+import sharp from "sharp";
 import { describe, expect, it } from "vitest";
-import { compareTurnRuns, type TurnRunRecord } from "./turn-check.ts";
+import {
+  compareTurnRuns,
+  isImageBlankOrBlack,
+  type TurnRunRecord,
+} from "./turn-check.ts";
 
 const baseRecord = (): TurnRunRecord => ({
   steps: [
@@ -225,5 +230,39 @@ describe("compareTurnRuns", () => {
         { different: 0, largest: 0, blankOrBlack: true },
       ),
     ).toContain("empty or all black");
+  });
+
+  it("treats both all-black and uniform page-background pictures as empty", async () => {
+    const black = await sharp({
+      create: {
+        width: 8,
+        height: 8,
+        channels: 4,
+        background: { r: 0, g: 0, b: 0, alpha: 1 },
+      },
+    })
+      .png()
+      .toBuffer();
+    const blankBg = await sharp({
+      create: {
+        width: 8,
+        height: 8,
+        channels: 4,
+        background: { r: 11, g: 20, b: 22, alpha: 1 },
+      },
+    })
+      .png()
+      .toBuffer();
+    const drawn = await sharp(
+      Buffer.from([
+        11, 20, 22, 255, 255, 200, 50, 255, 11, 20, 22, 255, 11, 20, 22, 255,
+      ]),
+      { raw: { width: 2, height: 2, channels: 4 } },
+    )
+      .png()
+      .toBuffer();
+    expect(await isImageBlankOrBlack(black)).toBe(true);
+    expect(await isImageBlankOrBlack(blankBg)).toBe(true);
+    expect(await isImageBlankOrBlack(drawn)).toBe(false);
   });
 });
