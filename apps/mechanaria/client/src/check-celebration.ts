@@ -641,6 +641,13 @@ interface EvalWave {
   readonly afterTotalMinor: string;
 }
 
+const hasFall = (round: RecordedRound) =>
+  round.events.some(
+    (e) =>
+      e.payload.kind === "grid-transformed" &&
+      e.payload.operation === "cascade",
+  );
+
 function buildWaves(round: RecordedRound, bet: string): EvalWave[] {
   const waves: EvalWave[] = [];
   for (let i = 0; i < round.events.length; i += 1) {
@@ -739,12 +746,8 @@ function compareCase(
   }
 
   const isPartialQuiet = Number.isFinite(quietUntilCursor);
-  const hasCascade = round.events.some(
-    (e) => e.payload.kind === "grid-transformed",
-  );
-  const preludeHasCascade =
-    prelude?.round.events.some((e) => e.payload.kind === "grid-transformed") ??
-    false;
+  const hasCascade = hasFall(round);
+  const preludeHasCascade = prelude !== undefined && hasFall(prelude.round);
   const waves = buildWaves(round, quiet.bet);
   const quietWaves = waves.filter((w) => w.evalIdx < quietUntilCursor);
   const winningQuietWaves = quietWaves.filter((w) => w.accepted.length > 0);

@@ -646,7 +646,10 @@ describe("standalone responder", () => {
   });
 
   it("refuses unsupported operation (mystery) on open and keeps balance unchanged if mutated after open", async () => {
-    const unknownRound = structuredClone(bigWinRound) as Record<string, unknown>;
+    const unknownRound = structuredClone(bigWinRound) as Record<
+      string,
+      unknown
+    >;
     unknownRound["evaluatorVersion"] = 8;
     unknownRound["dimensions"] = { reels: 5, rows: 3 };
     const events = structuredClone(bigWinRound.events) as Record<
