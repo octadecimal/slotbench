@@ -230,6 +230,10 @@ export function createStandInStage(
     onStage,
     arrange() {},
     reducedMotion: () => reduced,
+    findReels: (scene) => {
+      const reelsId = scenes[scene]?.reels?.element;
+      return reelsId ? built.get(scene)?.get(reelsId) : undefined;
+    },
   });
   const liftedOf = (scene: string) =>
     [...(liftedByScene.get(scene)?.values() ?? [])].sort(
@@ -599,6 +603,7 @@ class RecordedReel extends RecordedPart implements ReelPart {
 
 class RecordedElement extends RecordedPart implements StageElement {
   grid: ReelGrid;
+  #displayGrid: ReelGrid;
   readonly #sceneId: string;
   readonly #name: string;
   readonly #reels: readonly RecordedReel[];
@@ -623,6 +628,7 @@ class RecordedElement extends RecordedPart implements StageElement {
     this.#symbolHost = symbolHost;
     this.#part = part;
     this.grid = grid;
+    this.#displayGrid = grid;
     this.#reels =
       reels?.element === name
         ? reelBoxes(this.grid).map(
@@ -688,9 +694,22 @@ class RecordedElement extends RecordedPart implements StageElement {
     );
   }
   place({ rest, grid, visible, scene }: ReturnType<typeof measure>) {
+    this.#displayGrid = grid;
     if (!this.#reels.length) this.grid = grid;
     this.setRest(this.#reels.length ? this.rest : rest, visible, scene);
     for (const reel of this.#reels) reel.setRest(reel.rest, visible, scene);
+  }
+  cellCenter(column: number, row: number) {
+    const cell = this.#displayGrid.cells[column]?.[row];
+    if (!cell) {
+      throw new Error(
+        `Reel cell (${column}, ${row}) is outside the reels of "${this.#sceneId}".`,
+      );
+    }
+    return {
+      x: -this.scene.x + this.pose.x + cell.x + cell.width / 2,
+      y: -this.scene.y + this.pose.y + cell.y + cell.height / 2,
+    };
   }
   override layoutChanged() {
     super.layoutChanged();

@@ -295,6 +295,68 @@ export function parseReelPosition(
   return { ok: true, position: { column, row } };
 }
 
+/** Target for `stage.moveTo`: another element in the same scene, or a cell of its reels. */
+export type MoveToTarget =
+  | { readonly element: string; readonly scene?: string }
+  | { readonly column: number; readonly row: number };
+
+/** Parses a `moveTo` target given as `{ element }` (or `{ scene, element }`) or `{ column, row }`. */
+export function parseMoveToTarget(
+  value: Json | undefined,
+):
+  | { readonly ok: true; readonly target: MoveToTarget }
+  | { readonly ok: false; readonly problem: string } {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return {
+      ok: false,
+      problem: "The moveTo target must be { element } or { column, row }.",
+    };
+  }
+  const record = value as Record<string, unknown>;
+  if ("element" in record) {
+    if (typeof record["element"] !== "string" || record["element"] === "") {
+      return {
+        ok: false,
+        problem: "The moveTo target element must be a non-empty string.",
+      };
+    }
+    if (
+      record["scene"] !== undefined &&
+      (typeof record["scene"] !== "string" || record["scene"] === "")
+    ) {
+      return {
+        ok: false,
+        problem: "The moveTo target scene must be a non-empty string.",
+      };
+    }
+    return {
+      ok: true,
+      target: {
+        element: record["element"],
+        ...(record["scene"] !== undefined && {
+          scene: record["scene"],
+        }),
+      },
+    };
+  }
+  const { column, row } = record;
+  if (
+    typeof column !== "number" ||
+    typeof row !== "number" ||
+    !Number.isInteger(column) ||
+    !Number.isInteger(row) ||
+    column < 0 ||
+    row < 0
+  ) {
+    return {
+      ok: false,
+      problem:
+        "The moveTo reel target must have non-negative integer column and row.",
+    };
+  }
+  return { ok: true, target: { column, row } };
+}
+
 export interface SymbolClipOptions {
   readonly blend?: number;
   readonly strength?: number;
@@ -570,6 +632,25 @@ export const stage: SystemContract<Stage> = {
       move: {
         about: "Moves an element to a distance from its rest position.",
         with: { ...element, x: { type: "number" }, y: { type: "number" }, ms },
+        finishes: "moved",
+      },
+      moveTo: {
+        about:
+          "Moves an element's middle to the middle of another element or a cell of the scene's reels.",
+        with: {
+          ...element,
+          target: {
+            type: "data",
+            about:
+              "Another element `{ element }` or a reel cell `{ column, row }`.",
+          },
+          ms,
+          arc: {
+            type: "number",
+            optional: true,
+            about: "Optional height of the bow, in parts of the distance.",
+          },
+        },
         finishes: "moved",
       },
       fade: {

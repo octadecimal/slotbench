@@ -14,7 +14,9 @@ import type {
   StageSymbolClipRequest,
 } from "./clips/index.ts";
 import {
+  parseMoveToTarget,
   stage,
+  type MoveToTarget,
   type Stage,
   type StageElement,
   type StagePart,
@@ -25,6 +27,18 @@ import type { elementFinder } from "./find.ts";
 export interface RestingElement extends StageElement {
   show(visible: boolean, byTrigger?: boolean): void;
   resetVisibility(): void;
+  sceneCenter?(pose?: { readonly x: number; readonly y: number }): {
+    readonly x: number;
+    readonly y: number;
+  };
+  cellCenter?(
+    column: number,
+    row: number,
+  ): { readonly x: number; readonly y: number };
+  poseForSceneCenter?(target: { readonly x: number; readonly y: number }): {
+    readonly x: number;
+    readonly y: number;
+  };
 }
 
 export interface SymbolClipHost {
@@ -76,6 +90,7 @@ export interface StageParts {
   ): void;
   report?(failure: Error): void;
   readonly reducedMotion?: () => boolean;
+  readonly findReels?: (scene: string) => RestingElement | undefined;
 }
 
 export interface StageRun extends RunningSystem<Stage> {
@@ -120,6 +135,12 @@ export function runStage(parts: StageParts): StageRun {
     fade: new Map<StagePart, Motion>(),
   };
   const lookMotions = new Map<string, Motion>();
+  const arrivedMoveTo = new Map<
+    RestingElement,
+    { readonly sceneId: string; readonly target: MoveToTarget }
+  >();
+  const activeMoveTo = new Map<RestingElement, () => void>();
+  const layoutUnsubscribes = new Map<RestingElement, () => void>();
   // What a snap returns to rest. The rest is as a module placed it.
   const changed = {
     move: new Set<RestingElement>(),
@@ -131,6 +152,127 @@ export function runStage(parts: StageParts): StageRun {
   let heldReducedMotion: boolean | undefined;
   const reducedMotion = () =>
     heldReducedMotion ?? parts.reducedMotion?.() ?? false;
+
+  const smoothstep = (t: number) => t * t * (3 - 2 * t);
+
+  const sceneCenterOf = (
+    part: RestingElement,
+    pose: { readonly x: number; readonly y: number } = part.pose,
+  ) =>
+    part.sceneCenter
+      ? part.sceneCenter(pose)
+      : { x: -part.scene.x + pose.x, y: -part.scene.y + pose.y };
+
+  const poseForCenterOf = (
+    part: RestingElement,
+    target: { readonly x: number; readonly y: number },
+  ) => {
+    if (part.poseForSceneCenter) return part.poseForSceneCenter(target);
+    const restCenter = sceneCenterOf(part, { x: 0, y: 0 });
+    return { x: target.x - restCenter.x, y: target.y - restCenter.y };
+  };
+
+  const resolveMoveToTarget = (
+    sceneId: string,
+    movingElementId: string,
+    rawTarget: Json | undefined,
+  ): MoveToTarget => {
+    const parsed = parseMoveToTarget(rawTarget);
+    if (!parsed.ok) throw new Error(parsed.problem);
+    const { target } = parsed;
+    if ("element" in target) {
+      if (target.scene !== undefined && target.scene !== sceneId) {
+        throw new Error(
+          `The moveTo target "${target.element}" must be in scene "${sceneId}".`,
+        );
+      }
+      if (target.element === movingElementId) {
+        throw new Error(`Cannot move element "${movingElementId}" to itself.`);
+      }
+      find({ scene: sceneId, element: target.element });
+      return target;
+    }
+    const reels = parts.findReels?.(sceneId);
+    if (!reels) {
+      throw new Error(`The scene "${sceneId}" has no reels.`);
+    }
+    if (target.column >= reels.grid.columns || target.row >= reels.grid.rows) {
+      throw new Error(
+        `Reel cell (${target.column}, ${target.row}) is outside the reels of "${sceneId}".`,
+      );
+    }
+    return target;
+  };
+
+  const targetSceneCenter = (sceneId: string, target: MoveToTarget) => {
+    if ("element" in target) {
+      const targetPart = find({ scene: sceneId, element: target.element });
+      return sceneCenterOf(targetPart);
+    }
+    const reels = parts.findReels?.(sceneId);
+    if (!reels) {
+      throw new Error(`The scene "${sceneId}" has no reels.`);
+    }
+    if (reels.cellCenter) {
+      return reels.cellCenter(target.column, target.row);
+    }
+    const cell = reels.grid.cells[target.column]?.[target.row];
+    if (!cell) {
+      throw new Error(
+        `Reel cell (${target.column}, ${target.row}) is outside the reels of "${sceneId}".`,
+      );
+    }
+    const reelsCenter = sceneCenterOf(reels);
+    const reelsLocalMidX = reels.rest.x + reels.rest.width / 2;
+    const reelsLocalMidY = reels.rest.y + reels.rest.height / 2;
+    return {
+      x: reelsCenter.x + (cell.x + cell.width / 2 - reelsLocalMidX),
+      y: reelsCenter.y + (cell.y + cell.height / 2 - reelsLocalMidY),
+    };
+  };
+
+  const syncAllMoveTos = () => {
+    // Two passes ensure chained targets (A -> B -> C) settle to the new layout's final positions.
+    for (let pass = 0; pass < 2; pass += 1) {
+      for (const [part, { sceneId, target }] of arrivedMoveTo) {
+        const pose = poseForCenterOf(part, targetSceneCenter(sceneId, target));
+        part.move(pose.x, pose.y);
+      }
+      for (const update of activeMoveTo.values()) update();
+    }
+  };
+
+  const watchLayout = (part: RestingElement) => {
+    if (layoutUnsubscribes.has(part)) return;
+    layoutUnsubscribes.set(part, part.onLayout(syncAllMoveTos));
+  };
+
+  const applyMoveToImmediate = (data: Data): Data => {
+    const reference = mustPass(
+      "The element",
+      check(referenceTargetSchema, data["element"]),
+    );
+    if (!("element" in reference)) {
+      throw new Error("moveTo requires a scene element.");
+    }
+    const part = find(reference);
+    changed.move.add(part);
+    const target = resolveMoveToTarget(
+      reference.scene,
+      reference.element,
+      data["target"],
+    );
+    motions.move.get(part)?.end();
+    arrivedMoveTo.delete(part);
+    watchLayout(part);
+    const pose = poseForCenterOf(
+      part,
+      targetSceneCenter(reference.scene, target),
+    );
+    part.move(pose.x, pose.y);
+    arrivedMoveTo.set(part, { sceneId: reference.scene, target });
+    return { element: data["element"] as Data };
+  };
 
   /** The element of a trigger, and what its event carries. */
   const change = (kind: keyof typeof changed, { element }: Data) => {
@@ -359,6 +501,7 @@ export function runStage(parts: StageParts): StageRun {
         },
         async move(data) {
           const [part, element] = change("move", data);
+          arrivedMoveTo.delete(part);
           const { x, y } = part.pose;
           await animate("move", part, data["ms"] as number, (share) =>
             part.move(
@@ -367,6 +510,66 @@ export function runStage(parts: StageParts): StageRun {
             ),
           );
           return element;
+        },
+        async moveTo(data) {
+          const reference = mustPass(
+            "The element",
+            check(referenceTargetSchema, data["element"]),
+          );
+          if (!("element" in reference)) {
+            throw new Error("moveTo requires a scene element.");
+          }
+          const part = find(reference);
+          changed.move.add(part);
+          const target = resolveMoveToTarget(
+            reference.scene,
+            reference.element,
+            data["target"],
+          );
+          const arc = (data["arc"] as number | undefined) ?? 0;
+          const requestedMs = (data["ms"] as number | undefined) ?? 0;
+          const ms = reducedMotion() ? 0 : requestedMs;
+          motions.move.get(part)?.end();
+          arrivedMoveTo.delete(part);
+          watchLayout(part);
+          if (!(ms > 0)) {
+            const pose = poseForCenterOf(
+              part,
+              targetSceneCenter(reference.scene, target),
+            );
+            part.move(pose.x, pose.y);
+            arrivedMoveTo.set(part, { sceneId: reference.scene, target });
+            return { element: data["element"] as Data };
+          }
+          const startPose = { x: part.pose.x, y: part.pose.y };
+          let lastShare = 0;
+          const stepAt = (share: number) => {
+            lastShare = share;
+            const e = smoothstep(share);
+            const startScene = sceneCenterOf(part, startPose);
+            const endScene = targetSceneCenter(reference.scene, target);
+            const dist = Math.hypot(
+              endScene.x - startScene.x,
+              endScene.y - startScene.y,
+            );
+            const x = startScene.x + (endScene.x - startScene.x) * e;
+            const y =
+              startScene.y +
+              (endScene.y - startScene.y) * e -
+              arc * dist * 4 * e * (1 - e);
+            const pose = poseForCenterOf(part, { x, y });
+            part.move(pose.x, pose.y);
+          };
+          activeMoveTo.set(part, () => stepAt(lastShare));
+          try {
+            await animate("move", part, ms, stepAt);
+          } finally {
+            activeMoveTo.delete(part);
+          }
+          if (lastShare === 1) {
+            arrivedMoveTo.set(part, { sceneId: reference.scene, target });
+          }
+          return { element: data["element"] as Data };
         },
         async fade(data) {
           const [part, element] = change("fade", data);
@@ -441,6 +644,8 @@ export function runStage(parts: StageParts): StageRun {
           for (const { cancel } of running.values()) cancel();
           running.clear();
         }
+        activeMoveTo.clear();
+        arrivedMoveTo.clear();
         for (const [scene, { cancel }] of [...lookMotions]) {
           cancel();
           parts.showLook?.(scene, display.looks.get(scene));
@@ -491,6 +696,10 @@ export function runStage(parts: StageParts): StageRun {
         for (const { cancel } of running.values()) cancel();
         running.clear();
       }
+      activeMoveTo.clear();
+      arrivedMoveTo.clear();
+      for (const unsub of layoutUnsubscribes.values()) unsub();
+      layoutUnsubscribes.clear();
       for (const { cancel } of [...lookMotions.values()]) cancel();
       lookMotions.clear();
       clips?.dispose();
@@ -499,22 +708,52 @@ export function runStage(parts: StageParts): StageRun {
       ...running,
       replay: {
         remember() {
-          const before = new Map(display.looks);
+          const beforeLooks = new Map(display.looks);
+          const beforeMoved = new Map(
+            [...changed.move].map((part) => [
+              part,
+              { x: part.pose.x, y: part.pose.y },
+            ]),
+          );
+          const beforeArrived = new Map(arrivedMoveTo);
           return () => {
             // Clear active clips silently before `setTo` rewinds model fields (like the grid)
             // so module subscriptions do not stop plays aloud during a skip or jump.
             clips?.snap();
+            for (const { cancel } of motions.move.values()) cancel();
+            motions.move.clear();
+            activeMoveTo.clear();
+            for (const part of changed.move) {
+              const prev = beforeMoved.get(part);
+              part.move(prev?.x ?? 0, prev?.y ?? 0);
+              if (!prev) changed.move.delete(part);
+            }
+            arrivedMoveTo.clear();
+            for (const [part, target] of beforeArrived) {
+              arrivedMoveTo.set(part, target);
+            }
             for (const scene of new Set([
               ...display.looks.keys(),
-              ...before.keys(),
+              ...beforeLooks.keys(),
             ])) {
-              applyLookNow(scene, before.get(scene));
+              applyLookNow(scene, beforeLooks.get(scene));
             }
           };
         },
-        apply(trigger, { scene, look }) {
-          if (trigger === "setLook")
-            applyLookNow(scene as string, look as string | undefined);
+        apply(trigger, data) {
+          if (trigger === "setLook") {
+            applyLookNow(
+              data["scene"] as string,
+              data["look"] as string | undefined,
+            );
+          } else if (trigger === "moveTo") {
+            applyMoveToImmediate(data);
+          } else if (trigger === "move") {
+            const [part] = change("move", data);
+            motions.move.get(part)?.end();
+            arrivedMoveTo.delete(part);
+            part.move(data["x"] as number, data["y"] as number);
+          }
         },
       },
     },

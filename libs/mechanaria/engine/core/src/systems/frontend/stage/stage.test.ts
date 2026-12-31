@@ -541,3 +541,79 @@ it("gives every element and reel the scene rectangle and updates it on turn", ()
   expect(area.scene).not.toEqual(before);
   expect(reel0.scene).toEqual(area.scene);
 });
+
+it("moves an element's middle to another element or a reel cell softly and with an optional bow", async () => {
+  const { clock, running, system, pose, heard } = setUp();
+  const note = { scene: "table", element: "note" };
+  // button center is (140, 220), note is { x: 0, y: 0, width: 10, height: 10 } -> center (5, 5).
+  const travel = running.call("moveTo", {
+    element: button,
+    target: { element: "note" },
+    ms: 96,
+  });
+  expect(pose()).toMatchObject({ x: 0, y: 0 });
+  clock.advance(24);
+  // Soft start: at a quarter of the time, it has covered less than a quarter of the distance.
+  expect(pose().x).toBeLessThan(0);
+  expect(pose().x).toBeGreaterThan(-135 * 0.25);
+  expect(pose().y).toBeLessThan(0);
+  expect(pose().y).toBeGreaterThan(-215 * 0.25);
+  clock.advance(24);
+  // At 48 ms: share = 0.5, smoothstep(0.5) = 0.5.
+  expect(pose().x).toBeCloseTo(-67.5);
+  expect(pose().y).toBeCloseTo(-107.5);
+  clock.advance(48);
+  await travel;
+  expect(pose()).toMatchObject({ x: -135, y: -215 });
+  expect(heard).toContainEqual(["moved", { element: button }]);
+
+  // Move at once (no ms) to reel cell (2, 1): cell center in scene is (250, 112.5).
+  // Relative to button rest center (140, 220): dx = 110, dy = -107.5.
+  await running.call("moveTo", {
+    element: button,
+    target: { column: 2, row: 1 },
+  });
+  expect(pose()).toMatchObject({ x: 110, y: -107.5 });
+
+  // Travel back to note with a bow (arc: 0.25): distance from (250, 112.5) to (5, 5) = hypot(-245, -107.5).
+  const dist = Math.hypot(-245, -107.5);
+  const bowed = running.call("moveTo", {
+    element: button,
+    target: { element: "note" },
+    ms: 96,
+    arc: 0.25,
+  });
+  clock.advance(48);
+  // At midpoint (e = 0.5), y rises by 0.25 * dist * 4 * 0.5 * 0.5 = 0.25 * dist.
+  const midSceneX = (250 + 5) / 2;
+  const midSceneY = (112.5 + 5) / 2 - 0.25 * dist;
+  expect(pose().x).toBeCloseTo(midSceneX - 140);
+  expect(pose().y).toBeCloseTo(midSceneY - 220);
+  clock.advance(48);
+  await bowed;
+  expect(pose().x).toBeCloseTo(-135);
+  expect(pose().y).toBeCloseTo(-215);
+  expect(system.element(note).pose).toMatchObject({ x: 0, y: 0 });
+});
+
+it("refuses invalid moveTo targets by name", async () => {
+  const { running } = setUp();
+  await expect(
+    running.call("moveTo", {
+      element: button,
+      target: { element: "missing" },
+    }),
+  ).rejects.toThrow("missing");
+  await expect(
+    running.call("moveTo", {
+      element: button,
+      target: { element: "button" },
+    }),
+  ).rejects.toThrow("button");
+  await expect(
+    running.call("moveTo", {
+      element: button,
+      target: { column: 9, row: 0 },
+    }),
+  ).rejects.toThrow("9");
+});
