@@ -13,6 +13,7 @@ import {
   type MotionDocument,
 } from "mechanaria-engine-frontend/motion";
 import { fitScene, readScene } from "mechanaria-engine-frontend/scene";
+import { mustPass } from "mechanaria-engine-core/contract";
 import { checkRecordedRound } from "mechanaria-engine-core/wire";
 import sharp from "sharp";
 import { createServer as vite, preview } from "vite";
@@ -23,6 +24,7 @@ import {
   measureReelPicture,
   tileReels,
 } from "./made-edge.test-support.ts";
+import { makeLossFrom, scaleRound } from "../src/scale-round.ts";
 import { createServer, freePort } from "./server.ts";
 import { listenToSpeakers, soundsInOrder } from "./speakers.ts";
 import { drawLess, holdTime, settleClock, startRound } from "./time.ts";
@@ -2262,6 +2264,121 @@ test.describe("quiet rounds in the browser", () => {
     expect(Number(await readModel("round.cursor")) || 0).toBeGreaterThanOrEqual(
       8,
     );
+  }
+
+  // With `amount` a small return differs from a loss on the same grid only by the amount and
+  // the balance, picture by picture.
+  for (const [returns, total, amount, style, layoutName, viewport] of [
+    [
+      "exactly the bet",
+      1_000_000n,
+      "100",
+      "boxes",
+      "landscape",
+      { width: 640, height: 360 },
+    ],
+    [
+      "half the bet",
+      500_000n,
+      "50",
+      "symbols",
+      "portrait",
+      { width: 390, height: 844 },
+    ],
+  ] as const) {
+    test(`a return of ${returns} with wins.quiet amount looks like a loss with ${style} in ${layoutName}`, async ({
+      page,
+    }) => {
+      const setup = await prepareQuietCase("sample-six", layoutName, viewport);
+      const gamePath = join(setup.folder, "game.json");
+      const game = JSON.parse(await readFile(gamePath, "utf8")) as {
+        frontend: {
+          children: {
+            winPresentation: { settings: Record<string, unknown> };
+          };
+        };
+      };
+      const { settings } = game.frontend.children.winPresentation;
+      settings["highlight.quiet"] = "amount";
+      settings["highlight.style"] = style;
+      await writeFile(gamePath, JSON.stringify(game, null, 2));
+      const rounds = join(setup.folder, "math/rounds");
+      const paid = scaleRound(
+        mustPass(
+          "The line win",
+          checkRecordedRound(
+            JSON.parse(await readFile(join(rounds, "line-win.json"), "utf8")),
+          ),
+        ),
+        total,
+        100n,
+      );
+      await writeFile(join(rounds, "paid.json"), JSON.stringify(paid));
+      await writeFile(
+        join(rounds, "same-loss.json"),
+        JSON.stringify(makeLossFrom(paid)),
+      );
+
+      const { dev, readModel, alignBreathing, up, canvas } =
+        await openQuietPage(
+          page,
+          setup.folder,
+          "same-loss,paid,same-loss",
+          viewport,
+          false,
+        );
+      try {
+        /** Pictures of a round from when its reels rest until 2 s after. */
+        const play = async () => {
+          await alignBreathing();
+          await startRound(page);
+          await advanceToReelsRest(page, readModel);
+          const pictures: Buffer[] = [];
+          let at = 0;
+          for (const next of [0, 16, 320, 600, 1200, 2000]) {
+            if (next > at) await page.clock.runFor(next - at);
+            at = next;
+            pictures.push(await canvas.screenshot());
+            if (next === 16) {
+              // The count is over and the next spin is free.
+              await expect(up).toBeEnabled();
+            }
+          }
+          return pictures;
+        };
+        const loss = await play();
+        const quiet = await play();
+        expect(await readModel("shown.win")).toBe(amount);
+        expect(await readModel("shown.balance")).toBe(
+          await readModel("settled.balance"),
+        );
+
+        const changing = [setup.winBox, setup.balanceBox];
+        for (const [index, picture] of quiet.entries()) {
+          const other = loss[index]!;
+          // Neither is empty or black, or the two would agree for nothing.
+          for (const side of [picture, other]) {
+            const { channels } = await sharp(side).stats();
+            expect(
+              Math.max(...channels.map(({ stdev }) => stdev)),
+            ).toBeGreaterThan(20);
+          }
+          expect(
+            await diffPixelsOutside(picture, other, changing),
+            `picture ${index} differs from the losing round outside the amount and the balance`,
+          ).toBe(0);
+        }
+        expect(
+          await diffPixelsInside(quiet.at(-1)!, loss.at(-1)!, setup.winBox),
+          "the amount is shown",
+        ).toBeGreaterThan(20);
+        // A press right after the count starts the next round.
+        await startRound(page);
+        await expect(up).toBeDisabled();
+      } finally {
+        await dev.close();
+      }
+    });
   }
 
   for (const [gameName, layoutName, viewport] of [
