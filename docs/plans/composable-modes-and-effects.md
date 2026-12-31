@@ -223,8 +223,8 @@ Rules:
 
 - **A mode with cascades can have a list of steps:** one to nine whole numbers above 0, in any order the author likes. The first win of a spin pays times the first number, the win after the first cascade times the second, and so on. After the list ends, its last number stays. Each spin starts again at the first.
 - **It counts for every accepted win of the Win Rules,** also for scatters. Collected coins keep their value.
-- **It never multiplies with another one.** A free spins mode with such a list has no rising multiplier of its own, and both together are refused by name.
-- **The round records it as free spins do:** the counter `current-multiplier`, here of the spin, set before the award that it counts for. The award holds the multiplied amount, so readers of a package need no new kind of event.
+- **It never multiplies with another one.** A free spins mode with such a list must have its own multiplier at 1 without an increase. Anything else is refused by name.
+- **The round records it as a counter,** `cascade-multiplier`, of the spin. It has a name of its own, because free spins always keep a `current-multiplier`. It is set before the first award of each step, and never in a step without a win. A package with it declares `scoped-variables`, also without a feature. The award holds the multiplied amount, so readers of a package need no new kind of event.
 - **Without the list nothing changes:** it is left out of the canonical math, so every hash, package and saved game of today stays the same.
 - The fast path, generation, optimizer, sweeps, breakdown, PAR sheet, export, `/verify`, Playtest and the chat's description of a game all count with it. The optimizer keeps the author's steps as they are. The limits for overflow use the largest step.
 
