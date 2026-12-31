@@ -198,6 +198,27 @@
                 "trigger": "stopClip",
                 "with": {
                   "scene": { "value": "pocket-table" },
+                  "clip": { "value": "particles-small" },
+                  "quiet": { "value": true }
+                }
+              },
+              {
+                "block": "call",
+                "target": "stage",
+                "trigger": "stopClip",
+                "with": {
+                  "scene": { "value": "pocket-table" },
+                  "clip": { "value": "particles-medium" },
+                  "quiet": { "value": true }
+                }
+              },
+              {
+                "block": "call",
+                "target": "stage",
+                "trigger": "stopClip",
+                "with": {
+                  "scene": { "value": "pocket-table" },
+                  "clip": { "value": "particles-big" },
                   "quiet": { "value": true }
                 }
               },
@@ -276,6 +297,31 @@
             "wait": false,
             "with": {
               "scene": { "value": "pocket-table" },
+              "clip": { "value": "particles-small" },
+              "quiet": { "value": true },
+              "fadeMs": { "value": 300 }
+            }
+          },
+          {
+            "block": "call",
+            "target": "stage",
+            "trigger": "stopClip",
+            "wait": false,
+            "with": {
+              "scene": { "value": "pocket-table" },
+              "clip": { "value": "particles-medium" },
+              "quiet": { "value": true },
+              "fadeMs": { "value": 300 }
+            }
+          },
+          {
+            "block": "call",
+            "target": "stage",
+            "trigger": "stopClip",
+            "wait": false,
+            "with": {
+              "scene": { "value": "pocket-table" },
+              "clip": { "value": "particles-big" },
               "quiet": { "value": true },
               "fadeMs": { "value": 300 }
             }

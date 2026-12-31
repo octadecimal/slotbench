@@ -1869,17 +1869,21 @@ async function writeGame(
       strength: { value: strength },
     },
   });
-  const stopSceneClip = (quiet = false, fadeMs?: number) => ({
-    block: "call",
-    target: "stage",
-    trigger: "stopClip",
-    ...(fadeMs !== undefined && { wait: false }),
-    with: {
-      scene: { value: sceneId },
-      ...(quiet && { quiet: { value: true } }),
-      ...(fadeMs !== undefined && { fadeMs: { value: fadeMs } }),
-    },
-  });
+  const stopParticleClips = (quiet = false, fadeMs?: number) =>
+    (["particles-small", "particles-medium", "particles-big"] as const).map(
+      (clip) => ({
+        block: "call",
+        target: "stage",
+        trigger: "stopClip",
+        ...(fadeMs !== undefined && { wait: false }),
+        with: {
+          scene: { value: sceneId },
+          clip: { value: clip },
+          ...(quiet && { quiet: { value: true } }),
+          ...(fadeMs !== undefined && { fadeMs: { value: fadeMs } }),
+        },
+      }),
+    );
   const switchLook = (look?: string, ms?: number, wait = true) => ({
     block: "call",
     target: "stage",
@@ -1960,7 +1964,7 @@ async function writeGame(
       on: { round: "win-rules-evaluated" },
       phase: "main",
       do: whenCelebrates([
-        stopSceneClip(true),
+        ...stopParticleClips(true),
         byWinSize(
           playSceneClip("particles-small"),
           playSceneClip("particles-medium"),
@@ -1972,7 +1976,7 @@ async function writeGame(
       title: "Fade particles out when a spin starts",
       on: { round: "spin-started" },
       phase: "before",
-      do: [stopSceneClip(true, 300)],
+      do: stopParticleClips(true, 300),
     },
     ...(logoInfo && {
       logoOnWin: {

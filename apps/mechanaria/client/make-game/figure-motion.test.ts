@@ -520,18 +520,131 @@ describe("figure motion", () => {
       const particleEffect = secondDoc.clips.find(
         (c) => c.kind === "effect" && c.id === "particles-small-front",
       );
-      expect(particleEffect?.kind).toBe("effect");
-      if (
+      expect(
         particleEffect?.kind === "effect" &&
-        particleEffect.recipe.kind === "particles"
-      ) {
-        expect(particleEffect.recipe.sprite).toEqual({
-          kind: "picture",
-          pictureId: "win-particle-1",
-        });
-      }
+          particleEffect.recipe.kind === "particles" &&
+          particleEffect.recipe.sprite,
+      ).toEqual({
+        kind: "picture",
+        pictureId: "win-particle-1",
+      });
     } finally {
       await rm(temp, { recursive: true, force: true });
     }
+  });
+
+  it("keeps way-back running to its full 360 ms when a spin starts immediately after a win, and stops only particle clips", async () => {
+    const opened = await readGameFolder(sampleSixDir);
+    const scene = scenesOf(opened)["pocket-table"]!;
+
+    // Verify stopParticles and particlesOnWin only target particle clips, never figure/logo/symbol clips.
+    const checkOnlyParticleStops = (orchName: string) => {
+      const orch = opened.game.frontend.orchestrations[orchName]!;
+      const stopClips: Record<string, unknown>[] = [];
+      const walk = (node: unknown) => {
+        if (!node || typeof node !== "object") return;
+        if (Array.isArray(node)) {
+          for (const item of node) walk(item);
+          return;
+        }
+        const rec = node as Record<string, unknown>;
+        if (rec["trigger"] === "stopClip") stopClips.push(rec);
+        for (const v of Object.values(rec)) walk(v);
+      };
+      walk(orch);
+      expect(stopClips.length).toBeGreaterThan(0);
+      for (const call of stopClips) {
+        const w = call["with"] as
+          Record<string, { value?: unknown }> | undefined;
+        expect(
+          ["particles-small", "particles-medium", "particles-big"],
+          `${orchName} stopClip must name a particle clip`,
+        ).toContain(w?.["clip"]?.value);
+      }
+    };
+    checkOnlyParticleStops("stopParticles");
+    checkOnlyParticleStops("particlesOnWin");
+
+    // Run a natural small win followed immediately by a losing spin: way-back must survive spin-started.
+    const { stage, clock, read, engine, network } = openHeadlessGame({
+      game: opened.game,
+      scenes: { [scene.id]: scene },
+      post: (path) =>
+        path === "/api/session"
+          ? Promise.resolve({
+              sessionId: "c".repeat(32),
+              balance: "10000",
+              currency: "EUR",
+              language: "en",
+              rules: {
+                betLevels: ["100"],
+                minimumSpinMs: 0,
+                autoplay: false,
+                turbo: false,
+              },
+            })
+          : Promise.resolve({}),
+    });
+    network.start(engine);
+    for (let i = 0; i < 40 && read("lifecycle") !== "idle"; i++) {
+      clock.advance(16);
+      await Promise.resolve();
+    }
+    const smallWin = opened.rounds.get("small-win")!;
+    const loss = [...opened.rounds.values()].find((r) => r.total === "0")!;
+    engine.wait();
+    engine.present({
+      outcome: "settled",
+      requestId: "r-win",
+      bet: smallWin.wager,
+      balance: "10200",
+      round: smallWin,
+    });
+    for (let i = 0; i < 300; i++) {
+      clock.advance(16);
+      await Promise.resolve();
+      if (read("lifecycle") === "idle") break;
+    }
+    expect(read("lifecycle")).toBe("idle");
+    const playingAtEnd = stage.snapshot().playing as { clip?: string }[];
+    expect(playingAtEnd.some((p) => p.clip === "way-back")).toBe(true);
+
+    // Start a new losing spin immediately while way-back is running (spin-started fires stopParticles).
+    engine.wait();
+    engine.present({
+      outcome: "settled",
+      requestId: "r-loss",
+      bet: loss.wager,
+      balance: "10100",
+      round: loss,
+    });
+    // At 32 ms and 304 ms into the spin, way-back must still be active (never stopped by stopParticles).
+    clock.advance(32);
+    await Promise.resolve();
+    expect(
+      (stage.snapshot().playing as { clip?: string }[]).some(
+        (p) => p.clip === "way-back",
+      ),
+      "way-back still running 32 ms into immediate spin",
+    ).toBe(true);
+    clock.advance(272);
+    await Promise.resolve();
+    expect(
+      (stage.snapshot().playing as { clip?: string }[]).some(
+        (p) => p.clip === "way-back",
+      ),
+      "way-back still running at 304 ms (not cut at 300 ms by stopParticles)",
+    ).toBe(true);
+    // After 360 ms total (32 + 272 + 80 = 384 ms), way-back finishes naturally.
+    clock.advance(80);
+    await Promise.resolve();
+    expect(
+      (stage.snapshot().playing as { clip?: string }[]).some(
+        (p) => p.clip === "way-back",
+      ),
+    ).toBe(false);
+
+    engine.stop();
+    network.stop();
   });
 });
