@@ -1391,12 +1391,12 @@ test.describe("graphics context loss recovery", () => {
         );
       };
 
-      // 1. Wind-up (win-big started, still resting picture, figure squashing down).
+      // 1. Wind-up (win-big started after full weighted spin, still resting picture, figure squashing down).
       await verifyContextLossAt(page, {
         name: "figure wind-up",
         reach: async (p) => {
           await startRound(p);
-          await p.clock.runFor(850);
+          await p.clock.runFor(2000);
           const s = await stepUntil(
             "figure wind-up",
             (m) => {
@@ -1409,7 +1409,7 @@ test.describe("graphics context loss recovery", () => {
                 (m.rigTopY["piece-gardener"] ?? 0) > 2
               );
             },
-            60,
+            100,
             16,
           );
           expect(s.pictures["piece-gardener"]).toBe("piece-gardener-1");

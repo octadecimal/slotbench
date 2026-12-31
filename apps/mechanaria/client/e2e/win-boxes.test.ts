@@ -1436,7 +1436,7 @@ const skipDelays: readonly (readonly number[])[] = [
   [3350],
   [3950],
   [4650],
-  [5400],
+  [5200],
 ];
 
 for (const [kind, delays] of (["corners", "gilded"] as const).flatMap((kind) =>
@@ -1552,47 +1552,33 @@ for (const [kind, delays] of (["corners", "gilded"] as const).flatMap((kind) =>
       }
 
       for (const delay of delays) {
-        // Start winning round 265, advance `delay` ms from spin start, then skip if still running.
+        // Start winning round 265, advance `delay` ms from spin start, then skip while active.
         await startRound(page);
         await page.clock.runFor(delay);
-        if (delay <= 4650) {
-          await expect(
-            raise,
-            `${kind} must still be in active round at ${delay}ms before skip`,
-          ).toBeDisabled();
-        }
-        const wasSkipped = !(await raise.isEnabled());
-        if (wasSkipped) {
-          await page.keyboard.press("Space");
-          await page.clock.runFor(160);
-        }
+        await expect(
+          raise,
+          `${kind} must still be in active round at ${delay}ms before skip`,
+        ).toBeDisabled();
+        await page.keyboard.press("Space");
+        await page.clock.runFor(160);
         await expect(
           raise,
           `${kind} controls free immediately after skip at ${delay}ms`,
         ).toBeEnabled();
         expect(errors, `${kind} errors after skip at ${delay}ms`).toEqual([]);
         const afterSkipState = await readMotion();
-        if (wasSkipped) {
-          expect(
-            afterSkipState?.pictures["piece-gardener"],
-            `${kind} resting figure picture shown immediately after skip at ${delay}ms`,
-          ).toBe("piece-gardener-1");
-          expect(
-            afterSkipState?.particles,
-            `${kind} zero live particles after skip at ${delay}ms`,
-          ).toBe(0);
-          expect(
-            afterSkipState?.clips ?? [],
-            `${kind} no active win/particle clips after skip at ${delay}ms`,
-          ).toEqual([]);
-        } else {
-          // Round already ended naturally (3850 / 4150 ms): held win-big must already be stopped;
-          // way-back and falling particles may still be leaving and must clear cleanly on the next spin.
-          expect(
-            afterSkipState?.clips.some((c) => c.clip === "win-big") ?? false,
-            `${kind} win-big already stopped at natural end (${delay}ms)`,
-          ).toBe(false);
-        }
+        expect(
+          afterSkipState?.pictures["piece-gardener"],
+          `${kind} resting figure picture shown immediately after skip at ${delay}ms`,
+        ).toBe("piece-gardener-1");
+        expect(
+          afterSkipState?.particles,
+          `${kind} zero live particles after skip at ${delay}ms`,
+        ).toBe(0);
+        expect(
+          afterSkipState?.clips ?? [],
+          `${kind} no active win/particle clips after skip at ${delay}ms`,
+        ).toEqual([]);
 
         if (delay === 320 && cleanLossFrames) {
           // Compare every 192 ms across the losing spin against the clean losing spin (including gardener!).

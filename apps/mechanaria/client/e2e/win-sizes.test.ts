@@ -1474,11 +1474,36 @@ test.describe("wins in three sizes", () => {
     for (const [size, followKind] of winSizes) {
       await startVerifiedSpin(page, srv);
       if (!cheerCrop) {
-        await page.clock.runFor(spinEndMs + 500);
+        let winStarted = false;
+        for (let waited = 0; waited < spinEndMs + 500; waited += 32) {
+          const started = await page.evaluate(() =>
+            Boolean(
+              window.__plGame
+                ?.motionState?.("pocket-table")
+                ?.clips.some((c) => c.clip === "win-medium"),
+            ),
+          );
+          if (started) {
+            winStarted = true;
+            break;
+          }
+          await page.clock.runFor(32);
+        }
+        expect(winStarted, "medium win clip started after spin").toBe(true);
+        await page.clock.runFor(500);
         cheerCrop = cropRect(await grabRaw(page), figureArea);
       } else if (size === "feature") {
         // Verify Sample Six's real special-win round activates the second look and visibly draws its sign.
-        await page.clock.runFor(spinEndMs + 700);
+        // feature.json lands "top" on reels 0 and 2, so reels 3 and 4 run tension before landing.
+        const maxFeatureLookMs = spinEndMs + 4500;
+        for (let waited = 0; waited < maxFeatureLookMs; waited += 50) {
+          const look = await page.evaluate(() =>
+            window.__plGame?.stage.read("look", { scene: "pocket-table" }),
+          );
+          if (look === "second") break;
+          await page.clock.runFor(50);
+        }
+        await page.clock.runFor(300);
         const specialState = await page.evaluate(() => ({
           look: window.__plGame?.stage.read("look", { scene: "pocket-table" }),
           texts: window.__plGame?.texts() ?? [],
@@ -1520,7 +1545,14 @@ test.describe("wins in three sizes", () => {
         ).toBeGreaterThan(100);
       }
       const cheer = cheerCrop;
-      await page.clock.runFor(6500);
+      const maxWinEnd = size === "feature" ? 7000 : spinEndMs + 6500;
+      for (
+        let waited = 0;
+        waited < maxWinEnd && !(await up.isEnabled());
+        waited += 50
+      ) {
+        await page.clock.runFor(50);
+      }
       await expect(up, `${size} win ended naturally`).toBeEnabled();
 
       // Wait until way-back (360 ms) and special-win look/sign way-out (600 ms) finish, then 1.5 s more to confirm breathing of first picture.
@@ -1546,6 +1578,13 @@ test.describe("wins in three sizes", () => {
         stateAfterWayBack?.pictures["piece-gardener"],
         `${size} shows resting picture in player after way-back`,
       ).toBe("piece-gardener-1");
+      for (let waited = 0; waited < 3500; waited += 50) {
+        const liveParticles = await page.evaluate(
+          () => window.__plGame?.motionState?.("pocket-table")?.particles ?? 0,
+        );
+        if (liveParticles === 0) break;
+        await page.clock.runFor(50);
+      }
       const afterWayBack = cropRect(await grabRaw(page), figureArea);
       await page.clock.runFor(700);
       const midBreathe = cropRect(await grabRaw(page), figureArea);
@@ -1609,7 +1648,15 @@ test.describe("wins in three sizes", () => {
           `${followKind} after ${size} at ${t}ms never shows cheering picture`,
         ).toBeGreaterThan(200);
       }
-      await page.clock.runFor(1200);
+      const maxFollowWait =
+        (followKind === "quiet" ? spinEndMs + 1000 : spinEndMs + 400) - elapsed;
+      for (
+        let waited = 0;
+        waited < maxFollowWait && !(await up.isEnabled());
+        waited += 50
+      ) {
+        await page.clock.runFor(50);
+      }
       await expect(up, `${followKind} after ${size} ended`).toBeEnabled();
     }
     assertAllSettled(srv, 8);
@@ -1653,7 +1700,19 @@ test.describe("wins in three sizes", () => {
     await holdTime(page);
     // 1. Natural big win ends at ~2700 ms without waiting for particles; particles keep falling and none are born after end.
     await startVerifiedSpin(page, srv);
-    await page.clock.runFor(spinEndMs + 2750);
+    const maxBigWinEnd = spinEndMs + 3200;
+    let bigElapsed = 0;
+    for (
+      ;
+      bigElapsed < maxBigWinEnd && !(await up.isEnabled());
+      bigElapsed += 32
+    ) {
+      await page.clock.runFor(32);
+    }
+    expect(
+      bigElapsed,
+      "big win ran through spin and presentation before ending",
+    ).toBeGreaterThan(2700);
     await expect(
       up,
       "big win ended naturally without waiting for particles",
@@ -1736,12 +1795,37 @@ test.describe("wins in three sizes", () => {
     );
     expect(left, "zero live particles after 300 ms fade").toBe(0);
 
-    await page.clock.runFor(1200);
+    const maxLossWait = spinEndMs + 400 - 320;
+    for (
+      let waited = 0;
+      waited < maxLossWait && !(await up.isEnabled());
+      waited += 50
+    ) {
+      await page.clock.runFor(50);
+    }
     await expect(up).toBeEnabled();
 
     // 3. Skipping mid-win cuts particles immediately at once.
     await startVerifiedSpin(page, srv);
-    await page.clock.runFor(spinEndMs + 1200);
+    let particlesStarted = false;
+    for (let waited = 0; waited < spinEndMs + 1000; waited += 32) {
+      const active = await page.evaluate(() =>
+        Boolean(
+          window.__plGame
+            ?.motionState?.("pocket-table")
+            ?.clips.some((c) => c.clip === "particles-big"),
+        ),
+      );
+      if (active) {
+        particlesStarted = true;
+        break;
+      }
+      await page.clock.runFor(32);
+    }
+    expect(particlesStarted, "big win particles started before skip").toBe(
+      true,
+    );
+    await page.clock.runFor(900);
     expect(
       countPixelDiff(cropRect(await grabRaw(page), topStrip), restTop),
       "particles are falling before skip",
@@ -2511,7 +2595,75 @@ stage.running.call = (action, data) => {
       const chimes = (await countSounds("button-click")) - clicksBeforeFlourish;
       const ends = await page.evaluate(() => window.__plEnds ?? []);
       assertAllSettled(srv, 1);
-      return { landDiff, reelsA, reelsDiff, spinDiff, chimes, ends };
+      return {
+        landA,
+        landB,
+        landDiff,
+        reelsA,
+        reelsDiff,
+        spinDiff,
+        chimes,
+        ends,
+      };
+    };
+
+    const measureNoLandClip = async () => {
+      const noLandRoot = await mkdtemp(join(tmpdir(), "mechanaria-noland-"));
+      try {
+        const noLandFolder = await copyGame(noLandRoot, "pocket-lines");
+        const gamePath = join(noLandFolder, "game.json");
+        const doc = JSON.parse(await readFile(gamePath, "utf8")) as {
+          frontend: {
+            orchestrations: {
+              landSymbols: {
+                do: { with: Record<string, unknown> }[];
+              };
+            };
+          };
+        };
+        doc.frontend.orchestrations.landSymbols.do[0]!.with["strength"] = {
+          value: 0,
+        };
+        await writeFile(gamePath, JSON.stringify(doc, null, 2));
+        const multi2 = await readFile(
+          join(plFolder, "math/rounds/multi2.json"),
+        );
+        await mkdir(join(noLandFolder, "math/rounds"), { recursive: true });
+        await writeFile(join(noLandFolder, "math/rounds/multi2.json"), multi2);
+
+        const srv = await startGameServer(noLandFolder, "multi2");
+        const noLandUrl = await clientUrl(noLandFolder, "pl-noland");
+        await page.clock.resume();
+        await page.emulateMedia({ reducedMotion: "no-preference" });
+        await openGame(page, noLandUrl, figureView, {
+          listenSpeakers: false,
+          reducedMotion: false,
+        });
+        const countSounds = async (id: string) =>
+          (await soundsInOrder(page)).filter((s) => s === id).length;
+        await holdTime(page);
+        const stopsBefore = await countSounds("reel-stop");
+        await startVerifiedSpin(page, srv);
+        await page.clock.runFor(1150);
+        for (
+          let i = 0;
+          i < 20 && (await countSounds("reel-stop")) === stopsBefore;
+          i++
+        ) {
+          await page.clock.runFor(50);
+        }
+        expect(await countSounds("reel-stop")).toBeGreaterThan(stopsBefore);
+        await page.clock.runFor(150);
+        const landA = await grabRaw(page, col0Clip);
+        await page.clock.runFor(100);
+        const landB = await grabRaw(page, col0Clip);
+        await page.keyboard.press("Space");
+        await page.clock.runFor(100);
+        assertAllSettled(srv, 1);
+        return { landA, landB };
+      } finally {
+        await rm(noLandRoot, { recursive: true, force: true });
+      }
     };
 
     const reduced = await measureMotion(true, true);
@@ -2533,6 +2685,11 @@ stage.running.call = (action, data) => {
     ).toBe(1);
 
     const normal = await measureMotion(false, false);
+    const noLand = await measureNoLandClip();
+    const landClipOnlyDiff = Math.max(
+      countDiffPixels(normal.landA, noLand.landA, 0),
+      countDiffPixels(normal.landB, noLand.landB, 0),
+    );
     // Compare normal vs reduced at the exact same +1560 ms frame (`cherry-win` peak: scale 1.38, dy -28).
     // Yellow/orange `win-sparkle` stars (#FFF6D0..#FF9900, R/G <= 1.67) over dark teal can never
     // produce deep crimson cherry pixels (R > 130, R > 2.2 * G, B < 80), isolating symbol `win` from stars.
@@ -2573,6 +2730,10 @@ stage.running.call = (action, data) => {
     expect(
       normal.landDiff,
       "Pocket Lines landed symbols bounce without reduced motion",
+    ).toBeGreaterThan(20);
+    expect(
+      landClipOnlyDiff,
+      "Pocket Lines land clip itself visibly moves symbols beyond the reel spring",
     ).toBeGreaterThan(20);
     expect(
       winSymbolNewRed,
