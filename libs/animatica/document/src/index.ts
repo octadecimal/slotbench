@@ -144,6 +144,7 @@ export {
 } from "./moment-plan.js";
 export {
   addedClipDifference,
+  computeSizeCosts,
   computeSizes,
   DEFAULT_BUDGET_BYTES,
   motionGzipBytes,
@@ -151,6 +152,9 @@ export {
   type ClipSizeEntry,
   type DocumentSizes,
   type ElementSizeEntry,
+  type SizeCosts,
+  type SizeCostsCalculator,
+  type SizeCostsInput,
 } from "./sizes.js";
 export {
   BLOCK_MIN_LENGTH_MS,

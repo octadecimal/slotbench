@@ -71,8 +71,8 @@ export interface DocumentSizes {
   readonly animationPictureBytes: number | "not-known";
   /** Gzip (level 9) byte size of the compact motion document JSON, or 0 if none. */
   readonly motionBytes: number;
-  /** Marginal byte size of all rigs and their extra pictures in the motion document. */
-  readonly rigsBytes: number;
+  /** Marginal byte size of all rigs and their extra pictures, or "not-known" while it is still being worked out. */
+  readonly rigsBytes: number | "not-known";
   /** motionBytes + animationPictureBytes, or "not-known" if any animation picture is missing. */
   readonly animationBytes: number | "not-known";
   /** Real Mechanaria client bytes (base, plus motionPlayer when the scene has at least one clip), or "not-known". */
@@ -96,6 +96,32 @@ export interface DocumentSizes {
   readonly clips: readonly ClipSizeEntry[];
   /** Per-element/symbol/scene download breakdown, keyed by targetKey ("scene", "element:<id>", "symbol:<id>"). */
   readonly elements: Readonly<Record<string, ElementSizeEntry>>;
+}
+
+/** The parts that cost one compression of the motion document, so they are always up to date. */
+export type SizeTotals = Omit<
+  DocumentSizes,
+  "rigsBytes" | "clips" | "elements"
+>;
+
+/** The parts that compress the whole motion document again for every rig, clip and element. */
+export interface SizeCosts {
+  readonly rigsBytes: number;
+  readonly clips: readonly ClipSizeEntry[];
+  readonly elements: Readonly<Record<string, ElementSizeEntry>>;
+}
+
+export interface SizeCostsInput {
+  readonly scene: BuiltScene;
+  readonly motion: MotionDocument | undefined;
+  readonly pictureFiles: Readonly<Record<string, PictureFile>>;
+}
+
+/** Works out `computeSizeCosts` away from the caller's thread. */
+export interface SizeCostsCalculator {
+  /** Resolves to undefined when a newer request has replaced this one. */
+  calculate(input: SizeCostsInput): Promise<SizeCosts | undefined>;
+  close(): void;
 }
 
 /** Real gzip level-9 byte length of the compact motion document JSON. */
@@ -210,7 +236,25 @@ function hasMissingPictures(
   return false;
 }
 
-export function computeSizes(
+function deliveryBytes(
+  scene: BuiltScene,
+  motion: MotionDocument | undefined,
+  pictureFiles: Readonly<Record<string, PictureFile>>,
+) {
+  const artworkIds = sceneArtworkPictureIds(scene);
+  const artwork = uniqueDeliveryBytes(artworkIds, pictureFiles);
+  const animPicIds = animationPictureIdsFor(scene, motion);
+  // Exclude scene artwork IDs already accounted for in artwork (whether present or missing).
+  const animOnlyIds = [...animPicIds].filter((id) => !artworkIds.has(id));
+  const animPics = uniqueDeliveryBytes(
+    animOnlyIds,
+    pictureFiles,
+    artwork.files,
+  );
+  return { artworkIds, artwork, animPics };
+}
+
+export function computeSizeTotals(
   scene: BuiltScene,
   motion: MotionDocument | undefined,
   pictureFiles: Readonly<Record<string, PictureFile>>,
@@ -220,19 +264,9 @@ export function computeSizes(
     readonly budgetBytes?: number;
     readonly motionError?: string;
   },
-): DocumentSizes {
+): SizeTotals {
   const budgetBytes = options?.budgetBytes ?? DEFAULT_BUDGET_BYTES;
-  const artworkIds = sceneArtworkPictureIds(scene);
-  const artwork = uniqueDeliveryBytes(artworkIds, pictureFiles);
-
-  const animPicIds = animationPictureIdsFor(scene, motion);
-  // Exclude scene artwork IDs already accounted for in artwork (whether present or missing).
-  const animOnlyIds = [...animPicIds].filter((id) => !artworkIds.has(id));
-  const animPics = uniqueDeliveryBytes(
-    animOnlyIds,
-    pictureFiles,
-    artwork.files,
-  );
+  const { artwork, animPics } = deliveryBytes(scene, motion, pictureFiles);
 
   const missingSet = new Set<string>([...artwork.missing, ...animPics.missing]);
   const missingPictures = [...missingSet].sort();
@@ -242,6 +276,101 @@ export function computeSizes(
   const animationPictureBytes: number | "not-known" =
     animPics.missing.length > 0 ? "not-known" : animPics.bytes;
 
+  const motionBytes = motionGzipBytes(motion);
+  const animationBytes: number | "not-known" =
+    options?.motionError !== undefined || animationPictureBytes === "not-known"
+      ? "not-known"
+      : motionBytes + animationPictureBytes;
+
+  const hasAnimation = (motion?.clips.length ?? 0) > 0;
+  const motionPlayerBytes: number | "not-known" =
+    options?.clientSize !== undefined
+      ? options.clientSize.motionPlayerBytes
+      : "not-known";
+  const clientBytes: number | "not-known" =
+    options?.clientSize !== undefined
+      ? hasAnimation
+        ? options.clientSize.baseBytes + options.clientSize.motionPlayerBytes
+        : options.clientSize.baseBytes
+      : options?.clientBytes !== undefined
+        ? options.clientBytes
+        : "not-known";
+  const incompleteReasons: string[] = [];
+  for (const id of missingPictures) {
+    incompleteReasons.push(`Picture "${id}" is missing.`);
+  }
+  if (options?.motionError !== undefined) {
+    incompleteReasons.push(options.motionError);
+  }
+  if (clientBytes === "not-known") {
+    incompleteReasons.push("Mechanaria client size is not known yet.");
+  }
+  const incomplete = incompleteReasons.length > 0;
+
+  const knownTotalBytes =
+    artwork.bytes +
+    animPics.bytes +
+    motionBytes +
+    (clientBytes === "not-known" ? 0 : clientBytes);
+  const totalBytes: number | "not-known" = incomplete
+    ? "not-known"
+    : knownTotalBytes;
+  const overBudgetBytes =
+    totalBytes !== "not-known" && totalBytes > budgetBytes
+      ? totalBytes - budgetBytes
+      : 0;
+
+  return {
+    artworkBytes,
+    animationPictureBytes,
+    motionBytes,
+    animationBytes,
+    clientBytes,
+    motionPlayerBytes,
+    knownTotalBytes,
+    totalBytes,
+    incomplete,
+    incompleteReasons,
+    missingPictures,
+    budgetBytes,
+    overBudgetBytes,
+  };
+}
+
+function clipTargetOf(clip: Clip): string {
+  const subject = clipSubject(clip);
+  return subject.kind === "scene" ? "scene" : targetKey(subject);
+}
+
+/** What an element holds. It needs no compression, so it never lags behind. */
+function elementFacts(motion: MotionDocument, key: string) {
+  const clipCount = motion.clips.filter((c) => clipTargetOf(c) === key).length;
+  const rigs =
+    key === "scene"
+      ? []
+      : motion.rigs.filter((r) => targetKey(r.target) === key);
+  return {
+    hasRig: rigs.length > 0,
+    hasExtraRigPictures: rigs.some((r) =>
+      r.parts.some(
+        (p) => p.pictures !== undefined && Object.keys(p.pictures).length > 0,
+      ),
+    ),
+    soleAnimation: motion.clips.length > 0 && clipCount === motion.clips.length,
+    clipCount,
+  };
+}
+
+export function computeSizeCosts(
+  scene: BuiltScene,
+  motion: MotionDocument | undefined,
+  pictureFiles: Readonly<Record<string, PictureFile>>,
+): SizeCosts {
+  const { artworkIds, artwork, animPics } = deliveryBytes(
+    scene,
+    motion,
+    pictureFiles,
+  );
   const motionBytes = motionGzipBytes(motion);
   const baseContentBytes = artwork.bytes + animPics.bytes + motionBytes;
 
@@ -277,20 +406,10 @@ export function computeSizes(
     rigsBytes = Math.max(0, baseContentBytes - withoutAllRigs.bytes);
   }
 
-  const animationBytes: number | "not-known" =
-    options?.motionError !== undefined || animationPictureBytes === "not-known"
-      ? "not-known"
-      : motionBytes + animationPictureBytes;
-
   const clips: ClipSizeEntry[] = [];
   const elements: Record<string, ElementSizeEntry> = {};
 
   if (motion) {
-    const clipTargetOf = (clip: Clip): string => {
-      const subject = clipSubject(clip);
-      return subject.kind === "scene" ? "scene" : targetKey(subject);
-    };
-
     const rigsByTarget = new Map<string, Rig[]>();
     const targetKeys = new Set<string>();
     for (const rig of motion.rigs) {
@@ -458,84 +577,83 @@ export function computeSizes(
       const hasSharedPicture = targetClips.some(
         (c) => sharesByClipId.get(c.id) === true,
       );
-      const hasExtraRigPictures = targetRigs.some((r) =>
-        r.parts.some(
-          (p) => p.pictures !== undefined && Object.keys(p.pictures).length > 0,
-        ),
-      );
-      const soleAnimation =
-        motion.clips.length > 0 && targetClips.length === motion.clips.length;
 
       elements[key] = {
         targetKey: key,
         totalBytes: totalElementBytes,
         meshBytes,
         clipsBytes,
-        hasRig: targetRigs.length > 0,
-        hasExtraRigPictures,
-        soleAnimation,
-        clipCount: targetClips.length,
+        ...elementFacts(motion, key),
         hasSharedPicture,
       };
     }
   }
 
-  const hasAnimation = (motion?.clips.length ?? 0) > 0;
-  const motionPlayerBytes: number | "not-known" =
-    options?.clientSize !== undefined
-      ? options.clientSize.motionPlayerBytes
-      : "not-known";
-  const clientBytes: number | "not-known" =
-    options?.clientSize !== undefined
-      ? hasAnimation
-        ? options.clientSize.baseBytes + options.clientSize.motionPlayerBytes
-        : options.clientSize.baseBytes
-      : options?.clientBytes !== undefined
-        ? options.clientBytes
-        : "not-known";
-  const incompleteReasons: string[] = [];
-  for (const id of missingPictures) {
-    incompleteReasons.push(`Picture "${id}" is missing.`);
-  }
-  if (options?.motionError !== undefined) {
-    incompleteReasons.push(options.motionError);
-  }
-  if (clientBytes === "not-known") {
-    incompleteReasons.push("Mechanaria client size is not known yet.");
-  }
-  const incomplete = incompleteReasons.length > 0;
+  return { rigsBytes, clips, elements };
+}
 
-  const knownTotalBytes =
-    artwork.bytes +
-    animPics.bytes +
-    motionBytes +
-    (clientBytes === "not-known" ? 0 : clientBytes);
-  const totalBytes: number | "not-known" = incomplete
-    ? "not-known"
-    : knownTotalBytes;
-  const overBudgetBytes =
-    totalBytes !== "not-known" && totalBytes > budgetBytes
-      ? totalBytes - budgetBytes
-      : 0;
-
+export function computeSizes(
+  scene: BuiltScene,
+  motion: MotionDocument | undefined,
+  pictureFiles: Readonly<Record<string, PictureFile>>,
+  options?: {
+    readonly clientSize?: ClientSize;
+    readonly clientBytes?: number;
+    readonly budgetBytes?: number;
+    readonly motionError?: string;
+  },
+): DocumentSizes {
   return {
-    artworkBytes,
-    animationPictureBytes,
-    motionBytes,
-    rigsBytes,
-    animationBytes,
-    clientBytes,
-    motionPlayerBytes,
-    knownTotalBytes,
-    totalBytes,
-    incomplete,
-    incompleteReasons,
-    missingPictures,
-    budgetBytes,
-    overBudgetBytes,
-    clips,
-    elements,
+    ...computeSizeTotals(scene, motion, pictureFiles, options),
+    ...computeSizeCosts(scene, motion, pictureFiles),
   };
+}
+
+/**
+ * Sizes with whatever costs are at hand. Settled costs belong to this very
+ * document. Older ones keep their last numbers on the parts that still exist.
+ */
+export function mergeSizes(
+  totals: SizeTotals,
+  motion: MotionDocument | undefined,
+  costs: SizeCosts | undefined,
+  settled: boolean,
+): DocumentSizes {
+  if (costs && settled) return { ...totals, ...costs };
+  const clips: ClipSizeEntry[] = [];
+  const elements: Record<string, ElementSizeEntry> = {};
+  const lastClips = new Map(costs?.clips.map((c) => [c.clipId, c]));
+  for (const clip of motion?.clips ?? []) {
+    const last = lastClips.get(clip.id);
+    if (!last) continue;
+    clips.push({
+      ...last,
+      targetKey: clipTargetOf(clip),
+      name: clip.name,
+      kind: clip.kind,
+    });
+  }
+  if (motion) {
+    const keys = new Set([
+      ...motion.rigs.map((r) => targetKey(r.target)),
+      ...motion.clips.map(clipTargetOf),
+    ]);
+    for (const key of keys) {
+      elements[key] = {
+        ...(costs?.elements[key] ?? {
+          targetKey: key,
+          totalBytes: "not-known",
+          meshBytes: "not-known",
+          clipsBytes: "not-known",
+          hasSharedPicture: false,
+        }),
+        ...elementFacts(motion, key),
+      };
+    }
+  }
+  const rigsBytes =
+    (motion?.rigs.length ?? 0) === 0 ? 0 : (costs?.rigsBytes ?? "not-known");
+  return { ...totals, rigsBytes, clips, elements };
 }
 
 /** Exact real byte difference that adding (or updating) a clip makes to the download. */
@@ -549,7 +667,7 @@ export function addedClipDifference(
   const mergedFiles: Readonly<Record<string, PictureFile>> = extraPictureFiles
     ? { ...pictureFiles, ...extraPictureFiles }
     : pictureFiles;
-  const before = computeSizes(scene, motion, mergedFiles);
+  const before = computeSizeTotals(scene, motion, mergedFiles);
   const base: MotionDocument = motion ?? {
     schemaVersion: 1,
     rigs: [],
@@ -561,7 +679,7 @@ export function addedClipDifference(
       ? [...base.clips, clip]
       : base.clips.map((c, idx) => (idx === existingIndex ? clip : c));
   const nextMotion: MotionDocument = { ...base, clips: nextClips };
-  const after = computeSizes(scene, nextMotion, mergedFiles);
+  const after = computeSizeTotals(scene, nextMotion, mergedFiles);
   const motionDeltaBytes = after.motionBytes - before.motionBytes;
 
   const newMissing = [...clipPictureIds(clip)]

@@ -37,7 +37,7 @@ export function SceneDownloadSummary({
     })
     .slice(0, 4);
   const showLargestParts =
-    topClips.length > 0 || sizes.rigsBytes > 0 || hasRigs;
+    topClips.length > 0 || sizes.rigsBytes !== 0 || hasRigs;
 
   return (
     <>
@@ -131,13 +131,17 @@ export function SceneDownloadSummary({
               </div>
             );
           })}
-          {sizes.rigsBytes > 0 || hasRigs ? (
+          {sizes.rigsBytes !== 0 || hasRigs ? (
             <div className="kv">
               <span>
                 <StudioIcon name="bones" className="ic" />
                 Bending meshes, all pictures
               </span>
-              <b>{formatKb(sizes.rigsBytes)}</b>
+              <b>
+                {sizes.rigsBytes === "not-known"
+                  ? "not known"
+                  : formatKb(sizes.rigsBytes)}
+              </b>
             </div>
           ) : null}
         </section>

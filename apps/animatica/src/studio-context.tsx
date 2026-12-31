@@ -71,6 +71,7 @@ import {
   sceneStore,
 } from "./storage.ts";
 import { formatKb, formatMb } from "./views/scene/format-sizes.ts";
+import { createSizeCosts } from "./size-costs.ts";
 import { getMotionTraceBuildCount } from "./views/scene/movement-trace.ts";
 
 export interface AnimaticaHarness {
@@ -612,7 +613,10 @@ export function StudioProvider({
     setThumbUrls(new Map());
     setPhase({ kind: "loading" });
     try {
-      const opened = await openDocument(store, { autoSave: true });
+      const opened = await openDocument(store, {
+        autoSave: true,
+        sizeCosts: createSizeCosts(),
+      });
       if (generationRef.current !== nextGen) {
         opened.dispose();
         return;
@@ -719,9 +723,10 @@ export function StudioProvider({
 
   const docState = phase.kind === "ready" ? phase.state : null;
 
+  // Only what the analysis reads: costs that arrive later must not run it again.
   const analysis = useMemo(
     () => (docState ? analyzeScene(docState, layout) : null),
-    [docState, layout],
+    [docState?.scene, docState?.motion, docState?.problems, layout],
   );
   analysisRef.current = analysis;
   activeClipIdRef.current = activeClipId;
