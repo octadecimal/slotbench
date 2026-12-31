@@ -746,6 +746,8 @@ test("F4 + B2: hidden page draws nothing for 5 s, returns with rendered reels un
   await server.start({ rounds: "loss,loss" });
   const { dev, url } = await startClient(folder);
   try {
+    // Small, because a machine without a graphics card draws every picture of two rounds here.
+    await page.setViewportSize({ width: 480, height: 270 });
     await page.clock.install();
     await page.goto(`${url}?speed-probe&fps`);
     await waitForProbe(page);
