@@ -620,6 +620,9 @@ importers:
       mechanaria-falling-six:
         specifier: workspace:*
         version: link:../../../libs/mechanaria/games/falling-six
+      mechanaria-opening-six:
+        specifier: workspace:*
+        version: link:../../../libs/mechanaria/games/opening-six
       mechanaria-sample-six:
         specifier: workspace:*
         version: link:../../../libs/mechanaria/games/sample-six
