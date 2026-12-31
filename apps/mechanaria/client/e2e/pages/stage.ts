@@ -179,11 +179,11 @@ window.openBlurProofStage = async (targetCanvas, bgHex, symHex) => {
     return new Uint8Array(await blob.arrayBuffer());
   };
   const doc = structuredClone(pocketTable);
-  const bgVariant = doc.variants.find((v) => v.id === "game-background");
+  const bgVariant = doc.variants.find((v) => v.id === "table-1")!;
   const symSym = doc.symbols[0]!;
   const symVariant = doc.variants.find((v) => v.id === symSym.variantId)!;
-  const bgSize = bgVariant?.crop.output ?? { width: 1440, height: 810 };
-  const symSize = symVariant.crop.output;
+  const bgSize = bgVariant.crop.source;
+  const symSize = symVariant.crop.source;
   const bgBytes = await makeSolidPng(bgSize.width, bgSize.height, bgHex);
   const symBytes = await makeSolidPng(symSize.width, symSize.height, symHex);
   const symBitmap = await createImageBitmap(
@@ -191,8 +191,8 @@ window.openBlurProofStage = async (targetCanvas, bgHex, symHex) => {
   );
   const localClock = createClock();
   const customScene = readScene(doc);
-  const bgAssetId = bgVariant?.assetId ?? "game-background";
-  const symAssetId = symSym.assetId;
+  const bgAssetId = bgVariant.id;
+  const symAssetIds = new Set(doc.symbols.map((s) => s.variantId));
   const localStage = await createStage({
     canvas: targetCanvas,
     clock: localClock.system,
@@ -200,7 +200,7 @@ window.openBlurProofStage = async (targetCanvas, bgHex, symHex) => {
       image: (id) =>
         id === bgAssetId
           ? bgBytes
-          : id === symAssetId
+          : symAssetIds.has(id)
             ? symBytes
             : stageAssets.image(id),
       sound: () => undefined,
@@ -213,26 +213,10 @@ window.openBlurProofStage = async (targetCanvas, bgHex, symHex) => {
     element: "reel-cells",
   });
   const reel = area.reel(0);
-  const cellCenter = area.grid.cells[0]![1]!;
-  const sym = reel.attachSymbol(
-    {
-      x: cellCenter.x + cellCenter.width / 2,
-      y: cellCenter.y + cellCenter.height / 2,
-    },
-    1,
-  );
+  const sym = reel.attachSymbol({ x: 480, y: 370 }, 1);
   sym.show(symSym.id);
   localStage.draw();
-  const corners = localStage.corners({
-    scene: customScene.id,
-    element: "reel-cells",
-  });
-  const samplePoint: [number, number] = corners
-    ? [
-        Math.round(corners[0].x + (corners[2].x - corners[0].x) * 0.1),
-        Math.round(corners[0].y + (corners[2].y - corners[0].y) * 0.5),
-      ]
-    : [400, 405];
+  const samplePoint: [number, number] = [480, 370];
   return {
     samplePoint,
     rollBlur(blur: number) {

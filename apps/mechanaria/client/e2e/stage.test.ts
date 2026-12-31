@@ -902,6 +902,8 @@ test("motion blur keeps evenly colored symbol brightness across blur 0..1 on lig
       await page.setViewportSize({ width: 1440, height: 810 });
       await page.evaluate(
         async ([bg, sym]) => {
+          window.stage.stop();
+          document.querySelector("canvas")?.remove();
           const c = document.createElement("canvas");
           c.width = 1440;
           c.height = 810;
@@ -910,6 +912,7 @@ test("motion blur keeps evenly colored symbol brightness across blur 0..1 on lig
           c.style.top = "0";
           c.style.width = "1440px";
           c.style.height = "810px";
+          c.style.background = "#000000";
           c.style.zIndex = "9999";
           c.id = "blur-proof-canvas";
           document.body.appendChild(c);
