@@ -100,7 +100,7 @@ export function checkJobs(needs, context) {
 export const browserShards = 6;
 export const scenariaBrowserShards = 8;
 export const mechanariaParts = ['checks', 'studio', 'client pages', 'client server', 'client folder', 'client wins', 'client boxes', 'client skips'];
-export const animaticaParts = ['checks', 'browser 1', 'browser 2', 'browser 3'];
+export const animaticaParts = ['checks', 'browser 1', 'browser 2', 'browser 3', 'browser 4', 'browser 5'];
 
 function shardNames(job, count) {
   return Array.from({ length: count }, (_, index) => `${job} (${index + 1}/${count})`);
