@@ -57,12 +57,12 @@
       "finishes": "moved"
     },
     "moveTo": {
-      "about": "Moves an element's middle to the middle of another element or a cell of the scene's reels.",
+      "about": "Moves an element to another element or a reel cell.",
       "with": {
         "element": { "type": "element" },
         "target": {
           "type": "data",
-          "about": "Another element `{ element }` or a reel cell `{ column, row }`."
+          "about": "`{ element }` or `{ column, row }`."
         },
         "ms": {
           "type": "number",
@@ -71,7 +71,7 @@
         },
         "arc": {
           "type": "number",
-          "about": "Optional height of the bow, in parts of the distance.",
+          "about": "Bow height, in parts of the distance.",
           "optional": true
         }
       },

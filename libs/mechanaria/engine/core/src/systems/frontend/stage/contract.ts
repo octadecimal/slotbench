@@ -297,64 +297,49 @@ export function parseReelPosition(
 
 /** Target for `stage.moveTo`: another element in the same scene, or a cell of its reels. */
 export type MoveToTarget =
-  | { readonly element: string; readonly scene?: string }
+  | { readonly element: string }
   | { readonly column: number; readonly row: number };
 
 /** Parses a `moveTo` target given as `{ element }` (or `{ scene, element }`) or `{ column, row }`. */
 export function parseMoveToTarget(
   value: Json | undefined,
+  scene?: string,
+  movingElement?: string,
 ):
   | { readonly ok: true; readonly target: MoveToTarget }
   | { readonly ok: false; readonly problem: string } {
+  const bad = "The moveTo target must be { element } or { column, row }.";
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    return {
-      ok: false,
-      problem: "The moveTo target must be { element } or { column, row }.",
-    };
+    return { ok: false, problem: bad };
   }
   const record = value as Record<string, unknown>;
   if ("element" in record) {
-    if (typeof record["element"] !== "string" || record["element"] === "") {
-      return {
-        ok: false,
-        problem: "The moveTo target element must be a non-empty string.",
-      };
-    }
+    const { element: el, scene: sc } = record;
     if (
-      record["scene"] !== undefined &&
-      (typeof record["scene"] !== "string" || record["scene"] === "")
+      typeof el !== "string" ||
+      !el ||
+      (sc !== undefined && (typeof sc !== "string" || !sc))
     ) {
+      return { ok: false, problem: bad };
+    }
+    if (scene !== undefined && sc !== undefined && sc !== scene) {
       return {
         ok: false,
-        problem: "The moveTo target scene must be a non-empty string.",
+        problem: `The moveTo target "${el}" must be in scene "${scene}".`,
       };
     }
-    return {
-      ok: true,
-      target: {
-        element: record["element"],
-        ...(record["scene"] !== undefined && {
-          scene: record["scene"],
-        }),
-      },
-    };
+    if (movingElement !== undefined && el === movingElement) {
+      return {
+        ok: false,
+        problem: `Cannot move element "${movingElement}" to itself.`,
+      };
+    }
+    return { ok: true, target: { element: el } };
   }
-  const { column, row } = record;
-  if (
-    typeof column !== "number" ||
-    typeof row !== "number" ||
-    !Number.isInteger(column) ||
-    !Number.isInteger(row) ||
-    column < 0 ||
-    row < 0
-  ) {
-    return {
-      ok: false,
-      problem:
-        "The moveTo reel target must have non-negative integer column and row.",
-    };
-  }
-  return { ok: true, target: { column, row } };
+  const cell = parseReelPosition(value);
+  return cell.ok && cell.position
+    ? { ok: true, target: cell.position }
+    : { ok: false, problem: cell.ok ? bad : cell.problem };
 }
 
 export interface SymbolClipOptions {
@@ -635,20 +620,18 @@ export const stage: SystemContract<Stage> = {
         finishes: "moved",
       },
       moveTo: {
-        about:
-          "Moves an element's middle to the middle of another element or a cell of the scene's reels.",
+        about: "Moves an element to another element or a reel cell.",
         with: {
           ...element,
           target: {
             type: "data",
-            about:
-              "Another element `{ element }` or a reel cell `{ column, row }`.",
+            about: "`{ element }` or `{ column, row }`.",
           },
           ms,
           arc: {
             type: "number",
             optional: true,
-            about: "Optional height of the bow, in parts of the distance.",
+            about: "Bow height, in parts of the distance.",
           },
         },
         finishes: "moved",

@@ -325,95 +325,49 @@ function moveToProblems(
       return [];
     }
     const { element, target } = block.with;
-    if (
-      !element ||
-      !("value" in element) ||
-      typeof element.value !== "object" ||
-      element.value === null ||
-      Array.isArray(element.value)
-    ) {
+    const elVal = element && "value" in element ? element.value : undefined;
+    if (typeof elVal !== "object" || elVal === null || Array.isArray(elVal)) {
       return [];
     }
-    const { scene, element: elementId } = element.value as {
+    const { scene, element: id } = elVal as {
       scene?: unknown;
       element?: unknown;
     };
-    if (typeof scene !== "string" || typeof elementId !== "string") return [];
+    if (typeof scene !== "string" || typeof id !== "string") return [];
     const found = own(scenes, scene);
-    const problems: Problem[] = [];
-    if (found && !elementWith(elementId, found.elements)) {
-      problems.push({
-        rule: 18,
-        at: `${at}/with/element/value`,
-        message: `The scene "${scene}" has no element "${elementId}".`,
-      });
-    } else if (
-      found?.portrait &&
-      !elementWith(elementId, found.portrait.elements)
-    ) {
-      problems.push({
-        rule: 18,
-        at: `${at}/with/element/value`,
-        message: `The portrait layout of scene "${scene}" has no element "${elementId}".`,
-      });
-    }
-    if (!target || !("value" in target)) return problems;
-    const parsed = parseMoveToTarget(target.value);
-    if (!parsed.ok) {
-      problems.push({
-        rule: 18,
-        at: `${at}/with/target/value`,
-        message: parsed.problem,
-      });
-      return problems;
-    }
-    if ("element" in parsed.target) {
-      const targetId = parsed.target.element;
-      if (parsed.target.scene !== undefined && parsed.target.scene !== scene) {
-        problems.push({
-          rule: 18,
-          at: `${at}/with/target/value`,
-          message: `The moveTo target "${targetId}" must be in scene "${scene}".`,
-        });
-        return problems;
-      }
-      if (targetId === elementId) {
-        problems.push({
-          rule: 18,
-          at: `${at}/with/target/value`,
-          message: `Cannot move element "${elementId}" to itself.`,
-        });
-        return problems;
-      }
-      if (!found) return problems;
-      if (!elementWith(targetId, found.elements)) {
-        problems.push({
-          rule: 18,
-          at: `${at}/with/target/value`,
-          message: `The scene "${scene}" has no element "${targetId}".`,
-        });
+    const out: Problem[] = [];
+    const add = (path: string, message: string) => {
+      out.push({ rule: 18, at: `${at}/with/${path}/value`, message });
+    };
+    const checkElement = (name: string, path: string) => {
+      if (!found) return;
+      if (!elementWith(name, found.elements)) {
+        add(path, `Scene "${scene}" has no element "${name}".`);
       } else if (
         found.portrait &&
-        !elementWith(targetId, found.portrait.elements)
+        !elementWith(name, found.portrait.elements)
       ) {
-        problems.push({
-          rule: 18,
-          at: `${at}/with/target/value`,
-          message: `The portrait layout of scene "${scene}" has no element "${targetId}".`,
-        });
+        add(path, `Scene "${scene}" portrait layout has no element "${name}".`);
       }
-      return problems;
+    };
+    checkElement(id, "element");
+    if (!target || !("value" in target)) return out;
+    const parsed = parseMoveToTarget(target.value, scene, id);
+    if (!parsed.ok) {
+      add("target", parsed.problem);
+    } else if ("element" in parsed.target) {
+      checkElement(parsed.target.element, "target");
+    } else if (
+      found &&
+      (parsed.target.column >= found.grid.columns ||
+        parsed.target.row >= found.grid.rows)
+    ) {
+      add(
+        "target",
+        `Cell (${parsed.target.column}, ${parsed.target.row}) is outside the reels of "${scene}".`,
+      );
     }
-    if (!found) return problems;
-    const { column, row } = parsed.target;
-    if (column >= found.grid.columns || row >= found.grid.rows) {
-      problems.push({
-        rule: 18,
-        at: `${at}/with/target/value`,
-        message: `Reel cell (${column}, ${row}) is outside the reels of scene "${scene}".`,
-      });
-    }
-    return problems;
+    return out;
   });
 }
 

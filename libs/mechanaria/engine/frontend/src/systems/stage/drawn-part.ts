@@ -23,6 +23,12 @@ import {
   type TextNode,
   type TextRoom,
 } from "mechanaria-engine-core/systems/frontend/stage";
+import {
+  boxThrough,
+  identity,
+  multiply,
+  relative,
+} from "../../scene/matrix.ts";
 import { BoxLayer } from "./draw-boxes.ts";
 import { createDigitText } from "./digit-text.ts";
 import { runSyncPreloadStep } from "./preload.ts";
@@ -831,7 +837,7 @@ export class DrawnElement extends DrawnPart implements StageElement {
   readonly #prepareSymbolGlows: (() => void) | undefined;
   readonly #onLookChanged: (() => void) | undefined;
   readonly #onMoved: (() => void) | undefined;
-  #localMatrix: SceneMatrix = { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 };
+  #localMatrix: SceneMatrix = identity;
   #parentElement: DrawnElement | undefined;
 
   constructor(
@@ -941,28 +947,20 @@ export class DrawnElement extends DrawnPart implements StageElement {
   currentWorld(
     pose: { readonly x: number; readonly y: number } = this.pose,
   ): SceneMatrix {
-    const l = this.#localMatrix;
-    const localTx = l.tx + pose.x;
-    const localTy = l.ty + pose.y;
-    const p = this.#parentElement?.currentWorld();
-    if (!p) return { a: l.a, b: l.b, c: l.c, d: l.d, tx: localTx, ty: localTy };
-    return {
-      a: p.a * l.a + p.c * l.b,
-      b: p.b * l.a + p.d * l.b,
-      c: p.a * l.c + p.c * l.d,
-      d: p.b * l.c + p.d * l.d,
-      tx: p.a * localTx + p.c * localTy + p.tx,
-      ty: p.b * localTx + p.d * localTy + p.ty,
+    const local = {
+      ...this.#localMatrix,
+      tx: this.#localMatrix.tx + pose.x,
+      ty: this.#localMatrix.ty + pose.y,
     };
+    const parent = this.#parentElement?.currentWorld();
+    return parent ? multiply(parent, local) : local;
+  }
+  #centerOf(box: Box, world: SceneMatrix) {
+    const b = boxThrough(world, box);
+    return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
   }
   sceneCenter(pose: { readonly x: number; readonly y: number } = this.pose) {
-    const midX = this.rest.x + this.rest.width / 2;
-    const midY = this.rest.y + this.rest.height / 2;
-    const w = this.currentWorld(pose);
-    return {
-      x: w.a * midX + w.c * midY + w.tx,
-      y: w.b * midX + w.d * midY + w.ty,
-    };
+    return this.#centerOf(this.rest, this.currentWorld(pose));
   }
   cellCenter(column: number, row: number) {
     const cell = this.grid.cells[column]?.[row];
@@ -971,26 +969,22 @@ export class DrawnElement extends DrawnPart implements StageElement {
         `Reel cell (${column}, ${row}) is outside the reels of "${this.#sceneId}".`,
       );
     }
-    const midX = cell.x + cell.width / 2;
-    const midY = cell.y + cell.height / 2;
-    const w = this.currentWorld();
-    return {
-      x: w.a * midX + w.c * midY + w.tx,
-      y: w.b * midX + w.d * midY + w.ty,
-    };
+    return this.#centerOf(cell, this.currentWorld());
   }
   poseForSceneCenter(target: { readonly x: number; readonly y: number }) {
-    const restCenter = this.sceneCenter({ x: 0, y: 0 });
-    const dsx = target.x - restCenter.x;
-    const dsy = target.y - restCenter.y;
-    const p = this.#parentElement?.currentWorld();
-    if (!p) return { x: dsx, y: dsy };
-    const det = p.a * p.d - p.b * p.c;
-    if (Math.abs(det) <= 1e-12) return { x: dsx, y: dsy };
-    return {
-      x: (p.d * dsx - p.c * dsy) / det,
-      y: (p.a * dsy - p.b * dsx) / det,
-    };
+    const rest = this.sceneCenter({ x: 0, y: 0 });
+    const dx = target.x - rest.x;
+    const dy = target.y - rest.y;
+    const parent = this.#parentElement?.currentWorld();
+    if (!parent) return { x: dx, y: dy };
+    const rel = relative(parent, {
+      ...identity,
+      tx: parent.tx + dx,
+      ty: parent.ty + dy,
+    });
+    return Number.isFinite(rel.tx) && Number.isFinite(rel.ty)
+      ? { x: rel.tx, y: rel.ty }
+      : { x: dx, y: dy };
   }
 }
 
