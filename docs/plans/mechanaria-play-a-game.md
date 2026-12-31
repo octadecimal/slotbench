@@ -121,7 +121,7 @@ In a later game the figure may cause what happens on the reels, for example chan
 
 - **Winning symbols break, those above them fall, and new ones fall in,** until nothing wins. The math decides all of it before the round is shown. Emotiona has this since its evaluator 7, and its package reader carries it.
 - **It is a rule of a game's math.** A game gets it by its package, and no setting of Mechanaria turns it on.
-- **Every win pays its plain amount.** A pay that rises with each further win in a round has to come from the math first ([proposed for Emotiona](composable-modes-and-effects.md#slice-10-a-pay-that-rises-with-each-cascade)). Mechanaria never multiplies by itself.
+- **Mechanaria never multiplies by itself.** A pay that rises with each further win in a round comes from the math ([Emotiona's slice](composable-modes-and-effects.md#slice-10-a-pay-that-rises-with-each-cascade)), and the round records both the step and the amount it pays. Without that, every win pays its plain amount. [Slice 10](#slice-10-winning-symbols-break-and-new-ones-fall) tells the scene which step holds.
 - The evaluator is 8 and not 7, because that is also the one for free rounds and for a rising pay.
 
 ### Light, life and a figure that notices
@@ -143,7 +143,7 @@ Symbols, figures and particles move only as clips of the [motion format](animati
 
 ## What can start together
 
-- **Before all other open work:** Slice 9 at once, then Slice 10 after Slice 6. Slice 8 is finished first only if that does not delay Slice 9. Whatever else changes the same files rebases.
+- **Before all other open work:** Slices 6 and 9, then Slices 10 and 11 side by side, and then Slices 7 and 7a. Slice 11 waits only for Slice 6. Slice 8 is finished first only if that delays none of them. Whatever else changes the same files rebases.
 - **A full screen demo on this engine** has [a plan of its own](mechanaria-full-screen-demo.md). It adds a page around a game, a second kind of figure and the speed check, which Slices 6 to 8 here have to pass. It was approved on Dec 29, 2026. The order is Slice 5c here, that plan's Slice 1, Slice 5d here, that plan's Slice 1a, and then Slices 5b and 5e here.
 - **At once:** Slice 1. **After [Slice 11a of Animatica's foundation](animatica-foundation.md#slice-11a-give-pocket-lines-a-scene-of-its-own) and Slice 5a of the format plan:** Slice 2. The first gives Pocket Lines its scene in its own folder, and the second changes the same client.
 - **After Slice 1:** Slice 3, which makes the folder and needs nothing of the engine. The form of the list is merged (#854).
@@ -551,8 +551,28 @@ The first play showed two faults: the sign for a special win covers the middle r
 - **A special win** is announced when its symbols stand. They break when its sign is there, after 600 ms, and the sign stays until the end of the round. The wait of today moves to the celebration. Tension belongs to the spin and never to a fall.
 - **A press goes to the end of the round,** as today. Less movement asked for: no pieces and no fall. The winners fade out and the new symbols fade in.
 - In a fall, each reel makes its stop sound once, softly, never two within 55 ms.
+- **The step of a rising pay is a signal to the scene.** If the round records one, orchestrations and modules can read it at any moment, as they read the amount. It changes when the next grid is about to be scored, and goes back to its first value when the round ends. An object in the scene can show it, for example a wheel that turns on by one field. The field in the round is agreed with Emotiona before either side builds it, and nothing else that a round can record is accepted with it. A round without a step reads as today.
 
-**Verify** Beside the trial's page: the lights, the breaking, the fall and the landing at the times above, for each material. In every round of the package the grid after each fall is the recorded one, no place is empty, no symbol is there twice, and none shows outside the opening. New symbols never swap their picture when they land. A press, a turn, a jump, a reload and lost graphics in each step end in the recorded grid with nothing left over. A round that ends at or below the bet passes the check of Slice 5c in every frame. One whose second win brings it above the bet is quiet before and lit after. The figure jumps once, after the last landing. With less movement and a strength of 0. Sample Six and Pocket Lines look as before. The round with the most falls keeps the [layer budget](mechanaria-full-screen-demo.md#speed), makes nothing new and passes the speed check. On [the owner's phone](mechanaria-full-screen-demo.md#on-the-owners-phone) no half second shows fewer than 60 pictures a second. The pull request has a clip of one, of two and of at least four wins in a row.
+**Verify** Beside the trial's page: the lights, the breaking, the fall and the landing at the times above, for each material. In every round of the package the grid after each fall is the recorded one, no place is empty, no symbol is there twice, and none shows outside the opening. New symbols never swap their picture when they land. A press, a turn, a jump, a reload and lost graphics in each step end in the recorded grid with nothing left over. A round that ends at or below the bet passes the check of Slice 5c in every frame. One whose second win brings it above the bet is quiet before and lit after. In a round with a rising pay each step is read before its win is shown, the amounts are the recorded ones, and after the round, a press, a jump or a reload the step is the right one. The figure jumps once, after the last landing. With less movement and a strength of 0. Sample Six and Pocket Lines look as before. The round with the most falls keeps the [layer budget](mechanaria-full-screen-demo.md#speed), makes nothing new and passes the speed check. On [the owner's phone](mechanaria-full-screen-demo.md#on-the-owners-phone) no half second shows fewer than 60 pictures a second. The pull request has a clip of one, of two and of at least four wins in a row.
+
+### Slice 11: Objects that travel, and a check for every turn
+
+- **Status:** authorized on Dec 30, 2026
+- **Merge:** on green
+- **Depends on:** Slice 6
+- **Touches:** `libs/mechanaria/engine/**`, `libs/mechanaria/studio/**`, `libs/mechanaria/AGENTS.md`, `apps/mechanaria/client/**`
+
+**Outcome** An object of the scene can travel to another object or to a cell of the reels, and arrives in both layouts, also when the screen turns on its way. A game's maker can check with one command that a turn never disturbs a round. **Changes for members** None.
+
+Turning in the middle of a round is there since [Slice 5a of the format plan](shared-scene-format.md#slice-5a-turn-in-the-middle-of-a-round). But a `move` is a distance, the same in both layouts, and a target is somewhere else in each of them.
+
+- **One more thing the stage can do, `moveTo`:** an element, a target and a time. The target is another element of the same scene, or a cell of its reels by column and row. The middle of the one comes to the middle of the other. Without a time it is there at once, so an object can be put into a cell first and travel from there.
+- **It starts and ends softly,** and it can rise on its way: an optional height, in parts of the distance, bends the path like that of a thrown thing.
+- **The stage keeps the target and not the distance.** After a turn the object goes on to the same target in the new layout, at the same part of its way, and one that has arrived stands at the target there. A later `move` or `moveTo` goes on from where the object is. Moving to 0, 0 brings it back to its rest.
+- **It fits what is there:** a clip on the same object plays on while it travels. A press that skips, a jump and a reload put the object where the end of the way is. A target that a layout doesn't have, or that isn't in the scene, is refused by its name when the game is loaded and not in a round. The studio lists the new command like the others.
+- **One check for each game,** `turn-check.ts` beside the speed check, for any game's folder and as a browser test for the games of this repository. It plays every recorded round of the game twice with the clock held, once without a turn and once with a turn about every half second, in 390 × 844 and 844 × 390 and in 768 × 1024 and 1280 × 720. Both times the steps, the values, the sounds and the requests are the same, the canvas is the same one, the console is empty, and the picture at rest is that of a game that opened in that layout.
+
+**Verify** An object goes from a cell to another object in both layouts, straight and in a bow, and its middle is within 1 pixel of the target's. Turned at the start, in the middle, just before the end and after it, and twice within one frame. Its path has no jump except the one of the turn itself. A second way during the first, a skip, a jump, a reload and lost graphics on the way. An object that is hidden, one with a clip, and one that is only in one layout. An unknown target is refused by name. With less movement the object is at its target at once. The check fails for a game whose round, sounds or picture is changed by a turn: a test breaks each of the three once. Every existing game looks as before.
 
 ## Later
 
