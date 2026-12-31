@@ -1,9 +1,14 @@
 import { verifyArchive } from "@emotiona/consumer";
 import { describe, expect, it } from "vitest";
 import goldenBase64 from "../../../../../libs/emotiona/export/tests/fixtures/run-v8-marker-collect.tar?base64";
+import { requiredEventCapabilitiesForDefinition } from "../export/client";
 import { checkGridCoinOverflow, readGridEffectsV8 } from "./grid-effects";
 import { resolveLines } from "./resolution";
-import { readSeededRound } from "./seeded";
+import { classicWinRules } from "./win-rules";
+import { readForcedFeatureTest, readSeededRound } from "./seeded";
+import { decodeLinesDraft } from "../model/lines-draft";
+import { symbolRemovalBlocker } from "../model/lines-draft/references";
+import { orchardLines } from "../model/lines-starter";
 
 const coin = (symbol: string, amount: string) => ({
   id: `coin-${symbol.toLowerCase()}`,
@@ -117,6 +122,24 @@ describe("marker collect", () => {
     await expect(resolve(draft(gridEffects, extra))).rejects.toThrow();
   });
 
+  it("requires scaled collect for readiness", async () => {
+    const capabilities = async (gridEffects: Record<string, unknown>) =>
+      requiredEventCapabilitiesForDefinition(
+        8,
+        JSON.parse(
+          (await resolve(draft(gridEffects))).canonicalMath,
+        ) as unknown[],
+      );
+    expect(await capabilities({})).toContain("scaled-collect");
+    const unguarded = actions.map((entry) => ({
+      ...entry,
+      marker: undefined,
+    }));
+    expect(await capabilities({ actions: unguarded })).not.toContain(
+      "scaled-collect",
+    );
+  });
+
   it("bounds a marker coin by both cell counts", () => {
     const config = readGridEffectsV8(
       {
@@ -164,5 +187,136 @@ describe("marker collect", () => {
         .payload,
     );
     expect(() => readSeededRound(round)).toThrow();
+  });
+
+  const forced = () => {
+    const round = goldenRound();
+    return {
+      kind: "forced-composed",
+      rules: round["rules"] as { stepLimit: number; cap: string },
+      events: round["events"] as { payload: Json }[],
+    };
+  };
+  const readForced = (input: ReturnType<typeof forced>) =>
+    readForcedFeatureTest(
+      input,
+      {
+        cap: BigInt(input.rules.cap),
+        stepLimit: input.rules.stepLimit,
+        policy: undefined,
+      },
+      "forced-composed",
+    );
+  const firstCollection = (input: ReturnType<typeof forced>) =>
+    input.events.find(({ payload }) => payload["kind"] === "grid-transformed")!
+      .payload;
+
+  it("accepts a forced round with marker products and credits", () => {
+    expect(readForced(forced()).events.length).toBeGreaterThan(0);
+  });
+
+  it.each([
+    ["a changed count", (change: Json) => (change["markerCount"] = 1)],
+    ["a zero subtotal", (change: Json) => (change["subtotal"] = "0")],
+    [
+      "more markers than cells",
+      (change: Json) => {
+        change["markerCount"] = 8;
+        change["subtotal"] = "500000";
+      },
+    ],
+  ])("rejects %s in a forced or seeded round", (_name, tamper) => {
+    const input = forced();
+    tamper(firstCollection(input));
+    expect(() => readForced(input)).toThrow(/Marker collection/u);
+    const seeded = goldenRound();
+    tamper(
+      firstCollection({ events: seeded["events"] } as ReturnType<
+        typeof forced
+      >),
+    );
+    expect(() => readSeededRound(seeded)).toThrow(/Marker collection/u);
+  });
+
+  it("rejects a marker in the override of a disabled feature", () => {
+    expect(() =>
+      decodeLinesDraft({
+        ...orchardLines,
+        modeOverrides: {
+          "free-spins": {
+            gridEffects: {
+              repeat: "none",
+              limit: 0,
+              actions: [
+                {
+                  id: "coins",
+                  kind: "collect",
+                  select: { kind: "symbol", id: "cherry" },
+                  values: [["1000000", 1]],
+                  marker: "lemon",
+                },
+              ],
+            },
+          },
+        },
+      }),
+    ).toThrow(/marker is allowed only in the base mode/u);
+  });
+
+  it("keeps a marker symbol from being removed", () => {
+    const draft = decodeLinesDraft({
+      ...orchardLines,
+      winRules: classicWinRules,
+      gridEffects: {
+        repeat: "none",
+        limit: 0,
+        actions: [
+          {
+            id: "coins",
+            kind: "collect",
+            select: { kind: "all" },
+            values: [["1000000", 1]],
+            marker: "lemon",
+          },
+        ],
+      },
+    });
+    expect(symbolRemovalBlocker(draft, "lemon")?.cause).toBe("grid-effects");
+  });
+
+  it("rejects a marker in a game with a feature", async () => {
+    const input = draft();
+    const base = input.modes[0]!;
+    await expect(
+      resolve({
+        ...input,
+        modes: [base, { ...base, id: "free-spins" }],
+        features: [
+          {
+            modeId: "free-spins",
+            priority: 10,
+            trigger: {
+              symbolId: "X",
+              from: ["base"],
+              entryThreshold: 2,
+              timing: "initial",
+            },
+            behavior: {
+              kind: "additive",
+              initialSpins: 2,
+              retriggerThreshold: 2,
+              retriggerSpins: 1,
+              multiplier: {
+                initial: 1,
+                increment: 0,
+                stepOn: "spin",
+                resetPerSpin: false,
+                multiplyCoins: false,
+              },
+            },
+          },
+        ],
+      }),
+    ).rejects.toThrow(/marker cannot be used with features/u);
   });
 });

@@ -3,8 +3,9 @@
  * check of one round's recorded events against those actions and draws.
  *
  * Such a game has one paid grid without features or repeats, so every draw
- * after the reveal belongs to the next recorded action. Actions that left no
- * event are not proven absent; only Rust seeded replay covers that.
+ * after the reveal belongs to the next recorded action, and the grid, held
+ * cells and starting markers decide which actions must record an event. The
+ * seed is not rerun; only Rust seeded replay checks the drawn values.
  */
 
 import {
@@ -14,7 +15,7 @@ import {
   type JsonObject,
   type JsonValue,
 } from "./canonical-json.js";
-import { parseAmountU64 } from "./parse-helpers.js";
+import { isValidResolutionId, parseAmountU64 } from "./parse-helpers.js";
 import type {
   GridDimensions,
   GridLayout,
@@ -28,6 +29,8 @@ const MAX_COIN = 1_000_000_000_000n;
 const MAX_WEIGHT = 10_000;
 const MAX_COIN_VALUES = 8;
 const MAX_ACTIONS = 8;
+// The engine names its own grid events with these.
+const RESERVED_IDS = ["cascade", "respin", "forced-grid", "carry-lock"];
 
 // A lock needs a Reset feature, which a marker game cannot have.
 const ACTION_KINDS = [
@@ -159,6 +162,7 @@ export function parseMarkerGrid(
   if (!hasMarkerAction(raw) || !isObject(raw)) return undefined;
   if (
     raw["repeat"] !== "none" ||
+    raw["limit"] !== 0 ||
     Object.hasOwn(raw, "roundCounter") ||
     Object.hasOwn(raw, "cascadeMultipliers")
   ) {
@@ -174,7 +178,14 @@ export function parseMarkerGrid(
     }
     const id = text(item["id"], "action ID");
     const kind = ACTION_KINDS.find((name) => name === item["kind"]);
-    if (kind === undefined || ids.has(id)) return invalid("action");
+    if (
+      kind === undefined ||
+      ids.has(id) ||
+      !isValidResolutionId(id) ||
+      RESERVED_IDS.includes(id)
+    ) {
+      return invalid("action");
+    }
     ids.add(id);
     if ((kind === "mystery" || kind === "refill") && refill.length === 0) {
       return invalid("refill weights");
@@ -278,9 +289,10 @@ export class MarkerRoundAudit {
 
   /**
    * Nothing may come between a collection and its credit, or between draws and
-   * their action. A round ends with its own event, so this covers its end.
+   * their action. Any other event after the reveal ends the actions, and a
+   * round ends with its own event. A hard cap ends the round where it stands.
    */
-  event(kind: string): void {
+  event(kind: string, capped: boolean): void {
     if (this.credit !== undefined && kind !== "award-applied") {
       fail("credit is missing");
     }
@@ -290,6 +302,19 @@ export class MarkerRoundAudit {
       kind !== "grid-transformed"
     ) {
       fail("draws belong to no recorded action");
+    }
+    if (
+      capped ||
+      kind === "drawn" ||
+      kind === "grid-transformed" ||
+      kind === "award-applied"
+    ) {
+      return;
+    }
+    if (this.grid !== undefined) {
+      this.skip(this.rules.actions.length);
+    } else if (kind === "round-completed") {
+      fail("grid was never revealed");
     }
   }
 
@@ -302,8 +327,15 @@ export class MarkerRoundAudit {
 
   reveal(columns: JsonValue | undefined): void {
     if (this.grid !== undefined) fail("grid was revealed twice");
-    this.grid = readGrid(columns);
-    this.starting = this.grid;
+    const grid = readGrid(columns);
+    for (const cell of this.cells) {
+      const [reel, row] = cell;
+      if ((grid[reel]?.[row] === null) !== this.inactive.has(String(cell))) {
+        fail("reveal disagrees with the layout");
+      }
+    }
+    this.grid = grid;
+    this.starting = grid;
   }
 
   award(id: string, requested: bigint): void {
@@ -325,17 +357,16 @@ export class MarkerRoundAudit {
     if (rule === undefined || index < this.nextAction) {
       return fail("action is unknown or out of order");
     }
-    this.nextAction = index + 1;
     const before = this.grid;
-    const starting = this.starting;
     if (
       before === undefined ||
-      starting === undefined ||
       payload["operation"] !== rule.kind ||
       !matches(payload["before"], before)
     ) {
       return fail("action does not follow the recorded grid");
     }
+    this.skip(index);
+    this.nextAction = index + 1;
 
     const draws = this.draws;
     this.draws = [];
@@ -348,14 +379,12 @@ export class MarkerRoundAudit {
       return fail("draw list disagrees with the recorded draws");
     }
 
-    let markers = 1;
-    if (rule.marker !== undefined) {
-      markers = this.cells.filter(
-        ([reel, row]) => starting[reel]?.[row] === rule.marker,
-      ).length;
-      if (markers === 0 || payload["markerCount"] !== markers) {
-        return fail("count disagrees with the starting grid");
-      }
+    const markers = this.markers(rule);
+    if (
+      rule.marker !== undefined &&
+      (markers === 0 || payload["markerCount"] !== markers)
+    ) {
+      return fail("count disagrees with the starting grid");
     }
 
     const eligible = this.cells.filter((cell) => this.selects(rule, cell));
@@ -443,6 +472,28 @@ export class MarkerRoundAudit {
         requested: collected,
       };
     }
+  }
+
+  /** The factor on a collection: inactive cells are null, so none counts. */
+  private markers(rule: MarkerGridAction): number {
+    return rule.marker === undefined
+      ? 1
+      : this.cells.filter(
+          ([reel, row]) => this.starting?.[reel]?.[row] === rule.marker,
+        ).length;
+  }
+
+  /** Actions without an event up to here must have had nothing to do. */
+  private skip(until: number): void {
+    for (const rule of this.rules.actions.slice(this.nextAction, until)) {
+      if (
+        this.markers(rule) > 0 &&
+        this.cells.some((cell) => this.selects(rule, cell))
+      ) {
+        fail("action was left out");
+      }
+    }
+    this.nextAction = Math.max(this.nextAction, until);
   }
 
   private blocked(cell: Cell): boolean {

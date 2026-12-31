@@ -11,9 +11,9 @@ use emotiona_contract::{
     resolution::{ResolvedSnapshot, resolve_lines},
 };
 use emotiona_export::{
-    EventCapability, Kind, Origin, Supplements, VISUAL_KIT_VERSION, encode_run_package,
-    encode_run_package_with_supplements, encode_run_package_with_visual_kit, read_package,
-    read_run_package,
+    EventCapability, Kind, Origin, ParSheet, ParSheetOptions, Supplements, VISUAL_KIT_VERSION,
+    encode_run_package, encode_run_package_with_supplements, encode_run_package_with_visual_kit,
+    read_package, read_run_package, render_csv, render_html, render_markdown,
     visual_kit::{
         AssetMimeType, SymbolArtworkFit, ThemePresetId, VISUAL_KIT_MANIFEST_VERSION,
         ValidatedAsset, VisualKitBundle, VisualKitManifest, VisualKitSymbol, VisualThemeKit,
@@ -1178,6 +1178,25 @@ fn build_v8_marker_collect_mixed() -> Vec<u8> {
         32 * MAX_FIXTURE_BYTES,
     )
     .unwrap()
+}
+
+#[test]
+fn marker_collect_par_sheet_names_the_marker_in_every_format() {
+    let package = build_v8_marker_collect();
+    let run = read_run_package(package.as_slice(), None).unwrap();
+    let sheet = ParSheet::from_run_package(&run, None, ParSheetOptions::default()).unwrap();
+    for rendered in [
+        render_markdown(&sheet),
+        render_csv(&sheet),
+        render_html(&sheet),
+    ] {
+        assert_eq!(
+            rendered
+                .matches("times visible M on the starting grid")
+                .count(),
+            3
+        );
+    }
 }
 
 struct GoldenSpec {

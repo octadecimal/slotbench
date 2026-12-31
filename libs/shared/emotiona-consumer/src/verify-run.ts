@@ -1476,7 +1476,7 @@ function validateRunRound(
     ) {
       throw new Error("a cascade multiplier credit is missing");
     }
-    markerAudit?.event(kind);
+    markerAudit?.event(kind, mustCompleteHardCap);
     if (kind !== "award-applied" && delta !== 0n) {
       throw new Error("nonzero delta on non-award event");
     }

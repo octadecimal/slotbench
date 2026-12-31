@@ -540,6 +540,37 @@ function carriesMaximumReturn(input: unknown) {
   );
 }
 
+/**
+ * A guarded collection pays its coin sum times the marker count, at once. Only
+ * Evaluator 8 rounds, which state their dimensions, can have one.
+ */
+function verifyMarkerCollects(
+  events: ReturnType<typeof readSettledEvents>["events"],
+  dimensions: { readonly reels: number; readonly rows: number } | undefined,
+) {
+  const cells = dimensions ? dimensions.reels * dimensions.rows : 0;
+  for (const [at, { payload, sequence }] of events.entries()) {
+    if (
+      payload.kind !== "grid-transformed" ||
+      payload.markerCount === undefined
+    )
+      continue;
+    const subtotal = payload.subtotal ?? 0n;
+    const credit = events[at + 1]?.payload;
+    ensure(
+      payload.operation === "collect" &&
+        payload.markerCount > 0 &&
+        payload.markerCount <= cells &&
+        subtotal > 0n &&
+        payload.collected === subtotal * BigInt(payload.markerCount) &&
+        credit?.kind === "award-applied" &&
+        credit.id === `grid-${sequence}.collection` &&
+        credit.requested === payload.collected,
+      "Marker collection disagrees with its credit.",
+    );
+  }
+}
+
 export type ForcedFeatureKind =
   "forced-final-spin" | "forced-grid-effects" | "forced-composed";
 
@@ -604,6 +635,7 @@ export function readForcedFeatureTest(
       : undefined;
   const wagerMode =
     firstPayload?.kind === "round-started" ? firstPayload.wagerMode : undefined;
+  verifyMarkerCollects(ledger.events, dimensions);
   if (kind !== "forced-composed") {
     ensure(wagerMode === undefined, "Unexpected wagerMode in round-started.");
   }
@@ -765,25 +797,7 @@ export function readSeededRound(
     ensure(wagerMode === undefined, "Unexpected wagerMode in round-started.");
     ensure(wager === baseWager, "invalid total wager");
   }
-  for (const [at, { payload, sequence }] of events.entries()) {
-    if (
-      payload.kind !== "grid-transformed" ||
-      payload.markerCount === undefined
-    )
-      continue;
-    const credit = events[at + 1]?.payload;
-    ensure(
-      composed &&
-        payload.operation === "collect" &&
-        payload.markerCount > 0 &&
-        payload.collected ===
-          (payload.subtotal ?? 0n) * BigInt(payload.markerCount) &&
-        credit?.kind === "award-applied" &&
-        credit.id === `grid-${sequence}.collection` &&
-        credit.requested === payload.collected,
-      "Marker collection disagrees with its credit.",
-    );
-  }
+  verifyMarkerCollects(events, dimensions);
   const freeSpins = evaluator === freeSpinsVersion;
   const gridEffects = evaluator === gridEffectsVersion;
   if (freeSpins) verifyFreeSpins(ledger);

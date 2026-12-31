@@ -12,6 +12,7 @@ import {
   hasFeatureScopedHold,
   hasLockActions,
   readGridEffectsV8,
+  hasMarkerCollect,
 } from "../../round-contract/grid-effects";
 import type { GridEffectsConfigV8 } from "../../round-contract/grid-effects";
 import { awardUnits } from "../../round-contract/resolution-exact";
@@ -404,6 +405,9 @@ export function decodeModeOverridesMap(
           throw new Error(
             "Cascade multipliers are allowed only in the base mode.",
           );
+        }
+        if (hasMarkerCollect(settings)) {
+          throw new Error("A collect marker is allowed only in the base mode.");
         }
         return settings;
       });

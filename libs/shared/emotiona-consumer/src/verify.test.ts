@@ -2795,6 +2795,38 @@ describe("Marker collect", () => {
     expect(failure.error.message).toMatch(/marker collect/i);
   });
 
+  it("rejects a marker round that leaves its collections out", () => {
+    const failure = verifyFailure(
+      tamperRound(
+        tar,
+        (round) => round["total"] === "0",
+        (events) => {
+          const reveal = events
+            .map(payloadOf)
+            .find((payload) => payload["kind"] === "grid-revealed")!;
+          (reveal["columns"] as string[][])[3] = ["M"];
+        },
+      ),
+    );
+    expect(failure.error.stage).toBe("eventLedger");
+    expect(failure.error.message).toMatch(/marker collect.*left out/i);
+  });
+
+  it.each([
+    ['"limit":0', '"limit":1'],
+    ['"id":"coin-p"', '"id":"cascade"'],
+    ['"id":"coin-p"', '"id":"coin p"'],
+  ])("rejects frozen settings %s written as %s", (from, to) => {
+    const { body } = unpackTar(tar).find(
+      (file) => file.path === "definition.json",
+    )!;
+    const text = decodeUtf8Strict(body);
+    expect(text).toContain(from);
+    expect(() =>
+      parseCanonicalRunMath(new TextEncoder().encode(text.replace(from, to))),
+    ).toThrow(/marker collect/i);
+  });
+
   const mixed = loadRunFixture("run-v8-marker-collect-mixed.tar");
 
   it("verifies random picks, earlier changes and unguarded actions on a masked grid", () => {

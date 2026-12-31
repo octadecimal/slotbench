@@ -114,6 +114,14 @@ function roundCounterCombinations(
   return strips.reduce((acc, strip) => acc * BigInt(strip.length), 1n);
 }
 
+/** Whether an Ante Bet or Buy Bonus is in use beside the ordinary wager. */
+export function hasAlternateWager(draft: LinesDraft): boolean {
+  return (
+    draft.wagerModes?.some((mode) => mode.enabled) === true ||
+    draft.activeWagerModeId !== undefined
+  );
+}
+
 /**
  * Non-destructive compatibility check for enabling a paid-round counter.
  * Returns actionable guidance strings without mutating any authored game data.
@@ -127,10 +135,7 @@ export function roundCounterEligibilityIssues(
       "Disable Free Spins and Hold & Spin before enabling a paid-round counter.",
     );
   }
-  if (
-    draft.wagerModes?.some((m) => m.enabled) ||
-    draft.activeWagerModeId !== undefined
-  ) {
+  if (hasAlternateWager(draft)) {
     issues.push(
       "Disable Ante Bet and Buy Bonus wager modes before enabling a paid-round counter.",
     );
@@ -1782,7 +1787,7 @@ export function GridEffectsEditor({
               dimensions={draftDimensions(value)}
               allowFeatureScope={false}
               allowCascadeMultipliers
-              allowCollectMarker
+              allowCollectMarker={!hasAlternateWager(value)}
               onSave={change}
             />
           )}

@@ -6,6 +6,7 @@ import {
   defaultFeatureGridEffects,
   enableGridEffects,
   GridEffectsConfigForm,
+  hasAlternateWager,
 } from "../grid-effects-editor";
 import {
   defaultHoldSpinGridEffects,
@@ -113,7 +114,9 @@ export function PerModeGridEffectsCard({
               dimensions={dimensions}
               allowFeatureScope={false}
               allowCascadeMultipliers
-              allowCollectMarker={!freeSpins && !holdSpin}
+              allowCollectMarker={
+                !freeSpins && !holdSpin && !hasAlternateWager(value)
+              }
               onSave={(label, next) =>
                 edit(label, (current) =>
                   setModeGridEffects(current, linesMode.id, next),
