@@ -142,17 +142,17 @@ const scenes = {
 const box = { x: 0, y: 0, width: 500, height: 300 };
 
 /** The game over stand-ins, from a session with a balance of 5000. */
-function open(cheer = false, timeForEachWin = 60) {
+function open(cheer = false, timeForEachWin = 60, quiet?: "box" | "amount") {
   const timed =
-    timeForEachWin === 60
+    timeForEachWin === 60 && quiet === undefined
       ? game
       : mustPass(
-          "The timed game",
+          "The changed game",
           checkGame(
             JSON.parse(
               JSON.stringify(game).replace(
                 '"timeForEachWin":60',
-                `"timeForEachWin":${timeForEachWin}`,
+                `"timeForEachWin":${timeForEachWin}${quiet ? `,"highlight.quiet":"${quiet}"` : ""}`,
               ),
             ),
           ),
@@ -992,6 +992,117 @@ describe("the boxes of a win that may celebrate nothing", () => {
     }
     return madeUp(events);
   };
+  /** A round that pays `total` of a bet of 1,000,000 over this many lines, each on its own cells. */
+  const paying = (total: number, count: 1 | 5) => {
+    // A bet of 200 takes whole amounts in steps of 5,000.
+    const each = Math.floor(total / count / 5000) * 5000;
+    return lines(
+      "paying",
+      ...Array.from({ length: count }, (_, line) => ({
+        amount: line === count - 1 ? total - each * (count - 1) : each,
+        positions: [0, 1, 2].map<[number, number]>((reel) => [
+          reel + (line > 2 ? 2 : 0),
+          line % 3,
+        ]),
+      })),
+    );
+  };
+  const returns = [
+    ["half the bet", 500_000, "$1.00"],
+    ["exactly the bet", 1_000_000, "$2.00"],
+  ] as const;
+  const counts = [1, 5] as const;
+
+  it.each(
+    returns.flatMap(([paid, total, text]) =>
+      counts.map((count) => [paid, count, total, text] as const),
+    ),
+  )(
+    "with amount mark no cell for %s on %i line(s), and end as soon as a loss does",
+    async (_, count, total, text) => {
+      const loss = open(false, 600, "amount");
+      loss.present(rounds.loss);
+      const lossTook = await loss.pass();
+
+      const game = open(false, 600, "amount");
+      game.present(paying(total, count));
+      expect(await game.pass()).toBe(lossTook);
+      await game.pass(2000);
+      expect(game.seen).toEqual({
+        amount: ["", text],
+        marked: [""],
+        playing: [""],
+      });
+      expect(game.started()).toEqual([]);
+      expect(game.scale()).toBe(1);
+      expect(game.clock.waiting()).toBe(0);
+      expect(game.reported).toEqual([]);
+    },
+  );
+
+  it.each(counts)(
+    "show the same for a hundredth above the bet on %i line(s) with both words",
+    async (count) => {
+      const seen = [];
+      for (const quiet of ["box", "amount"] as const) {
+        const game = open(false, 600, quiet);
+        game.present(paying(1_010_000, count));
+        const steps = [];
+        for (let at = 0; at <= 4000; at += 4) {
+          await new Promise((resolve) => setImmediate(resolve));
+          steps.push({ boxes: game.boxes(), ...game.screen() });
+          game.clock.advance(4);
+        }
+        expect(game.reported).toEqual([]);
+        seen.push(steps);
+      }
+      expect(Object.keys(seen[0]![100]!.boxes).length).toBeGreaterThan(0);
+      expect(seen[1]).toEqual(seen[0]);
+    },
+  );
+
+  it("with amount mark no cell after a skip, a jump, a reload and a rotation", async () => {
+    const recorded = paying(1_000_000, 5);
+    const answer = {
+      outcome: "settled",
+      requestId: "request-1",
+      bet: "200",
+      balance: "5000",
+      round: recorded,
+    } as const;
+    const interrupted = [
+      ...recorded.events.flatMap((_, step) => [
+        { how: "resume", step },
+        { how: "jump", step },
+        { how: "skip", step },
+      ]),
+    ];
+    for (const { how, step } of interrupted) {
+      const { present, pass, engine, turn, boxes, clock, reported } = open(
+        false,
+        600,
+        "amount",
+      );
+      if (how === "resume") engine.resumeAt(answer, step);
+      else {
+        present(recorded);
+        await pass(how === "skip" ? step * 4 : 500);
+        if (how === "skip") engine.skip();
+        else engine.jumpTo(step);
+      }
+      expect(boxes(), `${how} at ${step}`).toEqual({});
+      turn(true);
+      expect(boxes(), `rotated after ${how} at ${step}`).toEqual({});
+      engine.walkOn();
+      for (let at = 0; at < 1200; at += 4) {
+        await new Promise((resolve) => setImmediate(resolve));
+        expect(boxes(), `${how} at ${step}, ${at} ms on`).toEqual({});
+        clock.advance(4);
+      }
+      expect(reported).toEqual([]);
+    }
+  });
+
   /** Three lines over shared cells. The third goes back to a cell of the first. */
   const shared = (times: number) =>
     lines(
