@@ -19,6 +19,7 @@ import type { MathFacts } from "../math/index.ts";
 import {
   matchingElementClips,
   matchingSceneClips,
+  parseMoveToTarget,
   type ClipFact,
 } from "../systems/frontend/stage/index.ts";
 import { answersByKind } from "./answers-by-kind.ts";
@@ -32,6 +33,7 @@ export interface CheckedScene extends SceneTree {
   readonly looks?: { has(id: string): boolean } | readonly string[];
   readonly clips?: readonly ClipFact[];
   readonly warnings?: readonly { readonly message: string }[];
+  readonly portrait?: SceneTree;
 }
 
 /** What one side of a game is checked with. Nothing here runs. */
@@ -96,6 +98,7 @@ function collectErrors(
       ...once([
         ...symbolProblems(blocks, math.symbols),
         ...lookProblems(blocks, scenes),
+        ...moveToProblems(blocks, scenes),
       ]),
     ],
   };
@@ -306,6 +309,111 @@ function lookProblems(
         message: `The scene "${scene.value}" has no look "${look.value}".`,
       },
     ];
+  });
+}
+
+function moveToProblems(
+  blocks: readonly FoundBlock[],
+  scenes: Readonly<Record<string, CheckedScene>>,
+): Problem[] {
+  return blocks.flatMap(({ block, at }): Problem[] => {
+    if (
+      block.block !== "call" ||
+      block.target !== "stage" ||
+      block.trigger !== "moveTo"
+    ) {
+      return [];
+    }
+    const { element, target } = block.with;
+    if (
+      !element ||
+      !("value" in element) ||
+      typeof element.value !== "object" ||
+      element.value === null ||
+      Array.isArray(element.value) ||
+      !target ||
+      !("value" in target)
+    ) {
+      return [];
+    }
+    const { scene, element: elementId } = element.value as {
+      scene?: unknown;
+      element?: unknown;
+    };
+    if (typeof scene !== "string" || typeof elementId !== "string") return [];
+    const parsed = parseMoveToTarget(target.value);
+    if (!parsed.ok) {
+      return [
+        {
+          rule: 18,
+          at: `${at}/with/target/value`,
+          message: parsed.problem,
+        },
+      ];
+    }
+    const found = own(scenes, scene);
+    if (found && !elementWith(elementId, found.elements)) {
+      return [
+        {
+          rule: 18,
+          at: `${at}/with/element/value`,
+          message: `The scene "${scene}" has no element "${elementId}".`,
+        },
+      ];
+    }
+    if ("element" in parsed.target) {
+      const targetId = parsed.target.element;
+      if (parsed.target.scene !== undefined && parsed.target.scene !== scene) {
+        return [
+          {
+            rule: 18,
+            at: `${at}/with/target/value`,
+            message: `The moveTo target "${targetId}" must be in scene "${scene}".`,
+          },
+        ];
+      }
+      if (targetId === elementId) {
+        return [
+          {
+            rule: 18,
+            at: `${at}/with/target/value`,
+            message: `Cannot move element "${elementId}" to itself.`,
+          },
+        ];
+      }
+      if (!found) return [];
+      if (!elementWith(targetId, found.elements)) {
+        return [
+          {
+            rule: 18,
+            at: `${at}/with/target/value`,
+            message: `The scene "${scene}" has no element "${targetId}".`,
+          },
+        ];
+      }
+      if (found.portrait && !elementWith(targetId, found.portrait.elements)) {
+        return [
+          {
+            rule: 18,
+            at: `${at}/with/target/value`,
+            message: `The portrait layout of scene "${scene}" has no element "${targetId}".`,
+          },
+        ];
+      }
+      return [];
+    }
+    if (!found) return [];
+    const { column, row } = parsed.target;
+    if (column >= found.grid.columns || row >= found.grid.rows) {
+      return [
+        {
+          rule: 18,
+          at: `${at}/with/target/value`,
+          message: `Reel cell (${column}, ${row}) is outside the reels of scene "${scene}".`,
+        },
+      ];
+    }
+    return [];
   });
 }
 
