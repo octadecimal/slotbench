@@ -15,10 +15,10 @@
     ]
   },
   "recordedRounds": [
-    { "round": "big-win", "label": "Three reels open" },
-    { "round": "two-open", "label": "Two reels open" },
-    { "round": "one-open", "label": "One reel opens" },
-    { "round": "just-the-bet", "label": "Just the bet" },
-    { "round": "loss-open", "label": "Opens, no win" }
+    { "round": "big-win", "label": "3 open" },
+    { "round": "two-open", "label": "2 open" },
+    { "round": "one-open", "label": "1 open" },
+    { "round": "just-the-bet", "label": "Even" },
+    { "round": "loss-open", "label": "No win" }
   ]
 }

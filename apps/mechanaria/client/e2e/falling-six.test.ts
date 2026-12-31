@@ -647,7 +647,7 @@ test.describe("standalone opening-six", () => {
 
       await page.goto(staticServer.url);
       await expect(page.getByRole("progressbar")).toHaveCount(0);
-      const button = page.getByRole("button", { name: "Three reels open" });
+      const button = page.getByRole("button", { name: "3 open" });
       await button.click();
       await expect(button).toBeDisabled();
       await page.setViewportSize({ width: 360, height: 640 });
