@@ -1178,3 +1178,53 @@ it("keeps speed when a move replaces an active moveTo while keeping move-over-mo
   clock.advance(192);
   await m2;
 });
+
+it("keeps an element clip playing while moveTo moves the same element", async () => {
+  const clock = createStandInClock();
+  const standIn = createStandInStage(clock.system, {
+    table: {
+      size: { x: 0, y: 0, width: 1000, height: 600 },
+      elements: {
+        gem: { x: 0, y: 0, width: 20, height: 20 },
+        drum: { x: 200, y: 0, width: 20, height: 20 },
+      },
+      clips: [
+        {
+          name: "glow",
+          subject: { kind: "element", id: "gem" },
+          length: 224,
+          repeating: false,
+        },
+      ],
+    },
+  });
+  const gemRef = { scene: "table", element: "gem" };
+  const gem = standIn.system.element(gemRef);
+
+  const clip = standIn.running.call("playClip", {
+    element: gemRef,
+    clip: "glow",
+  });
+  const travel = standIn.running.call("moveTo", {
+    element: gemRef,
+    target: { element: "drum" },
+    ms: 160,
+  });
+
+  // Mid-flight at 80 ms: clip is still active and gem is halfway to drum.
+  clock.advance(80);
+  expect(standIn.running.read("playing")).toHaveLength(1);
+  expect(gem.pose.x).toBeCloseTo(100);
+
+  // At 160 ms: moveTo arrives at drum while the 224 ms clip continues playing.
+  clock.advance(80);
+  await travel;
+  expect(gem.pose.x).toBeCloseTo(200);
+  expect(standIn.running.read("playing")).toHaveLength(1);
+
+  // At 224 ms: clip finishes normally and gem remains at drum.
+  clock.advance(64);
+  const clipResult = await clip;
+  expect(clipResult["reason"]).toBe("finished");
+  expect(gem.pose.x).toBeCloseTo(200);
+});

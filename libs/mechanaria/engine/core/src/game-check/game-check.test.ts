@@ -537,4 +537,14 @@ describe("moveTo checks at game load", () => {
     );
     expect(self.map((e) => e.message).join()).toContain("table");
   });
+
+  it("refuses a target element that names another scene", () => {
+    const crossScene = withMoveTo(
+      { scene: "pocket-table", element: "table" },
+      { scene: "other-scene", element: "spin-button" },
+    );
+    const messages = crossScene.map((e) => e.message).join();
+    expect(messages).toContain("spin-button");
+    expect(messages).toContain("pocket-table");
+  });
 });
