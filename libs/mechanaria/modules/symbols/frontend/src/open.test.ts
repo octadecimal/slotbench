@@ -195,9 +195,10 @@ describe("the next spin", () => {
   };
 
   it("takes the picture along with the reel, also back while it pulls", async () => {
-    const { reel, tall, seen } = await rolled();
+    const { reel, tall, seen, advance } = await rolled();
     reel(0).roll(80, { distance: -0.2 });
     expect(tall(0)).toEqual({ ...standing, rolled: -1 });
+    await advance(128);
     reel(0).roll(50, { distance: 1.5 });
     expect(tall(0)).toEqual({ ...standing, rolled: 1 });
     // The rows that left the covered places are new, and the old ones stay away.
@@ -205,6 +206,18 @@ describe("the next spin", () => {
     expect(seen(0, 1)).toBe(0);
     expect(seen(0, 3)).toBe(0);
     expect(tall(1)).toEqual(standing);
+  });
+
+  it("lets what lies beyond the reel come back over 120 ms, not at once", async () => {
+    const { reel, seen, advance } = await rolled();
+    const at = async (ms: number) => {
+      await advance(ms);
+      reel(0).roll(0, { distance: 0 });
+      return [seen(0, -1), seen(0, 3)];
+    };
+    expect(await at(0)).toEqual([0, 0]);
+    expect((await at(64))[0]).toBeCloseTo(64 / 120);
+    expect(await at(64)).toEqual([1, 1]);
   });
 
   it("is rid of it once it has rolled out of the reel", async () => {

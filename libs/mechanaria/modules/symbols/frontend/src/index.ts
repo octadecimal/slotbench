@@ -350,7 +350,9 @@ function symbolsOn(area: StageElement, tall: () => TallReels | undefined) {
         const cell = i - gridOffset - whole;
         const covered = rolling ? cell >= 0 && cell < rows : true;
         const row = Math.min(rows - 1, Math.max(0, cell));
-        const opacity = covered ? open.oldOpacity(column, row) : undefined;
+        const opacity = covered
+          ? open.oldOpacity(column, row)
+          : open.beyondOpacity(column);
         part.fadeSlot(i - gridOffset, opacity ?? 1);
       }
     };

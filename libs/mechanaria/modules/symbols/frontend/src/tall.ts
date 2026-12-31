@@ -33,6 +33,8 @@ interface Opening {
   readonly still: boolean;
   /** Whether the reel has moved since, and how many whole rows. */
   travelled: boolean;
+  /** When it first moved. */
+  left?: number;
   rolled: number;
 }
 
@@ -47,6 +49,8 @@ export interface TallReels {
   isOpen(column: number): boolean;
   /** How much of the symbol that stood in this row can be seen. */
   oldOpacity(column: number, row: number): number | undefined;
+  /** How much can be seen of what lies beyond the rows that a moving reel starts from. */
+  beyondOpacity(column: number): number | undefined;
   /** What the reel of this column did last. */
   rolled(column: number, frame: ReelFrame | "move" | undefined): void;
   /** A grid is shown on the reels, of which those in `moving` are not at rest. */
@@ -235,6 +239,14 @@ export function createTallReels({
       );
       return 1 - clamp((since - from) / (gone - from));
     },
+    beyondOpacity(column) {
+      const one = open.get(column);
+      if (!one) return undefined;
+      // It was out of sight, so it comes back softly.
+      return one.left === undefined
+        ? 0
+        : clamp((clock.now() - one.left) / leaveMs);
+    },
     rolled(column, seen) {
       const one = open.get(column);
       if (!one) return;
@@ -249,6 +261,7 @@ export function createTallReels({
         return;
       }
       one.travelled = true;
+      one.left ??= clock.now();
       one.rolled = Math.floor(seen.distance);
       if (one.rolled > rows) close(column);
       else paint(column);
