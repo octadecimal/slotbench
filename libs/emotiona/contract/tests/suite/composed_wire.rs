@@ -1204,6 +1204,53 @@ fn pay_once_wire_validation_and_hand_checked_18_unit_example() {
         read_canonical_lines(resolved.canonical_math()).expect("reopen canonical payOnce math");
     assert_eq!(reopened.math_hash(), resolved.math_hash());
 
+    // Exact Rust <-> TypeScript masked 5x3 mathHash parity pinned to the shared golden draft.
+    let golden_masked = json!({
+        "version": 1,
+        "evaluatorVersion": COMPOSED_VERSION,
+        "streamVersion": 1,
+        "id": "sdk-v8-pay-once-until-no-win",
+        "modeId": "base",
+        "dimensions": { "reels": 5, "rows": 3 },
+        "layout": {
+            "heights": [3, 2, 3, 1, 1],
+            "inactive": []
+        },
+        "modes": [{
+            "id": "base",
+            "symbols": ["A", "B", "X"],
+            "strips": [
+                ["A", "A", "B"],
+                ["A", "B", "X", "X"],
+                ["A", "A", "B"],
+                ["B", "X", "X"],
+                ["A", "X", "X"]
+            ],
+            "lines": [],
+            "awards": [],
+            "winRules": {
+                "between": "sum",
+                "stack": "highest",
+                "wilds": [],
+                "multipliers": [],
+                "rules": valid_rules
+            },
+            "gridEffects": {
+                "repeat": "cascade",
+                "limit": 32,
+                "untilNoWin": true,
+                "refill": [["X", 1]],
+                "actions": []
+            }
+        }]
+    });
+    let golden_resolved =
+        resolve_lines(&golden_masked.to_string()).expect("golden masked payOnce draft");
+    assert_eq!(
+        golden_resolved.math_hash(),
+        "2e36b1cf7e0016dfe66fd1fdc996934f236c0d3359e4fcc720f8d9f708d91400"
+    );
+
     let comp = resolved.composed().unwrap();
     let grid: Vec<Vec<Option<&str>>> = vec![
         vec![Some("A"), Some("A"), Some("B")],
@@ -1475,4 +1522,79 @@ fn pay_once_wire_validation_and_hand_checked_18_unit_example() {
         })),
     );
     assert!(resolve_lines(&non_pay_once_until.to_string()).is_err());
+
+    // 9. Child mode inheritance, override, and revert for payOnce + untilNoWin:
+    let mut with_child = draft.clone();
+    with_child["modes"].as_array_mut().unwrap().push(json!({
+        "id": "bonus",
+        "parent": "base"
+    }));
+    with_child["features"] = json!([{
+        "modeId": "bonus",
+        "priority": 10,
+        "trigger": {
+            "symbolId": "X",
+            "from": ["base"],
+            "entryThreshold": 3,
+            "timing": "initial"
+        },
+        "behavior": {
+            "kind": "additive",
+            "initialSpins": 3,
+            "retriggerThreshold": 3,
+            "retriggerSpins": 2,
+            "multiplier": {
+                "initial": 1,
+                "increment": 0,
+                "stepOn": "spin",
+                "resetPerSpin": false,
+                "multiplyCoins": false
+            }
+        }
+    }]);
+    // Inheriting both payOnce and untilNoWin from base succeeds.
+    let inherited = resolve_lines(&with_child.to_string())
+        .expect("child inheriting both payOnce and untilNoWin should resolve");
+    assert!(inherited.has_until_no_win());
+
+    // Child overriding winRules to non-payOnce while still inheriting untilNoWin must fail.
+    let mut bad_override = with_child.clone();
+    bad_override["modes"][1]["winRules"] = json!({
+        "between": "sum",
+        "stack": "highest",
+        "wilds": [],
+        "multipliers": [],
+        "rules": [{
+            "id": "ordinary-ways",
+            "kind": "ways",
+            "direction": "left-to-right",
+            "minimum": 3,
+            "priority": 10,
+            "exclusive": false,
+            "overlap": true,
+            "within": "sum",
+            "symbols": ["A"],
+            "awards": [{ "count": 3, "amount": "1000000" }]
+        }]
+    });
+    assert!(
+        resolve_lines(&bad_override.to_string()).is_err(),
+        "child overriding winRules to non-payOnce while inheriting untilNoWin must be rejected"
+    );
+
+    // Child overriding both winRules (non-payOnce) and gridEffects (ordinary cascade limit 4) succeeds.
+    let mut valid_override = bad_override;
+    valid_override["modes"][1]["gridEffects"] = json!({
+        "repeat": "cascade",
+        "limit": 4,
+        "refill": [["A", 1], ["X", 1]],
+        "actions": []
+    });
+    let overridden = resolve_lines(&valid_override.to_string())
+        .expect("child overriding both winRules and gridEffects should resolve");
+    assert_ne!(overridden.math_hash(), inherited.math_hash());
+
+    // Reverting child overrides restores exact inherited mathHash.
+    let reverted = resolve_lines(&with_child.to_string()).unwrap();
+    assert_eq!(reverted.math_hash(), inherited.math_hash());
 }

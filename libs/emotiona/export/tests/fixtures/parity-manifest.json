@@ -269,6 +269,32 @@
       ]
     },
     {
+      "id": "run-v8-pay-once-until-no-win",
+      "path": "libs/emotiona/export/tests/fixtures/run-v8-pay-once-until-no-win.tar",
+      "version": 8,
+      "kind": "verified",
+      "mathHash": "2e36b1cf7e0016dfe66fd1fdc996934f236c0d3359e4fcc720f8d9f708d91400",
+      "planHash": "a2083ea08c5dd8f2039f598e3b1eee4c1279386cc811068131cc84c71c566e41",
+      "runHash": "1741709ff57c80cb8668173be7f297ddfdba6a2088f0c586ba3c318540aad160",
+      "distributionHash": null,
+      "checkpointSha256": "85690ef1df6ebf69d6e23d0822390e3e9700d304ed5cf7a91442a3941c784a10",
+      "wager": "1000000",
+      "hitRate": {
+        "numerator": "1",
+        "denominator": "2"
+      },
+      "rtp": {
+        "numerator": "9",
+        "denominator": "1"
+      },
+      "roundCount": 2,
+      "eventCount": 33,
+      "requiredEventCapabilities": [
+        "topology-win-rules",
+        "grid-transformations"
+      ]
+    },
+    {
       "id": "run-v9-visual-kit",
       "path": "libs/emotiona/export/tests/fixtures/run-v9-visual-kit.tar",
       "version": 9,

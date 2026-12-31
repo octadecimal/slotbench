@@ -1173,7 +1173,7 @@ it("v8 payOnce and untilNoWin validation, canonical omission, and maxWays=1 budg
     version: 1,
     evaluatorVersion: composedEvaluatorVersion,
     streamVersion: 1,
-    id: "pay-once-ts-check",
+    id: "pay-once-hand-check",
     modeId: "base",
     dimensions: { reels: 5, rows: 3 },
     layout: { heights: [3, 2, 3, 1, 1], inactive: [] },
@@ -1249,6 +1249,47 @@ it("v8 payOnce and untilNoWin validation, canonical omission, and maxWays=1 budg
   expect(resolved.canonicalMath).toContain('"payOnce":true');
   expect(resolved.canonicalMath).toContain('"untilNoWin":true');
 
+  // Exact Rust <-> TypeScript masked 5x3 mathHash parity pinned to the Rust golden fixture draft.
+  const rustGoldenDraft = {
+    version: 1,
+    evaluatorVersion: composedEvaluatorVersion,
+    streamVersion: 1,
+    id: "sdk-v8-pay-once-until-no-win",
+    modeId: "base",
+    dimensions: { reels: 5, rows: 3 },
+    layout: {
+      heights: [3, 2, 3, 1, 1],
+      inactive: [],
+    },
+    modes: [
+      {
+        id: "base",
+        symbols: ["A", "B", "X"],
+        strips: [
+          ["A", "A", "B"],
+          ["A", "B", "X", "X"],
+          ["A", "A", "B"],
+          ["B", "X", "X"],
+          ["A", "X", "X"],
+        ],
+        lines: [],
+        awards: [],
+        winRules: validDraft.modes[0]!.winRules,
+        gridEffects: {
+          repeat: "cascade",
+          limit: 32,
+          untilNoWin: true,
+          refill: [["X", 1]],
+          actions: [],
+        },
+      },
+    ],
+  };
+  const resolvedGolden = await resolveLines(JSON.stringify(rustGoldenDraft));
+  expect(resolvedGolden.mathHash).toBe(
+    "2e36b1cf7e0016dfe66fd1fdc996934f236c0d3359e4fcc720f8d9f708d91400",
+  );
+
   // payOnce: false and untilNoWin: false are omitted from canonical math
   const withFalse = {
     version: 1,
@@ -1305,21 +1346,333 @@ it("v8 payOnce and untilNoWin validation, canonical omission, and maxWays=1 budg
   expect(resolvedFalse.canonicalMath).not.toContain("payOnce");
   expect(resolvedFalse.canonicalMath).not.toContain("untilNoWin");
 
-  // Rejects overlapping symbol groups, wilds, multipliers, bad limit, and non-payOnce untilNoWin
-  await expect(
-    resolveLines(
-      JSON.stringify({
-        ...validDraft,
-        modes: [
-          {
-            ...validDraft.modes[0],
-            gridEffects: {
-              ...validDraft.modes[0]!.gridEffects,
-              limit: 8,
-            },
-          },
-        ],
+  // Rejects full conflict matrix: v7, non-Ways, direction, reels<3, minimum!=3, missing/non-positive spans,
+  // within/between/overlap/exclusive, wilds, multipliers, overlapping symbols, mixed rules,
+  // untilNoWin on v7 / respin / bad limit / non-payOnce / Hold / Lock.
+  const mutateBase = (
+    patch: Record<string, unknown>,
+    topPatch: Record<string, unknown> = {},
+  ) =>
+    JSON.stringify({
+      ...validDraft,
+      ...topPatch,
+      modes: [{ ...validDraft.modes[0], ...patch }],
+    });
+
+  const rejections: readonly [string, string, RegExp][] = [
+    [
+      "untilNoWin limit != 32",
+      mutateBase({
+        gridEffects: { ...validDraft.modes[0]!.gridEffects, limit: 8 },
       }),
-    ),
-  ).rejects.toThrow(/32/i);
+      /32/i,
+    ],
+    [
+      "untilNoWin on respin",
+      mutateBase({
+        gridEffects: {
+          ...validDraft.modes[0]!.gridEffects,
+          repeat: "respin",
+        },
+      }),
+      /cascade|untilNoWin/i,
+    ],
+    [
+      "untilNoWin with Hold action",
+      mutateBase({
+        gridEffects: {
+          ...validDraft.modes[0]!.gridEffects,
+          actions: [
+            { id: "h", kind: "hold", select: { kind: "symbol", id: "A" } },
+          ],
+        },
+      }),
+      /hold|lock|untilNoWin/i,
+    ],
+    [
+      "untilNoWin with Lock action",
+      mutateBase({
+        gridEffects: {
+          ...validDraft.modes[0]!.gridEffects,
+          actions: [
+            {
+              id: "l",
+              kind: "lock",
+              select: { kind: "symbol", id: "A" },
+              values: [["1000000", 1]],
+            },
+          ],
+        },
+      }),
+      /hold|lock|untilNoWin/i,
+    ],
+    [
+      "untilNoWin without payOnce",
+      mutateBase({
+        winRules: {
+          ...validDraft.modes[0]!.winRules,
+          rules: [
+            {
+              ...validDraft.modes[0]!.winRules.rules[0],
+              payOnce: false,
+            },
+          ],
+        },
+      }),
+      /payOnce|pay once|untilNoWin/i,
+    ],
+    [
+      "payOnce with wilds",
+      mutateBase({
+        winRules: {
+          ...validDraft.modes[0]!.winRules,
+          wilds: [{ symbolId: "X", excludes: [], ownPay: false }],
+        },
+      }),
+      /wild/i,
+    ],
+    [
+      "payOnce with symbol multipliers",
+      mutateBase({
+        winRules: {
+          ...validDraft.modes[0]!.winRules,
+          multipliers: [{ symbolId: "X", factor: 2, scope: "match" }],
+        },
+      }),
+      /multiplier/i,
+    ],
+    [
+      "payOnce with overlapping symbol groups",
+      mutateBase({
+        winRules: {
+          ...validDraft.modes[0]!.winRules,
+          rules: [
+            { ...validDraft.modes[0]!.winRules.rules[0], symbols: ["A", "B"] },
+            validDraft.modes[0]!.winRules.rules[1],
+          ],
+        },
+      }),
+      /disjoint|overlap|share|symbol/i,
+    ],
+    [
+      "payOnce mixed with non-payOnce rule",
+      mutateBase({
+        winRules: {
+          ...validDraft.modes[0]!.winRules,
+          rules: [
+            validDraft.modes[0]!.winRules.rules[0],
+            { ...validDraft.modes[0]!.winRules.rules[1], payOnce: false },
+          ],
+        },
+      }),
+      /payOnce|mix|conflict|same/i,
+    ],
+    [
+      "payOnce with between != sum",
+      mutateBase({
+        winRules: {
+          ...validDraft.modes[0]!.winRules,
+          between: "highest",
+        },
+      }),
+      /sum|between/i,
+    ],
+    [
+      "payOnce with within != sum",
+      mutateBase({
+        winRules: {
+          ...validDraft.modes[0]!.winRules,
+          rules: [
+            { ...validDraft.modes[0]!.winRules.rules[0], within: "highest" },
+          ],
+        },
+      }),
+      /sum|within/i,
+    ],
+    [
+      "payOnce with overlap: false",
+      mutateBase({
+        winRules: {
+          ...validDraft.modes[0]!.winRules,
+          rules: [
+            { ...validDraft.modes[0]!.winRules.rules[0], overlap: false },
+          ],
+        },
+      }),
+      /overlap/i,
+    ],
+    [
+      "payOnce with exclusive: true",
+      mutateBase({
+        winRules: {
+          ...validDraft.modes[0]!.winRules,
+          rules: [
+            { ...validDraft.modes[0]!.winRules.rules[0], exclusive: true },
+          ],
+        },
+      }),
+      /exclusiv/i,
+    ],
+    [
+      "payOnce with right-to-left direction",
+      mutateBase({
+        winRules: {
+          ...validDraft.modes[0]!.winRules,
+          rules: [
+            {
+              ...validDraft.modes[0]!.winRules.rules[0],
+              direction: "right-to-left",
+            },
+          ],
+        },
+      }),
+      /left-to-right|direction/i,
+    ],
+    [
+      "payOnce on non-Ways rule",
+      mutateBase({
+        winRules: {
+          ...validDraft.modes[0]!.winRules,
+          rules: [
+            { ...validDraft.modes[0]!.winRules.rules[0], kind: "scatter" },
+          ],
+        },
+      }),
+      /ways|payOnce|unexpected/i,
+    ],
+    [
+      "payOnce missing span award",
+      mutateBase({
+        winRules: {
+          ...validDraft.modes[0]!.winRules,
+          rules: [
+            {
+              ...validDraft.modes[0]!.winRules.rules[0],
+              awards: [
+                { count: 3, amount: "7000000" },
+                { count: 5, amount: "20000000" },
+              ],
+            },
+          ],
+        },
+      }),
+      /span|award|count/i,
+    ],
+    [
+      "payOnce with fewer than 3 reels",
+      mutateBase(
+        {
+          winRules: {
+            ...validDraft.modes[0]!.winRules,
+            rules: [
+              {
+                ...validDraft.modes[0]!.winRules.rules[0],
+                minimum: 2,
+                awards: [{ count: 2, amount: "7000000" }],
+              },
+            ],
+          },
+          gridEffects: undefined,
+        },
+        { dimensions: { reels: 2, rows: 3 }, layout: undefined },
+      ),
+      /3|reel|minimum/i,
+    ],
+  ];
+
+  for (const [label, body, pattern] of rejections) {
+    await expect(resolveLines(body), label).rejects.toThrow(pattern);
+  }
+
+  // Child mode inheritance, override, and revert:
+  const childFeatures = [
+    {
+      modeId: "bonus",
+      priority: 10,
+      trigger: {
+        symbolId: "X",
+        from: ["base"],
+        entryThreshold: 3,
+        timing: "initial",
+      },
+      behavior: {
+        kind: "additive",
+        initialSpins: 3,
+        retriggerThreshold: 3,
+        retriggerSpins: 2,
+        multiplier: {
+          initial: 1,
+          increment: 0,
+          stepOn: "spin",
+          resetPerSpin: false,
+          multiplyCoins: false,
+        },
+      },
+    },
+  ];
+  const inheritedDraft = {
+    ...validDraft,
+    modes: [...validDraft.modes, { id: "bonus", parent: "base" }],
+    features: childFeatures,
+  };
+  const resolvedInherited = await resolveLines(JSON.stringify(inheritedDraft));
+  expect(resolvedInherited.canonicalMath).toContain('"untilNoWin":true');
+
+  // Child overriding winRules to non-payOnce while inheriting untilNoWin must fail.
+  const badChildOverride = {
+    ...validDraft,
+    modes: [
+      ...validDraft.modes,
+      {
+        id: "bonus",
+        parent: "base",
+        winRules: {
+          ...validDraft.modes[0]!.winRules,
+          rules: [
+            {
+              ...validDraft.modes[0]!.winRules.rules[0],
+              payOnce: false,
+            },
+          ],
+        },
+      },
+    ],
+    features: childFeatures,
+  };
+  await expect(resolveLines(JSON.stringify(badChildOverride))).rejects.toThrow(
+    /payOnce|pay once|untilNoWin/i,
+  );
+
+  // Child overriding both winRules (ordinary ways) and gridEffects (ordinary cascade limit 4) resolves.
+  const validChildOverride = {
+    ...badChildOverride,
+    modes: [
+      validDraft.modes[0],
+      {
+        ...badChildOverride.modes[1],
+        gridEffects: {
+          repeat: "cascade",
+          limit: 4,
+          refill: [
+            ["A", 1],
+            ["X", 1],
+          ],
+          actions: [],
+        },
+      },
+    ],
+  };
+  const resolvedOverride = await resolveLines(
+    JSON.stringify(validChildOverride),
+  );
+  expect(resolvedOverride.mathHash).not.toBe(resolvedInherited.mathHash);
+
+  // Reverting the child overrides restores the exact inherited mathHash.
+  const revertedDraft = {
+    ...validDraft,
+    modes: [...validDraft.modes, { id: "bonus", parent: "base" }],
+    features: childFeatures,
+  };
+  const resolvedReverted = await resolveLines(JSON.stringify(revertedDraft));
+  expect(resolvedReverted.mathHash).toBe(resolvedInherited.mathHash);
 });

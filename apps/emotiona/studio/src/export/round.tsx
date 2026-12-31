@@ -187,18 +187,20 @@ function frame(review: Readiness, events: Replay["events"], event: Event) {
   const positions =
     payload.kind === "win-rules-evaluated"
       ? accepted?.flatMap(({ positions }) => positions)
-      : payload.kind === "grid-transformed" && payload.operation === "cascade"
-        ? cascadeRemoved
-        : payload.kind === "award-applied" && grid
-          ? accepted
-            ? award?.positions
-            : classicPositions(
-                review.baseDefinition,
-                grid,
-                payload.id,
-                payload.requested,
-              )
-          : [];
+      : payload.kind === "award-applied" && grid
+        ? accepted
+          ? award?.positions
+          : classicPositions(
+              review.baseDefinition,
+              grid,
+              payload.id,
+              payload.requested,
+            )
+        : [];
+  const removedPositions =
+    payload.kind === "grid-transformed" && payload.operation === "cascade"
+      ? cascadeRemoved
+      : [];
   return {
     grid,
     award,
@@ -208,6 +210,7 @@ function frame(review: Readiness, events: Replay["events"], event: Event) {
         ? positions
         : undefined,
     positions: new Set(positions?.map((position) => position.join(","))),
+    removedPositions,
     lockedValues,
   };
 }
@@ -712,6 +715,14 @@ export function RoundReplay({
                         {[award.match, award.line ? `${award.line} line` : null]
                           .filter(Boolean)
                           .join(" · ") || `Award ${award.amount}`}
+                      </p>
+                    )}
+                    {frameState.removedPositions.length > 0 && (
+                      <p className="ui-label">
+                        Removed before refill:{" "}
+                        {frameState.removedPositions
+                          .map(([col, row]) => `R${col + 1}·${row + 1}`)
+                          .join(", ")}
                       </p>
                     )}
                   </div>

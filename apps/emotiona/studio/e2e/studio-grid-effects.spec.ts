@@ -165,7 +165,7 @@ test("authors Pay once per symbol with Until no win cascades, undo/redo, save/re
   await page.getByRole("button", { name: "Remove action 1" }).click();
   await expect(hash).toHaveText(/^[0-9a-f]{64}$/);
 
-  // Configure Pay once per symbol on Ways in Win Rules.
+  // Configure Pay once per symbol on Ways in Win Rules using keyboard activation.
   await click("Win rules");
   await page
     .getByRole("group", { name: "Win rules" })
@@ -176,24 +176,37 @@ test("authors Pay once per symbol with Until no win cascades, undo/redo, save/re
   const payOnceToggle = page.getByRole("checkbox", {
     name: "Pay once per symbol",
   });
-  await payOnceToggle.check();
+  await payOnceToggle.focus();
+  await page.keyboard.press("Space");
+  await expect(payOnceToggle).toBeChecked();
   await click("Apply win rules");
+  if (isPhoneViewport(page)) await click("Done");
+
+  // Return to Features to inspect the updated Math hash and enable Until no win via keyboard.
+  await click("Features");
   await expect(hash).toHaveText(/^[0-9a-f]{64}$/);
   const payOnceHash = await hash.textContent();
 
-  // Enable Until no win in Grid effects with locked 32-fall safety bound.
-  await click("Features");
   await click("Rules");
   await page.getByLabel("Repeat behavior").selectOption("cascade");
   const untilNoWinToggle = page.getByRole("checkbox", {
     name: /Until no win/i,
   });
-  await untilNoWinToggle.check();
+  await untilNoWinToggle.focus();
+  await page.keyboard.press("Space");
+  await expect(untilNoWinToggle).toBeChecked();
   await expect(page.getByLabel("Repeat limit")).toHaveValue("32");
   await expect(page.getByLabel("Repeat limit")).toBeDisabled();
   await expect(
     page.getByText(/32-fall safety bound.*fails the round/i),
   ).toBeVisible();
+  if (isPhoneViewport(page)) {
+    const applyBtn = page.getByRole("button", {
+      name: "Apply repeat and weights",
+      exact: true,
+    });
+    expect((await applyBtn.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+  }
   await click("Apply repeat and weights");
   await expect(hash).toHaveText(/^[0-9a-f]{64}$/);
   const configuredHash = await hash.textContent();

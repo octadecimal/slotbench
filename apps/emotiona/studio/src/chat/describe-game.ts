@@ -99,6 +99,12 @@ function figures(draft: LinesDraft): GameDescription["figures"] {
 /**
  * The compact description of the open game that a request carries. Symbols go
  * by short references, so no ID from a game file reaches the model.
+ *
+ * Scope limitation: the v1 shared chat `GameDescription` JSON schema represents
+ * `wins` as rule-kind tags (so `payOnce` Ways appears as `"ways"`) and
+ * `features.gridEffects` as a boolean (so `untilNoWin` cascades appear as
+ * `true`). `figures()` already returns `null` for Ways drafts, so instant
+ * line-only figures are never misreported for `payOnce` / `untilNoWin` games.
  */
 export function describeGame(
   draft: LinesDraft,

@@ -107,9 +107,10 @@ fn calculate_round(body: &[u8], forced: bool) -> Result<Response, ApiError> {
             maximum_return,
         })
     };
+    let is_composed = snapshot.composed().is_some();
     let math_hash = snapshot.math_hash().to_owned();
     let seed_ref = seed_hex(input.seed);
-    let fail = |error: RoundError| round_error(error, &math_hash, &seed_ref);
+    let fail = |error: RoundError| round_error(error, is_composed, &math_hash, &seed_ref);
     let encoded = match (
         forced,
         snapshot.snapshot().evaluator_version,
@@ -177,7 +178,7 @@ fn calculate_round(body: &[u8], forced: bool) -> Result<Response, ApiError> {
         .into_response())
 }
 
-fn round_error(error: RoundError, math_hash: &str, seed_ref: &str) -> ApiError {
+fn round_error(error: RoundError, is_composed: bool, math_hash: &str, seed_ref: &str) -> ApiError {
     let (code, message) = match error {
         RoundError::InvalidRules => (
             "invalid_round_rules",
@@ -191,6 +192,7 @@ fn round_error(error: RoundError, math_hash: &str, seed_ref: &str) -> ApiError {
             "grid_repeat_limit",
             "The cascade still has winning cells at its repeat limit.",
         ),
+        RoundError::LedgerLimit if !is_composed => return round_response_too_large(),
         RoundError::LedgerLimit => (
             "round_ledger_limit",
             "The round ledger exceeded its byte limit.",
@@ -215,4 +217,43 @@ fn round_error(error: RoundError, math_hash: &str, seed_ref: &str) -> ApiError {
         Some("round"),
     )
     .with_round_failure(detail)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::to_bytes;
+    use serde_json::Value;
+
+    async fn read_error(api_err: ApiError) -> (StatusCode, Value) {
+        let resp = api_err.into_response();
+        let status = resp.status();
+        let bytes = to_bytes(resp.into_body(), 16 * 1024).await.unwrap();
+        let body: Value = serde_json::from_slice(&bytes).unwrap();
+        (status, body)
+    }
+
+    #[tokio::test]
+    async fn ledger_limit_preserves_legacy_500_and_gives_v8_422_distinct_from_response_overflow() {
+        let hash = "a".repeat(64);
+        let seed = "b".repeat(64);
+
+        let (legacy_status, legacy_body) =
+            read_error(round_error(RoundError::LedgerLimit, false, &hash, &seed)).await;
+        assert_eq!(legacy_status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(legacy_body["error"]["code"], "response_too_large");
+
+        let (v8_status, v8_body) =
+            read_error(round_error(RoundError::LedgerLimit, true, &hash, &seed)).await;
+        assert_eq!(v8_status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(v8_body["error"]["code"], "round_ledger_limit");
+        assert_eq!(v8_body["error"]["reason"], "round_ledger_limit");
+        assert_eq!(v8_body["error"]["mathHash"], hash);
+        assert_eq!(v8_body["error"]["seedRef"], seed);
+
+        let (overflow_status, overflow_body) = read_error(round_response_too_large()).await;
+        assert_eq!(overflow_status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(overflow_body["error"]["code"], "response_too_large");
+        assert!(overflow_body["error"].get("reason").is_none());
+    }
 }

@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import {
   act,
   fireEvent,
@@ -1731,5 +1733,65 @@ describe("Offline Archive Verifier (/verify)", () => {
     // Returning to Checks must NOT reopen the sheet
     await user.click(screen.getByRole("tab", { name: "Checks" }));
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("verifies and replays a real Rust-generated payOnce + untilNoWin verified archive in /verify", async () => {
+    const tarBytes = new Uint8Array(
+      readFileSync(
+        resolve(
+          import.meta.dirname,
+          "../../../../../libs/emotiona/export/tests/fixtures/run-v8-pay-once-until-no-win.tar",
+        ),
+      ),
+    );
+    const verified = verifyArchive(tarBytes);
+    expect(verified.ok).toBe(true);
+    if (!verified.ok || verified.archive.kind !== "run-package") {
+      throw new Error("Expected verified payOnce + untilNoWin run-package");
+    }
+    expect(verified.archive.math.hasUntilNoWin).toBe(true);
+    expect(verified.archive.mathHash).toBe(
+      "2e36b1cf7e0016dfe66fd1fdc996934f236c0d3359e4fcc720f8d9f708d91400",
+    );
+
+    const user = userEvent.setup();
+    render(<VerifierApp />);
+
+    const input = document.querySelector('input[type="file"]');
+    expect(input).not.toBeNull();
+    const file = new File([tarBytes], "run-v8-pay-once-until-no-win.tar", {
+      type: "application/x-tar",
+    });
+    Object.defineProperty(file, "arrayBuffer", {
+      value: () =>
+        Promise.resolve(
+          tarBytes.buffer.slice(
+            tarBytes.byteOffset,
+            tarBytes.byteOffset + tarBytes.byteLength,
+          ),
+        ),
+    });
+    fireEvent.change(input!, { target: { files: [file] } });
+
+    await waitFor(() => {
+      expect(screen.getByText(/2e36b1cf/i)).toBeVisible();
+    });
+    expect(screen.getByText(/a2083ea0/i)).toBeVisible();
+    expect(screen.getByText(/1741709f/i)).toBeVisible();
+
+    await user.click(screen.getByRole("tab", { name: "Round replay" }));
+    const winningIndex = verified.archive.rounds.findIndex(
+      (r) => r["total"] === "18000000",
+    );
+    expect(winningIndex).toBeGreaterThanOrEqual(0);
+    const roundSelect = screen.getByRole("combobox", { name: /round/i });
+    await user.selectOptions(roundSelect, String(winningIndex));
+
+    const frames = projectRoundTimeline(verified.archive, winningIndex);
+    const cascadeStep = frames.find(
+      (f) => f.transformation?.operation === "cascade",
+    );
+    expect(cascadeStep?.transformation?.removedPositions).toHaveLength(9);
+    expect(screen.getAllByText(/18\.00×/).length).toBeGreaterThan(0);
   });
 });

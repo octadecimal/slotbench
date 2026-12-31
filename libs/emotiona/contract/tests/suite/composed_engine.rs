@@ -2562,3 +2562,339 @@ fn pay_once_until_no_win_step_margin_fallback_and_unclassified_accounting() {
     );
     assert!(discovery.outcomes().all(|o| o.payout == Amount(0)));
 }
+
+#[test]
+fn pay_once_seeded_masked_18_unit_example_and_internal_inactive_barrier() {
+    // Part A: Deterministic full + fast seeded masked AAB | AB | AAB | B | A case.
+    // Cyclic strips with those exact visible windows at stop [0, 0, 0, 0, 0], X-only refill.
+    let masked_doc = json!({
+        "version": 1,
+        "evaluatorVersion": COMPOSED_VERSION,
+        "streamVersion": 1,
+        "id": "pay-once-seeded-18",
+        "modeId": "base",
+        "dimensions": { "reels": 5, "rows": 3 },
+        "layout": {
+            "heights": [3, 2, 3, 1, 1],
+            "inactive": []
+        },
+        "modes": [{
+            "id": "base",
+            "symbols": ["A", "B", "X"],
+            "strips": [
+                ["A", "A", "B"],
+                ["A", "B", "X"],
+                ["A", "A", "B"],
+                ["B", "X", "X"],
+                ["A", "X", "X"]
+            ],
+            "lines": [],
+            "awards": [],
+            "winRules": {
+                "between": "sum",
+                "stack": "highest",
+                "wilds": [],
+                "multipliers": [],
+                "rules": [
+                    {
+                        "id": "pay-a",
+                        "kind": "ways",
+                        "direction": "left-to-right",
+                        "minimum": 3,
+                        "priority": 20,
+                        "exclusive": false,
+                        "overlap": true,
+                        "within": "sum",
+                        "symbols": ["A"],
+                        "awards": [
+                            { "count": 3, "amount": "7000000" },
+                            { "count": 4, "amount": "5000000" },
+                            { "count": 5, "amount": "20000000" }
+                        ],
+                        "payOnce": true
+                    },
+                    {
+                        "id": "pay-b",
+                        "kind": "ways",
+                        "direction": "left-to-right",
+                        "minimum": 3,
+                        "priority": 10,
+                        "exclusive": false,
+                        "overlap": true,
+                        "within": "sum",
+                        "symbols": ["B"],
+                        "awards": [
+                            { "count": 3, "amount": "4000000" },
+                            { "count": 4, "amount": "11000000" },
+                            { "count": 5, "amount": "25000000" }
+                        ],
+                        "payOnce": true
+                    }
+                ]
+            },
+            "gridEffects": {
+                "repeat": "cascade",
+                "limit": 32,
+                "untilNoWin": true,
+                "refill": [["X", 1]],
+                "actions": []
+            }
+        }]
+    });
+    let masked_snap = resolve_lines(&masked_doc.to_string()).unwrap();
+    let cap = Amount(50_000_000);
+
+    // Find a deterministic seed whose initial reveal stops are [0, 0, 0, 0, 0].
+    let target_seed = (0..5_000_u64)
+        .map(seed_from_u64)
+        .find(|&seed| {
+            let round =
+                play_resolved_round(&masked_snap, seed, masked_snap.default_rules(Some(cap)))
+                    .unwrap();
+            round.events().iter().any(|e| {
+                matches!(
+                    &e.payload,
+                    Payload::GridRevealed { stops, .. } if stops.as_slice() == [0, 0, 0, 0, 0]
+                )
+            })
+        })
+        .expect("deterministic seed landing stops [0, 0, 0, 0, 0]");
+
+    let round = play_resolved_round(
+        &masked_snap,
+        target_seed,
+        masked_snap.default_rules(Some(cap)),
+    )
+    .unwrap();
+    let (fast_out, fast_draws) = fast_outcome_with_draws(&masked_snap, target_seed, cap).unwrap();
+
+    // 7 + 11 = 18 units; credited, raw, eligible, and draws all match across full and fast engines.
+    assert_eq!(round.total().0, 18_000_000);
+    assert_eq!(fast_out.credited_award.0, 18_000_000);
+    assert_eq!(fast_out.raw_award.0, 18_000_000);
+    assert!(fast_out.pool_eligible);
+    let play_draws = round
+        .events()
+        .iter()
+        .filter(|e| matches!(e.payload, Payload::Drawn { .. }))
+        .count() as u64;
+    assert_eq!(play_draws, 14, "5 initial reel draws + 9 refill cell draws");
+    assert_eq!(fast_draws, 14, "fast engine draws must equal 14");
+
+    // Verify revealed initial masked grid: AAB | AB | AAB | B | A.
+    let initial_grid = round
+        .events()
+        .iter()
+        .find_map(|e| match &e.payload {
+            Payload::GridRevealed { stops, columns, .. } => Some((stops, columns)),
+            _ => None,
+        })
+        .expect("GridRevealed");
+    assert_eq!(initial_grid.0.as_slice(), [0, 0, 0, 0, 0]);
+    assert_eq!(
+        initial_grid.1,
+        &vec![
+            vec![Some("A".into()), Some("A".into()), Some("B".into())],
+            vec![Some("A".into()), Some("B".into()), None],
+            vec![Some("A".into()), Some("A".into()), Some("B".into())],
+            vec![Some("B".into()), None, None],
+            vec![Some("A".into()), None, None],
+        ]
+    );
+
+    // Verify first WinRulesEvaluated has 2 accepted candidates (7M + 11M), no path count, 9 unique cells.
+    let first_eval = round
+        .events()
+        .iter()
+        .find_map(|e| match &e.payload {
+            Payload::WinRulesEvaluated { candidates } => Some(candidates),
+            _ => None,
+        })
+        .expect("first WinRulesEvaluated");
+    let accepted: Vec<_> = first_eval.iter().filter(|c| c.accepted()).collect();
+    assert_eq!(accepted.len(), 2);
+    assert!(
+        accepted.iter().all(|c| c.ways.is_none()),
+        "payOnce must omit path count"
+    );
+    let cand_a = accepted.iter().find(|c| c.symbol_id == "A").unwrap();
+    let cand_b = accepted.iter().find(|c| c.symbol_id == "B").unwrap();
+    assert_eq!(cand_a.amount, Amount(7_000_000));
+    assert_eq!(cand_b.amount, Amount(11_000_000));
+    assert_eq!(
+        cand_a.positions,
+        vec![[0, 0], [0, 1], [1, 0], [2, 0], [2, 1]]
+    );
+    assert_eq!(cand_b.positions, vec![[0, 2], [1, 1], [2, 2], [3, 0]]);
+
+    // Verify cascade GridTransformed: exact 9 refill draws of X, final A at [4,0] survives, terminal grid matches.
+    let (cascade_idx, cascade) = round
+        .events()
+        .iter()
+        .enumerate()
+        .find_map(|(i, e)| match &e.payload {
+            Payload::GridTransformed(t) if t.operation == "cascade" => Some((i, t)),
+            _ => None,
+        })
+        .expect("cascade GridTransformed");
+    let refill_draws = round.events()[..cascade_idx]
+        .iter()
+        .filter(|e| matches!(e.payload, Payload::Drawn { .. }))
+        .count()
+        - 5;
+    assert_eq!(refill_draws, 9, "exact 9 refill draws");
+    assert_eq!(
+        cascade.positions.len(),
+        9,
+        "all 9 refilled cells changed to X"
+    );
+    assert_eq!(
+        cascade.after,
+        vec![
+            vec![Some("X".into()), Some("X".into()), Some("X".into())],
+            vec![Some("X".into()), Some("X".into()), None],
+            vec![Some("X".into()), Some("X".into()), Some("X".into())],
+            vec![Some("X".into()), None, None],
+            vec![Some("A".into()), None, None],
+        ],
+        "final A at [4,0] survives and inactive cells remain None"
+    );
+    reconstruct_and_verify_from_events_only(&round);
+
+    // Part B: True internal inactive barrier (inactive row 1 on reels 0, 1, 2 splits row 0 and row 2).
+    // Row 0 has Z (above barrier), row 1 is inactive None (masks A on the strip), row 2 has A (below barrier).
+    // Winning 3x A on row 2 removes [0,2],[1,2],[2,2]. Gravity stays within active segments so Z at row 0
+    // MUST NOT fall across the inactive barrier at row 1; row 2 refills with Y!
+    let barrier_doc = json!({
+        "version": 1,
+        "evaluatorVersion": COMPOSED_VERSION,
+        "streamVersion": 1,
+        "id": "pay-once-internal-barrier",
+        "modeId": "base",
+        "dimensions": { "reels": 5, "rows": 3 },
+        "layout": {
+            "heights": [3, 3, 3, 3, 3],
+            "inactive": [[0, 1], [1, 1], [2, 1]]
+        },
+        "modes": [{
+            "id": "base",
+            "symbols": ["A", "Z", "Y"],
+            "strips": [
+                ["Z", "A", "A"],
+                ["Z", "A", "A"],
+                ["Z", "A", "A"],
+                ["Z", "Z", "Z"],
+                ["Z", "Z", "Z"]
+            ],
+            "lines": [],
+            "awards": [],
+            "winRules": {
+                "between": "sum",
+                "stack": "highest",
+                "wilds": [],
+                "multipliers": [],
+                "rules": [{
+                    "id": "pay-a",
+                    "kind": "ways",
+                    "direction": "left-to-right",
+                    "minimum": 3,
+                    "priority": 10,
+                    "exclusive": false,
+                    "overlap": true,
+                    "within": "sum",
+                    "symbols": ["A"],
+                    "awards": [
+                        { "count": 3, "amount": "7000000" },
+                        { "count": 4, "amount": "10000000" },
+                        { "count": 5, "amount": "20000000" }
+                    ],
+                    "payOnce": true
+                }]
+            },
+            "gridEffects": {
+                "repeat": "cascade",
+                "limit": 32,
+                "untilNoWin": true,
+                "refill": [["Y", 1]],
+                "actions": []
+            }
+        }]
+    });
+    let barrier_snap = resolve_lines(&barrier_doc.to_string()).unwrap();
+    let barrier_seed = (0..5_000_u64)
+        .map(seed_from_u64)
+        .find(|&seed| {
+            let r = play_resolved_round(&barrier_snap, seed, barrier_snap.default_rules(Some(cap)))
+                .unwrap();
+            r.events().iter().any(|e| {
+                matches!(
+                    &e.payload,
+                    Payload::GridRevealed { stops, .. } if stops.as_slice() == [0, 0, 0, 0, 0]
+                )
+            })
+        })
+        .expect("deterministic seed for internal barrier stops [0, 0, 0, 0, 0]");
+
+    let barrier_round = play_resolved_round(
+        &barrier_snap,
+        barrier_seed,
+        barrier_snap.default_rules(Some(cap)),
+    )
+    .unwrap();
+    let (barrier_fast, barrier_fast_draws) =
+        fast_outcome_with_draws(&barrier_snap, barrier_seed, cap).unwrap();
+    assert_eq!(barrier_round.total().0, 7_000_000);
+    assert_eq!(barrier_fast.credited_award.0, 7_000_000);
+    assert_eq!(barrier_fast.raw_award.0, 7_000_000);
+    assert!(barrier_fast.pool_eligible);
+    let barrier_play_draws = barrier_round
+        .events()
+        .iter()
+        .filter(|e| matches!(e.payload, Payload::Drawn { .. }))
+        .count() as u64;
+    assert_eq!(
+        barrier_play_draws, 8,
+        "5 initial draws + 3 refill draws below barrier"
+    );
+    assert_eq!(barrier_fast_draws, 8);
+
+    let barrier_cascade = barrier_round
+        .events()
+        .iter()
+        .find_map(|e| match &e.payload {
+            Payload::GridTransformed(t) if t.operation == "cascade" => Some(t),
+            _ => None,
+        })
+        .expect("barrier cascade");
+    assert_eq!(barrier_cascade.positions, vec![[0, 2], [1, 2], [2, 2]]);
+    assert_eq!(
+        barrier_cascade.after[0],
+        vec![Some("Z".into()), None, Some("Y".into())],
+        "Z above inactive barrier [0,1] must not fall across barrier; vacancy [0,2] refills with Y"
+    );
+    assert_eq!(
+        barrier_cascade.after[1],
+        vec![Some("Z".into()), None, Some("Y".into())]
+    );
+    assert_eq!(
+        barrier_cascade.after[2],
+        vec![Some("Z".into()), None, Some("Y".into())]
+    );
+    reconstruct_and_verify_from_events_only(&barrier_round);
+
+    // Part C: Internal inactive cell masking the only A on reel 1 blocks the run completely (pays 0).
+    let mut blocked_doc = barrier_doc;
+    blocked_doc["modes"][0]["strips"][1] = json!(["Z", "A", "Z"]);
+    let blocked_snap = resolve_lines(&blocked_doc.to_string()).unwrap();
+    let blocked_round = play_resolved_round(
+        &blocked_snap,
+        barrier_seed,
+        blocked_snap.default_rules(Some(cap)),
+    )
+    .unwrap();
+    let (blocked_fast, blocked_fast_draws) =
+        fast_outcome_with_draws(&blocked_snap, barrier_seed, cap).unwrap();
+    assert_eq!(blocked_round.total().0, 0);
+    assert_eq!(blocked_fast.credited_award.0, 0);
+    assert_eq!(blocked_fast_draws, 5);
+}
