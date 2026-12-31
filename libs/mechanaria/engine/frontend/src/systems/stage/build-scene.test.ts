@@ -1517,4 +1517,64 @@ describe("buildScene", () => {
       expect(textProviders.size).toBe(0);
     }
   });
+
+  it("moves an element middle-to-middle to a reel cell or moved element across layout turns", async () => {
+    const doc = sampleDocument();
+    // Give hud a scale and rotation, and button a rotation and portrait position.
+    doc.layouts.landscape.placements.hud.scaleX = 0.5;
+    doc.layouts.landscape.placements.hud.scaleY = 0.5;
+    doc.layouts.landscape.placements.button.rotation = Math.PI / 4;
+    const scene = readScene(doc);
+    const textures = sceneTextures(scene);
+    const built = buildScene(scene, textures, () => {});
+    const clock = createStandInClock();
+    const { running } = runStage({
+      element: elementFinder(new Map([["table", built.elements]])),
+      clock: clock.system,
+      scenes: ["table"],
+      onStage: ["table"],
+      arrange() {},
+      findReels: () => built.elements.get("reels"),
+    });
+
+    const btn = built.elements.get("button")!;
+    const reels = built.elements.get("reels")!;
+    const frame = built.elements.get("frame")!;
+
+    // Travel to reel cell (1, 0) in landscape.
+    const travel = running.call("moveTo", {
+      element: { scene: "table", element: "button" },
+      target: { column: 1, row: 0 },
+      ms: 96,
+    });
+    clock.advance(96);
+    await travel;
+    expect(btn.sceneCenter().x).toBeCloseTo(reels.cellCenter(1, 0).x, 3);
+    expect(btn.sceneCenter().y).toBeCloseTo(reels.cellCenter(1, 0).y, 3);
+
+    // Turn to portrait: button stays centered on portrait's reel cell (1, 0).
+    built.turn(true);
+    built.layoutChanged();
+    expect(btn.sceneCenter().x).toBeCloseTo(reels.cellCenter(1, 0).x, 3);
+    expect(btn.sceneCenter().y).toBeCloseTo(reels.cellCenter(1, 0).y, 3);
+
+    // Move frame itself, then move button to frame's current middle.
+    await running.call("move", {
+      element: { scene: "table", element: "frame" },
+      x: 40,
+      y: -25,
+    });
+    await running.call("moveTo", {
+      element: { scene: "table", element: "button" },
+      target: { element: "frame" },
+    });
+    expect(btn.sceneCenter().x).toBeCloseTo(frame.sceneCenter().x, 3);
+    expect(btn.sceneCenter().y).toBeCloseTo(frame.sceneCenter().y, 3);
+
+    // Turn back to landscape: button follows frame's moved position in landscape.
+    built.turn(false);
+    built.layoutChanged();
+    expect(btn.sceneCenter().x).toBeCloseTo(frame.sceneCenter().x, 3);
+    expect(btn.sceneCenter().y).toBeCloseTo(frame.sceneCenter().y, 3);
+  });
 });

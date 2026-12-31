@@ -1,3 +1,4 @@
+import type { Matrix as SceneMatrix } from "@slotbench/scene";
 import type { Json } from "mechanaria-engine-core/contract";
 import {
   reelOf,
@@ -829,6 +830,8 @@ export class DrawnElement extends DrawnPart implements StageElement {
     ((state: SymbolWinState | undefined) => void) | undefined;
   readonly #prepareSymbolGlows: (() => void) | undefined;
   readonly #onLookChanged: (() => void) | undefined;
+  #localMatrix: SceneMatrix = { a: 1, b: 0, c: 0, d: 1, tx: 0, ty: 0 };
+  #parentElement: DrawnElement | undefined;
 
   constructor(
     sceneId: string,
@@ -923,6 +926,64 @@ export class DrawnElement extends DrawnPart implements StageElement {
     super.lookChanged();
     for (const reel of this.#reels) reel.lookChanged();
     this.#onLookChanged?.();
+  }
+  setTransform(local: SceneMatrix, parentElement?: DrawnElement) {
+    this.#localMatrix = local;
+    this.#parentElement = parentElement;
+  }
+  currentWorld(
+    pose: { readonly x: number; readonly y: number } = this.pose,
+  ): SceneMatrix {
+    const l = this.#localMatrix;
+    const localTx = l.tx + pose.x;
+    const localTy = l.ty + pose.y;
+    const p = this.#parentElement?.currentWorld();
+    if (!p) return { a: l.a, b: l.b, c: l.c, d: l.d, tx: localTx, ty: localTy };
+    return {
+      a: p.a * l.a + p.c * l.b,
+      b: p.b * l.a + p.d * l.b,
+      c: p.a * l.c + p.c * l.d,
+      d: p.b * l.c + p.d * l.d,
+      tx: p.a * localTx + p.c * localTy + p.tx,
+      ty: p.b * localTx + p.d * localTy + p.ty,
+    };
+  }
+  sceneCenter(pose: { readonly x: number; readonly y: number } = this.pose) {
+    const midX = this.rest.x + this.rest.width / 2;
+    const midY = this.rest.y + this.rest.height / 2;
+    const w = this.currentWorld(pose);
+    return {
+      x: w.a * midX + w.c * midY + w.tx,
+      y: w.b * midX + w.d * midY + w.ty,
+    };
+  }
+  cellCenter(column: number, row: number) {
+    const cell = this.grid.cells[column]?.[row];
+    if (!cell) {
+      throw new Error(
+        `Reel cell (${column}, ${row}) is outside the reels of "${this.#sceneId}".`,
+      );
+    }
+    const midX = cell.x + cell.width / 2;
+    const midY = cell.y + cell.height / 2;
+    const w = this.currentWorld();
+    return {
+      x: w.a * midX + w.c * midY + w.tx,
+      y: w.b * midX + w.d * midY + w.ty,
+    };
+  }
+  poseForSceneCenter(target: { readonly x: number; readonly y: number }) {
+    const restCenter = this.sceneCenter({ x: 0, y: 0 });
+    const dsx = target.x - restCenter.x;
+    const dsy = target.y - restCenter.y;
+    const p = this.#parentElement?.currentWorld();
+    if (!p) return { x: dsx, y: dsy };
+    const det = p.a * p.d - p.b * p.c;
+    if (Math.abs(det) <= 1e-12) return { x: dsx, y: dsy };
+    return {
+      x: (p.d * dsx - p.c * dsy) / det,
+      y: (p.a * dsy - p.b * dsx) / det,
+    };
   }
 }
 

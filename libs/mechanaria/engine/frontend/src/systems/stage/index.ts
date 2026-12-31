@@ -703,6 +703,7 @@ async function openStage(
     scenes: Object.keys(scenes),
     onStage,
     reducedMotion,
+    findReels: (id) => built.get(id)?.built.reelsElement,
     ...(initialLooks && { initialLooks }),
     ...(stageMotion && {
       createClips: stageMotion.createClips(idle),

@@ -411,6 +411,7 @@ export function buildScene(
     }
   }
 
+  let reelsElement: DrawnElement | undefined;
   function build(
     element: SceneElement,
     portraitElement: SceneElement | undefined,
@@ -840,6 +841,7 @@ export function buildScene(
     );
     if (liftLayer) container.addChild(liftLayer);
     elements.set(id, part);
+    if (kind === "reels") reelsElement = part;
 
     const prepare = (measured: typeof landscape, current: SceneElement) => {
       const {
@@ -893,6 +895,10 @@ export function buildScene(
         }
         // The reels and their mask keep their own landscape coordinates.
         part.grid = kind === "reels" ? reelGrid : grid;
+        part.setTransform(
+          local,
+          parent === undefined ? undefined : elements.get(parent),
+        );
         part.setRest(kind === "reels" ? first.own : own, rest, sceneBox);
         for (const reel of reels) reel.setRest(reel.rest, reelRest, sceneBox);
       };
@@ -1103,6 +1109,7 @@ export function buildScene(
   return {
     container,
     elements,
+    reelsElement,
     art,
     turn,
     setLook(id: string | undefined) {

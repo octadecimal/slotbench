@@ -617,3 +617,46 @@ it("refuses invalid moveTo targets by name", async () => {
     }),
   ).rejects.toThrow("9");
 });
+
+it("keeps the moveTo target across turns in flight, after arrival, and on double turn", async () => {
+  const { clock, running, system, standIn, pose } = setUp();
+  // In portrait, button is at { x: 200, y: 100, width: 40, height: 80 } -> center (220, 140),
+  // note is at { x: 0, y: 0, width: 20, height: 20 } -> center (10, 10).
+  const travel = running.call("moveTo", {
+    element: button,
+    target: { element: "note" },
+    ms: 96,
+  });
+  clock.advance(48);
+  // Halfway in landscape: (-67.5, -107.5)
+  expect(pose().x).toBeCloseTo(-67.5);
+  expect(pose().y).toBeCloseTo(-107.5);
+
+  // Turn to portrait mid-flight: halfway from (220, 140) to (10, 10) is (-105, -65).
+  standIn.turn(true);
+  expect(pose().x).toBeCloseTo(-105);
+  expect(pose().y).toBeCloseTo(-65);
+
+  clock.advance(48);
+  await travel;
+  expect(pose().x).toBeCloseTo(-210);
+  expect(pose().y).toBeCloseTo(-130);
+
+  // After arrival, turning back to landscape moves button to landscape note center (-135, -215).
+  standIn.turn(false);
+  expect(pose().x).toBeCloseTo(-135);
+  expect(pose().y).toBeCloseTo(-215);
+
+  // Turning twice in one frame returns to landscape target.
+  standIn.turn(true);
+  standIn.turn(false);
+  expect(pose().x).toBeCloseTo(-135);
+  expect(pose().y).toBeCloseTo(-215);
+
+  // Moving to 0, 0 brings it back to rest and clears the kept target.
+  await running.call("move", { element: button, x: 0, y: 0 });
+  expect(pose()).toMatchObject({ x: 0, y: 0 });
+  standIn.turn(true);
+  expect(pose()).toMatchObject({ x: 0, y: 0 });
+  expect(system.element(button).pose).toMatchObject({ x: 0, y: 0 });
+});
