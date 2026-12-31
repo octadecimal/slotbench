@@ -2086,6 +2086,12 @@ describe("celebration check across all games", async () => {
     expect(starsOnlyProblems).toEqual([]);
   });
 
+  it("opening-six celebrates nothing it has not won, also in a loss with an opening", async () => {
+    const folder = await readGameFolder(join(gamesRoot, "opening-six"));
+    expect([...folder.rounds.keys()]).toContain("loss-open");
+    expect(await checkCelebration(folder)).toEqual([]);
+  });
+
   it("falling-six big-win celebrates once at the end after quiet steps, and a round ending on a win at cap does the same", async () => {
     const folder = await readGameFolder(join(gamesRoot, "falling-six"));
     const bigWin = folder.rounds.get("big-win")!;
