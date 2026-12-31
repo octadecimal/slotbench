@@ -1,8 +1,8 @@
 {
-  "commit": "a55b7ec98a4d39a41f53c9b6f36508a352efe994",
+  "commit": "79a281c092350f0f9e267505fef8292d416136dc",
   "firstJs": {
     "raw": 875927,
-    "gzip": 268523,
+    "gzip": 268524,
     "files": [
       {
         "file": "engine-AxDnaVY3.js",
@@ -10,9 +10,9 @@
         "gzip": 262520
       },
       {
-        "file": "index-ByMRgE2A.js",
+        "file": "index-ChHXvv6Y.js",
         "raw": 9197,
-        "gzip": 3923
+        "gzip": 3924
       },
       {
         "file": "rolldown-runtime-BLXQ4ufn.js",
@@ -27,8 +27,8 @@
     ]
   },
   "base": {
-    "raw": 900679,
-    "gzip": 279418,
+    "raw": 900689,
+    "gzip": 279426,
     "files": [
       {
         "file": "browserAll-iRnT--_1.js",
@@ -36,7 +36,7 @@
         "gzip": 49
       },
       {
-        "file": "cascade-rules-AiSPIM5C.js",
+        "file": "cascade-rules-oDJnVumA.js",
         "raw": 58,
         "gzip": 75
       },
@@ -56,9 +56,9 @@
         "gzip": 1053
       },
       {
-        "file": "index-ByMRgE2A.js",
+        "file": "index-ChHXvv6Y.js",
         "raw": 9197,
-        "gzip": 3923
+        "gzip": 3924
       },
       {
         "file": "rolldown-runtime-BLXQ4ufn.js",
@@ -66,9 +66,9 @@
         "gzip": 448
       },
       {
-        "file": "round-rules-DchnTtWY.js",
-        "raw": 7700,
-        "gzip": 2918
+        "file": "round-rules-C5fTUi7R.js",
+        "raw": 7710,
+        "gzip": 2925
       },
       {
         "file": "speed-probe-D-KWOfLP.js",
@@ -125,7 +125,7 @@
   },
   "pageParts": {
     "raw": 69522,
-    "gzip": 27775,
+    "gzip": 27777,
     "files": [
       {
         "file": "page-borders-3PEbilgM.js",
@@ -138,9 +138,9 @@
         "gzip": 5332
       },
       {
-        "file": "page-host-DHkhQxwS.js",
+        "file": "page-host-BnOyYRIT.js",
         "raw": 11456,
-        "gzip": 4787
+        "gzip": 4788
       },
       {
         "file": "page-loading-CgDfDTs0.js",
@@ -153,14 +153,14 @@
         "gzip": 3304
       },
       {
-        "file": "standalone-network-DgoBnjnf.js",
+        "file": "standalone-network--CnEG3Zj.js",
         "raw": 8769,
-        "gzip": 3468
+        "gzip": 3469
       }
     ]
   },
   "total": {
-    "raw": 1050111,
-    "gzip": 334892
+    "raw": 1050121,
+    "gzip": 334902
   }
 }
