@@ -326,8 +326,10 @@ export function SceneLightingFields({ scene, element, disabled, artwork, edit, p
   );
   const lampSavedForMemo = element && isLamp(element) ? readSceneLight(scene, element.id) : undefined;
   const nearId = useMemo(
-    () => (element && isLamp(element) && !lampSavedForMemo?.parent ? flameOnProp(scene, element.id, artwork(scene)) : undefined),
-    [scene, element, lampSavedForMemo?.parent, artwork],
+    () => (element && isLamp(element) && !lampSavedForMemo?.parent
+      ? flameOnProp(scene, element.id, artwork(scene), layoutDisabled ? 'landscape' : layoutName)
+      : undefined),
+    [scene, element, lampSavedForMemo?.parent, artwork, layoutName, layoutDisabled],
   );
   const tie = (lampId: string, nextParentId: string | undefined) => {
     const result = tieSceneLight(scene, lampId, nextParentId);

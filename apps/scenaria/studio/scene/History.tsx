@@ -9,7 +9,7 @@ import { tour } from '../tours/controls.ts';
 function describe(scene: BuiltScene, { target, edit }: Change) {
   const name = (id: string) => scene.hierarchy.elements.find(e => e.id === id)?.name ?? id;
   const parent = scene.hierarchy.elements.find(e => 'children' in e && e.children.includes(target));
-  const layoutTag = 'layout' in edit && edit.layout ? (edit.layout === 'portrait' ? 'Portrait · ' : 'Landscape · ') : '';
+  const layoutTag = 'layout' in edit && typeof edit.layout === 'string' ? (edit.layout === 'portrait' ? 'Portrait · ' : 'Landscape · ') : '';
   const label = (parent ? parent.name + ' / ' : '') + name(target) + ' · ' + layoutTag;
   switch (edit.type) {
     case 'SetGridOpening': return label + 'Change grid placement';

@@ -50,26 +50,17 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
   const [review, compare] = useState<Review>();
   const [layoutName, setLayoutName] = useState<LayoutViewName>('landscape');
   const [guides, setGuides] = useState(false);
-  type SuggestedSnapshot = { state: Record<LayoutViewName, string[]>; kind: 'controller' | 'keep' };
   const [suggestedState, setSuggestedState] = useState<Record<LayoutViewName, string[]>>({ portrait: [], landscape: [] });
-  const [suggestedPast, setSuggestedPast] = useState<SuggestedSnapshot[]>([]);
-  const [suggestedFuture, setSuggestedFuture] = useState<SuggestedSnapshot[]>([]);
   const { scene, conflict, error, dirty, offline, owner } = controller;
   useEffect(() => {
     setLayoutName('landscape');
     setGuides(false);
     setSuggestedState({ portrait: [], landscape: [] });
-    setSuggestedPast([]);
-    setSuggestedFuture([]);
   }, [scene.projectId, scene.sceneId]);
-  // Reset suggestion stacks whenever controller history is cleared (e.g., Restore or Conflict resolution).
+  // Reset suggestion state whenever controller history is cleared (e.g., Restore or Conflict resolution).
   useEffect(() => {
-    if (!controller.canUndo && !controller.canRedo && controller.edits === 0) {
-      setSuggestedState({ portrait: [], landscape: [] });
-      setSuggestedPast([]);
-      setSuggestedFuture([]);
-    }
-  }, [controller.canUndo, controller.canRedo, controller.edits]);
+    setSuggestedState({ portrait: [], landscape: [] });
+  }, [controller.resetVersion]);
   const activeLayoutName: LayoutViewName = wholeGame ? layoutName : 'landscape';
   const portraitSuggestion = useMemo(
     () => (wholeGame && !scene.layouts.portrait ? suggestPortraitLayout(scene) : undefined),
@@ -103,18 +94,10 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
     setLightPreview(currentPreview => currentPreview && 'night' in currentPreview.draft ? currentPreview : undefined);
   }, [selected]);
   const bgElement = elements.find(e => e.kind === 'background');
-  const pushSuggested = (layout: LayoutViewName, id: string, kind: 'controller' | 'keep', baseIds?: readonly string[]) => {
-    const prevSnapshot: SuggestedSnapshot = {
-      state: { portrait: [...suggestedState.portrait], landscape: [...suggestedState.landscape] },
-      kind,
-    };
-    setSuggestedPast(past => [...past, prevSnapshot]);
-    setSuggestedFuture([]);
-    setSuggestedState(prev => ({
-      ...prev,
-      [layout]: (baseIds ?? prev[layout]).filter(item => item !== id),
-    }));
-  };
+  const settleSuggested = (layout: LayoutViewName, id: string) =>
+    setSuggestedState(prev => ({ ...prev, [layout]: prev[layout].filter(item => item !== id) }));
+  const restoreSuggested = (layout: LayoutViewName, id: string) =>
+    setSuggestedState(prev => ({ ...prev, [layout]: prev[layout].includes(id) ? prev[layout] : [...prev[layout], id] }));
   const commitEdit = (change: Parameters<typeof controller.edit>[0]): true | undefined => {
     const beforeScene = controller.scene;
     if (wholeGame && activeLayoutName === 'portrait' && !scene.layouts.portrait && portraitSuggestion && bgElement
@@ -129,73 +112,59 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
         if (change.edit.scaleY !== undefined) pose.scaleY = change.edit.scaleY;
       } else if (change.edit.type === 'SetVisibility' && pose) pose.visible = change.edit.visible;
       else if (change.edit.type === 'AdjustEffect' && pose && change.edit.opacity !== undefined) pose.opacity = change.edit.opacity;
-      const ok = controller.edit({ target: bgElement.id, edit: { type: 'SetPortraitLayout', layout: nextLayout } });
+      const afterIds = portraitSuggestion.suggestedIds.filter(item => item !== change.target);
+      const ok = controller.edit(
+        { target: bgElement.id, edit: { type: 'SetPortraitLayout', layout: nextLayout } },
+        undefined,
+        {
+          onUndo: () => setSuggestedState(prev => ({ ...prev, portrait: [] })),
+          onRedo: () => setSuggestedState(prev => ({ ...prev, portrait: afterIds })),
+        },
+      );
       if (ok && controller.scene !== beforeScene) {
-        pushSuggested('portrait', change.target, 'controller', portraitSuggestion.suggestedIds);
+        setSuggestedState(prev => ({ ...prev, portrait: afterIds }));
       }
       return ok;
     }
-    const ok = controller.edit(change);
-    if (ok && controller.scene !== beforeScene) {
-      if (change.edit.type === 'MoveElement' || change.edit.type === 'ResizeElement' || change.edit.type === 'SetVisibility') {
-        pushSuggested(activeLayoutName, change.target, 'controller');
-      } else {
-        setSuggestedPast(past => [...past, {
-          state: { portrait: [...suggestedState.portrait], landscape: [...suggestedState.landscape] },
-          kind: 'controller',
-        }]);
-        setSuggestedFuture([]);
-      }
+    const isPlacementEdit = change.edit.type === 'MoveElement' || change.edit.type === 'ResizeElement' || change.edit.type === 'SetVisibility';
+    const wasSuggested = isPlacementEdit && suggestedState[activeLayoutName].includes(change.target);
+    const layout = activeLayoutName;
+    const hooks = wasSuggested
+      ? { onUndo: () => restoreSuggested(layout, change.target), onRedo: () => settleSuggested(layout, change.target) }
+      : undefined;
+    const ok = controller.edit(change, undefined, hooks);
+    if (ok && controller.scene !== beforeScene && wasSuggested) {
+      settleSuggested(layout, change.target);
     }
     return ok;
   };
   const keepSuggested = (id: string) => {
     const beforeScene = controller.scene;
     if (wholeGame && activeLayoutName === 'portrait' && !scene.layouts.portrait && portraitSuggestion && bgElement) {
-      const ok = controller.edit({ target: bgElement.id, edit: { type: 'SetPortraitLayout', layout: portraitSuggestion.layout } });
+      const afterIds = portraitSuggestion.suggestedIds.filter(item => item !== id);
+      const ok = controller.edit(
+        { target: bgElement.id, edit: { type: 'SetPortraitLayout', layout: portraitSuggestion.layout } },
+        undefined,
+        {
+          onUndo: () => setSuggestedState(prev => ({ ...prev, portrait: [] })),
+          onRedo: () => setSuggestedState(prev => ({ ...prev, portrait: afterIds })),
+        },
+      );
       if (ok && controller.scene !== beforeScene) {
-        pushSuggested('portrait', id, 'controller', portraitSuggestion.suggestedIds);
+        setSuggestedState(prev => ({ ...prev, portrait: afterIds }));
       }
       return;
     }
-    pushSuggested(activeLayoutName, id, 'keep');
+    const layout = activeLayoutName;
+    controller.recordEditorStep(
+      () => settleSuggested(layout, id),
+      () => restoreSuggested(layout, id),
+    );
   };
-  const canUndo = controller.canUndo || (wholeGame && suggestedPast.at(-1)?.kind === 'keep');
-  const canRedo = controller.canRedo || (wholeGame && suggestedFuture.at(-1)?.kind === 'keep');
+  const canUndo = controller.canUndo;
+  const canRedo = controller.canRedo;
   const stepUndoRedo = (redo: boolean) => {
-    if (redo) {
-      const top = suggestedFuture.at(-1);
-      if (top?.kind === 'keep') {
-        setSuggestedFuture(f => f.slice(0, -1));
-        setSuggestedPast(p => [...p, { state: { portrait: [...suggestedState.portrait], landscape: [...suggestedState.landscape] }, kind: 'keep' }]);
-        setSuggestedState(top.state);
-        return;
-      }
-      if (!controller.canRedo) return;
-      const beforeScene = controller.scene;
-      controller.step('redo');
-      if (controller.scene !== beforeScene && top) {
-        setSuggestedFuture(f => f.slice(0, -1));
-        setSuggestedPast(p => [...p, { state: { portrait: [...suggestedState.portrait], landscape: [...suggestedState.landscape] }, kind: 'controller' }]);
-        setSuggestedState(top.state);
-      }
-      return;
-    }
-    const top = suggestedPast.at(-1);
-    if (top?.kind === 'keep') {
-      setSuggestedPast(p => p.slice(0, -1));
-      setSuggestedFuture(f => [...f, { state: { portrait: [...suggestedState.portrait], landscape: [...suggestedState.landscape] }, kind: 'keep' }]);
-      setSuggestedState(top.state);
-      return;
-    }
-    if (!controller.canUndo) return;
-    const beforeScene = controller.scene;
-    controller.step('undo');
-    if (controller.scene !== beforeScene && top) {
-      setSuggestedPast(p => p.slice(0, -1));
-      setSuggestedFuture(f => [...f, { state: { portrait: [...suggestedState.portrait], landscape: [...suggestedState.landscape] }, kind: 'controller' }]);
-      setSuggestedState(top.state);
-    }
+    controller.step(redo ? 'redo' : 'undo');
   };
   const bgArtworkLocked = bgElement?.lock === 'artwork' || bgElement?.lock === 'all';
   const sameNight = (a: typeof scene.night, b: typeof scene.night) =>

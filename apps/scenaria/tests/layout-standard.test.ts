@@ -3,6 +3,7 @@ import test from 'node:test';
 import { BuiltScene, PortraitLayout } from '../../../libs/scenaria/contracts/index.ts';
 import { applyEdit, drawScene, LAYOUT_STANDARD, LockError, reelGridSpan, suggestPortraitLayout } from '../../../libs/scenaria/scene/index.ts';
 import { scene as legacyScene } from '../../../libs/scenaria/testing/index.ts';
+import { buildGolemDemoScene } from './golem-layouts-preview.ts';
 
 void test('LAYOUT_STANDARD exposes the approved single set of draft numbers', () => {
   assert.equal(LAYOUT_STANDARD.painting, 3000);
@@ -172,14 +173,70 @@ void test('suggestPortraitLayout handles nested transforms, non-center pivots, a
   assert.ok(Math.min(...gy) >= Math.min(...fy) - 1 && Math.max(...gy) <= Math.max(...fy) + 1, 'legacy reels must stay registered inside sibling frame vertically');
 });
 
-void test('stress reserve bounds hold for portrait stacked placements', () => {
+void test('suggestPortraitLayout preserves registration when sibling frame or reels is hidden in landscape', () => {
+  for (const hiddenId of ['frame', 'reels'] as const) {
+    const base = structuredClone(legacyScene());
+    base.layouts.landscape.placements[hiddenId]!.visible = false;
+    const { layout } = suggestPortraitLayout(base);
+    assert.equal(layout.placements[hiddenId]!.visible, false, `${hiddenId} stays hidden in portrait suggestion`);
+
+    // Reveal in portrait and verify frame & reels remain registered in world space.
+    layout.placements[hiddenId]!.visible = true;
+    const revealed = BuiltScene.parse({ ...base, layouts: { ...base.layouts, portrait: layout } });
+    const drawn = drawScene(revealed, 0, { layout: 'portrait' });
+    const reelsWorld = drawn.nodes.get('reels')!.world;
+    const gOpen = revealed.grid.opening;
+    const gx = [0, gOpen.width].flatMap(dx => [0, gOpen.height].map(dy =>
+      reelsWorld.a * (gOpen.x + dx) + reelsWorld.c * (gOpen.y + dy) + reelsWorld.tx));
+    const gy = [0, gOpen.width].flatMap(dx => [0, gOpen.height].map(dy =>
+      reelsWorld.b * (gOpen.x + dx) + reelsWorld.d * (gOpen.y + dy) + reelsWorld.ty));
+    const frame = drawn.sprites.find(sp => sp.elementId === 'frame')!;
+    const fx = [0, frame.size.width].flatMap(x => [0, frame.size.height].map(y => frame.transform.a * x + frame.transform.c * y + frame.transform.tx));
+    const fy = [0, frame.size.width].flatMap(x => [0, frame.size.height].map(y => frame.transform.b * x + frame.transform.d * y + frame.transform.ty));
+    assert.ok(Math.min(...gx) >= Math.min(...fx) - 1 && Math.max(...gx) <= Math.max(...fx) + 1, `${hiddenId} hidden: reels must align with frame horizontally`);
+    assert.ok(Math.min(...gy) >= Math.min(...fy) - 1 && Math.max(...gy) <= Math.max(...fy) + 1, `${hiddenId} hidden: reels must align with frame vertically`);
+  }
+});
+
+void test('stress reserve bounds hold for actual drawn portrait and landscape demo scene', () => {
+  const scene = buildGolemDemoScene({ projectId: 'p-stress', sceneId: 's-stress', includePortrait: true });
+  const boxOf = (drawn: ReturnType<typeof drawScene>, elId: string) => {
+    const sp = drawn.sprites.find(item => item.elementId === elId)!;
+    const xs = [0, sp.size.width].flatMap(x => [0, sp.size.height].map(y => sp.transform.a * x + sp.transform.c * y + sp.transform.tx));
+    const ys = [0, sp.size.width].flatMap(x => [0, sp.size.height].map(y => sp.transform.b * x + sp.transform.d * y + sp.transform.ty));
+    return { minX: Math.min(...xs), maxX: Math.max(...xs), minY: Math.min(...ys), maxY: Math.max(...ys) };
+  };
+
+  // Portrait: drum/frame/golem stacked within stress reserves (380..1890), whole frame, >=85% width.
   const portView = LAYOUT_STANDARD.portrait.view;
   const { top, bottom } = LAYOUT_STANDARD.portrait.stressReserves;
-  // Simple demo portrait placements: drum (312 * 0.85 at y=646), board (800 * 1.11 at y=1090), golem (612 * 0.55 at y=1885).
-  const drumTop = 646 - 312 * 0.85;
-  const golemBottom = 1885;
-  assert.ok(drumTop >= top, `drum top ${drumTop} clears stress top ${top}`);
-  assert.ok(golemBottom <= portView.height - bottom, `golem bottom ${golemBottom} clears stress bottom ${portView.height - bottom}`);
+  const portDrawn = drawScene(scene, 0, { layout: 'portrait' });
+  const portDrum = boxOf(portDrawn, 'drum-art');
+  const portFrame = boxOf(portDrawn, 'frame');
+  const portGolem = boxOf(portDrawn, 'golem-art');
+  assert.ok(portDrum.minY >= top, `drum top ${portDrum.minY} clears stress top ${top}`);
+  assert.ok(portDrum.maxY <= portFrame.minY, `drum bottom ${portDrum.maxY} clears frame top ${portFrame.minY}`);
+  assert.ok(portFrame.minX >= 0 && portFrame.maxX <= portView.width, `portrait frame x ${portFrame.minX}..${portFrame.maxX} stays in canvas`);
+  assert.ok(portFrame.maxY <= portGolem.minY, `frame bottom ${portFrame.maxY} clears golem top ${portGolem.minY}`);
+  assert.ok(portGolem.maxY <= portView.height - bottom, `golem bottom ${portGolem.maxY} clears stress bottom ${portView.height - bottom}`);
+  const portSpan = reelGridSpan(scene, 'portrait', portDrawn.nodes);
+  assert.ok(portSpan && !portSpan.belowTarget, `portrait grid span ${portSpan?.percent}% meets 85% target`);
+
+  // Landscape: golem left of frame, drum & frame clear 700 stress reserve (<= 1700), whole pieces, >=60% height.
+  const landView = LAYOUT_STANDARD.landscape.view;
+  const stressLimitX = landView.width - LAYOUT_STANDARD.landscape.stressReserves.right;
+  const landDrawn = drawScene(scene, 0, { layout: 'landscape' });
+  const landDrum = boxOf(landDrawn, 'drum-art');
+  const landFrame = boxOf(landDrawn, 'frame');
+  const landGolem = boxOf(landDrawn, 'golem-art');
+  assert.ok(landGolem.minX >= 0 && landGolem.maxY <= landView.height, `landscape golem stays in canvas`);
+  assert.ok(landGolem.maxX <= landFrame.minX, `golem right ${landGolem.maxX} clears frame left ${landFrame.minX}`);
+  assert.ok(landDrum.minY >= 0 && landDrum.maxY <= landFrame.minY, `drum y ${landDrum.minY}..${landDrum.maxY} clears frame top ${landFrame.minY}`);
+  assert.ok(landDrum.maxX <= stressLimitX, `drum right ${landDrum.maxX} clears stress reserve ${stressLimitX}`);
+  assert.ok(landFrame.maxX <= stressLimitX, `frame right ${landFrame.maxX} clears stress reserve ${stressLimitX}`);
+  assert.ok(landFrame.minY >= 0 && landFrame.maxY <= landView.height, `frame y ${landFrame.minY}..${landFrame.maxY} stays in canvas`);
+  const landSpan = reelGridSpan(scene, 'landscape', landDrawn.nodes);
+  assert.ok(landSpan && !landSpan.belowTarget, `landscape grid span ${landSpan?.percent}% meets 60% target`);
 });
 
 void test('suggestPortraitLayout omits ground so SetPortraitLayout succeeds on scenes with landscape ground, and preserves tiny scales', () => {

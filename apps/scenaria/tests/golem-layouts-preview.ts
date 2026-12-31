@@ -4,7 +4,8 @@
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { hash } from '@node-rs/argon2';
 import sharp from 'sharp';
 import { preview } from 'vite';
@@ -19,15 +20,6 @@ import { LAYOUT_STANDARD } from '../../../libs/scenaria/scene/index.ts';
 const args = process.argv.slice(2);
 const portArg = args.find(arg => !arg.startsWith('--')) ?? '0';
 const trialArg = args.find(arg => arg.startsWith('--trial-dir='))?.slice('--trial-dir='.length);
-
-const dir = mkdtempSync(join(tmpdir(), 'golem-layouts-preview-'));
-const db = openDatabase(join(dir, 'demo.sqlite'));
-db.migrate(projectMigrations);
-const origin = 'http://127.0.0.1:4173';
-const digest = await hash('test');
-const ownerId = db.write(tx => insertAccount(tx, 'test', digest));
-db.migrate(appMigrations);
-const store = artworkStore(db, join(dir, 'art'));
 
 async function svgPng(width: number, height: number, body: string): Promise<Buffer> {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${body}</svg>`;
@@ -95,11 +87,11 @@ const drumSvg = `
     <polygon points="-42,-310 42,-310 0,-248" fill="#d8893b"/>
   </g>`;
 
-// Frame has a transparent inner aperture (1040x660) so runtime 5x3 reels show through.
+// Frame has a transparent inner aperture (1040x660) with slim 30px side / 40px vertical decorative borders.
 const frameSvg = `
-  <g transform="translate(600 400)">
-    <path fill-rule="evenodd" fill="#4a4751" d="M-574-400H574A26 26 0 0 1 600-374V374A26 26 0 0 1 574 400H-574A26 26 0 0 1-600 374V-374A26 26 0 0 1-574-400ZM-520-330V330H520V-330Z"/>
-    <path fill-rule="evenodd" fill="#696672" d="M-566-386H566A20 20 0 0 1 586-366V366A20 20 0 0 1 566 386H-566A20 20 0 0 1-586 366V-366A20 20 0 0 1-566-386ZM-520-330V330H520V-330Z"/>
+  <g transform="translate(550 370)">
+    <path fill-rule="evenodd" fill="#4a4751" d="M-526-370H526A24 24 0 0 1 550-346V346A24 24 0 0 1 526 370H-526A24 24 0 0 1-550 346V-346A24 24 0 0 1-526-370ZM-520-330V330H520V-330Z"/>
+    <path fill-rule="evenodd" fill="#696672" d="M-520-358H520A18 18 0 0 1 538-340V340A18 18 0 0 1 520 358H-520A18 18 0 0 1-538 340V-340A18 18 0 0 1-520-358ZM-520-330V330H520V-330Z"/>
   </g>`;
 
 const panelSvg = `<rect x="0" y="0" width="1040" height="660" rx="10" fill="#18161d"/>`;
@@ -113,73 +105,40 @@ const place = (x: number, y: number, scale = 1): Placement => ({
   opacity: 1,
 });
 
-async function seedGolemProject(name: string, options: { includePortrait: boolean; trialDir?: string | undefined }) {
-  const { projectId, sceneId } = db.write(tx => createProject(tx, ownerId, {
-    requestId: 'golem-' + randomBytes(6).toString('hex'), name,
-  }).project);
-
-  const isTrial = !!options.trialDir;
-  let bgBytes = await svgPng(LAYOUT_STANDARD.painting, LAYOUT_STANDARD.painting, canyonSvg);
-  let bgW: number = LAYOUT_STANDARD.painting;
-  let bgH: number = LAYOUT_STANDARD.painting;
-  let golemBytes = await svgPng(464, 612, golemSvg);
-  let golemW = 464;
-  let golemH = 612;
-  let frameBytes = await svgPng(1200, 800, frameSvg);
-  let frameW = 1200;
-  let frameH = 800;
-
-  if (options.trialDir) {
-    const loadTrial = async (file: string) => {
-      const buf = readFileSync(join(options.trialDir!, file));
-      const { data, info } = await sharp(buf).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
-      const png = await sharp(data, { raw: info }).png().toBuffer();
-      return { png, width: info.width, height: info.height };
-    };
-    const master = await loadTrial('master.png');
-    bgBytes = master.png;
-    bgW = master.width;
-    bgH = master.height;
-    const host = await loadTrial('host.png');
-    golemBytes = host.png;
-    golemW = host.width;
-    golemH = host.height;
-    const board = await loadTrial('board.png');
-    frameBytes = board.png;
-    frameW = board.width;
-    frameH = board.height;
-  }
+export function buildGolemDemoScene(options: {
+  projectId: string;
+  sceneId: string;
+  includePortrait: boolean;
+  isTrial?: boolean;
+  bgW?: number;
+  bgH?: number;
+  golemW?: number;
+  golemH?: number;
+  frameW?: number;
+  frameH?: number;
+}): BuiltScene {
+  const {
+    projectId,
+    sceneId,
+    includePortrait,
+    isTrial = false,
+    bgW = LAYOUT_STANDARD.painting,
+    bgH = LAYOUT_STANDARD.painting,
+    golemW = 464,
+    golemH = 612,
+    frameW = 1100,
+    frameH = 740,
+  } = options;
 
   const bgVar = makeVariant('bg-1', 'bg', bgW, bgH, { x: bgW / 2, y: bgH / 2 });
   const golemVar = makeVariant('golem-1', 'golem', golemW, golemH, { x: golemW / 2, y: golemH });
   const frameVar = makeVariant('frame-1', 'frame', frameW, frameH, { x: frameW / 2, y: frameH / 2 });
-
   const variants: VariantRef[] = [bgVar, golemVar, frameVar];
-  const bytesByVariant: Record<string, Buffer> = {
-    'bg-1': bgBytes,
-    'golem-1': golemBytes,
-    'frame-1': frameBytes,
-  };
-
   if (!isTrial) {
-    const drumVar = makeVariant('drum-1', 'drum', 928, 312, { x: 464, y: 312 });
-    const backingVar = makeVariant('backing-1', 'backing', 1040, 660, { x: 520, y: 330 });
-    variants.push(drumVar, backingVar);
-    bytesByVariant['drum-1'] = await svgPng(928, 312, drumSvg);
-    bytesByVariant['backing-1'] = await svgPng(1040, 660, panelSvg);
-  }
-
-  for (const variant of variants) {
-    await store.publish(projectId, {
-      variant,
-      prompt: 'Stone golem layout demo',
-      provider: 'fixture',
-      model: 'test',
-      workflow: { id: 'test', version: '1' },
-      settings: {},
-      references: [],
-      derivatives: [],
-    }, [{ id: variant.id, bytes: bytesByVariant[variant.id]! }]);
+    variants.push(
+      makeVariant('drum-1', 'drum', 928, 312, { x: 464, y: 312 }),
+      makeVariant('backing-1', 'backing', 1040, 660, { x: 520, y: 330 }),
+    );
   }
 
   const landView = LAYOUT_STANDARD.landscape.view;
@@ -191,8 +150,8 @@ async function seedGolemProject(name: string, options: { includePortrait: boolea
   const aperture = isTrial
     ? { width: 1027, height: 630, offsetX: -513.5 + 138, offsetY: -108.5 }
     : { width: 1040, height: 660, offsetX: 0, offsetY: 0 };
-  const landBoardX = isTrial ? 1160 : 1090;
-  const landBoardY = isTrial ? 675 : 830;
+  const landBoardX = isTrial ? 1160 : 1015;
+  const landBoardY = isTrial ? 675 : 855;
   const boardScaleLand = isTrial ? 1 : 1.23;
   const boardScalePort = isTrial ? 1 : 1.11;
   const openingX = Math.round(landBoardX + (isTrial ? 138 - frameW / 2 : -aperture.width / 2));
@@ -227,10 +186,10 @@ async function seedGolemProject(name: string, options: { includePortrait: boolea
     ...(!isTrial && {
       backing: place(0, 0, 1),
       'backing-art': place(0, 0, 1),
-      drum: place(landBoardX, 338, 0.95),
+      drum: place(landBoardX, 399, 0.95),
       'drum-art': place(0, 0, 1),
     }),
-    golem: isTrial ? place(250, 1280, 0.42) : place(175, 1280, 0.72),
+    golem: isTrial ? place(250, 1280, 0.42) : place(170, 1280, 0.68),
     'golem-art': place(0, 0, 1),
   };
 
@@ -242,14 +201,14 @@ async function seedGolemProject(name: string, options: { includePortrait: boolea
     ...(!isTrial && {
       backing: place(0, 0, 1),
       'backing-art': place(0, 0, 1),
-      drum: place(portView.width / 2, 646, 0.85),
+      drum: place(portView.width / 2, 679, 0.85),
       'drum-art': place(0, 0, 1),
     }),
     golem: isTrial ? place(portView.width / 2, 1940, 0.32) : place(portView.width / 2, 1885, 0.55),
     'golem-art': place(0, 0, 1),
   };
 
-  const scene = BuiltScene.parse({
+  return BuiltScene.parse({
     projectId,
     sceneId,
     state: 'built',
@@ -262,7 +221,7 @@ async function seedGolemProject(name: string, options: { includePortrait: boolea
         safeArea: { x: 0, y: 0, ...landView },
         placements: landPlacements,
       },
-      ...(options.includePortrait && {
+      ...(includePortrait && {
         portrait: {
           size: { ...portView },
           safeArea: { x: 0, y: 0, ...portView },
@@ -282,6 +241,86 @@ async function seedGolemProject(name: string, options: { includePortrait: boolea
     },
     variants,
   });
+}
+
+async function seedGolemProject(
+  db: ReturnType<typeof openDatabase>,
+  store: ReturnType<typeof artworkStore>,
+  ownerId: string,
+  name: string,
+  options: { includePortrait: boolean; trialDir?: string | undefined },
+) {
+  const { projectId, sceneId } = db.write(tx => createProject(tx, ownerId, {
+    requestId: 'golem-' + randomBytes(6).toString('hex'), name,
+  }).project);
+
+  const isTrial = !!options.trialDir;
+  let bgBytes = await svgPng(LAYOUT_STANDARD.painting, LAYOUT_STANDARD.painting, canyonSvg);
+  let bgW: number = LAYOUT_STANDARD.painting;
+  let bgH: number = LAYOUT_STANDARD.painting;
+  let golemBytes = await svgPng(464, 612, golemSvg);
+  let golemW = 464;
+  let golemH = 612;
+  let frameBytes = await svgPng(1100, 740, frameSvg);
+  let frameW = 1100;
+  let frameH = 740;
+
+  if (options.trialDir) {
+    const loadTrial = async (file: string) => {
+      const buf = readFileSync(join(options.trialDir!, file));
+      const { data, info } = await sharp(buf).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+      const png = await sharp(data, { raw: info }).png().toBuffer();
+      return { png, width: info.width, height: info.height };
+    };
+    const master = await loadTrial('master.png');
+    bgBytes = master.png;
+    bgW = master.width;
+    bgH = master.height;
+    const host = await loadTrial('host.png');
+    golemBytes = host.png;
+    golemW = host.width;
+    golemH = host.height;
+    const board = await loadTrial('board.png');
+    frameBytes = board.png;
+    frameW = board.width;
+    frameH = board.height;
+  }
+
+  const scene = buildGolemDemoScene({
+    projectId,
+    sceneId,
+    includePortrait: options.includePortrait,
+    isTrial,
+    bgW,
+    bgH,
+    golemW,
+    golemH,
+    frameW,
+    frameH,
+  });
+
+  const bytesByVariant: Record<string, Buffer> = {
+    'bg-1': bgBytes,
+    'golem-1': golemBytes,
+    'frame-1': frameBytes,
+    ...(!isTrial && {
+      'drum-1': await svgPng(928, 312, drumSvg),
+      'backing-1': await svgPng(1040, 660, panelSvg),
+    }),
+  };
+
+  for (const variant of scene.variants) {
+    await store.publish(projectId, {
+      variant,
+      prompt: 'Stone golem layout demo',
+      provider: 'fixture',
+      model: 'test',
+      workflow: { id: 'test', version: '1' },
+      settings: {},
+      references: [],
+      derivatives: [],
+    }, [{ id: variant.id, bytes: bytesByVariant[variant.id]! }]);
+  }
 
   db.write(tx => {
     const approval: ApprovedBreakdown = {
@@ -314,61 +353,73 @@ async function seedGolemProject(name: string, options: { includePortrait: boolea
   });
 }
 
-await seedGolemProject('Stone Golem · Two layouts', { includePortrait: true });
-await seedGolemProject('Stone Golem · Single layout', { includePortrait: false });
-if (trialArg && existsSync(join(trialArg, 'master.png'))) {
-  await seedGolemProject('Stone Golem · Trial art (1254px)', { includePortrait: true, trialDir: trialArg });
-}
+const isMain = !!process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  const dir = mkdtempSync(join(tmpdir(), 'golem-layouts-preview-'));
+  const db = openDatabase(join(dir, 'demo.sqlite'));
+  db.migrate(projectMigrations);
+  const origin = 'http://127.0.0.1:4173';
+  const digest = await hash('test');
+  const ownerId = db.write(tx => insertAccount(tx, 'test', digest));
+  db.migrate(appMigrations);
+  const store = artworkStore(db, join(dir, 'art'));
 
-const app = await createApi({
-  db, origin, key: randomBytes(32), artworkRoot: join(dir, 'art'),
-  wholeGame: true,
-  buildEnabled: true,
-  localComparison: true,
-  checkModels: () => Promise.resolve({ status: 'offline', missingFiles: [] }),
-});
-await app.listen(0, '127.0.0.1');
+  await seedGolemProject(db, store, ownerId, 'Stone Golem · Two layouts (stand-in)', { includePortrait: true });
+  await seedGolemProject(db, store, ownerId, 'Stone Golem · Single layout (stand-in)', { includePortrait: false });
+  if (trialArg && existsSync(join(trialArg, 'master.png'))) {
+    await seedGolemProject(db, store, ownerId, 'Stone Golem · Trial art (1254px)', { includePortrait: true, trialDir: trialArg });
+  }
 
-const prefix = 'gl' + randomBytes(6).toString('hex');
-const server = await preview({
-  configFile: false, build: { outDir: 'dist/harness' },
-  preview: {
-    host: '127.0.0.1', port: Number(portArg), strictPort: true, cors: false,
-    proxy: {
-      '^/(projects|session|concepts)(/|$)': {
-        target: await app.getUrl(),
-        configure(proxy) {
-          proxy.on('proxyReq', (out, req) => {
-            out.setHeader('origin', origin);
-            const cookies = (req.headers.cookie ?? '').split('; ').filter(cookie => cookie.startsWith(prefix));
-            out.setHeader('cookie', cookies.map(cookie => cookie.replace(prefix, '__Host-scenaria')).join('; '));
-          });
-          proxy.on('proxyRes', incoming => {
-            const cookies = incoming.headers['set-cookie'];
-            if (cookies) incoming.headers['set-cookie'] = cookies.map(cookie => cookie.replace('__Host-scenaria', prefix));
-          });
+  const app = await createApi({
+    db, origin, key: randomBytes(32), artworkRoot: join(dir, 'art'),
+    wholeGame: true,
+    buildEnabled: true,
+    localComparison: true,
+    checkModels: () => Promise.resolve({ status: 'offline', missingFiles: [] }),
+  });
+  await app.listen(0, '127.0.0.1');
+
+  const prefix = 'gl' + randomBytes(6).toString('hex');
+  const server = await preview({
+    configFile: false, build: { outDir: process.env.SCENARIA_PREVIEW_OUT_DIR ?? 'dist/harness' },
+    preview: {
+      host: '127.0.0.1', port: Number(portArg), strictPort: true, cors: false,
+      proxy: {
+        '^/(projects|session|concepts)(/|$)': {
+          target: await app.getUrl(),
+          configure(proxy) {
+            proxy.on('proxyReq', (out, req) => {
+              out.setHeader('origin', origin);
+              const cookies = (req.headers.cookie ?? '').split('; ').filter(cookie => cookie.startsWith(prefix));
+              out.setHeader('cookie', cookies.map(cookie => cookie.replace(prefix, '__Host-scenaria')).join('; '));
+            });
+            proxy.on('proxyRes', incoming => {
+              const cookies = incoming.headers['set-cookie'];
+              if (cookies) incoming.headers['set-cookie'] = cookies.map(cookie => cookie.replace('__Host-scenaria', prefix));
+            });
+          },
         },
       },
     },
-  },
-});
-const url = server.resolvedUrls!.local[0]!;
-const stopFile = join(dir, 'stop');
-console.log({ url, stopFile, pid: process.pid, account: 'test', password: 'test' });
-let closing = false;
-async function close() {
-  if (closing) return;
-  closing = true;
-  clearInterval(timer);
-  await app.close();
-  await server.close();
-  db.close();
-  rmSync(dir, { recursive: true, force: true });
-}
-const timer = setInterval(() => { if (existsSync(stopFile)) void close(); }, 500);
-process.once('SIGINT', () => { void close(); });
-process.once('SIGTERM', () => { void close(); });
-if (process.send) {
-  process.once('disconnect', () => { void close(); });
-  process.send(url);
+  });
+  const url = server.resolvedUrls!.local[0]!;
+  const stopFile = join(dir, 'stop');
+  console.log({ url, stopFile, pid: process.pid, account: 'test', password: 'test' });
+  let closing = false;
+  async function close() {
+    if (closing) return;
+    closing = true;
+    clearInterval(timer);
+    await app.close();
+    await server.close();
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+  const timer = setInterval(() => { if (existsSync(stopFile)) void close(); }, 500);
+  process.once('SIGINT', () => { void close(); });
+  process.once('SIGTERM', () => { void close(); });
+  if (process.send) {
+    process.once('disconnect', () => { void close(); });
+    process.send(url);
+  }
 }

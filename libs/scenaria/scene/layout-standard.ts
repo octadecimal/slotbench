@@ -155,8 +155,14 @@ export function suggestPortraitLayout(scene: BuiltScene): {
   const { view, topReserve, bottomReserve, targetWidthRatio } = LAYOUT_STANDARD.portrait;
   const landscape = scene.layouts.landscape;
   const placements: Record<string, Placement> = structuredClone(landscape.placements);
+  const visiblePlacements: Record<string, Placement> = structuredClone(landscape.placements);
+  for (const pose of Object.values(visiblePlacements)) pose.visible = true;
+  const visibleScene = {
+    ...scene,
+    layouts: { ...scene.layouts, landscape: { ...landscape, placements: visiblePlacements } },
+  };
   const byId = new Map(scene.hierarchy.elements.map(e => [e.id, e]));
-  const { nodes, sprites } = drawScene(scene, 0, { layout: 'landscape' });
+  const { nodes, sprites } = drawScene(visibleScene, 0, { layout: 'landscape' });
 
   const reelsEl = scene.hierarchy.elements.find(e => e.kind === 'reels');
   const reelsRootId = reelsEl

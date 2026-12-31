@@ -49,6 +49,10 @@ function prepare(base: BuiltScene, item: Pending, confirm: Confirm) {
 }
 
 type Stack = 'undo' | 'redo';
+export type HistoryHooks = { onUndo?: () => void; onRedo?: () => void };
+type HistoryEntry =
+  | { kind: 'command'; change: Change; hooks?: HistoryHooks | undefined }
+  | { kind: 'editor'; undo: () => void; redo: () => void };
 type Save = { request: Write; prediction?: BuiltScene };
 
 // The server proved independence for the first write only. Compare the
@@ -86,7 +90,7 @@ export class SceneController {
   private session: Session;
   private confirm: Confirm;
   private queue: Pending[] = [];
-  private stacks: Record<Stack, Change[]> = { undo: [], redo: [] };
+  private stacks: Record<Stack, HistoryEntry[]> = { undo: [], redo: [] };
   private active: Save | undefined;
   private candidate: {
     send: (signal: AbortSignal) => Promise<{ scene: BuiltScene; inverse: Change }>;
@@ -104,6 +108,7 @@ export class SceneController {
   private mounted = false;
   offline = false;
   localActions = 0;
+  resetVersion = 0;
   error = '';
   snapshotName = '';
   snapshotError = '';
@@ -185,7 +190,7 @@ export class SceneController {
     this.retry();
   }
 
-  edit(change: Change, direction?: Stack): true | undefined {
+  edit(change: Change, direction?: Stack, hooks?: HistoryHooks): true | undefined {
     if (!this.editable) return;
     try {
       const item: Pending = {
@@ -199,13 +204,20 @@ export class SceneController {
       const result = prepare(this.scene, item, this.confirm);
       if (!result) return;
       item.inverse = result.inverse;
-      if (direction) this.stacks[direction].pop();
-      else this.stacks.redo = [];
-      this.stacks[direction === 'undo' ? 'redo' : 'undo'].push(result.inverse);
+      const popped = direction ? this.stacks[direction].pop() : undefined;
+      if (!direction) this.stacks.redo = [];
+      const entryHooks = direction ? (popped?.kind === 'command' ? popped.hooks : undefined) : hooks;
+      this.stacks[direction === 'undo' ? 'redo' : 'undo'].push({
+        kind: 'command',
+        change: result.inverse,
+        ...(entryHooks && { hooks: entryHooks }),
+      });
       this.scene = result.scene;
       this.queue.push(item);
       this.localActions++;
       this.error = '';
+      if (direction === 'undo') entryHooks?.onUndo?.();
+      else if (direction === 'redo') entryHooks?.onRedo?.();
       this.emit();
       void this.drain();
       return true;
@@ -216,10 +228,29 @@ export class SceneController {
     }
   }
 
+  recordEditorStep(redo: () => void, undo: () => void) {
+    if (!this.editable) return;
+    redo();
+    this.stacks.redo = [];
+    this.stacks.undo.push({ kind: 'editor', undo, redo });
+    this.localActions++;
+    this.emit();
+  }
+
   step(direction: Stack) {
     if (direction === 'undo' ? !this.canUndo : !this.canRedo) return;
-    const change = this.stacks[direction].at(-1);
-    if (change) this.edit(change, direction);
+    const entry = this.stacks[direction].at(-1);
+    if (!entry) return;
+    if (entry.kind === 'editor') {
+      this.stacks[direction].pop();
+      if (direction === 'undo') entry.undo();
+      else entry.redo();
+      this.stacks[direction === 'undo' ? 'redo' : 'undo'].push(entry);
+      this.localActions++;
+      this.emit();
+      return;
+    }
+    this.edit(entry.change, direction);
   }
 
   draftName(name: string) {
@@ -312,7 +343,7 @@ export class SceneController {
       if (!this.owner || !this.mounted || this.candidateEpoch !== epoch) return;
       this.acknowledged.add(scene.revisionId);
       this.base = this.scene = scene;
-      this.stacks.undo.push(inverse);
+      this.stacks.undo.push({ kind: 'command', change: inverse });
       this.stacks.redo = [];
       this.localActions++;
       this.error = '';
@@ -385,7 +416,8 @@ export class SceneController {
     if (dropped && !this.confirm('Discard ' + dropped + ' pending edit(s)? This cannot be undone.')) return;
     this.base = this.conflict;
     this.conflict = undefined;
-    this.stacks = { undo, redo: [] };
+    this.stacks = { undo: undo.map(change => ({ kind: 'command', change })), redo: [] };
+    this.resetVersion++;
     this.scene = next;
     this.queue = pending;
     this.localActions++;
@@ -445,12 +477,16 @@ export class SceneController {
     if (save.request.path === '/commands') {
       const previousInverse = this.queue.shift()?.inverse;
       if (inverse && previousInverse) for (const stack of Object.values(this.stacks)) {
-        const index = stack.indexOf(previousInverse);
-        if (index !== -1) stack[index] = inverse;
+        const index = stack.findIndex(entry => entry.kind === 'command' && entry.change === previousInverse);
+        if (index !== -1) {
+          const current = stack[index]!;
+          if (current.kind === 'command') stack[index] = { ...current, change: inverse };
+        }
       }
     }
     if (save.request.path === '/restore') {
       this.stacks = { undo: [], redo: [] };
+      this.resetVersion++;
       this.localActions++;
     }
     if (saved) {
@@ -510,6 +546,7 @@ export class SceneController {
             this.base = this.scene = current;
             if (this.reconciling && current.revisionId !== previous.revisionId) {
               this.stacks = { undo: [], redo: [] };
+              this.resetVersion++;
             }
           }
           if (!this.refresh) this.reconciling = false;

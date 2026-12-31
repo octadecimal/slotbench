@@ -534,6 +534,7 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
               edit({ target: moveTarget, edit: { type: 'MoveElement', ...(wholeGame && { layout: layoutName }), position } });
             }} />}
           {lamp && flame && selected === lamp.id && (() => {
+            const lightEditable = editable && !(wholeGame && layoutName === 'portrait' && !hasSavedPortrait);
             const lampScale = (Math.hypot(flame.a, flame.b) + Math.hypot(flame.c, flame.d)) / 2 || 1;
             const minSceneHeight = layout.size.height * 0.03;
             const liveHeight = heightDraft ?? lamp.height;
@@ -558,11 +559,11 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
                 <path d={`M${flame.tx} ${flame.ty + 14}V${ringY - 8}`} />
               </svg>}
               <button type="button" data-ring={lamp.id} aria-label="Spot on the ground"
-                className={'scene-lamp-ring' + (isDark ? ' dark' : '')} disabled={!editable}
+                className={'scene-lamp-ring' + (isDark ? ' dark' : '')} disabled={!lightEditable}
                 style={{ left: flame.tx / layout.size.width * 100 + '%', top: ringY / layout.size.height * 100 + '%' }}
                 onPointerDown={event => {
                   event.stopPropagation();
-                  if (!editable || event.button !== 0 || ringDrag) return;
+                  if (!lightEditable || event.button !== 0 || ringDrag) return;
                   event.preventDefault();
                   const cur = latest.current;
                   const curLamp = cur.lamp;
@@ -582,7 +583,7 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
                 onPointerMove={event => {
                   if (!ringDrag || ringDrag.id !== event.pointerId) return;
                   event.stopPropagation();
-                  if (!editable || ringDrag.layoutName !== layoutName || !samePlacement({ base: ringDrag.base, target: ringDrag.lampId, lampId: ringDrag.lampId }, scene, layoutName)
+                  if (!lightEditable || ringDrag.layoutName !== layoutName || !samePlacement({ base: ringDrag.base, target: ringDrag.lampId, lampId: ringDrag.lampId }, scene, layoutName)
                     || !(event.buttons & 1)) return cancelRing(event);
                   if (!ringDrag.moved && Math.abs(event.clientY - ringDrag.startY) < 4) return;
                   if (!ringDrag.moved) setRingTipped(true);
@@ -602,7 +603,7 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
                   const nextFloorY = Math.max(ringDrag.flameY + ringDrag.minSceneHeight,
                     Math.min(layout.size.height, ringDrag.startFloorY + dy));
                   const nextHeight = (nextFloorY - ringDrag.flameY) / ringDrag.lampScale;
-                  const valid = editable
+                  const valid = lightEditable
                     && ringDrag.layoutName === layoutName
                     && samePlacement({ base: ringDrag.base, target: ringDrag.lampId, lampId: ringDrag.lampId }, scene, layoutName)
                     && ringDrag.moved;
@@ -618,7 +619,7 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
                     showLighting.preview();
                     return;
                   }
-                  if (!editable) return;
+                  if (!lightEditable) return;
                   const dy = event.key === 'ArrowUp' ? -1 : event.key === 'ArrowDown' ? 1 : 0;
                   if (!dy) return;
                   event.preventDefault();
@@ -642,26 +643,29 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
                 if (top !== ground.top) edit({ target: background.id,
                   edit: { type: 'SetSceneGround', layout: layoutName, ground: { ...ground, top } } });
               }} />}
-          {wholeGame && guides && !error && !before && !inspection && <div className="scene-guides" aria-hidden="true">
-            {LAYOUT_STANDARD[layoutName].reserves.map((r, i) => (
-              <div key={i} className={'reserve' + ('kind' in r && r.kind ? ' ' + r.kind : '')} style={{
-                left: r.x / layout.size.width * 100 + '%',
-                top: r.y / layout.size.height * 100 + '%',
-                width: r.width / layout.size.width * 100 + '%',
-                height: r.height / layout.size.height * 100 + '%',
-              }}><span>{r.label}</span></div>
-            ))}
-            <div className="safe" style={{
-              left: (layout.size.width - LAYOUT_STANDARD.safe) / 2 / layout.size.width * 100 + '%',
-              top: (layout.size.height - LAYOUT_STANDARD.safe) / 2 / layout.size.height * 100 + '%',
-              width: LAYOUT_STANDARD.safe / layout.size.width * 100 + '%',
-              height: LAYOUT_STANDARD.safe / layout.size.height * 100 + '%',
-            }}><span>Safe square</span></div>
-            {gridSpan && <div className={'reels-span' + (gridSpan.belowTarget ? ' below' : '')}>
-              <span>{gridSpan.label}</span>
-              {gridSpan.hint && <small>{gridSpan.hint}</small>}
-            </div>}
-          </div>}
+          {wholeGame && guides && !error && !before && !inspection && (() => {
+            const stdView = LAYOUT_STANDARD[layoutName].view;
+            return <div className="scene-guides" aria-hidden="true">
+              {LAYOUT_STANDARD[layoutName].reserves.map((r, i) => (
+                <div key={i} className={'reserve' + ('kind' in r && r.kind ? ' ' + r.kind : '')} style={{
+                  left: r.x / stdView.width * 100 + '%',
+                  top: r.y / stdView.height * 100 + '%',
+                  width: r.width / stdView.width * 100 + '%',
+                  height: r.height / stdView.height * 100 + '%',
+                }}><span>{r.label}</span></div>
+              ))}
+              <div className="safe" style={{
+                left: (stdView.width - LAYOUT_STANDARD.safe) / 2 / stdView.width * 100 + '%',
+                top: (stdView.height - LAYOUT_STANDARD.safe) / 2 / stdView.height * 100 + '%',
+                width: LAYOUT_STANDARD.safe / stdView.width * 100 + '%',
+                height: LAYOUT_STANDARD.safe / stdView.height * 100 + '%',
+              }}><span>Safe square</span></div>
+              {gridSpan && <div className={'reels-span' + (gridSpan.belowTarget ? ' below' : '')}>
+                <span>{gridSpan.label}</span>
+                {gridSpan.hint && <small>{gridSpan.hint}</small>}
+              </div>}
+            </div>;
+          })()}
           {suggestedBoxes.map(({ id: suggestedId, box: sBox }) => (
             <div key={suggestedId} className={'scene-suggested' + (suggestedId === selected ? ' selected' : '')} style={sBox} aria-hidden="true">
               <span>Suggested</span>
@@ -689,6 +693,12 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
         </div>
         {error && <FieldError id={id + '-error'}>{error}</FieldError>}
       </div>
+      {wholeGame && guides && !error && !before && !inspection && gridSpan && (
+        <div className={'scene-guides-readout' + (gridSpan.belowTarget ? ' below' : '')} aria-hidden="true">
+          <span>{gridSpan.label}</span>
+          {gridSpan.hint && <small>{gridSpan.hint}</small>}
+        </div>
+      )}
     </div>
   </>;
 }
