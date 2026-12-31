@@ -8,7 +8,6 @@
     "roots": [
       "special-win",
       "hud",
-      "win-pose",
       "game-logo",
       "piece-gardener",
       "win-outlines",
@@ -334,23 +333,6 @@
         "assetId": "game-logo",
         "variantId": "game-logo-1",
         "children": ["art-game-logo"]
-      },
-      { "id": "art-win-pose", "name": "artwork", "kind": "artwork" },
-      {
-        "id": "shadow-win-pose",
-        "name": "shadow",
-        "kind": "shadow",
-        "tint": "#ffffff",
-        "assetId": "shadow-win-pose",
-        "variantId": "shadow-win-pose-1"
-      },
-      {
-        "id": "win-pose",
-        "name": "win-pose",
-        "kind": "prop",
-        "assetId": "win-pose",
-        "variantId": "win-pose-1",
-        "children": ["art-win-pose", "shadow-win-pose"]
       },
       { "id": "special-win-art", "name": "artwork", "kind": "artwork" },
       {
@@ -809,7 +791,7 @@
           "opacity": 1
         },
         "shadow-piece-gardener": {
-          "position": { "x": -8, "y": 183.10000000000002 },
+          "position": { "x": 2, "y": 183.10000000000002 },
           "scaleX": 1,
           "scaleY": 1,
           "rotation": 0,
@@ -817,7 +799,7 @@
           "opacity": 1
         },
         "piece-gardener": {
-          "position": { "x": 865, "y": 231 },
+          "position": { "x": 855, "y": 231 },
           "scaleX": 1,
           "scaleY": 1,
           "rotation": 0,
@@ -838,30 +820,6 @@
           "scaleY": 1,
           "rotation": 0,
           "visible": true,
-          "opacity": 1
-        },
-        "art-win-pose": {
-          "position": { "x": 0, "y": 0 },
-          "scaleX": 1,
-          "scaleY": 1,
-          "rotation": 0,
-          "visible": true,
-          "opacity": 1
-        },
-        "shadow-win-pose": {
-          "position": { "x": 2, "y": 183.10000000000002 },
-          "scaleX": 1,
-          "scaleY": 1,
-          "rotation": 0,
-          "visible": true,
-          "opacity": 1
-        },
-        "win-pose": {
-          "position": { "x": 855, "y": 231 },
-          "scaleX": 1,
-          "scaleY": 1,
-          "rotation": 0,
-          "visible": false,
           "opacity": 1
         },
         "special-win-art": {
@@ -1327,7 +1285,7 @@
           "opacity": 1
         },
         "shadow-piece-gardener": {
-          "position": { "x": -7.999999999999996, "y": 183.09999999999985 },
+          "position": { "x": 2.000000000000005, "y": 183.09999999999985 },
           "scaleX": 1,
           "scaleY": 1,
           "rotation": 0,
@@ -1335,7 +1293,7 @@
           "opacity": 1
         },
         "piece-gardener": {
-          "position": { "x": 24.799999999999997, "y": 484.6 },
+          "position": { "x": 18.799999999999997, "y": 484.6 },
           "scaleX": 0.6,
           "scaleY": 0.6,
           "rotation": 0,
@@ -1356,30 +1314,6 @@
           "scaleY": 1,
           "rotation": 0,
           "visible": true,
-          "opacity": 1
-        },
-        "art-win-pose": {
-          "position": { "x": 0, "y": 0 },
-          "scaleX": 1,
-          "scaleY": 1,
-          "rotation": 0,
-          "visible": true,
-          "opacity": 1
-        },
-        "shadow-win-pose": {
-          "position": { "x": 2.000000000000005, "y": 183.09999999999985 },
-          "scaleX": 1,
-          "scaleY": 1,
-          "rotation": 0,
-          "visible": true,
-          "opacity": 1
-        },
-        "win-pose": {
-          "position": { "x": 18.799999999999997, "y": 484.6 },
-          "scaleX": 0.6,
-          "scaleY": 0.6,
-          "rotation": 0,
-          "visible": false,
           "opacity": 1
         },
         "special-win-art": {
@@ -1786,9 +1720,9 @@
       "assetId": "piece-gardener",
       "sourceId": "piece-gardener-1",
       "crop": {
-        "source": { "width": 128, "height": 195 },
-        "region": { "width": 128, "height": 195, "x": 0, "y": 0 },
-        "output": { "width": 128, "height": 195 }
+        "source": { "width": 147, "height": 195 },
+        "region": { "width": 147, "height": 195, "x": 0, "y": 0 },
+        "output": { "width": 147, "height": 195 }
       },
       "pivot": { "x": 0, "y": 0 }
     },
@@ -1811,28 +1745,6 @@
         "source": { "width": 230, "height": 66 },
         "region": { "width": 230, "height": 66, "x": 0, "y": 0 },
         "output": { "width": 230, "height": 66 }
-      },
-      "pivot": { "x": 0, "y": 0 }
-    },
-    {
-      "id": "win-pose-1",
-      "assetId": "win-pose",
-      "sourceId": "win-pose-1",
-      "crop": {
-        "source": { "width": 147, "height": 195 },
-        "region": { "width": 147, "height": 195, "x": 0, "y": 0 },
-        "output": { "width": 147, "height": 195 }
-      },
-      "pivot": { "x": 0, "y": 0 }
-    },
-    {
-      "id": "shadow-win-pose-1",
-      "assetId": "shadow-win-pose",
-      "sourceId": "shadow-win-pose-1",
-      "crop": {
-        "source": { "width": 140, "height": 28 },
-        "region": { "width": 140, "height": 28, "x": 0, "y": 0 },
-        "output": { "width": 140, "height": 28 }
       },
       "pivot": { "x": 0, "y": 0 }
     },
@@ -2085,5 +1997,19 @@
         "game-background": "game-background-second-upright"
       }
     }
-  ]
+  ],
+  "animation": {
+    "motion": "2af7fe7c2750c9257e018aeacb66e07c91336d315d16ed1ec657e9e025fb6e3e",
+    "pictures": ["piece-gardener-cheer-1"],
+    "fitted": [
+      {
+        "target": { "kind": "element", "id": "piece-gardener" },
+        "variant": "piece-gardener-1"
+      },
+      {
+        "target": { "kind": "element", "id": "game-logo" },
+        "variant": "game-logo-1"
+      }
+    ]
+  }
 }

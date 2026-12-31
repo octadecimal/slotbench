@@ -2150,18 +2150,25 @@ describe("celebration check across all games", async () => {
       const startMs = clock.system.now();
       const soundsBeforeEnd: string[] = [];
       const soundsAtEnd: string[] = [];
+      const clipsBeforeEnd: string[] = [];
+      const clipsAtEnd: string[] = [];
       let boxesDuringEndCelebration = false;
       let lastSound = audio.started().length;
+      let lastClip = stage.playedClips.length;
 
       for (let i = 0; i < 1500; i++) {
         await settleMicrotasks(24);
         const cur = read("round.cursor") as number;
         const fresh = audio.started().slice(lastSound);
         lastSound = audio.started().length;
+        const freshClips = stage.playedClips.slice(lastClip).map((c) => c.clip);
+        lastClip = stage.playedClips.length;
         if (cur < roundCompletedIdx) {
           soundsBeforeEnd.push(...fresh);
+          clipsBeforeEnd.push(...freshClips);
         } else {
           soundsAtEnd.push(...fresh);
+          clipsAtEnd.push(...freshClips);
           if (read("lifecycle") === "presenting") {
             const outlines =
               stage.snapshot().scenes["pocket-table"]?.elements["win-outlines"];
@@ -2185,6 +2192,8 @@ describe("celebration check across all games", async () => {
         durationMs,
         soundsBeforeEnd,
         soundsAtEnd,
+        clipsBeforeEnd,
+        clipsAtEnd,
         boxesDuringEndCelebration,
       };
       engine.stop();
@@ -2197,6 +2206,7 @@ describe("celebration check across all games", async () => {
     expect(bigRes.lifecycle).toBe("idle");
     expect(bigRes.shownWin).toBe("800");
     expect(bigRes.soundsBeforeEnd).toEqual([]);
+    expect(bigRes.clipsBeforeEnd).toEqual([]);
     expect(bigRes.soundsAtEnd.filter((s) => s === "line-win")).toHaveLength(1);
     expect(
       bigRes.soundsAtEnd.filter((s) => s === "count-up-tick"),
@@ -2204,6 +2214,12 @@ describe("celebration check across all games", async () => {
     expect(bigRes.soundsAtEnd.filter((s) => s === "special-win")).toHaveLength(
       1,
     );
+    expect(bigRes.clipsAtEnd.filter((c) => c === "win-big")).toHaveLength(1);
+    expect(bigRes.clipsAtEnd.filter((c) => c === "logo-win")).toHaveLength(1);
+    expect(bigRes.clipsAtEnd.filter((c) => c === "particles-big")).toHaveLength(
+      1,
+    );
+    expect(bigRes.clipsAtEnd.filter((c) => c === "way-back")).toHaveLength(1);
     expect(bigRes.boxesDuringEndCelebration).toBe(false);
     expect(bigRes.durationMs).toBeLessThan(10_000);
 
@@ -2234,9 +2250,42 @@ describe("celebration check across all games", async () => {
     expect(capRes.lifecycle).toBe("idle");
     expect(capRes.shownWin).toBe("250");
     expect(capRes.soundsBeforeEnd).toEqual([]);
+    expect(capRes.clipsBeforeEnd).toEqual([]);
     expect(capRes.soundsAtEnd.filter((s) => s === "line-win")).toHaveLength(1);
     expect(
       capRes.soundsAtEnd.filter((s) => s === "count-up-tick"),
     ).toHaveLength(1);
+    expect(capRes.clipsAtEnd.filter((c) => c === "win-small")).toHaveLength(1);
+    expect(capRes.clipsAtEnd.filter((c) => c === "logo-win")).toHaveLength(1);
+    expect(
+      capRes.clipsAtEnd.filter((c) => c === "particles-small"),
+    ).toHaveLength(1);
+    expect(capRes.clipsAtEnd.filter((c) => c === "way-back")).toHaveLength(1);
+
+    // checkCelebration catches figure jump, logo, or particles firing before the total exceeds the bet.
+    const twoWinsOnly = {
+      ...folder,
+      rounds: new Map([["two-wins", folder.rounds.get("two-wins")!]]),
+      math: { rounds: [folder.rounds.get("two-wins")!] },
+    };
+    for (const [orchName, expectedClip] of [
+      ["figureOnWin", "win-medium"],
+      ["logoOnWin", "logo-win"],
+      ["particlesOnWin", "particles-medium"],
+    ] as const) {
+      const brokenProblems = await checkCelebration(
+        withGame(twoWinsOnly, (g) => {
+          const fe = g["frontend"] as {
+            orchestrations: Record<string, { do: { then?: unknown[] }[] }>;
+          };
+          const orch = fe.orchestrations[orchName]!;
+          orch.do = (orch.do[0]?.then ?? []) as { then?: unknown[] }[];
+        }),
+      );
+      expect(
+        brokenProblems.some((p) => p.includes(expectedClip)),
+        `expected checkCelebration to flag ${expectedClip} when ${orchName} is ungated`,
+      ).toBe(true);
+    }
   });
 });

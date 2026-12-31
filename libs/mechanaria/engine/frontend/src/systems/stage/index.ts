@@ -102,6 +102,18 @@ export interface PageStage extends StageRun {
   readonly meter: FrameMeter;
   /** Visible text currently shown by stage text and digit layers. */
   readonly texts: () => readonly string[];
+  /** Dev-only live motion state (rig pictures, top Y, active particle sprites, and clip times) for a scene. */
+  readonly motionState?: (sceneId: string) =>
+    | {
+        readonly pictures: Readonly<Record<string, string>>;
+        readonly rigTopY: Readonly<Record<string, number>>;
+        readonly particles: number;
+        readonly clips: readonly {
+          readonly clip: string;
+          readonly elapsed: number;
+        }[];
+      }
+    | undefined;
   /**
    * Draws nothing more, and lets go of the images and the canvas. The browser does not
    * draw on that canvas again, so the next stage needs a new one.
@@ -180,6 +192,8 @@ async function openStage(
   used.add(canvas);
   const renderer = await createRenderer(canvas);
   let stopped = false;
+  let disposeBuilt = () => {};
+  taken.push(() => disposeBuilt());
   taken.push(() => {
     stopped = true;
     renderer.destroy();
@@ -277,6 +291,7 @@ async function openStage(
     canvas.clientHeight !== lastHeight ||
     devicePixelRatio !== lastDpr;
   let applyFit = () => {};
+  let lastRenderTime: number | undefined;
   const draw = (time?: number) => {
     waiting = false;
     cancelDraw?.();
@@ -291,6 +306,7 @@ async function openStage(
     dirtyWhileHidden = false;
     drawing = true;
     const renderTime = drawTime ?? clock.now();
+    lastRenderTime = renderTime;
     try {
       if (sizeChanged()) {
         try {
@@ -490,7 +506,7 @@ async function openStage(
     if (!stageReady) return;
     prepareGpu();
     lastWidth = -1;
-    draw();
+    draw(lastRenderTime);
   };
   canvas.addEventListener("webglcontextrestored", onContextRestored);
   taken.push(() =>
@@ -710,6 +726,7 @@ async function openStage(
       if (!entry) return;
       if (progress !== undefined && progress > 0) {
         entry.built.stepLook(progress);
+        stageMotion?.stepLook(id, progress);
         return;
       }
       const apply =
@@ -717,7 +734,7 @@ async function openStage(
           ? () => entry.built.startLook(look)
           : () => entry.built.setLook(look);
       if (stageMotion) {
-        stageMotion.changeLook(id, look, apply);
+        stageMotion.changeLook(id, look, apply, progress === 0);
       } else {
         apply();
       }
@@ -736,10 +753,19 @@ async function openStage(
   });
 
   // Ends its motions, clips and idle loops, so that the clock can rest.
+  if (media && typeof media.addEventListener === "function") {
+    const onMediaChange = () => {
+      stage.syncReducedMotion?.();
+    };
+    media.addEventListener("change", onMediaChange);
+    taken.push(() => media.removeEventListener("change", onMediaChange));
+  }
   taken.push(() => {
     stage.dispose?.();
-    for (const entry of built.values()) entry.built.dispose();
   });
+  disposeBuilt = () => {
+    for (const entry of built.values()) entry.built.dispose();
+  };
   stageReady = true;
   if (!renderer.context.isLost) {
     draw();
@@ -779,6 +805,13 @@ async function openStage(
         ?.built.elements.get(reference.element)
         ?.corners(root);
     },
+    ...(import.meta.env.DEV
+      ? {
+          motionState(sceneId: string) {
+            return stopped ? undefined : stageMotion?.inspect?.(sceneId);
+          },
+        }
+      : {}),
     frontAt(references, { clientX, clientY }) {
       const { left, top } = canvas.getBoundingClientRect();
       const there = new Map(

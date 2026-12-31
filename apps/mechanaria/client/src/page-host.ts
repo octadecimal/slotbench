@@ -641,6 +641,9 @@ export async function openPageGame(
       stage: stage.running,
       texts: () => stage.texts(),
       corners: (ref: Parameters<typeof stage.corners>[0]) => stage.corners(ref),
+      ...(import.meta.env.DEV
+        ? { motionState: (sceneId: string) => stage.motionState?.(sceneId) }
+        : {}),
       stop() {
         if (stopped) return;
         stopped = true;

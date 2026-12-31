@@ -92,6 +92,8 @@ export interface StageRun extends RunningSystem<Stage> {
    * it back to live reading once no round is running.
    */
   readonly holdReducedMotion: (hold: boolean) => void;
+  /** Re-syncs running idle clips to the current effective reducedMotion value. */
+  readonly syncReducedMotion?: () => void;
   /** Notifies modules waiting for walking to resume after a snap. */
   readonly resumeWalk?: () => void;
   /** Stops all motions, clips and idle loops without restarting idles. */
@@ -471,6 +473,10 @@ export function runStage(parts: StageParts): StageRun {
     },
     holdReducedMotion(hold) {
       heldReducedMotion = hold ? (parts.reducedMotion?.() ?? false) : undefined;
+      clips?.syncIdles?.();
+    },
+    syncReducedMotion() {
+      clips?.syncIdles?.();
     },
     resumeWalk() {
       for (const listener of [...walkListeners]) listener();

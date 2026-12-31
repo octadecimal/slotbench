@@ -39,6 +39,8 @@ import {
   winFrames,
   stanceShadowAndGlow,
   sharedShapePictures,
+  particleShapePixels,
+  edgeParticlesInLayouts,
 } from "./player-probe.js";
 
 function canvas(width: number, height: number) {
@@ -2381,6 +2383,8 @@ const motionProbe = {
   foldedTwoColorHandBuiltAtlas,
   stanceShadowAndGlow,
   sharedShapePictures,
+  particleShapePixels,
+  edgeParticlesInLayouts,
   partPicturesPackedAndSeparate,
   partPicturesMissingUpfront,
   partPicturesFrogBlinkAndRelease,

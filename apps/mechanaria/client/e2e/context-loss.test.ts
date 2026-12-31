@@ -442,6 +442,12 @@ async function inspectQuietFrameAgainstSettled(
     readonly y1: number;
   },
   hudTop: number,
+  figureBox?: {
+    readonly x0: number;
+    readonly y0: number;
+    readonly x1: number;
+    readonly y1: number;
+  },
 ) {
   const [pf, ps] = await Promise.all([
     sharp(frame).ensureAlpha().raw().toBuffer({ resolveWithObject: true }),
@@ -478,6 +484,13 @@ async function inspectQuietFrameAgainstSettled(
         Math.abs(fg - sg),
         Math.abs(fb - sb),
       );
+      const inFigure =
+        figureBox !== undefined &&
+        x >= figureBox.x0 - 2 &&
+        x <= figureBox.x1 + 2 &&
+        y >= figureBox.y0 - 2 &&
+        y <= figureBox.y1 + 2;
+      if (inFigure) continue;
       const inOutlines =
         x >= winOutlines.x0 &&
         x <= winOutlines.x1 &&
@@ -1199,6 +1212,152 @@ test.describe("graphics context loss recovery", () => {
     }
   });
 
+  test("Sample Six figure moments (wind-up, change, in the air, particles, way-back) recover cleanly on context loss", async ({
+    page,
+  }) => {
+    const watcher = watchContextLossErrors(page);
+    try {
+      await startGameServer(s6Folder, "r265,r265");
+      const url = await clientUrl(s6Folder, "s6");
+      await openHeldGame(page, url, compactLand);
+
+      const readMotion = () =>
+        page.evaluate(() => window.__ctxGame?.motionState?.("pocket-table"));
+      const stepUntil = async (
+        label: string,
+        predicate: (
+          s: NonNullable<Awaited<ReturnType<typeof readMotion>>>,
+        ) => boolean,
+        maxSteps = 80,
+        stepMs = 16,
+      ) => {
+        for (let i = 0; i < maxSteps; i++) {
+          const s = await readMotion();
+          if (s && predicate(s)) return s;
+          await page.clock.runFor(stepMs);
+        }
+        const last = await readMotion();
+        throw new Error(
+          `Did not reach moment "${label}" (last state: ${JSON.stringify(last)})`,
+        );
+      };
+
+      // 1. Wind-up (win-big started, still resting picture, figure squashing down).
+      await verifyContextLossAt(page, {
+        name: "figure wind-up",
+        reach: async (p) => {
+          await startRound(p);
+          await p.clock.runFor(850);
+          const s = await stepUntil(
+            "figure wind-up",
+            (m) => {
+              const clip = m.clips.find((c) => c.clip === "win-big");
+              return (
+                Boolean(clip) &&
+                clip!.elapsed >= 32 &&
+                clip!.elapsed < 160 &&
+                m.pictures["piece-gardener"] === "piece-gardener-1" &&
+                (m.rigTopY["piece-gardener"] ?? 0) > 2
+              );
+            },
+            60,
+            16,
+          );
+          expect(s.pictures["piece-gardener"]).toBe("piece-gardener-1");
+          expect(s.rigTopY["piece-gardener"]).toBeGreaterThan(2);
+        },
+      });
+      // 2. Picture change at push-off (win-big switched to cheer picture).
+      await verifyContextLossAt(page, {
+        name: "figure picture change",
+        reach: async () => {
+          const s = await stepUntil(
+            "figure picture change",
+            (m) => {
+              const clip = m.clips.find((c) => c.clip === "win-big");
+              return (
+                Boolean(clip) &&
+                clip!.elapsed >= 165 &&
+                clip!.elapsed <= 280 &&
+                m.pictures["piece-gardener"] === "piece-gardener-cheer-1"
+              );
+            },
+            30,
+            16,
+          );
+          expect(s.pictures["piece-gardener"]).toBe("piece-gardener-cheer-1");
+        },
+      });
+      // 3. In the air near peak (win-big cheering and lifted high upward).
+      await verifyContextLossAt(page, {
+        name: "figure in the air",
+        reach: async () => {
+          const s = await stepUntil(
+            "figure in the air",
+            (m) => {
+              const clip = m.clips.find((c) => c.clip === "win-big");
+              return (
+                Boolean(clip) &&
+                m.pictures["piece-gardener"] === "piece-gardener-cheer-1" &&
+                (m.rigTopY["piece-gardener"] ?? 0) < -25
+              );
+            },
+            30,
+            16,
+          );
+          expect(s.rigTopY["piece-gardener"]).toBeLessThan(-25);
+        },
+      });
+      // 4. Particles in the air (front + back bursts active, live particle sprites drawn).
+      await verifyContextLossAt(page, {
+        name: "particles in the air",
+        reach: async (p) => {
+          await p.clock.runFor(700);
+          const s = await stepUntil(
+            "particles in the air",
+            (m) =>
+              m.clips.some((c) => c.clip === "particles-big") &&
+              m.particles >= 10,
+            40,
+            32,
+          );
+          expect(s.particles).toBeGreaterThanOrEqual(10);
+        },
+      });
+      // 5. Way-back after win length (2700 ms) finishes.
+      await verifyContextLossAt(page, {
+        name: "figure way-back",
+        reach: async (p) => {
+          await p.clock.runFor(1200);
+          const s = await stepUntil(
+            "figure way-back",
+            (m) => {
+              const wb = m.clips.find((c) => c.clip === "way-back");
+              return (
+                Boolean(wb) &&
+                wb!.elapsed >= 16 &&
+                wb!.elapsed < 340 &&
+                !m.clips.some((c) => c.clip === "win-big")
+              );
+            },
+            100,
+            32,
+          );
+          expect(s.clips.some((c) => c.clip === "way-back")).toBe(true);
+          expect(s.clips.some((c) => c.clip === "win-big")).toBe(false);
+        },
+      });
+      await finishHeldRound(page);
+
+      // Second spin starts and settles cleanly after restoring every moment.
+      await startRound(page);
+      await finishHeldRound(page);
+      expect(watcher.problems).toEqual([]);
+    } finally {
+      watcher.stop();
+    }
+  });
+
   test("two consecutive losses and a turn between loss and restore keep the round and next spin intact", async ({
     page,
   }) => {
@@ -1265,6 +1424,7 @@ test.describe("graphics context loss recovery", () => {
 
       const winOutlines = await elementBox(page, "win-outlines");
       const reelCells = await elementBox(page, "reel-cells");
+      const figureBox = await elementBox(page, "piece-gardener");
       const balanceBox = await elementBox(page, "balance-readout");
       const spinBox = await elementBox(page, "spin-button");
       const hudTop = Math.min(balanceBox.y0, spinBox.y0) - 4;
@@ -1274,16 +1434,11 @@ test.describe("graphics context loss recovery", () => {
             scene: "pocket-table",
             element: "special-win",
           }),
-          winPose: window.__ctxGame?.corners({
-            scene: "pocket-table",
-            element: "win-pose",
-          }),
         }));
         expect(
           state.specialSign,
           `${label}: no special-win sign`,
         ).toBeUndefined();
-        expect(state.winPose, `${label}: no cheering win pose`).toBeUndefined();
       };
 
       // 1. Losing round: context loss right after reels stop shows no celebration.
@@ -1291,7 +1446,7 @@ test.describe("graphics context loss recovery", () => {
         name: "losing spin after reels rest",
         reach: async (p) => {
           await startRound(p);
-          await p.clock.runFor(1150);
+          await p.clock.runFor(1168);
           await assertNoSignOrPose("loss before context loss");
         },
       });
@@ -1308,6 +1463,7 @@ test.describe("graphics context loss recovery", () => {
           winOutlines,
           reelCells,
           hudTop,
+          figureBox,
         );
         expect(
           check,
@@ -1352,8 +1508,13 @@ test.describe("graphics context loss recovery", () => {
           x1: compactLand.width,
           y1: compactLand.height,
         }),
-        "1x bet plain box must stay completely still (no arrival, pulse, or running light)",
-      ).toBe(0);
+        "1x bet plain box must stay completely still (aside from breathing figure)",
+      ).toBeLessThanOrEqual(
+        // Only the 1% breathing figure (`piece-gardener`) may change above the HUD.
+        Math.ceil(
+          (figureBox.x1 - figureBox.x0 + 4) * (figureBox.y1 - figureBox.y0 + 4),
+        ),
+      );
 
       for (const [phase, png] of [
         ["1x bet before", evenReport.before],
@@ -1365,6 +1526,7 @@ test.describe("graphics context loss recovery", () => {
           winOutlines,
           reelCells,
           hudTop,
+          figureBox,
         );
         expect(
           check.outsideDiff,

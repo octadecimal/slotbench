@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import { BlurFilter, Container, Matrix, Texture } from "pixi.js";
 import { describe, expect, it, vi } from "vitest";
@@ -880,6 +881,81 @@ describe("fitRigTransform", () => {
         tx: 200,
         ty: 0,
       });
+    }
+  });
+});
+
+describe("sheen shader precision", () => {
+  it("declares highp on shared uniforms, position, and both shader halves", () => {
+    const source = readFileSync(
+      new URL("./pixi/outline.ts", import.meta.url),
+      "utf8",
+    );
+    expect(source).toContain("uniform highp vec4 uInputSize;");
+    expect(source).toContain("uniform highp vec4 uOutputFrame;");
+    expect(source).toMatch(/\bhighp\s+vec2\s+position\s*=/);
+    expect(source).toContain('preferredVertexPrecision: "highp"');
+    expect(source).toContain('preferredFragmentPrecision: "highp"');
+  });
+});
+
+describe("particle edge and sway", () => {
+  it("supports edge spawning and horizontal swaying without changing clips that omit them", () => {
+    const baseClip: LiveEffect = {
+      kind: "effect",
+      id: "fx-edge",
+      name: "fx-edge",
+      place: { kind: "screen" },
+      length: 1000,
+      recipe: {
+        kind: "particles",
+        emission: { kind: "burst", count: 8, duration: 0 },
+        life: [1000, 1000],
+        speed: [0, 0],
+        angle: [0, 0],
+        drag: 0,
+        gravity: 0,
+        spin: [0, 0],
+        size: [[0, 10]],
+        opacity: [[0, 1]],
+        color: [[0, 0xffffff]],
+        sprite: { kind: "shape", shape: "circle" },
+      },
+    };
+    const withEdge = readMotion({
+      schemaVersion: 1,
+      rigs: [],
+      clips: [
+        {
+          ...baseClip,
+          recipe: { ...baseClip.recipe, edge: "top", sway: [20, 400] },
+        },
+      ],
+    });
+    expect(problems(withEdge)).toEqual([]);
+    const moment = momentAt(withEdge, withEdge.clips[0]!, 100, { seed: 7 });
+    expect(moment?.kind).toBe("effect");
+    if (moment?.kind === "effect" && moment.recipe.kind === "particles") {
+      expect(moment.recipe.edge).toBe("top");
+      expect(moment.recipe.particles).toHaveLength(8);
+      for (const p of moment.recipe.particles) {
+        expect(p.edge).toBeGreaterThanOrEqual(-0.5);
+        expect(p.edge).toBeLessThanOrEqual(0.5);
+        expect(Math.abs(p.x)).toBeLessThanOrEqual(20 + 1e-6);
+        expect(p.y).toBe(0);
+      }
+      expect(moment.recipe.particles.some((p) => p.x !== 0)).toBe(true);
+    }
+    const plain = momentAt(
+      readMotion({ schemaVersion: 1, rigs: [], clips: [baseClip] }),
+      baseClip,
+      100,
+      { seed: 7 },
+    );
+    expect(plain?.kind).toBe("effect");
+    if (plain?.kind === "effect" && plain.recipe.kind === "particles") {
+      expect("edge" in plain.recipe).toBe(false);
+      expect(plain.recipe.particles[0]?.edge).toBeUndefined();
     }
   });
 });

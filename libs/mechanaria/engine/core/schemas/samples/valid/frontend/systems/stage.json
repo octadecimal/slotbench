@@ -141,6 +141,16 @@
           "about": "Only stop playings of this clip name.",
           "optional": true
         },
+        "quiet": {
+          "type": "boolean",
+          "about": "Do not report an error if no matching clip is playing.",
+          "optional": true
+        },
+        "fadeMs": {
+          "type": "number",
+          "about": "Fade active effects out softly over this duration in ms.",
+          "optional": true
+        },
         "position": {
           "type": "data",
           "about": "Reel position `{ column, row }` or `[column, row]` when the clip's place is chosen by the game.",

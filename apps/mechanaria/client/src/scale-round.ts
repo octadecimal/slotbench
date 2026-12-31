@@ -66,7 +66,11 @@ export function scaleRound(
       const raw =
         oldTotal > 0n ? quantize((amount * targetTotal) / oldTotal) : 0n;
       const maxHere = targetTotal - allocated - BigInt(remaining) * unit;
-      const share = raw < unit ? unit : raw > maxHere ? maxHere : raw;
+      const fallbackUpper = targetTotal - allocated - BigInt(remaining);
+      const upper =
+        maxHere > 0n ? maxHere : fallbackUpper > 0n ? fallbackUpper : 0n;
+      const floor = unit <= upper ? unit : fallbackUpper >= 1n ? 1n : 0n;
+      const share = raw < floor ? floor : raw > upper ? upper : raw;
       allocated += share;
       return share;
     });

@@ -621,6 +621,16 @@ export const stage: SystemContract<Stage> = {
             optional: true,
             about: "Only stop playings of this clip name.",
           },
+          quiet: {
+            type: "boolean",
+            optional: true,
+            about: "Do not report an error if no matching clip is playing.",
+          },
+          fadeMs: {
+            type: "number",
+            optional: true,
+            about: "Fade active effects out softly over this duration in ms.",
+          },
           position: reelPosition,
         },
         finishes: "clipStopped",

@@ -99,6 +99,7 @@ const winsSchema = z.strictObject({
     .string()
     .regex(/^#[0-9a-fA-F]{6}$/, "Color must be #rrggbb.")
     .optional(),
+  particle: pngPathSchema.optional(),
 });
 
 const mathSchema = z.enum(["sample-six", "falling-six"], {
@@ -110,6 +111,7 @@ export const picturesSchema = z.strictObject({
   version: z.literal(1),
   title: z.string().regex(/\S/, "Title must contain a non-space character."),
   math: mathSchema.optional(),
+  figure: Id.optional(),
   wins: winsSchema.optional(),
   symbols: z.strictObject({
     "low-1": symbolSchema,
@@ -299,6 +301,24 @@ function picturesRules(doc: PicturesList): Problem[] {
   for (const [index, piece] of doc.landscape.pieces.entries()) {
     if (!landscapePieces.has(piece.id)) {
       landscapePieces.set(piece.id, { stands: piece.stands, index });
+    }
+  }
+  const portraitPieceIds = new Set(doc.portrait.pieces.map((p) => p.id));
+  if (doc.figure !== undefined) {
+    if (!landscapePieces.has(doc.figure) || !portraitPieceIds.has(doc.figure)) {
+      fail(
+        "figure",
+        `figure "${doc.figure}" must name a piece present in both layouts.`,
+      );
+    }
+    if (
+      doc.landscape.winPose &&
+      doc.landscape.winPose.insteadOf !== doc.figure
+    ) {
+      fail(
+        "figure",
+        `figure "${doc.figure}" must match winPose.insteadOf "${doc.landscape.winPose.insteadOf}".`,
+      );
     }
   }
   const seenPortrait = new Set<string>();
