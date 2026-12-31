@@ -87,6 +87,69 @@ test("batches 28 coins of different frames in one draw", async ({ page }) => {
   );
 });
 
+test("soft particle light adds over dark and bright pictures, with a tight soft edge", async ({
+  page,
+}) => {
+  const { pixels } = await page.evaluate(() =>
+    window.motionProbe.particleShapePixels("light"),
+  );
+  expect(pixels.centerDark).toEqual([80, 64, 48, 255]);
+  expect(pixels.centerBright).toEqual([240, 224, 208, 255]);
+  expect(pixels.shoulder[0]).toBeGreaterThan(200);
+  expect(pixels.shoulder[0]).toBeLessThan(235);
+  expect(pixels.rim[0]).toBeGreaterThan(176);
+  expect(pixels.rim[0]).toBeLessThan(183);
+  expect(pixels.outside).toEqual([176, 176, 176, 255]);
+});
+
+test("soft particle light returns after losing the player WebGL context", async ({
+  page,
+}) => {
+  const { pixels, restored } = await page.evaluate(() =>
+    window.motionProbe.particleShapePixels("light", true),
+  );
+  expect(pixels.centerDark).toEqual([80, 64, 48, 255]);
+  expect(restored).toEqual(pixels);
+});
+
+test("circle, star and coin keep their existing rendered pixels", async ({
+  page,
+}) => {
+  const samples = await page.evaluate(() =>
+    Promise.all(
+      ["circle", "star", "coin"].map((shape) =>
+        window.motionProbe.particleShapePixels(shape),
+      ),
+    ),
+  );
+  const flat = samples.slice(0, 2);
+  expect(flat.map(({ pixels }) => pixels)).toEqual([
+    {
+      centerDark: [72, 56, 40, 255],
+      centerBright: [152, 136, 120, 255],
+      shoulder: [152, 136, 120, 255],
+      rim: [152, 136, 120, 255],
+      outside: [176, 176, 176, 255],
+    },
+    {
+      centerDark: [72, 56, 40, 255],
+      centerBright: [152, 136, 120, 255],
+      shoulder: [152, 136, 120, 255],
+      rim: [176, 176, 176, 255],
+      outside: [176, 176, 176, 255],
+    },
+  ]);
+  // Browsers on different systems shade the coin's gradient a step or two apart.
+  const coin = samples[2]?.pixels;
+  const farthest = (seen: readonly number[] | undefined, wanted: number[]) =>
+    Math.max(...wanted.map((value, i) => Math.abs(value - (seen?.[i] ?? 999))));
+  expect(farthest(coin?.centerDark, [68, 53, 38, 255])).toBeLessThan(4);
+  expect(farthest(coin?.centerBright, [148, 133, 118, 255])).toBeLessThan(4);
+  expect(farthest(coin?.shoulder, [141, 128, 115, 255])).toBeLessThan(4);
+  expect(farthest(coin?.rim, [135, 123, 112, 255])).toBeLessThan(4);
+  expect(coin?.outside).toEqual([176, 176, 176, 255]);
+});
+
 test("keeps a symbol in two cells and in isolation independent", async ({
   page,
 }) => {
@@ -285,13 +348,13 @@ test("leaves own-picture shadow and glow untouched at stance rest and moves them
   expect(r.atEndGlow).toEqual(r.initGlow);
 });
 
-test("shares the three shape textures across simultaneous and sequential players without breaking after destroy", async ({
+test("shares shape textures across simultaneous and sequential players without breaking after destroy", async ({
   page,
 }) => {
   const result = await page.evaluate(() =>
     window.motionProbe.sharedShapePictures(),
   );
-  for (const shape of ["circle", "star", "coin"] as const) {
+  for (const shape of ["circle", "star", "coin", "light"] as const) {
     expect(result[shape], shape).toEqual({
       sharedSimultaneous: true,
       intactAfterFirstDestroy: true,

@@ -2,6 +2,7 @@ import {
   Application,
   CanvasSource,
   Container,
+  Graphics,
   Matrix,
   Mesh,
   MeshGeometry,
@@ -2028,6 +2029,108 @@ export function stanceShadowAndGlow() {
   };
 }
 
+export async function particleShapePixels(shape: string, restore = false) {
+  const scene = makeRigFixtureScene();
+  const app = new Application();
+  await app.init({
+    width: 200,
+    height: 200,
+    backgroundColor: 0x101010,
+    preference: "webgl",
+    autoStart: false,
+    preserveDrawingBuffer: true,
+  });
+  const brightHalf = new Graphics().rect(100, 0, 100, 200).fill(0xb0b0b0);
+  app.stage.addChild(brightHalf);
+  const front = app.stage.addChild(new Container());
+  let player: ReturnType<typeof playMotion> | undefined;
+  try {
+    const motion = readMotion({
+      schemaVersion: 1,
+      rigs: [],
+      clips: [
+        {
+          kind: "effect",
+          id: "particle",
+          name: "particle",
+          place: { kind: "screen" },
+          length: 1000,
+          recipe: {
+            kind: "particles",
+            emission: { kind: "burst", count: 1 },
+            life: [1000, 1000],
+            speed: [0, 0],
+            angle: [0, 0],
+            drag: 0,
+            gravity: 0,
+            spin: [0, 0],
+            size: [[0, 128]],
+            opacity: [[0, 0.5]],
+            color: [[0, 0x806040]],
+            sprite: { kind: "shape", shape },
+          },
+        },
+      ],
+    });
+    player = playMotion(
+      {
+        layout: scene,
+        pictures: new Map(),
+        shownPictures: new Map(),
+        front: () => front,
+        artwork: () => undefined,
+        rig: () => undefined,
+      },
+      motion,
+    );
+    player.play("particle", 0);
+    player.draw(250);
+    const gl = app.canvas.getContext("webgl2");
+    if (!gl) throw new Error("Expected WebGL2");
+    const sample = () => {
+      app.render();
+      const pixel = (x: number, y: number) => {
+        const rgba = new Uint8Array(4);
+        gl.readPixels(x, y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, rgba);
+        return Array.from(rgba);
+      };
+      return {
+        centerDark: pixel(99, 100),
+        centerBright: pixel(100, 100),
+        shoulder: pixel(119, 100),
+        rim: pixel(153, 100),
+        outside: pixel(165, 100),
+      };
+    };
+    const pixels = sample();
+    if (!restore) return { pixels };
+    const lose = gl.getExtension("WEBGL_lose_context");
+    if (!lose) throw new Error("Expected WEBGL_lose_context");
+    await new Promise<void>((resolve) => {
+      app.canvas.addEventListener(
+        "webglcontextlost",
+        (event) => {
+          event.preventDefault();
+          resolve();
+        },
+        { once: true },
+      );
+      lose.loseContext();
+    });
+    await new Promise(requestAnimationFrame);
+    await new Promise<void>((resolve) => {
+      app.canvas.addEventListener("webglcontextrestored", () => resolve(), {
+        once: true,
+      });
+      lose.restoreContext();
+    });
+    return { pixels, restored: sample() };
+  } finally {
+    player?.destroy();
+    app.destroy({ removeView: true }, { children: true });
+  }
+}
+
 export async function sharedShapePictures() {
   const scene = makeRigFixtureScene();
   const appA = new Application();
@@ -2035,7 +2138,7 @@ export async function sharedShapePictures() {
   await appA.init({ width: 120, height: 120, backgroundAlpha: 0 });
   await appB.init({ width: 120, height: 120, backgroundAlpha: 0 });
 
-  const shapes = ["circle", "star", "coin"] as const;
+  const shapes = ["circle", "star", "coin", "light"] as const;
   const makeMotion = () =>
     readMotion({
       schemaVersion: 1,

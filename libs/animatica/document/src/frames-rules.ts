@@ -1,6 +1,7 @@
 import type { Frames, LiveEffect, MotionDocument } from "@slotbench/motion";
 import { Id, type BuiltScene } from "@slotbench/scene";
 import { z } from "zod";
+import { changeEffectSprite } from "./effect-rules.js";
 
 export const FRAMES_COUNT_MIN = 4;
 export const FRAMES_COUNT_MAX = 12;
@@ -449,20 +450,15 @@ export function syncSheetInMotion(
         cur.fps !== next.fps
       ) {
         changed = true;
-        const updated: LiveEffect = {
-          ...clip,
-          recipe: {
-            ...clip.recipe,
-            sprite: {
-              kind: "frames",
-              sheet: next.sheet,
-              count: next.count,
-              columns: next.columns,
-              fps: next.fps,
-            },
-          },
-        };
-        clips.push(updated);
+        clips.push(
+          changeEffectSprite(clip, {
+            kind: "frames",
+            sheet: next.sheet,
+            count: next.count,
+            columns: next.columns,
+            fps: next.fps,
+          }),
+        );
         continue;
       }
     }
