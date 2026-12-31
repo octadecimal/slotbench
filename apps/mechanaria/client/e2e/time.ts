@@ -9,6 +9,19 @@ export const holdTime = async (page: Page) =>
   page.clock.pauseAt(await page.evaluate(() => Date.now() + 60_000));
 
 /**
+ * Holds the page clock after loading and optionally steps down frame rate with
+ * `drawLess` so tests that do not measure free-running breathing avoid continuous
+ * SwiftShader redraws between steps.
+ */
+export async function settleClock(
+  page: Page,
+  options?: { readonly drawLess?: boolean },
+) {
+  await holdTime(page);
+  if (options?.drawLess) await drawLess(page);
+}
+
+/**
  * Starts a round and waits until the page has taken the server's answer. Held time that
  * passes before that isn't part of the round, and a slow machine can take a while.
  */

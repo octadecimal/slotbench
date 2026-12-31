@@ -25,7 +25,7 @@ import {
 } from "./made-edge.test-support.ts";
 import { createServer, freePort } from "./server.ts";
 import { listenToSpeakers, soundsInOrder } from "./speakers.ts";
-import { drawLess, holdTime, startRound } from "./time.ts";
+import { drawLess, holdTime, settleClock, startRound } from "./time.ts";
 
 const configFile = fileURLToPath(
   new URL("../vite.config.mjs", import.meta.url),
@@ -178,6 +178,7 @@ for (const layout of ["landscape", "portrait"] as const) {
         await ready;
         const up = page.getByRole("button", { name: "Raise the bet" });
         await expect(up).toBeEnabled();
+        await settleClock(page, { drawLess: true });
         const measure = await measureReelPicture(page, layout);
         const checked = new Set<string>();
         const check = async (step: number) => {
@@ -190,7 +191,6 @@ for (const layout of ["landscape", "portrait"] as const) {
           checked.add(stripe);
         };
         await check(0);
-        await holdTime(page);
         await startRound(page);
         for (let step = 1; step <= 10; step++) {
           await page.clock.runFor(33);
@@ -302,6 +302,7 @@ test("the browser measurements catch broken frame, mask, spinning tile and resti
     await expect(
       page.getByRole("button", { name: "Raise the bet" }),
     ).toBeEnabled();
+    await settleClock(page, { drawLess: true });
   }
   async function cut(
     file: string,

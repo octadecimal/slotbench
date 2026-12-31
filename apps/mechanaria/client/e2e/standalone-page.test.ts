@@ -17,7 +17,7 @@ import {
 } from "mechanaria-engine-frontend/scene";
 import sharp from "sharp";
 import { listenToSpeakers, soundsInOrder } from "./speakers.ts";
-import { drawLess, holdTime } from "./time.ts";
+import { drawLess, holdTime, settleClock } from "./time.ts";
 
 const clientRoot = fileURLToPath(new URL("../", import.meta.url));
 const sampleSixDir = fileURLToPath(
@@ -569,6 +569,7 @@ test.describe("standalone page without a server", () => {
       await page.clock.runFor(4000);
       await expect(page.locator(".sl")).toHaveCount(0);
       await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled();
+      await settleClock(page, { drawLess: true });
 
       type StoredTabState = {
         balance: string;
@@ -679,6 +680,7 @@ test.describe("standalone page without a server", () => {
       await page.clock.runFor(4000);
       await expect(page.locator(".sl")).toHaveCount(0);
       await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled();
+      await settleClock(page, { drawLess: true });
       await page.clock.runFor(500);
 
       const afterReload = await page.evaluate(() => {
@@ -734,6 +736,7 @@ test.describe("standalone page without a server", () => {
       await page.clock.runFor(4000);
       await expect(page.locator(".sl")).toHaveCount(0);
       await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled();
+      await settleClock(page, { drawLess: true });
       await page.clock.runFor(500);
       const recovered = await readTab();
       expect(recovered?.balance).toBe("100000");
