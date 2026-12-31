@@ -16,7 +16,7 @@ import { fitScene, readScene } from "mechanaria-engine-frontend/scene";
 import { checkRecordedRound } from "mechanaria-engine-core/wire";
 import sharp from "sharp";
 import { createServer as vite, preview } from "vite";
-import { copyGame, session } from "./game-folder.ts";
+import { copyGame, session, shortStops } from "./game-folder.ts";
 import {
   compareRestPicture,
   cutPicture,
@@ -382,10 +382,16 @@ test("the browser measurements catch broken frame, mask, spinning tile and resti
 test.describe("Sample Six rounds", () => {
   let sharedSampleSixRoot: string;
   let sharedSampleSix: string;
+  let sharedSampleSixFast: string;
 
   test.beforeAll(async () => {
     sharedSampleSixRoot = await mkdtemp(join(tmpdir(), "mechanaria-s6-"));
     sharedSampleSix = await copyGame(sharedSampleSixRoot, "sample-six");
+    sharedSampleSixFast = await copyGame(
+      await mkdtemp(join(sharedSampleSixRoot, "fast-")),
+      "sample-six",
+    );
+    await shortStops(sharedSampleSixFast);
   });
 
   test.afterAll(async () => {
@@ -419,7 +425,11 @@ test.describe("Sample Six rounds", () => {
       }, info) => {
         // Rounds with a picture at each step take longer where the browser draws in software.
         test.setTimeout(240_000);
-        const folder = sharedSampleSix;
+        const timingPart =
+          part === "keeps the times of other rounds" ||
+          part === "keeps the time of a loss" ||
+          part === "keeps the time of a small win";
+        const folder = timingPart ? sharedSampleSix : sharedSampleSixFast;
         const dev = await client(folder);
         const tall = { width: 390, height: 844 };
         const wide = { width: 640, height: 360 };
@@ -755,6 +765,7 @@ for (const viewport of [
     page,
   }, info) => {
     const folder = await copy("sample-six");
+    await shortStops(folder);
     const checked = verifyArchive(
       await readFile(join(folder, "math", "sample-six.tar")),
     );
@@ -899,6 +910,7 @@ test("Sample Six places special-win clear of every forbidden area at all five si
 }) => {
   test.setTimeout(120_000);
   const folder = await copy("sample-six");
+  await shortStops(folder);
   const scene = BuiltScene.parse(
     JSON.parse(await readFile(join(folder, "scene", "scene.json"), "utf8")),
   );
@@ -1245,6 +1257,7 @@ test("Sample Six keeps all winning gold boxes through count, turn, and jump unti
 }) => {
   test.setTimeout(180_000);
   const folder = await copy("sample-six");
+  await shortStops(folder);
   const checked = verifyArchive(
     await readFile(join(folder, "math", "sample-six.tar")),
   );
@@ -1388,6 +1401,7 @@ test("Pocket Lines keeps all winning gold boxes through count until round-comple
   page,
 }) => {
   const pocketFolder = await copy("pocket-lines");
+  await shortStops(pocketFolder);
   const pocketScene = BuiltScene.parse(
     JSON.parse(
       await readFile(join(pocketFolder, "scene", "scene.json"), "utf8"),
@@ -1426,6 +1440,7 @@ test("Pocket Lines keeps all winning gold boxes through count until round-comple
     const up = page.getByRole("button", { name: "Raise the bet" });
     await expect(up).toBeEnabled();
     await holdTime(page);
+    await drawLess(page);
     const ticksBefore = (await soundsInOrder(page)).filter(
       (s) => s === "count-up-tick",
     ).length;
@@ -1491,6 +1506,7 @@ test.describe("Pocket Lines animations and lazy motion loading", () => {
     page,
   }) => {
     const folder = await copy("pocket-lines");
+    await shortStops(folder);
     const dev = await client(folder);
     const requested: string[] = [];
     page.on("request", (request) => requested.push(request.url()));
@@ -1512,6 +1528,7 @@ test.describe("Pocket Lines animations and lazy motion loading", () => {
         ),
       ).toBe(true);
       await holdTime(page);
+      await drawLess(page);
       await startRound(page);
       // Advance through spin, two line highlights (2x line-win), and one combined counter count
       // (which claims consecutive award-applied events). Its non-blocking win-flourish sequence
@@ -1599,6 +1616,7 @@ test.describe("Pocket Lines animations and lazy motion loading", () => {
       join(tmpdir(), `mechanaria-anim-w${info.workerIndex}-`),
     );
     sharedOrphanFolder = await copyGame(sharedAnimRoot, "pocket-lines");
+    await shortStops(sharedOrphanFolder);
     const spinBytes = await readFile(
       join(sharedOrphanFolder, "assets/images/spin.png"),
     );

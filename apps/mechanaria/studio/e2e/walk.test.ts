@@ -104,18 +104,18 @@ test("the walk through tuning, from opening to a saved change", async ({
       await expect(page.getByText("Step 0 of 12")).toBeVisible();
     });
 
-    await test.step("2. The reels crawl at Spin speed 5", async () => {
+    await test.step("2. The reels crawl at Spin speed 2", async () => {
       await module(page, /^Reel set/).click();
       const standard = await speed(page).inputValue();
-      expect(standard).not.toBe("5");
-      await rebuilt(page, () => setSpeed(page, "5"));
+      expect(standard).not.toBe("2");
+      await rebuilt(page, () => setSpeed(page, "2"));
       const slow = await playRound(page);
       await rebuilt(page, () => topButton(page, "Undo").click());
       await expect(speed(page)).toHaveValue(standard);
       const usual = await playRound(page);
       // A reel lands after both minSpinMs and at least one turn of its strip,
-      // which still takes noticeably longer at speed 5 than at usual speed.
-      expect(slow).toBeGreaterThan(usual);
+      // which takes over a second longer at speed 2 than at usual speed.
+      expect(slow - usual).toBeGreaterThan(400);
     });
 
     await test.step("3. The counter's root moves to the balance readout", async () => {
@@ -231,8 +231,8 @@ test("the walk through tuning, from opening to a saved change", async ({
         .map((line) => line.replaceAll(/\s/g, ""));
       // The comma comes with the entry that follows it.
       expect(changed).toEqual([
-        '-"stagger":140',
-        '+"stagger":140,',
+        '-"stagger":280',
+        '+"stagger":280,',
         '+"speed":5',
       ]);
     });

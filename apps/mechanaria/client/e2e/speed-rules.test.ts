@@ -19,9 +19,23 @@ const repoRoot = fileURLToPath(new URL("../../../..", import.meta.url));
 const sampleSixSource = resolve(repoRoot, "libs/mechanaria/games/sample-six");
 const ansiPattern = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, "g");
 
+let workerViteCache: string;
 let temp: string;
 let serverPort: string;
 let server: ReturnType<typeof createServer>;
+
+test.beforeAll(async ({ browserName }, info) => {
+  void browserName;
+  workerViteCache = await mkdtemp(
+    join(tmpdir(), `mechanaria-speed-vite-w${info.workerIndex}-`),
+  );
+});
+
+test.afterAll(async () => {
+  if (workerViteCache) {
+    await rm(workerViteCache, { recursive: true, force: true });
+  }
+});
 
 test.beforeEach(async () => {
   serverPort = await freePort();
@@ -42,7 +56,7 @@ async function startClient(folder: string, portForServer = serverPort) {
   try {
     const dev = await vite({
       configFile,
-      cacheDir: join(temp, "vite"),
+      cacheDir: workerViteCache,
       server: { port: 0, watch: null, hmr: false },
     });
     await dev.listen(0);
@@ -921,7 +935,7 @@ for (const gameCase of [
 ]) {
   for (const part of [
     { label: "spin", atMs: 250 },
-    { label: "win", atMs: 1500 },
+    { label: "win", atMs: 3000 },
   ]) {
     for (const otherHz of [120, 144] as const) {
       test(`F5: same picture at 60 and ${otherHz} Hz during ${part.label} (${gameCase.name})`, async ({

@@ -6,7 +6,7 @@ import { expect, test, type Page } from "@playwright/test";
 import sharp from "sharp";
 import { createServer as vite, type ViteDevServer } from "vite";
 import type { openGame } from "../src/open-game.ts";
-import { copyGame } from "./game-folder.ts";
+import { copyGame, shortStops } from "./game-folder.ts";
 import { createServer, freePort } from "./server.ts";
 import { drawLess, holdTime, startRound } from "./time.ts";
 
@@ -156,11 +156,13 @@ test.describe("page around a game", () => {
     );
     serverPort = String(await freePort());
     sampleWithPage = await copyGame(workerTemp, "sample-six");
+    await shortStops(sampleWithPage);
     await copyFile(sampleSixPageJson, join(sampleWithPage, "page.json"));
     sampleSymbolsPage = await copyGame(
       await mkdtemp(join(workerTemp, "symbols-")),
       "sample-six",
     );
+    await shortStops(sampleSymbolsPage);
     await copyFile(sampleSixPageJson, join(sampleSymbolsPage, "page.json"));
     const symbolsGamePath = join(sampleSymbolsPage, "game.json");
     const symbolsGame = JSON.parse(await readFile(symbolsGamePath, "utf8")) as {
@@ -177,6 +179,7 @@ test.describe("page around a game", () => {
     ] = 1;
     await writeFile(symbolsGamePath, JSON.stringify(symbolsGame, null, 2));
     pocketWithoutPage = await copyGame(workerTemp, "pocket-lines");
+    await shortStops(pocketWithoutPage);
   });
 
   test.afterEach(async () => {
@@ -2436,7 +2439,7 @@ test.describe("page around a game", () => {
 
         // 1. Win round: dark sheet dims the reel opening while keeping the page around it untouched.
         await startRound(page);
-        await page.clock.runFor(3000);
+        await page.clock.runFor(1500);
         const duringWinPage = await page.screenshot({ clip: pageRegionClip });
         expect(
           await diffPixels(restPageRegion, duringWinPage),
@@ -2461,7 +2464,7 @@ test.describe("page around a game", () => {
 
         // 2. Big win interrupted by early spin -> starts the following loss cleanly.
         await startRound(page);
-        await page.clock.runFor(3000);
+        await page.clock.runFor(1500);
         const duringBigWinOpenLuma = await meanLuma(
           await page.screenshot({ clip: openingClip }),
         );

@@ -430,8 +430,37 @@ async function captureMechanariaWinFrame(
       page.getByRole("button", { name: "Spin", exact: true }),
     ).toBeEnabled();
 
-    await page.clock.runFor(3500);
-    const winCanvas = await page.locator("canvas").screenshot();
+    const restRgba = await decodeCanvasRgba(restCanvas);
+    // Advance in fixed 100 ms steps until the win frames sheet actually paints on the
+    // canvas, so both WebP and PNG land on the exact same animation tick regardless of
+    // spin duration.
+    let winCanvas = restCanvas;
+    let painted = false;
+    for (let step = 0; step < 80; step += 1) {
+      await page.clock.runFor(100);
+      const shot = await page.locator("canvas").screenshot();
+      const rgba = await decodeCanvasRgba(shot);
+      let drawnMagentaOrCyan = 0;
+      for (let i = 0; i < rgba.data.length; i += 4) {
+        const r = rgba.data[i] ?? 0;
+        const g = rgba.data[i + 1] ?? 0;
+        const b = rgba.data[i + 2] ?? 0;
+        const rr = restRgba.data[i] ?? 0;
+        const rg = restRgba.data[i + 1] ?? 0;
+        const rb = restRgba.data[i + 2] ?? 0;
+        const changed =
+          Math.abs(r - rr) + Math.abs(g - rg) + Math.abs(b - rb) > 60;
+        const isCoinColor =
+          (r > 180 && b > 150 && g < 110) || (b > 180 && g > 180 && r < 110);
+        if (changed && isCoinColor) drawnMagentaOrCyan += 1;
+      }
+      if (drawnMagentaOrCyan > 200) {
+        winCanvas = shot;
+        painted = true;
+        break;
+      }
+    }
+    expect(painted, "frames sheet must paint once the win starts").toBe(true);
 
     expect(sheetStatus).toBe(200);
     expect(sheetContentType).toContain(expectedContentType);

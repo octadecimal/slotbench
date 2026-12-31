@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
 import sharp from "sharp";
 import { createServer as vite } from "vite";
-import { copyGame, session } from "./game-folder.ts";
+import { copyGame, session, shortStops } from "./game-folder.ts";
 import { createServer, freePort } from "./server.ts";
 import { listenToSpeakers, soundsInOrder } from "./speakers.ts";
 import { drawLess, holdTime, startRound } from "./time.ts";
@@ -14,9 +14,23 @@ const configFile = fileURLToPath(
   new URL("../vite.config.mjs", import.meta.url),
 );
 
+let workerViteCache: string;
 let temp: string;
 let serverPort: string;
 let server: ReturnType<typeof createServer>;
+
+test.beforeAll(async ({ browserName }, info) => {
+  void browserName;
+  workerViteCache = await mkdtemp(
+    join(tmpdir(), `mechanaria-5d-vite-w${info.workerIndex}-`),
+  );
+});
+
+test.afterAll(async () => {
+  if (workerViteCache) {
+    await rm(workerViteCache, { recursive: true, force: true });
+  }
+});
 
 test.beforeEach(async () => {
   serverPort = await freePort();
@@ -37,7 +51,7 @@ async function startClient(folder: string) {
   try {
     const dev = await vite({
       configFile,
-      cacheDir: join(temp, "vite"),
+      cacheDir: workerViteCache,
       server: { port: 0, watch: null, hmr: false },
     });
     await dev.listen(0);
@@ -101,6 +115,7 @@ for (const layout of ["landscape", "portrait"] as const) {
     page,
   }) => {
     const folder = await copyGame(temp, "sample-six");
+    await shortStops(folder);
     const { dev, address } = await startClient(folder);
     try {
       await server.start({
@@ -172,6 +187,7 @@ test("skip at 300 ms of way-in leaves a following loss untouched, and two specia
   page,
 }) => {
   const folder = await copyGame(temp, "sample-six");
+  await shortStops(folder);
   const { dev, address } = await startClient(folder);
   try {
     await server.start({
@@ -243,6 +259,7 @@ test("jump and reload at 300 ms of way-in and way-out snap cleanly, and reduced 
   page,
 }) => {
   const folder = await copyGame(temp, "sample-six");
+  await shortStops(folder);
   const { dev, address } = await startClient(folder);
   try {
     await server.start({

@@ -11,18 +11,32 @@ import {
 } from "mechanaria-engine-core/wire";
 import sharp from "sharp";
 import { createServer as vite } from "vite";
-import { copyGame, session } from "./game-folder.ts";
+import { copyGame, session, shortStops } from "./game-folder.ts";
 import { compare } from "./pictures.ts";
 import { createServer, freePort } from "./server.ts";
-import { holdTime, startRound } from "./time.ts";
+import { drawLess, holdTime, startRound } from "./time.ts";
 
 const configFile = fileURLToPath(
   new URL("../vite.config.mjs", import.meta.url),
 );
 
+let workerViteCache: string;
 let temp: string;
 let serverPort: string;
 let server: ReturnType<typeof createServer>;
+
+test.beforeAll(async ({ browserName }, info) => {
+  void browserName;
+  workerViteCache = await mkdtemp(
+    join(tmpdir(), `mechanaria-boxes-vite-w${info.workerIndex}-`),
+  );
+});
+
+test.afterAll(async () => {
+  if (workerViteCache) {
+    await rm(workerViteCache, { recursive: true, force: true });
+  }
+});
 
 test.beforeEach(async () => {
   serverPort = await freePort();
@@ -43,7 +57,7 @@ async function client(folder: string) {
   try {
     const dev = await vite({
       configFile,
-      cacheDir: join(temp, "vite"),
+      cacheDir: workerViteCache,
       server: { port: 0, watch: null, hmr: false },
     });
     await dev.listen(0);
@@ -132,6 +146,7 @@ async function testCellArrival(
   const sub = join(temp, subName);
   await mkdir(sub, { recursive: true });
   const folder = await copyGame(sub, "sample-six");
+  await shortStops(folder);
   // strength 0.01 keeps pulse, runningLight, and sheen negligible while preserving full 560 ms arrival and 700 ms leaving.
   await setBoxKind(folder, kind, 0.01);
   const bigRound = await findSampleSixRound(
@@ -150,8 +165,8 @@ async function testCellArrival(
     await holdTime(page);
     await startRound(page);
 
-    // Reels have landed by 2640 ms; reel 4 starts arriving at ~2640 + 4 * 110 = ~3080 ms.
-    await page.clock.runFor(2656);
+    // Reels have landed by ~880 ms with shortStops; reel 4 starts arriving at ~880 + 4 * 110 = ~1320 ms.
+    await page.clock.runFor(896);
     const baseShot = await page.screenshot({ clip: cell4Row1 });
     const baseParsed = await sharp(baseShot)
       .raw()
@@ -194,6 +209,7 @@ async function testCellLeaving(
   const sub = join(temp, subName);
   await mkdir(sub, { recursive: true });
   const folder = await copyGame(sub, "sample-six");
+  await shortStops(folder);
   // strength 0.01 keeps pulse, runningLight, and sheen negligible while preserving full 560 ms arrival and 700 ms leaving.
   await setBoxKind(folder, kind, 0.01);
   const bigRound = await findSampleSixRound(
@@ -212,8 +228,8 @@ async function testCellLeaving(
     await holdTime(page);
     await startRound(page);
 
-    // Leaving starts at round-completed (~5340 ms) and lasts 700 ms down to 0 (~6040 ms).
-    await page.clock.runFor(5320);
+    // Leaving starts at round-completed (~3580 ms with shortStops) and lasts 700 ms down to 0 (~4280 ms).
+    await page.clock.runFor(3560);
     const settledShot = await page.screenshot({ clip: cell4Row1 });
     await page.clock.runFor(350);
     const midShot = await page.screenshot({ clip: cell4Row1 });
@@ -271,6 +287,7 @@ test("gilded keeps boxes moving after a turn to 390px portrait and ends on skip"
   page,
 }) => {
   const folder = await copyGame(temp, "sample-six");
+  await shortStops(folder);
   const bigRound = await findSampleSixRound(
     folder,
     (r) => Number(r.total) / Number(r.wager) >= 8,
@@ -285,8 +302,9 @@ test("gilded keeps boxes moving after a turn to 390px portrait and ends on skip"
   const dev = await openGame(page, folder, "big");
   try {
     await holdTime(page);
+    await drawLess(page);
     await startRound(page);
-    await page.clock.runFor(3500);
+    await page.clock.runFor(1700);
 
     // Check 390x844 portrait layout keeps boxes visible and moving after a turn during the count.
     await page.setViewportSize({ width: 390, height: 844 });
@@ -330,6 +348,7 @@ async function assertStillDuringCount(
   const sub = join(temp, subName);
   await mkdir(sub, { recursive: true });
   const folder = await copyGame(sub, "sample-six");
+  await shortStops(folder);
   await setBoxKind(folder, kind, strength);
   const bigRound = await findSampleSixRound(
     folder,
@@ -344,8 +363,9 @@ async function assertStillDuringCount(
   const dev = await openGame(page, folder, "big");
   try {
     await holdTime(page);
+    await drawLess(page);
     await startRound(page);
-    await page.clock.runFor(3600);
+    await page.clock.runFor(2050);
     const a = await page.locator("canvas").screenshot();
     await page.clock.runFor(200);
     const b = await page.locator("canvas").screenshot();
@@ -403,6 +423,7 @@ for (const kind of ["gilded", "corners"] as const) {
       const sub = join(temp, `uploads-${kind}-${cellsCount}`);
       await mkdir(sub, { recursive: true });
       const folder = await copyGame(sub, "sample-six");
+      await shortStops(folder);
       await setBoxKind(folder, kind);
       const gamePath = join(folder, "game.json");
       const gameDoc = JSON.parse(await readFile(gamePath, "utf8")) as {
@@ -535,6 +556,7 @@ test("gilded reel windows match pre-win pixels after natural leaving", async ({
   page,
 }) => {
   const folder = await copyGame(temp, "sample-six");
+  await shortStops(folder);
   await setupBigAndLoss(folder);
   await page.setViewportSize({ width: 640, height: 360 });
   await page.clock.install();
@@ -548,14 +570,15 @@ test("gilded reel windows match pre-win pixels after natural leaving", async ({
   ).toBeEnabled();
   try {
     await holdTime(page);
+    await drawLess(page);
     const snapRegion = () => page.screenshot({ clip: smallReelBox });
 
     await startRound(page);
-    await page.clock.runFor(3000);
+    await page.clock.runFor(1300);
     const preWinLoss = await snapRegion();
 
     await startRound(page);
-    await page.clock.runFor(3000 + 800);
+    await page.clock.runFor(1300 + 800);
     const duringWin = await snapRegion();
     await page.clock.runFor(1900 + 1200);
     // Check BEFORE the next spin so leaving itself is proven (fails if startLeaving() does nothing).
@@ -577,7 +600,7 @@ test("gilded reel windows match pre-win pixels after natural leaving", async ({
     ).toBe(0);
 
     await startRound(page);
-    await page.clock.runFor(3000);
+    await page.clock.runFor(1300);
     const afterLeave = await snapRegion();
     const leaveDiff = await compare(page, afterLeave, preWinLoss, zeroRect);
     expect(leaveDiff.different).toBe(0);
@@ -590,6 +613,7 @@ test("gilded reel windows match pre-win pixels after mid-win skip", async ({
   page,
 }) => {
   const folder = await copyGame(temp, "sample-six");
+  await shortStops(folder);
   await setupBigAndLoss(folder);
   await page.setViewportSize({ width: 640, height: 360 });
   await page.clock.install();
@@ -603,18 +627,19 @@ test("gilded reel windows match pre-win pixels after mid-win skip", async ({
   ).toBeEnabled();
   try {
     await holdTime(page);
+    await drawLess(page);
     const snapRegion = () => page.screenshot({ clip: smallReelBox });
 
     await startRound(page);
-    await page.clock.runFor(3000);
+    await page.clock.runFor(1300);
     const preWinLoss = await snapRegion();
 
     await startRound(page);
-    await page.clock.runFor(3300);
+    await page.clock.runFor(1600);
     await page.keyboard.press("Space");
     await page.clock.runFor(100);
     await startRound(page);
-    await page.clock.runFor(3000);
+    await page.clock.runFor(1300);
     const afterSkip = await snapRegion();
     const skipDiff = await compare(page, afterSkip, preWinLoss, zeroRect);
     expect(skipDiff.different).toBe(0);
@@ -627,6 +652,7 @@ test("gilded does not bring back a leaving big win on next spin 200ms later and 
   page,
 }) => {
   const folder = await copyGame(temp, "sample-six");
+  await shortStops(folder);
   await setupBigAndLoss(folder);
   await page.setViewportSize({ width: 640, height: 360 });
   await page.clock.install();
@@ -655,11 +681,12 @@ test("gilded does not bring back a leaving big win on next spin 200ms later and 
   await expect(raise).toBeEnabled();
   try {
     await holdTime(page);
+    await drawLess(page);
     const snapRegion = () => page.screenshot({ clip: smallReelBox });
 
     // Baseline: big win finishes leaving completely, then loss spin jumps to step 1.
     await startRound(page);
-    await page.clock.runFor(1600 + 2700 + 1200);
+    await page.clock.runFor(1100 + 2700 + 1200);
     await startRound(page);
     await page.clock.runFor(50);
     await page.evaluate(() => {
@@ -669,12 +696,12 @@ test("gilded does not bring back a leaving big win on next spin 200ms later and 
     await page.clock.runFor(50);
     const cleanJumpAfterBig = await snapRegion();
     await page.keyboard.press("Space");
-    await page.clock.runFor(1600);
+    await page.clock.runFor(400);
     await expect(raise).toBeEnabled();
 
     // Test: big win reaches round-completed, next spin starts 200ms later while still leaving, then jumps to step 1.
     await startRound(page);
-    await page.clock.runFor(4200);
+    await page.clock.runFor(2400);
     for (let i = 0; i < 30 && !(await raise.isEnabled()); i++) {
       await page.clock.runFor(50);
     }
@@ -704,6 +731,7 @@ test("corners in landscape and 390px portrait leaves clean windows 500ms beyond 
   page,
 }) => {
   const folder = await copyGame(temp, "sample-six");
+  await shortStops(folder);
   await setBoxKind(folder, "corners");
   const bigRound = await findSampleSixRound(
     folder,
@@ -734,16 +762,17 @@ test("corners in landscape and 390px portrait leaves clean windows 500ms beyond 
   ).toBeEnabled();
   try {
     await holdTime(page);
+    await drawLess(page);
     const snapRegion = () => page.screenshot({ clip: smallReelBox });
 
     await startRound(page);
-    await page.clock.runFor(2900);
+    await page.clock.runFor(1200);
     const preWinLoss = await snapRegion();
 
     // Big win in 390x844 portrait, let it leave + 500ms beyond, then check BEFORE next spin (and after).
     await page.setViewportSize({ width: 390, height: 844 });
     await startRound(page);
-    await page.clock.runFor(2900 + 800);
+    await page.clock.runFor(1200 + 800);
     const duringWin = await snapRegion();
     await page.clock.runFor(1900 + 1200);
     const afterLeaveBeforeSpin = await snapRegion();
@@ -765,7 +794,7 @@ test("corners in landscape and 390px portrait leaves clean windows 500ms beyond 
     await page.setViewportSize({ width: 640, height: 360 });
 
     await startRound(page);
-    await page.clock.runFor(2900);
+    await page.clock.runFor(1200);
     const afterCorners = await snapRegion();
     const cornersDiff = await compare(page, afterCorners, preWinLoss, zeroRect);
     expect(cornersDiff.different).toBe(0);
@@ -778,6 +807,7 @@ test("jump to the count of round 265 continues light and pulse and leaves cleanl
   page,
 }) => {
   const folder = await copyGame(temp, "sample-six");
+  await shortStops(folder);
   const r265 = await findSampleSixRound(
     folder,
     (r) => Number(r.total) / Number(r.wager) >= 8,
@@ -811,10 +841,11 @@ test("jump to the count of round 265 continues light and pulse and leaves cleanl
   await expect(raise).toBeEnabled();
   try {
     await holdTime(page);
+    await drawLess(page);
     const snapRegion = () => page.screenshot({ clip: smallReelBox });
 
     await startRound(page);
-    await page.clock.runFor(3000);
+    await page.clock.runFor(1300);
     await expect(raise).toBeEnabled();
 
     // Jump to the count step (award-applied), go on, and check +400 and +800 ms.
@@ -863,6 +894,7 @@ for (const kind of ["gilded", "corners"] as const) {
     page,
   }) => {
     const folder = await copyGame(temp, "sample-six");
+    await shortStops(folder);
     await setBoxKind(folder, kind, 1);
     const lossRound = await findSampleSixRound(
       folder,
@@ -940,7 +972,7 @@ for (const kind of ["gilded", "corners"] as const) {
 
       // 2. Win of exactly 1x bet: quiet plain box (stands still, no moving light/sheen/pulse).
       await startRound(page);
-      await page.clock.runFor(2900);
+      await page.clock.runFor(1100);
       const even0 = await snapRegion();
       await page.clock.runFor(300);
       const even400 = await snapRegion();
@@ -999,7 +1031,7 @@ for (const kind of ["gilded", "corners"] as const) {
 
       // 3. Win just above 1x bet: game's own box with moving light/sheen/pulse.
       await startRound(page);
-      await page.clock.runFor(3300);
+      await page.clock.runFor(1400);
       const above0 = await snapRegion();
       await page.clock.runFor(400);
       const above400 = await snapRegion();
@@ -1051,6 +1083,7 @@ for (const kind of ["corners", "gilded"] as const) {
     page,
   }) => {
     const folder = await copyGame(temp, "sample-six");
+    await shortStops(folder);
     await setBoxKind(folder, kind, 1);
     const multi2 = await findSampleSixRound(folder, (r) => {
       const ev = r.events.find((e) => e.payload.kind === "win-rules-evaluated");
@@ -1078,14 +1111,14 @@ for (const kind of ["corners", "gilded"] as const) {
       const snapRegion = () => page.screenshot({ clip: portraitReelBox });
 
       await startRound(page);
-      await page.clock.runFor(2600);
+      await page.clock.runFor(860);
 
       let prev = await snapRegion();
       await page.clock.runFor(16);
       let cur = await snapRegion();
       let maxSpikes = 0;
       let maxSpikesAt = 0;
-      for (let t = 2632; t <= 6400; t += 16) {
+      for (let t = 892; t <= 4600; t += 16) {
         await page.clock.runFor(16);
         const next = await snapRegion();
         const spikes = await countSpikePixels(prev, cur, next);
@@ -1095,7 +1128,7 @@ for (const kind of ["corners", "gilded"] as const) {
         }
         prev = cur;
         cur = next;
-        if (t > 3500 && (await raise.isEnabled())) break;
+        if (t > 1600 && (await raise.isEnabled())) break;
       }
       expect(
         maxSpikes,
@@ -1111,6 +1144,7 @@ test("corners 15-cell win and reducedMotion have no single-frame white flash acr
   page,
 }) => {
   const folder = await copyGame(temp, "sample-six");
+  await shortStops(folder);
   await setBoxKind(folder, "corners", 1);
   const bigRound = await findSampleSixRound(
     folder,
@@ -1144,19 +1178,19 @@ test("corners 15-cell win and reducedMotion have no single-frame white flash acr
   });
   const checkRound = async (label: string) => {
     await startRound(page);
-    await page.clock.runFor(2600);
+    await page.clock.runFor(860);
     let prev = await page.screenshot({ clip: smallReelBox });
     await page.clock.runFor(16);
     let cur = await page.screenshot({ clip: smallReelBox });
     let maxSpikes = 0;
-    for (let t = 2632; t <= 6200; t += 16) {
+    for (let t = 892; t <= 4400; t += 16) {
       await page.clock.runFor(16);
       const next = await page.screenshot({ clip: smallReelBox });
       const spikes = await countSpikePixels(prev, cur, next);
       if (spikes > maxSpikes) maxSpikes = spikes;
       prev = cur;
       cur = next;
-      if (t > 3500 && (await raise.isEnabled())) break;
+      if (t > 1600 && (await raise.isEnabled())) break;
     }
     expect(maxSpikes, label).toBeLessThan(300);
   };
@@ -1170,15 +1204,16 @@ test("corners 15-cell win and reducedMotion have no single-frame white flash acr
   }
 });
 
-// Ten moments in all, from the start of the spin to the leaving. The later the moment, the
-// more is drawn before it, and CI draws without a graphics card. So each late one is a test of its own.
+// Ten moments in all, from the start of the spin through landing, box arrival, count-up,
+// and leaving. The later the moment, the more is drawn before it, and CI draws without a
+// graphics card. So each late one is a test of its own.
 const skipDelays: readonly (readonly number[])[] = [
-  [320, 100, 600, 1200],
-  [1450, 1800],
-  [2400],
-  [3100],
-  [3850],
-  [4150],
+  [320, 100, 600, 1500],
+  [2720, 3000],
+  [3350],
+  [3950],
+  [4650],
+  [5400],
 ];
 
 for (const [kind, delays] of (["corners", "gilded"] as const).flatMap((kind) =>
@@ -1260,14 +1295,19 @@ for (const [kind, delays] of (["corners", "gilded"] as const).flatMap((kind) =>
         // Start winning round 265, advance `delay` ms from spin start, then skip.
         await startRound(page);
         await page.clock.runFor(delay);
+        if (delay <= 4650) {
+          await expect(
+            raise,
+            `${kind} must still be in active round at ${delay}ms before skip`,
+          ).toBeDisabled();
+        }
         if (!(await raise.isEnabled())) {
           await page.keyboard.press("Space");
-          const settle = Math.ceil(Math.max(100, 2600 - delay) / 16) * 16;
-          await page.clock.runFor(settle);
+          await page.clock.runFor(160);
         }
         await expect(
           raise,
-          `${kind} controls free after skip at ${delay}ms`,
+          `${kind} controls free immediately after skip at ${delay}ms`,
         ).toBeEnabled();
         expect(errors, `${kind} errors after skip at ${delay}ms`).toEqual([]);
 
@@ -1466,6 +1506,7 @@ for (const kind of ["gilded", "corners"] as const) {
       const sub = join(temp, `gap-${kind}-${layout}`);
       await mkdir(sub, { recursive: true });
       const folder = await copyGame(sub, "sample-six");
+      await shortStops(folder);
       await setBoxKind(folder, kind, 1);
       await makeAll15Round(folder);
 
@@ -1586,7 +1627,7 @@ for (const kind of ["gilded", "corners"] as const) {
         };
 
         await startRound(page);
-        await page.clock.runFor(2900);
+        await page.clock.runFor(1100);
         // Sample across early arrival, full-board arrival (reel 5 mid-arrival), settled pulse/light, and leaving.
         for (const [delta, label, allReelsExpected] of [
           [160, "arrival-early", false],
@@ -1723,6 +1764,24 @@ for (const style of ["boxes", "symbols"] as const) {
     await mkdir(sub, { recursive: true });
     const folder = await copyGame(sub, "sample-six");
     await setWinStyle(folder, style, 1);
+    if (style === "symbols") {
+      // Align all 5 reels' start (startStagger: 0) while keeping pull-back (0.14 in 150 ms)
+      // and blur so every one of the 5 promoted winners pulls back and travels downward
+      // within the 300 ms early-spin leaving fade.
+      const gamePath = join(folder, "game.json");
+      const doc = JSON.parse(await readFile(gamePath, "utf8")) as {
+        frontend: {
+          children: { reelSet: { settings: Record<string, unknown> } };
+        };
+      };
+      Object.assign(doc.frontend.children.reelSet.settings, {
+        startStagger: 0,
+        minSpinMs: 0,
+        stagger: 80,
+        springMs: 0,
+      });
+      await writeFile(gamePath, JSON.stringify(doc, null, 2));
+    }
 
     if (style === "symbols") {
       // Count WebGL quads rendered per frame so duplicate strip symbols behind promoted winners fail.
@@ -1944,20 +2003,20 @@ for (const style of ["boxes", "symbols"] as const) {
             }
           | undefined;
         for (let t = 16; t <= 336; t += 16) {
-          if (style === "symbols" && (t === 16 || t === 128 || t === 160)) {
+          if (style === "symbols" && (t === 16 || t === 80 || t === 128)) {
             await page.evaluate(() =>
               (Reflect.get(window, "__resetQuadCount") as () => void)(),
             );
           }
           await page.clock.runFor(16);
-          if (style === "symbols" && (t === 16 || t === 128 || t === 160)) {
+          if (style === "symbols" && (t === 16 || t === 80 || t === 128)) {
             const rollingQuads = await page.evaluate(() =>
               (Reflect.get(window, "__readQuadCount") as () => number)(),
             );
             expect(
               rollingQuads,
               `${style} wait=${waitMs}ms t=${t}ms: rolling frame drew ${rollingQuads} quads vs ${restQuads} at rest (duplicate winning symbol drawn behind promoted winner)`,
-            ).toBeLessThanOrEqual(restQuads + 12);
+            ).toBeLessThanOrEqual(restQuads);
           }
           readoutSteps.push(await meanLuma(winReadoutClip));
           if (t === 64) {
@@ -2008,7 +2067,7 @@ for (const style of ["boxes", "symbols"] as const) {
               ) - openingBox.y,
           );
           const matchedDys: number[] = [];
-          for (let col = 0; col < 1; col++) {
+          for (let col = 0; col < 5; col++) {
             const match = bestVerticalShift(
               beforeOpeningRaw.data,
               at96OpeningRaw.data,
@@ -2072,6 +2131,7 @@ test("symbols style dims only the reel opening behind the frame, glows winners, 
   const sub = join(temp, "symbols-browser");
   await mkdir(sub, { recursive: true });
   const folder = await copyGame(sub, "sample-six");
+  await shortStops(folder);
   await setWinStyle(folder, "symbols", 1);
 
   await page.setViewportSize({ width: 480, height: 270 });
@@ -2151,7 +2211,7 @@ test("symbols style dims only the reel opening behind the frame, glows winners, 
     // while keeping background outside untouched, every winning symbol bright above the dark
     // sheet, and a warm glow halo visible in the border ring around every winning symbol.
     await startRound(page);
-    await page.clock.runFor(3200);
+    await page.clock.runFor(1500);
     const smallBg = await page.screenshot({ clip: bgClip });
     const smallBgDiff = await compare(page, restBg, smallBg, zeroRect);
     expect(
@@ -2262,7 +2322,7 @@ test("symbols style dims only the reel opening behind the frame, glows winners, 
 
     // 2. Big win + skip + layout turn cleanly.
     await startRound(page);
-    await page.clock.runFor(1700);
+    await page.clock.runFor(1500);
     await page.setViewportSize({ width: 270, height: 480 });
     await page.clock.runFor(64);
     await page.keyboard.press("Space");
@@ -2273,7 +2333,7 @@ test("symbols style dims only the reel opening behind the frame, glows winners, 
 
     // 3. Quiet return <= bet (line-win): plain box only, no dark sheet dimming inside opening.
     await startRound(page);
-    await page.clock.runFor(1300);
+    await page.clock.runFor(1150);
     const quietDuring = await meanLuma(
       await page.screenshot({ clip: openingClip }),
     );
@@ -2301,7 +2361,7 @@ test("symbols style dims only the reel opening behind the frame, glows winners, 
     // 5. reducedMotion: sheet and steady glow stay completely still once lit.
     await page.emulateMedia({ reducedMotion: "reduce" });
     await startRound(page);
-    await page.clock.runFor(3200);
+    await page.clock.runFor(1500);
     const steadyA = await page.screenshot({ clip: openingClip });
     const steadyLuma = await meanLuma(steadyA);
     expect(
@@ -2330,6 +2390,7 @@ test("symbols style promotes pictureless winners bright above the dark sheet in 
   const sub = join(temp, "symbols-pictureless");
   await mkdir(sub, { recursive: true });
   const folder = await copyGame(sub, "sample-six");
+  await shortStops(folder);
   await setWinStyle(folder, "symbols", 1);
 
   // Move high-1's picture in scene.json to a name unknown to the math so big-win's five
@@ -2426,7 +2487,7 @@ test("symbols style promotes pictureless winners bright above the dark sheet in 
       };
 
       await startRound(page);
-      await page.clock.runFor(3500);
+      await page.clock.runFor(1700);
       const duringRaw = await sharp(await page.screenshot({ clip }))
         .ensureAlpha()
         .raw()

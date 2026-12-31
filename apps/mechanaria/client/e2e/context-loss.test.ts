@@ -22,7 +22,7 @@ import {
   verifyContextLossAt,
   watchContextLossErrors,
 } from "./context-loss.ts";
-import { copyGame, session } from "./game-folder.ts";
+import { copyGame, session, shortStops } from "./game-folder.ts";
 import type {} from "./pages/stage.ts";
 import { createServer, freePort } from "./server.ts";
 import { listenToSpeakers, soundsInOrder } from "./speakers.ts";
@@ -46,6 +46,7 @@ let workerTemp: string;
 let serverPort: string;
 let server: ReturnType<typeof createServer> | undefined;
 let s6Folder: string;
+let s6FastFolder: string;
 let s6CornersFolder: string;
 let s6SymbolsFolder: string;
 let plFolder: string;
@@ -201,7 +202,7 @@ async function readDisplayedWinMinor(page: Page): Promise<bigint> {
 
 async function advanceUntilCountRising(page: Page, finalWinMinor: bigint) {
   let shown = 0n;
-  for (let i = 0; i < 80; i++) {
+  for (let i = 0; i < 120; i++) {
     shown = await readDisplayedWinMinor(page);
     if (shown > 0n && shown < finalWinMinor) break;
     await page.clock.runFor(50);
@@ -211,6 +212,53 @@ async function advanceUntilCountRising(page: Page, finalWinMinor: bigint) {
     `expected win count to be rising (0 < displayed < ${finalWinMinor}), got ${shown}`,
   ).toBe(true);
   return shown;
+}
+
+async function isPastGridRevealed(page: Page) {
+  return page.evaluate(() => {
+    const g = window.__ctxGame;
+    if (!g) return false;
+    const events = g.model.read("round.events");
+    const cursor = Number(g.model.read("round.cursor") ?? 0);
+    if (!Array.isArray(events)) return false;
+    const gridIdx = events.findIndex(
+      (e) =>
+        e &&
+        typeof e === "object" &&
+        "payload" in e &&
+        (e as { payload?: { kind?: string } }).payload?.kind ===
+          "grid-revealed",
+    );
+    return gridIdx >= 0 && cursor >= gridIdx + 1;
+  });
+}
+
+async function advanceUntilReelsRest(page: Page) {
+  let rested = false;
+  for (let i = 0; i < 120; i++) {
+    rested = await isPastGridRevealed(page);
+    if (rested) break;
+    await page.clock.runFor(100);
+  }
+  expect(
+    rested,
+    "expected reels to finish spinning and enter win presentation (past grid-revealed)",
+  ).toBe(true);
+}
+
+async function advanceUntilSpecialWin(page: Page) {
+  let active = false;
+  for (let i = 0; i < 140; i++) {
+    active = await page.evaluate(
+      () => window.__ctxGame?.model.read("specialWin.active") === true,
+    );
+    if (active) break;
+    await page.clock.runFor(100);
+  }
+  expect(
+    active,
+    "expected specialWin.active to be true before context loss",
+  ).toBe(true);
 }
 
 async function winningCellBoxes(
@@ -578,10 +626,22 @@ test.describe("graphics context loss recovery", () => {
       JSON.stringify(checked265.value),
     );
 
+    // Fast-spin copy for non-spin context-loss tests (win boxes, counts, chrome).
+    const fastParent = join(workerTemp, "fast-parent");
+    await mkdir(fastParent);
+    s6FastFolder = await copyGame(fastParent, "sample-six");
+    await shortStops(s6FastFolder);
+    await mkdir(join(s6FastFolder, "math/rounds"), { recursive: true });
+    await writeFile(
+      join(s6FastFolder, "math/rounds/r265.json"),
+      JSON.stringify(checked265.value),
+    );
+
     // Second Sample Six copy configured with `corners` win boxes.
     const cornersParent = join(workerTemp, "corners-parent");
     await mkdir(cornersParent);
     s6CornersFolder = await copyGame(cornersParent, "sample-six");
+    await shortStops(s6CornersFolder);
     await writeFile(
       join(s6CornersFolder, "math/rounds/r265.json"),
       JSON.stringify(checked265.value),
@@ -596,7 +656,7 @@ test.describe("graphics context loss recovery", () => {
       "corners";
     await writeFile(gameJsonPath, JSON.stringify(gameDoc));
 
-    // Third Sample Six copy configured with `symbols` win style.
+    // Third Sample Six copy configured with `symbols` win style (short stops, keeping pull-back).
     const symbolsParent = join(workerTemp, "symbols-parent");
     await mkdir(symbolsParent);
     s6SymbolsFolder = await copyGame(symbolsParent, "sample-six");
@@ -607,9 +667,18 @@ test.describe("graphics context loss recovery", () => {
     const symGamePath = join(s6SymbolsFolder, "game.json");
     const symGameDoc = JSON.parse(await readFile(symGamePath, "utf8")) as {
       frontend: {
-        children: { winPresentation: { settings: Record<string, unknown> } };
+        children: {
+          reelSet: { settings: Record<string, unknown> };
+          winPresentation: { settings: Record<string, unknown> };
+        };
       };
     };
+    Object.assign(symGameDoc.frontend.children.reelSet.settings, {
+      stagger: 80,
+      minSpinMs: 0,
+      springMs: 0,
+      tensionCount: 0,
+    });
     symGameDoc.frontend.children.winPresentation.settings["highlight.style"] =
       "symbols";
     await writeFile(symGamePath, JSON.stringify(symGameDoc));
@@ -935,12 +1004,24 @@ test.describe("graphics context loss recovery", () => {
         });
 
         // 6. At the first box (reels have rested, boxes arriving).
-        await verifyContextLossAt(page, {
+        const s6Cells = await elementBox(page, "reel-cells");
+        const firstBoxReport = await verifyContextLossAt(page, {
           name: `Sample Six ${layout} first box`,
           reach: async (p) => {
-            await p.clock.runFor(1480);
+            await advanceUntilReelsRest(p);
+            await p.clock.runFor(250);
           },
         });
+        const s6WinBoxes = await winningCellBoxes(page, s6Cells);
+        const firstBoxNoBox = await captureWithoutWinBoxes(page);
+        expect(
+          await countAddedGoldPixelsInBoxes(
+            firstBoxReport.before,
+            firstBoxNoBox,
+            s6WinBoxes,
+          ),
+          `Sample Six ${layout} first box must actually be drawn before context loss`,
+        ).toBeGreaterThan(30);
 
         // 7. While the count of a big win rises (0 < displayed < 800).
         await verifyContextLossAt(page, {
@@ -960,7 +1041,8 @@ test.describe("graphics context loss recovery", () => {
           name: `Sample Six ${layout} special-win sign`,
           reach: async (p) => {
             await startRound(p);
-            await p.clock.runFor(3100);
+            await advanceUntilSpecialWin(p);
+            await p.clock.runFor(250);
           },
         });
 
@@ -972,6 +1054,10 @@ test.describe("graphics context loss recovery", () => {
           reach: async (p) => {
             await startRound(p);
             await p.clock.runFor(2200);
+            expect(
+              await isPastGridRevealed(p),
+              "tension must still be spinning before context loss",
+            ).toBe(false);
           },
         });
 
@@ -1027,12 +1113,24 @@ test.describe("graphics context loss recovery", () => {
         });
 
         // 4. At the first box.
-        await verifyContextLossAt(page, {
+        const plCells = await elementBox(page, "reel-cells");
+        const plFirstBox = await verifyContextLossAt(page, {
           name: `Pocket Lines ${layout} first box`,
           reach: async (p) => {
-            await p.clock.runFor(800);
+            await advanceUntilReelsRest(p);
+            await p.clock.runFor(250);
           },
         });
+        const plWinBoxes = await winningCellBoxes(page, plCells);
+        const plFirstBoxNoBox = await captureWithoutWinBoxes(page);
+        expect(
+          await countAddedGoldPixelsInBoxes(
+            plFirstBox.before,
+            plFirstBoxNoBox,
+            plWinBoxes,
+          ),
+          `Pocket Lines ${layout} first box must actually be drawn before context loss`,
+        ).toBeGreaterThan(30);
 
         // 5. While the count of the largest win rises (0 < displayed < 400).
         await verifyContextLossAt(page, {
@@ -1058,7 +1156,7 @@ test.describe("graphics context loss recovery", () => {
   }
 
   for (const [kind, getFolder, cacheKey] of [
-    ["gilded", () => s6Folder, "s6"],
+    ["gilded", () => s6FastFolder, "s6-fast"],
     ["corners", () => s6CornersFolder, "s6-corners"],
   ] as const) {
     test(`Sample Six ${kind} boxes: arrival and pulse recover identically in landscape and portrait`, async ({
@@ -1095,13 +1193,14 @@ test.describe("graphics context loss recovery", () => {
           ).toBeGreaterThan(30);
         };
 
-        // Landscape arrival (mid-reveal ~2900 ms from spin start) and pulse (~3620 ms).
+        // Landscape arrival (mid-reveal after reels rest) and pulse (+720 ms).
         const landCells = await elementBox(page, "reel-cells");
         const landArrival = await verifyContextLossAt(page, {
           name: `${kind} landscape arrival`,
           reach: async (p) => {
             await startRound(p);
-            await p.clock.runFor(2900);
+            await advanceUntilReelsRest(p);
+            await p.clock.runFor(250);
           },
         });
         const landWinBoxes = await winningCellBoxes(page, landCells);
@@ -1136,7 +1235,8 @@ test.describe("graphics context loss recovery", () => {
           name: `${kind} portrait arrival`,
           reach: async (p) => {
             await startRound(p);
-            await p.clock.runFor(2900);
+            await advanceUntilReelsRest(p);
+            await p.clock.runFor(250);
           },
         });
         const portWinBoxes = await winningCellBoxes(page, portCells);
@@ -1183,7 +1283,12 @@ test.describe("graphics context loss recovery", () => {
         name: "symbols landscape big win",
         reach: async (p) => {
           await startRound(p);
-          await p.clock.runFor(2100);
+          await advanceUntilReelsRest(p);
+          await p.clock.runFor(600);
+          expect(
+            await readDisplayedWinMinor(p),
+            "symbols landscape big win must show rising/settled win amount before context loss",
+          ).toBeGreaterThan(0n);
         },
       });
       await finishHeldRound(page);
@@ -1206,19 +1311,36 @@ test.describe("graphics context loss recovery", () => {
         name: "symbols portrait big win",
         reach: async (p) => {
           await startRound(p);
-          await p.clock.runFor(2100);
+          await advanceUntilReelsRest(p);
+          await p.clock.runFor(600);
+          expect(
+            await readDisplayedWinMinor(p),
+            "symbols portrait big win must show rising/settled win amount before context loss",
+          ).toBeGreaterThan(0n);
         },
       });
       await finishHeldRound(page);
 
       // 4. Quiet return <= bet in symbols style (plain box only, zero sheet/glow).
-      await verifyContextLossAt(page, {
+      const quietCells = await elementBox(page, "reel-cells");
+      const quietReport = await verifyContextLossAt(page, {
         name: "symbols portrait quiet return",
         reach: async (p) => {
           await startRound(p);
-          await p.clock.runFor(1300);
+          await advanceUntilReelsRest(p);
+          await p.clock.runFor(250);
         },
       });
+      const quietBoxes = await winningCellBoxes(page, quietCells);
+      const quietNoBox = await captureWithoutWinBoxes(page);
+      expect(
+        await countAddedGoldPixelsInBoxes(
+          quietReport.before,
+          quietNoBox,
+          quietBoxes,
+        ),
+        "symbols portrait quiet return must show its plain win box before context loss",
+      ).toBeGreaterThan(20);
       await finishHeldRound(page);
       expect(watcher.problems).toEqual([]);
     } finally {
@@ -1231,8 +1353,8 @@ test.describe("graphics context loss recovery", () => {
   }) => {
     const watcher = watchContextLossErrors(page);
     try {
-      await startGameServer(s6Folder, "r265,loss");
-      const url = await clientUrl(s6Folder, "s6");
+      await startGameServer(s6FastFolder, "r265,loss");
+      const url = await clientUrl(s6FastFolder, "s6-fast");
       await openHeldGame(page, url, compactLand);
 
       // 1. Two losses one after the other mid-count.
@@ -1240,7 +1362,7 @@ test.describe("graphics context loss recovery", () => {
         name: "two consecutive losses during big win",
         reach: async (p) => {
           await startRound(p);
-          await p.clock.runFor(1900);
+          await advanceUntilCountRising(p, 800n);
         },
         options: { cycles: 2 },
       });
@@ -1285,8 +1407,8 @@ test.describe("graphics context loss recovery", () => {
     const watcher = watchContextLossErrors(page);
     try {
       // Sample Six `line-win` pays 1x bet (not celebrated); `loss` pays 0.
-      await startGameServer(s6Folder, "loss,line-win,loss");
-      const url = await clientUrl(s6Folder, "s6");
+      await startGameServer(s6FastFolder, "loss,line-win,loss");
+      const url = await clientUrl(s6FastFolder, "s6-fast");
       await listenToSpeakers(page);
       await openHeldGame(page, url, compactLand);
 
@@ -1318,7 +1440,7 @@ test.describe("graphics context loss recovery", () => {
         name: "losing spin after reels rest",
         reach: async (p) => {
           await startRound(p);
-          await p.clock.runFor(2700);
+          await finishHeldRound(p);
           await assertNoSignOrPose("loss before context loss");
         },
       });
@@ -1361,7 +1483,8 @@ test.describe("graphics context loss recovery", () => {
         name: "return equal to bet during plain box",
         reach: async (p) => {
           await startRound(p);
-          await p.clock.runFor(2800);
+          await advanceUntilReelsRest(p);
+          await p.clock.runFor(50);
           await assertNoSignOrPose("1x bet before context loss");
         },
       });
@@ -1522,6 +1645,7 @@ test.describe("graphics context loss recovery", () => {
     const pageDir = await mkdtemp(join(workerTemp, "s6-page-"));
     try {
       const s6PageFolder = await copyGame(pageDir, "sample-six");
+      await shortStops(s6PageFolder);
       await copyFile(
         fileURLToPath(
           new URL(

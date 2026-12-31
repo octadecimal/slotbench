@@ -2,7 +2,7 @@ import { expect, type Page } from "@playwright/test";
 import type { openGame } from "../src/open-game.ts";
 import { compare } from "./pictures.ts";
 import { type createServer, test } from "./server.ts";
-import { holdTime } from "./time.ts";
+import { drawLess, holdTime } from "./time.ts";
 
 declare global {
   interface Window {
@@ -84,6 +84,14 @@ function playOn(page: Page) {
           window.written.includes(text) || window.game.texts().includes(text),
         inEuros.format(Number(amount) / 100),
       ),
+    skipIfPresenting: async () => {
+      if (
+        (await page.evaluate(() => window.game.model.read("lifecycle"))) ===
+        "presenting"
+      ) {
+        await page.keyboard.press("Space");
+      }
+    },
     picture: () => page.locator("canvas").screenshot(),
   };
 }
@@ -91,11 +99,21 @@ type Player = ReturnType<typeof playOn>;
 
 /** Waits for the end of a round, which has to be as the server's journal has it. */
 async function agree(
-  { read, hasWritten }: Player,
+  { read, hasWritten, skipIfPresenting }: Player,
   server: ReturnType<typeof createServer>,
   rounds: number,
+  options?: { readonly waitNatural?: boolean },
 ) {
   await expect.poll(() => server.closed().length).toBe(rounds);
+  if (!options?.waitNatural) {
+    await expect
+      .poll(async () => {
+        const lc = await read("lifecycle");
+        if (lc === "presenting") await skipIfPresenting();
+        return lc;
+      })
+      .toBe("idle");
+  }
   const { as, bet, total, balance } = server.closed().at(-1) ?? {};
   const win = String((Number(total) * Number(bet)) / 1_000_000);
   await expect
@@ -154,20 +172,20 @@ test("a loss, a win and a void round each end with the journal's money", async (
   await expect(player.status).toBeEmpty();
 
   await player.spin();
-  await agree(player, server, 1);
+  await agree(player, server, 1, { waitNatural: true });
   expect(server.closed().at(-1)).toMatchObject({
     total: "0",
     balance: "99900",
   });
   await player.moreBet();
   await page.keyboard.press("Space");
-  await agree(player, server, 2);
+  await agree(player, server, 2, { waitNatural: true });
   expect(server.closed().at(-1)).toMatchObject({ bet: "200", as: "settled" });
   expect(await player.read("shown.win")).not.toBe("0");
   await expect(player.status).toBeEmpty();
 
   await player.spin();
-  await agree(player, server, 3);
+  await agree(player, server, 3, { waitNatural: true });
   expect(server.closed().at(-1)).toMatchObject({ as: "voided" });
   await expect(player.status).toHaveText(words.voided);
 });
@@ -207,6 +225,7 @@ test("a page that is loaded again during a round shows its end, with its bet", a
   await player.is("idle");
   await player.moreBet();
   await holdTime(page);
+  await drawLess(page);
 
   // While the reels spin.
   await player.spin();
@@ -219,7 +238,7 @@ test("a page that is loaded again during a round shows its end, with its bet", a
   // While the win is counted.
   await player.spin();
   await player.is("presenting");
-  await page.clock.runFor(2500);
+  await page.clock.runFor(3100);
   expect(await player.read("lifecycle")).toBe("presenting");
   await player.reload();
   await agree(player, server, 2);
@@ -414,13 +433,14 @@ test("real picks add up over many spins", async ({ page, server }) => {
   await player.open();
   await player.is("idle");
   await holdTime(page);
+  await drawLess(page);
   for (let spin = 1; spin <= 12; spin += 1) {
     await player.spin();
     await player.is("presenting");
     // Some are walked to their end, and the others are skipped.
     if (spin % 4 === 0) await page.clock.runFor(20_000);
     else await player.spin();
-    await agree(player, server, spin);
+    await agree(player, server, spin, { waitNatural: true });
   }
   const balance = server
     .closed()

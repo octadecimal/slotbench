@@ -23,6 +23,7 @@ declare global {
         listen(
           cb: (event: string, data: Record<string, unknown>) => void,
         ): () => void;
+        read(name: string): unknown;
       };
       corners(ref: {
         scene: string;
@@ -1510,7 +1511,7 @@ test.describe("wins in three sizes", () => {
       // In Pocket Lines portrait at 390x844, win-value sits around x: 117..273, y: 398..440.
       const clip = { x: 100, y: 390, width: 190, height: 60 };
       await startVerifiedSpin(page, srv);
-      await page.clock.runFor(2080 + 1000);
+      await page.clock.runFor(spinEndMs + 1000);
       const { data, info } = await grabRaw(page, clip);
       let minY = info.height;
       let maxY = 0;
@@ -1985,25 +1986,45 @@ stage.running.call = (action, data) => {
       });
       const stopsBefore = await countSounds("reel-stop");
       await startVerifiedSpin(page, srv);
-      // Advance until reel 0 lands and its `land` symbol clip is active (300 ms).
+      // Advance until reel 0 lands and its `land` symbol clip starts (300 ms).
       await page.clock.runFor(1150);
       for (
         let i = 0;
-        i < 8 && (await countSounds("reel-stop")) === stopsBefore;
+        i < 20 && (await countSounds("reel-stop")) === stopsBefore;
         i++
       ) {
         await page.clock.runFor(50);
       }
       expect(await countSounds("reel-stop")).toBeGreaterThan(stopsBefore);
+      // Advance 150 ms past landing so the 120 ms blur fade has finished while the
+      // 300 ms `land` clip is still mid-flight on column 0.
+      await page.clock.runFor(150);
+      const playingLand = await page.evaluate(() => {
+        const playing = window.__plGame?.stage.read("playing");
+        return Array.isArray(playing)
+          ? (
+              playing as readonly {
+                clip?: string;
+                position?: { column?: number };
+              }[]
+            ).filter((p) => p.clip === "land" && p.position?.column === 0)
+              .length
+          : 0;
+      });
+      expect(
+        playingLand,
+        "land clip must be active on reel 0 during landing",
+      ).toBe(3);
       const landA = await grabRaw(page, col0Clip);
       await page.clock.runFor(100);
       const landB = await grabRaw(page, col0Clip);
       const landDiff = countDiffPixels(landA, landB, 0);
 
       // Advance until line-win starts, then into `cherry-win` peak (+1560 ms) and +200 ms later.
-      for (let i = 0; i < 30 && (await countSounds("line-win")) === 0; i++) {
+      for (let i = 0; i < 60 && (await countSounds("line-win")) === 0; i++) {
         await page.clock.runFor(50);
       }
+      expect(await countSounds("line-win")).toBeGreaterThan(0);
       await page.clock.runFor(1560);
       const reelsA = await grabRaw(page, reelsClip);
       await page.clock.runFor(200);
@@ -2117,10 +2138,22 @@ stage.running.call = (action, data) => {
       "every clip ends in the same order with reduced motion as without",
     ).toEqual(normal.ends.map((e) => e.clip));
     for (let i = 0; i < reduced.ends.length; i++) {
-      // Reduced motion skips the 320 ms spring, so every clip ends ~320 ms earlier.
+      const clip = reduced.ends[i]!.clip;
       const shift = normal.ends[i]!.at - reduced.ends[i]!.at;
-      expect(shift).toBeGreaterThanOrEqual(250);
-      expect(shift).toBeLessThanOrEqual(400);
+      if (clip === "land") {
+        // `land` starts on `reelLanded` in both modes, so it ends at the same time.
+        expect(
+          Math.abs(shift),
+          `land clip #${i} end shift`,
+        ).toBeLessThanOrEqual(50);
+      } else {
+        // Post-spin clips wait for rest: normal has a 320 ms spring while reduced motion
+        // skips the spring and finishes the 120 ms blur fade (~200 ms earlier).
+        expect(shift, `${clip} clip #${i} end shift`).toBeGreaterThanOrEqual(
+          150,
+        );
+        expect(shift, `${clip} clip #${i} end shift`).toBeLessThanOrEqual(250);
+      }
     }
   });
 

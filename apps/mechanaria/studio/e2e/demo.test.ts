@@ -208,7 +208,7 @@ test("a setting saved with edit shows in the demo client once the demo starts ag
   const stagger = studioPage
     .getByRole("complementary", { name: "Inspector" })
     .getByRole("spinbutton", { name: "Time between stops" });
-  await slow(stagger).toHaveValue("140");
+  await slow(stagger).toHaveValue("280");
   await stagger.fill("2000");
   await stagger.press("Enter");
   await studioPage.keyboard.press("Control+s");
