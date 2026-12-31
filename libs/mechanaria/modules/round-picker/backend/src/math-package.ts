@@ -56,9 +56,12 @@ export function acceptArchive(
   if (archive.seedShortfalls.length > 0) {
     throw refuse("It has fewer seeds than its plan asks for.");
   }
-  if (archive.requiredEventCapabilities.length > 0) {
+  const unsupportedCapabilities = archive.requiredEventCapabilities.filter(
+    (capability) => capability !== "grid-transformations",
+  );
+  if (unsupportedCapabilities.length > 0) {
     throw refuse(
-      `It requires ${archive.requiredEventCapabilities.join(", ")}, which this server does not have.`,
+      `It requires ${unsupportedCapabilities.join(", ")}, which this server does not have.`,
     );
   }
   if (archive.mathHash !== pinnedIdentity) {
@@ -66,14 +69,25 @@ export function acceptArchive(
       `The game is made for the math ${pinnedIdentity}, and this is ${archive.mathHash}.`,
     );
   }
+  const { symbols, dimensions, modeIds } = archive.math;
   const rounds = archive.rounds.map((round, index) => {
     const checked = checkRecordedRound(round);
-    if (checked.ok) return checked.value;
-    const [first] = checked.problems;
-    throw refuse(`Its round ${index}, at ${first?.at}: ${first?.message}`);
+    if (!checked.ok) {
+      const [first] = checked.problems;
+      throw refuse(`Its round ${index}, at ${first?.at}: ${first?.message}`);
+    }
+    if (
+      checked.value.dimensions &&
+      (checked.value.dimensions.reels !== dimensions.reels ||
+        checked.value.dimensions.rows !== dimensions.rows)
+    ) {
+      throw refuse(
+        `Its round ${index} has dimensions ${checked.value.dimensions.reels} by ${checked.value.dimensions.rows}, which differ from the math's ${dimensions.reels} by ${dimensions.rows}.`,
+      );
+    }
+    return checked.value;
   });
 
-  const { symbols, dimensions, modeIds } = archive.math;
   const occurring = new Set(
     rounds.flatMap(({ events }) => events.map(({ payload }) => payload.kind)),
   );
