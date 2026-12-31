@@ -171,9 +171,15 @@ export function readRound(
 
   const steps = events.map((event, index): RoundStep => {
     const { kind } = event.payload;
+    // An opening is the same kind of event as a fall, and is called by what it does.
+    const opens =
+      kind === "grid-transformed" &&
+      "operation" in event.payload &&
+      event.payload.operation === "expand";
     return {
       kind,
       ...eventWords(kind),
+      ...(opens && { name: "reels opened", short: "open" }),
       mode: modeName(event.modePath.at(-1) ?? ""),
       detail: detailOf(event, money),
       answers: answered[index] ?? [],
@@ -233,6 +239,11 @@ function detailOf(
         .join(", ");
     }
     case "grid-transformed":
+      if (event.operation === "expand") {
+        return event.positions.length
+          ? `${event.positions.length} cells change as the reels open`
+          : "The reels open, and no cell changes";
+      }
       return event.positions.length
         ? `${event.positions.length} cells change by ${event.operation}`
         : `The grid transforms by ${event.operation}`;

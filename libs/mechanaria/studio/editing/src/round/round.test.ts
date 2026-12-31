@@ -354,6 +354,45 @@ describe("comparing the model", () => {
     });
   });
 
+  it.each([
+    [[[0, 1]], "1 cells change as the reels open"],
+    [[], "The reels open, and no cell changes"],
+  ])("calls an opening by what it does", async (positions, detail) => {
+    const opening = {
+      modePath: ["base"],
+      delta: "0",
+      runningTotal: "0",
+      payload: {
+        kind: "grid-transformed",
+        ...{
+          action: "open",
+          operation: "expand",
+          before: [["w", "a"]],
+          after: [["w", "w"]],
+          positions,
+          held: [],
+          drawSequences: [],
+          collected: "0",
+        },
+      },
+    };
+    const read = readRound(
+      {
+        ...made,
+        answer: {
+          ...made.answer,
+          round: { ...made.answer.round, events: [opening] },
+        },
+      },
+      await graph(false),
+    );
+    expect(read.events[0]).toMatchObject({
+      name: "reels opened",
+      short: "open",
+      detail,
+    });
+  });
+
   it("lists every stop and fall label across a 4-win cascading round", async () => {
     const events: PlayedRound["answer"]["round"]["events"][number][] = [
       event("round-started"),
