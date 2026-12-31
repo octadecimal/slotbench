@@ -892,7 +892,10 @@ test.describe("wins in three sizes", () => {
       await page.clock.runFor(16);
     }
     // Advance to just before big win ends (2700 ms): box and sheet are still full.
-    await page.clock.runFor(2656);
+    // Sample 48 ms apart so only stationary gold box pixels (not moving particles) are tracked.
+    await page.clock.runFor(2608);
+    const stableGold = await grabRaw(page);
+    await page.clock.runFor(48);
     const beforeLeave = await grabRaw(page);
     // Measure each winning box on its own (grouped per reel column across reelsRect)
     // so an orbiting running light passing one pixel does not cause a false step, while
@@ -915,8 +918,18 @@ test.describe("wins in three sizes", () => {
     for (let y = reelsRect.y; y < maxY; y++) {
       for (let x = reelsRect.x; x < maxX; x++) {
         const [r, g, b] = pixelAt(beforeLeave, x, y);
+        const [pr, pg, pb] = pixelAt(stableGold, x, y);
         const restR = pixelAt(restRaw, x, y)[0];
-        if (r > 175 && g > 150 && r - b > 30 && r - restR > 60) {
+        if (
+          r > 175 &&
+          g > 150 &&
+          r - b > 30 &&
+          r - restR > 60 &&
+          pr > 175 &&
+          pg > 150 &&
+          pr - pb > 30 &&
+          pr - restR > 60
+        ) {
           const col = Math.min(4, Math.floor((x - reelsRect.x) / colWidth));
           const box = boxes[col]!;
           box.pts.push({ x, y, restR });
