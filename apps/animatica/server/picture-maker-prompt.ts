@@ -27,7 +27,19 @@ export type BuildFramesPromptResult =
 export const BURST_NO_OUTLINES_SENTENCE =
   "Everything is made of light and color, without outlines.";
 
-export const BURST_NEGATIVE_PROMPT = `${DEFAULT_BURST_NEGATIVE_PROMPT}, outlines, dark outlines, black outlines`;
+const BURST_NEGATIVE_PROMPT = [
+  ...DEFAULT_BURST_NEGATIVE_PROMPT.split(", ").filter(
+    (phrase) =>
+      phrase !== "flat decal" &&
+      phrase !== "cartoon shape" &&
+      phrase !== "text",
+  ),
+  "captions",
+  "watermark",
+  "outlines",
+  "dark outlines",
+  "black outlines",
+].join(", ");
 
 /**
  * Strips outline phrases (positive or negative, with describing words and "with"/"without"/"no"/"in black")
@@ -110,12 +122,13 @@ export function buildFramesPrompt(
     };
   }
 
+  const subjectSentence = /[.!?]$/.test(subject) ? subject : `${subject}.`;
   if (input.kind === "turn") {
     return {
       ok: true,
       subject,
       style,
-      prompt: `A single ${subject}, centered in the middle, whole, with clear room around it on all sides, seen straight from the front, isolated on a plain flat cool gray background (#82898c), no floor, no cast shadow, no text. Style: ${style}`,
+      prompt: `One object: ${subjectSentence} Center it, seen straight from the front unless described otherwise, fully visible with clear room around it on all sides. Isolate it on a plain flat cool gray background (#82898c), with no floor or cast shadow. No added letters, numbers or text. Style: ${style}`,
     };
   }
 
@@ -125,7 +138,7 @@ export function buildFramesPrompt(
     ok: true,
     subject,
     style,
-    prompt: `One sudden radial burst of ${subject}, centered in the middle, whole, with clear room around it on all sides, expanding quickly from the center and fading out at the end, fixed camera, isolated on a plain uniform pure black background, no floor, no text.${styleClause} ${BURST_NO_OUTLINES_SENTENCE}`,
+    prompt: `One burst: ${subjectSentence} The center is empty black at first. Then the burst starts small and opens quickly outward in all directions. Pieces fly apart, then thin out and go out like light, leaving pure black. Fixed camera. At its largest the burst fills about two thirds of the picture, with wide empty black space on all four sides. Keep the entire burst inside the frame on a pure black background with no floor or horizon. No added fire, smoke, ashes or text.${styleClause} ${BURST_NO_OUTLINES_SENTENCE}`,
     negativePrompt: BURST_NEGATIVE_PROMPT,
   };
 }

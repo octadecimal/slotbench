@@ -9,8 +9,6 @@ import {
 } from "./fake-picture-maker.ts";
 import {
   buildFramesPrompt,
-  BURST_NEGATIVE_PROMPT,
-  BURST_NO_OUTLINES_SENTENCE,
   stripOutlinesForBurst,
 } from "./picture-maker-prompt.ts";
 import {
@@ -179,45 +177,66 @@ describe("configuredPictureMaker loopback validation", () => {
 });
 
 describe("buildFramesPrompt word-for-word", () => {
-  it("builds the exact turn request carrying how the scene is drawn", () => {
-    const built = buildFramesPrompt({
-      kind: "turn",
-      subject: "A gold coin with a honeycomb on it",
-      style: "Cartoon with dark outlines, bright even light, strong contrast.",
-    });
-    expect(built).toEqual({
+  const turnTail =
+    " Center it, seen straight from the front unless described otherwise, fully visible with clear room around it on all sides. Isolate it on a plain flat cool gray background (#82898c), with no floor or cast shadow. No added letters, numbers or text. Style: Cartoon.";
+  const burstTail =
+    " The center is empty black at first. Then the burst starts small and opens quickly outward in all directions. Pieces fly apart, then thin out and go out like light, leaving pure black. Fixed camera. At its largest the burst fills about two thirds of the picture, with wide empty black space on all four sides. Keep the entire burst inside the frame on a pure black background with no floor or horizon. No added fire, smoke, ashes or text. Style: Cartoon. Everything is made of light and color, without outlines.";
+
+  it("builds the exact turn request", () => {
+    expect(
+      buildFramesPrompt({
+        kind: "turn",
+        subject: "A gold coin",
+        style: "Cartoon.",
+      }),
+    ).toEqual({
       ok: true,
-      subject: "A gold coin with a honeycomb on it",
-      style: "Cartoon with dark outlines, bright even light, strong contrast.",
+      subject: "A gold coin",
+      style: "Cartoon.",
       prompt:
-        "A single A gold coin with a honeycomb on it, centered in the middle, whole, with clear room around it on all sides, seen straight from the front, isolated on a plain flat cool gray background (#82898c), no floor, no cast shadow, no text. Style: Cartoon with dark outlines, bright even light, strong contrast.",
+        "One object: A gold coin. Center it, seen straight from the front unless described otherwise, fully visible with clear room around it on all sides. Isolate it on a plain flat cool gray background (#82898c), with no floor or cast shadow. No added letters, numbers or text. Style: Cartoon.",
     });
   });
 
-  it("builds the exact burst request on pure black and leaves dark outlines out", () => {
+  it("builds the exact burst request, including the negative prompt", () => {
     expect(
-      stripOutlinesForBurst(
-        "Cartoon with dark outlines, bright even light, strong contrast.",
-      ),
-    ).toBe("Cartoon, bright even light, strong contrast.");
-
-    const built = buildFramesPrompt({
-      kind: "burst",
-      subject: "A splash of warm honey",
-      style: "Cartoon with dark outlines, bright even light, strong contrast.",
-    });
-    expect(built).toEqual({
+      buildFramesPrompt({
+        kind: "burst",
+        subject: "A puff of dust",
+        style: "Cartoon.",
+      }),
+    ).toEqual({
       ok: true,
-      subject: "A splash of warm honey",
-      style: "Cartoon with dark outlines, bright even light, strong contrast.",
-      prompt: `One sudden radial burst of A splash of warm honey, centered in the middle, whole, with clear room around it on all sides, expanding quickly from the center and fading out at the end, fixed camera, isolated on a plain uniform pure black background, no floor, no text. Style: Cartoon, bright even light, strong contrast. ${BURST_NO_OUTLINES_SENTENCE}`,
-      negativePrompt: BURST_NEGATIVE_PROMPT,
+      subject: "A puff of dust",
+      style: "Cartoon.",
+      prompt:
+        "One burst: A puff of dust. The center is empty black at first. Then the burst starts small and opens quickly outward in all directions. Pieces fly apart, then thin out and go out like light, leaving pure black. Fixed camera. At its largest the burst fills about two thirds of the picture, with wide empty black space on all four sides. Keep the entire burst inside the frame on a pure black background with no floor or horizon. No added fire, smoke, ashes or text. Style: Cartoon. Everything is made of light and color, without outlines.",
+      negativePrompt:
+        "persistent candle flame, fire droplet, emoji, fire logo, outline, solid colored background, camera movement, repeated burst, captions, watermark, outlines, dark outlines, black outlines",
     });
-    if (built.ok) {
-      expect(
-        built.prompt.replace(BURST_NO_OUTLINES_SENTENCE, "").toLowerCase(),
-      ).not.toContain("outline");
-    }
+  });
+
+  it.each([
+    "fireworks",
+    "a fireball exploding",
+    "flaming rings",
+    "stardust",
+    "777s",
+    "a die showing six",
+    "an ace of spades",
+    "a sign saying WIN",
+    "a crown at an angle",
+    "a 4-leaf clover",
+  ])("leaves the instructions around %s the same", (subject) => {
+    const style = "Cartoon.";
+    expect(buildFramesPrompt({ kind: "turn", subject, style })).toMatchObject({
+      subject,
+      prompt: ["One object: ", subject, ".", turnTail].join(""),
+    });
+    expect(buildFramesPrompt({ kind: "burst", subject, style })).toMatchObject({
+      subject,
+      prompt: ["One burst: ", subject, ".", burstTail].join(""),
+    });
   });
 
   it("refuses empty subject, empty style, and text over 200 / 240 characters", () => {

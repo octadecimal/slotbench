@@ -2381,7 +2381,7 @@ describe("frames source, record and WebP sheet in SceneFolderStore", () => {
     }
   }, 30_000);
 
-  it("11d review (gesture): collectKeepPictures keeps activeGesture savedCurrent/savedUndoStack/savedRedoStack through a save during drag, then releases once ended", async () => {
+  it("collectKeepPictures keeps the committed sheet during a drag and drops a sheet from invalidated Redo", async () => {
     const sourcePng = await makePng(64, 64, {
       r: 220,
       g: 170,
@@ -2417,9 +2417,6 @@ describe("frames source, record and WebP sheet in SceneFolderStore", () => {
       },
     });
 
-    // Part 2: Gesture case — save finishing during an active gesture whose savedRedoStack holds sheet 7
-    // (even after redoStack was cleared by a failed pending rebuild during the drag), followed by
-    // cancelGesture() and Redo -> sheet 7 must survive and save cleanly, then go away once old Redo ends.
     {
       const { repository, gameFolder } = await makePocketLinesRepo({
         withoutAnimation: true,
@@ -2487,9 +2484,7 @@ describe("frames source, record and WebP sheet in SceneFolderStore", () => {
       });
       expect(r7.ok).toBe(true);
       expect(doc.undo()).toBe(true);
-      // Do NOT save Undo yet: start a drag so activeGesture captures savedRedoStack=[8->7],
-      // then a failed rebuild clears live redoStack while activeGesture is still open,
-      // and the queued Undo save runs & finishes during the drag!
+      // Save Undo during the drag after a failed rebuild clears Redo.
       expect(doc.beginGesture("speed-drag")).toBe(true);
       doc.run(
         {
@@ -2507,34 +2502,16 @@ describe("frames source, record and WebP sheet in SceneFolderStore", () => {
         makeSheet: () => Promise.resolve({ ok: false, message: "stopped" }),
       });
       expect(failed9.ok).toBe(false);
-      // Live redoStack and pendingRebuilds are now empty, while activeGesture.savedRedoStack still holds [8->7].
       expect((await doc.save()).status).toBe("saved");
-
-      // Cancel the drag -> restores savedRedoStack ([8->7]); Redo must still save cleanly!
       doc.cancelGesture("speed-drag");
-      expect(doc.read().canRedo).toBe(true);
-      expect(doc.redo()).toBe(true);
-      const redoSave = await doc.save();
-      expect(redoSave.status).toBe("saved");
+      expect(doc.read().canRedo).toBe(false);
+      expect(doc.read().motion?.clips[0]).toMatchObject({
+        sheet: sheet8Id,
+        fps: 12,
+      });
       expect(
-        (await realStore.readPicture(sheet7Id)).byteLength,
+        (await realStore.readPicture(sheet8Id)).byteLength,
       ).toBeGreaterThan(0);
-
-      // Undo back to 8 and commit a real drag edit that ends the old Redo -> sheet 7 goes away!
-      expect(doc.undo()).toBe(true);
-      expect((await doc.save()).status).toBe("saved");
-      expect(doc.beginGesture("speed-drag")).toBe(true);
-      doc.run(
-        {
-          kind: "update-frames-clip",
-          clipId: "coin",
-          fps: 24,
-          length: framesLengthMs(8, 24),
-        },
-        { gesture: "speed-drag" },
-      );
-      doc.endGesture("speed-drag");
-      expect((await doc.save()).status).toBe("saved");
       const imagesDir = join(gameFolder, "assets", "images");
       const artDir = join(gameFolder, "scene", "art");
       expect(await exists(join(imagesDir, `${sheet7Id}.webp`))).toBe(false);
