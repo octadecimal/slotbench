@@ -4,6 +4,7 @@ import { amount, array, ensure, index, object } from "./wire";
 export const gridEffectsVersion = 7;
 export const maxGridActions = 8;
 export const maxGridRepeats = 8;
+export const maxUntilNoWinRepeats = 32;
 export const maxGridWeight = 10_000;
 export const gridActions = [
   "mystery",
@@ -291,13 +292,31 @@ export function readGridEffectsV8(
     input !== null &&
     "refill" in input &&
     input.refill !== undefined;
+  const hasUntilNoWin =
+    typeof input === "object" &&
+    input !== null &&
+    "untilNoWin" in input &&
+    input.untilNoWin !== undefined;
   const wire = object(
     input,
-    hasRefill ? "repeat limit refill actions" : "repeat limit actions",
+    `repeat limit${hasUntilNoWin ? " untilNoWin" : ""}${hasRefill ? " refill" : ""} actions`,
   );
   const repeat = choice(wire.repeat, repeatsV8);
   const limit = index(wire.limit);
-  if (repeat === "none") {
+  const untilNoWin = hasUntilNoWin
+    ? (ensure(
+        typeof wire.untilNoWin === "boolean",
+        "Expected a boolean untilNoWin flag.",
+      ),
+      wire.untilNoWin)
+    : false;
+  if (untilNoWin) {
+    ensure(repeat === "cascade", "Until no win requires cascade repeat.");
+    ensure(
+      limit === maxUntilNoWinRepeats,
+      "Until no win requires a fixed limit of 32 falls.",
+    );
+  } else if (repeat === "none") {
     ensure(limit === 0, "repeat 'none' requires limit 0");
   } else {
     ensure(limit >= 1 && limit <= maxGridRepeats, "Invalid grid repeat limit.");
@@ -313,6 +332,12 @@ export function readGridEffectsV8(
     new Set(actions.map((action) => action.id)).size === actions.length,
     "Duplicate grid action ID.",
   );
+  if (untilNoWin) {
+    ensure(
+      !actions.some((a) => a.kind === "hold" || a.kind === "lock"),
+      "Until no win excludes Hold and Lock actions.",
+    );
+  }
   const needsRefill =
     repeat !== "none" ||
     actions.some((a) => a.kind === "mystery" || a.kind === "refill");
@@ -333,6 +358,7 @@ export function readGridEffectsV8(
   return {
     repeat,
     limit,
+    ...(untilNoWin ? { untilNoWin: true as const } : {}),
     ...(refill !== undefined && refill.length > 0 ? { refill } : {}),
     actions,
   };

@@ -888,6 +888,41 @@ struct ApiError {
     retry_after: Option<u32>,
 }
 
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RoundFailureDetail {
+    pub(crate) reason: &'static str,
+    pub(crate) math_hash: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) seed_ref: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) session_ref: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) spin_index: Option<u32>,
+}
+
+pub(crate) fn seed_hex(seed: emotiona_contract::stream::Seed) -> String {
+    let mut out = String::with_capacity(64);
+    for byte in seed {
+        use std::fmt::Write as _;
+        let _ = write!(&mut out, "{byte:02x}");
+    }
+    out
+}
+
+pub(crate) fn log_round_failure(endpoint: &str, detail: &RoundFailureDetail) {
+    eprintln!(
+        "round_failure endpoint={endpoint} reason={} math_hash={} seed_ref={} session_ref={} spin_index={}",
+        detail.reason,
+        detail.math_hash,
+        detail.seed_ref.as_deref().unwrap_or("-"),
+        detail.session_ref.as_deref().unwrap_or("-"),
+        detail
+            .spin_index
+            .map_or_else(|| "-".to_owned(), |idx| idx.to_string()),
+    );
+}
+
 #[derive(Debug, Serialize)]
 struct ErrorBody {
     code: &'static str,
@@ -897,6 +932,8 @@ struct ErrorBody {
     bucket: Option<usize>,
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
     unsupported_quota: Option<Box<UnsupportedQuota>>,
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    round_failure: Option<Box<RoundFailureDetail>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -920,9 +957,15 @@ impl ApiError {
                 path: path.map(str::to_owned),
                 bucket: None,
                 unsupported_quota: None,
+                round_failure: None,
             },
             retry_after: None,
         }
+    }
+
+    fn with_round_failure(mut self, detail: RoundFailureDetail) -> Self {
+        self.body.round_failure = Some(Box::new(detail));
+        self
     }
 
     fn malformed_json() -> Self {

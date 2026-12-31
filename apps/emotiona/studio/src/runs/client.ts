@@ -21,12 +21,77 @@ export const generationStates = [
   "cancelled",
 ] as const;
 
+export interface RoundFailureDetail {
+  readonly reason: string;
+  readonly mathHash: string;
+  readonly seedRef?: string;
+  readonly sessionRef?: string;
+  readonly spinIndex?: number;
+}
+
+export function readRoundFailureDetail(
+  error: unknown,
+): RoundFailureDetail | undefined {
+  if (!error || typeof error !== "object") return undefined;
+  const record = error as Record<string, unknown>;
+  if (
+    typeof record.reason !== "string" ||
+    typeof record.mathHash !== "string" ||
+    !digestPattern.test(record.mathHash)
+  ) {
+    return undefined;
+  }
+  const seedRef =
+    typeof record.seedRef === "string" && record.seedRef.length > 0
+      ? record.seedRef
+      : undefined;
+  const sessionRef =
+    typeof record.sessionRef === "string" && record.sessionRef.length > 0
+      ? record.sessionRef
+      : undefined;
+  const spinIndex =
+    typeof record.spinIndex === "number" &&
+    Number.isSafeInteger(record.spinIndex) &&
+    record.spinIndex >= 0
+      ? record.spinIndex
+      : undefined;
+  return {
+    reason: record.reason,
+    mathHash: record.mathHash,
+    ...(seedRef !== undefined ? { seedRef } : {}),
+    ...(sessionRef !== undefined ? { sessionRef } : {}),
+    ...(spinIndex !== undefined ? { spinIndex } : {}),
+  };
+}
+
+export function formatRoundFailureMessage(
+  message: string,
+  detail: RoundFailureDetail | undefined,
+): string {
+  if (!detail) return message;
+  const parts = [
+    `reason: ${detail.reason}`,
+    `math: ${detail.mathHash.slice(0, 12)}`,
+  ];
+  if (detail.spinIndex !== undefined) {
+    parts.push(`spin #${detail.spinIndex + 1}`);
+  }
+  if (detail.sessionRef !== undefined) {
+    parts.push(`session: ${detail.sessionRef.slice(0, 8)}`);
+  }
+  if (detail.seedRef !== undefined) {
+    parts.push(`seed: ${detail.seedRef.slice(0, 8)}`);
+  }
+  return `${message} (${parts.join(" · ")})`;
+}
+
 export class GenerationRequestError extends Error {
   constructor(
     readonly status: number,
     message: string,
     readonly code?: string,
     readonly resource?: string,
+    readonly roundFailure?: RoundFailureDetail,
   ) {
     super(message);
   }
@@ -114,6 +179,7 @@ export async function requestGeneration(
   let message = "Could not reach generation. Try again.";
   let code: string | undefined;
   let resource: string | undefined;
+  let roundFailure: RoundFailureDetail | undefined;
   const data: unknown = await response.json().catch(() => null);
   if (data && typeof data === "object" && "error" in data) {
     const error = data.error;
@@ -132,6 +198,7 @@ export async function requestGeneration(
         "path" in error && typeof error.path === "string"
           ? error.path
           : undefined;
+      roundFailure = readRoundFailureDetail(error);
       if (
         "code" in error &&
         error.code === "infeasible_generation" &&
@@ -143,7 +210,13 @@ export async function requestGeneration(
       }
     }
   }
-  throw new GenerationRequestError(response.status, message, code, resource);
+  throw new GenerationRequestError(
+    response.status,
+    message,
+    code,
+    resource,
+    roundFailure,
+  );
 }
 
 export async function readGenerationSample(

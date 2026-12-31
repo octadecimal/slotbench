@@ -218,3 +218,13 @@ Every `verifyArchive` result includes `report.offlineBoundary` describing the ex
   8. Complete round event ledger invariants, running totals, capability bindings, and settlement consistency.
 - **Rust release gate only (`libs/emotiona/export::read_run_package`):**
   - Deterministic producer RNG seed-to-event re-execution against the Rust evaluators remains the Rust release gate's responsibility.
+
+## Paid round failure handling and idempotent refunds
+
+Wallet debit, settlement, and refund accounting belong to the host integrating this package.
+
+When a paid round cannot complete—for example, when an **Until no win** cascade still has a winning grid after fall 32 (`grid_repeat_limit`) or when a round reaches its step budget (`round_step_limit`)—a paid consumer must:
+
+1. Log the original wager ID and the failure reason (together with the math hash and seed or session/spin reference).
+2. Return the debited stake to the player's balance **exactly once** and pay **no award** (discarding any provisional credits from earlier falls).
+3. Record the terminal failed settlement under the original wager ID so any duplicate delivery or retry with the same wager ID returns the exact same failure without issuing a second refund or performing a new draw.

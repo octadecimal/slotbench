@@ -1010,9 +1010,17 @@ export function LinesScenario({
                           value.gridEffects,
                         )
                       }
-                      change={(patch) =>
-                        changeSettings(nextRule(settings, patch))
-                      }
+                      change={(patch) => {
+                        const updated = nextRule(settings, patch);
+                        const enablesPayOnce = updated.rules.some(
+                          (r) => r.kind === "ways" && r.payOnce === true,
+                        );
+                        changeSettings(
+                          enablesPayOnce && updated.between !== "sum"
+                            ? { ...updated, between: "sum" }
+                            : updated,
+                        );
+                      }}
                       immediate={immediate}
                       onRemove={() =>
                         changeSettings({

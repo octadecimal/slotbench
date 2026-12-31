@@ -113,6 +113,10 @@ impl Layout {
 }
 
 impl Rule {
+    pub fn is_pay_once(&self) -> bool {
+        self.pay_once == Some(true)
+    }
+
     pub(super) fn is_topology(&self) -> bool {
         matches!(self.kind, Kind::Ways | Kind::Pattern | Kind::Cluster)
     }
@@ -170,6 +174,7 @@ impl Rule {
             None => dimensions.cells(),
         };
         let per_symbol = match self.kind {
+            Kind::Ways if self.is_pay_once() => 1,
             Kind::Ways if collapsed_ways => directions(self.direction).count(),
             Kind::Ways => directions(self.direction)
                 .map(|direction| {
@@ -214,6 +219,56 @@ pub(super) fn directions(configured: Direction) -> impl Iterator<Item = Directio
 }
 
 impl WinRules {
+    fn pay_once_candidates(
+        &self,
+        dimensions: GridDimensions,
+        layout: Option<&Layout>,
+        grid: &[Vec<Option<&str>>],
+        rule: &Rule,
+    ) -> Vec<Candidate> {
+        let mut candidates = Vec::new();
+        for symbol in &rule.symbols {
+            let mut span = 0_usize;
+            let mut positions = Vec::new();
+            for reel in 0..dimensions.reels {
+                let start_len = positions.len();
+                for row in 0..dimensions.rows {
+                    let pos = [reel, row];
+                    if layout.is_some_and(|l| !l.is_active(pos)) {
+                        continue;
+                    }
+                    if grid
+                        .get(reel)
+                        .and_then(|col| col.get(row))
+                        .and_then(|cell| *cell)
+                        == Some(symbol.as_str())
+                    {
+                        positions.push(pos);
+                    }
+                }
+                if positions.len() == start_len {
+                    break;
+                }
+                span += 1;
+            }
+            if span >= rule.minimum
+                && let Some(award) = rule.awards.iter().find(|award| award.count == span)
+            {
+                candidates.push(self.candidate_for(
+                    dimensions,
+                    layout,
+                    rule,
+                    grid,
+                    None,
+                    symbol,
+                    positions,
+                    award.amount,
+                ));
+            }
+        }
+        candidates
+    }
+
     pub(super) fn topology_candidates_for(
         &self,
         dimensions: GridDimensions,
@@ -223,6 +278,9 @@ impl WinRules {
         collapse_ways: bool,
         all_rules_overlap: bool,
     ) -> Vec<Candidate> {
+        if rule.kind == Kind::Ways && rule.is_pay_once() {
+            return self.pay_once_candidates(dimensions, layout, grid, rule);
+        }
         if rule.kind == Kind::Ways && collapse_ways && all_rules_overlap {
             return self.ways_candidates_collapsed(dimensions, layout, grid, rule);
         }

@@ -21,8 +21,8 @@ use serde::Deserialize;
 use serde_json::value::RawValue;
 
 use crate::{
-    ApiError, AppState, MAX_RESPONSE_BYTES, MAX_V8_REQUEST_BYTES, encode_round, handle_with_limit,
-    request::json_body, round_response_too_large,
+    ApiError, AppState, MAX_RESPONSE_BYTES, MAX_V8_REQUEST_BYTES, RoundFailureDetail, encode_round,
+    handle_with_limit, log_round_failure, request::json_body, round_response_too_large, seed_hex,
 };
 
 #[derive(Deserialize)]
@@ -107,6 +107,9 @@ fn calculate_round(body: &[u8], forced: bool) -> Result<Response, ApiError> {
             maximum_return,
         })
     };
+    let math_hash = snapshot.math_hash().to_owned();
+    let seed_ref = seed_hex(input.seed);
+    let fail = |error: RoundError| round_error(error, &math_hash, &seed_ref);
     let encoded = match (
         forced,
         snapshot.snapshot().evaluator_version,
@@ -128,7 +131,7 @@ fn calculate_round(body: &[u8], forced: bool) -> Result<Response, ApiError> {
                 Some(MAX_RESPONSE_BYTES),
                 options,
             )
-            .map_err(round_error)?;
+            .map_err(fail)?;
             encode_scenario("forced-composed", &trace)
         }
         (true, GRID_EFFECTS_VERSION, Some(symbol), false) => {
@@ -139,19 +142,19 @@ fn calculate_round(body: &[u8], forced: bool) -> Result<Response, ApiError> {
                 MAX_RESPONSE_BYTES,
                 &symbol,
             )
-            .map_err(round_error)?;
+            .map_err(fail)?;
             encode_scenario("forced-grid-effects", &trace)
         }
         (true, FREE_SPINS_VERSION, None, false) => {
             let trace =
                 test_final_spin_retrigger(&snapshot, input.seed, input.rules, MAX_RESPONSE_BYTES)
-                    .map_err(round_error)?;
+                    .map_err(fail)?;
             encode_scenario("forced-final-spin", &trace)
         }
         (false, _, None, false) => {
             let round =
                 play_resolved_round_bounded(&snapshot, input.seed, input.rules, MAX_RESPONSE_BYTES)
-                    .map_err(round_error)?;
+                    .map_err(fail)?;
             encode_round(&round)
         }
         (true, _, _, _) => return Err(ApiError::invalid_spec("draft")),
@@ -174,7 +177,7 @@ fn calculate_round(body: &[u8], forced: bool) -> Result<Response, ApiError> {
         .into_response())
 }
 
-fn round_error(error: RoundError) -> ApiError {
+fn round_error(error: RoundError, math_hash: &str, seed_ref: &str) -> ApiError {
     let (code, message) = match error {
         RoundError::InvalidRules => (
             "invalid_round_rules",
@@ -188,16 +191,28 @@ fn round_error(error: RoundError) -> ApiError {
             "grid_repeat_limit",
             "The cascade still has winning cells at its repeat limit.",
         ),
-        RoundError::LedgerLimit => return round_response_too_large(),
+        RoundError::LedgerLimit => (
+            "round_ledger_limit",
+            "The round ledger exceeded its byte limit.",
+        ),
         _ => (
             "round_evaluation_failed",
             "The round could not be completed.",
         ),
     };
+    let detail = RoundFailureDetail {
+        reason: code,
+        math_hash: math_hash.to_owned(),
+        seed_ref: Some(seed_ref.to_owned()),
+        session_ref: None,
+        spin_index: None,
+    };
+    log_round_failure("seeded_round", &detail);
     ApiError::new(
         StatusCode::UNPROCESSABLE_ENTITY,
         code,
         message,
         Some("round"),
     )
+    .with_round_failure(detail)
 }

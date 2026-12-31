@@ -98,6 +98,7 @@ struct FastAction {
 struct FastGridEffects {
     repeat: Repeat,
     limit: u8,
+    until_no_win: bool,
     refill: Option<WeightedTable<u16>>,
     actions: Vec<FastAction>,
 }
@@ -249,6 +250,7 @@ impl FastComposed {
                 FastGridEffects {
                     repeat: cfg.repeat,
                     limit: cfg.limit,
+                    until_no_win: cfg.is_until_no_win(),
                     refill,
                     actions,
                 }
@@ -1333,6 +1335,18 @@ fn run_spin(
             &fast.global_symbols,
             scratch_wins,
         );
+        if mode
+            .grid_effects
+            .as_ref()
+            .is_some_and(|cfg| cfg.until_no_win && repeats >= cfg.limit)
+            && !scratch_wins.is_empty()
+        {
+            *steps += 1;
+            if *steps >= MAX_STEPS_V8 - FALLBACK_STEP_MARGIN {
+                return Ok(false);
+            }
+            return Err(RoundError::GridRepeatLimit);
+        }
         *steps += 1;
 
         let mult = if active_feature.is_some() {

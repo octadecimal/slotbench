@@ -20,6 +20,10 @@ import {
 import type { Layout } from "../round-contract/topology";
 import { ensure } from "../round-contract/wire";
 import { sendStudioRequest } from "../auth/service-transport";
+import {
+  formatRoundFailureMessage,
+  readRoundFailureDetail,
+} from "../runs/client";
 import { draftDimensions } from "../model/grid-dimensions";
 import { activeLines, linesAuthoringJson } from "../model/lines-draft";
 import type {
@@ -574,13 +578,18 @@ export function FeatureTest({ value }: { value: LinesDraft }) {
           typeof data === "object" && data !== null && "error" in data
             ? data.error
             : null;
-        throw new Error(
+        const baseMessage =
           problem &&
-            typeof problem === "object" &&
-            "message" in problem &&
-            typeof problem.message === "string"
+          typeof problem === "object" &&
+          "message" in problem &&
+          typeof problem.message === "string"
             ? problem.message
-            : "The round could not be completed.",
+            : "The round could not be completed.";
+        throw new Error(
+          formatRoundFailureMessage(
+            baseMessage,
+            readRoundFailureDetail(problem),
+          ),
         );
       }
       if (forced) {

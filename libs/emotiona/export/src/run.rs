@@ -350,7 +350,7 @@ pub fn encode_run_package_with_visual_kit(
     let max_record = if is_v8 { MAX_RECORD_V8 } else { MAX_RECORD };
     let definition_file = if is_v8 { &DEFINITION_V8 } else { &FILES[0] };
     let pool = run.build_pool(discovery).map_err(engine)?;
-    let seed_shortfalls = verify_minima(kind, &pool)?;
+    let seed_shortfalls = verify_minima(kind, snapshot, &pool)?;
     let checkpoint = discovery.checkpoint().map_err(engine)?;
     let targets = Targets {
         allocation: run.allocation().clone(),
@@ -494,7 +494,60 @@ pub fn check_run_eligibility(
     pool: &Pool,
 ) -> io::Result<Vec<SeedShortfall>> {
     required_event_capabilities(snapshot)?;
-    verify_minima(kind, pool)
+    verify_minima(kind, snapshot, pool)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OversizedRound {
+    pub ordinal: u32,
+    pub payout: Amount,
+    pub bytes: usize,
+    pub limit: usize,
+}
+
+pub fn max_record_bytes(snapshot: &ResolvedSnapshot) -> usize {
+    if snapshot.composed().is_some() {
+        MAX_RECORD_V8
+    } else {
+        MAX_RECORD
+    }
+}
+
+pub fn find_oversized_retained_rounds(
+    run: &Generation<'_>,
+    snapshot: &ResolvedSnapshot,
+    pool: &Pool,
+    compute_pool: &ComputePool,
+) -> io::Result<Vec<OversizedRound>> {
+    let limit = max_record_bytes(snapshot);
+    let outcomes: Vec<&Outcome> = pool
+        .buckets()
+        .iter()
+        .flat_map(|bucket| bucket.outcomes.iter())
+        .collect();
+    let checked =
+        compute_pool.par_map_ordered(&outcomes, |outcome| -> io::Result<Option<OversizedRound>> {
+            let round = run.replay(outcome).map_err(engine)?;
+            let bytes = encode(&round)?.len();
+            if bytes > limit {
+                Ok(Some(OversizedRound {
+                    ordinal: outcome.ordinal,
+                    payout: outcome.payout,
+                    bytes,
+                    limit,
+                }))
+            } else {
+                Ok(None)
+            }
+        });
+    let mut oversized = Vec::new();
+    for item in checked {
+        if let Some(found) = item? {
+            oversized.push(found);
+        }
+    }
+    Ok(oversized)
 }
 
 fn check_size(size: usize, max_bytes: usize) -> io::Result<()> {
@@ -697,7 +750,7 @@ pub fn read_run_package_with_pool(
         expected.maximum_return() == manifest.maximum_return,
         "maximum return statistics disagree with replayed discovery",
     )?;
-    let seed_shortfalls = verify_minima(manifest.kind, &expected)?;
+    let seed_shortfalls = verify_minima(manifest.kind, &snapshot, &expected)?;
     require(
         seed_shortfalls == manifest.seed_shortfalls,
         "inaccurate seed shortfall disclosure",
@@ -997,11 +1050,20 @@ fn expected_rows(pool: &Pool) -> Vec<(RunPoolRound, &Outcome)> {
         .collect()
 }
 
-fn verify_minima(kind: Kind, pool: &Pool) -> io::Result<Vec<SeedShortfall>> {
+fn verify_minima(
+    kind: Kind,
+    snapshot: &ResolvedSnapshot,
+    pool: &Pool,
+) -> io::Result<Vec<SeedShortfall>> {
     require(
         pool.missing_probability().is_zero(),
         "uncovered positive payout",
     )?;
+    if kind == Kind::Verified && snapshot.has_until_no_win() && pool.unclassified_attempts() > 0 {
+        return Err(invalid(
+            "untilNoWin run has unclassified attempts and cannot be exported as Verified",
+        ));
+    }
     pool.shortfalls()
         .iter()
         .map(|gap| {
@@ -1042,7 +1104,12 @@ fn append_record(
     max_record: usize,
 ) -> io::Result<()> {
     let bytes = encode(value)?;
-    check_size(bytes.len(), max_record)?;
+    if bytes.len() > max_record {
+        return Err(invalid(format!(
+            "round record exceeds the {max_record}-byte archive record limit ({} bytes including newline)",
+            bytes.len()
+        )));
+    }
     check_size(output.len() + bytes.len(), limit as usize)?;
     output.extend(bytes);
     Ok(())

@@ -184,6 +184,8 @@ pub struct RuleSpec {
     pub adjacency: Option<Adjacency>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub patterns: Option<Vec<Vec<[usize; 2]>>>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pay_once: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -238,6 +240,8 @@ pub struct GridActionSpec {
 pub struct GridEffectsSpec {
     pub repeat: grid_effects::Repeat,
     pub limit: u8,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub until_no_win: bool,
     pub refill_total_weight: u64,
     pub refill: Vec<RefillWeightEntry>,
     pub actions: Vec<GridActionSpec>,
@@ -425,6 +429,7 @@ fn extract_win_rules(rules: &WinRules) -> WinRulesSpec {
                     .collect(),
                 adjacency: r.adjacency,
                 patterns: r.patterns.clone(),
+                pay_once: r.is_pay_once(),
             })
             .collect(),
     }
@@ -488,6 +493,7 @@ fn extract_grid_effects(config: &grid_effects::Config) -> GridEffectsSpec {
     GridEffectsSpec {
         repeat: config.repeat(),
         limit: config.limit(),
+        until_no_win: config.is_until_no_win(),
         refill_total_weight,
         refill,
         actions,

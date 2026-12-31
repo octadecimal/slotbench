@@ -18,10 +18,11 @@ use super::{
     Error, Result, blocking, body, check_owner, generation, input::digest, slot, store, valid_id,
 };
 use crate::{
-    AppState, MAX_RESPONSE_BYTES,
+    AppState, MAX_RESPONSE_BYTES, RoundFailureDetail,
     auth::CurrentAccount,
-    encode_round_with_limit,
+    encode_round_with_limit, log_round_failure,
     playtest::{consume_round_budget, count_feature_entries, seed_tag, spin_seed, validate_batch},
+    seed_hex,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -126,6 +127,8 @@ fn execute_job_playtest(
         return Err(Error::Missing);
     }
 
+    let math_hash = evidence.job.snapshot_hash.clone();
+    let session_ref = seed_hex(input.session_seed);
     let mut remaining_bytes = max_response_bytes;
     let mut rounds = Vec::with_capacity(input.count as usize);
 
@@ -138,9 +141,11 @@ fn execute_job_playtest(
                 let index = input.start_index + offset;
                 let derived = spin_seed(input.session_seed, index);
                 let round = play_resolved_round_bounded(&snapshot, derived, rules, remaining_bytes)
-                    .map_err(playtest_round_error)?;
+                    .map_err(|error| {
+                        playtest_round_error(error, &math_hash, derived, &session_ref, index)
+                    })?;
                 if !consume_round_budget(&mut remaining_bytes, &round) {
-                    return Err(batch_too_large());
+                    return Err(batch_too_large(&math_hash, derived, &session_ref, index));
                 }
                 let feature_entries = count_feature_entries(&round);
                 rounds.push(JobPlaytestRound {
@@ -182,12 +187,23 @@ fn execute_job_playtest(
                     .replay_bounded(outcome, remaining_bytes)
                     .map_err(|error| match error {
                         emotiona_contract::generation::Error::Replay(round_error) => {
-                            playtest_round_error(round_error)
+                            playtest_round_error(
+                                round_error,
+                                &math_hash,
+                                outcome.seed,
+                                &session_ref,
+                                index,
+                            )
                         }
                         _ => Error::Corrupt,
                     })?;
                 if !consume_round_budget(&mut remaining_bytes, &round) {
-                    return Err(batch_too_large());
+                    return Err(batch_too_large(
+                        &math_hash,
+                        outcome.seed,
+                        &session_ref,
+                        index,
+                    ));
                 }
                 let feature_entries = count_feature_entries(&round);
                 rounds.push(JobPlaytestRound {
@@ -216,7 +232,7 @@ fn execute_job_playtest(
     };
     let bytes = encode_round_with_limit(&batch, max_response_bytes).map_err(|error| {
         if error.is_io() {
-            batch_too_large()
+            Error::ResponseTooLarge
         } else {
             Error::Corrupt
         }
@@ -225,23 +241,57 @@ fn execute_job_playtest(
     Ok(bytes)
 }
 
-fn batch_too_large() -> Error {
-    Error::SampleUnavailable("The playtest batch exceeds the response size limit. Try fewer spins.")
+fn batch_too_large(math_hash: &str, seed: Seed, session_ref: &str, spin_index: u32) -> Error {
+    let detail = RoundFailureDetail {
+        reason: "round_ledger_limit",
+        math_hash: math_hash.to_owned(),
+        seed_ref: Some(seed_hex(seed)),
+        session_ref: Some(session_ref.to_owned()),
+        spin_index: Some(spin_index),
+    };
+    log_round_failure("jobs_playtest", &detail);
+    Error::RoundFailed {
+        message: "The playtest batch exceeds the response size limit. Try fewer spins.",
+        detail: Box::new(detail),
+    }
 }
 
-fn playtest_round_error(error: RoundError) -> Error {
-    match error {
-        RoundError::StepLimit => {
-            Error::SampleUnavailable("A playtest round did not complete within its step budget.")
-        }
-        RoundError::GridRepeatLimit => Error::SampleUnavailable(
+fn playtest_round_error(
+    error: RoundError,
+    math_hash: &str,
+    seed: Seed,
+    session_ref: &str,
+    spin_index: u32,
+) -> Error {
+    let (reason, message) = match error {
+        RoundError::StepLimit => (
+            "round_step_limit",
+            "A playtest round did not complete within its step budget.",
+        ),
+        RoundError::GridRepeatLimit => (
+            "grid_repeat_limit",
             "A playtest cascade still has winning cells at its repeat limit.",
         ),
-        RoundError::LedgerLimit => batch_too_large(),
-        RoundError::Unfinished => {
-            Error::SampleUnavailable("A playtest round did not complete within its limits.")
+        RoundError::LedgerLimit => {
+            return batch_too_large(math_hash, seed, session_ref, spin_index);
         }
-        _ => Error::Corrupt,
+        RoundError::Unfinished => (
+            "round_unfinished",
+            "A playtest round did not complete within its limits.",
+        ),
+        _ => return Error::Corrupt,
+    };
+    let detail = RoundFailureDetail {
+        reason,
+        math_hash: math_hash.to_owned(),
+        seed_ref: Some(seed_hex(seed)),
+        session_ref: Some(session_ref.to_owned()),
+        spin_index: Some(spin_index),
+    };
+    log_round_failure("jobs_playtest", &detail);
+    Error::RoundFailed {
+        message,
+        detail: Box::new(detail),
     }
 }
 
@@ -250,22 +300,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn round_limits_map_to_sample_unavailable() {
-        assert!(matches!(
-            playtest_round_error(RoundError::StepLimit),
-            Error::SampleUnavailable(_)
-        ));
-        assert!(matches!(
-            playtest_round_error(RoundError::GridRepeatLimit),
-            Error::SampleUnavailable(_)
-        ));
-        assert!(matches!(
-            playtest_round_error(RoundError::LedgerLimit),
-            Error::SampleUnavailable(_)
-        ));
-        assert!(matches!(
-            playtest_round_error(RoundError::Unfinished),
-            Error::SampleUnavailable(_)
-        ));
+    fn round_limits_map_to_round_failed_with_identity() {
+        let seed = [0x11_u8; 32];
+        let session = seed_hex([0x22_u8; 32]);
+        for (err, expected_reason) in [
+            (RoundError::StepLimit, "round_step_limit"),
+            (RoundError::GridRepeatLimit, "grid_repeat_limit"),
+            (RoundError::LedgerLimit, "round_ledger_limit"),
+            (RoundError::Unfinished, "round_unfinished"),
+        ] {
+            let mapped = playtest_round_error(err, "abcd", seed, &session, 3);
+            match mapped {
+                Error::RoundFailed { detail, .. } => {
+                    assert_eq!(detail.reason, expected_reason);
+                    assert_eq!(detail.math_hash, "abcd");
+                    assert_eq!(detail.seed_ref.as_deref(), Some(seed_hex(seed).as_str()));
+                    assert_eq!(detail.session_ref.as_deref(), Some(session.as_str()));
+                    assert_eq!(detail.spin_index, Some(3));
+                }
+                other => panic!("expected RoundFailed, got {other:?}"),
+            }
+        }
     }
 }

@@ -209,6 +209,7 @@ export interface ParsedMathSummary {
   readonly maximumReturnPolicy: MaximumReturnPolicy | undefined;
   readonly wagerMode: WagerMode | undefined;
   readonly wager: bigint;
+  readonly hasUntilNoWin?: boolean;
   readonly requiredEventCapabilities: readonly EventCapability[];
   readonly mathHash: string;
 }

@@ -10,7 +10,11 @@ import {
   type ReactNode,
 } from "react";
 import { readNaturalEvidence } from "../runs/natural-evidence";
-import { readGenerationInput } from "../runs/client";
+import {
+  GenerationRequestError,
+  formatRoundFailureMessage,
+  readGenerationInput,
+} from "../runs/client";
 import type { GenerationReport } from "../runs/report";
 import {
   useGenerationSelection,
@@ -859,9 +863,11 @@ export function PlaytestView({
           return;
         }
         const message =
-          error instanceof Error
-            ? error.message
-            : "Could not complete playtest spin.";
+          error instanceof GenerationRequestError
+            ? formatRoundFailureMessage(error.message, error.roundFailure)
+            : error instanceof Error
+              ? error.message
+              : "Could not complete playtest spin.";
         setErrorMessage(message);
         patchFrame((previous) => ({
           ...previous,

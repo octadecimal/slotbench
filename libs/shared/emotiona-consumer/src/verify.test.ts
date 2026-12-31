@@ -2365,4 +2365,86 @@ describe("maximumReturn event-ledger settlement guards", () => {
       /sum of requested awards disagrees with maximumReturn\.rawAward/,
     );
   });
+
+  it("blocks Verified export for untilNoWin runs with unclassified attempts while allowing Development", () => {
+    const v8 = loadRunFixture("run-v8-composed-per-bucket.tar");
+
+    const buildUntilNoWinVariant = (kind: "verified" | "development") =>
+      repackWithRecomputedDigests(v8, (manifest, parts) => {
+        const def = JSON.parse(decodeUtf8Strict(parts[1]!.body)) as unknown[];
+        const baseTuple = def[5] as unknown[];
+        baseTuple[6] = {
+          actions: [],
+          limit: 32,
+          refill: [
+            ["A", 1],
+            ["B", 1],
+          ],
+          repeat: "cascade",
+          untilNoWin: true,
+        };
+        const defBytes = encodeUtf8(`${JSON.stringify(def)}\n`);
+        parts[1]!.body = defBytes;
+        const mathHash = computeMathHash(defBytes.subarray(0, -1));
+        manifest["kind"] = kind;
+        manifest["mathHash"] = mathHash;
+
+        const targets = JSON.parse(decodeUtf8Strict(parts[2]!.body)) as {
+          allocation: FrozenAllocation & {
+            identity: { mathHash: string };
+          };
+          settings: GenerationSettings;
+          checkpoint: Checkpoint & {
+            runHash: string;
+            unclassifiedAttempts?: number;
+          };
+        };
+        targets.allocation.identity.mathHash = mathHash;
+        const planHash = computePlanHash(targets.allocation);
+        const runHash = computeRunHash(planHash, targets.settings);
+        manifest["planHash"] = planHash;
+        manifest["runHash"] = runHash;
+
+        targets.checkpoint.runHash = runHash;
+        targets.checkpoint.unclassifiedAttempts = 1;
+        parts[2]!.body = encodeCanonicalJsonLine(
+          JSON.parse(JSON.stringify(targets)) as JsonObject,
+        );
+
+        const rounds = parseNdjson(parts[4]!.body);
+        for (const round of rounds) {
+          round["snapshotId"] = mathHash;
+        }
+        parts[4]!.body = encodeNdjson(rounds);
+
+        const replayPart = parts.find((p) => p.path === "replay-evidence.json");
+        if (replayPart !== undefined) {
+          const replayObj = JSON.parse(
+            decodeUtf8Strict(replayPart.body),
+          ) as Record<string, unknown>;
+          replayObj["checkpointSha256"] = computeCheckpointSha256(
+            targets.checkpoint,
+          );
+          replayObj["eventsSha256"] = sha256Hex(parts[4]!.body);
+          replayPart.body = encodeCanonicalJsonLine(replayObj as JsonObject);
+        }
+      });
+
+    const verifiedResult = verifyArchive(buildUntilNoWinVariant("verified"));
+    expect(verifiedResult.ok).toBe(false);
+    if (!verifiedResult.ok) {
+      expect(verifiedResult.error.message).toMatch(/unclassified/);
+    }
+
+    const devResult = verifyArchive(buildUntilNoWinVariant("development"));
+    expect(
+      devResult.ok,
+      devResult.ok
+        ? ""
+        : `${devResult.error.stage}: ${devResult.error.message}`,
+    ).toBe(true);
+    if (devResult.ok && devResult.archive.kind === "run-package") {
+      expect(devResult.archive.math.hasUntilNoWin).toBe(true);
+    }
+  });
 });

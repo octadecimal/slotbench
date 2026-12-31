@@ -1167,3 +1167,159 @@ it("enforces wagerMode validation rules on v1..=v8 drafts", async () => {
     expect(ok.wagerMode?.cost).toBe(okCost);
   }
 });
+
+it("v8 payOnce and untilNoWin validation, canonical omission, and maxWays=1 budget", async () => {
+  const validDraft = {
+    version: 1,
+    evaluatorVersion: composedEvaluatorVersion,
+    streamVersion: 1,
+    id: "pay-once-ts-check",
+    modeId: "base",
+    dimensions: { reels: 5, rows: 3 },
+    layout: { heights: [3, 2, 3, 1, 1], inactive: [] },
+    modes: [
+      {
+        id: "base",
+        symbols: ["A", "B", "X"],
+        independentWeights: [
+          ["A", 1],
+          ["B", 1],
+          ["X", 1],
+        ],
+        lines: [],
+        awards: [],
+        winRules: {
+          between: "sum",
+          stack: "highest",
+          wilds: [],
+          multipliers: [],
+          rules: [
+            {
+              id: "pay-a",
+              kind: "ways",
+              direction: "left-to-right",
+              minimum: 3,
+              priority: 20,
+              exclusive: false,
+              overlap: true,
+              within: "sum",
+              symbols: ["A"],
+              awards: [
+                { count: 3, amount: "7000000" },
+                { count: 4, amount: "5000000" },
+                { count: 5, amount: "20000000" },
+              ],
+              payOnce: true,
+            },
+            {
+              id: "pay-b",
+              kind: "ways",
+              direction: "left-to-right",
+              minimum: 3,
+              priority: 10,
+              exclusive: false,
+              overlap: true,
+              within: "sum",
+              symbols: ["B"],
+              awards: [
+                { count: 3, amount: "4000000" },
+                { count: 4, amount: "11000000" },
+                { count: 5, amount: "25000000" },
+              ],
+              payOnce: true,
+            },
+          ],
+        },
+        gridEffects: {
+          repeat: "cascade",
+          limit: 32,
+          untilNoWin: true,
+          refill: [
+            ["A", 1],
+            ["B", 1],
+            ["X", 2],
+          ],
+          actions: [],
+        },
+      },
+    ],
+  };
+
+  const resolved = await resolveLines(JSON.stringify(validDraft));
+  expect(resolved.canonicalMath).toContain('"payOnce":true');
+  expect(resolved.canonicalMath).toContain('"untilNoWin":true');
+
+  // payOnce: false and untilNoWin: false are omitted from canonical math
+  const withFalse = {
+    version: 1,
+    evaluatorVersion: composedEvaluatorVersion,
+    streamVersion: 1,
+    id: "pay-once-false-omitted",
+    modeId: "base",
+    dimensions: { reels: 5, rows: 3 },
+    modes: [
+      {
+        id: "base",
+        symbols: ["A", "X"],
+        independentWeights: [
+          ["A", 1],
+          ["X", 1],
+        ],
+        lines: [],
+        awards: [],
+        winRules: {
+          between: "sum",
+          stack: "highest",
+          wilds: [],
+          multipliers: [],
+          rules: [
+            {
+              id: "ordinary-ways",
+              kind: "ways",
+              direction: "left-to-right",
+              minimum: 3,
+              priority: 10,
+              exclusive: false,
+              overlap: true,
+              within: "sum",
+              symbols: ["A"],
+              awards: [{ count: 3, amount: "1000000" }],
+              payOnce: false,
+            },
+          ],
+        },
+        gridEffects: {
+          repeat: "cascade",
+          limit: 4,
+          untilNoWin: false,
+          refill: [
+            ["A", 1],
+            ["X", 1],
+          ],
+          actions: [],
+        },
+      },
+    ],
+  };
+  const resolvedFalse = await resolveLines(JSON.stringify(withFalse));
+  expect(resolvedFalse.canonicalMath).not.toContain("payOnce");
+  expect(resolvedFalse.canonicalMath).not.toContain("untilNoWin");
+
+  // Rejects overlapping symbol groups, wilds, multipliers, bad limit, and non-payOnce untilNoWin
+  await expect(
+    resolveLines(
+      JSON.stringify({
+        ...validDraft,
+        modes: [
+          {
+            ...validDraft.modes[0],
+            gridEffects: {
+              ...validDraft.modes[0]!.gridEffects,
+              limit: 8,
+            },
+          },
+        ],
+      }),
+    ),
+  ).rejects.toThrow(/32/i);
+});

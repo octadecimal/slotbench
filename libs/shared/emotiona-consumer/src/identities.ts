@@ -747,6 +747,11 @@ export function wagerModesEqual(
   return true;
 }
 
+function gridEffectsHasUntilNoWin(raw: JsonValue | undefined): boolean {
+  if (!isJsonObject(raw)) return false;
+  return raw["untilNoWin"] === true;
+}
+
 function parseComposedMathInner(arr: JsonArray): {
   readonly evaluatorVersion: 8;
   readonly streamVersion: number;
@@ -757,6 +762,7 @@ function parseComposedMathInner(arr: JsonArray): {
   readonly symbols: readonly string[];
   readonly wagerMode: WagerMode | undefined;
   readonly wager: bigint;
+  readonly hasUntilNoWin: boolean;
   readonly requiredEventCapabilities: readonly EventCapability[];
 } {
   if (arr.length !== 8 && arr.length !== 9) {
@@ -788,12 +794,14 @@ function parseComposedMathInner(arr: JsonArray): {
   const baseHasTopology = winRulesHasTopology(baseWinRules);
   const baseHasGridEffects =
     baseGridEffects !== null && baseGridEffects !== undefined;
+  const baseHasUntilNoWin = gridEffectsHasUntilNoWin(baseGridEffects);
 
   const featureOverrides = expectArray(arr[6], "composed.featureOverrides");
   const modeIds: string[] = [baseModeId];
   const featureModeIds: string[] = [];
   let featureHasTopology = false;
   let featureHasGridEffects = false;
+  let featureHasUntilNoWin = false;
 
   let prevOverrideModeId: string | undefined;
   for (const item of featureOverrides) {
@@ -834,6 +842,12 @@ function parseComposedMathInner(arr: JsonArray): {
       : baseHasGridEffects;
     if (featHasGridEffects) {
       featureHasGridEffects = true;
+    }
+    const featHasUntilNoWin = Object.hasOwn(sparse, "gridEffects")
+      ? gridEffectsHasUntilNoWin(sparse["gridEffects"])
+      : baseHasUntilNoWin;
+    if (featHasUntilNoWin) {
+      featureHasUntilNoWin = true;
     }
   }
 
@@ -883,6 +897,8 @@ function parseComposedMathInner(arr: JsonArray): {
     featureHasTopology;
   const hasGridEffects =
     (!isBuyBonus && baseHasGridEffects) || featureHasGridEffects;
+  const hasUntilNoWin =
+    (!isBuyBonus && baseHasUntilNoWin) || featureHasUntilNoWin;
 
   const capabilities: EventCapability[] = [];
   if (hasFeatures) {
@@ -911,6 +927,7 @@ function parseComposedMathInner(arr: JsonArray): {
     symbols: unionSymbols(modeSymbols),
     wagerMode,
     wager: wagerMode?.cost ?? WAGER_UNITS,
+    hasUntilNoWin,
     requiredEventCapabilities: capabilities,
   };
 }
@@ -968,6 +985,7 @@ export function parseCanonicalRunMath(bytes: Uint8Array): ParsedMathSummary {
       maximumReturnPolicy,
       wagerMode: parsed.wagerMode,
       wager: parsed.wager,
+      hasUntilNoWin: parsed.hasUntilNoWin,
       requiredEventCapabilities: parsed.requiredEventCapabilities,
       mathHash,
     };

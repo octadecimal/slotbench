@@ -2119,3 +2119,446 @@ fn fast_cumulative_weighted_table_matches_reference_engine_at_boundaries() {
         "test must exercise at least one exact cumulative boundary ticket"
     );
 }
+
+#[test]
+fn pay_once_until_no_win_9th_fall_32_boundary_and_fast_parity() {
+    // 3x1 grid where A always wins 1x on 3-of-a-kind and X never wins.
+    // Using independent weights and refill weights we can test:
+    // (a) 9th fall succeeds,
+    // (b) losing grid after fall 32 settles cleanly,
+    // (c) winning grid after fall 32 raises GridRepeatLimit BEFORE crediting that win or drawing again,
+    // (d) HardStop terminates immediately before fall 32 even on endless refill,
+    // (e) fast_outcome_with_draws matches play_resolved_round bit-for-bit across all 4 policies.
+    let make_doc = |refill: Value, policy: Option<&str>| {
+        let mut doc = json!({
+            "version": 1,
+            "evaluatorVersion": COMPOSED_VERSION,
+            "streamVersion": 1,
+            "id": "pay-once-until-no-win",
+            "modeId": "base",
+            "dimensions": { "reels": 3, "rows": 1 },
+            "modes": [{
+                "id": "base",
+                "symbols": ["A", "X"],
+                "strips": [["A"], ["A"], ["A"]],
+                "lines": [],
+                "awards": [],
+                "winRules": {
+                    "between": "sum",
+                    "stack": "highest",
+                    "wilds": [],
+                    "multipliers": [],
+                    "rules": [{
+                        "id": "pay-a",
+                        "kind": "ways",
+                        "direction": "left-to-right",
+                        "minimum": 3,
+                        "priority": 10,
+                        "exclusive": false,
+                        "overlap": true,
+                        "within": "sum",
+                        "symbols": ["A"],
+                        "awards": [{ "count": 3, "amount": "1000000" }],
+                        "payOnce": true
+                    }]
+                },
+                "gridEffects": {
+                    "repeat": "cascade",
+                    "limit": 32,
+                    "untilNoWin": true,
+                    "refill": refill,
+                    "actions": []
+                }
+            }]
+        });
+        if let Some(kind) = policy {
+            doc["maximumReturnPolicy"] = json!({ "version": 1, "kind": kind });
+        }
+        doc
+    };
+
+    // 1. Endless refill (100% A): hits fall 32 with a winning grid after fall 32 -> GridRepeatLimit!
+    let endless = resolve_lines(&make_doc(json!([["A", 1]]), None).to_string())
+        .expect("valid endless untilNoWin draft");
+    let big_cap = Amount(100_000_000);
+    let seed0 = seed_from_u64(0);
+    assert_eq!(
+        play_resolved_round(&endless, seed0, endless.default_rules(Some(big_cap))).unwrap_err(),
+        RoundError::GridRepeatLimit,
+        "win after fall 32 must raise GridRepeatLimit"
+    );
+    assert_eq!(
+        fast_outcome_with_draws(&endless, seed0, big_cap).unwrap_err(),
+        RoundError::GridRepeatLimit,
+        "fast engine must raise matching GridRepeatLimit"
+    );
+
+    // 2. Crucial boundary: if cap == 33x (33_000_000) under HardStop on endless refill:
+    // Falls 0..31 credit 32 wins (total 32x < 33x). Fall 32 produces a winning grid.
+    // Because GridRepeatLimit MUST be raised BEFORE crediting the 33rd win (after fall 32),
+    // this MUST return Err(RoundError::GridRepeatLimit), NOT Ok(HardCap at 33x)!
+    let boundary_cap = Amount(33_000_000);
+    assert_eq!(
+        play_resolved_round(&endless, seed0, endless.default_rules(Some(boundary_cap)))
+            .unwrap_err(),
+        RoundError::GridRepeatLimit,
+        "win after fall 32 must raise GridRepeatLimit BEFORE crediting that win (even if crediting would hit cap)"
+    );
+    assert_eq!(
+        fast_outcome_with_draws(&endless, seed0, boundary_cap).unwrap_err(),
+        RoundError::GridRepeatLimit,
+        "fast engine must also raise GridRepeatLimit before crediting the 33rd win"
+    );
+
+    // 3. HardStop cap == 32x (32_000_000) on endless refill:
+    // Eval 0..31 produces 32 wins (falls 1..31 happen; eval 31 credits the 32nd win -> hits 32x HardCap BEFORE fall 32!).
+    let cap_32 = Amount(32_000_000);
+    let capped_round =
+        play_resolved_round(&endless, seed0, endless.default_rules(Some(cap_32))).unwrap();
+    assert_eq!(capped_round.total().0, 32_000_000);
+    assert!(matches!(
+        capped_round.events().last().unwrap().payload,
+        Payload::RoundCompleted {
+            reason: Completion::HardCap
+        }
+    ));
+    let (fast_capped, fast_draws) = fast_outcome_with_draws(&endless, seed0, cap_32).unwrap();
+    assert_eq!(fast_capped.credited_award.0, 32_000_000);
+    let play_draws = capped_round
+        .events()
+        .iter()
+        .filter(|e| matches!(e.payload, Payload::Drawn { .. }))
+        .count() as u64;
+    assert_eq!(fast_draws, play_draws);
+
+    // 4. High probability of A on refill so we observe >= 9 falls, exact 32 falls settling, AND > 32 GridRepeatLimit!
+    // P(all 3 cells are A) = (98/100)^3 ≈ 0.9412; P(reach fall 32) ≈ 0.9412^32 ≈ 0.144; P(settle on fall 32) ≈ 0.0085.
+    let stochastic = resolve_lines(&make_doc(json!([["A", 98], ["X", 2]]), None).to_string())
+        .expect("valid stochastic untilNoWin draft");
+    let mut saw_ninth_fall = false;
+    let mut saw_exact_32_settle = false;
+    let mut saw_repeat_limit = false;
+
+    for s in 0..1_200_u64 {
+        let seed = seed_from_u64(s);
+        let play_res =
+            play_resolved_round(&stochastic, seed, stochastic.default_rules(Some(big_cap)));
+        let fast_res = fast_outcome_with_draws(&stochastic, seed, big_cap);
+        match (play_res, fast_res) {
+            (Ok(round), Ok((fast_out, fast_draws))) => {
+                let cascades = round
+                    .events()
+                    .iter()
+                    .filter(|e| matches!(&e.payload, Payload::GridTransformed(t) if t.operation == "cascade"))
+                    .count();
+                if cascades >= 9 {
+                    saw_ninth_fall = true;
+                }
+                if cascades == 32 {
+                    saw_exact_32_settle = true;
+                    assert_eq!(round.total().0, 32_000_000);
+                }
+                let play_draws = round
+                    .events()
+                    .iter()
+                    .filter(|e| matches!(e.payload, Payload::Drawn { .. }))
+                    .count() as u64;
+                assert_eq!(fast_out.credited_award, round.total());
+                assert_eq!(fast_draws, play_draws);
+            }
+            (Err(pe), Err(fe)) => {
+                assert_eq!(pe, RoundError::GridRepeatLimit);
+                assert_eq!(fe, RoundError::GridRepeatLimit);
+                saw_repeat_limit = true;
+            }
+            (p, f) => panic!("seed {s} diverged: play={p:?}, fast={f:?}"),
+        }
+    }
+    assert!(saw_ninth_fall, "expected a 9th+ fall to succeed");
+    assert!(
+        saw_exact_32_settle,
+        "expected a losing grid after exact fall 32 to settle cleanly"
+    );
+    assert!(
+        saw_repeat_limit,
+        "expected a winning grid after fall 32 to fail with GridRepeatLimit"
+    );
+
+    // 5. Differential parity across all 4 maximum-return policies over 300 seeds each.
+    for policy in [
+        None,
+        Some("capped-continuation"),
+        Some("natural-limit"),
+        Some("pool-exclusion"),
+    ] {
+        let snap =
+            resolve_lines(&make_doc(json!([["A", 95], ["X", 5]]), policy).to_string()).unwrap();
+        let cap = Amount(10_000_000);
+        for s in 0..300_u64 {
+            let seed = seed_from_u64(s);
+            let p = play_resolved_round(&snap, seed, snap.default_rules(Some(cap)));
+            let f = fast_outcome_with_draws(&snap, seed, cap);
+            match (p, f) {
+                (Ok(round), Ok((fast_out, fast_draws))) => {
+                    let expected = match round.maximum_return() {
+                        Some(mr) => FastRoundOutcome {
+                            raw_award: mr.raw_award,
+                            credited_award: mr.credited_award,
+                            pool_eligible: mr.pool_eligible,
+                        },
+                        None => FastRoundOutcome {
+                            raw_award: round.total(),
+                            credited_award: round.total(),
+                            pool_eligible: true,
+                        },
+                    };
+                    let play_draws = round
+                        .events()
+                        .iter()
+                        .filter(|e| matches!(e.payload, Payload::Drawn { .. }))
+                        .count() as u64;
+                    assert_eq!(fast_out, expected, "policy={policy:?} seed={s}");
+                    assert_eq!(fast_draws, play_draws, "policy={policy:?} seed={s}");
+                }
+                (Err(pe), Err(fe)) => assert_eq!(pe, fe, "policy={policy:?} seed={s}"),
+                (p, f) => panic!("policy={policy:?} seed={s} mismatch: play={p:?} fast={f:?}"),
+            }
+        }
+    }
+}
+
+#[test]
+fn pay_once_until_no_win_step_margin_fallback_and_unclassified_accounting() {
+    use emotiona_contract::{
+        feasibility::{ExactTarget, PlanInput, Share, inspect_support},
+        generation::{Generation, Settings},
+    };
+
+    // 1. Step-margin fallback: Free Spins with many spins + untilNoWin cascades crosses
+    //    MAX_STEPS_V8 - 256 so fast_outcome_with_draws must replay via full play() to decide
+    //    the exact 16,384-step boundary (StepLimit vs GridRepeatLimit vs completion).
+    //    Each feature spin with 32 falls on 3x1 (A wins on reels 0..2, 3 refills per fall)
+    //    consumes ~5 steps per fall * 32 ≈ 170 steps per spin. With 95..100 feature spins,
+    //    the round crosses 16,384 steps right inside the 256-step fallback window!
+    let make_step_boundary_doc = |initial_spins: u32, refill: serde_json::Value| {
+        json!({
+            "version": 1,
+            "evaluatorVersion": COMPOSED_VERSION,
+            "streamVersion": 1,
+            "id": "pay-once-step-boundary",
+            "modeId": "base",
+            "dimensions": { "reels": 3, "rows": 1 },
+            "modes": [
+                {
+                    "id": "base",
+                    "symbols": ["A", "S", "X"],
+                    "strips": [["S"], ["S"], ["S"]],
+                    "lines": [],
+                    "awards": [],
+                    "winRules": {
+                        "between": "sum",
+                        "stack": "highest",
+                        "wilds": [],
+                        "multipliers": [],
+                        "rules": [{
+                            "id": "pay-a",
+                            "kind": "ways",
+                            "direction": "left-to-right",
+                            "minimum": 3,
+                            "priority": 10,
+                            "exclusive": false,
+                            "overlap": true,
+                            "within": "sum",
+                            "symbols": ["A"],
+                            "awards": [{ "count": 3, "amount": "1000000" }],
+                            "payOnce": true
+                        }]
+                    }
+                },
+                {
+                    "id": "fs",
+                    "parent": "base",
+                    "strips": [["A"], ["A"], ["A"]],
+                    "gridEffects": {
+                        "repeat": "cascade",
+                        "limit": 32,
+                        "untilNoWin": true,
+                        "refill": refill,
+                        "actions": []
+                    }
+                }
+            ],
+            "features": [{
+                "modeId": "fs",
+                "priority": 10,
+                "trigger": {
+                    "symbolId": "S",
+                    "from": ["base"],
+                    "entryThreshold": 3,
+                    "timing": "initial"
+                },
+                "behavior": {
+                    "kind": "additive",
+                    "initialSpins": initial_spins,
+                    "retriggerThreshold": 3,
+                    "retriggerSpins": 1,
+                    "multiplier": {
+                        "initial": 1,
+                        "increment": 0,
+                        "stepOn": "spin",
+                        "resetPerSpin": false,
+                        "multiplyCoins": false
+                    }
+                }
+            }]
+        })
+    };
+
+    // High-spin feature that crosses 16,384 steps on stochastic falls (0.8^3 ≈ 0.512 -> ~1.05 falls/spin,
+    // ~21 steps/spin * 780 spins ≈ 16,380 steps right across the 256-step fallback window):
+    let snap_step =
+        resolve_lines(&make_step_boundary_doc(780, json!([["A", 80], ["X", 20]])).to_string())
+            .expect("valid step boundary doc");
+    let big_cap = Amount(1_000_000_000_000);
+    let mut saw_step_limit = false;
+    let mut saw_completed_near_limit = false;
+    for s in 0..40_u64 {
+        let seed = seed_from_u64(s);
+        let p = play_resolved_round(&snap_step, seed, snap_step.default_rules(Some(big_cap)));
+        let f = fast_outcome_with_draws(&snap_step, seed, big_cap);
+        match (p, f) {
+            (Ok(round), Ok((fast_out, fast_draws))) => {
+                let play_draws = round
+                    .events()
+                    .iter()
+                    .filter(|e| matches!(e.payload, Payload::Drawn { .. }))
+                    .count() as u64;
+                assert_eq!(fast_out.credited_award, round.total());
+                assert_eq!(fast_draws, play_draws);
+                if round.events().len() > 12_000 {
+                    saw_completed_near_limit = true;
+                }
+            }
+            (Err(pe), Err(fe)) => {
+                assert_eq!(pe, fe, "seed {s} must agree on exact error");
+                if pe == RoundError::StepLimit {
+                    saw_step_limit = true;
+                }
+            }
+            (p, f) => panic!("step boundary seed {s} diverged: play={p:?} fast={f:?}"),
+        }
+    }
+    assert!(
+        saw_step_limit || saw_completed_near_limit,
+        "expected step-boundary runs near or at 16,384 steps"
+    );
+
+    // Deterministic guaranteed StepLimit (> 16,384 steps with 1-fall losing refill on 3,000 spins):
+    let guaranteed_step =
+        resolve_lines(&make_step_boundary_doc(2_500, json!([["X", 1]])).to_string()).unwrap();
+    let seed0 = seed_from_u64(0);
+    assert_eq!(
+        play_resolved_round(
+            &guaranteed_step,
+            seed0,
+            guaranteed_step.default_rules(Some(big_cap))
+        )
+        .unwrap_err(),
+        RoundError::StepLimit
+    );
+    assert_eq!(
+        fast_outcome_with_draws(&guaranteed_step, seed0, big_cap).unwrap_err(),
+        RoundError::StepLimit
+    );
+
+    // 2. Feasibility inspect_support and Generation discovery count GridRepeatLimit as
+    //    unclassified and never score or retain failed attempts.
+    let endless_doc = json!({
+        "version": 1,
+        "evaluatorVersion": COMPOSED_VERSION,
+        "streamVersion": 1,
+        "id": "pay-once-unclassified",
+        "modeId": "base",
+        "dimensions": { "reels": 3, "rows": 1 },
+        "modes": [{
+            "id": "base",
+            "symbols": ["A", "X"],
+            "independentWeights": [["A", 1], ["X", 1]],
+            "lines": [],
+            "awards": [],
+            "winRules": {
+                "between": "sum",
+                "stack": "highest",
+                "wilds": [],
+                "multipliers": [],
+                "rules": [{
+                    "id": "pay-a",
+                    "kind": "ways",
+                    "direction": "left-to-right",
+                    "minimum": 3,
+                    "priority": 10,
+                    "exclusive": false,
+                    "overlap": true,
+                    "within": "sum",
+                    "symbols": ["A"],
+                    "awards": [{ "count": 3, "amount": "1000000" }],
+                    "payOnce": true
+                }]
+            },
+            "gridEffects": {
+                "repeat": "cascade",
+                "limit": 32,
+                "untilNoWin": true,
+                "refill": [["A", 1]],
+                "actions": []
+            }
+        }]
+    });
+    let snap_unclass = resolve_lines(&endless_doc.to_string()).unwrap();
+    // Initial 3x1 with 50% A / 50% X: 1/8 of seeds land AAA and endlessly refill A -> GridRepeatLimit;
+    // 7/8 of seeds lose immediately -> payout 0.
+    let seeds: Vec<_> = (0..64_u64).map(seed_from_u64).collect();
+    let support = inspect_support(&snap_unclass, big_cap, 1_000, &seeds, 64).unwrap();
+    assert!(
+        support.unclassified_attempts() > 0,
+        "expected GridRepeatLimit attempts to be counted as unclassified in feasibility"
+    );
+    assert_eq!(
+        support.replayed(Amount(0)) + support.unclassified_attempts(),
+        64,
+        "failed GridRepeatLimit attempts must never be scored into replays"
+    );
+
+    let plan = PlanInput {
+        cap: big_cap,
+        hit_rate: None,
+        rtp: None,
+        exacts: vec![ExactTarget {
+            payout: Amount(0),
+            probability: Share::new(1, 1).unwrap(),
+            minima: Default::default(),
+        }],
+        ranges: vec![],
+    };
+    let settings = Settings {
+        seed_prefix: [7; 24],
+        seed_budget: 64,
+        evidence_seeds: 16,
+        enumeration_limit: 1_000,
+        max_retained: 64,
+        retention_policy: Default::default(),
+    };
+    let generation = Generation::prepare(&snap_unclass, &plan, settings).unwrap();
+    let mut discovery = generation.start();
+    generation.scan(&mut discovery, 0..64).unwrap();
+    assert!(
+        discovery.unclassified_attempts() > 0,
+        "expected GridRepeatLimit attempts to be counted as unclassified in discovery"
+    );
+    assert_eq!(
+        discovery.outcomes().len() + discovery.unclassified_attempts() as usize,
+        64,
+        "failed GridRepeatLimit attempts must never be retained"
+    );
+    assert!(discovery.outcomes().all(|o| o.payout == Amount(0)));
+}

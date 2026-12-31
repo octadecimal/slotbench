@@ -1688,15 +1688,16 @@ fn write_single_mode(
                         .collect::<Vec<_>>()
                         .join(", ")
                 };
-                let extra = match (r.adjacency, &r.patterns) {
-                    (Some(adj), Some(pats)) => format!(
+                let extra = match (r.adjacency, &r.patterns, r.pay_once) {
+                    (Some(adj), Some(pats), _) => format!(
                         "adj: {}, patterns: {}",
                         adjacency_label(adj),
                         format_patterns_summary(pats)
                     ),
-                    (Some(adj), None) => format!("adj: {}", adjacency_label(adj)),
-                    (None, Some(pats)) => format!("patterns: {}", format_patterns_summary(pats)),
-                    (None, None) => ABSENT.to_owned(),
+                    (Some(adj), None, _) => format!("adj: {}", adjacency_label(adj)),
+                    (None, Some(pats), _) => format!("patterns: {}", format_patterns_summary(pats)),
+                    (None, None, true) => "pay once per symbol".to_owned(),
+                    (None, None, false) => ABSENT.to_owned(),
                 };
                 writer.write_all(b"<tr><td class=\"mono\">")?;
                 write_html_text(writer, &r.id)?;
@@ -1723,12 +1724,15 @@ fn write_single_mode(
     }
 
     if let Some(ge) = &mode.grid_effects {
+        let repeat_text = if ge.until_no_win {
+            format!("{} (until no win)", repeat_label(ge.repeat))
+        } else {
+            repeat_label(ge.repeat).to_owned()
+        };
         writeln!(
             writer,
             "<h4>Grid Effects</h4>\n<p class=\"meta-note\">Repeat: <strong>{}</strong> · Limit: <strong>{}</strong> · Refill total weight: <span class=\"mono\">{}</span></p>",
-            repeat_label(ge.repeat),
-            ge.limit,
-            ge.refill_total_weight
+            repeat_text, ge.limit, ge.refill_total_weight
         )?;
         if !ge.refill.is_empty() {
             writer.write_all(b"<div class=\"table-wrap\"><table>\n<thead><tr><th>Refill Symbol</th><th class=\"num\">Weight</th><th class=\"num\">Probability</th></tr></thead>\n<tbody>\n")?;

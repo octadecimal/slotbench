@@ -188,6 +188,7 @@ export interface ParSheetRuleSpec {
   readonly awards: readonly ParSheetRuleAwardSpec[];
   readonly adjacency?: ParSheetAdjacency;
   readonly patterns?: readonly (readonly (readonly [number, number])[])[];
+  readonly payOnce?: boolean;
 }
 
 export interface ParSheetWinRulesSpec {
@@ -239,6 +240,7 @@ export interface ParSheetRefillWeightEntry {
 export interface ParSheetGridEffectsSpec {
   readonly repeat: ParSheetRepeat;
   readonly limit: number;
+  readonly untilNoWin?: boolean;
   readonly refillTotalWeight: number;
   readonly refill: readonly ParSheetRefillWeightEntry[];
   readonly actions: readonly ParSheetGridActionSpec[];
@@ -1104,6 +1106,7 @@ function readWinRules(value: unknown, label: string): ParSheetWinRulesSpec {
         ),
         ...(adjacency !== undefined ? { adjacency } : {}),
         ...(patterns !== undefined ? { patterns } : {}),
+        ...(r.payOnce === true ? { payOnce: true } : {}),
       };
     }),
   };
@@ -1138,6 +1141,7 @@ function readGridEffects(
   return {
     repeat: asEnum(rec.repeat, repeatValues, `${label}.repeat`),
     limit: asCount(rec.limit, `${label}.limit`),
+    ...(rec.untilNoWin === true ? { untilNoWin: true } : {}),
     refillTotalWeight: asCount(
       rec.refillTotalWeight,
       `${label}.refillTotalWeight`,

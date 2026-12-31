@@ -10,6 +10,7 @@ import {
   maxGridActions,
   maxGridRepeats,
   maxGridWeight,
+  maxUntilNoWinRepeats,
   repeatsV8,
 } from "../round-contract/grid-effects";
 import type {
@@ -70,7 +71,12 @@ export function normalizeGridEffectsForSave(
   symbols: readonly LinesSymbol[],
 ): GridEffectsConfigV8 {
   const needsRefill = gridEffectsNeedsRefill(config);
-  const limit = config.repeat === "none" ? 0 : Math.max(1, config.limit);
+  const untilNoWin = config.repeat === "cascade" && config.untilNoWin === true;
+  const limit = untilNoWin
+    ? maxUntilNoWinRepeats
+    : config.repeat === "none"
+      ? 0
+      : Math.max(1, Math.min(maxGridRepeats, config.limit));
   const refill = needsRefill
     ? config.refill && config.refill.length > 0
       ? config.refill
@@ -79,6 +85,7 @@ export function normalizeGridEffectsForSave(
   return {
     repeat: config.repeat,
     limit,
+    ...(untilNoWin && { untilNoWin: true }),
     ...(refill !== undefined && refill.length > 0 ? { refill } : {}),
     actions: config.actions,
   };
@@ -158,8 +165,15 @@ function RepeatRules({
   const [repeat, setRepeat] = useState<GridEffectsConfigV8["repeat"]>(
     config.repeat,
   );
+  const [untilNoWin, setUntilNoWin] = useState<boolean>(
+    config.repeat === "cascade" && config.untilNoWin === true,
+  );
   const [limit, setLimit] = useState<number>(
-    config.repeat === "none" ? 0 : Math.max(1, config.limit),
+    config.repeat === "none"
+      ? 0
+      : config.repeat === "cascade" && config.untilNoWin === true
+        ? maxUntilNoWinRepeats
+        : Math.max(1, Math.min(maxGridRepeats, config.limit)),
   );
   const needsRefill = gridEffectsNeedsRefill({
     repeat,
@@ -171,7 +185,12 @@ function RepeatRules({
       onSubmit={(event) => {
         event.preventDefault();
         const fields = new FormData(event.currentTarget);
-        const nextLimit = repeat === "none" ? 0 : Number(fields.get("limit"));
+        const activeUntilNoWin = repeat === "cascade" && untilNoWin;
+        const nextLimit = activeUntilNoWin
+          ? maxUntilNoWinRepeats
+          : repeat === "none"
+            ? 0
+            : Number(fields.get("limit"));
         const nextRefill = needsRefill
           ? symbols
               .map(
@@ -180,12 +199,14 @@ function RepeatRules({
               )
               .filter(([, weight]) => weight > 0)
           : undefined;
-        save({
-          ...config,
+        const nextConfig: GridEffectsConfigV8 = {
           repeat,
           limit: nextLimit,
+          ...(activeUntilNoWin && { untilNoWin: true }),
           ...(nextRefill !== undefined ? { refill: nextRefill } : {}),
-        });
+          actions: config.actions,
+        };
+        save(nextConfig);
       }}
     >
       <div className="studio-feature-fields">
@@ -200,9 +221,20 @@ function RepeatRules({
               );
               if (!next) return;
               setRepeat(next);
-              setLimit((current) =>
-                next === "none" ? 0 : Math.max(1, current || 2),
-              );
+              if (next !== "cascade") {
+                setUntilNoWin(false);
+                setLimit((current) =>
+                  next === "none"
+                    ? 0
+                    : Math.max(1, Math.min(maxGridRepeats, current || 2)),
+                );
+              } else {
+                setLimit((current) =>
+                  untilNoWin
+                    ? maxUntilNoWinRepeats
+                    : Math.max(1, Math.min(maxGridRepeats, current || 2)),
+                );
+              }
             }}
           >
             {repeatsV8.map((option) => (
@@ -218,18 +250,55 @@ function RepeatRules({
             name="limit"
             type="number"
             min={repeat === "none" ? 0 : 1}
-            max={repeat === "none" ? 0 : maxGridRepeats}
-            value={repeat === "none" ? 0 : limit}
-            disabled={repeat === "none"}
+            max={
+              repeat === "none"
+                ? 0
+                : repeat === "cascade" && untilNoWin
+                  ? maxUntilNoWinRepeats
+                  : maxGridRepeats
+            }
+            value={
+              repeat === "none"
+                ? 0
+                : repeat === "cascade" && untilNoWin
+                  ? maxUntilNoWinRepeats
+                  : limit
+            }
+            disabled={repeat === "none" || (repeat === "cascade" && untilNoWin)}
             onChange={(event) => setLimit(Number(event.currentTarget.value))}
-            required={repeat !== "none"}
+            required={
+              repeat !== "none" && !(repeat === "cascade" && untilNoWin)
+            }
           />
         </label>
       </div>
+      {repeat === "cascade" && (
+        <div className="studio-feature-fields">
+          <label>
+            <input
+              type="checkbox"
+              name="untilNoWin"
+              checked={untilNoWin}
+              onChange={(event) => {
+                const checked = event.currentTarget.checked;
+                setUntilNoWin(checked);
+                setLimit(
+                  checked
+                    ? maxUntilNoWinRepeats
+                    : Math.min(maxGridRepeats, limit || 2),
+                );
+              }}
+            />{" "}
+            Until no win (32-fall safety bound)
+          </label>
+        </div>
+      )}
       <p className="studio-feature-notice">
         {repeat === "none"
           ? "Actions run once before Win Rules with no repeat loop."
-          : "Cascades stop when no unheld winning cells remain or at the repeat limit, settling the spin cleanly."}
+          : repeat === "cascade" && untilNoWin
+            ? "Cascades continue until a losing grid, up to a 32-fall safety bound. A losing grid after fall 32 settles normally; a further win after fall 32 fails the round without crediting that win or drawing again. Requires Pay once per symbol Win Rules and excludes Hold and Lock actions."
+            : "Cascades stop when no unheld winning cells remain or at the repeat limit, settling the spin cleanly."}
       </p>
       {needsRefill && (
         <>
@@ -613,6 +682,7 @@ export function GridEffectsConfigForm({
         key={JSON.stringify([
           config.repeat,
           config.limit,
+          config.untilNoWin ?? false,
           config.refill,
           config.actions.map((a) => a.kind),
         ])}
@@ -770,14 +840,16 @@ export function GridEffectsEditor({
               <span>Repeat behavior</span>
               <b>
                 {config.repeat === "cascade"
-                  ? "Cascade"
+                  ? config.untilNoWin
+                    ? "Cascade (until no win)"
+                    : "Cascade"
                   : config.repeat === "respin"
                     ? "Respin"
                     : "None"}
               </b>
             </div>
             <div className="studio-feature-row">
-              <span>Repeat limit</span>
+              <span>{config.untilNoWin ? "Safety bound" : "Repeat limit"}</span>
               <b>{config.limit}</b>
             </div>
             <div className="studio-feature-row">
@@ -846,7 +918,9 @@ export function GridEffectsEditor({
             <li>Evaluate and credit Win Rules</li>
             <li>
               {config.repeat === "cascade"
-                ? `Remove accepted wins, drop and refill · up to ${config.limit}`
+                ? config.untilNoWin
+                  ? `Remove accepted wins, drop and refill until no win · safety bound ${config.limit}`
+                  : `Remove accepted wins, drop and refill · up to ${config.limit}`
                 : config.repeat === "respin"
                   ? `Respin unheld cells · up to ${config.limit}`
                   : "No repeat · settle spin"}

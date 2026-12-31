@@ -360,6 +360,13 @@ function resolveComposedMode(
     resolvedGridDisabled || rawGrid === undefined
       ? null
       : readGridEffectsV8(rawGrid, symbols, dimensions, layout);
+  if (gridEffects?.untilNoWin) {
+    requireValue(
+      winRules.rules.length > 0 &&
+        winRules.rules.every((rule) => rule.payOnce === true),
+      "Until no win cascades require Pay once per symbol Ways rules.",
+    );
+  }
 
   const canonicalSource = independentWeights ? { independentWeights } : strips!;
   const canonicalLines = lines.map(({ id, rows }) => [id, rows] as const);

@@ -1061,4 +1061,137 @@ describe("RoundPlayerController lifecycle with deterministic fake scheduler", ()
       controller.dispose();
     }
   });
+
+  it("derives cascade removedPositions from preceding accepted win positions even on identical refills", () => {
+    const identicalGrid = [
+      ["A", "A", "B"],
+      ["A", "B", "C"],
+      ["A", "A", "B"],
+      ["B", "C", "C"],
+      ["A", "C", "C"],
+    ];
+    const timeline = projectRawRoundTimeline({
+      roundId: "pay-once-identical-refill",
+      ordinal: 0,
+      seed: Array.from({ length: 32 }, () => 0),
+      payout: "18000000",
+      rawAward: "18000000",
+      wager: WAGER_UNITS.toString(),
+      weight: { numerator: "1", denominator: "1" },
+      dimensions: { reels: 5, rows: 3 },
+      events: [
+        {
+          sequence: 0,
+          modePath: ["base"],
+          delta: "0",
+          runningTotal: "0",
+          payload: {
+            kind: "round-started",
+            dimensions: { reels: 5, rows: 3 },
+          },
+        },
+        {
+          sequence: 1,
+          modePath: ["base"],
+          delta: "0",
+          runningTotal: "0",
+          payload: {
+            kind: "grid-revealed",
+            stops: [],
+            columns: identicalGrid,
+          },
+        },
+        {
+          sequence: 2,
+          modePath: ["base"],
+          delta: "0",
+          runningTotal: "0",
+          payload: {
+            kind: "win-rules-evaluated",
+            candidates: [
+              {
+                id: "grid-2.win-0",
+                ruleId: "pay-b",
+                lineId: null,
+                symbolId: "B",
+                positions: [
+                  [0, 2],
+                  [1, 1],
+                  [2, 2],
+                  [3, 0],
+                ],
+                base: "11000000",
+                bonuses: [],
+                multiplier: "1",
+                amount: "11000000",
+                disposition: "accepted",
+              },
+              {
+                id: "grid-2.win-1",
+                ruleId: "pay-a",
+                lineId: null,
+                symbolId: "A",
+                positions: [
+                  [0, 0],
+                  [0, 1],
+                  [1, 0],
+                  [2, 0],
+                  [2, 1],
+                ],
+                base: "7000000",
+                bonuses: [],
+                multiplier: "1",
+                amount: "7000000",
+                disposition: "accepted",
+              },
+            ],
+          },
+        },
+        {
+          sequence: 3,
+          modePath: ["base"],
+          delta: "0",
+          runningTotal: "18000000",
+          payload: {
+            kind: "grid-transformed",
+            action: "cascade",
+            operation: "cascade",
+            before: identicalGrid,
+            after: identicalGrid,
+            // Identical refill leaves changed positions empty.
+            positions: [],
+            held: [],
+            drawSequences: [],
+            collected: "0",
+          },
+        },
+        {
+          sequence: 4,
+          modePath: ["base"],
+          delta: "0",
+          runningTotal: "18000000",
+          payload: {
+            kind: "round-completed",
+            reason: "finished",
+          },
+        },
+      ],
+    });
+
+    const cascadeFrame = timeline.find(
+      (frame) => frame.transformation?.operation === "cascade",
+    );
+    expect(cascadeFrame?.transformation?.positions).toEqual([]);
+    expect(cascadeFrame?.transformation?.removedPositions).toEqual([
+      [0, 0],
+      [0, 1],
+      [0, 2],
+      [1, 0],
+      [1, 1],
+      [2, 0],
+      [2, 1],
+      [2, 2],
+      [3, 0],
+    ]);
+  });
 });

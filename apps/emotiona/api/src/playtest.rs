@@ -18,8 +18,9 @@ use serde_json::value::RawValue;
 use sha2::{Digest, Sha256};
 
 use crate::{
-    ApiError, AppState, MAX_RESPONSE_BYTES, MAX_V8_REQUEST_BYTES, encode_round_with_limit,
-    handle_with_limit, request::json_body,
+    ApiError, AppState, MAX_RESPONSE_BYTES, MAX_V8_REQUEST_BYTES, RoundFailureDetail,
+    encode_round_with_limit, handle_with_limit, log_round_failure, request::json_body,
+    round_response_too_large, seed_hex,
 };
 
 pub(crate) const MAX_PLAYTEST_BATCH: u32 = 25;
@@ -143,15 +144,18 @@ fn calculate_natural(body: &[u8], max_response_bytes: usize) -> Result<Response,
     }
     let snapshot = resolve_lines(input.draft.get()).map_err(|_| ApiError::invalid_spec("draft"))?;
 
+    let math_hash = snapshot.math_hash().to_owned();
+    let session_ref = seed_hex(input.session_seed);
     let mut remaining_bytes = max_response_bytes;
     let mut rounds = Vec::with_capacity(input.count as usize);
     for offset in 0..input.count {
         let index = input.start_index + offset;
         let derived = spin_seed(input.session_seed, index);
-        let round = play_resolved_round_bounded(&snapshot, derived, input.rules, remaining_bytes)
-            .map_err(round_error)?;
+        let round =
+            play_resolved_round_bounded(&snapshot, derived, input.rules, remaining_bytes)
+                .map_err(|error| round_error(error, &math_hash, derived, &session_ref, index))?;
         if !consume_round_budget(&mut remaining_bytes, &round) {
-            return Err(batch_too_large());
+            return Err(batch_too_large(&math_hash, derived, &session_ref, index));
         }
         let feature_entries = count_feature_entries(&round);
         rounds.push(NaturalRound {
@@ -165,14 +169,14 @@ fn calculate_natural(body: &[u8], max_response_bytes: usize) -> Result<Response,
     let batch = NaturalBatch {
         version: 1,
         source: "natural-draft",
-        snapshot_id: snapshot.math_hash().to_owned(),
+        snapshot_id: math_hash,
         session_seed: input.session_seed,
         start_index: input.start_index,
         rounds,
     };
     let bytes = encode_round_with_limit(&batch, max_response_bytes).map_err(|error| {
         if error.is_io() {
-            batch_too_large()
+            round_response_too_large()
         } else {
             ApiError::internal()
         }
@@ -187,16 +191,31 @@ fn calculate_natural(body: &[u8], max_response_bytes: usize) -> Result<Response,
         .into_response())
 }
 
-fn batch_too_large() -> ApiError {
+fn batch_too_large(math_hash: &str, derived: Seed, session_ref: &str, spin_index: u32) -> ApiError {
+    let detail = RoundFailureDetail {
+        reason: "round_ledger_limit",
+        math_hash: math_hash.to_owned(),
+        seed_ref: Some(seed_hex(derived)),
+        session_ref: Some(session_ref.to_owned()),
+        spin_index: Some(spin_index),
+    };
+    log_round_failure("playtest", &detail);
     ApiError::new(
         StatusCode::UNPROCESSABLE_ENTITY,
         "round_ledger_limit",
         "The playtest batch exceeds the response size limit. Try fewer spins.",
         Some("round"),
     )
+    .with_round_failure(detail)
 }
 
-fn round_error(error: RoundError) -> ApiError {
+fn round_error(
+    error: RoundError,
+    math_hash: &str,
+    derived: Seed,
+    session_ref: &str,
+    spin_index: u32,
+) -> ApiError {
     let (code, message) = match error {
         RoundError::InvalidRules => (
             "invalid_round_rules",
@@ -210,18 +229,29 @@ fn round_error(error: RoundError) -> ApiError {
             "grid_repeat_limit",
             "The cascade still has winning cells at its repeat limit.",
         ),
-        RoundError::LedgerLimit => return batch_too_large(),
+        RoundError::LedgerLimit => {
+            return batch_too_large(math_hash, derived, session_ref, spin_index);
+        }
         _ => (
             "round_evaluation_failed",
             "The round could not be completed.",
         ),
     };
+    let detail = RoundFailureDetail {
+        reason: code,
+        math_hash: math_hash.to_owned(),
+        seed_ref: Some(seed_hex(derived)),
+        session_ref: Some(session_ref.to_owned()),
+        spin_index: Some(spin_index),
+    };
+    log_round_failure("playtest", &detail);
     ApiError::new(
         StatusCode::UNPROCESSABLE_ENTITY,
         code,
         message,
         Some("round"),
     )
+    .with_round_failure(detail)
 }
 
 #[cfg(test)]

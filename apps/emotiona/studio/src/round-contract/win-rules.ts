@@ -324,12 +324,20 @@ export function readWinRulesV8(
           : rawKind === "pattern"
             ? " patterns"
             : "";
+      const hasPayOnce =
+        rawKind === "ways" &&
+        typeof value === "object" &&
+        value !== null &&
+        "payOnce" in value &&
+        value.payOnce !== undefined;
       const entry = object(
         value,
         "id kind direction minimum priority exclusive overlap within symbols awards" +
-          geometry,
+          geometry +
+          (hasPayOnce ? " payOnce" : ""),
       );
       const kind = choice(entry.kind, ruleKinds);
+      const payOnce = hasPayOnce ? bool(entry.payOnce) : false;
       const limit =
         kind === "line" || kind === "ways" ? dimensions.reels : cells;
       const minimum = integer(entry.minimum, 1, limit);
@@ -389,6 +397,7 @@ export function readWinRulesV8(
             dimensions,
           ),
         }),
+        ...(payOnce && { payOnce: true as const }),
       };
     }),
     (rule) => rule.id,
@@ -397,6 +406,61 @@ export function readWinRulesV8(
     rules.length >= 1 && rules.length <= 8,
     "Configure one to eight win rules.",
   );
+
+  const hasPayOnce = rules.some((rule) => rule.payOnce === true);
+  if (hasPayOnce) {
+    ensure(
+      dimensions.reels >= 3,
+      "Pay once per symbol requires at least three reels.",
+    );
+    ensure(
+      between === "sum",
+      "Pay once per symbol requires summing across rules.",
+    );
+    ensure(
+      wilds.length === 0,
+      "Pay once per symbol does not allow wild symbols.",
+    );
+    ensure(
+      multipliers.length === 0,
+      "Pay once per symbol does not allow symbol multipliers.",
+    );
+    const seenSymbols = new Set<string>();
+    for (const rule of rules) {
+      ensure(
+        rule.kind === "ways" && rule.payOnce === true,
+        "Pay once per symbol cannot be combined with conflicting rules.",
+      );
+      ensure(
+        rule.direction === "left-to-right",
+        "Pay once per symbol requires left-to-right Ways.",
+      );
+      ensure(
+        rule.minimum === 3,
+        "Pay once per symbol requires minimum 3 consecutive reels.",
+      );
+      ensure(
+        rule.within === "sum",
+        "Pay once per symbol requires summing within rules.",
+      );
+      ensure(
+        rule.overlap && !rule.exclusive,
+        "Pay once per symbol requires overlap allowed and no exclusivity.",
+      );
+      ensure(
+        rule.awards.length === dimensions.reels - 2 &&
+          rule.awards.every((award, idx) => award.count === idx + 3),
+        "Pay once per symbol requires one positive award for each span from 3 through reel count.",
+      );
+      for (const sym of rule.symbols) {
+        ensure(
+          !seenSymbols.has(sym),
+          "Pay once per symbol rules must use disjoint symbol groups.",
+        );
+        seenSymbols.add(sym);
+      }
+    }
+  }
 
   const allOverlap = rules.every((rule) => rule.overlap);
   const canCollapseWays = (rule: (typeof rules)[number]) => {
@@ -476,7 +540,7 @@ export function readWinRulesV8(
             : rule.symbols.length);
     for (const award of awards) {
       let maxWays = 1n;
-      if (rule.kind === "ways") {
+      if (rule.kind === "ways" && !rule.payOnce) {
         const dirs =
           rule.direction === "both"
             ? [reelSizes, [...reelSizes].reverse()]
@@ -507,7 +571,40 @@ export function readWinRulesV8(
   };
 }
 
-export type WinRules = ReturnType<typeof readWinRules>;
+export type WinRulesV8 = ReturnType<typeof readWinRulesV8>;
+export type WinRules = Omit<ReturnType<typeof readWinRules>, "rules"> & {
+  rules: WinRulesV8["rules"];
+};
+export function hasPayOnceWinRules(winRules: unknown): boolean {
+  if (
+    typeof winRules !== "object" ||
+    winRules === null ||
+    !("rules" in winRules)
+  )
+    return false;
+  const { rules } = winRules;
+  if (!Array.isArray(rules)) return false;
+  return rules.some(
+    (rule: unknown) =>
+      typeof rule === "object" &&
+      rule !== null &&
+      "payOnce" in rule &&
+      rule.payOnce === true,
+  );
+}
+export function isPayOnceWinRules(
+  winRules:
+    | {
+        readonly rules: readonly { readonly payOnce?: boolean }[];
+      }
+    | undefined,
+): boolean {
+  return (
+    winRules !== undefined &&
+    winRules.rules.length > 0 &&
+    winRules.rules.every((rule) => rule.payOnce === true)
+  );
+}
 export const classicWinRules: WinRules = {
   between: "sum",
   stack: "highest",

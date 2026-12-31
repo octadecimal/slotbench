@@ -1097,6 +1097,14 @@ impl<'a> ComposedRound<'a> {
                         self.composed.layout.as_ref(),
                         &grid_refs,
                     );
+                    if mode
+                        .grid_effects
+                        .as_ref()
+                        .is_some_and(|cfg| cfg.is_until_no_win() && state.repeats >= cfg.limit)
+                        && candidates.iter().any(|win| win.accepted())
+                    {
+                        return Ok(Effect::GridRepeatLimit);
+                    }
                     for candidate in &mut candidates {
                         candidate.id = format!("grid-{sequence}.{}", candidate.id);
                     }

@@ -104,7 +104,9 @@ export function summarizeGridEffects(
   if (!config) return "Off";
   const repeatText =
     config.repeat === "cascade"
-      ? `Cascade · up to ${config.limit}`
+      ? config.untilNoWin
+        ? `Cascade until no win · max ${config.limit}`
+        : `Cascade · up to ${config.limit}`
       : config.repeat === "respin"
         ? `Respin · up to ${config.limit}`
         : "Actions only";

@@ -10,6 +10,7 @@ import {
 } from "../../round-contract/topology";
 import {
   classicWinRules,
+  hasPayOnceWinRules,
   winRulesVersion,
 } from "../../round-contract/win-rules";
 import { draftDimensions, isDefaultDimensions } from "../grid-dimensions";
@@ -198,6 +199,7 @@ export function linesAuthoringJson(
     freeSpins !== undefined ||
     holdSpin !== undefined ||
     gridEffects !== undefined ||
+    hasPayOnceWinRules(winRules) ||
     (hasTopologyRuleKinds(winRules) && !usesTopology(winRules));
   if (useComposed) {
     const split = splitWinRulesLayout(winRules, dimensions);

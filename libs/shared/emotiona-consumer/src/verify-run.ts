@@ -2640,6 +2640,15 @@ export function verifyRunArchive(
     if (manifest.kind === "verified" && manifest.seedShortfalls.length > 0) {
       throw new Error("verified archive cannot disclose seed shortfalls");
     }
+    if (
+      manifest.kind === "verified" &&
+      math.hasUntilNoWin === true &&
+      checkpoint.unclassifiedAttempts > 0
+    ) {
+      throw new Error(
+        "unclassified attempts block verified export for until-no-win cascades",
+      );
+    }
     const expectedSeedShortfalls: SeedShortfall[] = [];
     for (const exact of allocation.exacts) {
       const actual = BigInt((rowsByPayout.get(exact.payout) ?? []).length);

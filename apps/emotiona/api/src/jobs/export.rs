@@ -102,8 +102,9 @@ async fn readiness(
             )
         };
         let source = inspect()?;
-        let trusted = verify_source(&source, state.generation_checkpoints.compute_pool())?;
-        let mut proof = trusted.package_readiness()?;
+        let pool = state.generation_checkpoints.compute_pool();
+        let trusted = verify_source(&source, pool)?;
+        let mut proof = trusted.package_readiness(pool)?;
         let kit = match load_kit(&state.auth, &account, &source, &trusted) {
             // An invalid kit only blocks packages that ask for one.
             Err(Error::ExportBlocked(_)) => None,
