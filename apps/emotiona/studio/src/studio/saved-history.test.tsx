@@ -3117,6 +3117,11 @@ describe("SavedHistory in-draft lifecycle and cross-tab recovery", () => {
           await new Promise((resolve) => realSetTimeout(resolve, 10));
         });
       }
+      if (!predicate()) {
+        throw new Error(
+          "Timed out waiting for fake-timer autosave predicate to settle.",
+        );
+      }
     }
 
     async function awaitSaveSettled(

@@ -206,8 +206,12 @@ export function adopt(
       autoGridEffectsWinRules: adoptFeatures
         ? source.autoGridEffectsWinRules
         : undefined,
+      autoRoundCounter: adoptFeatures ? source.autoRoundCounter : undefined,
     }),
-    ...(adoptFeatures && adopted.features),
+    ...(adoptFeatures && {
+      ...adopted.features,
+      ...(!adoptPayouts && { autoRoundCounter: undefined }),
+    }),
     ...(choices.includes("presentation") && {
       symbols: current.symbols.map((symbol) => ({
         ...symbol,
