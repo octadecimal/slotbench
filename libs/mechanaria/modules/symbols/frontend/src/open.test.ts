@@ -663,3 +663,87 @@ describe("the clip for the row of the landing", () => {
     expect(rows(it.tall)).toEqual([undefined, 1, 2]);
   });
 });
+
+describe("the loop of an open reel", () => {
+  const clips = [made("tall"), made("under")];
+  const all = [full, full, full];
+
+  it.each([0, 500, 3_000])(
+    "stands at its start after a jump %i ms after the opening, and goes on from there",
+    async (ms) => {
+      const it = game({ clips });
+      const restore = it.running.replay!.remember();
+      void it.open();
+      await it.advance(ms);
+      restore();
+      it.running.replay!.apply("open", { before: landed, after: all });
+      it.running.snap();
+      expect([0, 1, 2].map((column) => it.tall(column)!.clip!.time)).toEqual([
+        1_000, 1_000, 1_000,
+      ]);
+      expect(it.seen(0, 1)).toBe(0);
+      await it.advance(160);
+      expect(it.tall(2)!.clip!.time).toBe(1_160);
+    },
+  );
+
+  it("asks for no more pictures once the reels have taken it away", async () => {
+    const { open, advance, reel, time } = game({ clips });
+    void open();
+    await advance(1_200);
+    expect(time.waiting()).toBe(1);
+    for (const column of [0, 1, 2]) reel(column).roll(50, { distance: 4.5 });
+    expect(time.waiting()).toBe(0);
+  });
+
+  it("is gone after a jump to before the opening", async () => {
+    const it = game({ clips });
+    const restore = it.running.replay!.remember();
+    void it.open();
+    await it.advance(1_200);
+    restore();
+    it.running.snap();
+    expect(it.tall(0)).toBeUndefined();
+    expect(it.time.waiting()).toBe(0);
+  });
+
+  it("fades in where its loop starts and does not move, with less movement", async () => {
+    const it = game({ clips });
+    it.stage.setReducedMotion(true);
+    const done = it.open();
+    await it.advance(64);
+    expect(it.tall(0)).toMatchObject({ opacity: 64 / 120, clip: {} });
+    expect(it.tall(0)!.clip).not.toHaveProperty("time");
+    expect(it.seen(0, 0)).toBeCloseTo(1 - 64 / 120);
+    await it.advance(64);
+    await done;
+    expect(it.seen(0, 0)).toBe(0);
+    expect(it.time.waiting()).toBe(0);
+    expect(it.events).toEqual(["opened"]);
+  });
+
+  it("does not move after a jump with less movement", () => {
+    const it = game({ clips });
+    it.stage.setReducedMotion(true);
+    const restore = it.running.replay!.remember();
+    restore();
+    it.running.replay!.apply("open", { before: landed, after: all });
+    it.running.snap();
+    expect(it.tall(0)).toMatchObject({ opacity: 1 });
+    expect(it.tall(0)!.clip).not.toHaveProperty("time");
+    expect(it.time.waiting()).toBe(0);
+  });
+
+  it("starts again when the same reel opens a second time", async () => {
+    const { open, advance, tall, events } = game({ clips });
+    void open();
+    await advance(1_200);
+    events.length = 0;
+    void open();
+    await advance(16);
+    expect(tall(0)!.clip!.time).toBeLessThanOrEqual(16);
+    expect(events).toEqual([]);
+    await advance(1_000);
+    expect(events).toEqual(["opened"]);
+  });
+});

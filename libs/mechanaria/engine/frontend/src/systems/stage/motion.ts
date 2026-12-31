@@ -1334,7 +1334,9 @@ export function createStageMotion(
       const replacing = new Set<string>();
       let needsRebind = false;
       for (const rig of entry.motion.rigs) {
-        if (rig.target.kind !== "element") continue;
+        if (rig.target.kind !== "element" || entry.onReels.has(rig.target.id)) {
+          continue;
+        }
         const wanted = nextShown.get(`element:${rig.target.id}`);
         if (wanted !== rig.variant.id) continue;
         const prev = entry.boundRigs.get(rig.target.id);

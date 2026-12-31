@@ -140,7 +140,12 @@ function table(clips: readonly Clip[] = [opens("host"), opens("spin")]) {
     if (!(geometry instanceof MeshGeometry)) throw new Error("No mesh.");
     return geometry.positions[1];
   };
-  return { built, area, element, attach, drawn, meshes, isMesh, top };
+  const change = (to: () => void) => {
+    made.motion!.beforeViewChange(scene.id);
+    to();
+    made.motion!.afterViewChange(scene.id);
+  };
+  return { built, area, element, attach, drawn, meshes, isMesh, top, change };
 }
 
 const standing = { rise: 1, opacity: 1, beneath: 1, rolled: 0 };
@@ -237,5 +242,21 @@ describe("the clips of an open reel", () => {
     expect(meshes(element("spin").container)).not.toEqual([]);
     node.show(at(0));
     expect(drawn(0)).toHaveLength(1);
+  });
+});
+
+describe("an open reel whose layout changes", () => {
+  it("keeps its clip on the reel, and the player stays away", () => {
+    const { built, attach, element, meshes, drawn, top, change } = table();
+    const { node } = attach(0);
+    node.show(at(700));
+    const before = drawn(0).map(top);
+    for (const tall of [true, false]) {
+      change(() => built.turn(tall));
+      built.layoutChanged();
+      expect(drawn(0).map(top)).toEqual(before);
+      expect(meshes(element("host").container)).toEqual([]);
+      expect(meshes(element("spin").container)).toEqual([]);
+    }
   });
 });
