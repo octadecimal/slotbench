@@ -1417,6 +1417,7 @@ test.describe("wins in three sizes", () => {
         await page.clock.runFor(spinEndMs + 500);
         cheerCrop = cropRect(await grabRaw(page), figureArea);
       }
+      const cheer = cheerCrop;
       await page.clock.runFor(6500);
       await expect(up, `${size} win ended naturally`).toBeEnabled();
 
@@ -1433,7 +1434,7 @@ test.describe("wins in three sizes", () => {
         ["after 1.5s breathe", afterBreathe],
       ] as const) {
         const diffToRest = countPixelDiff(sample, restCrop);
-        const diffToCheer = countPixelDiff(sample, cheerCrop!);
+        const diffToCheer = countPixelDiff(sample, cheer);
         expect(
           diffToRest,
           `${size} ${label} shows resting picture rather than cheering`,
@@ -1461,7 +1462,7 @@ test.describe("wins in three sizes", () => {
         }
         const lossSample = cropRect(await grabRaw(page), figureArea);
         const diffToRest = countPixelDiff(lossSample, restCrop);
-        const diffToCheer = countPixelDiff(lossSample, cheerCrop!);
+        const diffToCheer = countPixelDiff(lossSample, cheer);
         expect(
           diffToRest,
           `loss after ${size} at ${t}ms shows resting picture rather than cheering`,
