@@ -1,11 +1,4 @@
-import {
-  mkdir,
-  mkdtemp,
-  readdir,
-  readFile,
-  rm,
-  writeFile,
-} from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,6 +11,7 @@ import {
 } from "mechanaria-engine-core/wire";
 import sharp from "sharp";
 import { createServer as vite } from "vite";
+import { makeGame } from "../make-game/make-game.ts";
 import { copyGame, session } from "./game-folder.ts";
 import { compare } from "./pictures.ts";
 import { createServer, freePort } from "./server.ts";
@@ -26,20 +20,54 @@ import { holdTime, startRound } from "./time.ts";
 const configFile = fileURLToPath(
   new URL("../vite.config.mjs", import.meta.url),
 );
+const sampleSixPicturesDir = fileURLToPath(
+  new URL(
+    "../../../../libs/mechanaria/games/sample-six/pictures",
+    import.meta.url,
+  ),
+);
 
 let temp: string;
 let serverPort: string;
 let server: ReturnType<typeof createServer>;
+let pageIssues: string[];
 
-test.beforeEach(async () => {
+test.beforeEach(async ({ page }) => {
   serverPort = await freePort();
   server = createServer(serverPort);
   temp = await mkdtemp(join(tmpdir(), "mechanaria-boxes-"));
+  pageIssues = [];
+  page.on("pageerror", (error) => {
+    pageIssues.push(`pageerror: ${error.message}`);
+  });
+  page.on("console", (msg) => {
+    const type = msg.type();
+    if (
+      type === "error" ||
+      (type === "warning" && !msg.text().includes("GL Driver Message"))
+    ) {
+      pageIssues.push(`console.${type}: ${msg.text()}`);
+    }
+  });
+  page.on("requestfailed", (req) => {
+    const err = req.failure()?.errorText ?? "failed";
+    if (req.url().startsWith("blob:") && err === "net::ERR_ABORTED") return;
+    pageIssues.push(`requestfailed: ${req.method()} ${req.url()} (${err})`);
+  });
+  page.on("response", (res) => {
+    if (res.status() >= 400) {
+      pageIssues.push(`http ${res.status()}: ${res.url()}`);
+    }
+  });
 });
 
 test.afterEach(async () => {
   await server.end();
   await rm(temp, { recursive: true });
+  expect(
+    pageIssues,
+    "page must have no failed requests, errors, or warnings",
+  ).toEqual([]);
 });
 
 async function client(folder: string) {
@@ -93,45 +121,31 @@ async function setBoxKind(
   };
   game.frontend.children.winPresentation.settings["highlight.kind"] = kind;
   if (strength !== undefined) {
+    if (strength === 0) {
+      throw new Error(
+        "Use makeStrengthZeroGame (through makeGame) instead of mutating motion JSON.",
+      );
+    }
     game.frontend.children.winPresentation.settings["highlight.strength"] =
       strength;
     game.frontend.children.winPresentation.settings["counter.strength"] =
       strength;
-    if (strength === 0) {
-      // Mirror `makeGame` with `wins.strength: 0`: zero strength on all win clips and idle breathing.
-      const setStrength = (node: unknown) => {
-        if (!node || typeof node !== "object") return;
-        if (Array.isArray(node)) {
-          for (const item of node) setStrength(item);
-          return;
-        }
-        const rec = node as Record<string, unknown>;
-        if (
-          rec["strength"] &&
-          typeof rec["strength"] === "object" &&
-          "value" in (rec["strength"] as Record<string, unknown>)
-        ) {
-          (rec["strength"] as Record<string, unknown>)["value"] = 0;
-        }
-        for (const val of Object.values(rec)) setStrength(val);
-      };
-      setStrength(game.frontend.orchestrations);
-      const sceneDir = join(folder, "scene");
-      const files = await readdir(sceneDir);
-      for (const name of files) {
-        if (!name.startsWith("motion-") || !name.endsWith(".json")) continue;
-        const motionPath = join(sceneDir, name);
-        const motionDoc = JSON.parse(await readFile(motionPath, "utf8")) as {
-          clips: { name?: string; strength?: number }[];
-        };
-        for (const clip of motionDoc.clips) {
-          if (clip.name === "idle") clip.strength = 0;
-        }
-        await writeFile(motionPath, JSON.stringify(motionDoc, null, 2));
-      }
-    }
   }
   await writeFile(gamePath, JSON.stringify(game, null, 2));
+}
+
+async function makeStrengthZeroGame(root: string, kind: "gilded" | "corners") {
+  const pics = join(root, "pictures");
+  const folder = join(root, "game");
+  await cp(sampleSixPicturesDir, pics, { recursive: true });
+  const listPath = join(pics, "pictures.json");
+  const list = JSON.parse(await readFile(listPath, "utf8")) as {
+    wins?: Record<string, unknown>;
+  };
+  list.wins = { ...(list.wins ?? {}), boxKind: kind, strength: 0 };
+  await writeFile(listPath, JSON.stringify(list, null, 2));
+  await makeGame(pics, folder, () => {});
+  return folder;
 }
 
 async function openGame(page: Page, folder: string, roundName: string) {
@@ -372,12 +386,16 @@ async function assertStillDuringCount(
 ) {
   const sub = join(temp, subName);
   await mkdir(sub, { recursive: true });
-  const folder = await copyGame(sub, "sample-six");
-  await setBoxKind(folder, kind, strength);
+  const folder =
+    strength === 0
+      ? await makeStrengthZeroGame(sub, kind)
+      : await copyGame(sub, "sample-six");
+  if (strength !== 0) await setBoxKind(folder, kind, strength);
   const bigRound = await findSampleSixRound(
     folder,
     (r) => Number(r.total) / Number(r.wager) >= 8,
   );
+  await mkdir(join(folder, "math/rounds"), { recursive: true });
   await writeFile(
     join(folder, "math/rounds/big.json"),
     JSON.stringify(bigRound),
@@ -386,9 +404,32 @@ async function assertStillDuringCount(
   await page.setViewportSize({ width: 640, height: 360 });
   const dev = await openGame(page, folder, "big");
   try {
+    await page.addScriptTag({
+      type: "module",
+      content:
+        'import { game } from "/src/index.ts"; window.__stillGame = game;',
+    });
+    await page.waitForFunction(
+      () => Reflect.get(window, "__stillGame") !== undefined,
+    );
     await holdTime(page);
     await startRound(page);
     await page.clock.runFor(2200);
+    // Confirm motion is genuinely loaded and switches to the cheering picture even at strength 0 / reducedMotion.
+    const state = await page.evaluate(() =>
+      (
+        Reflect.get(window, "__stillGame") as {
+          motionState?: (
+            sceneId: string,
+          ) =>
+            { readonly pictures: Readonly<Record<string, string>> } | undefined;
+        }
+      ).motionState?.("pocket-table"),
+    );
+    expect(
+      state?.pictures["piece-gardener"],
+      `${kind} (${subName}) must load motion and show cheering picture`,
+    ).toBe("piece-gardener-cheer-1");
     const a = await page.locator("canvas").screenshot();
     await page.clock.runFor(200);
     const b = await page.locator("canvas").screenshot();
