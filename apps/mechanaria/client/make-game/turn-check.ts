@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -16,6 +16,11 @@ const defaultServerPort = Number(
   process.env["MECHANARIA_SERVER_E2E_PORT"] ?? "5651",
 );
 const ansiPattern = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, "g");
+const MAX_TIME_DELTA_MS = 17;
+const MAX_PIXEL_DELTA = 2;
+const DEFAULT_MAX_ROUND_MS = 600_000;
+const STEP_MS = 500;
+const SETTLE_MS = 1000;
 
 export interface ViewportSize {
   readonly width: number;
@@ -36,17 +41,28 @@ export const TURN_SIZE_PAIRS: readonly (readonly [
   ],
 ];
 
+export interface RecordedStepEvent {
+  readonly atMs: number;
+  readonly cursor: unknown;
+  readonly lifecycle: unknown;
+  readonly win: unknown;
+  readonly balance: unknown;
+  readonly grid: unknown;
+}
+
 export interface RecordedSoundEvent {
   readonly sound: string;
   readonly atMs: number;
 }
 
 export interface TurnRunRecord {
-  readonly steps: readonly Record<string, unknown>[];
+  readonly steps: readonly RecordedStepEvent[];
   readonly finalModel: Readonly<Record<string, unknown>>;
   readonly sounds: readonly RecordedSoundEvent[];
-  readonly requests: number;
+  readonly requests: readonly string[];
   readonly sameCanvas: boolean;
+  readonly reachedIdle: boolean;
+  readonly elapsedMs: number;
   readonly consoleErrors: readonly string[];
   readonly pageErrors: readonly string[];
   readonly failedRequests: readonly string[];
@@ -59,50 +75,93 @@ export interface PictureCheck {
   readonly blankOrBlack: boolean;
 }
 
+interface RawSoundEvent {
+  readonly lengthMs: number;
+  readonly atMs: number;
+}
+
+declare global {
+  var __turnSteps: RecordedStepEvent[] | undefined;
+  var __turnSounds: RawSoundEvent[] | undefined;
+  var __turnRoundStart: number | undefined;
+  var __turnGame:
+    { readonly model: { read(field: string): unknown } } | undefined;
+  var __turnSameCanvas: (() => boolean) | undefined;
+  var __turnCanvasSize:
+    | (() => { readonly width: number; readonly height: number } | null)
+    | undefined;
+}
+
 export function formatViewport({ width, height }: ViewportSize): string {
   return `${width} x ${height}`;
 }
 
-export function compareTurnRuns(
-  roundName: string,
-  size: ViewportSize,
-  baseline: TurnRunRecord,
-  turned: TurnRunRecord,
-  pictureCheck: PictureCheck,
+function fmtMs(ms: number): string {
+  return `${Math.round(ms).toLocaleString("en-US")} ms`;
+}
+
+function stepSignature(step: RecordedStepEvent): string {
+  return JSON.stringify({
+    cursor: step.cursor,
+    lifecycle: step.lifecycle,
+    win: step.win,
+    balance: step.balance,
+    grid: step.grid,
+  });
+}
+
+function findRequestDifference(
+  baseline: readonly string[],
+  turned: readonly string[],
 ): string | undefined {
-  const prefix = `round ${roundName}, ${formatViewport(size)}:`;
-  if (!turned.sameCanvas) {
-    return `${prefix} the canvas element was replaced during the turn`;
+  const max = Math.max(baseline.length, turned.length);
+  for (let i = 0; i < max; i += 1) {
+    const b = baseline[i];
+    const t = turned[i];
+    if (b === t) continue;
+    if (b === undefined && t !== undefined) {
+      return `unexpected request ${t} after turning`;
+    }
+    if (t === undefined && b !== undefined) {
+      return `missing request ${b} after turning`;
+    }
+    return `request #${i + 1} was ${t} instead of ${b} after turning`;
   }
-  if (turned.consoleErrors.length > 0) {
-    return `${prefix} console error: ${turned.consoleErrors[0]}`;
-  }
-  if (turned.pageErrors.length > 0) {
-    return `${prefix} page error: ${turned.pageErrors[0]}`;
-  }
-  if (turned.failedRequests.length > 0) {
-    return `${prefix} failed request: ${turned.failedRequests[0]}`;
-  }
-  if (turned.requests !== baseline.requests) {
-    return `${prefix} expected ${baseline.requests} spin request(s) but saw ${turned.requests}`;
-  }
-  if (JSON.stringify(turned.steps) !== JSON.stringify(baseline.steps)) {
-    return `${prefix} round steps or model values differed after turning`;
-  }
-  if (
-    JSON.stringify(turned.finalModel) !== JSON.stringify(baseline.finalModel)
-  ) {
-    return `${prefix} final model values differed after turning`;
-  }
-  const soundDiff = findSoundDifference(baseline.sounds, turned.sounds);
-  if (soundDiff) {
-    return `${prefix} ${soundDiff}`;
-  }
-  if (pictureCheck.blankOrBlack) {
-    return `${prefix} the picture at rest is empty or all black`;
-  }
-  if (pictureCheck.different > 0 && pictureCheck.largest > 4) {
-    return `${prefix} the picture at rest differs from opening in that layout (${pictureCheck.different} pixel(s), max delta ${pictureCheck.largest})`;
+  return undefined;
+}
+
+function findStepDifference(
+  baseline: readonly RecordedStepEvent[],
+  turned: readonly RecordedStepEvent[],
+): string | undefined {
+  const max = Math.max(baseline.length, turned.length);
+  for (let i = 0; i < max; i += 1) {
+    const b = baseline[i];
+    const t = turned[i];
+    if (b !== undefined && t === undefined) {
+      return `step #${i + 1} (cursor ${String(b.cursor)}) was missing after the turn at ${fmtMs(b.atMs)}`;
+    }
+    if (b === undefined && t !== undefined) {
+      return `extra step #${i + 1} (cursor ${String(t.cursor)}) appeared after the turn at ${fmtMs(t.atMs)}`;
+    }
+    if (b !== undefined && t !== undefined) {
+      const bSig = stepSignature(b);
+      const tSig = stepSignature(t);
+      if (bSig !== tSig) {
+        const nextB = baseline[i + 1];
+        if (nextB !== undefined && stepSignature(nextB) === tSig) {
+          return `step #${i + 1} (cursor ${String(b.cursor)}) was missing after the turn at ${fmtMs(b.atMs)}`;
+        }
+        const nextT = turned[i + 1];
+        if (nextT !== undefined && stepSignature(nextT) === bSig) {
+          return `extra step #${i + 1} (cursor ${String(t.cursor)}) appeared after the turn at ${fmtMs(t.atMs)}`;
+        }
+        return `step #${i + 1} differed after the turn at ${fmtMs(t.atMs)} (cursor ${String(t.cursor)} vs ${String(b.cursor)})`;
+      }
+      if (Math.abs(t.atMs - b.atMs) > MAX_TIME_DELTA_MS) {
+        return `step #${i + 1} (cursor ${String(t.cursor)}) shifted after the turn: came at ${fmtMs(t.atMs)} instead of ${fmtMs(b.atMs)}`;
+      }
+    }
   }
   return undefined;
 }
@@ -123,22 +182,88 @@ function findSoundDifference(
     const baseCount = baseCounts.get(sound) ?? 0;
     if (count > baseCount) {
       const extra = turned.filter((s) => s.sound === sound)[baseCount];
-      const at = extra ? ` at ${extra.atMs.toLocaleString("en-US")} ms` : "";
+      const at = extra ? ` at ${fmtMs(extra.atMs)}` : "";
       return `the sound ${sound} came once more after the turn${at}`;
     }
   }
   for (const [sound, baseCount] of baseCounts) {
     const count = turnCounts.get(sound) ?? 0;
     if (count < baseCount) {
-      return `the sound ${sound} was missing after the turn (${count} vs ${baseCount})`;
+      const missing = baseline.filter((s) => s.sound === sound)[count];
+      const at = missing ? ` at ${fmtMs(missing.atMs)}` : "";
+      return `the sound ${sound} was missing after the turn${at}`;
     }
   }
   for (let i = 0; i < baseline.length; i += 1) {
     const b = baseline[i]!;
     const t = turned[i]!;
     if (b.sound !== t.sound) {
-      return `sound #${i + 1} was ${t.sound} instead of ${b.sound} at ${t.atMs.toLocaleString("en-US")} ms`;
+      return `sound #${i + 1} was ${t.sound} instead of ${b.sound} at ${fmtMs(t.atMs)}`;
     }
+    if (Math.abs(t.atMs - b.atMs) > MAX_TIME_DELTA_MS) {
+      return `the sound ${t.sound} shifted after the turn: came at ${fmtMs(t.atMs)} instead of ${fmtMs(b.atMs)}`;
+    }
+  }
+  return undefined;
+}
+
+export function compareTurnRuns(
+  roundName: string,
+  size: ViewportSize,
+  baseline: TurnRunRecord,
+  turned: TurnRunRecord,
+  pictureCheck: PictureCheck,
+): string | undefined {
+  const prefix = `round ${roundName}, ${formatViewport(size)}:`;
+  if (!turned.sameCanvas) {
+    return `${prefix} the canvas element was replaced during the turn`;
+  }
+  if (baseline.consoleErrors.length > 0) {
+    return `${prefix} console error in straight run: ${baseline.consoleErrors[0]}`;
+  }
+  if (turned.consoleErrors.length > 0) {
+    return `${prefix} console error after turning: ${turned.consoleErrors[0]}`;
+  }
+  if (baseline.pageErrors.length > 0) {
+    return `${prefix} page error in straight run: ${baseline.pageErrors[0]}`;
+  }
+  if (turned.pageErrors.length > 0) {
+    return `${prefix} page error after turning: ${turned.pageErrors[0]}`;
+  }
+  if (baseline.failedRequests.length > 0) {
+    return `${prefix} failed request in straight run: ${baseline.failedRequests[0]}`;
+  }
+  if (turned.failedRequests.length > 0) {
+    return `${prefix} failed request after turning: ${turned.failedRequests[0]}`;
+  }
+  if (!baseline.reachedIdle) {
+    return `${prefix} the round did not reach idle in the straight run within ${fmtMs(baseline.elapsedMs)}`;
+  }
+  if (!turned.reachedIdle) {
+    return `${prefix} the round did not reach idle after turning within ${fmtMs(turned.elapsedMs)}`;
+  }
+  const requestDiff = findRequestDifference(baseline.requests, turned.requests);
+  if (requestDiff) {
+    return `${prefix} ${requestDiff}`;
+  }
+  const stepDiff = findStepDifference(baseline.steps, turned.steps);
+  if (stepDiff) {
+    return `${prefix} ${stepDiff}`;
+  }
+  if (
+    JSON.stringify(turned.finalModel) !== JSON.stringify(baseline.finalModel)
+  ) {
+    return `${prefix} final model values differed after turning`;
+  }
+  const soundDiff = findSoundDifference(baseline.sounds, turned.sounds);
+  if (soundDiff) {
+    return `${prefix} ${soundDiff}`;
+  }
+  if (pictureCheck.blankOrBlack) {
+    return `${prefix} the picture at rest is empty or all black`;
+  }
+  if (pictureCheck.different > 0 && pictureCheck.largest > MAX_PIXEL_DELTA) {
+    return `${prefix} the picture at rest differs from opening in that layout (${pictureCheck.different} pixel(s), max delta ${pictureCheck.largest})`;
   }
   return undefined;
 }
@@ -248,6 +373,7 @@ async function startServer(
   serverPort: number,
   rounds: string,
 ) {
+  await mkdir(dataDir, { recursive: true });
   const childEnv: NodeJS.ProcessEnv = { ...process.env };
   delete childEnv["NODE_ENV"];
   const proc = spawn(
@@ -265,7 +391,12 @@ async function startServer(
     ],
     { cwd: repoRoot, env: childEnv, stdio: ["ignore", "pipe", "pipe"] },
   );
-  await waitForOutput(proc, /http:\/\/127\.0\.0\.1:/);
+  try {
+    await waitForOutput(proc, /http:\/\/127\.0\.0\.1:/);
+  } catch (error) {
+    proc.kill();
+    throw error;
+  }
   return {
     stop() {
       proc.kill();
@@ -330,21 +461,18 @@ function listRecordedRounds(gameFolder: string): string[] {
 }
 
 const speakerInitScript = `
-  window.startedSounds = [];
+  globalThis.__turnSounds = [];
+  globalThis.__turnRoundStart = 0;
   const start = Reflect.get(AudioBufferSourceNode.prototype, "start");
   Reflect.set(AudioBufferSourceNode.prototype, "start", function (...given) {
     const duration = (this.buffer && this.buffer.duration) || 0;
-    window.startedSounds.push(Math.round(duration * 1000));
+    globalThis.__turnSounds.push({
+      lengthMs: Math.round(duration * 1000),
+      atMs: Math.round(Date.now() - (globalThis.__turnRoundStart || 0)),
+    });
     return Reflect.apply(start, this, given);
   });
 `;
-
-interface BrowserTurnHandle {
-  readonly __turnSteps?: Record<string, unknown>[];
-  readonly __turnGame?: { model: { read(k: string): unknown } };
-  readonly __turnSameCanvas?: () => boolean;
-  readonly startedSounds?: readonly number[];
-}
 
 const FIXED_EPOCH = 1_700_000_000_000;
 
@@ -355,39 +483,76 @@ async function holdClock(page: Page): Promise<void> {
 async function readSoundsInOrder(
   page: Page,
   sounds: Readonly<Record<string, { readonly seconds: number }>>,
-): Promise<readonly string[]> {
+): Promise<readonly RecordedSoundEvent[]> {
   const ids = new Map(
     Object.entries(sounds).map(([id, { seconds }]) => [
       Math.round(seconds * 1000),
       id,
     ]),
   );
-  const lengths = await page.evaluate(
-    () => (globalThis as unknown as BrowserTurnHandle).startedSounds ?? [],
-  );
-  return lengths.map((length) => ids.get(length) ?? `${length} ms`);
+  const raw = await page.evaluate(() => globalThis.__turnSounds ?? []);
+  return raw.map(({ lengthMs, atMs }) => ({
+    sound: ids.get(lengthMs) ?? `${lengthMs} ms`,
+    atMs,
+  }));
+}
+
+async function waitForCanvasSize(page: Page, size: ViewportSize) {
+  await page.waitForFunction(({ width, height }) => {
+    const got = globalThis.__turnCanvasSize?.();
+    return (
+      got !== null &&
+      got !== undefined &&
+      got.width === width &&
+      got.height === height
+    );
+  }, size);
+}
+
+interface PageCollectors {
+  readonly consoleErrors: string[];
+  readonly pageErrors: string[];
+  readonly failedRequests: string[];
+  readonly roundRequests: string[];
+  setCapturingRequests(active: boolean): void;
+  resetRound(): void;
 }
 
 async function openInstrumentedPage(
   page: Page,
   url: string,
   size: ViewportSize,
-) {
+  injectFaultScript?: string,
+): Promise<PageCollectors> {
   const consoleErrors: string[] = [];
   const pageErrors: string[] = [];
   const failedRequests: string[] = [];
+  const roundRequests: string[] = [];
+  let capturingRequests = false;
+
   page.on("console", (msg) => {
     if (msg.type() === "error") consoleErrors.push(msg.text());
   });
   page.on("pageerror", (err) => pageErrors.push(err.message));
-  page.on("requestfailed", (req) =>
+  page.on("requestfailed", (req) => {
+    const urlObj = new URL(req.url());
     failedRequests.push(
-      `${req.url()} (${req.failure()?.errorText ?? "failed"})`,
-    ),
-  );
+      `${req.method()} ${urlObj.pathname} (${req.failure()?.errorText ?? "failed"})`,
+    );
+  });
+  page.on("request", (req) => {
+    if (!capturingRequests) return;
+    const raw = req.url();
+    if (!raw.startsWith("http://") && !raw.startsWith("https://")) return;
+    const urlObj = new URL(raw);
+    roundRequests.push(`${req.method()} ${urlObj.pathname}`);
+  });
 
   await page.setViewportSize(size);
   await page.addInitScript({ content: speakerInitScript });
+  if (injectFaultScript) {
+    await page.addInitScript({ content: injectFaultScript });
+  }
   await page.route(
     (u) => u.pathname === "/src/index.ts",
     (route) =>
@@ -396,12 +561,15 @@ async function openInstrumentedPage(
         body: [
           'import { loadPageGame } from "/src/game-files.ts";',
           'import { openGame } from "/src/open-game.ts";',
-          "window.__turnSteps = [];",
+          "globalThis.__turnSteps = [];",
+          "globalThis.__turnRoundStart = 0;",
           "const game = await openGame(document, loadPageGame(document));",
-          "window.__turnGame = game;",
+          "globalThis.__turnGame = game;",
           'const canvas = document.querySelector("canvas");',
-          'window.__turnSameCanvas = () => canvas !== null && canvas === document.querySelector("canvas");',
+          'globalThis.__turnSameCanvas = () => canvas !== null && canvas === document.querySelector("canvas");',
+          'globalThis.__turnCanvasSize = () => { const c = document.querySelector("canvas"); return c ? { width: c.clientWidth, height: c.clientHeight } : null; };',
           "const readSnap = () => ({",
+          "  atMs: Math.round(Date.now() - (globalThis.__turnRoundStart || 0)),",
           '  cursor: game.model.read("round.cursor"),',
           '  lifecycle: game.model.read("lifecycle"),',
           '  win: game.model.read("shown.win"),',
@@ -409,7 +577,7 @@ async function openInstrumentedPage(
           '  grid: game.model.read("shown.grid"),',
           "});",
           'game.model.subscribe(["round.cursor"], () => {',
-          "  window.__turnSteps.push(readSnap());",
+          "  globalThis.__turnSteps.push(readSnap());",
           "});",
         ].join("\n"),
       }),
@@ -420,12 +588,34 @@ async function openInstrumentedPage(
   );
   await page.goto(url);
   await ready;
-  await page.waitForFunction(() => {
-    const win = globalThis as unknown as BrowserTurnHandle;
-    return win.__turnGame?.model.read("lifecycle") === "idle";
-  });
-  await page.clock.runFor(3000);
-  return { consoleErrors, pageErrors, failedRequests };
+  await page.waitForFunction(
+    () => globalThis.__turnGame?.model.read("lifecycle") === "idle",
+  );
+  // Let nextPaint finish (2 frames) so the loader starts finishing, then snap past
+  // its >2000 ms progress jump, 480 ms hold, and 600 ms fade.
+  await page.clock.runFor(40);
+  await page.clock.fastForward(2500);
+  await page.clock.fastForward(600);
+  await page.clock.fastForward(700);
+  await page.clock.runFor(16);
+  await waitForCanvasSize(page, size);
+  return {
+    consoleErrors,
+    pageErrors,
+    failedRequests,
+    roundRequests,
+    setCapturingRequests(active) {
+      capturingRequests = active;
+    },
+    resetRound() {
+      roundRequests.length = 0;
+    },
+  };
+}
+
+interface RoundCapture {
+  readonly record: TurnRunRecord;
+  readonly restPng: Buffer;
 }
 
 export async function runTurnCheck(options: {
@@ -433,6 +623,9 @@ export async function runTurnCheck(options: {
   readonly clientPort?: number;
   readonly serverPort?: number;
   readonly rounds?: readonly string[];
+  readonly sizePairs?: readonly (readonly [ViewportSize, ViewportSize])[];
+  readonly maxRoundMs?: number;
+  readonly injectFaultScript?: string;
   readonly log?: (line: string) => void;
 }): Promise<{ readonly ok: boolean; readonly lines: readonly string[] }> {
   const gameFolder = resolve(options.gameFolder);
@@ -440,6 +633,8 @@ export async function runTurnCheck(options: {
   const serverPort = options.serverPort ?? defaultServerPort;
   const log = options.log ?? ((line: string) => console.log(line));
   const roundNames = options.rounds ?? listRecordedRounds(gameFolder);
+  const sizePairs = options.sizePairs ?? TURN_SIZE_PAIRS;
+  const maxRoundMs = options.maxRoundMs ?? DEFAULT_MAX_ROUND_MS;
   const manifest = JSON.parse(
     readFileSync(join(gameFolder, "assets", "manifest.json"), "utf8"),
   ) as {
@@ -447,158 +642,217 @@ export async function runTurnCheck(options: {
   };
 
   const tempDir = await mkdtemp(join(tmpdir(), "mechanaria-turn-check-"));
-  const client = await startClient(gameFolder, clientPort, serverPort);
-  const browser = await chromium.launch({
-    args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
-  });
+  let client: Awaited<ReturnType<typeof startClient>> | undefined;
+  let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
   const lines: string[] = [];
   let allOk = true;
+  let sessionId = 0;
 
   try {
+    client = await startClient(gameFolder, clientPort, serverPort);
+    browser = await chromium.launch({
+      args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
+    });
     const context = await browser.newContext();
     try {
-      const playOnce = async (
-        roundName: string,
-        sizePair: readonly [ViewportSize, ViewportSize],
-        turns: boolean,
-      ): Promise<{
-        readonly record: TurnRunRecord;
-        readonly restPng: Buffer;
-      }> => {
-        const server = await startServer(
-          gameFolder,
-          tempDir,
-          serverPort,
-          roundName,
-        );
-        const page = await context.newPage();
-        let spinRequests = 0;
+      const playSession = async (
+        startSize: ViewportSize,
+        restSize: ViewportSize,
+        otherSize: ViewportSize | undefined,
+      ): Promise<Map<string, RoundCapture>> => {
+        const id = ++sessionId;
+        const dataDir = join(tempDir, `session-${id}`);
+        let server: Awaited<ReturnType<typeof startServer>> | undefined;
+        let page: Page | undefined;
+        const captures = new Map<string, RoundCapture>();
         try {
+          server = await startServer(
+            gameFolder,
+            dataDir,
+            serverPort,
+            roundNames.join(","),
+          );
+          page = await context.newPage();
           await page.clock.install({ time: FIXED_EPOCH });
-          const { consoleErrors, pageErrors, failedRequests } =
-            await openInstrumentedPage(page, client.url, sizePair[0]);
-          await page.route("**/api/spin", async (route) => {
-            spinRequests += 1;
-            await route.continue();
-          });
-
-          await page.keyboard.press("Space");
-          await page.waitForFunction(
-            () =>
-              (
-                globalThis as unknown as BrowserTurnHandle
-              ).__turnGame?.model.read("lifecycle") === "presenting",
+          const collectors = await openInstrumentedPage(
+            page,
+            client!.url,
+            startSize,
+            options.injectFaultScript,
           );
 
-          const soundLog: RecordedSoundEvent[] = [];
-          let lastSoundCount = 0;
-          let elapsed = 0;
-          let sizeIndex = 0;
-          const recordSounds = async () => {
-            const ordered = await readSoundsInOrder(page, manifest.sounds);
-            while (lastSoundCount < ordered.length) {
-              soundLog.push({
-                sound: ordered[lastSoundCount]!,
-                atMs: elapsed,
-              });
-              lastSoundCount += 1;
-            }
-          };
+          let currentSize = startSize;
+          const modelFields = [
+            ...Object.keys(engineFields),
+            "chosen.bet",
+            "shown.grid",
+          ];
 
-          for (let step = 0; step < 60; step += 1) {
-            await page.clock.runFor(500);
-            elapsed += 500;
-            await recordSounds();
-            if (turns) {
-              sizeIndex = 1 - sizeIndex;
-              await page.setViewportSize(sizePair[sizeIndex]!);
-              await page.locator("canvas").screenshot();
-              await recordSounds();
-            }
-            const lifecycle = await page.evaluate(() =>
-              (
-                globalThis as unknown as BrowserTurnHandle
-              ).__turnGame?.model.read("lifecycle"),
+          for (const roundName of roundNames) {
+            const consoleStart = collectors.consoleErrors.length;
+            const pageStart = collectors.pageErrors.length;
+            const failedStart = collectors.failedRequests.length;
+            const includeLoadErrors = captures.size === 0;
+            collectors.resetRound();
+            await page.evaluate(() => {
+              globalThis.__turnRoundStart = Date.now();
+              if (globalThis.__turnSteps) globalThis.__turnSteps.length = 0;
+              if (globalThis.__turnSounds) globalThis.__turnSounds.length = 0;
+            });
+            collectors.setCapturingRequests(true);
+
+            await page.keyboard.press("Space");
+            await page.waitForFunction(
+              () =>
+                globalThis.__turnGame?.model.read("lifecycle") === "presenting",
             );
-            if (lifecycle === "idle") break;
-          }
 
-          if (turns && sizeIndex !== 0) {
-            await page.setViewportSize(sizePair[0]);
-          }
-          await page.clock.runFor(6000);
-          await recordSounds();
-
-          const restLayout = sizePair[0];
-          const restPng = await page.locator("canvas").screenshot();
-          const { steps, finalModel, sameCanvas } = await page.evaluate(
-            (fields) => {
-              const win = globalThis as unknown as BrowserTurnHandle;
-              const finalModel = Object.fromEntries(
-                fields.map((f) => [f, win.__turnGame?.model.read(f)]),
+            let elapsedMs = 0;
+            let reachedIdle = false;
+            while (elapsedMs < maxRoundMs) {
+              await page.clock.runFor(STEP_MS);
+              elapsedMs += STEP_MS;
+              if (otherSize !== undefined) {
+                currentSize =
+                  currentSize.width === restSize.width &&
+                  currentSize.height === restSize.height
+                    ? otherSize
+                    : restSize;
+                await page.setViewportSize(currentSize);
+                await waitForCanvasSize(page, currentSize);
+              }
+              const lifecycle = await page.evaluate(() =>
+                globalThis.__turnGame?.model.read("lifecycle"),
               );
-              return {
-                steps: win.__turnSteps ?? [],
-                finalModel,
-                sameCanvas: win.__turnSameCanvas?.() ?? false,
-              };
-            },
-            [...Object.keys(engineFields), "chosen.bet", "shown.grid"],
-          );
+              if (lifecycle === "idle") {
+                reachedIdle = true;
+                break;
+              }
+            }
 
-          return {
-            restPng,
-            record: {
+            if (
+              currentSize.width !== restSize.width ||
+              currentSize.height !== restSize.height
+            ) {
+              currentSize = restSize;
+              await page.setViewportSize(restSize);
+              await waitForCanvasSize(page, restSize);
+            }
+            await page.clock.fastForward(SETTLE_MS);
+            await page.clock.runFor(16);
+            collectors.setCapturingRequests(false);
+
+            const restPng = await page
+              .locator("canvas")
+              .screenshot({ animations: "disabled" });
+            const sounds = await readSoundsInOrder(page, manifest.sounds);
+            const { steps, finalModel, sameCanvas } = await page.evaluate(
+              (fields) => {
+                const finalModel = Object.fromEntries(
+                  fields.map((f) => [f, globalThis.__turnGame?.model.read(f)]),
+                );
+                return {
+                  steps: globalThis.__turnSteps ?? [],
+                  finalModel,
+                  sameCanvas: globalThis.__turnSameCanvas?.() ?? false,
+                };
+              },
+              modelFields,
+            );
+
+            const record: TurnRunRecord = {
               steps,
               finalModel,
-              sounds: soundLog,
-              requests: spinRequests,
+              sounds,
+              requests: [...collectors.roundRequests],
               sameCanvas,
-              consoleErrors,
-              pageErrors,
-              failedRequests,
-              restLayout,
-            },
-          };
+              reachedIdle,
+              elapsedMs,
+              consoleErrors: includeLoadErrors
+                ? [...collectors.consoleErrors]
+                : collectors.consoleErrors.slice(consoleStart),
+              pageErrors: includeLoadErrors
+                ? [...collectors.pageErrors]
+                : collectors.pageErrors.slice(pageStart),
+              failedRequests: includeLoadErrors
+                ? [...collectors.failedRequests]
+                : collectors.failedRequests.slice(failedStart),
+              restLayout: restSize,
+            };
+            captures.set(roundName, { record, restPng });
+            if (!reachedIdle) break;
+          }
+          return captures;
         } finally {
-          await page.close();
-          server.stop();
+          await page?.close();
+          server?.stop();
         }
       };
 
-      for (const roundName of roundNames) {
-        for (const pair of TURN_SIZE_PAIRS) {
-          const base = await playOnce(roundName, pair, false);
-          const turned = await playOnce(roundName, pair, true);
-          const compared = await comparePictures(turned.restPng, base.restPng);
-          const blankOrBlack =
-            (await isImageBlankOrBlack(base.restPng)) ||
-            (await isImageBlankOrBlack(turned.restPng));
-          const diff = compareTurnRuns(
-            roundName,
-            pair[0],
-            base.record,
-            turned.record,
-            {
-              different: compared.different,
-              largest: compared.largest,
-              blankOrBlack,
-            },
-          );
-          const line =
-            diff ??
-            `round ${roundName}, ${formatViewport(pair[0])}: ok (${turned.record.steps.length} steps, ${turned.record.sounds.length} sounds)`;
-          lines.push(line);
-          log(line);
-          if (diff) allOk = false;
+      // Open one straight baseline game per unique layout size across all rounds.
+      const uniqueSizes = new Map<string, ViewportSize>();
+      for (const [a, b] of sizePairs) {
+        uniqueSizes.set(formatViewport(a), a);
+        uniqueSizes.set(formatViewport(b), b);
+      }
+      const straightBySize = new Map<string, Map<string, RoundCapture>>();
+      for (const [key, size] of uniqueSizes) {
+        straightBySize.set(key, await playSession(size, size, undefined));
+      }
+
+      // For each pair, end once in size A (opened in B) and once in size B (opened in A).
+      for (const [sizeA, sizeB] of sizePairs) {
+        const directions: readonly (readonly [ViewportSize, ViewportSize])[] = [
+          [sizeB, sizeA],
+          [sizeA, sizeB],
+        ];
+        for (const [startSize, restSize] of directions) {
+          const restKey = formatViewport(restSize);
+          const baseMap = straightBySize.get(restKey)!;
+          const turnedMap = await playSession(startSize, restSize, startSize);
+          for (const roundName of roundNames) {
+            const base = baseMap.get(roundName);
+            const turned = turnedMap.get(roundName);
+            if (!base || !turned) {
+              const line = `round ${roundName}, ${restKey}: did not run because an earlier round did not reach idle`;
+              lines.push(line);
+              log(line);
+              allOk = false;
+              continue;
+            }
+            const compared = await comparePictures(
+              turned.restPng,
+              base.restPng,
+            );
+            const blankOrBlack =
+              (await isImageBlankOrBlack(base.restPng)) ||
+              (await isImageBlankOrBlack(turned.restPng));
+            const diff = compareTurnRuns(
+              roundName,
+              restSize,
+              base.record,
+              turned.record,
+              {
+                different: compared.different,
+                largest: compared.largest,
+                blankOrBlack,
+              },
+            );
+            const line =
+              diff ??
+              `round ${roundName}, ${restKey}: ok (${turned.record.steps.length} steps, ${turned.record.sounds.length} sounds)`;
+            lines.push(line);
+            log(line);
+            if (diff) allOk = false;
+          }
         }
       }
     } finally {
       await context.close();
     }
   } finally {
-    await browser.close();
-    await client.stop();
+    await browser?.close();
+    await client?.stop();
     await rm(tempDir, { recursive: true, force: true });
   }
 
