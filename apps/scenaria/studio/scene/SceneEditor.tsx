@@ -7,6 +7,7 @@ import '../workspace.css';
 import { Canvas, type Artwork, type Inspection } from './Canvas.tsx';
 import { GridFitNotice } from './GridFitNotice.tsx';
 import { SceneController, type Session } from './controller.ts';
+import { settledSuggestedTarget } from './layout-suggestions.ts';
 import { Conflict, History } from './History.tsx';
 import { Inspector } from './Inspector.tsx';
 import { AddSceneLight, SceneLightingFields, SceneNightFields, type LightingDraft } from './Lighting.tsx';
@@ -126,15 +127,15 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
       }
       return ok;
     }
-    const isPlacementEdit = change.edit.type === 'MoveElement' || change.edit.type === 'ResizeElement' || change.edit.type === 'SetVisibility';
-    const wasSuggested = isPlacementEdit && suggestedState[activeLayoutName].includes(change.target);
+    const settledId = settledSuggestedTarget(scene, activeLayoutName, change);
+    const wasSuggested = settledId !== undefined && suggestedState[activeLayoutName].includes(settledId);
     const layout = activeLayoutName;
     const hooks = wasSuggested
-      ? { onUndo: () => restoreSuggested(layout, change.target), onRedo: () => settleSuggested(layout, change.target) }
+      ? { onUndo: () => restoreSuggested(layout, settledId), onRedo: () => settleSuggested(layout, settledId) }
       : undefined;
     const ok = controller.edit(change, undefined, hooks);
     if (ok && controller.scene !== beforeScene && wasSuggested) {
-      settleSuggested(layout, change.target);
+      settleSuggested(layout, settledId);
     }
     return ok;
   };

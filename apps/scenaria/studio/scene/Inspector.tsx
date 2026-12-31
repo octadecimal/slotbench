@@ -4,10 +4,11 @@ import { Lock, type BuiltScene, type Element } from '../../../../libs/scenaria/c
 import { canChangePicture, type Edit, type LayoutViewName } from '../../../../libs/scenaria/scene/index.ts';
 import { Button, FieldError } from '../../../../libs/scenaria/ui/index.tsx';
 import { tour } from '../tours/controls.ts';
+import { displayedVariantForInspector } from './layout-suggestions.ts';
 import { pictureProtectionReason } from './protection.ts';
 
-export function NumberField({ label, value, commit, min, max, maxDecimals }: {
-  label: string; value: number; commit: (n: number) => void; min?: number; max?: number; maxDecimals?: number;
+export function NumberField({ label, value, commit, min, max, maxDecimals, disabled }: {
+  label: string; value: number; commit: (n: number) => void; min?: number; max?: number; maxDecimals?: number; disabled?: boolean;
 }) {
   const id = useId();
   const [draft, setDraft] = useState<string>();
@@ -15,7 +16,7 @@ export function NumberField({ label, value, commit, min, max, maxDecimals }: {
   const invalid = draft !== undefined && (!draft || !Number.isFinite(Number(draft))
     || (min !== undefined && Number(draft) < min) || (max !== undefined && Number(draft) > max));
   return <label>{label}
-    <Field type="number" step="any" min={min} max={max} aria-label={label} aria-invalid={invalid}
+    <Field type="number" step="any" min={min} max={max} disabled={disabled ?? false} aria-label={label} aria-invalid={invalid}
       aria-describedby={invalid ? id : undefined} value={draft ?? shown}
       onChange={e => setDraft(e.target.value)}
       onKeyDown={event => {
@@ -71,8 +72,7 @@ export function Inspector({ scene, element, disabled, edit, layoutName = 'landsc
   const pose = layout.placements[id]!;
   const withLayout = wholeGame ? { layout: layoutName } : {};
   const layoutLabel = layoutName === 'portrait' ? 'Portrait' : 'Landscape';
-  const variant = 'variantId' in element && scene.variants.find(v => v.id === element.variantId);
-  const pivot = variant && 'variantId' in element && (element.pivots?.[variant.id] ?? variant.pivot);
+  const { variant, pivot, pivotDiffers } = displayedVariantForInspector(scene, element, layoutName);
   return <fieldset className="scene-fields" disabled={disabled}>
     {suggested && pose.visible && <div className="la-hint scene-place-hint">
       <p>Suggested place. Move it, resize it or keep it here.</p>
@@ -112,9 +112,10 @@ export function Inspector({ scene, element, disabled, edit, layoutName = 'landsc
       </SelectField></label> : <p>{pictureProtectionReason(scene, element.id)}</p>}
       <div className="scene-grid">
         {(['x', 'y'] as const).map(axis => <NumberField key={axis} label={'Pivot ' + axis.toUpperCase()} value={pivot[axis]}
+          disabled={pivotDiffers}
           commit={value => edit({ type: 'SetPivot', variantId: variant.id, pivot: { ...pivot, [axis]: value } })} />)}
       </div>
-      <Button onClick={() => edit({ type: 'SetPivot', variantId: variant.id, pivot: null })}>Reset pivot</Button>
+      <Button disabled={pivotDiffers} onClick={() => edit({ type: 'SetPivot', variantId: variant.id, pivot: null })}>Reset pivot</Button>
     </>}
   </fieldset>;
 }
