@@ -69,6 +69,51 @@ describe("celebration check across all games", async () => {
     expect(await checkCelebration(symbolsSample)).toEqual([]);
   });
 
+  /** The game, asking for the amount alone in a round that pays at most its bet. */
+  const amountOnly = async (name: string) =>
+    withGame(await readGameFolder(join(gamesRoot, name)), (game) => {
+      const fe = game["frontend"] as {
+        children: {
+          winPresentation: { settings: Record<string, unknown> };
+        };
+      };
+      fe.children.winPresentation.settings["highlight.quiet"] = "amount";
+    });
+
+  it.each(["pocket-lines", "sample-six", "opening-six"])(
+    "%s with wins.quiet amount celebrates only what is won, and marks no cell",
+    async (name) => {
+      expect(await checkCelebration(await amountOnly(name))).toEqual([]);
+    },
+  );
+
+  it("reports a box in a round up to the bet of a game that shows the amount alone", async () => {
+    const input = await amountOnly("sample-six");
+    // The highlight as it was: it never heard of the game's choice.
+    const create = winHighlight.create.bind(winHighlight);
+    const spy = vi.spyOn(winHighlight, "create").mockImplementation((context) =>
+      create({
+        ...context,
+        settings: { ...context.settings, quiet: "box" },
+      }),
+    );
+    try {
+      const problems = await checkCelebration(input);
+      expect(
+        problems.some((problem) =>
+          /exact-bet.*A box .*wins\.quiet/.test(problem),
+        ),
+        problems.join("\n"),
+      ).toBe(true);
+      expect(
+        problems.some((problem) => /longer than a loss/.test(problem)),
+        problems.join("\n"),
+      ).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("checks a newly added game folder without naming it anywhere", async () => {
     const temp = await mkdtemp(join(tmpdir(), "celebration-extra-"));
     try {
