@@ -223,6 +223,83 @@ function maxOpacityAtEnd(clip: LiveEffect): {
 }
 
 describe("effect-rules", () => {
+  it("starts Burst with the approved soft light ramps", () => {
+    expect(
+      asParticles(createReadyEffect("burst", "burst", "Burst")),
+    ).toMatchObject({
+      sprite: { kind: "shape", shape: "light" },
+      size: [
+        [0, 5],
+        [0.12, 34],
+        [0.35, 18],
+        [0.7, 10],
+        [1, 0],
+      ],
+      opacity: [
+        [0, 0],
+        [0.08, 0.35],
+        [0.3, 1],
+        [0.55, 0.9],
+        [1, 0],
+      ],
+      color: [
+        [0, 0xffc060],
+        [0.22, 0xffc53a],
+      ],
+    });
+  });
+
+  it("starts Embers with the approved soft light ramps", () => {
+    expect(
+      asParticles(createReadyEffect("embers", "embers", "Embers")),
+    ).toMatchObject({
+      sprite: { kind: "shape", shape: "light" },
+      size: [
+        [0, 16],
+        [0.2, 26],
+        [1, 5],
+      ],
+      color: [
+        [0, 0xf04c08],
+        [1, 0xff7020],
+      ],
+    });
+  });
+
+  it("keeps old Embers controls and restores the exact recipe when switching back", () => {
+    const old = createReadyEffect("embers", "embers", "Embers");
+    const circle = { kind: "shape", shape: "circle" } as const;
+    old.recipe = {
+      ...asParticles(old),
+      edge: "bottom",
+      sway: [15, 2000],
+      sprite: circle,
+      size: [
+        [0, 6],
+        [0.2, 10],
+        [1, 2],
+      ],
+      color: [
+        [0, 0xff8a2b],
+        [1, 0xffb469],
+      ],
+    };
+    const base = createEffectBase(old);
+    const light = { kind: "shape", shape: "light" } as const;
+    expect(standardSizeForSprite(circle)).toBe(10);
+    expect(standardSizeForSprite(light)).toBe(26);
+    const changed = buildEffectFromBase(base, { sprite: light });
+    expect(asParticles(changed)).toMatchObject({
+      edge: "bottom",
+      sway: [15, 2000],
+    });
+    expect(readEffectControls(changed)).toEqual(readEffectControls(old));
+    expect(asParticles(changed).size[1]).toEqual([0.2, 26]);
+    expect(JSON.stringify(buildEffectFromBase(base, { sprite: circle }))).toBe(
+      JSON.stringify(old),
+    );
+  });
+
   const readyClips = READY_EFFECTS.map((m) =>
     deepFreeze(createReadyEffect(m.kind, `fx-${m.kind}`, m.baseName)),
   );
@@ -249,7 +326,7 @@ describe("effect-rules", () => {
     expect(base.controls).toMatchObject({
       amount: 54,
       widthPct: 100,
-      sizePct: 130,
+      sizePct: 131,
       color: 0xffc53a,
       lastsSec: 1.5,
       disabled: {},

@@ -53,10 +53,12 @@ export function frameDrawing(source: Texture, sheet: Sheet) {
   };
 }
 
-// Shared for the life of the page: at most three small shape textures, reused across players with zero per-round work.
-const shapeTextures: Partial<Record<"circle" | "star" | "coin", Texture>> = {};
+// Shared for the life of the page: four small shape textures, reused across players with zero per-round work.
+const shapeTextures: Partial<
+  Record<"circle" | "star" | "coin" | "light", Texture>
+> = {};
 
-export function shapeTexture(shape: "circle" | "star" | "coin") {
+export function shapeTexture(shape: "circle" | "star" | "coin" | "light") {
   const cached = shapeTextures[shape];
   if (cached && !cached.destroyed) return cached;
   const canvas = document.createElement("canvas");
@@ -75,6 +77,14 @@ export function shapeTexture(shape: "circle" | "star" | "coin") {
     }
     context.fill();
   } else {
+    if (shape === "light") {
+      const g = context.createRadialGradient(64, 64, 0, 64, 64, 64);
+      g.addColorStop(0.1, "#fff");
+      g.addColorStop(0.3, "#fff9");
+      g.addColorStop(0.6, "#fff2");
+      g.addColorStop(1, "#fff0");
+      context.fillStyle = g;
+    }
     if (shape === "coin") {
       const g = context.createRadialGradient(44, 42, 8, 64, 64, 64);
       g.addColorStop(0, "#fff");
@@ -133,6 +143,8 @@ export function particleDrawing(
   const isCoin = sprite.kind === "shape" && sprite.shape === "coin";
   // Consecutive sprites share their sheet source, so Pixi batches them together.
   const view = new Container();
+  if (sprite.kind === "shape" && sprite.shape === "light")
+    view.blendMode = "add";
   const pool: Sprite[] = [];
   return {
     view,

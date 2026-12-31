@@ -445,6 +445,12 @@ test.describe("Slice 10: live effects", () => {
             ]);
             await activate(effects.getByRole("button", { name: /^Burst / }));
 
+            await expect(
+              page
+                .getByRole("group", { name: "Picture of each piece" })
+                .getByRole("button", { name: "light", exact: true }),
+            ).toHaveAttribute("aria-pressed", "true", { timeout: 1500 });
+
             const spread = page.getByRole("slider", { name: "Spread" });
             const gold = page.getByRole("radio", { name: "Gold" });
             const ice = page.getByRole("radio", { name: "Ice" });
@@ -521,6 +527,158 @@ test.describe("Slice 10: live effects", () => {
       });
     }
   }
+
+  for (const width of [1440, 390]) {
+    test.describe(`Embers at ${width.toString()} px`, () => {
+      const hasTouch = width === 390;
+      test.use({ viewport: { width, height: 900 }, hasTouch });
+
+      test("creates a light and can soften, undo, save and reopen old Embers", async ({
+        page,
+      }) => {
+        const guard = attachConsoleGuard(page);
+        const bundle = loadBundle(pocketRoot, false);
+        const old = createReadyEffect("embers", "old-embers", "old embers");
+        if (old.recipe.kind !== "particles")
+          throw new Error("Expected particles");
+        old.recipe.sprite = { kind: "shape", shape: "circle" };
+        old.recipe.size = [
+          [0, 6],
+          [0.2, 10],
+          [1, 2],
+        ];
+        old.recipe.color = [
+          [0, 0xff8a2b],
+          [1, 0xffb469],
+        ];
+        const initial = bundle.motion ?? {
+          schemaVersion: 1 as const,
+          rigs: [],
+          clips: [],
+        };
+        await mountMockStore(page, {
+          ...bundle,
+          title: "Pocket Lines",
+          motion: { ...initial, clips: [...initial.clips, old] },
+        });
+        const activate = (control: Locator) =>
+          hasTouch ? control.tap() : control.click();
+        const openScene = async () => {
+          const elements = page.getByRole("button", { name: "Elements" });
+          if (
+            hasTouch &&
+            (await elements.getAttribute("aria-expanded")) !== "true"
+          )
+            await activate(elements);
+          await activate(
+            page
+              .getByRole("navigation", { name: "Scene elements" })
+              .getByRole("button", { name: /^The scene/ }),
+          );
+        };
+        const choices = page.getByRole("group", {
+          name: "Picture of each piece",
+        });
+        const light = choices.getByRole("button", {
+          name: "light",
+          exact: true,
+        });
+        const circle = choices.getByRole("button", {
+          name: "circle",
+          exact: true,
+        });
+        const oldRow = page.getByRole("button", {
+          name: /^old embers Live effect/,
+        });
+        await page.goto("/");
+        await openScene();
+        await activate(page.getByRole("button", { name: "New", exact: true }));
+        await activate(
+          page
+            .getByRole("dialog", { name: "New clip for the scene" })
+            .getByRole("button", { name: /^Embers / }),
+        );
+        await expect(light).toHaveAttribute("aria-pressed", "true", {
+          timeout: 1500,
+        });
+
+        await openScene();
+        await activate(oldRow);
+        await expect(circle).toHaveAttribute("aria-pressed", "true");
+        const size = page.getByRole("slider", { name: "Size", exact: true });
+        await expect(size).toHaveValue("100");
+        await activate(light);
+        await expect(light).toHaveAttribute("aria-pressed", "true");
+        await expect(size).toHaveValue("100");
+        await activate(page.getByRole("button", { name: "Undo", exact: true }));
+        await expect(circle).toHaveAttribute("aria-pressed", "true");
+        await activate(light);
+        await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
+        await page.reload();
+        await openScene();
+        await activate(oldRow);
+        await expect(light).toHaveAttribute("aria-pressed", "true");
+        guard.assertClean();
+      });
+    });
+  }
+
+  test("soft lights return at the same moment after the stage loses WebGL", async ({
+    page,
+  }) => {
+    const bundle = loadBundle(pocketRoot, false);
+    await mountMockStore(page, { ...bundle, title: "Pocket Lines" });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    await page
+      .getByRole("navigation", { name: "Scene elements" })
+      .getByRole("button", { name: /^The scene/ })
+      .click();
+    await page.getByRole("button", { name: "New", exact: true }).click();
+    await page
+      .getByRole("dialog", { name: "New clip for the scene" })
+      .getByRole("button", { name: /^Burst / })
+      .click();
+    await expect(
+      page
+        .getByRole("group", { name: "Picture of each piece" })
+        .getByRole("button", { name: "light", exact: true }),
+    ).toHaveAttribute("aria-pressed", "true", { timeout: 1500 });
+    await pauseIfPlaying(page);
+    const seek = (time: number) =>
+      page.evaluate((ms) => {
+        window.__animatica?.seek(ms);
+        return window.__animatica?.getLiveStats()?.particleCount ?? 0;
+      }, time);
+    await seek(0);
+    await captureRestFrame(page);
+    expect(await seek(330)).toBeGreaterThan(0);
+    expect(await countChangedPixelsFromRest(page)).toBeGreaterThan(0);
+    await captureRestFrame(page);
+
+    const extension = await page
+      .locator(".stage-canvas canvas")
+      .evaluateHandle((canvas: HTMLCanvasElement) => {
+        const ext = canvas
+          .getContext("webgl2")
+          ?.getExtension("WEBGL_lose_context");
+        if (!ext) throw new Error("Expected WEBGL_lose_context");
+        return ext;
+      });
+    await extension.evaluate((ext) => {
+      ext.loseContext();
+    });
+    const warning = page.getByRole("heading", {
+      name: "The scene can’t be drawn in this browser.",
+    });
+    await expect(warning).toBeVisible();
+    await extension.evaluate((ext) => {
+      ext.restoreContext();
+    });
+    await expect(warning).toHaveCount(0);
+    expect(await seek(330)).toBeGreaterThan(0);
+    expect(await countChangedPixelsFromRest(page)).toBe(0);
+  });
 
   for (const [title, root] of [
     ["Pocket Lines", pocketRoot],
