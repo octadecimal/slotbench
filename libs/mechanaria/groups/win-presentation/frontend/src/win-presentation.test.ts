@@ -561,10 +561,30 @@ it("counts each paying spin to its own running total instead of jumping to the r
   const shift = BigInt(win.total);
   const twoPayingSpins = madeUp([
     ...win.events.slice(0, -1),
-    ...win.events.slice(1, -1).map((e) => ({
-      ...e,
-      runningTotal: String(BigInt(e.runningTotal) + shift),
-    })),
+    ...win.events.slice(1, -1).map((e) => {
+      const runningTotal = String(BigInt(e.runningTotal) + shift);
+      if (e.payload.kind === "win-rules-evaluated") {
+        return {
+          ...e,
+          runningTotal,
+          payload: {
+            ...e.payload,
+            candidates: e.payload.candidates.map((c) => ({
+              ...c,
+              id: `spin2-${c.id}`,
+            })),
+          },
+        };
+      }
+      if (e.payload.kind === "award-applied") {
+        return {
+          ...e,
+          runningTotal,
+          payload: { ...e.payload, id: `spin2-${e.payload.id}` },
+        };
+      }
+      return { ...e, runningTotal };
+    }),
     {
       ...win.events.at(-1)!,
       runningTotal: String(shift * 2n),
@@ -826,8 +846,13 @@ it("clears the last win marks immediately before grid-transformed", () => {
     },
   }));
   const firstDrawSeq = winEvalIdx + 3;
-  const cascadeRound = madeUp([
-    ...win.events.slice(0, winEvalIdx + 3),
+  const dims = { reels: 5, rows: 3 };
+  const cascadeEvents = [
+    {
+      ...win.events[0]!,
+      payload: { kind: "round-started" as const, dimensions: dims },
+    },
+    ...win.events.slice(1, winEvalIdx + 3),
     ...drawnEvents,
     {
       sequence: 0,
@@ -835,9 +860,9 @@ it("clears the last win marks immediately before grid-transformed", () => {
       delta: "0",
       runningTotal: win.total,
       payload: {
-        kind: "grid-transformed",
+        kind: "grid-transformed" as const,
         action: "cascade",
-        operation: "cascade",
+        operation: "cascade" as const,
         before: baseGrid,
         after: afterGrid,
         positions,
@@ -846,7 +871,7 @@ it("clears the last win marks immediately before grid-transformed", () => {
           { length: removedCount },
           (_, i) => firstDrawSeq + i,
         ),
-        collected: "0",
+        collected: "0" as const,
       },
     },
     {
@@ -854,10 +879,20 @@ it("clears the last win marks immediately before grid-transformed", () => {
       modePath: ["base"],
       delta: "0",
       runningTotal: win.total,
-      payload: { kind: "win-rules-evaluated", candidates: [] },
+      payload: { kind: "win-rules-evaluated" as const, candidates: [] },
     },
     win.events.at(-1)!,
-  ]);
+  ].map((event, sequence) => ({ ...event, sequence }));
+  const cascadeRound = mustPass(
+    "The cascade round",
+    checkRecordedRound({
+      ...win,
+      evaluatorVersion: 8,
+      dimensions: dims,
+      total: cascadeEvents.at(-1)?.runningTotal,
+      events: cascadeEvents,
+    }),
+  );
   const gtIndex = cascadeRound.events.findIndex(
     (e) => e.payload.kind === "grid-transformed",
   );

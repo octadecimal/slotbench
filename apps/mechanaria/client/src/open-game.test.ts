@@ -78,7 +78,7 @@ function makePage(search: string): Document {
   } as Document;
 }
 
-const fakeGame = {
+const fakeGame: PageGame = {
   game: {
     title: "Test",
     math: { identity: "test" },
@@ -86,8 +86,18 @@ const fakeGame = {
     stage: {},
     scenes: {},
     text: {},
+  } as PageGame["game"],
+  facts: {
+    identity: "test",
+    symbols: [],
+    grid: { reels: 5, rows: 3 },
+    modes: [],
+    events: [],
   },
-} as PageGame;
+  assetsAt: "",
+  scene: {} as PageGame["scene"],
+  manifest: { images: {}, sounds: {} },
+};
 
 const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 20));
 
