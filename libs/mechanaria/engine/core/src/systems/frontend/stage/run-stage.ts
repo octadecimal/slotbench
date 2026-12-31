@@ -2,6 +2,7 @@ import {
   check,
   createRunning,
   mustPass,
+  quietly,
   referenceTargetSchema,
   type Data,
   type Json,
@@ -141,7 +142,7 @@ interface MoveWay {
   lastShare: number;
   lastStart: Point;
   lastEnd: Point;
-  readonly finish: () => void;
+  readonly finish: (arrived: boolean) => void;
 }
 
 const ZERO: Point = { x: 0, y: 0 };
@@ -310,7 +311,7 @@ export function runStage(parts: StageParts): StageRun {
         stepWay(part, way, share, prevTarget);
         if (now !== undefined && share === 1) {
           arrivedMoveTo.set(part, { sceneId: way.sceneId, target: way.target });
-          way.finish();
+          way.finish(true);
         }
       } else if (arrived) {
         movePartToCenter(
@@ -631,18 +632,18 @@ export function runStage(parts: StageParts): StageRun {
           arrivedMoveTo.delete(part);
           watchLayout(part);
           const start = clock.now();
-          await new Promise<void>((resolve) => {
+          const arrived = await new Promise<boolean>((resolve) => {
             let settled = false;
             const cancel = () => {
               if (activeWays.get(part) === way) activeWays.delete(part);
               if (motions.move.get(part) === motion) motions.move.delete(part);
               stopWayFrameIfIdle();
             };
-            const finish = () => {
+            const finish = (didArrive: boolean) => {
               if (settled) return;
               settled = true;
               cancel();
-              resolve();
+              resolve(didArrive);
             };
             const way: MoveWay = {
               sceneId: reference.scene,
@@ -659,14 +660,15 @@ export function runStage(parts: StageParts): StageRun {
             };
             const motion: Motion = {
               cancel,
-              end: finish,
+              end: () => finish(false),
               velocity: () => wayVelocity(way),
             };
             activeWays.set(part, way);
             motions.move.set(part, motion);
             ensureWayFrame();
           });
-          return { element: data["element"] as Data };
+          const result = { element: data["element"] as Data };
+          return arrived ? result : quietly(result);
         },
         async fade(data) {
           const [part, element] = change("fade", data);

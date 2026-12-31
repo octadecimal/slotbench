@@ -40,6 +40,14 @@ export interface Parts {
   snap?(): void;
 }
 
+const quietResults = new WeakSet<Data>();
+
+/** Marks a trigger result so `createRunning` settles the call without announcing its finishing event. */
+export function quietly<T extends Data>(data: T): T {
+  quietResults.add(data);
+  return data;
+}
+
 /**
  * Runs the parts behind the shared interface, so that finishing events are announced
  * in one way. `announce` is for the other events. Whoever listens never snaps or jumps
@@ -74,7 +82,7 @@ export function createRunning(
         if (snaps === before) throw error;
       }
       if (snaps !== before) return new Promise<never>(() => {});
-      announce(trigger.finishes, result);
+      if (!quietResults.has(result)) announce(trigger.finishes, result);
       return result;
     },
     listen(listener) {

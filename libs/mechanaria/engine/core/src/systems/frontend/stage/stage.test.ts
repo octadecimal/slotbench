@@ -1025,3 +1025,90 @@ it("keeps an arrived moveTo object where it arrived when its target keeps moving
   expect(c.pose.x).toBeCloseTo(260);
   expect(c.pose.y).toBeCloseTo(-100);
 });
+
+it("settles a replaced moveTo silently without announcing moved while keeping move-over-move as on main", async () => {
+  const clock = createStandInClock();
+  const standIn = createStandInStage(clock.system, {
+    table: {
+      size: { x: 0, y: 0, width: 1000, height: 600 },
+      elements: {
+        gem: { x: 0, y: 0, width: 20, height: 20 },
+        a: { x: 320, y: 0, width: 20, height: 20 },
+        b: { x: 320, y: 200, width: 20, height: 20 },
+      },
+    },
+  });
+  const gemRef = { scene: "table", element: "gem" };
+  const gem = standIn.system.element(gemRef);
+  const arrivals: { at: number; x: number; y: number }[] = [];
+  const leave = standIn.running.listen((event) => {
+    if (event === "moved") {
+      arrivals.push({ at: clock.system.now(), x: gem.pose.x, y: gem.pose.y });
+    }
+  });
+
+  // Replace moveTo with another moveTo at 192 ms: first ends silently, only second announces moved.
+  const first = standIn.running.call("moveTo", {
+    element: gemRef,
+    target: { element: "a" },
+    ms: 400,
+  });
+  clock.advance(192);
+  const second = standIn.running.call("moveTo", {
+    element: gemRef,
+    target: { element: "b" },
+    ms: 400,
+  });
+  await first;
+  expect(arrivals).toEqual([]);
+
+  clock.advance(400);
+  await second;
+  expect(arrivals).toHaveLength(1);
+  expect(arrivals[0]!.at).toBe(592);
+  expect(arrivals[0]!.x).toBeCloseTo(320);
+  expect(arrivals[0]!.y).toBeCloseTo(200);
+
+  // Replace moveTo with move: replaced moveTo ends silently, move announces when done.
+  arrivals.length = 0;
+  const third = standIn.running.call("moveTo", {
+    element: gemRef,
+    target: { element: "a" },
+    ms: 400,
+  });
+  clock.advance(96);
+  const fourth = standIn.running.call("move", {
+    element: gemRef,
+    x: 0,
+    y: 0,
+    ms: 160,
+  });
+  await third;
+  expect(arrivals).toEqual([]);
+  clock.advance(160);
+  await fourth;
+  expect(arrivals).toHaveLength(1);
+  expect(arrivals[0]!.x).toBeCloseTo(0);
+
+  // Plain move replacing plain move still announces as on main (both calls announce moved).
+  arrivals.length = 0;
+  const m1 = standIn.running.call("move", {
+    element: gemRef,
+    x: 100,
+    y: 0,
+    ms: 160,
+  });
+  clock.advance(80);
+  const m2 = standIn.running.call("move", {
+    element: gemRef,
+    x: 200,
+    y: 0,
+    ms: 160,
+  });
+  await m1;
+  expect(arrivals).toHaveLength(1);
+  clock.advance(160);
+  await m2;
+  expect(arrivals).toHaveLength(2);
+  leave();
+});
