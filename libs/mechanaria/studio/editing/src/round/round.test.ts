@@ -353,4 +353,61 @@ describe("comparing the model", () => {
       detail: "2 cells change by cascade",
     });
   });
+
+  it("lists every stop and fall label across a 4-win cascading round", async () => {
+    const events: PlayedRound["answer"]["round"]["events"][number][] = [
+      event("round-started"),
+      event("spin-started"),
+      event("grid-revealed"),
+    ];
+    for (let w = 0; w < 4; w += 1) {
+      events.push(
+        event("win-rules-evaluated"),
+        event("award-applied", { id: `win-${w}`, requested: "2000000" }),
+        {
+          modePath: ["base"],
+          delta: "0",
+          runningTotal: String((w + 1) * 2_000_000),
+          payload: {
+            kind: "grid-transformed",
+            ...{
+              action: "cascade",
+              operation: "cascade",
+              before: [["a", "b"]],
+              after: [["b", "c"]],
+              positions: [
+                [0, 0],
+                [0, 1],
+              ],
+              held: [],
+              drawSequences: [0],
+              collected: "0",
+            },
+          },
+        },
+      );
+    }
+    events.push(
+      event("win-rules-evaluated"),
+      event("round-completed", { reason: "finished" }),
+    );
+    const read = readRound(
+      {
+        ...made,
+        answer: {
+          ...made.answer,
+          round: { ...made.answer.round, events },
+        },
+      },
+      await graph(false),
+    );
+    expect(read.stops).toEqual(
+      Array.from({ length: events.length + 1 }, (_, i) => i),
+    );
+    expect(
+      read.events
+        .filter((e) => e.kind === "grid-transformed")
+        .map((e) => e.short),
+    ).toEqual(["fall", "fall", "fall", "fall"]);
+  });
 });

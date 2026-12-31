@@ -50,7 +50,7 @@ import { sampleOpening, samplePictures } from "./sample-pictures.ts";
 import { filesIn, replaceTarget } from "./target.ts";
 
 // Each made game is also played by the celebration check, which takes a slow machine a while.
-vi.setConfig({ testTimeout: 180_000 });
+vi.setConfig({ testTimeout: 90_000 });
 
 const sample = join(
   import.meta.dirname,

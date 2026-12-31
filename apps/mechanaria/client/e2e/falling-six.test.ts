@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { createServer as createHttpServer, type Server } from "node:http";
-import { copyFile, mkdtemp, readFile, rm } from "node:fs/promises";
+import { copyFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,7 +17,7 @@ import {
   type SceneElement,
 } from "mechanaria-engine-frontend/scene";
 import { createServer as vite } from "vite";
-import { copyGame, session } from "./game-folder.ts";
+import { copyGame, session, shortStops } from "./game-folder.ts";
 import { createServer, freePort } from "./server.ts";
 
 declare global {
@@ -27,6 +27,8 @@ declare global {
         read(field: string): unknown;
       };
     };
+    __readStandaloneModel?: (field: string) => unknown;
+    __standaloneTexts?: () => readonly string[];
   }
 }
 
@@ -258,6 +260,21 @@ test("plays cascading rounds (big-win, just-the-bet) and settles on the last gri
 }) => {
   await page.setViewportSize({ width: 640, height: 360 });
   const folder = await copyGame(temp, "falling-six");
+  await shortStops(folder);
+  const gamePath = join(folder, "game.json");
+  const gameDoc = JSON.parse(await readFile(gamePath, "utf8")) as {
+    frontend?: {
+      children?: {
+        winPresentation?: { settings?: Record<string, unknown> };
+      };
+    };
+  };
+  if (gameDoc.frontend?.children?.winPresentation?.settings) {
+    gameDoc.frontend.children.winPresentation.settings["timeForEachWin"] = 120;
+    gameDoc.frontend.children.winPresentation.settings["highlight.maxTime"] =
+      240;
+    await writeFile(gamePath, JSON.stringify(gameDoc, null, 2));
+  }
   const bigWin = await readRoundFile(folder, "big-win");
   const justTheBet = await readRoundFile(folder, "just-the-bet");
   const fallIndices = bigWin.events
@@ -452,6 +469,22 @@ test.describe("standalone falling-six", () => {
       page.on("console", (msg) => {
         if (msg.type() === "error") errors.push(msg.text());
       });
+      await page.route("**/assets/page-host*.js", async (route) => {
+        const response = await route.fetch();
+        const body = await response.text();
+        const patched = body
+          .replace(
+            /([A-Za-z_$][\w$]*)\.subscribe\(\[["'`]lifecycle["'`]\]/,
+            '(window.__readStandaloneModel=(f)=>$1.read(f),$1).subscribe(["lifecycle"]',
+          )
+          .replace(
+            /texts:\(\)=>([A-Za-z_$][\w$]*)\.texts\(\)/,
+            "texts:(window.__standaloneTexts=()=>$1.texts(),()=>$1.texts())",
+          );
+        expect(patched).toContain("__readStandaloneModel");
+        expect(patched).toContain("__standaloneTexts");
+        await route.fulfill({ response, body: patched });
+      });
 
       await page.goto(staticServer.url);
       await expect(page.getByRole("progressbar")).toHaveCount(0);
@@ -467,6 +500,21 @@ test.describe("standalone falling-six", () => {
       // Skip straight to the end of the cascading big-win so the standalone test stays fast on CI.
       await page.keyboard.press("Space");
       await expect(bigWinBtn).toBeEnabled({ timeout: 30_000 });
+
+      // Verify exact rendered win and balance text and live model values on the standalone page.
+      const shownAfterWin = await page.evaluate(() => ({
+        texts: window.__standaloneTexts?.() ?? [],
+        shownWin: window.__readStandaloneModel?.("shown.win"),
+        settledWin: window.__readStandaloneModel?.("settled.win"),
+        shownBalance: window.__readStandaloneModel?.("shown.balance"),
+        shownGrid: window.__readStandaloneModel?.("shown.grid"),
+      }));
+      expect(shownAfterWin.shownWin).toBe("800");
+      expect(shownAfterWin.settledWin).toBe("800");
+      expect(shownAfterWin.shownBalance).toBe("100700");
+      expect(shownAfterWin.shownGrid).toEqual(lastGridOf(bigWin));
+      expect(shownAfterWin.texts).toContain("€8.00");
+      expect(shownAfterWin.texts).toContain("€1,007.00");
 
       // Verify stored standalone session settled on big-win's last grid and exact amount (100000 - 100 + 800 = 100700).
       const stored = await page.evaluate(() => {
@@ -500,6 +548,17 @@ test.describe("standalone falling-six", () => {
       await page.reload();
       await expect(page.getByRole("progressbar")).toHaveCount(0);
       await expect(page.getByRole("button", { name: "Big win" })).toBeEnabled();
+      const shownAfterReload = await page.evaluate(() => ({
+        texts: window.__standaloneTexts?.() ?? [],
+        shownWin: window.__readStandaloneModel?.("shown.win"),
+        shownBalance: window.__readStandaloneModel?.("shown.balance"),
+        shownGrid: window.__readStandaloneModel?.("shown.grid"),
+      }));
+      expect(shownAfterReload.shownWin).toBe("800");
+      expect(shownAfterReload.shownBalance).toBe("100700");
+      expect(shownAfterReload.shownGrid).toEqual(lastGridOf(bigWin));
+      expect(shownAfterReload.texts).toContain("€8.00");
+      expect(shownAfterReload.texts).toContain("€1,007.00");
       const reloadedGridPng = await page.screenshot({ clip: gridClip });
       const reloadedBalancePng = await page.screenshot({ clip: balanceClip });
       expect(Buffer.compare(reloadedGridPng, afterGridPng)).toBe(0);
