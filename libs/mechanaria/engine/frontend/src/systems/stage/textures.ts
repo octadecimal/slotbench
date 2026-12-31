@@ -350,7 +350,7 @@ export async function loadTextures(scenes: readonly Scene[], assets: Assets) {
  * Builds one pre-baked vertical motion-blur texture from shifted and thinned copies of
  * `bitmap` at its displayed size `shownW` × `shownH`, trimming empty transparent edges.
  */
-function buildSymbolBlur(
+export function buildSymbolBlur(
   bitmap: ImageBitmap,
   shownW: number,
   shownH: number,
@@ -376,33 +376,61 @@ function buildSymbolBlur(
         })();
   if (!ctx) return undefined;
   ctx.clearRect(0, 0, rawW, rawH);
+  ctx.drawImage(bitmap, 0, smearRadius, shownW, shownH);
+  const src = ctx.getImageData(0, 0, rawW, rawH).data;
 
-  // Draw shifted and thinned copies without ctx.filter (Safari-safe).
-  const halfSteps = 5;
-  const rawWeights: number[] = [];
+  // Convolve vertically in premultiplied RGBA at 1-pixel steps (Safari-safe, no ctx.filter),
+  // preserving center brightness/opacity (weights sum to 1) and avoiding dark rims.
+  const halfSteps = Math.max(5, Math.ceil(smearRadius));
+  const sigma = Math.max(1, halfSteps * 0.45);
+  const weights = new Float32Array(halfSteps * 2 + 1);
   let weightSum = 0;
   for (let i = -halfSteps; i <= halfSteps; i += 1) {
-    const w = Math.exp(-(i * i) / (2 * 2.4 * 2.4));
-    rawWeights.push(w);
+    const w = Math.exp(-(i * i) / (2 * sigma * sigma));
+    weights[i + halfSteps] = w;
     weightSum += w;
   }
-  for (let idx = 0; idx < rawWeights.length; idx += 1) {
-    const step = idx - halfSteps;
-    const dy = (step / halfSteps) * smearRadius;
-    ctx.globalAlpha = Math.min(1, (rawWeights[idx]! / weightSum) * 1.6);
-    ctx.drawImage(bitmap, 0, smearRadius + dy, shownW, shownH);
+  for (let i = 0; i < weights.length; i += 1) {
+    weights[i]! /= weightSum;
   }
-  ctx.globalAlpha = 1;
 
-  const { data } = ctx.getImageData(0, 0, rawW, rawH);
+  const premul = new Float32Array(rawW * rawH * 4);
+  for (let i = 0; i < premul.length; i += 4) {
+    const a = src[i + 3]! / 255;
+    premul[i] = (src[i]! / 255) * a;
+    premul[i + 1] = (src[i + 1]! / 255) * a;
+    premul[i + 2] = (src[i + 2]! / 255) * a;
+    premul[i + 3] = a;
+  }
+
+  const out = new Uint8Array(rawW * rawH * 4);
   let minX = rawW;
   let minY = rawH;
   let maxX = -1;
   let maxY = -1;
   for (let y = 0; y < rawH; y += 1) {
-    const row = y * rawW;
     for (let x = 0; x < rawW; x += 1) {
-      if (data[(row + x) * 4 + 3]! > 0) {
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      let a = 0;
+      for (let s = -halfSteps; s <= halfSteps; s += 1) {
+        const sy = y + s;
+        if (sy < 0 || sy >= rawH) continue;
+        const w = weights[s + halfSteps]!;
+        const idx = (sy * rawW + x) * 4;
+        r += w * premul[idx]!;
+        g += w * premul[idx + 1]!;
+        b += w * premul[idx + 2]!;
+        a += w * premul[idx + 3]!;
+      }
+      const aByte = Math.min(255, Math.round(a * 255));
+      if (aByte > 0) {
+        const outIdx = (y * rawW + x) * 4;
+        out[outIdx] = Math.min(aByte, Math.round(r * 255));
+        out[outIdx + 1] = Math.min(aByte, Math.round(g * 255));
+        out[outIdx + 2] = Math.min(aByte, Math.round(b * 255));
+        out[outIdx + 3] = aByte;
         if (x < minX) minX = x;
         if (x > maxX) maxX = x;
         if (y < minY) minY = y;
@@ -416,7 +444,7 @@ function buildSymbolBlur(
   const trimmed = new Uint8Array(trimW * trimH * 4);
   for (let y = 0; y < trimH; y += 1) {
     const srcStart = ((minY + y) * rawW + minX) * 4;
-    trimmed.set(data.subarray(srcStart, srcStart + trimW * 4), y * trimW * 4);
+    trimmed.set(out.subarray(srcStart, srcStart + trimW * 4), y * trimW * 4);
   }
 
   return {
@@ -426,7 +454,7 @@ function buildSymbolBlur(
         height: trimH,
         resource: trimmed,
         format: "rgba8unorm",
-        alphaMode: "no-premultiply-alpha",
+        alphaMode: "premultiplied-alpha",
         scaleMode: "linear",
         autoGenerateMipmaps: false,
       }),

@@ -640,26 +640,30 @@ export class DrawnPart implements StagePart {
         const look = this.#symbols().get(shown)!;
         const hasBlur =
           blur > 0 && blurSprite !== undefined && look.blur !== undefined;
-        const sharpAlpha = hasBlur ? Math.max(0, 1 - blur) : 1;
+        const sharpAlpha = hasBlur
+          ? blur <= 0.5
+            ? 1
+            : Math.min(1, Math.max(0, 2 - 2 * blur))
+          : 1;
+        const blurAlpha = hasBlur ? Math.min(1, 2 * blur) : 0;
+        if (look.shadow) {
+          place(shadowSprite, look.shadow);
+          shadowSprite.alpha = 1;
+        } else {
+          shadowSprite.visible = false;
+        }
         if (sharpAlpha > 0) {
           place(symbolSprite, look.symbol);
           symbolSprite.alpha = sharpAlpha;
           symbolSprite.renderable =
             row === undefined || !this.#hiddenRows.has(row);
-          if (look.shadow) {
-            place(shadowSprite, look.shadow);
-            shadowSprite.alpha = sharpAlpha;
-          } else {
-            shadowSprite.visible = false;
-          }
         } else {
           symbolSprite.visible = false;
-          shadowSprite.visible = false;
         }
         if (blurSprite) {
-          if (hasBlur && look.blur) {
+          if (hasBlur && blurAlpha > 0 && look.blur) {
             place(blurSprite, look.blur);
-            blurSprite.alpha = Math.min(1, blur);
+            blurSprite.alpha = blurAlpha;
             blurSprite.renderable =
               row === undefined || !this.#hiddenRows.has(row);
           } else {

@@ -12,6 +12,7 @@ import type { Assets } from "mechanaria-engine-core/systems/frontend/assets";
 import { createAssets } from "mechanaria-engine-frontend/systems/assets";
 import { createClock } from "mechanaria-engine-frontend/systems/clock";
 import {
+  buildSymbolBlur,
   createStage,
   type PageStage,
   type StageOptions,
@@ -31,6 +32,19 @@ declare global {
       canvas: HTMLCanvasElement,
       afterDraw: () => void,
     ) => Promise<{ readonly stage: PageStage; readonly stop: () => void }>;
+    openBlurProofStage?: (
+      canvas: HTMLCanvasElement,
+      bgHex: string,
+      symHex: string,
+    ) => Promise<{
+      readonly rollBlur: (blur: number) => void;
+      readonly measureSmearStep: () => {
+        readonly maxAlphaStep: number;
+        readonly centerAlpha: number;
+        readonly centerRgb: readonly [number, number, number];
+      };
+      readonly stop: () => void;
+    }>;
     images: Assets;
   }
 }
@@ -155,6 +169,106 @@ window.openStage = (canvas, change) =>
     onStage: ["first", "second"],
     ...change,
   });
+window.openBlurProofStage = async (targetCanvas, bgHex, symHex) => {
+  const makeSolidPng = async (w: number, h: number, hex: string) => {
+    const c = new OffscreenCanvas(w, h);
+    const ctx = c.getContext("2d")!;
+    ctx.fillStyle = hex;
+    ctx.fillRect(0, 0, w, h);
+    const blob = await c.convertToBlob({ type: "image/png" });
+    return new Uint8Array(await blob.arrayBuffer());
+  };
+  const doc = structuredClone(pocketTable);
+  const bgVariant = doc.variants.find((v) => v.id === "game-background");
+  const symSym = doc.symbols[0]!;
+  const symVariant = doc.variants.find((v) => v.id === symSym.variantId)!;
+  const bgSize = bgVariant?.crop.output ?? { width: 1440, height: 810 };
+  const symSize = symVariant.crop.output;
+  const bgBytes = await makeSolidPng(bgSize.width, bgSize.height, bgHex);
+  const symBytes = await makeSolidPng(symSize.width, symSize.height, symHex);
+  const symBitmap = await createImageBitmap(
+    new Blob([symBytes], { type: "image/png" }),
+  );
+  const localClock = createClock();
+  const customScene = readScene(doc);
+  const bgAssetId = bgVariant?.assetId ?? "game-background";
+  const symAssetId = symSym.assetId;
+  const localStage = await createStage({
+    canvas: targetCanvas,
+    clock: localClock.system,
+    assets: {
+      image: (id) =>
+        id === bgAssetId
+          ? bgBytes
+          : id === symAssetId
+            ? symBytes
+            : stageAssets.image(id),
+      sound: () => undefined,
+    },
+    scenes: { [customScene.id]: customScene },
+    onStage: [customScene.id],
+  });
+  const area = localStage.system.element({
+    scene: customScene.id,
+    element: "reel-cells",
+  });
+  const reel = area.reel(0);
+  const cellCenter = area.grid.cells[0]![1]!;
+  const sym = reel.attachSymbol(
+    {
+      x: cellCenter.x + cellCenter.width / 2,
+      y: cellCenter.y + cellCenter.height / 2,
+    },
+    1,
+  );
+  sym.show(symSym.id);
+  localStage.draw();
+  const corners = area.corners();
+  const samplePoint = corners
+    ? [
+        Math.round(corners[0].x + (corners[2].x - corners[0].x) * 0.1),
+        Math.round(corners[0].y + (corners[2].y - corners[0].y) * 0.5),
+      ]
+    : [400, 405];
+  return {
+    samplePoint,
+    rollBlur(blur: number) {
+      reel.roll(0, { distance: 0, blur });
+      localStage.draw();
+    },
+    measureSmearStep() {
+      const built = buildSymbolBlur(
+        symBitmap,
+        symSize.width,
+        symSize.height,
+        20,
+      );
+      if (!built) throw new Error("buildSymbolBlur returned undefined");
+      const raw = built.texture.source.resource as Uint8Array;
+      const midX = Math.floor(built.width / 2);
+      let maxAlphaStep = 0;
+      for (let y = 1; y < built.height; y += 1) {
+        const a0 = raw[(y * built.width + midX) * 4 + 3]!;
+        const aPrev = raw[((y - 1) * built.width + midX) * 4 + 3]!;
+        maxAlphaStep = Math.max(maxAlphaStep, Math.abs(a0 - aPrev));
+      }
+      const midIdx = (Math.floor(built.height / 2) * built.width + midX) * 4;
+      const centerAlpha = raw[midIdx + 3]!;
+      const centerRgb = [
+        raw[midIdx]!,
+        raw[midIdx + 1]!,
+        raw[midIdx + 2]!,
+      ] as const;
+      built.texture.destroy(true);
+      return { maxAlphaStep, centerAlpha, centerRgb };
+    },
+    stop() {
+      symBitmap.close();
+      localStage.stop();
+      localClock.stop();
+    },
+  };
+};
 window.stageDraws = 0;
 window.stage = await window.openStage(canvas, {
   afterDraw: () => {

@@ -1515,12 +1515,19 @@ describe("buildScene", () => {
     expect(sharpSprite.alpha).toBe(1);
     expect(blurSprite.visible).toBe(false);
 
-    // Partial blur: both sharp and smeared sprites are visible with complementary alpha.
+    // First half of blur: sharp stays full while smeared fades in over it.
     reel0.roll(10, { distance: 0.1, blur: 0.4 });
     expect(sharpSprite.visible).toBe(true);
-    expect(sharpSprite.alpha).toBeCloseTo(0.6, 5);
+    expect(sharpSprite.alpha).toBe(1);
     expect(blurSprite.visible).toBe(true);
-    expect(blurSprite.alpha).toBeCloseTo(0.4, 5);
+    expect(blurSprite.alpha).toBeCloseTo(0.8, 5);
+
+    // Second half of blur: smeared stays full while sharp fades out underneath.
+    reel0.roll(15, { distance: 0.15, blur: 0.75 });
+    expect(sharpSprite.visible).toBe(true);
+    expect(sharpSprite.alpha).toBeCloseTo(0.5, 5);
+    expect(blurSprite.visible).toBe(true);
+    expect(blurSprite.alpha).toBe(1);
 
     // Full blur: only smeared sprite is visible.
     reel0.roll(20, { distance: 0.2, blur: 1 });
