@@ -1329,3 +1329,236 @@ async fn optimizer_job_reports_exact_stationary_metrics_for_27_and_over_4096_sto
     let _ = stop.send(());
     assert!(server.await.unwrap().unwrap());
 }
+
+#[tokio::test]
+async fn targets_diversity_counts_replay_identities_separately_over_positive_stationary_support() {
+    let site = site();
+    let cookie = sign_in(site.router(), common::MEMBER, PASSWORD).await;
+
+    // 27-stop hand fixture: reel 0 is [M, M, B], reels 1 & 2 are [B, B, B], reels 3 & 4 are [B].
+    // Every stop has visible=2 -> reachable states are {0, 2, 4, 6} (stationary weight 1/4 each).
+    // States 1, 3, 5 are UNREACHABLE (stationary weight 0).
+    // Entry 6 always converts (6+2=8 >= 7 -> exit 0) and pays 2x (crossing-prize on W).
+    // Across all 27 stop tuples, there are ONLY 3 distinct visible grids (the 3 rotations of reel 0)
+    // because reels 1 and 2 always show [B, B, B].
+    let mut draft = counter_draft();
+    draft["id"] = json!("rc-diversity-27");
+    draft["modes"][0]["strips"] = json!([
+        ["M", "M", "B"],
+        ["B", "B", "B"],
+        ["B", "B", "B"],
+        ["B"],
+        ["B"]
+    ]);
+    draft["modes"][0]["awards"] = json!([]);
+
+    let snapshot = resolve_lines(&draft.to_string()).unwrap();
+
+    // Case A: 5 distinct seeds per group (zero seed prefix) produce 5 distinct stop tuples at entry 6,
+    // but AT MOST 3 distinct grids (only 2 for zero prefix). A 4-grid minimum MUST reject!
+    let plan_four_grids = json!({
+        "cap": "2000000",
+        "hitRate": null,
+        "rtp": null,
+        "exacts": [
+            { "payout": "0", "probability": { "numerator": "3", "denominator": "4" } },
+            {
+                "payout": "2000000",
+                "probability": { "numerator": "1", "denominator": "4" },
+                "minima": { "grids": 4 }
+            }
+        ],
+        "ranges": []
+    });
+    let (status, body) = post_json(
+        site.router(),
+        RUNS_PATH,
+        &cookie,
+        json!({
+            "draft": draft,
+            "cap": "2000000",
+            "minDistinctSeedsPerGroup": 5,
+            "plan": plan_four_grids,
+            "expectedMathHash": snapshot.math_hash(),
+            "approvedRtp": { "numerator": "1", "denominator": "2" },
+            "approvedHitRate": { "numerator": "1", "denominator": "4" },
+            "rtpTolerancePpm": 0,
+            "hitTolerancePpm": 0,
+            "maxSearchPerState": 4096
+        }),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "4-grid minimum must reject when 5 stop tuples yield <=3 grids: {body}"
+    );
+    assert_eq!(
+        body["error"]["code"], "round_counter_export_blocked",
+        "{body}"
+    );
+
+    // Case B: 1 seed per group -> reachable entry 6 has ONLY 1 seed (unreachable entry 5 also has 1 seed
+    // paying 2x, but stationary weight = 0!). distinctSeeds: 2 at 2x MUST reject!
+    let plan_two_seeds = json!({
+        "cap": "2000000",
+        "hitRate": null,
+        "rtp": null,
+        "exacts": [
+            { "payout": "0", "probability": { "numerator": "3", "denominator": "4" } },
+            {
+                "payout": "2000000",
+                "probability": { "numerator": "1", "denominator": "4" },
+                "minima": { "distinctSeeds": 2 }
+            }
+        ],
+        "ranges": []
+    });
+    let (status, body) = post_json(
+        site.router(),
+        RUNS_PATH,
+        &cookie,
+        json!({
+            "draft": draft,
+            "cap": "2000000",
+            "minDistinctSeedsPerGroup": 1,
+            "plan": plan_two_seeds,
+            "expectedMathHash": snapshot.math_hash(),
+            "approvedRtp": { "numerator": "1", "denominator": "2" },
+            "approvedHitRate": { "numerator": "1", "denominator": "4" },
+            "rtpTolerancePpm": 0,
+            "hitTolerancePpm": 0,
+            "maxSearchPerState": 4096
+        }),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "distinctSeeds: 2 must not count unreachable entry 5 (stationary weight 0): {body}"
+    );
+    assert_eq!(
+        body["error"]["code"], "round_counter_export_blocked",
+        "{body}"
+    );
+
+    // Case C: 5 seeds per group at entry 6 produce 2 distinct grids/patterns/experiences, so minima=2 passes.
+    let plan_two_grids = json!({
+        "cap": "2000000",
+        "hitRate": null,
+        "rtp": null,
+        "exacts": [
+            { "payout": "0", "probability": { "numerator": "3", "denominator": "4" } },
+            {
+                "payout": "2000000",
+                "probability": { "numerator": "1", "denominator": "4" },
+                "minima": { "distinctSeeds": 5, "grids": 2, "patterns": 2, "experiences": 2 }
+            }
+        ],
+        "ranges": []
+    });
+    let (status, body) = post_json(
+        site.router(),
+        RUNS_PATH,
+        &cookie,
+        json!({
+            "draft": draft,
+            "cap": "2000000",
+            "minDistinctSeedsPerGroup": 5,
+            "plan": plan_two_grids,
+            "expectedMathHash": snapshot.math_hash(),
+            "approvedRtp": { "numerator": "1", "denominator": "2" },
+            "approvedHitRate": { "numerator": "1", "denominator": "4" },
+            "rtpTolerancePpm": 0,
+            "hitTolerancePpm": 0,
+            "maxSearchPerState": 4096
+        }),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "feasible 2-grid diversity passes: {body}"
+    );
+
+    // Case D: Grids vs patterns separation!
+    // Strips [M,M,M] / [A,B,B] / [B] / [B] / [B] -> visible=3 on every stop -> states {0, 3, 6}
+    // (stationary weight 1/3 each, hitRate 1/3, RTP 2/3).
+    // At entry 6, reel 0 ALWAYS converts [M,M,M] -> [W,W,W] so EVERY retained 2x round has the
+    // EXACT SAME 1 winning pattern, while reel 1 ([A,B,B]) produces 3 distinct grids!
+    // Therefore grids: 2 MUST PASS while patterns: 2 MUST REJECT!
+    let mut sep_draft = counter_draft();
+    sep_draft["id"] = json!("rc-diversity-grid-vs-pattern");
+    sep_draft["modes"][0]["strips"] =
+        json!([["M", "M", "M"], ["A", "B", "B"], ["B"], ["B"], ["B"]]);
+    sep_draft["modes"][0]["awards"] = json!([]);
+    let sep_snapshot = resolve_lines(&sep_draft.to_string()).unwrap();
+
+    let sep_plan_grids_2 = json!({
+        "cap": "2000000",
+        "hitRate": null,
+        "rtp": null,
+        "exacts": [
+            { "payout": "0", "probability": { "numerator": "2", "denominator": "3" } },
+            {
+                "payout": "2000000",
+                "probability": { "numerator": "1", "denominator": "3" },
+                "minima": { "grids": 2, "patterns": 1, "experiences": 2 }
+            }
+        ],
+        "ranges": []
+    });
+    let (status, body) = post_json(
+        site.router(),
+        RUNS_PATH,
+        &cookie,
+        json!({
+            "draft": sep_draft,
+            "cap": "2000000",
+            "minDistinctSeedsPerGroup": 6,
+            "plan": sep_plan_grids_2,
+            "expectedMathHash": sep_snapshot.math_hash(),
+            "approvedRtp": { "numerator": "2", "denominator": "3" },
+            "approvedHitRate": { "numerator": "1", "denominator": "3" },
+            "rtpTolerancePpm": 0,
+            "hitTolerancePpm": 0,
+            "maxSearchPerState": 4096
+        }),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "2 distinct grids with 1 pattern passes: {body}"
+    );
+
+    let mut sep_plan_patterns_2 = sep_plan_grids_2.clone();
+    sep_plan_patterns_2["exacts"][1]["minima"] = json!({ "grids": 2, "patterns": 2 });
+    let (status, body) = post_json(
+        site.router(),
+        RUNS_PATH,
+        &cookie,
+        json!({
+            "draft": sep_draft,
+            "cap": "2000000",
+            "minDistinctSeedsPerGroup": 6,
+            "plan": sep_plan_patterns_2,
+            "expectedMathHash": sep_snapshot.math_hash(),
+            "approvedRtp": { "numerator": "2", "denominator": "3" },
+            "approvedHitRate": { "numerator": "1", "denominator": "3" },
+            "rtpTolerancePpm": 0,
+            "hitTolerancePpm": 0,
+            "maxSearchPerState": 4096
+        }),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "patterns: 2 must reject when 2+ distinct grids share only 1 winning pattern: {body}"
+    );
+    assert_eq!(
+        body["error"]["code"], "round_counter_export_blocked",
+        "{body}"
+    );
+}

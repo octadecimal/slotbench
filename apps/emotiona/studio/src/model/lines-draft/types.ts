@@ -88,6 +88,12 @@ export interface DraftHoldSpinConfig {
   readonly multiplyCoins?: boolean;
 }
 
+export interface RoundCounterAutoOwnership {
+  readonly winRules?: true;
+  readonly wildSymbolId?: string;
+  readonly crossingPrize?: true;
+}
+
 export interface LinesDraft extends TargetDraft {
   readonly dimensions?: GridDimensions;
   readonly maximumReturnPolicy?: MaximumReturnPolicy;
@@ -104,6 +110,7 @@ export interface LinesDraft extends TargetDraft {
   readonly autoHoldSpinWinRules?: true;
   readonly gridEffects?: GridEffectsConfigV8;
   readonly autoGridEffectsWinRules?: true;
+  readonly autoRoundCounter?: RoundCounterAutoOwnership;
   readonly lockedStops?: readonly ReelStop[];
   readonly source?: ReelSource;
   readonly cellWeights?: CellWeights;

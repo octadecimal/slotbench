@@ -107,9 +107,18 @@ export interface RoundCounterDef {
   readonly threshold: number;
 }
 
+export type MaximumReturnPolicyKind =
+  "capped-continuation" | "natural-limit" | "pool-exclusion";
+
+export interface MaximumReturnPolicyDef {
+  readonly version: 1;
+  readonly kind: MaximumReturnPolicyKind;
+}
+
 export interface RoundCounterMathDef {
   readonly dimensions: GridDimensions;
   readonly layout: GridLayout | undefined;
+  readonly maximumReturnPolicy: MaximumReturnPolicyDef | undefined;
   readonly symbols: readonly string[];
   readonly strips: readonly (readonly string[])[];
   readonly lines: readonly LineDef[];
@@ -183,7 +192,9 @@ export interface DerivedSeedReplay {
     readonly requested: bigint;
     readonly credited: bigint;
   }[];
+  readonly rawPayout: bigint;
   readonly totalPayout: bigint;
+  readonly poolEligible: boolean;
 }
 
 /**
@@ -659,10 +670,40 @@ export function parseRoundCounterDefinition(
   definitionBytes: Uint8Array,
 ): RoundCounterMathDef {
   const { value: rootArr } = parseCompactJsonArrayLine(definitionBytes);
-  const tuple: JsonArray =
-    rootArr[0] === "emotiona-maximum-return-math" && rootArr.length === 3
-      ? asJsonArray(rootArr[1], "definition.inner")
-      : rootArr;
+  let maximumReturnPolicy: MaximumReturnPolicyDef | undefined;
+  let tuple: JsonArray;
+  if (rootArr[0] === "emotiona-maximum-return-math" && rootArr.length === 3) {
+    tuple = asJsonArray(rootArr[1], "definition.inner");
+    const policyObj = asJsonObject(
+      rootArr[2],
+      "definition.maximumReturnPolicy",
+    );
+    assertExactKeys(
+      policyObj,
+      ["kind", "version"],
+      [],
+      "definition.maximumReturnPolicy",
+    );
+    const pVersion = asU32(
+      policyObj["version"],
+      "definition.maximumReturnPolicy.version",
+    );
+    const pKind = asString(
+      policyObj["kind"],
+      "definition.maximumReturnPolicy.kind",
+    );
+    if (
+      pVersion !== 1 ||
+      (pKind !== "capped-continuation" &&
+        pKind !== "natural-limit" &&
+        pKind !== "pool-exclusion")
+    ) {
+      throw new Error("unsupported maximumReturnPolicy in definition.json");
+    }
+    maximumReturnPolicy = { version: 1, kind: pKind };
+  } else {
+    tuple = rootArr;
+  }
   if (
     tuple.length < 8 ||
     tuple[0] !== "emotiona-composed-math" ||
@@ -831,6 +872,7 @@ export function parseRoundCounterDefinition(
   return {
     dimensions,
     layout,
+    maximumReturnPolicy,
     symbols,
     strips,
     lines,
@@ -1963,26 +2005,33 @@ export function replayRoundCounterSeed(
   }
 
   const candidates = evaluateWinRulesV8(def, evalGrid);
+  const policy = def.maximumReturnPolicy;
+  const stopAtCap = policy === undefined;
+  const enforceCap =
+    policy === undefined || policy.kind === "capped-continuation";
   const acceptedCredits: {
     readonly id: string;
     readonly requested: bigint;
     readonly credited: bigint;
   }[] = [];
+  let rawPayout = 0n;
   let totalPayout = 0n;
   for (const cand of candidates) {
     if (cand.disposition !== "accepted") continue;
-    const remaining = cap - totalPayout;
-    if (remaining <= 0n) break;
-    const credited = cand.amount <= remaining ? cand.amount : remaining;
-    if (credited > 0n) {
-      acceptedCredits.push({
-        id: cand.id,
-        requested: cand.amount,
-        credited,
-      });
-      totalPayout += credited;
-    }
+    if (stopAtCap && totalPayout >= cap) break;
+    rawPayout += cand.amount;
+    const after = totalPayout + cand.amount;
+    const nextTotal = enforceCap && after > cap ? cap : after;
+    const credited = nextTotal - totalPayout;
+    acceptedCredits.push({
+      id: cand.id,
+      requested: cand.amount,
+      credited,
+    });
+    totalPayout = nextTotal;
   }
+  const poolEligible =
+    policy?.kind === "pool-exclusion" ? rawPayout <= cap : true;
 
   return {
     draws,
@@ -1995,6 +2044,8 @@ export function replayRoundCounterSeed(
     exit,
     candidates,
     acceptedCredits,
+    rawPayout,
     totalPayout,
+    poolEligible,
   };
 }

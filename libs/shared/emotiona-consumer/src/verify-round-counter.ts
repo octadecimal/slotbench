@@ -558,10 +558,10 @@ function verifyRoundEventLedger(
   const rulesObj = asJsonObject(roundObj["rules"], `${label}.rules`);
   assertExactKeys(rulesObj, ["cap", "stepLimit"], [], `${label}.rules`);
   const stepLimit = asU32(rulesObj["stepLimit"], `${label}.rules.stepLimit`);
-  if (stepLimit < 1 || stepLimit > 16_384) {
+  if (stepLimit !== 16_384) {
     fail(
       "eventLedger",
-      `${label}.rules.stepLimit must be within 1..=16384 (got ${stepLimit})`,
+      `${label}.rules.stepLimit must equal Evaluator 8 default 16384 (got ${stepLimit})`,
     );
   }
   const roundCap = parseAmountU64(rulesObj["cap"], `${label}.rules.cap`);
@@ -599,6 +599,60 @@ function verifyRoundEventLedger(
       "eventLedger",
       `definition-replayed outcome disagrees with pool row at ${label}`,
     );
+  }
+
+  // Derive expected maximumReturn evidence strictly from definition.json.
+  if (def.maximumReturnPolicy === undefined) {
+    if (roundObj["maximumReturn"] !== undefined) {
+      fail(
+        "eventLedger",
+        `${label}.maximumReturn must be absent when definition has no maximumReturnPolicy`,
+      );
+    }
+  } else {
+    const mrObj = asJsonObject(
+      roundObj["maximumReturn"],
+      `${label}.maximumReturn`,
+    );
+    assertExactKeys(
+      mrObj,
+      ["creditedAward", "policy", "poolEligible", "rawAward"],
+      [],
+      `${label}.maximumReturn`,
+    );
+    const polObj = asJsonObject(
+      mrObj["policy"],
+      `${label}.maximumReturn.policy`,
+    );
+    assertExactKeys(
+      polObj,
+      ["kind", "version"],
+      [],
+      `${label}.maximumReturn.policy`,
+    );
+    if (
+      asU32(polObj["version"], `${label}.maximumReturn.policy.version`) !==
+        def.maximumReturnPolicy.version ||
+      asString(polObj["kind"], `${label}.maximumReturn.policy.kind`) !==
+        def.maximumReturnPolicy.kind ||
+      parseRoundAwardU128(
+        mrObj["rawAward"],
+        `${label}.maximumReturn.rawAward`,
+      ) !== replay.rawPayout ||
+      parseRoundAwardU128(
+        mrObj["creditedAward"],
+        `${label}.maximumReturn.creditedAward`,
+      ) !== replay.totalPayout ||
+      asBoolean(
+        mrObj["poolEligible"],
+        `${label}.maximumReturn.poolEligible`,
+      ) !== replay.poolEligible
+    ) {
+      fail(
+        "eventLedger",
+        `${label}.maximumReturn disagrees with definition maximumReturnPolicy replay`,
+      );
+    }
   }
 
   const rcObj = asJsonObject(roundObj["roundCounter"], `${label}.roundCounter`);
@@ -1020,7 +1074,7 @@ function verifyRoundEventLedger(
     cursor += 1;
   }
 
-  // final event: round-completed (deterministic reason: "hard-cap" iff hard-stop policy reached cap, else "finished")
+  // final event: round-completed (derived strictly from definition maximumReturnPolicy)
   {
     const p = readEvent(cursor, 0n);
     assertExactKeys(
@@ -1029,13 +1083,10 @@ function verifyRoundEventLedger(
       [],
       `${label}.events[${cursor}].payload`,
     );
-    const maxRet = roundObj["maximumReturn"];
-    const maxRetKind =
-      maxRet && typeof maxRet === "object" && !Array.isArray(maxRet)
-        ? ((maxRet as JsonObject)["policy"] as JsonObject | undefined)?.["kind"]
-        : undefined;
     const expectedReason =
-      maxRetKind === undefined && running >= cap ? "hard-cap" : "finished";
+      def.maximumReturnPolicy === undefined && running >= cap
+        ? "hard-cap"
+        : "finished";
     if (
       asString(p["kind"], "kind") !== "round-completed" ||
       asString(p["reason"], "reason") !== expectedReason

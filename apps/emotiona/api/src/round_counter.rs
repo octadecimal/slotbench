@@ -20,9 +20,12 @@ use emotiona_contract::{
     feasibility::{DiversityMinima, PlanInput, assess, inspect_support},
     maximum_return::MaximumReturnPolicy,
     resolution::resolve_lines,
-    round::{GeneratedRound, RoundError, Rules, play_resolved_round_with_counter_bounded},
+    round::{
+        GeneratedRound, Payload, RoundError, Rules, play_resolved_round_with_counter,
+        play_resolved_round_with_counter_bounded,
+    },
     round_counter::{ROUND_COUNTER_THRESHOLD, RoundCounterAnalysis, enumerate_round_counter},
-    stream::{DrawStream, Seed},
+    stream::Seed,
 };
 use emotiona_export::{
     Kind, RoundCounterPackage, RoundCounterPackageSettings, encode_round_counter_run,
@@ -211,6 +214,110 @@ fn fresh_run_id() -> Result<String, ApiError> {
     Ok(hex)
 }
 
+fn replay_identity_digest<T: Serialize>(domain: &[u8], value: &T) -> Result<String, ApiError> {
+    let encoded = serde_json::to_vec(value).map_err(|_| ApiError::internal())?;
+    let mut hasher = Sha256::new();
+    hasher.update(domain);
+    hasher.update(&encoded);
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+fn round_diversity_identities(
+    round: &GeneratedRound,
+) -> Result<(String, String, String), ApiError> {
+    type AwardMeta = (
+        String,
+        Option<String>,
+        Option<String>,
+        Vec<[usize; 2]>,
+        Option<u64>,
+        usize,
+    );
+    let mut grids: Vec<&[Vec<Option<String>>]> = Vec::new();
+    let mut transforms = Vec::new();
+    let mut state = Vec::new();
+    let mut awards: BTreeMap<String, AwardMeta> = BTreeMap::new();
+    let mut pattern = Vec::new();
+
+    for event in round.events() {
+        match &event.payload {
+            Payload::GridRevealed { columns, .. } | Payload::CellsRevealed { columns, .. } => {
+                grids.push(columns.as_slice());
+                awards.clear();
+            }
+            Payload::GridTransformed(change) => {
+                grids.push(change.after.as_slice());
+                transforms.push(&event.payload);
+            }
+            Payload::WinRulesEvaluated { candidates } => {
+                for win in candidates.iter().filter(|win| win.accepted()) {
+                    awards.insert(
+                        win.id.clone(),
+                        (
+                            win.rule_id.clone(),
+                            win.line_id.clone(),
+                            Some(win.symbol_id.clone()),
+                            win.positions.clone(),
+                            win.ways,
+                            grids.len(),
+                        ),
+                    );
+                }
+            }
+            Payload::VariableSet { .. }
+            | Payload::RoundCompleted { .. }
+            | Payload::FeatureEntered
+            | Payload::FeatureExited => {
+                state.push((grids.len(), &event.mode_path, &event.payload));
+            }
+            Payload::AwardApplied { id, requested } => {
+                let Some((rule, line, symbol, cells, ways, grid_idx)) = awards.remove(id) else {
+                    return Err(ApiError::new(
+                        StatusCode::UNPROCESSABLE_ENTITY,
+                        "round_counter_export_blocked",
+                        "Replay award identity is missing for diversity verification.",
+                        Some("plan"),
+                    ));
+                };
+                pattern.push((
+                    grid_idx,
+                    rule,
+                    line,
+                    symbol,
+                    cells,
+                    ways,
+                    *requested,
+                    event.delta,
+                ));
+            }
+            _ => {}
+        }
+    }
+
+    if grids.is_empty() {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "round_counter_export_blocked",
+            "Replay produced no visible grid for diversity verification.",
+            Some("plan"),
+        ));
+    }
+
+    let positions: Vec<_> = pattern
+        .iter()
+        .map(|(grid_idx, rule, line, symbol, cells, ways, _, _)| {
+            (grid_idx, rule, line, symbol, cells, ways)
+        })
+        .collect();
+    let grid_hash = replay_identity_digest(b"emotiona-composed-grids-v8\0", &grids)?;
+    let pattern_hash = replay_identity_digest(b"emotiona-composed-pattern-v8\0", &positions)?;
+    let experience_hash = replay_identity_digest(
+        b"emotiona-composed-experience-v8\0",
+        &(grids, &pattern, transforms, state),
+    )?;
+    Ok((grid_hash, pattern_hash, experience_hash))
+}
+
 fn check_bucket_diversity(
     verified: &RoundCounterPackage,
     predicate: impl Fn(Amount) -> bool,
@@ -218,68 +325,94 @@ fn check_bucket_diversity(
     require_positive: bool,
     scope_label: &str,
 ) -> Result<(), ApiError> {
-    let required_seeds = minima
-        .distinct_seeds
-        .max(minima.grids)
-        .max(minima.patterns)
-        .max(minima.experiences)
-        .max(u64::from(require_positive));
-    if required_seeds == 0 {
+    let required_seeds = minima.distinct_seeds.max(u64::from(require_positive));
+    let need_replay_identities = minima.grids > 0 || minima.patterns > 0 || minima.experiences > 0;
+    if required_seeds == 0 && !need_replay_identities {
         return Ok(());
     }
+
+    // Count diversity ONLY over entry states carrying positive stationary probability.
+    let positive_entries: BTreeSet<u32> = verified
+        .state_table
+        .states
+        .iter()
+        .filter(|state| !state.stationary_weight.is_zero())
+        .map(|state| state.entry)
+        .collect();
+
     let mut distinct_seeds: BTreeSet<Seed> = BTreeSet::new();
-    let need_grids = minima.grids > 0 || minima.patterns > 0 || minima.experiences > 0;
-    let mut distinct_grids: BTreeSet<(Vec<u32>, bool)> = BTreeSet::new();
-    let strip_lens: Vec<usize> = if need_grids {
-        verified
-            .snapshot
-            .composed()
-            .and_then(|c| match &c.base.source {
-                emotiona_contract::composed::ModeSource::Cyclic(strips) => {
-                    Some(strips.iter().map(Vec::len).collect())
-                }
-                _ => None,
-            })
-            .unwrap_or_default()
-    } else {
-        Vec::new()
+    let mut distinct_grids: BTreeSet<String> = BTreeSet::new();
+    let mut distinct_patterns: BTreeSet<String> = BTreeSet::new();
+    let mut distinct_experiences: BTreeSet<String> = BTreeSet::new();
+
+    let rules = Rules {
+        step_limit: verified.snapshot.default_step_limit(),
+        cap: Some(verified.state_table.cap),
     };
+
     for row in &verified.pool {
-        if !predicate(row.payout) {
+        if !positive_entries.contains(&row.entry) || !predicate(row.payout) {
             continue;
         }
         distinct_seeds.insert(row.seed);
-        if need_grids && !strip_lens.is_empty() {
-            let mut stream = DrawStream::new(1, row.seed).map_err(|_| ApiError::internal())?;
-            let mut stops = Vec::with_capacity(strip_lens.len());
-            for &len in &strip_lens {
-                let bound = std::num::NonZeroU32::new(len as u32).ok_or_else(ApiError::internal)?;
-                let stop = stream.draw(bound).map_err(|_| ApiError::internal())?.value;
-                stops.push(stop);
-            }
-            let converted = row.exit == 0 && row.entry > 0;
-            distinct_grids.insert((stops, converted));
+        if need_replay_identities {
+            let round = play_resolved_round_with_counter(
+                &verified.snapshot,
+                row.seed,
+                rules,
+                Some(row.entry),
+            )
+            .map_err(|_| ApiError::internal())?;
+            let (grid_hash, pattern_hash, experience_hash) = round_diversity_identities(&round)?;
+            distinct_grids.insert(grid_hash);
+            distinct_patterns.insert(pattern_hash);
+            distinct_experiences.insert(experience_hash);
         }
     }
+
     if (distinct_seeds.len() as u64) < required_seeds {
         return Err(ApiError::new(
             StatusCode::UNPROCESSABLE_ENTITY,
             "round_counter_export_blocked",
             format!(
-                "Targets diversity minimum not met for {scope_label}: retained {} distinct seeds, required {required_seeds}.",
+                "Targets diversity minimum not met for {scope_label}: retained {} distinct seeds on positive stationary support, required {required_seeds}.",
                 distinct_seeds.len()
             ),
             Some("plan"),
         ));
     }
-    let required_grids = minima.grids.max(minima.patterns).max(minima.experiences);
-    if need_grids && (distinct_grids.len() as u64) < required_grids {
+    if minima.grids > 0 && (distinct_grids.len() as u64) < minima.grids {
         return Err(ApiError::new(
             StatusCode::UNPROCESSABLE_ENTITY,
             "round_counter_export_blocked",
             format!(
-                "Targets grid diversity minimum not met for {scope_label}: retained {} distinct grids, required {required_grids}.",
-                distinct_grids.len()
+                "Targets grid diversity minimum not met for {scope_label}: retained {} distinct grids on positive stationary support, required {}.",
+                distinct_grids.len(),
+                minima.grids
+            ),
+            Some("plan"),
+        ));
+    }
+    if minima.patterns > 0 && (distinct_patterns.len() as u64) < minima.patterns {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "round_counter_export_blocked",
+            format!(
+                "Targets pattern diversity minimum not met for {scope_label}: retained {} distinct patterns on positive stationary support, required {}.",
+                distinct_patterns.len(),
+                minima.patterns
+            ),
+            Some("plan"),
+        ));
+    }
+    if minima.experiences > 0 && (distinct_experiences.len() as u64) < minima.experiences {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "round_counter_export_blocked",
+            format!(
+                "Targets experience diversity minimum not met for {scope_label}: retained {} distinct experiences on positive stationary support, required {}.",
+                distinct_experiences.len(),
+                minima.experiences
             ),
             Some("plan"),
         ));

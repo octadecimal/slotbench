@@ -913,6 +913,35 @@ describe("v10 state-conditioned round-counter packages", () => {
     });
     expect(verifyArchive(badReason).ok).toBe(false);
 
+    // 13b. Altered rules.stepLimit (1 instead of Evaluator 8 default 16384) -> MUST reject!
+    const badStepLimitOne = repackV10WithRefreshedDigests(
+      base,
+      ({ rounds }) => {
+        (rounds[0]!["rules"] as MutableJson)["stepLimit"] = 1;
+      },
+    );
+    expect(verifyArchive(badStepLimitOne).ok).toBe(false);
+
+    // 13c. Changing 12x hard-cap completion to "finished" while injecting fabricated
+    // maximumReturn.policy.kind = "capped-continuation" not in definition.json -> MUST reject!
+    const badMaxReturnInject = repackV10WithRefreshedDigests(
+      base,
+      ({ rounds }) => {
+        const capRound = rounds.find((r) => r["total"] === "12000000");
+        expect(capRound).toBeDefined();
+        capRound!["maximumReturn"] = {
+          creditedAward: "12000000",
+          policy: { kind: "capped-continuation", version: 1 },
+          poolEligible: true,
+          rawAward: "12000000",
+        };
+        const evs = capRound!["events"] as MutableJson[];
+        const complete = evs[evs.length - 1]!;
+        (complete["payload"] as MutableJson)["reason"] = "finished";
+      },
+    );
+    expect(verifyArchive(badMaxReturnInject).ok).toBe(false);
+
     // 14. Valid Rust "count" rule kind in definition.json is accepted!
     const parsedGoldenDef = JSON.parse(
       utf8Decoder.decode(unpackTar(base)[1]!.body),

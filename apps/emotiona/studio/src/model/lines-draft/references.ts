@@ -70,6 +70,7 @@ export function withoutGridEffects(draft: LinesDraft): LinesDraft {
     }
   }
   delete next.autoGridEffectsWinRules;
+  delete next.autoRoundCounter;
   delete next.gridEffects;
   return next;
 }

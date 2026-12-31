@@ -493,6 +493,104 @@ describe("Studio round-contract paid-round counter parity", () => {
     expect(
       resolveLinesMath(linesAuthoringJson(customDisabled)).canonicalMath,
     ).toBe(customOriginalCanonical);
+
+    // Pre-existing off-strip wild (with no strip/award/rule references) AND pre-existing
+    // "crossing-prize" scatter targeting that SAME wild MUST BOTH survive enable -> disable!
+    const authoredOffStripWildOnly: LinesDraft = {
+      ...compatibleBase,
+      winRules: {
+        between: "sum",
+        stack: "highest",
+        wilds: [{ symbolId: "seven", excludes: ["cherry"], ownPay: true }],
+        multipliers: [],
+        rules: [
+          {
+            id: "lines",
+            kind: "line",
+            direction: "left-to-right",
+            minimum: 3,
+            priority: 10,
+            exclusive: false,
+            overlap: true,
+            within: "highest-per-path",
+            symbols: [],
+            awards: [],
+          },
+        ],
+      },
+    };
+    const authoredWildCanonical = resolveLinesMath(
+      linesAuthoringJson(authoredOffStripWildOnly),
+    ).canonicalMath;
+    const authoredWildEnabled = enableRoundCounter(authoredOffStripWildOnly);
+    const authoredWildDisabled = disableRoundCounter(authoredWildEnabled);
+    expect(authoredWildDisabled.gridEffects).toBeUndefined();
+    expect(authoredWildDisabled.winRules?.wilds).toEqual([
+      { symbolId: "seven", excludes: ["cherry"], ownPay: true },
+    ]);
+    expect(
+      resolveLinesMath(linesAuthoringJson(authoredWildDisabled)).canonicalMath,
+    ).toBe(authoredWildCanonical);
+
+    const authoredSameSymbolCrossing: LinesDraft = {
+      ...compatibleBase,
+      winRules: {
+        between: "sum",
+        stack: "highest",
+        wilds: [{ symbolId: "seven", excludes: [], ownPay: true }],
+        multipliers: [],
+        rules: [
+          {
+            id: "lines",
+            kind: "line",
+            direction: "left-to-right",
+            minimum: 3,
+            priority: 10,
+            exclusive: false,
+            overlap: true,
+            within: "highest-per-path",
+            symbols: [],
+            awards: [],
+          },
+          {
+            id: "crossing-prize",
+            kind: "scatter",
+            direction: "left-to-right",
+            minimum: 1,
+            priority: 7,
+            exclusive: false,
+            overlap: true,
+            within: "highest",
+            symbols: ["seven"],
+            awards: [{ count: 1, amount: "5000000" }],
+          },
+        ],
+      },
+    };
+    const authoredCrossingCanonical = resolveLinesMath(
+      linesAuthoringJson(authoredSameSymbolCrossing),
+    ).canonicalMath;
+    const authoredCrossingEnabled = enableRoundCounter(
+      authoredSameSymbolCrossing,
+    );
+    // Must not overwrite the authored 5x crossing-prize rule!
+    expect(authoredCrossingEnabled.winRules?.rules[1]?.awards).toEqual([
+      { count: 1, amount: "5000000" },
+    ]);
+    const authoredCrossingDisabled = disableRoundCounter(
+      authoredCrossingEnabled,
+    );
+    expect(authoredCrossingDisabled.gridEffects).toBeUndefined();
+    expect(authoredCrossingDisabled.winRules?.wilds).toEqual([
+      { symbolId: "seven", excludes: [], ownPay: true },
+    ]);
+    expect(authoredCrossingDisabled.winRules?.rules[1]).toEqual(
+      authoredSameSymbolCrossing.winRules!.rules[1],
+    );
+    expect(
+      resolveLinesMath(linesAuthoringJson(authoredCrossingDisabled))
+        .canonicalMath,
+    ).toBe(authoredCrossingCanonical);
   });
 
   it("rejects secondary wild on strips and suppressed or multiplied crossing prizes identically to Rust", () => {
