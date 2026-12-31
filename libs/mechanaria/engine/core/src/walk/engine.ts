@@ -1,6 +1,10 @@
 import { mustPass, type Json } from "../contract/index.ts";
-import type { Lifecycle } from "../engine/index.ts";
-import { settledOfRound, winMultiple } from "../engine/index.ts";
+import {
+  roundPresentation,
+  winMultiple,
+  type Lifecycle,
+  type RoundPresentation,
+} from "../engine/index.ts";
 import { stepsOfAnswers, type Graph } from "../graph/index.ts";
 import type { Run } from "../orchestration/index.ts";
 import type { Clock } from "../systems/clock/index.ts";
@@ -51,13 +55,7 @@ export interface Engine {
 /** The recorded round that the model holds. */
 interface Round {
   readonly events: readonly RecordedEvent[];
-  readonly bet: bigint;
-  readonly cap: bigint | null;
-  readonly hasFalls: boolean;
-  readonly celebrates: boolean;
-  readonly settledWin: string;
-  /** The running total before the final paying wave of a celebrating cascade round. */
-  readonly beforeLastWin: string;
+  readonly presentation: RoundPresentation;
   /** The settled balance. */
   readonly balance: bigint;
   /** The part of it that is there without the win. */
@@ -65,44 +63,6 @@ interface Round {
   /** What the fields that its answers set were before it. */
   readonly before: readonly (readonly [field: string, value: Json])[];
   readonly restoreDisplay: () => void;
-}
-
-/** Whether the round's total through event `upTo` (inclusive), counting accepted wins of any `win-rules-evaluated` before their awards, is strictly above `bet`. */
-function isAboveBet(
-  events: readonly RecordedEvent[],
-  upTo: number,
-  bet: bigint,
-  cap: bigint | null,
-): boolean {
-  if (upTo < 0 || events.length === 0) return false;
-  const end = Math.min(upTo, events.length - 1);
-  let running = 0n;
-  let pending: { id: string; amount: string }[] = [];
-  const paid = new Set<string>();
-  for (let i = 0; i <= end; i += 1) {
-    const event = events[i]!;
-    const { payload } = event;
-    if (payload.kind === "win-rules-evaluated") {
-      pending = payload.candidates
-        .filter((c) => c.disposition === "accepted")
-        .map((c) => ({ id: c.id, amount: c.amount }));
-      paid.clear();
-    } else if (payload.kind === "award-applied") {
-      running = BigInt(event.runningTotal);
-      paid.add(payload.id);
-    }
-  }
-  for (const win of pending) {
-    if (paid.has(win.id)) continue;
-    const requested = BigInt(win.amount);
-    if (cap === null) {
-      running += requested;
-    } else {
-      const left = cap - running;
-      if (left > 0n) running += requested < left ? requested : left;
-    }
-  }
-  return running > bet;
 }
 
 export function createEngine({
@@ -175,41 +135,25 @@ export function createEngine({
   /** Puts the cursor after an event, with what the player has seen by then. */
   const pass = (to: number) => {
     cursor = to;
-    const rawWin = round?.events[to - 1]?.runningTotal ?? "0";
-    const win =
-      round &&
-      round.hasFalls &&
-      round.celebrates &&
-      to < round.events.length &&
-      rawWin === round.settledWin
-        ? round.beforeLastWin
-        : rawWin;
+    const step = round?.presentation.afterStep(to);
+    const win = step?.["shown.win"] ?? "0";
     write("shown.win", win);
     const { balance = 0n, rest = 0n } = round ?? {};
     const there = rest + BigInt(win);
     write("shown.balance", String(there < balance ? there : balance));
-    write(
-      "settled.aboveBet",
-      round ? isAboveBet(round.events, to - 1, round.bet, round.cap) : false,
-    );
-    if (round?.hasFalls) {
-      write(
-        "settled.celebrates",
-        to >= round.events.length ? round.celebrates : false,
-      );
+    write("settled.aboveBet", step?.["settled.aboveBet"] ?? false);
+    if (round?.presentation.hasFalls) {
+      write("settled.celebrates", step!["settled.celebrates"]);
     }
     write("round.cursor", to);
   };
 
   const syncCursorFields = () => {
     if (!round) return;
-    write(
-      "settled.aboveBet",
-      isAboveBet(round.events, cursor, round.bet, round.cap),
-    );
-    if (round.hasFalls) {
-      const atEnd = round.events[cursor]?.payload.kind === "round-completed";
-      write("settled.celebrates", atEnd ? round.celebrates : false);
+    const step = round.presentation.beforeEvent(cursor);
+    write("settled.aboveBet", step["settled.aboveBet"]);
+    if (round.presentation.hasFalls) {
+      write("settled.celebrates", step["settled.celebrates"]);
     }
   };
 
@@ -344,60 +288,23 @@ export function createEngine({
     round: recorded,
   }: Extract<RoundAnswer, { outcome: "settled" }>) => {
     const events = mustPass("The round", eventsInMinorUnits(recorded, bet));
-    const settled = settledOfRound(recorded, bet);
-    const win = settled["settled.win"];
+    const presentation = roundPresentation(recorded, bet, events);
+    const win = presentation.settled["settled.win"];
     const rest = BigInt(balance) - BigInt(win);
     if (rest < 0n) {
       const message = `The balance of ${balance} is less than the win of ${win}.`;
       report(new Error(message));
     }
-    const hasFalls = events.some(
-      (event) => event.payload.kind === "grid-transformed",
-    );
-    let beforeLastWin = "0";
-    if (hasFalls && settled["settled.celebrates"]) {
-      let lastPaid = -1;
-      for (let i = events.length - 1; i >= 0; i -= 1) {
-        const event = events[i]!;
-        if (
-          event.payload.kind === "award-applied" &&
-          BigInt(event.delta) > 0n
-        ) {
-          lastPaid = i;
-          break;
-        }
-      }
-      if (lastPaid >= 0) {
-        let waveStart = lastPaid;
-        while (
-          waveStart > 0 &&
-          events[waveStart - 1]!.payload.kind === "award-applied"
-        ) {
-          waveStart -= 1;
-        }
-        beforeLastWin = events[waveStart - 1]?.runningTotal ?? "0";
-      }
-    }
-    const cap =
-      recorded.rules.cap === null
-        ? null
-        : (BigInt(recorded.rules.cap) * BigInt(bet)) / BigInt(recorded.wager);
     round = {
       events,
-      bet: BigInt(bet),
-      cap,
-      hasFalls,
-      celebrates: settled["settled.celebrates"],
-      settledWin: win,
-      beforeLastWin,
+      presentation,
       balance: BigInt(balance),
       rest: rest < 0n ? 0n : rest,
       before: graph.fieldsSetByRound.map((field) => [field, read(field)]),
       restoreDisplay: graph.rememberDisplay(),
     };
     writeMany({
-      ...settled,
-      ...(hasFalls && { "settled.celebrates": false }),
+      ...presentation.initial,
       "settled.balance": balance,
     });
     write("round.events", events);

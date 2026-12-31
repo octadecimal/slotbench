@@ -1,9 +1,11 @@
 import { mustPass, type Json } from "mechanaria-engine-core/contract";
-import { settledOfRound } from "mechanaria-engine-core/engine";
+import {
+  roundPresentation,
+  type RoundPresentation,
+} from "mechanaria-engine-core/engine";
 import type { Graph } from "mechanaria-engine-core/graph";
 import {
   checkRecordedRound,
-  eventsInMinorUnits,
   type RecordedEvent,
   type RecordedRound,
 } from "mechanaria-engine-core/wire";
@@ -20,23 +22,31 @@ export interface RoundForm {
   readonly cut: () => void;
 }
 
-/**
- * Writes the settled values of a recorded round (for fields declared in the graph)
- * in one step.
- */
-export function writeRoundSettled(
+function writeDeclared(
   graph: Graph,
-  round: RecordedRound,
-  bet: string,
+  values: Readonly<Record<string, Json>>,
 ): void {
-  const settled = settledOfRound(round, bet);
   const entries: Record<string, Json> = {};
-  for (const [field, value] of Object.entries(settled)) {
+  for (const [field, value] of Object.entries(values)) {
     if (field in graph.model.fields) entries[field] = value;
   }
   if (Object.keys(entries).length > 0) {
     graph.model.writeMany(entries);
   }
+}
+
+/**
+ * Writes the initial settled values of a recorded round (for fields declared in the graph)
+ * in one step, using the same celebration rule as the player's engine.
+ */
+export function writeRoundSettled(
+  graph: Graph,
+  round: RecordedRound,
+  bet: string,
+): RoundPresentation {
+  const presentation = roundPresentation(round, bet);
+  writeDeclared(graph, presentation.initial);
+  return presentation;
 }
 
 /**
@@ -84,32 +94,34 @@ export function createRoundForm(
     whole,
   );
 
+  let presentation: RoundPresentation | undefined;
   let events: readonly RecordedEvent[] = [];
   let sent = 0;
   let cut = () => {};
   const clearSettled = () => {
-    const entries: Record<string, Json> = {};
-    if ("settled.bet" in graph.model.fields) entries["settled.bet"] = "0";
-    if ("settled.win" in graph.model.fields) entries["settled.win"] = "0";
-    if ("settled.winMultiple" in graph.model.fields)
-      entries["settled.winMultiple"] = { numerator: "0", denominator: "1" };
-    if ("settled.celebrates" in graph.model.fields)
-      entries["settled.celebrates"] = false;
-    if (Object.keys(entries).length > 0) {
-      graph.model.writeMany(entries);
-    }
+    writeDeclared(graph, {
+      "settled.bet": "0",
+      "settled.win": "0",
+      "settled.winMultiple": { numerator: "0", denominator: "1" },
+      "settled.celebrates": false,
+      "settled.aboveBet": false,
+      "round.events": [],
+      "round.cursor": 0,
+    });
   };
   const syncSettled = () => {
     const round = checked[choice.selectedIndex]?.[1];
     if (!round || !bet.checkValidity()) return;
     try {
-      writeRoundSettled(graph, round, bet.value);
+      presentation = writeRoundSettled(graph, round, bet.value);
     } catch (error) {
+      presentation = undefined;
       clearSettled();
       note(`failed: ${messageOf(error)}`);
     }
   };
   form.addEventListener("change", () => {
+    presentation = undefined;
     events = [];
     sent = 0;
     syncSettled();
@@ -119,6 +131,10 @@ export function createRoundForm(
   const sendNext = async () => {
     const [event, ...following] = events.slice(sent);
     if (!event) return false;
+    const index = sent;
+    if (presentation) {
+      writeDeclared(graph, presentation.beforeEvent(index));
+    }
     const { phases, claimed } = graph.answersTo(event, following);
     sent += 1 + claimed;
     const { kind } = event.payload;
@@ -126,7 +142,15 @@ export function createRoundForm(
     note(`event ${sent - claimed} of ${events.length}: ${kind}${more}`);
     const run = graph.start(phases);
     cut = run.cancel;
-    if ((await run.done) === "finished") return true;
+    if ((await run.done) === "finished") {
+      if (presentation) {
+        writeDeclared(graph, {
+          ...presentation.afterStep(sent),
+          "round.cursor": sent,
+        });
+      }
+      return true;
+    }
     note(`cut short: ${kind}`);
     return false;
   };
@@ -135,8 +159,13 @@ export function createRoundForm(
     if (sent >= events.length) {
       const round = checked[choice.selectedIndex]?.[1];
       if (!round) return;
-      writeRoundSettled(graph, round, bet.value);
-      events = mustPass("The bet", eventsInMinorUnits(round, bet.value));
+      presentation = writeRoundSettled(graph, round, bet.value);
+      writeDeclared(graph, {
+        "round.events": presentation.events,
+        "round.cursor": 0,
+        "shown.win": "0",
+      });
+      events = presentation.events;
       sent = 0;
     }
     while ((await sendNext()) && all && sent < events.length);
