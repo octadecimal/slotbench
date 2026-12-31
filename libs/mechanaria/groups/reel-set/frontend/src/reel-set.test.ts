@@ -62,9 +62,9 @@ const scenes = {
         name: "reel area",
         children: [{ id: "reel-cells", name: "cells", children: [] }],
       },
-      { id: "lily", name: "tall picture", children: [] },
-      { id: "water", name: "picture beneath", children: [] },
-      { id: "turtle", name: "figure", children: [] },
+      { id: "tall-picture", name: "tall picture", children: [] },
+      { id: "ground-picture", name: "picture beneath", children: [] },
+      { id: "figure", name: "figure", children: [] },
     ],
   },
 };
@@ -122,17 +122,17 @@ function play(
       elements: {
         "reel-area": opening,
         "reel-cells": opening,
-        lily: { ...opening, width: 160, visible: false },
-        water: { ...opening, width: 160, visible: false },
-        turtle: { x: 0, y: 500, width: 100, height: 100 },
+        "tall-picture": { ...opening, width: 160, visible: false },
+        "ground-picture": { ...opening, width: 160, visible: false },
+        figure: { x: 0, y: 500, width: 100, height: 100 },
       },
       portrait: {
         elements: {
           "reel-area": opening,
           "reel-cells": { ...opening, x: 32 },
-          lily: { ...opening, width: 160, visible: false },
-          water: { ...opening, width: 160, visible: false },
-          turtle: { x: 0, y: 500, width: 100, height: 100 },
+          "tall-picture": { ...opening, width: 160, visible: false },
+          "ground-picture": { ...opening, width: 160, visible: false },
+          figure: { x: 0, y: 500, width: 100, height: 100 },
         },
       },
       reels: {
@@ -178,9 +178,12 @@ function play(
                   "reels.root": root,
                   "symbols.root": root,
                   ...(tall && {
-                    "symbols.tall": { scene: "table", element: "lily" },
-                    "symbols.tallUnder": { scene: "table", element: "water" },
-                    "symbols.waveFrom": { scene: "table", element: "turtle" },
+                    "symbols.tall": { scene: "table", element: "tall-picture" },
+                    "symbols.tallUnder": {
+                      scene: "table",
+                      element: "ground-picture",
+                    },
+                    "symbols.waveFrom": { scene: "table", element: "figure" },
                   }),
                 },
                 settings: {
