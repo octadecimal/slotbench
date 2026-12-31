@@ -420,7 +420,7 @@ describe("win sizes, dark sheet, and soft leaving", () => {
     }
   });
 
-  it("keeps every box steady in a replay of a quiet win of three lines over shared cells", () => {
+  it("keeps every box steady in a replay of a quiet win", () => {
     const { model, running, outlines } = open();
     const lines: [number, number][][] = [
       [

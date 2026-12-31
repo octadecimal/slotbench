@@ -312,6 +312,13 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
 
   const celebrates = () => model.read("settled.celebrates") === true;
 
+  /**
+   * How strong the boxes of earlier lines stay. A round that may celebrate nothing dims none:
+   * each box stays at full strength until all of them leave together.
+   */
+  const earlierOpacity = (): number =>
+    celebrates() || model.read("settled.aboveBet") === true ? dimOpacity : 1;
+
   const isZeroMultiple = () => {
     const parsed = parseMultiple(model.read("settled.winMultiple"));
     return parsed !== undefined && parsed.numerator <= 0n;
@@ -353,41 +360,27 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     return smallBoxFactor;
   };
 
-  /** The wins of the evaluation that is being shown: each with the cells it marks. */
-  const acceptedLines = (): readonly (readonly Position[])[] => {
+  const acceptedLinesInRound = (): number => {
     const events = model.read("round.events");
-    if (!Array.isArray(events)) return [];
+    if (!Array.isArray(events)) return 1;
     const cursor = Number(model.read("round.cursor") ?? 0);
     for (let i = Math.max(0, cursor); i < events.length; i++) {
       const entry = events[i] as
         | {
             payload?: {
               kind?: string;
-              candidates?: { disposition?: string; positions?: Position[] }[];
+              candidates?: { disposition?: string }[];
             };
           }
         | undefined;
       if (entry?.payload?.kind === "win-rules-evaluated") {
-        return (entry.payload.candidates ?? [])
-          .filter((c) => c.disposition === "accepted")
-          .map((c) => c.positions ?? []);
+        const count = (entry.payload.candidates ?? []).filter(
+          (c) => c.disposition === "accepted",
+        ).length;
+        return Math.max(1, count);
       }
     }
-    return [];
-  };
-
-  /**
-   * How strong the boxes of earlier lines stay. With three lines or more over shared cells, a
-   * box that was dimmed would light up again, so a win that may celebrate nothing dims none.
-   */
-  const earlierOpacity = (): number => {
-    if (celebrates() || model.read("settled.aboveBet") === true) {
-      return dimOpacity;
-    }
-    const lines = acceptedLines();
-    const cellsNamed = lines.flat().map(([reel, row]) => cellKey(reel, row));
-    const share = new Set(cellsNamed).size < cellsNamed.length;
-    return lines.length >= 3 && share ? 1 : dimOpacity;
+    return 1;
   };
 
   const currentSheetOpacity = (
@@ -1073,7 +1066,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
                 !previousKept.some(([r, c]) => r === reel && c === row),
             );
           addKept(list, now);
-          const lineCount = Math.max(1, acceptedLines().length);
+          const lineCount = acceptedLinesInRound();
           const duration = Math.min(time, maxTime / lineCount);
           sheetOpening =
             effectiveStyle() === "boxes" && hasNewCell && duration > 0

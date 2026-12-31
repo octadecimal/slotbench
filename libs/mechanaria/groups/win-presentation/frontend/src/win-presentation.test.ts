@@ -1023,9 +1023,9 @@ describe("the boxes of a win that may celebrate nothing", () => {
     );
   const cells = ["0,0", "0,1", "1,0", "1,1", "2,0"];
 
-  /** Every box at every step of the clock, until the round is over and no box is left. */
   /** A game whose marks take as long as they do by default, so that a dimmed box gets all the way down. */
   const slow = () => open(false, 600);
+  /** Every box at every step of the clock, until the round is over and no box is left. */
   const watch = async (recorded: RecordedRound) => {
     const game = slow();
     game.present(recorded);
@@ -1047,6 +1047,16 @@ describe("the boxes of a win that may celebrate nothing", () => {
     steps
       .map((boxes) => boxes[cell] ?? 0)
       .filter((opacity, index, all) => opacity !== all[index - 1]);
+
+  /** The steps where a box was dimmed: it fell while another stayed, not all leaving as one. */
+  const dimmed = (steps: readonly Readonly<Record<string, number>>[]) =>
+    steps.filter((boxes, at) => {
+      const before = steps[at - 1] ?? {};
+      const fell = Object.entries(boxes).some(
+        ([cell, opacity]) => opacity < (before[cell] ?? 0),
+      );
+      return fell && new Set(Object.values(boxes)).size > 1;
+    });
 
   it("come once, stay at full strength and leave once, all together", async () => {
     const steps = await watch(shared(1));
@@ -1088,7 +1098,7 @@ describe("the boxes of a win that may celebrate nothing", () => {
   it.each([
     ["one line", 1],
     ["two lines that share no cell", 2],
-  ])("show %s as before", async (_, count) => {
+  ])("keep every box of %s at full strength", async (_, count) => {
     const each = 1_000_000 / count;
     const steps = await watch(
       lines(
@@ -1103,21 +1113,9 @@ describe("the boxes of a win that may celebrate nothing", () => {
         })),
       ),
     );
-    const first = changes(steps, "0,0");
-    expect(first).toContain(1);
-    // With a second line the first one is dimmed while the second is shown, once.
-    expect(first.filter((opacity) => opacity === 0.55)).toHaveLength(count - 1);
+    expect(changes(steps, "0,0")).toContain(1);
+    expect(dimmed(steps)).toEqual([]);
   });
-
-  /** The steps where a box was dimmed: it fell while another stayed, not all leaving as one. */
-  const dimmed = (steps: readonly Readonly<Record<string, number>>[]) =>
-    steps.filter((boxes, at) => {
-      const before = steps[at - 1] ?? {};
-      const fell = Object.entries(boxes).some(
-        ([cell, opacity]) => opacity < (before[cell] ?? 0),
-      );
-      return fell && new Set(Object.values(boxes)).size > 1;
-    });
 
   it("stay steady after a rotation at any moment", async () => {
     const whole = (await watch(shared(1))).map(Object.values);
