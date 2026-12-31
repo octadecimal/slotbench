@@ -852,6 +852,51 @@ describe("Studio round-contract paid-round counter parity", () => {
       { count: 1, amount: "5000000" },
     ]);
 
+    // 4b. Adopting features only from another generated revision differing only by marker on
+    //     the SAME wild: current supplies final payouts with matching wild -> retains ownership
+    //     and disable cleans up generated wild & 2x scatter!
+    const otherMarkerGenerated = applyRoundCounterConfig(
+      enabledDefault,
+      "lemon",
+      "seven",
+    );
+    const adoptedCompatibleFeaturesOnly = adoptRevisionParts(
+      enabledDefault,
+      otherMarkerGenerated,
+      ["features"],
+    );
+    expect(
+      adoptedCompatibleFeaturesOnly.gridEffects?.roundCounter?.markerSymbolId,
+    ).toBe("lemon");
+    expect(adoptedCompatibleFeaturesOnly.autoRoundCounter).toEqual(
+      enabledDefault.autoRoundCounter,
+    );
+    const disabledAfterCompatibleFeaturesOnly = disableRoundCounter(
+      adoptedCompatibleFeaturesOnly,
+    );
+    expect(disabledAfterCompatibleFeaturesOnly.gridEffects).toBeUndefined();
+    expect(disabledAfterCompatibleFeaturesOnly.winRules).toBeUndefined();
+
+    // 4c. Adopting payouts only from a compatible generated revision on the SAME wild:
+    //     source supplies final payouts with matching wild -> transfers source ownership
+    //     and disable cleans up generated wild & 2x scatter!
+    const adoptedCompatiblePayoutsOnly = adoptRevisionParts(
+      otherMarkerGenerated,
+      enabledDefault,
+      ["payouts"],
+    );
+    expect(
+      adoptedCompatiblePayoutsOnly.gridEffects?.roundCounter?.markerSymbolId,
+    ).toBe("lemon");
+    expect(adoptedCompatiblePayoutsOnly.autoRoundCounter).toEqual(
+      enabledDefault.autoRoundCounter,
+    );
+    const disabledAfterCompatiblePayoutsOnly = disableRoundCounter(
+      adoptedCompatiblePayoutsOnly,
+    );
+    expect(disabledAfterCompatiblePayoutsOnly.gridEffects).toBeUndefined();
+    expect(disabledAfterCompatiblePayoutsOnly.winRules).toBeUndefined();
+
     // 5. Resize from 5x3 to 5x4 preserves counter ownership -> disable cleans up generated wild & crossing prize!
     const resized = resizeDraftDimensions(enabledDefault, {
       reels: 5,
