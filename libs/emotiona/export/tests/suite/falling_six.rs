@@ -350,8 +350,28 @@ fn write(folder: &Path, archive: &[u8], package: &RunPackage) {
         .0;
     let two_wins = &rounds
         .iter()
-        .find(|(_, r)| winning_steps_count(r) == 2 && !has_rule(r, "feature"))
-        .expect("a two-wins round")
+        .find(|(_, r)| {
+            let total: u64 = r["total"].as_str().expect("total").parse().expect("u64");
+            let first_step_total: u64 = r["events"]
+                .as_array()
+                .expect("events")
+                .iter()
+                .find(|e| e["payload"]["kind"] == "win-rules-evaluated")
+                .and_then(|e| e["payload"]["candidates"].as_array())
+                .map(|cands| {
+                    cands
+                        .iter()
+                        .filter(|c| c["disposition"] == "accepted")
+                        .map(|c| c["amount"].as_str().expect("amount").parse::<u64>().expect("u64"))
+                        .sum()
+                })
+                .unwrap_or(0);
+            winning_steps_count(r) == 2
+                && !has_rule(r, "feature")
+                && first_step_total <= WAGER
+                && total > WAGER
+        })
+        .expect("a two-wins round whose second win brings it above the bet")
         .0;
     let just_the_bet = &rounds
         .iter()

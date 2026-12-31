@@ -47,4 +47,27 @@ describe("the committed falling-six math package", () => {
     const sample = readJson(`rounds/${name}.json`);
     expect(rounds).toContainEqual(sample);
   });
+
+  it("keeps two-wins distinct from just-the-bet with its second win passing the bet", () => {
+    const twoWins = readJson("rounds/two-wins.json") as {
+      wager: string;
+      total: string;
+      events: {
+        payload: {
+          kind: string;
+          candidates?: { disposition: string; amount: string }[];
+        };
+      }[];
+    };
+    const justTheBet = readJson("rounds/just-the-bet.json");
+    expect(twoWins).not.toEqual(justTheBet);
+    expect(BigInt(twoWins.total)).toBeGreaterThan(BigInt(twoWins.wager));
+    const firstEval = twoWins.events.find(
+      (e) => e.payload.kind === "win-rules-evaluated",
+    );
+    const firstSum = (firstEval?.payload.candidates ?? [])
+      .filter((c) => c.disposition === "accepted")
+      .reduce((acc, c) => acc + BigInt(c.amount), 0n);
+    expect(firstSum).toBeLessThanOrEqual(BigInt(twoWins.wager));
+  });
 });
