@@ -4025,4 +4025,62 @@ describe("LiveMathCabinet variable dimensions and staggered layouts", () => {
       naturalSpy.mockRestore();
     }
   });
+
+  it("leaves balance unchanged and shows decoded failure identity with no incomplete playback on round failure", async () => {
+    mockReducedMotion(true);
+    const studioDraft = createStudioDraft(
+      makeDraft(),
+      decodeLinesDraft,
+      linesMode.id,
+    );
+    const mathHash = MOCK_HASH;
+    const sessionRef = "e".repeat(64);
+    const seedRef = "f".repeat(64);
+    const spy = vi
+      .spyOn(playtestClient, "fetchNaturalPlaytest")
+      .mockRejectedValueOnce(
+        new playtestClient.PlaytestRequestError(
+          422,
+          "The cascade still has winning cells at its repeat limit.",
+          "grid_repeat_limit",
+          "round",
+          {
+            reason: "grid_repeat_limit",
+            mathHash,
+            sessionRef,
+            seedRef,
+            spinIndex: 1,
+          },
+        ),
+      );
+
+    try {
+      render(
+        <PlaytestView
+          draft={studioDraft}
+          source={orchardSource}
+          returnStage="game"
+          launchOptions={{ fromStage: "game", source: "natural-draft" }}
+          onClose={vi.fn()}
+          openStage={vi.fn()}
+        />,
+      );
+
+      // Spin fails -> balance stays at 100× and failure identity renders visibly with no incomplete playback.
+      fireEvent.click(screen.getByRole("button", { name: /^Spin ·/u }));
+      const alert = await screen.findByRole("alert");
+      expect(alert).toHaveTextContent(/grid_repeat_limit/u);
+      expect(alert).toHaveTextContent(/spin #2/u);
+      expect(alert).toHaveTextContent(mathHash.slice(0, 12));
+      expect(alert).toHaveTextContent(seedRef.slice(0, 8));
+      expect(
+        screen
+          .getAllByText(/100(?:\.00)?×/u)
+          .some((el) => el.tagName === "STRONG"),
+      ).toBe(true);
+      expect(screen.queryByText("Spin #1")).toBeNull();
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });

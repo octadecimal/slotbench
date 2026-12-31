@@ -9,6 +9,7 @@ import {
   computeMathHash,
   computePlanHash,
   computeRunHash,
+  projectRoundTimeline,
   decodeUtf8Strict,
   encodeCanonicalJsonLine,
   encodeUtf8,
@@ -2364,5 +2365,113 @@ describe("maximumReturn event-ledger settlement guards", () => {
     expect(rRawAward.error.message).toMatch(
       /sum of requested awards disagrees with maximumReturn\.rawAward/,
     );
+  });
+
+  it("verifies a real Rust-generated payOnce + untilNoWin package, replays its cascade, and blocks Verified when unclassified attempts are present", () => {
+    const payOnceTar = loadRunFixture("run-v8-pay-once-until-no-win.tar");
+
+    // 1. Clean Rust-generated Verified package passes TS verification with exact hashes and cascade replay.
+    const clean = verifyArchive(payOnceTar);
+    expect(
+      clean.ok,
+      clean.ok ? "" : `${clean.error.stage}: ${clean.error.message}`,
+    ).toBe(true);
+    if (!clean.ok || clean.archive.kind !== "run-package") {
+      throw new Error("Expected verified run-package");
+    }
+    expect(clean.archive.packageKind).toBe("verified");
+    expect(clean.archive.math.hasUntilNoWin).toBe(true);
+    expect(clean.archive.mathHash).toBe(
+      "2e36b1cf7e0016dfe66fd1fdc996934f236c0d3359e4fcc720f8d9f708d91400",
+    );
+    expect(clean.archive.planHash).toBe(
+      "a2083ea08c5dd8f2039f598e3b1eee4c1279386cc811068131cc84c71c566e41",
+    );
+    expect(clean.archive.runHash).toBe(
+      "1741709ff57c80cb8668173be7f297ddfdba6a2088f0c586ba3c318540aad160",
+    );
+
+    // Replay the 18-unit winning round and confirm 9 cascade removedPositions (surviving [4,0]).
+    const winningRound = clean.archive.rounds.find(
+      (r) => r["total"] === "18000000",
+    );
+    expect(winningRound).toBeDefined();
+    const frames = projectRoundTimeline(clean.archive, winningRound!);
+    const cascadeFrame = frames.find(
+      (f) => f.transformation?.operation === "cascade",
+    );
+    expect(cascadeFrame?.transformation).toBeDefined();
+    expect(cascadeFrame?.transformation?.removedPositions).toEqual([
+      [0, 0],
+      [0, 1],
+      [0, 2],
+      [1, 0],
+      [1, 1],
+      [2, 0],
+      [2, 1],
+      [2, 2],
+      [3, 0],
+    ]);
+    expect(cascadeFrame?.grid?.[4]?.[0]).toBe(
+      cascadeFrame?.transformation?.before[4]?.[0],
+    );
+
+    // 2. Same real payOnce + untilNoWin package with a known failure, met by the
+    // scan or only by the feasibility probe, blocks Verified and allows Development.
+    const failureCounts = [
+      "unclassifiedAttempts",
+      "unscannedProbeFailures",
+    ] as const;
+    for (const count of failureCounts) {
+      const buildWithUnclassified = (kind: "verified" | "development") =>
+        repackWithRecomputedDigests(payOnceTar, (manifest, parts) => {
+          manifest["kind"] = kind;
+          const targets = JSON.parse(decodeUtf8Strict(parts[2]!.body)) as {
+            allocation: FrozenAllocation;
+            settings: GenerationSettings;
+            checkpoint: Checkpoint & {
+              unclassifiedAttempts?: number;
+              unscannedProbeFailures?: number;
+            };
+          };
+          targets.checkpoint[count] = 1;
+          parts[2]!.body = encodeCanonicalJsonLine(
+            JSON.parse(JSON.stringify(targets)) as JsonObject,
+          );
+
+          const replayPart = parts.find(
+            (p) => p.path === "replay-evidence.json",
+          );
+          if (replayPart !== undefined) {
+            const replayObj = JSON.parse(
+              decodeUtf8Strict(replayPart.body),
+            ) as Record<string, unknown>;
+            replayObj["checkpointSha256"] = computeCheckpointSha256({
+              ...targets.checkpoint,
+              unclassifiedAttempts:
+                targets.checkpoint.unclassifiedAttempts ?? 0,
+            });
+            replayPart.body = encodeCanonicalJsonLine(replayObj as JsonObject);
+          }
+        });
+
+      const verifiedResult = verifyArchive(buildWithUnclassified("verified"));
+      expect(verifiedResult.ok).toBe(false);
+      if (!verifiedResult.ok) {
+        expect(verifiedResult.error.message).toMatch(/unclassified/);
+      }
+
+      const devResult = verifyArchive(buildWithUnclassified("development"));
+      expect(
+        devResult.ok,
+        devResult.ok
+          ? ""
+          : `${devResult.error.stage}: ${devResult.error.message}`,
+      ).toBe(true);
+      if (devResult.ok && devResult.archive.kind === "run-package") {
+        expect(devResult.archive.math.hasUntilNoWin).toBe(true);
+        expect(devResult.archive.packageKind).toBe("development");
+      }
+    }
   });
 });

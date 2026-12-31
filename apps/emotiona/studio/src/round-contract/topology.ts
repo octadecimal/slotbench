@@ -164,6 +164,7 @@ type TopologyRule = {
   awards: readonly { count: number }[];
   symbols: readonly string[];
   patterns?: readonly (readonly Cell[])[];
+  payOnce?: boolean;
 };
 
 export function topologyWork(
@@ -187,6 +188,9 @@ export function topologyWork(
         0,
       ) * rule.symbols.length
     );
+  if (rule.kind === "ways" && rule.payOnce) {
+    return rule.symbols.length;
+  }
   if (collapsedWays) {
     const dirs = rule.direction === "both" ? 2 : 1;
     return dirs * rule.symbols.length;

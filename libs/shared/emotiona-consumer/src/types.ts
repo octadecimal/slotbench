@@ -143,6 +143,8 @@ export interface Checkpoint {
   readonly ranges: readonly SeedRange[];
   readonly retainedOrdinals: readonly number[];
   readonly unclassifiedAttempts: number;
+  /** Failed feasibility probes that the scan did not reach. */
+  readonly unscannedProbeFailures?: number;
   readonly maximumReturn: MaximumReturnStats | undefined;
 }
 
@@ -217,6 +219,7 @@ export interface ParsedMathSummary {
   readonly maximumReturnPolicy: MaximumReturnPolicy | undefined;
   readonly wagerMode: WagerMode | undefined;
   readonly wager: bigint;
+  readonly hasUntilNoWin?: boolean;
   readonly roundCounter?: RoundCounterConfig | undefined;
   readonly requiredEventCapabilities: readonly EventCapability[];
   readonly mathHash: string;

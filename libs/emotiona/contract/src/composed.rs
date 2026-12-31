@@ -371,6 +371,20 @@ impl Resolved {
                 .any(|mode| mode.grid_effects.is_some())
     }
 
+    pub fn has_until_no_win(&self) -> bool {
+        (!self.is_buy_bonus()
+            && self
+                .base
+                .grid_effects
+                .as_ref()
+                .is_some_and(grid_effects::Config::is_until_no_win))
+            || self.feature_modes.iter().any(|mode| {
+                mode.grid_effects
+                    .as_ref()
+                    .is_some_and(grid_effects::Config::is_until_no_win)
+            })
+    }
+
     pub fn has_locked_coins(&self) -> bool {
         self.features
             .iter()

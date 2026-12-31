@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import {
   act,
   fireEvent,
@@ -233,7 +235,9 @@ function makeTarFile(bytes: Uint8Array, name: string): File {
   return file;
 }
 
-function motionArchive(): VerifiedRunArchive {
+// `refilled` is the symbol drawn into the removed cell at reel 1, row 2. "A"
+// repeats the removed symbol, so the cascade records no change there.
+function motionArchive(refilled = "COIN"): VerifiedRunArchive {
   // Keep the fixture's pool and payout ledger. Add synthetic zero-delta events to
   // its first (zero-return) round so each grid transition can be asserted by hand.
   const parts = unpackTar(BUNDLED_SAMPLES[1]!.getBytes());
@@ -252,19 +256,19 @@ function motionArchive(): VerifiedRunArchive {
     ["A", "A"],
   ];
   const dropped = [
-    ["A", "COIN"],
+    ["A", refilled],
     ["COIN", "A"],
     ["COIN", "A"],
     ["A", "A"],
   ];
   const recolored = [
-    ["A", "COIN"],
+    ["A", refilled],
     ["COIN", "A"],
     ["A", "A"],
     ["A", "A"],
   ];
   const expanded = [
-    ["A", "COIN"],
+    ["A", refilled],
     ["COIN", "A"],
     ["A", "A"],
     ["COIN", "COIN"],
@@ -334,11 +338,16 @@ function motionArchive(): VerifiedRunArchive {
         },
       ],
     },
-    transform("cascade", base, dropped, [
-      [0, 1],
-      [1, 0],
-      [1, 1],
-    ]),
+    transform(
+      "cascade",
+      base,
+      dropped,
+      [
+        [0, 1],
+        [1, 0],
+        [1, 1],
+      ].filter(([reel, row]) => base[reel!]![row!] !== dropped[reel!]![row!]),
+    ),
     transform("mystery", dropped, recolored, [[2, 0]]),
     transform("expand", recolored, expanded, [
       [3, 0],
@@ -609,6 +618,42 @@ describe("Offline Archive Verifier (/verify)", () => {
         .querySelector(".gm-anim-drop"),
     ).toBeNull();
   });
+
+  it.each([
+    ["a different", "COIN", ["0,1", "1,0", "1,1"]],
+    ["an identical", "A", ["1,0", "1,1"]],
+  ])(
+    "marks removed cells before and recorded changes after %s refill",
+    (_, refilled, changed) => {
+      const archive = motionArchive(refilled);
+      const cascade = projectRoundTimeline(archive, 0).findIndex(
+        (frame) => frame.transformation?.operation === "cascade",
+      );
+      render(
+        <RoundReplay
+          archive={archive}
+          selectedPoolIndex={0}
+          onSelectPoolIndex={vi.fn()}
+        />,
+      );
+      fireEvent.change(screen.getByLabelText("Event timeline scrubber"), {
+        target: { value: String(cascade) },
+      });
+      const marked = (label: string, name: string) =>
+        Array.from(
+          screen.getByLabelText(label).querySelectorAll<HTMLElement>(name),
+          (cell) => cell.dataset.pos,
+        ).sort();
+      expect(marked("Grid before transformation", ".is-win")).toEqual([
+        "0,1",
+        "1,1",
+      ]);
+      // Reel 2, row 1 only moved under gravity: changed, but never removed.
+      expect(marked("Grid after transformation", ".is-changed")).toEqual(
+        changed,
+      );
+    },
+  );
 
   it.each([0.5, 1, 2, 4])(
     "animates only forward replay playback at %d×",
@@ -1731,5 +1776,65 @@ describe("Offline Archive Verifier (/verify)", () => {
     // Returning to Checks must NOT reopen the sheet
     await user.click(screen.getByRole("tab", { name: "Checks" }));
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("verifies and replays a real Rust-generated payOnce + untilNoWin verified archive in /verify", async () => {
+    const tarBytes = new Uint8Array(
+      readFileSync(
+        resolve(
+          import.meta.dirname,
+          "../../../../../libs/emotiona/export/tests/fixtures/run-v8-pay-once-until-no-win.tar",
+        ),
+      ),
+    );
+    const verified = verifyArchive(tarBytes);
+    expect(verified.ok).toBe(true);
+    if (!verified.ok || verified.archive.kind !== "run-package") {
+      throw new Error("Expected verified payOnce + untilNoWin run-package");
+    }
+    expect(verified.archive.math.hasUntilNoWin).toBe(true);
+    expect(verified.archive.mathHash).toBe(
+      "2e36b1cf7e0016dfe66fd1fdc996934f236c0d3359e4fcc720f8d9f708d91400",
+    );
+
+    const user = userEvent.setup();
+    render(<VerifierApp />);
+
+    const input = document.querySelector('input[type="file"]');
+    expect(input).not.toBeNull();
+    const file = new File([tarBytes], "run-v8-pay-once-until-no-win.tar", {
+      type: "application/x-tar",
+    });
+    Object.defineProperty(file, "arrayBuffer", {
+      value: () =>
+        Promise.resolve(
+          tarBytes.buffer.slice(
+            tarBytes.byteOffset,
+            tarBytes.byteOffset + tarBytes.byteLength,
+          ),
+        ),
+    });
+    fireEvent.change(input!, { target: { files: [file] } });
+
+    await waitFor(() => {
+      expect(screen.getByText(/2e36b1cf/i)).toBeVisible();
+    });
+    expect(screen.getByText(/a2083ea0/i)).toBeVisible();
+    expect(screen.getByText(/1741709f/i)).toBeVisible();
+
+    await user.click(screen.getByRole("tab", { name: "Round replay" }));
+    const winningIndex = verified.archive.rounds.findIndex(
+      (r) => r["total"] === "18000000",
+    );
+    expect(winningIndex).toBeGreaterThanOrEqual(0);
+    const roundSelect = screen.getByRole("combobox", { name: /round/i });
+    await user.selectOptions(roundSelect, String(winningIndex));
+
+    const frames = projectRoundTimeline(verified.archive, winningIndex);
+    const cascadeStep = frames.find(
+      (f) => f.transformation?.operation === "cascade",
+    );
+    expect(cascadeStep?.transformation?.removedPositions).toHaveLength(9);
+    expect(screen.getAllByText(/18\.00×/).length).toBeGreaterThan(0);
   });
 });

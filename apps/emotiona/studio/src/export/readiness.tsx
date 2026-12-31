@@ -179,7 +179,9 @@ export function ReadinessChecks({
     checksState === "verified"
       ? "Mandatory checks passed."
       : developmentOnly
-        ? "Development only. Distinct seeds fall short."
+        ? shortfalls.length > 0
+          ? "Development only. Distinct seeds fall short."
+          : `Development only. ${blocked.verified ?? "Distinct seeds fall short."}`
         : (blocked.development ?? "Verification checks failed.")
   }${verdict.matches ? " Matches your draft." : ""}`;
   const rtp = percentage(review.assignedRtp);

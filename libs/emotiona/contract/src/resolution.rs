@@ -212,6 +212,12 @@ impl ResolvedSnapshot {
         self.composed.as_ref()
     }
 
+    pub fn has_until_no_win(&self) -> bool {
+        self.composed
+            .as_ref()
+            .is_some_and(composed_model::Resolved::has_until_no_win)
+    }
+
     pub fn round_counter(&self) -> Option<&grid_effects::RoundCounterConfig> {
         self.composed
             .as_ref()

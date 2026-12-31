@@ -1855,4 +1855,133 @@ describe("Round replay opens on the first recorded grid", () => {
     expect(board().style.getPropertyValue("--export-grid-cols")).toBe("6");
     expect(board().style.getPropertyValue("--export-grid-rows")).toBe("4");
   });
+
+  it("keeps cascade post-fall refilled cells unmarked without Win while listing pre-fall removed positions", async () => {
+    const gridOf = (symbol: string) =>
+      Array.from({ length: 5 }, () => [symbol, symbol, symbol]);
+    const cascadeReplay = (refillSymbol: string) =>
+      replayOf(
+        started,
+        {
+          kind: "grid-revealed",
+          stops: [0, 0, 0, 0, 0],
+          columns: gridOf("cherry"),
+        },
+        {
+          kind: "win-rules-evaluated",
+          candidates: [
+            {
+              id: "pay-cherry",
+              ruleId: "pay-cherry",
+              lineId: null,
+              symbolId: "cherry",
+              positions: [
+                [0, 0],
+                [1, 0],
+                [2, 0],
+              ],
+              base: 7_000_000n,
+              bonuses: [],
+              multiplier: 1n,
+              amount: 7_000_000n,
+              disposition: "accepted",
+            },
+          ],
+        },
+        {
+          kind: "grid-transformed",
+          action: "cascade",
+          operation: "cascade",
+          before: gridOf("cherry"),
+          after: gridOf(refillSymbol),
+          positions:
+            refillSymbol === "cherry"
+              ? []
+              : [
+                  [0, 0],
+                  [1, 0],
+                  [2, 0],
+                ],
+          held: [],
+          collected: 0n,
+          drawSequences: [],
+        },
+        completed,
+      );
+
+    for (const refillSymbol of ["lemon", "cherry"]) {
+      mocks.readReplay.mockResolvedValueOnce(cascadeReplay(refillSymbol));
+      const { unmount } = renderExportShell();
+      const user = userEvent.setup();
+      await screen.findByRole("heading", { name: "Verified" });
+      await user.click(screen.getByRole("button", { name: "Round replay" }));
+      await screen.findByRole("slider", { name: "Event position" });
+      // Step from grid-revealed (2) -> win-rules-evaluated (3) -> grid-transformed (4)
+      await user.click(screen.getByRole("button", { name: "Next →" }));
+      await user.click(screen.getByRole("button", { name: "Next →" }));
+      expectEvent(4, 5);
+      // Pre-fall removed positions are shown separately (including for identical refills).
+      expect(
+        screen.getByText("Removed before refill: R1·1, R2·1, R3·1"),
+      ).toBeVisible();
+      // Post-fall refilled cells must NOT carry "Win" in their accessible names.
+      const tiles = revealedTiles()!;
+      expect(within(tiles).queryAllByText(/Win/i)).toHaveLength(0);
+      expect(tiles.querySelectorAll(".studio-export-tile.win")).toHaveLength(0);
+      unmount();
+    }
+  });
+
+  it("preserves seed shortfall subtitle for shortfalls and shows distinct verified block reasons otherwise", async () => {
+    mocks.reviewRun.mockResolvedValueOnce(
+      makeReadiness({
+        blocked: {
+          verified: "Distinct seeds fall short of the payout minima.",
+          development: null,
+        },
+        shortfalls: [
+          {
+            scope: "exact",
+            lower: "5000000",
+            upper: "5000000",
+            required: {
+              distinctSeeds: 4,
+              grids: 0,
+              patterns: 0,
+              experiences: 0,
+            },
+            actual: {
+              distinctSeeds: 1,
+              grids: 0,
+              patterns: 0,
+              experiences: 0,
+            },
+          },
+        ],
+      }),
+    );
+    const first = renderExportShell();
+    expect(
+      await screen.findByText(/Development only\. Distinct seeds fall short\./),
+    ).toBeVisible();
+    first.unmount();
+
+    mocks.reviewRun.mockResolvedValueOnce(
+      makeReadiness({
+        blocked: {
+          verified:
+            "Until-no-win runs require zero unclassified attempts for Verified export.",
+          development: null,
+        },
+        shortfalls: [],
+      }),
+    );
+    const second = renderExportShell();
+    expect(
+      await screen.findByText(
+        /Development only\. Until-no-win runs require zero unclassified attempts for Verified export\./,
+      ),
+    ).toBeVisible();
+    second.unmount();
+  });
 });

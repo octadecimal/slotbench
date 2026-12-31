@@ -1101,3 +1101,500 @@ fn v8_pins_shared_rust_ts_parity_vectors() {
         "40dc2e7c90f8c6a0f162eab957e528afec00ff33779454304b7a84e4b0d118b0"
     );
 }
+
+#[test]
+fn pay_once_wire_validation_and_hand_checked_18_unit_example() {
+    let make_pay_once_draft = |reels: usize,
+                               rows: usize,
+                               layout: Option<Value>,
+                               rules: Value,
+                               grid_effects: Option<Value>| {
+        let mut base = json!({
+            "id": "base",
+            "symbols": ["A", "B", "X"],
+            "independentWeights": [["A", 1], ["B", 1], ["X", 1]],
+            "lines": [],
+            "awards": [],
+            "winRules": {
+                "between": "sum",
+                "stack": "highest",
+                "wilds": [],
+                "multipliers": [],
+                "rules": rules
+            }
+        });
+        if let Some(ge) = grid_effects {
+            base["gridEffects"] = ge;
+        }
+        let mut doc = json!({
+            "version": 1,
+            "evaluatorVersion": COMPOSED_VERSION,
+            "streamVersion": 1,
+            "id": "pay-once-hand-check",
+            "modeId": "base",
+            "dimensions": { "reels": reels, "rows": rows },
+            "modes": [base]
+        });
+        if let Some(l) = layout {
+            doc["layout"] = l;
+        }
+        doc
+    };
+
+    let valid_rules = json!([
+        {
+            "id": "pay-a",
+            "kind": "ways",
+            "direction": "left-to-right",
+            "minimum": 3,
+            "priority": 20,
+            "exclusive": false,
+            "overlap": true,
+            "within": "sum",
+            "symbols": ["A"],
+            "awards": [
+                { "count": 3, "amount": "7000000" },
+                { "count": 4, "amount": "5000000" },
+                { "count": 5, "amount": "20000000" }
+            ],
+            "payOnce": true
+        },
+        {
+            "id": "pay-b",
+            "kind": "ways",
+            "direction": "left-to-right",
+            "minimum": 3,
+            "priority": 10,
+            "exclusive": false,
+            "overlap": true,
+            "within": "sum",
+            "symbols": ["B"],
+            "awards": [
+                { "count": 3, "amount": "4000000" },
+                { "count": 4, "amount": "11000000" },
+                { "count": 5, "amount": "25000000" }
+            ],
+            "payOnce": true
+        }
+    ]);
+
+    let valid_ge = json!({
+        "repeat": "cascade",
+        "limit": 32,
+        "untilNoWin": true,
+        "refill": [["A", 1], ["B", 1], ["X", 2]],
+        "actions": []
+    });
+
+    // Masked 5x3 grid: heights [3, 2, 3, 1, 1] -> AAB | AB | AAB | B | A
+    let masked_layout = json!({
+        "heights": [3, 2, 3, 1, 1],
+        "inactive": []
+    });
+
+    let draft = make_pay_once_draft(
+        5,
+        3,
+        Some(masked_layout),
+        valid_rules.clone(),
+        Some(valid_ge),
+    );
+    let resolved = resolve_lines(&draft.to_string()).expect("valid payOnce + untilNoWin draft");
+    let reopened =
+        read_canonical_lines(resolved.canonical_math()).expect("reopen canonical payOnce math");
+    assert_eq!(reopened.math_hash(), resolved.math_hash());
+
+    // Exact Rust <-> TypeScript masked 5x3 mathHash parity pinned to the shared golden draft.
+    let golden_masked = json!({
+        "version": 1,
+        "evaluatorVersion": COMPOSED_VERSION,
+        "streamVersion": 1,
+        "id": "sdk-v8-pay-once-until-no-win",
+        "modeId": "base",
+        "dimensions": { "reels": 5, "rows": 3 },
+        "layout": {
+            "heights": [3, 2, 3, 1, 1],
+            "inactive": []
+        },
+        "modes": [{
+            "id": "base",
+            "symbols": ["A", "B", "X"],
+            "strips": [
+                ["A", "A", "B"],
+                ["A", "B", "X", "X"],
+                ["A", "A", "B"],
+                ["B", "X", "X"],
+                ["A", "X", "X"]
+            ],
+            "lines": [],
+            "awards": [],
+            "winRules": {
+                "between": "sum",
+                "stack": "highest",
+                "wilds": [],
+                "multipliers": [],
+                "rules": valid_rules
+            },
+            "gridEffects": {
+                "repeat": "cascade",
+                "limit": 32,
+                "untilNoWin": true,
+                "refill": [["X", 1]],
+                "actions": []
+            }
+        }]
+    });
+    let golden_resolved =
+        resolve_lines(&golden_masked.to_string()).expect("golden masked payOnce draft");
+    assert_eq!(
+        golden_resolved.math_hash(),
+        "2e36b1cf7e0016dfe66fd1fdc996934f236c0d3359e4fcc720f8d9f708d91400"
+    );
+
+    let comp = resolved.composed().unwrap();
+    let grid: Vec<Vec<Option<&str>>> = vec![
+        vec![Some("A"), Some("A"), Some("B")],
+        vec![Some("A"), Some("B"), None],
+        vec![Some("A"), Some("A"), Some("B")],
+        vec![Some("B"), None, None],
+        vec![Some("A"), None, None],
+    ];
+    let candidates = comp.base.win_rules.evaluate_composed(
+        &comp.base.lines,
+        &comp.base.awards,
+        comp.dimensions,
+        comp.layout.as_ref(),
+        &grid,
+    );
+    let accepted: Vec<&Candidate> = candidates.iter().filter(|c| c.accepted()).collect();
+    assert_eq!(accepted.len(), 2, "both A and B win simultaneously");
+    assert_eq!(total(&candidates), 18_000_000, "7 + 11 = 18 units");
+    for cand in &accepted {
+        assert_eq!(cand.ways, None, "payOnce must omit path count");
+    }
+    let cand_a = accepted.iter().find(|c| c.symbol_id == "A").unwrap();
+    assert_eq!(cand_a.amount, Amount(7_000_000));
+    assert_eq!(
+        cand_a.positions,
+        vec![[0, 0], [0, 1], [1, 0], [2, 0], [2, 1]],
+        "five A cells removed; last A on reel 4 survives"
+    );
+    let cand_b = accepted.iter().find(|c| c.symbol_id == "B").unwrap();
+    assert_eq!(cand_b.amount, Amount(11_000_000));
+    assert_eq!(
+        cand_b.positions,
+        vec![[0, 2], [1, 1], [2, 2], [3, 0]],
+        "four B cells removed"
+    );
+    let removed_union: BTreeSet<[usize; 2]> = accepted
+        .iter()
+        .flat_map(|c| c.positions.iter().copied())
+        .collect();
+    assert_eq!(removed_union.len(), 9, "5 A + 4 B = 9 removed cells");
+    assert!(
+        !removed_union.contains(&[4, 0]),
+        "last A on reel 4 survives"
+    );
+
+    // Longer run takes ONLY its own rate even when lower (A: 3->7, 4->5)
+    let four_a_grid: Vec<Vec<Option<&str>>> = vec![
+        vec![Some("A"), Some("X"), Some("X")],
+        vec![Some("A"), Some("X"), None],
+        vec![Some("A"), Some("X"), Some("X")],
+        vec![Some("A"), None, None],
+        vec![Some("X"), None, None],
+    ];
+    let four_a = comp.base.win_rules.evaluate_composed(
+        &comp.base.lines,
+        &comp.base.awards,
+        comp.dimensions,
+        comp.layout.as_ref(),
+        &four_a_grid,
+    );
+    assert_eq!(
+        total(&four_a),
+        5_000_000,
+        "4-reel A pays exact span-4 rate 5, not 7"
+    );
+
+    // Missing first reel -> 0
+    let missing_first: Vec<Vec<Option<&str>>> = vec![
+        vec![Some("X"), Some("X"), Some("X")],
+        vec![Some("A"), Some("A"), None],
+        vec![Some("A"), Some("A"), Some("A")],
+        vec![Some("A"), None, None],
+        vec![Some("A"), None, None],
+    ];
+    assert_eq!(
+        total(&comp.base.win_rules.evaluate_composed(
+            &comp.base.lines,
+            &comp.base.awards,
+            comp.dimensions,
+            comp.layout.as_ref(),
+            &missing_first,
+        )),
+        0
+    );
+
+    // Two reels -> 0
+    let two_reels: Vec<Vec<Option<&str>>> = vec![
+        vec![Some("A"), Some("A"), Some("A")],
+        vec![Some("A"), Some("A"), None],
+        vec![Some("X"), Some("X"), Some("X")],
+        vec![Some("A"), None, None],
+        vec![Some("A"), None, None],
+    ];
+    assert_eq!(
+        total(&comp.base.win_rules.evaluate_composed(
+            &comp.base.lines,
+            &comp.base.awards,
+            comp.dimensions,
+            comp.layout.as_ref(),
+            &two_reels,
+        )),
+        0
+    );
+
+    // Validation rejections:
+    // 1. Reels < 3
+    let two_reel_draft = make_pay_once_draft(
+        2,
+        3,
+        None,
+        json!([{
+            "id": "pay-a",
+            "kind": "ways",
+            "direction": "left-to-right",
+            "minimum": 2,
+            "priority": 10,
+            "exclusive": false,
+            "overlap": true,
+            "within": "sum",
+            "symbols": ["A"],
+            "awards": [{ "count": 2, "amount": "1000000" }],
+            "payOnce": true
+        }]),
+        None,
+    );
+    assert!(resolve_lines(&two_reel_draft.to_string()).is_err());
+
+    // 2. Overlapping symbol groups across rules
+    let overlap_syms = make_pay_once_draft(
+        5,
+        3,
+        None,
+        json!([
+            {
+                "id": "r1",
+                "kind": "ways",
+                "direction": "left-to-right",
+                "minimum": 3,
+                "priority": 20,
+                "exclusive": false,
+                "overlap": true,
+                "within": "sum",
+                "symbols": ["A", "B"],
+                "awards": [
+                    { "count": 3, "amount": "1000000" },
+                    { "count": 4, "amount": "2000000" },
+                    { "count": 5, "amount": "3000000" }
+                ],
+                "payOnce": true
+            },
+            {
+                "id": "r2",
+                "kind": "ways",
+                "direction": "left-to-right",
+                "minimum": 3,
+                "priority": 10,
+                "exclusive": false,
+                "overlap": true,
+                "within": "sum",
+                "symbols": ["B"],
+                "awards": [
+                    { "count": 3, "amount": "4000000" },
+                    { "count": 4, "amount": "5000000" },
+                    { "count": 5, "amount": "6000000" }
+                ],
+                "payOnce": true
+            }
+        ]),
+        None,
+    );
+    assert!(resolve_lines(&overlap_syms.to_string()).is_err());
+
+    // 3. Wilds rejected
+    let mut with_wild = make_pay_once_draft(5, 3, None, valid_rules.clone(), None);
+    with_wild["modes"][0]["winRules"]["wilds"] =
+        json!([{ "symbolId": "X", "excludes": [], "ownPay": false }]);
+    assert!(resolve_lines(&with_wild.to_string()).is_err());
+
+    // 4. Multipliers rejected
+    let mut with_mult = make_pay_once_draft(5, 3, None, valid_rules.clone(), None);
+    with_mult["modes"][0]["winRules"]["multipliers"] =
+        json!([{ "symbolId": "X", "factor": 2, "scope": "match" }]);
+    assert!(resolve_lines(&with_mult.to_string()).is_err());
+
+    // 5. Missing span award (only 3 and 5, missing 4)
+    let missing_span = make_pay_once_draft(
+        5,
+        3,
+        None,
+        json!([{
+            "id": "pay-a",
+            "kind": "ways",
+            "direction": "left-to-right",
+            "minimum": 3,
+            "priority": 10,
+            "exclusive": false,
+            "overlap": true,
+            "within": "sum",
+            "symbols": ["A"],
+            "awards": [
+                { "count": 3, "amount": "1000000" },
+                { "count": 5, "amount": "3000000" }
+            ],
+            "payOnce": true
+        }]),
+        None,
+    );
+    assert!(resolve_lines(&missing_span.to_string()).is_err());
+
+    // 6. untilNoWin with limit != 32 rejected
+    let bad_limit = make_pay_once_draft(
+        5,
+        3,
+        None,
+        valid_rules.clone(),
+        Some(json!({
+            "repeat": "cascade",
+            "limit": 8,
+            "untilNoWin": true,
+            "refill": [["A", 1], ["X", 1]],
+            "actions": []
+        })),
+    );
+    assert!(resolve_lines(&bad_limit.to_string()).is_err());
+
+    // 7. untilNoWin with Hold action rejected
+    let with_hold = make_pay_once_draft(
+        5,
+        3,
+        None,
+        valid_rules,
+        Some(json!({
+            "repeat": "cascade",
+            "limit": 32,
+            "untilNoWin": true,
+            "refill": [["A", 1], ["X", 1]],
+            "actions": [{
+                "id": "h",
+                "kind": "hold",
+                "select": { "kind": "symbol", "id": "A" }
+            }]
+        })),
+    );
+    assert!(resolve_lines(&with_hold.to_string()).is_err());
+
+    // 8. untilNoWin without payOnce rejected
+    let non_pay_once_until = make_pay_once_draft(
+        5,
+        3,
+        None,
+        json!([{
+            "id": "ordinary-ways",
+            "kind": "ways",
+            "direction": "left-to-right",
+            "minimum": 3,
+            "priority": 10,
+            "exclusive": false,
+            "overlap": true,
+            "within": "sum",
+            "symbols": ["A"],
+            "awards": [{ "count": 3, "amount": "1000000" }]
+        }]),
+        Some(json!({
+            "repeat": "cascade",
+            "limit": 32,
+            "untilNoWin": true,
+            "refill": [["A", 1], ["X", 1]],
+            "actions": []
+        })),
+    );
+    assert!(resolve_lines(&non_pay_once_until.to_string()).is_err());
+
+    // 9. Child mode inheritance, override, and revert for payOnce + untilNoWin:
+    let mut with_child = draft.clone();
+    with_child["modes"].as_array_mut().unwrap().push(json!({
+        "id": "bonus",
+        "parent": "base"
+    }));
+    with_child["features"] = json!([{
+        "modeId": "bonus",
+        "priority": 10,
+        "trigger": {
+            "symbolId": "X",
+            "from": ["base"],
+            "entryThreshold": 3,
+            "timing": "initial"
+        },
+        "behavior": {
+            "kind": "additive",
+            "initialSpins": 3,
+            "retriggerThreshold": 3,
+            "retriggerSpins": 2,
+            "multiplier": {
+                "initial": 1,
+                "increment": 0,
+                "stepOn": "spin",
+                "resetPerSpin": false,
+                "multiplyCoins": false
+            }
+        }
+    }]);
+    // Inheriting both payOnce and untilNoWin from base succeeds.
+    let inherited = resolve_lines(&with_child.to_string())
+        .expect("child inheriting both payOnce and untilNoWin should resolve");
+    assert!(inherited.has_until_no_win());
+
+    // Child overriding winRules to non-payOnce while still inheriting untilNoWin must fail.
+    let mut bad_override = with_child.clone();
+    bad_override["modes"][1]["winRules"] = json!({
+        "between": "sum",
+        "stack": "highest",
+        "wilds": [],
+        "multipliers": [],
+        "rules": [{
+            "id": "ordinary-ways",
+            "kind": "ways",
+            "direction": "left-to-right",
+            "minimum": 3,
+            "priority": 10,
+            "exclusive": false,
+            "overlap": true,
+            "within": "sum",
+            "symbols": ["A"],
+            "awards": [{ "count": 3, "amount": "1000000" }]
+        }]
+    });
+    assert!(
+        resolve_lines(&bad_override.to_string()).is_err(),
+        "child overriding winRules to non-payOnce while inheriting untilNoWin must be rejected"
+    );
+
+    // Child overriding both winRules (non-payOnce) and gridEffects (ordinary cascade limit 4) succeeds.
+    let mut valid_override = bad_override;
+    valid_override["modes"][1]["gridEffects"] = json!({
+        "repeat": "cascade",
+        "limit": 4,
+        "refill": [["A", 1], ["X", 1]],
+        "actions": []
+    });
+    let overridden = resolve_lines(&valid_override.to_string())
+        .expect("child overriding both winRules and gridEffects should resolve");
+    assert_ne!(overridden.math_hash(), inherited.math_hash());
+
+    // Reverting child overrides restores exact inherited mathHash.
+    let reverted = resolve_lines(&with_child.to_string()).unwrap();
+    assert_eq!(reverted.math_hash(), inherited.math_hash());
+}

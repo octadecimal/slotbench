@@ -1326,9 +1326,17 @@ function ModesReelsSection({
       {activeMode.gridEffects && (
         <div className="studio-par-subcard">
           <h4>
-            Grid effects · {activeMode.gridEffects.repeat} (limit{" "}
-            {activeMode.gridEffects.limit})
+            {activeMode.gridEffects.untilNoWin
+              ? `Grid effects · ${activeMode.gridEffects.repeat} · Until no win (safety bound ${activeMode.gridEffects.limit} falls)`
+              : `Grid effects · ${activeMode.gridEffects.repeat} (limit ${activeMode.gridEffects.limit})`}
           </h4>
+          {activeMode.gridEffects.untilNoWin && (
+            <p className="studio-par-note">
+              Repeats until a losing grid; fails the round without crediting if
+              a win remains after fall {activeMode.gridEffects.limit} (unlike
+              ordinary settling limits).
+            </p>
+          )}
           {activeMode.gridEffects.actions.length > 0 && (
             <div className="studio-par-table-wrap">
               <table className="studio-par-table">
@@ -1445,7 +1453,11 @@ function PaytableRulesSection({
                   {activeMode.winRules.rules.map((rule) => (
                     <tr key={rule.id}>
                       <td>{rule.id}</td>
-                      <td>{rule.kind}</td>
+                      <td>
+                        {rule.payOnce
+                          ? `${rule.kind} · Pay once per symbol`
+                          : rule.kind}
+                      </td>
                       <td>{rule.direction}</td>
                       <td className="num">{rule.minimum}</td>
                       <td>{rule.within}</td>

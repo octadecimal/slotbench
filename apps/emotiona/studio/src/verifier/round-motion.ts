@@ -90,7 +90,12 @@ export function frameMotion(
   const beforeFrame = { ...(previous ?? frame), grid: before };
 
   if (operation === "cascade") {
-    let winningKeys: ReadonlySet<string> | undefined;
+    let winningKeys: ReadonlySet<string> | undefined =
+      transform.removedPositions.length > 0
+        ? new Set(
+            transform.removedPositions.map(([col, row]) => `${col},${row}`),
+          )
+        : undefined;
     let chain = 1;
     for (let i = index - 1; i >= 0; i -= 1) {
       const candidate = frames[i]!;

@@ -103,6 +103,7 @@ function frame(review: Readiness, events: Replay["events"], event: Event) {
   let grid: Grid | undefined;
   let wins:
     Extract<Event["payload"], { kind: "win-rules-evaluated" }> | undefined;
+  let cascadeRemoved: readonly [number, number][] = [];
   let spinMultiplier: bigint | undefined;
   let lockedValues = new Map<string, bigint>();
   for (let index = 0; index <= event.sequence; index++) {
@@ -112,11 +113,13 @@ function frame(review: Readiness, events: Replay["events"], event: Event) {
       case "feature-entered":
         grid = undefined;
         wins = undefined;
+        cascadeRemoved = [];
         spinMultiplier = undefined;
         break;
       case "feature-exited":
         grid = undefined;
         wins = undefined;
+        cascadeRemoved = [];
         spinMultiplier = undefined;
         lockedValues = new Map();
         break;
@@ -131,6 +134,7 @@ function frame(review: Readiness, events: Replay["events"], event: Event) {
       case "grid-revealed":
       case "cells-revealed":
         grid = payload.columns;
+        cascadeRemoved = [];
         if (payload.lockedValues) {
           lockedValues = new Map(
             payload.lockedValues.map(([[col, row], amount]) => [
@@ -140,7 +144,20 @@ function frame(review: Readiness, events: Replay["events"], event: Event) {
           );
         }
         break;
-      case "grid-transformed":
+      case "grid-transformed": {
+        const heldKeys = new Set(
+          payload.heldCells !== undefined
+            ? payload.heldCells.map((cell) => cell.position.join(","))
+            : payload.held.map((pos) => pos.join(",")),
+        );
+        cascadeRemoved =
+          payload.operation === "cascade"
+            ? (wins?.candidates
+                .filter(({ disposition }) => disposition === "accepted")
+                .flatMap(({ positions }) => positions)
+                .filter((pos) => !heldKeys.has(pos.join(",")))
+                .map(([col, row]): [number, number] => [col, row]) ?? [])
+            : [];
         grid = payload.after;
         wins = undefined;
         if (payload.lockedValues) {
@@ -152,8 +169,10 @@ function frame(review: Readiness, events: Replay["events"], event: Event) {
           );
         }
         break;
+      }
       case "win-rules-evaluated":
         wins = payload;
+        cascadeRemoved = [];
         break;
     }
   }
@@ -178,6 +197,10 @@ function frame(review: Readiness, events: Replay["events"], event: Event) {
               payload.requested,
             )
         : [];
+  const removedPositions =
+    payload.kind === "grid-transformed" && payload.operation === "cascade"
+      ? cascadeRemoved
+      : [];
   return {
     grid,
     award,
@@ -187,6 +210,7 @@ function frame(review: Readiness, events: Replay["events"], event: Event) {
         ? positions
         : undefined,
     positions: new Set(positions?.map((position) => position.join(","))),
+    removedPositions,
     lockedValues,
   };
 }
@@ -691,6 +715,14 @@ export function RoundReplay({
                         {[award.match, award.line ? `${award.line} line` : null]
                           .filter(Boolean)
                           .join(" · ") || `Award ${award.amount}`}
+                      </p>
+                    )}
+                    {frameState.removedPositions.length > 0 && (
+                      <p className="ui-label">
+                        Removed before refill:{" "}
+                        {frameState.removedPositions
+                          .map(([col, row]) => `R${col + 1}·${row + 1}`)
+                          .join(", ")}
                       </p>
                     )}
                   </div>

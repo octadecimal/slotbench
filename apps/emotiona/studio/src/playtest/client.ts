@@ -6,8 +6,10 @@ import {
   jobIdPattern,
   newGenerationId,
   readGenerationJson,
+  readRoundFailureDetail,
   requestGeneration,
   requireGenerationOwner,
+  type RoundFailureDetail,
 } from "../runs/client";
 import {
   baseWager,
@@ -637,6 +639,7 @@ async function readNaturalError(
   let message = "Could not run playtest spin. Try again.";
   let code: string | undefined;
   let path: string | undefined;
+  let roundFailure: RoundFailureDetail | undefined;
   const data: unknown = await response.json().catch(() => null);
   if (data && typeof data === "object" && "error" in data) {
     const error = data.error;
@@ -655,9 +658,16 @@ async function readNaturalError(
         "path" in error && typeof error.path === "string"
           ? error.path
           : undefined;
+      roundFailure = readRoundFailureDetail(error);
     }
   }
-  return new PlaytestRequestError(response.status, message, code, path);
+  return new PlaytestRequestError(
+    response.status,
+    message,
+    code,
+    path,
+    roundFailure,
+  );
 }
 
 export async function fetchNaturalPlaytest(

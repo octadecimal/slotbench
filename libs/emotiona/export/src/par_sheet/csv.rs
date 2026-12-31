@@ -1767,7 +1767,11 @@ fn write_modes_sections(
                             Cell::Label(between_label(wr.between)),
                             Cell::Label(stack_label(wr.stack)),
                             Cell::Text(&r.id),
-                            Cell::Label(rule_kind_label(r.kind)),
+                            Cell::Label(if r.pay_once {
+                                "ways (pay-once)"
+                            } else {
+                                rule_kind_label(r.kind)
+                            }),
                             Cell::Label(direction_label(r.direction)),
                             Cell::Numeric(r.minimum.to_string()),
                             Cell::Numeric(r.priority.to_string()),
@@ -1852,12 +1856,17 @@ fn write_modes_sections(
         )?;
         for mode in &sheet.modes {
             if let Some(ge) = &mode.grid_effects {
+                let repeat_cell = if ge.until_no_win {
+                    "cascade (until-no-win)"
+                } else {
+                    repeat_label(ge.repeat)
+                };
                 if ge.actions.is_empty() {
                     write_row(
                         writer,
                         &[
                             Cell::Text(&mode.mode_id),
-                            Cell::Label(repeat_label(ge.repeat)),
+                            Cell::Label(repeat_cell),
                             Cell::Numeric(ge.limit.to_string()),
                             Cell::Numeric(ge.refill_total_weight.to_string()),
                             Cell::Empty,
@@ -1874,7 +1883,7 @@ fn write_modes_sections(
                             writer,
                             &[
                                 Cell::Text(&mode.mode_id),
-                                Cell::Label(repeat_label(ge.repeat)),
+                                Cell::Label(repeat_cell),
                                 Cell::Numeric(ge.limit.to_string()),
                                 Cell::Numeric(ge.refill_total_weight.to_string()),
                                 Cell::Text(&action.id),

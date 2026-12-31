@@ -256,7 +256,7 @@ impl VerifiedProgress {
         encode_kept_seeds(result_digest, self.discovery.latest_kept())
     }
 
-    pub(super) fn package_readiness(&self) -> Result<Value> {
+    pub(super) fn package_readiness(&self, compute_pool: &ComputePool) -> Result<Value> {
         let run = self.frozen_run()?;
         let pool = run
             .build_pool(&self.discovery)
@@ -265,7 +265,28 @@ impl VerifiedProgress {
         let check = |kind| emotiona_export::check_run_eligibility(kind, &self.snapshot, &pool);
         let verified = check(emotiona_export::Kind::Verified);
         let development = check(emotiona_export::Kind::Development);
+        let oversized = emotiona_export::find_oversized_retained_rounds(
+            &run,
+            &self.snapshot,
+            &pool,
+            compute_pool,
+        )
+        .map_err(|_| Error::Corrupt)?;
+        let oversized_block = (!oversized.is_empty()).then(|| {
+            let first = &oversized[0];
+            format!(
+                "Retained round {} exceeds the {}-byte archive record bound ({} bytes including newline).",
+                first.ordinal, first.limit, first.bytes
+            )
+        });
         let message = |result: &std::io::Result<_>| result.as_ref().err().map(ToString::to_string);
+        let verified_block = message(&verified).or_else(|| oversized_block.clone());
+        let development_block = message(&development).or_else(|| oversized_block.clone());
+        let development_gaps = if oversized_block.is_some() {
+            None
+        } else {
+            development.ok()
+        };
         let checkpoint = self.discovery.checkpoint().map_err(|_| Error::Corrupt)?;
         let sample_pool: Vec<_> = pool.buckets().iter().flat_map(|bucket| bucket.outcome_weights())
         .take(5).map(|(round, weight)| {
@@ -293,10 +314,10 @@ impl VerifiedProgress {
         if !run.diversity_fits().is_empty() {
             targets["diversityFits"] = json!(run.diversity_fits());
         }
-        Ok(json!({
-            "verifiedBlock": message(&verified),
-            "developmentBlock": message(&development),
-            "developmentGaps": development.ok(),
+        let mut proof = json!({
+            "verifiedBlock": verified_block,
+            "developmentBlock": development_block,
+            "developmentGaps": development_gaps,
             "revision": self.input.revision,
             "mathHash": self.snapshot.math_hash(),
             "planHash": run.plan_hash(),
@@ -324,7 +345,11 @@ impl VerifiedProgress {
             "rounds": self.discovery.outcomes().map(|round| (round.ordinal, round.payout)).collect::<Vec<_>>(),
             "payoutWeights": payout_weights,
             "checkpointSha256": digest(&checkpoint),
-        }))
+        });
+        if !oversized.is_empty() {
+            proof["oversizedRounds"] = json!(oversized);
+        }
+        Ok(proof)
     }
 
     /// Every symbol the frozen math draws, in any mode.
@@ -1017,6 +1042,17 @@ pub(super) fn evaluate(
     ))
 }
 
+/// A reclassified run probes only seeds its source searched. An until-no-win
+/// run keeps every probe: a seed that never stops winning must stay known
+/// after the source saturated or stopped short of it.
+fn reclassify_settings(run: &Generation<'_>, snapshot: &ResolvedSnapshot, cursor: u32) -> Settings {
+    let mut settings = run.settings();
+    if !snapshot.has_until_no_win() {
+        settings.evidence_seeds = settings.evidence_seeds.min(cursor);
+    }
+    settings
+}
+
 pub(super) fn follow(
     evidence: &super::store::Evidence,
     action: Action,
@@ -1126,8 +1162,7 @@ pub(super) fn follow(
                 if math_hash != snapshot_hash || plan.cap != input.plan.cap {
                     return Err(Error::Conflict);
                 }
-                let mut settings = run.settings();
-                settings.evidence_seeds = settings.evidence_seeds.min(cursor);
+                let settings = reclassify_settings(&run, &snapshot, cursor);
                 let run = freeze(&snapshot, &plan, settings)?;
                 input.plan = plan;
                 input.plan_hash = run.plan_hash().to_owned();
@@ -1171,8 +1206,7 @@ pub(super) fn follow(
             if math_hash != snapshot_hash || plan.cap != input.plan.cap {
                 return Err(Error::Conflict);
             }
-            let mut settings = run.settings();
-            settings.evidence_seeds = settings.evidence_seeds.min(cursor);
+            let settings = reclassify_settings(&run, &snapshot, cursor);
             let run = freeze(&snapshot, &plan, settings)?;
             let mut reclassified = run.start();
             for range in discovery.scanned_ranges() {

@@ -1465,17 +1465,18 @@ fn write_single_mode(mode: &ModeSpec, writer: &mut impl Write) -> io::Result<()>
                             .collect::<Vec<_>>()
                             .join(", ")
                     };
-                    let extra = match (r.adjacency, &r.patterns) {
-                        (Some(adj), Some(pats)) => format!(
+                    let extra = match (r.adjacency, &r.patterns, r.pay_once) {
+                        (Some(adj), Some(pats), _) => format!(
                             "adj: {}, patterns: {}",
                             adjacency_label(adj),
                             format_patterns_summary(pats)
                         ),
-                        (Some(adj), None) => format!("adj: {}", adjacency_label(adj)),
-                        (None, Some(pats)) => {
+                        (Some(adj), None, _) => format!("adj: {}", adjacency_label(adj)),
+                        (None, Some(pats), _) => {
                             format!("patterns: {}", format_patterns_summary(pats))
                         }
-                        (None, None) => ABSENT.to_owned(),
+                        (None, None, true) => "pay once per symbol".to_owned(),
+                        (None, None, false) => ABSENT.to_owned(),
                     };
                     vec![
                         escape_markdown(&r.id),
@@ -1526,12 +1527,15 @@ fn write_single_mode(mode: &ModeSpec, writer: &mut impl Write) -> io::Result<()>
     }
 
     if let Some(ge) = &mode.grid_effects {
+        let repeat_text = if ge.until_no_win {
+            format!("{} (until no win)", repeat_label(ge.repeat))
+        } else {
+            repeat_label(ge.repeat).to_owned()
+        };
         writeln!(
             writer,
             "#### Grid Effects\n\n**Repeat:** {} · **Limit:** {} · **Refill Total Weight:** {}\n",
-            repeat_label(ge.repeat),
-            ge.limit,
-            ge.refill_total_weight
+            repeat_text, ge.limit, ge.refill_total_weight
         )?;
         if let Some(rc) = &ge.round_counter {
             writeln!(

@@ -556,3 +556,53 @@ it("keeps Advanced closed and marks settings that are not applied", async () => 
   );
   expect(summary()).toHaveTextContent("Not applied");
 });
+
+it("authors Pay once per symbol on Ways with exact span awards and rejects invalidating reel resize", async () => {
+  const initial = resizeDraftDimensions(decodeLinesDraft(orchardLines), {
+    reels: 5,
+    rows: 4,
+  });
+  const { user, draft } = await renderWinRules(initial);
+  await user.click(
+    within(screen.getByRole("group", { name: "Win rules" })).getByRole(
+      "button",
+      { name: /Line wins/u },
+    ),
+  );
+  await user.click(screen.getByText("Advanced"));
+  await user.selectOptions(screen.getByLabelText("Match type"), "ways");
+
+  const payOnceToggle = screen.getByRole("checkbox", {
+    name: "Pay once per symbol",
+  });
+  expect(payOnceToggle).not.toBeChecked();
+  await user.click(payOnceToggle);
+  expect(payOnceToggle).toBeChecked();
+  // Paying once neither multiplies matches per reel nor substitutes wilds.
+  expect(document.body).toHaveTextContent(
+    "Sum adds one award for each qualifying symbol.",
+  );
+  expect(document.body).toHaveTextContent(
+    /pays once for its longest run of consecutive reels/u,
+  );
+  expect(document.body).not.toHaveTextContent(/Multiply counts per reel/u);
+  expect(document.body).not.toHaveTextContent(/wild substitutions/u);
+
+  await user.click(screen.getByRole("button", { name: "Apply win rules" }));
+  const rule = draft.revision.get().value.winRules?.rules[0];
+  expect(rule?.kind).toBe("ways");
+  expect(rule?.payOnce).toBe(true);
+  expect(rule?.awards.map((a) => a.count)).toEqual([3, 4, 5]);
+
+  // Resizing reels to 4x4 must fail inline because span 5 is in the payOnce award table.
+  await user.click(screen.getByRole("button", { name: /Grid and layout/u }));
+  const panel = screen.getByRole("region", { name: "Grid dimensions" });
+  await user.click(
+    within(panel).getByRole("button", { name: "Decrease reels" }),
+  );
+  expect(within(panel).getByRole("alert")).toHaveTextContent(/invalidates/i);
+  expect(draftDimensions(draft.revision.get().value)).toEqual({
+    reels: 5,
+    rows: 4,
+  });
+});

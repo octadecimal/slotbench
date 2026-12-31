@@ -94,9 +94,32 @@ function migrateWinRulesBody(
   dimensions: GridDimensions,
   effectiveLayout: Layout,
   activePositions: readonly Cell[],
+  modeId: string,
 ): ModeWinRules {
   const activeCount = activePositions.length;
   const rules = winRules.rules.map((rule) => {
+    if (rule.kind === "ways" && rule.payOnce === true) {
+      if (dimensions.reels < 3) {
+        throw new Error(
+          `[${modeId} · winRules] Pay once per symbol requires at least 3 reels; cannot resize to ${dimensions.reels} reels.`,
+        );
+      }
+      const sortedCounts = rule.awards
+        .map((award) => award.count)
+        .sort((a, b) => a - b);
+      const exactSpans =
+        sortedCounts.length === dimensions.reels - 2 &&
+        sortedCounts.every((count, index) => count === index + 3);
+      if (!exactSpans) {
+        throw new Error(
+          `[${modeId} · winRules] Resizing to ${dimensions.reels} reels invalidates the Pay once per symbol award table for rule “${rule.id}”. Update span awards first.`,
+        );
+      }
+      return {
+        ...rule,
+        awards: rule.awards.map((award) => ({ ...award })),
+      };
+    }
     const limit =
       rule.kind === "line" || rule.kind === "ways"
         ? dimensions.reels
@@ -215,6 +238,7 @@ function migrateGridEffectsConfig(
   return {
     repeat: gridEffects.repeat,
     limit: gridEffects.limit,
+    ...(gridEffects.untilNoWin === true && { untilNoWin: true }),
     ...(needsRefill &&
       gridEffects.refill !== undefined && {
         refill: gridEffects.refill.map(
@@ -437,6 +461,7 @@ export function resizeDraftDimensions(
       dimensions,
       effectiveLayout,
       activePositions,
+      "base",
     );
     winRules =
       normalizedLayout !== undefined
@@ -560,6 +585,7 @@ export function resizeDraftDimensions(
           dimensions,
           effectiveLayout,
           activePositions,
+          modeId,
         );
       }
       if (override.lines !== undefined) {

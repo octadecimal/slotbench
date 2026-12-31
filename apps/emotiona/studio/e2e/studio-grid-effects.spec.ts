@@ -196,6 +196,90 @@ test("settles an authored cascade cleanly at its repeat limit", async ({
   ).toBeVisible();
 });
 
+test("authors Pay once per symbol with Until no win cascades, undo/redo, save/reopen and seeded replay", async ({
+  page,
+}) => {
+  await page.goto("/?studio-preview=game");
+  const click = (name: string) =>
+    page.getByRole("button", { name, exact: true }).click();
+  const hash = page.getByLabel("Math hash");
+
+  await click("Start 5×3 Lines");
+  // Enable Grid effects first so v8 topology rules (Ways) are available in Win Rules.
+  await click("Features");
+  await click("Enable Grid effects");
+  await click("Rules");
+  // Remove default hold action so Until no win is valid (no Hold/Lock).
+  await page.getByRole("button", { name: "Remove action 1" }).click();
+  await expect(hash).toHaveText(/^[0-9a-f]{64}$/);
+
+  // Configure Pay once per symbol on Ways in Win Rules using keyboard activation.
+  await click("Win rules");
+  await page
+    .getByRole("group", { name: "Win rules" })
+    .getByRole("button", { name: /Line wins/u })
+    .click();
+  await page.getByText("Advanced").click();
+  await page.getByLabel("Match type").selectOption("ways");
+  const payOnceToggle = page.getByRole("checkbox", {
+    name: "Pay once per symbol",
+  });
+  await payOnceToggle.focus();
+  await page.keyboard.press("Space");
+  await expect(payOnceToggle).toBeChecked();
+  await click("Apply win rules");
+  if (isPhoneViewport(page)) await click("Done");
+
+  // Return to Features to inspect the updated Math hash and enable Until no win via keyboard.
+  await click("Features");
+  await expect(hash).toHaveText(/^[0-9a-f]{64}$/);
+  const payOnceHash = await hash.textContent();
+
+  await click("Rules");
+  await page.getByLabel("Repeat behavior").selectOption("cascade");
+  const untilNoWinToggle = page.getByRole("checkbox", {
+    name: /Until no win/i,
+  });
+  await untilNoWinToggle.focus();
+  await page.keyboard.press("Space");
+  await expect(untilNoWinToggle).toBeChecked();
+  await expect(page.getByLabel("Repeat limit")).toHaveValue("32");
+  await expect(page.getByLabel("Repeat limit")).toBeDisabled();
+  await expect(
+    page.getByText(/32-fall safety bound.*fails the round/i),
+  ).toBeVisible();
+  if (isPhoneViewport(page)) {
+    const applyBtn = page.getByRole("button", {
+      name: "Apply repeat and weights",
+      exact: true,
+    });
+    expect((await applyBtn.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+  }
+  await click("Apply repeat and weights");
+  await expect(hash).toHaveText(/^[0-9a-f]{64}$/);
+  const configuredHash = await hash.textContent();
+  expect(configuredHash).not.toBe(payOnceHash);
+
+  // Undo/redo restores prior and configured hashes cleanly.
+  await undoDraft(page);
+  await expect(hash).toHaveText(payOnceHash ?? "");
+  await redoDraft(page);
+  await expect(hash).toHaveText(configuredHash ?? "");
+
+  // Save and reopen preserves the exact math hash and Until no win setting.
+  await saveDraft(page, "Pay once until no win fixture");
+  await page.reload();
+  await click("Features");
+  await expect(hash).toHaveText(configuredHash ?? "");
+
+  // Run a live seeded round against the API.
+  await click("Test");
+  await click("Run seeded round");
+  await expect(
+    page.getByRole("heading", { name: "Natural round" }),
+  ).toBeVisible();
+});
+
 test("blocks incompatible drafts non-destructively, authors paid-round counter on compatible 12x strips, checks Targets/Analyze/Export/Playtest, and verifies real v10 archive offline", async ({
   page,
 }) => {

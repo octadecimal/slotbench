@@ -18,8 +18,8 @@ use serde_json::value::RawValue;
 use sha2::{Digest, Sha256};
 
 use crate::{
-    ApiError, AppState, MAX_RESPONSE_BYTES, MAX_V8_REQUEST_BYTES, encode_round_with_limit,
-    handle_with_limit, request::json_body,
+    ApiError, AppState, MAX_RESPONSE_BYTES, MAX_V8_REQUEST_BYTES, RoundFailureDetail,
+    encode_round_with_limit, handle_with_limit, log_round_failure, request::json_body, seed_hex,
 };
 
 pub(crate) const MAX_PLAYTEST_BATCH: u32 = 25;
@@ -143,13 +143,18 @@ fn calculate_natural(body: &[u8], max_response_bytes: usize) -> Result<Response,
     }
     let snapshot = resolve_lines(input.draft.get()).map_err(|_| ApiError::invalid_spec("draft"))?;
 
+    let math_hash = snapshot.math_hash().to_owned();
+    let session_ref = seed_hex(input.session_seed);
     let mut remaining_bytes = max_response_bytes;
     let mut rounds = Vec::with_capacity(input.count as usize);
     for offset in 0..input.count {
         let index = input.start_index + offset;
         let derived = spin_seed(input.session_seed, index);
-        let round = play_resolved_round_bounded(&snapshot, derived, input.rules, remaining_bytes)
-            .map_err(round_error)?;
+        // Each spin gets the whole ledger limit, so only its own size can
+        // fail it. The batch budget is charged afterwards.
+        let round =
+            play_resolved_round_bounded(&snapshot, derived, input.rules, max_response_bytes)
+                .map_err(|error| round_error(error, &math_hash, derived, &session_ref, index))?;
         if !consume_round_budget(&mut remaining_bytes, &round) {
             return Err(batch_too_large());
         }
@@ -165,7 +170,7 @@ fn calculate_natural(body: &[u8], max_response_bytes: usize) -> Result<Response,
     let batch = NaturalBatch {
         version: 1,
         source: "natural-draft",
-        snapshot_id: snapshot.math_hash().to_owned(),
+        snapshot_id: math_hash,
         session_seed: input.session_seed,
         start_index: input.start_index,
         rounds,
@@ -187,16 +192,23 @@ fn calculate_natural(body: &[u8], max_response_bytes: usize) -> Result<Response,
         .into_response())
 }
 
+/// Every spin in the batch settled, so no round failure is reported.
 fn batch_too_large() -> ApiError {
     ApiError::new(
         StatusCode::UNPROCESSABLE_ENTITY,
-        "round_ledger_limit",
+        "response_too_large",
         "The playtest batch exceeds the response size limit. Try fewer spins.",
         Some("round"),
     )
 }
 
-fn round_error(error: RoundError) -> ApiError {
+fn round_error(
+    error: RoundError,
+    math_hash: &str,
+    derived: Seed,
+    session_ref: &str,
+    spin_index: u32,
+) -> ApiError {
     let (code, message) = match error {
         RoundError::InvalidRules => (
             "invalid_round_rules",
@@ -214,18 +226,30 @@ fn round_error(error: RoundError) -> ApiError {
             "grid_repeat_limit",
             "The cascade still has winning cells at its repeat limit.",
         ),
-        RoundError::LedgerLimit => return batch_too_large(),
+        RoundError::LedgerLimit => (
+            "round_ledger_limit",
+            "The round ledger exceeded its byte limit.",
+        ),
         _ => (
             "round_evaluation_failed",
             "The round could not be completed.",
         ),
     };
+    let detail = RoundFailureDetail {
+        reason: code,
+        math_hash: math_hash.to_owned(),
+        seed_ref: Some(seed_hex(derived)),
+        session_ref: Some(session_ref.to_owned()),
+        spin_index: Some(spin_index),
+    };
+    log_round_failure("playtest", &detail);
     ApiError::new(
         StatusCode::UNPROCESSABLE_ENTITY,
         code,
         message,
         Some("round"),
     )
+    .with_round_failure(detail)
 }
 
 #[cfg(test)]
@@ -290,8 +314,42 @@ mod tests {
         })
         .to_string();
 
+        // Not even one round fits, so the round ledger is the limit.
         let err = calculate_natural(body.as_bytes(), 256).unwrap_err();
         assert_eq!(err.status, StatusCode::UNPROCESSABLE_ENTITY);
         assert_eq!(err.body.code, "round_ledger_limit");
+    }
+
+    #[tokio::test]
+    async fn natural_batch_overflow_of_successful_spins_is_not_a_ledger_failure() {
+        let draft: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../libs/emotiona/contract/tests/fixtures/free-spins-v5.json"
+        ))
+        .unwrap();
+        let body = |start: u32, count: u32| {
+            json!({
+                "draft": draft,
+                "sessionSeed": vec![7u8; 32],
+                "startIndex": start,
+                "count": count,
+                "rules": { "stepLimit": 4096, "cap": null }
+            })
+            .to_string()
+        };
+        // Room for the largest of the three spins on its own, not for all three.
+        let mut budget = 0;
+        for index in 0..3 {
+            let response =
+                calculate_natural(body(index, 1).as_bytes(), MAX_RESPONSE_BYTES).unwrap();
+            let bytes = axum::body::to_bytes(response.into_body(), MAX_RESPONSE_BYTES)
+                .await
+                .unwrap();
+            budget = budget.max(bytes.len());
+        }
+
+        let err = calculate_natural(body(0, 3).as_bytes(), budget).unwrap_err();
+        assert_eq!(err.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(err.body.code, "response_too_large");
+        assert!(err.body.round_failure.is_none());
     }
 }

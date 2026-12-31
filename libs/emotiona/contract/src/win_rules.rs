@@ -137,6 +137,13 @@ pub struct Rule {
         skip_serializing_if = "Option::is_none"
     )]
     pub patterns: Option<Vec<Vec<Position>>>,
+    #[serde(
+        default,
+        rename = "payOnce",
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub pay_once: Option<bool>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -173,6 +180,14 @@ impl WinRules {
 
     pub(crate) fn has_topology_rules(&self) -> bool {
         self.rules.iter().any(Rule::is_topology)
+    }
+
+    pub fn has_pay_once(&self) -> bool {
+        self.rules.iter().any(Rule::is_pay_once)
+    }
+
+    pub fn is_pay_once(&self) -> bool {
+        !self.rules.is_empty() && self.rules.iter().all(Rule::is_pay_once)
     }
 
     pub(crate) fn has_line_rule(&self) -> bool {
@@ -317,7 +332,7 @@ impl WinRules {
     }
 
     fn can_collapse_ways(&self, rule: &Rule) -> bool {
-        if rule.kind != Kind::Ways || !self.rules.iter().all(|r| r.overlap) {
+        if rule.kind != Kind::Ways || rule.is_pay_once() || !self.rules.iter().all(|r| r.overlap) {
             return false;
         }
         match rule.within {
@@ -428,6 +443,21 @@ impl WinRules {
                 valid_id(&rule.id) && ids.insert(rule.id.clone()),
                 "Invalid or duplicate rule ID",
             )?;
+            if !v8 {
+                require(
+                    rule.pay_once.is_none(),
+                    "Pay once per symbol is supported only in v8 composed math",
+                )?;
+            }
+            if rule.pay_once.is_some() {
+                require(
+                    rule.kind == Kind::Ways,
+                    "Pay once per symbol is supported only for Ways rules",
+                )?;
+            }
+            if rule.pay_once == Some(false) {
+                rule.pay_once = None;
+            }
             references(&mut rule.symbols)?;
             let limit = if matches!(rule.kind, Kind::Line | Kind::Ways) {
                 dimensions.reels
@@ -471,6 +501,62 @@ impl WinRules {
             }
             rule.normalize_topology(layout, dimensions, v8)?;
         }
+        if self.has_pay_once() {
+            require(
+                self.wilds.is_empty(),
+                "Pay once per symbol cannot be combined with wilds",
+            )?;
+            require(
+                self.multipliers.is_empty(),
+                "Pay once per symbol cannot be combined with symbol multipliers",
+            )?;
+            require(
+                self.between == Between::Sum,
+                "Pay once per symbol requires summing across rules",
+            )?;
+            require(
+                self.is_pay_once(),
+                "Pay once per symbol cannot be combined with other win rules",
+            )?;
+            require(
+                dimensions.reels >= 3,
+                "Pay once per symbol requires at least 3 reels",
+            )?;
+            let mut seen_symbols = BTreeSet::new();
+            for rule in &self.rules {
+                require(
+                    rule.kind == Kind::Ways && rule.direction == Direction::LeftToRight,
+                    "Pay once per symbol requires left-to-right Ways",
+                )?;
+                require(
+                    rule.minimum == 3,
+                    "Pay once per symbol requires minimum 3 consecutive reels",
+                )?;
+                require(
+                    rule.within == Within::Sum,
+                    "Pay once per symbol requires summing within the rule",
+                )?;
+                require(
+                    rule.overlap && !rule.exclusive,
+                    "Pay once per symbol requires overlap allowed and no exclusivity",
+                )?;
+                require(
+                    rule.awards.len() == dimensions.reels - 2
+                        && rule
+                            .awards
+                            .iter()
+                            .enumerate()
+                            .all(|(i, award)| award.count == i + 3 && award.amount.0 > 0),
+                    "Pay once per symbol requires one positive award for every span from 3 through reel count",
+                )?;
+                for symbol in &rule.symbols {
+                    require(
+                        seen_symbols.insert(symbol.as_str()),
+                        "Pay once per symbol requires disjoint symbol groups across rules",
+                    )?;
+                }
+            }
+        }
         require(
             self.work_for(lines.len(), awards, dimensions, layout, v8) <= MAX_CANDIDATES,
             "Win Rules exceed the 4000 candidate limit",
@@ -502,7 +588,7 @@ impl WinRules {
         let max_budget = u128::from(u64::MAX / u64::from(multiplier));
         for rule in &self.rules {
             let max_ways_for_count = |count: usize| -> Option<u128> {
-                if !v8 || rule.kind != Kind::Ways {
+                if !v8 || rule.kind != Kind::Ways || rule.is_pay_once() {
                     return Some(1);
                 }
                 let mut best = 1_u128;

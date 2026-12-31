@@ -300,7 +300,6 @@ function extractWinsFromEvents(
   draft: LinesDraft,
   symbols: ReadonlyMap<string, LinesSymbol>,
   fmt: PayoutFormatter,
-  multiplierValue = 1,
 ): ExtractedWins {
   const winCells = new Set<string>();
   const winLines: CabinetPayline[] = [];
@@ -325,12 +324,13 @@ function extractWinsFromEvents(
     for (const candidate of event.payload.candidates) {
       if (candidate.disposition !== "accepted") continue;
       consumedIds.add(candidate.id);
-      const credited =
-        creditedById.get(candidate.id) ??
-        candidate.amount * BigInt(multiplierValue);
       for (const [reel, row] of candidate.positions) {
         winCells.add(`${reel},${row}`);
       }
+      // A hard cap ends the round before later wins are credited. They stay
+      // highlighted and removed, but no amount is claimed for them.
+      const credited = creditedById.get(candidate.id);
+      if (credited === undefined) continue;
       if (candidate.lineId) {
         const sorted = [...candidate.positions].sort(([a], [b]) => a - b);
         if (sorted.length >= 2) {
@@ -542,7 +542,6 @@ function buildGridTransformStep(options: {
           draft,
           symbols,
           fmt,
-          multiplierBeforeStep,
         )
       : undefined;
   const motion: GridTransformMotion = {
@@ -573,7 +572,6 @@ function buildGridTransformStep(options: {
     draft,
     symbols,
     fmt,
-    activeMultiplier,
   );
   const stepEndEvent = stepEvents.at(-1) ?? transformEvent;
   const stepRunningTotal = stepEndEvent.runningTotal;
@@ -1426,7 +1424,6 @@ export function buildPlaytestChoreography(
             draft,
             symbols,
             fmt,
-            activeMultiplier,
           );
           const totalKnown = Math.max(totalAwardedSpins, subSpinNumber);
           const notes: string[] = [];
