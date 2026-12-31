@@ -1239,7 +1239,9 @@ for (const [kind, delays] of (["corners", "gilded"] as const).flatMap((kind) =>
       name: "Raise the bet",
       exact: true,
     });
-    const checkClip = { x: 16, y: 50, width: 480, height: 195 };
+    const checkClip = { x: 16, y: 50, width: 460, height: 195 };
+    // The gardener figure breathes on the left side of checkClip (x: 16..171 on canvas); exclude it from pixel-exact reel checks and verify it separately.
+    const figureRect = { x: 0, y: 0, width: 155, height: 195 };
     // Multiples of 16 ms so both losing spins land on identical animation frames.
     const spinSampleTimes = [192, 384, 576, 768, 960, 1152, 1312, 1440];
     const captureLossSpin = async () => {
@@ -1330,11 +1332,14 @@ for (const [kind, delays] of (["corners", "gilded"] as const).flatMap((kind) =>
                     Math.abs(r - cr) > 2 ||
                     Math.abs(g - cg) > 2 ||
                     Math.abs(b - cb) > 2;
-                  if (x < 90) {
+                  if (x < figureRect.width) {
+                    continue;
+                  }
+                  if (x < 164) {
                     if (differs) bgDiff++;
                     continue;
                   }
-                  // Inside the reel area (x >= 90): teal frame rim & 4 vertical dividers
+                  // Inside the reel area (x >= 164): teal frame rim & 4 vertical dividers
                   // (unchanged across spin frames and darker than the #88af9b board) must match.
                   const isStaticFrame =
                     cr < 90 &&
@@ -1374,12 +1379,22 @@ for (const [kind, delays] of (["corners", "gilded"] as const).flatMap((kind) =>
               page,
               frames[i]!,
               cleanLossFrames[i]!,
-              zeroRect,
+              figureRect,
             );
             expect(
               diff.different,
               `${kind} losing spin after 320ms skip matches clean loss at ${t}ms`,
             ).toBe(0);
+            const figureDiff = await compare(
+              page,
+              await sharp(frames[i]!).extract({ left: figureRect.x, top: figureRect.y, width: figureRect.width, height: figureRect.height }).png().toBuffer(),
+              await sharp(cleanLossFrames[i]!).extract({ left: figureRect.x, top: figureRect.y, width: figureRect.width, height: figureRect.height }).png().toBuffer(),
+              zeroRect,
+            );
+            expect(
+              figureDiff.different,
+              `${kind} figure stays in ordinary idle breathing after 320ms skip at ${t}ms`,
+            ).toBeLessThan(2500);
           }
           continue;
         }
@@ -1398,11 +1413,21 @@ for (const [kind, delays] of (["corners", "gilded"] as const).flatMap((kind) =>
 
         for (let t = 0; t <= 120; t += 120) {
           const shot = await page.screenshot({ clip: checkClip });
-          const diff = await compare(page, shot, cleanLoss, zeroRect);
+          const diff = await compare(page, shot, cleanLoss, figureRect);
           expect(
             diff.different,
             `${kind} losing spin matches clean loss with 0 gold/light/sheet (skip ${delay}ms, t+${t}ms)`,
           ).toBe(0);
+          const figureDiff = await compare(
+            page,
+            await sharp(shot).extract({ left: figureRect.x, top: figureRect.y, width: figureRect.width, height: figureRect.height }).png().toBuffer(),
+            await sharp(cleanLoss).extract({ left: figureRect.x, top: figureRect.y, width: figureRect.width, height: figureRect.height }).png().toBuffer(),
+            zeroRect,
+          );
+          expect(
+            figureDiff.different,
+            `${kind} figure stays in ordinary idle breathing after skip (skip ${delay}ms, t+${t}ms)`,
+          ).toBeLessThan(2500);
           if (t < 120) await page.clock.runFor(120);
         }
       }

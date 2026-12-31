@@ -1814,6 +1814,25 @@ async function writeGame(
         { block: "set", field: "particles.active", to: { value: false } },
       ]),
     },
+    stopParticles: {
+      title: "Stop particles when a round ends",
+      on: { round: "round-completed" },
+      phase: "after",
+      do: [
+        {
+          block: "if",
+          condition: {
+            left: { from: "particles.active" },
+            is: "equal",
+            right: { value: true },
+          },
+          then: [
+            { block: "set", field: "particles.active", to: { value: false } },
+            stopSceneClip(),
+          ],
+        },
+      ],
+    },
     ...(logoInfo && {
       logoOnWin: {
         title: "Swell the logo on a win",

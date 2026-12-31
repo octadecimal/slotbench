@@ -2163,6 +2163,10 @@ test.describe("quiet rounds in the browser", () => {
       balanceBox: screenBoxFromSprites(sceneLayout, fit, "balance-value"),
       betMinusBox: screenBoxFromSprites(sceneLayout, fit, "bet-minus"),
       betPlusBox: screenBoxFromSprites(sceneLayout, fit, "bet-plus"),
+      figureBoxes:
+        gameName === "sample-six"
+          ? [screenBoxFromSprites(sceneLayout, fit, "art-piece-gardener", 8)]
+          : [],
     };
   }
 
@@ -2327,11 +2331,14 @@ test.describe("quiet rounds in the browser", () => {
         expect(
           await diffPixelsOutside(quietAtReelsRest, quietMidBoxA, [
             setup.openingBox,
+            ...setup.figureBoxes,
           ]),
           `${gameName} ${layoutName} outside reels during plain box vs reels-rest`,
         ).toBe(0);
         expect(
-          await diffPixelsOutside(quietMidBoxA, quietMidBoxB, []),
+          await diffPixelsOutside(quietMidBoxA, quietMidBoxB, [
+            ...setup.figureBoxes,
+          ]),
           `${gameName} ${layoutName} quiet plain box is still`,
         ).toBe(0);
 
@@ -2361,6 +2368,7 @@ test.describe("quiet rounds in the browser", () => {
             setup.balanceBox,
             setup.betMinusBox,
             setup.betPlusBox,
+            ...setup.figureBoxes,
           ]),
           `${gameName} ${layoutName} outside winning cells during plain box`,
         ).toBe(0);
@@ -2369,6 +2377,7 @@ test.describe("quiet rounds in the browser", () => {
             setup.openingBox,
             setup.winBox,
             setup.balanceBox,
+            ...setup.figureBoxes,
           ]),
           `${gameName} ${layoutName} quiet after clear vs loss`,
         ).toBe(0);
@@ -2428,6 +2437,7 @@ test.describe("quiet rounds in the browser", () => {
             setup.openingBox,
             setup.winBox,
             setup.balanceBox,
+            ...setup.figureBoxes,
           ]),
           `${gameName} ${layoutName} after reload vs loss`,
         ).toBe(0);
