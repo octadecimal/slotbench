@@ -795,88 +795,103 @@ test.describe("Slice 11: Frames panel, sliders, phone memory, and Used by", () =
     }
   });
 
-  test("Rule 2 (Fault 8): Speed Home to 6/s gives the exact same stored [count, fps, length] across one drag, two drags, and keys", async ({
-    page,
-  }) => {
-    const studio = await startSlice11Studio({
-      game: "sample",
-      withPictureMaker: false,
-      seedFrames: [{ id: "rule2-turn", name: "coin r2", kind: "turn" }],
+  for (const way of ["one drag", "two drags", "keys"] as const) {
+    test(`Rule 2 (Fault 8): Speed Home to 6/s gives the exact same stored [count, fps, length] across ${way}`, async ({
+      page,
+    }) => {
+      const studio = await startSlice11Studio({
+        game: "sample",
+        withPictureMaker: false,
+        seedFrames: [{ id: "rule2-turn", name: "coin r2", kind: "turn" }],
+      });
+      const guard = attachConsoleGuard(page);
+      try {
+        await page.setViewportSize({ width: 1440, height: 900 });
+        await page.goto(studio.url);
+        await openScenePanel(page);
+        await page.locator(".crow .clip", { hasText: "coin r2" }).click();
+        await expect(page.locator(".frames-panel")).toBeVisible();
+
+        const readTriple = async () => {
+          const s = await fetchSceneStore(page);
+          const c = s.motion?.clips.find((clip) => clip.id === "rule2-turn");
+          return [c?.count, c?.fps, c?.length];
+        };
+
+        // Set Speed to 6 with Home -> length = 1333 ms, canonical fps = 6.0015.
+        await page.locator("#s-fps").focus();
+        await page.keyboard.press("Home");
+        await expect(page.locator("#o-fps")).toHaveText("6 a second");
+        await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
+        const baseline = await readTriple();
+        expect(baseline).toEqual([8, 6.0015, 1333]);
+
+        const countSlider = page.locator("#s-count");
+        const box = await countSlider.boundingBox();
+        if (!box) throw new Error("Missing Pictures slider box");
+
+        // The slider goes from 4 to 12.
+        const xForCount = (n: number) =>
+          box.x + 9 + ((n - 4) / (12 - 4)) * (box.width - 18);
+
+        if (way === "one drag") {
+          // One drag: 8 -> 4 -> 8 without lifting.
+          await page.mouse.move(xForCount(8), box.y + box.height / 2);
+          await page.mouse.down();
+          await page.mouse.move(xForCount(4), box.y + box.height / 2, {
+            steps: 4,
+          });
+          await expect(page.locator("#o-count")).toHaveText("4");
+          await page.mouse.move(xForCount(8), box.y + box.height / 2, {
+            steps: 4,
+          });
+          await expect(page.locator("#o-count")).toHaveText("8");
+          await page.mouse.up();
+          await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
+          expect(await readTriple()).toEqual(baseline);
+        } else if (way === "two drags") {
+          // Two drags: 8 -> 4 (lift & save -> shows 3 a second), then 4 -> 8 (lift & save).
+          await page.mouse.move(xForCount(8), box.y + box.height / 2);
+          await page.mouse.down();
+          await page.mouse.move(xForCount(4), box.y + box.height / 2, {
+            steps: 4,
+          });
+          await page.mouse.up();
+          await expect(page.locator("#o-count")).toHaveText("4");
+          await expect(page.locator("#o-fps")).toHaveText("3 a second");
+          await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
+          await expect.poll(async () => (await readTriple())[0]).toBe(4);
+
+          await page.mouse.move(xForCount(4), box.y + box.height / 2);
+          await page.mouse.down();
+          await page.mouse.move(xForCount(8), box.y + box.height / 2, {
+            steps: 4,
+          });
+          await page.mouse.up();
+          await expect(page.locator("#o-count")).toHaveText("8");
+          await expect(page.locator("#o-fps")).toHaveText("6 a second");
+          await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
+          await expect.poll(readTriple).toEqual(baseline);
+        } else {
+          // Keys: 8 -> 4 -> 8.
+          await countSlider.focus();
+          for (let i = 0; i < 4; i += 1) await page.keyboard.press("ArrowLeft");
+          await expect(page.locator("#o-count")).toHaveText("4");
+          await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
+          await expect.poll(async () => (await readTriple())[0]).toBe(4);
+          for (let i = 0; i < 4; i += 1)
+            await page.keyboard.press("ArrowRight");
+          await expect(page.locator("#o-count")).toHaveText("8");
+          await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
+          await expect.poll(readTriple).toEqual(baseline);
+        }
+
+        guard.assertClean();
+      } finally {
+        await studio.close();
+      }
     });
-    const guard = attachConsoleGuard(page);
-    try {
-      await page.setViewportSize({ width: 1440, height: 900 });
-      await page.goto(studio.url);
-      await openScenePanel(page);
-      await page.locator(".crow .clip", { hasText: "coin r2" }).click();
-      await expect(page.locator(".frames-panel")).toBeVisible();
-
-      const readTriple = async () => {
-        const s = await fetchSceneStore(page);
-        const c = s.motion?.clips.find((clip) => clip.id === "rule2-turn");
-        return [c?.count, c?.fps, c?.length];
-      };
-
-      // Set Speed to 6 with Home -> length = 1333 ms, canonical fps = 6.0015.
-      await page.locator("#s-fps").focus();
-      await page.keyboard.press("Home");
-      await expect(page.locator("#o-fps")).toHaveText("6 a second");
-      await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
-      const baseline = await readTriple();
-      expect(baseline).toEqual([8, 6.0015, 1333]);
-
-      const countSlider = page.locator("#s-count");
-      const box = await countSlider.boundingBox();
-      if (!box) throw new Error("Missing Pictures slider box");
-
-      // One drag: 8 -> 4 -> 8 without lifting (slider min=4, max=12).
-      const xForCount = (n: number) =>
-        box.x + 9 + ((n - 4) / (12 - 4)) * (box.width - 18);
-      await page.mouse.move(xForCount(8), box.y + box.height / 2);
-      await page.mouse.down();
-      await page.mouse.move(xForCount(4), box.y + box.height / 2, { steps: 4 });
-      await expect(page.locator("#o-count")).toHaveText("4");
-      await page.mouse.move(xForCount(8), box.y + box.height / 2, { steps: 4 });
-      await expect(page.locator("#o-count")).toHaveText("8");
-      await page.mouse.up();
-      await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
-      expect(await readTriple()).toEqual(baseline);
-
-      // Two drags: 8 -> 4 (lift & save -> shows 3 a second), then 4 -> 8 (lift & save).
-      await page.mouse.move(xForCount(8), box.y + box.height / 2);
-      await page.mouse.down();
-      await page.mouse.move(xForCount(4), box.y + box.height / 2, { steps: 4 });
-      await page.mouse.up();
-      await expect(page.locator("#o-count")).toHaveText("4");
-      await expect(page.locator("#o-fps")).toHaveText("3 a second");
-      await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
-      await expect.poll(async () => (await readTriple())[0]).toBe(4);
-
-      await page.mouse.move(xForCount(4), box.y + box.height / 2);
-      await page.mouse.down();
-      await page.mouse.move(xForCount(8), box.y + box.height / 2, { steps: 4 });
-      await page.mouse.up();
-      await expect(page.locator("#o-count")).toHaveText("8");
-      await expect(page.locator("#o-fps")).toHaveText("6 a second");
-      await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
-      await expect.poll(readTriple).toEqual(baseline);
-
-      // Keys: 8 -> 4 -> 8.
-      await countSlider.focus();
-      for (let i = 0; i < 4; i += 1) await page.keyboard.press("ArrowLeft");
-      await expect(page.locator("#o-count")).toHaveText("4");
-      await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
-      await expect.poll(async () => (await readTriple())[0]).toBe(4);
-      for (let i = 0; i < 4; i += 1) await page.keyboard.press("ArrowRight");
-      await expect(page.locator("#o-count")).toHaveText("8");
-      await expect(page.locator(".top-bar .saved")).toHaveText("Saved");
-      await expect.poll(readTriple).toEqual(baseline);
-
-      guard.assertClean();
-    } finally {
-      await studio.close();
-    }
-  });
+  }
 
   test("Rule 3 (Fault 4): Undo while a second clip is pending cancels only the newest pending rebuild", async ({
     page,
