@@ -98,13 +98,13 @@ function registerControlValue(
   const existing = pageGesture.controls.get(key);
   if (existing) {
     if (value !== undefined) existing.value = value;
-    if (el !== undefined && el !== null) existing.el = el;
   } else if (value !== undefined || el) {
     pageGesture.controls.set(key, {
-      el: el ?? null,
+      el: null,
       value: value ?? el?.value ?? "",
     });
   }
+  if (el) bindControlInput(key, el);
 }
 
 /**

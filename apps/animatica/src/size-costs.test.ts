@@ -96,9 +96,39 @@ describe("size costs from a worker", () => {
     await expect(costs.calculate(input())).resolves.toEqual(expected);
   });
 
+  it("keeps only the newest request once it works the costs out itself", async () => {
+    const costs = createSizeCosts(() => {
+      throw new Error("No workers here");
+    });
+    const asked = Array.from({ length: 5 }, () => costs.calculate(input()));
+    await expect(Promise.all(asked)).resolves.toEqual([
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      expected,
+    ]);
+  });
+
+  it("starts no worker until a cost is asked for", () => {
+    const fake = fakeWorker();
+    let started = 0;
+    const start = () => {
+      started += 1;
+      return fake.worker;
+    };
+    createSizeCosts(start).close();
+    expect(started).toBe(0);
+    const costs = createSizeCosts(start);
+    void costs.calculate(input());
+    void costs.calculate(input());
+    expect(started).toBe(1);
+  });
+
   it("answers nothing once closed", async () => {
     const fake = fakeWorker();
     const costs = createSizeCosts(() => fake.worker);
+    void costs.calculate(input());
     costs.close();
     expect(fake.isTerminated()).toBe(true);
     await expect(costs.calculate(input())).resolves.toBeUndefined();

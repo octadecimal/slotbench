@@ -43,6 +43,7 @@ async function open(
   const sample = loadSample();
   const motion = MotionDocument.parse(change(sample.motion));
   let revision = 1;
+  let saved = motion;
   await page.route("**/scene-store", async (route) => {
     const stored = {
       scene: sample.scene,
@@ -60,6 +61,7 @@ async function open(
     const sent = z
       .object({ motion: MotionDocument })
       .parse(route.request().postDataJSON());
+    saved = sent.motion;
     await route.fulfill({
       json: {
         ...stored,
@@ -78,7 +80,11 @@ async function open(
   });
   await page.goto("/");
   await page.getByRole("button", { name: "Pause everything" }).click();
-  return { ...sample, motion };
+  return {
+    ...sample,
+    savedMotion: () => saved,
+    clipsOpened: motion.clips.length,
+  };
 }
 
 async function openSceneClip(page: Page, name: string) {
@@ -174,6 +180,8 @@ for (const size of [
   });
 }
 
+// A regression guard only: Back unmounts the panel, so this passes without the
+// shared-element repair too.
 test("an effect's slider takes a press where another effect's value stood", async ({
   page,
 }) => {
@@ -266,9 +274,13 @@ test("part costs are worked out off the page's main thread", async ({
 
   // The number that arrives is the one the calculation gives.
   await page.locator(".details").getByRole("button", { name: "Back" }).click();
+  // The added sequence is part of the document that the cost belongs to.
+  await expect
+    .poll(() => shown.savedMotion().clips.length)
+    .toBe(shown.clipsOpened + 1);
   const bigWin = computeSizes(
     shown.scene,
-    shown.motion,
+    shown.savedMotion(),
     shown.pictureFiles,
   ).clips.find((c) => c.clipId === "big-win");
   if (typeof bigWin?.bytes !== "number") throw new Error("Expected a cost");

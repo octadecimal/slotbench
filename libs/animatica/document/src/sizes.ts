@@ -124,10 +124,12 @@ export interface SizeCostsCalculator {
   close(): void;
 }
 
+const gzipBytes = (json: string): number => gzip(json, { level: 9 }).byteLength;
+
 /** Real gzip level-9 byte length of the compact motion document JSON. */
 export function motionGzipBytes(motion: MotionDocument | undefined): number {
   if (!motion) return 0;
-  return gzip(JSON.stringify(motion), { level: 9 }).byteLength;
+  return gzipBytes(JSON.stringify(motion));
 }
 
 /** How many motion documents keep their size, so that Undo and Redo find theirs. */
@@ -141,7 +143,7 @@ const rememberedBytes = new Map<string, number>();
 function rememberedGzipBytes(motion: MotionDocument | undefined): number {
   if (!motion) return 0;
   const json = JSON.stringify(motion);
-  const bytes = rememberedBytes.get(json) ?? motionGzipBytes(motion);
+  const bytes = rememberedBytes.get(json) ?? gzipBytes(json);
   rememberedBytes.delete(json);
   rememberedBytes.set(json, bytes);
   const oldest = rememberedBytes.keys().next();
@@ -660,20 +662,34 @@ export function mergeSizes(
       ...motion.clips.map(clipTargetOf),
     ]);
     for (const key of keys) {
+      const last = costs?.elements[key];
+      const facts = elementFacts(motion, key);
       elements[key] = {
-        ...(costs?.elements[key] ?? {
+        ...(last ?? {
           targetKey: key,
           totalBytes: "not-known",
           meshBytes: "not-known",
           clipsBytes: "not-known",
           hasSharedPicture: false,
         }),
-        ...elementFacts(motion, key),
+        ...facts,
+        // The last 0 of a part that was not there yet would say it costs nothing.
+        ...(facts.hasRig && last?.hasRig === false
+          ? { meshBytes: "not-known" }
+          : {}),
+        ...(facts.clipCount > 0 && last?.clipCount === 0
+          ? { clipsBytes: "not-known" }
+          : {}),
       };
     }
   }
+  const hadRigs = Object.values(costs?.elements ?? {}).some((e) => e.hasRig);
   const rigsBytes =
-    (motion?.rigs.length ?? 0) === 0 ? 0 : (costs?.rigsBytes ?? "not-known");
+    (motion?.rigs.length ?? 0) === 0
+      ? 0
+      : costs && hadRigs
+        ? costs.rigsBytes
+        : "not-known";
   return { ...totals, rigsBytes, clips, elements };
 }
 

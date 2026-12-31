@@ -14,6 +14,7 @@ import {
   type SizeCostsCalculator,
   type SizeCostsInput,
 } from "./index.js";
+import { computeSizeTotals, mergeSizes } from "./sizes.js";
 
 const scene = BuiltScene.parse(
   JSON.parse(
@@ -201,6 +202,84 @@ function inOneGo(state: {
     clientSize: { baseBytes: 1000, motionPlayerBytes: 200 },
   });
 }
+
+/** What an element was last known to cost, before the change on the way. */
+function lastKnown(
+  of: Rig,
+  entry: {
+    readonly hasRig: boolean;
+    readonly meshBytes: number;
+    readonly clipsBytes: number;
+    readonly clipCount: number;
+  },
+): SizeCosts {
+  const key = `symbol:${of.target.id}`;
+  return {
+    rigsBytes: entry.hasRig ? entry.meshBytes : 0,
+    clips: [],
+    elements: {
+      [key]: {
+        targetKey: key,
+        totalBytes: entry.meshBytes + entry.clipsBytes,
+        hasExtraRigPictures: false,
+        hasSharedPicture: false,
+        soleAnimation: false,
+        ...entry,
+      },
+    },
+  };
+}
+
+function waitingFor(motion: MotionDocument, costs: SizeCosts) {
+  const totals = computeSizeTotals(scene, motion, allPictures);
+  return mergeSizes(totals, motion, costs, false);
+}
+
+describe("a part with no number yet", () => {
+  const added = rig(0);
+  const key = `symbol:${added.target.id}`;
+  const rigged: MotionDocument = {
+    schemaVersion: 1,
+    rigs: [added],
+    clips: [movement("move", added)],
+  };
+
+  it("is not known, not 0, for a first joint set", () => {
+    const sizes = waitingFor(
+      rigged,
+      lastKnown(added, {
+        hasRig: false,
+        meshBytes: 0,
+        clipsBytes: 100,
+        clipCount: 1,
+      }),
+    );
+    expect(sizes.rigsBytes).toBe("not-known");
+    expect(sizes.elements[key]).toMatchObject({
+      meshBytes: "not-known",
+      clipsBytes: 100,
+      totalBytes: 100,
+    });
+  });
+
+  it("is not known, not 0, for an element's first clip", () => {
+    const sizes = waitingFor(
+      rigged,
+      lastKnown(added, {
+        hasRig: true,
+        meshBytes: 500,
+        clipsBytes: 0,
+        clipCount: 0,
+      }),
+    );
+    expect(sizes.rigsBytes).toBe(500);
+    expect(sizes.elements[key]).toMatchObject({
+      meshBytes: 500,
+      clipsBytes: "not-known",
+      totalBytes: 500,
+    });
+  });
+});
 
 describe("sizes with costs worked out elsewhere", () => {
   it.each([
