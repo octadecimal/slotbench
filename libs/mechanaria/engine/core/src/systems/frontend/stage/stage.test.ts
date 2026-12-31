@@ -665,32 +665,42 @@ it("chains move and moveTo without jumping, works while hidden, and arrives at o
   const { clock, running, system, standIn, pose } = setUp();
   const note = { scene: "table", element: "note" };
 
-  // move followed by moveTo starts from where move left off.
-  await running.call("move", { element: button, x: 40, y: -20 });
+  // Active move interrupted mid-flight by moveTo starts where move is and carries move's velocity.
+  const activeMove = running.call("move", {
+    element: button,
+    x: 80,
+    y: -40,
+    ms: 96,
+  });
+  clock.advance(48);
+  expect(pose()).toMatchObject({ x: 40, y: -20 });
   const first = running.call("moveTo", {
     element: button,
     target: { element: "note" },
     ms: 96,
   });
+  await activeMove;
   expect(pose()).toMatchObject({ x: 40, y: -20 });
   clock.advance(48);
-  // Halfway between (40, -20) and (-135, -215) is (-47.5, -117.5).
-  expect(pose().x).toBeCloseTo(-47.5);
-  expect(pose().y).toBeCloseTo(-117.5);
+  // Halfway between (40, -20) and (-135, -215), carrying active move velocity (80/96, -40/96) px/ms:
+  // h10(0.5) = 0.125 => (+10, -5) from (-47.5, -117.5) => (-37.5, -122.5).
+  expect(pose().x).toBeCloseTo(-37.5);
+  expect(pose().y).toBeCloseTo(-122.5);
 
-  // Interrupt mid-flight with a second moveTo to reel cell (2, 1): starts from (-47.5, -117.5), no jump!
+  // Interrupt mid-flight with a second moveTo to reel cell (2, 1): starts from (-37.5, -122.5), no jump!
   const second = running.call("moveTo", {
     element: button,
     target: { column: 2, row: 1 },
     ms: 96,
   });
   await first;
-  expect(pose().x).toBeCloseTo(-47.5);
-  expect(pose().y).toBeCloseTo(-117.5);
+  expect(pose().x).toBeCloseTo(-37.5);
+  expect(pose().y).toBeCloseTo(-122.5);
   clock.advance(48);
-  // Halfway along second moveTo, carrying first's velocity at 48 ms: v0 = (-175 * 1.5 / 96, -195 * 1.5 / 96), h10(0.5) = 0.125.
-  expect(pose().x).toBeCloseTo(31.25 - 175 * 1.5 * 0.125);
-  expect(pose().y).toBeCloseTo(-112.5 - 195 * 1.5 * 0.125);
+  // Halfway along second moveTo, carrying first's velocity at 48 ms:
+  // v1 = ((-175 * 1.5 - 80 * 0.25) / 96, (-195 * 1.5 + 40 * 0.25) / 96) = (-282.5 / 96, -282.5 / 96).
+  expect(pose().x).toBeCloseTo(36.25 - 282.5 * 0.125);
+  expect(pose().y).toBeCloseTo(-115 - 282.5 * 0.125);
   clock.advance(48);
   await second;
   expect(pose().x).toBeCloseTo(110);
@@ -1227,4 +1237,63 @@ it("keeps an element clip playing while moveTo moves the same element", async ()
   const clipResult = await clip;
   expect(clipResult["reason"]).toBe("finished");
   expect(gem.pose.x).toBeCloseTo(200);
+});
+
+it("starts a new moveTo from where an arrived object stands when its former target moved on, including across a rotation", async () => {
+  const clock = createStandInClock();
+  const standIn = createStandInStage(clock.system, {
+    table: {
+      size: { x: 0, y: 0, width: 1000, height: 600 },
+      elements: {
+        a: { x: 0, y: 0, width: 20, height: 20 },
+        b: { x: 260, y: 0, width: 20, height: 20 },
+        home: { x: 0, y: 0, width: 20, height: 20 },
+      },
+      portrait: {
+        size: { x: 0, y: 0, width: 600, height: 1000 },
+        elements: {
+          a: { x: 40, y: 200, width: 20, height: 20 },
+          b: { x: 400, y: 600, width: 20, height: 20 },
+          home: { x: 100, y: 500, width: 20, height: 20 },
+        },
+      },
+    },
+  });
+  const aRef = { scene: "table", element: "a" };
+  const bRef = { scene: "table", element: "b" };
+  const a = standIn.system.element(aRef);
+  const b = standIn.system.element(bRef);
+
+  // A arrives at B (x = 260), then B moves on to x = 420.
+  await standIn.running.call("moveTo", {
+    element: aRef,
+    target: { element: "b" },
+  });
+  expect(a.pose.x).toBeCloseTo(260);
+  await standIn.running.call("move", { element: bRef, x: 160, y: 0 });
+  expect(-b.scene.x + b.pose.x).toBeCloseTo(430);
+  expect(a.pose.x).toBeCloseTo(260);
+
+  // A sets off toward home (x = 0) in 160 ms: first picture (16 ms, u = 0.1, e = 0.028)
+  // must be 260 - 260 * 0.028 = 252.72, not 420 - 420 * 0.028 = 408.24.
+  const travel = standIn.running.call("moveTo", {
+    element: aRef,
+    target: { element: "home" },
+    ms: 160,
+  });
+  clock.advance(16);
+  expect(a.pose.x).toBeCloseTo(252.72, 2);
+
+  // Rotate to portrait halfway through (80 ms, u = 0.5): because A no longer stood on B,
+  // its start stays offset (260, 0) from A's portrait rest center (50, 210) => (310, 210),
+  // halfway to portrait home center (110, 510) => (210, 360) (not portrait B at 410, 610).
+  clock.advance(64);
+  standIn.turn(true);
+  expect(-a.scene.x + a.pose.x).toBeCloseTo(210, 2);
+  expect(-a.scene.y + a.pose.y).toBeCloseTo(360, 2);
+
+  clock.advance(80);
+  await travel;
+  expect(-a.scene.x + a.pose.x).toBeCloseTo(110, 2);
+  expect(-a.scene.y + a.pose.y).toBeCloseTo(510, 2);
 });

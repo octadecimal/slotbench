@@ -2016,4 +2016,118 @@ describe("buildScene", () => {
     });
     table.dispose();
   });
+
+  it("does not jump when an arrived element starts a new moveTo after its former target's parent moved, including across a rotation", async () => {
+    const base = sampleDocument();
+    const doc = {
+      ...base,
+      layouts: {
+        ...base.layouts,
+        landscape: {
+          ...base.layouts.landscape,
+          placements: {
+            ...base.layouts.landscape.placements,
+            // Place button center at (200, 100), matching frame and back in landscape.
+            hud: place(155, 65),
+            button: place(5, 5),
+          },
+        },
+        portrait: {
+          size: { width: 200, height: 400 },
+          safeArea: { x: 10, y: 20, width: 180, height: 360 },
+          placements: {
+            ...base.layouts.landscape.placements,
+            hud: place(10, 260),
+            button: place(5, 5),
+            frame: place(0, 100),
+            back: place(-10, 40),
+          },
+        },
+      },
+    };
+    const scene = readScene(doc);
+    const built = buildScene(scene, sceneTextures(scene), () => {});
+    const clock = createStandInClock();
+    const { running, dispose } = runStage({
+      element: elementFinder(new Map([["table", built.elements]])),
+      clock: clock.system,
+      scenes: ["table"],
+      onStage: ["table"],
+      arrange() {},
+      findReels: () => built.elements.get("reels"),
+    });
+
+    const frame = built.elements.get("frame")!;
+    const button = built.elements.get("button")!;
+    const back = built.elements.get("back")!;
+    const frameRef = { scene: "table", element: "frame" };
+    const hudRef = { scene: "table", element: "hud" };
+
+    // Frame starts at (200, 100), arrives at button (200, 100).
+    expect(frame.sceneCenter().x).toBeCloseTo(200, 3);
+    expect(frame.sceneCenter().y).toBeCloseTo(100, 3);
+    await running.call("moveTo", {
+      element: frameRef,
+      target: { element: "button" },
+    });
+    expect(frame.sceneCenter().x).toBeCloseTo(200, 3);
+    expect(frame.sceneCenter().y).toBeCloseTo(100, 3);
+
+    // Move button's parent (hud) by +160 px; frame stays at (200, 100).
+    await running.call("move", { element: hudRef, x: 160, y: 0 });
+    expect(button.sceneCenter().x).toBeCloseTo(360, 3);
+    expect(frame.sceneCenter().x).toBeCloseTo(200, 3);
+
+    // Frame sets off toward back (200, 100) in 160 ms: first picture must stay at (200, 100),
+    // not jump to (355.52, 100).
+    const stay = running.call("moveTo", {
+      element: frameRef,
+      target: { element: "back" },
+      ms: 160,
+    });
+    clock.advance(16);
+    expect(frame.sceneCenter().x).toBeCloseTo(200, 3);
+    expect(frame.sceneCenter().y).toBeCloseTo(100, 3);
+    clock.advance(144);
+    await stay;
+
+    // Now test rotating mid-flight when frame left a former target whose parent moved on:
+    // Move hud so button is at (260, 100), bring frame there (pose.x = 60), then move hud on to +220 (button at 420).
+    await running.call("move", { element: hudRef, x: 60, y: 0 });
+    await running.call("moveTo", {
+      element: frameRef,
+      target: { element: "button" },
+    });
+    expect(frame.pose.x).toBeCloseTo(60, 3);
+    await running.call("move", { element: hudRef, x: 220, y: 0 });
+
+    const travel = running.call("moveTo", {
+      element: frameRef,
+      target: { element: "back" },
+      ms: 160,
+    });
+    clock.advance(80);
+    // Rotate to portrait halfway through (u = 0.5): start stays offset (60, 0) from portrait frame rest.
+    expect(built.turn(true)).toBe(true);
+    built.layoutChanged();
+    const portraitRest = frame.sceneCenter({ x: 0, y: 0 });
+    const portraitStart = { x: portraitRest.x + 60, y: portraitRest.y };
+    const portraitBack = back.sceneCenter();
+    expect(frame.sceneCenter().x).toBeCloseTo(
+      (portraitStart.x + portraitBack.x) / 2,
+      3,
+    );
+    expect(frame.sceneCenter().y).toBeCloseTo(
+      (portraitStart.y + portraitBack.y) / 2,
+      3,
+    );
+
+    clock.advance(80);
+    await travel;
+    expect(frame.sceneCenter().x).toBeCloseTo(portraitBack.x, 3);
+    expect(frame.sceneCenter().y).toBeCloseTo(portraitBack.y, 3);
+
+    dispose?.();
+    built.dispose();
+  });
 });

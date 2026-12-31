@@ -652,12 +652,19 @@ export function runStage(parts: StageParts): StageRun {
           }
           const { reference, part, target } = parseMoveToCall(data);
           const prevMotion = motions.move.get(part);
-          const prevArrived = arrivedMoveTo.get(part);
+          const prevArrived = prevMotion ? undefined : arrivedMoveTo.get(part);
           const v0 = prevMotion?.velocity?.() ?? ZERO;
-          const origin: MoveOrigin =
-            !prevMotion && prevArrived
-              ? prevArrived
-              : { x: part.pose.x, y: part.pose.y };
+          let origin: MoveOrigin = { x: part.pose.x, y: part.pose.y };
+          if (prevArrived) {
+            const here = sceneCenterOf(part);
+            const there = targetSceneCenter(
+              prevArrived.sceneId,
+              prevArrived.target,
+            );
+            if (Math.hypot(here.x - there.x, here.y - there.y) <= 1e-6) {
+              origin = prevArrived;
+            }
+          }
           prevMotion?.end();
           arrivedMoveTo.delete(part);
           watchLayout(part);
