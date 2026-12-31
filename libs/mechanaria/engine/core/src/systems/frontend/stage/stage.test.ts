@@ -843,3 +843,79 @@ it("keeps speed when a moveTo replaces another and keeps the successor live acro
   expect(gem.pose.x).toBeCloseTo(100);
   expect(gem.pose.y).toBeCloseTo(700);
 });
+
+it("resolves a moving target after other motions of the same frame and handles mutual moveTo without hanging (A3)", async () => {
+  const clock = createStandInClock();
+  const standIn = createStandInStage(clock.system, {
+    table: {
+      size: { x: 0, y: 0, width: 1000, height: 600 },
+      elements: {
+        a: { x: 0, y: 0, width: 20, height: 20 },
+        b: { x: 100, y: 0, width: 20, height: 20 },
+      },
+    },
+  });
+  const aRef = { scene: "table", element: "a" };
+  const bRef = { scene: "table", element: "b" };
+  const a = standIn.system.element(aRef);
+  const b = standIn.system.element(bRef);
+
+  // Start moveTo(a -> b) BEFORE move(b, +96, 0).
+  const toB = standIn.running.call("moveTo", {
+    element: aRef,
+    target: { element: "b" },
+    ms: 96,
+  });
+  const moveB = standIn.running.call("move", {
+    element: bRef,
+    x: 96,
+    y: 0,
+    ms: 96,
+  });
+
+  // At 48 ms (u = 0.5): b has moved to +48 (scene x = 158). a (rest scene x = 10) must be halfway to 158 => pose.x = 74.
+  clock.advance(48);
+  expect(b.pose.x).toBeCloseTo(48);
+  expect(a.pose.x).toBeCloseTo(74);
+
+  // At 96 ms (u = 1): b is at +96 (scene x = 206). a must stand at b's final center => pose.x = 196.
+  clock.advance(48);
+  await Promise.all([toB, moveB]);
+  expect(b.pose.x).toBeCloseTo(96);
+  expect(a.pose.x).toBeCloseTo(196);
+
+  // Module moving b in a clock.eachFrame registered AFTER moveTo(a -> b):
+  await standIn.running.call("move", { element: aRef, x: 0, y: 0 });
+  await standIn.running.call("move", { element: bRef, x: 0, y: 0 });
+  const toModB = standIn.running.call("moveTo", {
+    element: aRef,
+    target: { element: "b" },
+    ms: 96,
+  });
+  const stopMod = clock.system.eachFrame((now) => {
+    b.move(now - 96, 0);
+  });
+  clock.advance(96);
+  stopMod();
+  await toModB;
+  expect(b.pose.x).toBeCloseTo(96);
+  expect(a.pose.x).toBeCloseTo(196);
+
+  // Mutual moveTo (a -> b and b -> a) must not hang or recurse forever.
+  await standIn.running.call("move", { element: aRef, x: 0, y: 0 });
+  await standIn.running.call("move", { element: bRef, x: 0, y: 0 });
+  const ab = standIn.running.call("moveTo", {
+    element: aRef,
+    target: { element: "b" },
+    ms: 96,
+  });
+  const ba = standIn.running.call("moveTo", {
+    element: bRef,
+    target: { element: "a" },
+    ms: 96,
+  });
+  clock.advance(96);
+  await Promise.all([ab, ba]);
+  expect(Number.isFinite(a.pose.x)).toBe(true);
+  expect(Number.isFinite(b.pose.x)).toBe(true);
+});

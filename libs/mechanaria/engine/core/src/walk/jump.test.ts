@@ -517,4 +517,54 @@ describe("a jump", () => {
     expect(gemPose()).toMatchObject({ x: 0, y: 0 });
     expect(clock.waiting()).toBe(0);
   });
+
+  it("leaves plain stage.move unchanged on resume, jump, and skip in a round without moveTo (A4)", () => {
+    const clock = createStandInClock();
+    const stage = createStandInStage(clock.system, {
+      table: {
+        elements: {
+          gem: { x: 0, y: 0, width: 20, height: 20 },
+        },
+      },
+    });
+    const gem = { scene: "table", element: "gem" };
+    const { engine } = play(
+      {
+        orchestrations: {
+          slide: onRound("grid-revealed", [
+            {
+              block: "call",
+              target: "stage",
+              trigger: "move",
+              with: {
+                element: { value: gem },
+                x: { value: 80 },
+                y: { value: 40 },
+              },
+            },
+          ]),
+        },
+      },
+      {
+        systems: [stage],
+        scenes: {
+          table: {
+            elements: [{ id: "gem", name: "gem", children: [] }],
+          },
+        },
+      },
+    );
+    const gemPose = () => stage.system.element(gem).pose;
+    const round = rounds.win;
+    const during =
+      round.events.findIndex(
+        ({ payload }) => payload.kind === "grid-revealed",
+      ) + 1;
+    engine.resumeAt(answer(round), during);
+    expect(gemPose()).toMatchObject({ x: 0, y: 0 });
+    engine.jumpTo(during);
+    expect(gemPose()).toMatchObject({ x: 0, y: 0 });
+    engine.skip();
+    expect(gemPose()).toMatchObject({ x: 0, y: 0 });
+  });
 });

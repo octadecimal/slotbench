@@ -158,6 +158,7 @@ export function buildScene(
   prepareSymbolGlows?: (
     imageIds: Iterable<string>,
   ) => ReadonlyMap<string, SymbolGlow>,
+  onElementMoved?: () => void,
 ) {
   const maskTexture =
     reelMask === undefined
@@ -838,6 +839,7 @@ export function buildScene(
       layoutGrids,
       gpuHooks,
       symbolWinHooks,
+      onElementMoved,
     );
     if (liftLayer) container.addChild(liftLayer);
     elements.set(id, part);

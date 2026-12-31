@@ -117,6 +117,8 @@ export function createStandInStage(
 ): StandInStage {
   let symbolHost: SymbolClipHost | undefined;
   const host = () => symbolHost;
+  let notifyMove: (() => void) | undefined;
+  const onMoved = () => notifyMove?.();
   const liftedByScene = new Map<
     string,
     Map<string, { readonly column: number; readonly row: number }>
@@ -142,6 +144,7 @@ export function createStandInStage(
                   return target ? sceneMap.get(target) : undefined;
                 }
               : undefined,
+            onMoved,
           ),
         );
       }
@@ -233,6 +236,12 @@ export function createStandInStage(
     findReels: (scene) => {
       const reelsId = scenes[scene]?.reels?.element;
       return reelsId ? built.get(scene)?.get(reelsId) : undefined;
+    },
+    onPartMoved(listener) {
+      notifyMove = listener;
+      return () => {
+        if (notifyMove === listener) notifyMove = undefined;
+      };
     },
   });
   const liftedOf = (scene: string) =>
@@ -609,6 +618,7 @@ class RecordedElement extends RecordedPart implements StageElement {
   readonly #reels: readonly RecordedReel[];
   readonly #symbolHost: () => SymbolClipHost | undefined;
   readonly #part: ((name: string) => StagePart | undefined) | undefined;
+  readonly #onMoved: (() => void) | undefined;
   #symbolWin: SymbolWinState | undefined;
   #symbolGlowsPrepared = false;
 
@@ -620,6 +630,7 @@ class RecordedElement extends RecordedPart implements StageElement {
     bounds: Box,
     symbolHost: () => SymbolClipHost | undefined,
     part?: (name: string) => StagePart | undefined,
+    onMoved?: () => void,
   ) {
     const { rest, grid, visible, scene } = measure(element, reels, bounds);
     super(rest, visible, grid.symbols, scene, sceneId, undefined, symbolHost);
@@ -627,6 +638,7 @@ class RecordedElement extends RecordedPart implements StageElement {
     this.#name = name;
     this.#symbolHost = symbolHost;
     this.#part = part;
+    this.#onMoved = onMoved;
     this.grid = grid;
     this.#displayGrid = grid;
     this.#reels =
@@ -645,6 +657,10 @@ class RecordedElement extends RecordedPart implements StageElement {
               ),
           )
         : [];
+  }
+  override move(x: number, y: number) {
+    super.move(x, y);
+    this.#onMoved?.();
   }
   part(name: string) {
     return this.#part?.(name);

@@ -91,6 +91,7 @@ export interface StageParts {
   report?(failure: Error): void;
   readonly reducedMotion?: () => boolean;
   readonly findReels?: (scene: string) => RestingElement | undefined;
+  readonly onPartMoved?: (listener: () => void) => () => void;
 }
 
 export interface StageRun extends RunningSystem<Stage> {
@@ -136,6 +137,21 @@ interface Motion {
   readonly velocity?: () => Point;
 }
 
+interface ActiveMoveTo {
+  readonly part: RestingElement;
+  readonly sceneId: string;
+  readonly target: MoveToTarget;
+  readonly origin: MoveOrigin;
+  readonly start: number;
+  readonly ms: number;
+  lastShare: number;
+  readonly stepAt: (
+    share: number,
+    prev?: ReadonlyMap<RestingElement, Point>,
+  ) => void;
+  readonly finish: (completed: boolean) => void;
+}
+
 /** Gives a stage its triggers. */
 export function runStage(parts: StageParts): StageRun {
   const { element: find, clock } = parts;
@@ -152,11 +168,20 @@ export function runStage(parts: StageParts): StageRun {
   const lookMotions = new Map<string, Motion>();
   const arrivedMoveTo = new Map<
     RestingElement,
-    { readonly sceneId: string; readonly target: MoveToTarget }
+    {
+      readonly sceneId: string;
+      readonly target: MoveToTarget;
+      readonly arrivedAt: number;
+    }
   >();
-  const activeMoveTo = new Map<RestingElement, () => void>();
+  const plainMoveTicks = new Map<StagePart, (now: number) => void>();
+  const activeMoveTo = new Map<RestingElement, ActiveMoveTo>();
   const layoutUnsubscribes = new Map<RestingElement, () => void>();
   const replayedMove = new Set<RestingElement>();
+  let moveFrameCancel: (() => void) | undefined;
+  let inMoveSync = false;
+  let framePrevNow: number | undefined;
+  let framePrevCenters = new Map<RestingElement, Point>();
   // What a snap returns to rest. The rest is as a module placed it.
   const changed = {
     move: new Set<RestingElement>(),
@@ -220,10 +245,22 @@ export function runStage(parts: StageParts): StageRun {
     return target;
   };
 
-  const targetSceneCenter = (sceneId: string, target: MoveToTarget) => {
+  const targetPartOf = (
+    sceneId: string,
+    target: MoveToTarget,
+  ): RestingElement | undefined =>
+    "element" in target
+      ? find({ scene: sceneId, element: target.element })
+      : parts.findReels?.(sceneId);
+
+  const targetSceneCenter = (
+    sceneId: string,
+    target: MoveToTarget,
+    prev?: ReadonlyMap<RestingElement, Point>,
+  ) => {
     if ("element" in target) {
       const targetPart = find({ scene: sceneId, element: target.element });
-      return sceneCenterOf(targetPart);
+      return prev?.get(targetPart) ?? sceneCenterOf(targetPart);
     }
     const reels = parts.findReels?.(sceneId);
     if (!reels) {
@@ -247,16 +284,173 @@ export function runStage(parts: StageParts): StageRun {
     };
   };
 
-  const syncAllMoveTos = () => {
-    // Two passes ensure chained targets (A -> B -> C) settle to the new layout's final positions.
-    for (let pass = 0; pass < 2; pass += 1) {
-      for (const [part, { sceneId, target }] of arrivedMoveTo) {
-        const pose = poseForCenterOf(part, targetSceneCenter(sceneId, target));
-        part.move(pose.x, pose.y);
+  const evaluateActiveMoveTos = (
+    now: number | undefined,
+    prevCenters: ReadonlyMap<RestingElement, Point>,
+  ) => {
+    if (activeMoveTo.size === 0) return;
+    const visited = new Set<RestingElement>();
+    const visiting = new Set<RestingElement>();
+    const cyclic = new Set<RestingElement>();
+    const order: ActiveMoveTo[] = [];
+    const visit = (entry: ActiveMoveTo) => {
+      if (visited.has(entry.part)) return;
+      visiting.add(entry.part);
+      const deps: RestingElement[] = [];
+      const targetPart = targetPartOf(entry.sceneId, entry.target);
+      if (targetPart) deps.push(targetPart);
+      if (entry.origin.kind === "target") {
+        const originPart = targetPartOf(
+          entry.origin.sceneId,
+          entry.origin.target,
+        );
+        if (originPart) deps.push(originPart);
       }
-      for (const update of activeMoveTo.values()) update();
+      for (const dep of deps) {
+        if (visiting.has(dep)) {
+          cyclic.add(dep);
+          cyclic.add(entry.part);
+        } else {
+          const depEntry = activeMoveTo.get(dep);
+          if (depEntry && !visited.has(dep)) visit(depEntry);
+        }
+      }
+      visiting.delete(entry.part);
+      visited.add(entry.part);
+      order.push(entry);
+    };
+    for (const entry of activeMoveTo.values()) visit(entry);
+    const cyclePrev =
+      cyclic.size > 0
+        ? new Map(
+            [...cyclic]
+              .map((p) => {
+                const pt = prevCenters.get(p);
+                return pt ? ([p, pt] as const) : undefined;
+              })
+              .filter(
+                (pair): pair is readonly [RestingElement, Point] =>
+                  pair !== undefined,
+              ),
+          )
+        : undefined;
+    const finished: ActiveMoveTo[] = [];
+    for (const entry of order) {
+      const share =
+        now !== undefined
+          ? Math.min(1, Math.max(0, (now - entry.start) / entry.ms))
+          : entry.lastShare;
+      entry.stepAt(share, cyclePrev);
+      if (now !== undefined && share === 1) finished.push(entry);
+    }
+    for (const entry of finished) {
+      arrivedMoveTo.set(entry.part, {
+        sceneId: entry.sceneId,
+        target: entry.target,
+        arrivedAt: now!,
+      });
+      entry.finish(true);
     }
   };
+
+  const evaluateArrivedMoveTos = (onlyAt?: number) => {
+    if (arrivedMoveTo.size === 0) return;
+    const visited = new Set<RestingElement>();
+    const visiting = new Set<RestingElement>();
+    const visit = (part: RestingElement) => {
+      if (visited.has(part)) return;
+      const entry = arrivedMoveTo.get(part);
+      if (!entry) return;
+      if (onlyAt !== undefined && entry.arrivedAt !== onlyAt) return;
+      visiting.add(part);
+      const dep = targetPartOf(entry.sceneId, entry.target);
+      if (
+        dep &&
+        arrivedMoveTo.has(dep) &&
+        !visited.has(dep) &&
+        !visiting.has(dep)
+      ) {
+        visit(dep);
+      }
+      visiting.delete(part);
+      visited.add(part);
+      const pose = poseForCenterOf(
+        part,
+        targetSceneCenter(entry.sceneId, entry.target),
+      );
+      part.move(pose.x, pose.y);
+    };
+    for (const part of arrivedMoveTo.keys()) visit(part);
+  };
+
+  const stopMoveFrameIfIdle = () => {
+    if (
+      plainMoveTicks.size === 0 &&
+      activeMoveTo.size === 0 &&
+      moveFrameCancel
+    ) {
+      moveFrameCancel();
+      moveFrameCancel = undefined;
+    }
+  };
+
+  const ensureMoveFrame = () => {
+    if (moveFrameCancel) return;
+    moveFrameCancel = clock.eachFrame((now) => {
+      inMoveSync = true;
+      try {
+        for (const tick of [...plainMoveTicks.values()]) tick(now);
+        const prev = new Map<RestingElement, Point>();
+        for (const part of activeMoveTo.keys()) {
+          prev.set(part, sceneCenterOf(part));
+        }
+        framePrevNow = now;
+        framePrevCenters = prev;
+        evaluateActiveMoveTos(now, prev);
+      } finally {
+        inMoveSync = false;
+      }
+      stopMoveFrameIfIdle();
+    });
+  };
+
+  const syncAllMoveTos = () => {
+    inMoveSync = true;
+    try {
+      const prev = new Map<RestingElement, Point>();
+      for (const part of activeMoveTo.keys()) {
+        prev.set(part, sceneCenterOf(part));
+      }
+      evaluateArrivedMoveTos();
+      evaluateActiveMoveTos(undefined, prev);
+    } finally {
+      inMoveSync = false;
+    }
+  };
+
+  const unsubscribePartMoved = parts.onPartMoved?.(() => {
+    if (inMoveSync) return;
+    const now = clock.now();
+    let hasSameFrameArrived = false;
+    for (const entry of arrivedMoveTo.values()) {
+      if (entry.arrivedAt === now) {
+        hasSameFrameArrived = true;
+        break;
+      }
+    }
+    if (activeMoveTo.size === 0 && !hasSameFrameArrived) return;
+    inMoveSync = true;
+    try {
+      const prev =
+        framePrevNow === now
+          ? framePrevCenters
+          : new Map([...activeMoveTo.keys()].map((p) => [p, sceneCenterOf(p)]));
+      if (hasSameFrameArrived) evaluateArrivedMoveTos(now);
+      if (activeMoveTo.size > 0) evaluateActiveMoveTos(undefined, prev);
+    } finally {
+      inMoveSync = false;
+    }
+  });
 
   const watchLayout = (part: RestingElement) => {
     if (layoutUnsubscribes.has(part)) return;
@@ -291,17 +485,18 @@ export function runStage(parts: StageParts): StageRun {
     watchLayout(part);
     const pose = poseForCenterOf(part, targetSceneCenter(sceneId, target));
     part.move(pose.x, pose.y);
-    arrivedMoveTo.set(part, { sceneId, target });
+    arrivedMoveTo.set(part, { sceneId, target, arrivedAt: clock.now() });
   };
 
   const originSceneCenter = (
     part: RestingElement,
     origin: MoveOrigin,
+    prev?: ReadonlyMap<RestingElement, Point>,
   ): Point =>
     origin.kind === "rest"
       ? sceneCenterOf(part, { x: 0, y: 0 })
       : origin.kind === "target"
-        ? targetSceneCenter(origin.sceneId, origin.target)
+        ? targetSceneCenter(origin.sceneId, origin.target, prev)
         : sceneCenterOf(part, origin);
 
   /** The element of a trigger, and what its event carries. */
@@ -551,19 +746,44 @@ export function runStage(parts: StageParts): StageRun {
           const toX = data["x"] as number;
           const toY = data["y"] as number;
           const ms = data["ms"] as number;
-          await animate(
-            "move",
-            part,
-            ms,
-            (share) => part.move(x + (toX - x) * share, y + (toY - y) * share),
-            ms > 0
-              ? () => {
-                  const s = sceneCenterOf(part, { x, y });
-                  const e = sceneCenterOf(part, { x: toX, y: toY });
-                  return { x: (e.x - s.x) / ms, y: (e.y - s.y) / ms };
-                }
-              : undefined,
-          );
+          motions.move.get(part)?.end();
+          if (!(ms > 0)) {
+            part.move(toX, toY);
+            return element;
+          }
+          await new Promise<boolean>((resolve) => {
+            const start = clock.now();
+            let settled = false;
+            const cancel = () => {
+              if (plainMoveTicks.get(part) === tick)
+                plainMoveTicks.delete(part);
+              if (motions.move.get(part) === motion) motions.move.delete(part);
+              stopMoveFrameIfIdle();
+            };
+            const finish = (completed: boolean) => {
+              if (settled) return;
+              settled = true;
+              cancel();
+              resolve(completed);
+            };
+            const tick = (now: number) => {
+              const share = Math.min(1, Math.max(0, (now - start) / ms));
+              part.move(x + (toX - x) * share, y + (toY - y) * share);
+              if (share === 1) finish(true);
+            };
+            const motion: Motion = {
+              cancel,
+              end: () => finish(false),
+              velocity: () => {
+                const s = sceneCenterOf(part, { x, y });
+                const e = sceneCenterOf(part, { x: toX, y: toY });
+                return { x: (e.x - s.x) / ms, y: (e.y - s.y) / ms };
+              },
+            };
+            motions.move.set(part, motion);
+            plainMoveTicks.set(part, tick);
+            ensureMoveFrame();
+          });
           return element;
         },
         async moveTo(data) {
@@ -592,55 +812,79 @@ export function runStage(parts: StageParts): StageRun {
           prevMotion?.end();
           arrivedMoveTo.delete(part);
           watchLayout(part);
-          let lastShare = 0;
           let lastStart = originSceneCenter(part, origin);
           let lastEnd = targetSceneCenter(reference.scene, target);
-          const stepAt = (share: number) => {
-            lastShare = share;
-            const e = smoothstep(share);
-            const h10 = share * (1 - share) * (1 - share);
-            lastStart = originSceneCenter(part, origin);
-            lastEnd = targetSceneCenter(reference.scene, target);
-            const dist = Math.hypot(
-              lastEnd.x - lastStart.x,
-              lastEnd.y - lastStart.y,
-            );
-            const x =
-              lastStart.x + (lastEnd.x - lastStart.x) * e + v0.x * ms * h10;
-            const y =
-              lastStart.y +
-              (lastEnd.y - lastStart.y) * e +
-              v0.y * ms * h10 -
-              arc * dist * 4 * e * (1 - e);
-            const pose = poseForCenterOf(part, { x, y });
-            part.move(pose.x, pose.y);
-          };
-          const velocity = (): Point => {
-            const u = lastShare;
-            const deDt = (6 * u * (1 - u)) / ms;
-            const dh10Factor = (1 - u) * (1 - 3 * u);
-            const dx = lastEnd.x - lastStart.x;
-            const dy = lastEnd.y - lastStart.y;
-            const e = smoothstep(u);
-            const dist = Math.hypot(dx, dy);
-            const arcDyDt = -arc * dist * 4 * (1 - 2 * e) * deDt;
-            return {
-              x: dx * deDt + v0.x * dh10Factor,
-              y: dy * deDt + v0.y * dh10Factor + arcDyDt,
+          await new Promise<boolean>((resolve) => {
+            const start = clock.now();
+            let settled = false;
+            const stepAt = (
+              share: number,
+              prev?: ReadonlyMap<RestingElement, Point>,
+            ) => {
+              entry.lastShare = share;
+              const e = smoothstep(share);
+              const h10 = share * (1 - share) * (1 - share);
+              lastStart = originSceneCenter(part, origin, prev);
+              lastEnd = targetSceneCenter(reference.scene, target, prev);
+              const dist = Math.hypot(
+                lastEnd.x - lastStart.x,
+                lastEnd.y - lastStart.y,
+              );
+              const x =
+                lastStart.x + (lastEnd.x - lastStart.x) * e + v0.x * ms * h10;
+              const y =
+                lastStart.y +
+                (lastEnd.y - lastStart.y) * e +
+                v0.y * ms * h10 -
+                arc * dist * 4 * e * (1 - e);
+              const pose = poseForCenterOf(part, { x, y });
+              part.move(pose.x, pose.y);
             };
-          };
-          const update = () => stepAt(lastShare);
-          activeMoveTo.set(part, update);
-          let completed: boolean;
-          try {
-            completed =
-              (await animate("move", part, ms, stepAt, velocity)) === true;
-          } finally {
-            if (activeMoveTo.get(part) === update) activeMoveTo.delete(part);
-          }
-          if (completed) {
-            arrivedMoveTo.set(part, { sceneId: reference.scene, target });
-          }
+            const velocity = (): Point => {
+              const u = entry.lastShare;
+              const deDt = (6 * u * (1 - u)) / ms;
+              const dh10Factor = (1 - u) * (1 - 3 * u);
+              const dx = lastEnd.x - lastStart.x;
+              const dy = lastEnd.y - lastStart.y;
+              const e = smoothstep(u);
+              const dist = Math.hypot(dx, dy);
+              const arcDyDt = -arc * dist * 4 * (1 - 2 * e) * deDt;
+              return {
+                x: dx * deDt + v0.x * dh10Factor,
+                y: dy * deDt + v0.y * dh10Factor + arcDyDt,
+              };
+            };
+            const cancel = () => {
+              if (activeMoveTo.get(part) === entry) activeMoveTo.delete(part);
+              if (motions.move.get(part) === motion) motions.move.delete(part);
+              stopMoveFrameIfIdle();
+            };
+            const finish = (completed: boolean) => {
+              if (settled) return;
+              settled = true;
+              cancel();
+              resolve(completed);
+            };
+            const entry: ActiveMoveTo = {
+              part,
+              sceneId: reference.scene,
+              target,
+              origin,
+              start,
+              ms,
+              lastShare: 0,
+              stepAt,
+              finish,
+            };
+            const motion: Motion = {
+              cancel,
+              end: () => finish(false),
+              velocity,
+            };
+            motions.move.set(part, motion);
+            activeMoveTo.set(part, entry);
+            ensureMoveFrame();
+          });
           return { element: data["element"] as Data };
         },
         async fade(data) {
@@ -712,35 +956,42 @@ export function runStage(parts: StageParts): StageRun {
         idle: () => clips?.idle() ?? [],
       },
       snap() {
-        for (const running of Object.values(motions)) {
-          for (const { cancel } of running.values()) cancel();
-          running.clear();
-        }
-        activeMoveTo.clear();
-        for (const [part] of [...arrivedMoveTo]) {
-          if (!replayedMove.has(part)) arrivedMoveTo.delete(part);
-        }
-        for (const [scene, { cancel }] of [...lookMotions]) {
-          cancel();
-          parts.showLook?.(scene, display.looks.get(scene));
-        }
-        lookMotions.clear();
-        for (const part of changed.move) {
-          if (!replayedMove.has(part)) part.move(0, 0);
-        }
-        for (const part of changed.fade) part.fade(1);
-        for (const part of changed.show) part.resetVisibility();
-        for (const [key, set] of Object.entries(changed)) {
-          if (key === "move") {
-            for (const part of [...set]) {
-              if (!replayedMove.has(part)) set.delete(part);
-            }
-          } else {
-            set.clear();
+        inMoveSync = true;
+        try {
+          for (const running of Object.values(motions)) {
+            for (const { cancel } of running.values()) cancel();
+            running.clear();
           }
+          plainMoveTicks.clear();
+          activeMoveTo.clear();
+          stopMoveFrameIfIdle();
+          for (const [part] of [...arrivedMoveTo]) {
+            if (!replayedMove.has(part)) arrivedMoveTo.delete(part);
+          }
+          for (const [scene, { cancel }] of [...lookMotions]) {
+            cancel();
+            parts.showLook?.(scene, display.looks.get(scene));
+          }
+          lookMotions.clear();
+          for (const part of changed.move) {
+            if (!replayedMove.has(part)) part.move(0, 0);
+          }
+          for (const part of changed.fade) part.fade(1);
+          for (const part of changed.show) part.resetVisibility();
+          for (const [key, set] of Object.entries(changed)) {
+            if (key === "move") {
+              for (const part of [...set]) {
+                if (!replayedMove.has(part)) set.delete(part);
+              }
+            } else {
+              set.clear();
+            }
+          }
+          replayedMove.clear();
+          clips?.snap();
+        } finally {
+          inMoveSync = false;
         }
-        replayedMove.clear();
-        clips?.snap();
       },
     };
   });
@@ -781,7 +1032,10 @@ export function runStage(parts: StageParts): StageRun {
         for (const { cancel } of running.values()) cancel();
         running.clear();
       }
+      plainMoveTicks.clear();
       activeMoveTo.clear();
+      stopMoveFrameIfIdle();
+      unsubscribePartMoved?.();
       arrivedMoveTo.clear();
       for (const unsub of layoutUnsubscribes.values()) unsub();
       layoutUnsubscribes.clear();
@@ -805,18 +1059,25 @@ export function runStage(parts: StageParts): StageRun {
             // Clear active clips silently before `setTo` rewinds model fields (like the grid)
             // so module subscriptions do not stop plays aloud during a skip or jump.
             clips?.snap();
-            replayedMove.clear();
-            for (const { cancel } of motions.move.values()) cancel();
-            motions.move.clear();
-            activeMoveTo.clear();
-            for (const part of changed.move) {
-              const prev = beforeMoved.get(part);
-              part.move(prev?.x ?? 0, prev?.y ?? 0);
-              if (!prev) changed.move.delete(part);
-            }
-            arrivedMoveTo.clear();
-            for (const [part, target] of beforeArrived) {
-              arrivedMoveTo.set(part, target);
+            inMoveSync = true;
+            try {
+              replayedMove.clear();
+              for (const { cancel } of motions.move.values()) cancel();
+              motions.move.clear();
+              plainMoveTicks.clear();
+              activeMoveTo.clear();
+              stopMoveFrameIfIdle();
+              arrivedMoveTo.clear();
+              for (const part of changed.move) {
+                const prev = beforeMoved.get(part);
+                part.move(prev?.x ?? 0, prev?.y ?? 0);
+                if (!prev) changed.move.delete(part);
+              }
+              for (const [part, target] of beforeArrived) {
+                arrivedMoveTo.set(part, target);
+              }
+            } finally {
+              inMoveSync = false;
             }
             for (const scene of new Set([
               ...display.looks.keys(),
@@ -837,7 +1098,13 @@ export function runStage(parts: StageParts): StageRun {
             moveToNow(part, reference.scene, target);
             replayedMove.add(part);
           } else if (trigger === "move") {
-            const [part] = change("move", data);
+            const ref = mustPass(
+              "The element",
+              check(referenceTargetSchema, data["element"]),
+            );
+            const part = find(ref);
+            if (!replayedMove.has(part) && !arrivedMoveTo.has(part)) return;
+            changed.move.add(part);
             motions.move.get(part)?.end();
             arrivedMoveTo.delete(part);
             part.move(data["x"] as number, data["y"] as number);
