@@ -1,4 +1,8 @@
-import { readFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { verifyArchive } from "@emotiona/consumer";
 import { createClock } from "mechanaria-engine-backend/systems/clock";
@@ -18,8 +22,10 @@ import {
   readMathPackage,
 } from "mechanaria-round-picker-backend";
 import { describe, expect, it } from "vitest";
+import { openServerGame, rehearse } from "./game-folder.ts";
 import { createOperator } from "./operator.ts";
 import { registryFor } from "./registry.ts";
+import { startServer } from "./start.ts";
 
 const bytes = new Uint8Array(
   readFileSync(
@@ -92,3 +98,46 @@ describe("the server's start", () => {
     expect(() => mustPayWholeUnits(math, rules.betLevels)).not.toThrow();
   });
 });
+
+it(
+  "picks, stores and settles rounds with open reels, also after a restart",
+  { timeout: 60_000 },
+  async () => {
+    const data = mkdtempSync(join(tmpdir(), "mechanaria-opening-"));
+    const opened = await openServerGame(
+      dirname(
+        fileURLToPath(import.meta.resolve("mechanaria-opening-six/game.json")),
+      ),
+    );
+    /** One spin of the command, against a server that picks this round. */
+    const spin = async (round: string) => {
+      const server = await startServer({
+        game: opened.game,
+        fingerprint: opened.fingerprint,
+        math: rehearse(opened, round),
+        data: join(data, "server"),
+        port: 0,
+      });
+      try {
+        const child = spawn(process.execPath, [
+          join(import.meta.dirname, "spin.ts"),
+          ...["--url", server.url, "--keep", join(data, "player.json")],
+        ]);
+        let said = "";
+        child.stdout.on("data", (text) => (said += String(text)));
+        await once(child, "close");
+        return said.trimEnd().split(/\r?\n/);
+      } finally {
+        await server.stop();
+      }
+    };
+    try {
+      expect((await spin("big-win")).at(-1)).toMatch(/which is right\.$/);
+      const [resumed, settled] = await spin("loss-open");
+      expect(resumed).toMatch(/^Session resumed\./);
+      expect(settled).toMatch(/bet \+ 0 won = \d+, which is right\.$/);
+    } finally {
+      rmSync(data, { recursive: true, force: true });
+    }
+  },
+);
