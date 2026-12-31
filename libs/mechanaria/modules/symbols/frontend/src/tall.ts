@@ -3,6 +3,7 @@
 import type { Data, Json } from "mechanaria-engine-core/contract";
 import type { Clock } from "mechanaria-engine-core/systems/clock";
 import type {
+  Dive,
   ReelFrame,
   ReelPart,
   StageElement,
@@ -15,8 +16,19 @@ import type {
 const leaveMs = 120;
 /** How long the picture takes to come with less movement. */
 const stillMs = 120;
-/** How long the symbols stay under a clip, and how long they then take to fade. */
-const clipLeave = { afterMs: 60, ms: 120 };
+/** How the symbols of a reel leave under a clip, which a game chooses. */
+export interface Leave {
+  /** When they begin to leave, in ms from the clip's start. */
+  readonly from: number;
+  /** When the one in the lowest row is gone. */
+  readonly by: number;
+  /** How much later one is gone in each row above it. */
+  readonly row: number;
+  /** How far each sinks as it fades, in parts of a cell. */
+  readonly sink: number;
+  /** The height in its cell below which it cannot be seen, or 0 for none. */
+  readonly waterline: number;
+}
 
 const clamp = (share: number) => Math.min(1, Math.max(0, share));
 const ease = (share: number) => share * share * (3 - 2 * share);
@@ -54,8 +66,11 @@ export interface TallReels {
   /** Opens these reels. Resolves when the last picture stands. */
   open(reels: readonly TallReel[], ms: number, still: boolean): Promise<void>;
   isOpen(column: number): boolean;
-  /** How much of the symbol that stood in this row can be seen. */
-  oldOpacity(column: number, row: number): number | undefined;
+  /** How the symbol that stood in this row is seen, or undefined as usual. */
+  old(
+    column: number,
+    row: number,
+  ): { readonly opacity: number; readonly dive?: Dive } | undefined;
   /** How much can be seen of what lies beyond the rows that a moving reel starts from. */
   beyondOpacity(column: number): number | undefined;
   /** What the reel of this column did last. */
@@ -143,13 +158,15 @@ export function createTallReels({
   clock,
   refade,
   reducedMotion,
+  leave,
 }: {
   readonly area: StageElement;
   readonly picture: StageElement;
   readonly beneath: StageElement | undefined;
   readonly clock: Clock;
   readonly reducedMotion: () => boolean;
-  /** Shows the symbols of a reel as much as `oldOpacity` says. */
+  readonly leave: Leave;
+  /** Shows the symbols of a reel as `old` says. */
   readonly refade: (column: number) => void;
 }): TallReels {
   const { rows, columns } = area.grid;
@@ -210,6 +227,40 @@ export function createTallReels({
     now < endOf(one) ||
     (!one.still && !!(one.clips.picture?.loops || one.clips.beneath?.loops));
 
+  /** A clip has no upper edge that reaches them, so the game says how they leave. */
+  const underClip = (one: Opening, row: number, since: number) => {
+    // A clip for one row draws what landed there from its first picture.
+    const drawn = one.clips.picture?.name !== "opens" && row === one.row;
+    const gone = leave.by + (rows - 1 - row) * leave.row;
+    if ((drawn && since >= 0) || clock.now() >= endOf(one) || since >= gone) {
+      return { opacity: 0 };
+    }
+    const share = clamp((since - leave.from) / (gone - leave.from));
+    if (share === 0 || (leave.sink === 0 && leave.waterline === 0)) {
+      return { opacity: 1 - share };
+    }
+    const dive: Dive = {
+      down: leave.sink * share,
+      // The line rises into its place, so that nothing is cut off at once.
+      ...(leave.waterline > 0 && {
+        waterline: { height: leave.waterline, ramp: Math.min(1, share * 4) },
+      }),
+    };
+    return { opacity: 1 - share, dive };
+  };
+  /** The picture climbs, and each symbol goes as its upper edge reaches it. */
+  const underEdge = ({ ms }: Opening, row: number, since: number) => {
+    // It is gone only when the edge has passed the top of its place, so that the
+    // place never stands empty.
+    const gone = ms * reachedAt((rows - row) / rows);
+    if (since >= gone) return 0;
+    const from = Math.max(
+      ms * reachedAt((rows - 1 - row) / rows),
+      gone - leaveMs,
+    );
+    return 1 - clamp((since - from) / (gone - from));
+  };
+
   const stateOf = (one: Opening, now: number): TallState | undefined => {
     const { start, ms, still, rolled, clips, row } = one;
     if (now < start) return undefined;
@@ -268,30 +319,15 @@ export function createTallReels({
       return done;
     },
     isOpen: (column) => open.has(column),
-    oldOpacity(column, row) {
+    old(column, row) {
       const one = open.get(column);
       if (!one) return undefined;
-      const { start, ms, still, clips } = one;
+      const { start, still, clips } = one;
       const since = clock.now() - start;
-      if (still) return 1 - clamp(since / stillMs);
-      // A clip for one row draws what landed there from its first picture.
-      const drawn = clips.picture && clips.picture.name !== "opens";
-      if (drawn && row === one.row && since >= 0) return 0;
-      // A clip has no upper edge that reaches them.
-      if (clips.picture) {
-        return clock.now() >= endOf(one)
-          ? 0
-          : 1 - clamp((since - clipLeave.afterMs) / clipLeave.ms);
-      }
-      // It is gone only when the edge has passed the top of its place, so that the
-      // place never stands empty.
-      const gone = ms * reachedAt((rows - row) / rows);
-      if (since >= gone) return 0;
-      const from = Math.max(
-        ms * reachedAt((rows - 1 - row) / rows),
-        gone - leaveMs,
-      );
-      return 1 - clamp((since - from) / (gone - from));
+      if (still) return { opacity: 1 - clamp(since / stillMs) };
+      return clips.picture
+        ? underClip(one, row, since)
+        : { opacity: underEdge(one, row, since) };
     },
     beyondOpacity(column) {
       const one = open.get(column);

@@ -190,8 +190,22 @@ export interface ReelPart extends StagePart {
    * the reel or as high as its rows, with `beneath` under it and under the symbols.
    */
   attachTall(picture: StageElement, beneath?: StageElement): TallNode;
-  /** How much of what was attached for a row of this reel can be seen. */
-  fadeSlot(row: number, opacity: number): void;
+  /**
+   * How much of what was attached for a row of this reel can be seen, and how far a
+   * symbol of it has sunk.
+   */
+  fadeSlot(row: number, opacity: number, dive?: Dive): void;
+}
+
+/** A symbol that sinks in its cell. Both measures are in parts of the cell's height. */
+export interface Dive {
+  readonly down: number;
+  /** It cannot be seen below this height in its cell. */
+  readonly waterline?: {
+    readonly height: number;
+    /** How far the line has risen into place, from 0 to 1. */
+    readonly ramp: number;
+  };
 }
 
 /** Where the tall picture of a reel is. */

@@ -6,6 +6,7 @@ import {
   removed,
   type Box,
   type CellSlotRef,
+  type Dive,
   type DrawingNode,
   type Pose,
   type ReelFrame,
@@ -35,6 +36,7 @@ import {
 } from "../../scene/matrix.ts";
 import { BoxLayer } from "./draw-boxes.ts";
 import { createDigitText } from "./digit-text.ts";
+import { createSubmerged, type Submerged } from "./submerge.ts";
 import { runSyncPreloadStep } from "./preload.ts";
 import {
   CanvasTextMetrics,
@@ -117,6 +119,9 @@ export interface TallDrawing {
   hide(): void;
   destroy(): void;
 }
+
+/** How soft the edge of a waterline is, in parts of a cell. */
+const waterlineSoft = 0.24;
 
 /** A tall picture drawn above the dark sheet of a win. */
 export interface LiftedTall {
@@ -265,9 +270,26 @@ export class DrawnPart implements StagePart {
     for (const refresh of this.#symbolNodes) refresh();
     this.#changed();
   }
-  fadeSlot(row: number, opacity: number) {
-    if ((this.#rowOpacity.get(row) ?? 1) === opacity) return;
+  readonly #rowDive = new Map<number, Dive>();
+  readonly #prepareSinking = new Set<() => void>();
+  #sinks = false;
+  /** Makes what a waterline needs while the game loads, not in a round. */
+  protected prepareSinking() {
+    this.#sinks = true;
+    for (const prepare of this.#prepareSinking) prepare();
+  }
+  fadeSlot(row: number, opacity: number, dive?: Dive) {
+    const before = this.#rowDive.get(row);
+    if (
+      (this.#rowOpacity.get(row) ?? 1) === opacity &&
+      before?.down === dive?.down &&
+      before?.waterline?.ramp === dive?.waterline?.ramp
+    ) {
+      return;
+    }
     this.#rowOpacity.set(row, opacity);
+    if (dive) this.#rowDive.set(row, dive);
+    else this.#rowDive.delete(row);
     const drawn = this.#fallbackSlots.get(row);
     if (drawn && !drawn.destroyed) drawn.alpha = opacity;
     for (const refresh of this.#rowRefresh.get(row) ?? []) refresh();
@@ -728,6 +750,27 @@ export class DrawnPart implements StagePart {
       );
       sprite.visible = true;
     };
+    const sprites = [symbolSprite, shadowSprite];
+    /** The parts of both pictures for a waterline. */
+    let submerged: Submerged[] | undefined;
+    const prepare = () => {
+      submerged ??= sprites.map(createSubmerged);
+    };
+    const sink = () => {
+      for (const one of submerged ?? []) one.whole();
+      const dive = position && this.#rowDive.get(position.row);
+      if (!dive) return;
+      // The cell of this symbol, whose centre it was attached at.
+      const height = this.rest.height / reelOptions!.rows;
+      for (const sprite of sprites) sprite.y += dive.down * height;
+      const line = dive.waterline;
+      if (!line || !submerged) return;
+      const soft = waterlineSoft * height;
+      const at = center.y + height / 2 - line.height * height;
+      for (const [i, sprite] of sprites.entries()) {
+        if (sprite.visible) submerged[i]!.cut(at, soft, line.ramp);
+      }
+    };
     const refresh = () => {
       const blur = this.#blur;
       const seen = row === undefined ? 1 : (this.#rowOpacity.get(row) ?? 1);
@@ -770,6 +813,7 @@ export class DrawnPart implements StagePart {
           }
         }
       }
+      sink();
     };
     const readShown = () => shown;
     if (
@@ -781,6 +825,11 @@ export class DrawnPart implements StagePart {
       this.#shownByRow.set(row, readShown);
     }
     this.#symbolNodes.add(refresh);
+    if (position) {
+      this.#prepareSinking.add(prepare);
+      // Only a reel with a tall picture has symbols that leave this way.
+      if (this.#sinks) prepare();
+    }
     if (row !== undefined) {
       const inRow = this.#rowRefresh.get(row) ?? new Set();
       this.#rowRefresh.set(row, inRow.add(refresh));
@@ -789,6 +838,8 @@ export class DrawnPart implements StagePart {
       if (isRemoved) return;
       isRemoved = true;
       this.#symbolNodes.delete(refresh);
+      this.#prepareSinking.delete(prepare);
+      for (const one of submerged ?? []) one.destroy();
       if (row !== undefined) this.#rowRefresh.get(row)?.delete(refresh);
       if (row !== undefined && this.#shownByRow.get(row) === readShown) {
         this.#shownByRow.delete(row);
@@ -989,6 +1040,7 @@ export class DrawnReel extends DrawnPart implements ReelPart {
       const played = { clips, holder, drawing: clips.attach(holder) };
       return { element, sprite, nodes: [sprite, holder], played };
     };
+    this.prepareSinking();
     const front = made(picture);
     const back = beneath && made(beneath);
     for (const node of front.nodes) this.addOutside(node, "front");

@@ -38,6 +38,11 @@ describe("a group's face", () => {
       "waveMs",
       "waveFlat",
       "waveEarly",
+      "leaveFrom",
+      "leaveBy",
+      "leaveRow",
+      "leaveSink",
+      "waterline",
     ]);
     expect(reelSet?.children).toEqual({});
   });

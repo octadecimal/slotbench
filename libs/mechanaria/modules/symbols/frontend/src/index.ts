@@ -44,6 +44,13 @@ export const symbols = defineModule(descriptor, (context, descriptor) => {
       beneath,
       clock: context.system(clock),
       reducedMotion: () => stageSystem.reducedMotion,
+      leave: {
+        from: context.settings["leaveFrom"] as number,
+        by: context.settings["leaveBy"] as number,
+        row: context.settings["leaveRow"] as number,
+        sink: context.settings["leaveSink"] as number,
+        waterline: context.settings["waterline"] as number,
+      },
       refade: (column) => board.refade(column),
     });
     for (let column = 0; column < cells.grid.columns; column += 1) {
@@ -351,10 +358,15 @@ function symbolsOn(area: StageElement, tall: () => TallReels | undefined) {
         const cell = i - gridOffset - whole;
         const covered = rolling ? cell >= 0 && cell < rows : true;
         const row = Math.min(rows - 1, Math.max(0, cell));
-        const opacity = covered
-          ? open.oldOpacity(column, row)
-          : open.beyondOpacity(column);
-        part.fadeSlot(i - gridOffset, opacity ?? 1);
+        const old = covered ? open.old(column, row) : undefined;
+        const opacity = covered ? old?.opacity : open.beyondOpacity(column);
+        // Only a symbol of the reel's own rows sinks: one from beyond the rows
+        // would come into sight.
+        part.fadeSlot(
+          i - gridOffset,
+          opacity ?? 1,
+          row === cell ? old?.dive : undefined,
+        );
       }
     };
     fades[column] = fade;

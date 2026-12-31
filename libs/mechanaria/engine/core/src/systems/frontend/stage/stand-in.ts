@@ -4,6 +4,7 @@ import { createStageClips, type StageMotionPlay } from "./clips/index.ts";
 import type {
   Box,
   ClipFact,
+  Dive,
   DrawingNode,
   Pose,
   ReelFrame,
@@ -113,6 +114,8 @@ export interface StandInStage extends StageRun {
   attached(part: StagePart): readonly Attached[];
   /** How much of a row of a reel can be seen. 1 until it is faded. */
   slotOpacity(reel: StagePart, row: number): number;
+  /** How far what was attached for a row has sunk, or undefined. */
+  slotDive(reel: StagePart, row: number): Dive | undefined;
   /** Currently lifted symbol grid cells for a scene, in reels' order. */
   lifted(
     scene: string,
@@ -338,6 +341,12 @@ export function createStandInStage(
         throw new Error("It is not a reel of this stage.");
       }
       return reel.slotOpacity(row);
+    },
+    slotDive(reel, row) {
+      if (!(reel instanceof RecordedReel)) {
+        throw new Error("It is not a reel of this stage.");
+      }
+      return reel.slotDive(row);
     },
     attached(part) {
       if (!(part instanceof RecordedPart)) {
@@ -670,8 +679,14 @@ class RecordedReel extends RecordedPart implements ReelPart {
   get isOpen() {
     return this.#tall?.() !== undefined;
   }
-  fadeSlot(row: number, opacity: number) {
+  readonly #dives = new Map<number, Dive>();
+  fadeSlot(row: number, opacity: number, dive?: Dive) {
     this.#slots.set(row, opacity);
+    if (dive) this.#dives.set(row, dive);
+    else this.#dives.delete(row);
+  }
+  slotDive(row: number) {
+    return this.#dives.get(row);
   }
   slotOpacity(row: number) {
     return this.#slots.get(row) ?? 1;

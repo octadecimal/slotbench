@@ -68,6 +68,11 @@ function game(
       waveMs: 500,
       waveFlat: 1,
       waveEarly: 0,
+      leaveFrom: 60,
+      leaveBy: 180,
+      leaveRow: 0,
+      leaveSink: 0,
+      waterline: 0,
       ...(options.settings as Record<string, string | number>),
     },
     references: Object.fromEntries(
@@ -94,6 +99,9 @@ function game(
   /** How much of the symbol in a row of a reel can be seen. */
   const seen = (column: number, row: number) =>
     stage.slotOpacity(reel(column), row);
+  /** How far it has sunk, and behind which line. */
+  const dive = (column: number, row: number) =>
+    stage.slotDive(reel(column), row);
   const open = (after: Json = [full, full, full], data: Data = {}) =>
     running.call("open", { before: landed, after, ...data });
   /** Waits for what is settled between two pictures. */
@@ -111,6 +119,7 @@ function game(
     reel,
     tall,
     seen,
+    dive,
     open,
     advance,
   };
@@ -745,5 +754,79 @@ describe("the loop of an open reel", () => {
     expect(events).toEqual([]);
     await advance(1_000);
     expect(events).toEqual(["opened"]);
+  });
+});
+
+describe("how the old symbols leave under a clip", () => {
+  const clips = [made("tall"), made("under")];
+  const settings = {
+    leaveFrom: 100,
+    leaveBy: 500,
+    leaveRow: 100,
+    leaveSink: 0.34,
+    waterline: 0.16,
+  };
+
+  const at = async (ms: number, more: Data = {}) => {
+    const it = game({ clips, settings: { ...settings, ...more } });
+    void it.open();
+    await it.advance(ms);
+    return it;
+  };
+
+  it("lets the lowest row be gone first, and each above it later", async () => {
+    const { seen } = await at(496);
+    expect(seen(1, 2)).toBeCloseTo(1 - 396 / 400);
+    expect(seen(1, 1)).toBeCloseTo(1 - 396 / 500);
+    expect(seen(1, 0)).toBeCloseTo(1 - 396 / 600);
+  });
+
+  it("is gone in the lowest row at its time, and in the top row two steps later", async () => {
+    const { seen, advance } = await at(512);
+    expect([0, 1, 2].map((row) => seen(1, row) > 0)).toEqual([
+      true,
+      true,
+      false,
+    ]);
+    await advance(208);
+    expect([0, 1, 2].map((row) => seen(1, row))).toEqual([0, 0, 0]);
+  });
+
+  it("sinks each as it fades, behind a waterline", async () => {
+    const { dive, seen } = await at(304);
+    const gone = 1 - seen(1, 2);
+    expect(dive(1, 2)!.down).toBeGreaterThan(0);
+    expect(dive(1, 2)!.down).toBeLessThan(0.34);
+    expect(dive(1, 2)!.waterline).toEqual({
+      height: 0.16,
+      ramp: Math.min(1, gone * 4),
+    });
+  });
+
+  it("stands as it is before it begins to leave, without a waterline", async () => {
+    const { dive, seen } = await at(96);
+    expect(seen(1, 2)).toBe(1);
+    expect(dive(1, 2)).toBeUndefined();
+  });
+
+  it("neither sinks nor has a waterline at first", async () => {
+    const it = game({ clips });
+    void it.open();
+    await it.advance(112);
+    expect(it.dive(1, 2)).toBeUndefined();
+  });
+
+  it("keeps what lies beyond the rows where it is", async () => {
+    const { dive } = await at(304);
+    expect([dive(1, -1), dive(1, 3)]).toEqual([undefined, undefined]);
+  });
+
+  it("only fades out, all together, with less movement", async () => {
+    const it = game({ clips, settings });
+    it.stage.setReducedMotion(true);
+    void it.open();
+    await it.advance(64);
+    expect(it.dive(1, 2)).toBeUndefined();
+    expect(it.seen(1, 0)).toBeCloseTo(it.seen(1, 2));
   });
 });

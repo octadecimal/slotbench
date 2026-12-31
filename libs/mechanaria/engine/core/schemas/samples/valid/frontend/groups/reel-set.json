@@ -130,6 +130,26 @@
       "waveEarly": {
         "child": "symbols",
         "setting": "waveEarly"
+      },
+      "leaveFrom": {
+        "child": "symbols",
+        "setting": "leaveFrom"
+      },
+      "leaveBy": {
+        "child": "symbols",
+        "setting": "leaveBy"
+      },
+      "leaveRow": {
+        "child": "symbols",
+        "setting": "leaveRow"
+      },
+      "leaveSink": {
+        "child": "symbols",
+        "setting": "leaveSink"
+      },
+      "waterline": {
+        "child": "symbols",
+        "setting": "waterline"
       }
     }
   },
