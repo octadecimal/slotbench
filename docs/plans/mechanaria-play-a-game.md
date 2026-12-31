@@ -30,10 +30,11 @@ A trial made finished pictures for more than ten games. They move only in demo p
 4. "Let's not "celebrate" losses at all, that's actually a requirement in some jurisdictions" (the owner, Dec 29, 2026). So a round that pays its bet or less is shown, but not celebrated ([A win](#a-win), Slice 5c).
 5. After trying several ways for symbols and wins on the second game, the one with a stone figure: "Landing style by material. No win boxes. Mix symbols. Note that that's for this game, other games may want different settings. Also note the win boxes overlap" (the owner, Dec 29, 2026). So these are [choices of each game](#what-each-game-chooses), and no box touches the next one in any game.
 
-6. The first game with the stone figure gets falling symbols, and should be "a bit richer in mechanics than just cascades" (the owner, Dec 30, 2026). So Slices 9 and 10 go before the other open work here. Free rounds are the next step, and are decided on Jan 6, when Slice 10 runs.
+6. The first game with the stone figure gets falling symbols, and should be "a bit richer in mechanics than just cascades" (the owner, Dec 30, 2026). So Slices 9 and 10 were put before the other open work here. Since Dec 31, 2026 Slice 10 waits, because another game goes first ([below](#decided-for-the-owner-can-be-changed)). Free rounds are the step after it.
 
 ## Decided for the owner, can be changed
 
+- **The first game that goes all the way through the four products has reels that open,** and not falling symbols (Dec 31, 2026). So Slices 12 and 12a come right after Slice 9, Slice 11 goes on, and Slices 10, 7 and 7a wait. They stay approved.
 - **One math for all of these games.** Its symbols have plain ids, and each game says which picture stands for which. A game of its own math can come later.
 - **The portrait version keeps the three rows** of the math.
 - **Plain buttons first,** the ones that Pocket Lines has. Displays in the game's own style come [later](#later).
@@ -124,6 +125,13 @@ In a later game the figure may cause what happens on the reels, for example chan
 - **Mechanaria never multiplies by itself.** A pay that rises with each further win in a round comes from the math ([Emotiona's slice](composable-modes-and-effects.md#slice-10-a-pay-that-rises-with-each-cascade)), and the round records both the step and the amount it pays. Without that, every win pays its plain amount. [Slice 10](#slice-10-winning-symbols-break-and-new-ones-fall) tells the scene which step holds.
 - The evaluator is 8 and not 7, because that is also the one for free rounds and for a rising pay.
 
+### Reels that open
+
+- **A symbol that lands opens its whole reel, and only then are the lines counted,** once. It usually stands for every other symbol. The math decides and records it before the round is shown. Emotiona has this as the grid action `expand`, and its package reader carries it.
+- **It is a rule of a game's math,** as [falling symbols](#falling-symbols) are.
+- **Many rounds with an opening pay nothing or less than the bet.** So the opening is something that happens and no win, and it says nothing about what follows.
+- [Slice 12](#slice-12-a-round-in-which-reels-open) plays such a round, and [Slice 12a](#slice-12a-one-tall-picture-over-an-open-reel) gives it its picture.
+
 ### Light, life and a figure that notices
 
 This is the owner's direction for every game, since Dec 29, 2026: a light that changes and has its source in the scene, a world in which something happens without a spin, and a figure that notices it. The first game to have it is the one with the stone figure, and [its plan](mechanaria-full-screen-demo.md#a-world-that-lives) says how. For every game holds:
@@ -143,7 +151,7 @@ Symbols, figures and particles move only as clips of the [motion format](animati
 
 ## What can start together
 
-- **Before all other open work:** Slices 6 and 9, then Slices 10 and 11 side by side, and then Slices 7 and 7a. Slice 11 waits only for Slice 6. Slice 8 is finished first only if that delays none of them. Whatever else changes the same files rebases.
+- **Before all other open work:** Slices 9 and 11, then Slices 12 and 12a side by side as soon as Slice 9 is merged. Slices 10, 7 and 7a wait until they are called for again. Slice 8 is finished first only if that delays none of the others. Whatever else changes the same files rebases.
 - **A full screen demo on this engine** has [a plan of its own](mechanaria-full-screen-demo.md). It adds a page around a game, a second kind of figure and the speed check, which Slices 6 to 8 here have to pass. It was approved on Dec 29, 2026. The order is Slice 5c here, that plan's Slice 1, Slice 5d here, that plan's Slice 1a, and then Slices 5b and 5e here.
 - **At once:** Slice 1. **After [Slice 11a of Animatica's foundation](animatica-foundation.md#slice-11a-give-pocket-lines-a-scene-of-its-own) and Slice 5a of the format plan:** Slice 2. The first gives Pocket Lines its scene in its own folder, and the second changes the same client.
 - **After Slice 1:** Slice 3, which makes the folder and needs nothing of the engine. The form of the list is merged (#854).
@@ -410,7 +418,7 @@ The first play showed two faults: the sign for a special win covers the middle r
 - **The feet are the fixed point,** the middle of the picture's lower edge or of its shadow. The shadow stays on the ground, because the clip moves the figure's one joint and not the piece as a whole. One clip serves both layouts, so the jump is as high as the lower of the two allows: the figure stays inside the picture and off the special win's sign.
 - **The way back never holds up a spin.** It starts when the round ends, and goes on while the next one begins. If the next win comes before it is over, the win first stops it and shows the first picture again.
 - **At rest the figure breathes,** by 1% of its height. After a skip and after a jump to another moment it shows its first picture and breathes.
-- **Particles** start with the first box, in the number of the table. They come in from above over the whole width, within 0.5, 1 or 1.5 s, and sway from side to side as they fall. Half of them fall behind the board. The others fall in front of the frame. On a big win these come 1 s later and within 0.5 s, so that they do not hide the row at once. What is still in the air at the end falls on and holds up nothing, until the next win. The list can name one small picture for them, and without one they are soft sparks in the box's color. None is larger than a third of a cell.
+- **Particles** start with the first box, in the number of the table. They come in from above over the whole width, within 0.5, 1 or 1.5 s, and sway from side to side as they fall. Half of them fall behind the board. The others fall in front of the frame. On a big win these come 1 s later and within 0.5 s, so that they do not hide the row at once. What is still in the air at the end falls on and holds up nothing. It fades within 300 ms from the first picture of a new spin, and is gone at once after a press that skips. The list can name one small picture for them, and without one they are soft sparks in the box's color. None is larger than a third of a cell.
 - **The motion format's particles get two optional values for this:** swaying, and being born along the upper or the lower edge of their place. A document without them draws exactly as before. The player is full since Dec 30, 2026. So the builder first looks for savings that change no picture. After that three things may raise its limit together, by what they really need and at most 400 bytes, compressed: the mark for a strength of 0, the particles from an edge, and the high precision for the sheen's corner points in `outline.ts`, which some older devices need to draw it. Swaying may not raise the limit. It is left out if the savings leave no room for it. The pull request gives the number for each.
 - **The logo** swells by 14% and comes back.
 - **The second look of the figure:** if a list names one, the figure changes to it as softly as the rest of the scene does since [Slice 5d](#slice-5d-a-special-win-comes-and-goes-softly), or while it moves fastest. It never changes alone in one picture while it stands still.
@@ -574,12 +582,52 @@ Turning in the middle of a round is there since [Slice 5a of the format plan](sh
 
 **Verify** An object goes from a cell to another object in both layouts, straight and in a bow, and its middle is within 1 pixel of the target's. Turned at the start, in the middle, just before the end and after it, and twice within one frame. Its path has no jump except the one of the turn itself. A second way during the first, a skip, a jump, a reload and lost graphics on the way. An object that is hidden, one with a clip, and one that is only in one layout. An unknown target is refused by name. With less movement the object is at its target at once. The check fails for a game whose round, sounds or picture is changed by a turn: a test breaks each of the three once. Every existing game looks as before.
 
+### Slice 12: A round in which reels open
+
+- **Status:** authorized on Dec 31, 2026
+- **Merge:** on green
+- **Depends on:** Slice 9
+- **Touches:** `libs/mechanaria/engine/**`, `libs/mechanaria/modules/round-store/**`, `libs/mechanaria/modules/round-picker/**`, `libs/mechanaria/groups/**`, `libs/mechanaria/studio/**`, `libs/mechanaria/tools/**`, `libs/mechanaria/games/**`, `libs/emotiona/export/tests/**`, `apps/mechanaria/**`, `pnpm-lock.yaml`
+
+**Outcome** Mechanaria plays a round in which a symbol opens its whole reel before the lines are counted, as Emotiona already records it ([reels that open](#reels-that-open)). **Changes for members** None.
+
+- **`grid-transformed` with one more operation, `expand`.** Slice 9 brought the event, for falls. The round is of evaluator 8 and has its `dimensions`, and the package declares the same capability, `grid-transformations`.
+- **Its rule is another one than that of a fall.** It comes after the reels have landed and before the first `win-rules-evaluated`, at most once in a round, and no win goes before it. It starts from the grid that landed. One symbol opens: every reel that has it in some cell is filled with it from top to bottom, and every other reel stays as it is. So several reels can open in the same event. Its `positions` are the cells whose symbol differs before and after, and not the whole reel. `drawSequences` and `held` are empty, and `collected` is 0. Exactly one `win-rules-evaluated` follows, also in a round that pays nothing. **Which symbol opens is read from the event itself:** it is the one that fills the changed reels. No setting names it for the check.
+- **A round with an opening and a fall is refused by name,** because no game has both. So is every other operation, as in Slice 9.
+- **On the screen the grid is exchanged at once** after the last reel has landed, and the lines are shown after it. The `reel-set` group answers `expand` in a step of its own, beside the one for falls, so that a game can put something before it. Slice 12a gives it a picture and a movement. An opening is no win: it looks and sounds the same in every round, whatever follows. The check of [Slice 5c](#slice-5c-nothing-is-celebrated-that-is-not-won) goes through it like through every step, and a loss that is made out of a win has no opening.
+- Everything that Slice 9 taught to read a round with several grids reads this one too: the server's checks, the page without a server, the studio's list of events and its jump to any of them.
+- **The math package of this slice is a made-up one,** and can be made beside the rest by a second worker, as in Slice 9. A test in Emotiona's export library builds it: Sample Six's symbols and lines on evaluator 8. `top` is on the three middle reels only, stands for every other symbol, pays nothing of its own and opens its reel, without a repeat. There is no special win. The awards are fitted. The new game library `opening-six` holds the package, its facts, a `game.json` and recorded rounds: a loss without an opening, a loss with one, a win with one, with two and with three open reels, and one with an opening whose total is just the bet. The authored game opens in Emotiona's Studio without a change. **A real game's own package is made outside this repository,** by an export from Studio, and this slice waits for none.
+
+**First values:** 96% paid back exactly. Between 25% and 35% of the rounds pay something. One round in 4 to 6 has an opening. At least 200 different rounds in at most 2 MB, and rounds with three open reels among them. If they do not go together, the pull request names what was reached.
+
+**Verify** Two builds of the package have the same bytes. Both readers accept it, and the values above are computed from its weights. Every round of it passes the new rule. So does one whose reel was already full of the symbol. Refused by name: a reel that is filled only in part, one that opened without the symbol, one that has the symbol and stayed closed, two symbols that open, a changed cell on another reel, `positions` that list the whole reel, an opening after the count, two openings, one without a count after it, and an opening together with a fall. The packages and games from before, Slice 9's among them, open as before, and their files stay the same byte for byte. In the studio, a jump to each event of a round with three open reels shows the grid of that moment. A skip, a reload and a turn right before and right after the opening end in its last grid and its total. The page without a server plays it too. In a loss with an opening nothing is celebrated in any frame.
+
+### Slice 12a: One tall picture over an open reel
+
+- **Status:** authorized on Dec 31, 2026
+- **Merge:** on green
+- **Depends on:** Slice 9
+- **Touches:** `libs/mechanaria/modules/symbols/**`, `libs/mechanaria/modules/reels/**`, `libs/mechanaria/modules/win-highlight/**`, `libs/mechanaria/groups/**`, `libs/mechanaria/engine/**`, `libs/mechanaria/games/**`, `apps/mechanaria/**`
+
+**Outcome** A reel that opens shows one tall picture that climbs through all its rows, in place of the same symbol three times. **Changes for members** None.
+
+- **The picture is an element of the game's scene** that the scene itself does not show, with its own picture in each layout if they differ. The symbols module gets one more reference, `tall`, to it. So the shared scene format does not change, and one game has one such picture. Without the reference an open reel shows its symbols as before.
+- **The symbols module learns `open`,** with the reels and a time, 500 ms at first. It announces `opened` when the last one stands. Several reels open together. The `reel-set` group calls it for an `expand`, and sets the recorded grid when it is over. **What happens before it is up to the game:** its own step can come between the landing and the opening, for example a figure that taps and a ring that reaches the reel, and the opening waits for it.
+- **It climbs from below,** within the opening of its reel, and slows down at its end. The symbols that stood there fade out within 120 ms as its upper edge reaches each of them. The picture may be clear in places, so nothing of them may show through afterwards. It fits the width of the reel and the height of its rows, and keeps its proportions.
+- **It is part of its reel.** What stands in front of the reels stands in front of it. With the next spin it leaves together with the reel's symbols, also in the pull back, and it needs no smeared copy. At rest it stays until then, also after a round that paid nothing.
+- **A win goes through it.** Boxes run over it at the same cells as over symbols. With `wins.style` as `symbols` the whole picture stands out when one of its cells wins, and it is dimmed with the others when none does. A clip for its cells plays nothing and ends at once.
+- **Up to as many as there are reels,** all made while the game loads and from one stored picture, in both layouts. A round makes nothing new.
+- A press, a jump and a reload show it standing. Less movement asked for: it fades in within 120 ms and does not climb.
+- `opening-six` gets a tall picture that is drawn by code. The slice can be built beside Slice 12 against a hand-written grid. **The one that is merged second connects the two** and carries the checks that need both.
+
+**Verify** One, two and three reels that open, also the first and the last reel, in both layouts: at the start, in the middle, just before the end and at rest. No old symbol shows through at rest, none is there twice, and nothing shows outside the opening of the reel. The grid in the model is the recorded one after it, and until then the one that landed. A press, a turn, a jump, a reload and lost graphics in each of these moments and in the next spin's start end in the right picture with nothing left over. A game step before the opening delays it, and a press skips both. A win with boxes and one with `symbols` through one and through three open reels. A loss with an opening passes the check of Slice 5c. The next spin takes the picture along without a jump or an empty place. With less movement. All other games look as before. A round with three open reels keeps the [layer budget](mechanaria-full-screen-demo.md#speed), makes nothing new and passes the speed check. On [the owner's phone](mechanaria-full-screen-demo.md#on-the-owners-phone) no half second shows fewer than 60 pictures a second. The pull request has a clip of one open reel, of three, and of a loss with one.
+
 ## Later
 
 None of these is authorized here.
 
 - **Displays and buttons in the game's own style.** The list then names their pictures too. Scenaria would paint them.
-- **Free rounds and other features.** Emotiona has them. After Slice 9, Mechanaria still needs the events of a feature, a second mode, and screens for its start and end. The owner decides on Jan 6, 2027.
+- **Free rounds and other features.** Emotiona has them. After Slice 9, Mechanaria still needs the events of a feature, a second mode, and screens for its start and end. The owner decides when falling symbols go on.
 - **A win marker in the shape of the reels.**
 - **Figures in parts,** which wave and look, from [Animatica](animatica-foundation.md). The list then names a motion document, and its clips take the place of those with the same name.
 - **One symbol's light that breathes between two spins,** one at a time.
