@@ -1568,10 +1568,28 @@ test.describe("wins in three sizes", () => {
     });
     await page.waitForFunction(() => "__plGame" in window);
 
-    // Top-center strip above the reels/logo where particles fall without HUD/figure overlap.
+    // Strips outside the spinning reels, gardener, and bottom HUD where particles fall from top to bottom.
     const topStrip: Rect = { x: 200, y: 8, width: 220, height: 34 };
+    const leftStrip: Rect = { x: 4, y: 12, width: 74, height: 185 };
     const restRaw = await grabRaw(page);
     const restTop = cropRect(restRaw, topStrip);
+    const restLeft = cropRect(restRaw, leftStrip);
+    const particleDiff = (raw: RawImage) =>
+      countPixelDiff(cropRect(raw, topStrip), restTop) +
+      countPixelDiff(cropRect(raw, leftStrip), restLeft);
+    const sumRgbDiff = (a: Buffer, b: Buffer) => {
+      let total = 0;
+      for (let i = 0; i < a.length; i += 3) {
+        const dr = Math.abs(a[i]! - b[i]!);
+        const dg = Math.abs(a[i + 1]! - b[i + 1]!);
+        const db = Math.abs(a[i + 2]! - b[i + 2]!);
+        if (dr > 2 || dg > 2 || db > 2) total += dr + dg + db;
+      }
+      return total;
+    };
+    const particleEnergy = (raw: RawImage) =>
+      sumRgbDiff(cropRect(raw, topStrip), restTop) +
+      sumRgbDiff(cropRect(raw, leftStrip), restLeft);
 
     await holdTime(page);
     // 1. Natural big win ends at ~2700 ms without waiting for particles; particles keep falling and none are born after end.
@@ -1598,39 +1616,66 @@ test.describe("wins in three sizes", () => {
       countAfterEnd,
       "no new particles are born after natural round end",
     ).toBeLessThanOrEqual(countAtEnd);
-    const atNaturalEnd = countPixelDiff(
-      cropRect(await grabRaw(page), topStrip),
-      restTop,
-    );
+    const naturalEndRaw = await grabRaw(page);
+    const atNaturalEnd = particleDiff(naturalEndRaw);
+    const energyAtStart = particleEnergy(naturalEndRaw);
     expect(
       atNaturalEnd,
       "particles continue falling after natural big win end",
     ).toBeGreaterThan(30);
 
-    // 2. Starting a new spin fades remaining particles out within 300 ms (checked every 16 ms).
+    // 2. Starting a new spin fades remaining particles out over 300 ms: still visible at
+    //    100 ms and 200 ms, strictly weaker each time, and completely gone by 320 ms.
     await startVerifiedSpin(page, srv);
-    let sawFade = false;
-    let prevDiff = atNaturalEnd;
-    for (let t = 16; t <= 320; t += 16) {
-      await page.clock.runFor(16);
-      const diff = countPixelDiff(
-        cropRect(await grabRaw(page), topStrip),
-        restTop,
-      );
-      if (t <= 288 && diff > 0 && diff < prevDiff) sawFade = true;
-      prevDiff = diff;
-      if (t === 320) {
-        expect(diff, "particles are gone within 300 ms of spin start").toBe(0);
-        const left = await page.evaluate(
-          () => window.__plGame?.motionState("pocket-table")?.particles ?? -1,
-        );
-        expect(left, "zero live particles after 300 ms fade").toBe(0);
-      }
-    }
+    await page.clock.runFor(100);
+    const rawAt100 = await grabRaw(page);
+    const diffAt100 = particleDiff(rawAt100);
+    const energyAt100 = particleEnergy(rawAt100);
+    const countAt100 =
+      (await page.evaluate(
+        () => window.__plGame?.motionState?.("pocket-table")?.particles ?? 0,
+      )) ?? 0;
     expect(
-      sawFade,
-      "particles fade out softly across 16 ms steps rather than holding or popping",
-    ).toBe(true);
+      countAt100,
+      "particles still live 100 ms after spin start",
+    ).toBeGreaterThan(0);
+    expect(
+      diffAt100,
+      "particles still drawn 100 ms after spin start",
+    ).toBeGreaterThan(0);
+    expect(
+      energyAt100,
+      "particles are weaker 100 ms after spin start than at spin start",
+    ).toBeLessThan(energyAtStart);
+
+    await page.clock.runFor(100);
+    const rawAt200 = await grabRaw(page);
+    const diffAt200 = particleDiff(rawAt200);
+    const energyAt200 = particleEnergy(rawAt200);
+    const countAt200 =
+      (await page.evaluate(
+        () => window.__plGame?.motionState?.("pocket-table")?.particles ?? 0,
+      )) ?? 0;
+    expect(
+      countAt200,
+      "particles still live 200 ms after spin start",
+    ).toBeGreaterThan(0);
+    expect(
+      diffAt200,
+      "particles still drawn 200 ms after spin start",
+    ).toBeGreaterThan(0);
+    expect(
+      energyAt200,
+      "particles are weaker 200 ms after spin start than at 100 ms",
+    ).toBeLessThan(energyAt100);
+
+    await page.clock.runFor(120);
+    const diffAt320 = particleDiff(await grabRaw(page));
+    expect(diffAt320, "particles are gone within 320 ms of spin start").toBe(0);
+    const left = await page.evaluate(
+      () => window.__plGame?.motionState?.("pocket-table")?.particles ?? -1,
+    );
+    expect(left, "zero live particles after 300 ms fade").toBe(0);
 
     await page.clock.runFor(1200);
     await expect(up).toBeEnabled();
