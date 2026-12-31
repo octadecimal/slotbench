@@ -9,11 +9,18 @@ import {
 } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import {
+  motionChecksum,
+  readMotion,
+  type MotionDocument,
+  type Rig,
+} from "mechanaria-engine-frontend/motion";
+import {
   BuiltScene,
   sceneWarnings,
   type Element,
   type Look,
   type Placement,
+  type Point,
   type SceneSymbol,
   type VariantRef,
 } from "@slotbench/scene";
@@ -31,6 +38,13 @@ import { checkFrontend } from "../src/check-frontend.ts";
 import { scenesOf } from "../src/game-parts.ts";
 import { readGameImageInfo } from "./budget-images.ts";
 import { checkPicturesFolder } from "./check-pictures.ts";
+import {
+  buildFigureClips,
+  buildFigureRig,
+  buildLogoClip,
+  buildLogoRig,
+  buildParticleClips,
+} from "./figure-motion.ts";
 import {
   symbolIds,
   type Box,
@@ -770,6 +784,9 @@ async function writeGame(
     return {
       main,
       portrait: portraitPic,
+      wideSecond: wideSecond || undefined,
+      tallSecond:
+        tallSecond && tallSecond !== wideSecond ? tallSecond : undefined,
       binding: { assetId: id, variantId: main.id },
       landscapeBox,
       portraitBox,
@@ -817,19 +834,447 @@ async function writeGame(
     );
     return id;
   }
+  type FigureInfo = {
+    readonly elementId: string;
+    readonly hasCheer: boolean;
+    readonly rigs: Rig[];
+    readonly cheerIds: string[];
+    readonly fitted: {
+      readonly target: { readonly kind: "element"; readonly id: string };
+      readonly variant: string;
+      readonly layout?: "portrait";
+      readonly look?: string;
+    }[];
+    readonly landscapeBox: Box;
+    readonly portraitBox: Box;
+    readonly outHeight: number;
+  };
+  let figureInfo: FigureInfo | undefined;
+  const poseCfg =
+    list.landscape.winPose && list.portrait.winPose
+      ? {
+          id: "piece-" + list.landscape.winPose.insteadOf,
+          l: list.landscape.winPose,
+          p: list.portrait.winPose,
+        }
+      : undefined;
+  const figureElementId =
+    poseCfg?.id ?? (list.figure ? "piece-" + list.figure : undefined);
+
+  async function writePairCanvas(
+    file: string,
+    canvasW: number,
+    canvasH: number,
+    srcPath: string,
+    offsetX: number,
+    offsetY: number,
+    drawW: number,
+    drawH: number,
+  ) {
+    const resized = await sharp(join(input, srcPath))
+      .ensureAlpha()
+      .resize(drawW, drawH, { fit: "fill", kernel: sharp.kernel.lanczos3 })
+      .toBuffer();
+    return sharp({
+      create: {
+        width: canvasW,
+        height: canvasH,
+        channels: 4,
+        background: { r: 0, g: 0, b: 0, alpha: 0 },
+      },
+    })
+      .composite([{ input: resized, left: offsetX, top: offsetY }])
+      .png(png)
+      .toBuffer();
+  }
+
+  async function buildFigurePair(
+    id: string,
+    l: PictureWithSecond,
+    p: PictureWithSecond,
+    lPose: PictureBox,
+    pPose: PictureBox,
+  ) {
+    const computeLayout = async (
+      pieceBox: PictureWithSecond,
+      poseBox: PictureBox,
+    ) => {
+      const restSrc = await read(pieceBox.picture);
+      const poseSrc = await read(poseBox.picture);
+      const fx = pieceBox.x + pieceBox.width / 2;
+      const fy = pieceBox.y + pieceBox.height;
+      const px0 = fx - poseBox.width / 2;
+      const py0 = fy - poseBox.height;
+      const ux0 = Math.min(pieceBox.x, px0);
+      const uy0 = Math.min(pieceBox.y, py0);
+      const ux1 = Math.max(pieceBox.x + pieceBox.width, px0 + poseBox.width);
+      const union: Box = {
+        x: ux0,
+        y: uy0,
+        width: ux1 - ux0,
+        height: fy - uy0,
+      };
+      const scale = Math.max(
+        restSrc.width / pieceBox.width,
+        poseSrc.width / poseBox.width,
+      );
+      const cw = Math.max(1, Math.round(union.width * scale));
+      const ch = Math.max(1, Math.round(union.height * scale));
+      const restOffX = Math.round((pieceBox.x - ux0) * scale);
+      const restOffY = Math.round((pieceBox.y - uy0) * scale);
+      const restDrawW = Math.max(1, Math.round(pieceBox.width * scale));
+      const restDrawH = Math.max(1, Math.round(pieceBox.height * scale));
+      const restBuf = await writePairCanvas(
+        id + "-rest",
+        cw,
+        ch,
+        pieceBox.picture,
+        restOffX,
+        restOffY,
+        restDrawW,
+        restDrawH,
+      );
+      const secondBuf = pieceBox.secondPicture
+        ? await writePairCanvas(
+            id + "-second",
+            cw,
+            ch,
+            pieceBox.secondPicture,
+            restOffX,
+            restOffY,
+            restDrawW,
+            restDrawH,
+          )
+        : undefined;
+      const cheerBuf = await writePairCanvas(
+        id + "-cheer",
+        cw,
+        ch,
+        poseBox.picture,
+        Math.round((px0 - ux0) * scale),
+        Math.round((py0 - uy0) * scale),
+        Math.max(1, Math.round(poseBox.width * scale)),
+        Math.max(1, Math.round(poseBox.height * scale)),
+      );
+      const rawBufs = [restBuf, cheerBuf, ...(secondBuf ? [secondBuf] : [])];
+      const metas = await Promise.all(
+        rawBufs.map((buf) =>
+          sharp(buf).ensureAlpha().raw().toBuffer({ resolveWithObject: true }),
+        ),
+      );
+      const crop = cropBoxFor(
+        metas.map((meta) => ({
+          data: meta.data,
+          width: meta.info.width,
+          height: meta.info.height,
+        })),
+      );
+      const trimmed = trimPlacement(union, crop, { width: cw, height: ch })!;
+      return {
+        restBuf,
+        secondBuf,
+        cheerBuf,
+        crop,
+        trimmed,
+        feetFrac: {
+          x: Math.max(0, Math.min(1, (fx - trimmed.x) / trimmed.width)),
+          y: 1,
+        },
+      };
+    };
+
+    const sameRatio =
+      l.picture === p.picture &&
+      l.secondPicture === p.secondPicture &&
+      lPose.picture === pPose.picture &&
+      Math.abs(lPose.width / l.width - pPose.width / p.width) < 1e-3 &&
+      Math.abs(lPose.height / l.height - pPose.height / p.height) < 1e-3;
+    const lBuilt = await computeLayout(l, lPose);
+    const pBuilt = sameRatio ? lBuilt : await computeLayout(p, pPose);
+
+    const writeOut = async (
+      buf: Buffer,
+      crop: CropBox,
+      outSize: Size & { readonly resized: boolean },
+      varId: string,
+      fileName: string,
+    ) => {
+      const file = `images/figures/${fileName}.png`;
+      const dest = join(folder, "assets", file);
+      await mkdir(dirname(dest), { recursive: true });
+      let pipe = sharp(buf).ensureAlpha();
+      if (crop.trimmed) {
+        pipe = pipe.extract({
+          left: crop.x,
+          top: crop.y,
+          width: crop.width,
+          height: crop.height,
+        });
+      }
+      if (outSize.resized) {
+        pipe = pipe.resize(outSize.width, outSize.height, {
+          fit: "fill",
+          kernel: sharp.kernel.lanczos3,
+        });
+      }
+      await pipe.png(png).toFile(dest);
+      images[varId] = { levels: [{ file }] };
+      return outSize;
+    };
+
+    const mainOut = fitToBudgetSize(
+      lBuilt.crop.width,
+      lBuilt.crop.height,
+      sameRatio ? [lBuilt.trimmed, pBuilt.trimmed] : [lBuilt.trimmed],
+    );
+    await writeOut(lBuilt.restBuf, lBuilt.crop, mainOut, id + "-1", id + "-1");
+    await writeOut(
+      lBuilt.cheerBuf,
+      lBuilt.crop,
+      mainOut,
+      id + "-cheer-1",
+      id + "-cheer-1",
+    );
+    const main = variant(id + "-1", id, mainOut, 0, 0);
+    variants.push(main);
+
+    let wideSecond: VariantRef | undefined;
+    if (lBuilt.secondBuf) {
+      await writeOut(
+        lBuilt.secondBuf,
+        lBuilt.crop,
+        mainOut,
+        id + "-second",
+        id + "-second",
+      );
+      wideSecond = variant(id + "-second", id, mainOut, 0, 0);
+      variants.push(wideSecond);
+      (look.pictures ??= {})[id] = wideSecond.id;
+    }
+
+    let portraitPic = main;
+    let portraitCheerId = id + "-cheer-1";
+    let portraitFeet: Point = {
+      x: lBuilt.feetFrac.x * mainOut.width,
+      y: lBuilt.feetFrac.y * mainOut.height,
+    };
+    const mainFeet: Point = { ...portraitFeet };
+    let tallSecond: VariantRef | undefined;
+
+    if (!sameRatio) {
+      const pOut = fitToBudgetSize(pBuilt.crop.width, pBuilt.crop.height, [
+        pBuilt.trimmed,
+      ]);
+      await writeOut(pBuilt.restBuf, pBuilt.crop, pOut, id + "-2", id + "-2");
+      await writeOut(
+        pBuilt.cheerBuf,
+        pBuilt.crop,
+        pOut,
+        id + "-cheer-2",
+        id + "-cheer-2",
+      );
+      portraitPic = variant(id + "-2", id, pOut, 0, 0);
+      variants.push(portraitPic);
+      portrait.pictures[id] = portraitPic.id;
+      portraitCheerId = id + "-cheer-2";
+      portraitFeet = {
+        x: pBuilt.feetFrac.x * pOut.width,
+        y: pBuilt.feetFrac.y * pOut.height,
+      };
+      if (pBuilt.secondBuf) {
+        await writeOut(
+          pBuilt.secondBuf,
+          pBuilt.crop,
+          pOut,
+          id + "-second-upright",
+          id + "-second-upright",
+        );
+        tallSecond = variant(id + "-second-upright", id, pOut, 0, 0);
+        variants.push(tallSecond);
+      }
+    } else if (wideSecond && p.secondPicture) {
+      tallSecond = wideSecond;
+    }
+    if (tallSecond || (wideSecond && p)) {
+      (look.portraitPictures ??= {})[id] = tallSecond
+        ? tallSecond.id
+        : portraitPic.id;
+    }
+
+    const rigs: Rig[] = [
+      buildFigureRig(id, main, mainFeet, id + "-cheer-1"),
+      ...(wideSecond
+        ? [buildFigureRig(id, wideSecond, mainFeet, id + "-cheer-1")]
+        : []),
+      ...(portraitPic !== main
+        ? [buildFigureRig(id, portraitPic, portraitFeet, portraitCheerId)]
+        : []),
+      ...(tallSecond && tallSecond !== wideSecond
+        ? [buildFigureRig(id, tallSecond, portraitFeet, portraitCheerId)]
+        : []),
+    ];
+    const cheerIds = [
+      id + "-cheer-1",
+      ...(portraitPic !== main ? [portraitCheerId] : []),
+    ];
+    const fitted: FigureInfo["fitted"][number][] = [
+      { target: { kind: "element", id }, variant: main.id },
+      ...(wideSecond
+        ? [
+            {
+              target: { kind: "element" as const, id },
+              variant: wideSecond.id,
+              look: look.id,
+            },
+          ]
+        : []),
+      ...(portraitPic !== main
+        ? [
+            {
+              target: { kind: "element" as const, id },
+              variant: portraitPic.id,
+              layout: "portrait" as const,
+            },
+          ]
+        : []),
+      ...(tallSecond && tallSecond !== wideSecond
+        ? [
+            {
+              target: { kind: "element" as const, id },
+              variant: tallSecond.id,
+              layout: "portrait" as const,
+              look: look.id,
+            },
+          ]
+        : []),
+    ];
+
+    figureInfo = {
+      elementId: id,
+      hasCheer: true,
+      rigs,
+      cheerIds,
+      fitted,
+      landscapeBox: lBuilt.trimmed,
+      portraitBox: sameRatio
+        ? trimPlacement(p, lBuilt.crop, {
+            width: Math.max(
+              1,
+              Math.round(
+                (Math.max(p.x + p.width, p.x + p.width / 2 + pPose.width / 2) -
+                  Math.min(p.x, p.x + p.width / 2 - pPose.width / 2)) *
+                  Math.max(
+                    (await read(p.picture)).width / p.width,
+                    (await read(pPose.picture)).width / pPose.width,
+                  ),
+              ),
+            ),
+            height: Math.max(
+              1,
+              Math.round(
+                (p.y +
+                  p.height -
+                  Math.min(p.y, p.y + p.height - pPose.height)) *
+                  Math.max(
+                    (await read(p.picture)).width / p.width,
+                    (await read(pPose.picture)).width / pPose.width,
+                  ),
+              ),
+            ),
+          })!
+        : pBuilt.trimmed,
+      outHeight: mainOut.height,
+    };
+    return {
+      main,
+      portrait: portraitPic,
+      wideSecond,
+      tallSecond,
+      binding: { assetId: id, variantId: main.id },
+      landscapeBox: figureInfo.landscapeBox,
+      portraitBox: figureInfo.portraitBox,
+    };
+  }
+
   async function prop(
     id: string,
-    l: (PictureBox & { shadow?: PictureBox | undefined }) | undefined,
-    p: (PictureBox & { shadow?: PictureBox | undefined }) | undefined,
+    l: (PictureWithSecond & { shadow?: PictureBox | undefined }) | undefined,
+    p: (PictureWithSecond & { shadow?: PictureBox | undefined }) | undefined,
     visible = true,
   ) {
+    const isPoseFigure = Boolean(poseCfg && id === poseCfg.id && l && p);
+    const isSingleFigure = Boolean(
+      !isPoseFigure && figureElementId && id === figureElementId && l && p,
+    );
+    const bound = isPoseFigure
+      ? await buildFigurePair(id, l!, p!, poseCfg!.l, poseCfg!.p)
+      : await bind(id, l, p);
     const {
       binding,
       main,
       portrait: portraitPic,
       landscapeBox,
       portraitBox,
-    } = await bind(id, l, p);
+    } = bound;
+    if (isSingleFigure && landscapeBox && portraitBox) {
+      const feetFor = (v: VariantRef): Point => ({
+        x: v.crop.output.width / 2,
+        y: v.crop.output.height,
+      });
+      const rigs: Rig[] = [
+        buildFigureRig(id, main, feetFor(main)),
+        ...(bound.wideSecond
+          ? [buildFigureRig(id, bound.wideSecond, feetFor(bound.wideSecond))]
+          : []),
+        ...(portraitPic !== main
+          ? [buildFigureRig(id, portraitPic, feetFor(portraitPic))]
+          : []),
+        ...(bound.tallSecond && bound.tallSecond !== bound.wideSecond
+          ? [buildFigureRig(id, bound.tallSecond, feetFor(bound.tallSecond))]
+          : []),
+      ];
+      const fitted: FigureInfo["fitted"][number][] = [
+        { target: { kind: "element", id }, variant: main.id },
+        ...(bound.wideSecond
+          ? [
+              {
+                target: { kind: "element" as const, id },
+                variant: bound.wideSecond.id,
+                look: look.id,
+              },
+            ]
+          : []),
+        ...(portraitPic !== main
+          ? [
+              {
+                target: { kind: "element" as const, id },
+                variant: portraitPic.id,
+                layout: "portrait" as const,
+              },
+            ]
+          : []),
+        ...(bound.tallSecond && bound.tallSecond !== bound.wideSecond
+          ? [
+              {
+                target: { kind: "element" as const, id },
+                variant: bound.tallSecond.id,
+                layout: "portrait" as const,
+                look: look.id,
+              },
+            ]
+          : []),
+      ];
+      figureInfo = {
+        elementId: id,
+        hasCheer: false,
+        rigs,
+        cheerIds: [],
+        fitted,
+        landscapeBox,
+        portraitBox,
+        outHeight: main.crop.output.height,
+      };
+    }
     const art = "art-" + id;
     const children = [art];
     add(
@@ -1056,19 +1501,38 @@ async function writeGame(
   );
   for (const [l, p] of combinedPieces(list, "in front"))
     front.push(await prop("piece-" + (l ?? p)!.id, l, p));
-  if (list.landscape.logo || list.portrait.logo)
-    front.push(
-      await prop("game-logo", list.landscape.logo, list.portrait.logo),
+  let logoInfo:
+    | {
+        readonly main: VariantRef;
+        readonly portrait: VariantRef;
+      }
+    | undefined;
+  if (list.landscape.logo || list.portrait.logo) {
+    const builtLogo = await bind(
+      "game-logo",
+      list.landscape.logo,
+      list.portrait.logo,
     );
-  if (list.landscape.winPose)
-    front.push(
-      await prop(
-        "win-pose",
-        list.landscape.winPose,
-        list.portrait.winPose,
-        false,
-      ),
+    logoInfo = { main: builtLogo.main, portrait: builtLogo.portrait };
+    const art = "art-game-logo";
+    add(
+      { kind: "artwork", name: "artwork", id: art },
+      placement(),
+      placement(),
     );
+    add(
+      {
+        kind: "prop",
+        id: "game-logo",
+        name: "game-logo",
+        ...builtLogo.binding,
+        children: [art],
+      },
+      place("landscape", builtLogo.landscapeBox, builtLogo.main),
+      place("portrait", builtLogo.portraitBox, builtLogo.portrait),
+    );
+    front.push("game-logo");
+  }
   if (list.landscape.secondBackground && list.portrait.secondBackground) {
     const main = variants.find(({ id }) => id === "game-background-1")!;
     const portraitBg =
@@ -1219,6 +1683,133 @@ async function writeGame(
     placeSign("landscape"),
     placeSign("portrait"),
   );
+  const particlePath = list.wins?.particle;
+  let particlePictureId: string | undefined;
+  const minCellSide = Math.min(
+    grid.width / 5,
+    grid.height / 3,
+    (grid.width * port.scale) / 5,
+    (grid.height * port.scale) / 3,
+  );
+  const maxParticleSize = Math.max(
+    4,
+    Math.min(20, Math.floor(minCellSide / 3)),
+  );
+  if (particlePath) {
+    const pSrc = await read(particlePath);
+    const pCrop = cropBoxFor([pSrc]);
+    const pOut = fitToBudgetSize(pCrop.width, pCrop.height, [
+      { width: maxParticleSize, height: maxParticleSize },
+    ]);
+    const file = "images/particles/win-particle-1.png";
+    const dest = join(folder, "assets", file);
+    await mkdir(dirname(dest), { recursive: true });
+    let pipe = sharp(join(input, particlePath)).ensureAlpha();
+    if (pCrop.trimmed) {
+      pipe = pipe.extract({
+        left: pCrop.x,
+        top: pCrop.y,
+        width: pCrop.width,
+        height: pCrop.height,
+      });
+    }
+    if (pOut.resized) {
+      pipe = pipe.resize(pOut.width, pOut.height, {
+        fit: "fill",
+        kernel: sharp.kernel.lanczos3,
+      });
+    }
+    await pipe.png(png).toFile(dest);
+    images["win-particle-1"] = { levels: [{ file }] };
+    particlePictureId = "win-particle-1";
+  }
+
+  const allRigs: Rig[] = [...(figureInfo?.rigs ?? [])];
+  const allClips: MotionDocument["clips"][number][] = [
+    ...buildParticleClips(
+      maxParticleSize,
+      list.wins?.boxColor ?? winRules.boxColor,
+      particlePictureId,
+    ),
+  ];
+  const allPictures: string[] = [
+    ...(figureInfo?.cheerIds ?? []),
+    ...(particlePictureId ? [particlePictureId] : []),
+  ];
+  const allFitted: FigureInfo["fitted"][number][] = [
+    ...(figureInfo?.fitted ?? []),
+  ];
+
+  const strength = list.wins?.strength ?? winRules.strength;
+  if (figureInfo) {
+    const fig = figureInfo;
+    const signLayoutBox = (name: LayoutName): Box => {
+      const p = placeSign(name);
+      const area = sceneLayouts[name].safeArea;
+      return {
+        x: area.x + p.position.x - featurePlate.width / 2,
+        y: area.y + p.position.y - featurePlate.height / 2,
+        width: featurePlate.width * p.scaleX,
+        height: featurePlate.height * p.scaleY,
+      };
+    };
+    const layoutRoom = (name: LayoutName, box: Box) => {
+      const sign = signLayoutBox(name);
+      const overlapsX =
+        sign.x < box.x + box.width && sign.x + sign.width > box.x;
+      const signBottom = sign.y + sign.height;
+      const headroom =
+        overlapsX && signBottom <= box.y
+          ? Math.min(box.y, box.y - signBottom)
+          : box.y;
+      const availScene = Math.max(
+        0,
+        headroom - (winRules.figure.airScaleY - 1) * box.height,
+      );
+      return availScene * (fig.outHeight / box.height);
+    };
+    const maxJumpPx = Math.min(
+      layoutRoom("landscape", fig.landscapeBox),
+      layoutRoom("portrait", fig.portraitBox),
+    );
+    allClips.push(
+      ...buildFigureClips(
+        fig.elementId,
+        fig.outHeight,
+        maxJumpPx,
+        fig.hasCheer,
+        strength,
+      ),
+    );
+  }
+  if (logoInfo) {
+    allRigs.push(buildLogoRig("game-logo", logoInfo.main));
+    allFitted.push({
+      target: { kind: "element", id: "game-logo" },
+      variant: logoInfo.main.id,
+    });
+    if (logoInfo.portrait !== logoInfo.main) {
+      allRigs.push(buildLogoRig("game-logo", logoInfo.portrait));
+      allFitted.push({
+        target: { kind: "element", id: "game-logo" },
+        variant: logoInfo.portrait.id,
+        layout: "portrait",
+      });
+    }
+    allClips.push(buildLogoClip("game-logo"));
+  }
+  const motionDoc: MotionDocument = readMotion({
+    schemaVersion: 1,
+    rigs: allRigs,
+    clips: allClips,
+  });
+  const checksum = await motionChecksum(motionDoc);
+  const motionFile = `scene/motion-${checksum.slice(0, 8)}.json`;
+  const animation = {
+    motion: checksum,
+    pictures: allPictures,
+    fitted: allFitted,
+  };
   const scene = BuiltScene.parse({
     projectId: "made-game",
     sceneId,
@@ -1240,6 +1831,7 @@ async function writeGame(
     variants,
     symbols,
     looks: [look],
+    ...(animation && { animation }),
   });
   const warnings = sceneWarnings(scene);
   if (warnings.length)
@@ -1247,13 +1839,51 @@ async function writeGame(
   await checkRest(scene, measured, mask, (id) =>
     Promise.resolve(symbolRasters.get(id)!),
   );
-  const pose = list.landscape.winPose;
+  const mediumLimit = list.wins?.mediumLimit ?? winRules.limits.medium;
+  const bigLimit = list.wins?.bigLimit ?? winRules.limits.big;
   const call = (trigger: string, element: string) => ({
     block: "call",
     target: "stage",
     trigger,
     with: { element: { value: { scene: sceneId, element } } },
   });
+  const playClip = (element: string, clip: string) => ({
+    block: "call",
+    target: "stage",
+    trigger: "playClip",
+    wait: false,
+    with: {
+      element: { value: { scene: sceneId, element } },
+      clip: { value: clip },
+      strength: { value: strength },
+    },
+  });
+  const playSceneClip = (clip: string) => ({
+    block: "call",
+    target: "stage",
+    trigger: "playSceneClip",
+    wait: false,
+    with: {
+      scene: { value: sceneId },
+      clip: { value: clip },
+      strength: { value: strength },
+    },
+  });
+  const stopParticleClips = (quiet = false, fadeMs?: number) =>
+    (["particles-small", "particles-medium", "particles-big"] as const).map(
+      (clip) => ({
+        block: "call",
+        target: "stage",
+        trigger: "stopClip",
+        ...(fadeMs !== undefined && { wait: false }),
+        with: {
+          scene: { value: sceneId },
+          clip: { value: clip },
+          ...(quiet && { quiet: { value: true } }),
+          ...(fadeMs !== undefined && { fadeMs: { value: fadeMs } }),
+        },
+      }),
+    );
   const switchLook = (look?: string, ms?: number, wait = true) => ({
     block: "call",
     target: "stage",
@@ -1288,46 +1918,119 @@ async function writeGame(
       then,
     },
   ];
-  const orchestrations = pose
-    ? {
-        poseOnWin: {
-          title: "Show the winning pose",
-          on: { round: "award-applied" },
-          phase: "main",
-          do: whenCelebrates([
-            fade("win-pose", 0),
-            call("show", "win-pose"),
-            fade("win-pose", 1, 150),
-            fade("piece-" + pose.insteadOf, 0, 150),
-            call("hide", "piece-" + pose.insteadOf),
-          ]),
+  const toRatio = (n: number) => {
+    const s = String(n);
+    const dot = s.indexOf(".");
+    if (dot < 0) return { numerator: s, denominator: "1" };
+    return {
+      numerator: s.replace(".", ""),
+      denominator: "1" + "0".repeat(s.length - dot - 1),
+    };
+  };
+  const stopClip = (element: string, clip: string, quiet = false) => ({
+    block: "call",
+    target: "stage",
+    trigger: "stopClip",
+    with: {
+      element: { value: { scene: sceneId, element } },
+      clip: { value: clip },
+      ...(quiet && { quiet: { value: true } }),
+    },
+  });
+  const byWinSize = (small: unknown, medium: unknown, big: unknown) => ({
+    block: "if",
+    condition: {
+      left: { from: "settled.winMultiple" },
+      is: "at-least",
+      right: { value: toRatio(bigLimit) },
+    },
+    then: [big],
+    else: [
+      {
+        block: "if",
+        condition: {
+          left: { from: "settled.winMultiple" },
+          is: "at-least",
+          right: { value: toRatio(mediumLimit) },
         },
-        restorePose: {
-          title: "Restore the figure",
-          on: { round: "round-completed" },
-          phase: "after",
-          do: [
-            call("show", "piece-" + pose.insteadOf),
-            fade("piece-" + pose.insteadOf, 1, 100, false),
-            fade("win-pose", 0, 300, false),
-          ],
-        },
-        resetPoseOnSpin: {
-          title: "End any winning pose before a new spin",
-          on: { round: "spin-started" },
-          phase: "before",
-          do: [
-            fade("win-pose", 0),
-            call("hide", "win-pose"),
-            fade("piece-" + pose.insteadOf, 1),
-            call("show", "piece-" + pose.insteadOf),
-          ],
-        },
-      }
-    : {};
-  const mediumLimit = list.wins?.mediumLimit ?? winRules.limits.medium;
-  const bigLimit = list.wins?.bigLimit ?? winRules.limits.big;
-  const strength = list.wins?.strength ?? winRules.strength;
+        then: [medium],
+        else: [small],
+      },
+    ],
+  });
+  const orchestrations = {
+    particlesOnWin: {
+      title: "Throw particles on a win",
+      on: { round: "win-rules-evaluated" },
+      phase: "main",
+      do: whenCelebrates([
+        ...stopParticleClips(true),
+        byWinSize(
+          playSceneClip("particles-small"),
+          playSceneClip("particles-medium"),
+          playSceneClip("particles-big"),
+        ),
+      ]),
+    },
+    stopParticles: {
+      title: "Fade particles out when a spin starts",
+      on: { round: "spin-started" },
+      phase: "before",
+      do: stopParticleClips(true, 300),
+    },
+    ...(logoInfo && {
+      logoOnWin: {
+        title: "Swell the logo on a win",
+        on: { round: "win-rules-evaluated" },
+        phase: "main",
+        do: whenCelebrates([playClip("game-logo", "logo-win")]),
+      },
+    }),
+    ...(figureInfo && {
+      figureOnWin: {
+        title: "Jump and cheer on a win",
+        on: { round: "win-rules-evaluated" },
+        phase: "main",
+        do: whenCelebrates([
+          stopClip(figureInfo.elementId, "way-back", true),
+          { block: "set", field: "figure.cheering", to: { value: true } },
+          byWinSize(
+            playClip(figureInfo.elementId, "win-small"),
+            playClip(figureInfo.elementId, "win-medium"),
+            playClip(figureInfo.elementId, "win-big"),
+          ),
+        ]),
+      },
+      restoreFigure: {
+        title: "Restore the figure after a win",
+        on: { round: "round-completed" },
+        phase: "after",
+        do: [
+          {
+            block: "if",
+            condition: {
+              left: { from: "figure.cheering" },
+              is: "equal",
+              right: { value: true },
+            },
+            then: [
+              {
+                block: "set",
+                field: "figure.cheering",
+                to: { value: false },
+              },
+              byWinSize(
+                stopClip(figureInfo.elementId, "win-small", true),
+                stopClip(figureInfo.elementId, "win-medium", true),
+                stopClip(figureInfo.elementId, "win-big", true),
+              ),
+              playClip(figureInfo.elementId, "way-back"),
+            ],
+          },
+        ],
+      },
+    }),
+  };
   const hud = pocketGame.frontend.children.hud;
   const hudReferences = { ...hud.references };
   const labels = Object.fromEntries(
@@ -1380,6 +2083,9 @@ async function writeGame(
       fields: {
         "specialWin.pending": { type: "boolean", start: false },
         "specialWin.active": { type: "boolean", start: false },
+        ...(figureInfo && {
+          "figure.cheering": { type: "boolean", start: false },
+        }),
       },
       children: {
         ...pocketGame.frontend.children,
@@ -1581,6 +2287,9 @@ async function writeGame(
   };
   assetManifestSchema.parse(manifest);
   await writeJson(join(folder, "scene/scene.json"), scene);
+  if (motionDoc && motionFile) {
+    await writeJson(join(folder, motionFile), motionDoc);
+  }
   await writeJson(join(folder, "game.json"), game);
   await writeJson(join(folder, "assets/manifest.json"), manifest);
   const stagedMath = join(folder, "math");

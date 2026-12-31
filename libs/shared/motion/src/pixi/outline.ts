@@ -7,14 +7,14 @@ const glFragment = `
 in vec2 vTextureCoord;
 out vec4 finalColor;
 uniform sampler2D uTexture;
-uniform vec4 uInputSize;
-uniform vec4 uOutputFrame;
+uniform highp vec4 uInputSize;
+uniform highp vec4 uOutputFrame;
 uniform vec4 uColor;
 uniform vec4 uSweep;
 void main() {
   vec2 uv = vTextureCoord;
   vec4 art = texture(uTexture, uv);
-  vec2 position = uv / (uOutputFrame.zw * uInputSize.zw);
+  highp vec2 position = uv / (uOutputFrame.zw * uInputSize.zw);
   float amount = 1. - smoothstep(0., uSweep.w, abs(dot(position - .5, uSweep.xy) - uSweep.z));
   finalColor = vec4(mix(art.rgb, uColor.rgb * art.a, amount * uColor.a), art.a);
 }`;
@@ -30,6 +30,7 @@ export function warmSheenFilter() {
         glProgram: GlProgram.from({
           vertex: defaultFilterVert,
           fragment: glFragment,
+          preferredVertexPrecision: "highp",
           preferredFragmentPrecision: "highp",
         }),
         resources: {

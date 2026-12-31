@@ -6,6 +6,7 @@ export type Particle = {
   id: number;
   x: number;
   y: number;
+  edge?: number;
   angle: number;
   size: number;
   opacity: number;
@@ -21,6 +22,7 @@ export type EffectMoment = {
     | {
         kind: "particles";
         sprite: ParticleRecipe["sprite"];
+        edge?: "top" | "bottom";
         particles: Particle[];
       }
     | (Omit<Sheen, "period"> & { progress: number })
@@ -65,42 +67,47 @@ function particlesAt(
   seed: number,
   strength: number,
 ): Particle[] {
-  const { emission, life, speed, spin, angle, drag, gravity, sprite } = recipe;
-  const rate = emission.kind === "stream" ? emission.rate : 0;
-  const end =
-    emission.kind === "stream"
-      ? Math.min(time, emission.duration ?? time)
-      : time;
-  const last =
-    emission.kind === "burst"
-      ? emission.count - 1
-      : Math.floor((end * rate) / 1000) + 1;
+  const {
+    emission,
+    life,
+    speed,
+    spin,
+    angle,
+    drag,
+    gravity,
+    sprite,
+    edge,
+    sway,
+  } = recipe;
+  const stream = emission.kind === "stream";
+  const rate = stream ? emission.rate : 0;
+  const end = stream ? Math.min(time, emission.duration ?? time) : time;
+  const last = stream
+    ? Math.floor((end * rate) / 1000) + 1
+    : emission.count - 1;
   if (!Number.isSafeInteger(last))
     throw new RangeError("Particle index exceeds safe integer precision");
-  const first =
-    emission.kind === "burst"
-      ? 0
-      : Math.max(0, Math.floor(((time - life[1]) * rate) / 1000) - 1);
+  const first = stream
+    ? Math.max(0, Math.floor(((time - life[1]) * rate) / 1000) - 1)
+    : 0;
   const [width, height] = recipe.spread ?? [0, 0];
   const result: Particle[] = [];
   for (let id = first; id <= last; id += 1) {
-    const birth =
-      emission.kind === "burst"
-        ? random(seed, id, 0) * (emission.duration ?? 0)
-        : (id * 1000) / emission.rate;
+    const birth = stream
+      ? (id * 1000) / emission.rate
+      : random(seed, id, 0) * (emission.duration ?? 0);
     if (birth > time) {
-      if (emission.kind === "stream") break;
+      if (stream) break;
       continue;
     }
-    if (emission.kind === "stream" && birth >= (emission.duration ?? Infinity))
-      break;
+    if (stream && birth >= (emission.duration ?? Infinity)) break;
     const age = time - birth;
     const between = ([a, b]: [number, number], channel: number) =>
       mix(a, b, random(seed, id, channel));
     const lifetime = between(life, 1);
     // At the cap an old particle can expire at exactly the next birth.
     const expired =
-      emission.kind === "stream" && id > 0
+      stream && id > 0
         ? time >= (id * 1000 + lifetime * rate) / rate
         : age >= lifetime;
     if (age > 0 && expired) continue;
@@ -118,13 +125,18 @@ function particlesAt(
         : (seconds - travel) / drag;
     const velocity = between(speed, 2);
     const direction = between(angle, 3);
-    result.push({
+    const span = random(seed, id, 4) - 0.5;
+    const swayX = sway
+      ? sway[0] * Math.sin((age / sway[1] + random(seed, id, 7)) * Math.PI * 2)
+      : 0;
+    const particle: Particle = {
       id,
       x:
-        (random(seed, id, 4) - 0.5) * width +
-        velocity * Math.cos(direction) * travel,
+        (edge ? 0 : span * width) +
+        velocity * Math.cos(direction) * travel +
+        swayX,
       y:
-        (random(seed, id, 5) - 0.5) * height +
+        (edge ? 0 : (random(seed, id, 5) - 0.5) * height) +
         velocity * Math.sin(direction) * travel +
         gravity * fall,
       angle: between(spin, 6) * seconds,
@@ -132,7 +144,9 @@ function particlesAt(
       opacity: ramp(recipe.opacity, t) * strength,
       color: ramp(recipe.color, t, mixColor),
       frame: sprite.kind === "frames" ? frameIndex(sprite, age, true) : 0,
-    });
+    };
+    if (edge) particle.edge = span;
+    result.push(particle);
   }
   return result;
 }
@@ -164,13 +178,15 @@ export function effectAt(
       },
     };
   }
+  const out: Extract<EffectMoment["recipe"], { kind: "particles" }> = {
+    kind: "particles",
+    sprite: recipe.sprite,
+    particles: particlesAt(recipe, time, seed, strength),
+  };
+  if (recipe.edge) out.edge = recipe.edge;
   return {
     kind: "effect",
     place,
-    recipe: {
-      kind: "particles",
-      sprite: recipe.sprite,
-      particles: particlesAt(recipe, time, seed, strength),
-    },
+    recipe: out,
   };
 }

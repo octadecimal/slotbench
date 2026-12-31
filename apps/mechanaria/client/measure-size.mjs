@@ -11,6 +11,18 @@ const outputFile = join(root, "client-size.json");
 
 const assetFiles = (await readdir(assetsDir)).sort();
 
+for (const file of assetFiles) {
+  if (!file.endsWith(".js")) continue;
+  const code = await readFile(join(assetsDir, file), "utf8");
+  for (const forbidden of ["motionState", "rigTopY", "playMeta"]) {
+    if (code.includes(forbidden)) {
+      throw new Error(
+        `Built bundle ${file} must not include dev-only test hook identifier "${forbidden}".`,
+      );
+    }
+  }
+}
+
 const isWorkbenchOnly = (file) => /^workbench-/.test(file);
 const isMotionChunk = (file) => /^motion-.*\.js$/.test(file);
 const isPagePartChunk = (file) =>

@@ -441,6 +441,34 @@ describe("part pictures (animatica-foundation/11c)", () => {
     ).toBe("closed");
   });
 
+  it("shows alternate pictures at strength 0 when keepPictures is set, without moving bones", () => {
+    const rig = makeSimpleRig({ closed: { pictureId: "head-closed" } });
+    const marked = makeBlinkClip({
+      id: "marked",
+      name: "marked",
+      keepPictures: true,
+      whole: [
+        { at: 0, pose: [0, 0, 0, 1, 1] },
+        { at: 0.5, pose: [40, -20, 0.2, 1.1, 0.9] },
+      ],
+    });
+    const motion = readMotion({
+      schemaVersion: 1,
+      rigs: [rig],
+      clips: [marked],
+    });
+    expect(problems(motion)).toEqual([]);
+    const moment = momentAt(motion, marked, 250, { strength: 0 });
+    expect(moment?.parts[1]?.picture).toBe("closed");
+    expect(moment?.whole.a).toBe(1);
+    expect(moment?.whole.d).toBe(1);
+    expect(moment?.whole.tx).toBe(0);
+    expect(moment?.whole.ty).toBe(0);
+    expect(
+      momentAt(motion, marked, 500, { strength: 0 })?.parts[1]?.picture,
+    ).toBeUndefined();
+  });
+
   it("lets the newer clip decide the picture during a blend", () => {
     const rig = makeSimpleRig({
       closed: { pictureId: "head-closed" },

@@ -106,7 +106,7 @@ describe("made-game soft special win", () => {
     expect(signOf(app).pose.visible).toBe(true);
     expect(signOf(app).pose.opacity).toBeCloseTo(0, 5);
     expect(boxCountOf(app)).toBe(0);
-    expect(app.clock.waiting()).toBeGreaterThan(0);
+    expect(app.clock.waiting()).toBeGreaterThan(1);
 
     // Mid sign fade-in (160 ms): sign between 0 and 1, still no box.
     await advance(app, 160);
@@ -141,7 +141,7 @@ describe("made-game soft special win", () => {
     // Immediately at idle: next spin is free, normal look counts from start, way-out runs without blocking.
     expect(lookOf(app)).toBeNull();
     expect(signOf(app).pose.visible).toBe(true);
-    expect(app.clock.waiting()).toBeGreaterThan(0);
+    expect(app.clock.waiting()).toBeGreaterThan(1);
 
     // Mid sign fade-out (160 ms after idle): sign fading between 0 and 1.
     await advance(app, 160);
@@ -152,13 +152,13 @@ describe("made-game soft special win", () => {
     // After 300 ms sign fade-out (320 ms after idle): sign is hidden again; look way-out still running.
     await advance(app, 160);
     expect(signOf(app).pose.visible).toBe(false);
-    expect(app.clock.waiting()).toBeGreaterThan(0);
+    expect(app.clock.waiting()).toBeGreaterThan(1);
 
     // After 600 ms look way-out and box leave (720 ms after idle): everything rests with zero waiting clock listeners.
     await advance(app, 400);
     expect(lookOf(app)).toBeNull();
     expect(signOf(app).pose.visible).toBe(false);
-    expect(app.clock.waiting()).toBe(0);
+    expect(app.clock.waiting()).toBe(1);
     expect(app.failures).toEqual([]);
   });
 
@@ -212,7 +212,7 @@ describe("made-game soft special win", () => {
       }
       unlisten();
       expect(signFaded, `${name} must never fade special-win`).toEqual([]);
-      expect(app.clock.waiting(), `${name} waiting after settle`).toBe(0);
+      expect(app.clock.waiting(), `${name} waiting after settle`).toBe(1);
     }
     expect(app.failures).toEqual([]);
   });
@@ -231,7 +231,7 @@ describe("made-game soft special win", () => {
       // Assert the transition is genuinely running before skipping.
       expect(app.read("lifecycle")).toBe("presenting");
       expect(lookOf(app)).toBe("second");
-      expect(app.clock.waiting()).toBeGreaterThan(0);
+      expect(app.clock.waiting()).toBeGreaterThan(1);
 
       app.engine.skip();
       await settleMicrotasks();
@@ -241,7 +241,7 @@ describe("made-game soft special win", () => {
       expect(signOf(app).pose.visible).toBe(false);
       expect(app.read("specialWin.active")).toBe(false);
       expect(app.read("specialWin.pending")).toBe(false);
-      expect(app.clock.waiting()).toBe(0);
+      expect(app.clock.waiting()).toBe(1);
 
       // Follow with a losing round: nothing carried over.
       app.engine.wait();
@@ -250,12 +250,12 @@ describe("made-game soft special win", () => {
         await settleMicrotasks();
         expect(lookOf(app)).toBeNull();
         expect(signOf(app).pose.visible).toBe(false);
-        if (app.read("lifecycle") === "idle" && app.clock.waiting() === 0)
+        if (app.read("lifecycle") === "idle" && app.clock.waiting() === 1)
           break;
         app.clock.advance(16);
       }
       expect(app.read("lifecycle")).toBe("idle");
-      expect(app.clock.waiting()).toBe(0);
+      expect(app.clock.waiting()).toBe(1);
       expect(app.failures).toEqual([]);
     },
   );
@@ -276,7 +276,7 @@ describe("made-game soft special win", () => {
     expect(signOf(app).pose.visible).toBe(true);
     expect(opacityBeforeSpin).toBeGreaterThan(0.1);
     expect(opacityBeforeSpin).toBeLessThan(0.9);
-    expect(app.clock.waiting()).toBeGreaterThan(0);
+    expect(app.clock.waiting()).toBeGreaterThan(1);
 
     app.engine.wait();
     app.engine.present(answerFor(loss));
@@ -290,7 +290,7 @@ describe("made-game soft special win", () => {
     await app.until(() => app.read("lifecycle") === "idle");
     await advance(app, 1040); // Let reel-stop sound tails settle.
     expect(lookOf(app)).toBeNull();
-    expect(app.clock.waiting()).toBe(0);
+    expect(app.clock.waiting()).toBe(1);
 
     // Run 2: start a spin at 192 ms of way-out, then SKIP that spin at 240 ms of way-out.
     app.engine.wait();
@@ -302,14 +302,14 @@ describe("made-game soft special win", () => {
     app.engine.present(answerFor(loss));
     await advance(app, 48);
     expect(app.read("lifecycle")).toBe("presenting");
-    expect(app.clock.waiting()).toBeGreaterThan(0);
+    expect(app.clock.waiting()).toBeGreaterThan(1);
 
     app.engine.skip();
     await settleMicrotasks();
     expect(app.read("lifecycle")).toBe("idle");
     expect(lookOf(app)).toBeNull();
     expect(signOf(app).pose.visible).toBe(false);
-    expect(app.clock.waiting()).toBe(0);
+    expect(app.clock.waiting()).toBe(1);
     expect(app.failures).toEqual([]);
   });
 
@@ -330,7 +330,7 @@ describe("made-game soft special win", () => {
     await advance(app, 720);
     expect(signOf(app).pose.visible).toBe(false);
     expect(lookOf(app)).toBeNull();
-    expect(app.clock.waiting()).toBe(0);
+    expect(app.clock.waiting()).toBe(1);
     expect(app.failures).toEqual([]);
   });
 
@@ -368,7 +368,7 @@ describe("made-game soft special win", () => {
     await advance(app, 160);
     expect(signOf(app).pose.visible).toBe(false);
     await advance(app, 400);
-    expect(app.clock.waiting()).toBe(0);
+    expect(app.clock.waiting()).toBe(1);
     expect(app.failures).toEqual([]);
   });
 
@@ -385,32 +385,32 @@ describe("made-game soft special win", () => {
     app.engine.present(answerFor(feature));
     await app.until(() => lookOf(app) === "second");
     await advance(app, 304);
-    expect(app.clock.waiting()).toBeGreaterThan(0);
+    expect(app.clock.waiting()).toBeGreaterThan(1);
 
     app.engine.jumpTo(evalIdx + 1);
     await settleMicrotasks();
     expect(lookOf(app)).toBe("second");
     expect(signOf(app).pose.visible).toBe(false);
-    expect(app.clock.waiting()).toBe(0);
+    expect(app.clock.waiting()).toBe(1);
 
     app.engine.jumpTo(Infinity);
     await settleMicrotasks();
     expect(lookOf(app)).toBeNull();
     expect(signOf(app).pose.visible).toBe(false);
-    expect(app.clock.waiting()).toBe(0);
+    expect(app.clock.waiting()).toBe(1);
 
     // 300 ms of way-in -> reload (resumeAt).
     app.engine.wait();
     app.engine.present(answerFor(feature));
     await app.until(() => lookOf(app) === "second");
     await advance(app, 304);
-    expect(app.clock.waiting()).toBeGreaterThan(0);
+    expect(app.clock.waiting()).toBeGreaterThan(1);
 
     app.engine.resumeAt(answerFor(feature));
     await settleMicrotasks();
     expect(lookOf(app)).toBeNull();
     expect(signOf(app).pose.visible).toBe(false);
-    expect(app.clock.waiting()).toBe(0);
+    expect(app.clock.waiting()).toBe(1);
 
     // 300 ms of way-out -> jump and reload.
     app.engine.wait();
@@ -418,26 +418,26 @@ describe("made-game soft special win", () => {
     await app.until(() => lookOf(app) === "second");
     await app.until(() => app.read("lifecycle") === "idle");
     await advance(app, 304);
-    expect(app.clock.waiting()).toBeGreaterThan(0);
+    expect(app.clock.waiting()).toBeGreaterThan(1);
 
     app.engine.jumpTo(Infinity);
     await settleMicrotasks();
     expect(lookOf(app)).toBeNull();
     expect(signOf(app).pose.visible).toBe(false);
-    expect(app.clock.waiting()).toBe(0);
+    expect(app.clock.waiting()).toBe(1);
 
     app.engine.wait();
     app.engine.present(answerFor(feature));
     await app.until(() => lookOf(app) === "second");
     await app.until(() => app.read("lifecycle") === "idle");
     await advance(app, 304);
-    expect(app.clock.waiting()).toBeGreaterThan(0);
+    expect(app.clock.waiting()).toBeGreaterThan(1);
 
     app.engine.resumeAt(answerFor(feature));
     await settleMicrotasks();
     expect(lookOf(app)).toBeNull();
     expect(signOf(app).pose.visible).toBe(false);
-    expect(app.clock.waiting()).toBe(0);
+    expect(app.clock.waiting()).toBe(1);
     expect(app.failures).toEqual([]);
   });
 
