@@ -6,7 +6,9 @@ import { expect, type Page } from "@playwright/test";
  * get here.
  */
 export const holdTime = async (page: Page) =>
-  page.clock.pauseAt(await page.evaluate(() => Date.now() + 60_000));
+  page.clock.pauseAt(
+    await page.evaluate(() => Math.ceil((Date.now() + 60_000) / 50) * 50),
+  );
 
 /**
  * Holds the page clock after loading and optionally steps down frame rate with

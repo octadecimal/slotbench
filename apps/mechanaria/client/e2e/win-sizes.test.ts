@@ -1562,6 +1562,11 @@ test.describe("wins in three sizes", () => {
     const srv = await startGameServer(s6Folder, "big,loss,big");
     const url = await clientUrl(s6Folder, "s6");
     const up = await openGame(page, url, figureView);
+    await page.addScriptTag({
+      type: "module",
+      content: 'import { game } from "/src/index.ts"; window.__plGame = game;',
+    });
+    await page.waitForFunction(() => "__plGame" in window);
 
     // Top-center strip above the reels/logo where particles fall without HUD/figure overlap.
     const topStrip: Rect = { x: 200, y: 8, width: 220, height: 34 };
@@ -1569,13 +1574,30 @@ test.describe("wins in three sizes", () => {
     const restTop = cropRect(restRaw, topStrip);
 
     await holdTime(page);
-    // 1. Natural big win ends at ~2700 ms without waiting for particles; particles keep falling.
+    // 1. Natural big win ends at ~2700 ms without waiting for particles; particles keep falling and none are born after end.
     await startVerifiedSpin(page, srv);
     await page.clock.runFor(spinEndMs + 2750);
     await expect(
       up,
       "big win ended naturally without waiting for particles",
     ).toBeEnabled();
+    const countAtEnd =
+      (await page.evaluate(
+        () => window.__plGame?.motionState("pocket-table")?.particles ?? 0,
+      )) ?? 0;
+    expect(
+      countAtEnd,
+      "particles are still in the air at natural big win end",
+    ).toBeGreaterThan(0);
+    await page.clock.runFor(32);
+    const countAfterEnd =
+      (await page.evaluate(
+        () => window.__plGame?.motionState("pocket-table")?.particles ?? 0,
+      )) ?? 0;
+    expect(
+      countAfterEnd,
+      "no new particles are born after natural round end",
+    ).toBeLessThanOrEqual(countAtEnd);
     const atNaturalEnd = countPixelDiff(
       cropRect(await grabRaw(page), topStrip),
       restTop,
@@ -1599,10 +1621,14 @@ test.describe("wins in three sizes", () => {
       prevDiff = diff;
       if (t === 320) {
         expect(diff, "particles are gone within 300 ms of spin start").toBe(0);
+        const left = await page.evaluate(
+          () => window.__plGame?.motionState("pocket-table")?.particles ?? -1,
+        );
+        expect(left, "zero live particles after 300 ms fade").toBe(0);
       }
     }
     expect(
-      sawFade || atNaturalEnd > 0,
+      sawFade,
       "particles fade out softly across 16 ms steps rather than holding or popping",
     ).toBe(true);
 
@@ -1623,6 +1649,10 @@ test.describe("wins in three sizes", () => {
       countPixelDiff(cropRect(await grabRaw(page), topStrip), restTop),
       "skip ends particles at once",
     ).toBe(0);
+    const leftAfterSkip = await page.evaluate(
+      () => window.__plGame?.motionState("pocket-table")?.particles ?? -1,
+    );
+    expect(leftAfterSkip, "zero live particles after skip").toBe(0);
     assertAllSettled(srv, 3);
   });
 
