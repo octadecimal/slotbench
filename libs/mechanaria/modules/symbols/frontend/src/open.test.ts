@@ -243,12 +243,18 @@ describe("the next spin", () => {
 });
 
 it("plays no clip on the cells of an open reel, and ends at once", async () => {
-  const { open, advance, running, stage } = game();
+  const { open, advance, running, events } = game();
   const done = open([full, landed[1]!, landed[2]!]);
   await advance(600);
   await done;
-  await running.call("playClip", { clip: "win", positions: [[0, 0]] });
-  expect(stage.playedClips).toEqual([]);
+  const played = async (column: number) => {
+    events.length = 0;
+    await running.call("playClip", { clip: "win", positions: [[column, 0]] });
+    return events;
+  };
+  // A reel that is not open says how its clip went, and an open one says nothing.
+  expect(await played(1)).toContain("clipEnded");
+  expect(await played(0)).toEqual([]);
 });
 
 it("is described with its new trigger", () => {
