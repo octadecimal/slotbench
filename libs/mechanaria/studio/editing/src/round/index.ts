@@ -210,6 +210,9 @@ export function modeName(mode: string): string {
 
 const payloadSchema = recordedEventSchema.shape.payload;
 
+const cellsChange = (count: number) =>
+  `${count} ${count === 1 ? "cell changes" : "cells change"}`;
+
 function detailOf(
   { payload, delta, runningTotal }: PlayedEvent,
   money: (recorded: string) => string,
@@ -241,11 +244,11 @@ function detailOf(
     case "grid-transformed":
       if (event.operation === "expand") {
         return event.positions.length
-          ? `${event.positions.length} cells change as the reels open`
+          ? `${cellsChange(event.positions.length)} as the reels open`
           : "The reels open, and no cell changes";
       }
       return event.positions.length
-        ? `${event.positions.length} cells change by ${event.operation}`
+        ? `${cellsChange(event.positions.length)} by ${event.operation}`
         : `The grid transforms by ${event.operation}`;
     case "award-applied":
       return `+${money(delta)}, ${money(runningTotal)} in this round`;

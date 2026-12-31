@@ -355,7 +355,14 @@ describe("comparing the model", () => {
   });
 
   it.each([
-    [[[0, 1]], "1 cells change as the reels open"],
+    [[[0, 1]], "1 cell changes as the reels open"],
+    [
+      [
+        [0, 1],
+        [1, 1],
+      ],
+      "2 cells change as the reels open",
+    ],
     [[], "The reels open, and no cell changes"],
   ])("calls an opening by what it does", async (positions, detail) => {
     const opening = {
