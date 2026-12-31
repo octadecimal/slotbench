@@ -154,14 +154,32 @@ void test('suggestPortraitLayout handles nested transforms, non-center pivots, a
   assert.ok(frameBox.maxY <= golemBox.minY);
   assert.ok(golemBox.maxY <= 2400 - 450);
 
-  // Also verify transformed grid containment on legacyScene() (zero-origin group / off-center grid).
+  // Also verify transformed grid containment and frame/reels registration on legacyScene() (sibling frame & reels).
   const leg = legacyScene();
   const legPort = BuiltScene.parse({ ...leg, layouts: { ...leg.layouts, portrait: suggestPortraitLayout(leg).layout } });
-  const legReels = drawScene(legPort, 0, { layout: 'portrait' }).nodes.get('reels')!.world;
+  const legDrawn = drawScene(legPort, 0, { layout: 'portrait' });
+  const legReels = legDrawn.nodes.get('reels')!.world;
   const gOpen = legPort.grid.opening;
   const gx = [0, gOpen.width].flatMap(dx => [0, gOpen.height].map(dy =>
     legReels.a * (gOpen.x + dx) + legReels.c * (gOpen.y + dy) + legReels.tx));
+  const gy = [0, gOpen.width].flatMap(dx => [0, gOpen.height].map(dy =>
+    legReels.b * (gOpen.x + dx) + legReels.d * (gOpen.y + dy) + legReels.ty));
   assert.ok(Math.min(...gx) >= 0 && Math.max(...gx) <= 1350, `legacy grid x out of bounds: ${Math.min(...gx)}..${Math.max(...gx)}`);
+  const legFrame = legDrawn.sprites.find(sp => sp.elementId === 'frame')!;
+  const fx = [0, legFrame.size.width].flatMap(x => [0, legFrame.size.height].map(y => legFrame.transform.a * x + legFrame.transform.c * y + legFrame.transform.tx));
+  const fy = [0, legFrame.size.width].flatMap(x => [0, legFrame.size.height].map(y => legFrame.transform.b * x + legFrame.transform.d * y + legFrame.transform.ty));
+  assert.ok(Math.min(...gx) >= Math.min(...fx) - 1 && Math.max(...gx) <= Math.max(...fx) + 1, 'legacy reels must stay registered inside sibling frame horizontally');
+  assert.ok(Math.min(...gy) >= Math.min(...fy) - 1 && Math.max(...gy) <= Math.max(...fy) + 1, 'legacy reels must stay registered inside sibling frame vertically');
+});
+
+void test('stress reserve bounds hold for portrait stacked placements', () => {
+  const portView = LAYOUT_STANDARD.portrait.view;
+  const { top, bottom } = LAYOUT_STANDARD.portrait.stressReserves;
+  // Simple demo portrait placements: drum (312 * 0.85 at y=646), board (800 * 1.11 at y=1090), golem (612 * 0.55 at y=1885).
+  const drumTop = 646 - 312 * 0.85;
+  const golemBottom = 1885;
+  assert.ok(drumTop >= top, `drum top ${drumTop} clears stress top ${top}`);
+  assert.ok(golemBottom <= portView.height - bottom, `golem bottom ${golemBottom} clears stress bottom ${portView.height - bottom}`);
 });
 
 void test('suggestPortraitLayout omits ground so SetPortraitLayout succeeds on scenes with landscape ground, and preserves tiny scales', () => {

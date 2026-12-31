@@ -162,7 +162,29 @@ export function suggestPortraitLayout(scene: BuiltScene): {
   const reelsRootId = reelsEl
     ? scene.hierarchy.roots.find(r => subtreeIds(scene, r).has(reelsEl.id))
     : undefined;
-  const reelsBounds = reelsRootId ? rootWorldBounds(scene, reelsRootId, nodes, sprites) : undefined;
+  const frameEl = scene.hierarchy.elements.find(e => e.kind === 'frame');
+  const frameRootId = frameEl
+    ? scene.hierarchy.roots.find(r => subtreeIds(scene, r).has(frameEl.id))
+    : undefined;
+  const boardRootIds = [reelsRootId, ...(frameRootId && frameRootId !== reelsRootId ? [frameRootId] : [])]
+    .filter((id): id is string => id !== undefined);
+  const boardBoundsList = boardRootIds
+    .map(id => ({ id, bounds: rootWorldBounds(scene, id, nodes, sprites) }))
+    .filter((item): item is { id: string; bounds: WorldBounds } => item.bounds !== undefined);
+  const reelsBounds: WorldBounds | undefined = boardBoundsList.length
+    ? (() => {
+        const minX = Math.min(...boardBoundsList.map(b => b.bounds.minX));
+        const minY = Math.min(...boardBoundsList.map(b => b.bounds.minY));
+        const maxX = Math.max(...boardBoundsList.map(b => b.bounds.maxX));
+        const maxY = Math.max(...boardBoundsList.map(b => b.bounds.maxY));
+        return {
+          minX, minY, maxX, maxY,
+          width: maxX - minX, height: maxY - minY,
+          centerX: (minX + maxX) / 2, centerY: (minY + maxY) / 2,
+          tx: boardBoundsList[0]!.bounds.tx, ty: boardBoundsList[0]!.bounds.ty,
+        };
+      })()
+    : undefined;
   const reelsNode = reelsEl ? nodes.get(reelsEl.id) : undefined;
   const openingBounds = reelsNode
     ? transformBox(
@@ -198,7 +220,7 @@ export function suggestPortraitLayout(scene: BuiltScene): {
 
     if (pose.visible) suggestedIds.push(rootId);
 
-    if (rootId === reelsRootId || el.kind === 'foreground') continue;
+    if (boardRootIds.includes(rootId) || el.kind === 'foreground') continue;
 
     const b = rootWorldBounds(scene, rootId, nodes, sprites);
     if (!b) continue;
@@ -223,8 +245,8 @@ export function suggestPortraitLayout(scene: BuiltScene): {
     cursorY += h + gap;
   }
 
-  // Fit the reels/board block: target >= 85% portrait width for the reel grid while keeping whole frame unclipped.
-  if (reelsRootId && reelsBounds) {
+  // Fit the reels/board block (including sibling frame if separate): target >= 85% portrait width for the reel grid while keeping whole frame unclipped.
+  if (boardBoundsList.length && reelsBounds) {
     const maxWScale = maxContentWidth / Math.max(1, reelsBounds.width);
     const maxHForReels = Math.max(300, usableBottom - cursorY - (belowRoots.length ? 220 : 0));
     const maxHScale = maxHForReels / Math.max(1, reelsBounds.height);
@@ -233,7 +255,12 @@ export function suggestPortraitLayout(scene: BuiltScene): {
       : 1;
     const reelsScale = Math.min(maxWScale, maxHScale, Math.max(1, desiredGridScale));
     const h = reelsBounds.height * reelsScale;
-    placeWithBounds(placements[reelsRootId]!, reelsBounds, view.width / 2, cursorY + h / 2, reelsScale);
+    const targetCenterY = cursorY + h / 2;
+    for (const { id, bounds: b } of boardBoundsList) {
+      const partCenterX = view.width / 2 + (b.centerX - reelsBounds.centerX) * reelsScale;
+      const partCenterY = targetCenterY + (b.centerY - reelsBounds.centerY) * reelsScale;
+      placeWithBounds(placements[id]!, b, partCenterX, partCenterY, reelsScale);
+    }
     cursorY += h + gap;
   }
 

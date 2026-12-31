@@ -5,7 +5,7 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSP
 import { flushSync } from 'react-dom';
 import type { BuiltScene, Placement, Point } from '../../../../libs/scenaria/contracts/index.ts';
 import { createSceneRenderer, prepareSceneView, sceneView, type View } from '../../../../libs/scenaria/renderer/index.ts';
-import { drawScene, LAYOUT_STANDARD, reelGridSpan, reelLength, ReelMaskError, transformPoint, type LayoutViewName } from '../../../../libs/scenaria/scene/index.ts';
+import { drawScene, LAYOUT_STANDARD, reelGridSpan, reelLength, ReelMaskError, suggestPortraitLayout, transformPoint, type LayoutViewName } from '../../../../libs/scenaria/scene/index.ts';
 import { Button, capturePointer, Divider, FieldError, segmentedClassName } from '../../../../libs/scenaria/ui/index.tsx';
 import { tour } from '../tours/controls.ts';
 import { readSceneLight } from '../../../../libs/scenaria/scene/lights.ts';
@@ -293,17 +293,19 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
         const images = inspection?.spinScene
           ? artwork(inspection.spinScene)
           : before ? new Map([...artwork(before), ...artwork(display)]) : artwork(display);
-        const beforeLayout = layoutName === 'portrait' && !before?.layouts.portrait ? 'landscape' : layoutName;
-        const previous = before ? sceneView(before, undefined, 0, { layout: beforeLayout }) : inspection?.before;
+        const compatibleBefore = before && layoutName === 'portrait' && !before.layouts.portrait
+          ? { ...before, layouts: { ...before.layouts, portrait: suggestPortraitLayout(before).layout } }
+          : before;
+        const previous = compatibleBefore ? sceneView(compatibleBefore, undefined, 0, { layout: layoutName }) : inspection?.before;
         const options = {
-          ...(layoutName === 'portrait' && { layout: 'portrait' as const }),
+          ...(layoutName === 'portrait' && !inspection?.spinScene && { layout: 'portrait' as const }),
           ...(draft && 'direction' in draft && { sun: draft }),
           ...(draft && 'night' in draft && { night: draft.night }),
           ...(groundDraft && { ground: groundDraft }),
           ...(heightDraft !== undefined && { height: heightDraft }),
         };
         const view = inspection?.spinScene
-          ? sceneView(inspection.spinScene, undefined, turn.current.offset, options)
+          ? sceneView(inspection.spinScene, undefined, turn.current.offset, { ...options, layout: 'landscape' })
           : inspection?.view ?? (display === scene ? preparedView(isolate, turn.current.offset, options, positions)
           : sceneView(display, isolate, turn.current.offset, options));
         hit.current = renderer.render(view, images, {
@@ -411,7 +413,9 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
   const background = showLighting && scene.hierarchy.elements.find(node => node.kind === 'background');
   const latest = useRef({ scene, layout, layoutName, anchors, ground, showLighting, lamp, lampCarrier, flame, heightDraft });
   latest.current = { scene, layout, layoutName, anchors, ground, showLighting, lamp, lampCarrier, flame, heightDraft };
-  const artboardStyle: CSSProperties & { '--art-ratio': number } = { '--art-ratio': layout.size.width / layout.size.height };
+  const artboardStyle: CSSProperties & { '--art-ratio': number } = {
+    '--art-ratio': inspection ? inspection.crop.width / inspection.crop.height : layout.size.width / layout.size.height,
+  };
   const splitStyle: CSSProperties & { '--split': string } = { '--split': split + '%' };
   const isSelectedSuggested = !!selection && suggested.includes(selection.id) && !!layout.placements[selection.id]?.visible;
   const isSelectedHidden = !!selection && !layout.placements[selection.id]?.visible;
@@ -426,7 +430,7 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
         : inspection?.previewStatus && !inspection.hideReturnButton ? <Button onClick={exitInspection} className="comparison-return">Return to current scene <MenuKey>Esc</MenuKey></Button>
         : !inspection?.hideReturnButton ? <span>{selection ? selection.name + (isSelectedSuggested ? ' · suggested' : isSelectedHidden ? ' · hidden' : !inspection && !before && !isolate && currentArtwork
           ? ' · ' + currentArtwork + ' in scene' : ' selected') : 'Nothing selected'}</span> : null}
-      {wholeGame && !inspection?.hideReturnButton && <div className="scene-layout">
+      {wholeGame && !before && !inspection && <div className="scene-layout">
         <Button tone="quiet" aria-pressed={guides} onClick={onToggleGuides}
           title="Safe square: scenery that every screen shows. Dark areas: keep them quiet for buttons.">Guides</Button>
         <div className={segmentedClassName()} role="group" aria-label="Layout">
@@ -632,7 +636,7 @@ export function Canvas({ scene, artwork, selected, select, edit, localActions, s
           })()}
           {showLighting && background && selected === background.id && scene.hierarchy.elements.some(node => node.kind === 'light') &&
             <LightingSlider label="Ground line" value={groundDraft?.top ?? ground.top} max={layout.size.height}
-              disabled={!editable} revision={scene.revisionId} className="scene-ground-line"
+              disabled={!editable || (layoutName === 'portrait' && !hasSavedPortrait)} revision={`${scene.revisionId}:${layoutName}`} className="scene-ground-line"
               preview={top => showLighting.preview(top === undefined ? undefined : { ground: { ...ground, top } })}
               commit={top => {
                 if (top !== ground.top) edit({ target: background.id,

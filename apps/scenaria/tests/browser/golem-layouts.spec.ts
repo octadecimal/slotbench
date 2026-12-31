@@ -162,5 +162,19 @@ test('single-layout scene suggests Portrait placements without saving until sett
     await page.locator('summary', { hasText: 'Tools' }).click();
     await page.getByRole('button', { name: 'Undo', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Keep here', exact: true })).toBeVisible();
+
+    // Mixed undo: Keep drum -> Lock Stone golem -> Undo unlocks Stone golem without restoring drum's Suggested -> Undo restores Keep here on drum.
+    await page.getByRole('button', { name: 'Keep here', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Keep here', exact: true })).toHaveCount(0);
+    await page.locator('.workbench-layers').getByRole('button', { name: 'Lock Stone golem', exact: true }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'Saved' })).toBeVisible();
+    await page.locator('summary', { hasText: 'Tools' }).click();
+    await page.getByRole('button', { name: 'Undo', exact: true }).click();
+    await expect(page.getByRole('status').filter({ hasText: 'Saved' })).toBeVisible();
+    expect((await fetchScene('Stone Golem · Single layout')).hierarchy.elements.find(e => e.id === 'golem')?.lock).toBeUndefined();
+    await expect(page.getByRole('button', { name: 'Keep here', exact: true })).toHaveCount(0);
+    await page.locator('summary', { hasText: 'Tools' }).click();
+    await page.getByRole('button', { name: 'Undo', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Keep here', exact: true })).toBeVisible();
   });
 });

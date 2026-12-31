@@ -62,6 +62,14 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
     setSuggestedPast([]);
     setSuggestedFuture([]);
   }, [scene.projectId, scene.sceneId]);
+  // Reset suggestion stacks whenever controller history is cleared (e.g., Restore or Conflict resolution).
+  useEffect(() => {
+    if (!controller.canUndo && !controller.canRedo && controller.edits === 0) {
+      setSuggestedState({ portrait: [], landscape: [] });
+      setSuggestedPast([]);
+      setSuggestedFuture([]);
+    }
+  }, [controller.canUndo, controller.canRedo, controller.edits]);
   const activeLayoutName: LayoutViewName = wholeGame ? layoutName : 'landscape';
   const portraitSuggestion = useMemo(
     () => (wholeGame && !scene.layouts.portrait ? suggestPortraitLayout(scene) : undefined),
@@ -107,12 +115,12 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
       [layout]: (baseIds ?? prev[layout]).filter(item => item !== id),
     }));
   };
-  const commitEdit = (change: Parameters<typeof controller.edit>[0]) => {
+  const commitEdit = (change: Parameters<typeof controller.edit>[0]): true | undefined => {
+    const beforeScene = controller.scene;
     if (wholeGame && activeLayoutName === 'portrait' && !scene.layouts.portrait && portraitSuggestion && bgElement
       && (change.edit.type === 'MoveElement' || change.edit.type === 'ResizeElement'
         || change.edit.type === 'SetVisibility'
-        || (change.edit.type === 'AdjustEffect' && change.edit.opacity !== undefined && change.edit.tint === undefined)
-        || change.edit.type === 'SetSceneGround')) {
+        || (change.edit.type === 'AdjustEffect' && change.edit.opacity !== undefined && change.edit.tint === undefined))) {
       const nextLayout = structuredClone(portraitSuggestion.layout);
       const pose = nextLayout.placements[change.target];
       if (change.edit.type === 'MoveElement' && pose) pose.position = change.edit.position;
@@ -121,16 +129,14 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
         if (change.edit.scaleY !== undefined) pose.scaleY = change.edit.scaleY;
       } else if (change.edit.type === 'SetVisibility' && pose) pose.visible = change.edit.visible;
       else if (change.edit.type === 'AdjustEffect' && pose && change.edit.opacity !== undefined) pose.opacity = change.edit.opacity;
-      else if (change.edit.type === 'SetSceneGround') {
-        if (change.edit.ground) nextLayout.ground = change.edit.ground;
-        else delete nextLayout.ground;
-      }
       const ok = controller.edit({ target: bgElement.id, edit: { type: 'SetPortraitLayout', layout: nextLayout } });
-      if (ok) pushSuggested('portrait', change.target, 'controller', portraitSuggestion.suggestedIds);
+      if (ok && controller.scene !== beforeScene) {
+        pushSuggested('portrait', change.target, 'controller', portraitSuggestion.suggestedIds);
+      }
       return ok;
     }
     const ok = controller.edit(change);
-    if (ok) {
+    if (ok && controller.scene !== beforeScene) {
       if (change.edit.type === 'MoveElement' || change.edit.type === 'ResizeElement' || change.edit.type === 'SetVisibility') {
         pushSuggested(activeLayoutName, change.target, 'controller');
       } else {
@@ -144,9 +150,12 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
     return ok;
   };
   const keepSuggested = (id: string) => {
+    const beforeScene = controller.scene;
     if (wholeGame && activeLayoutName === 'portrait' && !scene.layouts.portrait && portraitSuggestion && bgElement) {
       const ok = controller.edit({ target: bgElement.id, edit: { type: 'SetPortraitLayout', layout: portraitSuggestion.layout } });
-      if (ok) pushSuggested('portrait', id, 'controller', portraitSuggestion.suggestedIds);
+      if (ok && controller.scene !== beforeScene) {
+        pushSuggested('portrait', id, 'controller', portraitSuggestion.suggestedIds);
+      }
       return;
     }
     pushSuggested(activeLayoutName, id, 'keep');
@@ -163,8 +172,9 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
         return;
       }
       if (!controller.canRedo) return;
+      const beforeScene = controller.scene;
       controller.step('redo');
-      if (top) {
+      if (controller.scene !== beforeScene && top) {
         setSuggestedFuture(f => f.slice(0, -1));
         setSuggestedPast(p => [...p, { state: { portrait: [...suggestedState.portrait], landscape: [...suggestedState.landscape] }, kind: 'controller' }]);
         setSuggestedState(top.state);
@@ -179,8 +189,9 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
       return;
     }
     if (!controller.canUndo) return;
+    const beforeScene = controller.scene;
     controller.step('undo');
-    if (top) {
+    if (controller.scene !== beforeScene && top) {
       setSuggestedPast(p => p.slice(0, -1));
       setSuggestedFuture(f => [...f, { state: { portrait: [...suggestedState.portrait], landscape: [...suggestedState.landscape] }, kind: 'controller' }]);
       setSuggestedState(top.state);
@@ -196,8 +207,8 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
   ) ? lightPreview.draft : undefined;
   const preview = (draft?: LightingDraft) =>
     setLightPreview(draft ? { draft, revision: scene.revisionId, selected, night: scene.night } : undefined);
-  const lightingFields = { scene, element, artwork, disabled: !editable, edit: (change: Parameters<typeof controller.edit>[0]) =>
-    controller.edit(change), select, preview };
+  const lightingFields = { scene, element, artwork, disabled: !editable, layoutName: activeLayoutName, hasSavedPortrait: !!scene.layouts.portrait,
+    edit: commitEdit, select, preview };
   // Spin only changes the view. A comparison or review needs the reels at rest unless enabled.
   const canSpin = owner && !current && !conflict && (!inspection || !!inspection.allowSpin);
   useEffect(() => { if (!canSpin) turn(false); }, [canSpin]);
@@ -287,7 +298,7 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
         </Button>
         {production?.flag(id)}
         <Button {...tour(`lock-${id}`)} tone="quiet" disabled={!editable} aria-label={'Lock ' + node.name} aria-pressed={!!node.lock}
-          onClick={() => controller.edit({ target: id, edit: { type: 'SetLock', lock: node.lock ? null : 'all' } })}>
+          onClick={() => commitEdit({ target: id, edit: { type: 'SetLock', lock: node.lock ? null : 'all' } })}>
           {node.lock ?? 'Lock'}
         </Button>
       </div>{'children' in node && layers(node.children)}</li>;
@@ -365,7 +376,7 @@ export function SceneEditor({ controller, session, artwork, title, chat, control
             comparison={conflict ? 'Saved / Local' : 'Snapshot / Current'} />
             {reels && mask && <GridFitNotice key={`${size.width}x${size.height}:${gridKey}`} {...{ gridKey, size, editable }}
               pixels={mask} visible={!conflict && !current && !inspection} centerStrips={production?.stripEdge}
-              apply={opening => controller.edit({ target: reels.id, edit: { type: 'SetGridOpening', opening } })} />}
+              apply={opening => commitEdit({ target: reels.id, edit: { type: 'SetGridOpening', opening } })} />}
           </>;
           return production?.wrapCanvas ? production.wrapCanvas(baseCanvas) : baseCanvas;
         })()}

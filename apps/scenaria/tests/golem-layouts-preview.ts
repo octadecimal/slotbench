@@ -102,6 +102,8 @@ const frameSvg = `
     <path fill-rule="evenodd" fill="#696672" d="M-566-386H566A20 20 0 0 1 586-366V366A20 20 0 0 1 566 386H-566A20 20 0 0 1-586 366V-366A20 20 0 0 1-566-386ZM-520-330V330H520V-330Z"/>
   </g>`;
 
+const panelSvg = `<rect x="0" y="0" width="1040" height="660" rx="10" fill="#18161d"/>`;
+
 const place = (x: number, y: number, scale = 1): Placement => ({
   position: { x, y },
   scaleX: scale,
@@ -161,8 +163,10 @@ async function seedGolemProject(name: string, options: { includePortrait: boolea
 
   if (!isTrial) {
     const drumVar = makeVariant('drum-1', 'drum', 928, 312, { x: 464, y: 312 });
-    variants.push(drumVar);
+    const backingVar = makeVariant('backing-1', 'backing', 1040, 660, { x: 520, y: 330 });
+    variants.push(drumVar, backingVar);
     bytesByVariant['drum-1'] = await svgPng(928, 312, drumSvg);
+    bytesByVariant['backing-1'] = await svgPng(1040, 660, panelSvg);
   }
 
   for (const variant of variants) {
@@ -202,10 +206,12 @@ async function seedGolemProject(name: string, options: { includePortrait: boolea
 
   const elements: Element[] = [
     { id: 'background', name: 'Background', kind: 'background', assetId: 'bg', variantId: 'bg-1' },
-    { id: 'board', name: 'Board', kind: 'group', children: isTrial ? ['reels', 'frame'] : ['frame', 'reels'] },
+    { id: 'board', name: 'Board', kind: 'group', children: isTrial ? ['frame', 'reels'] : ['frame', 'reels', 'backing'] },
     { id: 'frame', name: 'Frame', kind: 'frame', assetId: 'frame', variantId: 'frame-1' },
     { id: 'reels', name: 'Runtime reels', kind: 'reels' },
     ...(!isTrial ? ([
+      { id: 'backing', name: 'Reel backing', kind: 'prop', assetId: 'backing', variantId: 'backing-1', children: ['backing-art'] },
+      { id: 'backing-art', name: 'Backing art', kind: 'artwork' },
       { id: 'drum', name: 'Stone drum', kind: 'prop', assetId: 'drum', variantId: 'drum-1', children: ['drum-art'] },
       { id: 'drum-art', name: 'Drum art', kind: 'artwork' },
     ] satisfies Element[]) : []),
@@ -219,6 +225,8 @@ async function seedGolemProject(name: string, options: { includePortrait: boolea
     frame: place(0, 0, 1),
     reels: place(reelsLocalX, reelsLocalY, 1),
     ...(!isTrial && {
+      backing: place(0, 0, 1),
+      'backing-art': place(0, 0, 1),
       drum: place(landBoardX, 338, 0.95),
       'drum-art': place(0, 0, 1),
     }),
@@ -228,14 +236,16 @@ async function seedGolemProject(name: string, options: { includePortrait: boolea
 
   const portPlacements: Record<string, Placement> = {
     background: place(portView.width / 2, portView.height / 2, bgScalePort),
-    board: isTrial ? place(portView.width / 2, 880, boardScalePort) : place(portView.width / 2, 1010, boardScalePort),
+    board: isTrial ? place(portView.width / 2, 880, boardScalePort) : place(portView.width / 2, 1090, boardScalePort),
     frame: place(0, 0, 1),
     reels: place(reelsLocalX, reelsLocalY, 1),
     ...(!isTrial && {
-      drum: place(portView.width / 2, 566, 1),
+      backing: place(0, 0, 1),
+      'backing-art': place(0, 0, 1),
+      drum: place(portView.width / 2, 646, 0.85),
       'drum-art': place(0, 0, 1),
     }),
-    golem: isTrial ? place(portView.width / 2, 1940, 0.32) : place(portView.width / 2, 1940, 0.78),
+    golem: isTrial ? place(portView.width / 2, 1940, 0.32) : place(portView.width / 2, 1885, 0.55),
     'golem-art': place(0, 0, 1),
   };
 
