@@ -99,7 +99,6 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
       ? (padding?.blurBelow ?? padding?.below ?? 0)
       : (padding?.below ?? 0);
   const overhang = Math.max(padAbove - 1, padBelow);
-  const hasSpring = springMs > 0;
 
   return createRunning(descriptor, (announce) => {
     let spin: Spin | undefined;
@@ -335,6 +334,7 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
         return;
       }
 
+      const waitLandForRest = springMs === 0 && bounce > 0;
       for (const [reel, part] of parts.entries()) {
         if (part.isAtRest()) continue;
         const plan = landing[reel];
@@ -393,9 +393,17 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
           part.place(offset);
         }
 
-        if (!plan.landed && ms >= plan.landsIn) {
+        const reachedLand = waitLandForRest
+          ? part.isAtRest()
+          : ms >= plan.landsIn;
+        if (!plan.landed && reachedLand) {
           plan.landed = true;
-          if (hasSpring) stopSound?.play();
+          stopSound?.play();
+          if (moving[reel]) {
+            moving[reel] = false;
+            publishMoving();
+            if (spin !== mine) return;
+          }
           if (tensionSymbol !== "" && tensionCount >= 2) {
             mine.tensionHits += countSymbolOnReel(reel, tensionSymbol);
             const hasRemaining = landing.some((p, i) => i > reel && !p.landed);
@@ -452,28 +460,11 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
               if (spin !== mine) return;
             }
           }
-          if (hasSpring) {
-            if (moving[reel]) {
-              moving[reel] = false;
-              publishMoving();
-              if (spin !== mine) return;
-            }
-            announce("reelLanded", { reel, positions: positionsOf(reel) });
-            if (spin !== mine) return;
-          }
-        }
-
-        if (!part.isAtRest()) continue;
-        if (!hasSpring) stopSound?.play();
-        if (moving[reel]) {
-          moving[reel] = false;
-          publishMoving();
-          if (spin !== mine) return;
-        }
-        if (!hasSpring) {
           announce("reelLanded", { reel, positions: positionsOf(reel) });
           if (spin !== mine) return;
         }
+
+        if (!part.isAtRest()) continue;
         announce("reelStopped", { reel, positions: positionsOf(reel) });
         // Whoever heard it may have ended this spin.
         if (spin !== mine) return;

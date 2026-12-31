@@ -11,7 +11,11 @@ import {
   stage,
   symbolGlowDimensions,
 } from "mechanaria-engine-core/systems/frontend/stage";
-import { readScene, restBoxes } from "mechanaria-engine-frontend/scene";
+import {
+  readScene,
+  reelStripPadding,
+  restBoxes,
+} from "mechanaria-engine-frontend/scene";
 import { readGameFolder } from "mechanaria-game-folder";
 import sharp from "sharp";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -21,6 +25,7 @@ import {
   type ImagePixelInfo,
 } from "../src/check-budget.ts";
 import { scenesOf } from "../src/game-parts.ts";
+import { openHeadlessGame } from "../src/headless-game.ts";
 import { readGameImageInfo } from "./budget-images.ts";
 import { makeGame } from "./make-game.ts";
 import { picturesSchema } from "./pictures.ts";
@@ -1411,101 +1416,60 @@ describe("picture cost budget", () => {
     expect(sumParticles(1312), "live particles at 1,312 ms").toBe(81);
   });
 
-  it("counts blurred symbol pixels from row -2 using the stage's own strip padding rows", () => {
+  it("counts blurred symbol pixels from row -2 through openHeadlessGame using the stage's own strip padding rows", async () => {
     const scene = scenesOf(sampleSix)["pocket-table"]!;
-    const grid = scene.grid;
-    const cellH = grid.opening.height / grid.rows;
-    const colW = grid.opening.width / grid.columns;
-    const symId = [...scene.symbols.keys()][0]!;
-    // Reel 0 rolled down by 0.95 cells at full blur: row -2's blurred overhang (~20 px)
-    // enters the top of the reel opening, so rows -2, -1, 0, 1, 2 (5 blurred layers) all draw.
-    const makeReelSnap = (col: number, moving: boolean) => {
-      const rest = {
-        x: grid.opening.x + col * colW,
-        y: grid.opening.y,
-        width: colW,
-        height: grid.opening.height,
-      };
-      const attached = [-2, -1, 0, 1, 2, 3].map((row) => ({
-        center: {
-          x: rest.x + colW / 2,
-          y: rest.y + (row + 0.5) * cellH,
-        },
-        symbol: symId,
-      }));
-      return {
-        rest,
-        scene: {
-          x: 0,
-          y: 0,
-          width: scene.size.width,
-          height: scene.size.height,
-        },
-        visibleAtRest: true,
-        pose: {
-          x: 0,
-          y: moving ? cellH * 0.95 : 0,
-          opacity: 1,
-          visible: true,
-        },
-        attached,
-        ...(moving && { blur: 1 }),
-      };
-    };
-    const snapshot = {
-      onStage: [scene.id],
-      portrait: false,
-      reducedMotion: false,
-      playing: [],
-      idle: [],
-      scenes: {
-        [scene.id]: {
-          look: null,
-          lifted: [],
-          elements: {
-            "reel-cells": {
-              rest: grid.opening,
-              scene: {
-                x: 0,
-                y: 0,
-                width: scene.size.width,
-                height: scene.size.height,
-              },
-              visibleAtRest: true,
-              pose: { x: 0, y: 0, opacity: 1, visible: true },
-              attached: [],
-              reels: Array.from({ length: grid.columns }, (_, col) =>
-                makeReelSnap(col, col === 0),
-              ),
-            },
-          },
-        },
-      },
-    };
-    const report = measureMomentLayers({
-      scene,
-      layoutName: "landscape",
-      lookId: undefined,
-      snapshot,
-      imageInfo: sampleSixInfo,
-      options: {
-        skipEmptyStandIns: true,
-        cropReelMask: true,
-        restLimit: 4,
-        peakLimit: 6,
-        maxOverscale: 2.5,
-      },
-      moment: "spin",
-      problems: new Set(),
-      drawnSizes: new Map(),
+    const expectedPadding = reelStripPadding(scene);
+    const headless = openHeadlessGame({
+      game: sampleSix.game,
+      scenes: { [scene.id]: scene },
+      post: () => Promise.resolve({ status: 200, body: {} }),
     });
-    const blurLayers = report.layers.filter((l) =>
-      l.name.startsWith("symbol-blur:"),
-    );
-    // Reel 0 at +0.95 cells & blur=1 draws rows -2, -1, 0, 1, 2 inside the opening (5 blurred layers).
+    const reelEl = headless.stage.system.element({
+      scene: scene.id,
+      element: "reel-cells",
+    });
     expect(
-      blurLayers.length,
-      "row -2 blurred overhang must be counted alongside rows -1..2",
-    ).toBe(5);
+      reelEl.grid.stripPadding,
+      "headless game passes stage's own reelStripPadding to the stand-in stage",
+    ).toEqual({
+      above: expectedPadding.above,
+      below: expectedPadding.below,
+      blurAbove: expectedPadding.blurAbove,
+      blurBelow: expectedPadding.blurBelow,
+    });
+    const reel0Attached =
+      headless.stage.snapshot().scenes[scene.id]?.elements["reel-cells"]
+        ?.reels[0]?.attached ?? [];
+    const cellH = scene.grid.opening.height / scene.grid.rows;
+    const hasRowMinus2 = reel0Attached.some(
+      (item) =>
+        "center" in item && item.center.y < scene.grid.opening.y - cellH - 1e-3,
+    );
+    expect(
+      hasRowMinus2,
+      "symbols attaches row -2 on the headless stage for blurred overhang",
+    ).toBe(true);
+    headless.engine.stop();
+
+    const result = await checkBudget({
+      game: sampleSix.game,
+      scene,
+      rounds: sampleSix.rounds,
+      math: sampleSix.math,
+      imageInfo: sampleSixInfo,
+    });
+    expect(result.problems).toEqual([]);
+    for (const layoutName of ["landscape", "portrait"] as const) {
+      const spin = result.moments.find(
+        (m) => m.layout === layoutName && m.moment === "spin",
+      )!;
+      const blurLayers = spin.layers.filter((l) =>
+        l.name.startsWith("symbol-blur:"),
+      );
+      expect(
+        blurLayers.length,
+        `${layoutName} spin peak through headless game counts row -2 blurred layers (24 vs 22 without row -2)`,
+      ).toBeGreaterThanOrEqual(24);
+    }
   });
 });

@@ -1535,4 +1535,196 @@ describe("stopped reels keep their landed symbols until the next spin", () => {
       await runScenario(kind);
     }
   });
+
+  it("emits stop sound, reelLanded, landing clip, and tension on the exact same frame when springless with blur", async () => {
+    const springlessGame = mustPass(
+      "The springless blur tension game",
+      checkGame({
+        schemaVersion: 1,
+        title: "Springless blur tension",
+        math: { identity: math.identity },
+        scenes: { table: { revision: "1" } },
+        stage: ["table"],
+        sounds: {
+          "reel-stop": {
+            title: "Reel stop",
+            kind: "effect",
+            placeholder: true,
+          },
+        },
+        frontend: {
+          children: {
+            reelSet: {
+              library: group.name,
+              version: group.version,
+              references: {
+                "reels.root": root,
+                "symbols.root": root,
+                "reels.background": { scene: "table", element: "bg" },
+                "reels.stopSound": { sound: "reel-stop" },
+              },
+              settings: {
+                bounce: 0,
+                springMs: 0,
+                blurSpeed: 14,
+                stagger: 280,
+                tensionSymbol: "cherry",
+                tensionCount: 3,
+                tensionFirstMs: 800,
+                tensionNextMs: 1200,
+                tensionDarken: 0.42,
+              },
+            },
+          },
+          orchestrations: game.frontend.orchestrations,
+        },
+        backend: {},
+      }),
+    );
+    const landClips: readonly ClipFact[] = [
+      "cherry",
+      "lemon",
+      "plum",
+      "bell",
+    ].map((id) => ({
+      name: "land",
+      subject: { kind: "symbol", id },
+      length: 300,
+      repeating: false,
+    }));
+    const clock = createStandInClock();
+    const stage = createStandInStage(clock.system, {
+      table: {
+        elements: {
+          bg: opening,
+          "reel-area": opening,
+          "reel-cells": opening,
+        },
+        reels: {
+          element: "reel-cells",
+          opening,
+          columns: 5,
+          rows: 3,
+          symbols: ["cherry", "lemon", "plum", "bell"],
+        },
+        clips: landClips,
+      },
+    });
+    const audio = createStandInAudio(clock.system, springlessGame.sounds);
+    const reported: unknown[] = [];
+    const graph = mustPass(
+      "The springless graph",
+      buildGraph({
+        game: springlessGame,
+        side: "frontend",
+        libraries,
+        systems: [clock, stage, audio],
+        engineFields,
+        scenes: {
+          table: {
+            elements: [
+              { id: "bg", name: "background", children: [] },
+              {
+                id: "reel-area",
+                name: "reel area",
+                children: [{ id: "reel-cells", name: "cells", children: [] }],
+              },
+            ],
+          },
+        },
+        report: (f) => void reported.push(f),
+      }),
+    );
+    const running = graph.scope.targets["reelSet"]!.running;
+    const landTimes = new Map<number, number>();
+    const stopTimes = new Map<number, number>();
+    const clipStartTimes = new Map<number, number>();
+    const stopSoundTimes: number[] = [];
+    let prevSounds = 0;
+    let tensionStartedAt = -1;
+    let tensionEndedAt = -1;
+    let done = false;
+
+    running.listen((event, data) => {
+      const t = clock.system.now();
+      if (event === "reelLanded") {
+        const reel = data["reel"] as number;
+        landTimes.set(reel, t);
+        void running.call("playClip", {
+          clip: "land",
+          positions: data["positions"] as [number, number][],
+        });
+      } else if (event === "reelStopped") {
+        stopTimes.set(data["reel"] as number, t);
+      } else if (event === "clipStarted") {
+        const pos = data["position"] as { column: number; row: number };
+        if (!clipStartTimes.has(pos.column)) {
+          clipStartTimes.set(pos.column, t);
+        }
+      } else if (event === "tensionStarted") {
+        tensionStartedAt = t;
+      } else if (event === "tensionEnded") {
+        tensionEndedAt = t;
+      } else if (event === "stopped") {
+        done = true;
+      }
+    });
+
+    graph.model.write("shown.grid", [
+      ["cherry", "lemon", "plum"],
+      ["cherry", "lemon", "plum"],
+      ["lemon", "plum", "bell"],
+      ["lemon", "plum", "bell"],
+      ["lemon", "plum", "bell"],
+    ]);
+    const settle = async () => {
+      for (let i = 0; i < 40; i += 1) await Promise.resolve();
+    };
+    const trackSounds = () => {
+      const count = audio.started().filter((s) => s === "reel-stop").length;
+      while (prevSounds < count) {
+        stopSoundTimes.push(clock.system.now());
+        prevSounds += 1;
+      }
+    };
+
+    void running.call("spin");
+    for (let i = 0; i < 40; i += 1) {
+      clock.advance(16);
+      await settle();
+      trackSounds();
+    }
+    void running.call("stop");
+    for (let i = 0; i < 500 && !done; i += 1) {
+      clock.advance(16);
+      await settle();
+      trackSounds();
+    }
+
+    expect(done, "spin completed").toBe(true);
+    expect(reported).toEqual([]);
+    expect(stopSoundTimes).toHaveLength(5);
+    for (let reel = 0; reel < 5; reel += 1) {
+      expect(
+        stopSoundTimes[reel],
+        `reel ${reel}: stopSound fires on exact reelLanded frame`,
+      ).toBe(landTimes.get(reel));
+      expect(
+        clipStartTimes.get(reel),
+        `reel ${reel}: land clip starts on exact reelLanded frame`,
+      ).toBe(landTimes.get(reel));
+      expect(
+        stopTimes.get(reel)!,
+        `reel ${reel}: blur fade finishes after reelLanded`,
+      ).toBeGreaterThan(landTimes.get(reel)!);
+    }
+    expect(
+      tensionStartedAt,
+      "tensionStarted fires on exact reel 1 landing frame",
+    ).toBe(landTimes.get(1));
+    expect(
+      tensionEndedAt,
+      "tensionEnded fires on exact reel 4 landing frame",
+    ).toBe(landTimes.get(4));
+  });
 });
