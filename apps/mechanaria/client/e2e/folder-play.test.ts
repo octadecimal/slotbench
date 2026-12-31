@@ -449,7 +449,11 @@ test.describe("Sample Six rounds", () => {
                         ? "small-win"
                         : "loss,small-win",
           });
-          if (needsJump) {
+          if (
+            needsJump ||
+            part === "keeps the time of a small win" ||
+            part === "keeps the times of other rounds"
+          ) {
             await page.route(/\/src\/open-game\.ts(?:\?|$)/, async (route) => {
               const response = await route.fetch();
               const source = await response.text();
@@ -459,7 +463,7 @@ test.describe("Sample Six rounds", () => {
                 response,
                 body: source.replace(
                   listener,
-                  "window.jumpInRound = (step) => engine.jumpTo(step); " +
+                  "window.jumpInRound = (step) => engine.jumpTo(step); window.snapStage = () => stage.running.snap(); " +
                     listener,
                 ),
               });
@@ -587,24 +591,24 @@ test.describe("Sample Six rounds", () => {
             expect(lineAt).toBeLessThanOrEqual(2550);
             expect(await soundCount("620 ms")).toBe(0);
             await page.clock.runFor(400);
-            const restoredFigure = await figure(await picture());
-            let diff = 0;
-            for (let i = 0; i < restingFigure.length; i += 4) {
-              if (
-                Math.abs(restoredFigure[i]! - restingFigure[i]!) > 12 ||
-                Math.abs(restoredFigure[i + 1]! - restingFigure[i + 1]!) > 12 ||
-                Math.abs(restoredFigure[i + 2]! - restingFigure[i + 2]!) > 12
-              ) {
-                diff += 1;
-              }
-            }
-            expect(diff / (restingFigure.length / 4)).toBeLessThan(0.35);
+            // Align to the exact same breathing phase (t = 16 ms after snap) as restState.
+            await page.evaluate(() =>
+              (Reflect.get(window, "snapStage") as () => void)(),
+            );
+            await page.clock.runFor(16);
+            expect(await figure(await picture())).toEqual(restingFigure);
           };
           if (
             part === "keeps the times of other rounds" ||
             part === "keeps the time of a loss" ||
             part === "keeps the time of a small win"
           ) {
+            if (part !== "keeps the time of a loss") {
+              await page.evaluate(() =>
+                (Reflect.get(window, "snapStage") as () => void)(),
+              );
+              await page.clock.runFor(16);
+            }
             const restState = await inspectPicture("rest.png");
             expect(restState.hasPlate).toBe(false);
             expect(restState.hasSecondBackground).toBe(false);
@@ -2162,12 +2166,9 @@ test.describe("quiet rounds in the browser", () => {
       winningCellBoxes,
       winBox: screenBoxFromSprites(sceneLayout, fit, "win-value"),
       balanceBox: screenBoxFromSprites(sceneLayout, fit, "balance-value"),
+      spinBox: screenBoxFromSprites(sceneLayout, fit, "spin-button"),
       betMinusBox: screenBoxFromSprites(sceneLayout, fit, "bet-minus"),
       betPlusBox: screenBoxFromSprites(sceneLayout, fit, "bet-plus"),
-      figureBoxes:
-        gameName === "sample-six"
-          ? [screenBoxFromSprites(sceneLayout, fit, "art-piece-gardener", 8)]
-          : [],
     };
   }
 
@@ -2197,7 +2198,8 @@ test.describe("quiet rounds in the browser", () => {
         response,
         body: source.replace(
           anchor,
-          "window.readModel = (f) => graph.model.reader.read(f); " + anchor,
+          "window.readModel = (f) => graph.model.reader.read(f); window.snapStage = () => stage.running.snap(); " +
+            anchor,
         ),
       });
     });
@@ -2206,13 +2208,25 @@ test.describe("quiet rounds in the browser", () => {
         (f) => (Reflect.get(window, "readModel") as (k: string) => unknown)(f),
         field,
       );
+    const alignBreathing = async () => {
+      await page.evaluate(() =>
+        (Reflect.get(window, "snapStage") as () => void)(),
+      );
+      await page.clock.runFor(16);
+    };
     const ready = session(page);
     await page.goto(address);
     await ready;
     const up = page.getByRole("button", { name: "Raise the bet" });
     await expect(up).toBeEnabled();
     await holdTime(page);
-    return { dev, readModel, up, canvas: page.locator("canvas") };
+    return {
+      dev,
+      readModel,
+      alignBreathing,
+      up,
+      canvas: page.locator("canvas"),
+    };
   }
 
   async function advanceToReelsRest(
@@ -2244,30 +2258,35 @@ test.describe("quiet rounds in the browser", () => {
       page,
     }) => {
       const setup = await prepareQuietCase(gameName, layoutName, viewport);
-      const { dev, readModel, up, canvas } = await openQuietPage(
-        page,
-        setup.folder,
-        `loss,${setup.quietRoundName}`,
-        viewport,
-        true,
-      );
+      const { dev, readModel, alignBreathing, up, canvas } =
+        await openQuietPage(
+          page,
+          setup.folder,
+          `loss,${setup.quietRoundName}`,
+          viewport,
+          true,
+        );
       try {
         // 1. Losing round: capture spinning (disabled buttons, empty win) and calm settled frame.
+        await alignBreathing();
         await startRound(page);
         await expect(up).toBeDisabled();
         expect(await readModel("shown.win")).toBe("0");
         const lossSpinning = await canvas.screenshot();
         await page.clock.runFor(3_000);
         await expect(up).toBeEnabled();
+        await alignBreathing();
         const lossSettled = await canvas.screenshot();
         expect(server.closed().map(({ as, total }) => [as, total])).toEqual([
           ["settled", "0"],
         ]);
 
-        // 2. Quiet round (1x bet): advance to reels rest, jump to sampled box frames, step 16 ms across 600 ms.
+        // 2. Quiet round (1x bet): start from aligned breathing moment, step through 600 ms plain box.
         const soundsBeforeQuiet = (
           await soundsInOrder(page, setup.manifest.sounds)
         ).length;
+        await alignBreathing();
+        const quietAlignedAt = await page.evaluate(() => Date.now());
         await startRound(page);
         await expect(up).toBeDisabled();
         await advanceToReelsRest(page, readModel);
@@ -2279,6 +2298,8 @@ test.describe("quiet rounds in the browser", () => {
         await page.clock.runFor(320);
         await expect(up).toBeDisabled();
         expect(await readModel("shown.win")).toBe("0");
+        const midAOffset =
+          (await page.evaluate(() => Date.now())) - quietAlignedAt;
         const quietMidBoxA = await canvas.screenshot();
 
         await page.clock.runFor(160);
@@ -2330,17 +2351,8 @@ test.describe("quiet rounds in the browser", () => {
           `${gameName} ${layoutName} win readout still empty right before boxes end (560 ms)`,
         ).toBe(0);
         expect(
-          await diffPixelsOutside(quietAtReelsRest, quietMidBoxA, [
-            setup.openingBox,
-            ...setup.figureBoxes,
-          ]),
-          `${gameName} ${layoutName} outside reels during plain box vs reels-rest`,
-        ).toBe(0);
-        expect(
-          await diffPixelsOutside(quietMidBoxA, quietMidBoxB, [
-            ...setup.figureBoxes,
-          ]),
-          `${gameName} ${layoutName} quiet plain box is still`,
+          await diffPixelsInside(quietMidBoxA, quietMidBoxB, setup.openingBox),
+          `${gameName} ${layoutName} quiet plain box inside reels is completely still`,
         ).toBe(0);
 
         const quietSounds = (
@@ -2351,36 +2363,53 @@ test.describe("quiet rounds in the browser", () => {
         expect(quietSounds).not.toContain("special-win");
 
         await page.clock.runFor(800);
+        await alignBreathing();
         const quietCleared = await canvas.screenshot();
+        // Capture calm cleared canvas at the EXACT same breathing offsets as quietMidBoxA and quietMidBoxB.
+        await page.clock.runFor(midAOffset % 2800);
+        const calmAtMidA = await canvas.screenshot();
+        await page.clock.runFor(160);
+        const calmAtMidB = await canvas.screenshot();
+
         for (const [i, cellBox] of setup.winningCellBoxes.entries()) {
           expect(
-            await diffPixelsInside(quietMidBoxA, quietCleared, cellBox),
+            await diffPixelsInside(quietMidBoxA, calmAtMidA, cellBox),
             `${gameName} ${layoutName} plain box drawn on winning cell ${i}`,
           ).toBeGreaterThan(20);
         }
+        expect(
+          await diffPixelsOutside(quietMidBoxA, calmAtMidA, [
+            ...setup.winningCellBoxes,
+            setup.winBox,
+            setup.balanceBox,
+            setup.spinBox,
+            setup.betMinusBox,
+            setup.betPlusBox,
+          ]),
+          `${gameName} ${layoutName} outside winning cells during plain box (320ms) matches pixel-for-pixel including gardener`,
+        ).toBe(0);
+        expect(
+          await diffPixelsOutside(quietMidBoxB, calmAtMidB, [
+            ...setup.winningCellBoxes,
+            setup.winBox,
+            setup.balanceBox,
+            setup.spinBox,
+            setup.betMinusBox,
+            setup.betPlusBox,
+          ]),
+          `${gameName} ${layoutName} outside winning cells during plain box (480ms) matches pixel-for-pixel including gardener`,
+        ).toBe(0);
         expect(
           await diffPixelsInside(quietCleared, lossSettled, setup.winBox),
           `${gameName} ${layoutName} win readout visibly shows amount`,
         ).toBeGreaterThan(10);
         expect(
-          await diffPixelsOutside(quietMidBoxA, quietCleared, [
-            ...setup.winningCellBoxes,
-            setup.winBox,
-            setup.balanceBox,
-            setup.betMinusBox,
-            setup.betPlusBox,
-            ...setup.figureBoxes,
-          ]),
-          `${gameName} ${layoutName} outside winning cells during plain box`,
-        ).toBe(0);
-        expect(
           await diffPixelsOutside(quietCleared, lossSettled, [
             setup.openingBox,
             setup.winBox,
             setup.balanceBox,
-            ...setup.figureBoxes,
           ]),
-          `${gameName} ${layoutName} quiet after clear vs loss`,
+          `${gameName} ${layoutName} quiet after clear vs loss matches pixel-for-pixel including gardener`,
         ).toBe(0);
 
         expect(server.closed().map(({ as, total }) => [as, total])).toEqual([
@@ -2396,18 +2425,20 @@ test.describe("quiet rounds in the browser", () => {
       page,
     }) => {
       const setup = await prepareQuietCase(gameName, layoutName, viewport);
-      const { dev, readModel, up, canvas } = await openQuietPage(
-        page,
-        setup.folder,
-        `loss,${setup.quietRoundName}`,
-        viewport,
-        false,
-      );
+      const { dev, readModel, alignBreathing, up, canvas } =
+        await openQuietPage(
+          page,
+          setup.folder,
+          `loss,${setup.quietRoundName}`,
+          viewport,
+          false,
+        );
       try {
         // 1. Losing round settled calm picture for pixel comparison after reload.
         await startRound(page);
         await page.clock.runFor(3_000);
         await expect(up).toBeEnabled();
+        await alignBreathing();
         const lossSettled = await canvas.screenshot();
 
         // 2. Quiet round reloaded mid-box: settles plainly with exact amount & balance.
@@ -2422,6 +2453,7 @@ test.describe("quiet rounds in the browser", () => {
         await expect(up).toBeEnabled();
         await holdTime(page);
         await page.clock.runFor(800);
+        await alignBreathing();
 
         expect(await readModel("settled.celebrates")).toBe(false);
         expect(await readModel("shown.win")).toBe("100");
@@ -2438,9 +2470,8 @@ test.describe("quiet rounds in the browser", () => {
             setup.openingBox,
             setup.winBox,
             setup.balanceBox,
-            ...setup.figureBoxes,
           ]),
-          `${gameName} ${layoutName} after reload vs loss`,
+          `${gameName} ${layoutName} after reload vs loss matches pixel-for-pixel including gardener`,
         ).toBe(0);
         expect(server.closed().map(({ as, total }) => [as, total])).toEqual([
           ["settled", "0"],

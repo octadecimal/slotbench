@@ -23,8 +23,8 @@ import {
   AlphaFilter,
   Container,
   Mesh,
+  Sprite,
   type Filter,
-  type Sprite,
   Texture,
 } from "pixi.js";
 import { shownPicturesFor } from "../../motion/index.ts";
@@ -215,6 +215,10 @@ interface ScenePlayer {
   readonly motionScene: MotionScene;
   readonly player: MotionPlayer;
   readonly playIds: Map<number, number>;
+  readonly playMeta: Map<
+    number,
+    { readonly clip: string; readonly start: number; readonly idle: boolean }
+  >;
   readonly frontContainers: Set<Container>;
   readonly fadingPlays: Map<
     number,
@@ -254,6 +258,16 @@ function missingGamePosition(
   return undefined;
 }
 
+export interface StageMotionState {
+  readonly pictures: Readonly<Record<string, string>>;
+  readonly rigTopY: Readonly<Record<string, number>>;
+  readonly particles: number;
+  readonly clips: readonly {
+    readonly clip: string;
+    readonly elapsed: number;
+  }[];
+}
+
 export interface StageMotion {
   readonly hooks: StageMotionHooks;
   createClips(
@@ -273,6 +287,7 @@ export interface StageMotion {
     soft?: boolean,
   ): void;
   stepLook(sceneId: string, progress: number): void;
+  inspect(sceneId: string): StageMotionState | undefined;
   drawNow(time?: number): void;
   prepareGlows(): readonly Texture[];
   prepare(): {
@@ -602,6 +617,7 @@ export function createStageMotion(
       motionScene,
       player,
       playIds: new Map(),
+      playMeta: new Map(),
       frontContainers,
       fadingPlays: new Map(),
       lookBlends: [],
@@ -865,6 +881,11 @@ export function createStageMotion(
           }
         }
         entry.playIds.set(playId, playerId);
+        entry.playMeta.set(playId, {
+          clip: options.clip,
+          start: options.start,
+          idle: Boolean(options.idle),
+        });
       }
     },
     missingPosition(sceneId, clipName, subject) {
@@ -898,6 +919,7 @@ export function createStageMotion(
       const playerId = entry.playIds.get(playId);
       if (playerId === undefined) return;
       entry.playIds.delete(playId);
+      entry.playMeta.delete(playId);
       if (fadeMs !== undefined && fadeMs > 0 && time !== undefined) {
         entry.fadingPlays.set(playerId, { start: time, duration: fadeMs });
         return time + fadeMs;
@@ -934,6 +956,7 @@ export function createStageMotion(
     end(sceneId, playId) {
       const entry = players.get(sceneId);
       entry?.playIds.delete(playId);
+      entry?.playMeta.delete(playId);
     },
     clear(sceneId) {
       if (destroyed) return;
@@ -941,6 +964,7 @@ export function createStageMotion(
         const entry = players.get(sceneId);
         if (!entry) return;
         entry.playIds.clear();
+        entry.playMeta.clear();
         entry.fadingPlays.clear();
         for (const c of entry.frontContainers) {
           if (!c.destroyed) c.alpha = 1;
@@ -950,6 +974,7 @@ export function createStageMotion(
       }
       for (const entry of players.values()) {
         entry.playIds.clear();
+        entry.playMeta.clear();
         entry.fadingPlays.clear();
         for (const c of entry.frontContainers) {
           if (!c.destroyed) c.alpha = 1;
@@ -1152,6 +1177,60 @@ export function createStageMotion(
       }
       changed();
     },
+    inspect(sceneId) {
+      if (destroyed) return undefined;
+      const entry = players.get(sceneId);
+      if (!entry) return undefined;
+      const pictures: Record<string, string> = {};
+      const rigTopY: Record<string, number> = {};
+      for (const [elementId, binding] of entry.boundRigs) {
+        for (const [index, layer] of binding.layers.entries()) {
+          if (layer.kind !== "artwork") continue;
+          const band = binding.bands[index];
+          const mesh = band?.children.find(
+            (child): child is Mesh => child instanceof Mesh,
+          );
+          if (!mesh) continue;
+          let picId = mesh.texture.label ?? "";
+          for (const [id, tex] of textures) {
+            if (tex === mesh.texture) {
+              picId = id;
+              break;
+            }
+          }
+          pictures[elementId] = picId;
+          const pos = mesh.geometry.positions;
+          if (pos && pos.length >= 2) {
+            let minY = Infinity;
+            for (let i = 1; i < pos.length; i += 2) {
+              const y = pos[i]!;
+              if (y < minY) minY = y;
+            }
+            if (Number.isFinite(minY)) rigTopY[elementId] = minY;
+          }
+          break;
+        }
+      }
+      let particles = 0;
+      const countSprites = (node: Container, alphaAcc: number) => {
+        if (node.destroyed || !node.visible) return;
+        const a = alphaAcc * node.alpha;
+        if (a <= 0.001) return;
+        if (node instanceof Sprite) {
+          particles += 1;
+          return;
+        }
+        for (const child of node.children) countSprites(child, a);
+      };
+      for (const container of entry.frontContainers) {
+        countSprites(container, 1);
+      }
+      const now = clockNow();
+      const clips = [...entry.playMeta.values()]
+        .filter((m) => !m.idle)
+        .map((m) => ({ clip: m.clip, elapsed: Math.max(0, now - m.start) }));
+      return { pictures, rigTopY, particles, clips };
+    },
     drawNow(time) {
       if (destroyed) return;
       const at = time ?? clockNow();
@@ -1260,6 +1339,7 @@ export function createStageMotion(
         clearLookBlends(entry);
         clearSymbolRest(entry);
         entry.playIds.clear();
+        entry.playMeta.clear();
         entry.boundRigs.clear();
         entry.suppressed.clear();
         for (const rest of entry.restGroups.splice(0)) {

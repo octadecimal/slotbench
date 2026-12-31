@@ -1221,40 +1221,130 @@ test.describe("graphics context loss recovery", () => {
       const url = await clientUrl(s6Folder, "s6");
       await openHeldGame(page, url, compactLand);
 
-      // 1. Wind-up (shortly after win starts at ~950 ms).
+      const readMotion = () =>
+        page.evaluate(() => window.__ctxGame?.motionState("pocket-table"));
+      const stepUntil = async (
+        label: string,
+        predicate: (
+          s: NonNullable<Awaited<ReturnType<typeof readMotion>>>,
+        ) => boolean,
+        maxSteps = 80,
+        stepMs = 16,
+      ) => {
+        for (let i = 0; i < maxSteps; i++) {
+          const s = await readMotion();
+          if (s && predicate(s)) return s;
+          await page.clock.runFor(stepMs);
+        }
+        const last = await readMotion();
+        throw new Error(
+          `Did not reach moment "${label}" (last state: ${JSON.stringify(last)})`,
+        );
+      };
+
+      // 1. Wind-up (win-big started, still resting picture, figure squashing down).
       await verifyContextLossAt(page, {
         name: "figure wind-up",
         reach: async (p) => {
           await startRound(p);
-          await p.clock.runFor(1050);
+          await p.clock.runFor(850);
+          const s = await stepUntil(
+            "figure wind-up",
+            (m) => {
+              const clip = m.clips.find((c) => c.clip === "win-big");
+              return (
+                Boolean(clip) &&
+                clip!.elapsed >= 32 &&
+                clip!.elapsed < 160 &&
+                m.pictures["piece-gardener"] === "piece-gardener-1" &&
+                (m.rigTopY["piece-gardener"] ?? 0) > 2
+              );
+            },
+            60,
+            16,
+          );
+          expect(s.pictures["piece-gardener"]).toBe("piece-gardener-1");
+          expect(s.rigTopY["piece-gardener"]).toBeGreaterThan(2);
         },
       });
-      // 2. Picture change at push-off (~192 ms into big jump).
+      // 2. Picture change at push-off (win-big switched to cheer picture).
       await verifyContextLossAt(page, {
         name: "figure picture change",
-        reach: async (p) => {
-          await p.clock.runFor(140);
+        reach: async () => {
+          const s = await stepUntil(
+            "figure picture change",
+            (m) => {
+              const clip = m.clips.find((c) => c.clip === "win-big");
+              return (
+                Boolean(clip) &&
+                clip!.elapsed >= 165 &&
+                clip!.elapsed <= 280 &&
+                m.pictures["piece-gardener"] === "piece-gardener-cheer-1"
+              );
+            },
+            30,
+            16,
+          );
+          expect(s.pictures["piece-gardener"]).toBe("piece-gardener-cheer-1");
         },
       });
-      // 3. In the air at peak.
+      // 3. In the air near peak (win-big cheering and lifted high upward).
       await verifyContextLossAt(page, {
         name: "figure in the air",
-        reach: async (p) => {
-          await p.clock.runFor(180);
+        reach: async () => {
+          const s = await stepUntil(
+            "figure in the air",
+            (m) => {
+              const clip = m.clips.find((c) => c.clip === "win-big");
+              return (
+                Boolean(clip) &&
+                m.pictures["piece-gardener"] === "piece-gardener-cheer-1" &&
+                (m.rigTopY["piece-gardener"] ?? 0) < -25
+              );
+            },
+            30,
+            16,
+          );
+          expect(s.rigTopY["piece-gardener"]).toBeLessThan(-25);
         },
       });
-      // 4. Particles in the air (front burst active after 1000 ms).
+      // 4. Particles in the air (front + back bursts active, live particle sprites drawn).
       await verifyContextLossAt(page, {
         name: "particles in the air",
         reach: async (p) => {
-          await p.clock.runFor(850);
+          await p.clock.runFor(700);
+          const s = await stepUntil(
+            "particles in the air",
+            (m) =>
+              m.clips.some((c) => c.clip === "particles-big") &&
+              m.particles >= 10,
+            40,
+            32,
+          );
+          expect(s.particles).toBeGreaterThanOrEqual(10);
         },
       });
       // 5. Way-back after win length (2700 ms) finishes.
       await verifyContextLossAt(page, {
         name: "figure way-back",
         reach: async (p) => {
-          await p.clock.runFor(1500);
+          await p.clock.runFor(1200);
+          const s = await stepUntil(
+            "figure way-back",
+            (m) => {
+              const wb = m.clips.find((c) => c.clip === "way-back");
+              return (
+                Boolean(wb) &&
+                wb!.elapsed >= 16 &&
+                wb!.elapsed < 340 &&
+                !m.clips.some((c) => c.clip === "win-big")
+              );
+            },
+            100,
+            32,
+          );
+          expect(s.clips.some((c) => c.clip === "way-back")).toBe(true);
+          expect(s.clips.some((c) => c.clip === "win-big")).toBe(false);
         },
       });
       await finishHeldRound(page);

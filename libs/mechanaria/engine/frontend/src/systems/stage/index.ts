@@ -102,6 +102,18 @@ export interface PageStage extends StageRun {
   readonly meter: FrameMeter;
   /** Visible text currently shown by stage text and digit layers. */
   readonly texts: () => readonly string[];
+  /** Live motion state (rig pictures, top Y, active particle sprites, and clip times) for a scene. */
+  readonly motionState: (sceneId: string) =>
+    | {
+        readonly pictures: Readonly<Record<string, string>>;
+        readonly rigTopY: Readonly<Record<string, number>>;
+        readonly particles: number;
+        readonly clips: readonly {
+          readonly clip: string;
+          readonly elapsed: number;
+        }[];
+      }
+    | undefined;
   /**
    * Draws nothing more, and lets go of the images and the canvas. The browser does not
    * draw on that canvas again, so the next stage needs a new one.
@@ -792,6 +804,9 @@ async function openStage(
         .get(reference.scene)
         ?.built.elements.get(reference.element)
         ?.corners(root);
+    },
+    motionState(sceneId) {
+      return stopped ? undefined : stageMotion?.inspect(sceneId);
     },
     frontAt(references, { clientX, clientY }) {
       const { left, top } = canvas.getBoundingClientRect();

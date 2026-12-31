@@ -28,6 +28,17 @@ declare global {
         scene: string;
         element: string;
       }): readonly { x: number; y: number }[] | undefined;
+      motionState(sceneId: string):
+        | {
+            readonly pictures: Readonly<Record<string, string>>;
+            readonly rigTopY: Readonly<Record<string, number>>;
+            readonly particles: number;
+            readonly clips: readonly {
+              readonly clip: string;
+              readonly elapsed: number;
+            }[];
+          }
+        | undefined;
     };
     __plEnds?: { clip: string; at: number }[];
     __plStart?: number;
@@ -1284,8 +1295,44 @@ test.describe("wins in three sizes", () => {
 
     await holdTime(page);
     await startVerifiedSpin(page, srv);
-    // Advance past reels rest into the peak of win-medium (~500 ms into 860 ms jump).
-    await page.clock.runFor(spinEndMs + 500);
+    // Advance until `win-medium` is actually in flight near jump peak, verifying clip time, picture, and height first.
+    await page.clock.runFor(spinEndMs + 300);
+    let peakState = await page.evaluate(() =>
+      window.__plGame?.motionState("pocket-table"),
+    );
+    for (let i = 0; i < 30; i++) {
+      const clip = peakState?.clips.find((c) => c.clip === "win-medium");
+      if (
+        clip &&
+        clip.elapsed >= 250 &&
+        peakState?.pictures["piece-gardener"] === "piece-gardener-cheer-1" &&
+        (peakState?.rigTopY["piece-gardener"] ?? 0) < -20
+      ) {
+        break;
+      }
+      await page.clock.runFor(16);
+      peakState = await page.evaluate(() =>
+        window.__plGame?.motionState("pocket-table"),
+      );
+    }
+    const peakClip = peakState?.clips.find((c) => c.clip === "win-medium");
+    expect(
+      peakClip,
+      "win-medium clip must be active at jump peak",
+    ).toBeDefined();
+    expect(
+      peakClip!.elapsed,
+      "win-medium clip must be in flight (past wind-up, before landing)",
+    ).toBeGreaterThanOrEqual(250);
+    expect(peakClip!.elapsed).toBeLessThan(760);
+    expect(
+      peakState?.pictures["piece-gardener"],
+      "cheering picture must be showing at jump peak",
+    ).toBe("piece-gardener-cheer-1");
+    expect(
+      peakState?.rigTopY["piece-gardener"],
+      "figure mesh must actually be lifted upward at jump peak",
+    ).toBeLessThan(-20);
 
     const peakRaw = await grabRaw(page);
     const aboveHead = {
@@ -1333,9 +1380,14 @@ test.describe("wins in three sizes", () => {
     expect(b, "figure shirt color stays warm at jump peak").toBeLessThan(130);
     expect(Math.abs(g - restShirt[1])).toBeLessThan(70);
 
-    // Finish win-medium (2200 ms) + wayBack (360 ms) and particles, then check figure returns to rest.
-    await page.clock.runFor(2600);
+    // Finish win-medium (2200 ms) + wayBack (360 ms) and particles (3100 ms), then check figure returns to rest.
+    await page.clock.runFor(3100);
     await expect(up).toBeEnabled();
+    const endState = await page.evaluate(() =>
+      window.__plGame?.motionState("pocket-table"),
+    );
+    expect(endState?.pictures["piece-gardener"]).toBe("piece-gardener-1");
+    expect(endState?.clips ?? []).toEqual([]);
     const endRaw = await grabRaw(page);
     expect(
       countPixelDiff(cropRect(restRaw, aboveHead), cropRect(endRaw, aboveHead)),
@@ -1378,10 +1430,10 @@ test.describe("wins in three sizes", () => {
     assertAllSettled(srv, 3);
   });
 
-  test("natural end of every win size and special win returns figure to breathing first picture and keeps cheering pose off in following loss", async ({
+  test("natural end of every win size and special win returns figure to breathing first picture and keeps cheering pose off in following loss and quiet round", async ({
     page,
   }) => {
-    const rounds = "medium,loss,small,loss,big,loss,highest,loss";
+    const rounds = "medium,loss,small,line-win,big,loss,highest,line-win";
     const srv = await startGameServer(s6Folder, rounds);
     const url = await clientUrl(s6Folder, "s6");
     const up = await openGame(page, url, figureView);
@@ -1410,8 +1462,13 @@ test.describe("wins in three sizes", () => {
 
     await holdTime(page);
     let cheerCrop: Buffer | undefined;
-    const winSizes = ["medium", "small", "big", "highest"] as const;
-    for (const size of winSizes) {
+    const winSizes = [
+      ["medium", "loss"],
+      ["small", "quiet"],
+      ["big", "loss"],
+      ["highest", "quiet"],
+    ] as const;
+    for (const [size, followKind] of winSizes) {
       await startVerifiedSpin(page, srv);
       if (!cheerCrop) {
         await page.clock.runFor(spinEndMs + 500);
@@ -1423,11 +1480,25 @@ test.describe("wins in three sizes", () => {
 
       // Wait until way-back (360 ms) finishes, then 1.5 s more to confirm breathing of first picture.
       await page.clock.runFor(400);
+      const stateAfterWayBack = await page.evaluate(() =>
+        window.__plGame?.motionState("pocket-table"),
+      );
+      expect(
+        stateAfterWayBack?.pictures["piece-gardener"],
+        `${size} shows resting picture in player after way-back`,
+      ).toBe("piece-gardener-1");
       const afterWayBack = cropRect(await grabRaw(page), figureArea);
       await page.clock.runFor(700);
       const midBreathe = cropRect(await grabRaw(page), figureArea);
       await page.clock.runFor(800);
       const afterBreathe = cropRect(await grabRaw(page), figureArea);
+      const stateAfterBreathe = await page.evaluate(() =>
+        window.__plGame?.motionState("pocket-table"),
+      );
+      expect(
+        stateAfterBreathe?.pictures["piece-gardener"],
+        `${size} stays on resting picture 1.5s after way-back`,
+      ).toBe("piece-gardener-1");
 
       for (const [label, sample] of [
         ["after way-back", afterWayBack],
@@ -1452,7 +1523,7 @@ test.describe("wins in three sizes", () => {
         `${size} figure actively breathes after natural win end`,
       ).toBeGreaterThan(15);
 
-      // Immediately start a losing spin and verify no frame at 0, 200, 400, 1000 ms shows the cheering pose.
+      // Immediately start a losing or quiet (1x bet) spin and verify no frame at 0, 200, 400, 1000 ms shows cheering pose.
       await startVerifiedSpin(page, srv);
       let elapsed = 0;
       for (const t of [0, 200, 400, 1000]) {
@@ -1460,20 +1531,27 @@ test.describe("wins in three sizes", () => {
           await page.clock.runFor(t - elapsed);
           elapsed = t;
         }
+        const followState = await page.evaluate(() =>
+          window.__plGame?.motionState("pocket-table"),
+        );
+        expect(
+          followState?.pictures["piece-gardener"],
+          `${followKind} after ${size} at ${t}ms keeps resting picture in player`,
+        ).toBe("piece-gardener-1");
         const lossSample = cropRect(await grabRaw(page), figureArea);
         const diffToRest = countPixelDiff(lossSample, restCrop);
         const diffToCheer = countPixelDiff(lossSample, cheer);
         expect(
           diffToRest,
-          `loss after ${size} at ${t}ms shows resting picture rather than cheering`,
+          `${followKind} after ${size} at ${t}ms shows resting picture rather than cheering`,
         ).toBeLessThan(diffToCheer);
         expect(
           diffToCheer,
-          `loss after ${size} at ${t}ms never shows cheering picture`,
+          `${followKind} after ${size} at ${t}ms never shows cheering picture`,
         ).toBeGreaterThan(200);
       }
-      await page.clock.runFor(500);
-      await expect(up, `loss after ${size} ended`).toBeEnabled();
+      await page.clock.runFor(1200);
+      await expect(up, `${followKind} after ${size} ended`).toBeEnabled();
     }
     assertAllSettled(srv, 8);
   });
@@ -2922,15 +3000,49 @@ stage.running.call = (action, data) => {
     const srv = await startGameServer(s6Folder, rounds);
     const url = await clientUrl(s6Folder, "s6");
     const up = await openGame(page, url, { width: 300, height: 169 });
+    await page.addScriptTag({
+      type: "module",
+      content: 'import { game } from "/src/index.ts"; window.__plGame = game;',
+    });
+    await page.waitForFunction(() => "__plGame" in window);
     await holdTime(page);
     for (let i = 0; i < 20; i++) {
       await startVerifiedSpin(page, srv);
-      await page.clock.runFor(spinEndMs + 300);
+      await page.clock.runFor(spinEndMs + 100);
+      let state = await page.evaluate(() =>
+        window.__plGame?.motionState("pocket-table"),
+      );
+      for (let step = 0; step < 30; step++) {
+        if (
+          state?.clips.some((c) => c.clip === "win-small") &&
+          (state?.particles ?? 0) > 0
+        ) {
+          break;
+        }
+        await page.clock.runFor(32);
+        state = await page.evaluate(() =>
+          window.__plGame?.motionState("pocket-table"),
+        );
+      }
+      expect(
+        state?.clips.some((c) => c.clip === "win-small"),
+        `round ${i + 1}: win-small must have started before skipping`,
+      ).toBe(true);
+      expect(
+        state?.particles ?? 0,
+        `round ${i + 1}: particles must have started before skipping`,
+      ).toBeGreaterThan(0);
       await page.keyboard.press("Space");
       await page.clock.runFor(32);
       await expect(up).toBeEnabled();
     }
     await page.clock.runFor(600);
+    const finalState = await page.evaluate(() =>
+      window.__plGame?.motionState("pocket-table"),
+    );
+    expect(finalState?.particles).toBe(0);
+    expect(finalState?.clips ?? []).toEqual([]);
+    expect(finalState?.pictures["piece-gardener"]).toBe("piece-gardener-1");
     const settled = await grabRaw(page);
     const topBand = { x: 20, y: 4, width: 260, height: 51 };
     await page.clock.runFor(200);

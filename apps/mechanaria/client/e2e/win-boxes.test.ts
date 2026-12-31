@@ -1,4 +1,11 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -88,8 +95,40 @@ async function setBoxKind(
   if (strength !== undefined) {
     game.frontend.children.winPresentation.settings["highlight.strength"] =
       strength;
+    game.frontend.children.winPresentation.settings["counter.strength"] =
+      strength;
     if (strength === 0) {
-      delete game.frontend.orchestrations?.["particlesOnWin"];
+      // Mirror `makeGame` with `wins.strength: 0`: zero strength on all win clips and idle breathing.
+      const setStrength = (node: unknown) => {
+        if (!node || typeof node !== "object") return;
+        if (Array.isArray(node)) {
+          for (const item of node) setStrength(item);
+          return;
+        }
+        const rec = node as Record<string, unknown>;
+        if (
+          rec["strength"] &&
+          typeof rec["strength"] === "object" &&
+          "value" in (rec["strength"] as Record<string, unknown>)
+        ) {
+          (rec["strength"] as Record<string, unknown>)["value"] = 0;
+        }
+        for (const val of Object.values(rec)) setStrength(val);
+      };
+      setStrength(game.frontend.orchestrations);
+      const sceneDir = join(folder, "scene");
+      const files = await readdir(sceneDir);
+      for (const name of files) {
+        if (!name.startsWith("motion-") || !name.endsWith(".json")) continue;
+        const motionPath = join(sceneDir, name);
+        const motionDoc = JSON.parse(await readFile(motionPath, "utf8")) as {
+          clips: { name?: string; strength?: number }[];
+        };
+        for (const clip of motionDoc.clips) {
+          if (clip.name === "idle") clip.strength = 0;
+        }
+        await writeFile(motionPath, JSON.stringify(motionDoc, null, 2));
+      }
     }
   }
   await writeFile(gamePath, JSON.stringify(game, null, 2));
@@ -353,19 +392,8 @@ async function assertStillDuringCount(
     const a = await page.locator("canvas").screenshot();
     await page.clock.runFor(200);
     const b = await page.locator("canvas").screenshot();
-    if (strength === 0) {
-      const boardClip = { left: 100, top: 85, width: 370, height: 190 };
-      const boardDiff = await compare(
-        page,
-        await sharp(b).extract(boardClip).png().toBuffer(),
-        await sharp(a).extract(boardClip).png().toBuffer(),
-        { x: 0, y: 0, width: 0, height: 0 },
-      );
-      expect(boardDiff.different).toBe(0);
-    } else {
-      const diff = await compare(page, b, a, winAmountBox);
-      expect(diff.different).toBe(0);
-    }
+    const diff = await compare(page, b, a, winAmountBox);
+    expect(diff.different).toBe(0);
   } finally {
     await dev.close();
     await server.end();
@@ -1224,9 +1252,7 @@ for (const [kind, delays] of (["corners", "gilded"] as const).flatMap((kind) =>
     );
 
     const checkMidSpin = delays.includes(320);
-    const roundList = ["loss", "r265", ...delays.map(() => "r265,loss")].join(
-      ",",
-    );
+    const roundList = ["loss", ...delays.map(() => "r265,loss")].join(",");
 
     const errors: string[] = [];
     page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`));
@@ -1237,17 +1263,50 @@ for (const [kind, delays] of (["corners", "gilded"] as const).flatMap((kind) =>
     await page.setViewportSize({ width: 640, height: 360 });
     await page.clock.install();
     const dev = await openGame(page, folder, roundList);
+    await page.addScriptTag({
+      type: "module",
+      content:
+        'import { game } from "/src/index.ts"; window.__skipGame = game;',
+    });
+    await page.waitForFunction(
+      () => Reflect.get(window, "__skipGame") !== undefined,
+    );
+    const alignBreathing = async () => {
+      await page.evaluate(() => {
+        (
+          Reflect.get(window, "__skipGame") as {
+            stage: { snap: () => void };
+          }
+        ).stage.snap();
+      });
+      await page.clock.runFor(16);
+    };
+    const readMotion = () =>
+      page.evaluate(() =>
+        (
+          Reflect.get(window, "__skipGame") as {
+            motionState: (sceneId: string) =>
+              | {
+                  pictures: Record<string, string>;
+                  rigTopY: Record<string, number>;
+                  particles: number;
+                  clips: readonly { clip: string; elapsed: number }[];
+                }
+              | undefined;
+          }
+        ).motionState("pocket-table"),
+      );
     const raise = page.getByRole("button", {
       name: "Raise the bet",
       exact: true,
     });
-    const checkClip = { x: 16, y: 50, width: 460, height: 195 };
-    // The gardener figure breathes on the left side of checkClip (x: 16..171 on canvas); exclude it from pixel-exact reel checks and verify it separately.
-    const figureRect = { x: 0, y: 0, width: 155, height: 195 };
-    // Multiples of 16 ms so both losing spins land on identical animation frames.
+    // Full board + gardener (at x = 477..556 on 640x360) with zero excluded region.
+    const checkClip = { x: 16, y: 50, width: 550, height: 195 };
+    // Multiples of 16 ms so both losing spins land on identical animation and breathing frames.
     const spinSampleTimes = [192, 384, 576, 768, 960, 1152, 1312, 1440];
     const captureLossSpin = async () => {
       const frames: Buffer[] = [];
+      await alignBreathing();
       await startRound(page);
       let elapsed = 0;
       for (const t of spinSampleTimes) {
@@ -1267,34 +1326,12 @@ for (const [kind, delays] of (["corners", "gilded"] as const).flatMap((kind) =>
         await expect(raise).toBeEnabled();
         cleanLoss = cleanLossFrames[6]!;
       } else {
+        await alignBreathing();
         await startRound(page);
         await page.clock.runFor(1312);
         await expect(raise).toBeEnabled();
         cleanLoss = await page.screenshot({ clip: checkClip });
       }
-      const figureExtract = {
-        left: figureRect.x,
-        top: figureRect.y,
-        width: figureRect.width,
-        height: figureRect.height,
-      };
-      const cleanLossFigure = await sharp(cleanLoss)
-        .extract(figureExtract)
-        .png()
-        .toBuffer();
-
-      // Baseline: cheering pose (piece-gardener-2) during r265 so figure checks compare against both pictures.
-      await startRound(page);
-      await page.clock.runFor(1600);
-      const cheerFigure = await sharp(
-        await page.screenshot({ clip: checkClip }),
-      )
-        .extract(figureExtract)
-        .png()
-        .toBuffer();
-      await page.keyboard.press("Space");
-      await page.clock.runFor(400);
-      await expect(raise).toBeEnabled();
 
       for (const delay of delays) {
         // Start winning round 265, advance `delay` ms from spin start, then skip.
@@ -1310,9 +1347,22 @@ for (const [kind, delays] of (["corners", "gilded"] as const).flatMap((kind) =>
           `${kind} controls free after skip at ${delay}ms`,
         ).toBeEnabled();
         expect(errors, `${kind} errors after skip at ${delay}ms`).toEqual([]);
+        const afterSkipState = await readMotion();
+        expect(
+          afterSkipState?.pictures["piece-gardener"],
+          `${kind} resting figure picture shown immediately after skip at ${delay}ms`,
+        ).toBe("piece-gardener-1");
+        expect(
+          afterSkipState?.particles,
+          `${kind} zero live particles after skip at ${delay}ms`,
+        ).toBe(0);
+        expect(
+          afterSkipState?.clips ?? [],
+          `${kind} no active win/particle clips after skip at ${delay}ms`,
+        ).toEqual([]);
 
         if (delay === 320 && cleanLossFrames) {
-          // Compare every 200 ms across the losing spin against the clean losing spin.
+          // Compare every 192 ms across the losing spin against the clean losing spin (including gardener!).
           const frames = await captureLossSpin();
           await expect(
             raise,
@@ -1322,12 +1372,17 @@ for (const [kind, delays] of (["corners", "gilded"] as const).flatMap((kind) =>
             errors,
             `${kind} errors during losing spin after skip at ${delay}ms`,
           ).toEqual([]);
+          const postLossState = await readMotion();
+          expect(postLossState?.pictures["piece-gardener"]).toBe(
+            "piece-gardener-1",
+          );
+          expect(postLossState?.particles).toBe(0);
           for (let i = 0; i < spinSampleTimes.length; i++) {
             const t = spinSampleTimes[i]!;
             if (t === 192) {
               // At 192 ms, r265's starting symbols are still leaving the reels; check both the
-              // background outside the reels (no dark sheet) AND the static frame/dividers &
-              // highlight range across the reel area (no leftover boxes, gold, or running light).
+              // background + gardener outside the reels (no dark sheet, exact breathing match)
+              // AND the static frame/dividers & highlight range across the reel area.
               const frameRaw = await sharp(frames[i])
                 .raw()
                 .toBuffer({ resolveWithObject: true });
@@ -1357,15 +1412,11 @@ for (const [kind, delays] of (["corners", "gilded"] as const).flatMap((kind) =>
                     Math.abs(r - cr) > 2 ||
                     Math.abs(g - cg) > 2 ||
                     Math.abs(b - cb) > 2;
-                  if (x < figureRect.width) {
-                    continue;
-                  }
-                  if (x < 164) {
+                  // Outside reel opening (left border x < 90 or right side incl. gardener x >= 456) must match pixel-for-pixel.
+                  if (x < 90 || x >= 456) {
                     if (differs) bgDiff++;
                     continue;
                   }
-                  // Inside the reel area (x >= 164): teal frame rim & 4 vertical dividers
-                  // (unchanged across spin frames and darker than the #88af9b board) must match.
                   const isStaticFrame =
                     cr < 90 &&
                     cr === cleanNextA.data[o] &&
@@ -1375,8 +1426,6 @@ for (const [kind, delays] of (["corners", "gilded"] as const).flatMap((kind) =>
                     cg === cleanNextB.data[o + 1] &&
                     cb === cleanNextB.data[o + 2];
                   if (isStaticFrame && differs) reelFrameDiff++;
-                  // No bright white/gold box rim, running light, or sheen over the spinning reels
-                  // (Sample Six symbols stay at b >= 120 for yellow/cream, never pure gold b < 90 or white b > 225).
                   if (
                     differs &&
                     ((r > 245 && g > 240 && b > 225) ||
@@ -1388,7 +1437,7 @@ for (const [kind, delays] of (["corners", "gilded"] as const).flatMap((kind) =>
               }
               expect(
                 bgDiff,
-                `${kind} no dark sheet at 192ms into losing spin after 320ms skip`,
+                `${kind} no dark sheet or figure/particle diff at 192ms into losing spin after 320ms skip`,
               ).toBe(0);
               expect(
                 reelFrameDiff,
@@ -1404,43 +1453,20 @@ for (const [kind, delays] of (["corners", "gilded"] as const).flatMap((kind) =>
               page,
               frames[i]!,
               cleanLossFrames[i]!,
-              figureRect,
+              zeroRect,
             );
             expect(
               diff.different,
-              `${kind} losing spin after 320ms skip matches clean loss at ${t}ms`,
+              `${kind} losing spin after 320ms skip matches clean loss pixel-for-pixel (incl. gardener) at ${t}ms`,
             ).toBe(0);
-            const figureShot = await sharp(frames[i])
-              .extract(figureExtract)
-              .png()
-              .toBuffer();
-            const figureToRest = await compare(
-              page,
-              figureShot,
-              cleanLossFigure,
-              zeroRect,
-            );
-            const figureToCheer = await compare(
-              page,
-              figureShot,
-              cheerFigure,
-              zeroRect,
-            );
-            expect(
-              figureToRest.different,
-              `${kind} figure is closer to resting picture than cheering after 320ms skip at ${t}ms`,
-            ).toBeLessThan(figureToCheer.different);
-            expect(
-              figureToCheer.different,
-              `${kind} figure does not match cheering picture after 320ms skip at ${t}ms`,
-            ).toBeGreaterThan(2000);
           }
           continue;
         }
 
-        // Immediately start the losing spin and verify reels settle cleanly with zero gold, light, or dark sheet.
+        // Immediately start the losing spin from identical breathing moment and verify exact pixel match including gardener.
+        await alignBreathing();
         await startRound(page);
-        await page.clock.runFor(1300);
+        await page.clock.runFor(1312);
         await expect(
           raise,
           `${kind} losing spin ended after skip at ${delay}ms`,
@@ -1449,40 +1475,23 @@ for (const [kind, delays] of (["corners", "gilded"] as const).flatMap((kind) =>
           errors,
           `${kind} errors during losing spin after skip at ${delay}ms`,
         ).toEqual([]);
+        const settledState = await readMotion();
+        expect(settledState?.pictures["piece-gardener"]).toBe(
+          "piece-gardener-1",
+        );
+        expect(settledState?.particles).toBe(0);
 
-        for (let t = 0; t <= 120; t += 120) {
-          const shot = await page.screenshot({ clip: checkClip });
-          const diff = await compare(page, shot, cleanLoss, figureRect);
-          expect(
-            diff.different,
-            `${kind} losing spin matches clean loss with 0 gold/light/sheet (skip ${delay}ms, t+${t}ms)`,
-          ).toBe(0);
-          const figureShot = await sharp(shot)
-            .extract(figureExtract)
-            .png()
-            .toBuffer();
-          const figureToRest = await compare(
-            page,
-            figureShot,
-            cleanLossFigure,
-            zeroRect,
-          );
-          const figureToCheer = await compare(
-            page,
-            figureShot,
-            cheerFigure,
-            zeroRect,
-          );
-          expect(
-            figureToRest.different,
-            `${kind} figure is closer to resting picture than cheering after skip (skip ${delay}ms, t+${t}ms)`,
-          ).toBeLessThan(figureToCheer.different);
-          expect(
-            figureToCheer.different,
-            `${kind} figure does not match cheering picture after skip (skip ${delay}ms, t+${t}ms)`,
-          ).toBeGreaterThan(2000);
-          if (t < 120) await page.clock.runFor(120);
-        }
+        const shot = await page.screenshot({ clip: checkClip });
+        const diff = await compare(page, shot, cleanLoss, zeroRect);
+        expect(
+          diff.different,
+          `${kind} losing spin matches clean loss pixel-for-pixel (incl. gardener) after skip at ${delay}ms`,
+        ).toBe(0);
+        // Check 120 ms later that figure stays on resting picture with 0 live particles.
+        await page.clock.runFor(120);
+        const laterState = await readMotion();
+        expect(laterState?.pictures["piece-gardener"]).toBe("piece-gardener-1");
+        expect(laterState?.particles).toBe(0);
       }
     } finally {
       await dev.close();
@@ -2186,7 +2195,7 @@ test("symbols style dims only the reel opening behind the frame, glows winners, 
     name: "Raise the bet",
     exact: true,
   });
-  const bgClip = { x: 10, y: 10, width: 60, height: 60 };
+  const bgClip = { x: 10, y: 150, width: 60, height: 60 };
   const meanLuma = async (shot: Buffer) => {
     const { data, info } = await sharp(shot)
       .ensureAlpha()
@@ -2251,13 +2260,17 @@ test("symbols style dims only the reel opening behind the frame, glows winners, 
     // 1. Small win (winners on row 2, reels 0..2): darkens non-winners inside the reel opening
     // while keeping background outside untouched, every winning symbol bright above the dark
     // sheet, and a warm glow halo visible in the border ring around every winning symbol.
+    // Sample at t = 1480 ms (~380 ms after reels stop): dark sheet (200 ms) and all 3 staggered
+    // winner glows are at full strength while top-edge sparks have not yet descended into the
+    // reel opening or lower bgClip.
     await startRound(page);
-    await page.clock.runFor(1950);
+    await page.clock.runFor(1480);
     const smallBg = await page.screenshot({ clip: bgClip });
+    const smallBgDiff = await compare(page, restBg, smallBg, zeroRect);
     expect(
-      await meanLuma(smallBg),
+      smallBgDiff.different,
       "symbols small-win must not darken background outside reel opening",
-    ).toBeGreaterThanOrEqual((await meanLuma(restBg)) - 0.5);
+    ).toBe(0);
     const smallOpenDuringShot = await page.screenshot({ clip: openingClip });
     const smallOpenDuring = await meanLuma(smallOpenDuringShot);
     for (let i = 0; i < 40; i++) {
@@ -2344,7 +2357,7 @@ test("symbols style dims only the reel opening behind the frame, glows winners, 
         expect(
           m.warmHaloPixels,
           `non-winning cell (reel ${col + 1}, row ${row + 1}) must have no glow halo`,
-        ).toBeLessThan(40);
+        ).toBe(0);
       }
     }
 

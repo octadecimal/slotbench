@@ -1314,7 +1314,7 @@ test.describe("picture budget and preload", () => {
       const scheduleRafCapture = () => {
         if (rafScheduled) return;
         rafScheduled = true;
-        requestAnimationFrame(() => {
+        queueMicrotask(() => {
           rafScheduled = false;
           captureNow("raf");
         });
@@ -1645,15 +1645,15 @@ test.describe("picture budget and preload", () => {
 
     // Every single pixel of every drawn visible canvas frame before first spin must match
     // the winless reference game with ZERO differing pixels outside the named bottom HUD strip.
+    // Only frames that are completely empty before the first drawing may be skipped.
+    let sawFirstDraw = false;
+    let comparedFrames = 0;
     for (const f of diffs) {
-      if (
-        (f.reason === "before-clear" ||
-          f.reason === "raf" ||
-          f.reason === "flush") &&
-        f.transparentPx === f.width * f.height
-      ) {
+      if (!sawFirstDraw && f.transparentPx === f.width * f.height) {
         continue;
       }
+      sawFirstDraw = true;
+      comparedFrames += 1;
       expect(
         `${f.width}x${f.height}`,
         `visible frame #${f.index} (${f.reason}) drew at ${f.width}x${f.height} (expected resting ${winlessFinal.width}x${winlessFinal.height})`,
@@ -1671,6 +1671,10 @@ test.describe("picture budget and preload", () => {
         `final resting frame #${f.index} (${f.reason}) had ${f.finalOutsideWinReadoutDiffPx} pixel(s) differing from winless reference outside win-readout plate`,
       ).toBe(0);
     }
+    expect(
+      comparedFrames,
+      "must compare at least 1 drawn visible canvas frame before first spin",
+    ).toBeGreaterThanOrEqual(1);
 
     // Unseen big-win warmup must never play a sound.
     expect(await soundsInOrder(page)).toEqual([]);

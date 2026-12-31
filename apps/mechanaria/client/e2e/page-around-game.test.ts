@@ -2423,11 +2423,26 @@ test.describe("page around a game", () => {
             height: Math.ceil(Math.max(...ys)) - y,
           };
         });
-        // Sample the page border + corner chrome region strictly outside the reel opening.
+        // Sample the page border + corner chrome region strictly outside the game canvas.
+        const canvasBox = await page.locator("canvas").boundingBox();
+        expect(
+          canvasBox,
+          `${layout.name} canvas must have bounds`,
+        ).not.toBeNull();
         const pageRegionClip =
           layout.name === "landscape"
-            ? { x: 0, y: 0, width: 80, height: 360 }
-            : { x: 0, y: 0, width: 390, height: 80 };
+            ? {
+                x: 0,
+                y: 0,
+                width: Math.max(10, Math.floor(canvasBox!.x)),
+                height: layout.viewport.height,
+              }
+            : {
+                x: 0,
+                y: 0,
+                width: layout.viewport.width,
+                height: Math.max(10, Math.floor(canvasBox!.y)),
+              };
         const restPageRegion = await page.screenshot({ clip: pageRegionClip });
         expect(
           await meanLuma(restPageRegion),
@@ -2439,9 +2454,9 @@ test.describe("page around a game", () => {
         await page.clock.runFor(1950);
         const duringWinPage = await page.screenshot({ clip: pageRegionClip });
         expect(
-          await meanLuma(duringWinPage),
+          await diffPixels(restPageRegion, duringWinPage),
           `${layout.name} dark sheet must not cover borders or chrome outside reels`,
-        ).toBeGreaterThanOrEqual((await meanLuma(restPageRegion)) - 0.5);
+        ).toBe(0);
         const duringWinOpenLuma = await meanLuma(
           await page.screenshot({ clip: openingClip }),
         );

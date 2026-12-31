@@ -1148,14 +1148,23 @@ test.describe("standalone page without a server", () => {
       join(standaloneOut, pageHostRel!),
       "utf8",
     );
-    const patchedPageHost = rawPageHost.replace(
-      /([A-Za-z_$][\w$]*)\.subscribe\(\[["'`]lifecycle["'`]\]/,
-      '(window.__readStandaloneModel=(f)=>$1.read(f),$1).subscribe(["lifecycle"]',
-    );
+    const patchedPageHost = rawPageHost
+      .replace(
+        /([A-Za-z_$][\w$]*)\.subscribe\(\[["'`]lifecycle["'`]\]/,
+        '(window.__readStandaloneModel=(f)=>$1.read(f),$1).subscribe(["lifecycle"]',
+      )
+      .replace(
+        /stage:([A-Za-z_$][\w$]*)\.running,texts:/,
+        "stage:(window.__snapStandaloneStage=()=>$1.running.snap(),$1.running),texts:",
+      );
     expect(
       patchedPageHost,
-      "page-host chunk must contain lifecycle subscription to hook live model reader",
+      "page-host chunk must contain lifecycle subscription and stage handle to hook live probes",
     ).not.toBe(rawPageHost);
+    expect(
+      patchedPageHost,
+      "page-host chunk must hook __snapStandaloneStage",
+    ).toContain("__snapStandaloneStage");
 
     const baseStandalone = JSON.parse(
       await readFile(join(standaloneOut, "game/standalone.json"), "utf8"),
@@ -1196,12 +1205,12 @@ test.describe("standalone page without a server", () => {
       );
     const prepareQuietPage = async (targetPage: Page) => {
       await targetPage.clock.install({ time: 1_700_000_000_000 });
-      await targetPage.clock.pauseAt(1_700_000_000_000);
-      await drawLess(targetPage);
       await targetPage.goto(lossServer.url);
       await expect(
         targetPage.getByRole("button", { name: "Spin", exact: true }),
       ).toBeAttached({ timeout: 10_000 });
+      await targetPage.clock.pauseAt(1_700_000_060_000);
+      await drawLess(targetPage);
       await targetPage.clock.runFor(4_000);
       await expect(targetPage.locator(".sl")).toHaveCount(0);
       await expect(
@@ -1222,6 +1231,11 @@ test.describe("standalone page without a server", () => {
         undefined,
         { polling: 50 },
       );
+      // Align breathing phase identically across both pages before starting the spin.
+      await targetPage.evaluate(() =>
+        (Reflect.get(window, "__snapStandaloneStage") as () => void)(),
+      );
+      await targetPage.clock.runFor(stepMs);
     };
 
     // Phase A: fresh page playing the exact same loss round as an ordinary Spin
@@ -1306,8 +1320,6 @@ test.describe("standalone page without a server", () => {
       const spinBox = padRect("spin-button", 2);
       const betMinusBox = padRect("bet-minus", 2);
       const betPlusBox = padRect("bet-plus", 2);
-      const figureBox = boxes.find((box) => box.id === "piece-gardener");
-      const artFigureBox = boxes.find((box) => box.id === "art-piece-gardener");
       const fsBox = await page.locator("#ds-fs").boundingBox();
       const allowedSpinRegions: ScreenRect[] = [
         openingBox,
@@ -1315,8 +1327,6 @@ test.describe("standalone page without a server", () => {
         spinBox,
         betMinusBox,
         betPlusBox,
-        ...(figureBox ? [padRect("piece-gardener", 12)] : []),
-        ...(artFigureBox ? [padRect("art-piece-gardener", 12)] : []),
         ...(fsBox
           ? [
               {

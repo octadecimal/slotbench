@@ -49,10 +49,11 @@ export async function drawLess(page: Page) {
     const cancel = window.cancelAnimationFrame.bind(window);
     const waiting = new Set<number>();
     window.requestAnimationFrame = (draw) => {
+      const wait = 50 - (Math.floor(Date.now()) % 50) || 50;
       const id = window.setTimeout(() => {
         waiting.delete(id);
         draw(performance.now());
-      }, 50);
+      }, wait);
       waiting.add(id);
       return id;
     };
