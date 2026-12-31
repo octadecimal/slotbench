@@ -359,6 +359,7 @@ function measureMomentLayers(args: {
   readonly moment: string;
   readonly activeMotionClips?: readonly {
     readonly clipName: string;
+    readonly elapsed?: number;
     readonly position?: { readonly column: number; readonly row: number };
   }[];
   readonly problems: Set<string>;
@@ -1174,28 +1175,61 @@ function measureMomentLayers(args: {
             for (const c of activeOnRig) {
               const clip = motion.clips.find((m) => m.name === c.clipName);
               if (clip?.kind !== "movement") continue;
+              const u =
+                c.elapsed !== undefined && clip.length > 0
+                  ? Math.max(0, Math.min(1, c.elapsed / clip.length))
+                  : undefined;
               for (const track of clip.bones) {
-                for (const key of track.keys) {
-                  maxScaleX = Math.max(maxScaleX, key.pose[3]);
-                  maxScaleY = Math.max(maxScaleY, key.pose[4]);
-                  maxRise = Math.max(maxRise, -key.pose[1]);
+                if (u !== undefined && track.keys.length > 0) {
+                  let prevKey = track.keys[0]!;
+                  let nextKey = track.keys.at(-1)!;
+                  for (const key of track.keys) {
+                    if (key.at <= u) prevKey = key;
+                    if (key.at >= u) {
+                      nextKey = key;
+                      break;
+                    }
+                  }
+                  const span = nextKey.at - prevKey.at;
+                  const frac = span > 0 ? (u - prevKey.at) / span : 0;
+                  const poseY =
+                    prevKey.pose[1] +
+                    (nextKey.pose[1] - prevKey.pose[1]) * frac;
+                  const poseSX =
+                    prevKey.pose[3] +
+                    (nextKey.pose[3] - prevKey.pose[3]) * frac;
+                  const poseSY =
+                    prevKey.pose[4] +
+                    (nextKey.pose[4] - prevKey.pose[4]) * frac;
+                  maxScaleX = Math.max(maxScaleX, poseSX);
+                  maxScaleY = Math.max(maxScaleY, poseSY);
+                  maxRise = Math.max(maxRise, -poseY);
+                } else {
+                  for (const key of track.keys) {
+                    maxScaleX = Math.max(maxScaleX, key.pose[3]);
+                    maxScaleY = Math.max(maxScaleY, key.pose[4]);
+                    maxRise = Math.max(maxRise, -key.pose[1]);
+                  }
                 }
               }
             }
-            const extraW = baseBox.width * (maxScaleX - 1);
-            const extraH =
-              baseBox.height * (maxScaleY - 1) +
+            const scaledW = baseBox.width * maxScaleX;
+            const scaledH =
+              baseBox.height * maxScaleY +
               (maxRise * baseBox.height) / Math.max(1, sprite.size.height);
-            if (extraW > 0 || extraH > 0) {
+            const extraArea =
+              scaledW * scaledH - baseBox.width * baseBox.height;
+            if (extraArea > 0) {
+              const side = Math.sqrt(extraArea);
               pushLayer(
                 makeLayer(
                   `motion:${rig.target.id}`,
                   "sprite",
                   {
-                    x: baseBox.x - extraW / 2,
-                    y: baseBox.y - extraH,
-                    width: baseBox.width + extraW,
-                    height: baseBox.height + extraH,
+                    x: baseBox.x + (baseBox.width - side) / 2,
+                    y: Math.max(0, baseBox.y - side),
+                    width: side,
+                    height: side,
                   },
                   canvasW,
                   canvasH,
@@ -1304,11 +1338,24 @@ function measureMomentLayers(args: {
     const countEffectClip = (
       clip: (typeof motion.clips)[number],
       pos?: { readonly column: number; readonly row: number },
+      elapsed?: number,
     ) => {
       if (clip.kind === "sequence") {
         for (const block of clip.blocks) {
+          if (
+            elapsed !== undefined &&
+            (elapsed < block.start || elapsed >= block.start + block.length)
+          ) {
+            continue;
+          }
           const child = clipsById.get(block.clipId);
-          if (child) countEffectClip(child, pos);
+          if (child) {
+            countEffectClip(
+              child,
+              pos,
+              elapsed !== undefined ? elapsed - block.start : undefined,
+            );
+          }
         }
         return;
       }
@@ -1381,14 +1428,24 @@ function measureMomentLayers(args: {
           );
         }
       } else if (clip.recipe.kind === "particles") {
+        const burstDuration =
+          clip.recipe.emission.kind === "burst"
+            ? (clip.recipe.emission.duration ?? 0)
+            : 0;
         const count =
           clip.recipe.emission.kind === "burst"
-            ? clip.recipe.emission.count
+            ? elapsed !== undefined && burstDuration > 0
+              ? Math.ceil(
+                  clip.recipe.emission.count *
+                    Math.min(1, Math.max(0, elapsed) / burstDuration),
+                )
+              : clip.recipe.emission.count
             : Math.ceil(
                 (clip.recipe.emission.rate *
                   (clip.recipe.life[1] ?? clip.length)) /
                   1000,
               );
+        if (count <= 0) return;
         const maxSize = Math.max(...clip.recipe.size.map(([, s]) => s), 1);
         // Each particle draws a square of `maxSize x maxSize`.
         const artBox = resolveArtBox();
@@ -1412,7 +1469,7 @@ function measureMomentLayers(args: {
 
     for (const active of activeMotionClips) {
       const clip = motion.clips.find((c) => c.name === active.clipName);
-      if (clip) countEffectClip(clip, active.position);
+      if (clip) countEffectClip(clip, active.position, active.elapsed);
     }
     // Also check any declared full-screen filter effect (e.g. a sheen placed on the
     // whole screen or a background element) even if not active at this specific frame.
@@ -1718,6 +1775,7 @@ export async function checkBudget(
       string,
       { last: string; changes: number }
     >();
+    const playStarts = new Map<number, number>();
     let lastLook: string | undefined;
     let transitionBase: string | undefined;
     let transitionUntilStep = -1;
@@ -1773,9 +1831,11 @@ export async function checkBudget(
       }
 
       // Collect active motion clips at this frame.
+      const nowMs = step * 16;
       const activeClips = Array.isArray(snap.playing)
         ? (
             snap.playing as readonly {
+              readonly play?: number;
               readonly clip?: string;
               readonly position?: {
                 readonly column?: number;
@@ -1784,14 +1844,29 @@ export async function checkBudget(
             }[]
           )
             .filter((p) => typeof p.clip === "string")
-            .map((p) => ({
-              clipName: p.clip!,
-              ...(p.position &&
-                typeof p.position.column === "number" &&
-                typeof p.position.row === "number" && {
-                  position: { column: p.position.column, row: p.position.row },
-                }),
-            }))
+            .map((p) => {
+              let elapsed: number | undefined;
+              if (typeof p.play === "number") {
+                let start = playStarts.get(p.play);
+                if (start === undefined) {
+                  start = nowMs;
+                  playStarts.set(p.play, start);
+                }
+                elapsed = Math.max(0, nowMs - start);
+              }
+              return {
+                clipName: p.clip!,
+                ...(elapsed !== undefined && { elapsed }),
+                ...(p.position &&
+                  typeof p.position.column === "number" &&
+                  typeof p.position.row === "number" && {
+                    position: {
+                      column: p.position.column,
+                      row: p.position.row,
+                    },
+                  }),
+              };
+            })
         : [];
 
       // Check every drawn 16 ms frame during spin/win so single-frame faults and

@@ -1740,6 +1740,7 @@ async function writeGame(
     ...(figureInfo?.fitted ?? []),
   ];
 
+  const strength = list.wins?.strength ?? winRules.strength;
   if (figureInfo) {
     const fig = figureInfo;
     const signLayoutBox = (name: LayoutName): Box => {
@@ -1777,6 +1778,7 @@ async function writeGame(
         fig.outHeight,
         maxJumpPx,
         fig.hasCheer,
+        strength,
       ),
     );
   }
@@ -1839,7 +1841,6 @@ async function writeGame(
   );
   const mediumLimit = list.wins?.mediumLimit ?? winRules.limits.medium;
   const bigLimit = list.wins?.bigLimit ?? winRules.limits.big;
-  const strength = list.wins?.strength ?? winRules.strength;
   const call = (trigger: string, element: string) => ({
     block: "call",
     target: "stage",

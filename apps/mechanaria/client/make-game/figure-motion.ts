@@ -111,6 +111,7 @@ export function buildFigureClips(
   figureHeight: number,
   maxJumpPx: number,
   hasCheer = true,
+  idleStrength = 1,
 ): Movement[] {
   const f = winRules.figure;
   const target = { kind: "element" as const, id: elementId };
@@ -151,7 +152,7 @@ export function buildFigureClips(
       name: "idle",
       target,
       length: f.breatheMs,
-      strength: 1,
+      strength: idleStrength,
       hold: 0,
       easing: "soft",
       loop: { start: 0, end: f.breatheMs },
@@ -388,17 +389,31 @@ export function buildParticleClips(
         spin: [-2, 2],
         edge: "top",
         sway: [18, 1200],
-        size: [
-          [0, maxParticleSize * 0.7],
-          [0.5, maxParticleSize],
-          [1, maxParticleSize * 0.85],
-        ],
-        opacity: [
-          [0, 0],
-          [0.12, 0.9],
-          [0.8, 0.85],
-          [1, 0],
-        ],
+        size: particlePictureId
+          ? [
+              [0, maxParticleSize * 0.7],
+              [0.5, maxParticleSize],
+              [1, maxParticleSize * 0.85],
+            ]
+          : [
+              [0, maxParticleSize * 0.45],
+              [0.45, maxParticleSize * 0.65],
+              [1, maxParticleSize * 0.35],
+            ],
+        opacity: particlePictureId
+          ? [
+              [0, 0],
+              [0.12, 0.9],
+              [0.8, 0.85],
+              [1, 0],
+            ]
+          : [
+              [0, 0],
+              [0.18, 0.72],
+              [0.48, 0.42],
+              [0.76, 0.68],
+              [1, 0],
+            ],
         color: [[0, color]],
         sprite,
       },

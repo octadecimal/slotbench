@@ -1396,6 +1396,16 @@ describe("stage clip contract on stand-in", () => {
     expect(played[0]?.strength).toBe(0.7);
     clock.advance(1300);
     await afterOff;
+
+    // Toggling reducedMotion live restarts idle clips with strength 0 (and restores when turned off).
+    played.length = 0;
+    reduced = false;
+    runner.syncIdles?.();
+    expect(played.some((p) => p.idle && p.strength === undefined)).toBe(true);
+    played.length = 0;
+    reduced = true;
+    runner.syncIdles?.();
+    expect(played.some((p) => p.idle && p.strength === 0)).toBe(true);
     runner.dispose();
   });
 

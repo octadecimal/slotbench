@@ -229,7 +229,7 @@ describe("figure motion", () => {
     });
   });
 
-  it("changes only the picture at strength 0 when keepPictures is set", () => {
+  it("changes only the picture at strength 0 when keepPictures is set and keeps idle still at strength 0", () => {
     const medium = clips.find((c) => c.name === "win-medium")!;
     const rest = momentAt(motion, medium, 0, { strength: 0 })!;
     const afterPush = momentAt(
@@ -241,6 +241,22 @@ describe("figure motion", () => {
     expect(rest.parts[0]!.picture).toBeUndefined();
     expect(afterPush.parts[0]!.picture).toBe("cheer");
     expect(afterPush.parts[0]!.points).toEqual(rest.parts[0]!.points);
+
+    const zeroClips = buildFigureClips("piece-gardener", 195, 160, true, 0);
+    const zeroIdle = zeroClips.find((c) => c.name === "idle")!;
+    expect(zeroIdle.strength).toBe(0);
+    const zeroMotion = readMotion({
+      schemaVersion: 1,
+      rigs: [rig],
+      clips: zeroClips,
+    });
+    const idleStart = momentAt(zeroMotion, zeroIdle, 0)!;
+    const idleMid = momentAt(
+      zeroMotion,
+      zeroIdle,
+      winRules.figure.breatheMs / 2,
+    )!;
+    expect(idleMid.parts[0]!.points).toEqual(idleStart.parts[0]!.points);
   });
 
   it("can play a figure clip on a reel stop in a round without a win", async () => {

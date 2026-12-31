@@ -1265,16 +1265,16 @@ describe("picture cost budget", () => {
           const ratio = sh.box.width / (cellWorldW * 0.8);
           expect(
             ratio,
-            `${layoutName}: pictureless winner shape must be at winner scale (>= 1)`,
-          ).toBeGreaterThanOrEqual(1);
+            `${layoutName}: pictureless winner shape must be at winner scale (> 1.018)`,
+          ).toBeGreaterThan(1.018);
           expect(ratio).toBeLessThan(1.035);
         }
         for (const tx of texts1) {
           const ratio = tx.box.width / (cellWorldW * 0.66);
           expect(
             ratio,
-            `${layoutName}: pictureless winner name must be at winner scale (>= 1)`,
-          ).toBeGreaterThanOrEqual(1);
+            `${layoutName}: pictureless winner name must be at winner scale (> 1.018)`,
+          ).toBeGreaterThan(1.018);
           expect(ratio).toBeLessThan(1.035);
         }
 

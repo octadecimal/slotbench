@@ -741,6 +741,13 @@ async function openStage(
   });
 
   // Ends its motions, clips and idle loops, so that the clock can rest.
+  if (media && typeof media.addEventListener === "function") {
+    const onMediaChange = () => {
+      stage.syncReducedMotion?.();
+    };
+    media.addEventListener("change", onMediaChange);
+    taken.push(() => media.removeEventListener("change", onMediaChange));
+  }
   taken.push(() => {
     stage.dispose?.();
   });
