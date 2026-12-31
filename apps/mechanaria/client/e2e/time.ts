@@ -1,3 +1,4 @@
+import { setTimeout as wait } from "node:timers/promises";
 import {
   expect,
   type Page,
@@ -92,20 +93,35 @@ export async function startRound(
     };
   });
 
+  const stop = new AbortController();
   /** Lets held time pass until the page has asked again. A running clock is left alone. */
   const passTime = async () => {
-    const now = () => page.evaluate(() => Date.now());
     let last: number | undefined;
     while (!isOver) {
-      if (!isBrokenOff || (await spin.isEnabled())) last = undefined;
-      else {
-        // A held clock shows the same time at two looks. 250 ms is the first pause.
-        if ((await now()) === last) await page.clock.runFor(250);
-        last = await now();
+      // One look, which waits for no button that the page has taken away.
+      const { now, isOff } = await spin.evaluateAll((buttons) => ({
+        now: Date.now(),
+        isOff: buttons.some(
+          (one) => one.getAttribute("aria-disabled") === "true",
+        ),
+      }));
+      // A held clock shows the same time at two looks.
+      if (!isOff || !isBrokenOff) last = undefined;
+      else if (now !== last) last = now;
+      // Either may have changed during the look.
+      else if (isStillWaiting()) {
+        // The page's first pause before it asks again.
+        await page.clock.runFor(250);
+        last = undefined;
       }
-      await page.waitForTimeout(100);
+      await wait(100, undefined, { signal: stop.signal }).catch(
+        (error: unknown) => {
+          if (!stop.signal.aborted) throw error;
+        },
+      );
     }
   };
+  const isStillWaiting = () => isBrokenOff && !isOver;
   let passing: Promise<void> | undefined;
   const brokeOff = (why: string) => {
     did = `broke off: ${why}`;
@@ -159,6 +175,7 @@ export async function startRound(
     if (fault) throw fault;
   } finally {
     isOver = true;
+    stop.abort();
     page.off("request", asked);
     page.off("requestfailed", lost);
     page.off("response", answered);
