@@ -223,6 +223,15 @@ describe("an opening", () => {
     },
   );
 
+  it("refuses an opening before the reels have landed", () => {
+    const round = openingRound();
+    const [landed, opening] = round.events.splice(1, 2);
+    round.events.splice(1, 0, opening!, landed!);
+    expect(messages(renumbered(round))).toContain(
+      "An opening comes after the reels have landed.",
+    );
+  });
+
   it("refuses two openings", () => {
     const round = openingRound();
     round.events.splice(3, 0, structuredClone(round.events[2]!));
