@@ -73,6 +73,7 @@ function EffectSlider({
   stretchRange = true,
   disabledReason,
   onChange,
+  ref,
   onPointerDown,
   onPointerUp,
   onLostPointerCapture,
@@ -91,6 +92,8 @@ function EffectSlider({
   readonly stretchRange?: boolean;
   readonly disabledReason?: string | undefined;
   readonly onChange: (next: number) => boolean;
+  /** From `sliderHandlers`, which must know the element of each slider. */
+  readonly ref: (el: HTMLInputElement | null) => void;
   readonly onPointerDown: (e: ReactPointerEvent<HTMLInputElement>) => void;
   readonly onPointerUp: (e: ReactPointerEvent<HTMLInputElement>) => void;
   readonly onLostPointerCapture: (
@@ -122,6 +125,7 @@ function EffectSlider({
       <div className="f">
         <label htmlFor={id}>{label}</label>
         <input
+          ref={ref}
           type="range"
           id={id}
           min={effectiveMin}

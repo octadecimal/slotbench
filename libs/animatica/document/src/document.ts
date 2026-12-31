@@ -27,9 +27,14 @@ import {
 import {
   addedClipDifference,
   computeSizes,
+  computeSizeTotals,
   DEFAULT_BUDGET_BYTES,
+  mergeSizes,
   type ClipDifference,
   type DocumentSizes,
+  type SizeCosts,
+  type SizeCostsCalculator,
+  type SizeTotals,
 } from "./sizes.js";
 import {
   currentTargetPictureId,
@@ -111,6 +116,11 @@ export interface DocumentState {
 export interface OpenDocumentOptions {
   readonly autoSave?: boolean;
   readonly budgetBytes?: number;
+  /**
+   * Works out each part's cost elsewhere. `sizes` then holds the last known
+   * costs until the answer arrives. Without it, `sizes` works them out itself.
+   */
+  readonly sizeCosts?: SizeCostsCalculator;
 }
 
 export interface ExternalStoreWriteResult {
@@ -204,8 +214,20 @@ interface HistoryEntry {
 interface ActiveGesture {
   readonly owner: string;
   readonly savedCurrent: Snapshot;
-  savedSizes?: DocumentSizes | undefined;
+  savedSizes?: Measured | undefined;
 }
+
+/** One snapshot's sizes: complete, or only the totals when a calculator does the costs. */
+type Measured =
+  | { readonly sizes: DocumentSizes }
+  | {
+      readonly totals: SizeTotals;
+      merged?: {
+        readonly costs: SizeCosts | undefined;
+        readonly settled: boolean;
+        readonly sizes: DocumentSizes;
+      };
+    };
 
 interface KnownPicture {
   readonly variant: VariantRef;
@@ -428,6 +450,18 @@ function findDifferingPictureTarget(
   return undefined;
 }
 
+/** Everything the costs depend on. The motion checksum is left out: saving changes only that. */
+function costsSignature(snap: Snapshot): string {
+  const { animation } = snap.scene;
+  return JSON.stringify([
+    animation
+      ? { ...snap.scene, animation: { ...animation, motion: "" } }
+      : snap.scene,
+    snap.motion ?? null,
+    snap.pictureFiles,
+  ]);
+}
+
 function buildProblems(
   scene: BuiltScene,
   motion: MotionDocument | undefined,
@@ -569,9 +603,21 @@ function createDocumentFromOpened(
     | {
         readonly snap: Snapshot;
         readonly mError: string | undefined;
-        readonly sizes: DocumentSizes;
+        readonly sizes: Measured;
       }
     | undefined;
+  const problemsBySnapshot = new WeakMap<
+    Snapshot,
+    {
+      readonly mError: string | undefined;
+      readonly problems: readonly DocumentProblem[];
+    }
+  >();
+  const calculator = options?.sizeCosts;
+  let wantedFrom: Snapshot | undefined;
+  let wantedSignature: string | undefined;
+  let lastCosts:
+    { readonly signature: string; readonly costs: SizeCosts } | undefined;
   const knownPictures = new Map<string, KnownPicture>();
   const knownChecksums = new Map<string, string>();
 
@@ -671,7 +717,34 @@ function createDocumentFromOpened(
     return { status: "saved" };
   };
 
+  /** Asks for new costs when the committed document is not the one asked about last. */
+  const requestCosts = (): void => {
+    if (!calculator || disposed) return;
+    const snap = committedSnapshot();
+    if (
+      wantedFrom?.scene === snap.scene &&
+      wantedFrom.motion === snap.motion &&
+      wantedFrom.pictureFiles === snap.pictureFiles
+    ) {
+      return;
+    }
+    wantedFrom = snap;
+    const signature = costsSignature(snap);
+    if (signature === wantedSignature) return;
+    wantedSignature = signature;
+    if (lastCosts?.signature === signature) return;
+    const { scene, motion, pictureFiles } = snap;
+    void calculator.calculate({ scene, motion, pictureFiles }).then((costs) => {
+      if (disposed || !costs || signature !== wantedSignature) return;
+      lastCosts = { signature, costs };
+      publish();
+    });
+  };
+
   const buildState = (): DocumentState => {
+    requestCosts();
+    const held = lastCosts;
+    const settled = held?.signature === wantedSignature;
     const snap = current;
     const rev = diskRevision;
     const saveState = computeSaveState();
@@ -680,35 +753,62 @@ function createDocumentFromOpened(
     const mError = diskMotionError;
     const gesture = activeGesture;
     let cachedSizes: DocumentSizes | undefined;
-    let cachedProblems: readonly DocumentProblem[] | undefined;
-    const getSizes = () => {
-      if (gesture !== undefined) {
-        gesture.savedSizes ??= computeSizes(
-          gesture.savedCurrent.scene,
-          gesture.savedCurrent.motion,
-          gesture.savedCurrent.pictureFiles,
-          {
-            ...(clientSize !== undefined ? { clientSize } : {}),
-            ...(mError !== undefined ? { motionError: mError } : {}),
-            budgetBytes,
-          },
-        );
-        return gesture.savedSizes;
-      }
-      if (
-        currentSizesCache !== undefined &&
-        currentSizesCache.snap === snap &&
-        currentSizesCache.mError === mError
-      ) {
-        return currentSizesCache.sizes;
-      }
-      cachedSizes ??= computeSizes(snap.scene, snap.motion, snap.pictureFiles, {
+    const measure = ({ scene, motion, pictureFiles }: Snapshot): Measured => {
+      const sizeOptions = {
         ...(clientSize !== undefined ? { clientSize } : {}),
         ...(mError !== undefined ? { motionError: mError } : {}),
         budgetBytes,
-      });
-      currentSizesCache = { snap, mError, sizes: cachedSizes };
-      return cachedSizes;
+      };
+      return calculator
+        ? {
+            totals: computeSizeTotals(scene, motion, pictureFiles, sizeOptions),
+          }
+        : { sizes: computeSizes(scene, motion, pictureFiles, sizeOptions) };
+    };
+    // The same object until the costs change.
+    const merged = (of: Snapshot, measured: Measured): DocumentSizes => {
+      if ("sizes" in measured) return measured.sizes;
+      const costs = held?.costs;
+      if (
+        measured.merged === undefined ||
+        measured.merged.costs !== costs ||
+        measured.merged.settled !== settled
+      ) {
+        const sizes = mergeSizes(measured.totals, of.motion, costs, settled);
+        measured.merged = { costs, settled, sizes };
+      }
+      return measured.merged.sizes;
+    };
+    const computeStateSizes = (): DocumentSizes => {
+      if (gesture !== undefined) {
+        gesture.savedSizes ??= measure(gesture.savedCurrent);
+        return merged(gesture.savedCurrent, gesture.savedSizes);
+      }
+      if (
+        currentSizesCache === undefined ||
+        currentSizesCache.snap !== snap ||
+        currentSizesCache.mError !== mError
+      ) {
+        currentSizesCache = { snap, mError, sizes: measure(snap) };
+      }
+      return merged(snap, currentSizesCache.sizes);
+    };
+    const getSizes = () => (cachedSizes ??= computeStateSizes());
+    // Kept by snapshot, so costs that arrive later leave the problem list itself unchanged.
+    const getProblems = (): readonly DocumentProblem[] => {
+      let cached = problemsBySnapshot.get(snap);
+      if (cached === undefined || cached.mError !== mError) {
+        const problems = buildProblems(
+          snap.scene,
+          snap.motion,
+          snap.motionChecksum,
+          getSizes(),
+          mError,
+        );
+        cached = { mError, problems };
+        problemsBySnapshot.set(snap, cached);
+      }
+      return cached.problems;
     };
     return {
       scene: snap.scene,
@@ -726,14 +826,7 @@ function createDocumentFromOpened(
         return getSizes();
       },
       get problems(): readonly DocumentProblem[] {
-        cachedProblems ??= buildProblems(
-          snap.scene,
-          snap.motion,
-          snap.motionChecksum,
-          getSizes(),
-          mError,
-        );
-        return cachedProblems;
+        return getProblems();
       },
       pictureFiles: snap.pictureFiles,
       framesRecords: snap.framesRecords,
@@ -1994,6 +2087,7 @@ function createDocumentFromOpened(
 
   const dispose = (): void => {
     disposed = true;
+    calculator?.close();
     pendingRebuilds = [];
     notifyGestureEnded();
   };

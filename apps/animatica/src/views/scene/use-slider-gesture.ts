@@ -98,13 +98,25 @@ function registerControlValue(
   const existing = pageGesture.controls.get(key);
   if (existing) {
     if (value !== undefined) existing.value = value;
-    if (el !== undefined && el !== null) existing.el = el;
   } else if (value !== undefined || el) {
     pageGesture.controls.set(key, {
-      el: el ?? null,
+      el: null,
       value: value ?? el?.value ?? "",
     });
   }
+  if (el) bindControlInput(key, el);
+}
+
+/**
+ * One page element can serve several controls in turn, such as the Starts slider
+ * of one block after another. Only the control it shows now may write to it.
+ */
+function bindControlInput(key: string, el: HTMLInputElement) {
+  for (const [otherKey, entry] of pageGesture.controls) {
+    if (entry.el === el && otherKey !== key) entry.el = null;
+  }
+  const entry = pageGesture.controls.get(key);
+  if (entry) entry.el = el;
 }
 
 function syncControlInput(key: string) {
@@ -516,9 +528,13 @@ export function useSliderGesture(
     }
   });
 
-  const sliderHandlers = (sliderId: string, realValue?: string) => {
+  const sliderHandlers = (sliderId: string, realValue: string) => {
     registerControlValue(instanceId, sliderId, realValue);
     return {
+      // A new function on every render, so React calls it again on every commit.
+      ref: (el: HTMLInputElement | null) => {
+        if (el) bindControlInput(controlKey(instanceId, sliderId), el);
+      },
       onPointerDown: (e: ReactPointerEvent<HTMLInputElement>) => {
         registerControlValue(instanceId, sliderId, realValue, e.currentTarget);
         if (!studio || e.button !== 0) return;
@@ -545,7 +561,7 @@ export function useSliderGesture(
             owner,
             controlId: sliderId,
             mode: "pointer",
-            startInputValue: realValue ?? e.currentTarget.value,
+            startInputValue: realValue,
             pointerId: e.pointerId,
             lastClientX: e.clientX,
             driveFromPointerPosition: hasCancelled,
@@ -637,7 +653,7 @@ export function useSliderGesture(
             owner,
             controlId: sliderId,
             mode: "key",
-            startInputValue: realValue ?? e.currentTarget.value,
+            startInputValue: realValue,
             key: e.key,
             allowNextInput: true,
             onGestureEnd: (committed) => {
