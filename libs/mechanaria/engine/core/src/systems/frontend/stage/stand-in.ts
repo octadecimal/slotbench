@@ -69,6 +69,7 @@ export interface PartSnapshot {
   readonly pose: Pose;
   readonly attached: readonly Attached[];
   readonly blur?: number;
+  readonly shade?: number;
 }
 
 /** Snapshot of one scene element, including its reels when it is a reel area. */
@@ -371,9 +372,13 @@ class RecordedPart implements StagePart {
       if (this.#listeners.has(listener)) listener();
     }
   }
+  #shade = 1;
   show(visible: boolean, byTrigger = false) {
     this.#visibility = byTrigger ? "trigger" : "module";
     this.pose = { ...this.pose, visible };
+  }
+  shade(brightness: number) {
+    this.#shade = Math.min(1, Math.max(0, brightness));
   }
   resetVisibility() {
     if (this.#visibility !== "trigger") return;
@@ -574,6 +579,7 @@ class RecordedPart implements StagePart {
       visibleAtRest: this.visibleAtRest,
       pose: { ...this.pose },
       attached: attachedOf(this),
+      ...(this.#shade < 1 && { shade: this.#shade }),
     };
   }
   #attach(what: "text" | "drawing" | "symbol", start: Attached) {

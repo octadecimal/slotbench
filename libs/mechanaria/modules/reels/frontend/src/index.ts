@@ -50,6 +50,7 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
   const clock = context.system(clockSystem);
   const stageSystem = context.system(stage);
   const cells = stageSystem.element(context.references["cells"]);
+  const background = stageSystem.element(context.references["background"]);
   const parts = cells ? reelsOf(cells) : [];
   const audio = context.system(audioSystem);
   const spinLoop = audio.sound(context.references["spinLoop"]);
@@ -82,6 +83,8 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
   const tensionCount = numberSetting("tensionCount", 0);
   const tensionFirstMs = numberSetting("tensionFirstMs", 800);
   const tensionNextMs = numberSetting("tensionNextMs", 1200);
+  const tensionDarken = numberSetting("tensionDarken", 0.42);
+  const darkenFadeMs = 320;
   const gridField = "shown.grid";
   const listed = (cells?.grid.symbols.size ?? 0) > 0;
   const travel = { ...strip, length: Infinity };
@@ -91,6 +94,57 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
   return createRunning(descriptor, (announce) => {
     let spin: Spin | undefined;
     let snaps = 0;
+    let darkenCurrent = 0;
+    let darkenFrom = 0;
+    let darkenTarget = 0;
+    let darkenSince = 0;
+    let stopDarkenFrames: (() => void) | undefined;
+    const applyDarken = (value: number) => {
+      darkenCurrent = value;
+      background?.shade?.(1 - value);
+    };
+    const easeDarkenTo = (target: number) => {
+      if (!background?.shade || tensionDarken <= 0) {
+        stopDarkenFrames?.();
+        stopDarkenFrames = undefined;
+        applyDarken(0);
+        return;
+      }
+      if (
+        darkenTarget === target &&
+        (stopDarkenFrames !== undefined || darkenCurrent === target)
+      ) {
+        return;
+      }
+      darkenFrom = darkenCurrent;
+      darkenTarget = target;
+      darkenSince = clock.now();
+      if (darkenFrom === darkenTarget) {
+        stopDarkenFrames?.();
+        stopDarkenFrames = undefined;
+        applyDarken(darkenTarget);
+        return;
+      }
+      stopDarkenFrames ??= clock.eachFrame((now) => {
+        const share = Math.min(
+          1,
+          Math.max(0, (now - darkenSince) / darkenFadeMs),
+        );
+        const eased = share * share * (3 - 2 * share);
+        applyDarken(darkenFrom + (darkenTarget - darkenFrom) * eased);
+        if (share >= 1) {
+          stopDarkenFrames?.();
+          stopDarkenFrames = undefined;
+        }
+      });
+    };
+    const resetDarken = () => {
+      stopDarkenFrames?.();
+      stopDarkenFrames = undefined;
+      darkenTarget = 0;
+      darkenFrom = 0;
+      applyDarken(0);
+    };
     const moving = parts.map(() => false);
     const positionsOf = (reel: number) =>
       Array.from({ length: strip.length }, (_, row) => [reel, row]);
@@ -326,6 +380,9 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
                 },
                 true,
               );
+              if (!stageSystem.reducedMotion && tensionDarken > 0) {
+                easeDarkenTo(tensionDarken);
+              }
               announce("tensionStarted", {});
               if (spin !== mine) return;
             } else if (mine.tensionActive && mine.tensionHits >= tensionCount) {
@@ -340,6 +397,7 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
                   Math.max(strip.length / strip.speed, (j - reel) * stagger),
                 false,
               );
+              easeDarkenTo(0);
               announce("tensionEnded", {});
               if (spin !== mine) return;
             }
@@ -362,6 +420,7 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
       if (mine.tensionActive) {
         mine.tensionActive = false;
         mine.tensionFinished = true;
+        easeDarkenTo(0);
         announce("tensionEnded", {});
         if (spin !== mine) return;
       }
@@ -385,6 +444,7 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
         if (ended?.tensionActive) {
           ended.tensionActive = false;
           ended.tensionFinished = true;
+          easeDarkenTo(0);
           announce("tensionEnded", {});
           if (snaps !== before) return false;
         }
@@ -460,6 +520,7 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
       snap() {
         snaps += 1;
         end();
+        resetDarken();
         stopSound?.stop();
         moving.fill(false);
         for (const part of parts) part.place(undefined);

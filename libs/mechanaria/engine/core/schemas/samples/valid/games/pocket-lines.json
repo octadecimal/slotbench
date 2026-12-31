@@ -73,6 +73,10 @@
             "scene": "pocket-table",
             "element": "reel-area"
           },
+          "reels.background": {
+            "scene": "pocket-table",
+            "element": "table"
+          },
           "reels.spinLoop": {
             "sound": "reel-spin"
           },

@@ -104,6 +104,8 @@ export interface StagePart {
   fade(opacity: number): void;
   /** Overrides the layout's visibility, through turns and snaps, until a trigger does. */
   show(visible: boolean): void;
+  /** Multiplies this element's brightness (`0..1`, `1` = normal) via tint without adding a layer. */
+  shade?(brightness: number): void;
   /** Sets or clears symbol-win presentation inside a reel area (dark sheet + promoted winners). */
   setSymbolWin?(state: SymbolWinState | undefined): void;
   /** Prebuilds and uploads symbol glow textures for `symbols` win presentation. */

@@ -140,16 +140,6 @@ function play(
           stopAtOnce: { child: "reels", trigger: "stopAtOnce" },
         },
       }),
-      ...(legacyReels && {
-        settings: {
-          ...group.exposes.settings,
-          pullDistance: { child: "reels", setting: "pullDistance" },
-          pullMs: { child: "reels", setting: "pullMs" },
-          startStagger: { child: "reels", setting: "startStagger" },
-          minSpinMs: { child: "reels", setting: "minSpinMs" },
-          springMs: { child: "reels", setting: "springMs" },
-        },
-      }),
     },
   });
   const testGame = legacyReels
@@ -244,7 +234,16 @@ function play(
   const target = graph.scope.targets["reelSet"];
   if (!target) throw new Error("There is no reel set.");
   const heard: string[] = [];
-  target.running.listen((event) => void heard.push(event));
+  target.running.listen((event) => {
+    if (
+      !legacyReels ||
+      (event !== "reelLanded" &&
+        event !== "tensionStarted" &&
+        event !== "tensionEnded")
+    ) {
+      heard.push(event);
+    }
+  });
   const settle = async () => {
     for (let turn = 0; turn < 40; turn += 1) await Promise.resolve();
   };
@@ -337,6 +336,7 @@ it("passes the game check, but for the look that code draws", () => {
   expect(found.errors).toEqual([]);
   // A sound is the game's to set, and this one has none.
   expect(found.warnings.map(({ rule, at }) => [rule, at])).toEqual([
+    [30, "frontend/children/reelSet/references/reels.background"],
     [30, "frontend/children/reelSet/references/reels.spinLoop"],
     [30, "frontend/children/reelSet/references/reels.stopSound"],
     [54, "frontend/children/reelSet"],
@@ -699,7 +699,15 @@ it.each([0, 1, 2, 6, 12])(
           expect(visible()).toEqual(same);
         }
       };
-      running.listen((event) => void times.push([event, time]));
+      running.listen((event) => {
+        if (
+          event !== "reelLanded" &&
+          event !== "tensionStarted" &&
+          event !== "tensionEnded"
+        ) {
+          times.push([event, time]);
+        }
+      });
       graph.model.write("shown.grid", oldGrid);
       void running.call("spin");
       const before = [];

@@ -55,10 +55,18 @@
       "reelSet": {
         "library": "mechanaria-reel-set-frontend",
         "version": "0.1.0",
-        "settings": { "stagger": 140 },
+        "settings": {
+          "stagger": 280,
+          "tensionSymbol": "top",
+          "tensionCount": 3
+        },
         "references": {
           "reels.root": { "scene": "pocket-table", "element": "reel-area" },
           "symbols.root": { "scene": "pocket-table", "element": "reel-area" },
+          "reels.background": {
+            "scene": "pocket-table",
+            "element": "game-background"
+          },
           "reels.spinLoop": { "sound": "reel-spin" },
           "reels.stopSound": { "sound": "reel-stop" }
         }

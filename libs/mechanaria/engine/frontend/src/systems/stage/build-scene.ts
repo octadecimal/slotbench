@@ -403,6 +403,14 @@ export function buildScene(
   let lookTransition: LookTransition | undefined;
   let instantLookIds: ReadonlySet<string> = new Set();
   const art = new Map<string, Sprite>();
+  const elementShades = new Map<string, number>();
+  const shadedHex = (id: string, hex: string | number) => {
+    const shade = elementShades.get(id) ?? 1;
+    if (shade >= 1) return hex;
+    const str =
+      typeof hex === "number" ? `#${hex.toString(16).padStart(6, "0")}` : hex;
+    return scaleHexTint(str, shade);
+  };
   const blendArt = new Map<string, Sprite>();
   const symbolLooks = () => look.symbols;
   const elements = new Map<string, DrawnElement>();
@@ -902,6 +910,11 @@ export function buildScene(
       layoutGrids,
       gpuHooks,
       symbolWinHooks,
+      (brightness) => {
+        elementShades.set(id, brightness);
+        if (current) applyLook(current);
+        changed();
+      },
     );
     if (liftLayer) container.addChild(liftLayer);
     elements.set(id, part);
@@ -1009,7 +1022,7 @@ export function buildScene(
       return;
     }
     sprite.texture = picture.texture;
-    sprite.tint = picture.tint;
+    sprite.tint = shadedHex(id, picture.tint);
     sprite.setFromMatrix(picture.matrix);
   };
   const pictureDiffers = (
@@ -1072,7 +1085,7 @@ export function buildScene(
         sprite.visible = sprite.alpha > 0;
         if (sprite.visible) {
           sprite.texture = basePic.texture;
-          sprite.tint = basePic.tint;
+          sprite.tint = shadedHex(id, basePic.tint);
           sprite.setFromMatrix(basePic.matrix);
         } else {
           sprite.texture = Texture.EMPTY;
@@ -1085,7 +1098,7 @@ export function buildScene(
         sprite.visible = sprite.alpha > 0;
         if (sprite.visible) {
           sprite.texture = topPic.texture;
-          sprite.tint = topPic.tint;
+          sprite.tint = shadedHex(id, topPic.tint);
           sprite.setFromMatrix(topPic.matrix);
         } else {
           sprite.texture = Texture.EMPTY;
@@ -1101,15 +1114,21 @@ export function buildScene(
         sprite.setFromMatrix(basePic!.matrix);
         sprite.alpha = 1;
         sprite.visible = true;
-        sprite.tint =
+        sprite.tint = shadedHex(
+          id,
           basePic!.tint === topPic!.tint
             ? basePic!.tint
-            : lerpHexTint(basePic!.tint, topPic!.tint, tintShare);
+            : lerpHexTint(
+                String(basePic!.tint),
+                String(topPic!.tint),
+                tintShare,
+              ),
+        );
         detachBlend(id);
         continue;
       }
       sprite.texture = basePic!.texture;
-      sprite.tint = basePic!.tint;
+      sprite.tint = shadedHex(id, basePic!.tint);
       sprite.setFromMatrix(basePic!.matrix);
       sprite.alpha = baseAlpha;
       sprite.visible = baseAlpha > 0;
@@ -1132,7 +1151,7 @@ export function buildScene(
         }
       }
       overlay.texture = topPic!.texture;
-      overlay.tint = topPic!.tint;
+      overlay.tint = shadedHex(id, topPic!.tint);
       overlay.setFromMatrix(topPic!.matrix);
       overlay.alpha = topAlpha;
       overlay.visible = true;

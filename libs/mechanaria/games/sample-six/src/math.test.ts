@@ -109,4 +109,65 @@ describe("the committed math package", () => {
       expect(win.positions.length).toBeGreaterThanOrEqual(3);
     }
   });
+
+  it("records a tension-miss round with two top symbols on the first reels and no third", () => {
+    const tensionMiss = readJson("rounds/tension-miss.json") as {
+      total: string;
+      events: {
+        payload: {
+          kind: string;
+          columns?: string[][];
+        };
+      }[];
+    };
+    expect(rounds).toContainEqual(tensionMiss);
+    expect(tensionMiss.total).toBe("0");
+    const grid = tensionMiss.events.find(
+      (e) => e.payload.kind === "grid-revealed",
+    )?.payload.columns;
+    expect(grid).toBeDefined();
+    const perReelTops = grid!.map(
+      (col) => col.filter((s) => s === "top").length,
+    );
+    expect(perReelTops.slice(0, 2).reduce((a, b) => a + b, 0)).toBe(2);
+    expect(perReelTops.reduce((a, b) => a + b, 0)).toBe(2);
+  });
+
+  it("triggers tension in about 13 of 100 rounds by weight across the package", () => {
+    const pool = entry(archive, "pool.ndjson")
+      .trimEnd()
+      .split("\n")
+      .map(
+        (line) =>
+          JSON.parse(line) as {
+            weight: { numerator: string; denominator: string };
+          },
+      );
+    let totalWeight = 0;
+    let tensionWeight = 0;
+    for (let i = 0; i < rounds.length; i += 1) {
+      const w =
+        Number(pool[i]!.weight.numerator) / Number(pool[i]!.weight.denominator);
+      totalWeight += w;
+      const grid = (
+        rounds[i] as {
+          events: { payload: { kind: string; columns?: string[][] } }[];
+        }
+      ).events.find((e) => e.payload.kind === "grid-revealed")!.payload
+        .columns!;
+      let tops = 0;
+      for (let col = 0; col < grid.length - 1; col += 1) {
+        for (const sym of grid[col]!) {
+          if (sym === "top") tops += 1;
+        }
+        if (tops >= 2) {
+          tensionWeight += w;
+          break;
+        }
+      }
+    }
+    const pct = (tensionWeight / totalWeight) * 100;
+    expect(pct).toBeGreaterThan(10);
+    expect(pct).toBeLessThan(16);
+  });
 });

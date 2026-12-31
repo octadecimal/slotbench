@@ -1,9 +1,9 @@
 {
   "fails": {
     "rule": 14,
-    "at": "children/reelSet/settings/bounce"
+    "at": "children/reelSet/settings/grid"
   },
-  "why": "Reel set does not expose the setting `bounce`.",
+  "why": "Reel set does not expose the setting `grid`.",
   "document": {
     "name": "mechanaria-probe-frontend",
     "version": "0.1.0",
@@ -14,7 +14,7 @@
         "library": "mechanaria-reel-set-frontend",
         "version": "0.1.0",
         "settings": {
-          "bounce": 0
+          "grid": "shown.grid"
         }
       }
     }

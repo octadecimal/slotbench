@@ -42,7 +42,10 @@ function play(
   const clock = createStandInClock();
   const stage = createStandInStage(clock.system, {
     table: {
-      elements: { reels: opening },
+      elements: {
+        reels: opening,
+        bg: { x: 0, y: 0, width: 300, height: 240 },
+      },
       reels: {
         element: "reels",
         opening,
@@ -799,5 +802,58 @@ describe("weighted reels and tension", () => {
     const stop0Idx = allEvents.indexOf("reelStopped 0");
     expect(land0Idx).toBeGreaterThan(-1);
     expect(stop0Idx).toBe(land0Idx + 2); // reelLanded -> movingChanged -> reelStopped on same frame
+  });
+
+  it("eases background darkening in during tension and out on end, stopAtOnce, or snap", async () => {
+    const bg = { scene: "table", element: "bg" };
+    const { stage, call, running, advance } = play(
+      {
+        ...weightedDefaults,
+        tensionSymbol: "top",
+        tensionCount: 3,
+        tensionDarken: 0.42,
+      },
+      {
+        cells: area,
+        background: bg,
+        spinLoop: { sound: "reel-spin" },
+        stopSound: { sound: "reel-stop" },
+      },
+      {
+        grid: [
+          ["top", "a", "b"],
+          ["top", "a", "b"],
+          ["a", "b", "c"],
+        ],
+        symbols: ["top", "a", "b", "c"],
+      },
+    );
+    const shadeOf = () =>
+      stage.snapshot().scenes["table"]?.elements["bg"]?.shade ?? 1;
+
+    call("spin");
+    await advance(600);
+    call("stop");
+    // Advance until reel 1 lands and tension starts (~1480 ms).
+    await advance(960);
+    expect(shadeOf()).toBeLessThan(1);
+    // After 320 ms, reaches 1 - 0.42 = 0.58.
+    await advance(350);
+    expect(shadeOf()).toBeCloseTo(0.58, 2);
+
+    // Pressing stopAtOnce eases darkening back out to 1.
+    call("stopAtOnce");
+    expect(shadeOf()).toBeLessThan(1);
+    await advance(400);
+    expect(shadeOf()).toBe(1);
+
+    // Snap resets darkening immediately.
+    call("spin");
+    await advance(600);
+    call("stop");
+    await advance(1300);
+    expect(shadeOf()).toBeLessThan(1);
+    running.snap();
+    expect(shadeOf()).toBe(1);
   });
 });

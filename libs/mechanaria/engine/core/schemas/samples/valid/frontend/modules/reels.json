@@ -194,6 +194,12 @@
       "title": "Cells",
       "part": "cells"
     },
+    "background": {
+      "kind": "element",
+      "title": "Background",
+      "part": "background",
+      "optional": true
+    },
     "spinLoop": {
       "kind": "sound",
       "title": "Spinning"

@@ -130,6 +130,7 @@ export class DrawnPart implements StagePart {
   readonly #sceneId: string;
   readonly #symbolHost: () => SymbolClipHost | undefined;
   readonly #gpuHooks: DrawnPartGpuHooks | undefined;
+  readonly #onShade: ((brightness: number) => void) | undefined;
   #rest: Box;
   #scene: Box;
   #atRest: Pose = { x: 0, y: 0, opacity: 1, visible: true };
@@ -149,6 +150,7 @@ export class DrawnPart implements StagePart {
     symbolHost: () => SymbolClipHost | undefined = () => undefined,
     scene: Box = rest,
     gpuHooks?: DrawnPartGpuHooks,
+    onShade?: (brightness: number) => void,
   ) {
     this.container = container;
     this.#changed = changed;
@@ -158,6 +160,7 @@ export class DrawnPart implements StagePart {
     this.#sceneId = reelOptions?.sceneId ?? sceneId;
     this.#symbolHost = reelOptions?.symbolHost ?? symbolHost;
     this.#gpuHooks = gpuHooks;
+    this.#onShade = onShade;
     this.#rest = rest;
     this.#scene = scene;
     container.addChild(this.#attached);
@@ -262,6 +265,9 @@ export class DrawnPart implements StagePart {
     this.#visibility = byTrigger ? "trigger" : "module";
     this.pose = { ...this.pose, visible };
     this.#apply();
+  }
+  shade(brightness: number) {
+    this.#onShade?.(Math.min(1, Math.max(0, brightness)));
   }
   resetVisibility() {
     if (this.#visibility !== "trigger") return;
@@ -859,6 +865,7 @@ export class DrawnElement extends DrawnPart implements StageElement {
       readonly prepareSymbolGlows?: () => void;
       readonly onLookChanged: () => void;
     },
+    onShade?: (brightness: number) => void,
   ) {
     super(
       container,
@@ -871,6 +878,7 @@ export class DrawnElement extends DrawnPart implements StageElement {
       symbolHost,
       rest,
       gpuHooks,
+      onShade,
     );
     this.#sceneId = sceneId;
     this.#id = id;
