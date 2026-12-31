@@ -1204,6 +1204,21 @@ test.describe("standalone page without a server", () => {
       await expect(
         targetPage.getByRole("button", { name: "Spin", exact: true }),
       ).toBeEnabled();
+      await targetPage.waitForFunction(
+        () => {
+          const fs = document.querySelector<HTMLElement>("#ds-fs");
+          const rounds = document.querySelector<HTMLElement>("#ds-rounds");
+          const fsReady =
+            !fs || Number.parseFloat(getComputedStyle(fs).opacity) >= 0.85;
+          const roundsReady =
+            !rounds ||
+            Boolean(rounds.closest("#ds-info-pop")) ||
+            Number.parseFloat(getComputedStyle(rounds).opacity) >= 0.99;
+          return fsReady && roundsReady;
+        },
+        undefined,
+        { polling: 50 },
+      );
     };
 
     // Phase A: fresh page playing the exact same loss round as an ordinary Spin
