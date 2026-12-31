@@ -18,6 +18,7 @@ use sha2::{Digest, Sha256};
 use tower::ServiceExt as _;
 
 const ANALYSIS_PATH: &str = "/api/studio/round-counter/analysis";
+const RUNS_PATH: &str = "/api/studio/round-counter/runs";
 const PACKAGE_PATH: &str = "/api/studio/round-counter/package";
 const COUNTER_STATE_PATH: &str = "/api/studio/playtest/counter-state";
 const COUNTER_SPIN_PATH: &str = "/api/studio/playtest/counter-spin";
@@ -881,8 +882,8 @@ async fn analysis_feasibility_exact_payouts_and_v10_package_endpoints() {
     assert_eq!(evidence[1]["method"], "impossible");
     assert_eq!(evidence[1]["payout"], "5000000");
 
-    // 4. v10 package export produces verifiable archive bytes when mandatory Targets,
-    //    approved mathHash, RTP/hit tolerances, and cap all match.
+    // 4. Approved v10 generation run -> bound package download releases exact verified bytes
+    //    with real runId, resultDigest != mathHash, and packageHash!
     let mbbb_snapshot = resolve_lines(&mbbb.to_string()).unwrap();
     let mbbb_plan = json!({
         "cap": "2000000",
@@ -902,9 +903,36 @@ async fn analysis_feasibility_exact_payouts_and_v10_package_endpoints() {
     });
     let mbbb_rtp = json!({ "numerator": "234375", "denominator": "576992" });
     let mbbb_hit = json!({ "numerator": "234375", "denominator": "1153984" });
-    let (status, tar_bytes) = post_bytes(
+
+    // 4a. Mandatory Targets diversity minimum (distinctSeeds: 1000 on positive range while
+    //     only retaining 2 seeds per group) MUST block run creation!
+    let mut mbbb_plan_high_div = mbbb_plan.clone();
+    mbbb_plan_high_div["ranges"][0]["minima"] = json!({ "distinctSeeds": 1000 });
+    let (status, blocked_div) = post_json(
         site.router(),
-        PACKAGE_PATH,
+        RUNS_PATH,
+        &cookie,
+        json!({
+            "draft": mbbb,
+            "cap": "2000000",
+            "minDistinctSeedsPerGroup": 2,
+            "maxSearchPerState": 5000,
+            "plan": mbbb_plan_high_div,
+            "expectedMathHash": mbbb_snapshot.math_hash(),
+            "approvedRtp": mbbb_rtp,
+            "approvedHitRate": mbbb_hit,
+            "rtpTolerancePpm": 0,
+            "hitTolerancePpm": 0
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{blocked_div}");
+    assert_eq!(blocked_div["error"]["code"], "round_counter_export_blocked");
+
+    // 4b. Feasible plan creates a persisted approved run with distinct runId and resultDigest != mathHash.
+    let (status, run_receipt) = post_json(
+        site.router(),
+        RUNS_PATH,
         &cookie,
         json!({
             "draft": mbbb,
@@ -920,6 +948,72 @@ async fn analysis_feasibility_exact_payouts_and_v10_package_endpoints() {
         }),
     )
     .await;
+    assert_eq!(status, StatusCode::OK, "{run_receipt}");
+    let run_id = run_receipt["runId"].as_str().unwrap().to_owned();
+    let result_digest = run_receipt["resultDigest"].as_str().unwrap().to_owned();
+    let package_hash = run_receipt["packageHash"].as_str().unwrap().to_owned();
+    assert!(
+        run_id.starts_with("rcrun-"),
+        "expected real runId, got {run_id}"
+    );
+    assert_ne!(
+        result_digest,
+        mbbb_snapshot.math_hash(),
+        "resultDigest must hash generated pool evidence, not reuse mathHash"
+    );
+
+    // 4c. Download with mismatched resultDigest or unknown runId MUST be rejected!
+    let (status, bad_res_digest) = post_json(
+        site.router(),
+        PACKAGE_PATH,
+        &cookie,
+        json!({
+            "runId": run_id,
+            "expectedMathHash": mbbb_snapshot.math_hash(),
+            "expectedResultDigest": "0".repeat(64),
+            "expectedPackageHash": package_hash,
+            "cap": "2000000",
+            "minDistinctSeedsPerGroup": 2,
+            "plan": mbbb_plan
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{bad_res_digest}");
+    assert_eq!(bad_res_digest["error"]["code"], "stale_revision_state");
+
+    let (status, missing_run) = post_json(
+        site.router(),
+        PACKAGE_PATH,
+        &cookie,
+        json!({
+            "runId": "rcrun-00000000000000000000000000000000",
+            "expectedMathHash": mbbb_snapshot.math_hash(),
+            "expectedResultDigest": result_digest,
+            "expectedPackageHash": package_hash,
+            "cap": "2000000",
+            "minDistinctSeedsPerGroup": 2,
+            "plan": mbbb_plan
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{missing_run}");
+
+    // 4d. Download bound to approved runId/resultDigest/packageHash releases the exact verified bytes!
+    let (status, tar_bytes) = post_bytes(
+        site.router(),
+        PACKAGE_PATH,
+        &cookie,
+        json!({
+            "runId": run_id,
+            "expectedMathHash": mbbb_snapshot.math_hash(),
+            "expectedResultDigest": result_digest,
+            "expectedPackageHash": package_hash,
+            "cap": "2000000",
+            "minDistinctSeedsPerGroup": 2,
+            "plan": mbbb_plan
+        }),
+    )
+    .await;
     assert_eq!(
         status,
         StatusCode::OK,
@@ -927,17 +1021,20 @@ async fn analysis_feasibility_exact_payouts_and_v10_package_endpoints() {
         String::from_utf8_lossy(&tar_bytes)
     );
     let verified = read_round_counter_package(tar_bytes.as_slice(), None).unwrap();
+    assert_eq!(verified.origin.run_id, run_id);
+    assert_eq!(verified.origin.result_digest, result_digest);
+    assert_eq!(verified.package_hash, package_hash);
     assert_eq!(verified.state_table.states.len(), 7);
     assert!(verified.pool.len() >= 14);
 
-    // 5. v10 package export blocks when cap < maxCombinedAward (2x cap on 12x fixture),
+    // 5. v10 run creation blocks when cap < maxCombinedAward (2x cap on 12x fixture),
     //    unbounded/impossible settings, missing plan, or infeasible/reweighting Targets!
     let draft_snapshot = resolve_lines(&draft.to_string()).unwrap();
     let draft_rtp = analysis["stationaryRtp"].clone();
     let draft_hit = analysis["stationaryHitRate"].clone();
     let (status, blocked_cap) = post_json(
         site.router(),
-        PACKAGE_PATH,
+        RUNS_PATH,
         &cookie,
         json!({
             "draft": draft,
@@ -956,7 +1053,7 @@ async fn analysis_feasibility_exact_payouts_and_v10_package_endpoints() {
 
     let (status, blocked_missing_plan) = post_json(
         site.router(),
-        PACKAGE_PATH,
+        RUNS_PATH,
         &cookie,
         json!({
             "draft": mbbb,
@@ -977,7 +1074,7 @@ async fn analysis_feasibility_exact_payouts_and_v10_package_endpoints() {
 
     let (status, blocked_reweight_plan) = post_json(
         site.router(),
-        PACKAGE_PATH,
+        RUNS_PATH,
         &cookie,
         json!({
             "draft": mbbb,
@@ -1012,7 +1109,7 @@ async fn analysis_feasibility_exact_payouts_and_v10_package_endpoints() {
 
     let (status, blocked_huge) = post_json(
         site.router(),
-        PACKAGE_PATH,
+        RUNS_PATH,
         &cookie,
         json!({
             "draft": mbbb,
@@ -1032,10 +1129,10 @@ async fn analysis_feasibility_exact_payouts_and_v10_package_endpoints() {
         "round_counter_export_blocked"
     );
 
-    // 6. v10 package export enforces approved mathHash and RTP tolerance.
+    // 6. v10 run creation enforces approved mathHash and RTP tolerance.
     let (status, bad_hash) = post_json(
         site.router(),
-        PACKAGE_PATH,
+        RUNS_PATH,
         &cookie,
         json!({
             "draft": mbbb,
@@ -1054,7 +1151,7 @@ async fn analysis_feasibility_exact_payouts_and_v10_package_endpoints() {
 
     let (status, bad_tol) = post_json(
         site.router(),
-        PACKAGE_PATH,
+        RUNS_PATH,
         &cookie,
         json!({
             "draft": mbbb,

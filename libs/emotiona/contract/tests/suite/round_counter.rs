@@ -1274,6 +1274,7 @@ fn feasibility_support_and_exact_payouts_report_stationary_shares_and_round_vers
         emotiona_contract::feasibility::NaturalSupport::RoundCounter {
             combinations,
             stationary_shares,
+            ..
         } => {
             assert_eq!(*combinations, 16);
             assert_eq!(
@@ -1554,6 +1555,345 @@ fn round_counter_rejects_suppressed_or_multiplied_crossing_prize() {
         .is_err()
     );
     assert!(resolve_lines(&make_draft("sum", false, json!([])).to_string()).is_ok());
+
+    // Higher-priority line with overlap: false suppresses the 2x crossing scatter -> rejected!
+    let mut line_no_overlap = make_draft("sum", false, json!([]));
+    line_no_overlap["winRules"]["rules"][0]["overlap"] = json!(false);
+    assert!(
+        resolve_lines(&line_no_overlap.to_string()).is_err(),
+        "higher-priority non-overlapping line must be rejected when crossing prize is configured"
+    );
+
+    // Wild with ownPay: false prevents the 2x crossing scatter from paying -> rejected!
+    let mut wild_no_own_pay = make_draft("sum", false, json!([]));
+    wild_no_own_pay["winRules"]["wilds"][0]["ownPay"] = json!(false);
+    assert!(
+        resolve_lines(&wild_no_own_pay.to_string()).is_err(),
+        "wild ownPay: false must be rejected when crossing prize is configured"
+    );
+
+    // Second scatter targeting W would pay the crossing prize twice (14x) -> rejected!
+    let mut dup_crossing = make_draft("sum", false, json!([]));
+    dup_crossing["winRules"]["rules"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "id": "crossing-prize-2",
+            "kind": "scatter",
+            "direction": "left-to-right",
+            "minimum": 1,
+            "priority": 4,
+            "exclusive": false,
+            "overlap": true,
+            "within": "highest",
+            "symbols": ["W"],
+            "awards": [{ "count": 1, "amount": "2000000" }]
+        }));
+    assert!(
+        resolve_lines(&dup_crossing.to_string()).is_err(),
+        "second scatter targeting W must be rejected"
+    );
+}
+
+#[test]
+fn optimizer_decisions_use_exact_stationary_metrics_not_rounded_counts() {
+    use emotiona_contract::optimization::{
+        AwardBounds, Constraints, GeneticConfig, GeneticSearch, GeneticSettings, PriorityWeights,
+        Rejection, TargetStopConfig,
+    };
+    // 27-stop hand fixture (3x3x3x1x1): reel 0 = ["M","M","B"] -> always 2 M's visible ->
+    // period-4 cycle 0->2->4->6->0, exact stationary hit rate = 1/4 (250,000 ppm),
+    // exact stationary RTP = 1/2 (500,000 ppm), while rounded hits = round(27/4) = 7 (7/27 = 25.93%).
+    let draft = json!({
+        "version": 1,
+        "evaluatorVersion": 8,
+        "streamVersion": 1,
+        "id": "rc-opt-exact-27",
+        "modeId": "base",
+        "dimensions": { "reels": 5, "rows": 3 },
+        "winRules": {
+            "between": "sum",
+            "stack": "highest",
+            "wilds": [{ "symbolId": "W", "excludes": ["A", "B", "M"], "ownPay": true }],
+            "multipliers": [],
+            "rules": [
+                {
+                    "id": "lines",
+                    "kind": "line",
+                    "direction": "left-to-right",
+                    "minimum": 3,
+                    "priority": 10,
+                    "exclusive": false,
+                    "overlap": true,
+                    "within": "highest-per-path",
+                    "symbols": [],
+                    "awards": []
+                },
+                {
+                    "id": "crossing-prize",
+                    "kind": "scatter",
+                    "direction": "left-to-right",
+                    "minimum": 1,
+                    "priority": 5,
+                    "exclusive": false,
+                    "overlap": true,
+                    "within": "highest",
+                    "symbols": ["W"],
+                    "awards": [{ "count": 1, "amount": "2000000" }]
+                }
+            ]
+        },
+        "gridEffects": {
+            "repeat": "none",
+            "limit": 0,
+            "actions": [],
+            "roundCounter": {
+                "markerSymbolId": "M",
+                "wildSymbolId": "W",
+                "threshold": 7
+            }
+        },
+        "modes": [{
+            "id": "base",
+            "symbols": ["A", "B", "M", "W"],
+            "strips": [
+                ["M", "M", "B"],
+                ["B", "B", "B"],
+                ["B", "B", "B"],
+                ["B"],
+                ["B"]
+            ],
+            "lines": [{ "id": "mid", "rows": [1, 1, 1, 1, 1] }],
+            "awards": [{ "symbolId": "A", "count": 3, "amount": ["10"], "quantize": "exact" }]
+        }],
+        "features": []
+    });
+    let snap = resolve_lines(&draft.to_string()).unwrap();
+    let analysis = snap
+        .composed()
+        .unwrap()
+        .try_round_counter_analysis()
+        .unwrap()
+        .unwrap();
+    assert_eq!(analysis.total_combinations, 27);
+    assert_eq!(analysis.stationary_hit_rate, Share::new(1, 4).unwrap());
+    assert_eq!(analysis.stationary_rtp, Share::new(1, 2).unwrap());
+
+    let mut cfg = GeneticConfig::quick();
+    cfg.generations = 1;
+    cfg.population_size = 4;
+    cfg.target_stop = Some(TargetStopConfig {
+        rtp_tolerance_ppm: Some(100),
+        hit_tolerance_ppm: Some(500),
+        confirm_rounds: Some(32_000),
+    });
+    let settings = GeneticSettings {
+        config: cfg,
+        max_seconds: Some(30),
+        sample_seed: [3_u8; 32],
+        cap: Amount(20_000_000),
+        target_rtp: Some(Amount(500_000)),
+        target_hit_ppm: Some(250_000),
+        priority: PriorityWeights {
+            rtp: 50,
+            hit: 50,
+            edits: 0,
+            diversity: 0,
+        },
+        awards: vec![AwardBounds {
+            symbol_id: "A".into(),
+            count: 3,
+            min: Amount(5_000_000),
+            max: Amount(15_000_000),
+            increment: BASE_WAGER,
+        }],
+        counts: vec![],
+        ties: vec![],
+        award_order: vec![],
+        stop_locks: vec![],
+        count_locks: vec![],
+        base_weights: None,
+        feature_weights: None,
+        strip_arrangements: vec![],
+        rule_awards: vec![],
+        rule_award_ties: vec![],
+        rule_award_order: vec![],
+        grid_refill_weights: None,
+        grid_collect_weights: vec![],
+        free_spins_rules: None,
+        mirror_feature_source: None,
+        inherited_from_base: Default::default(),
+        mode_genes: Default::default(),
+        wager_cost: None,
+        constraints: Constraints {
+            min_rtp: Some(Amount(500_000)),
+            max_rtp: Some(Amount(500_000)),
+            min_hit_ppm: Some(250_000),
+            max_hit_ppm: Some(250_000),
+            required_payouts: vec![],
+        },
+    };
+    let search = GeneticSearch::new(&snap, &settings).unwrap();
+    let mut cp = search.initial_checkpoint();
+    while search.step(&mut cp) {}
+    let report = search.report(&cp, None, false);
+    let baseline = report.baseline_metrics.as_ref().expect("baseline metrics");
+    assert_eq!(baseline.rounds, 27);
+    assert_eq!(baseline.exact_hit_rate, Some(Share::new(1, 4).unwrap()));
+    assert_eq!(baseline.exact_rtp, Some(Share::new(1, 2).unwrap()));
+
+    // 1. Exact 25% hit / 50% RTP must satisfy 0-tolerance target stop!
+    assert!(
+        search.within_target(baseline),
+        "exact 25% hit / 50% RTP must satisfy 0-tolerance target stop"
+    );
+    // 2. Hard constraints max_hit_ppm=250_000 & max_rtp=500_000 MUST NOT reject the exact match!
+    assert!(
+        !report.rejections.contains_key(&Rejection::HitBounds),
+        "exact 25% hit rate must not be rejected by max_hit_ppm=250_000: {:?}",
+        report.rejections
+    );
+    assert!(
+        !report.rejections.contains_key(&Rejection::RtpBounds),
+        "exact 50% RTP must not be rejected by max_rtp=500_000: {:?}",
+        report.rejections
+    );
+    assert!(
+        !report.ranked.is_empty(),
+        "exact matching candidate must survive hard constraints"
+    );
+    // 3. Exact loss on the exact matching candidate MUST be zero (not |7/27 - 1/4|)!
+    assert_eq!(
+        report.ranked[0].training_loss.numerator, 0,
+        "exact match must have zero loss, got {:?}",
+        report.ranked[0].training_loss
+    );
+}
+
+#[test]
+fn feasibility_reports_coverage_gaps_and_impossible_diversity_for_round_counter_minima() {
+    use emotiona_contract::feasibility::{
+        Blocker, CoverageScope, DiversityMinima, ExactTarget, ExportStatus, PlanInput, RangeTarget,
+        assess, inspect_support,
+    };
+    let draft = json!({
+        "version": 1,
+        "evaluatorVersion": 8,
+        "streamVersion": 1,
+        "id": "rc-feas-diversity",
+        "modeId": "base",
+        "dimensions": { "reels": 5, "rows": 3 },
+        "winRules": {
+            "between": "sum",
+            "stack": "highest",
+            "wilds": [{ "symbolId": "W", "excludes": ["A", "B", "M"], "ownPay": true }],
+            "multipliers": [],
+            "rules": [
+                {
+                    "id": "lines",
+                    "kind": "line",
+                    "direction": "left-to-right",
+                    "minimum": 3,
+                    "priority": 10,
+                    "exclusive": false,
+                    "overlap": true,
+                    "within": "highest-per-path",
+                    "symbols": [],
+                    "awards": []
+                },
+                {
+                    "id": "crossing-prize",
+                    "kind": "scatter",
+                    "direction": "left-to-right",
+                    "minimum": 1,
+                    "priority": 5,
+                    "exclusive": false,
+                    "overlap": true,
+                    "within": "highest",
+                    "symbols": ["W"],
+                    "awards": [{ "count": 1, "amount": "2000000" }]
+                }
+            ]
+        },
+        "gridEffects": {
+            "repeat": "none",
+            "limit": 0,
+            "actions": [],
+            "roundCounter": {
+                "markerSymbolId": "M",
+                "wildSymbolId": "W",
+                "threshold": 7
+            }
+        },
+        "modes": [{
+            "id": "base",
+            "symbols": ["A", "B", "M", "W"],
+            "strips": [
+                ["M", "B", "B", "B"],
+                ["M", "B", "B", "B"],
+                ["B"],
+                ["B"],
+                ["B"]
+            ],
+            "lines": [{ "id": "mid", "rows": [1, 1, 1, 1, 1] }],
+            "awards": [{ "symbolId": "A", "count": 3, "amount": ["10"], "quantize": "exact" }]
+        }],
+        "features": []
+    });
+    let snap = resolve_lines(&draft.to_string()).unwrap();
+    let cap = Amount(2_000_000);
+    let evidence = inspect_support(&snap, cap, 100_000, &[], 0).unwrap();
+
+    let plan_gap = PlanInput {
+        cap,
+        hit_rate: Some(Share::new(234_375, 1_153_984).unwrap()),
+        rtp: Some(Share::new(234_375, 576_992).unwrap()),
+        exacts: vec![ExactTarget {
+            payout: Amount(0),
+            probability: Share::new(919_609, 1_153_984).unwrap(),
+            minima: DiversityMinima::default(),
+        }],
+        ranges: vec![RangeTarget {
+            lower: Amount(1),
+            upper: cap,
+            probability: Share::new(234_375, 1_153_984).unwrap(),
+            mean: Some(Share::new(2, 1).unwrap()),
+            minima: DiversityMinima {
+                distinct_seeds: 1000,
+                ..DiversityMinima::default()
+            },
+            range_minima: DiversityMinima::default(),
+        }],
+    };
+    let res_gap = assess(&snap, &plan_gap, &evidence);
+    assert!(res_gap.blockers.is_empty(), "{:?}", res_gap.blockers);
+    assert_eq!(res_gap.export, ExportStatus::Blocked);
+    assert!(
+        res_gap.coverage_gaps.iter().any(|g| {
+            g.scope == CoverageScope::Remainder
+                && g.lower == Amount(1)
+                && g.upper == cap
+                && g.required_seeds == 1000
+                && g.replayed_seeds == 0
+        }),
+        "expected remainder coverage gap for distinctSeeds=1000, got {:?}",
+        res_gap.coverage_gaps
+    );
+
+    let mut plan_impossible = plan_gap;
+    plan_impossible.ranges[0].minima = DiversityMinima {
+        grids: 100,
+        ..DiversityMinima::default()
+    };
+    let res_imp = assess(&snap, &plan_impossible, &evidence);
+    assert!(
+        res_imp
+            .blockers
+            .iter()
+            .any(|b| matches!(b, Blocker::ImpossibleDiversity { .. })),
+        "expected ImpossibleDiversity blocker for grids=100 > 16 stops, got {:?}",
+        res_imp.blockers
+    );
 }
 
 #[test]

@@ -437,28 +437,45 @@ pub(crate) fn validate_round_counter(
             .all(|award| award.symbol_id != rc.wild_symbol_id),
         "roundCounter excludes wild own line awards",
     )?;
-    // If an optional crossing-prize scatter rule targets the wild symbol, ensure it cannot
-    // be suppressed by exclusive/priority rules or altered by multipliers.
-    let has_crossing_scatter = base.win_rules.rules().iter().any(|rule| {
-        rule.kind == crate::win_rules::Kind::Scatter
-            && rule.symbols.iter().any(|sym| sym == &rc.wild_symbol_id)
-    });
-    if has_crossing_scatter {
+    // If an optional crossing-prize rule targets the wild symbol, enforce that it is a single
+    // non-stacking scatter rule, the wild has ownPay enabled, no rule can suppress it via
+    // between/exclusive/overlap, and no wild/grid multiplier can scale it.
+    let wild_target_rules: Vec<_> = base
+        .win_rules
+        .rules()
+        .iter()
+        .filter(|rule| {
+            rule.kind != crate::win_rules::Kind::Line
+                && rule.symbols.iter().any(|sym| sym == &rc.wild_symbol_id)
+        })
+        .collect();
+    require(
+        wild_target_rules.len() <= 1,
+        "roundCounter allows at most one optional crossing-prize scatter rule targeting wildSymbolId",
+    )?;
+    if let Some(crossing_rule) = wild_target_rules.first() {
+        require(
+            crossing_rule.kind == crate::win_rules::Kind::Scatter
+                && crossing_rule.within != crate::win_rules::Within::Sum,
+            "roundCounter crossing prize must be a single non-summing scatter rule",
+        )?;
+        require(
+            base.win_rules
+                .wilds()
+                .iter()
+                .any(|w| w.symbol_id == rc.wild_symbol_id && w.own_pay),
+            "roundCounter crossing prize requires wild ownPay = true",
+        )?;
         require(
             base.win_rules.between() == crate::win_rules::Between::Sum,
             "roundCounter crossing prize requires Win Rules between = sum",
         )?;
         require(
-            base.win_rules.rules().iter().all(|rule| !rule.exclusive),
-            "roundCounter crossing prize cannot be paired with exclusive rules",
-        )?;
-        require(
-            base.win_rules.rules().iter().all(|rule| {
-                rule.kind != crate::win_rules::Kind::Scatter
-                    || !rule.symbols.iter().any(|sym| sym == &rc.wild_symbol_id)
-                    || rule.overlap
-            }),
-            "roundCounter crossing prize scatter rule must allow overlap",
+            base.win_rules
+                .rules()
+                .iter()
+                .all(|rule| !rule.exclusive && rule.overlap),
+            "roundCounter crossing prize requires all rules to allow overlap and not be exclusive",
         )?;
         require(
             base.win_rules.multipliers().iter().all(|m| {

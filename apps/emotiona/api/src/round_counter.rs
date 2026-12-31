@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     sync::{Arc, Mutex, OnceLock},
 };
 
@@ -17,15 +17,15 @@ use axum::{
 use emotiona_contract::{
     Amount, Share,
     composed::BASE_WAGER,
-    feasibility::{PlanInput, assess, inspect_support},
+    feasibility::{DiversityMinima, PlanInput, assess, inspect_support},
     maximum_return::MaximumReturnPolicy,
     resolution::resolve_lines,
     round::{GeneratedRound, RoundError, Rules, play_resolved_round_with_counter_bounded},
     round_counter::{ROUND_COUNTER_THRESHOLD, RoundCounterAnalysis, enumerate_round_counter},
-    stream::Seed,
+    stream::{DrawStream, Seed},
 };
 use emotiona_export::{
-    Kind, Origin, RoundCounterPackageSettings, encode_round_counter_package,
+    Kind, RoundCounterPackage, RoundCounterPackageSettings, encode_round_counter_run,
     read_round_counter_package,
 };
 use rusqlite::{Connection, OptionalExtension as _, Transaction, TransactionBehavior, params};
@@ -109,6 +109,21 @@ CREATE TABLE IF NOT EXISTS playtest_round_counter_settlements (
 );
 CREATE INDEX IF NOT EXISTS playtest_rc_settlements_rev
     ON playtest_round_counter_settlements(account_id, revision_key, stake_micros);
+CREATE TABLE IF NOT EXISTS round_counter_runs (
+    account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    run_id TEXT NOT NULL,
+    math_hash TEXT NOT NULL,
+    plan_hash TEXT NOT NULL,
+    input_digest TEXT NOT NULL,
+    result_digest TEXT NOT NULL,
+    package_hash TEXT NOT NULL,
+    cap_micros INTEGER NOT NULL CHECK (cap_micros > 0),
+    min_distinct_seeds_per_group INTEGER NOT NULL CHECK (min_distinct_seeds_per_group >= 1),
+    pool_count INTEGER NOT NULL CHECK (pool_count >= 1),
+    package_bytes BLOB NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (account_id, run_id)
+);
 ";
 
 pub(crate) fn migrate(connection: &mut Connection) -> Result<(), AuthError> {
@@ -121,6 +136,7 @@ pub(crate) fn migrate(connection: &mut Connection) -> Result<(), AuthError> {
 pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/studio/round-counter/analysis", post(analysis))
+        .route("/api/studio/round-counter/runs", post(create_run))
         .route("/api/studio/round-counter/package", post(package))
         .route("/api/studio/playtest/counter-state", post(counter_state))
         .route("/api/studio/playtest/counter-spin", post(counter_spin))
@@ -173,9 +189,141 @@ async fn analysis(State(state): State<AppState>, request: Request) -> Result<Res
     .await
 }
 
+fn plan_digest(plan: &PlanInput) -> Result<String, ApiError> {
+    let mut val = serde_json::to_value(plan).map_err(|_| ApiError::internal())?;
+    val.sort_all_objects();
+    let encoded = serde_json::to_vec(&val).map_err(|_| ApiError::internal())?;
+    let mut hasher = Sha256::new();
+    hasher.update(b"emotiona-round-counter-plan-v1\0");
+    hasher.update(&encoded);
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+fn fresh_run_id() -> Result<String, ApiError> {
+    let mut raw = [0_u8; 16];
+    getrandom::fill(&mut raw).map_err(|_| ApiError::internal())?;
+    let mut hex = String::with_capacity(38);
+    hex.push_str("rcrun-");
+    for byte in raw {
+        use std::fmt::Write as _;
+        let _ = write!(hex, "{byte:02x}");
+    }
+    Ok(hex)
+}
+
+fn check_bucket_diversity(
+    verified: &RoundCounterPackage,
+    predicate: impl Fn(Amount) -> bool,
+    minima: DiversityMinima,
+    require_positive: bool,
+    scope_label: &str,
+) -> Result<(), ApiError> {
+    let required_seeds = minima
+        .distinct_seeds
+        .max(minima.grids)
+        .max(minima.patterns)
+        .max(minima.experiences)
+        .max(u64::from(require_positive));
+    if required_seeds == 0 {
+        return Ok(());
+    }
+    let mut distinct_seeds: BTreeSet<Seed> = BTreeSet::new();
+    let need_grids = minima.grids > 0 || minima.patterns > 0 || minima.experiences > 0;
+    let mut distinct_grids: BTreeSet<(Vec<u32>, bool)> = BTreeSet::new();
+    let strip_lens: Vec<usize> = if need_grids {
+        verified
+            .snapshot
+            .composed()
+            .and_then(|c| match &c.base.source {
+                emotiona_contract::composed::ModeSource::Cyclic(strips) => {
+                    Some(strips.iter().map(Vec::len).collect())
+                }
+                _ => None,
+            })
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    for row in &verified.pool {
+        if !predicate(row.payout) {
+            continue;
+        }
+        distinct_seeds.insert(row.seed);
+        if need_grids && !strip_lens.is_empty() {
+            let mut stream = DrawStream::new(1, row.seed).map_err(|_| ApiError::internal())?;
+            let mut stops = Vec::with_capacity(strip_lens.len());
+            for &len in &strip_lens {
+                let bound = std::num::NonZeroU32::new(len as u32).ok_or_else(ApiError::internal)?;
+                let stop = stream.draw(bound).map_err(|_| ApiError::internal())?.value;
+                stops.push(stop);
+            }
+            let converted = row.exit == 0 && row.entry > 0;
+            distinct_grids.insert((stops, converted));
+        }
+    }
+    if (distinct_seeds.len() as u64) < required_seeds {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "round_counter_export_blocked",
+            format!(
+                "Targets diversity minimum not met for {scope_label}: retained {} distinct seeds, required {required_seeds}.",
+                distinct_seeds.len()
+            ),
+            Some("plan"),
+        ));
+    }
+    let required_grids = minima.grids.max(minima.patterns).max(minima.experiences);
+    if need_grids && (distinct_grids.len() as u64) < required_grids {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "round_counter_export_blocked",
+            format!(
+                "Targets grid diversity minimum not met for {scope_label}: retained {} distinct grids, required {required_grids}.",
+                distinct_grids.len()
+            ),
+            Some("plan"),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_pool_against_plan_minima(
+    plan: &PlanInput,
+    verified: &RoundCounterPackage,
+) -> Result<(), ApiError> {
+    let excluded: BTreeSet<Amount> = plan.exacts.iter().map(|e| e.payout).collect();
+    for exact in &plan.exacts {
+        let positive = !exact.probability.is_zero();
+        check_bucket_diversity(
+            verified,
+            |p| p == exact.payout,
+            exact.minima,
+            positive,
+            &format!("exact payout {}", exact.payout.0),
+        )?;
+    }
+    for range in &plan.ranges {
+        check_bucket_diversity(
+            verified,
+            |p| !excluded.contains(&p) && p >= range.lower && p <= range.upper,
+            range.minima,
+            false,
+            &format!("range {}..={} remainder", range.lower.0, range.upper.0),
+        )?;
+        check_bucket_diversity(
+            verified,
+            |p| p >= range.lower && p <= range.upper,
+            range.range_minima,
+            false,
+            &format!("range {}..={}", range.lower.0, range.upper.0),
+        )?;
+    }
+    Ok(())
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct PackageInput<'a> {
+struct CreateRunInput<'a> {
     #[serde(borrow)]
     draft: &'a RawValue,
     cap: Amount,
@@ -184,8 +332,6 @@ struct PackageInput<'a> {
     seed_prefix: Option<[u8; 24]>,
     #[serde(default)]
     max_search_per_state: Option<u32>,
-    #[serde(default)]
-    run_id: Option<String>,
     #[serde(default)]
     revision_id: Option<String>,
     plan: PlanInput,
@@ -198,15 +344,37 @@ struct PackageInput<'a> {
     hit_tolerance_ppm: Option<u32>,
 }
 
-async fn package(State(state): State<AppState>, request: Request) -> Result<Response, ApiError> {
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CreateRunResponse {
+    run_id: String,
+    math_hash: String,
+    plan_hash: String,
+    input_digest: String,
+    result_digest: String,
+    package_hash: String,
+    cap: Amount,
+    min_distinct_seeds_per_group: u32,
+    pool_count: usize,
+    stationary_rtp: Share,
+    stationary_hit_rate: Share,
+}
+
+async fn create_run(
+    State(state): State<AppState>,
+    Extension(account): Extension<CurrentAccount>,
+    request: Request,
+) -> Result<Response, ApiError> {
+    let auth = state.auth.clone();
+    let account_id = account.account_id;
     crate::handle_with_limit(
         request,
         Some(state.run_limit),
         state.run_gate,
         MAX_V8_REQUEST_BYTES,
-        |body| {
-            let input: PackageInput<'_> = serde_json::from_str(json_body(body)?.get())
-                .map_err(|_| ApiError::invalid_spec("package"))?;
+        move |body| {
+            let input: CreateRunInput<'_> = serde_json::from_str(json_body(body)?.get())
+                .map_err(|_| ApiError::invalid_spec("roundCounterRun"))?;
             let snapshot =
                 resolve_lines(input.draft.get()).map_err(|_| ApiError::invalid_spec("draft"))?;
             if !snapshot.has_round_counter() {
@@ -244,7 +412,6 @@ async fn package(State(state): State<AppState>, request: Request) -> Result<Resp
                     Some("cap"),
                 ));
             }
-            // Enforce mandatory Targets feasibility & tolerance checks before serialization.
             if input.plan.cap != input.cap {
                 return Err(ApiError::new(
                     StatusCode::UNPROCESSABLE_ENTITY,
@@ -303,26 +470,28 @@ async fn package(State(state): State<AppState>, request: Request) -> Result<Resp
                     Some("approvedHitRate"),
                 ));
             }
+
+            let run_id = fresh_run_id()?;
+            let plan_hash = plan_digest(&input.plan)?;
+            let seed_prefix = input.seed_prefix.unwrap_or_else(|| {
+                let d = Sha256::digest(run_id.as_bytes());
+                let mut prefix = [0_u8; 24];
+                prefix.copy_from_slice(&d[..24]);
+                prefix
+            });
             let max_search = input.max_search_per_state.unwrap_or(50_000);
             let settings = RoundCounterPackageSettings {
                 cap: input.cap,
                 min_distinct_seeds_per_group: input.min_distinct_seeds_per_group,
-                seed_prefix: input.seed_prefix.unwrap_or([0_u8; 24]),
+                seed_prefix,
                 max_search_per_state: max_search,
             };
-            let run_id = input
-                .run_id
-                .unwrap_or_else(|| "round-counter-export".into());
             let input_digest = format!("{:x}", Sha256::digest(input.draft.get().as_bytes()));
-            let origin = Origin {
-                run_id,
-                revision_id: input.revision_id,
-                input_digest: input_digest.clone(),
-                result_digest: snapshot.math_hash().to_owned(),
-            };
-            let bytes = encode_round_counter_package(
+            let bytes = encode_round_counter_run(
                 Kind::Verified,
-                origin,
+                run_id.clone(),
+                input.revision_id.clone(),
+                input_digest.clone(),
                 &snapshot,
                 settings,
                 MAX_PACKAGE_BYTES,
@@ -335,8 +504,6 @@ async fn package(State(state): State<AppState>, request: Request) -> Result<Resp
                     Some("package"),
                 )
             })?;
-            // Required download check: reopen serialized bytes via consumer reader, replay every
-            // retained seed, and compare against the approved analysis/run before release.
             let verified = read_round_counter_package(bytes.as_slice(), None).map_err(|err| {
                 ApiError::new(
                     StatusCode::UNPROCESSABLE_ENTITY,
@@ -346,6 +513,8 @@ async fn package(State(state): State<AppState>, request: Request) -> Result<Resp
                 )
             })?;
             if verified.math_hash != snapshot.math_hash()
+                || verified.origin.run_id != run_id
+                || verified.origin.result_digest == verified.math_hash
                 || verified.state_table.stationary_rtp != analysis.stationary_rtp
                 || verified.state_table.stationary_hit_rate != analysis.stationary_hit_rate
                 || verified.state_table.cap != input.cap
@@ -355,10 +524,183 @@ async fn package(State(state): State<AppState>, request: Request) -> Result<Resp
                 return Err(ApiError::new(
                     StatusCode::UNPROCESSABLE_ENTITY,
                     "round_counter_export_blocked",
-                    "Reopened package disagrees with the approved run analysis.",
+                    "Verified round-counter pool disagrees with the approved run analysis.",
                     Some("package"),
                 ));
             }
+            // Enforce ALL mandatory Targets diversity minima against the actual retained pool!
+            validate_pool_against_plan_minima(&input.plan, &verified)?;
+
+            let now = auth.now_secs();
+            let result_digest = verified.origin.result_digest.clone();
+            let package_hash = verified.package_hash.clone();
+            let pool_count = verified.pool.len();
+            {
+                let db = auth.db();
+                db.execute(
+                    "INSERT INTO round_counter_runs
+                     (account_id, run_id, math_hash, plan_hash, input_digest, result_digest, package_hash, cap_micros, min_distinct_seeds_per_group, pool_count, package_bytes, created_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                    params![
+                        account_id,
+                        &run_id,
+                        snapshot.math_hash(),
+                        &plan_hash,
+                        &input_digest,
+                        &result_digest,
+                        &package_hash,
+                        input.cap.0 as i64,
+                        input.min_distinct_seeds_per_group,
+                        pool_count as i64,
+                        &bytes,
+                        now
+                    ],
+                )
+                .map_err(|_| ApiError::internal())?;
+            }
+            let out = CreateRunResponse {
+                run_id,
+                math_hash: snapshot.math_hash().to_owned(),
+                plan_hash,
+                input_digest,
+                result_digest,
+                package_hash,
+                cap: input.cap,
+                min_distinct_seeds_per_group: input.min_distinct_seeds_per_group,
+                pool_count,
+                stationary_rtp: analysis.stationary_rtp.clone(),
+                stationary_hit_rate: analysis.stationary_hit_rate.clone(),
+            };
+            let mut response = encode(&out)?;
+            response
+                .headers_mut()
+                .insert(CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
+            Ok(response)
+        },
+    )
+    .await
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct PackageInput {
+    run_id: String,
+    expected_math_hash: String,
+    expected_result_digest: String,
+    expected_package_hash: String,
+    cap: Amount,
+    min_distinct_seeds_per_group: u32,
+    plan: PlanInput,
+}
+
+async fn package(
+    State(state): State<AppState>,
+    Extension(account): Extension<CurrentAccount>,
+    request: Request,
+) -> Result<Response, ApiError> {
+    let auth = state.auth.clone();
+    let account_id = account.account_id;
+    crate::handle_with_limit(
+        request,
+        Some(state.run_limit),
+        state.run_gate,
+        MAX_V8_REQUEST_BYTES,
+        move |body| {
+            let input: PackageInput = serde_json::from_str(json_body(body)?.get())
+                .map_err(|_| ApiError::invalid_spec("package"))?;
+            if !valid_token(&input.run_id, 80) {
+                return Err(ApiError::invalid_spec("runId"));
+            }
+            let expected_plan_hash = plan_digest(&input.plan)?;
+            struct StoredRoundCounterRun {
+                math_hash: String,
+                plan_hash: String,
+                result_digest: String,
+                package_hash: String,
+                cap_micros: i64,
+                min_seeds: u32,
+                bytes: Vec<u8>,
+            }
+            let stored: Option<StoredRoundCounterRun> = {
+                let db = auth.db();
+                db.query_row(
+                    "SELECT math_hash, plan_hash, result_digest, package_hash, cap_micros, min_distinct_seeds_per_group, package_bytes
+                     FROM round_counter_runs
+                     WHERE account_id = ?1 AND run_id = ?2",
+                    params![account_id, &input.run_id],
+                    |row| {
+                        Ok(StoredRoundCounterRun {
+                            math_hash: row.get(0)?,
+                            plan_hash: row.get(1)?,
+                            result_digest: row.get(2)?,
+                            package_hash: row.get(3)?,
+                            cap_micros: row.get(4)?,
+                            min_seeds: row.get(5)?,
+                            bytes: row.get(6)?,
+                        })
+                    },
+                )
+                .optional()
+                .map_err(|_| ApiError::internal())?
+            };
+            let Some(StoredRoundCounterRun {
+                math_hash: saved_math_hash,
+                plan_hash: saved_plan_hash,
+                result_digest: saved_result_digest,
+                package_hash: saved_package_hash,
+                cap_micros: saved_cap,
+                min_seeds: saved_min_seeds,
+                bytes,
+            }) = stored
+            else {
+                return Err(ApiError::new(
+                    StatusCode::NOT_FOUND,
+                    "round_counter_run_not_found",
+                    "Generate and verify a v10 pool run before downloading.",
+                    Some("runId"),
+                ));
+            };
+            if saved_math_hash != input.expected_math_hash
+                || saved_plan_hash != expected_plan_hash
+                || saved_result_digest != input.expected_result_digest
+                || saved_package_hash != input.expected_package_hash
+                || saved_cap != input.cap.0 as i64
+                || saved_min_seeds != input.min_distinct_seeds_per_group
+            {
+                return Err(ApiError::new(
+                    StatusCode::CONFLICT,
+                    "stale_revision_state",
+                    "The approved round-counter run disagrees with the current draft, Targets plan, or pool digest.",
+                    Some("runId"),
+                ));
+            }
+            // Re-open the exact stored bytes with full deterministic replay before release.
+            let verified = read_round_counter_package(bytes.as_slice(), None).map_err(|err| {
+                ApiError::new(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "round_counter_export_blocked",
+                    format!("Package verification failed: {err}"),
+                    Some("package"),
+                )
+            })?;
+            if verified.math_hash != input.expected_math_hash
+                || verified.origin.run_id != input.run_id
+                || verified.origin.result_digest != input.expected_result_digest
+                || verified.origin.result_digest == verified.math_hash
+                || verified.package_hash != input.expected_package_hash
+                || verified.state_table.cap != input.cap
+                || verified.state_table.min_distinct_seeds_per_group
+                    != input.min_distinct_seeds_per_group
+            {
+                return Err(ApiError::new(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "round_counter_export_blocked",
+                    "Reopened approved package disagrees with the bound run identity or digests.",
+                    Some("package"),
+                ));
+            }
+            validate_pool_against_plan_minima(&input.plan, &verified)?;
+
             let mut response = Response::new(Body::from(bytes));
             response
                 .headers_mut()
@@ -370,6 +712,14 @@ async fn package(State(state): State<AppState>, request: Request) -> Result<Resp
                 CONTENT_DISPOSITION,
                 HeaderValue::from_static("attachment; filename=\"emotiona-round-counter-v10.tar\""),
             );
+            if let Ok(val) = HeaderValue::from_str(&verified.origin.run_id) {
+                response.headers_mut().insert("x-emotiona-run-id", val);
+            }
+            if let Ok(val) = HeaderValue::from_str(&verified.origin.result_digest) {
+                response
+                    .headers_mut()
+                    .insert("x-emotiona-result-digest", val);
+            }
             if let Ok(val) = HeaderValue::from_str(&verified.package_hash) {
                 response
                     .headers_mut()

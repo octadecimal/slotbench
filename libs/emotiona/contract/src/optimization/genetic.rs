@@ -324,24 +324,52 @@ impl ExactLoss {
         if let Some(target) = target_rtp
             && weights.rtp > 0
         {
-            let total_scaled = BigUint::from(metrics.total_units) * BigUint::from(PPM);
-            let target_scaled =
-                BigUint::from(target.0) * BigUint::from(rounds) * BigUint::from(wager);
-            let gap = if total_scaled >= target_scaled {
-                total_scaled - target_scaled
+            let term = if let Some(exact) = &metrics.exact_rtp {
+                let actual_scaled = exact.numerator() * BigUint::from(PPM);
+                let target_scaled = BigUint::from(target.0) * exact.denominator();
+                let gap = if actual_scaled >= target_scaled {
+                    actual_scaled - target_scaled
+                } else {
+                    target_scaled - actual_scaled
+                };
+                Ratio::new(
+                    gap * BigUint::from(weights.rtp),
+                    exact.denominator() * BigUint::from(ODDS_GAP_DENOM),
+                )
             } else {
-                target_scaled - total_scaled
+                let total_scaled = BigUint::from(metrics.total_units) * BigUint::from(PPM);
+                let target_scaled =
+                    BigUint::from(target.0) * BigUint::from(rounds) * BigUint::from(wager);
+                let gap = if total_scaled >= target_scaled {
+                    total_scaled - target_scaled
+                } else {
+                    target_scaled - total_scaled
+                };
+                Ratio::new(gap * BigUint::from(weights.rtp), rtp_den)
             };
-            let term = Ratio::new(gap * BigUint::from(weights.rtp), rtp_den);
             acc += term;
         }
 
         if let Some(target_hit) = target_hit_ppm
             && weights.hit > 0
         {
-            let gap = (u128::from(metrics.hits) * u128::from(PPM))
-                .abs_diff(u128::from(target_hit) * rounds);
-            let term = Ratio::new(BigUint::from(gap) * BigUint::from(weights.hit), hit_den);
+            let term = if let Some(exact) = &metrics.exact_hit_rate {
+                let actual_scaled = exact.numerator() * BigUint::from(PPM);
+                let target_scaled = BigUint::from(target_hit) * exact.denominator();
+                let gap = if actual_scaled >= target_scaled {
+                    actual_scaled - target_scaled
+                } else {
+                    target_scaled - actual_scaled
+                };
+                Ratio::new(
+                    gap * BigUint::from(weights.hit),
+                    exact.denominator() * BigUint::from(ODDS_GAP_DENOM),
+                )
+            } else {
+                let gap = (u128::from(metrics.hits) * u128::from(PPM))
+                    .abs_diff(u128::from(target_hit) * rounds);
+                Ratio::new(BigUint::from(gap) * BigUint::from(weights.hit), hit_den)
+            };
             acc += term;
         }
 
@@ -1981,23 +2009,49 @@ impl<'a> GeneticSearch<'a> {
         }
         let rounds = u128::from(scored);
         if let (Some(tol), Some(target)) = (rtp_tol, self.settings.target_rtp) {
-            let total_scaled = BigUint::from(metrics.total_units) * BigUint::from(PPM);
-            let rw = BigUint::from(rounds) * BigUint::from(wager);
-            let target_scaled = BigUint::from(target.0) * &rw;
-            let gap = if total_scaled >= target_scaled {
-                total_scaled - target_scaled
+            if let Some(exact) = &metrics.exact_rtp {
+                let actual_scaled = exact.numerator() * BigUint::from(PPM);
+                let target_scaled = BigUint::from(target.0) * exact.denominator();
+                let gap = if actual_scaled >= target_scaled {
+                    actual_scaled - target_scaled
+                } else {
+                    target_scaled - actual_scaled
+                };
+                if gap > BigUint::from(tol) * exact.denominator() {
+                    return false;
+                }
             } else {
-                target_scaled - total_scaled
-            };
-            if gap > BigUint::from(tol) * rw {
-                return false;
+                let total_scaled = BigUint::from(metrics.total_units) * BigUint::from(PPM);
+                let rw = BigUint::from(rounds) * BigUint::from(wager);
+                let target_scaled = BigUint::from(target.0) * &rw;
+                let gap = if total_scaled >= target_scaled {
+                    total_scaled - target_scaled
+                } else {
+                    target_scaled - total_scaled
+                };
+                if gap > BigUint::from(tol) * rw {
+                    return false;
+                }
             }
         }
         if let (Some(tol), Some(target_hit)) = (hit_tol, self.settings.target_hit_ppm) {
-            let gap = (u128::from(metrics.hits) * u128::from(PPM))
-                .abs_diff(u128::from(target_hit) * rounds);
-            if gap > u128::from(tol) * rounds {
-                return false;
+            if let Some(exact) = &metrics.exact_hit_rate {
+                let actual_scaled = exact.numerator() * BigUint::from(PPM);
+                let target_scaled = BigUint::from(target_hit) * exact.denominator();
+                let gap = if actual_scaled >= target_scaled {
+                    actual_scaled - target_scaled
+                } else {
+                    target_scaled - actual_scaled
+                };
+                if gap > BigUint::from(tol) * exact.denominator() {
+                    return false;
+                }
+            } else {
+                let gap = (u128::from(metrics.hits) * u128::from(PPM))
+                    .abs_diff(u128::from(target_hit) * rounds);
+                if gap > u128::from(tol) * rounds {
+                    return false;
+                }
             }
         }
         true
@@ -2550,22 +2604,44 @@ impl<'a> GeneticSearch<'a> {
         if wager == 0 {
             return Some(Rejection::IncompleteNaturalEvidence);
         }
-        let total_scaled = BigUint::from(metrics.total_units) * BigUint::from(PPM);
-        let rw = BigUint::from(rounds) * BigUint::from(wager);
-        if c.min_rtp
-            .is_some_and(|min| total_scaled < BigUint::from(min.0) * &rw)
-            || c.max_rtp
-                .is_some_and(|max| total_scaled > BigUint::from(max.0) * &rw)
-        {
-            return Some(Rejection::RtpBounds);
+        if let Some(exact) = &metrics.exact_rtp {
+            let actual_scaled = exact.numerator() * BigUint::from(PPM);
+            if c.min_rtp
+                .is_some_and(|min| actual_scaled < BigUint::from(min.0) * exact.denominator())
+                || c.max_rtp
+                    .is_some_and(|max| actual_scaled > BigUint::from(max.0) * exact.denominator())
+            {
+                return Some(Rejection::RtpBounds);
+            }
+        } else {
+            let total_scaled = BigUint::from(metrics.total_units) * BigUint::from(PPM);
+            let rw = BigUint::from(rounds) * BigUint::from(wager);
+            if c.min_rtp
+                .is_some_and(|min| total_scaled < BigUint::from(min.0) * &rw)
+                || c.max_rtp
+                    .is_some_and(|max| total_scaled > BigUint::from(max.0) * &rw)
+            {
+                return Some(Rejection::RtpBounds);
+            }
         }
-        let hits = u128::from(metrics.hits) * u128::from(PPM);
-        if c.min_hit_ppm
-            .is_some_and(|min| hits < u128::from(min) * rounds)
-            || c.max_hit_ppm
-                .is_some_and(|max| hits > u128::from(max) * rounds)
-        {
-            return Some(Rejection::HitBounds);
+        if let Some(exact) = &metrics.exact_hit_rate {
+            let actual_scaled = exact.numerator() * BigUint::from(PPM);
+            if c.min_hit_ppm
+                .is_some_and(|min| actual_scaled < BigUint::from(min) * exact.denominator())
+                || c.max_hit_ppm
+                    .is_some_and(|max| actual_scaled > BigUint::from(max) * exact.denominator())
+            {
+                return Some(Rejection::HitBounds);
+            }
+        } else {
+            let hits = u128::from(metrics.hits) * u128::from(PPM);
+            if c.min_hit_ppm
+                .is_some_and(|min| hits < u128::from(min) * rounds)
+                || c.max_hit_ppm
+                    .is_some_and(|max| hits > u128::from(max) * rounds)
+            {
+                return Some(Rejection::HitBounds);
+            }
         }
         if c.required_payouts
             .iter()

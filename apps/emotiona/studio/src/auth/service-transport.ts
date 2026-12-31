@@ -10,6 +10,7 @@ export async function sendStudioRequest(
     | "/api/studio/playtest/counter-state"
     | "/api/studio/playtest/counter-spin"
     | "/api/studio/round-counter/analysis"
+    | "/api/studio/round-counter/runs"
     | "/api/studio/round-counter/package",
   body: string,
   signal: AbortSignal,

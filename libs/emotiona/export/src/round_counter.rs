@@ -244,6 +244,27 @@ fn compute_package_hash(math_hash: &str, state_table_bytes: &[u8], pool_bytes: &
     format!("{:x}", hasher.finalize())
 }
 
+/// Encode a `v10` state-conditioned round-counter run package, deriving a real cryptographic
+/// `origin.result_digest` from the generated `state-table.json`, `pool.ndjson`, and `events.ndjson`
+/// evidence bytes instead of reusing `math_hash`.
+pub fn encode_round_counter_run(
+    kind: Kind,
+    run_id: String,
+    revision_id: Option<String>,
+    input_digest: String,
+    snapshot: &ResolvedSnapshot,
+    settings: RoundCounterPackageSettings,
+    max_bytes: usize,
+) -> io::Result<Vec<u8>> {
+    let origin = Origin {
+        run_id,
+        revision_id,
+        input_digest,
+        result_digest: String::new(),
+    };
+    encode_round_counter_inner(kind, origin, true, snapshot, settings, max_bytes)
+}
+
 /// Encode a `v10` state-conditioned round-counter package.
 /// Blocks export unless every positive `(entry, exit, payout)` group across all entry states
 /// meets `min_distinct_seeds_per_group` with reproducible deterministic seed evidence.
@@ -254,11 +275,22 @@ pub fn encode_round_counter_package(
     settings: RoundCounterPackageSettings,
     max_bytes: usize,
 ) -> io::Result<Vec<u8>> {
+    encode_round_counter_inner(kind, origin, false, snapshot, settings, max_bytes)
+}
+
+fn encode_round_counter_inner(
+    kind: Kind,
+    mut origin: Origin,
+    derive_result_digest: bool,
+    snapshot: &ResolvedSnapshot,
+    settings: RoundCounterPackageSettings,
+    max_bytes: usize,
+) -> io::Result<Vec<u8>> {
     require(
         valid_id(&origin.run_id)
             && origin.revision_id.as_deref().is_none_or(valid_id)
             && valid_digest(&origin.input_digest)
-            && valid_digest(&origin.result_digest),
+            && (derive_result_digest || valid_digest(&origin.result_digest)),
         "invalid run provenance",
     )?;
     require(
@@ -452,6 +484,16 @@ pub fn encode_round_counter_package(
     }
 
     let package_hash = compute_package_hash(snapshot.math_hash(), &state_table_bytes, &pool_bytes);
+    if derive_result_digest {
+        let mut res_hasher = Sha256::new();
+        res_hasher.update(b"emotiona-round-counter-result-v1\0");
+        res_hasher.update(&state_table_bytes);
+        res_hasher.update(b"\0");
+        res_hasher.update(&pool_bytes);
+        res_hasher.update(b"\0");
+        res_hasher.update(&events_bytes);
+        origin.result_digest = format!("{:x}", res_hasher.finalize());
+    }
     let bodies: [(&str, u64, &[u8]); 4] = [
         (DEFINITION_V8.path, DEFINITION_V8.limit, &definition_bytes),
         (

@@ -118,6 +118,8 @@ pub enum NaturalSupport {
     RoundCounter {
         combinations: u64,
         stationary_shares: BTreeMap<Amount, Share>,
+        #[serde(skip)]
+        stop_upper_bounds: BTreeMap<Amount, u64>,
     },
     Bounded {
         combinations: u64,
@@ -178,6 +180,7 @@ fn natural_support(
             return Err(SupportError::Enumeration(EnumerationError::InvalidCap));
         }
         let mut stationary_shares: BTreeMap<Amount, Share> = BTreeMap::new();
+        let mut stop_upper_bounds: BTreeMap<Amount, u64> = BTreeMap::new();
         for &state in &analysis.reachable_states {
             let pi_s = &analysis.stationary_weights[state as usize];
             if pi_s.is_zero() {
@@ -193,12 +196,15 @@ fn natural_support(
                 if !contribution.is_zero() {
                     let entry = stationary_shares.entry(payout).or_insert_with(Share::zero);
                     *entry = &*entry + &contribution;
+                    let bound = stop_upper_bounds.entry(payout).or_insert(0);
+                    *bound = bound.saturating_add(count).min(analysis.total_combinations);
                 }
             }
         }
         return Ok(NaturalSupport::RoundCounter {
             combinations: analysis.total_combinations,
             stationary_shares,
+            stop_upper_bounds,
         });
     }
     let policy = snapshot.maximum_return_policy().map(|policy| policy.kind);
@@ -591,11 +597,25 @@ impl SupportEvidence {
         if keys.is_empty() {
             return Some(0);
         }
-        let NaturalSupport::Enumerated { counts, .. } = &self.natural else {
-            return None;
-        };
-        let count = keys.iter().filter_map(|key| counts.get(key)).sum::<u64>();
-        Some(count.saturating_mul(self.unused_completions))
+        match &self.natural {
+            NaturalSupport::Enumerated { counts, .. } => {
+                let count = keys.iter().filter_map(|key| counts.get(key)).sum::<u64>();
+                Some(count.saturating_mul(self.unused_completions))
+            }
+            NaturalSupport::RoundCounter {
+                combinations,
+                stop_upper_bounds,
+                ..
+            } => {
+                let count = keys
+                    .iter()
+                    .filter_map(|key| stop_upper_bounds.get(key))
+                    .fold(0_u64, |acc, &c| acc.saturating_add(c))
+                    .min(*combinations);
+                Some(count)
+            }
+            _ => None,
+        }
     }
 }
 

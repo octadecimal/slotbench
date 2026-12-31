@@ -94,9 +94,14 @@ interface PendingRoundCounterSpin {
 }
 
 const NON_COMMITTED_SPIN_ERROR_CODES = new Set([
+  "invalid_run_spec",
   "invalid_spec",
   "invalid_round_counter",
+  "invalid_round_rules",
   "invalid_rules",
+  "invalid_round_state",
+  "round_ledger_limit",
+  "round_evaluation_failed",
   "stale_revision_state",
   "stale_counter_state",
   "round_id_conflict",
@@ -556,7 +561,9 @@ export function PlaytestView({
               replayed: replayed.replayed,
               stakeMicros: replayed.stakeMicros,
             });
-            setCounterHydrationError(null);
+            // Always reconcile live counter & shared wallet balance from server state after
+            // replaying an older settlement, since another stake may have moved the shared wallet.
+            await reconcileFromState();
             return;
           } catch (err: unknown) {
             if (

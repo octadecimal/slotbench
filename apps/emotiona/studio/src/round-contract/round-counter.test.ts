@@ -429,18 +429,70 @@ describe("Studio round-contract paid-round counter parity", () => {
       resolveLinesMath(linesAuthoringJson(changedMarker)),
     ).not.toThrow();
 
-    // Safe disable removes both roundCounter and optional crossing-prize rule without altering strips!
+    // Safe disable removes roundCounter, added wild, optional crossing-prize rule, and empty gridEffects!
     const disabled = disableRoundCounter(enabled);
-    expect(disabled.gridEffects?.roundCounter).toBeUndefined();
-    expect(
-      disabled.winRules?.rules.some((r) => r.id === "crossing-prize"),
-    ).toBe(false);
+    expect(disabled.gridEffects).toBeUndefined();
+    expect(disabled.winRules).toBeUndefined();
     expect(disabled.strips).toEqual(compatibleBase.strips);
 
-    // Preserves legacy canonical math when roundCounter is absent!
+    // Preserves EXACT legacy canonical math after enable -> disable round-trip!
+    expect(resolveLinesMath(linesAuthoringJson(disabled)).canonicalMath).toBe(
+      originalBaseCanonical,
+    );
+
+    // Enable -> disable on a compatible draft with an existing non-overlapping rule
+    // AND a pre-existing rule named "crossing-prize" MUST NOT mutate overlap, replace/delete
+    // the pre-existing rule, leave the added wild, or leave gridEffects behind!
+    const customNonOverlapping: LinesDraft = {
+      ...compatibleBase,
+      winRules: {
+        between: "sum",
+        stack: "highest",
+        wilds: [],
+        multipliers: [],
+        rules: [
+          {
+            id: "lines",
+            kind: "line",
+            direction: "left-to-right",
+            minimum: 3,
+            priority: 10,
+            exclusive: false,
+            overlap: false,
+            within: "highest-per-path",
+            symbols: [],
+            awards: [],
+          },
+          {
+            id: "crossing-prize",
+            kind: "scatter",
+            direction: "left-to-right",
+            minimum: 2,
+            priority: 5,
+            exclusive: false,
+            overlap: false,
+            within: "highest",
+            symbols: ["bell"],
+            awards: [{ count: 2, amount: "3000000" }],
+          },
+        ],
+      },
+    };
+    const customOriginalCanonical = resolveLinesMath(
+      linesAuthoringJson(customNonOverlapping),
+    ).canonicalMath;
+    const customEnabled = enableRoundCounter(customNonOverlapping);
+    expect(customEnabled.winRules?.rules[0]?.overlap).toBe(false);
+    expect(customEnabled.winRules?.rules[1]?.id).toBe("crossing-prize");
+    expect(customEnabled.winRules?.rules[1]?.symbols).toEqual(["bell"]);
+    const customDisabled = disableRoundCounter(customEnabled);
+    expect(customDisabled.gridEffects).toBeUndefined();
+    expect(customDisabled.winRules?.wilds).toEqual([]);
+    expect(customDisabled.winRules?.rules[0]?.overlap).toBe(false);
+    expect(customDisabled.winRules?.rules[1]?.symbols).toEqual(["bell"]);
     expect(
-      resolveLinesMath(linesAuthoringJson(compatibleBase)).canonicalMath,
-    ).toBe(originalBaseCanonical);
+      resolveLinesMath(linesAuthoringJson(customDisabled)).canonicalMath,
+    ).toBe(customOriginalCanonical);
   });
 
   it("rejects secondary wild on strips and suppressed or multiplied crossing prizes identically to Rust", () => {
@@ -532,6 +584,45 @@ describe("Studio round-contract paid-round counter parity", () => {
     ];
     expect(() => resolveLinesMath(JSON.stringify(multDraft))).toThrow(
       /multipliers/i,
+    );
+    // 4. Higher-priority line rule with overlap: false suppresses the 2x crossing scatter -> rejected!
+    const lineNoOverlap = structuredClone(baseDraft);
+    lineNoOverlap.winRules.wilds = [
+      { symbolId: "W", excludes: [], ownPay: true },
+    ];
+    lineNoOverlap.winRules.rules[0]!.overlap = false;
+    expect(() => resolveLinesMath(JSON.stringify(lineNoOverlap))).toThrow(
+      /overlap/i,
+    );
+
+    // 5. Wild with ownPay: false prevents crossing scatter from paying -> rejected!
+    const wildNoOwnPay = structuredClone(baseDraft);
+    wildNoOwnPay.winRules.wilds = [
+      { symbolId: "W", excludes: [], ownPay: false },
+    ];
+    expect(() => resolveLinesMath(JSON.stringify(wildNoOwnPay))).toThrow(
+      /ownPay/i,
+    );
+
+    // 6. Second scatter targeting W pays crossing prize twice -> rejected!
+    const dupCrossing = structuredClone(baseDraft);
+    dupCrossing.winRules.wilds = [
+      { symbolId: "W", excludes: [], ownPay: true },
+    ];
+    dupCrossing.winRules.rules.push({
+      id: "crossing-prize-2",
+      kind: "scatter",
+      direction: "left-to-right",
+      minimum: 1,
+      priority: 4,
+      exclusive: false,
+      overlap: true,
+      within: "highest",
+      symbols: ["W"],
+      awards: [{ count: 1, amount: "2000000" }],
+    });
+    expect(() => resolveLinesMath(JSON.stringify(dupCrossing))).toThrow(
+      /crossing/i,
     );
   });
 });

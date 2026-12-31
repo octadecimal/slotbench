@@ -80,7 +80,7 @@ export interface RuleAwardDef {
 
 export interface WinRuleDef {
   readonly id: string;
-  readonly kind: "line" | "scatter" | "ways" | "pattern" | "cluster";
+  readonly kind: "line" | "scatter" | "count" | "ways" | "pattern" | "cluster";
   readonly direction: "left-to-right" | "right-to-left" | "both";
   readonly minimum: number;
   readonly priority: number;
@@ -161,7 +161,15 @@ export interface DerivedRoundCounterAnalysis {
   >[];
 }
 
+export interface DerivedDrawRecord {
+  readonly id: string;
+  readonly bound: number;
+  readonly value: number;
+  readonly rejected: number;
+}
+
 export interface DerivedSeedReplay {
+  readonly draws: readonly DerivedDrawRecord[];
   readonly stops: readonly number[];
   readonly initialColumns: readonly (readonly (string | null)[])[];
   readonly convertedColumns: readonly (readonly (string | null)[])[] | null;
@@ -195,6 +203,13 @@ export class DrawStreamV1 {
   }
 
   draw(bound: number): number {
+    return this.drawWithRejected(bound).value;
+  }
+
+  drawWithRejected(bound: number): {
+    readonly value: number;
+    readonly rejected: number;
+  } {
     if (!Number.isInteger(bound) || bound <= 0 || bound > 0xffff_ffff) {
       throw new Error("DrawStream bound out of range");
     }
@@ -203,7 +218,7 @@ export class DrawStreamV1 {
     for (let rejected = 0; rejected < MAX_WORDS_PER_DRAW; rejected += 1) {
       const word = this.word();
       if (BigInt(word) < limit) {
-        return word % bound;
+        return { value: word % bound, rejected };
       }
     }
     throw new Error("DrawStream rejection limit reached");
@@ -416,6 +431,7 @@ function parseWinRulesDef(raw: JsonValue): WinRulesDef {
       if (
         kindRaw !== "line" &&
         kindRaw !== "scatter" &&
+        kindRaw !== "count" &&
         kindRaw !== "ways" &&
         kindRaw !== "pattern" &&
         kindRaw !== "cluster"
@@ -1354,14 +1370,17 @@ export function evaluateWinRulesV8(
           }
         }
       }
-    } else if (rule.kind === "scatter") {
+    } else if (rule.kind === "scatter" || rule.kind === "count") {
       for (const sym of rule.symbols) {
         if (!ownPay(def.winRules, sym)) continue;
         const positions = activePositions.filter(
           ([r, c]) => (grid[r]?.[c] ?? null) === sym,
         );
         for (const award of rule.awards) {
-          if (positions.length >= award.count) {
+          if (
+            positions.length === award.count ||
+            (rule.kind === "scatter" && positions.length > award.count)
+          ) {
             rawCandidates.push(
               makeCandidate(
                 def,
@@ -1892,13 +1911,21 @@ export function replayRoundCounterSeed(
   cap: bigint,
 ): DerivedSeedReplay {
   const stream = new DrawStreamV1(seed);
+  const draws: DerivedDrawRecord[] = [];
   const stops: number[] = [];
   const initialColumns: (string | null)[][] = [];
   let visible = 0;
 
   for (let reel = 0; reel < def.dimensions.reels; reel += 1) {
     const strip = def.strips[reel]!;
-    const stop = stream.draw(strip.length);
+    const drawn = stream.drawWithRejected(strip.length);
+    const stop = drawn.value;
+    draws.push({
+      id: `reel-${reel}`,
+      bound: strip.length,
+      value: stop,
+      rejected: drawn.rejected,
+    });
     stops.push(stop);
     const col: (string | null)[] = [];
     for (let row = 0; row < def.dimensions.rows; row += 1) {
@@ -1958,6 +1985,7 @@ export function replayRoundCounterSeed(
   }
 
   return {
+    draws,
     stops,
     initialColumns,
     convertedColumns,

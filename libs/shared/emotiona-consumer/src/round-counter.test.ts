@@ -23,6 +23,10 @@ import {
   type JsonValue,
   type VerifiedRoundCounterArchive,
 } from "./index.js";
+import {
+  analyzeRoundCounterDefinition,
+  parseRoundCounterDefinition,
+} from "./round-counter-eval.js";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../../..");
 const REAL_V10_FIXTURE_PATH = resolve(
@@ -833,6 +837,107 @@ describe("v10 state-conditioned round-counter packages", () => {
     });
     const rPi = verifyArchive(badPi);
     expect(rPi.ok).toBe(false);
+
+    // 8. Falsified drawn value (999) with refreshed digests + packageHash -> MUST reject!
+    const badDrawn = repackV10WithRefreshedDigests(base, ({ rounds }) => {
+      const evs = rounds[0]!["events"] as MutableJson[];
+      const drawn = evs.find(
+        (e) => (e["payload"] as MutableJson)["kind"] === "drawn",
+      );
+      expect(drawn).toBeDefined();
+      (drawn!["payload"] as MutableJson)["value"] = 999;
+    });
+    expect(verifyArchive(badDrawn).ok).toBe(false);
+
+    // 9. Falsified rules.stepLimit = 0 -> MUST reject!
+    const badStepLimit = repackV10WithRefreshedDigests(base, ({ rounds }) => {
+      (rounds[0]!["rules"] as MutableJson)["stepLimit"] = 0;
+    });
+    expect(verifyArchive(badStepLimit).ok).toBe(false);
+
+    // 10. Falsified initial variable-set counter value -> MUST reject!
+    const badInitVar = repackV10WithRefreshedDigests(base, ({ rounds }) => {
+      const evs = rounds[0]!["events"] as MutableJson[];
+      const initVar = evs.find(
+        (e) => (e["payload"] as MutableJson)["kind"] === "variable-set",
+      );
+      expect(initVar).toBeDefined();
+      ((initVar!["payload"] as MutableJson)["value"] as MutableJson)["value"] =
+        6;
+    });
+    expect(verifyArchive(badInitVar).ok).toBe(false);
+
+    // 11. Falsified winning position in win-rules-evaluated candidate -> MUST reject!
+    const badPos = repackV10WithRefreshedDigests(base, ({ rounds }) => {
+      const winRound = rounds.find((r) =>
+        (r["events"] as MutableJson[]).some(
+          (e) =>
+            (e["payload"] as MutableJson)["kind"] === "win-rules-evaluated" &&
+            ((e["payload"] as MutableJson)["candidates"] as MutableJson[])
+              .length > 0,
+        ),
+      );
+      expect(winRound).toBeDefined();
+      const winEv = (winRound!["events"] as MutableJson[]).find(
+        (e) => (e["payload"] as MutableJson)["kind"] === "win-rules-evaluated",
+      );
+      const firstCand = (
+        (winEv!["payload"] as MutableJson)["candidates"] as MutableJson[]
+      )[0]!;
+      firstCand["positions"] = [[4, 2]];
+    });
+    expect(verifyArchive(badPos).ok).toBe(false);
+
+    // 12. Unknown event kind injected into events -> MUST reject!
+    const unknownEv = repackV10WithRefreshedDigests(base, ({ rounds }) => {
+      const evs = rounds[0]!["events"] as MutableJson[];
+      const complete = evs.pop()!;
+      const seq = evs.length;
+      evs.push({
+        delta: "0",
+        modePath: ["base"],
+        payload: { kind: "bogus-event" },
+        runningTotal: "0",
+        sequence: seq,
+      });
+      complete["sequence"] = seq + 1;
+      evs.push(complete);
+    });
+    expect(verifyArchive(unknownEv).ok).toBe(false);
+
+    // 13. Invalid completion reason -> MUST reject!
+    const badReason = repackV10WithRefreshedDigests(base, ({ rounds }) => {
+      const evs = rounds[0]!["events"] as MutableJson[];
+      const complete = evs[evs.length - 1]!;
+      (complete["payload"] as MutableJson)["reason"] = "aborted";
+    });
+    expect(verifyArchive(badReason).ok).toBe(false);
+
+    // 14. Valid Rust "count" rule kind in definition.json is accepted!
+    const parsedGoldenDef = JSON.parse(
+      utf8Decoder.decode(unpackTar(base)[1]!.body),
+    ) as unknown[];
+    const baseModeTuple = parsedGoldenDef[5] as unknown[];
+    const winRulesObj = baseModeTuple[5] as MutableJson;
+    winRulesObj["rules"] = [
+      {
+        awards: [{ amount: "5000000", count: 1 }],
+        direction: "left-to-right",
+        exclusive: false,
+        id: "exact-a-count",
+        kind: "count",
+        minimum: 1,
+        overlap: true,
+        priority: 10,
+        symbols: ["A"],
+        within: "highest",
+      },
+    ];
+    const countDefLine = encodeCanonicalJsonLine(parsedGoldenDef as JsonValue);
+    const parsedCountDef = parseRoundCounterDefinition(countDefLine);
+    expect(parsedCountDef.winRules.rules[0]!.kind).toBe("count");
+    const countAnalysis = analyzeRoundCounterDefinition(parsedCountDef);
+    expect(countAnalysis.totalCombinations).toBe(32n);
     if (!rPi.ok) {
       expect(rPi.error.stage).toBe("distributionMath");
     }

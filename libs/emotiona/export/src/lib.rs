@@ -15,7 +15,8 @@ pub use par_sheet::{
 pub use round_counter::{
     ROUND_COUNTER_ARCHIVE_VERSION, RoundCounterGroupSpec, RoundCounterPackage,
     RoundCounterPackageSettings, RoundCounterPoolRound, RoundCounterStateSpec,
-    RoundCounterStateTable, encode_round_counter_package, read_round_counter_package,
+    RoundCounterStateTable, encode_round_counter_package, encode_round_counter_run,
+    read_round_counter_package,
 };
 pub use run::{
     EventCapability, Kind, Origin, RunPackage, RunPoolRound, SeedShortfall, Supplements,

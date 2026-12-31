@@ -8,6 +8,7 @@ import {
   forEachCanonicalNdjsonRecord,
   parseCanonicalJsonObject,
   type JsonObject,
+  type JsonValue,
 } from "./canonical-json.js";
 import {
   ROUND_COUNTER_ARCHIVE_VERSION,
@@ -456,6 +457,45 @@ function positionsEqual(raw: unknown, expected: readonly Position[]): boolean {
   return true;
 }
 
+function bonusesEqual(
+  raw: unknown,
+  expected: readonly {
+    readonly position: Position;
+    readonly factor: number;
+  }[],
+): boolean {
+  if (!Array.isArray(raw) || raw.length !== expected.length) {
+    return false;
+  }
+  for (let i = 0; i < expected.length; i += 1) {
+    const b: unknown = raw[i];
+    const exp = expected[i]!;
+    if (!b || typeof b !== "object" || Array.isArray(b)) {
+      return false;
+    }
+    const bo = b as JsonObject;
+    assertExactKeys(bo, ["factor", "position"], [], `bonuses[${i}]`);
+    const pos = bo["position"];
+    if (
+      asU32(bo["factor"], `bonuses[${i}].factor`) !== exp.factor ||
+      !Array.isArray(pos) ||
+      pos.length !== 2 ||
+      pos[0] !== exp.position[0] ||
+      pos[1] !== exp.position[1]
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function assertBaseModePath(raw: JsonValue | undefined, ctx: string): void {
+  const arr = asJsonArray(raw, `${ctx}.modePath`);
+  if (arr.length !== 1 || arr[0] !== "base") {
+    fail("eventLedger", `${ctx}.modePath must be ["base"]`);
+  }
+}
+
 function verifyRoundEventLedger(
   roundObj: JsonObject,
   row: RoundCounterPoolRound,
@@ -467,6 +507,24 @@ function verifyRoundEventLedger(
   index: number,
 ): number {
   const label = `events[${index}]`;
+  assertExactKeys(
+    roundObj,
+    [
+      "dimensions",
+      "evaluatorVersion",
+      "events",
+      "roundCounter",
+      "rules",
+      "seed",
+      "snapshotId",
+      "streamVersion",
+      "total",
+      "version",
+      "wager",
+    ],
+    ["layout", "maximumReturn"],
+    label,
+  );
   const version = asU32(roundObj["version"], `${label}.version`);
   if (version !== 2) {
     fail(
@@ -489,6 +547,7 @@ function verifyRoundEventLedger(
     );
   }
   const dimsObj = asJsonObject(roundObj["dimensions"], `${label}.dimensions`);
+  assertExactKeys(dimsObj, ["reels", "rows"], [], `${label}.dimensions`);
   if (
     asU32(dimsObj["reels"], `${label}.dimensions.reels`) !==
       def.dimensions.reels ||
@@ -497,6 +556,14 @@ function verifyRoundEventLedger(
     fail("eventLedger", `${label}.dimensions disagree with definition.json`);
   }
   const rulesObj = asJsonObject(roundObj["rules"], `${label}.rules`);
+  assertExactKeys(rulesObj, ["cap", "stepLimit"], [], `${label}.rules`);
+  const stepLimit = asU32(rulesObj["stepLimit"], `${label}.rules.stepLimit`);
+  if (stepLimit < 1 || stepLimit > 16_384) {
+    fail(
+      "eventLedger",
+      `${label}.rules.stepLimit must be within 1..=16384 (got ${stepLimit})`,
+    );
+  }
   const roundCap = parseAmountU64(rulesObj["cap"], `${label}.rules.cap`);
   if (roundCap !== cap) {
     fail("eventLedger", `${label}.rules.cap disagrees with state-table cap`);
@@ -565,257 +632,425 @@ function verifyRoundEventLedger(
   }
 
   const events = asJsonArray(roundObj["events"], `${label}.events`);
-  if (events.length < 2) {
-    fail("eventLedger", `${label}.events is incomplete`);
+  const reels = def.dimensions.reels;
+  const expectedEventCount =
+    3 +
+    reels +
+    2 +
+    (replay.converted ? 1 : 0) +
+    1 +
+    replay.acceptedCredits.length +
+    1;
+  if (events.length !== expectedEventCount) {
+    fail(
+      "eventLedger",
+      `${label}.events length (${events.length}) disagrees with deterministic replay (${expectedEventCount})`,
+    );
   }
-  let running = 0n;
-  let sawStart = false;
-  let sawReveal = false;
-  let sawWinRules = false;
-  let winRulesSeq = -1;
-  let sawComplete = false;
-  let sawMystery = false;
-  let lastCounterVar: number | undefined;
-  const observedCredits: {
-    readonly id: string;
-    readonly requested: bigint;
-    readonly credited: bigint;
-  }[] = [];
 
-  for (let i = 0; i < events.length; i += 1) {
-    const ev = asJsonObject(events[i], `${label}.events[${i}]`);
-    const seq = asU32(ev["sequence"], `${label}.events[${i}].sequence`);
-    if (seq !== i) {
+  let running = 0n;
+  const readEvent = (idx: number, expectedDelta: bigint): JsonObject => {
+    const evCtx = `${label}.events[${idx}]`;
+    const ev = asJsonObject(events[idx], evCtx);
+    assertExactKeys(
+      ev,
+      ["delta", "modePath", "payload", "runningTotal", "sequence"],
+      [],
+      evCtx,
+    );
+    const seq = asU32(ev["sequence"], `${evCtx}.sequence`);
+    if (seq !== idx) {
+      fail("eventLedger", `non-sequential event index at ${evCtx}`);
+    }
+    assertBaseModePath(ev["modePath"], evCtx);
+    const delta = parseAmountU64(ev["delta"], `${evCtx}.delta`);
+    if (delta !== expectedDelta) {
       fail(
         "eventLedger",
-        `non-sequential event index at ${label}.events[${i}]`,
+        `delta mismatch at ${evCtx} (got ${delta.toString()}, expected ${expectedDelta.toString()})`,
       );
     }
-    const delta = parseAmountU64(ev["delta"], `${label}.events[${i}].delta`);
+    running += delta;
     const runningTotal = parseRoundAwardU128(
       ev["runningTotal"],
-      `${label}.events[${i}].runningTotal`,
+      `${evCtx}.runningTotal`,
     );
-    running += delta;
     if (running !== runningTotal) {
-      fail("eventLedger", `runningTotal mismatch at ${label}.events[${i}]`);
+      fail("eventLedger", `runningTotal mismatch at ${evCtx}`);
     }
-    const payload = asJsonObject(
-      ev["payload"],
-      `${label}.events[${i}].payload`,
+    return asJsonObject(ev["payload"], `${evCtx}.payload`);
+  };
+
+  let cursor = 0;
+
+  // 0: round-started
+  {
+    const p = readEvent(cursor, 0n);
+    assertExactKeys(
+      p,
+      ["dimensions", "entryCounter", "kind"],
+      [],
+      `${label}.events[${cursor}].payload`,
     );
-    const kind = asString(
-      payload["kind"],
-      `${label}.events[${i}].payload.kind`,
-    );
-    if (i === 0) {
-      if (kind !== "round-started") {
-        fail("eventLedger", `${label} must start with round-started`);
-      }
-      const startEntry = asU32(
-        payload["entryCounter"],
-        `${label}.events[0].payload.entryCounter`,
-      );
-      if (startEntry !== row.entry) {
-        fail(
-          "eventLedger",
-          `replayed round disagrees with pool row entryCounter at ${label}`,
-        );
-      }
-      sawStart = true;
+    if (asString(p["kind"], "kind") !== "round-started") {
+      fail("eventLedger", `${label}.events[0] must be round-started`);
     }
-    if (kind === "grid-revealed") {
-      if (sawReveal) {
-        fail("eventLedger", `${label} contains duplicate grid-revealed event`);
-      }
-      const stopsArr = asJsonArray(
-        payload["stops"],
-        `${label}.events[${i}].payload.stops`,
-      ).map((v, sIdx) =>
-        asU32(v, `${label}.events[${i}].payload.stops[${sIdx}]`),
+    const pDims = asJsonObject(p["dimensions"], "round-started.dimensions");
+    assertExactKeys(pDims, ["reels", "rows"], [], "round-started.dimensions");
+    if (
+      asU32(pDims["reels"], "round-started.dimensions.reels") !==
+        def.dimensions.reels ||
+      asU32(pDims["rows"], "round-started.dimensions.rows") !==
+        def.dimensions.rows
+    ) {
+      fail("eventLedger", `${label}.events[0] dimensions mismatch`);
+    }
+    if (asU32(p["entryCounter"], "entryCounter") !== row.entry) {
+      fail(
+        "eventLedger",
+        `replayed round disagrees with pool row entryCounter at ${label}`,
       );
+    }
+    cursor += 1;
+  }
+
+  // 1: variable-set (initial counter = entry, previous = null)
+  {
+    const p = readEvent(cursor, 0n);
+    assertExactKeys(
+      p,
+      ["id", "kind", "previous", "scope", "value"],
+      [],
+      `${label}.events[${cursor}].payload`,
+    );
+    if (
+      asString(p["kind"], "kind") !== "variable-set" ||
+      asString(p["scope"], "scope") !== "round" ||
+      asString(p["id"], "id") !== "round-counter" ||
+      p["previous"] !== null
+    ) {
+      fail(
+        "eventLedger",
+        `${label}.events[1] must initialize round-counter variable with previous=null`,
+      );
+    }
+    const valObj = asJsonObject(p["value"], "initial round-counter.value");
+    assertExactKeys(
+      valObj,
+      ["type", "value"],
+      [],
+      "initial round-counter.value",
+    );
+    if (
+      asString(valObj["type"], "type") !== "counter" ||
+      asU32(valObj["value"], "value") !== row.entry
+    ) {
+      fail(
+        "eventLedger",
+        `${label}.events[1] initial round-counter value disagrees with entry ${row.entry}`,
+      );
+    }
+    cursor += 1;
+  }
+
+  // 2: spin-started
+  {
+    const p = readEvent(cursor, 0n);
+    assertExactKeys(p, ["kind"], [], `${label}.events[${cursor}].payload`);
+    if (asString(p["kind"], "kind") !== "spin-started") {
+      fail("eventLedger", `${label}.events[2] must be spin-started`);
+    }
+    cursor += 1;
+  }
+
+  // 3..3+reels-1: drawn events (exact DrawStreamV1 bound/value/rejected per reel)
+  for (let r = 0; r < reels; r += 1) {
+    const expDraw = replay.draws[r]!;
+    const p = readEvent(cursor, 0n);
+    assertExactKeys(
+      p,
+      ["bound", "id", "kind", "rejected", "value"],
+      [],
+      `${label}.events[${cursor}].payload`,
+    );
+    if (
+      asString(p["kind"], "kind") !== "drawn" ||
+      asString(p["id"], "id") !== expDraw.id ||
+      asU32(p["bound"], "bound") !== expDraw.bound ||
+      asU32(p["value"], "value") !== expDraw.value ||
+      asU32(p["rejected"], "rejected") !== expDraw.rejected
+    ) {
+      fail(
+        "eventLedger",
+        `${label}.events[${cursor}] drawn payload disagrees with DrawStreamV1 replay`,
+      );
+    }
+    cursor += 1;
+  }
+
+  // grid-revealed
+  {
+    const p = readEvent(cursor, 0n);
+    assertExactKeys(
+      p,
+      ["columns", "kind", "stops"],
+      ["heldCells", "lockedValues"],
+      `${label}.events[${cursor}].payload`,
+    );
+    if (asString(p["kind"], "kind") !== "grid-revealed") {
+      fail("eventLedger", `${label}.events[${cursor}] must be grid-revealed`);
+    }
+    const stopsArr = asJsonArray(p["stops"], "grid-revealed.stops").map(
+      (v, sIdx) => asU32(v, `stops[${sIdx}]`),
+    );
+    if (
+      stopsArr.length !== replay.stops.length ||
+      stopsArr.some((s, r) => s !== replay.stops[r])
+    ) {
+      fail(
+        "eventLedger",
+        `${label} revealed stops disagree with DrawStream replay`,
+      );
+    }
+    if (!columnsEqual(p["columns"], replay.initialColumns)) {
+      fail(
+        "eventLedger",
+        `${label} revealed grid disagrees with cyclic strip replay`,
+      );
+    }
+    if (
+      p["heldCells"] !== undefined &&
+      asJsonArray(p["heldCells"], "heldCells").length !== 0
+    ) {
+      fail("eventLedger", `${label} grid-revealed heldCells must be empty`);
+    }
+    if (
+      p["lockedValues"] !== undefined &&
+      asJsonArray(p["lockedValues"], "lockedValues").length !== 0
+    ) {
+      fail("eventLedger", `${label} grid-revealed lockedValues must be empty`);
+    }
+    cursor += 1;
+  }
+
+  // variable-set (updated exit counter, previous = entry)
+  {
+    const p = readEvent(cursor, 0n);
+    assertExactKeys(
+      p,
+      ["id", "kind", "previous", "scope", "value"],
+      [],
+      `${label}.events[${cursor}].payload`,
+    );
+    if (
+      asString(p["kind"], "kind") !== "variable-set" ||
+      asString(p["scope"], "scope") !== "round" ||
+      asString(p["id"], "id") !== "round-counter"
+    ) {
+      fail(
+        "eventLedger",
+        `${label}.events[${cursor}] must update round-counter variable`,
+      );
+    }
+    const prevObj = asJsonObject(p["previous"], "exit round-counter.previous");
+    assertExactKeys(
+      prevObj,
+      ["type", "value"],
+      [],
+      "exit round-counter.previous",
+    );
+    const valObj = asJsonObject(p["value"], "exit round-counter.value");
+    assertExactKeys(valObj, ["type", "value"], [], "exit round-counter.value");
+    if (
+      asString(prevObj["type"], "previous.type") !== "counter" ||
+      asU32(prevObj["value"], "previous.value") !== row.entry ||
+      asString(valObj["type"], "value.type") !== "counter" ||
+      asU32(valObj["value"], "value.value") !== replay.exit
+    ) {
+      fail(
+        "eventLedger",
+        `${label}.events[${cursor}] round-counter transition disagrees with entry/exit`,
+      );
+    }
+    cursor += 1;
+  }
+
+  // Optional grid-transformed (only and always when replay.converted)
+  if (replay.converted) {
+    const p = readEvent(cursor, 0n);
+    assertExactKeys(
+      p,
+      [
+        "action",
+        "after",
+        "before",
+        "collected",
+        "drawSequences",
+        "held",
+        "kind",
+        "operation",
+        "positions",
+      ],
+      ["heldCells", "lockedValues"],
+      `${label}.events[${cursor}].payload`,
+    );
+    if (
+      asString(p["kind"], "kind") !== "grid-transformed" ||
+      asString(p["action"], "action") !== "round-counter-mystery" ||
+      asString(p["operation"], "operation") !== "mystery" ||
+      asJsonArray(p["drawSequences"], "drawSequences").length !== 0 ||
+      asJsonArray(p["held"], "held").length !== 0 ||
+      parseAmountU64(p["collected"], "collected") !== 0n ||
+      replay.convertedColumns === null ||
+      !columnsEqual(p["before"], replay.initialColumns) ||
+      !columnsEqual(p["after"], replay.convertedColumns) ||
+      !positionsEqual(p["positions"], replay.changedPositions)
+    ) {
+      fail(
+        "eventLedger",
+        `${label} Mystery transformation disagrees with definition replay`,
+      );
+    }
+    cursor += 1;
+  }
+
+  // win-rules-evaluated
+  const winRulesSeq = cursor;
+  {
+    const p = readEvent(cursor, 0n);
+    assertExactKeys(
+      p,
+      ["candidates", "kind"],
+      [],
+      `${label}.events[${cursor}].payload`,
+    );
+    if (asString(p["kind"], "kind") !== "win-rules-evaluated") {
+      fail(
+        "eventLedger",
+        `${label}.events[${cursor}] must be win-rules-evaluated`,
+      );
+    }
+    const candsRaw = asJsonArray(p["candidates"], "candidates");
+    if (candsRaw.length !== replay.candidates.length) {
+      fail(
+        "eventLedger",
+        `${label} win-rules-evaluated candidate count disagrees with definition`,
+      );
+    }
+    for (let cIdx = 0; cIdx < replay.candidates.length; cIdx += 1) {
+      const cCtx = `${label}.events[${cursor}].payload.candidates[${cIdx}]`;
+      const got = asJsonObject(candsRaw[cIdx], cCtx);
+      const exp = replay.candidates[cIdx]!;
+      assertExactKeys(
+        got,
+        [
+          "amount",
+          "base",
+          "bonuses",
+          "disposition",
+          "id",
+          "lineId",
+          "multiplier",
+          "positions",
+          "ruleId",
+          "symbolId",
+        ],
+        exp.ways !== undefined ? ["ways"] : [],
+        cCtx,
+      );
+      const expectedId = `grid-${winRulesSeq}.${exp.id}`;
+      const gotId = asString(got["id"], `${cCtx}.id`);
+      const gotRule = asString(got["ruleId"], `${cCtx}.ruleId`);
+      const gotSym = asString(got["symbolId"], `${cCtx}.symbolId`);
+      const gotDisp = asString(got["disposition"], `${cCtx}.disposition`);
+      const gotBase = parseAmountU64(got["base"], `${cCtx}.base`);
+      const gotMult = parseAmountU64(got["multiplier"], `${cCtx}.multiplier`);
+      const gotAmt = parseAmountU64(got["amount"], `${cCtx}.amount`);
+      const gotLine =
+        got["lineId"] === null
+          ? null
+          : asString(got["lineId"], `${cCtx}.lineId`);
+      const gotWays =
+        got["ways"] === undefined
+          ? undefined
+          : asU32(got["ways"], `${cCtx}.ways`);
       if (
-        stopsArr.length !== replay.stops.length ||
-        stopsArr.some((s, r) => s !== replay.stops[r])
+        gotId !== expectedId ||
+        gotRule !== exp.ruleId ||
+        gotLine !== exp.lineId ||
+        gotSym !== exp.symbolId ||
+        gotDisp !== exp.disposition ||
+        gotBase !== exp.base ||
+        gotMult !== exp.multiplier ||
+        gotAmt !== exp.amount ||
+        gotWays !== exp.ways ||
+        !positionsEqual(got["positions"], exp.positions) ||
+        !bonusesEqual(got["bonuses"], exp.bonuses)
       ) {
         fail(
           "eventLedger",
-          `${label} revealed stops disagree with DrawStream replay`,
+          `${label} win-rules-evaluated candidate[${cIdx}] disagrees with definition`,
         );
       }
-      if (!columnsEqual(payload["columns"], replay.initialColumns)) {
-        fail(
-          "eventLedger",
-          `${label} revealed grid disagrees with cyclic strip replay`,
-        );
-      }
-      sawReveal = true;
-    } else if (kind === "variable-set") {
-      if (payload["scope"] === "round" && payload["id"] === "round-counter") {
-        const valObj = asJsonObject(
-          payload["value"],
-          `${label}.events[${i}].payload.value`,
-        );
-        if (valObj["type"] !== "counter") {
-          fail("eventLedger", `round-counter variable must be counter type`);
-        }
-        lastCounterVar = asU32(
-          valObj["value"],
-          `${label}.events[${i}].payload.value.value`,
-        );
-      }
-    } else if (kind === "grid-transformed") {
-      const action = asString(
-        payload["action"],
-        `${label}.events[${i}].payload.action`,
+    }
+    cursor += 1;
+  }
+
+  // award-applied events (exact match against replay.acceptedCredits)
+  for (let cIdx = 0; cIdx < replay.acceptedCredits.length; cIdx += 1) {
+    const exp = replay.acceptedCredits[cIdx]!;
+    const p = readEvent(cursor, exp.credited);
+    assertExactKeys(
+      p,
+      ["id", "kind", "requested"],
+      [],
+      `${label}.events[${cursor}].payload`,
+    );
+    const expectedId = `grid-${winRulesSeq}.${exp.id}`;
+    if (
+      asString(p["kind"], "kind") !== "award-applied" ||
+      asString(p["id"], "id") !== expectedId ||
+      parseAmountU64(p["requested"], "requested") !== exp.requested
+    ) {
+      fail(
+        "eventLedger",
+        `${label} award-applied credits disagree with definition replay`,
       );
-      const operation = asString(
-        payload["operation"],
-        `${label}.events[${i}].payload.operation`,
+    }
+    cursor += 1;
+  }
+
+  // final event: round-completed (deterministic reason: "hard-cap" iff hard-stop policy reached cap, else "finished")
+  {
+    const p = readEvent(cursor, 0n);
+    assertExactKeys(
+      p,
+      ["kind", "reason"],
+      [],
+      `${label}.events[${cursor}].payload`,
+    );
+    const maxRet = roundObj["maximumReturn"];
+    const maxRetKind =
+      maxRet && typeof maxRet === "object" && !Array.isArray(maxRet)
+        ? ((maxRet as JsonObject)["policy"] as JsonObject | undefined)?.["kind"]
+        : undefined;
+    const expectedReason =
+      maxRetKind === undefined && running >= cap ? "hard-cap" : "finished";
+    if (
+      asString(p["kind"], "kind") !== "round-completed" ||
+      asString(p["reason"], "reason") !== expectedReason
+    ) {
+      fail(
+        "eventLedger",
+        `${label} must conclude with round-completed reason="${expectedReason}"`,
       );
-      if (action === "round-counter-mystery" && operation === "mystery") {
-        const draws = asJsonArray(
-          payload["drawSequences"],
-          `${label}.events[${i}].payload.drawSequences`,
-        );
-        if (draws.length !== 0) {
-          fail("eventLedger", `round-counter-mystery must consume zero draws`);
-        }
-        if (
-          !replay.converted ||
-          replay.convertedColumns === null ||
-          !columnsEqual(payload["before"], replay.initialColumns) ||
-          !columnsEqual(payload["after"], replay.convertedColumns) ||
-          !positionsEqual(payload["positions"], replay.changedPositions)
-        ) {
-          fail(
-            "eventLedger",
-            `${label} Mystery transformation disagrees with definition replay`,
-          );
-        }
-        sawMystery = true;
-      } else {
-        fail(
-          "eventLedger",
-          `${label} contains unexpected grid transformation ${action}/${operation}`,
-        );
-      }
-    } else if (kind === "win-rules-evaluated") {
-      if (sawWinRules) {
-        fail(
-          "eventLedger",
-          `${label} contains duplicate win-rules-evaluated event`,
-        );
-      }
-      winRulesSeq = i;
-      const candsRaw = asJsonArray(
-        payload["candidates"],
-        `${label}.events[${i}].payload.candidates`,
-      );
-      if (candsRaw.length !== replay.candidates.length) {
-        fail(
-          "eventLedger",
-          `${label} win-rules-evaluated candidate count disagrees with definition`,
-        );
-      }
-      for (let cIdx = 0; cIdx < replay.candidates.length; cIdx += 1) {
-        const got = asJsonObject(
-          candsRaw[cIdx],
-          `${label}.events[${i}].payload.candidates[${cIdx}]`,
-        );
-        const exp = replay.candidates[cIdx]!;
-        const expectedId = `grid-${i}.${exp.id}`;
-        const gotId = asString(got["id"], `candidate[${cIdx}].id`);
-        const gotRule = asString(got["ruleId"], `candidate[${cIdx}].ruleId`);
-        const gotSym = asString(got["symbolId"], `candidate[${cIdx}].symbolId`);
-        const gotDisp = asString(
-          got["disposition"],
-          `candidate[${cIdx}].disposition`,
-        );
-        const gotAmt = parseAmountU64(
-          got["amount"],
-          `candidate[${cIdx}].amount`,
-        );
-        const gotLine =
-          got["lineId"] === null
-            ? null
-            : asString(got["lineId"], `candidate[${cIdx}].lineId`);
-        if (
-          gotId !== expectedId ||
-          gotRule !== exp.ruleId ||
-          gotLine !== exp.lineId ||
-          gotSym !== exp.symbolId ||
-          gotDisp !== exp.disposition ||
-          gotAmt !== exp.amount
-        ) {
-          fail(
-            "eventLedger",
-            `${label} win-rules-evaluated candidate[${cIdx}] disagrees with definition`,
-          );
-        }
-      }
-      sawWinRules = true;
-    } else if (kind === "award-applied") {
-      const awardId = asString(
-        payload["id"],
-        `${label}.events[${i}].payload.id`,
-      );
-      const awardRequested = parseAmountU64(
-        payload["requested"],
-        `${label}.events[${i}].payload.requested`,
-      );
-      observedCredits.push({
-        id: awardId,
-        requested: awardRequested,
-        credited: delta,
-      });
-    } else if (kind === "round-completed") {
-      if (i !== events.length - 1) {
-        fail(
-          "eventLedger",
-          `round-completed must be the final event at ${label}`,
-        );
-      }
-      sawComplete = true;
     }
   }
 
-  if (!sawStart || !sawReveal || !sawWinRules || !sawComplete) {
-    fail(
-      "eventLedger",
-      `${label} missing required round-started, grid-revealed, win-rules-evaluated, or round-completed event`,
-    );
-  }
-  if (
-    observedCredits.length !== replay.acceptedCredits.length ||
-    observedCredits.some(
-      (c, cIdx) =>
-        c.id !== `grid-${winRulesSeq}.${replay.acceptedCredits[cIdx]!.id}` ||
-        c.requested !== replay.acceptedCredits[cIdx]!.requested ||
-        c.credited !== replay.acceptedCredits[cIdx]!.credited,
-    )
-  ) {
-    fail(
-      "eventLedger",
-      `${label} award-applied credits disagree with definition replay`,
-    );
-  }
   if (running !== roundTotal) {
     fail(
       "eventLedger",
       `${label} final running total disagrees with round.total`,
-    );
-  }
-  if (lastCounterVar !== row.exit) {
-    fail(
-      "eventLedger",
-      `${label} final round-counter variable (${String(lastCounterVar)}) disagrees with exit (${row.exit})`,
-    );
-  }
-  if (sawMystery !== rcConverted) {
-    fail(
-      "eventLedger",
-      `${label} Mystery transformation presence disagrees with conversion state`,
     );
   }
 

@@ -240,6 +240,19 @@ export function roundCounterEligibilityIssues(
   return issues;
 }
 
+function isCounterCrossingRuleFor(
+  rule: NonNullable<LinesDraft["winRules"]>["rules"][number],
+  wildSymbolId: string | undefined,
+): boolean {
+  return (
+    wildSymbolId !== undefined &&
+    rule.id === CROSSING_PRIZE_RULE_ID &&
+    rule.kind === "scatter" &&
+    rule.symbols.length === 1 &&
+    rule.symbols[0] === wildSymbolId
+  );
+}
+
 export function applyRoundCounterConfig(
   draft: LinesDraft,
   markerSymbolId: string,
@@ -279,32 +292,63 @@ export function applyRoundCounterConfig(
   }
 
   const existingWinRules = draft.winRules ?? classicWinRules;
+  const currentRcWildId = draft.gridEffects?.roundCounter?.wildSymbolId;
+  const isCounterCrossingRule = (
+    r: (typeof existingWinRules.rules)[number],
+  ): boolean => isCounterCrossingRuleFor(r, currentRcWildId);
+
   const otherWilds = existingWinRules.wilds.filter(
-    (w) => w.symbolId !== wildSymbolId,
+    (w) =>
+      w.symbolId !== wildSymbolId &&
+      (currentRcWildId === undefined ||
+        currentRcWildId === wildSymbolId ||
+        w.symbolId !== currentRcWildId ||
+        draft.strips.some((strip) => strip.includes(w.symbolId)) ||
+        existingWinRules.rules.some(
+          (r) => !isCounterCrossingRule(r) && r.symbols.includes(w.symbolId),
+        )),
   );
   const existingWild = existingWinRules.wilds.find(
     (w) => w.symbolId === wildSymbolId,
   );
-  const nextWilds = [
-    ...otherWilds,
-    {
-      symbolId: wildSymbolId,
-      excludes: existingWild?.excludes ?? [],
-      ownPay: true,
-    },
-  ];
-
-  const existingCrossing = existingWinRules.rules.find(
-    (r) => r.id === CROSSING_PRIZE_RULE_ID,
+  const existingCrossing = existingWinRules.rules.find(isCounterCrossingRule);
+  const hasForeignCrossingId = existingWinRules.rules.some(
+    (r) => r.id === CROSSING_PRIZE_RULE_ID && !isCounterCrossingRule(r),
   );
   // Preserve current crossing-prize state across marker/wild edits (never re-enable if opted out!).
   const crossingAmount =
     options?.crossingPrizeMicros === undefined
       ? (existingCrossing?.awards[0]?.amount ?? null)
       : options.crossingPrizeMicros;
-  const baseRules = existingWinRules.rules
-    .filter((r) => r.id !== CROSSING_PRIZE_RULE_ID)
-    .map((r) => ({ ...r, exclusive: false, overlap: true }));
+  const baseRules = existingWinRules.rules.filter(
+    (r) => !isCounterCrossingRule(r),
+  );
+  if (crossingAmount !== null) {
+    if (hasForeignCrossingId) {
+      throw new Error(
+        `Rename or remove the existing "${CROSSING_PRIZE_RULE_ID}" win rule before enabling the optional flat crossing prize.`,
+      );
+    }
+    if (existingWinRules.between !== "sum") {
+      throw new Error(
+        "Set Win Rules between = sum before enabling the optional flat crossing prize.",
+      );
+    }
+    if (baseRules.some((r) => r.exclusive || !r.overlap)) {
+      throw new Error(
+        "Allow overlap and disable exclusive on existing Win Rules before enabling the optional flat crossing prize.",
+      );
+    }
+  }
+
+  const nextWilds = [
+    ...otherWilds,
+    {
+      symbolId: wildSymbolId,
+      excludes: existingWild?.excludes ?? [],
+      ownPay: crossingAmount !== null ? true : (existingWild?.ownPay ?? true),
+    },
+  ];
   const nextRules =
     crossingAmount !== null
       ? [
@@ -325,7 +369,6 @@ export function applyRoundCounterConfig(
       : baseRules;
   const nextWinRules = {
     ...existingWinRules,
-    between: "sum" as const,
     wilds: nextWilds,
     rules: nextRules,
   };
@@ -394,30 +437,52 @@ export function enableRoundCounter(draft: LinesDraft): LinesDraft {
       s.id !== wildCandidate &&
       draft.strips.some((strip) => strip.includes(s.id)),
   )!.id;
+  const existingWinRules = draft.winRules ?? classicWinRules;
+  const canAddDefaultCrossing =
+    existingWinRules.between === "sum" &&
+    existingWinRules.rules.every(
+      (r) =>
+        !r.exclusive &&
+        r.overlap &&
+        r.id !== CROSSING_PRIZE_RULE_ID &&
+        (r.kind === "line" || !r.symbols.includes(wildCandidate)),
+    );
   return applyRoundCounterConfig(draft, markerCandidate, wildCandidate, {
-    crossingPrizeMicros: "2000000",
+    crossingPrizeMicros: canAddDefaultCrossing ? "2000000" : null,
   });
 }
 
 export function disableRoundCounter(draft: LinesDraft): LinesDraft {
-  if (!draft.gridEffects?.roundCounter) return draft;
+  const rc = draft.gridEffects?.roundCounter;
+  if (!rc) return draft;
+  const { gridEffects: _removedGridEffects, ...rest } = draft;
+  void _removedGridEffects;
   const next: { -readonly [K in keyof LinesDraft]: LinesDraft[K] } = {
-    ...draft,
-    gridEffects: {
-      repeat: "none",
-      limit: 0,
-      actions: [],
-    },
+    ...rest,
   };
   if (draft.winRules) {
     const remainingRules = draft.winRules.rules.filter(
-      (rule) => rule.id !== CROSSING_PRIZE_RULE_ID,
+      (rule) => !isCounterCrossingRuleFor(rule, rc.wildSymbolId),
     );
-    if (remainingRules.length !== draft.winRules.rules.length) {
-      next.winRules = {
-        ...draft.winRules,
-        rules: remainingRules,
-      };
+    const wildStillReferenced =
+      draft.strips.some((strip) => strip.includes(rc.wildSymbolId)) ||
+      draft.awards.some((award) => award.symbolId === rc.wildSymbolId) ||
+      remainingRules.some((rule) => rule.symbols.includes(rc.wildSymbolId)) ||
+      draft.winRules.multipliers.some((m) => m.symbolId === rc.wildSymbolId);
+    const updatedWinRules = {
+      ...draft.winRules,
+      wilds: wildStillReferenced
+        ? draft.winRules.wilds
+        : draft.winRules.wilds.filter((w) => w.symbolId !== rc.wildSymbolId),
+      rules: remainingRules,
+    };
+    if (
+      updatedWinRules.layout === undefined &&
+      JSON.stringify(updatedWinRules) === JSON.stringify(classicWinRules)
+    ) {
+      delete next.winRules;
+    } else {
+      next.winRules = updatedWinRules;
     }
   }
   return next;

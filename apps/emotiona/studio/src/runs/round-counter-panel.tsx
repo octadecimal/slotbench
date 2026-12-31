@@ -88,12 +88,24 @@ async function fetchTargetsBlockers(
   });
 }
 
-async function downloadRoundCounterPackage(
+interface ApprovedRoundCounterRun {
+  readonly runId: string;
+  readonly mathHash: string;
+  readonly planKey: string;
+  readonly resultDigest: string;
+  readonly packageHash: string;
+  readonly capMicros: bigint;
+  readonly minDistinctSeedsPerGroup: number;
+  readonly poolCount: number;
+}
+
+async function createRoundCounterRun(
   params: {
     readonly draftJson: string;
     readonly capMicros: bigint;
     readonly minDistinctSeedsPerGroup: number;
     readonly plan: ReturnType<typeof feasibilityPlan>;
+    readonly planKey: string;
     readonly expectedMathHash: string;
     readonly approvedRtp: {
       readonly numerator: bigint;
@@ -106,12 +118,9 @@ async function downloadRoundCounterPackage(
     readonly maxSearchPerState?: number;
   },
   signal: AbortSignal,
-): Promise<{
-  readonly bytes: Uint8Array;
-  readonly packageHash: string | null;
-}> {
+): Promise<ApprovedRoundCounterRun> {
   const response = await sendStudioRequest(
-    "/api/studio/round-counter/package",
+    "/api/studio/round-counter/runs",
     JSON.stringify({
       draft: JSON.parse(params.draftJson) as unknown,
       cap: params.capMicros.toString(),
@@ -145,7 +154,79 @@ async function downloadRoundCounterPackage(
       "message" in data.error &&
       typeof data.error.message === "string"
         ? data.error.message
-        : "Could not build v10 state-conditioned package.";
+        : "Could not generate and verify v10 round-counter pool.";
+    throw new Error(msg);
+  }
+  const body: unknown = await response.json();
+  if (
+    !body ||
+    typeof body !== "object" ||
+    !("runId" in body) ||
+    typeof body.runId !== "string" ||
+    !("mathHash" in body) ||
+    typeof body.mathHash !== "string" ||
+    !("resultDigest" in body) ||
+    typeof body.resultDigest !== "string" ||
+    !("packageHash" in body) ||
+    typeof body.packageHash !== "string" ||
+    !("poolCount" in body) ||
+    typeof body.poolCount !== "number"
+  ) {
+    throw new Error("Server returned an invalid approved round-counter run.");
+  }
+  if (
+    body.mathHash !== params.expectedMathHash ||
+    body.resultDigest === body.mathHash
+  ) {
+    throw new Error("Approved round-counter run digest is invalid or unbound.");
+  }
+  return {
+    runId: body.runId,
+    mathHash: body.mathHash,
+    planKey: params.planKey,
+    resultDigest: body.resultDigest,
+    packageHash: body.packageHash,
+    capMicros: params.capMicros,
+    minDistinctSeedsPerGroup: params.minDistinctSeedsPerGroup,
+    poolCount: body.poolCount,
+  };
+}
+
+async function downloadRoundCounterPackage(
+  params: {
+    readonly approvedRun: ApprovedRoundCounterRun;
+    readonly plan: ReturnType<typeof feasibilityPlan>;
+  },
+  signal: AbortSignal,
+): Promise<{
+  readonly bytes: Uint8Array;
+  readonly packageHash: string | null;
+}> {
+  const response = await sendStudioRequest(
+    "/api/studio/round-counter/package",
+    JSON.stringify({
+      runId: params.approvedRun.runId,
+      expectedMathHash: params.approvedRun.mathHash,
+      expectedResultDigest: params.approvedRun.resultDigest,
+      expectedPackageHash: params.approvedRun.packageHash,
+      cap: params.approvedRun.capMicros.toString(),
+      minDistinctSeedsPerGroup: params.approvedRun.minDistinctSeedsPerGroup,
+      plan: params.plan,
+    }),
+    signal,
+  );
+  if (!response.ok) {
+    const data: unknown = await response.json().catch(() => null);
+    const msg =
+      data &&
+      typeof data === "object" &&
+      "error" in data &&
+      data.error &&
+      typeof data.error === "object" &&
+      "message" in data.error &&
+      typeof data.error.message === "string"
+        ? data.error.message
+        : "Could not download approved v10 state-conditioned package.";
     throw new Error(msg);
   }
   const buf = await response.arrayBuffer();
@@ -195,6 +276,9 @@ export function RoundCounterAnalysisPanel({
   const [loading, setLoading] = useState(false);
 
   const [minSeeds, setMinSeeds] = useState(2);
+  const [generatingRun, setGeneratingRun] = useState(false);
+  const [approvedRun, setApprovedRun] =
+    useState<ApprovedRoundCounterRun | null>(null);
   const [downloading, setDownloading] = useState(false);
   const [downloadStatus, setDownloadStatus] = useState<string | null>(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
@@ -319,21 +403,79 @@ export function RoundCounterAnalysisPanel({
           ? `Export blocked by Targets: ${targetsBlockers[0]}`
           : null;
   const exportBlocker = capBlocker ?? targetsBlocker;
-  const exportReady =
+  const activeApprovedRun =
+    approvedRun &&
+    resolvedHash !== null &&
+    targetsPlanKey !== null &&
+    approvedRun.mathHash === resolvedHash &&
+    approvedRun.planKey === targetsPlanKey &&
+    approvedRun.capMicros === configuredCap &&
+    approvedRun.minDistinctSeedsPerGroup === minSeeds
+      ? approvedRun
+      : null;
+  const generateReady =
+    !generatingRun &&
     !downloading &&
     !loading &&
     exportBlocker === null &&
     resolvedHash !== null &&
     targetsPlanState.plan !== null &&
+    targetsPlanKey !== null &&
     targetsBlockers !== null &&
     targetsBlockers.length === 0;
+  const downloadReady = generateReady && activeApprovedRun !== null;
 
-  async function handleDownloadV10() {
+  async function handleGenerateV10Run() {
     if (
       !authoringJson ||
       !report ||
       !resolvedHash ||
       !targetsPlanState.plan ||
+      !targetsPlanKey ||
+      exportBlocker !== null
+    ) {
+      return;
+    }
+    setGeneratingRun(true);
+    setDownloadError(null);
+    setDownloadStatus(null);
+    const controller = new AbortController();
+    try {
+      const created = await createRoundCounterRun(
+        {
+          draftJson: authoringJson,
+          capMicros: configuredCap,
+          minDistinctSeedsPerGroup: minSeeds,
+          plan: targetsPlanState.plan,
+          planKey: targetsPlanKey,
+          expectedMathHash: resolvedHash,
+          approvedRtp: report.stationaryRtp,
+          approvedHitRate: report.stationaryHitRate,
+        },
+        controller.signal,
+      );
+      setApprovedRun(created);
+      setDownloadStatus(
+        `Approved run ${created.runId} verified (${created.poolCount} retained rounds, digest ${created.resultDigest.slice(0, 12)}…). Ready to download.`,
+      );
+    } catch (err: unknown) {
+      setApprovedRun(null);
+      setDownloadError(
+        err instanceof Error
+          ? err.message
+          : "v10 pool generation and verification blocked.",
+      );
+    } finally {
+      setGeneratingRun(false);
+    }
+  }
+
+  async function handleDownloadV10() {
+    if (
+      !report ||
+      !resolvedHash ||
+      !targetsPlanState.plan ||
+      !activeApprovedRun ||
       exportBlocker !== null
     ) {
       return;
@@ -345,13 +487,8 @@ export function RoundCounterAnalysisPanel({
     try {
       const { bytes, packageHash } = await downloadRoundCounterPackage(
         {
-          draftJson: authoringJson,
-          capMicros: configuredCap,
-          minDistinctSeedsPerGroup: minSeeds,
+          approvedRun: activeApprovedRun,
           plan: targetsPlanState.plan,
-          expectedMathHash: resolvedHash,
-          approvedRtp: report.stationaryRtp,
-          approvedHitRate: report.stationaryHitRate,
         },
         controller.signal,
       );
@@ -366,6 +503,14 @@ export function RoundCounterAnalysisPanel({
       }
       const st = checked.archive.stateTable;
       if (
+        checked.archive.origin.runId !== activeApprovedRun.runId ||
+        checked.archive.origin.resultDigest !==
+          activeApprovedRun.resultDigest ||
+        checked.archive.origin.resultDigest === checked.archive.mathHash ||
+        checked.archive.packageHash !== activeApprovedRun.packageHash ||
+        (packageHash !== null &&
+          packageHash !== activeApprovedRun.packageHash) ||
+        checked.archive.pool.length !== activeApprovedRun.poolCount ||
         checked.archive.mathHash !== resolvedHash ||
         st.cap !== configuredCap ||
         st.minDistinctSeedsPerGroup !== minSeeds ||
@@ -376,7 +521,7 @@ export function RoundCounterAnalysisPanel({
           report.stationaryHitRate.denominator
       ) {
         throw new Error(
-          "Returned package disagrees with the approved draft revision, cap, coverage, or stationary metrics.",
+          "Returned package disagrees with the approved run identity, pool digest, draft revision, cap, coverage, or stationary metrics.",
         );
       }
       const blob = new Blob([new Uint8Array(bytes)], {
@@ -389,9 +534,7 @@ export function RoundCounterAnalysisPanel({
       link.click();
       URL.revokeObjectURL(url);
       setDownloadStatus(
-        packageHash
-          ? `Verified and downloaded v10 package (${packageHash.slice(0, 12)}…).`
-          : "Verified and downloaded v10 package.",
+        `Verified and downloaded approved run ${activeApprovedRun.runId} (${checked.archive.packageHash.slice(0, 12)}…).`,
       );
     } catch (err: unknown) {
       setDownloadError(
@@ -503,11 +646,21 @@ export function RoundCounterAnalysisPanel({
                 <div className="studio-preview-actions">
                   <Button
                     type="button"
-                    disabled={!exportReady}
+                    variant="secondary"
+                    disabled={!generateReady}
+                    onClick={() => void handleGenerateV10Run()}
+                  >
+                    {generatingRun
+                      ? "Generating & verifying v10 pool…"
+                      : "Generate & verify v10 pool"}
+                  </Button>
+                  <Button
+                    type="button"
+                    disabled={!downloadReady}
                     onClick={() => void handleDownloadV10()}
                   >
                     {downloading
-                      ? "Building & verifying v10 package…"
+                      ? "Verifying & downloading v10 package…"
                       : "Download v10 state-conditioned package (.tar)"}
                   </Button>
                 </div>

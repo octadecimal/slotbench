@@ -871,4 +871,198 @@ describe("PlaytestView round-counter resilience", () => {
       ).rejects.toThrow(/disagrees/i);
     }
   });
+
+  it("clears pending intent on invalid_round_rules (2x cap on 12x game) so raising cap to 12x does not poison retry or reload", async () => {
+    const server = new FakeStatefulServer();
+    server.visiblePerSpin = 2;
+
+    const spinSpy = vi
+      .spyOn(playtestClient, "fetchRoundCounterSpin")
+      .mockImplementation((params) => {
+        if (params.rules.cap !== null && params.rules.cap < 12_000_000n) {
+          return Promise.reject(
+            new playtestClient.PlaytestRequestError(
+              422,
+              "Set a cap in whole wager multiples covering the largest combined award.",
+              "invalid_round_rules",
+            ),
+          );
+        }
+        return Promise.resolve(server.spin(params));
+      });
+    vi.spyOn(playtestClient, "fetchRoundCounterState").mockImplementation(
+      (params) =>
+        Promise.resolve(
+          server.getState(
+            params.revisionKey,
+            params.stakeMicros,
+            params.initialBalanceMicros ?? 100_000_000n,
+          ),
+        ),
+    );
+
+    const lowCapDraft = createStudioDraft(
+      {
+        ...makeCounterDraft(),
+        targets: {
+          ...makeCounterDraft().targets,
+          cap: 2_000_000n,
+        },
+      },
+      decodeLinesDraft,
+      "base",
+    );
+    const { rerender } = render(
+      <StudioSavedGameIdProvider gameId="game-cap-retry">
+        <PlaytestView
+          draft={lowCapDraft}
+          source={dummySource}
+          returnStage={undefined}
+          launchOptions={null}
+          openStage={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </StudioSavedGameIdProvider>,
+    );
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole("combobox", { name: "Paid-round counter stake" }),
+      ).toBeEnabled(),
+    );
+
+    // First spin at 2x cap fails with API error code "invalid_round_rules".
+    fireEvent.click(screen.getByRole("button", { name: /^Spin/i }));
+    await waitFor(() =>
+      expect(screen.getByRole("alert")).toHaveTextContent(/whole wager/i),
+    );
+    expect(spinSpy.mock.calls[0]![0].rules.cap).toBe(2_000_000n);
+
+    // Raise Targets cap to 12x (same mathHash!) and retry -> MUST send 12x cap, NOT stale 2x!
+    const raisedCapDraft = createStudioDraft(
+      {
+        ...makeCounterDraft(),
+        targets: {
+          ...makeCounterDraft().targets,
+          cap: 12_000_000n,
+        },
+      },
+      decodeLinesDraft,
+      "base",
+    );
+    rerender(
+      <StudioSavedGameIdProvider gameId="game-cap-retry">
+        <PlaytestView
+          draft={raisedCapDraft}
+          source={dummySource}
+          returnStage={undefined}
+          launchOptions={null}
+          openStage={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </StudioSavedGameIdProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /^Spin/i }));
+    await waitFor(() =>
+      expect(
+        screen.getByRole("status", { name: "Paid-round counter status" }),
+      ).toHaveTextContent("Counter 2/7"),
+    );
+    expect(spinSpy.mock.calls[1]![0].rules.cap).toBe(12_000_000n);
+  });
+
+  it("reconciles live shared wallet balance after hydration replays an older settlement from another stake", async () => {
+    const server = new FakeStatefulServer();
+    server.visiblePerSpin = 2;
+    server.dropNextResponse = true;
+
+    vi.spyOn(playtestClient, "fetchRoundCounterSpin").mockImplementation(
+      (params) => Promise.resolve(server.spin(params)),
+    );
+    const stateSpy = vi
+      .spyOn(playtestClient, "fetchRoundCounterState")
+      .mockImplementation((params) =>
+        Promise.resolve(
+          server.getState(
+            params.revisionKey,
+            params.stakeMicros,
+            params.initialBalanceMicros ?? 100_000_000n,
+          ),
+        ),
+      );
+
+    const draft = createStudioDraft(
+      makeCounterDraft(),
+      decodeLinesDraft,
+      "base",
+    );
+    const { unmount } = render(
+      <StudioSavedGameIdProvider gameId="game-shared-wallet">
+        <PlaytestView
+          draft={draft}
+          source={dummySource}
+          returnStage={undefined}
+          launchOptions={null}
+          openStage={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </StudioSavedGameIdProvider>,
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole("combobox", { name: "Paid-round counter stake" }),
+      ).toBeEnabled(),
+    );
+
+    // Spin at 1x commits (balance becomes 99x) and drops response.
+    fireEvent.click(screen.getByRole("button", { name: /^Spin/i }));
+    await waitFor(() =>
+      expect(screen.getByRole("alert")).toHaveTextContent(/response lost/i),
+    );
+    unmount();
+
+    // Before reload, another spin at 2x stake moves the shared wallet from 99x -> 97x!
+    const revKey = `saved:game-shared-wallet:${MOCK_HASH}`;
+    server.wallets.set(revKey, { balance: 97_000_000n, debitedRounds: 2 });
+
+    // Reload at 1x stake: hydration replays the old 1x settlement (historical balance 99x),
+    // AND MUST reconcile live shared wallet (97x) via counter-state!
+    const reloaded = createStudioDraft(
+      makeCounterDraft(),
+      decodeLinesDraft,
+      "base",
+    );
+    const stateCallsBefore = stateSpy.mock.calls.length;
+    render(
+      <StudioSavedGameIdProvider gameId="game-shared-wallet">
+        <PlaytestView
+          draft={reloaded}
+          source={dummySource}
+          returnStage={undefined}
+          launchOptions={null}
+          openStage={vi.fn()}
+          onClose={vi.fn()}
+          renderRightRail={(snap) => (
+            <output data-testid="live-wallet">
+              {snap.balanceMicros.toString()}
+            </output>
+          )}
+        />
+      </StudioSavedGameIdProvider>,
+    );
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole("status", { name: "Paid-round counter status" }),
+      ).toHaveTextContent("Counter 2/7"),
+    );
+    // Live state reconciliation MUST have run after replay, showing 97_000_000 (not stale 99_000_000)!
+    await waitFor(() =>
+      expect(stateSpy.mock.calls.length).toBeGreaterThan(stateCallsBefore),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("live-wallet")).toHaveTextContent("97000000"),
+    );
+  });
 });

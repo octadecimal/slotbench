@@ -133,6 +133,7 @@ fn feasibility_report(
         NaturalSupport::RoundCounter {
             combinations,
             stationary_shares,
+            stop_upper_bounds: _,
         } => Support::RoundCounter {
             combinations: combinations.to_string(),
             stationary_shares: stationary_shares.clone(),

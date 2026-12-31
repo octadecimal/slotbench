@@ -669,11 +669,64 @@ pub fn assess(
         if !blockers.is_empty() {
             return Assessment::blocked(blockers, keys);
         }
+        let mut coverage_gaps = Vec::new();
+        let mut coverage = CoverageCheck {
+            evidence,
+            blockers: &mut blockers,
+            gaps: &mut coverage_gaps,
+        };
+        for exact in exacts.values() {
+            let positive = !exact.probability.is_zero();
+            let key = [exact.payout];
+            coverage.check(
+                CoverageScope::Exact,
+                (exact.payout, exact.payout),
+                if positive { &key } else { &[] },
+                exact.minima,
+                u64::from(positive),
+            );
+        }
+        for range in &plan.ranges {
+            let scope = (range.lower, range.upper);
+            let remainder_keys: Vec<Amount> = analysis
+                .stationary_payouts
+                .keys()
+                .copied()
+                .filter(|p| !excluded.contains(p) && *p >= range.lower && *p <= range.upper)
+                .collect();
+            coverage.check(
+                CoverageScope::Remainder,
+                scope,
+                &remainder_keys,
+                range.minima,
+                0,
+            );
+            let whole_keys: Vec<Amount> = analysis
+                .stationary_payouts
+                .keys()
+                .copied()
+                .filter(|p| *p >= range.lower && *p <= range.upper)
+                .collect();
+            coverage.check(
+                CoverageScope::WholeRange,
+                scope,
+                &whole_keys,
+                range.range_minima,
+                0,
+            );
+        }
+        if !blockers.is_empty() {
+            return Assessment::blocked(blockers, keys);
+        }
         return Assessment {
             blockers: Vec::new(),
             keys,
-            coverage_gaps: Vec::new(),
-            export: ExportStatus::RequiresPoolVerification,
+            export: if coverage_gaps.is_empty() {
+                ExportStatus::RequiresPoolVerification
+            } else {
+                ExportStatus::Blocked
+            },
+            coverage_gaps,
             allocation: None,
         };
     }
