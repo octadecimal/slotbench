@@ -103,6 +103,9 @@ async function buildJumpFixture(options?: {
   portraitNoRigForHeroA?: boolean;
   bonusNoRigForHeroA?: boolean;
   portraitHeroBonus?: boolean;
+  portraitOnlyHeroBonus?: boolean;
+  heroAPortraitScale?: { readonly x: number; readonly y: number };
+  cheerPicture?: boolean;
   heroBShadowLook?: boolean;
   staticBannerLook?: boolean;
 }) {
@@ -161,10 +164,27 @@ async function buildJumpFixture(options?: {
     maskId: "fg-mask-2",
   });
 
+  const withCheer = (rig: Rig): Rig =>
+    options?.cheerPicture &&
+    rig.target.kind === "element" &&
+    rig.target.id === "hero-a"
+      ? {
+          ...rig,
+          parts: rig.parts.map((part) => ({
+            ...part,
+            pictures: { cheer: { pictureId: "hero-a-cheer" } },
+          })),
+        }
+      : rig;
+
   const rigs: Rig[] = [
-    figureRig("hero-a", heroALand),
-    ...(options?.portraitNoRigForHeroA ? [] : [figureRig("hero-a", heroAPort)]),
-    ...(options?.bonusNoRigForHeroA ? [] : [figureRig("hero-a", heroABonus)]),
+    withCheer(figureRig("hero-a", heroALand)),
+    ...(options?.portraitNoRigForHeroA
+      ? []
+      : [withCheer(figureRig("hero-a", heroAPort))]),
+    ...(options?.bonusNoRigForHeroA
+      ? []
+      : [withCheer(figureRig("hero-a", heroABonus))]),
     figureRig("hero-air", heroAir),
     figureRig("hero-b", heroB),
     figureRig("bg", bg1),
@@ -358,6 +378,62 @@ async function buildJumpFixture(options?: {
     ],
   };
 
+  const cheerClips: Clip[] = options?.cheerPicture
+    ? [
+        {
+          kind: "movement",
+          id: "hero-a-win-cheer",
+          name: "win-cheer",
+          target: { kind: "element", id: "hero-a" },
+          length: 420,
+          hold: 10_000,
+          strength: 1,
+          easing: "even",
+          keepPictures: true,
+          pictures: [
+            {
+              partId: "body",
+              keys: [
+                { at: 0, picture: null },
+                { at: 0.2, picture: "cheer" },
+              ],
+            },
+          ],
+          bones: [],
+        },
+        {
+          kind: "movement",
+          id: "hero-a-way-back",
+          name: "way-back",
+          target: { kind: "element", id: "hero-a" },
+          length: 360,
+          hold: 0,
+          strength: 1,
+          easing: "even",
+          keepPictures: true,
+          pictures: [
+            {
+              partId: "body",
+              keys: [
+                { at: 0, picture: "cheer" },
+                { at: 0.45, picture: null },
+              ],
+            },
+          ],
+          bones: [
+            {
+              boneId: "torso",
+              keys: [
+                { at: 0, pose: [0, 0, 0, 1, 1] },
+                { at: 0.45, pose: [0, 8, 0, 1.06, 0.9] },
+                { at: 1, pose: [0, 0, 0, 1, 1] },
+              ],
+            },
+          ],
+        },
+      ]
+    : [];
+
   const motionDoc: MotionDocument = {
     schemaVersion: 1,
     rigs,
@@ -377,6 +453,7 @@ async function buildJumpFixture(options?: {
       screenBurst,
       jumpSequence,
       winBigSequence,
+      ...cheerClips,
     ],
   };
   const checksum = await motionChecksum(motionDoc);
@@ -531,7 +608,16 @@ async function buildJumpFixture(options?: {
           "hero-air": place(80, 520, { visible: false }),
           "hero-air-art": place(0, 0),
           "hero-a": place(80, 520),
-          "hero-a-art": place(0, 0),
+          "hero-a-art": place(
+            0,
+            0,
+            options?.heroAPortraitScale
+              ? {
+                  scaleX: options.heroAPortraitScale.x,
+                  scaleY: options.heroAPortraitScale.y,
+                }
+              : {},
+          ),
           "ground-shadow": place(80, 520, { opacity: 0.5 }),
           reels: place(0, 0),
           bg: place(0, 0),
@@ -549,13 +635,13 @@ async function buildJumpFixture(options?: {
         id: "bonus",
         name: "Bonus",
         pictures: {
-          "hero-a": "hero-a-bonus",
+          ...(!options?.portraitOnlyHeroBonus && { "hero-a": "hero-a-bonus" }),
           ...(options?.heroBShadowLook && {
             "hero-b-shadow": "hero-b-shadow-bonus",
           }),
           ...(options?.staticBannerLook && { banner: "banner-2" }),
         },
-        ...(options?.portraitHeroBonus && {
+        ...((options?.portraitHeroBonus || options?.portraitOnlyHeroBonus) && {
           portraitPictures: { "hero-a": "hero-a-bonus" },
         }),
       },
@@ -575,7 +661,10 @@ async function buildJumpFixture(options?: {
     ],
     animation: {
       motion: checksum,
-      pictures: options?.replacePropPicture ? ["hero-a-land"] : [],
+      pictures: [
+        ...(options?.replacePropPicture ? ["hero-a-land"] : []),
+        ...(options?.cheerPicture ? ["hero-a-cheer"] : []),
+      ],
       fitted: [
         {
           target: { kind: "element", id: "hero-a" },
@@ -613,6 +702,7 @@ async function buildJumpFixture(options?: {
     "hero-a-land",
     "hero-a-port",
     "hero-a-bonus",
+    "hero-a-cheer",
     "hero-a-new",
     "hero-air-1",
     "hero-b-1",
@@ -735,6 +825,7 @@ function openRealStage(
     clock,
     stage,
     built,
+    stageMotion,
     turn,
     draw,
     stepFrame,
@@ -1914,118 +2005,643 @@ describe("real Pixi stage motion behavior", () => {
     }
   });
 
-  it("softly fades a rigged figure across a timed look transition with the same curve as static pieces, surviving reversal and layout turn", async () => {
-    const { scene, textures } = await buildJumpFixture({
-      portraitHeroBonus: true,
-    });
-    const { clock, stage, built, turn, draw, dispose } = openRealStage(
-      scene,
-      textures,
-    );
+  it("softly fades a rigged figure across a timed look transition with the same curve as static pieces, surviving reversal and layout turn with matching transforms", async () => {
     const smoothstep = (x: number) => x * x * (3 - 2 * x);
-    const meshesOf = (
-      elementId: string,
-    ): { readonly label: string | undefined; readonly alpha: number }[] => {
+    const curveAlphas = (u: number) => {
+      const split = 2 / 3;
+      const clamped = Math.min(1, Math.max(0, u));
+      return {
+        topAlpha: clamped >= split ? 1 : smoothstep(clamped / split),
+        baseAlpha:
+          clamped <= split
+            ? 1
+            : 1 - smoothstep((clamped - split) / (1 - split)),
+      };
+    };
+    const rawMeshesOf = (built: BuiltStageScene, elementId: string): Mesh[] => {
+      const container = built.elements.get(elementId)?.container;
+      if (!container) return [];
+      const out: Mesh[] = [];
+      const walk = (node: Container) => {
+        if (node instanceof Mesh) out.push(node);
+        for (const child of node.children) walk(child);
+      };
+      walk(container);
+      return out;
+    };
+    const meshesOf = (built: BuiltStageScene, elementId: string) =>
+      rawMeshesOf(built, elementId).map((mesh) => ({
+        mesh,
+        label: mesh.texture.label,
+        alpha: mesh.alpha,
+        renderable: mesh.renderable,
+        x: mesh.position.x,
+        y: mesh.position.y,
+        sx: mesh.scale.x,
+        sy: mesh.scale.y,
+        rotation: mesh.rotation,
+        skewX: mesh.skew.x,
+        skewY: mesh.skew.y,
+        pivotX: mesh.pivot.x,
+        pivotY: mesh.pivot.y,
+      }));
+    const expectSameTransform = (
+      pair: ReturnType<typeof meshesOf>,
+      label: string,
+    ) => {
+      expect(pair, `${label}: expected 2 meshes`).toHaveLength(2);
+      const [a, b] = pair;
+      expect(b!.x, `${label}: x`).toBeCloseTo(a!.x, 4);
+      expect(b!.y, `${label}: y`).toBeCloseTo(a!.y, 4);
+      expect(b!.sx, `${label}: scale.x`).toBeCloseTo(a!.sx, 4);
+      expect(b!.sy, `${label}: scale.y`).toBeCloseTo(a!.sy, 4);
+      expect(b!.rotation, `${label}: rotation`).toBeCloseTo(a!.rotation, 4);
+      expect(b!.skewX, `${label}: skew.x`).toBeCloseTo(a!.skewX, 4);
+      expect(b!.skewY, `${label}: skew.y`).toBeCloseTo(a!.skewY, 4);
+      expect(b!.pivotX, `${label}: pivot.x`).toBeCloseTo(a!.pivotX, 4);
+      expect(b!.pivotY, `${label}: pivot.y`).toBeCloseTo(a!.pivotY, 4);
+    };
+
+    // 1. Curve parity + matching place/scale/rotation/skew/pivot at start, middle,
+    //    after turn to portrait (distinct scale), reversal, and turn back to landscape.
+    {
+      const { scene, textures } = await buildJumpFixture({
+        portraitHeroBonus: true,
+        heroAPortraitScale: { x: 0.75, y: 0.85 },
+      });
+      const { clock, stage, built, turn, draw, dispose } = openRealStage(
+        scene,
+        textures,
+      );
+      try {
+        draw();
+        expect(meshesOf(built, "hero-a")).toHaveLength(1);
+        expect(meshesOf(built, "hero-a")[0]?.label).toBe("hero-a-land");
+
+        const toBonus = stage.running.call("setLook", {
+          scene: "arena",
+          look: "bonus",
+          ms: 600,
+        });
+        draw();
+        const atStart = meshesOf(built, "hero-a");
+        expectSameTransform(atStart, "start");
+        expect(atStart[0]?.x).toBeCloseTo(-40, 4);
+        expect(atStart[0]?.y).toBeCloseTo(-120, 4);
+        expect(atStart[0]?.label).toBe("hero-a-land");
+        expect(atStart[0]?.alpha).toBe(1);
+        expect(atStart[1]?.label).toBe("hero-a-bonus");
+        expect(atStart[1]?.alpha).toBe(0);
+
+        clock.advance(16);
+        draw();
+        const at16 = meshesOf(built, "hero-a");
+        expectSameTransform(at16, "16 ms");
+        expect(at16[0]?.label).toBe("hero-a-land");
+        expect(at16[0]?.alpha).toBe(1);
+        expect(at16[1]?.label).toBe("hero-a-bonus");
+        expect(at16[1]!.alpha).toBeCloseTo(
+          curveAlphas(16 / 600).topAlpha,
+          4,
+        );
+        expect(at16[1]!.alpha).toBeLessThan(0.01);
+
+        clock.advance(288);
+        draw();
+        const atMid = meshesOf(built, "hero-a");
+        expectSameTransform(atMid, "middle");
+        expect(atMid[0]?.label).toBe("hero-a-land");
+        expect(atMid[0]?.alpha).toBe(1);
+        expect(atMid[1]?.label).toBe("hero-a-bonus");
+        expect(atMid[1]!.alpha).toBeCloseTo(
+          curveAlphas(304 / 600).topAlpha,
+          4,
+        );
+
+        // Turn to portrait mid-transition: continues along the curve with portrait scale/place on both meshes.
+        turn(true);
+        draw();
+        const afterTurn = meshesOf(built, "hero-a");
+        expectSameTransform(afterTurn, "after turn to portrait");
+        expect(afterTurn[0]?.sx).toBeCloseTo(0.75, 4);
+        expect(afterTurn[0]?.sy).toBeCloseTo(0.85, 4);
+        expect(afterTurn[0]?.label).toBe("hero-a-port");
+        expect(afterTurn[0]?.alpha).toBe(1);
+        expect(afterTurn[1]?.label).toBe("hero-a-bonus");
+        expect(afterTurn[1]!.alpha).toBeCloseTo(atMid[1]!.alpha, 4);
+
+        // At 496 ms (final third): new picture whole on top, old fades out underneath.
+        clock.advance(192);
+        draw();
+        const at496 = meshesOf(built, "hero-a");
+        expectSameTransform(at496, "496 ms");
+        expect(at496[0]?.label).toBe("hero-a-port");
+        expect(at496[0]!.alpha).toBeCloseTo(
+          curveAlphas(496 / 600).baseAlpha,
+          4,
+        );
+        expect(at496[1]?.label).toBe("hero-a-bonus");
+        expect(at496[1]?.alpha).toBe(1);
+
+        // Reverse mid-transition and turn back to landscape: both meshes still share place and scale!
+        const backNormal = stage.running.call("setLook", {
+          scene: "arena",
+          ms: 600,
+        });
+        draw();
+        const onReverse = meshesOf(built, "hero-a");
+        expectSameTransform(onReverse, "on reverse");
+        expect(onReverse[0]?.label).toBe("hero-a-port");
+        expect(onReverse[0]!.alpha).toBeCloseTo(at496[0]!.alpha, 4);
+        expect(onReverse[1]?.label).toBe("hero-a-bonus");
+        expect(onReverse[1]!.alpha).toBeCloseTo(at496[1]!.alpha, 4);
+
+        turn(false);
+        draw();
+        const afterTurnBack = meshesOf(built, "hero-a");
+        expectSameTransform(afterTurnBack, "after turning back to landscape");
+        expect(afterTurnBack[0]?.x).toBeCloseTo(-40, 4);
+        expect(afterTurnBack[0]?.y).toBeCloseTo(-120, 4);
+        expect(afterTurnBack[0]?.sx).toBeCloseTo(1, 4);
+        expect(afterTurnBack[0]?.sy).toBeCloseTo(1, 4);
+
+        // If the rig's own mesh transform changes mid-fade, the sibling follows on the next draw.
+        afterTurnBack[0]!.mesh.rotation = 0.25;
+        afterTurnBack[0]!.mesh.skew.set(0.1, -0.05);
+        afterTurnBack[0]!.mesh.pivot.set(3, 5);
+        draw();
+        expectSameTransform(
+          meshesOf(built, "hero-a"),
+          "mid-fade transform follow",
+        );
+
+        clock.advance(640);
+        draw();
+        await Promise.all([toBonus, backNormal]);
+        const atEnd = meshesOf(built, "hero-a");
+        expect(atEnd).toHaveLength(1);
+        expect(atEnd[0]?.label).toBe("hero-a-land");
+        expect(atEnd[0]?.alpha).toBe(1);
+        expect(atEnd[0]?.renderable).toBe(true);
+      } finally {
+        dispose();
+      }
+    }
+  });
+
+  it("keeps the cheering pose whole during a special-win look fade until the squash swap, then resumes the resting fade along the curve", async () => {
+    const smoothstep = (x: number) => x * x * (3 - 2 * x);
+    const curveAlphas = (u: number) => {
+      const split = 2 / 3;
+      const clamped = Math.min(1, Math.max(0, u));
+      return {
+        topAlpha: clamped >= split ? 1 : smoothstep(clamped / split),
+        baseAlpha:
+          clamped <= split
+            ? 1
+            : 1 - smoothstep((clamped - split) / (1 - split)),
+      };
+    };
+    const meshesOf = (built: BuiltStageScene, elementId: string) => {
       const container = built.elements.get(elementId)?.container;
       if (!container) return [];
       const out: {
+        readonly mesh: Mesh;
         readonly label: string | undefined;
         readonly alpha: number;
+        readonly renderable: boolean;
+        readonly x: number;
+        readonly y: number;
+        readonly sx: number;
+        readonly sy: number;
       }[] = [];
       const walk = (node: Container) => {
         if (node instanceof Mesh) {
-          out.push({ label: node.texture.label, alpha: node.alpha });
+          out.push({
+            mesh: node,
+            label: node.texture.label,
+            alpha: node.alpha,
+            renderable: node.renderable,
+            x: node.position.x,
+            y: node.position.y,
+            sx: node.scale.x,
+            sy: node.scale.y,
+          });
         }
         for (const child of node.children) walk(child);
       };
       walk(container);
       return out;
     };
-    try {
-      draw();
-      expect(meshesOf("hero-a")).toHaveLength(1);
-      expect(meshesOf("hero-a")[0]?.label).toBe("hero-a-land");
 
-      const toBonus = stage.running.call("setLook", {
-        scene: "arena",
-        look: "bonus",
-        ms: 600,
+    // 2. End of a special win with a second picture and cheering pose: every 16 ms of way-back
+    //    shows exactly one pose, cheer stays whole until the squash swap, then the resting fade
+    //    resumes from the current time with no opacity jump beyond the curve.
+    {
+      const { scene, textures } = await buildJumpFixture({
+        portraitHeroBonus: true,
+        cheerPicture: true,
       });
-      draw();
-      // At u = 0: old picture stays whole underneath (alpha 1); new picture on top starts at alpha 0
-      // so transparent areas of the old picture never reveal the new picture abruptly.
-      const atStart = meshesOf("hero-a");
-      expect(atStart).toHaveLength(2);
-      expect(atStart[0]?.label).toBe("hero-a-land");
-      expect(atStart[0]?.alpha).toBe(1);
-      expect(atStart[1]?.label).toBe("hero-a-bonus");
-      expect(atStart[1]?.alpha).toBe(0);
-
-      // At 16 ms (u = 16/600): new picture eases in smoothly (< 0.01), old stays whole (alpha 1).
-      clock.advance(16);
-      draw();
-      const at16 = meshesOf("hero-a");
-      expect(at16[0]?.label).toBe("hero-a-land");
-      expect(at16[0]?.alpha).toBe(1);
-      expect(at16[1]?.label).toBe("hero-a-bonus");
-      expect(at16[1]!.alpha).toBeCloseTo(smoothstep(16 / 600 / (2 / 3)), 4);
-      expect(at16[1]!.alpha).toBeLessThan(0.01);
-
-      // At 304 ms (u = 304/600): old still alpha 1 underneath, new at smoothstep(u / (2/3)) on top.
-      clock.advance(288);
-      draw();
-      const atMid = meshesOf("hero-a");
-      expect(atMid).toHaveLength(2);
-      expect(atMid[0]?.label).toBe("hero-a-land");
-      expect(atMid[0]?.alpha).toBe(1);
-      expect(atMid[1]?.label).toBe("hero-a-bonus");
-      expect(atMid[1]!.alpha).toBeCloseTo(smoothstep(304 / 600 / (2 / 3)), 4);
-
-      // Turn to portrait mid-transition: continues transition in portrait instead of ending it!
-      turn(true);
-      draw();
-      const afterTurn = meshesOf("hero-a");
-      expect(afterTurn).toHaveLength(2);
-      expect(afterTurn[0]?.label).toBe("hero-a-port");
-      expect(afterTurn[0]?.alpha).toBe(1);
-      expect(afterTurn[1]?.label).toBe("hero-a-bonus");
-      expect(afterTurn[1]!.alpha).toBeCloseTo(atMid[1]!.alpha, 4);
-
-      // At 496 ms (inside final third): new picture is whole (alpha 1), old fades out below it.
-      clock.advance(192);
-      draw();
-      const at496 = meshesOf("hero-a");
-      expect(at496).toHaveLength(2);
-      expect(at496[0]?.label).toBe("hero-a-port");
-      expect(at496[0]!.alpha).toBeCloseTo(
-        1 - smoothstep((496 / 600 - 2 / 3) / (1 / 3)),
-        4,
+      const { clock, stage, built, draw, dispose } = openRealStage(
+        scene,
+        textures,
       );
-      expect(at496[1]?.label).toBe("hero-a-bonus");
-      expect(at496[1]?.alpha).toBe(1);
+      try {
+        await stage.running.call("setLook", { scene: "arena", look: "bonus" });
+        void stage.running.call("playClip", {
+          element: { scene: "arena", element: "hero-a" },
+          clip: "win-cheer",
+        });
+        clock.advance(200);
+        draw();
+        expect(meshesOf(built, "hero-a")[0]?.label).toBe("hero-a-cheer");
 
-      // Reverse mid-transition back to normal look: exact same layers & alphas (zero jump).
-      const backNormal = stage.running.call("setLook", {
-        scene: "arena",
-        ms: 600,
+        // Special win ends: look fades back over 600 ms while way-back (360 ms, swaps at 162 ms) runs.
+        const toNormal = stage.running.call("setLook", {
+          scene: "arena",
+          ms: 600,
+        });
+        await stage.running.call("stopClip", {
+          element: { scene: "arena", element: "hero-a" },
+          clip: "win-cheer",
+          quiet: true,
+        });
+        const wayBack = stage.running.call("playClip", {
+          element: { scene: "arena", element: "hero-a" },
+          clip: "way-back",
+        });
+
+        let swapCount = 0;
+        let prevPoseKind: "cheer" | "rest" | undefined;
+        let prevBonusAlpha: number | undefined;
+        let prevLandAlpha: number | undefined;
+        let prevU = 0;
+
+        for (let t = 0; t <= 640; t += 16) {
+          if (t > 0) clock.advance(16);
+          draw();
+          const all = meshesOf(built, "hero-a");
+          const visible = all.filter((m) => m.renderable && m.alpha > 0);
+          const cheerVis = visible.filter((m) => m.label === "hero-a-cheer");
+          const restVis = visible.filter((m) => m.label !== "hero-a-cheer");
+          expect(
+            cheerVis.length > 0 && restVis.length > 0,
+            `t=${t} ms: cheer and rest must never show together`,
+          ).toBe(false);
+          const poseKind: "cheer" | "rest" =
+            cheerVis.length > 0 ? "cheer" : "rest";
+          if (prevPoseKind !== undefined && prevPoseKind !== poseKind) {
+            swapCount += 1;
+          }
+
+          if (t < 162) {
+            expect(poseKind, `t=${t} ms: must still show cheer`).toBe("cheer");
+            expect(cheerVis).toHaveLength(1);
+            expect(cheerVis[0]!.alpha, `t=${t} ms: cheer must be whole`).toBe(
+              1,
+            );
+          } else if (t < 600) {
+            expect(poseKind, `t=${t} ms: must show resting pose`).toBe("rest");
+            expect(all, `special-win end t=${t} ms`).toHaveLength(2);
+            expect(all[1]!.x).toBeCloseTo(all[0]!.x, 4);
+            expect(all[1]!.y).toBeCloseTo(all[0]!.y, 4);
+            expect(all[1]!.sx).toBeCloseTo(all[0]!.sx, 4);
+            expect(all[1]!.sy).toBeCloseTo(all[0]!.sy, 4);
+            const u = t / 600;
+            const expected = curveAlphas(u);
+            const bonus = all.find((m) => m.label === "hero-a-bonus");
+            const land = all.find((m) => m.label === "hero-a-land");
+            expect(bonus?.alpha, `t=${t} ms: bonus alpha`).toBeCloseTo(
+              expected.baseAlpha,
+              4,
+            );
+            expect(land?.alpha, `t=${t} ms: land alpha`).toBeCloseTo(
+              expected.topAlpha,
+              4,
+            );
+            if (prevPoseKind === "rest") {
+              const prevExpected = curveAlphas(prevU);
+              const maxBonusDelta =
+                Math.abs(expected.baseAlpha - prevExpected.baseAlpha) + 1e-4;
+              const maxLandDelta =
+                Math.abs(expected.topAlpha - prevExpected.topAlpha) + 1e-4;
+              expect(
+                Math.abs(bonus!.alpha - prevBonusAlpha!),
+                `t=${t} ms: bonus alpha step`,
+              ).toBeLessThanOrEqual(maxBonusDelta);
+              expect(
+                Math.abs(land!.alpha - prevLandAlpha!),
+                `t=${t} ms: land alpha step`,
+              ).toBeLessThanOrEqual(maxLandDelta);
+            }
+            prevBonusAlpha = bonus!.alpha;
+            prevLandAlpha = land!.alpha;
+          } else {
+            expect(all, `t=${t} ms: only one mesh after end`).toHaveLength(1);
+            expect(all[0]?.label).toBe("hero-a-land");
+            expect(all[0]?.alpha).toBe(1);
+            expect(all[0]?.renderable).toBe(true);
+          }
+          prevPoseKind = poseKind;
+          prevU = Math.min(1, t / 600);
+        }
+        expect(swapCount).toBe(1);
+        await Promise.all([toNormal, wayBack]);
+      } finally {
+        dispose();
+      }
+    }
+  });
+
+  it("keeps look transition progress on repeated timed requests and across turns from equal-picture layouts into differing layouts", async () => {
+    const smoothstep = (x: number) => x * x * (3 - 2 * x);
+    const curveAlphas = (u: number) => {
+      const split = 2 / 3;
+      const clamped = Math.min(1, Math.max(0, u));
+      return {
+        topAlpha: clamped >= split ? 1 : smoothstep(clamped / split),
+        baseAlpha:
+          clamped <= split
+            ? 1
+            : 1 - smoothstep((clamped - split) / (1 - split)),
+      };
+    };
+    const meshesOf = (built: BuiltStageScene, elementId: string) => {
+      const container = built.elements.get(elementId)?.container;
+      if (!container) return [];
+      const out: {
+        readonly mesh: Mesh;
+        readonly label: string | undefined;
+        readonly alpha: number;
+        readonly renderable: boolean;
+        readonly x: number;
+        readonly y: number;
+        readonly sx: number;
+        readonly sy: number;
+      }[] = [];
+      const walk = (node: Container) => {
+        if (node instanceof Mesh) {
+          out.push({
+            mesh: node,
+            label: node.texture.label,
+            alpha: node.alpha,
+            renderable: node.renderable,
+            x: node.position.x,
+            y: node.position.y,
+            sx: node.scale.x,
+            sy: node.scale.y,
+          });
+        }
+        for (const child of node.children) walk(child);
+      };
+      walk(container);
+      return out;
+    };
+
+    // 3. Same timed request 16 ms later AND turn from equal-picture layout into differing layout.
+    {
+      const { scene, textures } = await buildJumpFixture({
+        portraitHeroBonus: true,
       });
-      draw();
-      const onReverse = meshesOf("hero-a");
-      expect(onReverse).toHaveLength(2);
-      expect(onReverse[0]?.label).toBe("hero-a-port");
-      expect(onReverse[0]!.alpha).toBeCloseTo(at496[0]!.alpha, 4);
-      expect(onReverse[1]?.label).toBe("hero-a-bonus");
-      expect(onReverse[1]!.alpha).toBeCloseTo(at496[1]!.alpha, 4);
+      const { clock, stage, built, draw, dispose } = openRealStage(
+        scene,
+        textures,
+      );
+      try {
+        draw();
+        const first = stage.running.call("setLook", {
+          scene: "arena",
+          look: "bonus",
+          ms: 600,
+        });
+        clock.advance(16);
+        draw();
+        const beforeRepeat = meshesOf(built, "hero-a");
+        expect(beforeRepeat).toHaveLength(2);
+        const u16 = 16 / 600;
+        expect(beforeRepeat[1]!.alpha).toBeCloseTo(
+          curveAlphas(u16).topAlpha,
+          4,
+        );
 
-      clock.advance(640);
-      draw();
-      await Promise.all([toBonus, backNormal]);
-      const atEnd = meshesOf("hero-a");
-      expect(atEnd).toHaveLength(1);
-      expect(atEnd[0]?.label).toBe("hero-a-port");
-      expect(atEnd[0]?.alpha).toBe(1);
-    } finally {
-      dispose();
+        // Asking for the same timed look 16 ms later must NOT snap bonus to alpha 1.
+        const second = stage.running.call("setLook", {
+          scene: "arena",
+          look: "bonus",
+          ms: 600,
+        });
+        draw();
+        const onRepeat = meshesOf(built, "hero-a");
+        expect(onRepeat, "on repeated timed setLook").toHaveLength(2);
+        expect(onRepeat[1]!.x).toBeCloseTo(onRepeat[0]!.x, 4);
+        expect(onRepeat[1]!.y).toBeCloseTo(onRepeat[0]!.y, 4);
+        expect(onRepeat[0]?.label).toBe("hero-a-land");
+        expect(onRepeat[0]?.alpha).toBe(1);
+        expect(onRepeat[1]?.label).toBe("hero-a-bonus");
+        expect(onRepeat[1]!.alpha).toBeCloseTo(curveAlphas(u16).topAlpha, 4);
+
+        clock.advance(16);
+        draw();
+        const uAfter = u16 + (1 - u16) * (16 / 600);
+        const afterRepeat = meshesOf(built, "hero-a");
+        expect(afterRepeat[1]!.alpha).toBeCloseTo(
+          curveAlphas(uAfter).topAlpha,
+          4,
+        );
+
+        clock.advance(600);
+        draw();
+        await Promise.all([first, second]);
+        expect(meshesOf(built, "hero-a")).toHaveLength(1);
+      } finally {
+        dispose();
+      }
+    }
+    {
+      const { scene, textures } = await buildJumpFixture({
+        portraitOnlyHeroBonus: true,
+      });
+      const { clock, stage, built, turn, draw, dispose } = openRealStage(
+        scene,
+        textures,
+      );
+      try {
+        draw();
+        // Landscape: normal and bonus both use hero-a-land (no pair needed there).
+        const toBonus = stage.running.call("setLook", {
+          scene: "arena",
+          look: "bonus",
+          ms: 600,
+        });
+        clock.advance(304);
+        draw();
+        expect(meshesOf(built, "hero-a")).toHaveLength(1);
+        expect(meshesOf(built, "hero-a")[0]?.label).toBe("hero-a-land");
+
+        // Turn to portrait where normal (hero-a-port) and bonus (hero-a-bonus) differ:
+        // transition progress must continue at u = 304/600 along the curve.
+        turn(true);
+        draw();
+        const inPortrait = meshesOf(built, "hero-a");
+        expect(inPortrait, "turn from equal layout to differing").toHaveLength(
+          2,
+        );
+        expect(inPortrait[1]!.x).toBeCloseTo(inPortrait[0]!.x, 4);
+        expect(inPortrait[1]!.y).toBeCloseTo(inPortrait[0]!.y, 4);
+        expect(inPortrait[0]?.label).toBe("hero-a-port");
+        expect(inPortrait[0]?.alpha).toBe(1);
+        expect(inPortrait[1]?.label).toBe("hero-a-bonus");
+        expect(inPortrait[1]!.alpha).toBeCloseTo(
+          curveAlphas(304 / 600).topAlpha,
+          4,
+        );
+
+        clock.advance(320);
+        draw();
+        await toBonus;
+        const done = meshesOf(built, "hero-a");
+        expect(done).toHaveLength(1);
+        expect(done[0]?.label).toBe("hero-a-bonus");
+        expect(done[0]?.alpha).toBe(1);
+      } finally {
+        dispose();
+      }
+    }
+  });
+
+  it("clears the look transition on skip, jump, and motion clear, leaving one whole mesh with no second behind", async () => {
+    const meshesOf = (built: BuiltStageScene, elementId: string) => {
+      const container = built.elements.get(elementId)?.container;
+      if (!container) return [];
+      const out: {
+        readonly mesh: Mesh;
+        readonly label: string | undefined;
+        readonly alpha: number;
+        readonly renderable: boolean;
+      }[] = [];
+      const walk = (node: Container) => {
+        if (node instanceof Mesh) {
+          out.push({
+            mesh: node,
+            label: node.texture.label,
+            alpha: node.alpha,
+            renderable: node.renderable,
+          });
+        }
+        for (const child of node.children) walk(child);
+      };
+      walk(container);
+      return out;
+    };
+
+    // 4. Skip, jump (replay), and lost graphics in the middle leave one mesh, whole, with no second behind.
+    {
+      const { scene, textures } = await buildJumpFixture({
+        portraitHeroBonus: true,
+      });
+      const { clock, stage, built, stageMotion, draw, dispose } = openRealStage(
+        scene,
+        textures,
+      );
+      try {
+        draw();
+        // 4a. Skip (snap) mid-transition.
+        void stage.running.call("setLook", {
+          scene: "arena",
+          look: "bonus",
+          ms: 600,
+        });
+        clock.advance(300);
+        draw();
+        const beforeSnap = meshesOf(built, "hero-a");
+        expect(beforeSnap).toHaveLength(2);
+        const oldSibling = beforeSnap[0]!.mesh;
+        stage.running.snap();
+        draw();
+        const afterSnap = meshesOf(built, "hero-a");
+        expect(afterSnap).toHaveLength(1);
+        expect(afterSnap[0]?.label).toBe("hero-a-bonus");
+        expect(afterSnap[0]?.alpha).toBe(1);
+        expect(afterSnap[0]?.renderable).toBe(true);
+        expect(oldSibling.destroyed).toBe(true);
+
+        // 4b. Jump (replay rewind) mid-transition.
+        await stage.running.call("setLook", { scene: "arena" });
+        draw();
+        const unwind = stage.running.replay!.remember();
+        void stage.running.call("setLook", {
+          scene: "arena",
+          look: "bonus",
+          ms: 600,
+        });
+        clock.advance(300);
+        draw();
+        expect(meshesOf(built, "hero-a")).toHaveLength(2);
+        unwind();
+        draw();
+        const afterJump = meshesOf(built, "hero-a");
+        expect(afterJump).toHaveLength(1);
+        expect(afterJump[0]?.label).toBe("hero-a-land");
+        expect(afterJump[0]?.alpha).toBe(1);
+        expect(afterJump[0]?.renderable).toBe(true);
+
+        // 4c. Request without time clears transition immediately.
+        void stage.running.call("setLook", {
+          scene: "arena",
+          look: "bonus",
+          ms: 600,
+        });
+        clock.advance(304);
+        draw();
+        expect(meshesOf(built, "hero-a")).toHaveLength(2);
+        await stage.running.call("setLook", { scene: "arena" });
+        draw();
+        const afterInstant = meshesOf(built, "hero-a");
+        expect(afterInstant).toHaveLength(1);
+        expect(afterInstant[0]?.label).toBe("hero-a-land");
+        expect(afterInstant[0]?.alpha).toBe(1);
+        expect(afterInstant[0]?.renderable).toBe(true);
+
+        // 4d. Direct motion clear (reset) and lost-graphics restore mid-transition
+        //     both leave one whole mesh with no second mesh behind.
+        void stage.running.call("setLook", {
+          scene: "arena",
+          look: "bonus",
+          ms: 600,
+        });
+        clock.advance(304);
+        draw();
+        expect(meshesOf(built, "hero-a")).toHaveLength(2);
+        stageMotion!.hooks.clear("arena");
+        draw();
+        const afterClear = meshesOf(built, "hero-a");
+        expect(afterClear).toHaveLength(1);
+        expect(afterClear[0]?.label).toBe("hero-a-bonus");
+        expect(afterClear[0]?.alpha).toBe(1);
+        expect(afterClear[0]?.renderable).toBe(true);
+
+        await stage.running.call("setLook", { scene: "arena" });
+        const toBonusRestore = stage.running.call("setLook", {
+          scene: "arena",
+          look: "bonus",
+          ms: 600,
+        });
+        clock.advance(304);
+        draw();
+        expect(meshesOf(built, "hero-a")).toHaveLength(2);
+        stageMotion!.prepare();
+        draw();
+        clock.advance(320);
+        draw();
+        await toBonusRestore;
+        const afterRestoreFinish = meshesOf(built, "hero-a");
+        expect(afterRestoreFinish).toHaveLength(1);
+        expect(afterRestoreFinish[0]?.label).toBe("hero-a-bonus");
+        expect(afterRestoreFinish[0]?.alpha).toBe(1);
+        expect(afterRestoreFinish[0]?.renderable).toBe(true);
+      } finally {
+        dispose();
+      }
     }
   });
 
