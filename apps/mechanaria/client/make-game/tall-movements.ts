@@ -21,7 +21,8 @@ const at = (ms: number, pose: Pose) => ({ at: ms / length, pose });
 
 /** A part of a picture that grows from `from` to `full` and then breathes. */
 function grow(from: number, full: number, sway: number) {
-  const bud: Pose = [0, 0, 0, 0.3, 0.1];
+  // Too small to be seen: nothing lies under a symbol that has not left yet.
+  const bud: Pose = [0, 0, 0, 0.001, 0.001];
   const breathing: Pose = [0, 0, sway, 1.01, 1.015];
   return [
     at(0, bud),
