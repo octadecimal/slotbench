@@ -539,6 +539,7 @@ for (const kind of ["gilded", "corners"] as const) {
 
       await countTextureUploads(page);
       await page.setViewportSize({ width: 640, height: 360 });
+      await page.clock.install();
       const dev = await openGame(page, folder, "big");
       try {
         await holdTime(page);
@@ -977,6 +978,7 @@ for (const kind of ["gilded", "corners"] as const) {
     );
 
     await page.setViewportSize({ width: 640, height: 360 });
+    await page.clock.install();
     await server.start({ game: folder, rounds: "loss,even,above" });
     const dev = await client(folder);
     await page.route(/\/src\/open-game\.ts(?:\?|$)/, async (route) => {
@@ -1249,6 +1251,7 @@ for (const kind of ["corners", "gilded"] as const) {
     );
 
     await page.setViewportSize({ width: 390, height: 844 });
+    await page.clock.install();
     const dev = await openGame(page, folder, "multi2");
     const raise = page.getByRole("button", {
       name: "Raise the bet",
@@ -1333,6 +1336,7 @@ test("corners 15-cell win and reducedMotion have no single-frame white flash acr
   );
 
   await page.setViewportSize({ width: 640, height: 360 });
+  await page.clock.install();
   const dev = await openGame(page, folder, "big");
   const raise = page.getByRole("button", {
     name: "Raise the bet",
