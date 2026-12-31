@@ -178,7 +178,7 @@ describe("configuredPictureMaker loopback validation", () => {
 
 describe("buildFramesPrompt word-for-word", () => {
   const turnTail =
-    " Center it, seen straight from the front unless described otherwise, fully visible with clear room around it on all sides. Isolate it on a plain flat cool gray background (#82898c), with no floor or cast shadow. No added letters, numbers or text. Style: Cartoon.";
+    " Its front shows exactly what is described here, large and clear, and nothing else. Center it, seen straight from the front unless described otherwise, fully visible with clear room around it on all sides. Isolate it on a plain flat cool gray background (#82898c), with no floor or cast shadow. No added letters, numbers, text, currency signs or symbols. Style: Cartoon.";
   const burstTail =
     " The center is empty black at first. Then the burst starts small and opens quickly outward in all directions. Pieces fly apart, then thin out and go out like light, leaving pure black. Fixed camera. At its largest the burst fills about two thirds of the picture, with wide empty black space on all four sides. Keep the entire burst inside the frame on a pure black background with no floor or horizon. No added fire, smoke, ashes or text. Style: Cartoon. Everything is made of light and color, without outlines.";
 
@@ -186,15 +186,15 @@ describe("buildFramesPrompt word-for-word", () => {
     expect(
       buildFramesPrompt({
         kind: "turn",
-        subject: "A gold coin",
+        subject: "A gold coin with a honeycomb on it",
         style: "Cartoon.",
       }),
     ).toEqual({
       ok: true,
-      subject: "A gold coin",
+      subject: "A gold coin with a honeycomb on it",
       style: "Cartoon.",
       prompt:
-        "One object: A gold coin. Center it, seen straight from the front unless described otherwise, fully visible with clear room around it on all sides. Isolate it on a plain flat cool gray background (#82898c), with no floor or cast shadow. No added letters, numbers or text. Style: Cartoon.",
+        "One object: A gold coin with a honeycomb on it. Its front shows exactly what is described here, large and clear, and nothing else. Center it, seen straight from the front unless described otherwise, fully visible with clear room around it on all sides. Isolate it on a plain flat cool gray background (#82898c), with no floor or cast shadow. No added letters, numbers, text, currency signs or symbols. Style: Cartoon.",
     });
   });
 
@@ -227,6 +227,7 @@ describe("buildFramesPrompt word-for-word", () => {
     "a sign saying WIN",
     "a crown at an angle",
     "a 4-leaf clover",
+    "a coin with a dollar sign",
   ])("leaves the instructions around %s the same", (subject) => {
     const style = "Cartoon.";
     expect(buildFramesPrompt({ kind: "turn", subject, style })).toMatchObject({
@@ -689,6 +690,86 @@ describe("picture maker server state machine and fake host scenarios", () => {
       expect(fake.getStats().generationSubmissions).toHaveLength(5);
     }
   }, 30_000);
+
+  it("protects finished pictures when an automatic start has a stale run ID", async () => {
+    const fake = await startFakePictureMaker();
+    onTestFinished(() => fake.close());
+    const { repository, gameFolder } = await makePocketLinesRepo();
+    const studio = await startServer({
+      repository,
+      gameFolder,
+      pictureMakerOrigin: fake.origin,
+      pictureMakerOptions: FAST_MAKER_OPTIONS,
+    });
+    const turn = {
+      kind: "turn",
+      clipName: "Coin",
+      subject: "Gold coin",
+      style: "Flat shapes.",
+    };
+    const first = await ask(studio.port, {
+      method: "POST",
+      path: "/picture-maker/start",
+      body: JSON.stringify(turn),
+    });
+    expect(first.status).toBe(200);
+    const id = okRunRespSchema.parse(JSON.parse(first.body)).run.runId;
+    const finished = await pollUntilSettled(studio.port);
+    expect(finished.run?.versions.map(({ status }) => status)).toEqual([
+      "ready",
+      "ready",
+      "ready",
+      "ready",
+    ]);
+
+    const stale = await ask(studio.port, {
+      method: "POST",
+      path: "/picture-maker/start",
+      body: JSON.stringify({ ...turn, expectedRunId: null }),
+    });
+    expect(stale.status).toBe(409);
+    expect((await pollUntilSettled(studio.port)).run).toMatchObject({
+      runId: id,
+      status: "ready",
+      versions: finished.run?.versions,
+    });
+    expect(fake.getStats().generationSubmissions).toHaveLength(4);
+  });
+
+  it("reports exact reasons for clipped and non-spreading generated bursts", async () => {
+    const fake = await startFakePictureMaker({
+      burstVariants: ["edge", "no-spread"],
+    });
+    onTestFinished(() => fake.close());
+    const { repository, gameFolder } = await makePocketLinesRepo();
+    const studio = await startServer({
+      repository,
+      gameFolder,
+      pictureMakerOrigin: fake.origin,
+      pictureMakerOptions: FAST_MAKER_OPTIONS,
+    });
+    const started = await ask(studio.port, {
+      method: "POST",
+      path: "/picture-maker/start",
+      body: JSON.stringify({
+        kind: "burst",
+        clipName: "Honey splash",
+        subject: "Honey splashing out from the middle",
+        style: "Soft painting",
+      }),
+    });
+    expect(started.status).toBe(200);
+    const settled = await pollUntilSettled(studio.port);
+    expect(settled.run?.status).toBe("ready");
+    expect(
+      settled.run?.versions.map(({ status, error }) => ({ status, error })),
+    ).toEqual([
+      { status: "failed", error: "It was cut off at the edge." },
+      { status: "failed", error: "It didn’t spread out." },
+      { status: "ready", error: undefined },
+      { status: "ready", error: undefined },
+    ]);
+  });
 
   it("reports restarted and sends zero submissions after a server restart", async () => {
     const fake = await startFakePictureMaker({ delayMs: 80 });

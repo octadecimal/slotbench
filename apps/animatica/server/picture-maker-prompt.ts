@@ -128,7 +128,7 @@ export function buildFramesPrompt(
       ok: true,
       subject,
       style,
-      prompt: `One object: ${subjectSentence} Center it, seen straight from the front unless described otherwise, fully visible with clear room around it on all sides. Isolate it on a plain flat cool gray background (#82898c), with no floor or cast shadow. No added letters, numbers or text. Style: ${style}`,
+      prompt: `One object: ${subjectSentence} Its front shows exactly what is described here, large and clear, and nothing else. Center it, seen straight from the front unless described otherwise, fully visible with clear room around it on all sides. Isolate it on a plain flat cool gray background (#82898c), with no floor or cast shadow. No added letters, numbers, text, currency signs or symbols. Style: ${style}`,
     };
   }
 

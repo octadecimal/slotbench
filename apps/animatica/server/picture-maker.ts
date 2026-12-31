@@ -97,6 +97,8 @@ export interface StartPictureMakerRequest {
   readonly subject: string;
   readonly style: string;
   readonly forEffectId?: string;
+  /** Automatic callers replace only the run they observed, or require no run. */
+  readonly expectedRunId?: string | null;
   /** Number of versions to generate (defaults to PICTURE_MAKER_VERSION_COUNT = 4). */
   readonly versionCount?: number;
   /** Optional absolute epoch-ms deadline enforced across queue checks, model checks, submissions, and waits. */
@@ -948,6 +950,18 @@ export function createPictureMakerService(
       });
       if (!builtPrompt.ok) {
         return { ok: false, why: "invalid", message: builtPrompt.message };
+      }
+
+      if (
+        request.expectedRunId !== undefined &&
+        request.expectedRunId !== (currentRun?.runId ?? null)
+      ) {
+        return {
+          ok: false,
+          why: "busy",
+          message: "The set of versions has changed.",
+          run: currentRun ? summarizeRun(currentRun) : null,
+        };
       }
 
       if (isRunActive(currentRun)) {

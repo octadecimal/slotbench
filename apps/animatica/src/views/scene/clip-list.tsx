@@ -25,6 +25,7 @@ import {
   type AnyClipLike,
   type SceneItem,
 } from "../../scene-model.ts";
+import { OFFERED_FRAMES_KINDS } from "../../storage.ts";
 import { useStudio } from "../../studio-context.tsx";
 import { formatClipRowKb, formatSeconds } from "./format-sizes.ts";
 
@@ -129,6 +130,24 @@ type FocusTarget =
 
 function ReadyEffectIcon({ kind }: { readonly kind: ReadyEffectKind }) {
   switch (kind) {
+    case "burst":
+      return (
+        <svg viewBox="0 0 40 40" className="rp" aria-hidden="true">
+          <circle cx="20" cy="20" r="4.2" fill="#fff4e6" />
+          <circle cx="20" cy="10" r="2.6" fill="#ffc53a" />
+          <circle cx="29" cy="15" r="2.6" fill="#ffc53a" />
+          <circle cx="28" cy="26" r="2.6" fill="#ffc53a" />
+          <circle cx="19" cy="30" r="2.4" fill="#ffc53a" />
+          <circle cx="11" cy="25" r="2.6" fill="#ffc53a" />
+          <circle cx="12" cy="14" r="2.4" fill="#ffc53a" />
+          <circle cx="35" cy="21" r="1.5" fill="#ff8a2b" opacity=".6" />
+          <circle cx="26" cy="5" r="1.4" fill="#ff8a2b" opacity=".6" />
+          <circle cx="7" cy="8" r="1.5" fill="#ff8a2b" opacity=".6" />
+          <circle cx="5" cy="22" r="1.4" fill="#ff8a2b" opacity=".6" />
+          <circle cx="13" cy="35" r="1.5" fill="#ff8a2b" opacity=".6" />
+          <circle cx="31" cy="34" r="1.5" fill="#ff8a2b" opacity=".6" />
+        </svg>
+      );
     case "coins":
       return (
         <svg viewBox="0 0 40 40" className="rp" aria-hidden="true">
@@ -650,55 +669,62 @@ export function ClipList({
                 </div>
                 <div className="addg" role="group" aria-label="Small pictures">
                   <span className="eyebrow">Small pictures</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setNewOpen(false);
-                      studio?.openMakeFrames("turn");
-                    }}
-                  >
-                    <svg
-                      viewBox="-60 -60 120 120"
-                      className="rp"
-                      aria-hidden="true"
+                  {OFFERED_FRAMES_KINDS.turn && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNewOpen(false);
+                        studio?.openMakeFrames("turn");
+                      }}
                     >
-                      <ellipse
-                        rx="36"
-                        ry="42"
-                        fill="#ffc53a"
-                        stroke="#8d5208"
-                        strokeWidth="5"
-                      />
-                      <path d="M0-24L18-12v24L0 24-18 12V-12z" fill="#fff0b0" />
-                    </svg>
-                    <span>
-                      <b>Something that turns</b>
-                      <small>A coin, a gem or a star. Also for effects</small>
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setNewOpen(false);
-                      studio?.openMakeFrames("burst");
-                    }}
-                  >
-                    <svg
-                      viewBox="-175 -175 350 350"
-                      className="rp"
-                      aria-hidden="true"
+                      <svg
+                        viewBox="-60 -60 120 120"
+                        className="rp"
+                        aria-hidden="true"
+                      >
+                        <ellipse
+                          rx="36"
+                          ry="42"
+                          fill="#ffc53a"
+                          stroke="#8d5208"
+                          strokeWidth="5"
+                        />
+                        <path
+                          d="M0-24L18-12v24L0 24-18 12V-12z"
+                          fill="#fff0b0"
+                        />
+                      </svg>
+                      <span>
+                        <b>Something that turns</b>
+                        <small>A coin, a gem or a star. Also for effects</small>
+                      </span>
+                    </button>
+                  )}
+                  {OFFERED_FRAMES_KINDS.burst && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNewOpen(false);
+                        studio?.openMakeFrames("burst");
+                      }}
                     >
-                      <circle cx="0" cy="0" r="56" fill="#ffb52e" />
-                      <circle cx="-78" cy="-58" r="24" fill="#ffd25e" />
-                      <circle cx="86" cy="-42" r="20" fill="#ffd25e" />
-                      <circle cx="64" cy="76" r="22" fill="#e88a1a" />
-                      <circle cx="-70" cy="72" r="18" fill="#ffb52e" />
-                    </svg>
-                    <span>
-                      <b>Burst or splash</b>
-                      <small>A few pictures, played once</small>
-                    </span>
-                  </button>
+                      <svg
+                        viewBox="-175 -175 350 350"
+                        className="rp"
+                        aria-hidden="true"
+                      >
+                        <circle cx="0" cy="0" r="56" fill="#ffb52e" />
+                        <circle cx="-78" cy="-58" r="24" fill="#ffd25e" />
+                        <circle cx="86" cy="-42" r="20" fill="#ffd25e" />
+                        <circle cx="64" cy="76" r="22" fill="#e88a1a" />
+                        <circle cx="-70" cy="72" r="18" fill="#ffb52e" />
+                      </svg>
+                      <span>
+                        <b>Burst or splash</b>
+                        <small>A few pictures, played once</small>
+                      </span>
+                    </button>
+                  )}
                   <p className="note" style={{ padding: "2px 8px 4px" }}>
                     These cost the most to download.
                   </p>

@@ -62,6 +62,7 @@ import {
   buildFramesSheet,
   keepPictureMakerVersion,
   loadExamplePosition,
+  OFFERED_FRAMES_KINDS,
   readStoredExamplePosition,
   readStoredSceneArtStyle,
   removeExamplePosition,
@@ -1379,6 +1380,7 @@ export function StudioProvider({
         readonly forEffectName?: string;
       },
     ) => {
+      if (!OFFERED_FRAMES_KINDS[kind]) return;
       endMoment();
       docRef.current?.cancelGesture();
       setPickingMode(null);

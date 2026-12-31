@@ -410,6 +410,7 @@ Mockup: [`docs/plans/mockups/animatica-studio/11.html`](mockups/animatica-studio
 **Follow the mockup.** It is the visual specification. Match its layout, spacing, sizes, colors, typography, icons, copy and interaction states. Copy its CSS values and do not reinterpret them. Only its sample data and math are illustrative. Captures to compare with are `C:\code\animatica-mockups\main-screen-r4-approved\shots\`, the files that start with `r4-A-scene-`. They are on the laptop and on Desktop, and not in the repository. The first step covers them too.
 
 **Outcome** A coin turn, a burst or a splash can be made as a few small pictures, with its price in view (foundation Decision 8).
+Making a burst as pictures is switched off since December 30, 2026: none of five tries on Desktop was usable. It comes back when four of four tries pass the page's own checks and look good. The live effect "Burst" takes its place.
 
 The slice covers:
 
