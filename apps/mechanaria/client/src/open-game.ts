@@ -2,7 +2,10 @@ import { mustPass } from "mechanaria-engine-core/contract";
 import { engineFields } from "mechanaria-engine-core/engine";
 import { buildGraph } from "mechanaria-engine-core/graph";
 import { createEngine } from "mechanaria-engine-core/walk";
-import { checkGameFingerprint } from "mechanaria-engine-core/wire";
+import {
+  checkGameFingerprint,
+  type RoundValidator,
+} from "mechanaria-engine-core/wire";
 import { createNetwork } from "mechanaria-engine-frontend/systems/network";
 import { checkFrontendErrors } from "./check-frontend.ts";
 import type { PageGame } from "./game-files.ts";
@@ -61,6 +64,7 @@ export async function openGame(
   if (!line) throw new Error("The page has no status line.");
   let files;
   let fingerprint;
+  let validateRound: RoundValidator | undefined;
   try {
     files = await loading;
     if (files.page !== undefined || files.rawPage !== undefined) {
@@ -75,6 +79,9 @@ export async function openGame(
         )?.content,
       }),
     ));
+    if (files.facts.events.includes("grid-transformed")) {
+      validateRound = (await import("./cascade-rules.ts")).roundProblems;
+    }
   } catch (error) {
     showFailure(page, error);
     throw error;
@@ -122,9 +129,6 @@ export async function openGame(
     // Human keyboard/pointer/button presses must do nothing during `?check`.
     input.setUserInputBlocked(true);
   }
-  const validateRound = files.facts.events.includes("grid-transformed")
-    ? (await import("./cascade-rules.ts")).roundProblems
-    : undefined;
   const network = createNetwork({
     clock: clock.system,
     storage: () =>

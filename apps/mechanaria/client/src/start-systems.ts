@@ -38,10 +38,18 @@ interface Given {
 export function showFailure(page: Document, error: unknown) {
   page.querySelector("progress")?.remove();
   page.querySelector("#mechanaria-page-boot")?.remove();
+  const alert = page.createElement("div");
+  alert.role = "alert";
   const message = page.createElement("p");
-  message.role = "alert";
   message.textContent = `The game cannot start. ${error instanceof Error ? error.message : String(error)}`;
-  page.querySelector("canvas")?.after(message);
+  const retry = page.createElement("button");
+  retry.type = "button";
+  retry.textContent = "Try again";
+  retry.addEventListener("click", () => {
+    page.defaultView?.location.reload();
+  });
+  alert.append(message, retry);
+  page.querySelector("canvas")?.after(alert);
 }
 
 /** Loads the game's files, and starts the systems of the page. */

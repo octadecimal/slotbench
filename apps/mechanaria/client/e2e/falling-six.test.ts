@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { createServer as createHttpServer, type Server } from "node:http";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { copyFile, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -355,6 +355,49 @@ test("plays cascading rounds (big-win, just-the-bet) and settles on the last gri
     await dev.close();
   }
 });
+
+for (const mode of ["with page.json", "without page.json"] as const) {
+  test(`shows failure with Try again and recovers when cascade-rules cannot be loaded (${mode})`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 640, height: 360 });
+    const folder = await copyGame(temp, "falling-six");
+    if (mode === "with page.json") {
+      await copyFile(
+        join(fallingSixDir, "page.json"),
+        join(folder, "page.json"),
+      );
+    }
+    await server.start({ game: folder, rounds: "one-win" });
+    const dev = await startClient(folder);
+    try {
+      const address = dev.resolvedUrls?.local[0];
+      if (!address) throw new Error("No client URL");
+
+      const blockPattern = "**/cascade-rules*";
+      await page.route(blockPattern, async (route) => {
+        await route.fulfill({ status: 404, body: "missing" });
+      });
+
+      await page.goto(address);
+      const alert = page.getByRole("alert");
+      await expect(alert).toBeVisible({ timeout: 10_000 });
+      const retry = page.getByRole("button", { name: "Try again" });
+      await expect(retry).toBeVisible({ timeout: 5_000 });
+
+      // Unblock cascade-rules, click "Try again", and confirm the game starts cleanly.
+      await page.unroute(blockPattern);
+      const ready = session(page);
+      await retry.click();
+      await ready;
+      await expect(page.getByRole("progressbar")).toHaveCount(0);
+      await expect(page.getByRole("alert")).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled();
+    } finally {
+      await dev.close();
+    }
+  });
+}
 
 test.describe("standalone falling-six", () => {
   let standaloneOut: string;
