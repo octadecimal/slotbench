@@ -10,6 +10,28 @@ export function underCap(total: bigint, requested: bigint, cap: string | null) {
   return requested < left ? requested : left;
 }
 
+/**
+ * Returns the first accepted candidate that was never paid before the cap was reached.
+ * Emotiona pays accepted candidates in order and stops at the cap, so only candidates
+ * after the one that reached the cap may remain unpaid.
+ */
+export function unpaidAcceptedBeforeCap(
+  candidates: readonly Candidate[],
+  paid: ReadonlySet<string>,
+  runningAtEval: bigint,
+  cap: string | null,
+): Candidate | undefined {
+  const capBig = cap === null ? null : BigInt(cap);
+  let sim = runningAtEval;
+  for (const c of candidates) {
+    if (c.disposition !== "accepted") continue;
+    if (capBig !== null && sim >= capBig) break;
+    if (!paid.has(c.id)) return c;
+    sim += underCap(sim, BigInt(c.amount), cap);
+  }
+  return undefined;
+}
+
 /** Rules 19 to 21 and non-cascade Rule 24 checks (used on first load when a game has no falls). */
 export function roundProblemsBase({
   evaluatorVersion,
@@ -49,8 +71,8 @@ export function roundProblemsBase({
     }
   };
 
-  const capBig = rules.cap === null ? null : BigInt(rules.cap);
   let running = 0n;
+  let runningAtEval = 0n;
   let candidates: readonly Candidate[] = [];
   const paid = new Set<string>();
   const allPaid = new Set<string>();
@@ -58,10 +80,12 @@ export function roundProblemsBase({
   let hadBadAward = false;
 
   const checkUnpaid = (at: string) => {
-    if (!evaluated || hadBadAward || (capBig !== null && running >= capBig))
-      return;
-    const unpaid = candidates.find(
-      (c) => c.disposition === "accepted" && !paid.has(c.id),
+    if (!evaluated || hadBadAward) return;
+    const unpaid = unpaidAcceptedBeforeCap(
+      candidates,
+      paid,
+      runningAtEval,
+      rules.cap,
     );
     if (unpaid) {
       report(24, at, `The accepted win "${unpaid.id}" was never paid.`);
@@ -189,6 +213,7 @@ export function roundProblemsBase({
         }
       }
       candidates = payload.candidates;
+      runningAtEval = running;
       paid.clear();
       evaluated = true;
       hadBadAward = false;

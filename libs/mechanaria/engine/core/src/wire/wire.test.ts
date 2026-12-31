@@ -4,7 +4,11 @@ import { format } from "prettier";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { samplesIn, schemas } from "../document/samples.test-support.ts";
-import { checkRecordedRound } from "./index.ts";
+import {
+  checkRecordedRound,
+  recordedRoundSchema,
+  roundProblemsBase,
+} from "./index.ts";
 import { wire } from "./wire.test-support.ts";
 
 const kinds = Object.entries(wire);
@@ -552,6 +556,149 @@ describe("evaluator 8 and grid-transformed", () => {
       ok: true,
       value: cappedRound,
     });
+  });
+
+  it("refuses an earlier unpaid accepted win even when a later accepted win reaches the cap (both roundProblems and roundProblemsBase)", () => {
+    // Cascade round shaped like two-wins: first eval pays 0.50 (500000), falls, second eval has
+    // two accepted wins (3.00 and 2.00) with cap 2.50 (2500000). Omitting the first award and
+    // paying only the second reaches the cap (0.50 + 2.00 = 2.50), which must still be refused.
+    const cascadeSkippedFirst = cascadeRound();
+    (cascadeSkippedFirst["rules"] as { cap: string | null }).cap = "2500000";
+    // First eval pays 500000.
+    const firstEvalCandidates = cascadeSkippedFirst.events[2]!.payload[
+      "candidates"
+    ] as Record<string, unknown>[];
+    firstEvalCandidates[0]!["base"] = "500000";
+    firstEvalCandidates[0]!["amount"] = "500000";
+    cascadeSkippedFirst.events[3]!.delta = "500000";
+    cascadeSkippedFirst.events[3]!.runningTotal = "500000";
+    cascadeSkippedFirst.events[3]!.payload["requested"] = "500000";
+    for (let i = 4; i <= 8; i += 1) {
+      cascadeSkippedFirst.events[i]!.runningTotal = "500000";
+    }
+    // Second eval (index 8) has two accepted wins: win-a (3.00) and win-b (2.00).
+    cascadeSkippedFirst.events[8]!.payload["candidates"] = [
+      {
+        id: "grid-8.win-0",
+        ruleId: "line",
+        lineId: "top",
+        symbolId: "a",
+        positions: [
+          [0, 0],
+          [1, 0],
+          [2, 0],
+        ],
+        base: "3000000",
+        bonuses: [],
+        multiplier: "1",
+        amount: "3000000",
+        disposition: "accepted",
+      },
+      {
+        id: "grid-8.win-1",
+        ruleId: "line",
+        lineId: "middle",
+        symbolId: "b",
+        positions: [
+          [0, 1],
+          [1, 1],
+          [2, 1],
+        ],
+        base: "2000000",
+        bonuses: [],
+        multiplier: "1",
+        amount: "2000000",
+        disposition: "accepted",
+      },
+    ];
+    // Omit grid-8.win-0, pay ONLY grid-8.win-1 to hit cap 2500000, then hard-cap complete.
+    cascadeSkippedFirst.events = [
+      ...cascadeSkippedFirst.events.slice(0, 9),
+      {
+        sequence: 9,
+        modePath: ["base"],
+        delta: "2000000",
+        runningTotal: "2500000",
+        payload: {
+          kind: "award-applied",
+          id: "grid-8.win-1",
+          requested: "2000000",
+        },
+      },
+      {
+        sequence: 10,
+        modePath: ["base"],
+        delta: "0",
+        runningTotal: "2500000",
+        payload: { kind: "round-completed", reason: "hard-cap" },
+      },
+    ];
+    cascadeSkippedFirst["total"] = "2500000";
+
+    const cascadeResult = checkRecordedRound(cascadeSkippedFirst);
+    expect(cascadeResult.ok).toBe(false);
+    expect(cascadeResult.ok ? "" : cascadeResult.problems[0]?.message).toMatch(
+      /grid-8\.win-0.*never paid/i,
+    );
+
+    // Same bug in non-cascade roundProblemsBase: single eval with win-0 (3.00) unpaid and win-1 (2.00) hitting cap 2.00.
+    const baseSkippedFirst = cascadeRound();
+    (baseSkippedFirst["rules"] as { cap: string | null }).cap = "2000000";
+    baseSkippedFirst.events[2]!.payload["candidates"] = [
+      {
+        ...structuredClone(
+          (
+            baseSkippedFirst.events[2]!.payload["candidates"] as Record<
+              string,
+              unknown
+            >[]
+          )[0]!,
+        ),
+        id: "win-0",
+        base: "3000000",
+        amount: "3000000",
+      },
+      {
+        ...structuredClone(
+          (
+            baseSkippedFirst.events[2]!.payload["candidates"] as Record<
+              string,
+              unknown
+            >[]
+          )[0]!,
+        ),
+        id: "win-1",
+        base: "2000000",
+        amount: "2000000",
+      },
+    ];
+    baseSkippedFirst.events = [
+      ...baseSkippedFirst.events.slice(0, 3),
+      {
+        sequence: 3,
+        modePath: ["base"],
+        delta: "2000000",
+        runningTotal: "2000000",
+        payload: {
+          kind: "award-applied",
+          id: "win-1",
+          requested: "2000000",
+        },
+      },
+      {
+        sequence: 4,
+        modePath: ["base"],
+        delta: "0",
+        runningTotal: "2000000",
+        payload: { kind: "round-completed", reason: "hard-cap" },
+      },
+    ];
+    baseSkippedFirst["total"] = "2000000";
+    const baseProblems = roundProblemsBase(
+      recordedRoundSchema.parse(baseSkippedFirst),
+    );
+    expect(baseProblems.length).toBeGreaterThan(0);
+    expect(baseProblems[0]?.message).toMatch(/win-0.*never paid/i);
   });
 
   it("refuses grid-transformed or dimensions in an evaluator 4 round", () => {

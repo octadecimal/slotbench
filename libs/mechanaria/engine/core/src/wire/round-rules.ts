@@ -1,5 +1,5 @@
 import type { Problem } from "../contract/index.ts";
-import { underCap } from "./round-rules-base.ts";
+import { underCap, unpaidAcceptedBeforeCap } from "./round-rules-base.ts";
 import type { Candidate, RecordedRound } from "./round.ts";
 
 const cellKey = ([reel, row]: readonly [number, number]) => `${reel},${row}`;
@@ -70,6 +70,7 @@ export function roundProblems({
 
   const capBig = rules.cap === null ? null : BigInt(rules.cap);
   let running = 0n;
+  let runningAtEval = 0n;
   const capReached = () => capBig !== null && running >= capBig;
   let candidates: readonly Candidate[] = [];
   const paid = new Set<string>();
@@ -82,15 +83,12 @@ export function roundProblems({
   let hadBadAward = false;
 
   const checkUnpaidAccepted = (at: string) => {
-    if (
-      !evaluatedSinceGrid ||
-      transformedSinceEval ||
-      hadBadAward ||
-      capReached()
-    )
-      return;
-    const unpaid = candidates.find(
-      (c) => c.disposition === "accepted" && !paid.has(c.id),
+    if (!evaluatedSinceGrid || transformedSinceEval || hadBadAward) return;
+    const unpaid = unpaidAcceptedBeforeCap(
+      candidates,
+      paid,
+      runningAtEval,
+      rules.cap,
     );
     if (unpaid) {
       report(24, at, `The accepted win "${unpaid.id}" was never paid.`);
@@ -225,6 +223,7 @@ export function roundProblems({
         }
       }
       candidates = payload.candidates;
+      runningAtEval = running;
       paid.clear();
       drawsSinceEval.clear();
       evaluatedSinceGrid = true;
