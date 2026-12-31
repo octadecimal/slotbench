@@ -254,6 +254,8 @@ The owner wants this in every game: a world in which something happens without a
 
 ## Order
 
+**Since Dec 31, 2026 this plan waits.** Another game goes first, one with [reels that open](mechanaria-play-a-game.md#reels-that-open), and the play plan's Slices 10, 7 and 7a wait with it. The slices here stay approved. The order below still holds, and the dates do not. Until this plan goes on, the demo keeps its page made by hand, without the line.
+
 - **Needed from the play plan:** Slices 5, 5a, 5c, 5d, 5b, 5e, 6, 8, 9, 10, 7 and 7a, in that order. Slices 9 and 10, the falling symbols, came in on Dec 30, 2026 and go before everything that is open here. Neither waits for Slice 8. Slices 7 and 7a became part of it when the owner chose how this game shows its symbols and wins (Decision 5).
 - **Slice 1 can start at once,** beside the play plan's Slice 5c, or right after it. It has to be merged before Slice 1a, which measures with it. Both change the stage, so the later one rebases.
 - **Slice 1a right after the play plan's Slice 5d,** which needs Slice 1, and before its Slices 5b and 6. So the budget counts the soft change of look too. Slice 5b repairs how pictures come back to the graphics card, and Slice 1a changes how they get there. So 5b comes second and does its work once.
@@ -264,6 +266,8 @@ The owner wants this in every game: a world in which something happens without a
 - **Slice 3c after Slices 2a and 3,** whose light on the ground it uses. It goes before Slices 3a and 3b, because the light of the hours is seen all the time and the throw rarely. **After it Slice 3e,** which also needs the play plan's Slice 7a, **and Slice 3d.**
 - **Slice 4 last.** Its pictures can be made from now on, and need no code. It needs Slice 3c. It does not depend on Slices 3a, 3b, 3d and 3e, nor on the play plan's Slice 7a. What is not merged of them by Jan 9 comes later, each in a pull request of its own, and the demo goes on without it.
 - **At most two of the slices of all plans are built at once,** as everywhere.
+
+The dates as they were:
 
 | By | Merged |
 | --- | --- |
