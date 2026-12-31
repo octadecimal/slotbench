@@ -446,6 +446,7 @@ describe("moveTo checks at game load", () => {
     element: { readonly scene: string; readonly element: string },
     target: unknown,
     overrideScene = pocket,
+    targetExpr?: { readonly from: string },
   ) =>
     gameCheck({
       game: {
@@ -466,7 +467,7 @@ describe("moveTo checks at game load", () => {
                   wait: true,
                   with: {
                     element: { value: element },
-                    target: { value: target as never },
+                    target: targetExpr ?? { value: target as never },
                   },
                 },
               ],
@@ -480,12 +481,22 @@ describe("moveTo checks at game load", () => {
       scenes: { ...scenes, "pocket-table": overrideScene },
     }).errors;
 
-  it("refuses an unknown moving element or unknown target element by name", () => {
+  it("refuses an unknown moving element or unknown target element by name, even with a variable target", () => {
     const missingMoving = withMoveTo(
       { scene: "pocket-table", element: "ghost" },
       { column: 0, row: 0 },
     );
     expect(missingMoving.map((e) => e.message).join()).toContain("ghost");
+
+    const missingMovingVarTarget = withMoveTo(
+      { scene: "pocket-table", element: "ghost" },
+      undefined,
+      pocket,
+      { from: "event.payload" },
+    );
+    expect(missingMovingVarTarget.map((e) => e.message).join()).toContain(
+      "ghost",
+    );
 
     const missingTarget = withMoveTo(
       { scene: "pocket-table", element: "table" },
@@ -502,18 +513,21 @@ describe("moveTo checks at game load", () => {
     expect(out.map((e) => e.message).join()).toContain("5");
   });
 
-  it("refuses a target that one of the layouts does not have, by name", () => {
+  it("refuses a target that only landscape has and portrait lacks, by name", () => {
+    const landscapeOnly = "spin-button";
+    expect(pocket.elements.some((el) => el.id === landscapeOnly)).toBe(true);
     const oneLayout = withMoveTo(
       { scene: "pocket-table", element: "table" },
-      { element: "spin" },
+      { element: landscapeOnly },
       {
         ...pocket,
         portrait: {
-          elements: pocket.elements.filter((el) => el.id !== "spin"),
+          elements: pocket.elements.filter((el) => el.id !== landscapeOnly),
         },
       },
     );
-    expect(oneLayout.map((e) => e.message).join()).toContain("spin");
+    expect(oneLayout.map((e) => e.message).join()).toContain(landscapeOnly);
+    expect(oneLayout.map((e) => e.message).join()).toContain("portrait");
   });
 
   it("refuses an element that would travel to itself, by name", () => {
