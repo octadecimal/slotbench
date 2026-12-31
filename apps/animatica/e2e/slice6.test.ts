@@ -258,20 +258,21 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
     await expect(slider).toHaveValue(initial);
     await page.mouse.up();
 
-    const after = await readDocument();
-    if (!after) throw new Error("Expected the open document after release");
     const documentScene = z.object({
       scene: z.object({ animation: z.object({ motion: z.string() }) }),
     });
-    expect(documentScene.parse(JSON.parse(after)).scene.animation.motion).toBe(
-      bundle.motionChecksum,
-    );
-    expect(after).toBe(before);
-    expect(
-      await page
-        .getByRole("button", { name: "Undo", exact: true })
-        .isDisabled(),
-    ).toBe(true);
+    await expect
+      .poll(async () => {
+        const after = await readDocument();
+        return after
+          ? documentScene.parse(JSON.parse(after)).scene.animation.motion
+          : null;
+      })
+      .toBe(bundle.motionChecksum);
+    await expect.poll(readDocument).toBe(before);
+    await expect(
+      page.getByRole("button", { name: "Undo", exact: true }),
+    ).toBeDisabled();
     expect(saves).toHaveLength(0);
   });
 
@@ -306,13 +307,13 @@ test.describe("Studio Slice 6: Adjust a movement by hand", () => {
       bubbles: true,
       cancelable: true,
     });
-    expect(await handle.getAttribute("aria-valuenow")).toBe(initial);
+    await expect(handle).toHaveAttribute("aria-valuenow", initial);
 
     await handle.press("ArrowRight");
-    expect(
-      await handle.getAttribute("aria-valuenow"),
+    await expect(
+      handle,
       "fresh ArrowRight moves the loop start on the first press",
-    ).not.toBe(initial);
+    ).not.toHaveAttribute("aria-valuenow", initial);
   });
 
   test("scene looks different at 20% and 180%, matches after Undo, holds pose, and loops from start", async ({

@@ -275,13 +275,13 @@ export function checkBurstSourceQuality(
   const firstRadius = visible[0]?.radius ?? 0;
   const largestRadius = Math.max(...visible.map(({ radius }) => radius));
   if (
-    largestRadius <
-    firstRadius * FRAMES_FAILURE_LIMITS.minBurstRadiusGrowth
+    largestRadius === 0 ||
+    largestRadius < firstRadius * FRAMES_FAILURE_LIMITS.minBurstRadiusGrowth
   ) {
     return {
       ok: false,
       code: "did-not-spread",
-      reason: "It didn't spread out.",
+      reason: "It didn’t spread out.",
       maxVisibleFraction,
       meanNeighborDiff,
     };

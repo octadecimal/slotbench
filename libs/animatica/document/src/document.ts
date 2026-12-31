@@ -204,8 +204,6 @@ interface HistoryEntry {
 interface ActiveGesture {
   readonly owner: string;
   readonly savedCurrent: Snapshot;
-  readonly savedUndoStack: readonly HistoryEntry[];
-  readonly savedRedoStack: readonly HistoryEntry[];
   savedSizes?: DocumentSizes | undefined;
 }
 
@@ -562,6 +560,7 @@ function createDocumentFromOpened(
   let storeQueue: Promise<void> = Promise.resolve();
   let saveLoop: Promise<SaveState> | undefined;
   let saveRequested = false;
+  let writeSyncedOnSave = false;
 
   let undoStack: HistoryEntry[] = [];
   let redoStack: HistoryEntry[] = [];
@@ -632,8 +631,6 @@ function createDocumentFromOpened(
       const saved = activeGesture;
       activeGesture = undefined;
       current = hydrateSnapshotChecksum(cloneSnapshot(saved.savedCurrent));
-      undoStack = [...saved.savedUndoStack];
-      redoStack = [...saved.savedRedoStack];
     }
     const beforeApply = current;
     const nextSnapshot = buildNext(beforeApply);
@@ -779,11 +776,6 @@ function createDocumentFromOpened(
     for (const pending of pendingRebuilds) {
       scanHistory(pending.savedRedoStack);
     }
-    if (activeGesture !== undefined) {
-      scanSnapshot(activeGesture.savedCurrent);
-      scanHistory(activeGesture.savedUndoStack);
-      scanHistory(activeGesture.savedRedoStack);
-    }
     return [...ids].sort();
   };
 
@@ -798,7 +790,9 @@ function createDocumentFromOpened(
   };
 
   /** Reconciles disk state toward the committed snapshot one atomic store write at a time. */
-  const reconcileDiskToCurrent = async (): Promise<boolean> => {
+  const reconcileDiskToCurrent = async (
+    writeSynced = true,
+  ): Promise<boolean> => {
     for (;;) {
       const target = committedSnapshot();
       const keepPictures = collectKeepPictures();
@@ -845,6 +839,7 @@ function createDocumentFromOpened(
         if (activeGesture !== undefined) {
           activeGesture = {
             ...activeGesture,
+            savedSizes: undefined,
             savedCurrent: {
               ...activeGesture.savedCurrent,
               pictureFiles: { ...res.pictureFiles },
@@ -857,12 +852,16 @@ function createDocumentFromOpened(
         continue;
       }
 
-      if (activeGesture !== undefined && isSyncedWithDisk()) {
+      if (
+        (activeGesture !== undefined || !(writeSynced || writeSyncedOnSave)) &&
+        isSyncedWithDisk()
+      ) {
         return true;
       }
 
       const snapshotBeforeSave = target;
       saveRequested = false;
+      writeSyncedOnSave = false;
       const targetMotion = cloneMotion(target.motion);
       const targetPictures = [...(target.scene.animation?.pictures ?? [])];
       const targetFitted = [...(target.scene.animation?.fitted ?? [])];
@@ -952,6 +951,7 @@ function createDocumentFromOpened(
       if (activeGesture !== undefined) {
         activeGesture = {
           ...activeGesture,
+          savedSizes: undefined,
           savedCurrent: syncSnapshotMetadata(activeGesture.savedCurrent),
         };
       }
@@ -963,8 +963,9 @@ function createDocumentFromOpened(
     }
   };
 
-  const save = (): Promise<SaveState> => {
+  const requestSave = (writeSynced: boolean): Promise<SaveState> => {
     saveRequested = true;
+    writeSyncedOnSave ||= writeSynced;
     if (saveLoop) return saveLoop;
 
     const runLoop = async (): Promise<SaveState> => {
@@ -974,7 +975,9 @@ function createDocumentFromOpened(
         await enqueueStore(async () => {
           while (saveRequested) {
             saveRequested = false;
-            const ok = await reconcileDiskToCurrent();
+            const writeSynced = writeSyncedOnSave;
+            writeSyncedOnSave = false;
+            const ok = await reconcileDiskToCurrent(writeSynced);
             if (!ok) break;
             if (!isSyncedWithDisk()) {
               saveRequested = true;
@@ -995,9 +998,11 @@ function createDocumentFromOpened(
     return saveLoop;
   };
 
+  const save = (): Promise<SaveState> => requestSave(true);
+
   const triggerAutoSave = () => {
     if (autoSave) {
-      void save();
+      void requestSave(false);
     }
   };
 
@@ -1043,8 +1048,6 @@ function createDocumentFromOpened(
     activeGesture = {
       owner,
       savedCurrent: cloneSnapshot(current),
-      savedUndoStack: [...undoStack],
-      savedRedoStack: [...redoStack],
       savedSizes:
         currentSizesCache !== undefined &&
         currentSizesCache.snap === current &&
@@ -1068,8 +1071,6 @@ function createDocumentFromOpened(
         sizes: saved.savedSizes,
       };
     }
-    undoStack = [...saved.savedUndoStack];
-    redoStack = [...saved.savedRedoStack];
     if (isSyncedWithDisk() && saveFailure?.why !== "changed-on-disk") {
       saveFailure = undefined;
     }

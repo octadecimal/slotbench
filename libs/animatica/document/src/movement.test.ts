@@ -45,6 +45,7 @@ function loadWholeGameScene(): BuiltScene {
 function makeMemoryStore(
   scene: BuiltScene,
   motion?: MotionDocument,
+  motionError?: string,
 ): SceneStore {
   const opened: OpenedScene = {
     scene: motion
@@ -58,6 +59,7 @@ function makeMemoryStore(
         }
       : scene,
     motion,
+    ...(motionError === undefined ? {} : { motionError }),
     motionChecksum: motion ? "0".repeat(64) : undefined,
     revision: scene.revisionId,
     pictureFiles: {},
@@ -155,6 +157,7 @@ function makeMovement(overrides: Partial<Movement> = {}): Movement {
 async function openWithMovement(
   movementOverrides: Partial<Movement> = {},
   autoSave = false,
+  motionError?: string,
 ) {
   const scene = loadWholeGameScene();
   const rig = makeSampleRig(scene);
@@ -167,7 +170,7 @@ async function openWithMovement(
     rigs: [rig],
     clips: [movement],
   });
-  const store = makeMemoryStore(scene, motion);
+  const store = makeMemoryStore(scene, motion, motionError);
   const doc = await openDocument(store, { autoSave });
   return { doc, movement, store };
 }
@@ -300,59 +303,131 @@ describe("movement commands and loop rules", () => {
     expect(doc.read().motionChecksum).toBe(checksum);
   });
 
-  it("uses the checksum of a save that finishes during a no-op Strength gesture", async () => {
-    const { doc, store } = await openWithMovement({}, true);
-    const originalSave = store.saveAnimations.bind(store);
-    let markStarted!: () => void;
-    const started = new Promise<void>((resolve) => {
-      markStarted = resolve;
-    });
-    let finishSave!: () => void;
-    const finish = new Promise<void>((resolve) => {
-      finishSave = resolve;
-    });
-    const save = vi
-      .spyOn(store, "saveAnimations")
-      .mockImplementation(async (request) => {
+  it.each([false, true])(
+    "coalesces a gesture with a pending store write, explicit save: %s",
+    async (explicitSave) => {
+      const { doc, store } = await openWithMovement({}, true);
+      const save = vi.spyOn(store, "saveAnimations");
+      let markStarted!: () => void;
+      const started = new Promise<void>((resolve) => {
+        markStarted = resolve;
+      });
+      let finishWrite!: () => void;
+      const finish = new Promise<void>((resolve) => {
+        finishWrite = resolve;
+      });
+      const writing = doc.commitExternalStoreWrite(async ({ scene }) => {
         markStarted();
         await finish;
-        return originalSave(request);
+        const { motion } = doc.read();
+        if (!motion || !scene.animation)
+          throw new Error("Expected a movement scene");
+        const checksum = await motionChecksum(motion);
+        return {
+          ok: true,
+          revision: "external-write",
+          scene: {
+            ...scene,
+            animation: { ...scene.animation, motion: checksum },
+          },
+          motion,
+          motionChecksum: checksum,
+          pictureFiles: {},
+        };
       });
-    doc.run({
-      kind: "set-movement-strength",
-      clipId: "clip-win",
-      strength: 1.25,
-    });
-    const saving = doc.save();
-    await started;
-    expect(doc.beginGesture("strength")).toBe(true);
-    expect(
-      doc.run(
-        { kind: "set-movement-strength", clipId: "clip-win", strength: 1.75 },
-        { gesture: "strength" },
-      ),
-    ).toEqual({ ok: true, changed: true });
-    finishSave();
-    await saving;
-    expect(
-      doc.run(
-        { kind: "set-movement-strength", clipId: "clip-win", strength: 1.25 },
-        { gesture: "strength" },
-      ),
-    ).toEqual({ ok: true, changed: true });
-    doc.endGesture("strength");
-    const settled = doc.read();
-    if (!settled.motion) throw new Error("Expected the saved movement");
-    expect(settled.motionChecksum).toBe(await motionChecksum(settled.motion));
-    expect(BuiltScene.parse(settled.scene).animation?.motion).toBe(
-      settled.motionChecksum,
-    );
-    expect(settled.saveState).toEqual({ status: "saved" });
-    expect(save).toHaveBeenCalledTimes(1);
-    doc.undo();
-    expect(getMovement(doc).strength).toBe(1);
-    await doc.save();
-  });
+      await started;
+      doc.run({
+        kind: "set-movement-strength",
+        clipId: "clip-win",
+        strength: 1.25,
+      });
+      releaseAtOriginalStrength(doc);
+      const saving = explicitSave ? doc.save() : undefined;
+      const settled = new Promise<void>((resolve) => {
+        const unsubscribe = doc.subscribe(() => {
+          if (doc.read().saveState.status === "saving") return;
+          unsubscribe();
+          resolve();
+        });
+      });
+      finishWrite();
+      await writing;
+      await settled;
+      await saving;
+      expect(doc.read().saveState).toEqual({ status: "saved" });
+      expect(save).toHaveBeenCalledTimes(explicitSave ? 1 : 0);
+    },
+  );
+
+  it.each([true, false])(
+    "preserves save metadata when release comes first: %s",
+    async (releaseFirst) => {
+      const { doc, store } = await openWithMovement(
+        {},
+        true,
+        "Motion size unavailable.",
+      );
+      const originalSave = store.saveAnimations.bind(store);
+      let markStarted!: () => void;
+      const started = new Promise<void>((resolve) => {
+        markStarted = resolve;
+      });
+      let finishSave!: () => void;
+      const finish = new Promise<void>((resolve) => {
+        finishSave = resolve;
+      });
+      const save = vi
+        .spyOn(store, "saveAnimations")
+        .mockImplementation(async (request) => {
+          markStarted();
+          await finish;
+          return originalSave(request);
+        });
+      doc.run({
+        kind: "set-movement-strength",
+        clipId: "clip-win",
+        strength: 1.25,
+      });
+      const saving = doc.save();
+      await started;
+      expect(doc.beginGesture("strength")).toBe(true);
+      expect(
+        doc.run(
+          { kind: "set-movement-strength", clipId: "clip-win", strength: 1.75 },
+          { gesture: "strength" },
+        ),
+      ).toEqual({ ok: true, changed: true });
+      expect(doc.read().sizes.animationBytes).toBe("not-known");
+      if (!releaseFirst) {
+        finishSave();
+        await saving;
+        expect(doc.read().sizes.animationBytes).not.toBe("not-known");
+      }
+      expect(
+        doc.run(
+          { kind: "set-movement-strength", clipId: "clip-win", strength: 1.25 },
+          { gesture: "strength" },
+        ),
+      ).toEqual({ ok: true, changed: true });
+      doc.endGesture("strength");
+      if (releaseFirst) {
+        finishSave();
+        await saving;
+      }
+      const settled = doc.read();
+      expect(save).toHaveBeenCalledTimes(1);
+      if (!settled.motion) throw new Error("Expected the saved movement");
+      expect(settled.motionChecksum).toBe(await motionChecksum(settled.motion));
+      expect(BuiltScene.parse(settled.scene).animation?.motion).toBe(
+        settled.motionChecksum,
+      );
+      expect(settled.saveState).toEqual({ status: "saved" });
+      expect(settled.sizes.animationBytes).not.toBe("not-known");
+      doc.undo();
+      expect(getMovement(doc).strength).toBe(1);
+      await doc.save();
+    },
+  );
 
   it("keeps the exact same bytes when each control moves to both ends and back in one gesture", async () => {
     const { doc } = await openWithMovement();

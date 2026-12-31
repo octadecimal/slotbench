@@ -57,7 +57,7 @@ const pocketLinesDir = join(
 );
 
 export class CardBudgetError extends Error {
-  /** Whether an accepted job submitted by this script may still be running on the host. */
+  /** Whether a job from this script may still be running on the host. */
   hostJobMayBeRunning;
   kind;
   constructor(message, options) {
@@ -77,6 +77,7 @@ function parseArgs(argv) {
   let budgetMs = MAX_CARD_MS;
   let fakeDelayMs;
   let minTurnHeadroomMs;
+  let minBurstHeadroomMs;
   let bursts = 1;
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -106,6 +107,12 @@ function parseArgs(argv) {
         minTurnHeadroomMs = Math.round(parsed);
       }
       i += 1;
+    } else if (arg === "--min-burst-ms" && argv[i + 1]) {
+      const parsed = Number(argv[i + 1]);
+      if (Number.isFinite(parsed) && parsed >= 0) {
+        minBurstHeadroomMs = Math.round(parsed);
+      }
+      i += 1;
     }
   }
   return {
@@ -115,6 +122,7 @@ function parseArgs(argv) {
     bursts,
     ...(fakeDelayMs !== undefined ? { fakeDelayMs } : {}),
     ...(minTurnHeadroomMs !== undefined ? { minTurnHeadroomMs } : {}),
+    ...(minBurstHeadroomMs !== undefined ? { minBurstHeadroomMs } : {}),
   };
 }
 
@@ -133,39 +141,40 @@ function versionFailure(kind, version) {
   return `${label} version ${version.index + 1}: ${version.error ?? "This version did not come out right."}`;
 }
 
-async function waitForReadyOrStop(service, runId, kind, deadlineMs, record) {
+async function waitForReadyOrStop(service, runId, deadlineMs) {
   for (;;) {
     const state = await service.getState(runId);
     const run = state.run;
     if (!run) throw new Error("Picture maker run disappeared.");
-    record(run.versions);
-    if (run.status === "ready") {
+    if (run.status === "ready" || run.status === "stopped") {
       return run;
     }
     const remainingMs = deadlineMs - Date.now();
-    const hitDeadline =
-      (run.status === "stopped" && run.stopReason === "deadline") ||
-      remainingMs <= 0;
-    if (hitDeadline) {
-      const submittedToHost = run.submittedToHost === true;
-      // Stop local wait only; never interrupt or remove jobs on the host.
-      if (run.status !== "stopped") {
-        service.stop(runId);
-      }
-      const hostNote = submittedToHost
-        ? `An accepted ${kind} job of ours may still be running on the host (left untouched so other queue work is never disturbed).`
-        : "No job was sent to the host.";
-      throw new CardBudgetError(
-        `Exceeded the card budget while waiting for ${kind}. ${hostNote}`,
-        { hostJobMayBeRunning: submittedToHost, kind },
-      );
-    }
-    if (run.status === "stopped") {
-      return run;
+    if (remainingMs <= 0) {
+      const stopped = service.stop(runId);
+      if (!stopped.ok) throw new Error(stopped.message);
+      return { ...stopped.run, stopReason: "deadline" };
     }
     const sleepMs = Math.min(50, Math.max(1, remainingMs));
     await new Promise((r) => setTimeout(r, sleepMs));
   }
+}
+
+function recordRun(summary, run) {
+  summary[`${run.kind}Versions`] = run.versions;
+  if (run.status !== "stopped") return;
+  summary.stopReason = run.stopReason;
+  const hostJobMayBeOpen = run.submittedToHost === true;
+  summary.hostJobMayBeRunning = hostJobMayBeOpen;
+  const hostNote = hostJobMayBeOpen
+    ? `A ${run.kind} job may have been sent and may still be running on the host. It was left untouched, so other work in the queue isn't disturbed.`
+    : "No job of ours is open on the host.";
+  const unmade = run.versions.filter(
+    (version) => version.status === "pending",
+  ).length;
+  console.error(
+    `Stopped making ${run.kind} versions: ${run.stopReason}. Unmade versions: ${unmade}. ${hostNote}`,
+  );
 }
 
 function formatBytesKb(bytes) {
@@ -362,7 +371,7 @@ export async function runCardScript(options) {
     }
 
     let origin;
-    if (fake) {
+    if (fake && options.origin === undefined) {
       fakeMaker = await startFakePictureMaker({
         delayMs: options.fakeDelayMs ?? 15,
         ...(options.fakeMakerOptions ?? {}),
@@ -381,6 +390,7 @@ export async function runCardScript(options) {
     service = createPictureMakerService({
       store,
       origin,
+      minBurstHeadroomMs,
       jobTimeoutMs: Math.max(1000, Math.min(5 * 60_000, budgetMs)),
       async captureRawPicture(kind, version, frame, { bytes, format }) {
         const directory =
@@ -433,12 +443,9 @@ export async function runCardScript(options) {
     const turnDone = await waitForReadyOrStop(
       service,
       turnStart.run.runId,
-      "turn",
       deadlineMs,
-      (versions) => {
-        summary.turnVersions = versions;
-      },
     );
+    recordRun(summary, turnDone);
     const turnReady = turnDone.versions.find((v) => v.status === "ready");
     if (!turnReady) {
       const failed = turnDone.versions.find((v) => v.status === "failed");
@@ -501,12 +508,9 @@ export async function runCardScript(options) {
     const burstDone = await waitForReadyOrStop(
       service,
       burstStart.run.runId,
-      "burst",
       deadlineMs,
-      (versions) => {
-        summary.burstVersions = versions;
-      },
     );
+    recordRun(summary, burstDone);
     const burstReady = burstDone.versions.find((v) => v.status === "ready");
     if (!burstReady) {
       const failed = burstDone.versions.find((v) => v.status === "failed");
@@ -654,6 +658,10 @@ export async function runCardScript(options) {
     summary.comparePage = comparePage;
     return summary;
   } catch (error) {
+    if (error instanceof CardBudgetError) {
+      summary.stopReason = "deadline";
+      summary.hostJobMayBeRunning = error.hostJobMayBeRunning;
+    }
     summary.error = error instanceof Error ? error.message : String(error);
     throw error;
   } finally {

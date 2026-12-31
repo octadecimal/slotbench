@@ -241,7 +241,7 @@ test.describe("Slice 11: New menu and Make Frames flows", () => {
       const finished = page.locator("button.cand, .cand.fail");
       await expect(finished).toHaveCount(4);
       expect(await page.locator(".cand.fail .muted").allTextContents()).toEqual(
-        ["It was cut off at the edge.", "It didn't spread out."],
+        ["It was cut off at the edge.", "It didn’t spread out."],
       );
     } finally {
       await studio.close();

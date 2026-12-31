@@ -152,7 +152,7 @@ describe("frames-sheet deterministic build, fades, and failure limits", () => {
     // For uniformly lit disks the 90% radii are about 28.4, 36.0, and 37.9 pixels.
     expect(checkBurstSourceQuality(burst(38))).toMatchObject({
       ok: false,
-      reason: "It didn't spread out.",
+      reason: "It didn’t spread out.",
     });
     expect(checkBurstSourceQuality(burst(40)).ok).toBe(true);
     expect(
@@ -167,13 +167,25 @@ describe("frames-sheet deterministic build, fades, and failure limits", () => {
     ).toBe(true);
   });
 
+  it("refuses a moving light confined to the middle pixel of a 3×3 frame", () => {
+    const frames = [255, 12, 255, 12].map((brightness) => {
+      const data = new Uint8Array(36);
+      data[16] = brightness;
+      return { width: 3, height: 3, data };
+    });
+    expect(checkBurstSourceQuality(frames)).toMatchObject({
+      ok: false,
+      reason: "It didn’t spread out.",
+    });
+  });
+
   it("refuses a burst that only gets dimmer", () => {
     const frames = [255, 176, 92, 0].map((brightness) =>
       drawBurstDisk(35, brightness),
     );
     expect(checkBurstSourceQuality(frames)).toMatchObject({
       ok: false,
-      reason: "It didn't spread out.",
+      reason: "It didn’t spread out.",
     });
   });
 

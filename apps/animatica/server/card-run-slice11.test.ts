@@ -5,6 +5,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import process from "node:process";
+import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { startFakePictureMaker } from "./fake-picture-maker.ts";
@@ -43,6 +44,7 @@ const cardSummarySchema = z.object({
 function runCli(
   args: readonly string[],
   extraEnv?: Readonly<Record<string, string>>,
+  bootstrap?: string,
 ): Promise<{
   readonly code: number;
   readonly stdout: string;
@@ -51,7 +53,13 @@ function runCli(
   return new Promise((resolveDone) => {
     execFile(
       process.execPath,
-      ["--experimental-strip-types", scriptPath, ...args],
+      [
+        "--experimental-strip-types",
+        ...(bootstrap === undefined
+          ? [scriptPath]
+          : ["--input-type=module", "--eval", bootstrap, "--"]),
+        ...args,
+      ],
       {
         timeout: 60_000,
         env: extraEnv ? { ...process.env, ...extraEnv } : process.env,
@@ -73,6 +81,124 @@ function runCli(
 }
 
 describe("card-run-slice11 script (Finding 7)", () => {
+  it.each([
+    {
+      scenario: "too little time after the queue clears",
+      posts: 2,
+      kept: true,
+      reason: "deadline",
+      warning: false,
+      headroom: "1400",
+    },
+    {
+      scenario: "deadline during the queue wait",
+      posts: 2,
+      kept: true,
+      reason: "deadline",
+      warning: false,
+      headroom: "50",
+    },
+    {
+      scenario: "deadline during the second call",
+      posts: 3,
+      kept: true,
+      reason: "deadline",
+      warning: true,
+      headroom: "50",
+    },
+    {
+      scenario: "lost connection during the first call",
+      posts: 2,
+      kept: false,
+      reason: "connection-lost",
+      warning: true,
+      headroom: "50",
+    },
+  ])(
+    "records $scenario",
+    async ({ scenario, posts, kept, reason, warning, headroom }) => {
+      const outDir = await mkdtemp(join(tmpdir(), "animatica-card-stop-"));
+      const fake = await startFakePictureMaker({
+        delayMs: 5,
+        failMode: reason === "connection-lost" ? "lost-answer" : "none",
+      });
+      let release: ReturnType<typeof setTimeout> | undefined;
+      try {
+        let turnSubmittedAt = 0;
+        fake.onGenerationSubmit((count) => {
+          if (count === 1) turnSubmittedAt = Date.now();
+          if (
+            count === 2 &&
+            scenario === "too little time after the queue clears"
+          ) {
+            fake.holdQueue();
+            release = setTimeout(
+              () => {
+                fake.releaseQueue();
+              },
+              Math.max(0, turnSubmittedAt + 3300 - Date.now()),
+            );
+          }
+          if (count === 2 && scenario === "deadline during the queue wait")
+            fake.holdQueue();
+          if (count === 3 && warning) fake.setDelayMs(8000);
+        });
+        const result = await runCli(
+          [],
+          undefined,
+          `
+          import { runCardScript } from ${JSON.stringify(pathToFileURL(scriptPath).href)};
+          try {
+            await runCardScript(${JSON.stringify({
+              fake: true,
+              origin: fake.origin,
+              outDir,
+              bursts: 2,
+              budgetMs: 4200,
+              minTurnHeadroomMs: 50,
+              minBurstHeadroomMs: Number(headroom),
+            })});
+          } catch (error) {
+            console.error(error.message);
+            process.exitCode = 1;
+          }
+        `,
+        );
+        expect(result.stderr).toContain(
+          `Stopped making burst versions: ${reason}.`,
+        );
+        expect(result.stderr).toContain(
+          warning
+            ? "A burst job may have been sent and may still be running on the host."
+            : "No job of ours is open on the host.",
+        );
+        expect(result.code, result.stderr).toBe(kept ? 0 : 1);
+        expect(fake.getStats().generationSubmissions).toHaveLength(posts);
+        const summary = z
+          .object({
+            stopReason: z.string(),
+            hostJobMayBeRunning: z.boolean(),
+            selectedBurstIndex: z.number().optional(),
+          })
+          .parse(
+            JSON.parse(await readFile(join(outDir, "results.json"), "utf8")),
+          );
+        expect(summary).toEqual({
+          stopReason: reason,
+          hostJobMayBeRunning: warning,
+          ...(kept ? { selectedBurstIndex: 0 } : {}),
+        });
+        expect(existsSync(join(outDir, "burst-compare.html"))).toBe(kept);
+      } finally {
+        clearTimeout(release);
+        fake.releaseQueue();
+        await fake.close();
+        await rm(outDir, { recursive: true, force: true });
+      }
+    },
+    8_000,
+  );
+
   it.each([1, 2])(
     "keeps the coin and records the failed first burst when asked for %i version(s)",
     async (count) => {
@@ -363,7 +489,7 @@ describe("card-run-slice11 script (Finding 7)", () => {
         expect(fake.getStats().totalPromptPosts).toBe(0);
         expect(fromFirstModelMs).toBeLessThan(800);
         expect(res.stderr).not.toContain("may still be running");
-        expect(res.stderr).toContain("No job was sent to the host");
+        expect(res.stderr).toContain("No job of ours is open on the host.");
       } finally {
         await proxyModels.close();
       }

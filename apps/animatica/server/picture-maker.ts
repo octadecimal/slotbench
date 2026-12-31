@@ -175,7 +175,7 @@ interface InternalRun {
   status: RunStatus;
   stopReason?: StopReason | undefined;
   readonly deadlineMs?: number | undefined;
-  submittedToHost: boolean;
+  hostJobMayBeOpen: boolean;
   readonly slots: readonly InternalVersionSlot[];
   abortController: AbortController | null;
   activePromise: Promise<void> | null;
@@ -190,6 +190,7 @@ export interface PictureMakerServiceOptions {
   readonly turnGenSize?: ImageSize;
   readonly burstGenSize?: ImageSize;
   readonly maxCandidateBytes?: number;
+  readonly minBurstHeadroomMs?: number;
   /** Optional raw output capture for the card run script, before quality checks. */
   readonly captureRawPicture?: (
     kind: "turn" | "turn-mask" | "burst",
@@ -298,7 +299,7 @@ function summarizeRun(run: InternalRun): PictureMakerRunSummary {
     ...(run.forEffectId !== undefined ? { forEffectId: run.forEffectId } : {}),
     status: run.status,
     ...(run.stopReason !== undefined ? { stopReason: run.stopReason } : {}),
-    submittedToHost: run.submittedToHost,
+    submittedToHost: run.hostJobMayBeOpen,
     versions: run.slots.map((slot): PictureMakerVersionSummary => {
       if (slot.status === "ready" && slot.candidate) {
         return {
@@ -393,6 +394,7 @@ export function createPictureMakerService(
     turnGenSize = DEFAULT_TURN_GEN_SIZE,
     burstGenSize = DEFAULT_BURST_GEN_SIZE,
     maxCandidateBytes = MAX_CANDIDATE_MEMORY_BYTES,
+    minBurstHeadroomMs = 0,
     captureRawPicture,
   } = options;
 
@@ -564,9 +566,11 @@ export function createPictureMakerService(
           seed: slot.seed,
           timeoutMs: stepTimeoutMs(),
         });
-        run.submittedToHost = true;
+        // A deadline during output download can still leave this mark set.
+        run.hostJobMayBeOpen = true;
         const generated = await host.run(job, stepSignal());
         if (!isStillMine()) return "aborted";
+        run.hostJobMayBeOpen = false;
         if (captureRawPicture) {
           await Promise.all(
             generated.pictures.map((picture, i) =>
@@ -583,7 +587,7 @@ export function createPictureMakerService(
           return "done";
         }
         if (isDeadlineExpired(run.deadlineMs)) return "deadline";
-        run.submittedToHost = true;
+        run.hostJobMayBeOpen = true;
         const cutout = await removeBackground(
           host,
           {
@@ -595,6 +599,7 @@ export function createPictureMakerService(
           stepSignal(),
         );
         if (!isStillMine()) return "aborted";
+        run.hostJobMayBeOpen = false;
         if (captureRawPicture) {
           await captureRawPicture("turn-mask", slot.index, 0, {
             bytes: cutout.maskPng,
@@ -679,9 +684,15 @@ export function createPictureMakerService(
         seed: slot.seed,
         timeoutMs: stepTimeoutMs(),
       });
-      run.submittedToHost = true;
+      if (
+        (remainingDeadlineMs(run.deadlineMs) ?? Infinity) < minBurstHeadroomMs
+      ) {
+        return "deadline";
+      }
+      run.hostJobMayBeOpen = true;
       const generated = await host.run(job, stepSignal());
       if (!isStillMine()) return "aborted";
+      run.hostJobMayBeOpen = false;
       if (captureRawPicture) {
         await Promise.all(
           generated.pictures.map((picture, i) =>
@@ -856,6 +867,7 @@ export function createPictureMakerService(
             run.stopReason = "connection-lost";
             return;
           }
+          run.hostJobMayBeOpen = false;
         }
         if (isStillMine()) {
           // A set is NEVER marked ready while any version is neither ready nor failed.
@@ -988,7 +1000,7 @@ export function createPictureMakerService(
         forEffectId: request.forEffectId,
         status: "running",
         deadlineMs: request.deadlineMs,
-        submittedToHost: false,
+        hostJobMayBeOpen: false,
         slots: seeds.map((seed, index) => ({
           index,
           seed,
