@@ -102,8 +102,8 @@ export interface PageStage extends StageRun {
   readonly meter: FrameMeter;
   /** Visible text currently shown by stage text and digit layers. */
   readonly texts: () => readonly string[];
-  /** Live motion state (rig pictures, top Y, active particle sprites, and clip times) for a scene. */
-  readonly motionState: (sceneId: string) =>
+  /** Dev-only live motion state (rig pictures, top Y, active particle sprites, and clip times) for a scene. */
+  readonly motionState?: (sceneId: string) =>
     | {
         readonly pictures: Readonly<Record<string, string>>;
         readonly rigTopY: Readonly<Record<string, number>>;
@@ -805,9 +805,13 @@ async function openStage(
         ?.built.elements.get(reference.element)
         ?.corners(root);
     },
-    motionState(sceneId) {
-      return stopped ? undefined : stageMotion?.inspect(sceneId);
-    },
+    ...(import.meta.env.DEV
+      ? {
+          motionState(sceneId: string) {
+            return stopped ? undefined : stageMotion?.inspect?.(sceneId);
+          },
+        }
+      : {}),
     frontAt(references, { clientX, clientY }) {
       const { left, top } = canvas.getBoundingClientRect();
       const there = new Map(

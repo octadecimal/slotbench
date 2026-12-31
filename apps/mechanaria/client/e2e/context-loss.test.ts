@@ -1222,7 +1222,7 @@ test.describe("graphics context loss recovery", () => {
       await openHeldGame(page, url, compactLand);
 
       const readMotion = () =>
-        page.evaluate(() => window.__ctxGame?.motionState("pocket-table"));
+        page.evaluate(() => window.__ctxGame?.motionState?.("pocket-table"));
       const stepUntil = async (
         label: string,
         predicate: (
