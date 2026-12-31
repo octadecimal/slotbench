@@ -193,6 +193,10 @@ export function resolveGraph(
         references[name] = { scene: root.scene, element: found.id };
         continue;
       }
+      // A module can do without it, and nothing is there to take.
+      if ("optional" in reference && reference.optional && under && !found) {
+        continue;
+      }
       const why = !part
         ? ""
         : !under

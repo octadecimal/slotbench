@@ -239,6 +239,9 @@ function migrateGridEffectsConfig(
     repeat: gridEffects.repeat,
     limit: gridEffects.limit,
     ...(gridEffects.untilNoWin === true && { untilNoWin: true }),
+    ...(gridEffects.cascadeMultipliers !== undefined && {
+      cascadeMultipliers: [...gridEffects.cascadeMultipliers],
+    }),
     ...(needsRefill &&
       gridEffects.refill !== undefined && {
         refill: gridEffects.refill.map(

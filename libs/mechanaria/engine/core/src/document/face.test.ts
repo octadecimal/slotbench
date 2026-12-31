@@ -34,6 +34,10 @@ describe("a group's face", () => {
       "tensionFirstMs",
       "tensionNextMs",
       "tensionDarken",
+      "tallSymbol",
+      "waveMs",
+      "waveFlat",
+      "waveEarly",
     ]);
     expect(reelSet?.children).toEqual({});
   });

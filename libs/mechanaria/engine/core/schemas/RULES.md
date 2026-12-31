@@ -59,7 +59,7 @@ A JSON Schema cannot express these. Each has at least one sample in `samples/inv
 
 This one needs the scenes too, and what it finds is a warning. The game still runs.
 
-30. A reference is set. An element that is not takes the part that its descriptor names: the nearest one of that name under the module's root. It stays unset when there is no such part, when two are as near, or when the root is not set. A sound that is not set stays unset.
+30. A reference is set. An element that is not takes the part that its descriptor names: the nearest one of that name under the module's root. It stays unset when there is no such part, when two are as near, or when the root is not set. An optional one with no such part under its root is not reported. A sound that is not set stays unset.
 
 These need the math facts, and the scenes with their grid. They are the game check, which runs before the game does. Rule 50 is for either graph, and the rest are for the frontend.
 

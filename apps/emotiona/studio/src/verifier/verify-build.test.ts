@@ -16,7 +16,8 @@ const REPO_ROOT = resolve(import.meta.dirname, "../../../../..").replaceAll(
 // compressor. Raise them deliberately, in the pull request that needs it.
 // Raised for paid-round counter contract validation and Grid Effects controls.
 // Pay-once Ways and until-no-win cascades on top of it measured 1,355,754 B.
-const STUDIO_JS_BUDGET = 1_356_000;
+// The rising cascade multiplier list and its controls bring it to 1,359,004 B.
+const STUDIO_JS_BUDGET = 1_359_500;
 const STUDIO_CSS_BUDGET = 268_000;
 
 // Stages, the tour player and the account pages load on demand. The account

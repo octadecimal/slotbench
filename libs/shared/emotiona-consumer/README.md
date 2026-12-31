@@ -163,6 +163,12 @@ controller.play();
 
 For PixiJS or Phaser scenes, replace `renderFrameToCanvas` with sprite texture updates from `state.frame.grid`, highlight glow filters from `state.frame.winningCellKeys`, coin badges from `state.frame.lockedValues`, and reel/cell transition animations from `state.frame.transformation`. You can also pass a custom `scheduler` (`{ setTimeout, clearTimeout }`) for deterministic unit tests or game-loop-driven timers.
 
+## Cascade multipliers
+
+A base game can pay more with each winning grid of a cascade. `archive.math.cascadeMultipliers` holds the steps in order, such as `[1, 2, 3, 5]`, and is absent for games without them. The last step holds, the next paid spin starts again, and features do not use the list.
+
+Each winning grid records a `variable-set` event with scope `spin` and id `cascade-multiplier` before its credits. Every `award-applied` amount already includes the step, so never multiply it again. Candidate amounts and coin credits are not multiplied. `verifyArchive` checks the steps and the credits against the list.
+
 ## Visual Kit (`v9`): themes and symbol artwork
 
 A `v9` archive adds `visual-kit.json` and its artwork in `assets/<sha256>.<png|webp|svg>`. A kit works with every kind of game, including alternate wagers, and never changes the math identity.

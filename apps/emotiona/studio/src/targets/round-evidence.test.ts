@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   isFreeSpinsAuthoring,
@@ -373,5 +375,44 @@ describe("Targets round evidence for Evaluator 8", () => {
     ]);
     expect(target.patternLabel).toContain("×4");
     expect(target.patternLabel).toContain("full-grid-bonus");
+  });
+});
+
+/** The retained rounds of a Rust-written package. */
+function packagedRounds(name: string): { total: string }[] {
+  const tar = readFileSync(
+    resolve(
+      import.meta.dirname,
+      "../../../../../libs/emotiona/export/tests/fixtures",
+      name,
+    ),
+  );
+  for (let offset = 0; offset < tar.length;) {
+    const path = tar.toString("utf8", offset, offset + 100).split("\0")[0];
+    const size = parseInt(tar.toString("utf8", offset + 124, offset + 135), 8);
+    if (path === "events.ndjson") {
+      return tar
+        .toString("utf8", offset + 512, offset + 512 + size)
+        .trimEnd()
+        .split("\n")
+        .map((line) => JSON.parse(line) as { total: string });
+    }
+    offset += 512 + Math.ceil(size / 512) * 512;
+  }
+  throw new Error(`${name} holds no events`);
+}
+
+describe("Targets round evidence for cascade multipliers", () => {
+  it.each([
+    ["run-v8-cascade-multipliers.tar", 160_000_000n],
+    ["run-v8-cascade-multipliers-hard-cap.tar", 45_000_000n],
+  ])("attributes the credited amounts of %s", async (name, total) => {
+    const winning = packagedRounds(name).find(
+      (round) => round.total === total.toString(),
+    );
+    const { round } = await readTargetRound(winning);
+    expect(round.base).toBe(total);
+    expect(round.bonus).toBe(0n);
+    expect(round.tags).toContain("Rule · pay-a");
   });
 });

@@ -123,7 +123,9 @@ it("has every element that the draft game and its three groups name", () => {
       const root = target("root");
       const below = root?.children.flatMap(withChildren) ?? [];
       for (const [name, reference] of Object.entries(descriptor.references)) {
-        if (reference.kind !== "element") continue;
+        // Pocket Lines opens no reel, so it needs none of what stands on one.
+        const forOpenReel = ["tall", "tallUnder", "waveFrom"].includes(name);
+        if (reference.kind !== "element" || forOpenReel) continue;
         const found =
           target(name) ?? below.find((one) => one.name === reference.part);
         if (!found) missing.push(`${child}.${name}`);

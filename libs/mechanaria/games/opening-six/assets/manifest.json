@@ -97,7 +97,9 @@
     "symbol-shadow-top": {
       "levels": [{ "file": "images/symbol-shadow-top.png" }]
     },
-    "special-win": { "levels": [{ "file": "images/special-win.png" }] }
+    "special-win": { "levels": [{ "file": "images/special-win.png" }] },
+    "tall-water-1": { "levels": [{ "file": "images/tall-water.png" }] },
+    "tall-top-1": { "levels": [{ "file": "images/tall-top.png" }] }
   },
   "sounds": {
     "reel-spin": {
