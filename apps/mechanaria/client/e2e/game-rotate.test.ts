@@ -4,21 +4,23 @@ import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import {
   formatViewport,
-  runTurnCheck,
-  TURN_SIZE_PAIRS,
+  ROTATE_SIZE_PAIRS,
+  runRotateCheck,
   type ViewportSize,
-} from "../make-game/turn-check.ts";
+} from "../make-game/rotate-check.ts";
 import { copyGame } from "./game-folder.ts";
 import { freePort } from "./server.ts";
 
-const phonePair = TURN_SIZE_PAIRS[0]!;
-const desktopPair = TURN_SIZE_PAIRS[1]!;
+const phonePair = ROTATE_SIZE_PAIRS[0]!;
+const desktopPair = ROTATE_SIZE_PAIRS[1]!;
 
 async function withCopiedGame<T>(
   source: "pocket-lines" | "sample-six",
   run: (folder: string) => Promise<T>,
 ): Promise<T> {
-  const temp = await mkdtemp(join(tmpdir(), `mechanaria-e2e-turn-${source}-`));
+  const temp = await mkdtemp(
+    join(tmpdir(), `mechanaria-e2e-rotate-${source}-`),
+  );
   try {
     const folder = await copyGame(temp, source);
     return await run(folder);
@@ -39,7 +41,7 @@ async function runCheck(
 ) {
   const clientPort = Number(await freePort());
   const serverPort = Number(await freePort());
-  return runTurnCheck({
+  return runRotateCheck({
     gameFolder,
     clientPort,
     serverPort,
@@ -96,7 +98,7 @@ const positiveCases: readonly {
 ];
 
 for (const { source, round, direction } of positiveCases) {
-  test(`turn-check passes for ${source} ${round} ending in ${formatViewport(direction[1])}`, async () => {
+  test(`rotate-check passes for ${source} ${round} ending in ${formatViewport(direction[1])}`, async () => {
     await withCopiedGame(source, async (folder) => {
       const result = await runCheck(folder, {
         rounds: [round],
@@ -108,7 +110,7 @@ for (const { source, round, direction } of positiveCases) {
   });
 }
 
-test("turn-check catches a black landscape at rest while portrait stays intact", async () => {
+test("rotate-check catches a black landscape at rest while portrait stays intact", async () => {
   await withCopiedGame("pocket-lines", async (folder) => {
     const scenePath = join(folder, "scene", "scene.json");
     const scene = JSON.parse(await readFile(scenePath, "utf8")) as {
@@ -144,7 +146,7 @@ test("turn-check catches a black landscape at rest while portrait stays intact",
   });
 });
 
-test("turn-check catches a resting picture changed only after turning", async () => {
+test("rotate-check catches a resting picture changed only after rotating", async () => {
   await withCopiedGame("pocket-lines", async (folder) => {
     const result = await runCheck(folder, {
       rounds: ["loss"],
@@ -166,7 +168,7 @@ test("turn-check catches a resting picture changed only after turning", async ()
   });
 });
 
-test("turn-check catches an extra non-spin request caused by turning", async () => {
+test("rotate-check catches an extra non-spin request caused by rotating", async () => {
   await withCopiedGame("pocket-lines", async (folder) => {
     const result = await runCheck(folder, {
       rounds: ["loss"],
@@ -188,7 +190,7 @@ test("turn-check catches an extra non-spin request caused by turning", async () 
   });
 });
 
-test("turn-check catches a console error caused by turning", async () => {
+test("rotate-check catches a console error caused by rotating", async () => {
   await withCopiedGame("pocket-lines", async (folder) => {
     const result = await runCheck(folder, {
       rounds: ["loss"],
@@ -198,21 +200,21 @@ test("turn-check catches a console error caused by turning", async () => {
         window.addEventListener("resize", () => {
           if (fired) return;
           fired = true;
-          console.error("broken after turn");
+          console.error("broken after rotation");
         });
       `,
     });
     expect(result.ok).toBe(false);
     expect(
       result.lines.some((line) =>
-        line.includes("console error after turning: broken after turn"),
+        line.includes("console error after rotating: broken after rotation"),
       ),
       result.lines.join("\n"),
     ).toBe(true);
   });
 });
 
-test("turn-check catches a shifted step caused by turning", async () => {
+test("rotate-check catches a shifted step caused by rotating", async () => {
   await withCopiedGame("pocket-lines", async (folder) => {
     const result = await runCheck(folder, {
       rounds: ["loss"],
@@ -221,7 +223,7 @@ test("turn-check catches a shifted step caused by turning", async () => {
         let shifted = false;
         window.addEventListener("resize", () => {
           if (shifted) return;
-          const steps = globalThis.__turnSteps;
+          const steps = globalThis.__rotateSteps;
           if (Array.isArray(steps) && steps.length > 0) {
             shifted = true;
             steps[0].atMs += 50;
@@ -233,14 +235,14 @@ test("turn-check catches a shifted step caused by turning", async () => {
     expect(
       result.lines.some(
         (line) =>
-          line.includes("step #") && line.includes("shifted after the turn"),
+          line.includes("step #") && line.includes("shifted after rotation"),
       ),
       result.lines.join("\n"),
     ).toBe(true);
   });
 });
 
-test("turn-check catches a shifted sound caused by turning", async () => {
+test("rotate-check catches a shifted sound caused by rotating", async () => {
   await withCopiedGame("pocket-lines", async (folder) => {
     const result = await runCheck(folder, {
       rounds: ["loss"],
@@ -269,14 +271,14 @@ test("turn-check catches a shifted sound caused by turning", async () => {
       result.lines.some(
         (line) =>
           line.includes("the sound ") &&
-          line.includes("shifted after the turn"),
+          line.includes("shifted after rotation"),
       ),
       result.lines.join("\n"),
     ).toBe(true);
   });
 });
 
-test("turn-check catches a round that never reaches idle", async () => {
+test("rotate-check catches a round that never reaches idle", async () => {
   await withCopiedGame("pocket-lines", async (folder) => {
     const gamePath = join(folder, "game.json");
     const game = JSON.parse(await readFile(gamePath, "utf8")) as {

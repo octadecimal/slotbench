@@ -1,12 +1,12 @@
 import sharp from "sharp";
 import { describe, expect, it } from "vitest";
 import {
-  compareTurnRuns,
+  compareRotateRuns,
   isImageBlankOrBlack,
-  type TurnRunRecord,
-} from "./turn-check.ts";
+  type RotateRunRecord,
+} from "./rotate-check.ts";
 
-const baseRecord = (): TurnRunRecord => ({
+const baseRecord = (): RotateRunRecord => ({
   steps: [
     {
       atMs: 0,
@@ -42,9 +42,9 @@ const baseRecord = (): TurnRunRecord => ({
 
 const okPicture = { different: 0, largest: 0, blankOrBlack: false };
 
-describe("compareTurnRuns", () => {
-  it("passes when baseline and turned runs match within 17 ms and pixel delta <= 2", () => {
-    const turned: TurnRunRecord = {
+describe("compareRotateRuns", () => {
+  it("passes when baseline and rotated runs match within 17 ms and pixel delta <= 2", () => {
+    const rotated: RotateRunRecord = {
       ...baseRecord(),
       steps: [
         { ...baseRecord().steps[0]!, atMs: 16 },
@@ -56,11 +56,11 @@ describe("compareTurnRuns", () => {
       ],
     };
     expect(
-      compareTurnRuns(
+      compareRotateRuns(
         "big-win",
         { width: 844, height: 390 },
         baseRecord(),
-        turned,
+        rotated,
         { different: 5, largest: 2, blankOrBlack: false },
       ),
     ).toBeUndefined();
@@ -68,7 +68,7 @@ describe("compareTurnRuns", () => {
 
   it("reports console, page, and failed-request errors in either run (B6)", () => {
     expect(
-      compareTurnRuns(
+      compareRotateRuns(
         "loss",
         { width: 844, height: 390 },
         { ...baseRecord(), consoleErrors: ["boom in straight"] },
@@ -78,7 +78,7 @@ describe("compareTurnRuns", () => {
     ).toContain("boom in straight");
 
     expect(
-      compareTurnRuns(
+      compareRotateRuns(
         "loss",
         { width: 844, height: 390 },
         { ...baseRecord(), failedRequests: ["GET /api/x (ERR_FAILED)"] },
@@ -88,26 +88,26 @@ describe("compareTurnRuns", () => {
     ).toContain("GET /api/x");
 
     expect(
-      compareTurnRuns(
+      compareRotateRuns(
         "loss",
         { width: 844, height: 390 },
         baseRecord(),
-        { ...baseRecord(), pageErrors: ["uncaught after turn"] },
+        { ...baseRecord(), pageErrors: ["uncaught after rotating"] },
         okPicture,
       ),
-    ).toContain("uncaught after turn");
+    ).toContain("uncaught after rotating");
   });
 
   it("compares all requests by method and path (B6)", () => {
-    const turned: TurnRunRecord = {
+    const rotated: RotateRunRecord = {
       ...baseRecord(),
       requests: ["POST /api/spin", "GET /api/extra"],
     };
-    const result = compareTurnRuns(
+    const result = compareRotateRuns(
       "win",
       { width: 844, height: 390 },
       baseRecord(),
-      turned,
+      rotated,
       okPicture,
     );
     expect(result).toContain("round win, 844 x 390:");
@@ -115,11 +115,11 @@ describe("compareTurnRuns", () => {
   });
 
   it("reports a missing step, a shifted step, and a shifted or extra sound with round, size, and moment (B7)", () => {
-    const missingStep: TurnRunRecord = {
+    const missingStep: RotateRunRecord = {
       ...baseRecord(),
       steps: [baseRecord().steps[1]!],
     };
-    const missingMsg = compareTurnRuns(
+    const missingMsg = compareRotateRuns(
       "win",
       { width: 390, height: 844 },
       baseRecord(),
@@ -130,14 +130,14 @@ describe("compareTurnRuns", () => {
     expect(missingMsg).toContain("missing");
     expect(missingMsg).toContain("0 ms");
 
-    const shiftedStep: TurnRunRecord = {
+    const shiftedStep: RotateRunRecord = {
       ...baseRecord(),
       steps: [
         baseRecord().steps[0]!,
         { ...baseRecord().steps[1]!, atMs: 1250 },
       ],
     };
-    const shiftedStepMsg = compareTurnRuns(
+    const shiftedStepMsg = compareRotateRuns(
       "win",
       { width: 390, height: 844 },
       baseRecord(),
@@ -148,14 +148,14 @@ describe("compareTurnRuns", () => {
     expect(shiftedStepMsg).toContain("1,250 ms");
     expect(shiftedStepMsg).toContain("1,200 ms");
 
-    const shiftedSound: TurnRunRecord = {
+    const shiftedSound: RotateRunRecord = {
       ...baseRecord(),
       sounds: [
         { sound: "reel-spin", atMs: 0 },
         { sound: "reel-stop", atMs: 540 },
       ],
     };
-    const shiftedSoundMsg = compareTurnRuns(
+    const shiftedSoundMsg = compareRotateRuns(
       "big-win",
       { width: 844, height: 390 },
       baseRecord(),
@@ -167,7 +167,7 @@ describe("compareTurnRuns", () => {
     expect(shiftedSoundMsg).toContain("540 ms");
     expect(shiftedSoundMsg).toContain("500 ms");
 
-    const extraSound: TurnRunRecord = {
+    const extraSound: RotateRunRecord = {
       ...baseRecord(),
       sounds: [
         { sound: "reel-spin", atMs: 0 },
@@ -176,7 +176,7 @@ describe("compareTurnRuns", () => {
       ],
     };
     expect(
-      compareTurnRuns(
+      compareRotateRuns(
         "big-win",
         { width: 844, height: 390 },
         baseRecord(),
@@ -184,12 +184,12 @@ describe("compareTurnRuns", () => {
         okPicture,
       ),
     ).toBe(
-      "round big-win, 844 x 390: the sound reel-stop came once more after the turn at 2,300 ms",
+      "round big-win, 844 x 390: the sound reel-stop came once more after rotation at 2,300 ms",
     );
   });
 
   it("reports when a round never reaches idle in either run (B8)", () => {
-    const stuckBase = compareTurnRuns(
+    const stuckBase = compareRotateRuns(
       "feature",
       { width: 1280, height: 720 },
       { ...baseRecord(), reachedIdle: false, elapsedMs: 60000 },
@@ -199,20 +199,20 @@ describe("compareTurnRuns", () => {
     expect(stuckBase).toContain("round feature, 1280 x 720:");
     expect(stuckBase).toContain("idle");
 
-    const stuckTurned = compareTurnRuns(
+    const stuckRotated = compareRotateRuns(
       "feature",
       { width: 1280, height: 720 },
       baseRecord(),
       { ...baseRecord(), reachedIdle: false, elapsedMs: 60000 },
       okPicture,
     );
-    expect(stuckTurned).toContain("round feature, 1280 x 720:");
-    expect(stuckTurned).toContain("idle");
+    expect(stuckRotated).toContain("round feature, 1280 x 720:");
+    expect(stuckRotated).toContain("idle");
   });
 
   it("rejects resting picture delta > 2 and an all-black picture (B5, B9)", () => {
     expect(
-      compareTurnRuns(
+      compareRotateRuns(
         "loss",
         { width: 768, height: 1024 },
         baseRecord(),
@@ -222,7 +222,7 @@ describe("compareTurnRuns", () => {
     ).toContain("differs from opening in that layout");
 
     expect(
-      compareTurnRuns(
+      compareRotateRuns(
         "loss",
         { width: 844, height: 390 },
         baseRecord(),

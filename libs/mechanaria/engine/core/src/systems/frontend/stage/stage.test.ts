@@ -724,7 +724,7 @@ it("chains move and moveTo without jumping, works while hidden, and arrives at o
   expect(system.element(note).pose).toMatchObject({ x: 0, y: 0 });
 });
 
-it("keeps a cell start target across a turn while travelling to another element (A1)", async () => {
+it("keeps a cell start target across a rotation while travelling to another element (A1)", async () => {
   const clock = createStandInClock();
   const standIn = createStandInStage(clock.system, {
     table: {
@@ -779,7 +779,7 @@ it("keeps a cell start target across a turn while travelling to another element 
   expect(-gem.scene.y + gem.pose.y).toBeCloseTo(100);
 });
 
-it("keeps speed when a moveTo replaces another and keeps the successor live across a turn (A2)", async () => {
+it("keeps speed when a moveTo replaces another and keeps the successor live across a rotation (A2)", async () => {
   const clock = createStandInClock();
   const standIn = createStandInStage(clock.system, {
     table: {

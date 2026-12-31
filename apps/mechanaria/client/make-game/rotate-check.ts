@@ -27,7 +27,7 @@ export interface ViewportSize {
   readonly height: number;
 }
 
-export const TURN_SIZE_PAIRS: readonly (readonly [
+export const ROTATE_SIZE_PAIRS: readonly (readonly [
   ViewportSize,
   ViewportSize,
 ])[] = [
@@ -55,7 +55,7 @@ export interface RecordedSoundEvent {
   readonly atMs: number;
 }
 
-export interface TurnRunRecord {
+export interface RotateRunRecord {
   readonly steps: readonly RecordedStepEvent[];
   readonly finalModel: Readonly<Record<string, unknown>>;
   readonly sounds: readonly RecordedSoundEvent[];
@@ -81,13 +81,13 @@ interface RawSoundEvent {
 }
 
 declare global {
-  var __turnSteps: RecordedStepEvent[] | undefined;
-  var __turnSounds: RawSoundEvent[] | undefined;
-  var __turnRoundStart: number | undefined;
-  var __turnGame:
+  var __rotateSteps: RecordedStepEvent[] | undefined;
+  var __rotateSounds: RawSoundEvent[] | undefined;
+  var __rotateRoundStart: number | undefined;
+  var __rotateGame:
     { readonly model: { read(field: string): unknown } } | undefined;
-  var __turnSameCanvas: (() => boolean) | undefined;
-  var __turnCanvasSize:
+  var __rotateSameCanvas: (() => boolean) | undefined;
+  var __rotateCanvasSize:
     | (() => { readonly width: number; readonly height: number } | null)
     | undefined;
 }
@@ -112,37 +112,37 @@ function stepSignature(step: RecordedStepEvent): string {
 
 function findRequestDifference(
   baseline: readonly string[],
-  turned: readonly string[],
+  rotated: readonly string[],
 ): string | undefined {
-  const max = Math.max(baseline.length, turned.length);
+  const max = Math.max(baseline.length, rotated.length);
   for (let i = 0; i < max; i += 1) {
     const b = baseline[i];
-    const t = turned[i];
+    const t = rotated[i];
     if (b === t) continue;
     if (b === undefined && t !== undefined) {
-      return `unexpected request ${t} after turning`;
+      return `unexpected request ${t} after rotating`;
     }
     if (t === undefined && b !== undefined) {
-      return `missing request ${b} after turning`;
+      return `missing request ${b} after rotating`;
     }
-    return `request #${i + 1} was ${t} instead of ${b} after turning`;
+    return `request #${i + 1} was ${t} instead of ${b} after rotating`;
   }
   return undefined;
 }
 
 function findStepDifference(
   baseline: readonly RecordedStepEvent[],
-  turned: readonly RecordedStepEvent[],
+  rotated: readonly RecordedStepEvent[],
 ): string | undefined {
-  const max = Math.max(baseline.length, turned.length);
+  const max = Math.max(baseline.length, rotated.length);
   for (let i = 0; i < max; i += 1) {
     const b = baseline[i];
-    const t = turned[i];
+    const t = rotated[i];
     if (b !== undefined && t === undefined) {
-      return `step #${i + 1} (cursor ${String(b.cursor)}) was missing after the turn at ${fmtMs(b.atMs)}`;
+      return `step #${i + 1} (cursor ${String(b.cursor)}) was missing after rotation at ${fmtMs(b.atMs)}`;
     }
     if (b === undefined && t !== undefined) {
-      return `extra step #${i + 1} (cursor ${String(t.cursor)}) appeared after the turn at ${fmtMs(t.atMs)}`;
+      return `extra step #${i + 1} (cursor ${String(t.cursor)}) appeared after rotation at ${fmtMs(t.atMs)}`;
     }
     if (b !== undefined && t !== undefined) {
       const bSig = stepSignature(b);
@@ -150,16 +150,16 @@ function findStepDifference(
       if (bSig !== tSig) {
         const nextB = baseline[i + 1];
         if (nextB !== undefined && stepSignature(nextB) === tSig) {
-          return `step #${i + 1} (cursor ${String(b.cursor)}) was missing after the turn at ${fmtMs(b.atMs)}`;
+          return `step #${i + 1} (cursor ${String(b.cursor)}) was missing after rotation at ${fmtMs(b.atMs)}`;
         }
-        const nextT = turned[i + 1];
+        const nextT = rotated[i + 1];
         if (nextT !== undefined && stepSignature(nextT) === bSig) {
-          return `extra step #${i + 1} (cursor ${String(t.cursor)}) appeared after the turn at ${fmtMs(t.atMs)}`;
+          return `extra step #${i + 1} (cursor ${String(t.cursor)}) appeared after rotation at ${fmtMs(t.atMs)}`;
         }
-        return `step #${i + 1} differed after the turn at ${fmtMs(t.atMs)} (cursor ${String(t.cursor)} vs ${String(b.cursor)})`;
+        return `step #${i + 1} differed after rotation at ${fmtMs(t.atMs)} (cursor ${String(t.cursor)} vs ${String(b.cursor)})`;
       }
       if (Math.abs(t.atMs - b.atMs) > MAX_TIME_DELTA_MS) {
-        return `step #${i + 1} (cursor ${String(t.cursor)}) shifted after the turn: came at ${fmtMs(t.atMs)} instead of ${fmtMs(b.atMs)}`;
+        return `step #${i + 1} (cursor ${String(t.cursor)}) shifted after rotation: came at ${fmtMs(t.atMs)} instead of ${fmtMs(b.atMs)}`;
       }
     }
   }
@@ -168,94 +168,97 @@ function findStepDifference(
 
 function findSoundDifference(
   baseline: readonly RecordedSoundEvent[],
-  turned: readonly RecordedSoundEvent[],
+  rotated: readonly RecordedSoundEvent[],
 ): string | undefined {
   const baseCounts = new Map<string, number>();
   for (const { sound } of baseline) {
     baseCounts.set(sound, (baseCounts.get(sound) ?? 0) + 1);
   }
-  const turnCounts = new Map<string, number>();
-  for (const { sound } of turned) {
-    turnCounts.set(sound, (turnCounts.get(sound) ?? 0) + 1);
+  const rotatedCounts = new Map<string, number>();
+  for (const { sound } of rotated) {
+    rotatedCounts.set(sound, (rotatedCounts.get(sound) ?? 0) + 1);
   }
-  for (const [sound, count] of turnCounts) {
+  for (const [sound, count] of rotatedCounts) {
     const baseCount = baseCounts.get(sound) ?? 0;
     if (count > baseCount) {
-      const extra = turned.filter((s) => s.sound === sound)[baseCount];
+      const extra = rotated.filter((s) => s.sound === sound)[baseCount];
       const at = extra ? ` at ${fmtMs(extra.atMs)}` : "";
-      return `the sound ${sound} came once more after the turn${at}`;
+      return `the sound ${sound} came once more after rotation${at}`;
     }
   }
   for (const [sound, baseCount] of baseCounts) {
-    const count = turnCounts.get(sound) ?? 0;
+    const count = rotatedCounts.get(sound) ?? 0;
     if (count < baseCount) {
       const missing = baseline.filter((s) => s.sound === sound)[count];
       const at = missing ? ` at ${fmtMs(missing.atMs)}` : "";
-      return `the sound ${sound} was missing after the turn${at}`;
+      return `the sound ${sound} was missing after rotation${at}`;
     }
   }
   for (let i = 0; i < baseline.length; i += 1) {
     const b = baseline[i]!;
-    const t = turned[i]!;
+    const t = rotated[i]!;
     if (b.sound !== t.sound) {
       return `sound #${i + 1} was ${t.sound} instead of ${b.sound} at ${fmtMs(t.atMs)}`;
     }
     if (Math.abs(t.atMs - b.atMs) > MAX_TIME_DELTA_MS) {
-      return `the sound ${t.sound} shifted after the turn: came at ${fmtMs(t.atMs)} instead of ${fmtMs(b.atMs)}`;
+      return `the sound ${t.sound} shifted after rotation: came at ${fmtMs(t.atMs)} instead of ${fmtMs(b.atMs)}`;
     }
   }
   return undefined;
 }
 
-export function compareTurnRuns(
+export function compareRotateRuns(
   roundName: string,
   size: ViewportSize,
-  baseline: TurnRunRecord,
-  turned: TurnRunRecord,
+  baseline: RotateRunRecord,
+  rotated: RotateRunRecord,
   pictureCheck: PictureCheck,
 ): string | undefined {
   const prefix = `round ${roundName}, ${formatViewport(size)}:`;
-  if (!turned.sameCanvas) {
-    return `${prefix} the canvas element was replaced during the turn`;
+  if (!rotated.sameCanvas) {
+    return `${prefix} the canvas element was replaced during rotation`;
   }
   if (baseline.consoleErrors.length > 0) {
     return `${prefix} console error in straight run: ${baseline.consoleErrors[0]}`;
   }
-  if (turned.consoleErrors.length > 0) {
-    return `${prefix} console error after turning: ${turned.consoleErrors[0]}`;
+  if (rotated.consoleErrors.length > 0) {
+    return `${prefix} console error after rotating: ${rotated.consoleErrors[0]}`;
   }
   if (baseline.pageErrors.length > 0) {
     return `${prefix} page error in straight run: ${baseline.pageErrors[0]}`;
   }
-  if (turned.pageErrors.length > 0) {
-    return `${prefix} page error after turning: ${turned.pageErrors[0]}`;
+  if (rotated.pageErrors.length > 0) {
+    return `${prefix} page error after rotating: ${rotated.pageErrors[0]}`;
   }
   if (baseline.failedRequests.length > 0) {
     return `${prefix} failed request in straight run: ${baseline.failedRequests[0]}`;
   }
-  if (turned.failedRequests.length > 0) {
-    return `${prefix} failed request after turning: ${turned.failedRequests[0]}`;
+  if (rotated.failedRequests.length > 0) {
+    return `${prefix} failed request after rotating: ${rotated.failedRequests[0]}`;
   }
   if (!baseline.reachedIdle) {
     return `${prefix} the round did not reach idle in the straight run within ${fmtMs(baseline.elapsedMs)}`;
   }
-  if (!turned.reachedIdle) {
-    return `${prefix} the round did not reach idle after turning within ${fmtMs(turned.elapsedMs)}`;
+  if (!rotated.reachedIdle) {
+    return `${prefix} the round did not reach idle after rotating within ${fmtMs(rotated.elapsedMs)}`;
   }
-  const requestDiff = findRequestDifference(baseline.requests, turned.requests);
+  const requestDiff = findRequestDifference(
+    baseline.requests,
+    rotated.requests,
+  );
   if (requestDiff) {
     return `${prefix} ${requestDiff}`;
   }
-  const stepDiff = findStepDifference(baseline.steps, turned.steps);
+  const stepDiff = findStepDifference(baseline.steps, rotated.steps);
   if (stepDiff) {
     return `${prefix} ${stepDiff}`;
   }
   if (
-    JSON.stringify(turned.finalModel) !== JSON.stringify(baseline.finalModel)
+    JSON.stringify(rotated.finalModel) !== JSON.stringify(baseline.finalModel)
   ) {
-    return `${prefix} final model values differed after turning`;
+    return `${prefix} final model values differed after rotating`;
   }
-  const soundDiff = findSoundDifference(baseline.sounds, turned.sounds);
+  const soundDiff = findSoundDifference(baseline.sounds, rotated.sounds);
   if (soundDiff) {
     return `${prefix} ${soundDiff}`;
   }
@@ -471,22 +474,22 @@ function listRecordedRounds(gameFolder: string): string[] {
 }
 
 const speakerInitScript = `
-  globalThis.__turnSounds = [];
-  globalThis.__turnRoundStart = 0;
+  globalThis.__rotateSounds = [];
+  globalThis.__rotateRoundStart = 0;
   const start = Reflect.get(AudioBufferSourceNode.prototype, "start");
   Reflect.set(AudioBufferSourceNode.prototype, "start", function (...given) {
     const duration = (this.buffer && this.buffer.duration) || 0;
-    globalThis.__turnSounds.push({
+    globalThis.__rotateSounds.push({
       lengthMs: Math.round(duration * 1000),
-      atMs: Math.round(Date.now() - (globalThis.__turnRoundStart || 0)),
+      atMs: Math.round(Date.now() - (globalThis.__rotateRoundStart || 0)),
     });
     return Reflect.apply(start, this, given);
   });
   // End wall-clock CSS transitions on page chrome/round overlays so held-clock comparisons are exact.
   const disableCssTransitions = () => {
-    if (document.getElementById("turn-check-no-transitions")) return;
+    if (document.getElementById("rotate-check-no-transitions")) return;
     const style = document.createElement("style");
-    style.id = "turn-check-no-transitions";
+    style.id = "rotate-check-no-transitions";
     style.textContent = "*, *::before, *::after { transition-duration: 0s !important; transition-delay: 0s !important; }";
     (document.head || document.documentElement).append(style);
   };
@@ -510,7 +513,7 @@ async function readSoundsInOrder(
       id,
     ]),
   );
-  const raw = await page.evaluate(() => globalThis.__turnSounds ?? []);
+  const raw = await page.evaluate(() => globalThis.__rotateSounds ?? []);
   return raw.map(({ lengthMs, atMs }) => ({
     sound: ids.get(lengthMs) ?? `${lengthMs} ms`,
     atMs,
@@ -519,7 +522,7 @@ async function readSoundsInOrder(
 
 async function waitForCanvasSize(page: Page, size: ViewportSize) {
   await page.waitForFunction(({ width, height }) => {
-    const got = globalThis.__turnCanvasSize?.();
+    const got = globalThis.__rotateCanvasSize?.();
     return (
       got !== null &&
       got !== undefined &&
@@ -581,15 +584,15 @@ async function openInstrumentedPage(
         body: [
           'import { loadPageGame } from "/src/game-files.ts";',
           'import { openGame } from "/src/open-game.ts";',
-          "globalThis.__turnSteps = [];",
-          "globalThis.__turnRoundStart = 0;",
+          "globalThis.__rotateSteps = [];",
+          "globalThis.__rotateRoundStart = 0;",
           "const game = await openGame(document, loadPageGame(document));",
-          "globalThis.__turnGame = game;",
+          "globalThis.__rotateGame = game;",
           'const canvas = document.querySelector("canvas");',
-          'globalThis.__turnSameCanvas = () => canvas !== null && canvas === document.querySelector("canvas");',
-          'globalThis.__turnCanvasSize = () => { const c = document.querySelector("canvas"); return c ? { width: c.clientWidth, height: c.clientHeight } : null; };',
+          'globalThis.__rotateSameCanvas = () => canvas !== null && canvas === document.querySelector("canvas");',
+          'globalThis.__rotateCanvasSize = () => { const c = document.querySelector("canvas"); return c ? { width: c.clientWidth, height: c.clientHeight } : null; };',
           "const readSnap = () => ({",
-          "  atMs: Math.round(Date.now() - (globalThis.__turnRoundStart || 0)),",
+          "  atMs: Math.round(Date.now() - (globalThis.__rotateRoundStart || 0)),",
           '  cursor: game.model.read("round.cursor"),',
           '  lifecycle: game.model.read("lifecycle"),',
           '  win: game.model.read("shown.win"),',
@@ -597,7 +600,7 @@ async function openInstrumentedPage(
           '  grid: game.model.read("shown.grid"),',
           "});",
           'game.model.subscribe(["round.cursor"], () => {',
-          "  globalThis.__turnSteps.push(readSnap());",
+          "  globalThis.__rotateSteps.push(readSnap());",
           "});",
         ].join("\n"),
       }),
@@ -609,7 +612,7 @@ async function openInstrumentedPage(
   await page.goto(url);
   await ready;
   await page.waitForFunction(
-    () => globalThis.__turnGame?.model.read("lifecycle") === "idle",
+    () => globalThis.__rotateGame?.model.read("lifecycle") === "idle",
   );
   // Let nextPaint finish (2 frames) so the loader starts finishing, then snap past
   // its >2000 ms progress jump, 480 ms hold, and 600 ms fade.
@@ -634,11 +637,11 @@ async function openInstrumentedPage(
 }
 
 interface RoundCapture {
-  readonly record: TurnRunRecord;
+  readonly record: RotateRunRecord;
   readonly restPng: Buffer;
 }
 
-export async function runTurnCheck(options: {
+export async function runRotateCheck(options: {
   readonly gameFolder: string;
   readonly clientPort?: number;
   readonly serverPort?: number;
@@ -654,7 +657,7 @@ export async function runTurnCheck(options: {
   const serverPort = options.serverPort ?? defaultServerPort;
   const log = options.log ?? ((line: string) => console.log(line));
   const roundNames = options.rounds ?? listRecordedRounds(gameFolder);
-  const sizePairs = options.sizePairs ?? TURN_SIZE_PAIRS;
+  const sizePairs = options.sizePairs ?? ROTATE_SIZE_PAIRS;
   const directions: readonly (readonly [ViewportSize, ViewportSize])[] =
     options.directions ??
     sizePairs.flatMap(([sizeA, sizeB]) => [
@@ -668,7 +671,7 @@ export async function runTurnCheck(options: {
     readonly sounds: Readonly<Record<string, { readonly seconds: number }>>;
   };
 
-  const tempDir = await mkdtemp(join(tmpdir(), "mechanaria-turn-check-"));
+  const tempDir = await mkdtemp(join(tmpdir(), "mechanaria-rotate-check-"));
   let client: Awaited<ReturnType<typeof startClient>> | undefined;
   let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
   const lines: string[] = [];
@@ -701,7 +704,7 @@ export async function runTurnCheck(options: {
           roundNames.join(","),
         );
         // Each session gets its own context so Playwright's fake clock starts from the exact
-        // same performance.now() origin and animation-frame phase on every straight and turned run.
+        // same performance.now() origin and animation-frame phase on every straight and rotated run.
         context = await browser!.newContext();
         page = await context.newPage();
         await page.clock.install({ time: FIXED_EPOCH });
@@ -726,16 +729,16 @@ export async function runTurnCheck(options: {
           const includeLoadErrors = captures.size === 0;
           collectors.resetRound();
           await page.evaluate(() => {
-            globalThis.__turnRoundStart = Date.now();
-            if (globalThis.__turnSteps) globalThis.__turnSteps.length = 0;
-            if (globalThis.__turnSounds) globalThis.__turnSounds.length = 0;
+            globalThis.__rotateRoundStart = Date.now();
+            if (globalThis.__rotateSteps) globalThis.__rotateSteps.length = 0;
+            if (globalThis.__rotateSounds) globalThis.__rotateSounds.length = 0;
           });
           collectors.setCapturingRequests(true);
 
           await page.keyboard.press("Space");
           await page.waitForFunction(
             () =>
-              globalThis.__turnGame?.model.read("lifecycle") === "presenting",
+              globalThis.__rotateGame?.model.read("lifecycle") === "presenting",
           );
 
           let elapsedMs = 0;
@@ -753,7 +756,7 @@ export async function runTurnCheck(options: {
               await waitForCanvasSize(page, currentSize);
             }
             const lifecycle = await page.evaluate(() =>
-              globalThis.__turnGame?.model.read("lifecycle"),
+              globalThis.__rotateGame?.model.read("lifecycle"),
             );
             if (lifecycle === "idle") {
               reachedIdle = true;
@@ -780,18 +783,18 @@ export async function runTurnCheck(options: {
           const { steps, finalModel, sameCanvas } = await page.evaluate(
             (fields) => {
               const finalModel = Object.fromEntries(
-                fields.map((f) => [f, globalThis.__turnGame?.model.read(f)]),
+                fields.map((f) => [f, globalThis.__rotateGame?.model.read(f)]),
               );
               return {
-                steps: globalThis.__turnSteps ?? [],
+                steps: globalThis.__rotateSteps ?? [],
                 finalModel,
-                sameCanvas: globalThis.__turnSameCanvas?.() ?? false,
+                sameCanvas: globalThis.__rotateSameCanvas?.() ?? false,
               };
             },
             modelFields,
           );
 
-          const record: TurnRunRecord = {
+          const record: RotateRunRecord = {
             steps,
             finalModel,
             sounds,
@@ -831,30 +834,30 @@ export async function runTurnCheck(options: {
       straightBySize.set(key, await playSession(size, size, undefined));
     }
 
-    // Run each turned direction (starting in startSize, turning to restSize and back, ending in restSize).
+    // Run each rotated direction (starting in startSize, rotating to restSize and back, ending in restSize).
     for (const [startSize, restSize] of directions) {
       const restKey = formatViewport(restSize);
       const baseMap = straightBySize.get(restKey)!;
-      const turnedMap = await playSession(startSize, restSize, startSize);
+      const rotatedMap = await playSession(startSize, restSize, startSize);
       for (const roundName of roundNames) {
         const base = baseMap.get(roundName);
-        const turned = turnedMap.get(roundName);
-        if (!base || !turned) {
+        const rotated = rotatedMap.get(roundName);
+        if (!base || !rotated) {
           const line = `round ${roundName}, ${restKey}: did not run because an earlier round did not reach idle`;
           lines.push(line);
           log(line);
           allOk = false;
           continue;
         }
-        const compared = await comparePictures(turned.restPng, base.restPng);
+        const compared = await comparePictures(rotated.restPng, base.restPng);
         const blankOrBlack =
           (await isImageBlankOrBlack(base.restPng)) ||
-          (await isImageBlankOrBlack(turned.restPng));
-        const diff = compareTurnRuns(
+          (await isImageBlankOrBlack(rotated.restPng));
+        const diff = compareRotateRuns(
           roundName,
           restSize,
           base.record,
-          turned.record,
+          rotated.record,
           {
             different: compared.different,
             largest: compared.largest,
@@ -863,7 +866,7 @@ export async function runTurnCheck(options: {
         );
         const line =
           diff ??
-          `round ${roundName}, ${restKey}: ok (${turned.record.steps.length} steps, ${turned.record.sounds.length} sounds)`;
+          `round ${roundName}, ${restKey}: ok (${rotated.record.steps.length} steps, ${rotated.record.sounds.length} sounds)`;
         lines.push(line);
         log(line);
         if (diff) allOk = false;
@@ -887,9 +890,9 @@ function isMainModule(): boolean {
 if (isMainModule()) {
   const gameArg = process.argv[2];
   if (!gameArg) {
-    console.error("Usage: node make-game/turn-check.ts <game-folder>");
+    console.error("Usage: node make-game/rotate-check.ts <game-folder>");
     process.exit(1);
   }
-  const result = await runTurnCheck({ gameFolder: gameArg });
+  const result = await runRotateCheck({ gameFolder: gameArg });
   process.exit(result.ok ? 0 : 1);
 }
