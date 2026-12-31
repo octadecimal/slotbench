@@ -256,6 +256,7 @@ function clipForElement(
 test("plays cascading rounds (big-win, just-the-bet) and settles on the last grid after reload in the middle of the falls", async ({
   page,
 }) => {
+  await page.setViewportSize({ width: 640, height: 360 });
   const folder = await copyGame(temp, "falling-six");
   const bigWin = await readRoundFile(folder, "big-win");
   const justTheBet = await readRoundFile(folder, "just-the-bet");
@@ -385,7 +386,7 @@ test.describe("standalone falling-six", () => {
   });
 
   test("plays falling-six standalone without a server and shows the last grid and amount", async ({
-    page,
+    browser,
   }) => {
     const bigWin = await readRoundFile(fallingSixDir, "big-win");
     const scene = readScene(
@@ -393,11 +394,15 @@ test.describe("standalone falling-six", () => {
         await readFile(join(fallingSixDir, "scene/scene.json"), "utf8"),
       ) as unknown,
     );
-    const gridClip = clipForElement(scene, 800, 450, "reel-cells");
-    const winClip = clipForElement(scene, 800, 450, "win-readout");
-    const balanceClip = clipForElement(scene, 800, 450, "balance-readout");
+    const gridClip = clipForElement(scene, 640, 360, "reel-cells");
+    const winClip = clipForElement(scene, 640, 360, "win-readout");
+    const balanceClip = clipForElement(scene, 640, 360, "balance-readout");
 
     const staticServer = await serveStatic(standaloneOut);
+    const context = await browser.newContext({
+      viewport: { width: 640, height: 360 },
+    });
+    const page = await context.newPage();
     try {
       const errors: string[] = [];
       page.on("pageerror", (e) => errors.push(String(e)));
@@ -405,9 +410,7 @@ test.describe("standalone falling-six", () => {
         if (msg.type() === "error") errors.push(msg.text());
       });
 
-      await page.clock.install();
       await page.goto(staticServer.url);
-      await page.clock.runFor(4000);
       await expect(page.getByRole("progressbar")).toHaveCount(0);
       const bigWinBtn = page.getByRole("button", { name: "Big win" });
       await expect(bigWinBtn).toBeEnabled();
@@ -417,13 +420,10 @@ test.describe("standalone falling-six", () => {
       const restBalancePng = await page.screenshot({ clip: balanceClip });
 
       await bigWinBtn.click();
-      // Advance virtual time in steps until the cascading big-win finishes cleanly.
-      for (let i = 0; i < 40; i += 1) {
-        await page.clock.runFor(500);
-        if (await bigWinBtn.isEnabled()) break;
-      }
-      await expect(bigWinBtn).toBeEnabled();
-      await page.clock.runFor(500);
+      await expect(bigWinBtn).toBeDisabled();
+      // Skip straight to the end of the cascading big-win so the standalone test stays fast on CI.
+      await page.keyboard.press("Space");
+      await expect(bigWinBtn).toBeEnabled({ timeout: 30_000 });
 
       // Verify stored standalone session settled on big-win's last grid and exact amount (100000 - 100 + 800 = 100700).
       const stored = await page.evaluate(() => {
@@ -446,7 +446,7 @@ test.describe("standalone falling-six", () => {
         );
       }
 
-      // Verify the rendered grid, win amount, and balance changed from rest and persist identically across reload.
+      // Skip cuts particles and settles the resting grid immediately.
       const afterGridPng = await page.screenshot({ clip: gridClip });
       const afterWinPng = await page.screenshot({ clip: winClip });
       const afterBalancePng = await page.screenshot({ clip: balanceClip });
@@ -455,9 +455,8 @@ test.describe("standalone falling-six", () => {
       expect(Buffer.compare(afterBalancePng, restBalancePng)).not.toBe(0);
 
       await page.reload();
-      await page.clock.runFor(4000);
       await expect(page.getByRole("progressbar")).toHaveCount(0);
-      await page.clock.runFor(500);
+      await expect(page.getByRole("button", { name: "Big win" })).toBeEnabled();
       const reloadedGridPng = await page.screenshot({ clip: gridClip });
       const reloadedBalancePng = await page.screenshot({ clip: balanceClip });
       expect(Buffer.compare(reloadedGridPng, afterGridPng)).toBe(0);
@@ -465,6 +464,7 @@ test.describe("standalone falling-six", () => {
 
       expect(errors).toEqual([]);
     } finally {
+      await context.close();
       await staticServer.stop();
     }
   });

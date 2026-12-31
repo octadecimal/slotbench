@@ -2387,6 +2387,27 @@ async function writeGame(
         },
         ...(hasCascadeMath
           ? {
+              celebrateCount: {
+                title: "Count the win after falls",
+                on: { round: "round-completed" },
+                phase: "main",
+                do: whenFalls(
+                  true,
+                  whenCelebrates([
+                    {
+                      block: "call",
+                      target: "winPresentation.counter",
+                      trigger: "reset",
+                    },
+                    {
+                      block: "call",
+                      target: "winPresentation.counter",
+                      trigger: "countTo",
+                      with: { amount: { from: "settled.win" } },
+                    },
+                  ]),
+                ),
+              },
               celebrateWinSound: {
                 title: "Play the win sound after falls",
                 on: { round: "round-completed" },

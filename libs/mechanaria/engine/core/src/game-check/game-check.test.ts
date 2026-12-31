@@ -286,10 +286,7 @@ describe("the mode map", () => {
       [
         "round-completed",
         "answered",
-        [
-          "main: Celebrate a round with falls",
-          "after: Clear the marks when the round ends",
-        ],
+        ["after: Clear the marks when the round ends"],
       ],
     ]);
     expect(modes[0]?.events[3]?.by[0]?.at).toBe(

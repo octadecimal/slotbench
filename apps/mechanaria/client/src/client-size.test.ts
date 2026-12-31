@@ -4,14 +4,14 @@ import { describe, expect, it } from "vitest";
 /**
  * First-load JavaScript of Pocket Lines (gzip, level 9): 259,539 B pre-#952 baseline,
  * +392 B from Slice mechanaria-play-a-game/6 (260,172 B on main at 7699e37a6),
- * +1,763 B from Slice mechanaria-play-a-game/9 (evaluator 8 / `grid-transformed` wire schema
+ * +1,643 B from Slice mechanaria-play-a-game/9 (evaluator 8 / `grid-transformed` wire schema
  * and non-cascade Rule 24 checks with full cascade checks split lazily out of first download,
  * engine walk `settled.aboveBet` + deferred cascade `settled.celebrates`, `reel-set` /
- * `win-presentation` fall handling, `game-check` portrait/look grid checks, minus 128 B from
- * moving workbench-only `loadRecordedRounds` out of `game-files.ts`; 261,935 B on branch).
+ * `win-presentation` fall clearing, `game-check` portrait/look grid checks, minus 129 B from
+ * moving workbench-only `loadRecordedRounds` out of `game-files.ts`; 261,815 B on branch).
  * Games without `page.json` may add at most 300 bytes gzip for the lazy hook into optional page parts.
  */
-const PRE_SLICE_FIRST_JS_GZIP = 261_694;
+const PRE_SLICE_FIRST_JS_GZIP = 261_574;
 const MAX_HOOK_GROWTH_GZIP = 300;
 
 interface SizeFileEntry {

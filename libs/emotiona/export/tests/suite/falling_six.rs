@@ -362,7 +362,13 @@ fn write(folder: &Path, archive: &[u8], package: &RunPackage) {
                     cands
                         .iter()
                         .filter(|c| c["disposition"] == "accepted")
-                        .map(|c| c["amount"].as_str().expect("amount").parse::<u64>().expect("u64"))
+                        .map(|c| {
+                            c["amount"]
+                                .as_str()
+                                .expect("amount")
+                                .parse::<u64>()
+                                .expect("u64")
+                        })
                         .sum()
                 })
                 .unwrap_or(0);

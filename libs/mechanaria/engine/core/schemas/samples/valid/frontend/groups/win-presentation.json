@@ -22,10 +22,6 @@
     "target": {
       "type": "money",
       "start": "0"
-    },
-    "hasFalls": {
-      "type": "boolean",
-      "start": false
     }
   },
   "exposes": {
@@ -137,43 +133,6 @@
       "phase": "before",
       "do": [
         {
-          "block": "set",
-          "field": "hasFalls",
-          "to": {
-            "value": false
-          }
-        },
-        {
-          "block": "for-each",
-          "item": "entry",
-          "in": {
-            "from": "round.events"
-          },
-          "do": [
-            {
-              "block": "if",
-              "condition": {
-                "left": {
-                  "from": "entry.payload.kind"
-                },
-                "is": "equal",
-                "right": {
-                  "value": "grid-transformed"
-                }
-              },
-              "then": [
-                {
-                  "block": "set",
-                  "field": "hasFalls",
-                  "to": {
-                    "value": true
-                  }
-                }
-              ]
-            }
-          ]
-        },
-        {
           "block": "call",
           "target": "counter",
           "trigger": "reset",
@@ -223,58 +182,6 @@
               "value": false
             }
           }
-        }
-      ]
-    },
-    "celebrateFalls": {
-      "title": "Celebrate a round with falls",
-      "on": {
-        "round": "round-completed"
-      },
-      "phase": "main",
-      "do": [
-        {
-          "block": "if",
-          "condition": {
-            "left": {
-              "from": "hasFalls"
-            },
-            "is": "equal",
-            "right": {
-              "value": true
-            }
-          },
-          "then": [
-            {
-              "block": "if",
-              "condition": {
-                "left": {
-                  "from": "settled.celebrates"
-                },
-                "is": "equal",
-                "right": {
-                  "value": true
-                }
-              },
-              "then": [
-                {
-                  "block": "call",
-                  "target": "counter",
-                  "trigger": "reset"
-                },
-                {
-                  "block": "call",
-                  "target": "counter",
-                  "trigger": "countTo",
-                  "with": {
-                    "amount": {
-                      "from": "settled.win"
-                    }
-                  }
-                }
-              ]
-            }
-          ]
         }
       ]
     },
