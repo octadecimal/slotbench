@@ -55,7 +55,8 @@ async function setSpeed(page: Page, value: string) {
  * that a slow machine changes nothing.
  */
 async function playRound(page: Page) {
-  await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 500);
+  // The minute leaves a slow machine room to get from reading the time to the pause.
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 60_000));
   await topButton(page, "Play round").click();
   await expect(topButton(page, "Pause")).toBeVisible();
   let ms = 0;
