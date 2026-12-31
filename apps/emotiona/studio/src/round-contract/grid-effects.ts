@@ -287,27 +287,33 @@ function readActionV8(
 export type GridEffectActionV8 = Readonly<ReturnType<typeof readActionV8>>;
 
 /** One to nine positive whole numbers that never decrease. */
-export function readCascadeMultipliers(input: unknown): number[] {
-  const invalid =
-    "Cascade multipliers need one to nine positive whole numbers that never decrease.";
-  ensure(
-    Array.isArray(input) &&
-      input.length >= 1 &&
-      input.length <= maxCascadeMultipliers,
-    invalid,
-  );
+/** Positive u32 factors that never decrease. */
+export function areRisingCascadeSteps(
+  steps: readonly unknown[],
+): steps is readonly number[] {
   let previous = 1;
-  return input.map((item: unknown) => {
-    ensure(
-      typeof item === "number" &&
-        Number.isInteger(item) &&
-        item >= previous &&
-        item <= 0xffffffff,
-      invalid,
-    );
-    previous = item;
-    return item;
+  return steps.every((step) => {
+    if (
+      typeof step !== "number" ||
+      !Number.isInteger(step) ||
+      step < previous ||
+      step > 0xffff_ffff
+    )
+      return false;
+    previous = step;
+    return true;
   });
+}
+
+export function readCascadeMultipliers(input: unknown): number[] {
+  const list: readonly unknown[] = Array.isArray(input) ? input : [];
+  ensure(
+    list.length >= 1 &&
+      list.length <= maxCascadeMultipliers &&
+      areRisingCascadeSteps(list),
+    "Cascade multipliers need one to nine positive whole numbers that never decrease.",
+  );
+  return [...list];
 }
 
 /** The settings a feature takes over from the base mode. */

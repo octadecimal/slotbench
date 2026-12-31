@@ -398,7 +398,7 @@ impl Resolved {
     }
 
     /// The base Grid Effects as a feature mode takes them over.
-    pub(crate) fn feature_base_grid_effects(&self) -> Option<grid_effects::Config> {
+    pub fn feature_base_grid_effects(&self) -> Option<grid_effects::Config> {
         self.base
             .grid_effects
             .as_ref()

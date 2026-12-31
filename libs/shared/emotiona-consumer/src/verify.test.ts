@@ -2601,4 +2601,44 @@ describe("Cascade multipliers", () => {
     expect(failure.error.stage).toBe("eventLedger");
     expect(failure.error.message).toMatch(/cascade multiplier/i);
   });
+
+  it("rejects a package that does not declare scoped variables", () => {
+    const failure = verifyFailure(
+      repackWithRecomputedDigests(tar, (manifest) => {
+        manifest["requiredEventCapabilities"] = [
+          "topology-win-rules",
+          "grid-transformations",
+        ];
+      }),
+    );
+    expect(failure.error.stage).toBe("identities");
+  });
+
+  it("verifies a hard cap that keeps the step and cuts its credit", () => {
+    const result = verifyArchive(
+      loadRunFixture("run-v8-cascade-multipliers-hard-cap.tar"),
+    );
+    expect(
+      result.ok,
+      result.ok ? "" : `${result.error.stage}: ${result.error.message}`,
+    ).toBe(true);
+    if (!result.ok || result.archive.kind !== "run-package") {
+      throw new Error("expected a verified run package");
+    }
+    const round = result.archive.rounds.find(
+      (candidate) => candidate["total"] === "45000000",
+    );
+    const events = round!["events"] as Array<Record<string, unknown>>;
+    expect(counters(events)).toHaveLength(3);
+    expect(
+      events
+        .filter((event) => payloadOf(event)["kind"] === "award-applied")
+        .map((event) => [payloadOf(event)["requested"], event["delta"]]),
+    ).toEqual([
+      ["10000000", "10000000"],
+      ["20000000", "20000000"],
+      ["30000000", "15000000"],
+    ]);
+    expect(payloadOf(events.at(-1)!)["reason"]).toBe("hard-cap");
+  });
 });

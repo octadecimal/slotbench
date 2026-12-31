@@ -888,11 +888,24 @@ fn build_v8_pay_once_until_no_win() -> Vec<u8> {
 /// Reel one shows `A` half the time. Then every grid wins until the four-fall
 /// limit: 10 + 20 + 30 + 50 + 50 = 160 times the wager. Otherwise nothing.
 fn build_v8_cascade_multipliers() -> Vec<u8> {
+    cascade_multiplier_package("sdk-v8-cascade-multipliers", 200_000_000, 160_000_000)
+}
+
+/// The same game under a 45x hard cap, which cuts the third step's credit.
+fn build_v8_cascade_multipliers_hard_cap() -> Vec<u8> {
+    cascade_multiplier_package(
+        "sdk-v8-cascade-multipliers-hard-cap",
+        45_000_000,
+        45_000_000,
+    )
+}
+
+fn cascade_multiplier_package(id: &str, cap: u64, winning_payout: u64) -> Vec<u8> {
     let draft = json!({
         "version": 1,
         "evaluatorVersion": 8,
         "streamVersion": 1,
-        "id": "sdk-v8-cascade-multipliers",
+        "id": id,
         "modeId": "base",
         "dimensions": { "reels": 3, "rows": 1 },
         "modes": [{
@@ -930,7 +943,7 @@ fn build_v8_cascade_multipliers() -> Vec<u8> {
     });
     let snapshot = resolve_lines(&draft.to_string()).unwrap();
     let plan = PlanInput {
-        cap: Amount(200_000_000),
+        cap: Amount(cap),
         hit_rate: None,
         rtp: None,
         exacts: vec![
@@ -940,7 +953,7 @@ fn build_v8_cascade_multipliers() -> Vec<u8> {
                 minima: DiversityMinima::default(),
             },
             ExactTarget {
-                payout: Amount(160_000_000),
+                payout: Amount(winning_payout),
                 probability: share(1, 2),
                 minima: DiversityMinima::default(),
             },
@@ -960,7 +973,7 @@ fn build_v8_cascade_multipliers() -> Vec<u8> {
     run.scan(&mut discovery, 0..64).unwrap();
     encode_run_package_with_supplements(
         Kind::Verified,
-        origin("sdk-v8-cascade-multipliers", Some("rev-1")),
+        origin(id, Some("rev-1")),
         &run,
         &snapshot,
         &discovery,
@@ -1071,6 +1084,16 @@ const SPECS: &[GoldenSpec] = &[
             EventCapability::GridTransformations,
         ],
         build: build_v8_cascade_multipliers,
+    },
+    GoldenSpec {
+        filename: "run-v8-cascade-multipliers-hard-cap.tar",
+        expected_version: 8,
+        expected_capabilities: &[
+            EventCapability::ScopedVariables,
+            EventCapability::TopologyWinRules,
+            EventCapability::GridTransformations,
+        ],
+        build: build_v8_cascade_multipliers_hard_cap,
     },
     GoldenSpec {
         filename: V9_FIXTURE,

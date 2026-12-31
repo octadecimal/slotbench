@@ -385,6 +385,12 @@ describe("grid-effects-editor and sample grid variable dimensions", () => {
     await user.type(fifth, "4");
     expect(screen.getByRole("alert")).toHaveTextContent(/never decrease/);
     expect(apply).toBeDisabled();
+    await user.clear(fifth);
+    await user.type(fifth, "5000000000");
+    expect(apply).toBeDisabled();
+    await user.clear(fifth);
+    await user.type(fifth, "4294967295");
+    expect(apply).toBeEnabled();
     await user.click(screen.getByRole("button", { name: "Remove last step" }));
     expect(apply).toBeEnabled();
 

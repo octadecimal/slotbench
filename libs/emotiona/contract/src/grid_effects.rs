@@ -165,6 +165,11 @@ impl Config {
         self.cascade_multipliers.as_deref().unwrap_or_default()
     }
 
+    /// Whether these settings name a list at all, even an empty one.
+    pub(crate) fn lists_cascade_multipliers(&self) -> bool {
+        self.cascade_multipliers.is_some()
+    }
+
     /// Factor for the given winning grid of a spin, counted from one.
     pub(crate) fn cascade_multiplier(&self, winning_grid: u32) -> u32 {
         cascade_multiplier(self.cascade_multipliers(), winning_grid)

@@ -691,6 +691,8 @@ pub(crate) fn extract_geometry(
         let features: Vec<FeatureSpec> = composed.features.iter().map(extract_feature).collect();
 
         let base = &composed.base;
+        // What a feature inherits, which is not everything the base spin has.
+        let inheritable_grid_effects = composed.feature_base_grid_effects();
         let base_inheritance = ModeInheritance {
             symbols: SectionInheritance::Base,
             source: SectionInheritance::Base,
@@ -717,7 +719,7 @@ pub(crate) fn extract_geometry(
                     awards: compare_section(&base.awards, &feat_mode.awards),
                     win_rules: compare_section(&base.win_rules, &feat_mode.win_rules),
                     grid_effects: compare_grid_effects(
-                        base.grid_effects.as_ref(),
+                        inheritable_grid_effects.as_ref(),
                         feat_mode.grid_effects.as_ref(),
                     ),
                 };

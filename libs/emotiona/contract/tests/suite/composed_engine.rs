@@ -3228,6 +3228,35 @@ fn cascade_multipliers_factor_every_accepted_credit_but_not_coins() {
         ]
     );
 
+    // A hard cap at the first of a grid's wins credits none of the others and
+    // keeps the step, on the first grid and on a later one.
+    for (cap, credits, steps) in [
+        (3_000_000_u64, vec![(4_000_000, 3_000_000)], vec![(None, 1)]),
+        (
+            15_000_000,
+            vec![
+                (4_000_000, 4_000_000),
+                (6_000_000, 6_000_000),
+                (1_000_000, 1_000_000),
+                (8_000_000, 4_000_000),
+            ],
+            vec![(None, 1), (Some(1), 2)],
+        ),
+    ] {
+        let cap = Amount(cap);
+        let round =
+            play_resolved_round(&two, seed_from_u64(0), two.default_rules(Some(cap))).unwrap();
+        assert_eq!(requested_credits(&round), credits);
+        assert_eq!(cascade_multiplier_events(&round), steps);
+        assert!(matches!(
+            round.events().last().unwrap().payload,
+            Payload::RoundCompleted {
+                reason: Completion::HardCap
+            }
+        ));
+        assert_fast_matches_play(&two, seed_from_u64(0), cap);
+    }
+
     // Coin credits stay unchanged at x2.
     let mut coins = two_wins;
     coins["modes"][0]["symbols"] = json!(["A", "C"]);
@@ -3278,6 +3307,48 @@ fn cascade_multipliers_count_only_winning_grids_and_match_the_fast_engine() {
         seen.contains(&0) && seen.contains(&1) && seen.contains(&5),
         "{seen:?}"
     );
+}
+
+#[test]
+fn cascade_multipliers_follow_pay_once_until_no_win_to_the_32nd_fall() {
+    // A refill wins with probability (94/95)^3, so seeds spread from early
+    // losses to a losing grid after fall 32 and a win there, which fails.
+    let mut doc = cascade_multiplier_doc(Some(json!([1, 2, 3])), 32, None);
+    doc["modes"][0]["symbols"] = json!(["A", "X"]);
+    doc["modes"][0]["winRules"]["rules"][0]["payOnce"] = json!(true);
+    doc["modes"][0]["gridEffects"]["untilNoWin"] = json!(true);
+    doc["modes"][0]["gridEffects"]["refill"] = json!([["A", 94], ["X", 1]]);
+    let snapshot = resolve_lines(&doc.to_string()).unwrap();
+    let cap = Amount(1_000_000_000);
+    let (mut early, mut last_fall, mut failed) = (false, false, false);
+    for n in 0..600 {
+        let seed = seed_from_u64(n);
+        assert_fast_matches_play(&snapshot, seed, cap);
+        match play_resolved_round(&snapshot, seed, snapshot.default_rules(Some(cap))) {
+            Ok(round) => {
+                let steps: Vec<u32> = cascade_multiplier_events(&round)
+                    .iter()
+                    .map(|&(_, value)| value)
+                    .collect();
+                let expected: Vec<u32> = (1..=steps.len() as u32).map(|win| win.min(3)).collect();
+                assert_eq!(steps, expected);
+                assert_eq!(
+                    round.total().0,
+                    steps
+                        .iter()
+                        .map(|&step| u128::from(step) * 10_000_000)
+                        .sum()
+                );
+                early |= steps.len() < 32;
+                last_fall |= steps.len() == 32;
+            }
+            Err(error) => {
+                assert_eq!(error, RoundError::GridRepeatLimit);
+                failed = true;
+            }
+        }
+    }
+    assert!(early && last_fall && failed, "{early} {last_fall} {failed}");
 }
 
 #[test]

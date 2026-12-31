@@ -336,7 +336,7 @@ fn resolve_mode_from_draft(
         if let Some((owner, _)) = own {
             let base_chain = inheritance(&draft.mode_id, modes)?;
             require(
-                config.cascade_multipliers().is_empty()
+                !config.lists_cascade_multipliers()
                     || base_chain.iter().any(|mode| mode.id == owner.id),
                 "cascadeMultipliers are allowed only in the base mode",
             )?;
@@ -781,7 +781,7 @@ pub(super) fn read_canonical_composed(bytes: &[u8]) -> Result<ResolvedSnapshot, 
             CanonicalGridOverrideIn::Present(mut cfg) => {
                 cfg.normalize_for_v8(&feat_symbols, dimensions, layout.as_ref())?;
                 require(
-                    cfg.cascade_multipliers().is_empty(),
+                    !cfg.lists_cascade_multipliers(),
                     "cascadeMultipliers are allowed only in the base mode",
                 )?;
                 require(

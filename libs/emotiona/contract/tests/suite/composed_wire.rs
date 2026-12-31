@@ -1647,8 +1647,22 @@ fn cascade_multipliers_stay_with_the_base_spin_and_leave_other_bytes_unchanged()
     // An explicit child list is rejected.
     let mut child = draft.clone();
     child["modes"][1]["gridEffects"] = draft["modes"][0]["gridEffects"].clone();
-    child["modes"][1]["gridEffects"]["cascadeMultipliers"] = json!([2]);
-    assert!(resolve_lines(&child.to_string()).is_err());
+    // Naming the field at all counts, even with an empty list.
+    for list in [json!([2]), json!([])] {
+        child["modes"][1]["gridEffects"]["cascadeMultipliers"] = list;
+        assert!(resolve_lines(&child.to_string()).is_err());
+    }
+
+    // The canonical reader rejects an empty list on a real override too.
+    let mut shorter = draft.clone();
+    shorter["modes"][0]["gridEffects"]["cascadeMultipliers"] = json!([1, 2, 3, 5]);
+    shorter["modes"][1]["gridEffects"] = draft["modes"][0]["gridEffects"].clone();
+    shorter["modes"][1]["gridEffects"]["limit"] = json!(2);
+    let shorter = resolve_lines(&shorter.to_string()).unwrap();
+    let text = std::str::from_utf8(shorter.canonical_math()).unwrap();
+    assert_eq!(text.matches(r#""limit":2,"#).count(), 1);
+    let emptied = text.replace(r#""limit":2,"#, r#""limit":2,"cascadeMultipliers":[],"#);
+    assert!(read_canonical_lines(emptied.as_bytes()).is_err());
 
     // The canonical reader rejects a child list and a redundant override.
     let plain_override = {

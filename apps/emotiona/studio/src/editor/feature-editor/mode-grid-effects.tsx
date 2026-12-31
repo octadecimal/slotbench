@@ -18,7 +18,11 @@ import type {
   LinesDraft,
   LinesSymbol,
 } from "../../model/lines-draft";
-import { linesMode, setModeGridEffects } from "../../model/mode-overrides";
+import {
+  linesMode,
+  resolveModeDraft,
+  setModeGridEffects,
+} from "../../model/mode-overrides";
 import { summarizeGridEffects } from "./presets";
 import type { Edit } from "./presets";
 
@@ -213,7 +217,12 @@ export function PerModeGridEffectsCard({
           {fsState === "inherit" && (
             <p className="studio-feature-notice">
               Inherits Base game Grid effects:{" "}
-              <strong>{summarizeGridEffects(value.gridEffects)}</strong>.
+              <strong>
+                {summarizeGridEffects(
+                  resolveModeDraft(value, fsModeId).draft.gridEffects,
+                )}
+              </strong>
+              .
             </p>
           )}
           {fsState === "disabled" && (

@@ -1434,6 +1434,19 @@ async fn cascade_multipliers_pay_through_studio_endpoints_and_export() {
         ])
     );
 
+    // Analyze attributes the credited amounts, steps included, to the rule.
+    let mut review = identity.clone();
+    review["payout"] = Value::Null;
+    let (status, breakdown) =
+        json_reply(call(&owner, "POST", &format!("{job_path}/breakdown"), review).await).await;
+    assert_eq!(status, StatusCode::OK, "{breakdown}");
+    let eighty = json!({ "numerator": "80", "denominator": "1" });
+    assert_eq!(breakdown["breakdown"]["creditedRtp"], eighty);
+    let awards = breakdown["breakdown"]["awards"].as_array().unwrap();
+    assert_eq!(awards.len(), 1);
+    assert_eq!(awards[0][0]["rule"], "pay-a");
+    assert_eq!(awards[0][1]["rtp"], eighty);
+
     let package_id = "20000000000000000000000000000802";
     let mut request = identity;
     request["id"] = json!(package_id);

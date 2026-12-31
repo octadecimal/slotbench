@@ -5,6 +5,7 @@ import { useState } from "react";
 import { defaultDimensions } from "../round-contract/composed";
 import type { GridDimensions } from "../round-contract/composed";
 import {
+  areRisingCascadeSteps,
   gridActions,
   gridActionsV8,
   maxCascadeMultipliers,
@@ -609,15 +610,6 @@ export function defaultFeatureGridEffects(
 
 const defaultCascadeMultipliers = [1, 2, 3, 5];
 
-function areRisingSteps(steps: readonly number[]): boolean {
-  return steps.every(
-    (step, index) =>
-      Number.isSafeInteger(step) &&
-      step >= 1 &&
-      step >= (steps[index - 1] ?? 1),
-  );
-}
-
 function CascadeMultiplierFields({
   steps,
   change,
@@ -625,7 +617,7 @@ function CascadeMultiplierFields({
   steps: readonly number[] | undefined;
   change: (steps: number[] | undefined) => void;
 }) {
-  const valid = steps === undefined || areRisingSteps(steps);
+  const valid = steps === undefined || areRisingCascadeSteps(steps);
   return (
     <fieldset>
       <legend>Cascade multipliers</legend>
@@ -652,6 +644,7 @@ function CascadeMultiplierFields({
                 <input
                   type="number"
                   min={steps[index - 1] ?? 1}
+                  max={0xffff_ffff}
                   step={1}
                   value={Number.isNaN(step) ? "" : step}
                   onChange={(event) => {
@@ -898,7 +891,7 @@ function RepeatRules({
           disabled={
             repeat === "cascade" &&
             cascadeMultipliers !== undefined &&
-            !areRisingSteps(cascadeMultipliers)
+            !areRisingCascadeSteps(cascadeMultipliers)
           }
         >
           Apply repeat and weights
