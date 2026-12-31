@@ -554,3 +554,102 @@ describe("buildPlaytestChoreography at the hard cap", () => {
     expect(text).toContain('"2,1"');
   });
 });
+
+describe("buildPlaytestChoreography cascade multipliers", () => {
+  const draft = decodeLinesDraft(orchardFreeSpins);
+  const grid = [
+    ["cherry", "lemon", "bell"],
+    ["cherry", "bell", "lemon"],
+    ["cherry", "lemon", "star"],
+    ["lemon", "bell", "seven"],
+    ["bell", "cherry", "lemon"],
+  ];
+  const win = (id: string) => ({
+    kind: "win-rules-evaluated",
+    candidates: [
+      {
+        amount: "10000000",
+        base: "10000000",
+        bonuses: [],
+        disposition: "accepted",
+        id,
+        lineId: null,
+        multiplier: "1",
+        positions: [
+          [0, 0],
+          [1, 0],
+          [2, 0],
+        ],
+        ruleId: "pay-cherry",
+        symbolId: "cherry",
+        ways: 1,
+      },
+    ],
+  });
+  const step = (previous: number | null, value: number) => ({
+    kind: "variable-set",
+    scope: "spin",
+    id: "cascade-multiplier",
+    previous: previous === null ? null : { type: "counter", value: previous },
+    value: { type: "counter", value },
+  });
+
+  it("names the step that multiplies each winning grid", () => {
+    const events = [
+      [0n, { kind: "round-started", dimensions: { reels: 5, rows: 3 } }],
+      [0n, { kind: "spin-started" }],
+      [0n, { kind: "grid-revealed", stops: [0, 0, 0, 0, 0], columns: grid }],
+      [0n, win("first")],
+      [0n, step(null, 1)],
+      [
+        10_000_000n,
+        { kind: "award-applied", id: "first", requested: "10000000" },
+      ],
+      [
+        0n,
+        {
+          kind: "grid-transformed",
+          action: "cascade",
+          operation: "cascade",
+          before: grid,
+          after: grid,
+          positions: [],
+          held: [],
+          collected: "0",
+          drawSequences: [],
+        },
+      ],
+      [0n, win("second")],
+      [0n, step(1, 2)],
+      [
+        20_000_000n,
+        { kind: "award-applied", id: "second", requested: "20000000" },
+      ],
+      [0n, { kind: "round-completed", reason: "finished" }],
+    ] as const;
+    let total = 0n;
+    const round = makeComposedRound(
+      1_000_000n,
+      30_000_000n,
+      events.map(([delta, payload], sequence) => {
+        total += delta;
+        return {
+          sequence,
+          modePath: ["base"],
+          delta: delta.toString(),
+          runningTotal: total.toString(),
+          payload,
+        };
+      }),
+      0,
+    );
+
+    const choreo = buildPlaytestChoreography(round, draft);
+    expect(choreo.settledChips.map(({ text }) => text)).toContain(
+      "Cascade multiplier ×2",
+    );
+    expect(choreo.steps[0]?.motion?.cascade?.wins.cascadeMultiplier).toBe(1);
+    expect(choreo.steps[0]?.chips[0]?.text).toBe("Cascade multiplier ×2");
+    expect(choreo.steps[0]?.chips[1]?.text).toContain("+20");
+  });
+});

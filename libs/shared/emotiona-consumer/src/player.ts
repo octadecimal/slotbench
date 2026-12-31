@@ -710,8 +710,16 @@ function formatEventTitle(
     }
     case "drawn":
       return `Draw · ${asString(payload["id"], "drawn.id")}`;
-    case "variable-set":
-      return `State change · ${asString(payload["id"], "variable-set.id")}`;
+    case "variable-set": {
+      const id = asString(payload["id"], "variable-set.id");
+      if (id === "cascade-multiplier") {
+        const step = parseVariableValue(payload["value"], "variable-set.value");
+        if (step.type === "counter") {
+          return `Cascade multiplier ×${step.value}`;
+        }
+      }
+      return `State change · ${id}`;
+    }
     case "win-rules-evaluated":
       return "Win Rules evaluated";
     case "wins-evaluated":

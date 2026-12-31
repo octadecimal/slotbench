@@ -392,16 +392,21 @@ export function decodeModeOverridesMap(
       });
     }
     if (entry.gridEffects !== undefined) {
-      decoded.gridEffects = withModeSectionError(modeId, "gridEffects", () =>
-        entry.gridEffects === null
-          ? null
-          : readGridEffectsV8(
-              entry.gridEffects,
-              enabledSymbolIds,
-              dimensions,
-              layout,
-            ),
-      );
+      decoded.gridEffects = withModeSectionError(modeId, "gridEffects", () => {
+        if (entry.gridEffects === null) return null;
+        const settings = readGridEffectsV8(
+          entry.gridEffects,
+          enabledSymbolIds,
+          dimensions,
+          layout,
+        );
+        if (settings.cascadeMultipliers !== undefined) {
+          throw new Error(
+            "Cascade multipliers are allowed only in the base mode.",
+          );
+        }
+        return settings;
+      });
     }
     if (Object.keys(decoded).length > 0) {
       result[modeId] = decoded;

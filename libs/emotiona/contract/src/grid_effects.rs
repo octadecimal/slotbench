@@ -23,6 +23,7 @@ pub const MAX_ROUND_COUNTER_PATH_CHECKS: u64 = 10_000_000;
 const MAX_REPEATS: u8 = 8;
 pub const MAX_UNTIL_NO_WIN_REPEATS: u8 = 32;
 const MAX_ACTIONS: usize = 8;
+const MAX_CASCADE_MULTIPLIERS: usize = 9;
 pub(crate) const MAX_WEIGHT: u32 = 10_000;
 const MAX_COIN: u64 = 1_000_000_000_000;
 
@@ -56,6 +57,14 @@ pub struct Config {
         skip_serializing_if = "Option::is_none"
     )]
     pub(crate) until_no_win: Option<bool>,
+    /// Base-spin factor for each winning grid in turn; the last one holds.
+    #[serde(
+        default,
+        rename = "cascadeMultipliers",
+        deserialize_with = "present_multipliers",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) cascade_multipliers: Option<Vec<u32>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) refill: Vec<(String, u32)>,
     pub(crate) actions: Vec<Action>,
@@ -70,6 +79,12 @@ pub struct Config {
 
 fn present_bool<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<bool>, D::Error> {
     bool::deserialize(input).map(Some)
+}
+
+fn present_multipliers<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> Result<Option<Vec<u32>>, D::Error> {
+    Vec::deserialize(input).map(Some)
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -144,6 +159,37 @@ impl Config {
 
     pub fn is_until_no_win(&self) -> bool {
         self.until_no_win == Some(true)
+    }
+
+    pub fn cascade_multipliers(&self) -> &[u32] {
+        self.cascade_multipliers.as_deref().unwrap_or_default()
+    }
+
+    /// Whether these settings name a list at all, even an empty one.
+    pub(crate) fn lists_cascade_multipliers(&self) -> bool {
+        self.cascade_multipliers.is_some()
+    }
+
+    /// Factor for the given winning grid of a spin, counted from one.
+    pub(crate) fn cascade_multiplier(&self, winning_grid: u32) -> u32 {
+        cascade_multiplier(self.cascade_multipliers(), winning_grid)
+    }
+
+    pub(crate) fn largest_cascade_multiplier(&self) -> u32 {
+        self.cascade_multipliers()
+            .iter()
+            .copied()
+            .max()
+            .unwrap_or(1)
+    }
+
+    /// The settings a feature takes over from the base mode. The cascade
+    /// multipliers stay with the base spin.
+    pub(crate) fn without_cascade_multipliers(&self) -> Self {
+        Self {
+            cascade_multipliers: None,
+            ..self.clone()
+        }
     }
 
     pub fn refill(&self) -> &[(String, u32)] {
@@ -328,6 +374,10 @@ impl Config {
             "Evaluator 7 does not support untilNoWin cascades",
         )?;
         require(
+            self.cascade_multipliers.is_none(),
+            "Evaluator 7 does not support cascade multipliers",
+        )?;
+        require(
             self.repeat != Repeat::None,
             "Evaluator 7 requires cascade or respin repeat",
         )?;
@@ -401,6 +451,24 @@ impl Config {
         Ok(())
     }
 
+    /// The list's own rules, which hold even for settings whose list a feature
+    /// mode drops.
+    pub(crate) fn check_cascade_multipliers(&self) -> Result<(), &'static str> {
+        let Some(list) = &self.cascade_multipliers else {
+            return Ok(());
+        };
+        require(
+            self.repeat == Repeat::Cascade,
+            "cascadeMultipliers require cascade repeat",
+        )?;
+        require(
+            (1..=MAX_CASCADE_MULTIPLIERS).contains(&list.len())
+                && list.iter().all(|&factor| factor > 0)
+                && list.is_sorted(),
+            "cascadeMultipliers need one to nine positive values that never decrease",
+        )
+    }
+
     pub(crate) fn normalize_for_v8(
         &mut self,
         symbols: &[String],
@@ -446,6 +514,7 @@ impl Config {
                 "untilNoWin cascades cannot include hold or lock actions",
             )?;
         }
+        self.check_cascade_multipliers()?;
         require(self.actions.len() <= MAX_ACTIONS, "too many grid actions")?;
         let needs_refill = self.repeat != Repeat::None
             || self
@@ -1093,4 +1162,11 @@ impl<'a> Work<'a> {
         };
         (after, draws, name, id)
     }
+}
+
+pub(crate) fn cascade_multiplier(list: &[u32], winning_grid: u32) -> u32 {
+    let step = usize::try_from(winning_grid).unwrap_or(usize::MAX);
+    list.get(step.min(list.len()).saturating_sub(1))
+        .copied()
+        .unwrap_or(1)
 }

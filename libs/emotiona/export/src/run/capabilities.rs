@@ -30,7 +30,7 @@ pub fn required_event_capabilities(
         if composed.has_features() {
             capabilities.push(FeatureTransitions);
             capabilities.push(ScopedVariables);
-        } else if composed.has_round_counter() {
+        } else if composed.has_round_counter() || composed.has_cascade_multipliers() {
             capabilities.push(ScopedVariables);
         }
         if composed.has_topology() {

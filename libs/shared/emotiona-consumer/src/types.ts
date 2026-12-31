@@ -221,6 +221,8 @@ export interface ParsedMathSummary {
   readonly wager: bigint;
   readonly hasUntilNoWin?: boolean;
   readonly roundCounter?: RoundCounterConfig | undefined;
+  /** Base-spin factor for each winning grid in turn; the last one holds. */
+  readonly cascadeMultipliers?: readonly number[] | undefined;
   readonly requiredEventCapabilities: readonly EventCapability[];
   readonly mathHash: string;
 }

@@ -14,6 +14,7 @@ export interface RoundCounterConfig {
 }
 export const maxGridRepeats = 8;
 export const maxUntilNoWinRepeats = 32;
+export const maxCascadeMultipliers = 9;
 export const maxGridWeight = 10_000;
 export const gridActions = [
   "mystery",
@@ -285,6 +286,45 @@ function readActionV8(
 
 export type GridEffectActionV8 = Readonly<ReturnType<typeof readActionV8>>;
 
+/** One to nine positive whole numbers that never decrease. */
+/** Positive u32 factors that never decrease. */
+export function areRisingCascadeSteps(
+  steps: readonly unknown[],
+): steps is readonly number[] {
+  let previous = 1;
+  return steps.every((step) => {
+    if (
+      typeof step !== "number" ||
+      !Number.isInteger(step) ||
+      step < previous ||
+      step > 0xffff_ffff
+    )
+      return false;
+    previous = step;
+    return true;
+  });
+}
+
+export function readCascadeMultipliers(input: unknown): number[] {
+  const list: readonly unknown[] = Array.isArray(input) ? input : [];
+  ensure(
+    list.length >= 1 &&
+      list.length <= maxCascadeMultipliers &&
+      areRisingCascadeSteps(list),
+    "Cascade multipliers need one to nine positive whole numbers that never decrease.",
+  );
+  return [...list];
+}
+
+/** The settings a feature takes over from the base mode. */
+export function withoutCascadeMultipliers<
+  T extends { readonly cascadeMultipliers?: readonly number[] },
+>(config: T): Omit<T, "cascadeMultipliers"> {
+  const rest: { -readonly [K in keyof T]: T[K] } = { ...config };
+  delete rest.cascadeMultipliers;
+  return rest;
+}
+
 export function readGridEffectsV8(
   input: unknown,
   symbols: readonly string[],
@@ -311,9 +351,14 @@ export function readGridEffectsV8(
     input !== null &&
     "roundCounter" in input &&
     input.roundCounter !== undefined;
+  const hasCascadeMultipliers =
+    typeof input === "object" &&
+    input !== null &&
+    "cascadeMultipliers" in input &&
+    input.cascadeMultipliers !== undefined;
   const wire = object(
     input,
-    `repeat limit${hasUntilNoWin ? " untilNoWin" : ""}${hasRefill ? " refill" : ""} actions${hasRoundCounter ? " roundCounter" : ""}`,
+    `repeat limit${hasUntilNoWin ? " untilNoWin" : ""}${hasCascadeMultipliers ? " cascadeMultipliers" : ""}${hasRefill ? " refill" : ""} actions${hasRoundCounter ? " roundCounter" : ""}`,
   );
   const repeat = choice(wire.repeat, repeatsV8);
   const limit = index(wire.limit);
@@ -334,6 +379,11 @@ export function readGridEffectsV8(
     ensure(limit === 0, "repeat 'none' requires limit 0");
   } else {
     ensure(limit >= 1 && limit <= maxGridRepeats, "Invalid grid repeat limit.");
+  }
+  let cascadeMultipliers: number[] | undefined;
+  if (hasCascadeMultipliers) {
+    ensure(repeat === "cascade", "Cascade multipliers require cascade repeat.");
+    cascadeMultipliers = readCascadeMultipliers(wire.cascadeMultipliers);
   }
   ensure(
     Array.isArray(wire.actions) && wire.actions.length <= maxGridActions,
@@ -404,6 +454,7 @@ export function readGridEffectsV8(
     repeat,
     limit,
     ...(untilNoWin ? { untilNoWin: true as const } : {}),
+    ...(cascadeMultipliers && { cascadeMultipliers }),
     ...(refill !== undefined && refill.length > 0 ? { refill } : {}),
     actions,
     ...(roundCounter !== undefined && { roundCounter }),

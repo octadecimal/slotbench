@@ -200,7 +200,11 @@ export function stepMotion(
           winLines: wins.winLines,
           changedCells: NO_CELLS,
           motionBeat: "highlight",
-          motionLabel: `Chain ${chainIndex} · 1/3 Highlight`,
+          motionLabel: `Chain ${chainIndex} · 1/3 Highlight${
+            wins.cascadeMultiplier === undefined
+              ? ""
+              : ` · ×${wins.cascadeMultiplier}`
+          }`,
         },
         waitMs: timing.highlightMs,
         cue: (signal) => playPlaytestCascadeWinCue(chainIndex, signal),

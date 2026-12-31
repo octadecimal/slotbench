@@ -23,6 +23,7 @@ use std::{
 pub(crate) const REMAINING: &str = "spins-remaining";
 pub(crate) const COUNTER_MODE: &str = "counter-mode";
 pub(crate) const CURRENT_MULTIPLIER: &str = "current-multiplier";
+pub(crate) const CASCADE_MULTIPLIER: &str = "cascade-multiplier";
 pub(crate) const NEXT_MULTIPLIER: &str = "next-multiplier";
 pub(crate) const ROUND_COUNTER_VAR: &str = "round-counter";
 
@@ -188,6 +189,7 @@ fn play_inner(
             locked_values: BTreeMap::new(),
             locked_this_spin: false,
             repeats: 0,
+            winning_grids: 0,
             active_feature: None,
             feature_entry_seq: 0,
             pending_features,
@@ -234,6 +236,8 @@ struct EngineState<'a> {
     locked_values: BTreeMap<Position, Amount>,
     locked_this_spin: bool,
     repeats: u8,
+    /// Winning grids of this spin, for the base cascade multipliers.
+    winning_grids: u32,
     active_feature: Option<usize>,
     feature_entry_seq: usize,
     pending_features: VecDeque<usize>,
@@ -307,6 +311,9 @@ enum Stage<'a> {
     },
     CascadeMultiplierStep,
     CascadeNextMultiplierSync,
+    BaseCascadeMultiplier {
+        trace: usize,
+    },
     Evaluate,
     Credit {
         trace: usize,
@@ -679,6 +686,7 @@ impl<'a> ComposedRound<'a> {
                 Stage::SpinStart => {
                     state.spin_held = 0;
                     state.repeats = 0;
+                    state.winning_grids = 0;
                     state.spin_start_feature_held = state.feature_held;
                     state.locked_this_spin = false;
                     if state.active_feature.is_some() {
@@ -1246,11 +1254,30 @@ impl<'a> ComposedRound<'a> {
                     for candidate in &mut candidates {
                         candidate.id = format!("grid-{sequence}.{}", candidate.id);
                     }
-                    state.stage = Stage::Credit {
-                        trace: sequence,
-                        next: 0,
+                    state.stage = if mode
+                        .grid_effects
+                        .as_ref()
+                        .is_some_and(|cfg| !cfg.cascade_multipliers().is_empty())
+                        && candidates.iter().any(|win| win.accepted())
+                    {
+                        Stage::BaseCascadeMultiplier { trace: sequence }
+                    } else {
+                        Stage::Credit {
+                            trace: sequence,
+                            next: 0,
+                        }
                     };
                     return Ok(Effect::EvaluateWinRules { candidates });
+                }
+                Stage::BaseCascadeMultiplier { trace } => {
+                    state.winning_grids += 1;
+                    let factor = mode
+                        .grid_effects
+                        .as_ref()
+                        .ok_or("missing base cascade multipliers")?
+                        .cascade_multiplier(state.winning_grids);
+                    state.stage = Stage::Credit { trace, next: 0 };
+                    return Ok(set_counter(Scope::Spin, CASCADE_MULTIPLIER, factor));
                 }
                 Stage::Credit { trace, next } => {
                     let Payload::WinRulesEvaluated { candidates } =
@@ -1264,10 +1291,13 @@ impl<'a> ComposedRound<'a> {
                         .skip(next)
                         .find(|(_, win)| win.accepted())
                     {
+                        // Feature modes never carry cascade multipliers.
                         let mult = if state.active_feature.is_some() {
                             state.current_multiplier
                         } else {
-                            1
+                            mode.grid_effects
+                                .as_ref()
+                                .map_or(1, |cfg| cfg.cascade_multiplier(state.winning_grids))
                         };
                         let amount = candidate
                             .amount

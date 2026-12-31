@@ -1228,3 +1228,106 @@ fn hostile_visual_labels_are_neutralized_in_every_format() {
     assert_eq!(symbols[0][3], "'@SUM(A1)");
     assert_eq!(symbols[2][0], "'-GEM");
 }
+
+#[test]
+fn a_feature_inherits_grid_effects_from_a_base_that_lists_cascade_multipliers() {
+    let sheet = |child: serde_json::Value| {
+        let draft = json!({
+            "version": 1,
+            "evaluatorVersion": 8,
+            "streamVersion": 1,
+            "id": "cascade-multiplier-sheet",
+            "modeId": "base",
+            "dimensions": { "reels": 3, "rows": 1 },
+            "modes": [{
+                "id": "base",
+                "symbols": ["A", "X"],
+                "strips": [["A", "X"], ["A"], ["A"]],
+                "lines": [],
+                "awards": [],
+                "winRules": {
+                    "between": "sum",
+                    "stack": "highest",
+                    "wilds": [],
+                    "multipliers": [],
+                    "rules": [{
+                        "id": "pay-a",
+                        "kind": "ways",
+                        "direction": "left-to-right",
+                        "minimum": 3,
+                        "priority": 10,
+                        "exclusive": false,
+                        "overlap": true,
+                        "within": "sum",
+                        "symbols": ["A"],
+                        "awards": [{ "count": 3, "amount": "10000000" }]
+                    }]
+                },
+                "gridEffects": {
+                    "repeat": "cascade",
+                    "limit": 4,
+                    "cascadeMultipliers": [1, 2, 3, 5],
+                    "refill": [["A", 1]],
+                    "actions": []
+                }
+            }, child],
+            "features": [{
+                "modeId": "free",
+                "priority": 1,
+                "trigger": {
+                    "symbolId": "A",
+                    "from": ["base"],
+                    "entryThreshold": 3,
+                    "timing": "initial"
+                },
+                "behavior": {
+                    "kind": "additive",
+                    "initialSpins": 2,
+                    "retriggerThreshold": 3,
+                    "retriggerSpins": 1,
+                    "multiplier": {
+                        "initial": 1,
+                        "increment": 0,
+                        "stepOn": "spin",
+                        "resetPerSpin": false,
+                        "multiplyCoins": false
+                    }
+                }
+            }]
+        });
+        let snapshot = resolve_lines(&draft.to_string()).unwrap();
+        ParSheet::from_snapshot(&snapshot, None, None, 100, ParSheetOptions::default()).unwrap()
+    };
+
+    for (child, expected, word) in [
+        (
+            json!({ "id": "free", "parent": "base" }),
+            super::SectionInheritance::Inherited,
+            "inherited",
+        ),
+        (
+            json!({ "id": "free", "parent": "base", "gridEffects": {
+                "repeat": "cascade", "limit": 2, "refill": [["A", 1]], "actions": []
+            }}),
+            super::SectionInheritance::Overridden,
+            "overridden",
+        ),
+        (
+            json!({ "id": "free", "parent": "base", "gridEffects": null }),
+            super::SectionInheritance::Disabled,
+            "disabled",
+        ),
+    ] {
+        let sheet = sheet(child);
+        assert_eq!(sheet.modes[1].inheritance.grid_effects, Some(expected));
+        if let Some(grid) = &sheet.modes[1].grid_effects {
+            assert!(grid.cascade_multipliers.is_empty());
+        }
+        let csv = parse_rfc4180_csv(&render_csv(&sheet));
+        let (_, modes) = find_csv_section(&csv, "[MODES]");
+        assert_eq!(modes[1][7], word);
+        for document in [render_markdown(&sheet), render_html(&sheet)] {
+            assert!(document.contains(word), "{word} missing");
+        }
+    }
+}

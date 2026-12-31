@@ -1399,4 +1399,33 @@ describe("PAR sheet panels and grouped downloads", () => {
     expect(screen.getByText("ways · Pay once per symbol")).toBeVisible();
     expect(screen.getByText("ways")).toBeVisible();
   });
+
+  it("lists the cascade multiplier steps of the base spin", async () => {
+    const baseSheet = makeMultiModeSheet();
+    const sheet: ParSheet = {
+      ...baseSheet,
+      modes: [
+        {
+          ...baseSheet.modes[0]!,
+          gridEffects: {
+            repeat: "cascade",
+            limit: 4,
+            cascadeMultipliers: [1, 2, 3, 5],
+            refillTotalWeight: 0,
+            refill: [],
+            actions: [],
+          },
+        },
+        ...baseSheet.modes.slice(1),
+      ],
+    };
+    const { user } = await renderPanels(() => sheet);
+
+    await user.click(screen.getByRole("button", { name: "Modes & Reels" }));
+    expect(
+      screen.getByText(
+        /Cascade multipliers: ×1, ×2, ×3, ×5 for each winning grid in turn/,
+      ),
+    ).toBeVisible();
+  });
 });

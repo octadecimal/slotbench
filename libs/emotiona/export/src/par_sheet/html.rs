@@ -21,6 +21,7 @@ use super::{
         retention_policy_label, rule_kind_label, scope_code, scope_label, selection_label,
         stack_label, symbol_role_label, trigger_timing_label, with_base_unit, within_label,
     },
+    modes::cascade_multiplier_steps,
 };
 
 use crate::visual_kit::{ParSheetVisuals, is_valid_hex_color};
@@ -1734,6 +1735,13 @@ fn write_single_mode(
             "<h4>Grid Effects</h4>\n<p class=\"meta-note\">Repeat: <strong>{}</strong> · Limit: <strong>{}</strong> · Refill total weight: <span class=\"mono\">{}</span></p>",
             repeat_text, ge.limit, ge.refill_total_weight
         )?;
+        if !ge.cascade_multipliers.is_empty() {
+            writeln!(
+                writer,
+                "<p class=\"meta-note\">Cascade multipliers: <strong>{}</strong> for each winning grid in turn. The last holds, and the next spin starts again.</p>",
+                cascade_multiplier_steps(&ge.cascade_multipliers)
+            )?;
+        }
         if let Some(rc) = &ge.round_counter {
             writer.write_all(
                 b"<p class=\"meta-note\">Paid-Round Counter: marker <span class=\"mono\">",
