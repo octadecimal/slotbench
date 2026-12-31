@@ -1421,7 +1421,9 @@ test.describe("graphics context loss recovery", () => {
         "1x bet plain box must stay completely still (aside from breathing figure)",
       ).toBeLessThanOrEqual(
         // Only the 1% breathing figure (`piece-gardener`) may change above the HUD.
-        Math.ceil((figureBox.x1 - figureBox.x0 + 4) * (figureBox.y1 - figureBox.y0 + 4)),
+        Math.ceil(
+          (figureBox.x1 - figureBox.x0 + 4) * (figureBox.y1 - figureBox.y0 + 4),
+        ),
       );
 
       for (const [phase, png] of [

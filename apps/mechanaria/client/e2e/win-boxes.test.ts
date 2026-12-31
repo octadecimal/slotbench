@@ -1387,8 +1387,24 @@ for (const [kind, delays] of (["corners", "gilded"] as const).flatMap((kind) =>
             ).toBe(0);
             const figureDiff = await compare(
               page,
-              await sharp(frames[i]!).extract({ left: figureRect.x, top: figureRect.y, width: figureRect.width, height: figureRect.height }).png().toBuffer(),
-              await sharp(cleanLossFrames[i]!).extract({ left: figureRect.x, top: figureRect.y, width: figureRect.width, height: figureRect.height }).png().toBuffer(),
+              await sharp(frames[i])
+                .extract({
+                  left: figureRect.x,
+                  top: figureRect.y,
+                  width: figureRect.width,
+                  height: figureRect.height,
+                })
+                .png()
+                .toBuffer(),
+              await sharp(cleanLossFrames[i])
+                .extract({
+                  left: figureRect.x,
+                  top: figureRect.y,
+                  width: figureRect.width,
+                  height: figureRect.height,
+                })
+                .png()
+                .toBuffer(),
               zeroRect,
             );
             expect(
@@ -1420,8 +1436,24 @@ for (const [kind, delays] of (["corners", "gilded"] as const).flatMap((kind) =>
           ).toBe(0);
           const figureDiff = await compare(
             page,
-            await sharp(shot).extract({ left: figureRect.x, top: figureRect.y, width: figureRect.width, height: figureRect.height }).png().toBuffer(),
-            await sharp(cleanLoss).extract({ left: figureRect.x, top: figureRect.y, width: figureRect.width, height: figureRect.height }).png().toBuffer(),
+            await sharp(shot)
+              .extract({
+                left: figureRect.x,
+                top: figureRect.y,
+                width: figureRect.width,
+                height: figureRect.height,
+              })
+              .png()
+              .toBuffer(),
+            await sharp(cleanLoss)
+              .extract({
+                left: figureRect.x,
+                top: figureRect.y,
+                width: figureRect.width,
+                height: figureRect.height,
+              })
+              .png()
+              .toBuffer(),
             zeroRect,
           );
           expect(
