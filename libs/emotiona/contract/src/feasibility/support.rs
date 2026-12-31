@@ -147,6 +147,26 @@ fn natural_support(
     cap: Amount,
     enumeration_limit: u64,
 ) -> Result<NaturalSupport, SupportError> {
+    if let Some(analysis) = snapshot
+        .composed()
+        .and_then(|composed| composed.round_counter_analysis())
+    {
+        if analysis.validate_cap(Some(cap)).is_err() {
+            return Err(SupportError::Enumeration(EnumerationError::InvalidCap));
+        }
+        let mut counts: BTreeMap<Amount, u64> = BTreeMap::new();
+        for &state in &analysis.reachable_states {
+            for (&(_, payout), &count) in &analysis.groups[state as usize] {
+                if count > 0 {
+                    *counts.entry(payout).or_default() += count;
+                }
+            }
+        }
+        return Ok(NaturalSupport::Enumerated {
+            combinations: analysis.total_combinations,
+            counts,
+        });
+    }
     let policy = snapshot.maximum_return_policy().map(|policy| policy.kind);
     let clips = matches!(policy, None | Some(PolicyKind::CappedContinuation));
     let payout_limit = if policy == Some(PolicyKind::NaturalLimit) {

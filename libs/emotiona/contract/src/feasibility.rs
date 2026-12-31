@@ -133,6 +133,7 @@ pub enum Blocker {
         required: DiversityMinima,
         stop_count_upper_bound: u64,
     },
+    ReweightingDisabled,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -551,6 +552,91 @@ pub fn assess(
     evidence: &SupportEvidence,
 ) -> Assessment {
     let wager = snapshot.wager();
+    if let Some(analysis) = snapshot
+        .composed()
+        .and_then(|composed| composed.round_counter_analysis())
+    {
+        if analysis.validate_cap(Some(plan.cap)).is_err() {
+            return Assessment::blocked(vec![Blocker::InvalidCap], Vec::new());
+        }
+        let exacts = match validated_exacts(plan, plan.cap) {
+            Ok(exacts) => exacts,
+            Err(error) => return Assessment::blocked(vec![*error], Vec::new()),
+        };
+        let identity = SnapshotIdentity::new(snapshot, plan.cap);
+        if evidence.identity() != &identity {
+            return Assessment::blocked(vec![Blocker::StaleEvidence], Vec::new());
+        }
+        let excluded: BTreeSet<_> = exacts.keys().copied().collect();
+        let keys: Vec<_> = excluded
+            .iter()
+            .map(|&payout| key_evidence(evidence, payout))
+            .collect();
+        let mut blockers = Vec::new();
+        let hit_rate = &Share::new(1, 1).expect("nonzero denominator")
+            - &exacts
+                .get(&Amount(0))
+                .map_or_else(Share::zero, |zero| zero.probability.clone());
+        if let Some(requested) = &plan.hit_rate
+            && requested != &hit_rate
+        {
+            blockers.push(Blocker::HitRateConflict {
+                requested: requested.clone(),
+                actual: hit_rate.clone(),
+            });
+        }
+        for key in &keys {
+            let exact = &exacts[&key.payout];
+            if key.reachability == PayoutStatus::Impossible
+                && (!exact.probability.is_zero() || exact.minima != DiversityMinima::default())
+            {
+                blockers.push(Blocker::ImpossiblePayout { payout: key.payout });
+            }
+        }
+        let mut remaining_keys = MAX_FROZEN_KEYS - exacts.len();
+        for range in &plan.ranges {
+            let _ = assess_range(
+                range,
+                evidence,
+                &excluded,
+                wager,
+                &mut remaining_keys,
+                &mut blockers,
+            );
+        }
+        // Targets checks feasibility only for round-counter games; disable payout reweighting.
+        let positive_exacts: BTreeMap<Amount, &Share> = exacts
+            .iter()
+            .filter(|(_, e)| !e.probability.is_zero())
+            .map(|(&payout, e)| (payout, &e.probability))
+            .collect();
+        let matches_stationary_exacts = plan.ranges.iter().all(|r| r.probability.is_zero())
+            && positive_exacts.len() == analysis.stationary_payouts.len()
+            && positive_exacts
+                .iter()
+                .all(|(payout, prob)| analysis.stationary_payouts.get(payout) == Some(*prob))
+            && plan
+                .rtp
+                .as_ref()
+                .is_none_or(|req| req == &analysis.stationary_rtp)
+            && plan
+                .hit_rate
+                .as_ref()
+                .is_none_or(|req| req == &analysis.stationary_hit_rate);
+        if !matches_stationary_exacts {
+            blockers.push(Blocker::ReweightingDisabled);
+        }
+        if !blockers.is_empty() {
+            return Assessment::blocked(blockers, keys);
+        }
+        return Assessment {
+            blockers: Vec::new(),
+            keys,
+            coverage_gaps: Vec::new(),
+            export: ExportStatus::RequiresPoolVerification,
+            allocation: None,
+        };
+    }
     let payout_limit = if snapshot
         .maximum_return_policy()
         .is_some_and(|policy| policy.kind == crate::maximum_return::PolicyKind::NaturalLimit)

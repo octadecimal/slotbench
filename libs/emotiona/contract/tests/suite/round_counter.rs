@@ -2,11 +2,20 @@ use std::collections::BTreeMap;
 
 use emotiona_contract::{
     Amount, Share,
-    composed::{BASE_WAGER, fast_outcome_with_draws},
+    composed::{
+        BASE_WAGER, ForcedComposedOptions, fast_outcome, fast_outcome_with_draws,
+        forced_composed_round,
+    },
+    feasibility::{Blocker, DiversityMinima, ExactTarget, PlanInput, assess, inspect_support},
+    optimization::{
+        AwardBounds, Constraints, Method,
+        genetic::{GeneticConfig, GeneticSearch, GeneticSettings, PriorityWeights},
+    },
     resolution::{read_canonical_lines, resolve_lines},
     round::{
         Payload, ROUND_VERSION, RoundCounterState, RoundError, Rules, STATEFUL_ROUND_VERSION,
-        Scope, Variable, play_resolved_round_with_counter,
+        Scope, Variable, play_resolved_round, play_resolved_round_bounded,
+        play_resolved_round_with_counter,
     },
     round_counter::{
         ROUND_COUNTER_ACTION_ID, ROUND_COUNTER_THRESHOLD, enumerate_round_counter,
@@ -763,4 +772,416 @@ fn differential_fuzz_both_evaluators_across_all_entry_states() {
             "observed group ({entry}, {exit}, {payout:?}) missing from exact enumeration"
         );
     }
+}
+
+#[test]
+fn regression_no_counter_v7_and_v8_preserve_action_id_round_counter_mystery() {
+    let base_mode = json!({
+        "id": "base",
+        "symbols": ["A", "B"],
+        "strips": [["A", "B"], ["A", "B"], ["A", "B"], ["A", "B"], ["A", "B"]],
+        "lines": [{ "id": "mid", "rows": [1, 1, 1, 1, 1] }],
+        "awards": [{ "symbolId": "A", "count": 3, "amount": ["1"], "quantize": "exact" }]
+    });
+    let win_rules = json!({
+        "between": "sum",
+        "stack": "highest",
+        "wilds": [],
+        "multipliers": [],
+        "rules": [{
+            "id": "lines",
+            "kind": "line",
+            "direction": "left-to-right",
+            "minimum": 3,
+            "priority": 10,
+            "exclusive": false,
+            "overlap": true,
+            "within": "highest-per-path",
+            "symbols": [],
+            "awards": []
+        }]
+    });
+    let grid_effects = json!({
+        "repeat": "respin",
+        "limit": 1,
+        "refill": [["A", 1], ["B", 1]],
+        "actions": [{
+            "id": "round-counter-mystery",
+            "kind": "mystery",
+            "select": { "kind": "position", "column": 0, "row": 1 }
+        }]
+    });
+
+    // v7 legacy game using action id "round-counter-mystery" must stay valid and playable.
+    let v7 = json!({
+        "version": 1,
+        "evaluatorVersion": 7,
+        "streamVersion": 1,
+        "id": "legacy-v7-action-id",
+        "modeId": "base",
+        "winRules": win_rules,
+        "gridEffects": grid_effects,
+        "modes": [base_mode]
+    });
+    let snap_v7 = resolve_lines(&v7.to_string()).expect("v7 action id must remain valid");
+    let canonical_v7 = read_canonical_lines(snap_v7.canonical_math()).expect("v7 canonical");
+    assert_eq!(canonical_v7.math_hash(), snap_v7.math_hash());
+    let r7 = play_resolved_round(
+        &snap_v7,
+        [5_u8; 32],
+        snap_v7.default_rules(Some(Amount(10 * BASE_WAGER.0))),
+    )
+    .expect("v7 plays");
+    assert_eq!(r7.version(), ROUND_VERSION);
+
+    // v8 non-counter game using action id "round-counter-mystery" must stay valid and playable.
+    let v8 = json!({
+        "version": 1,
+        "evaluatorVersion": 8,
+        "streamVersion": 1,
+        "id": "legacy-v8-action-id",
+        "modeId": "base",
+        "dimensions": { "reels": 5, "rows": 3 },
+        "winRules": win_rules,
+        "gridEffects": grid_effects,
+        "modes": [base_mode],
+        "features": []
+    });
+    let snap_v8 = resolve_lines(&v8.to_string()).expect("v8 action id must remain valid");
+    let canonical_v8 = read_canonical_lines(snap_v8.canonical_math()).expect("v8 canonical");
+    assert_eq!(canonical_v8.math_hash(), snap_v8.math_hash());
+    let r8 = play_resolved_round(
+        &snap_v8,
+        [5_u8; 32],
+        snap_v8.default_rules(Some(Amount(10 * BASE_WAGER.0))),
+    )
+    .expect("v8 plays");
+    assert_eq!(r8.version(), ROUND_VERSION);
+    assert!(r8.round_counter().is_none());
+}
+
+#[test]
+fn regression_max_combined_award_ignores_unreachable_plain_branch_when_every_entry_converts() {
+    // 5x3 singleton cyclic strips M|M|M|B|B show 9 visible markers on every spin.
+    // Every entry state (0..=6) has entry + 9 >= 7, so EVERY spin converts M -> W!
+    // MMM pays 10x on mid line, W excludes M, and W has a 2x own-pay scatter.
+    // After conversion the grid is W|W|W|B|B which pays ONLY 2x (W excludes M and has no line award).
+    // The 10x MMM plain payout is impossible, so max_combined_award must be 2x and a 2x cap must be accepted.
+    let draft = json!({
+        "version": 1,
+        "evaluatorVersion": 8,
+        "streamVersion": 1,
+        "id": "always-convert-singleton",
+        "modeId": "base",
+        "dimensions": { "reels": 5, "rows": 3 },
+        "winRules": {
+            "between": "sum",
+            "stack": "highest",
+            "wilds": [{ "symbolId": "W", "excludes": ["M"], "ownPay": true }],
+            "multipliers": [],
+            "rules": [
+                {
+                    "id": "lines",
+                    "kind": "line",
+                    "direction": "left-to-right",
+                    "minimum": 3,
+                    "priority": 10,
+                    "exclusive": false,
+                    "overlap": true,
+                    "within": "highest-per-path",
+                    "symbols": [],
+                    "awards": []
+                },
+                {
+                    "id": "crossing-prize",
+                    "kind": "scatter",
+                    "direction": "left-to-right",
+                    "minimum": 1,
+                    "priority": 5,
+                    "exclusive": false,
+                    "overlap": true,
+                    "within": "highest",
+                    "symbols": ["W"],
+                    "awards": [{ "count": 1, "amount": "2000000" }]
+                }
+            ]
+        },
+        "gridEffects": {
+            "repeat": "none",
+            "limit": 0,
+            "actions": [],
+            "roundCounter": {
+                "markerSymbolId": "M",
+                "wildSymbolId": "W",
+                "threshold": 7
+            }
+        },
+        "modes": [{
+            "id": "base",
+            "symbols": ["B", "M", "W"],
+            "strips": [["M"], ["M"], ["M"], ["B"], ["B"]],
+            "lines": [{ "id": "mid", "rows": [1, 1, 1, 1, 1] }],
+            "awards": [{ "symbolId": "M", "count": 3, "amount": ["10"], "quantize": "exact" }]
+        }],
+        "features": []
+    });
+    let snap = resolve_lines(&draft.to_string()).expect("valid singleton draft");
+    let analysis = enumerate_round_counter(&snap).expect("enumerates");
+    assert_eq!(analysis.max_combined_award, Amount(2 * BASE_WAGER.0));
+    assert_eq!(analysis.stationary_rtp, Share::new(2, 1).unwrap());
+    let cap_2x = Amount(2 * BASE_WAGER.0);
+    assert!(analysis.validate_cap(Some(cap_2x)).is_ok());
+    let rules = Rules {
+        step_limit: snap.default_step_limit(),
+        cap: Some(cap_2x),
+    };
+    let round = play_resolved_round_with_counter(&snap, [1_u8; 32], rules, Some(0))
+        .expect("2x cap must be accepted");
+    assert_eq!(round.total().0, u128::from(2 * BASE_WAGER.0));
+}
+
+#[test]
+fn regression_stateless_paths_reject_counter_snapshots_instead_of_implicit_zero() {
+    let draft = sample_round_counter_draft(
+        json!([
+            ["M", "B", "B", "B"],
+            ["M", "B", "B", "B"],
+            ["B"],
+            ["B"],
+            ["B"]
+        ]),
+        json!([{ "symbolId": "A", "count": 3, "amount": ["10"], "quantize": "exact" }]),
+        true,
+        "2000000",
+    );
+    let snap = resolve_lines(&draft.to_string()).expect("counter draft");
+    let cap = Amount(12 * BASE_WAGER.0);
+    let rules = Rules {
+        step_limit: snap.default_step_limit(),
+        cap: Some(cap),
+    };
+    let seed = [9_u8; 32];
+
+    assert_eq!(
+        play_resolved_round(&snap, seed, rules).unwrap_err(),
+        RoundError::InvalidState
+    );
+    assert_eq!(
+        play_resolved_round_bounded(&snap, seed, rules, 64 * 1024).unwrap_err(),
+        RoundError::InvalidState
+    );
+    assert_eq!(
+        fast_outcome(&snap, seed, cap).unwrap_err(),
+        RoundError::InvalidState
+    );
+    assert_eq!(
+        fast_outcome_with_draws(&snap, seed, cap).unwrap_err(),
+        RoundError::InvalidState
+    );
+    assert!(matches!(
+        forced_composed_round(&snap, seed, rules, None, ForcedComposedOptions::default()),
+        Err(RoundError::InvalidState)
+    ));
+    // Explicit nonzero entry counter works on forced_composed_round!
+    let forced = forced_composed_round(
+        &snap,
+        seed,
+        rules,
+        None,
+        ForcedComposedOptions {
+            entry_counter: Some(5),
+            ..ForcedComposedOptions::default()
+        },
+    )
+    .expect("explicit entry counter succeeds on forced round");
+    assert!(matches!(
+        forced.events().first().map(|e| &e.payload),
+        Some(Payload::RoundStarted {
+            entry_counter: Some(5),
+            ..
+        })
+    ));
+}
+
+#[test]
+fn feasibility_targets_checks_cap_reachability_and_disables_reweighting() {
+    let draft = sample_round_counter_draft(
+        json!([
+            ["M", "B", "B", "B"],
+            ["M", "B", "B", "B"],
+            ["B"],
+            ["B"],
+            ["B"]
+        ]),
+        json!([{ "symbolId": "A", "count": 3, "amount": ["10"], "quantize": "exact" }]),
+        true,
+        "2000000",
+    );
+    let snap = resolve_lines(&draft.to_string()).expect("draft");
+    let analysis = enumerate_round_counter(&snap).expect("analysis");
+    let cap = Amount(10 * BASE_WAGER.0);
+
+    // Cap below max_combined_award (2x) or non-wager-multiple rejected by inspect_support
+    assert!(inspect_support(&snap, Amount(BASE_WAGER.0), 100_000, &[], 0).is_err());
+    assert!(inspect_support(&snap, Amount(2 * BASE_WAGER.0 + 1), 100_000, &[], 0).is_err());
+
+    let evidence = inspect_support(&snap, cap, 100_000, &[], 0).expect("valid support");
+
+    // 1) Exact stationary distribution passes feasibility with zero blockers and no reweighted allocation
+    let exacts: Vec<ExactTarget> = analysis
+        .stationary_payouts
+        .iter()
+        .map(|(&payout, prob)| ExactTarget {
+            payout,
+            probability: prob.clone(),
+            minima: DiversityMinima::default(),
+        })
+        .collect();
+    let plan_ok = PlanInput {
+        cap,
+        hit_rate: Some(analysis.stationary_hit_rate.clone()),
+        rtp: Some(analysis.stationary_rtp.clone()),
+        exacts,
+        ranges: Vec::new(),
+    };
+    let ok_assessment = assess(&snap, &plan_ok, &evidence);
+    assert!(
+        ok_assessment.blockers.is_empty(),
+        "{:?}",
+        ok_assessment.blockers
+    );
+    assert!(ok_assessment.allocation.is_none());
+
+    // 2) Reweighted target probabilities are rejected with Blocker::ReweightingDisabled
+    let plan_reweighted = PlanInput {
+        cap,
+        hit_rate: None,
+        rtp: None,
+        exacts: vec![
+            ExactTarget {
+                payout: Amount(0),
+                probability: Share::new(1, 2).unwrap(),
+                minima: DiversityMinima::default(),
+            },
+            ExactTarget {
+                payout: Amount(2 * BASE_WAGER.0),
+                probability: Share::new(1, 2).unwrap(),
+                minima: DiversityMinima::default(),
+            },
+        ],
+        ranges: Vec::new(),
+    };
+    let reweighted = assess(&snap, &plan_reweighted, &evidence);
+    assert!(reweighted.blockers.contains(&Blocker::ReweightingDisabled));
+
+    // 3) Impossible payout is still diagnosed accurately
+    let plan_impossible = PlanInput {
+        cap,
+        hit_rate: None,
+        rtp: None,
+        exacts: vec![
+            ExactTarget {
+                payout: Amount(0),
+                probability: Share::new(1, 2).unwrap(),
+                minima: DiversityMinima::default(),
+            },
+            ExactTarget {
+                payout: Amount(7 * BASE_WAGER.0),
+                probability: Share::new(1, 2).unwrap(),
+                minima: DiversityMinima::default(),
+            },
+        ],
+        ranges: Vec::new(),
+    };
+    let impossible = assess(&snap, &plan_impossible, &evidence);
+    assert!(impossible.blockers.contains(&Blocker::ImpossiblePayout {
+        payout: Amount(7 * BASE_WAGER.0),
+    }));
+}
+
+#[test]
+fn genetic_optimizer_scores_both_branches_exactly_and_keeps_round_counter_fixed() {
+    // Periodic strip: 0 -> 2 -> 4 -> 6 -> 0 (stationary weight 1/4 on state 6).
+    // On state 6, stop [0,0,0,*,*] gives A-3 line win (prob 1/27) + 2x scatter (prob 1).
+    // Baseline A-3 = 10x => stationary RTP = (1/4)*(2 + 10/27) = 16/27 (~59.26%).
+    // Target RTP = 96.30% (963,000 ppm) -> raising A-3 to 50x gives (1/4)*(2 + 50/27) = 104/108 (~96.30%)!
+    let draft = sample_round_counter_draft(
+        json!([
+            ["B", "M", "B"],
+            ["B", "M", "B"],
+            ["B", "A", "B"],
+            ["B"],
+            ["B"]
+        ]),
+        json!([{ "symbolId": "A", "count": 3, "amount": ["10"], "quantize": "exact" }]),
+        true,
+        "2000000",
+    );
+    let snap = resolve_lines(&draft.to_string()).expect("opt draft");
+    let settings = GeneticSettings {
+        config: GeneticConfig {
+            generations: 10,
+            population_size: 16,
+            ..GeneticConfig::quick()
+        },
+        max_seconds: Some(60),
+        sample_seed: [7_u8; 32],
+        cap: Amount(100 * BASE_WAGER.0),
+        target_rtp: Some(Amount(963_000)),
+        target_hit_ppm: None,
+        priority: PriorityWeights::prioritize_rtp(),
+        awards: vec![AwardBounds {
+            symbol_id: "A".into(),
+            count: 3,
+            min: Amount(1 * BASE_WAGER.0),
+            max: Amount(60 * BASE_WAGER.0),
+            increment: Amount(1 * BASE_WAGER.0),
+        }],
+        counts: Vec::new(),
+        ties: Vec::new(),
+        award_order: Vec::new(),
+        stop_locks: Vec::new(),
+        count_locks: Vec::new(),
+        base_weights: None,
+        feature_weights: None,
+        strip_arrangements: Vec::new(),
+        rule_awards: Vec::new(),
+        rule_award_ties: Vec::new(),
+        rule_award_order: Vec::new(),
+        grid_refill_weights: None,
+        grid_collect_weights: Vec::new(),
+        free_spins_rules: None,
+        mirror_feature_source: None,
+        inherited_from_base: BTreeMap::new(),
+        mode_genes: BTreeMap::new(),
+        wager_cost: None,
+        constraints: Constraints::default(),
+    };
+
+    let search = GeneticSearch::new(&snap, &settings).expect("search initializes");
+    assert_eq!(search.method(), Method::Exact);
+    let mut cp = search.initial_checkpoint();
+    while search.step(&mut cp) {}
+
+    let report = search.report(&cp, None, false);
+    let best = report.ranked.first().expect("best candidate");
+    let (best_snap, _) = search.snapshot_for(&best.genome).expect("best resolves");
+    // Round counter config must remain untouched!
+    assert_eq!(best_snap.round_counter(), snap.round_counter());
+    let best_analysis = enumerate_round_counter(&best_snap).expect("best analysis");
+    let base_analysis = enumerate_round_counter(&snap).expect("base analysis");
+    let target = Share::new(963, 1000).unwrap();
+    let dist = |s: &Share| {
+        if s >= &target {
+            s - &target
+        } else {
+            &target - s
+        }
+    };
+    assert!(
+        dist(&best_analysis.stationary_rtp) < dist(&base_analysis.stationary_rtp),
+        "optimizer must improve exact stationary RTP toward target: base={:?}, best={:?}",
+        base_analysis.stationary_rtp,
+        best_analysis.stationary_rtp
+    );
 }

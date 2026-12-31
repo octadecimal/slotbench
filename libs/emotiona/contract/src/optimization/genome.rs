@@ -1248,6 +1248,15 @@ impl<'a> InnerPatcher<'a> {
                     }
                 }
             }
+            composed::validate_round_counter(
+                &base,
+                &feature_modes,
+                &features,
+                wager_mode.as_ref(),
+                comp.dimensions,
+                comp.layout.as_ref(),
+            )
+            .map_err(|_| Rejection::InvalidSnapshot)?;
 
             let next_resolved = composed::Resolved {
                 dimensions: comp.dimensions,

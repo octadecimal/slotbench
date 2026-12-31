@@ -50,6 +50,8 @@ pub struct ForcedComposedOptions {
     /// active cells with the feature's trigger symbol on its first spin via a
     /// `forced-grid` transformation so `lock` completes a full grid.
     pub force_hold_spin_full_grid: bool,
+    /// Required explicit entry counter (`0..threshold`) for round-counter snapshots.
+    pub entry_counter: Option<u32>,
 }
 
 pub(crate) fn play(
@@ -58,8 +60,7 @@ pub(crate) fn play(
     rules: Rules,
     event_bytes: Option<usize>,
 ) -> Result<GeneratedRound, RoundError> {
-    let entry_counter = resolved.has_round_counter().then_some(0);
-    play_with_counter(resolved, seed, rules, entry_counter, event_bytes)
+    play_with_counter(resolved, seed, rules, None, event_bytes)
 }
 
 pub(crate) fn play_with_counter(
@@ -73,7 +74,8 @@ pub(crate) fn play_with_counter(
 }
 
 /// Play a forced scenario on an `Evaluator 8` snapshot, returning its ledger
-/// without replay identity.
+/// without replay identity. For `roundCounter` snapshots, `options.entry_counter`
+/// must explicitly provide the entry counter in `0..threshold`.
 pub fn forced_composed_round(
     resolved: &ResolvedSnapshot,
     seed: Seed,
@@ -81,7 +83,22 @@ pub fn forced_composed_round(
     event_bytes: Option<usize>,
     options: ForcedComposedOptions,
 ) -> Result<ForcedRound, RoundError> {
-    let entry_counter = resolved.has_round_counter().then_some(0);
+    let entry_counter = options.entry_counter;
+    if let Some(rc) = resolved.round_counter() {
+        let Some(entry) = entry_counter else {
+            return Err(RoundError::InvalidState);
+        };
+        if entry >= rc.threshold {
+            return Err(RoundError::InvalidState);
+        }
+        let analysis = resolved
+            .composed()
+            .and_then(|c| c.round_counter_analysis())
+            .ok_or(RoundError::InvalidState)?;
+        analysis.validate_cap(rules.cap)?;
+    } else if entry_counter.is_some() {
+        return Err(RoundError::InvalidState);
+    }
     play_inner(
         resolved,
         seed,

@@ -163,11 +163,12 @@ pub(crate) fn enumerate_resolved(
             }
         }
 
-        // Score unconverted branch ONCE per reveal.
-        let plain_payout = fast.evaluate_base_grid(resolved, &grid, &mut scratch_wins)?;
-        if plain_payout > max_combined_award {
-            max_combined_award = plain_payout;
-        }
+        // Score unconverted branch ONCE per reveal (only needed when at least one entry stays below threshold).
+        let plain_payout = if visible_markers < threshold {
+            fast.evaluate_base_grid(resolved, &grid, &mut scratch_wins)?
+        } else {
+            0
+        };
 
         // Score converted branch ONCE per reveal (only needed when visible_markers > 0).
         let conv_payout = if visible_markers > 0 {
@@ -180,11 +181,7 @@ pub(crate) fn enumerate_resolved(
                     conv_grid[cell] = wild_sym;
                 }
             }
-            let p = fast.evaluate_base_grid(resolved, &conv_grid, &mut scratch_wins)?;
-            if p > max_combined_award {
-                max_combined_award = p;
-            }
-            p
+            fast.evaluate_base_grid(resolved, &conv_grid, &mut scratch_wins)?
         } else {
             plain_payout
         };
@@ -198,6 +195,9 @@ pub(crate) fn enumerate_resolved(
             } else {
                 (entry + visible_markers, plain_payout)
             };
+            if payout > max_combined_award {
+                max_combined_award = payout;
+            }
             transition_counts[entry][exit] += 1;
             *groups[entry]
                 .entry((exit as u32, Amount(payout)))
@@ -445,7 +445,7 @@ fn solve_stationary_weights(
     Ok(weights)
 }
 
-/// Fast zero-allocation evaluator for a single stateful round-counter spin, matching
+/// Fast ledger-free evaluator for a single stateful round-counter spin, matching
 /// `play_resolved_round_with_counter` bit-for-bit on payouts, state transition, and RNG draws.
 pub fn fast_outcome_with_counter(
     snapshot: &ResolvedSnapshot,

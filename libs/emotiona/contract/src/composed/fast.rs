@@ -417,9 +417,7 @@ pub fn fast_outcome_with_draws(
         .composed()
         .ok_or(RoundError::UnsupportedEvaluatorVersion)?;
     if resolved.has_round_counter() {
-        let (outcome, _, draws) =
-            crate::round_counter::fast_outcome_with_counter(snapshot, seed, cap, 0)?;
-        return Ok((outcome, draws));
+        return Err(RoundError::InvalidState);
     }
     let fast = resolved.fast();
 

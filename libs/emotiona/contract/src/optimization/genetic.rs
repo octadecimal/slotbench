@@ -1021,6 +1021,7 @@ pub struct GeneticReport {
 
 enum EvalPlan {
     ExactClassic { stops: Vec<[u32; 5]> },
+    ExactRoundCounter,
     SampledClassicFixedStops { stops: Vec<[u32; 5]> },
     SampledSeeds { seeds: Vec<Seed> },
 }
@@ -1060,55 +1061,61 @@ impl<'a> GeneticSearch<'a> {
             && source.free_spins().is_none()
             && source.grid_effects().is_none();
 
-        let (eval_plan, exact) =
-            if is_pure_classic_cyclic && settings.strip_arrangements.is_empty() {
-                let lengths = definition.strips.each_ref().map(|strip| {
-                    NonZeroU32::new(strip.len() as u32).expect("validated strip lengths")
-                });
-                let combinations = lengths.iter().try_fold(1_u64, |acc, length| {
-                    acc.checked_mul(u64::from(length.get()))
-                });
-                let paths = definition.lines.len().max(1) as u64;
-                let exact_cap = MAX_EXACT_STOPS.min(MAX_PATH_CHECKS / paths);
-                if let Some(combinations) = combinations
-                    && combinations <= exact_cap
-                {
-                    let stops = (0..combinations)
-                        .map(|mut index| {
-                            let mut tuple = [0; 5];
-                            for (stop, length) in tuple.iter_mut().zip(lengths).rev() {
-                                *stop = (index % u64::from(length.get())) as u32;
-                                index /= u64::from(length.get());
-                            }
-                            tuple
-                        })
-                        .collect();
-                    (EvalPlan::ExactClassic { stops }, true)
-                } else {
-                    let seeds = derive_seeds(
-                        b"emotiona-ga-train-v2",
-                        settings.sample_seed,
-                        settings.config.training_rounds,
-                    );
-                    let mut stops = Vec::with_capacity(seeds.len());
-                    for seed in seeds {
-                        let mut stream = DrawStream::new(source.stream_version(), seed).ok()?;
+        let (eval_plan, exact) = if source.has_round_counter() {
+            let analysis = source.composed()?.round_counter_analysis()?;
+            if analysis.validate_cap(Some(settings.cap)).is_err() {
+                return None;
+            }
+            (EvalPlan::ExactRoundCounter, true)
+        } else if is_pure_classic_cyclic && settings.strip_arrangements.is_empty() {
+            let lengths = definition
+                .strips
+                .each_ref()
+                .map(|strip| NonZeroU32::new(strip.len() as u32).expect("validated strip lengths"));
+            let combinations = lengths.iter().try_fold(1_u64, |acc, length| {
+                acc.checked_mul(u64::from(length.get()))
+            });
+            let paths = definition.lines.len().max(1) as u64;
+            let exact_cap = MAX_EXACT_STOPS.min(MAX_PATH_CHECKS / paths);
+            if let Some(combinations) = combinations
+                && combinations <= exact_cap
+            {
+                let stops = (0..combinations)
+                    .map(|mut index| {
                         let mut tuple = [0; 5];
-                        for (stop, length) in tuple.iter_mut().zip(lengths) {
-                            *stop = stream.draw(length).ok()?.value;
+                        for (stop, length) in tuple.iter_mut().zip(lengths).rev() {
+                            *stop = (index % u64::from(length.get())) as u32;
+                            index /= u64::from(length.get());
                         }
-                        stops.push(tuple);
-                    }
-                    (EvalPlan::SampledClassicFixedStops { stops }, false)
-                }
+                        tuple
+                    })
+                    .collect();
+                (EvalPlan::ExactClassic { stops }, true)
             } else {
                 let seeds = derive_seeds(
                     b"emotiona-ga-train-v2",
                     settings.sample_seed,
                     settings.config.training_rounds,
                 );
-                (EvalPlan::SampledSeeds { seeds }, false)
-            };
+                let mut stops = Vec::with_capacity(seeds.len());
+                for seed in seeds {
+                    let mut stream = DrawStream::new(source.stream_version(), seed).ok()?;
+                    let mut tuple = [0; 5];
+                    for (stop, length) in tuple.iter_mut().zip(lengths) {
+                        *stop = stream.draw(length).ok()?.value;
+                    }
+                    stops.push(tuple);
+                }
+                (EvalPlan::SampledClassicFixedStops { stops }, false)
+            }
+        } else {
+            let seeds = derive_seeds(
+                b"emotiona-ga-train-v2",
+                settings.sample_seed,
+                settings.config.training_rounds,
+            );
+            (EvalPlan::SampledSeeds { seeds }, false)
+        };
 
         Some(Self {
             source,
@@ -1142,6 +1149,11 @@ impl<'a> GeneticSearch<'a> {
             EvalPlan::ExactClassic { stops } | EvalPlan::SampledClassicFixedStops { stops } => {
                 stops.len()
             }
+            EvalPlan::ExactRoundCounter => self
+                .source
+                .composed()
+                .and_then(|c| c.round_counter_analysis())
+                .map_or(0, |a| a.total_combinations as usize),
             EvalPlan::SampledSeeds { seeds } => seeds.len(),
         }
     }
@@ -1471,7 +1483,7 @@ impl<'a> GeneticSearch<'a> {
                 Some(EvalPlan::SampledClassicFixedStops { stops })
             }
             EvalPlan::SampledSeeds { .. } => Some(EvalPlan::SampledSeeds { seeds }),
-            EvalPlan::ExactClassic { .. } => None,
+            EvalPlan::ExactClassic { .. } | EvalPlan::ExactRoundCounter => None,
         }
     }
 
@@ -2452,6 +2464,7 @@ impl<'a> GeneticSearch<'a> {
             EvalPlan::ExactClassic { stops } | EvalPlan::SampledClassicFixedStops { stops } => {
                 measure_classic_stops(snapshot, stops, self.settings.cap)
             }
+            EvalPlan::ExactRoundCounter => measure_round_counter(snapshot, self.settings.cap),
             EvalPlan::SampledSeeds { seeds } => {
                 measure_seeds_fast_with_pool(snapshot, seeds, self.settings.cap, pool)
                     .map(|(m, _, p)| (m, p))
@@ -2506,6 +2519,9 @@ impl<'a> GeneticSearch<'a> {
         seeds: &[Seed],
         pool: &ComputePool,
     ) -> Option<(Metrics, Option<HoldoutConfidence>, BTreeSet<RoundAward>)> {
+        if snapshot.has_round_counter() {
+            return measure_round_counter(snapshot, self.settings.cap).map(|(m, p)| (m, None, p));
+        }
         measure_seeds_fast_with_pool(snapshot, seeds, self.settings.cap, pool)
     }
 
@@ -2624,6 +2640,47 @@ pub fn metrics_hit_ppm(metrics: &Metrics) -> u32 {
     let rounds = u64::from(scored);
     let num = u64::from(metrics.hits) * u64::from(PPM);
     ((num * 2 + rounds) / (2 * rounds)).min(u64::from(PPM)) as u32
+}
+
+fn measure_round_counter(
+    snapshot: &ResolvedSnapshot,
+    cap: Amount,
+) -> Option<(Metrics, BTreeSet<RoundAward>)> {
+    const SCALE: u32 = PPM;
+    let analysis = snapshot.composed()?.round_counter_analysis()?;
+    if analysis.validate_cap(Some(cap)).is_err() {
+        return None;
+    }
+    let scale_big = BigUint::from(SCALE);
+    let wager = snapshot.wager();
+    let rtp_num = analysis.stationary_rtp.numerator() * &scale_big * BigUint::from(wager.0);
+    let rtp_den = analysis.stationary_rtp.denominator();
+    let total_units = ((&rtp_num * 2_u32 + rtp_den) / (rtp_den * 2_u32)).to_u128()?;
+    let hit_num = analysis.stationary_hit_rate.numerator() * &scale_big;
+    let hit_den = analysis.stationary_hit_rate.denominator();
+    let hits = ((&hit_num * 2_u32 + hit_den) / (hit_den * 2_u32))
+        .to_u32()?
+        .min(SCALE);
+    let payouts: BTreeSet<RoundAward> = analysis
+        .stationary_payouts
+        .keys()
+        .map(|&p| RoundAward::from(p))
+        .collect();
+    let distinct_payouts = payouts.len();
+    let metrics = Metrics {
+        rounds: SCALE,
+        eligible_rounds: Some(SCALE),
+        hits,
+        total_units,
+        wager,
+        distinct_payouts,
+        max_payout: Some(RoundAward(u128::from(analysis.max_combined_award.0))),
+        clipped: 0,
+        over_limit: 0,
+        excluded: 0,
+        unclassified: 0,
+    };
+    Some((metrics, payouts))
 }
 
 fn measure_classic_stops(

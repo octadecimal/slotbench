@@ -487,13 +487,14 @@ pub(crate) fn fast_round_outcome(
 }
 
 /// Play the resolved snapshot with the production evaluator registered for its version.
+/// Rejects stateful `roundCounter` snapshots (`RoundError::InvalidState`); stateful callers
+/// must use [`play_resolved_round_with_counter`] with an explicit entry counter.
 pub fn play_resolved_round(
     resolved: &ResolvedSnapshot,
     seed: Seed,
     rules: Rules,
 ) -> Result<GeneratedRound, RoundError> {
-    let entry_counter = resolved.has_round_counter().then_some(0);
-    play_resolved_round_with_counter_bounded(resolved, seed, rules, entry_counter, None)
+    play_resolved_round_with_counter_bounded(resolved, seed, rules, None, None)
 }
 
 /// Play a resolved snapshot with an explicit round-counter entry state (required for
@@ -509,20 +510,14 @@ pub fn play_resolved_round_with_counter(
 
 /// Limit the serialized events retained in memory. The caller still checks
 /// the complete response size, which includes the round metadata.
+/// Rejects stateful `roundCounter` snapshots (`RoundError::InvalidState`).
 pub fn play_resolved_round_bounded(
     resolved: &ResolvedSnapshot,
     seed: Seed,
     rules: Rules,
     event_bytes: usize,
 ) -> Result<GeneratedRound, RoundError> {
-    let entry_counter = resolved.has_round_counter().then_some(0);
-    play_resolved_round_with_counter_bounded(
-        resolved,
-        seed,
-        rules,
-        entry_counter,
-        Some(event_bytes),
-    )
+    play_resolved_round_with_counter_bounded(resolved, seed, rules, None, Some(event_bytes))
 }
 
 pub fn play_resolved_round_with_counter_bounded(
@@ -562,8 +557,7 @@ pub(crate) fn play_resolved_round_with_event_budget(
     rules: Rules,
     event_bytes: Option<usize>,
 ) -> Result<GeneratedRound, RoundError> {
-    let entry_counter = resolved.has_round_counter().then_some(0);
-    play_resolved_round_with_counter_bounded(resolved, seed, rules, entry_counter, event_bytes)
+    play_resolved_round_with_counter_bounded(resolved, seed, rules, None, event_bytes)
 }
 
 fn play_resolved_round_with_event_budget_and_counter(
