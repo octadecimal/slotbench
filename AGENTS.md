@@ -49,7 +49,7 @@ These rules apply to every product. Before changing a product, also read its ins
 An approved mockup is the visual specification for the change it covers.
 
 - Match the approved revision's layout, spacing, sizes, colors, typography, icons, copy and interaction states at every width it shows. Copy its CSS values rather than reinterpreting them. Only its sample data and math are illustrative.
-- Commit the approved revision with its plan as `docs/plans/mockups/<plan>/<slice-id>.html` and link it from the slice. It stays until the slice's own pull request, which the owner tests, replaces the slice with its summary.
+- Commit the approved revision with its plan as `docs/plans/mockups/<plan>/<slice-id>.html` and link it from the slice. It stays until the slice's own pull request replaces the slice with its summary.
 - Before opening the pull request, capture the implementation and the mockup at the same widths and states, and include the pairs in the pull request. Fix every difference, or list each remaining one with its reason. Any visible deviation needs the owner's approval before merge.
 - When a mockup conflicts with existing code or another plan, ask the owner instead of choosing silently.
 
@@ -81,5 +81,5 @@ A plan, slice or brief can refer to mockups, evidence, records, linked plans and
 - Multiple slices may share a pull request when they need to be verified together and can be reverted together.
 - Use [Conventional Commits](https://www.conventionalcommits.org/) for commit subjects and squash-merge titles. Examples include `feat: add interactive timeline`, `fix: restore playback position`, and `docs: explain local setup`.
 - Never attribute commits, pull requests, reviews, or comments to an AI model or provider. Omit `Co-Authored-By` trailers, generated footers, and AI names, signatures, and email addresses, including those added by tooling.
-- Merge only after CI passes for the current PR head, the owner tests the change, and the owner explicitly approves the tested revision. Carry approval forward after a conflict-free base-only update only when the diff is unchanged and the base changes do not affect tested behavior. Record both the tested and green SHAs in the merge handoff.
+- Merge when CI passes for the current PR head and an independent review of it is closed. The owner's own test and approval are not required. Still ask the owner first about a visible deviation from an approved mockup, a change to a server, environment or DNS setting, and any step that touches stored data. Record the reviewed and green SHAs in the merge handoff.
 - Before merging a change to Emotiona or `deploy/`, read [deployment and promotion](apps/emotiona/AGENTS.md#deployment-and-promotion). For Scenaria, read [its deployment](apps/scenaria/AGENTS.md#deployment).

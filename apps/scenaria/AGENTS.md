@@ -54,7 +54,7 @@ The app and its libraries are one TypeScript program. Its commands run in
 
 ## Deployment
 
-- Merge approval also authorizes the automatic deployment to www.scenaria.app. A push to
+- A merge also starts the automatic deployment to www.scenaria.app. A push to
   `main` deploys only if it changes a file in `apps/scenaria`, `libs/scenaria`,
   `libs/shared/image-host`, `libs/shared/scene`, `libs/shared/ui/src` or `libs/shared/ui/package.json` that is not a document. The [release guide](hosted/release/README.md)
   explains it.
