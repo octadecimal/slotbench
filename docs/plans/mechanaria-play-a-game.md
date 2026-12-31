@@ -30,6 +30,8 @@ A trial made finished pictures for more than ten games. They move only in demo p
 4. "Let's not "celebrate" losses at all, that's actually a requirement in some jurisdictions" (the owner, Dec 29, 2026). So a round that pays its bet or less is shown, but not celebrated ([A win](#a-win), Slice 5c).
 5. After trying several ways for symbols and wins on the second game, the one with a stone figure: "Landing style by material. No win boxes. Mix symbols. Note that that's for this game, other games may want different settings. Also note the win boxes overlap" (the owner, Dec 29, 2026). So these are [choices of each game](#what-each-game-chooses), and no box touches the next one in any game.
 
+6. The first game with the stone figure gets falling symbols, and should be "a bit richer in mechanics than just cascades" (the owner, Dec 30, 2026). So Slices 9 and 10 go before the other open work here. Free rounds are the next step, and are decided on Jan 6, when Slice 10 runs.
+
 ## Decided for the owner, can be changed
 
 - **One math for all of these games.** Its symbols have plain ids, and each game says which picture stands for which. A game of its own math can come later.
@@ -77,7 +79,7 @@ A win has a size, and the size decides everything else. It is the win that the r
 - **A round that pays up to its bet,** the bet itself included, shows the plain box on the winning cells for 600 ms, and with several lines for at most 1,200 ms. Then the amount appears in one step, in its normal size and without counting. Nothing else happens: no sound, dark sheet, particles, moving symbol, jump or change of pose, no nod or chime of a button and no swelling logo. The next spin is free right after the boxes, which leave softly as always.
 - **What does not depend on the result stays:** the reels, a symbol that lands, and tension. When tension leads to nothing, it only ends.
 - **The whole round counts,** what it pays in the end against what was bet on it. So a special win that pays up to the bet gets no sign, sound or second look either. No special win of the first game does, because the smallest pays four times the bet.
-- **One field of the engine says it,** `settled.celebrates`. The parts that show a win ask only for that.
+- **One field of the engine says it,** `settled.celebrates`. The parts that show a win ask only for that. In a round with [falling symbols](#falling-symbols) each step before the end asks whether the total so far is above the bet.
 
 | Size | Win ÷ bet | Share of this math's rounds that pay | Length with one line | Figure | Particles |
 | --- | --- | --- | --- | --- | --- |
@@ -115,6 +117,13 @@ In a later game the figure may cause what happens on the reels, for example chan
 - **Four moments stay apart:** a symbol has landed, it was collected, it was changed, and the win is shown. No event stands for two of them. Today there are events for the first and the last. The other two come with the first game that needs them.
 - **A symbol in a cell can be exchanged while the reels rest,** without a spin. Nothing that Slices 6 to 8 build takes for granted that a cell keeps its landed symbol until the next spin. Which symbol it becomes is always in the math's record.
 
+### Falling symbols
+
+- **Winning symbols break, those above them fall, and new ones fall in,** until nothing wins. The math decides all of it before the round is shown. Emotiona has this since its evaluator 7, and its package reader carries it.
+- **It is a rule of a game's math.** A game gets it by its package, and no setting of Mechanaria turns it on.
+- **Every win pays its plain amount.** A pay that rises with each further win in a round has to come from the math first ([proposed for Emotiona](composable-modes-and-effects.md#slice-10-a-pay-that-rises-with-each-cascade)). Mechanaria never multiplies by itself.
+- The evaluator is 8 and not 7, because that is also the one for free rounds and for a rising pay.
+
 ### Light, life and a figure that notices
 
 This is the owner's direction for every game, since Dec 29, 2026: a light that changes and has its source in the scene, a world in which something happens without a spin, and a figure that notices it. The first game to have it is the one with the stone figure, and [its plan](mechanaria-full-screen-demo.md#a-world-that-lives) says how. For every game holds:
@@ -134,6 +143,7 @@ Symbols, figures and particles move only as clips of the [motion format](animati
 
 ## What can start together
 
+- **Before all other open work:** Slice 9 at once, then Slice 10 after Slice 6. Slice 8 is finished first only if that does not delay Slice 9. Whatever else changes the same files rebases.
 - **A full screen demo on this engine** has [a plan of its own](mechanaria-full-screen-demo.md). It adds a page around a game, a second kind of figure and the speed check, which Slices 6 to 8 here have to pass. It was approved on Dec 29, 2026. The order is Slice 5c here, that plan's Slice 1, Slice 5d here, that plan's Slice 1a, and then Slices 5b and 5e here.
 - **At once:** Slice 1. **After [Slice 11a of Animatica's foundation](animatica-foundation.md#slice-11a-give-pocket-lines-a-scene-of-its-own) and Slice 5a of the format plan:** Slice 2. The first gives Pocket Lines its scene in its own folder, and the second changes the same client.
 - **After Slice 1:** Slice 3, which makes the folder and needs nothing of the engine. The form of the list is merged (#854).
@@ -496,12 +506,60 @@ The first play showed two faults: the sign for a special win covers the middle r
 
 **Verify** The times of start, stop and rest for each reel within one frame. The strip has no jump in place, none in speed beyond the pull and the spring, and no empty place, also in the very first spin. In every round of the package, tension comes exactly when two of the symbols stand on stopped reels and another reel still runs, and ends at once when a third one lands. A press during the start, at full speed, in the tension and in the spring stops on the recorded grid. A turn, a jump and a reload in each of them. After each of these no blur and no darkening is left. The four measures of the reels' edge hold at ten moments, also with the blur. The symbols that pass are still those of [Slice 8 of the format plan](shared-scene-format.md#slice-8-reels-show-every-symbol-as-they-spin). With all settings at 0, places and times are those of today. With less movement asked for, only the blur is left. The [speed check](mechanaria-full-screen-demo.md#speed) passes with a spin that has tension, for which Sample Six gets a recorded round. On [the owner's phone](mechanaria-full-screen-demo.md#on-the-owners-phone) no half second shows fewer than 60 pictures a second. The pull request has a clip of a plain spin and of one with tension, before and after.
 
+### Slice 9: A round with several grids
+
+- **Status:** authorized on Dec 30, 2026
+- **Merge:** on green
+- **Depends on:** Slice 5e
+- **Touches:** `libs/mechanaria/engine/**`, `libs/mechanaria/modules/round-store/**`, `libs/mechanaria/modules/round-picker/**`, `libs/mechanaria/groups/**`, `libs/mechanaria/studio/**`, `libs/mechanaria/tools/**`, `libs/mechanaria/games/**`, `libs/emotiona/export/tests/**`, `apps/mechanaria/**`, `pnpm-lock.yaml`
+
+**Outcome** Mechanaria accepts, checks and keeps a round in which winning symbols are removed and new ones come in, as Emotiona already records it ([falling symbols](#falling-symbols)). **Changes for members** None.
+
+- **One more kind of event, `grid-transformed`,** and only with the operation `cascade`. The round may be of evaluator 4, as today, or 8. Such a package declares the capability `grid-transformations`, which the round picker takes and no other. Rounds of evaluator 8 also carry `dimensions`, on the round and on `round-started`, and each `grid-transformed` has an empty `held` and `collected` of 0. Everything else that evaluator 8 can record is still refused by name: other operations, held or locked cells, collected amounts, variables, features and other wagers.
+- **A new rule for it:** it starts from the grid that stands. It takes away exactly the cells of the accepted wins of the last `win-rules-evaluated`. **Its own `positions` are not those cells,** but the ones whose symbol differs before and after. Its `drawSequences` name the draws of the new symbols, one for each cell taken away. What stays keeps its order and lies at the bottom of its reel. All awards of those wins come before it, and one more `win-rules-evaluated` comes after it. A round may also end after a win without a fall, at its cap or at the last repeat.
+- **Orchestrations and modules can ask one more thing** at any moment of a round: whether its total so far is above the bet. From a `win-rules-evaluated` on, the total has the accepted wins of that event in it, under the cap, because its awards are only recorded after it. It is exact, and it says nothing about what still follows.
+- Everything that reads a round knows the new grid: the server's checks, the page without a server, the studio's list of events and its jump to any of them. So do the ones that make or check a round: a loss that is made out of a win has no falls, and the check of [Slice 5c](#slice-5c-nothing-is-celebrated-that-is-not-won) goes through every step of a round. The `reel-set` group answers the new event. Until Slice 10 it shows the new grid at once, without a movement, and the marks of the last win are cleared first.
+- **The math package comes from this slice too,** and can be made beside the rest by a second worker. A test in Emotiona's export library builds it from an authored game, as for Slice 1: Sample Six's symbols, lines and special win, on evaluator 8, with `cascade` up to 8 times. The awards and the weights of the new symbols are fitted. The new game library `falling-six` holds the package, its facts, a `game.json`, and recorded rounds: `loss`, `feature` and `big-win`, as Sample Six names them, with at least four wins in a row in the last, and further ones with one win, with two, and with a total that is just the bet. The authored game opens in Emotiona's Studio without a change. **The list of a game's pictures can name this math** in an optional field, and without it stays with Sample Six's.
+
+**First values:** 96% paid back exactly. Between 35% and 50% of the rounds pay something. At least one round in 15 has three wins in a row or more. At least 200 different rounds in at most 2 MB. If they do not go together, the pull request names what was reached. The math and the seeds are chosen so that no round of the package reaches the eighth fall, and the test holds that. A finished package cannot leave single rounds out.
+
+**Verify** Two builds of the package have the same bytes. Both readers accept it, and the values above are computed from its weights. Every round of it passes the new rule. So does one in which a winning cell gets the same symbol again. A changed cell, a symbol that fell in the wrong order, a win that was not taken away, a missing award and each kind of event that is not carried are refused by name. Old packages and games open as before, and their files stay the same byte for byte. In the studio, a jump to each event of a round with four wins shows the grid of that moment. A reload in the middle of such a round ends in its last grid and its total. The page without a server plays it too. Counted exactly at each step, already as its winners are shown: the question about the bet, also when the total is just the bet.
+
+### Slice 10: Winning symbols break and new ones fall
+
+- **Status:** authorized on Dec 30, 2026
+- **Merge:** on green
+- **Depends on:** Slice 6, Slice 9
+- **Gates:** the builder can open the trial's page with the falling symbols, and its checksums are those in the brief
+- **Touches:** `libs/mechanaria/modules/reels/**`, `libs/mechanaria/modules/symbols/**`, `libs/mechanaria/modules/win-highlight/**`, `libs/mechanaria/modules/counter/**`, `libs/mechanaria/groups/**`, `libs/mechanaria/engine/**`, `libs/mechanaria/games/**`, `libs/mechanaria/AGENTS.md`, `libs/shared/motion/**`, `apps/mechanaria/**`
+
+**Outcome** After the reels have landed, winning symbols break, the ones above fall, and new ones fall in, until nothing wins. **Changes for members** None in the demo, whose math has no such rounds.
+
+- **The spin and its landing stay as they are.** Only then, for each `grid-transformed` of the round:
+
+| Step | Time |
+| --- | --- |
+| The winners light up | 210 ms, or 250 ms once the total is above the bet |
+| They break, and 65 ms later the fall begins | the pieces fly, fall and fade within 560 ms |
+| Symbols fall, a reel 26 ms after the one before it, and in a reel each symbol 46 ms after the one below it | about 4.4 to 5.8 thousandths of a pixel per ms² in the trial's page, by material, and measured in cells here |
+| The next win is looked at | 170 ms after the last one landed |
+
+- **The stage learns two things for it:** to move the symbol of one cell on its own, because a reel only rolls as a whole, and to show a symbol's pieces. The recorded grid takes its place in the model when the fall is over, so a skip and a jump land in it.
+- **A symbol breaks into five to eight pieces of its own picture.** Which ones break comes from the accepted wins. The stage makes their shapes while the game loads and makes nothing new in a round. The list can give each symbol its `material`, with the words of [Slice 7](#slice-7-symbols-that-move-in-their-own-way), whichever of the two slices comes first. It decides the shape of the pieces and the fall. Without it a symbol breaks like `stone`.
+- **Quiet until it is a win.** While the round's total so far is not above the bet, the winners are shown as plainly as Slice 5c shows a round that is no win: no glow, no sheet, no win sound, and the pieces have no sparks. So nothing is celebrated that is not won ([A win](#a-win)), and nothing hints at what follows. The amount changes with each step, at its normal size, without counting and without a sound.
+- **The celebration comes once,** after the last symbols have landed and nothing more wins, before the round ends: figure, particles, logo and the large amount that counts up, by the size of the whole round. In a round without a fall all of it starts as today. The lights of the winners belong to the steps, and there they play no clip `win`, because they break before it could end.
+- **A special win** is announced when its symbols stand. They break when its sign is there, after 600 ms, and the sign stays until the end of the round. The wait of today moves to the celebration. Tension belongs to the spin and never to a fall.
+- **A press goes to the end of the round,** as today. Less movement asked for: no pieces and no fall. The winners fade out and the new symbols fade in.
+- In a fall, each reel makes its stop sound once, softly, never two within 55 ms.
+
+**Verify** Beside the trial's page: the lights, the breaking, the fall and the landing at the times above, for each material. In every round of the package the grid after each fall is the recorded one, no place is empty, no symbol is there twice, and none shows outside the opening. New symbols never swap their picture when they land. A press, a turn, a jump, a reload and lost graphics in each step end in the recorded grid with nothing left over. A round that ends at or below the bet passes the check of Slice 5c in every frame. One whose second win brings it above the bet is quiet before and lit after. The figure jumps once, after the last landing. With less movement and a strength of 0. Sample Six and Pocket Lines look as before. The round with the most falls keeps the [layer budget](mechanaria-full-screen-demo.md#speed), makes nothing new and passes the speed check. On [the owner's phone](mechanaria-full-screen-demo.md#on-the-owners-phone) no half second shows fewer than 60 pictures a second. The pull request has a clip of one, of two and of at least four wins in a row.
+
 ## Later
 
 None of these is authorized here.
 
 - **Displays and buttons in the game's own style.** The list then names their pictures too. Scenaria would paint them.
-- **Free spins and other features.** Emotiona has them. Mechanaria needs the record of a round with more kinds of events, a second mode, and screens for its start and end. It is the first real step after this plan.
+- **Free rounds and other features.** Emotiona has them. After Slice 9, Mechanaria still needs the events of a feature, a second mode, and screens for its start and end. The owner decides on Jan 6, 2027.
 - **A win marker in the shape of the reels.**
 - **Figures in parts,** which wave and look, from [Animatica](animatica-foundation.md). The list then names a motion document, and its clips take the place of those with the same name.
 - **One symbol's light that breathes between two spins,** one at a time.

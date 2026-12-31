@@ -1,6 +1,6 @@
 # Per-mode overrides and composable Free Spins × Grid Effects
 
-**Status:** complete
+**Status:** active
 **Area:** Emotiona
 
 Establishes a unified composable round contract (`Evaluator 8`), per-mode Game authoring overrides (cyclic reel strips, independent weights, paytable, paylines, win rules, and grid effects with inherit/override/revert/detach semantics), and full **Free Spins × Grid Effects × Hold & Spin** composition across Studio, Generation, Playtest, Analyze, Export, and `lines-optimizer-v2`. Authorized by the owner on 2026-12-18 for best-judgment architecture (no backwards-compatibility constraints on Studio emission), Claude Opus reviews, and merge on green across all slices. All nine slices merged on 2026-12-18 (#329, #333, #338, #339, #341, #342, #343, #348, and #351).
@@ -210,6 +210,25 @@ Rules:
 - Key all per-mode genes by `modeId`, respect `inheritedFromBase` flags so base mutations propagate only to inherited sections and never clobber independent overrides, and enforce byte-identical `mathHash` parity between Rust `snapshot_for(&genome)` and Studio `linesAuthoringJson` (including eliding equal-to-base overrides).
 - Restrict the conditional-expectation feature estimator (base micro-batch empirical `P(trigger_k)` and real trigger states + forced-entry feature micro-batches, falling back to natural training when low-cap base+feature coupling applies) strictly to GA training fitness ranking; run all `16k` screening and `256k` deep confirmation evaluations solely on unbiased natural rounds so reported holdout RTP, hit rate, and 95% confidence intervals remain 100% mathematically honest.
 - Render conditional per-mode gene toggles and before → after diffs inside the existing zero-scroll Evolution Cockpit (`<= 800px` at `1280×800`, `<= 900px` at `1440×900`, `>= 44px` phone touch targets), verified with Rust tests, Vitest tests, and Playwright E2E coverage.
+
+### Slice 10: A pay that rises with each cascade
+
+- **Status:** proposed
+- **Merge:** on green
+- **Depends on:** Slice 9
+- **Risk:** data
+- **Touches:** `libs/emotiona/**`, `libs/shared/emotiona-consumer/**`, `apps/emotiona/**`, `docs/emotiona/**`
+
+**Outcome** An author can let each further win of a chain pay more, such as ×1, ×2, ×3, ×5, also in the normal round. Today only free spins can do that, and only in even steps. **Changes for members** One new, optional setting under Cascades.
+
+- **A mode with cascades can have a list of steps:** one to nine whole numbers above 0, in any order the author likes. The first win of a spin pays times the first number, the win after the first cascade times the second, and so on. After the list ends, its last number stays. Each spin starts again at the first.
+- **It counts for every accepted win of the Win Rules,** also for scatters. Collected coins keep their value.
+- **It never multiplies with another one.** A free spins mode with such a list must have its own multiplier at 1 without an increase. Anything else is refused by name.
+- **The round records it as a counter,** `cascade-multiplier`, of the spin. It has a name of its own, because free spins always keep a `current-multiplier`. It is set before the first award of each step, and never in a step without a win. A package with it declares `scoped-variables`, also without a feature. The award holds the multiplied amount, so readers of a package need no new kind of event.
+- **Without the list nothing changes:** it is left out of the canonical math, so every hash, package and saved game of today stays the same.
+- The fast path, generation, optimizer, sweeps, breakdown, PAR sheet, export, `/verify`, Playtest and the chat's description of a game all count with it. The optimizer keeps the author's steps as they are. The limits for overflow use the largest step.
+
+**Verify** Rounds worked out by hand, with none, one and more wins than the list has steps, with two lines in one win, a scatter, a coin and the hard cap. The fast path and the full evaluator agree on many thousand random games. A list of only ones pays like none. The hashes of all fixtures stay. A package is built, read by both readers and played again to the same events. A free spins mode with uneven steps. Studio: the setting by keyboard and on a phone, undo, a saved game opened again, and Playtest shows the number of each step.
 
 ## Risks
 
