@@ -21,7 +21,7 @@ use super::{
         retention_policy_label, rule_kind_label, scope_code, scope_label, selection_label,
         stack_label, symbol_role_label, trigger_timing_label, with_base_unit, within_label,
     },
-    modes::cascade_multiplier_steps,
+    modes::{cascade_multiplier_steps, marker_condition},
 };
 
 use crate::visual_kit::{ParSheetVisuals, is_valid_hex_color};
@@ -1792,7 +1792,14 @@ fn write_single_mode(
                     "</td><td>{}</td><td class=\"mono\">",
                     action_kind_label(action.kind)
                 )?;
-                write_html_text(writer, &selection_label(&action.select))?;
+                write_html_text(
+                    writer,
+                    &format!(
+                        "{}{}",
+                        selection_label(&action.select),
+                        marker_condition(action.marker.as_deref())
+                    ),
+                )?;
                 writeln!(
                     writer,
                     "</td><td>{}</td><td>",

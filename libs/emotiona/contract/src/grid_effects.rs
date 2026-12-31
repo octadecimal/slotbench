@@ -113,6 +113,18 @@ pub struct Action {
         skip_serializing_if = "Option::is_none"
     )]
     pub scope: Option<HoldScope>,
+    /// A Collect condition: the action runs only when this symbol is visible on
+    /// the starting grid, and multiplies what it collects by the visible count.
+    #[serde(
+        default,
+        deserialize_with = "present_marker",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub marker: Option<String>,
+}
+
+fn present_marker<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<String>, D::Error> {
+    String::deserialize(input).map(Some)
 }
 
 fn present_scope<'de, D: serde::Deserializer<'de>>(
@@ -217,6 +229,10 @@ impl Config {
         self.actions
             .iter()
             .any(|action| action.kind == ActionKind::Collect && action.values.is_some())
+    }
+
+    pub fn has_marker_collect(&self) -> bool {
+        self.actions.iter().any(|action| action.marker.is_some())
     }
 
     pub(crate) fn has_coin_actions(&self) -> bool {
@@ -349,10 +365,12 @@ impl Config {
         let mult = u128::from(max_coin_mult);
         for action in &self.actions {
             if let Some(values) = &action.values {
+                let markers = if action.marker.is_some() { cells } else { 1 };
                 for (amount, _) in values {
                     let scaled = u128::from(amount.0)
                         .checked_mul(cells)
                         .and_then(|v| v.checked_mul(mult))
+                        .and_then(|v| v.checked_mul(markers))
                         .ok_or("Coin award can exceed the exact payout limit")?;
                     require(
                         scaled <= u128::from(u64::MAX),
@@ -380,6 +398,10 @@ impl Config {
         require(
             self.repeat != Repeat::None,
             "Evaluator 7 requires cascade or respin repeat",
+        )?;
+        require(
+            !self.has_marker_collect(),
+            "Evaluator 7 does not support marker conditions",
         )?;
         require(
             !self.has_lock_actions() && self.actions.iter().all(|a| a.scope.is_none()),
@@ -565,6 +587,20 @@ impl Config {
                     )?;
                 }
             }
+            if let Some(marker) = &action.marker {
+                require(
+                    action.kind == ActionKind::Collect,
+                    "a marker condition is allowed only on collect actions",
+                )?;
+                require(
+                    symbols.contains(marker),
+                    "the collect marker must be an enabled symbol",
+                )?;
+                require(
+                    self.repeat == Repeat::None,
+                    "a marker condition requires repeat 'none'",
+                )?;
+            }
             match &action.select {
                 Selection::Symbol { id } => require(
                     symbols.contains(id) && !matches!(action.kind, ActionKind::Refill),
@@ -665,6 +701,11 @@ pub struct Transformation {
     pub locked_values: Vec<(Position, Amount)>,
     pub draw_sequences: Vec<usize>,
     pub collected: Amount,
+    /// A marker collection records the coin sum before multiplying it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtotal: Option<Amount>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub marker_count: Option<u32>,
 }
 
 pub(crate) fn play(
@@ -966,6 +1007,8 @@ impl<'a> GridRound<'a> {
                         locked_values: Vec::new(),
                         draw_sequences: work.drawn,
                         collected,
+                        subtotal: None,
+                        marker_count: None,
                     })));
                 }
                 Stage::CollectCredit {
@@ -1169,4 +1212,27 @@ pub(crate) fn cascade_multiplier(list: &[u32], winning_grid: u32) -> u32 {
     list.get(step.min(list.len()).saturating_sub(1))
         .copied()
         .unwrap_or(1)
+}
+
+#[cfg(test)]
+mod marker_overflow_tests {
+    use super::*;
+
+    #[test]
+    fn a_marker_coin_is_bounded_by_both_cell_counts() {
+        let mut config: Config = serde_json::from_value(serde_json::json!({
+            "repeat": "none",
+            "limit": 0,
+            "actions": [{
+                "id": "coins", "kind": "collect", "select": { "kind": "all" },
+                "values": [["1000000000000", 1]], "marker": "M"
+            }]
+        }))
+        .unwrap();
+        // 10^12 * 4296^2 exceeds u64; the unguarded coin does not.
+        assert!(config.check_coin_overflow(4_294, 1).is_ok());
+        assert!(config.check_coin_overflow(4_296, 1).is_err());
+        config.actions[0].marker = None;
+        assert!(config.check_coin_overflow(4_296, 1).is_ok());
+    }
 }

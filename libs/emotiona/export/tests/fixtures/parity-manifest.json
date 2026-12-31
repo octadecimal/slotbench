@@ -349,6 +349,58 @@
       ]
     },
     {
+      "id": "run-v8-marker-collect",
+      "path": "libs/emotiona/export/tests/fixtures/run-v8-marker-collect.tar",
+      "version": 8,
+      "kind": "verified",
+      "mathHash": "1c32619f3ecccf8d9a66b84268956b7828d0c24ff5a77f2a6267adace9320f2c",
+      "planHash": "a8b2c76eaacfe3fec1612427e55cc73242025fd4cc1c57a27324315860ca5749",
+      "runHash": "cff01475e46ab3286d9702b66c8e1f79a36ac75f81476ea14cb3cacb0747d75c",
+      "distributionHash": null,
+      "checkpointSha256": "2b9a3589fc4d24ac40dbab3ba843b102444c270d272996bab82aa8ab961f4099",
+      "wager": "1000000",
+      "hitRate": {
+        "numerator": "3",
+        "denominator": "4"
+      },
+      "rtp": {
+        "numerator": "10",
+        "denominator": "1"
+      },
+      "roundCount": 3,
+      "eventCount": 48,
+      "requiredEventCapabilities": [
+        "grid-transformations",
+        "scaled-collect"
+      ]
+    },
+    {
+      "id": "run-v8-marker-collect-hard-cap",
+      "path": "libs/emotiona/export/tests/fixtures/run-v8-marker-collect-hard-cap.tar",
+      "version": 8,
+      "kind": "verified",
+      "mathHash": "1c32619f3ecccf8d9a66b84268956b7828d0c24ff5a77f2a6267adace9320f2c",
+      "planHash": "015c2ff5e589b206e2946cd6626bef2f60397a485cb0e29065759aed48d208f9",
+      "runHash": "d2a1359e3155ea26743dabfdf128bf830c20eacd40720ae1ab2068e67f14009b",
+      "distributionHash": null,
+      "checkpointSha256": "b71e32322062f2d8e89d036ec0dc07e0063c9b41aa09b9060320463ba466f2c8",
+      "wager": "1000000",
+      "hitRate": {
+        "numerator": "3",
+        "denominator": "4"
+      },
+      "rtp": {
+        "numerator": "35",
+        "denominator": "4"
+      },
+      "roundCount": 3,
+      "eventCount": 47,
+      "requiredEventCapabilities": [
+        "grid-transformations",
+        "scaled-collect"
+      ]
+    },
+    {
       "id": "run-v9-visual-kit",
       "path": "libs/emotiona/export/tests/fixtures/run-v9-visual-kit.tar",
       "version": 9,

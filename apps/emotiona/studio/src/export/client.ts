@@ -319,6 +319,21 @@ export function requiredEventCapabilitiesForDefinition(
     if (hasRoundCounter) {
       capabilities.push("round-counter");
     }
+    const actions =
+      typeof baseGridEffects === "object" &&
+      baseGridEffects !== null &&
+      "actions" in baseGridEffects
+        ? baseGridEffects.actions
+        : undefined;
+    if (
+      Array.isArray(actions) &&
+      actions.some(
+        (action) =>
+          typeof action === "object" && action !== null && "marker" in action,
+      )
+    ) {
+      capabilities.push("scaled-collect");
+    }
     return capabilities;
   }
   return capabilitiesByEvaluator.get(evaluatorVersion);

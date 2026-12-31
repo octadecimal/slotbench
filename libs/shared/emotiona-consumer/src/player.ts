@@ -172,6 +172,9 @@ export interface GridTransformationFrame {
   readonly heldCells: readonly HeldCell[] | undefined;
   readonly drawSequences: readonly number[];
   readonly collected: bigint;
+  /** A marker collection's coin sum before the visible marker count. */
+  readonly subtotal?: bigint;
+  readonly markerCount?: number;
 }
 
 export type VariableValue =
@@ -706,6 +709,13 @@ function formatEventTitle(
         payload["operation"],
         "grid-transformed.operation",
       );
+      if (Object.hasOwn(payload, "markerCount")) {
+        const count = asU32(
+          payload["markerCount"],
+          "grid-transformed.markerCount",
+        );
+        return `Collect ×${count} visible ${count === 1 ? "marker" : "markers"}`;
+      }
       return `Grid action · ${operation}${action === operation ? "" : ` · ${action}`}`;
     }
     case "drawn":
@@ -1048,6 +1058,16 @@ export function projectRawRoundTimeline(
           heldCells,
           drawSequences,
           collected,
+          ...(Object.hasOwn(payload, "markerCount") && {
+            subtotal: parseAmountU64(
+              payload["subtotal"],
+              "grid-transformed.subtotal",
+            ),
+            markerCount: asU32(
+              payload["markerCount"],
+              "grid-transformed.markerCount",
+            ),
+          }),
         };
         lastTransform = frameTransformation;
         frameCollected = collected;

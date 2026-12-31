@@ -765,6 +765,25 @@ export function readSeededRound(
     ensure(wagerMode === undefined, "Unexpected wagerMode in round-started.");
     ensure(wager === baseWager, "invalid total wager");
   }
+  for (const [at, { payload, sequence }] of events.entries()) {
+    if (
+      payload.kind !== "grid-transformed" ||
+      payload.markerCount === undefined
+    )
+      continue;
+    const credit = events[at + 1]?.payload;
+    ensure(
+      composed &&
+        payload.operation === "collect" &&
+        payload.markerCount > 0 &&
+        payload.collected ===
+          (payload.subtotal ?? 0n) * BigInt(payload.markerCount) &&
+        credit?.kind === "award-applied" &&
+        credit.id === `grid-${sequence}.collection` &&
+        credit.requested === payload.collected,
+      "Marker collection disagrees with its credit.",
+    );
+  }
   const freeSpins = evaluator === freeSpinsVersion;
   const gridEffects = evaluator === gridEffectsVersion;
   if (freeSpins) verifyFreeSpins(ledger);

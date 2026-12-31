@@ -76,6 +76,7 @@ import type {
   FrozenAllocation,
   FrozenRange,
   GenerationSettings,
+  MarkerCollect,
   MaximumReturnStats,
   ParsedMathSummary,
   PatternPins,
@@ -127,6 +128,7 @@ const VALID_CAPABILITIES = new Set<EventCapability>([
   "grid-transformations",
   "locked-coins",
   "alternate-wager",
+  "scaled-collect",
 ]);
 
 const VALID_FAMILIES = new Set<DiversityFamily>(FAMILY_DECLARATION_ORDER);
@@ -1161,6 +1163,57 @@ function validatePosition(
   }
 }
 
+/** Recompute a guarded collection from the starting grid and its draws. */
+function checkMarkerCollect(
+  rule: MarkerCollect,
+  payload: JsonObject,
+  startingGrid: JsonValue | undefined,
+  draws: readonly { readonly bound: number; readonly value: number }[],
+  collectedCells: number,
+): void {
+  const markers = asJsonArray(startingGrid, "starting grid")
+    .flatMap((column) => asJsonArray(column, "starting grid column"))
+    .filter((symbol) => symbol === rule.marker).length;
+  if (
+    payload["operation"] !== "collect" ||
+    markers === 0 ||
+    asU32(payload["markerCount"], "grid-transformed.markerCount") !== markers
+  ) {
+    throw new Error("marker collect count disagrees with the starting grid");
+  }
+  // A random selection draws once before the coins.
+  const coins = draws.slice(-collectedCells);
+  const totalWeight = rule.values.reduce((sum, [, weight]) => sum + weight, 0);
+  if (
+    collectedCells === 0 ||
+    draws.length - collectedCells < 0 ||
+    draws.length - collectedCells > 1
+  ) {
+    throw new Error("marker collect draws disagree with its cells");
+  }
+  let subtotal = 0n;
+  for (const draw of coins) {
+    if (draw.bound !== totalWeight) {
+      throw new Error("marker collect draw is outside the coin table");
+    }
+    let ticket = draw.value;
+    const coin = rule.values.find(([, weight]) => {
+      if (ticket < weight) return true;
+      ticket -= weight;
+      return false;
+    });
+    subtotal += coin![0];
+  }
+  if (
+    parseAmountU64(payload["subtotal"], "grid-transformed.subtotal") !==
+      subtotal ||
+    parseAmountU64(payload["collected"], "grid-transformed.collected") !==
+      subtotal * BigInt(markers)
+  ) {
+    throw new Error("marker collect amount disagrees with its coin draws");
+  }
+}
+
 function validateHeldCells(
   raw: JsonValue | undefined,
   reels: number,
@@ -1406,6 +1459,13 @@ function validateRunRound(
   let pendingCredits: { readonly id: string; readonly requested: bigint }[] =
     [];
 
+  // Marker collect: the starting grid and every draw, to recompute each
+  // guarded collection from the frozen marker and coin table.
+  let startingGrid: JsonValue | undefined;
+  const draws = new Map<number, { bound: number; value: number }>();
+  let pendingCollection:
+    { readonly id: string; readonly requested: bigint } | undefined;
+
   for (let seq = 0; seq < eventsArr.length; seq += 1) {
     const evObj = asJsonObject(eventsArr[seq], `events[${seq}]`);
     assertExactKeys(
@@ -1468,6 +1528,9 @@ function validateRunRound(
       !(mustCompleteHardCap && kind === "round-completed")
     ) {
       throw new Error("a cascade multiplier credit is missing");
+    }
+    if (pendingCollection !== undefined && kind !== "award-applied") {
+      throw new Error("a marker collect credit is missing");
     }
     if (kind !== "award-applied" && delta !== 0n) {
       throw new Error("nonzero delta on non-award event");
@@ -1572,6 +1635,7 @@ function validateRunRound(
           throw new Error("invalid drawn event");
         }
         drawnSequences.add(seq);
+        draws.set(seq, { bound, value });
         break;
       }
       case "grid-revealed": {
@@ -1596,6 +1660,7 @@ function validateRunRound(
           math.dimensions.rows,
           "grid-revealed.columns",
         );
+        startingGrid ??= payload["columns"];
         if (Object.hasOwn(payload, "heldCells")) {
           validateHeldCells(
             payload["heldCells"],
@@ -1630,6 +1695,7 @@ function validateRunRound(
           math.dimensions.rows,
           "cells-revealed.columns",
         );
+        startingGrid ??= payload["columns"];
         if (Object.hasOwn(payload, "heldCells")) {
           validateHeldCells(
             payload["heldCells"],
@@ -1655,6 +1721,9 @@ function validateRunRound(
         if (!capabilities.has("grid-transformations")) {
           throw new Error("event requires an undeclared capability");
         }
+        const markerCollect = math.markerCollects?.find(
+          (rule) => rule.action === payload["action"],
+        );
         assertExactKeys(
           payload,
           [
@@ -1667,9 +1736,10 @@ function validateRunRound(
             "held",
             "drawSequences",
             "collected",
+            ...(markerCollect ? ["subtotal", "markerCount"] : []),
           ],
           ["heldCells", "lockedValues"],
-          "grid-transformed",
+          markerCollect ? "marker collect evidence" : "grid-transformed",
         );
         asString(payload["action"], "grid-transformed.action");
         const operation = asString(
@@ -1722,7 +1792,23 @@ function validateRunRound(
             throw new Error("invalid draw sequence in grid-transformed");
           }
         }
-        parseAmountU64(payload["collected"], "grid-transformed.collected");
+        const collected = parseAmountU64(
+          payload["collected"],
+          "grid-transformed.collected",
+        );
+        if (markerCollect) {
+          checkMarkerCollect(
+            markerCollect,
+            payload,
+            startingGrid,
+            drawSeqs.map((item) => draws.get(item as number)!),
+            positions.length,
+          );
+          pendingCollection = {
+            id: `grid-${seq}.collection`,
+            requested: collected,
+          };
+        }
         if (Object.hasOwn(payload, "heldCells")) {
           validateHeldCells(
             payload["heldCells"],
@@ -1975,6 +2061,16 @@ function validateRunRound(
         if (delta !== expectedDelta) {
           throw new Error("award-applied delta disagrees with cap settlement");
         }
+        if (
+          pendingCollection !== undefined &&
+          (pendingCollection.id !== awardId ||
+            pendingCollection.requested !== requested)
+        ) {
+          throw new Error(
+            "marker collect credit disagrees with its collection",
+          );
+        }
+        pendingCollection = undefined;
         const credit = pendingCredits.shift();
         if (
           credit !== undefined &&

@@ -421,4 +421,63 @@ describe("grid-effects-editor and sample grid variable dimensions", () => {
       screen.queryByRole("checkbox", { name: /Pay more with each cascade/ }),
     ).toBeNull();
   });
+
+  it("chooses a collect marker by keyboard on a single paid grid only", async () => {
+    const user = userEvent.setup();
+    const symbols = decodeLinesDraft(orchardLines).symbols;
+    const onSave = vi.fn();
+    const config: GridEffectsConfigV8 = {
+      repeat: "none",
+      limit: 0,
+      actions: [
+        {
+          id: "coins",
+          kind: "collect",
+          select: { kind: "all" },
+          values: [["2000000", 1]],
+        },
+      ],
+    };
+    const form = (next: GridEffectsConfigV8, allowCollectMarker: boolean) => (
+      <GridEffectsConfigForm
+        config={next}
+        symbols={symbols}
+        allowFeatureScope={false}
+        allowCollectMarker={allowCollectMarker}
+        onSave={onSave}
+      />
+    );
+    const { rerender } = render(form(config, true));
+
+    const marker = screen.getByRole("combobox", { name: /Collect marker/ });
+    expect(marker).toHaveValue("");
+    await user.selectOptions(marker, symbols[0]!.id);
+    expect(screen.getByText(/multiplied by the number of/)).toBeVisible();
+    screen.getByRole("button", { name: "Apply action" }).focus();
+    await user.keyboard("{Enter}");
+    expect(onSave.mock.calls[0]?.[1]).toMatchObject({
+      actions: [{ marker: symbols[0]!.id }],
+    });
+
+    rerender(
+      form(
+        {
+          ...config,
+          repeat: "cascade",
+          limit: 2,
+          refill: symbols.map((s) => [s.id, 1]),
+        },
+        true,
+      ),
+    );
+    expect(
+      screen.getByRole("combobox", { name: /Collect marker/ }),
+    ).toBeDisabled();
+    expect(screen.getByText(/Set Repeat behavior to None/)).toBeVisible();
+
+    rerender(form(config, false));
+    expect(
+      screen.queryByRole("combobox", { name: /Collect marker/ }),
+    ).toBeNull();
+  });
 });

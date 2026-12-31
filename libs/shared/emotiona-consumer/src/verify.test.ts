@@ -2642,3 +2642,123 @@ describe("Cascade multipliers", () => {
     expect(payloadOf(events.at(-1)!)["reason"]).toBe("hard-cap");
   });
 });
+
+describe("Marker collect", () => {
+  const tar = loadRunFixture("run-v8-marker-collect.tar");
+  type Row = Record<string, unknown>;
+  const payloadOf = (event: Row) => event["payload"] as Row;
+  const collects = (events: Row[]) =>
+    events.filter((event) => payloadOf(event)["kind"] === "grid-transformed");
+
+  function tamper(change: (events: Row[]) => void): Uint8Array {
+    return repackWithRecomputedDigests(tar, (_manifest, parts) => {
+      const rounds = parseNdjson(parts[4]!.body);
+      const round = rounds.find((entry) => entry["total"] === "20000000");
+      const events = round!["events"] as Row[];
+      change(events);
+      parts[4]!.body = encodeNdjson(rounds);
+      const replay = parts.find((part) => part.path === "replay-evidence.json");
+      if (replay !== undefined) {
+        const evidence = JSON.parse(decodeUtf8Strict(replay.body)) as Row;
+        evidence["eventsSha256"] = sha256Hex(parts[4]!.body);
+        replay.body = encodeCanonicalJsonLine(evidence as JsonObject);
+      }
+    });
+  }
+
+  it("verifies the scaled collections and their capability offline", () => {
+    const result = verifyArchive(tar);
+    expect(
+      result.ok,
+      result.ok ? "" : `${result.error.stage}: ${result.error.message}`,
+    ).toBe(true);
+    if (!result.ok || result.archive.kind !== "run-package") {
+      throw new Error("expected a verified run package");
+    }
+    expect(result.archive.math.requiredEventCapabilities).toEqual([
+      "grid-transformations",
+      "scaled-collect",
+    ]);
+    const round = result.archive.rounds.find(
+      (candidate) => candidate["total"] === "20000000",
+    );
+    const events = round!["events"] as Row[];
+    expect(
+      collects(events).map((event) => [
+        payloadOf(event)["subtotal"],
+        payloadOf(event)["markerCount"],
+        payloadOf(event)["collected"],
+      ]),
+    ).toEqual([
+      ["2000000", 2, "4000000"],
+      ["3000000", 2, "6000000"],
+      ["5000000", 2, "10000000"],
+    ]);
+    const frames = projectRoundTimeline(result.archive, round!);
+    expect(frames.map((frame) => frame.title)).toContain(
+      "Collect ×2 visible markers",
+    );
+  });
+
+  it.each([
+    [
+      "a different marker count",
+      (events: Row[]) => {
+        const change = payloadOf(collects(events)[0]!);
+        change["markerCount"] = 1;
+        change["subtotal"] = "4000000";
+      },
+    ],
+    [
+      "a subtotal the coin table did not draw",
+      (events: Row[]) => {
+        payloadOf(collects(events)[0]!)["subtotal"] = "1000000";
+      },
+    ],
+    [
+      "a missing marker count",
+      (events: Row[]) => {
+        delete payloadOf(collects(events)[0]!)["markerCount"];
+      },
+    ],
+    [
+      "dropped scaling evidence",
+      (events: Row[]) => {
+        delete payloadOf(collects(events)[0]!)["markerCount"];
+        delete payloadOf(collects(events)[0]!)["subtotal"];
+      },
+    ],
+    [
+      "a draw outside the coin table",
+      (events: Row[]) => {
+        const drawn = events.filter(
+          (event) => payloadOf(event)["kind"] === "drawn",
+        );
+        payloadOf(drawn.at(-1)!)["bound"] = 2;
+      },
+    ],
+  ])("rejects %s", (_name, change) => {
+    const failure = verifyFailure(tamper(change));
+    expect(failure.error.stage).toBe("eventLedger");
+    expect(failure.error.message).toMatch(/marker collect/i);
+  });
+
+  it("rejects a package that does not declare scaled collect", () => {
+    const failure = verifyFailure(
+      repackWithRecomputedDigests(tar, (manifest) => {
+        manifest["requiredEventCapabilities"] = ["grid-transformations"];
+      }),
+    );
+    expect(failure.error.stage).toBe("identities");
+  });
+
+  it("verifies a hard cap that cuts a doubled credit", () => {
+    const result = verifyArchive(
+      loadRunFixture("run-v8-marker-collect-hard-cap.tar"),
+    );
+    expect(
+      result.ok,
+      result.ok ? "" : `${result.error.stage}: ${result.error.message}`,
+    ).toBe(true);
+  });
+});

@@ -614,10 +614,14 @@ function buildGridTransformStep(options: {
     ? collectionCreditEvent.delta
     : transform.collected;
 
+  const markerText =
+    transform.markerCount === undefined
+      ? ""
+      : ` ×${transform.markerCount} ${transform.markerCount === 1 ? "marker" : "markers"}`;
   const stepChips: OutcomeChip[] = [...stepWins.chips];
   if (collectedDisplay > 0n) {
     stepChips.push({
-      text: `Collect · +${fmt(collectedDisplay)}`,
+      text: `Collect${markerText} · +${fmt(collectedDisplay)}`,
       tone: "win",
     });
   }
@@ -773,7 +777,7 @@ function buildGridTransformStep(options: {
     );
   }
   if (collectedDisplay > 0n) {
-    detailParts.push(`+${fmt(collectedDisplay)} collected`);
+    detailParts.push(`+${fmt(collectedDisplay)} collected${markerText}`);
   }
   const hudText =
     detailParts.join(" · ") || `Action ${transform.action} applied`;

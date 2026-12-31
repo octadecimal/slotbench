@@ -2827,3 +2827,43 @@ fn cascade_multipliers_stay_fixed_through_optimization_and_forced_training() {
         }
     }
 }
+
+#[test]
+fn marker_collect_stays_fixed_while_coin_weights_are_fitted() {
+    let mut doc = grid_effects_v8_json("none", false, None);
+    doc["gridEffects"]["actions"] = json!([{
+        "id": "coins", "kind": "collect",
+        "select": { "kind": "symbol", "id": "C" },
+        "values": [["1000000", 1], ["3000000", 1]],
+        "marker": "B"
+    }]);
+    doc["gridEffects"].as_object_mut().unwrap().remove("refill");
+    let snap = resolve_lines(&doc.to_string()).expect("valid marker draft");
+    let mut settings = empty_settings(31, small_ga_config());
+    settings.rule_awards = Vec::new();
+    settings.grid_collect_weights = vec![GridCollectWeightsSpec {
+        action_id: "coins".into(),
+        baseline: vec![(Amount(1_000_000), 1), (Amount(3_000_000), 1)],
+        bounds: vec![GridCoinWeightBounds {
+            amount: Amount(1_000_000),
+            min: 1,
+            max: 5,
+        }],
+    }];
+    let search = GeneticSearch::new(&snap, &settings).expect("valid GeneticSearch");
+    let checkpoint = search.run_all();
+    let report = search.report(&checkpoint, None, false);
+    assert!(!report.ranked.is_empty());
+    for cand in &report.ranked {
+        let (rebuilt, _) = search.snapshot_for(&cand.genome).unwrap();
+        let action = &rebuilt
+            .composed()
+            .unwrap()
+            .base
+            .grid_effects
+            .as_ref()
+            .unwrap()
+            .actions()[0];
+        assert_eq!(action.marker.as_deref(), Some("B"));
+    }
+}

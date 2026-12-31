@@ -220,9 +220,12 @@ function readActionV8(
   );
   const kind = choice(input.kind, gridActionsV8);
   const hasScope = "scope" in input && input.scope !== undefined;
+  const hasMarker = "marker" in input && input.marker !== undefined;
   const allowed =
     kind === "collect"
-      ? "id kind select values"
+      ? hasMarker
+        ? "id kind select values marker"
+        : "id kind select values"
       : kind === "lock"
         ? hasScope
           ? "id kind select values scope"
@@ -253,6 +256,14 @@ function readActionV8(
       "Grid action position is inactive.",
     );
   }
+  let marker: string | undefined;
+  if (kind === "collect" && hasMarker) {
+    marker = id(wire.marker);
+    ensure(
+      symbols.includes(marker),
+      "The collect marker must be an enabled symbol.",
+    );
+  }
   let scope: "feature" | undefined;
   if (kind === "hold") {
     const rawScope = hasScope ? choice(wire.scope, holdScopes) : undefined;
@@ -281,6 +292,7 @@ function readActionV8(
         }
       : {}),
     ...(scope !== undefined && { scope }),
+    ...(marker !== undefined && { marker }),
   };
 }
 
@@ -396,6 +408,10 @@ export function readGridEffectsV8(
     new Set(actions.map((action) => action.id)).size === actions.length,
     "Duplicate grid action ID.",
   );
+  ensure(
+    repeat === "none" || !hasMarkerCollect({ actions }),
+    "A collect marker requires Repeat behavior None.",
+  );
   if (untilNoWin) {
     ensure(
       !actions.some((a) => a.kind === "hold" || a.kind === "lock"),
@@ -469,6 +485,13 @@ export function hasLockActions(config: GridEffectsConfigV8): boolean {
   return config.actions.some((action) => action.kind === "lock");
 }
 
+/** Whether any Collect action multiplies by a visible marker count. */
+export function hasMarkerCollect(config: {
+  readonly actions: readonly { readonly marker?: string }[];
+}): boolean {
+  return config.actions.some((action) => action.marker !== undefined);
+}
+
 export function hasFeatureScopedHold(config: GridEffectsConfigV8): boolean {
   return config.actions.some(
     (action) => action.kind === "hold" && action.scope === "feature",
@@ -517,9 +540,14 @@ export function checkGridCoinOverflow(
   const maxU64 = (1n << 64n) - 1n;
   for (const action of config.actions) {
     if (!action.values) continue;
+    // A marker coin also scales by the marker count, at most every active cell.
+    const markers = action.marker === undefined ? 1 : activeCellCount;
     for (const [value] of action.values) {
       const scaled =
-        BigInt(value) * BigInt(activeCellCount) * BigInt(maxCoinMult);
+        BigInt(value) *
+        BigInt(activeCellCount) *
+        BigInt(maxCoinMult) *
+        BigInt(markers);
       ensure(scaled <= maxU64, "Coin award can exceed the exact payout limit");
     }
   }
@@ -542,9 +570,14 @@ export function readGridTransformation(
     input !== null &&
     "lockedValues" in input &&
     input.lockedValues !== undefined;
+  const hasScale =
+    typeof input === "object" &&
+    input !== null &&
+    (("subtotal" in input && input.subtotal !== undefined) ||
+      ("markerCount" in input && input.markerCount !== undefined));
   const wire = object(
     input,
-    `kind action operation before after positions held${hasHeldCells ? " heldCells" : ""}${hasLockedValues ? " lockedValues" : ""} drawSequences collected`,
+    `kind action operation before after positions held${hasHeldCells ? " heldCells" : ""}${hasLockedValues ? " lockedValues" : ""} drawSequences collected${hasScale ? " subtotal markerCount" : ""}`,
   );
   const maxCells = dimensions.reels * dimensions.rows;
   const grid = (value: unknown) =>
@@ -615,6 +648,10 @@ export function readGridTransformation(
     ...(lockedValues !== undefined && { lockedValues }),
     drawSequences: array(wire.drawSequences, index),
     collected: amount(wire.collected),
+    ...(hasScale && {
+      subtotal: amount(wire.subtotal),
+      markerCount: index(wire.markerCount),
+    }),
   };
 }
 
@@ -723,6 +760,10 @@ export function verifyGridEffects(
         payload.operation !== "forced-grid" ||
           (forced && sequence === start + 1),
         "Forced grid found in a seeded round.",
+      );
+      ensure(
+        payload.markerCount === undefined,
+        "Marker collection requires Evaluator 8.",
       );
       ensure(
         payload.collected > 0n === (payload.operation === "collect"),

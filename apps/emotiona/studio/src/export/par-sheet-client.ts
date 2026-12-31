@@ -47,7 +47,8 @@ export type ParSheetEventCapability =
   | "topology-win-rules"
   | "grid-transformations"
   | "locked-coins"
-  | "alternate-wager";
+  | "alternate-wager"
+  | "scaled-collect";
 
 export type ParSheetPolicyKind =
   "capped-continuation" | "natural-limit" | "pool-exclusion";
@@ -229,6 +230,7 @@ export interface ParSheetGridActionSpec {
   readonly select: ParSheetGridSelection;
   readonly scope?: ParSheetHoldScope;
   readonly coinValues?: ParSheetCoinValueTable;
+  readonly marker?: string;
 }
 
 export interface ParSheetRefillWeightEntry {
@@ -599,6 +601,7 @@ const eventCapabilityValues = [
   "grid-transformations",
   "locked-coins",
   "alternate-wager",
+  "scaled-collect",
 ] as const;
 const policyKindValues = [
   "capped-continuation",
@@ -1226,6 +1229,9 @@ function readGridEffects(
         select: readGridSelection(a.select, `${label}.actions[${idx}].select`),
         ...(scope !== undefined ? { scope } : {}),
         ...(coinValues !== undefined ? { coinValues } : {}),
+        ...(a.marker !== undefined
+          ? { marker: asString(a.marker, `${label}.actions[${idx}].marker`) }
+          : {}),
       };
     }),
   };

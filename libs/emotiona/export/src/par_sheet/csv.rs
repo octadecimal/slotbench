@@ -18,7 +18,7 @@ use super::{
         selection_label, stack_label, symbol_role_label, trigger_timing_label,
         wager_mode_kind_label, with_base_unit, within_label,
     },
-    modes::cascade_multiplier_steps,
+    modes::{cascade_multiplier_steps, marker_condition},
 };
 
 use crate::visual_kit::ParSheetVisuals;
@@ -1895,7 +1895,11 @@ fn write_modes_sections(
                                 Cell::Numeric(ge.refill_total_weight.to_string()),
                                 Cell::Text(&action.id),
                                 Cell::Label(action_kind_label(action.kind)),
-                                Cell::OwnedText(selection_label(&action.select)),
+                                Cell::OwnedText(format!(
+                                    "{}{}",
+                                    selection_label(&action.select),
+                                    marker_condition(action.marker.as_deref())
+                                )),
                                 action
                                     .scope
                                     .map(|s| Cell::Label(hold_scope_label(s)))

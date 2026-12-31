@@ -1854,3 +1854,117 @@ fn cascade_multipliers_pin_shared_rust_ts_parity_vectors() {
         "268ca0bd02954efbd33fbe3ea485286244312481d95aa8afa8d6622c40160746"
     );
 }
+
+fn marker_collect_wire_doc() -> Value {
+    json!({
+        "version": 1,
+        "evaluatorVersion": 8,
+        "streamVersion": 1,
+        "id": "marker-wire",
+        "modeId": "base",
+        "dimensions": { "reels": 3, "rows": 1 },
+        "modes": [{
+            "id": "base",
+            "symbols": ["C", "M", "Z"],
+            "strips": [["C"], ["M"], ["Z"]],
+            "lines": [],
+            "awards": [],
+            "winRules": {
+                "between": "sum", "stack": "highest", "wilds": [], "multipliers": [],
+                "rules": [{
+                    "id": "pay-z", "kind": "scatter", "direction": "left-to-right",
+                    "minimum": 3, "priority": 10, "exclusive": false, "overlap": true,
+                    "within": "highest", "symbols": ["Z"],
+                    "awards": [{ "count": 3, "amount": "1000000" }]
+                }]
+            },
+            "gridEffects": {
+                "repeat": "none", "limit": 0,
+                "actions": [{
+                    "id": "coins", "kind": "collect",
+                    "select": { "kind": "symbol", "id": "C" },
+                    "values": [["2000000", 1]],
+                    "marker": "M"
+                }]
+            }
+        }]
+    })
+}
+
+#[test]
+fn marker_collect_is_canonical_and_changes_the_math_identity() {
+    let doc = marker_collect_wire_doc();
+    let guarded = resolve_lines(&doc.to_string()).expect("valid marker draft");
+    let mut plain = doc.clone();
+    plain["modes"][0]["gridEffects"]["actions"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("marker");
+    let plain = resolve_lines(&plain.to_string()).unwrap();
+    assert_ne!(guarded.math_hash(), plain.math_hash());
+    let text = |snapshot: &emotiona_contract::resolution::ResolvedSnapshot| {
+        String::from_utf8(snapshot.canonical_math().to_vec()).unwrap()
+    };
+    assert!(text(&guarded).contains(r#""marker":"M""#));
+    assert!(!text(&plain).contains("marker"));
+    let reopened = read_canonical_lines(guarded.canonical_math()).unwrap();
+    assert_eq!(reopened.math_hash(), guarded.math_hash());
+}
+
+#[test]
+fn marker_collect_rejects_malformed_and_unsupported_use() {
+    type Edit = fn(&mut Value);
+    let edits: [(&str, Edit); 9] = [
+        ("disabled marker", |doc| {
+            doc["modes"][0]["gridEffects"]["actions"][0]["marker"] = json!("Q");
+        }),
+        ("null marker", |doc| {
+            doc["modes"][0]["gridEffects"]["actions"][0]["marker"] = Value::Null;
+        }),
+        ("threshold", |doc| {
+            doc["modes"][0]["gridEffects"]["actions"][0]["threshold"] = json!(2);
+        }),
+        ("marker on remove", |doc| {
+            doc["modes"][0]["gridEffects"]["actions"][0] = json!({
+                "id": "gone", "kind": "remove",
+                "select": { "kind": "all" }, "marker": "M"
+            });
+        }),
+        ("respin", |doc| {
+            doc["modes"][0]["gridEffects"]["repeat"] = json!("respin");
+            doc["modes"][0]["gridEffects"]["limit"] = json!(1);
+            doc["modes"][0]["gridEffects"]["refill"] = json!([["C", 1]]);
+        }),
+        ("cascade", |doc| {
+            doc["modes"][0]["gridEffects"]["repeat"] = json!("cascade");
+            doc["modes"][0]["gridEffects"]["limit"] = json!(1);
+            doc["modes"][0]["gridEffects"]["refill"] = json!([["C", 1]]);
+        }),
+        ("ante bet", |doc| {
+            doc["wagerMode"] = json!({ "kind": "ante-bet", "id": "base", "cost": "1250000" });
+        }),
+        ("features", |doc| {
+            doc["features"] = json!([{
+                "modeId": "bonus",
+                "trigger": { "symbolId": "M", "threshold": 1, "timing": "initial" },
+                "behavior": {
+                    "kind": "additive", "initialSpins": 1,
+                    "retriggerThreshold": 3, "retriggerSpins": 0,
+                    "multiplier": { "initial": 1, "increment": 0, "stepOn": "spin", "resetPerSpin": false, "multiplyCoins": false }
+                }
+            }]);
+            let mut bonus = json!({ "id": "bonus", "parentId": "base", "gridEffects": null });
+            bonus["strips"] = json!([["C"], ["C"], ["C"]]);
+            doc["modes"].as_array_mut().unwrap().push(bonus);
+        }),
+        ("evaluator 7", |doc| {
+            doc["evaluatorVersion"] = json!(7);
+            doc.as_object_mut().unwrap().remove("dimensions");
+        }),
+    ];
+    for (name, edit) in edits {
+        let mut doc = marker_collect_wire_doc();
+        edit(&mut doc);
+        assert!(resolve_lines(&doc.to_string()).is_err(), "{name}");
+    }
+}

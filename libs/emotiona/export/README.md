@@ -82,6 +82,9 @@ seed reaches the cap before entering a feature or applying a grid action.
 | 6 · Win-rule topology | `topology-win-rules` |
 | 7 · Grid effects | `topology-win-rules`, `grid-transformations` |
 
+A v8 game whose Collect actions name a marker also declares `scaled-collect`.
+See [marker collect](../../shared/emotiona-consumer/README.md#marker-collect).
+
 Readers need v7 support and every declared capability before playing the
 rounds. The reader checks the exact list against the frozen evaluator,
 then verifies the complete ledger. It rejects unknown evaluator versions,

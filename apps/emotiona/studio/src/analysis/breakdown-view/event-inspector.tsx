@@ -366,6 +366,15 @@ export function EventInspector({
                     },
                   ]
                 : []),
+              ...(payload.subtotal !== undefined
+                ? [
+                    {
+                      label: "Coins before markers",
+                      value: multiplier(payload.subtotal),
+                    },
+                    { label: "Visible markers", value: payload.markerCount },
+                  ]
+                : []),
               ...(payload.collected > 0n
                 ? [{ label: "Collected", value: multiplier(payload.collected) }]
                 : []),
@@ -383,6 +392,8 @@ export function EventInspector({
               (!payload.lockedValues || payload.lockedValues.length === 0) &&
               payload.heldCells.some((c) => c.scope === "feature") &&
               ` · ${payload.heldCells.filter((c) => c.scope === "feature").length} sticky`}
+            {payload.markerCount !== undefined &&
+              ` · ×${payload.markerCount} markers`}
             {payload.collected > 0n && ` · +${multiplier(payload.collected)}`}
           </p>
         ))}

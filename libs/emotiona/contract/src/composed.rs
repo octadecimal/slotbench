@@ -405,11 +405,44 @@ impl Resolved {
             .map(grid_effects::Config::without_cascade_multipliers)
     }
 
+    /// Whether any base Collect action multiplies by a marker count.
+    pub fn has_marker_collect(&self) -> bool {
+        self.base
+            .grid_effects
+            .as_ref()
+            .is_some_and(grid_effects::Config::has_marker_collect)
+    }
+
     pub fn has_locked_coins(&self) -> bool {
         self.features
             .iter()
             .any(|feature| feature.behavior.is_reset())
     }
+}
+
+/// Marker conditions are limited to one paid grid: no features, no alternate wager.
+pub(crate) fn validate_marker_collect(
+    base: &ComposedModeDefinition,
+    feature_modes: &[ComposedModeDefinition],
+    features: &[FeatureConfig],
+    wager_mode: Option<&WagerMode>,
+) -> Result<(), &'static str> {
+    let guarded = |mode: &ComposedModeDefinition| {
+        mode.grid_effects
+            .as_ref()
+            .is_some_and(grid_effects::Config::has_marker_collect)
+    };
+    if !guarded(base) && !feature_modes.iter().any(guarded) {
+        return Ok(());
+    }
+    require(
+        features.is_empty() && feature_modes.is_empty(),
+        "a marker condition excludes features",
+    )?;
+    require(
+        wager_mode.is_none(),
+        "a marker condition requires ordinary base wager",
+    )
 }
 
 pub(crate) fn validate_round_counter(

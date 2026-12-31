@@ -233,6 +233,8 @@ pub struct GridActionSpec {
     pub scope: Option<HoldScope>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub coin_values: Option<CoinValueTable>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub marker: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -499,6 +501,7 @@ fn extract_grid_effects(config: &grid_effects::Config) -> GridEffectsSpec {
                 select: action.select.clone(),
                 scope: action.scope,
                 coin_values,
+                marker: action.marker.clone(),
             }
         })
         .collect();
@@ -520,6 +523,13 @@ fn extract_grid_effects(config: &grid_effects::Config) -> GridEffectsSpec {
 }
 
 /// The listed steps as the reports print them, such as `×1, ×2, ×5`.
+/// The condition shown after a guarded action's selection.
+pub(crate) fn marker_condition(marker: Option<&str>) -> String {
+    marker.map_or_else(String::new, |marker| {
+        format!(", times visible {marker} on the starting grid")
+    })
+}
+
 pub(crate) fn cascade_multiplier_steps(multipliers: &[u32]) -> String {
     multipliers
         .iter()

@@ -13,7 +13,8 @@ export type EventCapability =
   | "grid-transformations"
   | "locked-coins"
   | "alternate-wager"
-  | "round-counter";
+  | "round-counter"
+  | "scaled-collect";
 
 export interface RoundCounterConfig {
   readonly markerSymbolId: string;
@@ -223,8 +224,20 @@ export interface ParsedMathSummary {
   readonly roundCounter?: RoundCounterConfig | undefined;
   /** Base-spin factor for each winning grid in turn; the last one holds. */
   readonly cascadeMultipliers?: readonly number[] | undefined;
+  readonly markerCollects?: readonly MarkerCollect[] | undefined;
   readonly requiredEventCapabilities: readonly EventCapability[];
   readonly mathHash: string;
+}
+
+/**
+ * A Collect action that runs only with its marker on the starting grid and
+ * multiplies its coin sum by the visible marker count.
+ */
+export interface MarkerCollect {
+  readonly action: string;
+  readonly marker: string;
+  /** Normalized coin values and weights in the definition's order. */
+  readonly values: readonly (readonly [amount: bigint, weight: number])[];
 }
 
 export interface V1Provenance {
