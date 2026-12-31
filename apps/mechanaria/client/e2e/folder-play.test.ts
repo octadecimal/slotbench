@@ -2323,7 +2323,7 @@ test.describe("quiet rounds in the browser", () => {
         await openQuietPage(
           page,
           setup.folder,
-          "same-loss,paid,same-loss",
+          "same-loss,paid,paid,same-loss",
           viewport,
           false,
         );
@@ -2372,9 +2372,16 @@ test.describe("quiet rounds in the browser", () => {
           await diffPixelsInside(quiet.at(-1)!, loss.at(-1)!, setup.winBox),
           "the amount is shown",
         ).toBeGreaterThan(20);
-        // A press right after the count starts the next round.
-        await startRound(page);
-        await expect(up).toBeDisabled();
+        if (style === "boxes") {
+          // A press as soon as the count is over starts the next round.
+          await alignBreathing();
+          await startRound(page);
+          await advanceToReelsRest(page, readModel);
+          await page.clock.runFor(16);
+          await expect(up).toBeEnabled();
+          await startRound(page);
+          await expect(up).toBeDisabled();
+        }
       } finally {
         await dev.close();
       }

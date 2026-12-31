@@ -114,6 +114,49 @@ describe("celebration check across all games", async () => {
     }
   });
 
+  it.each(["box", "amount"] as const)(
+    "reports two words on one element by name, and still asks for the boxes where one highlight says box (%s first)",
+    async (first) => {
+      const second = first === "box" ? "amount" : "box";
+      const input = withGame(
+        await readGameFolder(join(gamesRoot, "sample-six")),
+        (game) => {
+          const { children } = game["frontend"] as {
+            children: Record<string, unknown> & {
+              winPresentation: { settings: Record<string, unknown> };
+            };
+          };
+          children.winPresentation.settings["highlight.quiet"] = first;
+          // A second highlight on the same cells, which nothing ever calls.
+          children["other"] = {
+            library: winHighlight.descriptor.name,
+            version: winHighlight.descriptor.version,
+            settings: { quiet: second },
+            references: {
+              cells: { scene: "pocket-table", element: "win-outlines" },
+            },
+          };
+        },
+      );
+      const problems = await checkCelebration(input);
+      const contradiction = problems.filter((problem) =>
+        /pocket-table\.win-outlines.*"box".*"amount"/.test(problem),
+      );
+      expect(contradiction, problems.join("\n")).toHaveLength(1);
+      const others = problems.filter((p) => !contradiction.includes(p));
+      if (first === "box") {
+        // Its boxes are the right ones.
+        expect(others).toEqual([]);
+      } else {
+        // Nobody draws the boxes that the other highlight asks for.
+        expect(
+          others.some((problem) => /No plain win box/.test(problem)),
+          others.join("\n"),
+        ).toBe(true);
+      }
+    },
+  );
+
   it("checks a newly added game folder without naming it anywhere", async () => {
     const temp = await mkdtemp(join(tmpdir(), "celebration-extra-"));
     try {

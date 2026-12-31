@@ -1022,16 +1022,18 @@ describe("the boxes of a win that may celebrate nothing", () => {
 
   it.each(
     returns.flatMap(([paid, total, text]) =>
-      counts.map((count) => [paid, count, total, text] as const),
+      (["boxes", "symbols"] as const).flatMap((style) =>
+        counts.map((count) => [paid, style, count, total, text] as const),
+      ),
     ),
   )(
-    "with amount mark no cell for %s on %i line(s), and end as soon as a loss does",
-    async (_, count, total, text) => {
-      const loss = open(false, 600, "amount");
+    "with amount mark no cell for %s with %s on %i line(s), and end as soon as a loss does",
+    async (_, style, count, total, text) => {
+      const loss = open(false, 600, "amount", style);
       loss.present(rounds.loss);
       const lossTook = await loss.pass();
 
-      const game = open(false, 600, "amount");
+      const game = open(false, 600, "amount", style);
       game.present(paying(total, count));
       expect(await game.pass()).toBe(lossTook);
       await game.pass(2000);

@@ -214,8 +214,9 @@ function inspectResolved(
   );
   const reelsCellsByScene = new Map<string, string>();
   const highlightElements = new Set<string>();
-  // Those of them where the game asks for the amount alone: no box in any frame.
+  // Those of them where every highlight asks for the amount alone: no box in any frame.
   const amountElements = new Set<string>();
+  const boxElements = new Set<string>();
   const winReadoutElements = new Set<string>();
   const balanceReadoutElements = new Set<string>();
   const buttonElements = new Set<string>();
@@ -241,9 +242,10 @@ function inspectResolved(
         }
       } else if (lib === "mechanaria-win-highlight-frontend") {
         add(highlightElements, ref["cells"] ?? ref["root"]);
-        if (child.settings["quiet"] === "amount") {
-          add(amountElements, ref["cells"] ?? ref["root"]);
-        }
+        add(
+          child.settings["quiet"] === "amount" ? amountElements : boxElements,
+          ref["cells"] ?? ref["root"],
+        );
       } else if (lib === "mechanaria-counter-frontend") {
         add(winReadoutElements, ref["value"] ?? ref["root"]);
       } else if (
@@ -283,11 +285,16 @@ function inspectResolved(
       }
     }
   }
+  const contradictions = [...amountElements].filter((key) =>
+    boxElements.has(key),
+  );
+  for (const key of contradictions) amountElements.delete(key);
   const firstScene = game.stage[0] ?? Object.keys(scenes)[0] ?? "";
   return {
     reelsCellsByScene,
     highlightElements,
     amountElements,
+    contradictions,
     winReadoutElements,
     balanceReadoutElements,
     buttonElements,
@@ -1596,6 +1603,11 @@ export async function checkCelebration({
   const scenes = scenesOf({ scene });
   const libraries = [...registry, ...extraLibraries];
   const parts = inspectResolved(game, scenes, libraries);
+  for (const key of parts.contradictions) {
+    problems.push(
+      `${key} has a highlight with wins.quiet "box" and one with "amount". Give them the same word.`,
+    );
+  }
   const reps = selectRepresentativeRounds(
     [...rounds.values(), ...(math?.rounds ?? [])],
     parts.extraRules,
