@@ -1338,6 +1338,7 @@ void test('portrait dependencies, lock changes, API companion variants, restore 
 
 void test('generated undo and redo sequences preserve unrelated edits and refuse changes to parts or locks', () => {
   const base = wholeGameFixture();
+  base.layouts.portrait!.rowScale = 1.25;
   const overlay = snapshotOverlay(base)!;
   const sym = base.symbols![0]!;
   const look = base.looks![0]!;
@@ -1367,9 +1368,13 @@ void test('generated undo and redo sequences preserve unrelated edits and refuse
       ['overlay', 'reels-group']],
   ];
   let seq = 0;
-  const run = (scene: BuiltScene, change: Action) => applyEdit(scene, {
-    ...change, commandId: 'c' + ++seq, expectedRevision: scene.revisionId,
-  }, { actor: 'artist', revisionId: 'r' + seq });
+  const run = (scene: BuiltScene, change: Action) => {
+    const result = applyEdit(scene, {
+      ...change, commandId: 'c' + ++seq, expectedRevision: scene.revisionId,
+    }, { actor: 'artist', revisionId: 'r' + seq });
+    assert.equal(result.scene.layouts.portrait?.rowScale, 1.25, change.edit.type);
+    return result;
+  };
   const comparable = (scene: BuiltScene) => ({ ...scene, revisionId: '',
     variants: scene.variants.toSorted((a, b) => a.id.localeCompare(b.id)),
     hierarchy: { ...scene.hierarchy, elements: scene.hierarchy.elements.toSorted((a, b) => a.id.localeCompare(b.id)) },
