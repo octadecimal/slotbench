@@ -113,9 +113,9 @@ function hasQuietBeginning(round: RecordedRound): boolean {
 }
 
 /**
- * Where an open reel is in the loop of its clip depends on how long ago it opened, not
- * on what the round pays. So a time in the loop, or after a clip that ends, does not
- * count. The time of the opening counts like everything else.
+ * Takes the time in the loop of a clip, or after a clip that ends, out of an open reel.
+ * A reel that still opens keeps its time. This is for two runs that are no longer at
+ * the same moment: at the same moment the times must be the same.
  */
 function withoutLoopTime(
   one: ElementSnapshot["reels"][number]["attached"][number],
@@ -123,11 +123,15 @@ function withoutLoopTime(
 ) {
   if (!("state" in one) || !one.state?.clip) return one;
   const { row, time } = one.state.clip;
-  const opensAt = [one.tall, one.beneath].map((element) =>
-    element === undefined ? 0 : (tallClip(clips, element, row)?.opensAt ?? 0),
-  );
-  if (time === undefined || time < Math.max(...opensAt)) return one;
-  return { ...one, state: { ...one.state, clip: { row } } };
+  if (time === undefined) return one;
+  const opensAt = [one.tall, one.beneath]
+    .filter((element) => element !== undefined)
+    .map((element) => tallClip(clips, element, row)?.opensAt);
+  // What has no clip takes the time of the opening, which the picture has risen by.
+  const opens =
+    opensAt.some((at) => at !== undefined && time < at) ||
+    (opensAt.includes(undefined) && one.state.rise < 1);
+  return opens ? one : { ...one, state: { ...one.state, clip: { row } } };
 }
 
 function sameValue(a: unknown, b: unknown): boolean {
@@ -1165,6 +1169,7 @@ function compareCase(
   const checkReels = (
     key: string,
     q: RecordedStep,
+    l: RecordedStep,
     qRest: Omit<ElementSnapshot, "pose" | "attached">,
     lRest: Omit<ElementSnapshot, "pose" | "attached">,
     clips: Scene["clips"],
@@ -1188,9 +1193,10 @@ function compareCase(
       const lReel = lReels[col]!;
       const { attached: qAll, ...qReelRest } = qReel;
       const { attached: lAll, ...lReelRest } = lReel;
-      // Until the lines are counted, the time counts too.
+      // The shorter run has ended and its last step stands in, so the loops of the
+      // other have gone on.
       const compared = (all: typeof qAll) =>
-        q.phase === "win" ? all.map((one) => withoutLoopTime(one, clips)) : all;
+        q.atMs === l.atMs ? all : all.map((one) => withoutLoopTime(one, clips));
       const qReelAtt = compared(qAll);
       const lReelAtt = compared(lAll);
       if (!sameValue(qReelRest, lReelRest)) {
@@ -1326,7 +1332,7 @@ function compareCase(
     const { pose: qPose, attached: qAtt, ...qRest } = qEl;
     const { pose: lPose, attached: lAtt, ...lRest } = lEl;
     if (parts.reelsCellsByScene.get(sceneId) === elId) {
-      checkReels(key, q, qRest, lRest, scenes[sceneId]?.clips);
+      checkReels(key, q, l, qRest, lRest, scenes[sceneId]?.clips);
     } else if (!sameValue(qRest, lRest)) {
       fail(`Element or reel state changed: ${key}`);
     }

@@ -2345,12 +2345,12 @@ describe("celebration check across all games", async () => {
   });
 
   /**
-   * The check of `folder`, in which the made movement of a round that pays is `by` ms
-   * further on while the reels open than that of the losing round.
+   * The check of `folder`, in which `paying` says where the made movement of a round
+   * that pays is, from the time of the losing round and whether the reel still opens.
    */
-  const withLateOpening = async (
+  const withPayingTime = async (
     folder: Awaited<ReturnType<typeof readGameFolder>>,
-    by: number,
+    paying: (time: number, opens: boolean) => number,
   ) => {
     const create = symbols.create.bind(symbols);
     let changed = 0;
@@ -2365,17 +2365,19 @@ describe("celebration check across all games", async () => {
             ...node,
             show: (state) => {
               const time = state?.clip?.time;
-              // The clip of the game goes round from 1,000 ms on.
-              const opening =
-                state?.rise === 1 && time !== undefined && time < 1000;
-              if (!opening || context.model.read("settled.win") === "0") {
+              if (
+                time === undefined ||
+                context.model.read("settled.win") === "0"
+              ) {
                 node.show(state);
                 return;
               }
-              changed += 1;
+              // The clip of the game goes round from 1,000 ms on.
+              const shown = paying(time, state!.rise < 1 || time < 1000);
+              if (shown !== time) changed += 1;
               node.show({
-                ...state,
-                clip: { ...state.clip!, time: time + by },
+                ...state!,
+                clip: { ...state!.clip!, time: shown },
               });
             },
           };
@@ -2392,19 +2394,37 @@ describe("celebration check across all games", async () => {
     }
   };
 
-  it("reports an opening that runs differently in a paying round, though only by its time", async () => {
+  /** The check of Opening Six, which must report the reels of `paying`. */
+  const reportsPayingTime = async (
+    paying: (time: number, opens: boolean) => number,
+  ) => {
     const folder = await readGameFolder(join(gamesRoot, "opening-six"));
-    const problems = await withLateOpening(folder, 7);
+    const problems = await withPayingTime(folder, paying);
     expect(
-      problems.some((problem) => /reel state changed/.test(problem)),
+      // A round that nothing skips, where both runs are at the same moment.
+      problems.some((problem) =>
+        /exact-bet\] .*reel state changed/.test(problem),
+      ),
       problems.join("\n"),
     ).toBe(true);
+  };
+
+  it("reports an opening that runs differently in a paying round, though only by its time", async () => {
+    await reportsPayingTime((time, opens) => (opens ? time + 7 : time));
+  });
+
+  it("reports a loop that stops in a paying round", async () => {
+    await reportsPayingTime((time, opens) => (opens ? time : 1000));
+  });
+
+  it("reports a loop that jumps in a paying round", async () => {
+    await reportsPayingTime((time, opens) => (opens ? time : time + 400));
   });
 
   it("raises no alarm for a difference that only rounding numbers makes", async () => {
     // A wave starts reels at times that are no whole numbers.
     const folder = await readGameFolder(join(gamesRoot, "opening-six"));
-    expect(await withLateOpening(folder, 1e-10)).toEqual([]);
+    expect(await withPayingTime(folder, (time) => time + 1e-10)).toEqual([]);
   });
 
   it("falling-six big-win celebrates once at the end after quiet steps, and a round ending on a win at cap does the same", async () => {
