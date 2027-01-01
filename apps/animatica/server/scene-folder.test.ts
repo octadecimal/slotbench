@@ -14,6 +14,7 @@ import {
   openDocument,
 } from "@slotbench/animatica-document";
 import type { Clip, MotionDocument } from "@slotbench/motion";
+import { BuiltScene } from "@slotbench/scene";
 import sharp from "sharp";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -102,6 +103,36 @@ describe("scene-folder store", () => {
       }
     },
   );
+
+  it("keeps portrait rowScale when saved animations rewrite the scene", async () => {
+    const { repository, gameFolder } = await makePocketLinesRepo();
+    const scenePath = join(gameFolder, "scene", "scene.json");
+    const scene = BuiltScene.parse(
+      JSON.parse(await readFile(scenePath, "utf8")),
+    );
+    scene.layouts.portrait!.rowScale = 1.25;
+    await writeFile(scenePath, JSON.stringify(scene));
+
+    const store = await openSceneFolder(repository, gameFolder);
+    const opened = await store.open();
+    expect(opened.scene.layouts.portrait?.rowScale).toBe(1.25);
+    const saved = await store.saveAnimations({
+      revision: opened.revision,
+      motion: {
+        schemaVersion: 1,
+        rigs: [],
+        clips: [effectClip("star", "Star")],
+      },
+      pictures: [],
+      fitted: [],
+    });
+    expect(saved.ok).toBe(true);
+    const persisted = BuiltScene.parse(
+      JSON.parse(await readFile(scenePath, "utf8")),
+    );
+    expect(persisted.layouts.portrait).toEqual(scene.layouts.portrait);
+    expect(persisted.animation?.motion).not.toBe(scene.animation?.motion);
+  });
 
   it("saves motion documents under content-addressed names, cleans up old ones, and preserves revisionId and game.json", async () => {
     const { repository, gameFolder } = await makePocketLinesRepo();
