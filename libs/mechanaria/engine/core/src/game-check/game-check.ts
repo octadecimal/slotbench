@@ -29,6 +29,8 @@ import { symbolProblems } from "./symbol-problems.ts";
 interface CheckedGrid {
   readonly columns: number;
   readonly rows: number;
+  /** What rests on the reels. Empty when the scene lists no symbols. */
+  readonly symbols?: readonly unknown[];
 }
 
 interface CheckedLook {
@@ -43,6 +45,8 @@ export interface CheckedScene extends SceneTree {
   /** Whether the portrait opening uses a different row height. */
   readonly portraitRowsScaled?: boolean;
   readonly symbols: { has(id: string): boolean } | readonly string[];
+  /** Set when the reels are cut by a mask picture. */
+  readonly reelClip?: object;
   readonly looks?:
     | ReadonlyMap<string, CheckedLook>
     | { has(id: string): boolean }
@@ -121,6 +125,7 @@ function collectErrors(
       ...errors,
       ...unanswered,
       ...gridProblems(game, math, scenes),
+      ...softEdgeProblems(top, math.symbols, scenes),
       ...once([
         ...symbolProblems(blocks, math.symbols),
         ...lookProblems(blocks, scenes),
@@ -448,6 +453,41 @@ function gridProblems(
     }
     return found;
   });
+}
+
+/** What the soft edge of reels that ask for one cannot be drawn with. */
+function softEdgeProblems(
+  top: ResolvedGroup,
+  mathSymbols: readonly string[],
+  scenes: Readonly<Record<string, CheckedScene>>,
+): Problem[] {
+  return modulesIn(top).flatMap(
+    ({ place, settings, references }): Problem[] => {
+      const depth = own(settings, "edgeFade");
+      const area = own(references, "root");
+      if (typeof depth !== "number" || depth <= 0) return [];
+      if (!area || !("scene" in area)) return [];
+      const scene = own(scenes, area.scene);
+      if (!scene) return [];
+      const pictured = scene.symbols;
+      const why = [
+        ...(scene.reelClip ? ["with a mask picture at the reels"] : []),
+        ...(scene.grid.symbols?.length === 0
+          ? ["on reels that repeat their grid, as the scene lists no symbols"]
+          : []),
+        ...mathSymbols
+          .filter((id) =>
+            "has" in pictured ? !pictured.has(id) : !pictured.includes(id),
+          )
+          .map((id) => `because symbol "${id}" has no picture`),
+      ];
+      return why.map((reason) => ({
+        rule: "schema",
+        at: place.at,
+        message: `Mechanaria cannot draw the soft edge (edgeFade) ${reason}, in scene "${area.scene}".`,
+      }));
+    },
+  );
 }
 
 /** Every math symbol needs a picture when the portrait rows change height. */

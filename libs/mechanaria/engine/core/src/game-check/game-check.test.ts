@@ -37,6 +37,43 @@ it("requires pictures for the math's symbols when portrait rows change height", 
   ).toEqual([]);
 });
 
+it("refuses a soft edge at reels it cannot be drawn with, by name", () => {
+  const reelSet = demo.frontend.children["reelSet"]!;
+  if (!("settings" in reelSet)) throw new Error("The reel set has settings.");
+  const soft = (edgeFade: number): Game => ({
+    ...demo,
+    frontend: {
+      ...demo.frontend,
+      children: {
+        ...demo.frontend.children,
+        reelSet: { ...reelSet, settings: { ...reelSet.settings, edgeFade } },
+      },
+    },
+  });
+  const table = { ...scenes["pocket-table"]!, symbols: ["cherry", "lemon"] };
+  const errorsFor = (edgeFade: number, scene: typeof table) =>
+    check({
+      game: soft(edgeFade),
+      scenes: { "pocket-table": scene },
+    }).errors.map(({ message }) => message);
+  const refused = (reason: string) =>
+    `Mechanaria cannot draw the soft edge (edgeFade) ${reason}, in scene "pocket-table".`;
+
+  expect(errorsFor(0.3, table)).toEqual([]);
+  expect(errorsFor(0.3, { ...table, reelClip: {} })).toEqual([
+    refused("with a mask picture at the reels"),
+  ]);
+  expect(
+    errorsFor(0.3, { ...table, grid: { ...table.grid, symbols: [] } }),
+  ).toEqual([
+    refused("on reels that repeat their grid, as the scene lists no symbols"),
+  ]);
+  expect(errorsFor(0.3, { ...table, symbols: ["cherry"] })).toEqual([
+    refused('because symbol "lemon" has no picture'),
+  ]);
+  expect(errorsFor(0, { ...table, reelClip: {} })).toEqual([]);
+});
+
 /** The demo with other orchestrations in its top group. */
 const answering = (
   orchestrations: Game["frontend"]["orchestrations"],
