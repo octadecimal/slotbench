@@ -38,6 +38,7 @@ import { input } from "mechanaria-engine-core/systems/frontend/input";
 import { network } from "mechanaria-engine-core/systems/frontend/network";
 import {
   stage,
+  tallClip,
   type Attached,
   type Box,
   type ElementSnapshot,
@@ -113,18 +114,28 @@ function hasQuietBeginning(round: RecordedRound): boolean {
 
 /**
  * Where an open reel is in the loop of its clip depends on how long ago it opened, not
- * on what the round pays. The time counts until the picture stands.
+ * on what the round pays. So a time in the loop, or after a clip that ends, does not
+ * count. The time of the opening counts like everything else.
  */
 function withoutLoopTime(
   one: ElementSnapshot["reels"][number]["attached"][number],
+  clips: Scene["clips"],
 ) {
-  if (!("state" in one) || one.state?.rise !== 1 || !one.state.clip) return one;
-  const { row } = one.state.clip;
+  if (!("state" in one) || !one.state?.clip) return one;
+  const { row, time } = one.state.clip;
+  const opensAt = [one.tall, one.beneath].map((element) =>
+    element === undefined ? 0 : (tallClip(clips, element, row)?.opensAt ?? 0),
+  );
+  if (time === undefined || time < Math.max(...opensAt)) return one;
   return { ...one, state: { ...one.state, clip: { row } } };
 }
 
 function sameValue(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;
+  // Two runs that do the same at different times round their numbers differently.
+  if (typeof a === "number" && typeof b === "number") {
+    return Math.abs(a - b) < 1e-9;
+  }
   if (typeof a !== "object" || typeof b !== "object" || !a || !b) return false;
   if (Array.isArray(a) || Array.isArray(b)) {
     return (
@@ -731,6 +742,7 @@ function compareCase(
   quiet: RunResult,
   loss: RunResult,
   parts: ResolvedParts,
+  scenes: Readonly<Record<string, Scene>>,
 ): string[] {
   const issues = new Set<string>();
   const fail = (msg: string) => issues.add(`[${label}] ${msg}`);
@@ -1155,6 +1167,7 @@ function compareCase(
     q: RecordedStep,
     qRest: Omit<ElementSnapshot, "pose" | "attached">,
     lRest: Omit<ElementSnapshot, "pose" | "attached">,
+    clips: Scene["clips"],
   ) => {
     const { reels: qReels, ...qElRest } = qRest;
     const { reels: lReels, ...lElRest } = lRest;
@@ -1175,8 +1188,11 @@ function compareCase(
       const lReel = lReels[col]!;
       const { attached: qAll, ...qReelRest } = qReel;
       const { attached: lAll, ...lReelRest } = lReel;
-      const qReelAtt = qAll.map(withoutLoopTime);
-      const lReelAtt = lAll.map(withoutLoopTime);
+      // Until the lines are counted, the time counts too.
+      const compared = (all: typeof qAll) =>
+        q.phase === "win" ? all.map((one) => withoutLoopTime(one, clips)) : all;
+      const qReelAtt = compared(qAll);
+      const lReelAtt = compared(lAll);
       if (!sameValue(qReelRest, lReelRest)) {
         fail(`Reel ${col} state changed: ${key}`);
       }
@@ -1310,7 +1326,7 @@ function compareCase(
     const { pose: qPose, attached: qAtt, ...qRest } = qEl;
     const { pose: lPose, attached: lAtt, ...lRest } = lEl;
     if (parts.reelsCellsByScene.get(sceneId) === elId) {
-      checkReels(key, q, qRest, lRest);
+      checkReels(key, q, qRest, lRest, scenes[sceneId]?.clips);
     } else if (!sameValue(qRest, lRest)) {
       fail(`Element or reel state changed: ${key}`);
     }
@@ -1699,7 +1715,7 @@ export async function checkCelebration({
       maxPre > 0 ? await run(lossRound, maxPre, earlyLossPrelude) : undefined;
     for (const { entry, result } of runs) {
       const refLoss = entry.prelude && preLoss ? preLoss : lossRun;
-      problems.push(...compareCase(entry, result, refLoss, parts));
+      problems.push(...compareCase(entry, result, refLoss, parts, scenes));
     }
   }
 
@@ -1735,6 +1751,7 @@ export async function checkCelebration({
         quietRun,
         lossRun,
         parts,
+        scenes,
       ),
     );
   }

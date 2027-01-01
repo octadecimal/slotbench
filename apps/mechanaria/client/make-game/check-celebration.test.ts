@@ -22,6 +22,7 @@ import { openHeadlessGame, settleMicrotasks } from "../src/headless-game.ts";
 import { registry } from "../src/registry.ts";
 import { checkRecordedRound } from "mechanaria-engine-core/wire";
 import { winHighlight } from "mechanaria-win-highlight-frontend";
+import { symbols } from "mechanaria-symbols-frontend";
 
 // The check plays many rounds, which takes a slow machine a while.
 vi.setConfig({ testTimeout: 90_000 });
@@ -2341,6 +2342,69 @@ describe("celebration check across all games", async () => {
     // With a warning, the scene would be drawn without its movements.
     expect(folder.warnings).toEqual([]);
     expect(await checkCelebration(folder)).toEqual([]);
+  });
+
+  /**
+   * The check of `folder`, in which the made movement of a round that pays is `by` ms
+   * further on while the reels open than that of the losing round.
+   */
+  const withLateOpening = async (
+    folder: Awaited<ReturnType<typeof readGameFolder>>,
+    by: number,
+  ) => {
+    const create = symbols.create.bind(symbols);
+    let changed = 0;
+    const spy = vi.spyOn(symbols, "create").mockImplementation((context) => {
+      const cells = context.system(stage).element(context.references["cells"]);
+      for (let column = 0; column < (cells?.grid.columns ?? 0); column += 1) {
+        const reel = cells!.reel(column);
+        const attach = reel.attachTall.bind(reel);
+        reel.attachTall = (picture, beneath) => {
+          const node = attach(picture, beneath);
+          return {
+            ...node,
+            show: (state) => {
+              const time = state?.clip?.time;
+              // The clip of the game goes round from 1,000 ms on.
+              const opening =
+                state?.rise === 1 && time !== undefined && time < 1000;
+              if (!opening || context.model.read("settled.win") === "0") {
+                node.show(state);
+                return;
+              }
+              changed += 1;
+              node.show({
+                ...state,
+                clip: { ...state.clip!, time: time + by },
+              });
+            },
+          };
+        };
+      }
+      return create(context);
+    });
+    try {
+      const problems = await checkCelebration(folder);
+      expect(changed).toBeGreaterThan(0);
+      return problems;
+    } finally {
+      spy.mockRestore();
+    }
+  };
+
+  it("reports an opening that runs differently in a paying round, though only by its time", async () => {
+    const folder = await readGameFolder(join(gamesRoot, "opening-six"));
+    const problems = await withLateOpening(folder, 7);
+    expect(
+      problems.some((problem) => /reel state changed/.test(problem)),
+      problems.join("\n"),
+    ).toBe(true);
+  });
+
+  it("raises no alarm for a difference that only rounding numbers makes", async () => {
+    // A wave starts reels at times that are no whole numbers.
+    const folder = await readGameFolder(join(gamesRoot, "opening-six"));
+    expect(await withLateOpening(folder, 1e-10)).toEqual([]);
   });
 
   it("falling-six big-win celebrates once at the end after quiet steps, and a round ending on a win at cap does the same", async () => {
