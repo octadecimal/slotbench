@@ -1250,6 +1250,79 @@ describe("buildScene", () => {
     expect(copies()[0]!.scale.x / resting).toBeCloseTo(expected, 5);
   });
 
+  it("draws a winner past the opening only where nothing frames it, and only while its reel stands", () => {
+    const scene = readScene(wholeGame);
+    const pixels = {
+      data: new Uint8ClampedArray(400).fill(255),
+      width: 10,
+      height: 10,
+    };
+    const table = buildScene(
+      scene,
+      sceneTextures(scene),
+      () => {},
+      undefined,
+      false,
+      scene.id,
+      () => undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      () => pixels,
+    );
+    const reelsEl = table.elements.get("reels")!;
+    const box = reelsEl.grid.cells[0]![0]!;
+    reelsEl
+      .reel(0)
+      .attachSymbol({ x: box.x + box.width / 2, y: box.y + box.height / 2 }, 0)
+      .show([...scene.symbols.keys()][0]!);
+    reelsEl.prepareSymbolSolids();
+    const strips = reelsEl.container.children.find(
+      (child): child is Container =>
+        child instanceof Container && child.mask != null,
+    )!;
+    /** How many winners are drawn inside the cut of the reels, and outside it. */
+    const drawn = () => {
+      const shown = (group: unknown) =>
+        group instanceof Container
+          ? group.children.filter((child) => child.visible).length
+          : 0;
+      const layers = reelsEl.container.children.filter(
+        (child) => child instanceof Container && child.visible,
+      );
+      const inside = strips.children.at(-1) as Container;
+      const outside = layers[layers.indexOf(strips) + 1] as
+        Container | undefined;
+      return {
+        inside: inside.visible ? shown(inside.children[1]) : 0,
+        outside: shown(outside?.children[1]),
+      };
+    };
+    const show = (trackRoll: boolean) =>
+      reelsEl.setSymbolWin({
+        sheetOpacity: 0,
+        nonWinnerScale: 1,
+        othersBrightness: 0.5,
+        fullScale: 1.1,
+        winners: [
+          { reel: 0, row: 0, brightness: 1, glowOpacity: 0, scale: 1.1 },
+        ],
+        trackRoll,
+      });
+
+    show(false);
+    expect(drawn()).toEqual({ inside: 1, outside: 0 });
+
+    for (const id of ["frame", "overlay"]) table.elements.get(id)?.show(false);
+    show(false);
+    expect(drawn()).toEqual({ inside: 0, outside: 1 });
+
+    show(true);
+    reelsEl.reel(0).roll(5, { distance: 0.1 });
+    expect(drawn()).toEqual({ inside: 1, outside: 0 });
+  });
+
   it("hides the moving strip slot carrying each promoted winner across whole-cell steps, early stops, skips, jumps, turns, and look changes", () => {
     const scene = readScene(wholeGame);
     const textures = sceneTextures(scene);

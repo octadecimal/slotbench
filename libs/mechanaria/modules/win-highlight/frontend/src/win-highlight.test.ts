@@ -2687,6 +2687,60 @@ describe("symbols win style with dim", () => {
     }
   });
 
+  it("brings a later line back to full brightness together and softly, then grows it one after the other", async () => {
+    const { clock, winner, mark } = dimmed();
+    const first = mark(...lines[0]!);
+    clock.advance(700);
+    await first;
+    const waiting = 1 - 0.5 * 0.45;
+    const second = mark(...lines[1]!);
+    clock.advance(48);
+    const [one, other] = lines[1]!.map(([reel, row]) => winner(reel, row));
+    expect(one!.brightness).toBeGreaterThan(waiting);
+    expect(one!.brightness).toBeLessThan(1);
+    expect(other!.brightness).toBe(one!.brightness);
+    // The second cell waits for its own growth, and is not darkened for that.
+    expect(one!.scale).toBeGreaterThan(1);
+    expect(other!.scale).toBeUndefined();
+    clock.advance(200);
+    for (const [reel, row] of lines[1]!) {
+      expect(winner(reel, row).brightness).toBe(1);
+      expect(winner(reel, row).scale).toBeGreaterThan(1);
+    }
+    clock.advance(500);
+    await second;
+  });
+
+  it.each([100, 350])(
+    "fades within 300 ms, by small steps, when the next spin starts %i ms after the win",
+    async (after) => {
+      const { clock, state, mark, running } = dimmed();
+      const done = mark(...lines[0]!);
+      clock.advance(700);
+      await done;
+      await running.call("clear", { soft: true });
+      clock.advance(after);
+      await running.call("clear", { soft: true, maxMs: 300 });
+      const read = () => ({
+        dimmed: 1 - (state()?.othersBrightness ?? 1),
+        grown: (state()?.winners[0]?.scale ?? 1) - 1,
+      });
+      const from = read();
+      let before = from;
+      for (let t = 0; t < 320; t += 16) {
+        clock.advance(16);
+        const now = read();
+        for (const name of ["dimmed", "grown"] as const) {
+          expect(Math.abs(before[name] - now[name])).toBeLessThanOrEqual(
+            from[name] / 5 + 1e-9,
+          );
+        }
+        before = now;
+      }
+      expect(state()).toBeUndefined();
+    },
+  );
+
   it("only dims, without growth or a step back, at a strength of 0", async () => {
     const { clock, state, winner, mark } = dimmed({ strength: 0 });
     const done = mark(...lines[0]!);
