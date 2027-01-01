@@ -52,6 +52,9 @@ describe("what is made for the graphics card", () => {
     createEdgeShade().apply(new Container({ children: [part] }));
     for (const { geometry } of [mesh, part]) {
       expect(geometry.autoGarbageCollect).toBe(false);
+      for (const buffer of [...geometry.buffers, geometry.indexBuffer]) {
+        expect(buffer.autoGarbageCollect).toBe(false);
+      }
     }
   });
 
