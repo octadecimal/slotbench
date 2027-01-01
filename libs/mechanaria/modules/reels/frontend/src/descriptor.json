@@ -103,7 +103,8 @@
       "default": 0,
       "unit": "cells/s",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "about": "The speed at which the blur is full, 0 for no blur. A reel only comes close to its speed, so the blur is full only if this is clearly below the speed. Near the speed, both pictures are drawn all through the spin."
     },
     "tensionSymbol": {
       "type": "text",
