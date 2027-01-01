@@ -2,7 +2,7 @@
   "name": "mechanaria-symbols-frontend",
   "version": "0.1.0",
   "title": "Symbols",
-  "about": "Shows which symbol is in each cell.",
+  "about": "Shows which symbol is in each cell. Reads lifecycle, round.events, and round.cursor.",
   "settings": {
     "grid": {
       "type": "field",

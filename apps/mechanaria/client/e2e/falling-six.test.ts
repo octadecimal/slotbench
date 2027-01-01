@@ -850,6 +850,86 @@ for (const { made, played } of openingSix)
       });
     }
 
+    /** The rounds that follow "3 open", each of which opens only one reel. */
+    const after = made
+      ? [
+          { next: "1 open", file: "one-open", pays: true },
+          { next: "No win", file: "loss-open", pays: false },
+        ]
+      : [];
+    for (const { next, file, pays } of after) {
+      test(`closes the open reels of the round before on an early press in "${next}", as a reload does`, async ({
+        browser,
+      }) => {
+        const round = await readRoundFile(openingSixDir, file);
+        expect(BigInt(round.total) > 0n).toBe(pays);
+        const open = lastGridOf(round).map((reel) =>
+          reel.every((id) => id === "top"),
+        );
+        expect(open.filter(Boolean)).toHaveLength(1);
+        const scene = readScene(
+          JSON.parse(
+            await readFile(join(openingSixDir, "scene/scene.json"), "utf8"),
+          ) as unknown,
+        );
+        const clip = clipForElement(
+          scene,
+          landscape.width,
+          landscape.height,
+          "reel-cells",
+        );
+        const staticServer = await serveStatic(standaloneOut);
+        const context = await browser.newContext({ viewport: landscape });
+        const page = await context.newPage();
+        try {
+          const errors: string[] = [];
+          page.on("pageerror", (e) => errors.push(String(e)));
+          const ready = async () => {
+            await expect(page.getByRole("progressbar")).toHaveCount(0);
+            await expect(
+              page.getByRole("button", { name: next }),
+            ).toBeEnabled();
+            // The loading screen comes late, so this counts only after the button.
+            await expect(page.locator(".sl")).toHaveCount(0);
+          };
+          // The time is held, so that each press comes while the reels still spin.
+          await page.clock.install();
+          await page.goto(staticServer.url);
+          await ready();
+          await holdTime(page);
+          for (const name of ["3 open", next]) {
+            const button = page.getByRole("button", { name });
+            await button.click();
+            await page.clock.runFor(320);
+            await expect(button).toBeDisabled();
+            await page.keyboard.press("Space");
+            await expect
+              .poll(async () => {
+                await page.clock.runFor(100);
+                return button.isEnabled();
+              })
+              .toBe(true);
+          }
+          const skipped = await reelsUnderTallPicture(
+            await page.screenshot({ clip }),
+          );
+          await page.clock.resume();
+          await page.reload();
+          await ready();
+          await expect
+            .poll(async () =>
+              reelsUnderTallPicture(await page.screenshot({ clip })),
+            )
+            .toEqual(open);
+          expect(skipped).toEqual(open);
+          expect(errors).toEqual([]);
+        } finally {
+          await context.close();
+          await staticServer.stop();
+        }
+      });
+    }
+
     if (!made) return;
     for (const size of [landscape, portrait]) {
       const where = size === portrait ? "in portrait" : "in landscape";

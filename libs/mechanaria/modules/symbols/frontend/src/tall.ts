@@ -81,7 +81,10 @@ export interface TallReels {
   shown(grid: readonly Reel[], moving: readonly boolean[]): void;
   /** What a jump replays: kept until `snap`. */
   remember(): () => void;
-  replay(reels: readonly TallReel[]): void;
+  /** These reels open, after `at` events of the round. */
+  replay(reels: readonly TallReel[], at: number): void;
+  /** The replay passed a new grid, the event at `at`, which closes what was open. */
+  spun(at: number): void;
   snap(): void;
 }
 
@@ -183,7 +186,8 @@ export function createTallReels({
   const open = new Map<number, Opening>();
   let waiting: (() => void)[] = [];
   let frames: { atRest: boolean; stop: () => void } | undefined;
-  let replayed: Map<number, TallReel> | undefined;
+  /** The reels that stay open, and after how many events each opened. */
+  let replayed: Map<number, TallReel & { readonly at: number }> | undefined;
 
   const opened = (
     { column, before, after, row }: TallReel,
@@ -392,14 +396,21 @@ export function createTallReels({
         before,
         after,
         ...(row !== undefined && { row }),
+        // Before every event of the round that is replayed.
+        at: -1,
       }));
       return () => {
         replayed = new Map(before.map((reel) => [reel.column, reel]));
       };
     },
-    replay(opening) {
+    replay(opening, at) {
       replayed ??= new Map();
-      for (const one of opening) replayed.set(one.column, one);
+      for (const one of opening) replayed.set(one.column, { ...one, at });
+    },
+    spun(at) {
+      for (const [column, reel] of replayed ?? []) {
+        if (reel.at < at) replayed?.delete(column);
+      }
     },
     snap() {
       still();

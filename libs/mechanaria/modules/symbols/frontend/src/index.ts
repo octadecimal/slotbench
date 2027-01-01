@@ -78,6 +78,21 @@ export const symbols = defineModule(descriptor, (context, descriptor) => {
     };
     return { reels: waveDelays(wave, cells, tallSymbol, found), ms };
   };
+  /** How many events of the round have been passed. */
+  const passed = () => Number(context.model.read("round.cursor"));
+  // A new grid comes with a spin. A jump replays no spin, so it is told by the round.
+  if (tall) {
+    // A model without this field fails here, and not in the middle of a round.
+    context.model.read("round.events");
+    context.model.subscribe(["round.cursor"], () => {
+      const events = context.model.read("round.events");
+      if (!Array.isArray(events)) return;
+      const at = (events as readonly Json[])
+        .slice(0, passed())
+        .findLastIndex(isNewGrid);
+      if (at >= 0) tall.spun(at);
+    });
+  }
   const moving = Array.from({ length: cells?.grid.columns ?? 0 }, () => false);
   let snapEpoch = 0;
 
@@ -266,7 +281,7 @@ export const symbols = defineModule(descriptor, (context, descriptor) => {
     replay: {
       remember: () => tall?.remember() ?? (() => {}),
       apply(trigger: string, data: Data) {
-        if (trigger === "open") tall?.replay(opening(data).reels);
+        if (trigger === "open") tall?.replay(opening(data).reels, passed());
       },
     },
   };
@@ -542,6 +557,15 @@ function symbolsOn(area: StageElement, tall: () => TallReels | undefined) {
       return shown;
     },
   };
+}
+
+/** Whether an event of the round puts a new grid on the reels. */
+function isNewGrid(event: Json): boolean {
+  // The engine writes the events, from a round that it has checked.
+  const { payload } = event as {
+    readonly payload?: { readonly kind?: string };
+  };
+  return payload?.kind === "grid-revealed";
 }
 
 interface ReadGrid {
