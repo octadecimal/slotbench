@@ -421,6 +421,39 @@ test("skips a win without paying for a next round", async ({ page }) => {
   expect(asked).toHaveLength(1);
 });
 
+test.describe("a press of Spin while a win counts", () => {
+  test.use({ hasTouch: true });
+
+  for (const by of ["a tap", "a held pointer", "Enter", "Space"] as const) {
+    test(`skips by ${by}, and pays for no next round`, async ({ page }) => {
+      const { asked } = await open(page, { rounds: "big-win" });
+      await spin(page).click();
+      await expect(win(page)).not.toHaveText("0.00", { timeout: 10_000 });
+      if (by === "a tap") await spin(page).tap({ force: true });
+      else if (by === "a held pointer") {
+        await middleOf(page, spin(page));
+        await page.mouse.down();
+      } else {
+        await spin(page).focus();
+        await page.keyboard.down(by);
+      }
+      // Held until the skipped round is over.
+      await expect(said(page)).toContainText("demo credits.", {
+        timeout: 4_000,
+      });
+      if (by === "a held pointer") await page.mouse.up();
+      else if (by !== "a tap") {
+        // A held key repeats, also over the round that is now free.
+        await expect(spin(page)).toHaveAttribute("aria-label", "Spin");
+        await page.keyboard.down(by);
+        await page.keyboard.up(by);
+      }
+      await page.waitForTimeout(1_000);
+      expect(asked).toHaveLength(1);
+    });
+  }
+});
+
 test("says Returned for a return of just the bet", async ({ page }) => {
   await open(page, { rounds: "just-the-bet" });
   await spin(page).click();
