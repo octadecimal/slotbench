@@ -32,6 +32,7 @@ import {
 import {
   coveragePicture,
   drawScene,
+  gridForLayout,
   lightEffectPixels,
   lightEffectSource,
   symbolImage,
@@ -1188,6 +1189,7 @@ export async function createLivePicture(
     symbolPrimaryBounds = new Map<string, Box>();
     const pickBackToFront: PickSpriteEntry[] = [];
     const layoutSize = activeLayoutSize(scene, layout);
+    const grid = gridForLayout(scene, layout);
     const drawnWrappers: { order: number; container: Container }[] = [];
     const recordDrawn = (elId: string, container: Container) => {
       drawnElementIds.add(elId);
@@ -1242,7 +1244,7 @@ export async function createLivePicture(
               maskObject = maskSprite;
             } else {
               // Reel mask could not be read: fall back to clipping to the opening rectangle.
-              const { x, y, width, height } = scene.grid.opening;
+              const { x, y, width, height } = grid.opening;
               const maskGfx = new Graphics()
                 .rect(x, y, width, height)
                 .fill(0xffffff);
@@ -1251,6 +1253,23 @@ export async function createLivePicture(
               maskedBand.mask = maskGfx;
               maskObject = maskGfx;
             }
+          } else if (grid !== scene.grid) {
+            // Rasterize the fractional opening at scene pixel centers, as the worker does.
+            const key = `reel-opening:${JSON.stringify([clip, layoutSize])}`;
+            let texture = generatedTextures.get(key);
+            if (!texture) {
+              texture = new Texture({
+                source: new BufferImageSource({
+                  ...layoutSize,
+                  resource: coveragePicture(clip, layoutSize, new Map()),
+                  format: "rgba8unorm",
+                  scaleMode: "nearest",
+                }),
+              });
+              generatedTextures.set(key, texture);
+            }
+            maskObject = bandGroup.addChild(new Sprite(texture));
+            maskedBand.mask = maskObject;
           } else {
             const maskGfx = new Graphics()
               .rect(0, 0, clip.size.width, clip.size.height)

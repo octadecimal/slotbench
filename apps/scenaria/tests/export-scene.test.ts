@@ -954,7 +954,7 @@ void test('CLI opens database read-only and does not create missing DB', async t
   await assert.rejects(fs.stat(missingDb));
 });
 
-void test('exports whole-game.json fixture with all layouts, looks, symbols, and animations', async t => {
+void test('exports whole-game.json fixture with portrait rowScale, looks, symbols, and animations', async t => {
   const dir = await fs.mkdtemp(join(os.tmpdir(), 'scenaria-wg-'));
   const dbPath = join(dir, 'scenaria.sqlite');
   const artworkRoot = join(dir, 'art');
@@ -971,6 +971,7 @@ void test('exports whole-game.json fixture with all layouts, looks, symbols, and
 
   const fixtureDir = join(import.meta.dirname, '..', '..', '..', 'libs', 'shared', 'scene', 'fixtures');
   const wgDoc = BuiltScene.parse(JSON.parse(await fs.readFile(join(fixtureDir, 'whole-game.json'), 'utf8')));
+  wgDoc.layouts.portrait!.rowScale = 1.25;
   const wgImages = z.record(z.string(), z.string()).parse(
     JSON.parse(await fs.readFile(join(fixtureDir, 'whole-game-images.json'), 'utf8')),
   );
@@ -1037,6 +1038,7 @@ void test('exports whole-game.json fixture with all layouts, looks, symbols, and
   const exported = BuiltScene.parse(JSON.parse(await fs.readFile(join(gameDir, 'scene', 'scene.json'), 'utf8')));
   assert.equal(exported.looks?.length, doc.looks?.length);
   assert.equal(exported.symbols?.length, doc.symbols?.length);
+  assert.deepEqual(exported.layouts.portrait, doc.layouts.portrait);
 });
 
 void test('Rule 1: updates existing ID when current file inside game folder matches stored project artwork under any ID', async t => {

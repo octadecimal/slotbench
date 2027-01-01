@@ -24,6 +24,7 @@ import { layeredSlot, layeredSlotImages, layeredSlotPictures, slotMaskId, slotSi
 const fixturePath = (name: string) => fileURLToPath(import.meta.resolve('@slotbench/scene/fixtures/' + name));
 const [port = '0'] = process.argv.slice(2).filter(arg => !arg.startsWith('--'));
 const sceneLighting = process.argv.includes('--scene-lighting');
+const portraitRows = process.argv.includes('--portrait-rows');
 const dir = mkdtempSync(join(tmpdir(), 'whole-game-preview-'));
 const db = openDatabase(join(dir, 'demo.sqlite'));
 db.migrate(projectMigrations);
@@ -361,6 +362,12 @@ await seedWholeGameProject('Whole Game', sceneLighting ? scene => {
 } : undefined, 'comparisons');
 await seedWholeGameProject('Standalone refinements', undefined, 'standalone');
 await seedWholeGameProject('Whole Game · misfit opening', scene => { scene.grid.opening.x = 85; });
+if (portraitRows) {
+  await seedWholeGameProject('Whole Game · Portrait rows', scene => {
+    scene.grid.opening.height = 105;
+    scene.layouts.portrait!.rowScale = 1.25;
+  });
+}
 await seedWholeGameProject('Portrait only', scene => {
   delete scene.symbols;
   delete scene.looks;
@@ -429,7 +436,7 @@ await seedWholeGameProject('Portrait only', scene => {
 
 const app = await createApi({
   db, origin, key: randomBytes(32), artworkRoot: join(dir, 'art'),
-  wholeGame: sceneLighting, sceneLighting,
+  wholeGame: sceneLighting || portraitRows, sceneLighting,
   buildEnabled: true,
   localComparison: true,
   localMaterialRouting: true,

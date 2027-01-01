@@ -4,6 +4,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { BuiltScene, drawScene, transformPoint } from "@slotbench/scene";
 import sharp from "sharp";
 import { z } from "zod";
+import { portraitRowsFixture } from "../../../libs/shared/scene/test-support/portrait-rows.ts";
 
 const fixturesDir = resolve(
   import.meta.dirname,
@@ -11,13 +12,18 @@ const fixturesDir = resolve(
 );
 const imagesMapSchema = z.record(z.string(), z.string());
 
-async function serveFixture(page: Page, sceneFile: string, imagesFile: string) {
+async function serveFixture(
+  page: Page,
+  sceneFile: string,
+  imagesFile: string,
+  customise: (scene: BuiltScene) => BuiltScene = (scene) => scene,
+) {
   const sceneRaw: unknown = JSON.parse(
     readFileSync(resolve(fixturesDir, sceneFile), "utf8"),
   );
   const parsed = BuiltScene.parse(sceneRaw);
   // Strip animation block so rest drawing is compared directly against the rest reference.
-  const scene: BuiltScene = { ...parsed };
+  const scene: BuiltScene = customise(parsed);
   delete scene.animation;
 
   const imagesMap = imagesMapSchema.parse(
@@ -73,7 +79,9 @@ async function captureCanvasRgba(page: Page, width: number, height: number) {
       .stage-canvas { border-radius: 0 !important; box-shadow: none !important; }
     `,
   });
-  await page.waitForTimeout(150);
+  const canvas = page.locator(".stage-canvas canvas");
+  await expect(canvas).toHaveJSProperty("width", width);
+  await expect(canvas).toHaveJSProperty("height", height);
 
   const dataUrl = await page.evaluate(() => {
     const canvas = document.querySelector<HTMLCanvasElement>(
@@ -111,6 +119,7 @@ async function compareWithSharedRule(
 
   expect(actual.info.width).toBe(expected.info.width);
   expect(actual.info.height).toBe(expected.info.height);
+  expect(actual.data.some((value, i) => i % 4 === 3 && value > 0)).toBe(true);
 
   const drawn = drawScene(scene, 0, { layout });
   const edges = drawn.sprites
@@ -276,7 +285,7 @@ test("rest drawing matches whole-game landscape and portrait references within 1
   await portPage.goto("/");
   await portPage.waitForSelector(".stage-canvas canvas");
   await portPage.getByRole("radio", { name: "Portrait" }).click();
-  await portPage.waitForTimeout(100);
+  await expect(portPage.getByRole("radio", { name: "Portrait" })).toBeChecked();
   const portStats = await compareWithSharedRule(
     portPage,
     scene,
@@ -290,3 +299,28 @@ test("rest drawing matches whole-game landscape and portrait references within 1
   expect(portStats.meanDiff).toBeLessThanOrEqual(1);
   expect(portStats.interiorMax).toBeLessThanOrEqual(8);
 });
+
+for (const lighting of ["none", "lamp", "night"] as const) {
+  test(`portrait rows match the ${lighting} reference`, async ({ page }) => {
+    const { scene } = await serveFixture(
+      page,
+      "whole-game.json",
+      "whole-game-images.json",
+      (base) => portraitRowsFixture(base, lighting),
+    );
+    await page.goto("/");
+    const portrait = page.getByRole("radio", { name: "Portrait" });
+    await portrait.click();
+    await expect(portrait).toBeChecked();
+    const stats = await compareWithSharedRule(
+      page,
+      scene,
+      "portrait",
+      resolve(fixturesDir, `whole-game-portrait-rows-${lighting}.png`),
+      undefined,
+    );
+    expect(stats.compared - stats.edgePixels).toBeGreaterThan(40_000);
+    expect(stats.meanDiff).toBeLessThanOrEqual(1);
+    expect(stats.interiorMax).toBeLessThanOrEqual(8);
+  });
+}

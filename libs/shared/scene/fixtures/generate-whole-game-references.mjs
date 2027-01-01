@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { BuiltScene, drawScene } from "../dist/index.js";
+import { portraitRowsFixture } from "../test-support/portrait-rows.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(here, "..", "..", "..", "..");
@@ -41,14 +42,24 @@ const targets = [
   { layout: "portrait", look: "bonus", file: "whole-game-portrait-bonus.png" },
 ];
 
-for (const { layout, look, file } of targets) {
+const portraitRows = ["none", "lamp", "night"].map((lighting) => ({
+  layout: "portrait",
+  look: undefined,
+  file: `whole-game-portrait-rows-${lighting}.png`,
+  scene: portraitRowsFixture(doc, lighting),
+}));
+const selected = process.argv.includes("--portrait-rows")
+  ? portraitRows
+  : [...targets, ...portraitRows];
+
+for (const { layout, look, file, scene = doc } of selected) {
   const { sprites, smooth } = drawScene(
-    doc,
+    scene,
     0,
     look ? { layout, look } : { layout },
   );
   const { size } =
-    layout === "portrait" ? doc.layouts.portrait : doc.layouts.landscape;
+    layout === "portrait" ? scene.layouts.portrait : scene.layouts.landscape;
   const rgba = composite(size, sprites, images, smooth);
   await sharp(rgba, { raw: { ...size, channels: 4 } })
     .png({ compressionLevel: 9 })

@@ -71,6 +71,13 @@ it("reads each layout's pictures when only the landscape layout hides one", () =
       ?.imageId,
   ).toBe("logo-1");
 });
+
+it.each([1, 1.25])("refuses portrait rowScale %s by name", (rowScale) => {
+  const portrait = { ...wholeGame.layouts.portrait, rowScale };
+  expect(() =>
+    readScene({ ...wholeGame, layouts: { ...wholeGame.layouts, portrait } }),
+  ).toThrow("Mechanaria cannot draw layouts.portrait.rowScale");
+});
 const sprites = (id: string) => [
   { id: `${id}-art`, name: "artwork", kind: "artwork" },
   { id: `${id}-glow`, name: "glow", kind: "glow", tint: "#ff0000" },
