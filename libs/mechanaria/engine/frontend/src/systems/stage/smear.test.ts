@@ -84,7 +84,7 @@ const disc = (width: number, height: number) => (x: number, y: number) =>
     1,
     Math.max(0, 3 - 3 * Math.hypot((x * 2) / width - 1, (y * 2) / height - 1)),
   );
-/** Sharp stripes, which group badly if anything does. */
+/** Sharp stripes along a slant. */
 const stripes = (x: number, y: number) => ((y + x) % 23 < 11 ? 255 : 0);
 /** One solid row in every `period`. */
 const lines = (period: number) => (_x: number, y: number) =>
@@ -100,7 +100,7 @@ describe("the blur of a symbol's picture", () => {
   it.each([
     ["soft edges, a large radius", 40, 96, 93, disc(40, 96), false],
     ["a small radius", 32, 40, 5, disc(32, 40), false],
-    ["a radius at the first grouping", 32, 60, 24, stripes, false],
+    ["the largest radius that sums every row", 32, 60, 39, stripes, false],
     ["sharp stripes, a large radius", 24, 200, 93, stripes, false],
     ["a tall picture", 16, 300, 60, disc(16, 300), false],
     ["a wide picture", 200, 24, 60, disc(200, 24), false],
