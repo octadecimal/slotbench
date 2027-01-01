@@ -459,8 +459,8 @@ function pageReader(
 ) {
   const result = createPageResult(model, targets);
   return () => {
-    const { shownWin, shown } = result();
-    return resultText(shownWin, shown);
+    const { shownWin, word, counting } = result();
+    return { ...resultText(shownWin, word), counting };
   };
 }
 
@@ -1126,6 +1126,9 @@ function compareCase(
     return step.cursor <= wave.lastAwardIdx ? "during" : "after";
   };
 
+  /** The word that the page showed last beside an amount, of each run. */
+  const words = new Map<string, string>();
+
   /** The rules of a win readout, for what the page shows, and the word beside it. */
   const checkPageResult = (
     q: RecordedStep,
@@ -1138,7 +1141,7 @@ function compareCase(
       ["loss", l],
     ] as const) {
       if (!step.page) continue;
-      const { amount, word } = step.page;
+      const { amount, word, counting } = step.page;
       const quietly = side === "loss" || isLoss || step.phase === "spin";
       const prevWin = formatWin(quietly ? "0" : (wave?.prevTotalMinor ?? "0"));
       const afterWin = formatWin(
@@ -1158,12 +1161,19 @@ function compareCase(
       } else if (!quietly && step.lifecycle === "idle") {
         sawWinAmount ||= amount === quiet.formattedWin;
       }
-      // The word is that of the amount which this step ends on, so that it does not
-      // change while the amount counts up to it.
+      // An amount up to the bet is a "Win" only while it counts to one above the
+      // bet, and never once it has been "Returned".
       const shown = parseDisplayedMinor(amount) ?? 0n;
-      const endsOn = BigInt(wave?.afterTotalMinor ?? "0");
-      const expectedWord =
-        shown > 0n && endsOn <= BigInt(quiet.bet) ? "Returned" : "Win";
+      const bet = BigInt(quiet.bet);
+      const upToBet = shown > 0n && shown <= bet;
+      const toAboveBet = BigInt(wave?.afterTotalMinor ?? "0") > bet;
+      const expectedWord = !upToBet
+        ? "Win"
+        : counting && toAboveBet
+          ? (words.get(side) ?? "Win")
+          : "Returned";
+      if (shown > 0n) words.set(side, word);
+      else words.delete(side);
       if (word !== expectedWord) {
         fail(
           `The page shows "${word}" beside ${amount} (expected "${expectedWord}", ${side}, cursor=${step.cursor})`,

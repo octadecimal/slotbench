@@ -638,39 +638,72 @@ test("keeps Returned on the page when the bet is changed", async ({ page }) => {
   await expect(page.locator(".sb-result small")).toHaveText("Returned");
 });
 
-test('says no "Win" before the step that goes above the bet', async ({
-  page,
-}) => {
-  await open(page, { falls: true, rounds: "two-wins" });
-  await page.evaluate(() => {
-    const result = document.querySelector(".sb-result")!;
-    const seen = () => {
-      const word = result.querySelector("small")!.textContent;
-      const amount = result.querySelector("strong")!.textContent;
-      if (amount === "0.00") return;
+/** Keeps every word and amount that stand in the place of the win, in every picture. */
+const recordWords = (page: Page) =>
+  page.addInitScript(() => {
+    new MutationObserver(() => {
+      const result = document.querySelector(".sb-result");
+      const amount = result?.querySelector("strong")?.textContent;
+      if (amount === undefined || amount === "0.00") return;
+      const word = result!.querySelector("small")!.textContent;
       const root = document.documentElement;
       root.dataset["words"] =
         `${root.dataset["words"] ?? ""}${word} ${amount};`;
-    };
-    new MutationObserver(seen).observe(result, {
+    }).observe(document, {
       subtree: true,
       childList: true,
       characterData: true,
     });
   });
-  await spin(page).click();
-  await expect(said(page)).toContainText("Win 5.50.", { timeout: 10_000 });
-  const words = await page.locator("html").getAttribute("data-words");
-  const seen = words!.split(";").filter(Boolean);
-  // The first step pays half the bet, and the amount stays on the page.
-  expect(seen).toContain("Returned 0.50");
-  expect(seen.at(-1)).toBe("Win 5.50");
-  // One change of the word, from the first step to the one that goes above.
-  const order = seen
-    .map((one) => one.split(" ")[0])
-    .filter((word, at, all) => word !== all[at - 1]);
-  expect(order).toEqual(["Returned", "Win"]);
-});
+
+const wordsOf = async (page: Page) =>
+  ((await page.locator("html").getAttribute("data-words")) ?? "")
+    .split(";")
+    .filter(Boolean);
+
+// The first step of the round pays 0.50, and the second takes it to 5.50.
+for (const how of [
+  "as it counts",
+  "that is skipped",
+  "that is reloaded",
+  "with less movement",
+] as const) {
+  test(`says "Win" beside no amount up to the bet, in a falling round ${how}`, async ({
+    page,
+  }) => {
+    if (how === "with less movement") {
+      await page.emulateMedia({ reducedMotion: "reduce" });
+    }
+    await recordWords(page);
+    await open(page, { falls: true, rounds: "two-wins" });
+    await spin(page).click();
+    const before: string[] = [];
+    if (how === "that is skipped" || how === "that is reloaded") {
+      await expect
+        .poll(() => wordsOf(page), { intervals: [50] })
+        .toContain("Returned 0.50");
+    }
+    if (how === "that is skipped") await spin(page).click();
+    if (how === "that is reloaded") {
+      before.push(...(await wordsOf(page)));
+      await page.reload();
+    }
+    await expect(win(page)).toHaveText("5.50", { timeout: 15_000 });
+    await expect(page.locator(".sb-result small")).toHaveText("Win");
+    const seen = [...before, ...(await wordsOf(page))];
+    expect(
+      seen.filter((one) => /^Win [01]\.\d\d$/.test(one) && one <= "Win 1.00"),
+    ).toEqual([]);
+    // One change of the word at most, and never back.
+    const order = seen
+      .map((one) => one.split(" ")[0])
+      .filter((word, at, all) => word !== all[at - 1]);
+    if (how === "as it counts" || how === "with less movement") {
+      expect(seen).toContain("Returned 0.50");
+      expect(order).toEqual(["Returned", "Win"]);
+    }
+  });
+}
 
 test("writes nothing at rest", async ({ page }) => {
   await open(page);
@@ -1023,7 +1056,7 @@ async function alone(page: Page, roundMs = 100) {
         bet,
         bets: [100, 500],
         shownWin: 0,
-        shown: undefined,
+        word: undefined,
         settled: { amount: 0, aboveBet: false },
         disconnected: false,
         autoAllowed: true,

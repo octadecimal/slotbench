@@ -5,7 +5,13 @@
  */
 import { createSpinGesture } from "./page-controls-gesture.ts";
 import { fromPointer, giveKeysBack } from "./page-keys.ts";
-import { money, resultText, resultWord, type Payout } from "./page-readout.ts";
+import {
+  money,
+  resultText,
+  resultWord,
+  type Payout,
+  type Word,
+} from "./page-readout.ts";
 
 /** A payout as the words describe it, in whole hundredths. */
 export interface ControlsState {
@@ -20,8 +26,8 @@ export interface ControlsState {
   readonly bets: readonly number[];
   /** What the player sees now. */
   readonly shownWin: number;
-  /** The payout that is shown now, also while it fades into the next round. */
-  readonly shown: Payout | undefined;
+  /** The word beside the amount that is shown, also while it fades away. */
+  readonly word: Word | undefined;
   /** The payout of the last round, for its announcement. */
   readonly settled: Payout;
   readonly disconnected: boolean;
@@ -361,7 +367,7 @@ export function mountControls({
     const working = state.phase !== "idle" || now() < nextStart;
     const playPhase =
       state.phase === "spinning" ? "spinning" : working ? "stopping" : "ready";
-    const { disconnected, bet, shown } = state;
+    const { disconnected, bet } = state;
     const soundOn = mixer?.read().sound ?? false;
     const low = state.balance < bet && state.phase === "idle";
     const signature = JSON.stringify([state, remaining, soundOn, playPhase]);
@@ -370,7 +376,7 @@ export function mountControls({
 
     setText(balanceView, money(state.balance));
     setText(betView, money(bet));
-    const result = resultText(state.shownWin, shown);
+    const result = resultText(state.shownWin, state.word);
     setText(winView, result.amount);
     setText(resultLabel, result.word);
     setAttribute(betButton, "aria-label", `Bet ${money(bet)} demo credits`);

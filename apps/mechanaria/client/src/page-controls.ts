@@ -145,7 +145,7 @@ export function startPageControls({
 
   const read = () => {
     const now = lifecycle();
-    const { shownWin, shown, settled } = result();
+    const { shownWin, word, settled } = result();
     const phase =
       now === "waiting"
         ? ("spinning" as const)
@@ -162,7 +162,7 @@ export function startPageControls({
       bet: amount("chosen.bet"),
       bets: levels().map(Number),
       shownWin,
-      shown,
+      word,
       settled,
       disconnected,
       autoAllowed: model.read("rules.autoplay") === true,
