@@ -725,6 +725,25 @@ Rules:
 - A game that asks for the interface and has its own buttons or displays, has no counter, or uses a currency without two decimals, is refused by name.
 - The celebration check reads the amount and the word on the page when the scene shows no amount, and fails when neither shows one.
 
+### Slice 13a: Sounds with several files
+
+- **Status:** authorized on Jan 1, 2027
+- **Merge:** on green
+- **Depends on:** Slice 13
+- **Touches:** `apps/mechanaria/**`, `libs/mechanaria/engine/**`, `libs/mechanaria/modules/counter/**`, `libs/mechanaria/modules/reels/**`, `libs/mechanaria/studio/preview/**`, `docs/plans/mechanaria-play-a-game.md`
+
+A sound of the bank can have several files and stays one sound with one name for the rest of the engine. One is taken by chance, never the one just played, with small differences in pitch and level. A variant can have one file for each reel, and a reel's stop names its reel. A game may set a limiter, `page.json` may name a sound for Spin, and the counter may name a sound for a win and one for a big win. A game with none of this sounds as before. The [sound of the place](mechanaria-full-screen-demo.md#slice-3d-the-sound-of-the-place) needs no second way for sounds with several versions.
+
+Rules:
+
+- The chance belongs to the sound alone. It touches no round, no picture and no film.
+- A win's sound plays once at most in a round, with the first amount that is celebrated, also when the round is skipped, and ends when the next round is asked for. A round that pays its bet or less starts none.
+- A skip plays no reel stop and ends those that play, so stops never pile up. The win's sound is the only one that a skip brings.
+- Spin's sound plays once for each spin that the interface asks for, each round of Auto among them, and not for a press that skips or is refused.
+- The limiter is the browser's compressor, after the player's volumes and last before the speakers. Below its threshold it scales every quiet sound by the same constant factor and compresses nothing.
+- A sound with fewer files for a variant than the reels it names, and a sound for Spin that the game lacks, are refused by name.
+- Real Safari is untested.
+
 ## Later
 
 None of these is authorized here.

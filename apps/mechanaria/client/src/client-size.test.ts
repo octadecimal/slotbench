@@ -30,10 +30,12 @@ import { describe, expect, it } from "vitest";
  * measured in a fresh build) plus 316 B from Slice mechanaria-play-a-game/13 (what the engine
  * gives the shared interface over a game: a bet chosen on the page, the amount a counter
  * shows and a volume for each kind of sound; 277,876 B against 277,560 B on main, both
- * measured in a fresh build).
+ * measured in a fresh build) plus 1,011 B from Slice mechanaria-play-a-game/13a (a sound with
+ * several files, its chance, the limiter and a counter's win sounds; 278,887 B against
+ * 277,876 B before it, both measured in a fresh build).
  * Games without `page.json` may add at most 300 bytes gzip for the lazy hook into optional page parts.
  */
-const PRE_SLICE_FIRST_JS_GZIP = 277_636;
+const PRE_SLICE_FIRST_JS_GZIP = 278_647;
 const MAX_HOOK_GROWTH_GZIP = 300;
 
 interface SizeFileEntry {
