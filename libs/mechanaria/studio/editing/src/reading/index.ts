@@ -43,7 +43,8 @@ export interface ReadParts {
   readonly world: World;
   readonly math: MathFacts;
   readonly scenes: Readonly<Record<string, StudioScene>>;
-  readonly rounds: readonly SampleRound[];
+  /** The recorded rounds at hand, which some rules need. */
+  readonly rounds?: readonly SampleRound[];
 }
 
 type Resolved = ResolvedModule | ResolvedGroup;
@@ -64,7 +65,7 @@ export function read({
   world,
   math,
   scenes,
-  rounds,
+  rounds = [],
 }: ReadParts): Reading {
   const { top, fields } = resolveGraph(game, "frontend", world, scenes);
   const { errors, warnings } = gameCheck({

@@ -194,9 +194,9 @@ it("refuses amount by name for a game whose symbols fall", async () => {
 });
 
 it.each([
-  ["opening-six", "amount", "reels that open"],
-  ["falling-six", "box", "falls with boxes"],
-] as const)("opens %s with %s: %s", async (name, quiet) => {
+  ["opening-six", "amount"],
+  ["falling-six", "box"],
+] as const)("opens %s with %s", async (name, quiet) => {
   await expect(
     readGameFolder(await withQuiet(name, quiet)),
   ).resolves.toBeDefined();

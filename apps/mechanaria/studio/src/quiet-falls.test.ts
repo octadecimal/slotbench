@@ -8,6 +8,7 @@ import { checkRecordedRound } from "mechanaria-engine-core/wire";
 import { createDocument } from "mechanaria-studio-editing/create-document";
 import type { SampleRound } from "mechanaria-studio-editing/rounds";
 import { expect, it } from "vitest";
+import { z } from "zod";
 import { registry } from "./registry.ts";
 
 const fallingSix = new URL(
@@ -23,6 +24,7 @@ const refusal = /wins\.quiet "amount" is only for games without falls/;
 async function open(change: (game: Game) => void = () => {}) {
   const game = mustPass("The game", checkGame(await json("game.json")));
   change(game);
+  const written = z.json().parse(game);
   const files = await readdir(new URL("math/rounds/", fallingSix));
   const rounds = await Promise.all(
     files.map(async (file): Promise<SampleRound> => {
@@ -56,7 +58,7 @@ async function open(change: (game: Game) => void = () => {}) {
   );
   return createDocument({
     storage: {
-      open: () => Promise.resolve({ document: game, version: "1" }),
+      open: () => Promise.resolve({ document: written, version: "1" }),
       save: () => Promise.resolve({ saved: true, version: "2" }),
     },
     scenes: { read: () => ({}), subscribe: () => () => {} },
@@ -66,7 +68,7 @@ async function open(change: (game: Game) => void = () => {}) {
     ),
     world: { libraries: registry, systems: [], engineFields },
     rounds,
-    file: { document: game, version: "1" },
+    file: { document: written, version: "1" },
     game,
   });
 }
