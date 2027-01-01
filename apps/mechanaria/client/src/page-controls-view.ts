@@ -875,6 +875,8 @@ export function mountControls({
   };
   const resizes = new window.ResizeObserver(fit);
   resizes.observe(layer);
+  // Also at the resize itself: what avoids the controls measures them then.
+  window.addEventListener("resize", fit, { signal });
   fit();
   syncFullscreenButton();
   paint(read());

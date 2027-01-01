@@ -1,9 +1,16 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { expect, test, type Page } from "@playwright/test";
-import { createServer as vite, type ViteDevServer } from "vite";
+import {
+  createServer as vite,
+  preview,
+  type PreviewServer,
+  type ViteDevServer,
+} from "vite";
 import { copyGame, shortStops, withSharedInterface } from "./game-folder.ts";
 import { createServer, freePort } from "./server.ts";
 import { drawLess, holdTime } from "./time.ts";
@@ -78,7 +85,7 @@ test.beforeAll(async ({ browserName }, info) => {
 });
 
 test.afterEach(async () => {
-  await server.end();
+  await (server as typeof server | undefined)?.end();
 });
 
 test.afterAll(async () => {
@@ -706,3 +713,80 @@ for (const [name, change] of [
     await expect(root).toHaveAttribute("data-rounds", "1");
   });
 }
+
+test.describe("standalone page", () => {
+  let site: PreviewServer;
+
+  test.beforeAll(async () => {
+    const own = join(temp, "standalone");
+    await mkdir(own);
+    const game = await copyGame(own, "opening-six");
+    await shortStops(game);
+    await withSharedInterface(game);
+    await writeFile(
+      join(game, "page.json"),
+      JSON.stringify({
+        schemaVersion: 1,
+        controls: true,
+        recordedRounds: [{ round: "just-the-bet", label: "Even" }],
+      }),
+    );
+    const outDir = join(temp, "standalone-page");
+    await promisify(execFile)(
+      process.execPath,
+      [join(dirname(configFile), "build-game.mjs"), "--standalone"],
+      {
+        cwd: dirname(configFile),
+        env: {
+          ...process.env,
+          MECHANARIA_GAME: game,
+          MECHANARIA_OUT: outDir,
+        },
+      },
+    );
+    site = await preview({
+      configFile: false,
+      logLevel: "silent",
+      build: { outDir },
+      preview: { port: 0 },
+    });
+  });
+
+  test.afterAll(async () => {
+    await site.close();
+  });
+
+  test("keeps its recorded rounds clear of every control", async ({ page }) => {
+    await page.goto(site.resolvedUrls!.local[0]!);
+    await expect(spin(page)).toBeEnabled({ timeout: 30_000 });
+    const even = button(page, "Even");
+    await expect(even).toBeEnabled();
+    await expect(page.locator("#ds-info-btn, #ds-fs")).toHaveCount(0);
+    for (const [width, height] of [
+      [360, 640],
+      [667, 375],
+      [1280, 720],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      await expect(async () => {
+        const round = (await even.boundingBox())!;
+        const controls = page.locator(
+          ".sb-credit, .sb-actions button:visible, .sb-controls > *:visible",
+        );
+        for (const control of await controls.all()) {
+          const box = (await control.boundingBox())!;
+          expect(
+            round.x < box.x + box.width &&
+              box.x < round.x + round.width &&
+              round.y < box.y + box.height &&
+              box.y < round.y + round.height,
+          ).toBe(false);
+        }
+      }).toPass();
+    }
+    await even.click();
+    await expect(said(page)).toContainText("Returned 1.00.", {
+      timeout: 10_000,
+    });
+  });
+});
