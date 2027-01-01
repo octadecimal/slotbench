@@ -579,6 +579,11 @@ export function defaultWagerCostBounds(
   };
 }
 
+/** Reel shift and symbol drops read stops in order, so their strips stay put. */
+function hasFixedStrips(settings: LinesDraft["gridEffects"]) {
+  return Boolean(settings?.reelShift || settings?.symbolDrops);
+}
+
 export function geneticGeneSupport(draft: LinesDraft): GeneticGeneSupport {
   const activeWager = activeWagerMode(draft);
   const baseDraft =
@@ -637,7 +642,7 @@ export function geneticGeneSupport(draft: LinesDraft): GeneticGeneSupport {
   }
 
   let awards = baseDraft.awards.length > 0 && hasLineRule;
-  let reelCounts = !isIndependent && !baseDraft.gridEffects?.reelShift;
+  let reelCounts = !isIndependent && !hasFixedStrips(baseDraft.gridEffects);
   let baseWeights = isIndependent;
   let stripArrangement = reelCounts;
   let ruleAwards = hasRuleAwards;
@@ -753,10 +758,10 @@ export function geneticGeneSupportForResolved(
     }
     return {
       awards: base.awards.length > 0 && hasLineRule,
-      reelCounts: !isIndependent && !base.gridEffects?.reelShift,
+      reelCounts: !isIndependent && !hasFixedStrips(base.gridEffects),
       baseWeights: isIndependent,
       featureWeights: firstAdditiveMode?.independentWeights !== undefined,
-      stripArrangement: !isIndependent && !base.gridEffects?.reelShift,
+      stripArrangement: !isIndependent && !hasFixedStrips(base.gridEffects),
       ruleAwards: hasRuleAwards,
       gridRefillWeights: hasGridRefill,
       gridCollectWeights: hasGridCollect,

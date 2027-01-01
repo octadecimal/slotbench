@@ -98,6 +98,8 @@ function gridEffectsReferencesSymbol(
     (gridEffects.refill ?? []).some(([symbol]) => symbol === id) ||
     gridEffects.roundCounter?.markerSymbolId === id ||
     gridEffects.reelShift?.marker === id ||
+    gridEffects.symbolDrops?.collector === id ||
+    gridEffects.symbolDrops?.values.some(([symbol]) => symbol === id) ||
     gridEffects.roundCounter?.wildSymbolId === id ||
     gridEffects.actions.some(
       ({ select, marker }) =>

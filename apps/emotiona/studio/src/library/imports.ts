@@ -420,7 +420,8 @@ function readAuthoringDefinition(text: string) {
       comp.base.independentWeights !== undefined ||
       comp.base.strips === undefined ||
       (comp.base.gridEffects !== null &&
-        comp.base.gridEffects.reelShift === undefined)
+        comp.base.gridEffects.reelShift === undefined &&
+        comp.base.gridEffects.symbolDrops === undefined)
     ) {
       throw new Error(
         "Use a Studio editor definition to preserve modes, features or independent reels.",

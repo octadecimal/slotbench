@@ -252,6 +252,9 @@ function migrateGridEffectsConfig(
     ...(gridEffects.roundCounter !== undefined && {
       roundCounter: structuredClone(gridEffects.roundCounter),
     }),
+    ...(gridEffects.symbolDrops !== undefined && {
+      symbolDrops: structuredClone(gridEffects.symbolDrops),
+    }),
     ...(gridEffects.reelShift !== undefined && {
       reelShift: {
         marker: gridEffects.reelShift.marker,

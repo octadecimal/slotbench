@@ -1,6 +1,7 @@
 import { amount, array, ensure, index, object } from "./wire";
 import { activeCells, isActive } from "./topology";
 import type { Layout } from "./topology";
+import { maxSymbolDrops, symbolDropCount } from "./symbol-drops";
 import {
   canGridRemoveTriggerSymbol,
   checkGridCoinOverflow,
@@ -573,6 +574,95 @@ export function validateReelShift(
         wagerMode === undefined,
       "Reel shift requires ordinary-stake cyclic base play without features.",
     );
+  }
+}
+
+export function validateSymbolDrops(
+  base: {
+    readonly gridEffects: GridEffectsConfigV8 | null;
+    readonly strips: readonly (readonly string[])[] | undefined;
+    readonly lines: readonly { readonly rows: readonly number[] }[];
+    readonly awards: readonly {
+      readonly symbolId: string;
+      readonly count: number;
+      readonly amount: string;
+    }[];
+    readonly winRules: WinRulesV8;
+  },
+  featureModes: readonly ComposedModeSummary[],
+  wagerMode: WagerMode | undefined,
+  dimensions: GridDimensions,
+  layout: Layout | undefined,
+) {
+  const drops = base.gridEffects?.symbolDrops;
+  if (!drops && !featureModes.some((mode) => mode.gridEffects?.symbolDrops))
+    return;
+  const { strips } = base;
+  ensure(
+    drops !== undefined &&
+      strips !== undefined &&
+      featureModes.length === 0 &&
+      wagerMode === undefined,
+    "Symbol drops requires ordinary-stake cyclic base play without features.",
+  );
+  ensure(dimensions.reels >= 3, "Symbol drops needs at least three reels.");
+  ensure(
+    !layout ||
+      activeCells(layout).length === dimensions.reels * dimensions.rows,
+    "Symbol drops needs every cell active.",
+  );
+  const [rule, ...others] = base.winRules.rules;
+  ensure(
+    others.length === 0 &&
+      rule?.kind === "line" &&
+      rule.direction === "left-to-right" &&
+      rule.minimum === 3 &&
+      rule.within === "highest-per-path" &&
+      rule.overlap &&
+      !rule.exclusive,
+    "Symbol drops needs one left-to-right Line rule with minimum 3, the highest award per line, overlap and no exclusivity.",
+  );
+  ensure(
+    base.winRules.wilds.length === 0 && base.winRules.multipliers.length === 0,
+    "Symbol drops excludes wilds and symbol multipliers.",
+  );
+  ensure(
+    base.lines.every(({ rows }) => rows.every((row) => row === rows[0])),
+    "Symbol drops needs paylines that stay on one row.",
+  );
+  ensure(
+    base.awards.every(({ count }) => count >= 3),
+    "Symbol drops excludes awards for one or two matches.",
+  );
+  ensure(
+    base.awards.every((award) =>
+      base.awards.every(
+        (other) =>
+          other.symbolId !== award.symbolId ||
+          other.count <= award.count ||
+          BigInt(other.amount) >= BigInt(award.amount),
+      ),
+    ),
+    "Symbol drops excludes awards that fall as a run grows.",
+  );
+  const isValue = (symbol: string) =>
+    drops.values.some(([value]) => value === symbol);
+  ensure(
+    base.awards.every(({ symbolId }) => !isValue(symbolId)),
+    "Symbol drop value symbols cannot have line awards.",
+  );
+  for (const [reel, strip] of strips.entries()) {
+    ensure(
+      strip.filter((symbol) => !isValue(symbol)).length >= dimensions.rows,
+      `Symbol drops needs at least ${dimensions.rows} staying stops on reel ${reel + 1}.`,
+    );
+    for (let stop = 0; stop < strip.length; stop += 1) {
+      const count = symbolDropCount(strip, isValue, stop, dimensions.rows);
+      ensure(
+        count <= maxSymbolDrops,
+        `Symbol drops allows ${maxSymbolDrops} drops, but reel ${reel + 1} from stop ${stop} needs ${count}.`,
+      );
+    }
   }
 }
 

@@ -49,6 +49,7 @@ export type ParSheetEventCapability =
   | "locked-coins"
   | "alternate-wager"
   | "reel-shift"
+  | "symbol-drops"
   | "scaled-collect";
 
 export type ParSheetPolicyKind =
@@ -608,6 +609,7 @@ const eventCapabilityValues = [
   "alternate-wager",
   "scaled-collect",
   "reel-shift",
+  "symbol-drops",
 ] as const;
 const policyKindValues = [
   "capped-continuation",

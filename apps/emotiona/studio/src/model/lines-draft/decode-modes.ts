@@ -412,6 +412,9 @@ export function decodeModeOverridesMap(
         if (settings.reelShift !== undefined) {
           throw new Error("Reel shift is allowed only in the base mode.");
         }
+        if (settings.symbolDrops !== undefined) {
+          throw new Error("Symbol drops is allowed only in the base mode.");
+        }
         return settings;
       });
     }
