@@ -55,6 +55,8 @@ interface Opening {
   /** When it first moved. */
   left?: number;
   rolled: number;
+  /** Whether the roll of its reel has painted it since the last picture. */
+  byRoll: boolean;
 }
 
 interface Column {
@@ -197,6 +199,7 @@ export function createTallReels({
     still,
     clips: reels[column]!.node.clips(row),
     travelled: false,
+    byRoll: false,
     rolled: 0,
   });
   /** A reel that is open already, whose clips are where their loops start. */
@@ -311,7 +314,11 @@ export function createTallReels({
   };
 
   const frame = () => {
-    for (const column of open.keys()) paint(column);
+    // A reel that rolls was painted where it rolled, once for this picture.
+    for (const [column, one] of open) {
+      if (one.byRoll) one.byRoll = false;
+      else paint(column);
+    }
     settle();
   };
 
@@ -363,8 +370,9 @@ export function createTallReels({
       one.travelled = true;
       one.left ??= clock.now();
       one.rolled = Math.floor(seen.distance);
-      if (one.rolled > rows) close(column);
-      else paint(column);
+      if (one.rolled > rows) return close(column);
+      one.byRoll = true;
+      paint(column);
     },
     shown(grid, moving) {
       for (const [column, one] of open) {

@@ -1,7 +1,7 @@
 import type { Clip, MotionDocument, Rig } from "@slotbench/motion";
 import wholeGame from "@slotbench/scene/fixtures/whole-game.json" with { type: "json" };
-import { Container, Mesh, MeshGeometry, Texture } from "pixi.js";
-import { describe, expect, it } from "vitest";
+import { Container, Mesh, MeshGeometry, RenderLayer, Texture } from "pixi.js";
+import { describe, expect, it, vi } from "vitest";
 import { extractClipFacts } from "../../motion/index.ts";
 import { readScene } from "../../scene/index.ts";
 import { buildScene } from "./build-scene.ts";
@@ -187,6 +187,29 @@ describe("the clips of an open reel", () => {
     first.node.show(undefined);
     expect(drawn(0)).toEqual([]);
     expect(drawn(1)).toHaveLength(2);
+  });
+
+  it("draws each clip once for a picture, however often it is asked to", () => {
+    const { attach, drawn } = table();
+    const { reel, node } = attach(0);
+    node.show(at(700));
+    // A rig is drawn anew when its corners are sent to the graphics card again.
+    const sent = drawn(0).map((mesh) => {
+      if (!(mesh.geometry instanceof MeshGeometry)) throw new Error("No mesh.");
+      return vi.spyOn(mesh.geometry.getBuffer("aPosition"), "update");
+    });
+    const draws = () => sent.map((spy) => spy.mock.calls.length);
+    expect(sent).toHaveLength(2);
+    // The same again, only its place and its opacity, and a win that lights it.
+    node.show(at(700));
+    node.show({ ...at(700), rolled: 1, opacity: 0.5 });
+    const layer = new RenderLayer();
+    reel.liftTall({ layer, brightness: 1 });
+    reel.liftTall({ layer, brightness: 1 });
+    reel.liftTall(undefined);
+    expect(draws()).toEqual([0, 0]);
+    node.show(at(716));
+    expect(draws()).toEqual([1, 1]);
   });
 
   it("goes round in its loop without a jump", () => {

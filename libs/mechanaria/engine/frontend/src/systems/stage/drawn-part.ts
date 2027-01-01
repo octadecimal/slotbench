@@ -107,17 +107,34 @@ export interface TallClips {
   attach(into: Container): TallDrawing;
 }
 
+/** How a clip that was drawn lies in its element, and its tint. */
+export interface TallDrawn {
+  readonly matrix: Matrix;
+  readonly tint: string;
+}
+
 export interface TallDrawing {
   /**
    * Draws this clip at this time, and returns how it lies in its element. Undefined
    * when nothing is drawn.
    */
-  draw(
-    name: string,
-    time: number,
-  ): { readonly matrix: Matrix; readonly tint: string } | undefined;
+  draw(name: string, time: number): TallDrawn | undefined;
   hide(): void;
   destroy(): void;
+}
+
+/** Whether an open reel shows the same in both, so that nothing needs drawing. */
+function isSameTall(a: TallState | undefined, b: TallState | undefined) {
+  if (!a || !b) return a === b;
+  return (
+    a.rise === b.rise &&
+    a.opacity === b.opacity &&
+    a.beneath === b.beneath &&
+    a.rolled === b.rolled &&
+    a.clip?.row === b.clip?.row &&
+    a.clip?.time === b.clip?.time &&
+    !a.clip === !b.clip
+  );
 }
 
 /** How soft the edge of a waterline is, in parts of a cell. */
@@ -1128,8 +1145,11 @@ export class DrawnReel extends DrawnPart implements ReelPart {
     this.#tall = {
       isOpen: () => state !== undefined,
       lift: (to) => {
+        // A win asks with every picture, mostly for what is already so.
+        const same =
+          to?.layer === lifted?.layer && to?.brightness === lifted?.brightness;
         lifted = to;
-        draw();
+        if (!same) draw();
       },
     };
     let isRemoved = false;
@@ -1144,6 +1164,7 @@ export class DrawnReel extends DrawnPart implements ReelPart {
       },
       show: (next) => {
         if (isRemoved) throw removed("tall picture");
+        if (isSameTall(state, next)) return;
         state = next;
         draw();
         this.markChanged();

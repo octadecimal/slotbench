@@ -31,7 +31,7 @@ import {
 import { shownPicturesFor } from "../../motion/index.ts";
 import type { Scene } from "../../scene/index.ts";
 import { multiply } from "../../scene/matrix.ts";
-import { createTallClips } from "./tall-clips.ts";
+import { createTallClips, type TallView } from "./tall-clips.ts";
 import { lookFadeAlphas, type BuiltStageScene } from "./build-scene.ts";
 import type { SymbolCellSlot, TallClips } from "./drawn-part.ts";
 
@@ -1221,7 +1221,7 @@ export function createStageMotion(
     );
     if (destroyed || !entry || !element) return undefined;
     const { scene, motion, built } = entry;
-    let shown: { readonly key: string; readonly variant?: string } | undefined;
+    let shown: { readonly key: string; readonly view: TallView } | undefined;
     const clips = createTallClips({
       motion,
       facts: scene.motion?.clips ?? [],
@@ -1237,19 +1237,17 @@ export function createStageMotion(
             built.lookId,
             availableTextures,
           ).get(`element:${elementId}`);
-          shown = { key, ...(variant !== undefined && { variant }) };
-        }
-        return {
-          variant: shown.variant,
-          tintOf: (variant) =>
-            artworkTintFor(
-              scene,
-              elementId,
+          const { layoutName, lookId } = built;
+          shown = {
+            key,
+            view: {
               variant,
-              built.layoutName,
-              built.lookId,
-            ),
-        };
+              tintOf: (one) =>
+                artworkTintFor(scene, elementId, one, layoutName, lookId),
+            },
+          };
+        }
+        return shown.view;
       },
       matrixOf: (rig) => pixiMatrix(variantMatrix(element, rig)),
     });

@@ -8,9 +8,12 @@ import {
 import type { Matrix, Texture } from "pixi.js";
 import { momentAt, type MotionDocument, type Rig } from "../../motion/index.ts";
 
-import type { TallClips } from "./drawn-part.ts";
+import type { TallClips, TallDrawn } from "./drawn-part.ts";
 
-/** How the element's rig of one variant lies in the element, and its tint. */
+/**
+ * How the element's rig of one variant lies in the element, and its tint. It is the same
+ * object for as long as the layout and the look stay.
+ */
 export interface TallView {
   /** The variant that the current layout and look show. */
   readonly variant: string | undefined;
@@ -71,26 +74,45 @@ export function createTallClips({
         drawing.draw(undefined);
         return { rig, drawing };
       });
-      const hide = () => {
-        for (const { drawing } of drawings) drawing.draw(undefined);
+      // What the drawings show now. A picture asks for the same more than once.
+      let last:
+        | {
+            readonly name: string;
+            readonly time: number;
+            readonly seen: TallView;
+            readonly drawn: TallDrawn;
+          }
+        | undefined;
+      const hide = (but?: (typeof drawings)[number]) => {
+        last = undefined;
+        // Hiding the one that is drawn next would change what the renderer draws.
+        for (const one of drawings) {
+          if (one !== but) one.drawing.draw(undefined);
+        }
       };
       return {
         draw(name, time) {
-          const { variant, tintOf } = view();
+          const seen = view();
+          if (last?.name === name && last.time === time && last.seen === seen) {
+            return last.drawn;
+          }
+          const { variant, tintOf } = seen;
           const clip = clips.get(name);
           const shown = drawings.find(({ rig }) => rig.variant.id === variant);
-          hide();
+          hide(clip && shown);
           if (!clip || !shown) return undefined;
           const moment = momentAt(motion, clip, time, {
             pictures: new Map([[`element:${elementId}`, shown.rig.variant.id]]),
           });
           shown.drawing.draw(moment);
-          return {
+          const drawn = {
             matrix: matrixOf(shown.rig),
             tint: tintOf(shown.rig.variant.id),
           };
+          last = { name, time, seen, drawn };
+          return drawn;
         },
-        hide,
+        hide: () => hide(),
         destroy() {
           for (const { drawing } of drawings) drawing.destroy();
         },
