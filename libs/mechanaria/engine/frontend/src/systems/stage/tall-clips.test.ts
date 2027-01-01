@@ -245,6 +245,22 @@ describe("the clips of an open reel", () => {
     expect(all()).toEqual(made);
   });
 
+  it("frees its graphics buffers with its scene, also when it is removed after it", () => {
+    const { built, attach, drawn } = table();
+    const { node } = attach(0);
+    node.show(at(700));
+    const buffers = drawn(0).flatMap((mesh) => {
+      if (!(mesh.geometry instanceof MeshGeometry)) throw new Error("No mesh.");
+      return mesh.geometry.buffers;
+    });
+    const held = () => buffers.filter((buffer) => !buffer.destroyed).length;
+    expect(held()).toBeGreaterThanOrEqual(4);
+    expect(held()).toBe(buffers.length);
+    built.dispose();
+    expect(held()).toBe(0);
+    expect(() => node.remove()).not.toThrow();
+  });
+
   it("leaves both elements to itself, out of the scene's own player", () => {
     const { attach, element, meshes } = table();
     const own = (id: string) => meshes(element(id).container);

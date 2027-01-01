@@ -1153,6 +1153,15 @@ export class DrawnReel extends DrawnPart implements ReelPart {
       },
     };
     let isRemoved = false;
+    // The drawings hold buffers that destroying their nodes does not free.
+    const release = () => {
+      if (isRemoved) return;
+      isRemoved = true;
+      state = undefined;
+      leave();
+      for (const one of [front, back]) one?.played?.drawing.destroy();
+    };
+    front.sprite.once("destroyed", release);
     return {
       clips: (row) => {
         const found = front.played?.clips.find(row);
@@ -1171,13 +1180,11 @@ export class DrawnReel extends DrawnPart implements ReelPart {
       },
       remove: () => {
         if (isRemoved) return;
-        isRemoved = true;
         state = undefined;
         rise();
-        leave();
-        for (const one of [front, back]) {
-          one?.played?.drawing.destroy();
-          for (const node of one?.nodes ?? []) node.destroy();
+        release();
+        for (const node of [...front.nodes, ...(back?.nodes ?? [])]) {
+          node.destroy();
         }
         this.markChanged();
       },
