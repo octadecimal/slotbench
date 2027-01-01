@@ -396,7 +396,8 @@ export function mountControls({
     );
 
     const mode = remaining !== 0 ? "end" : low ? "low" : "open";
-    setHidden(autoButton, !state.autoAllowed);
+    // Not `hidden`: its row keeps its height, so that no other control moves.
+    setAttribute(autoButton, "data-absent", String(!state.autoAllowed));
     const autoHadFocus = page.activeElement === autoButton;
     setDisabled(
       autoButton,

@@ -374,6 +374,10 @@
 }
 
 .sb-overlay .sb-bet:disabled,
+.sb-overlay .sb-auto[data-absent="true"] {
+  visibility: hidden;
+}
+
 .sb-overlay .sb-auto:disabled {
   opacity: 0.68;
   box-shadow: inset 0 0 0 1px #fff2;

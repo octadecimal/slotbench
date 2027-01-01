@@ -239,6 +239,48 @@ test("pays once for a press, and only on release", async ({ page }) => {
   expect(asked).toHaveLength(2);
 });
 
+test("leaves every control where it is without Auto, in both layouts", async ({
+  page,
+}) => {
+  const places = async () => {
+    const all: Record<string, unknown> = {};
+    for (const [layout, width, height] of [
+      ["landscape", 640, 360],
+      ["portrait", 390, 844],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      await expect(page.locator(".sb-overlay")).toHaveAttribute(
+        "data-layout",
+        layout,
+      );
+      for (const part of [".sb-funds", ".sb-result", ".sb-play", ".sb-bet"]) {
+        all[`${layout} ${part}`] = await page.locator(part).boundingBox();
+      }
+    }
+    return all;
+  };
+  await open(page);
+  await expect(auto(page)).toBeVisible();
+  const withAuto = await places();
+
+  await page.route("**/api/session", async (route) => {
+    const response = await route.fetch();
+    const session = (await response.json()) as { rules: object };
+    await route.fulfill({
+      response,
+      json: { ...session, rules: { ...session.rules, autoplay: false } },
+    });
+  });
+  await page.reload();
+  await expect(spin(page)).toBeEnabled({ timeout: 30_000 });
+  await expect(auto(page)).toBeHidden();
+  expect(await places()).toEqual(withAuto);
+  // Neither read out nor reached by a keyboard.
+  await expect(page.getByRole("button", { name: /auto/i })).toHaveCount(0);
+  await auto(page).evaluate((button: HTMLElement) => button.focus());
+  await expect(auto(page)).not.toBeFocused();
+});
+
 test("changes the bet, and the next round pays it", async ({ page }) => {
   const { asked } = await open(page);
   await page.locator(".sb-bet").click();
