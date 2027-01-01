@@ -11,6 +11,7 @@ import {
 } from "mechanaria-engine-frontend/systems/stage";
 import { reels } from "mechanaria-reels-frontend";
 import { symbols } from "mechanaria-symbols-frontend";
+import { portraitRows } from "../portrait-rows.test-support.ts";
 
 declare global {
   interface Window {
@@ -27,7 +28,8 @@ declare global {
 const canvas = document.querySelector("canvas");
 if (!canvas) throw new Error("The page has no canvas.");
 
-const scene = readScene(wholeGame);
+const params = new URLSearchParams(location.search);
+const scene = readScene(params.has("portrait-rows") ? portraitRows : wholeGame);
 const manifest = {
   images: Object.fromEntries(
     Object.entries(wholeGamePictures).map(([id, file]) => [
@@ -44,7 +46,6 @@ const folder = new URL(
 const assets = createAssets(manifest, folder.href);
 await assets.load();
 
-const params = new URLSearchParams(location.search);
 const manual = params.has("manual") ? createStandInClock() : undefined;
 const clock = manual ?? createClock();
 let draws = 0;

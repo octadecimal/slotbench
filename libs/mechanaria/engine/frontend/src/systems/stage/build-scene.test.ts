@@ -211,6 +211,19 @@ describe("buildScene", () => {
           expected.transform.b * expected.size.width +
           expected.transform.d * expected.size.height,
       );
+      const other = name === "landscape" ? scene.portrait! : scene;
+      const otherSprite = other.reelSprites.filter(
+        (item) => item.kind === "reels",
+      )[row * grid.columns]!;
+      const rowHeight = cell.height;
+      reel.roll(rowHeight * 0.625, { distance: 3.625, blur: 0.7 });
+      table.turn(name === "landscape");
+      const otherHeight = area.grid.cells[0]![row]!.height;
+      expect(reel.pose.y).toBeCloseTo(otherHeight * 0.625);
+      reel.roll(0, { distance: 3, settled: true });
+      const turned = sprite.toGlobal({ x: 0, y: 0 });
+      expect(turned.x).toBeCloseTo(otherSprite.transform.tx);
+      expect(turned.y).toBeCloseTo(otherSprite.transform.ty);
       table.dispose();
     },
   );

@@ -44,6 +44,49 @@ function setUp() {
 
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 
+it("turns the stand-in's reel grid, attached symbols, and roll together", () => {
+  const clock = createStandInClock();
+  const opening = { x: 0, y: 0, width: 100, height: 90 };
+  const taller = { ...opening, height: 112.5 };
+  const standIn = createStandInStage(
+    clock.system,
+    {
+      table: {
+        elements: { cells: opening },
+        reels: {
+          element: "cells",
+          opening,
+          columns: 1,
+          rows: 3,
+          symbols: ["one"],
+        },
+        portrait: { elements: { cells: taller }, reelOpening: taller },
+      },
+    },
+    ["table"],
+  );
+  const area = standIn.system.element(cells);
+  const reel = area.reel(0);
+  const last = area.grid.cells[0]![2]!;
+  const symbol = reel.attachSymbol(
+    { x: last.x + last.width / 2, y: last.y + last.height / 2 },
+    2,
+  );
+  symbol.show("one");
+  reel.roll(15, { distance: 0.5, blur: 1 });
+  standIn.turn(true);
+  expect(area.grid.opening.height).toBe(112.5);
+  expect(reel.pose.y).toBe(18.75);
+  const next = area.grid.cells[0]![2]!;
+  expect(standIn.attached(reel)).toContainEqual({
+    center: { x: next.x + next.width / 2, y: next.y + next.height / 2 },
+    symbol: "one",
+  });
+  standIn.turn(false);
+  expect(area.grid.opening.height).toBe(90);
+  expect(reel.pose.y).toBe(15);
+});
+
 it("switches a scene's look immediately and keeps it through snaps", async () => {
   const { running, heard } = setUp();
   const done = running.call("setLook", { scene: "table", look: "bonus" });

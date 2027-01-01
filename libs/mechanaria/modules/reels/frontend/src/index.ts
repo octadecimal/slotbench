@@ -602,13 +602,13 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
 
 /** The reels of an area, each placed by how many cells it is below rest. */
 function reelsOf(area: StageElement) {
-  const { cells, opening, rows, symbols } = area.grid;
-  const height = opening.height / rows;
+  const { cells, rows, symbols } = area.grid;
   return cells.map((_, column) => {
     const part = area.reel(column);
     let atRest = true;
     let distance = 0;
     const place = (cells: number | undefined, frame?: ReelFrame) => {
+      const height = area.grid.opening.height / rows;
       atRest = cells === undefined;
       if (symbols.size === 0) part.move(0, (cells ?? 0) * height);
       else if (atRest) {

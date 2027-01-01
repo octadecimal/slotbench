@@ -2,24 +2,32 @@ import { readFile } from "node:fs/promises";
 import { expect, type Page } from "@playwright/test";
 import { BuiltScene, drawScene, transformPoint } from "@slotbench/scene";
 import wholeGame from "@slotbench/scene/fixtures/whole-game.json" with { type: "json" };
+import { portraitRows } from "./portrait-rows.test-support.ts";
 
 /** Checks every pixel of the canvas against the shared picture of the whole game. */
 export async function expectWholeGamePicture(
   page: Page,
   layout: "landscape" | "portrait",
   look?: "bonus",
+  rowsOfTheirOwn = false,
 ) {
   const ours = await page.locator("canvas").screenshot();
   const reference = await readFile(
-    new URL(
-      `../../../../libs/shared/scene/fixtures/whole-game-${layout}${look ? `-${look}` : ""}.png`,
-      import.meta.url,
-    ),
+    rowsOfTheirOwn
+      ? new URL(`./pictures/portrait-rows-${layout}.png`, import.meta.url)
+      : new URL(
+          `../../../../libs/shared/scene/fixtures/whole-game-${layout}${look ? `-${look}` : ""}.png`,
+          import.meta.url,
+        ),
   );
-  const { sprites } = drawScene(BuiltScene.parse(wholeGame), 0, {
-    layout,
-    look,
-  });
+  const { sprites } = drawScene(
+    rowsOfTheirOwn ? portraitRows : BuiltScene.parse(wholeGame),
+    0,
+    {
+      layout,
+      look,
+    },
+  );
   const boxOf = ({
     size: { width, height },
     transform,
@@ -41,13 +49,16 @@ export async function expectWholeGamePicture(
         end: corners[(i + 1) % 4]!,
       }));
     });
-  const mask = await readFile(
-    new URL(
-      "../../../../libs/shared/scene/fixtures/whole-game/reel-mask.png",
-      import.meta.url,
-    ),
-  );
-  const maskAt = sprites.find(({ kind }) => kind === "reels")!.clip!.transform;
+  const imageClip = sprites.find(({ kind }) => kind === "reels")?.clip;
+  const mask =
+    imageClip?.imageId &&
+    (await readFile(
+      new URL(
+        "../../../../libs/shared/scene/fixtures/whole-game/reel-mask.png",
+        import.meta.url,
+      ),
+    ));
+  const maskAt = mask ? imageClip?.transform : undefined;
   const result = await page.evaluate(
     async ({ images, edges, maskAt }) => {
       const pixels = async (image: string) => {
@@ -66,15 +77,23 @@ export async function expectWholeGamePicture(
       if (
         !actual ||
         !expected ||
-        !mask ||
         actual.width !== expected.width ||
         actual.height !== expected.height
       ) {
         throw new Error("The two pictures must have the same dimensions.");
       }
-      const { a, b, c, d, tx, ty } = maskAt;
-      const inMask = new DOMMatrix([a, b, c, d, tx, ty]).inverse();
+      const inMask =
+        maskAt &&
+        new DOMMatrix([
+          maskAt.a,
+          maskAt.b,
+          maskAt.c,
+          maskAt.d,
+          maskAt.tx,
+          maskAt.ty,
+        ]).inverse();
       const coverage = (x: number, y: number) => {
+        if (!mask || !inMask) return 0;
         const at = inMask.transformPoint({ x, y });
         const u = Math.floor(at.x);
         const v = Math.floor(at.y);
@@ -96,6 +115,7 @@ export async function expectWholeGamePicture(
       let compared = 0;
       let edgePixels = 0;
       let interiorMax = 0;
+      const sample: { x: number; y: number; delta: number }[] = [];
       let total = 0;
       for (let i = 0; i < actual.width * actual.height; i++) {
         const x = (i % actual.width) + 0.5;
@@ -123,6 +143,8 @@ export async function expectWholeGamePicture(
           const index = i * 4 + color;
           const delta = Math.abs(actual.data[index]! - expected.data[index]!);
           if (!nearEdge) interiorMax = Math.max(interiorMax, delta);
+          if (!nearEdge && delta > 8 && sample.length < 12)
+            sample.push({ x, y, delta });
           total += delta;
         }
       }
@@ -130,16 +152,21 @@ export async function expectWholeGamePicture(
         compared,
         edgePixels,
         interiorMax,
+        sample,
         mean: total / (compared * 3),
       };
     },
     {
-      images: [ours, reference, mask].map((image) => image.toString("base64")),
+      images: [ours, reference, ...(mask ? [mask] : [])].map((image) =>
+        image.toString("base64"),
+      ),
       edges,
       maskAt,
     },
   );
   expect(result.compared - result.edgePixels).toBeGreaterThan(40_000);
-  expect(result.interiorMax).toBeLessThanOrEqual(8);
+  expect(result.interiorMax, JSON.stringify(result.sample)).toBeLessThanOrEqual(
+    8,
+  );
   expect(result.mean).toBeLessThanOrEqual(1);
 }

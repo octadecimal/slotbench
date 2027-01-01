@@ -6,6 +6,7 @@ import { extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { expect, test, type Page } from "@playwright/test";
+import { BuiltScene } from "@slotbench/scene";
 import {
   checkRecordedRound,
   checkRoundAnswer,
@@ -1087,141 +1088,149 @@ for (const { made, played } of openingSix)
     });
   });
 
-test.describe("standalone opening-six with a wave", () => {
-  let standaloneOut: string;
-  let copies: string;
+for (const rowScale of [undefined, 1.25, 0.8]) {
+  test.describe(`standalone opening-six with a wave${rowScale ? ` and portrait row scale ${rowScale}` : ""}`, () => {
+    let standaloneOut: string;
+    let copies: string;
+    let scene: ReturnType<typeof readScene>;
 
-  test.beforeAll(async ({ browserName }, info) => {
-    void browserName;
-    standaloneOut = await mkdtemp(
-      join(tmpdir(), `mechanaria-opening-wave-w${info.workerIndex}-`),
-    );
-    copies = await mkdtemp(join(tmpdir(), "mechanaria-opening-waving-"));
-    const gameDir = await copyOpeningSix(copies);
-    const file = join(gameDir, "game.json");
-    const game = JSON.parse(await readFile(file, "utf8")) as {
-      frontend: {
-        children: {
-          reelSet: {
-            settings: Record<string, unknown>;
-            references: Record<string, unknown>;
+    test.beforeAll(async ({ browserName }, info) => {
+      void browserName;
+      standaloneOut = await mkdtemp(
+        join(tmpdir(), `mechanaria-opening-wave-w${info.workerIndex}-`),
+      );
+      copies = await mkdtemp(join(tmpdir(), "mechanaria-opening-waving-"));
+      const gameDir = await copyOpeningSix(copies);
+      const sceneFile = join(gameDir, "scene", "scene.json");
+      const doc = BuiltScene.parse(
+        JSON.parse(await readFile(sceneFile, "utf8")),
+      );
+      if (rowScale !== undefined) {
+        doc.layouts.portrait!.rowScale = rowScale;
+        delete doc.grid.maskId;
+        await writeFile(sceneFile, JSON.stringify(doc));
+      }
+      scene = readScene(doc);
+      const file = join(gameDir, "game.json");
+      const game = JSON.parse(await readFile(file, "utf8")) as {
+        frontend: {
+          children: {
+            reelSet: {
+              settings: Record<string, unknown>;
+              references: Record<string, unknown>;
+            };
           };
         };
       };
-    };
-    const { reelSet } = game.frontend.children;
-    reelSet.references["symbols.waveFrom"] = {
-      scene: "pocket-table",
-      element: "piece-gardener",
-    };
-    // Slow enough that a test sees it between two reels.
-    reelSet.settings["waveMs"] = 1_500;
-    await writeFile(file, JSON.stringify(game));
-    await buildStandalone(gameDir, standaloneOut);
-  });
+      const { reelSet } = game.frontend.children;
+      reelSet.references["symbols.waveFrom"] = {
+        scene: "pocket-table",
+        element: "piece-gardener",
+      };
+      // Slow enough that a test sees it between two reels.
+      reelSet.settings["waveMs"] = 1_500;
+      await writeFile(file, JSON.stringify(game));
+      await buildStandalone(gameDir, standaloneOut);
+    });
 
-  test.afterAll(async () => {
-    if (standaloneOut) {
-      await rm(standaloneOut, { recursive: true, force: true });
-    }
-    if (copies) await rm(copies, { recursive: true, force: true });
-  });
+    test.afterAll(async () => {
+      if (standaloneOut) {
+        await rm(standaloneOut, { recursive: true, force: true });
+      }
+      if (copies) await rm(copies, { recursive: true, force: true });
+    });
 
-  test("keeps its open reels through a rotation in mid-wave, a second opening and lost graphics", async ({
-    browser,
-  }) => {
-    const scene = readScene(
-      JSON.parse(
-        await readFile(join(openingSixDir, "scene/scene.json"), "utf8"),
-      ) as unknown,
-    );
-    const cells = clipForElement(
-      scene,
-      landscape.width,
-      landscape.height,
-      "reel-cells",
-    );
-    const open = [false, true, true, true, false];
-    const staticServer = await serveStatic(standaloneOut);
-    const context = await browser.newContext({ viewport: landscape });
-    const page = await context.newPage();
-    try {
-      const watched = watchContextLossErrors(page);
-      await installContextLossProbe(page);
-      await page.clock.install();
-      await page.goto(staticServer.url);
-      const button = page.getByRole("button", { name: "3 open" });
-      await expect(button).toBeEnabled();
-      await expect(page.locator(".sl")).toHaveCount(0);
-      await holdTime(page);
-      const reel = (column: number) =>
-        page.screenshot({
-          clip: {
-            ...cells,
-            x: cells.x + (cells.width / 5) * column,
-            width: cells.width / 5,
-          },
-        });
-      /** Lets held time pass, a step at a time, until something is so. */
-      const until = async (isSo: () => Promise<boolean>) => {
-        await expect
-          .poll(
-            async () => {
-              await page.clock.runFor(100);
-              return isSo();
+    test("keeps its open reels through a rotation in mid-wave, a second opening and lost graphics", async ({
+      browser,
+    }) => {
+      const cells = clipForElement(
+        scene,
+        landscape.width,
+        landscape.height,
+        "reel-cells",
+      );
+      const open = [false, true, true, true, false];
+      const staticServer = await serveStatic(standaloneOut);
+      const context = await browser.newContext({ viewport: landscape });
+      const page = await context.newPage();
+      try {
+        const watched = watchContextLossErrors(page);
+        await installContextLossProbe(page);
+        await page.clock.install();
+        await page.goto(staticServer.url);
+        const button = page.getByRole("button", { name: "3 open" });
+        await expect(button).toBeEnabled();
+        await expect(page.locator(".sl")).toHaveCount(0);
+        await holdTime(page);
+        const reel = (column: number) =>
+          page.screenshot({
+            clip: {
+              ...cells,
+              x: cells.x + (cells.width / 5) * column,
+              width: cells.width / 5,
             },
-            { intervals: [0], timeout: 20_000 },
-          )
-          .toBe(true);
-      };
-      const under = async () =>
-        reelsUnderTallPicture(await page.screenshot({ clip: cells }));
-      /** A press ends the round, so the test stays short. */
-      const ended = async () => {
-        await expect(button).not.toBeFocused();
-        await page.keyboard.press("Space");
-        await until(() => button.isEnabled());
-        expect(await under()).toEqual(open);
-      };
+          });
+        /** Lets held time pass, a step at a time, until something is so. */
+        const until = async (isSo: () => Promise<boolean>) => {
+          await expect
+            .poll(
+              async () => {
+                await page.clock.runFor(100);
+                return isSo();
+              },
+              { intervals: [0], timeout: 20_000 },
+            )
+            .toBe(true);
+        };
+        const under = async () =>
+          reelsUnderTallPicture(await page.screenshot({ clip: cells }));
+        /** A press ends the round, so the test stays short. */
+        const ended = async () => {
+          await expect(button).not.toBeFocused();
+          await page.keyboard.press("Space");
+          await until(() => button.isEnabled());
+          expect(await under()).toEqual(open);
+        };
 
-      // It spins first: a reel that has not started yet looks landed too.
-      const atStart = await reel(4);
-      await button.click();
-      await expect(button).toBeDisabled();
-      await until(async () => !(await reel(4)).equals(atStart));
-      // It has landed when it shows the same picture twice.
-      let last = await reel(4);
-      let landed = false;
-      await until(async () => {
-        const now = await reel(4);
-        landed = now.equals(last);
-        last = now;
-        return landed;
-      });
-      // The figure stands to the right, so the wave reaches the right-hand open reel
-      // first. There it has arrived, and not yet at the left-hand one.
-      const [far, near] = [await reel(1), await reel(3)];
-      await until(async () => !(await reel(3)).equals(near));
-      expect((await reel(1)).equals(far)).toBe(true);
-      await page.setViewportSize(portrait);
-      await page.clock.runFor(100);
-      await page.setViewportSize(landscape);
-      // The wave goes on to the other reels.
-      await until(async () => (await under()).join() === open.join());
-      await ended();
+        // It spins first: a reel that has not started yet looks landed too.
+        const atStart = await reel(4);
+        await button.click();
+        await expect(button).toBeDisabled();
+        await until(async () => !(await reel(4)).equals(atStart));
+        // It has landed when it shows the same picture twice.
+        let last = await reel(4);
+        let landed = false;
+        await until(async () => {
+          const now = await reel(4);
+          landed = now.equals(last);
+          last = now;
+          return landed;
+        });
+        // The figure stands to the right, so the wave reaches the right-hand open reel
+        // first. There it has arrived, and not yet at the left-hand one.
+        const [far, near] = [await reel(1), await reel(3)];
+        await until(async () => !(await reel(3)).equals(near));
+        expect((await reel(1)).equals(far)).toBe(true);
+        await page.setViewportSize(portrait);
+        await page.clock.runFor(100);
+        await page.setViewportSize(landscape);
+        // The wave goes on to the other reels.
+        await until(async () => (await under()).join() === open.join());
+        await ended();
 
-      // The same reels open again.
-      const opened = await reel(1);
-      await button.click();
-      await expect(button).toBeDisabled();
-      await until(async () => !(await reel(1)).equals(opened));
-      await ended();
+        // The same reels open again.
+        const opened = await reel(1);
+        await button.click();
+        await expect(button).toBeDisabled();
+        await until(async () => !(await reel(1)).equals(opened));
+        await ended();
 
-      await loseAndRestoreAtMoment(page);
-      expect(watched.problems).toEqual([]);
-    } finally {
-      await context.close();
-      await staticServer.stop();
-    }
+        await loseAndRestoreAtMoment(page);
+        expect(watched.problems).toEqual([]);
+      } finally {
+        await context.close();
+        await staticServer.stop();
+      }
+    });
   });
-});
+}

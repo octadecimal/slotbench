@@ -22,7 +22,7 @@ import type {
   TextNode,
 } from "./contract.ts";
 import { tallClip } from "./contract.ts";
-import { reelBoxes, reelGrid, reelTravel } from "./grid.ts";
+import { placeReelSlot, reelBoxes, reelGrid, reelTravel } from "./grid.ts";
 import { elementFinder, reelOf, removed } from "./find.ts";
 import { runStage, type StageRun, type SymbolClipHost } from "./run-stage.ts";
 
@@ -36,7 +36,9 @@ export interface StandInScene {
   readonly clips?: readonly ClipFact[];
   readonly idle?: Readonly<Record<string, string | null>>;
   /** Portrait places for the same elements. The opening moves and scales with its element. */
-  readonly portrait?: Pick<StandInScene, "elements" | "size">;
+  readonly portrait?: Pick<StandInScene, "elements" | "size"> & {
+    readonly reelOpening?: Box;
+  };
   readonly reels?: {
     /** The element that is the reel area. */
     readonly element: string;
@@ -175,17 +177,24 @@ export function createStandInStage(
       const portBounds = portrait.size ?? sceneBounds(portrait.elements);
       const portraitReels = reels && {
         ...reels,
-        opening: moveWith(
-          reels.opening,
-          elements[reels.element],
-          portrait.elements[reels.element],
-        ),
+        opening:
+          portrait.reelOpening ??
+          moveWith(
+            reels.opening,
+            elements[reels.element],
+            portrait.elements[reels.element],
+          ),
       };
       return [...(built.get(id) ?? [])].map(([name, part]) => {
         const portraitPlace = portrait.elements[name];
         if (!portraitPlace) throw new Error(`"${name}" has no portrait place.`);
         const landscape = measure(elements[name]!, reels, landBounds);
         const next = measure(portraitPlace, portraitReels, portBounds);
+        part.setLayoutGrids(
+          landscape.grid,
+          next.grid,
+          portrait.reelOpening !== undefined,
+        );
         return { part, landscape, next };
       });
     },
@@ -496,10 +505,20 @@ class RecordedPart implements StagePart {
     center: { readonly x: number; readonly y: number },
     row?: number,
   ): SymbolNode {
-    const { set, remove, isAlive } = this.#attach("symbol", {
-      center,
-      symbol: undefined,
+    const attachedRest = this.rest;
+    const currentCenter = () =>
+      row === undefined ||
+      this.#rows === undefined ||
+      attachedRest === this.rest
+        ? center
+        : placeReelSlot(center, row, this.#rows, attachedRest, this.rest);
+    const entry = (symbol: string | undefined) => ({
+      get center() {
+        return currentCenter();
+      },
+      symbol,
     });
+    const { set, remove, isAlive } = this.#attach("symbol", entry(undefined));
     let shown: string | undefined;
     const position =
       this.#column !== undefined &&
@@ -518,7 +537,7 @@ class RecordedPart implements StagePart {
           throw new Error(`The scene has no picture for symbol "${symbol}".`);
         }
         shown = symbol;
-        set({ center, symbol });
+        set(entry(symbol));
       },
       playClip: (clip, options) => {
         if (!isAlive()) throw removed("symbol");
@@ -639,7 +658,15 @@ class RecordedPart implements StagePart {
 }
 
 class RecordedReel extends RecordedPart implements ReelPart {
-  readonly #travel = reelTravel((x, y) => super.move(x, y));
+  readonly #travel = reelTravel(
+    (x, y) => super.move(x, y),
+    () => this.rest.height,
+  );
+  override setRest(rest: Box, visible: boolean, scene?: Box) {
+    const height = this.rest.height;
+    super.setRest(rest, visible, scene);
+    if (height !== rest.height) this.#travel.relayout();
+  }
   #blur = 0;
   readonly #slots = new Map<number, number>();
   #tall: (() => TallState | undefined) | undefined;
@@ -710,6 +737,8 @@ class RecordedReel extends RecordedPart implements ReelPart {
 
 class RecordedElement extends RecordedPart implements StageElement {
   grid: ReelGrid;
+  layoutGrids: readonly ReelGrid[];
+  #scalesRows = false;
   #displayGrid: ReelGrid;
   readonly #sceneId: string;
   readonly #name: string;
@@ -735,6 +764,7 @@ class RecordedElement extends RecordedPart implements StageElement {
     this.#symbolHost = symbolHost;
     this.#part = part;
     this.grid = grid;
+    this.layoutGrids = [grid];
     this.#displayGrid = grid;
     this.#reels =
       reels?.element === name
@@ -812,8 +842,22 @@ class RecordedElement extends RecordedPart implements StageElement {
       options.cut,
     );
   }
+  setLayoutGrids(landscape: ReelGrid, portrait: ReelGrid, scalesRows: boolean) {
+    this.#scalesRows = scalesRows;
+    if (scalesRows || this.#reels.length === 0) {
+      this.layoutGrids = [landscape, portrait];
+    }
+  }
   place({ rest, grid, visible, scene }: ReturnType<typeof measure>) {
     this.#displayGrid = grid;
+    if (this.#scalesRows && this.#reels.length > 0) {
+      this.grid = grid;
+      this.setRest(rest, visible, scene);
+      for (const [column, box] of reelBoxes(grid).entries()) {
+        this.#reels[column]!.setRest(box, visible, scene);
+      }
+      return;
+    }
     if (!this.#reels.length) this.grid = grid;
     this.setRest(this.#reels.length ? this.rest : rest, visible, scene);
     for (const reel of this.#reels) reel.setRest(reel.rest, visible, scene);

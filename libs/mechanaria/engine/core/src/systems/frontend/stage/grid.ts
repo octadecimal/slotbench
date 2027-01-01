@@ -34,23 +34,51 @@ export function reelBoxes({ opening, cells }: ReelGrid): Box[] {
   );
 }
 
+/** Moves an attachment to the same row of a reel whose opening changed. */
+export function placeReelSlot(
+  center: { readonly x: number; readonly y: number },
+  row: number,
+  rows: number,
+  from: Box,
+  to: Box,
+) {
+  return {
+    x: center.x + (to.x - from.x) + (to.width - from.width) / 2,
+    y:
+      center.y +
+      (to.y - from.y) +
+      ((to.height - from.height) / rows) * (row + 0.5),
+  };
+}
+
 /** Shares a reel's position with its attachments when its mover places a frame. */
 export function reelTravel(
   move: (x: number, y: number) => void,
-): Pick<ReelPart, "move" | "roll" | "onRoll"> {
+  height: () => number,
+): Pick<ReelPart, "move" | "roll" | "onRoll"> & { relayout(): void } {
   const listeners = new Set<(frame: ReelFrame | "move" | undefined) => void>();
+  let rolling = false;
+  let offset = 0;
+  let rollHeight = 0;
   return {
     move(x, y) {
+      rolling = false;
       move(x, y);
       for (const listener of listeners) listener("move");
     },
     roll(y, frame) {
+      rolling = frame !== undefined && !frame.settled;
+      offset = y;
+      rollHeight = height();
       move(0, y);
       for (const listener of listeners) listener(frame);
     },
     onRoll(listener) {
       listeners.add(listener);
       return () => void listeners.delete(listener);
+    },
+    relayout() {
+      if (rolling && rollHeight > 0) move(0, (offset / rollHeight) * height());
     },
   };
 }

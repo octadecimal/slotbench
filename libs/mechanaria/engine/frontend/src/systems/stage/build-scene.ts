@@ -716,13 +716,13 @@ export function buildScene(
           if (state.trackRoll && stoppedDuringFade[winner.reel]) continue;
 
           const whole = state.trackRoll ? live.whole : 0;
-          const cx =
-            cell.x + cell.width / 2 + (state.trackRoll ? live.offsetX : 0);
+          const pose = reels[winner.reel]!.pose;
+          const cx = cell.x + cell.width / 2 + (state.trackRoll ? pose.x : 0);
           const cy =
             cell.y +
             cell.height / 2 +
             whole * cellH +
-            (state.trackRoll ? live.offsetY : 0);
+            (state.trackRoll ? pose.y : 0);
           if (state.trackRoll && cy - cellH > openingBottom) continue;
 
           const key = `${winner.reel}:${winner.row}`;
@@ -1247,9 +1247,11 @@ export function buildScene(
   const turn = (tall: boolean) => {
     const next = tall && portrait ? "portrait" : "landscape";
     if (current === next) return false;
+    const priorGrid = reelsElement?.grid;
     current = next;
     for (const apply of updates[next]) apply();
     applyLook(next);
+    if (reelsElement?.grid !== priorGrid) reelsElement?.lookChanged();
     for (const [id, front] of fronts) syncFront(id, front);
     return true;
   };

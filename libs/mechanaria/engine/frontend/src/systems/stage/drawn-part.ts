@@ -2,6 +2,7 @@ import type { Matrix as SceneMatrix } from "@slotbench/scene";
 import type { Json } from "mechanaria-engine-core/contract";
 import {
   reelOf,
+  placeReelSlot,
   reelTravel,
   removed,
   type Box,
@@ -685,7 +686,7 @@ export class DrawnPart implements StagePart {
   }
 
   attachSymbol(
-    center: { readonly x: number; readonly y: number },
+    at: { readonly x: number; readonly y: number },
     row?: number,
   ): SymbolNode {
     const symbolSprite = new Sprite({ visible: false });
@@ -694,6 +695,9 @@ export class DrawnPart implements StagePart {
       ? new Sprite({ visible: false })
       : undefined;
     const reelOptions = this.#reelOptions;
+    const attachedRest = this.rest;
+    let lastRest = attachedRest;
+    const center = { ...at };
     const inShownGrid =
       reelOptions !== undefined &&
       row !== undefined &&
@@ -789,6 +793,13 @@ export class DrawnPart implements StagePart {
       }
     };
     const refresh = () => {
+      if (row !== undefined && reelOptions && lastRest !== this.rest) {
+        Object.assign(
+          center,
+          placeReelSlot(at, row, reelOptions.rows, attachedRest, this.rest),
+        );
+        lastRest = this.rest;
+      }
       const blur = this.#blur;
       const seen = row === undefined ? 1 : (this.#rowOpacity.get(row) ?? 1);
       if (shown === undefined || seen === 0) {
@@ -1019,7 +1030,15 @@ export class DrawnPart implements StagePart {
 }
 
 export class DrawnReel extends DrawnPart implements ReelPart {
-  readonly #travel = reelTravel((x, y) => super.move(x, y));
+  readonly #travel = reelTravel(
+    (x, y) => super.move(x, y),
+    () => this.rest.height,
+  );
+  override setRest(rest: Box, atRest: Pose, scene?: Box) {
+    const height = this.rest.height;
+    super.setRest(rest, atRest, scene);
+    if (rest.height !== height) this.#travel.relayout();
+  }
   override move(x: number, y: number) {
     this.setBlur(0);
     this.#travel.move(x, y);
