@@ -33,7 +33,7 @@ import type {
 } from "../model/lines-draft";
 import { gameView } from "../model/lines-game-view";
 import type { GameView } from "../model/lines-game-view";
-import { setModeGridEffects } from "../model/mode-overrides";
+import { linesMode, setModeGridEffects } from "../model/mode-overrides";
 import { emitTourEvent } from "../stage-kit/signals";
 import { WAGER_MODES_UI_ENABLED } from "../model/wager-modes";
 import "./features.css";
@@ -295,6 +295,7 @@ export function FeatureEditor({ draft }: { draft: StudioDraft<LinesDraft> }) {
             revisionId={id}
             onEnableFreeSpins={enableFreeSpins}
             onEnableHoldSpin={enableHoldSpin}
+            onOpenGameView={(next) => openGameSubView(next, linesMode.id)}
           />
           {error && <p role="alert">{error}</p>}
           {details}

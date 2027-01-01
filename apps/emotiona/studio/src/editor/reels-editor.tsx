@@ -166,6 +166,15 @@ export function ReelsEditor(props: EditorProps<LinesDraft>) {
   const shift = active.gridEffects?.reelShift;
   const preceding = wrap(center - centerRow - 1, length);
   const precedingSymbol = active.strips[reel]?.[preceding];
+  const drops = active.gridEffects?.symbolDrops;
+  // The first drop fills from the stops above the window, nearest first.
+  const entering = drops
+    ? Array.from({ length: Math.min(dimensions.rows, length) }, (_, above) => {
+        const stop = wrap(center - centerRow - 1 - above, length);
+        const id = active.strips[reel]?.[stop] ?? "";
+        return `stop ${stop + 1} · ${symbols.get(id)?.name ?? id}`;
+      })
+    : [];
   const locked = new Set(active.lockedStops?.map(stopId));
   const selected = selection?.kind === "reel-stop" ? selection.id : undefined;
   const position = selectedStop(active, selection);
@@ -250,7 +259,7 @@ export function ReelsEditor(props: EditorProps<LinesDraft>) {
   function changeSource(rawSource: string) {
     if (readOnly) return;
     const nextSource = decodeReelSource(rawSource);
-    if (nextSource === "independent" && shift) return;
+    if (nextSource === "independent" && (shift || drops)) return;
     if (
       nextSource === "independent" &&
       !cellWeightRows(active).some(([, weight]) => weight > 0)
@@ -395,6 +404,12 @@ export function ReelsEditor(props: EditorProps<LinesDraft>) {
                 Reel {reel + 1} preceding stop {preceding + 1} ·{" "}
                 {symbols.get(precedingSymbol)?.name ?? precedingSymbol}
                 {precedingSymbol === shift.marker && " · shift marker"}
+              </p>
+            )}
+            {drops && (
+              <p className="studio-note">
+                Reel {reel + 1} can refill from above:{" "}
+                {entering.join(", then ")}
               </p>
             )}
 

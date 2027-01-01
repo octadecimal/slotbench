@@ -8,7 +8,7 @@ import {
   readEditor,
   revisionDefinition,
 } from "../games/revision-client";
-import { previewSweep, sweepParameters } from "../analysis/sweep";
+import { sweepParameters } from "../analysis/sweep";
 import { exportDefinition, previewDefinition } from "../library/imports";
 import { symbolRemovalBlocker } from "../model/lines-draft/references";
 import { resizeDraftDimensions } from "../model/lines-draft/resize";
@@ -110,7 +110,7 @@ it.each<[string, (events: Wire["events"]) => void, RegExp]>([
 
 it("rejects a second credit for the same trio", () => {
   const round = golden().rounds.find((round) => round["total"] === "14000000")!;
-  const altered = structuredClone(round);
+  const altered: Record<string, unknown> = structuredClone(round);
   const ledger = altered["events"] as {
     payload: Record<string, unknown>;
     delta: string;

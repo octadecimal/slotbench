@@ -19,7 +19,8 @@ const REPO_ROOT = resolve(import.meta.dirname, "../../../../..").replaceAll(
 // The rising cascade multiplier list and its controls bring it to 1,359,004 B.
 // The collect marker checks and control bring it to 1,361,506 B.
 // Reel shift authoring and event validation bring it to 1,368,482 B.
-const STUDIO_JS_BUDGET = 1_369_000;
+// Symbol drops authoring, board checks and playback bring it to 1,383,964 B.
+const STUDIO_JS_BUDGET = 1_384_000;
 const STUDIO_CSS_BUDGET = 268_000;
 
 // Stages, the tour player and the account pages load on demand. The account

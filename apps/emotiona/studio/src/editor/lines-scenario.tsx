@@ -575,6 +575,12 @@ export function LinesScenario({
         data-tour="win-rules-workspace"
         aria-label="Painted scenario"
       >
+        {value.gridEffects?.symbolDrops && (
+          <p className="studio-note">
+            Single-board evaluation. A painted grid has no stop history, so
+            nothing drops.
+          </p>
+        )}
         {value.gridEffects?.reelShift && (
           <p className="studio-note">
             Single-grid evaluation. A painted grid has no preceding reel stops.

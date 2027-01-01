@@ -580,7 +580,12 @@ export function defaultWagerCostBounds(
 }
 
 /** Reel shift and symbol drops read stops in order, so their strips stay put. */
-function hasFixedStrips(settings: LinesDraft["gridEffects"]) {
+function hasFixedStrips(
+  settings:
+    | { readonly reelShift?: unknown; readonly symbolDrops?: unknown }
+    | null
+    | undefined,
+) {
   return Boolean(settings?.reelShift || settings?.symbolDrops);
 }
 
