@@ -67,9 +67,7 @@ it("steps Playtest through every board and highlights only paid lines", () => {
       undefined,
       1,
       steps[steps.indexOf(step) + 1]?.motion?.operation,
-    ).map(
-      (beat) => beat.frame,
-    ),
+    ).map((beat) => beat.frame),
   );
   // The opening board shows its paid line before its value symbols leave.
   expect(motions[0]?.map(({ motionLabel }) => motionLabel)).toEqual([

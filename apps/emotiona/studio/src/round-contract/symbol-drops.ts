@@ -216,8 +216,7 @@ export function verifySymbolDrops(
       return fallen;
     });
     ensure(
-      fall.operation === "symbol-fall" &&
-        !differs(fall.reelMoves, moves),
+      fall.operation === "symbol-fall" && !differs(fall.reelMoves, moves),
       "Symbol fall stops disagree with the board.",
     );
     const filled = emptied.map((column, reel) => {

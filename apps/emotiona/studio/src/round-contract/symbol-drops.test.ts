@@ -192,11 +192,7 @@ it.each<[string, (math: Draft) => void, RegExp]>([
     (math) => Object.assign(drops(math), { leave: "always" }),
     /only when collected/u,
   ],
-  [
-    "a zero value",
-    (math) => (drops(math).values[0]![1] = "0"),
-    /coin value/u,
-  ],
+  ["a zero value", (math) => (drops(math).values[0]![1] = "0"), /coin value/u],
   [
     "a value above MAX_COIN",
     (math) => (drops(math).values[0]![1] = "1000000000001"),

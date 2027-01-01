@@ -610,11 +610,11 @@ function buildGridTransformStep(options: {
     }),
     ...(transform.operation === "reel-shift" &&
       transform.reelMoves && {
-      reelShift: {
-        reels: transform.reelMoves.map(([reel]) => reel),
-        runningTotal: transformEvent.runningTotal,
-      },
-    }),
+        reelShift: {
+          reels: transform.reelMoves.map(([reel]) => reel),
+          runningTotal: transformEvent.runningTotal,
+        },
+      }),
     newlyLockedCells: new Set([
       ...newlyLockedKeys,
       ...[...heldSet].filter((key) => !previousHeldCells.has(key)),
@@ -844,11 +844,11 @@ function buildGridTransformStep(options: {
       : transform.operation === "symbol-leave" ||
           transform.operation === "symbol-fall"
         ? operationLabel(transform.operation, stepIndex)
-      : transform.operation === "cascade"
-        ? `Cascade step ${stepIndex}${stepOf}`
-        : transform.operation === "respin"
-          ? `Respin step ${stepIndex}${stepOf}`
-          : `${transform.operation[0]?.toUpperCase() ?? ""}${transform.operation.slice(1)} step ${stepIndex}${stepOf}`;
+        : transform.operation === "cascade"
+          ? `Cascade step ${stepIndex}${stepOf}`
+          : transform.operation === "respin"
+            ? `Respin step ${stepIndex}${stepOf}`
+            : `${transform.operation[0]?.toUpperCase() ?? ""}${transform.operation.slice(1)} step ${stepIndex}${stepOf}`;
 
   return {
     kind: "grid-effect",

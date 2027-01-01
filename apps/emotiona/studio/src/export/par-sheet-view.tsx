@@ -1334,8 +1334,8 @@ function ModesReelsSection({
               : symbolDrops
                 ? "Grid effects · Symbol drops"
                 : gridEffects.untilNoWin
-                ? `Grid effects · ${gridEffects.repeat} · Until no win (safety bound ${gridEffects.limit} falls)`
-                : `Grid effects · ${gridEffects.repeat} (limit ${gridEffects.limit})`}
+                  ? `Grid effects · ${gridEffects.repeat} · Until no win (safety bound ${gridEffects.limit} falls)`
+                  : `Grid effects · ${gridEffects.repeat} (limit ${gridEffects.limit})`}
           </h4>
           {reelShift && (
             <p className="studio-par-note">
