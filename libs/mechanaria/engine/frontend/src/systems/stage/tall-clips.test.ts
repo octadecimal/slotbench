@@ -212,6 +212,38 @@ describe("the clips of an open reel", () => {
     expect(draws()).toEqual([1, 1]);
   });
 
+  it("plays the clip for the row of the landing, where it has one", () => {
+    // The second row's clip rises only half as far.
+    const lower = opens("host", "opens-2");
+    const { attach, drawn, top } = table([
+      opens("host"),
+      {
+        ...lower,
+        bones: [
+          {
+            boneId: "root",
+            keys: [
+              { at: 0, pose: [0, 0, 0, 1, 1] },
+              { at: 1, pose: [0, -100, 0, 1, 1] },
+            ],
+          },
+        ],
+      },
+    ]);
+    const { node } = attach(0);
+    expect(node.clips(1).picture?.name).toBe("opens-2");
+    expect(node.clips(0).picture?.name).toBe("opens");
+    for (const [row, share] of [
+      [1, 0.5],
+      [0, 1],
+      [undefined, 1],
+    ] as const) {
+      node.show({ ...standing, clip: { row, time: 700 } });
+      expect(drawn(0).map(top)).toHaveLength(1);
+      expect(drawn(0).map(top)[0]).toBeCloseTo(-risen(0.35) * share, 4);
+    }
+  });
+
   it("goes round in its loop without a jump", () => {
     const { attach, drawn, top } = table();
     const { node } = attach(0);
