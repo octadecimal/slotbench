@@ -341,7 +341,8 @@ export function createSpinGesture({
   /**
    * The spent press that a click belongs to, if any. A late one may carry no pointer id,
    * and then cannot be told from a screen reader's: it is taken, as never to pay wrongly
-   * comes first.
+   * comes first. Such a click follows a release, so a press with none heard has none: some
+   * browsers send nothing to a button that has turned off.
    */
   const spentBy = (e: MouseEvent) => {
     if (!isOnButton(e.target) && !isOnAutoButton(e.target)) return undefined;
@@ -349,8 +350,10 @@ export function createSpinGesture({
       "pointerType" in e && e.pointerType !== "" && "pointerId" in e
         ? e.pointerId
         : undefined;
-    if (typeof pointer !== "number") return spentPointers.keys().next().value;
-    return spentPointers.has(pointer) ? pointer : undefined;
+    if (typeof pointer === "number") {
+      return spentPointers.has(pointer) ? pointer : undefined;
+    }
+    return [...spentPointers].find(([, press]) => press.released)?.[0];
   };
 
   /** From a screen reader or `click()`, which make no press and no key. */

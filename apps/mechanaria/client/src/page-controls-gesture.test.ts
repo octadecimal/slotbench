@@ -168,6 +168,26 @@ it.each([
   expect(spin).toHaveBeenCalledTimes(1);
 });
 
+// Some browsers send nothing to a button that has turned off, so the release is never
+// heard. A click without an id comes after a release, and so is none of that press.
+it("lets Spin be clicked after a press whose release is never heard", () => {
+  const { send, spin, onAuto, pressEndAuto } = overAPage();
+  pressEndAuto("");
+  vi.advanceTimersByTime(600);
+  send("click", readerClick());
+  expect(spin).toHaveBeenCalledTimes(1);
+  // With its id it is still the click of that press.
+  expect(
+    send("click", {
+      ...click,
+      detail: 1,
+      pointerId: 7,
+      ...onAuto,
+      pointerType: "touch",
+    }),
+  ).toBe(false);
+});
+
 it("takes one click and no more", () => {
   const { send, spin, pressEndAuto } = overAPage();
   pressEndAuto();
