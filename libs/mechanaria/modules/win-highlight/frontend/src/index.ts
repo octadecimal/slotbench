@@ -467,6 +467,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     activeStrength = strength(),
     activeStyle: WinStyle = effectiveStyle(),
     trackRoll = false,
+    openReels: readonly number[] = reelArea?.openReels?.() ?? [],
   ) => {
     if (activeStyle === "symbols") {
       drawing?.draw([]);
@@ -542,10 +543,9 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     if (sheetAlpha > 0 && cells) {
       const scene = cells.scene;
       // An open reel is one picture: none of it is dimmed when one of its cells wins.
-      const open = reelArea?.openReels?.() ?? [];
       const undimmed = (list: readonly Position[]): Position[] => [
-        ...list.filter(([reel]) => !open.includes(reel)),
-        ...open
+        ...list.filter(([reel]) => !openReels.includes(reel)),
+        ...openReels
           .filter((reel) => list.some(([of]) => of === reel))
           .flatMap((reel) =>
             (grid[reel] ?? []).map((_, row) => [reel, row] as const),
@@ -936,6 +936,8 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     const leavingStrength = strength();
     const startSheetAlpha = currentSheetOpacity(start, leavingStyle);
     const leavingOpening = openingStateAt(start);
+    // A fast reel may have left before the sheet has faded, which keeps its shape.
+    const leavingOpen = [...(reelArea?.openReels?.() ?? [])];
     const startOpacities = new Map(
       leavingCells.map((entry) => {
         const key = fadeKey(entry);
@@ -992,6 +994,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
         leavingStrength,
         leavingStyle,
         true,
+        leavingOpen,
       );
     };
     leaveLayout = cells?.onLayout(() => drawFading(timer.now()));

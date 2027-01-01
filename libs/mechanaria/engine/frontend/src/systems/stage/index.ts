@@ -238,6 +238,13 @@ async function openStage(
       }),
     );
   }
+  if (clock.observeRestOnly) {
+    taken.push(
+      clock.observeRestOnly((restOnly, atMs) => {
+        meter.onRestOnlyChange(restOnly, atMs);
+      }),
+    );
+  }
   if (clock.observeFrames) {
     taken.push(
       clock.observeFrames((frame) => {
@@ -445,6 +452,7 @@ async function openStage(
     },
     uploadTextures,
     maxTextureSize,
+    tallClips: (sceneId, elementId) => stageMotion?.tall(sceneId, elementId),
     registerText(read) {
       textReaders.add(read);
       return () => {

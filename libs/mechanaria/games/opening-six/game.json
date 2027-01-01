@@ -59,7 +59,12 @@
           "stagger": 280,
           "tensionSymbol": "top",
           "tensionCount": 3,
-          "tallSymbol": "top"
+          "tallSymbol": "top",
+          "leaveFrom": 300,
+          "leaveBy": 600,
+          "leaveRow": 120,
+          "leaveSink": 0.3,
+          "waterline": 0.2
         },
         "references": {
           "reels.root": { "scene": "pocket-table", "element": "reel-area" },
@@ -367,6 +372,44 @@
                   "clip": { "value": "logo-win" },
                   "strength": { "value": 1 }
                 }
+              }
+            ]
+          }
+        ]
+      },
+      "gardenerOpens": {
+        "title": "Reach to the reels before they open",
+        "on": { "round": "grid-transformed" },
+        "phase": "before",
+        "do": [
+          {
+            "block": "if",
+            "condition": {
+              "left": { "from": "event.payload.operation" },
+              "is": "equal",
+              "right": { "value": "expand" }
+            },
+            "then": [
+              {
+                "block": "call",
+                "target": "stage",
+                "trigger": "playSceneClip",
+                "wait": false,
+                "with": {
+                  "scene": { "value": "pocket-table" },
+                  "clip": { "value": "reach out" }
+                }
+              },
+              {
+                "block": "first-of",
+                "do": [
+                  {
+                    "block": "wait-for-event",
+                    "target": "stage",
+                    "event": "clipMarker"
+                  },
+                  { "block": "wait-for-time", "ms": 600 }
+                ]
               }
             ]
           }

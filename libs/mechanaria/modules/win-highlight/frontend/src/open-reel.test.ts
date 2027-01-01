@@ -24,12 +24,15 @@ function bigWin(opened: readonly number[], style: "boxes" | "symbols") {
     },
   });
   const element = stage.system.element(ref("reels"));
-  for (const column of opened) {
-    element
-      .reel(column)
-      .attachTall(stage.system.element(ref("tall")))
-      .show({ rise: 1, opacity: 1, beneath: 1, rolled: 0 });
-  }
+  const tall = new Map(
+    opened.map((column) => {
+      const node = element
+        .reel(column)
+        .attachTall(stage.system.element(ref("tall")));
+      node.show({ rise: 1, opacity: 1, beneath: 1, rolled: 0 });
+      return [column, node] as const;
+    }),
+  );
   const audio = createStandInAudio(clock.system, {});
   const systems: Record<string, unknown> = {
     clock: clock.system,
@@ -55,7 +58,7 @@ function bigWin(opened: readonly number[], style: "boxes" | "symbols") {
     word: (key) => key,
     system: ({ descriptor: { name } }) => systems[name] as never,
   });
-  return { clock, stage, element, running };
+  return { clock, stage, element, running, tall };
 }
 
 function sheetOpenings(opened: number, positions: Cells) {
@@ -151,4 +154,29 @@ it("keeps an open reel bright when the next line takes another of its cells", ()
   });
   // As an ordinary symbol that is in both lines, it never dims.
   expect(Math.min(...watch(win, 1))).toBe(1);
+});
+
+it("keeps the shape of the fading dark sheet when an open reel has left already", async () => {
+  const win = bigWin([2], "boxes");
+  const openings = () => {
+    const sheet = win.stage
+      .attached(win.element)
+      .flatMap((one): readonly Shape[] => ("shapes" in one ? one.shapes : []))
+      .find((shape) => shape.shape === "rectangle" && shape.fill === "#000000");
+    return sheet?.shape === "rectangle" ? sheet.openings : undefined;
+  };
+  void win.running.call("mark", {
+    positions: [
+      [0, 1],
+      [2, 1],
+    ],
+  });
+  win.clock.advance(1_000);
+  const before = openings();
+  await win.running.call("clear", { soft: true });
+  // A fast reel is at rest again while the sheet still fades.
+  win.tall.get(2)!.show(undefined);
+  expect(win.element.openReels?.()).toEqual([]);
+  win.clock.advance(40);
+  expect(openings()).toEqual(before);
 });

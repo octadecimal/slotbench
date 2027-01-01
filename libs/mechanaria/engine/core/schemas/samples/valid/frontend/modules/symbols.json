@@ -38,6 +38,45 @@
       "default": 0,
       "unit": "ms",
       "min": 0
+    },
+    "leaveFrom": {
+      "type": "number",
+      "title": "Symbols begin to leave",
+      "about": "Under a picture with a clip, after the clip's start.",
+      "default": 60,
+      "unit": "ms",
+      "min": 0
+    },
+    "leaveBy": {
+      "type": "number",
+      "title": "Lowest symbol is gone",
+      "about": "After the clip's start.",
+      "default": 180,
+      "unit": "ms",
+      "min": 0
+    },
+    "leaveRow": {
+      "type": "number",
+      "title": "Each row above, later",
+      "about": "How much later the symbol in each row above the lowest is gone.",
+      "default": 0,
+      "unit": "ms",
+      "min": 0
+    },
+    "leaveSink": {
+      "type": "number",
+      "title": "Sinking as they leave",
+      "about": "In parts of a cell.",
+      "default": 0,
+      "min": 0
+    },
+    "waterline": {
+      "type": "number",
+      "title": "Waterline",
+      "about": "The height in its cell below which a leaving symbol cannot be seen, in parts of the cell. 0 is none.",
+      "default": 0,
+      "min": 0,
+      "max": 1
     }
   },
   "triggers": {

@@ -2105,9 +2105,17 @@
     }
   ],
   "animation": {
-    "motion": "2af7fe7c2750c9257e018aeacb66e07c91336d315d16ed1ec657e9e025fb6e3e",
+    "motion": "276215f4854de5977205b61819143278108d1c65cd48649384b31b0ba4c5767c",
     "pictures": ["piece-gardener-cheer-1"],
     "fitted": [
+      {
+        "target": { "kind": "element", "id": "tall-water" },
+        "variant": "tall-water-1"
+      },
+      {
+        "target": { "kind": "element", "id": "tall-top" },
+        "variant": "tall-top-1"
+      },
       {
         "target": { "kind": "element", "id": "piece-gardener" },
         "variant": "piece-gardener-1"

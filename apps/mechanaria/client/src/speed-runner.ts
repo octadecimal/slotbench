@@ -171,25 +171,25 @@ export function waitForIdle(
 }
 
 /**
- * Resolves once no continuous movement is active on the stage meter.
- * Rejects with `StillMovingError` if movement is still active after `timeoutMs`.
+ * Resolves once no continuous movement is active on the stage meter, apart from what
+ * rests, such as an open reel's loop. Rejects with `StillMovingError` if movement is still active after `timeoutMs`.
  */
 export function waitForStill(
   stage: MeterStage,
   timeoutMs = 5_000,
 ): Promise<void> {
-  if (!stage.meter.isMoving()) return Promise.resolve();
+  if (!stage.meter.isBusy()) return Promise.resolve();
   return new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => {
       unsub();
-      if (!stage.meter.isMoving()) {
+      if (!stage.meter.isBusy()) {
         resolve();
         return;
       }
       reject(new StillMovingError(timeoutMs));
     }, timeoutMs);
-    const unsub = stage.meter.subscribeMoving((moving) => {
-      if (!moving) {
+    const unsub = stage.meter.subscribeBusy((busy) => {
+      if (!busy) {
         clearTimeout(timer);
         unsub();
         resolve();

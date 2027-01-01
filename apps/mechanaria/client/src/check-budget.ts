@@ -411,6 +411,36 @@ export function measureMomentLayers(args: {
     if (entry) layers.push(entry);
   };
 
+  /** How large an open reel draws the art of this element. */
+  const recordTall = (id: string, reel: Box) => {
+    walkElements(layout.elements, (el) => {
+      if (el.id !== id) return;
+      walkElements([el], (part) => {
+        const sprite = layout.elementSprites.get(part.id);
+        if (!sprite || isEmptyImage(sprite.imageId, imageInfo)) return;
+        const box = boxThrough(sprite.transform, {
+          x: 0,
+          y: 0,
+          width: sprite.size.width,
+          height: sprite.size.height,
+        });
+        const scale = Math.min(
+          reel.width / box.width,
+          reel.height / box.height,
+        );
+        const info = imageInfo?.get(sprite.imageId);
+        recordDrawnSize(
+          sprite.imageId,
+          `tall:${id} (${sprite.imageId})`,
+          info?.width ?? sprite.size.width,
+          info?.height ?? sprite.size.height,
+          box.width * scale,
+          box.height * scale,
+        );
+      });
+    });
+  };
+
   // 1. Element artwork sprites (and look-transition blend overlays)
   const baseLayout =
     transitionBaseLookId !== undefined
@@ -1097,6 +1127,41 @@ export function measureMomentLayers(args: {
               rawBox.width,
               rawBox.height,
             );
+          }
+        }
+      }
+
+      // The tall pictures of open reels, each fitted into its reel and under its mask.
+      for (const [column, reel] of (reelSnap?.reels ?? []).entries()) {
+        const cells = cellWorldBoxes.filter(
+          (_, i) => i % layout.grid.columns === column,
+        );
+        for (const entry of reel.attached) {
+          if (!("tall" in entry) || !entry.state || !cells.length) continue;
+          const left = Math.min(...cells.map((b) => b.x));
+          const top = Math.min(...cells.map((b) => b.y));
+          const reelBox = {
+            x: left,
+            y: top,
+            width: Math.max(...cells.map((b) => b.x + b.width)) - left,
+            height: Math.max(...cells.map((b) => b.y + b.height)) - top,
+          };
+          for (const [id, opacity] of [
+            [entry.beneath, entry.state.beneath],
+            [entry.tall, entry.state.opacity],
+          ] as const) {
+            if (id === undefined || opacity <= 0.001) continue;
+            pushLayer(
+              makeLayer(
+                `tall:${id} reel ${column}`,
+                "sprite",
+                reelBox,
+                canvasW,
+                canvasH,
+                maskMultiplier,
+              ),
+            );
+            recordTall(id, reelBox);
           }
         }
       }

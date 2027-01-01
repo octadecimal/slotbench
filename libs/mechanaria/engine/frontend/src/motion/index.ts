@@ -150,11 +150,16 @@ export function extractClipFacts(motion: MotionDocument): ClipFact[] {
               } as const)
             : undefined
         : undefined;
+    const loopStart =
+      clip.kind === "movement" && !Number.isFinite(length)
+        ? clip.loop?.start
+        : undefined;
     return {
       name: clip.name,
       subject,
       length,
       repeating: !Number.isFinite(length),
+      ...(loopStart !== undefined && { loopStart }),
       ...(needsPosition && { needsPosition }),
       ...(markers && markers.length > 0 && { markers }),
       ...(reelPlace && { reelPlace }),

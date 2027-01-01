@@ -1,6 +1,7 @@
-import { cp, mkdir, readFile, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
+import { motionChecksum, readMotion } from "mechanaria-engine-frontend/motion";
 
 const games = new URL("../../../../libs/mechanaria/games/", import.meta.url);
 
@@ -45,6 +46,38 @@ export async function shortStops(folder: string) {
     tensionCount: 0,
   };
   await writeFile(path, JSON.stringify(doc, null, 2));
+}
+
+/**
+ * Takes the made movement of the tall pictures out of a copy of Opening Six, with what the
+ * scene records of it. Its open reels then climb, as those of a game without one.
+ */
+export async function withoutTallMovement(folder: string) {
+  const sceneFile = join(folder, "scene/scene.json");
+  const scene = JSON.parse(await readFile(sceneFile, "utf8")) as {
+    animation: {
+      motion: string;
+      fitted: { target: { id?: string } }[];
+    };
+  };
+  const nameOf = (checksum: string) =>
+    join(folder, `scene/motion-${checksum.slice(0, 8)}.json`);
+  const before = nameOf(scene.animation.motion);
+  const motion = readMotion(JSON.parse(await readFile(before, "utf8")));
+  const kept = <One extends { target?: { id?: string } }>(list: One[]) =>
+    list.filter(({ target }) => !target?.id?.startsWith("tall-"));
+  const plain = readMotion({
+    ...motion,
+    rigs: kept(motion.rigs),
+    clips: motion.clips.filter(
+      (clip) => !("target" in clip && clip.target?.id?.startsWith("tall-")),
+    ),
+  });
+  scene.animation.fitted = kept(scene.animation.fitted);
+  scene.animation.motion = await motionChecksum(plain);
+  await rm(before);
+  await writeFile(nameOf(scene.animation.motion), JSON.stringify(plain));
+  await writeFile(sceneFile, JSON.stringify(scene));
 }
 
 /** The page has its session. */

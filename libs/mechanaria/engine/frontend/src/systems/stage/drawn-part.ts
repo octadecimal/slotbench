@@ -6,6 +6,7 @@ import {
   removed,
   type Box,
   type CellSlotRef,
+  type Dive,
   type DrawingNode,
   type Pose,
   type ReelFrame,
@@ -20,6 +21,7 @@ import {
   type SymbolClipHost,
   type SymbolNode,
   type SymbolWinState,
+  type TallClip,
   type TallNode,
   type TallState,
   type TextLook,
@@ -34,6 +36,7 @@ import {
 } from "../../scene/matrix.ts";
 import { BoxLayer } from "./draw-boxes.ts";
 import { createDigitText } from "./digit-text.ts";
+import { createSubmerged, type Submerged } from "./submerge.ts";
 import { runSyncPreloadStep } from "./preload.ts";
 import {
   CanvasTextMetrics,
@@ -96,6 +99,46 @@ export function scaleHexTint(tint: string | number, factor: number): number {
   return (r << 16) | (g << 8) | b;
 }
 
+/** The clips that an element plays on an open reel. */
+export interface TallClips {
+  /** The clip for a landing in this row. */
+  find(row?: number): TallClip | undefined;
+  /** Makes what draws them into `into`, hidden. */
+  attach(into: Container): TallDrawing;
+}
+
+/** How a clip that was drawn lies in its element, and its tint. */
+export interface TallDrawn {
+  readonly matrix: Matrix;
+  readonly tint: string;
+}
+
+export interface TallDrawing {
+  /**
+   * Draws this clip at this time, and returns how it lies in its element. Undefined
+   * when nothing is drawn.
+   */
+  draw(name: string, time: number): TallDrawn | undefined;
+  destroy(): void;
+}
+
+/** Whether an open reel shows the same in both, so that nothing needs drawing. */
+function isSameTall(a: TallState | undefined, b: TallState | undefined) {
+  if (!a || !b) return a === b;
+  return (
+    a.rise === b.rise &&
+    a.opacity === b.opacity &&
+    a.beneath === b.beneath &&
+    a.rolled === b.rolled &&
+    a.clip?.row === b.clip?.row &&
+    a.clip?.time === b.clip?.time &&
+    !a.clip === !b.clip
+  );
+}
+
+/** How soft the edge of a waterline is, in parts of a cell. */
+const waterlineSoft = 0.24;
+
 /** A tall picture drawn above the dark sheet of a win. */
 export interface LiftedTall {
   readonly layer: RenderLayer;
@@ -138,6 +181,7 @@ function fallbackSymbolResult(
 }
 
 export interface DrawnPartGpuHooks {
+  tallClips?(sceneId: string, elementId: string): TallClips | undefined;
   readonly registerTextures?: (
     getTextures: () => readonly Texture[],
   ) => () => void;
@@ -242,9 +286,27 @@ export class DrawnPart implements StagePart {
     for (const refresh of this.#symbolNodes) refresh();
     this.#changed();
   }
-  fadeSlot(row: number, opacity: number) {
-    if ((this.#rowOpacity.get(row) ?? 1) === opacity) return;
+  readonly #rowDive = new Map<number, Dive>();
+  readonly #prepareSinking = new Set<() => void>();
+  #sinks = false;
+  /** Makes what a waterline needs while the game loads, not in a round. */
+  protected prepareSinking() {
+    this.#sinks = true;
+    for (const prepare of this.#prepareSinking) prepare();
+  }
+  fadeSlot(row: number, opacity: number, dive?: Dive) {
+    const before = this.#rowDive.get(row);
+    if (
+      (this.#rowOpacity.get(row) ?? 1) === opacity &&
+      before?.down === dive?.down &&
+      before?.waterline?.ramp === dive?.waterline?.ramp &&
+      before?.waterline?.height === dive?.waterline?.height
+    ) {
+      return;
+    }
     this.#rowOpacity.set(row, opacity);
+    if (dive) this.#rowDive.set(row, dive);
+    else this.#rowDive.delete(row);
     const drawn = this.#fallbackSlots.get(row);
     if (drawn && !drawn.destroyed) drawn.alpha = opacity;
     for (const refresh of this.#rowRefresh.get(row) ?? []) refresh();
@@ -705,6 +767,27 @@ export class DrawnPart implements StagePart {
       );
       sprite.visible = true;
     };
+    const sprites = [symbolSprite, shadowSprite];
+    /** The parts of both pictures for a waterline. */
+    let submerged: Submerged[] | undefined;
+    const prepare = () => {
+      submerged ??= sprites.map(createSubmerged);
+    };
+    const sink = () => {
+      for (const one of submerged ?? []) one.whole();
+      const dive = position && this.#rowDive.get(position.row);
+      if (!dive) return;
+      // The cell of this symbol, whose centre it was attached at.
+      const height = this.rest.height / reelOptions!.rows;
+      for (const sprite of sprites) sprite.y += dive.down * height;
+      const line = dive.waterline;
+      if (!line || !submerged) return;
+      const soft = waterlineSoft * height;
+      const at = center.y + height / 2 - line.height * height;
+      for (const [i, sprite] of sprites.entries()) {
+        if (sprite.visible) submerged[i]!.cut(at, soft, line.ramp);
+      }
+    };
     const refresh = () => {
       const blur = this.#blur;
       const seen = row === undefined ? 1 : (this.#rowOpacity.get(row) ?? 1);
@@ -747,6 +830,7 @@ export class DrawnPart implements StagePart {
           }
         }
       }
+      sink();
     };
     const readShown = () => shown;
     if (
@@ -758,6 +842,11 @@ export class DrawnPart implements StagePart {
       this.#shownByRow.set(row, readShown);
     }
     this.#symbolNodes.add(refresh);
+    if (position) {
+      this.#prepareSinking.add(prepare);
+      // Only a reel with a tall picture has symbols that leave this way.
+      if (this.#sinks) prepare();
+    }
     if (row !== undefined) {
       const inRow = this.#rowRefresh.get(row) ?? new Set();
       this.#rowRefresh.set(row, inRow.add(refresh));
@@ -766,6 +855,8 @@ export class DrawnPart implements StagePart {
       if (isRemoved) return;
       isRemoved = true;
       this.#symbolNodes.delete(refresh);
+      this.#prepareSinking.delete(prepare);
+      for (const one of submerged ?? []) one.destroy();
       if (row !== undefined) this.#rowRefresh.get(row)?.delete(refresh);
       if (row !== undefined && this.#shownByRow.get(row) === readShown) {
         this.#shownByRow.delete(row);
@@ -959,41 +1050,40 @@ export class DrawnReel extends DrawnPart implements ReelPart {
       if (!(element instanceof DrawnElement)) {
         throw new Error("It is not an element of this stage.");
       }
-      return { element, sprite: new Sprite({ visible: false }) };
+      const sprite = new Sprite({ visible: false });
+      const clips = element.tallClips();
+      if (!clips) return { element, sprite, nodes: [sprite] };
+      const holder = new Container({ visible: false });
+      const played = { clips, holder, drawing: clips.attach(holder) };
+      return { element, sprite, nodes: [sprite, holder], played };
     };
+    this.prepareSinking();
     const front = made(picture);
     const back = beneath && made(beneath);
-    this.addOutside(front.sprite, "front");
-    if (back) this.addOutside(back.sprite, "behind");
+    for (const node of front.nodes) this.addOutside(node, "front");
+    for (const node of back?.nodes ?? []) this.addOutside(node, "behind");
     let state: TallState | undefined;
     let lifted: LiftedTall | undefined;
     let above: RenderLayer | undefined;
     const rise = () => {
       const layer = state ? lifted?.layer : undefined;
       if (above === layer) return;
-      above?.detach(front.sprite);
-      layer?.attach(front.sprite);
+      above?.detach(...front.nodes);
+      layer?.attach(...front.nodes);
       above = layer;
     };
-    const place = (
-      { element, sprite }: ReturnType<typeof made>,
+    /** Fits what lies in the element by `matrix` into the reel. */
+    const fit = (
+      node: Container,
+      element: DrawnElement,
+      matrix: Matrix,
       down: number,
-      opacity: number,
     ) => {
-      const art = opacity > 0 ? element.art?.() : undefined;
-      sprite.visible = art !== undefined;
-      if (!art) return;
       const reel = this.rest;
       const { x, y, width, height } = element.rest;
       const scale = Math.min(reel.width / width, reel.height / height);
-      const { a, b, c, d, tx, ty } = art.matrix;
-      sprite.texture = art.texture;
-      sprite.tint =
-        sprite === front.sprite && lifted
-          ? scaleHexTint(art.tint, lifted.brightness)
-          : art.tint;
-      sprite.alpha = opacity;
-      sprite.setFromMatrix(
+      const { a, b, c, d, tx, ty } = matrix;
+      node.setFromMatrix(
         new Matrix(
           a * scale,
           b * scale,
@@ -1004,42 +1094,98 @@ export class DrawnReel extends DrawnPart implements ReelPart {
         ),
       );
     };
+    const tinted = (node: Container, tint: string | number) =>
+      lifted && front.nodes.some((one) => one === node)
+        ? scaleHexTint(tint, lifted.brightness)
+        : tint;
+    /** `rise` moves only a picture without a clip. */
+    const place = (
+      { element, sprite, played }: ReturnType<typeof made>,
+      rolled: number,
+      below: number,
+      opacity: number,
+      clipOpacity: number,
+    ) => {
+      const clip = state?.clip && played?.clips.find(state.clip.row);
+      if (played) {
+        const { holder, drawing } = played;
+        const drawn =
+          clip && clipOpacity > 0
+            ? drawing.draw(clip.name, state!.clip!.time ?? clip.opensAt)
+            : undefined;
+        holder.visible = drawn !== undefined;
+        if (drawn) {
+          fit(holder, element, drawn.matrix, rolled);
+          holder.tint = tinted(holder, drawn.tint);
+          holder.alpha = clipOpacity;
+        }
+      }
+      const art = !clip && opacity > 0 ? element.art?.() : undefined;
+      sprite.visible = art !== undefined;
+      if (!art) return;
+      sprite.texture = art.texture;
+      sprite.tint = tinted(sprite, art.tint);
+      sprite.alpha = opacity;
+      fit(sprite, element, art.matrix, rolled + below);
+    };
     const draw = () => {
       rise();
       if (!state) {
-        front.sprite.visible = false;
-        if (back) back.sprite.visible = false;
+        for (const node of [...front.nodes, ...(back?.nodes ?? [])]) {
+          node.visible = false;
+        }
         return;
       }
       const rolled = (state.rolled * this.rest.height) / this.#rows;
       const below = (1 - state.rise) * this.rest.height;
-      place(front, rolled + below, state.opacity);
-      if (back) place(back, rolled, state.beneath);
+      place(front, rolled, below, state.opacity, state.opacity);
+      if (back) place(back, rolled, 0, state.beneath, state.opacity);
     };
     const leave = this.redrawn(draw);
     this.#tall = {
       isOpen: () => state !== undefined,
       lift: (to) => {
+        // A win asks with every picture, mostly for what is already so.
+        const same =
+          to?.layer === lifted?.layer && to?.brightness === lifted?.brightness;
         lifted = to;
-        draw();
+        if (!same) draw();
       },
     };
     let isRemoved = false;
+    // The drawings hold buffers that destroying their nodes does not free.
+    const release = () => {
+      if (isRemoved) return;
+      isRemoved = true;
+      state = undefined;
+      leave();
+      for (const one of [front, back]) one?.played?.drawing.destroy();
+    };
+    front.sprite.once("destroyed", release);
     return {
+      clips: (row) => {
+        const found = front.played?.clips.find(row);
+        const under = back?.played?.clips.find(row);
+        return {
+          ...(found && { picture: found }),
+          ...(under && { beneath: under }),
+        };
+      },
       show: (next) => {
         if (isRemoved) throw removed("tall picture");
+        if (isSameTall(state, next)) return;
         state = next;
         draw();
         this.markChanged();
       },
       remove: () => {
         if (isRemoved) return;
-        isRemoved = true;
         state = undefined;
         rise();
-        leave();
-        front.sprite.destroy();
-        back?.sprite.destroy();
+        release();
+        for (const node of [...front.nodes, ...(back?.nodes ?? [])]) {
+          node.destroy();
+        }
         this.markChanged();
       },
     };
@@ -1063,6 +1209,8 @@ export class DrawnElement extends DrawnPart implements StageElement {
   #parentElement: DrawnElement | undefined;
   /** Set by the scene that builds it. */
   art: ElementArt | undefined;
+  /** What this element plays on an open reel. */
+  tallClips: () => TallClips | undefined = () => undefined;
 
   constructor(
     sceneId: string,
@@ -1109,6 +1257,7 @@ export class DrawnElement extends DrawnPart implements StageElement {
     this.#setSymbolWin = symbolWinHooks?.setSymbolWin;
     this.#prepareSymbolGlows = symbolWinHooks?.prepareSymbolGlows;
     this.#onLookChanged = symbolWinHooks?.onLookChanged;
+    this.tallClips = () => gpuHooks?.tallClips?.(sceneId, id);
   }
   reel(column: number) {
     return reelOf(this.#id, this.#reels, column);
