@@ -386,8 +386,8 @@ export function buildSymbolBlur(
     if (!topOpaque && !bottomOpaque) break;
   }
   const clampEdges = topOpaque && bottomOpaque;
-  // Blurred vertically in premultiplied RGBA, without ctx.filter, which Safari lacks,
-  // keeping the center's brightness and opacity (weights add up to 1) without dark rims.
+  // Blurred vertically in premultiplied RGBA, as ctx.filter would blur both ways, keeping
+  // the center's brightness and opacity (weights add up to 1) without dark rims.
   const out = smear(src, rawW, rawH, Math.max(5, Math.ceil(smearRadius)), {
     clamped: clampEdges,
     top: topEdgeY,

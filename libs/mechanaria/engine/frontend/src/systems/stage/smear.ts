@@ -1,26 +1,17 @@
-// The vertical blur of a symbol's picture. A large radius is very soft, so rows are added
-// in groups and only every few rows are worked out, with the rest filled in between.
+// The vertical blur of a symbol's picture. A large radius is very soft, so only every few
+// rows are summed, and the rows between are filled in.
 
 /** Below this a pixel is summed exactly, so that the picture's trimmed size cannot move. */
 const faint = 1.5;
 
-/** The weight of each row from `-radius` to `radius`, which add up to 1. */
+/** The weight of a row and of each one up to `radius` away: all rows' add up to 1. */
 function gaussian(radius: number) {
   const sigma = Math.max(1, radius * 0.45);
-  const weights = Float64Array.from({ length: radius * 2 + 1 }, (_, i) =>
-    Math.exp(-((i - radius) ** 2) / (2 * sigma * sigma)),
+  const weights = Float64Array.from({ length: radius + 1 }, (_, i) =>
+    Math.exp(-(i * i) / (2 * sigma * sigma)),
   );
-  const sum = weights.reduce((total, weight) => total + weight, 0);
+  const sum = weights.reduce((total, one) => total + 2 * one, -weights[0]!);
   return weights.map((weight) => weight / sum);
-}
-
-/** Rows that share one weight: their mean. */
-function grouped(weights: Float64Array, size: number) {
-  return Array.from({ length: Math.ceil(weights.length / size) }, (_, i) => {
-    const rows = weights.subarray(i * size, (i + 1) * size);
-    const weight = rows.reduce((total, one) => total + one, 0) / rows.length;
-    return { from: i * size, to: i * size + rows.length, weight };
-  });
 }
 
 /**
@@ -37,65 +28,66 @@ export function smear(
 ) {
   const out = new Uint8Array(width * height * 4);
   const weights = gaussian(radius);
-  // Both are 1 for a small radius, where the sum is then the exact one.
-  const groups = grouped(weights, Math.max(1, Math.floor(radius / 12)));
+  // 1 for a small radius, where every row is then summed.
   const step = Math.max(1, Math.floor(radius / 20));
   const first = clamped ? top : 0;
   const last = clamped ? bottom : height - 1;
   /** One column as far as any row reaches, premultiplied and 255 times as large. */
   const rows = height + radius * 2;
   const column = new Int32Array(rows * 4);
-  /** What the column adds up to above each row. */
-  const above = new Int32Array((rows + 1) * 4);
+  /** How many of the column's rows above each one hold anything. */
+  const held = new Int32Array(rows + 1);
   const pixel = new Float64Array(4);
   const anchors = new Float64Array((Math.ceil((last - first) / step) + 1) * 4);
 
-  /** The sum for row `y`, in groups of rows. */
-  const coarse = (y: number, into: Float64Array, at: number) => {
-    for (let c = 0; c < 4; c++) {
-      let sum = 0;
-      for (const { from, to, weight } of groups) {
-        sum += weight * (above[(y + to) * 4 + c]! - above[(y + from) * 4 + c]!);
-      }
-      into[at + c] = sum / 255;
+  /** Whether nothing reaches row `y`, which has the column's rows `y` to `y + radius * 2`. */
+  const isEmpty = (y: number) => held[y + radius * 2 + 1] === held[y];
+  /** The sum for row `y`. */
+  const sum = (y: number, into: Float64Array, at: number) => {
+    const middle = (y + radius) * 4;
+    let weight = weights[0]!;
+    let r = weight * column[middle]!;
+    let g = weight * column[middle + 1]!;
+    let b = weight * column[middle + 2]!;
+    let a = weight * column[middle + 3]!;
+    for (let s = 1; s <= radius; s++) {
+      weight = weights[s]!;
+      const up = middle - s * 4;
+      const down = middle + s * 4;
+      r += weight * (column[up]! + column[down]!);
+      g += weight * (column[up + 1]! + column[down + 1]!);
+      b += weight * (column[up + 2]! + column[down + 2]!);
+      a += weight * (column[up + 3]! + column[down + 3]!);
     }
-  };
-  /** The same sum, row by row. */
-  const exact = (y: number) => {
-    for (let c = 0; c < 4; c++) {
-      let sum = 0;
-      for (let s = 0; s < weights.length; s++) {
-        sum += weights[s]! * column[(y + s) * 4 + c]!;
-      }
-      pixel[c] = sum / 255;
-    }
+    into[at] = r / 255;
+    into[at + 1] = g / 255;
+    into[at + 2] = b / 255;
+    into[at + 3] = a / 255;
   };
 
   for (let x = 0; x < width; x++) {
     column.fill(0);
-    let empty = true;
     for (let i = 0; i < rows; i++) {
       let y = i - radius;
       if (clamped) y = Math.min(bottom, Math.max(top, y));
-      else if (y < 0 || y >= height) continue;
       const at = (y * width + x) * 4;
-      const a = src[at + 3]!;
+      const a = y < 0 || y >= height ? 0 : src[at + 3]!;
+      held[i + 1] = held[i]! + (a === 0 ? 0 : 1);
       if (a === 0) continue;
-      empty = false;
       column[i * 4] = src[at]! * a;
       column[i * 4 + 1] = src[at + 1]! * a;
       column[i * 4 + 2] = src[at + 2]! * a;
       column[i * 4 + 3] = a * 255;
     }
-    if (empty) continue;
-    for (let i = 0; i < rows * 4; i++) above[i + 4] = above[i]! + column[i]!;
+    if (held[rows] === 0) continue;
 
-    // Row `y` reaches the column's rows `y` to `y + radius * 2`.
+    anchors.fill(0);
     for (let i = 0; i * 4 < anchors.length; i++) {
-      coarse(Math.min(last, first + i * step), anchors, i * 4);
+      const y = Math.min(last, first + i * step);
+      if (!isEmpty(y)) sum(y, anchors, i * 4);
     }
     for (let y = first; y <= last; y++) {
-      if (above[(y + weights.length) * 4 + 3] === above[y * 4 + 3]) continue;
+      if (isEmpty(y)) continue;
       const before = Math.floor((y - first) / step);
       const from = first + before * step;
       const to = Math.min(last, from + step);
@@ -105,7 +97,7 @@ export function smear(
         const low = anchors[before * 4 + c]!;
         pixel[c] = low + (anchors[next * 4 + c]! - low) * part;
       }
-      if (pixel[3]! < faint) exact(y);
+      if (pixel[3]! < faint) sum(y, pixel, 0);
       const alpha = Math.min(255, Math.round(pixel[3]!));
       if (alpha === 0) continue;
       const at = (y * width + x) * 4;

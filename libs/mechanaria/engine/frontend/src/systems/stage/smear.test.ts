@@ -86,8 +86,15 @@ const disc = (width: number, height: number) => (x: number, y: number) =>
   );
 /** Sharp stripes, which group badly if anything does. */
 const stripes = (x: number, y: number) => ((y + x) % 23 < 11 ? 255 : 0);
+/** One solid row in every `period`. */
+const lines = (period: number) => (_x: number, y: number) =>
+  y % period === 0 ? 255 : 0;
+/** Such rows that move by one half way down, against anything that groups rows. */
+const shifted = (period: number, at: number) => (_x: number, y: number) =>
+  (y + (y < at ? 0 : 1)) % period === 0 ? 255 : 0;
 /** Barely there, so that the ends of the blur decide what is trimmed. */
-const faintSpot = (x: number, y: number) => (y === 20 && x > 3 ? 40 : 0);
+const faintSpot = (x: number, y: number) =>
+  y >= 20 && y < 30 && x > 3 ? 40 : 0;
 
 describe("the blur of a symbol's picture", () => {
   it.each([
@@ -97,7 +104,14 @@ describe("the blur of a symbol's picture", () => {
     ["sharp stripes, a large radius", 24, 200, 93, stripes, false],
     ["a tall picture", 16, 300, 60, disc(16, 300), false],
     ["a wide picture", 200, 24, 60, disc(200, 24), false],
-    ["a faint spot", 24, 40, 93, faintSpot, false],
+    ["a faint spot", 24, 40, 40, faintSpot, false],
+    ["every second row", 2, 58, 24, lines(2), false],
+    ["every third row", 2, 90, 36, lines(3), false],
+    ["every fifth row", 2, 150, 60, lines(5), false],
+    ["stripes that shift, a radius of 24", 2, 96, 24, shifted(2, 48), false],
+    ["stripes that shift, a radius of 84", 2, 336, 84, shifted(7, 168), false],
+    ["a radius under 5", 24, 40, 3, disc(24, 40), false],
+    ["opaque edges, fewer rows than a step", 24, 2, 60, () => 255, true],
     ["opaque edges", 24, 80, 93, () => 255, true],
     ["opaque edges over stripes", 24, 150, 47, stripes, true],
   ] as const)(
@@ -117,7 +131,10 @@ describe("the blur of a symbol's picture", () => {
         farthest = Math.max(farthest, Math.abs(made[i]! - wanted[i]!));
       }
       expect(farthest).toBeLessThanOrEqual(1);
-      expect(trimmed(made, width)).toEqual(trimmed(wanted, width));
+      const bounds = trimmed(wanted, width);
+      // A picture with nothing in it would agree with anything.
+      expect(bounds.flat().every(Number.isFinite)).toBe(true);
+      expect(trimmed(made, width)).toEqual(bounds);
     },
   );
 });
