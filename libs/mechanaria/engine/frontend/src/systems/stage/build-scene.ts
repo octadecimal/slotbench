@@ -658,6 +658,11 @@ export function buildScene(
                 rows: first.grid.rows,
                 symbolHost,
                 ...(registerCell && { registerCell }),
+                onEdges: () => {
+                  softEdges = true;
+                  drawOpening(activeReelGrid);
+                  changed();
+                },
                 onTall: (picture) => {
                   tallElements.add(picture);
                   if (solidsWanted) measureTall(picture);
@@ -670,6 +675,7 @@ export function buildScene(
             );
           })
         : [];
+    let softEdges = false;
     const mask =
       reels.length === 0
         ? undefined
@@ -687,6 +693,20 @@ export function buildScene(
       mask instanceof Sprite && maskTexture
         ? maskContentBox(maskTexture)
         : undefined;
+    /**
+     * The rectangle that cuts the reels. Soft edges cut their own pictures, and let the
+     * reel's own rows a little past it. A frame or an overlay keeps it as it is.
+     */
+    const drawOpening = (grid: typeof first.grid) => {
+      if (!(mask instanceof Graphics)) return;
+      const { x, y, width, height } = grid.opening;
+      const past =
+        softEdges && edgeElements.length === 0 ? height / grid.rows : 0;
+      mask
+        .clear()
+        .rect(x, y - past, width, height + past * 2)
+        .fill("#ffffff");
+    };
     let strips: Container | undefined;
     let winSheetLayer: Graphics | undefined;
     let symbolWinHooks:
@@ -1290,9 +1310,8 @@ export function buildScene(
         }
         if (activeReelGrid !== selectedGrid) {
           activeReelGrid = selectedGrid;
-          const { x, y, width, height } = selectedGrid.opening;
           if (mask instanceof Graphics) {
-            mask.clear().rect(x, y, width, height).fill("#ffffff");
+            drawOpening(selectedGrid);
             drawWinSheetRect(selectedGrid.opening);
           }
         }

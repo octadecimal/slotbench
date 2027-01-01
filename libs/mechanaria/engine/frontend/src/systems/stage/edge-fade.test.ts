@@ -7,20 +7,20 @@ import {
   Texture,
 } from "pixi.js";
 import { describe, expect, it } from "vitest";
-import { createEdgeCut } from "./edge-fade.ts";
+import { createEdgeCut, edgeLine } from "./edge-fade.ts";
 
-/** Stands in for the shade, whose shader needs a screen. */
-const plain = {
-  picture: (texture: Texture) =>
-    new Mesh({
-      geometry: new MeshGeometry({
-        positions: new Float32Array(8),
-        uvs: new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]),
-        indices: new Uint32Array([0, 1, 2, 0, 2, 3]),
-      }),
-      texture,
+/** Stands in for the shader, which needs a screen. */
+const plain = (texture: Texture) => ({
+  mesh: new Mesh({
+    geometry: new MeshGeometry({
+      positions: new Float32Array(8),
+      uvs: new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]),
+      indices: new Uint32Array([0, 1, 2, 0, 2, 3]),
     }),
-};
+    texture,
+  }),
+  shade: { set: () => {} },
+});
 
 /** A picture 100 high with its top at `y`, cut at a zone 20 deep inside 0 to 300. */
 function cut(y: number) {
@@ -81,5 +81,83 @@ describe("the soft edge of a reel", () => {
     sprite.visible = false;
     edge.cut(0, 300, 20);
     expect(mesh.visible).toBe(false);
+  });
+});
+
+describe("what hangs over an edge at rest", () => {
+  it("is not cut while the reel has not moved, and less is kept the further it has", () => {
+    // 30 over the top at rest, and since moved down by 10.
+    const { sprite, mesh, edge } = cut(100);
+    sprite.y = -20;
+    sprite.visible = true;
+    edge.cut(0, 300, 10, { moved: 10, keep: 1 });
+    expect(sprite.visible).toBe(true);
+    expect(mesh.visible).toBe(false);
+    edge.cut(0, 300, 10, { moved: 10, keep: 0 });
+    expect(sprite.visible).toBe(false);
+    expect(mesh.visible).toBe(true);
+  });
+});
+
+describe("the line of a slot's picture", () => {
+  const rows = 3;
+  const line = (distance: number, slot: number, landsAt?: number) =>
+    edgeLine(
+      {
+        distance,
+        ...(landsAt !== undefined && { landsAt }),
+      },
+      slot,
+      rows,
+      0.4,
+    );
+
+  it("is not cut or faded for a reel's own rows while the reel stands", () => {
+    for (const slot of [0, 1, 2]) {
+      expect(edgeLine(undefined, slot, rows, 0.4)).toEqual({
+        own: true,
+        whole: false,
+        depth: 0,
+        moved: 0,
+      });
+    }
+    expect(edgeLine(undefined, -1, rows, 0.4).own).toBe(false);
+    expect(edgeLine(undefined, 3, rows, 0.4).own).toBe(false);
+  });
+
+  it("deepens as the reel leaves, up to the setting", () => {
+    expect(line(0.1, 1).depth).toBeCloseTo(0.1);
+    expect(line(2.5, 1).depth).toBe(0.4);
+  });
+
+  it("leaves the own rows whole in the pull-back, also the one that moved up a slot", () => {
+    // At -0.14 the top symbol is drawn by slot -1.
+    expect(line(-0.14, -1)).toMatchObject({ own: true, whole: true });
+    expect(line(-0.14, 1)).toMatchObject({ own: true, whole: true });
+    const outside = line(-0.14, 2);
+    expect(outside).toMatchObject({ own: false, whole: false });
+    expect(outside.depth).toBeCloseTo(0.14);
+  });
+
+  it("follows the own rows of the start as they move down a slot", () => {
+    expect(line(1.2, 1).own).toBe(true);
+    expect(line(1.2, 0).own).toBe(false);
+    expect(line(1.2, 3).own).toBe(true);
+  });
+
+  it("grows shallow again before the landing, for the rows that will stand", () => {
+    // Two rows and a bit to go: the symbol in slot -2 lands in row 0.
+    const coming = line(7.9, -2, 10);
+    expect(coming.depth).toBe(0.4);
+    const near = line(9.9, -1, 10);
+    expect(near.own).toBe(true);
+    expect(near.depth).toBeCloseTo(0.1);
+    expect(near.moved).toBeCloseTo(-0.1);
+    expect(line(9.9, 2, 10).own).toBe(false);
+  });
+
+  it("leaves the landing rows whole in the bounce", () => {
+    expect(line(10.08, 0, 10)).toMatchObject({ own: true, whole: true });
+    expect(line(10.08, -1, 10)).toMatchObject({ own: false, whole: false });
   });
 });
