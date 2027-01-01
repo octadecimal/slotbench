@@ -149,10 +149,18 @@ export function createEdgeCut(
   };
 }
 
-/** Where the height `y` of `node` lies on the screen, without a new object. */
-function heightOnScreen(node: Container, y: number) {
+/**
+ * Where the height `y` of `node` lies in its render group, without a new object. The
+ * shader measures there too: a filter draws to a surface of its own and moves the
+ * group's place on the screen, not what is in it.
+ */
+export function heightInGroup(node: Container, y: number) {
   let x = 0;
-  for (let at: Container | null = node; at; at = at.parent) {
+  for (
+    let at: Container | null = node;
+    at && !at.isRenderGroup;
+    at = at.parent
+  ) {
     at.updateLocalTransform();
     const { a, b, c, d, tx, ty } = at.localTransform;
     const across = a * x + c * y + tx;
@@ -164,7 +172,7 @@ function heightOnScreen(node: Container, y: number) {
 
 let program: ReturnType<typeof fadedMesh> | undefined;
 
-/** Pixi's own shader of a mesh, with the opacity lowered by the height on the screen. */
+/** Pixi's own shader of a mesh, with the opacity lowered by the height in the scene. */
 const fadedMesh = () =>
   compileHighShaderGlProgram({
     name: "edge-faded-mesh",
@@ -175,10 +183,10 @@ const fadedMesh = () =>
       {
         name: "edge-fade-bit",
         // How far inside each edge, in depths of the zone. The vertex part works it
-        // out: a fragment on a phone may be too coarse for a place on the screen.
+        // out: a fragment on a phone may be too coarse for a place in the scene.
         vertex: {
           header: "out vec2 vEdge; uniform vec3 uEdge;",
-          end: "float edgeY = (worldTransformMatrix * modelMatrix * vec3(position, 1.0)).y; vEdge = vec2(edgeY - uEdge.x, uEdge.y - edgeY) / uEdge.z;",
+          end: "float edgeY = (modelMatrix * vec3(position, 1.0)).y; vEdge = vec2(edgeY - uEdge.x, uEdge.y - edgeY) / uEdge.z;",
         },
         fragment: {
           header: "in vec2 vEdge;",
@@ -259,10 +267,10 @@ export function createEdgeShade(): EdgeShade & {
   };
   return {
     set(node, top, bottom, depth) {
-      const from = heightOnScreen(node, top);
-      const to = heightOnScreen(node, bottom);
+      const from = heightInGroup(node, top);
+      const to = heightInGroup(node, bottom);
       // The shader divides by the depth.
-      const deep = Math.max(0.001, heightOnScreen(node, top + depth) - from);
+      const deep = Math.max(0.001, heightInGroup(node, top + depth) - from);
       if (edge[0] === from && edge[1] === to && edge[2] === deep) return;
       edge[0] = from;
       edge[1] = to;

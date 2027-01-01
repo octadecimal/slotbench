@@ -7,7 +7,7 @@ import {
   Texture,
 } from "pixi.js";
 import { describe, expect, it } from "vitest";
-import { createEdgeCut, edgeLine } from "./edge-fade.ts";
+import { createEdgeCut, edgeLine, heightInGroup } from "./edge-fade.ts";
 
 /** Stands in for the shader, which needs a screen. */
 const plain = (texture: Texture) => ({
@@ -160,4 +160,13 @@ describe("the line of a slot's picture", () => {
     expect(line(10.08, 0, 10)).toMatchObject({ own: true, whole: true });
     expect(line(10.08, -1, 10)).toMatchObject({ own: false, whole: false });
   });
+});
+
+it("measures a height within the render group, which a filter leaves in place", () => {
+  const group = new Container({ isRenderGroup: true });
+  group.position.set(0, 500);
+  const middle = group.addChild(new Container());
+  middle.position.set(0, 20);
+  middle.scale.set(2);
+  expect(heightInGroup(middle, 10)).toBe(40);
 });
