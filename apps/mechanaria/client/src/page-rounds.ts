@@ -1,6 +1,7 @@
 import type { ModelReader } from "mechanaria-engine-core/contract";
 import type { RecordedRoundButton } from "mechanaria-engine-core/document";
 import type { PageStage } from "mechanaria-engine-frontend/systems/stage";
+import { fromPointer, giveKeysBack } from "./page-keys.ts";
 
 export const ROUNDS_CSS = [
   "#ds-rounds{position:fixed;z-index:20;display:flex;flex-wrap:nowrap;align-items:center;gap:6px;padding:5px 6px;border-radius:13px;background:rgba(22,24,31,0.93);border:1px solid rgba(255,244,230,0.14);box-shadow:0 8px 22px rgba(0,0,0,0.48);font-family:system-ui,-apple-system,sans-serif;transition:opacity 0.35s ease;box-sizing:border-box}",
@@ -225,6 +226,9 @@ export function startPageRounds({
         if (bar.classList.contains("ds-rounds-in-info")) {
           // Close the info window before the round begins so the round is visible immediately.
           closeInfoDialog?.(event);
+        } else if (fromPointer(event)) {
+          // The press left the focus where it was, maybe on another button.
+          giveKeysBack(page);
         }
         queueRound(entry.round);
         triggerSpin();

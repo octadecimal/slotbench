@@ -1197,6 +1197,38 @@ test.describe("standalone page without a server", () => {
     });
   });
 
+  for (const [what, selector] of [
+    ["info", "#ds-info-btn"],
+    ["full screen", "#ds-fs"],
+  ] as const) {
+    test(`a round button clicked while the ${what} button has the focus gives Space to the game`, async ({
+      browser,
+    }) => {
+      await onStandalone(browser, { width: 640, height: 360 }, async (page) => {
+        const button = page.locator(selector);
+        for (let press = 0; press < 10; press += 1) {
+          if (await button.evaluate((el) => el === document.activeElement)) {
+            break;
+          }
+          await page.keyboard.press("Tab");
+        }
+        await expect(button).toBeFocused();
+        const round = page.locator("#ds-rounds button").last();
+        await round.click();
+        await expect(round).toBeDisabled();
+        await expect(round).toBeEnabled({ timeout: 30_000 });
+
+        await page.keyboard.press("Space");
+        await expect(round).toBeDisabled();
+        await expect(page.locator("#ds-info-pop")).toBeHidden();
+        await expect(page.locator("#ds-fs")).toHaveAttribute(
+          "aria-pressed",
+          "false",
+        );
+      });
+    });
+  }
+
   test("recorded-round quiet loss button renders plain text, pays 0, and triggers no celebration on any frame", async ({
     browser,
   }) => {

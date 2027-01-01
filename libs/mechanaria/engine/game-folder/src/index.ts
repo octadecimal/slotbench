@@ -47,7 +47,10 @@ const roundsFolder = "math/rounds";
 /** Maximum size of a scene motion JSON file read by `readGameFolder` (2 MiB). */
 export const MAX_MOTION_BYTES = 2 * 1024 * 1024;
 
-/** What `quietFallProblems` must know to find a highlight, also inside a group. */
+/**
+ * What `quietFallProblems` must know to find a highlight, also inside a group. A new
+ * group that wraps the highlight belongs here too.
+ */
 const highlights = {
   libraries: [winHighlight, winPresentation],
   systems: [],

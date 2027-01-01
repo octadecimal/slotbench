@@ -1,5 +1,6 @@
 import type { PageInfo } from "mechanaria-engine-core/document";
 import type { PageStage } from "mechanaria-engine-frontend/systems/stage";
+import { fromPointer, giveKeysBack } from "./page-keys.ts";
 import type { ElementRef } from "./page-rounds.ts";
 
 const SLOTBENCH_HREF = "https://slotbench.com/";
@@ -61,13 +62,6 @@ interface Box {
   readonly right: number;
   readonly bottom: number;
 }
-
-/**
- * A screen reader's click can have a count and no pointer. Where a click does not say
- * what pointer made it, the count tells.
- */
-const fromPointer = (click: MouseEvent) =>
-  "pointerType" in click ? click.pointerType !== "" : click.detail > 0;
 
 /**
  * A pressed button takes the focus, and one dragged off gets no click to give it back.
@@ -267,9 +261,8 @@ export function startPageChrome({
         // or a screen reader stays on its button. Behind the open info window nothing
         // may spin.
         if (fromPointer(event) && fsBtn) {
-          const focused = page.activeElement;
           if (pop?.contains(fsBtn)) pop.focus();
-          else if (focused instanceof HTMLElement) focused.blur();
+          else giveKeysBack(page);
         }
         if (page.fullscreenElement) {
           void page.exitFullscreen().catch((failure: unknown) => {
