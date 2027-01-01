@@ -18,7 +18,12 @@ import {
 } from "mechanaria-engine-frontend/scene";
 import sharp from "sharp";
 import { createServer as vite } from "vite";
-import { copyGame, session, shortStops } from "./game-folder.ts";
+import {
+  copyGame,
+  session,
+  shortStops,
+  withoutTallMovement,
+} from "./game-folder.ts";
 import { createServer, freePort } from "./server.ts";
 
 declare global {
@@ -191,22 +196,31 @@ function clipForElement(
   height: number,
   id: string,
 ) {
-  const fit = fitScene({ width, height }, scene.size, scene.safeArea);
+  const layout = (height > width && scene.portrait) || scene;
+  const fit = fitScene({ width, height }, layout.size, layout.safeArea);
   const toScreen = (sx: number, sy: number) => ({
     x: fit.x + sx * fit.scale,
     y: fit.y + sy * fit.scale,
   });
   if (id === "reel-cells") {
-    const g = scene.grid.opening;
-    const tl = toScreen(g.x, g.y);
-    const br = toScreen(g.x + g.width, g.y + g.height);
-    const x = Math.max(0, Math.floor(tl.x));
-    const y = Math.max(0, Math.floor(tl.y));
+    // The cells as this layout draws them, which its placements move and size.
+    const corners = layout.cells.flatMap(({ size, transform }) => {
+      const { a, b, c, d, tx, ty } = transform;
+      return [
+        toScreen(tx, ty),
+        toScreen(
+          a * size.width + c * size.height + tx,
+          b * size.width + d * size.height + ty,
+        ),
+      ];
+    });
+    const x = Math.max(0, Math.floor(Math.min(...corners.map((p) => p.x))));
+    const y = Math.max(0, Math.floor(Math.min(...corners.map((p) => p.y))));
     return {
       x,
       y,
-      width: Math.max(4, Math.ceil(br.x) - x),
-      height: Math.max(4, Math.ceil(br.y) - y),
+      width: Math.ceil(Math.max(...corners.map((p) => p.x))) - x,
+      height: Math.ceil(Math.max(...corners.map((p) => p.y))) - y,
     };
   }
   const findEl = (list: readonly SceneElement[]): SceneElement | undefined => {
@@ -221,7 +235,7 @@ function clipForElement(
     out.push(el.id);
     for (const child of el.children) collectIds(child, out);
   };
-  const el = findEl(scene.elements);
+  const el = findEl(layout.elements);
   if (!el) throw new Error(`Missing scene element ${id}`);
   const ids: string[] = [];
   collectIds(el, ids);
@@ -230,7 +244,7 @@ function clipForElement(
   let right = -Infinity;
   let bottom = -Infinity;
   for (const sid of ids) {
-    const sp = scene.elementSprites.get(sid);
+    const sp = layout.elementSprites.get(sid);
     if (!sp) continue;
     const { a, b, c, d, tx, ty } = sp.transform;
     for (const [px, py] of [
@@ -608,108 +622,150 @@ async function reelsUnderTallPicture(png: Buffer): Promise<boolean[]> {
   );
 }
 
-test.describe("standalone opening-six", () => {
-  const openingSixDir = fileURLToPath(
-    new URL("../../../../libs/mechanaria/games/opening-six", import.meta.url),
-  );
-  let standaloneOut: string;
+const openingSixDir = fileURLToPath(
+  new URL("../../../../libs/mechanaria/games/opening-six", import.meta.url),
+);
+const landscape = { width: 640, height: 360 };
+const portrait = { width: 360, height: 640 };
 
-  test.beforeAll(async ({ browserName }, info) => {
-    void browserName;
-    standaloneOut = await mkdtemp(
-      join(tmpdir(), `mechanaria-opening-standalone-w${info.workerIndex}-`),
-    );
-    await promisify(execFile)(
-      process.execPath,
-      [join(clientRoot, "build-game.mjs"), "--standalone"],
-      {
-        cwd: clientRoot,
-        env: {
-          ...process.env,
-          NX_DAEMON: "false",
-          MECHANARIA_GAME: openingSixDir,
-          MECHANARIA_OUT: standaloneOut,
-        },
-      },
-    );
-  });
+/**
+ * Opening Six as it is, and as a game without a made movement: its open reels then climb.
+ * Each is played in the layouts and with the movement that `played` names.
+ */
+const openingSix = [
+  { made: true, played: [{ size: landscape, still: false }] },
+  {
+    made: false,
+    played: [
+      { size: landscape, still: false },
+      { size: portrait, still: false },
+      { size: landscape, still: true },
+    ],
+  },
+];
 
-  test.afterAll(async () => {
-    if (standaloneOut) {
-      await rm(standaloneOut, { recursive: true, force: true });
-    }
-  });
+for (const { made, played } of openingSix)
+  test.describe(`standalone opening-six ${made ? "with" : "without"} its made movement`, () => {
+    let standaloneOut: string;
+    let gameDir = openingSixDir;
+    let copies: string | undefined;
 
-  test("plays a round with three open reels without a server, also after rotating and a reload", async ({
-    browser,
-  }) => {
-    const bigWin = await readRoundFile(openingSixDir, "big-win");
-    const win = String((BigInt(bigWin.total) * 100n) / BigInt(bigWin.wager));
-    const staticServer = await serveStatic(standaloneOut);
-    const context = await browser.newContext({
-      viewport: { width: 640, height: 360 },
-    });
-    const page = await context.newPage();
-    try {
-      const errors: string[] = [];
-      page.on("pageerror", (e) => errors.push(String(e)));
-      page.on("requestfailed", (request) => errors.push(request.url()));
-      page.on("console", (msg) => {
-        if (msg.type() === "error") errors.push(msg.text());
-      });
-      await page.route("**/assets/page-host*.js", async (route) => {
-        const response = await route.fetch();
-        const body = (await response.text()).replace(
-          /([A-Za-z_$][\w$]*)\.subscribe\(\[["'`]lifecycle["'`]\]/,
-          '(window.__readStandaloneModel=(f)=>$1.read(f),$1).subscribe(["lifecycle"]',
+    test.beforeAll(async ({ browserName }, info) => {
+      void browserName;
+      standaloneOut = await mkdtemp(
+        join(tmpdir(), `mechanaria-opening-standalone-w${info.workerIndex}-`),
+      );
+      if (!made) {
+        copies = await mkdtemp(join(tmpdir(), "mechanaria-opening-plain-"));
+        gameDir = await copyGame(copies, "opening-six");
+        // The recorded rounds are buttons of the page around the game.
+        await copyFile(
+          join(openingSixDir, "page.json"),
+          join(gameDir, "page.json"),
         );
-        expect(body).toContain("__readStandaloneModel");
-        await route.fulfill({ response, body });
-      });
-      const shown = () =>
-        page.evaluate(() => ({
-          win: window.__readStandaloneModel?.("shown.win"),
-          grid: window.__readStandaloneModel?.("shown.grid"),
-        }));
-      const ended = { win, grid: lastGridOf(bigWin) };
-      expect(
-        ended.grid.filter((reel) => reel.every((id) => id === "top")),
-      ).toHaveLength(3);
-
-      await page.goto(staticServer.url);
-      await expect(page.getByRole("progressbar")).toHaveCount(0);
-      const button = page.getByRole("button", { name: "3 open" });
-      await button.click();
-      await expect(button).toBeDisabled();
-      await page.setViewportSize({ width: 360, height: 640 });
-      // A press ends the round, so the test stays short.
-      await page.keyboard.press("Space");
-      await expect.poll(shown, { timeout: 15_000 }).toEqual(ended);
-      // On a narrow screen the rounds are in the info window. Back, they are at the side.
-      await page.setViewportSize({ width: 640, height: 360 });
-      await expect(button).toBeEnabled();
-      expect(await shown()).toEqual(ended);
-
-      await page.reload();
-      await expect(page.getByRole("progressbar")).toHaveCount(0);
-      await expect(button).toBeEnabled();
-      expect(await shown()).toEqual(ended);
-      // Each open reel stands as one tall picture, and no other reel does.
-      const scene = readScene(
-        JSON.parse(
-          await readFile(join(openingSixDir, "scene/scene.json"), "utf8"),
-        ) as unknown,
+        await withoutTallMovement(gameDir);
+      }
+      await promisify(execFile)(
+        process.execPath,
+        [join(clientRoot, "build-game.mjs"), "--standalone"],
+        {
+          cwd: clientRoot,
+          env: {
+            ...process.env,
+            NX_DAEMON: "false",
+            MECHANARIA_GAME: gameDir,
+            MECHANARIA_OUT: standaloneOut,
+          },
+        },
       );
-      const reels = await page.screenshot({
-        clip: clipForElement(scene, 640, 360, "reel-cells"),
+    });
+
+    test.afterAll(async () => {
+      if (standaloneOut) {
+        await rm(standaloneOut, { recursive: true, force: true });
+      }
+      if (copies) await rm(copies, { recursive: true, force: true });
+    });
+
+    for (const { size, still } of played) {
+      const where = size === portrait ? "in portrait" : "in landscape";
+      const how = still ? " with less movement" : "";
+      test(`plays a round with three open reels without a server ${where}${how}, also after rotating and a reload`, async ({
+        browser,
+      }) => {
+        const bigWin = await readRoundFile(openingSixDir, "big-win");
+        const win = String(
+          (BigInt(bigWin.total) * 100n) / BigInt(bigWin.wager),
+        );
+        const staticServer = await serveStatic(standaloneOut);
+        // On a narrow screen the rounds are in the info window, so a round starts wide.
+        const context = await browser.newContext({
+          viewport: landscape,
+          reducedMotion: still ? "reduce" : "no-preference",
+        });
+        const page = await context.newPage();
+        try {
+          const errors: string[] = [];
+          page.on("pageerror", (e) => errors.push(String(e)));
+          page.on("requestfailed", (request) => errors.push(request.url()));
+          page.on("console", (msg) => {
+            if (msg.type() === "error") errors.push(msg.text());
+          });
+          await page.route("**/assets/page-host*.js", async (route) => {
+            const response = await route.fetch();
+            const body = (await response.text()).replace(
+              /([A-Za-z_$][\w$]*)\.subscribe\(\[["'`]lifecycle["'`]\]/,
+              '(window.__readStandaloneModel=(f)=>$1.read(f),$1).subscribe(["lifecycle"]',
+            );
+            expect(body).toContain("__readStandaloneModel");
+            await route.fulfill({ response, body });
+          });
+          const shown = () =>
+            page.evaluate(() => ({
+              win: window.__readStandaloneModel?.("shown.win"),
+              grid: window.__readStandaloneModel?.("shown.grid"),
+            }));
+          const ended = { win, grid: lastGridOf(bigWin) };
+          expect(
+            ended.grid.filter((reel) => reel.every((id) => id === "top")),
+          ).toHaveLength(3);
+
+          await page.goto(staticServer.url);
+          await expect(page.getByRole("progressbar")).toHaveCount(0);
+          const button = page.getByRole("button", { name: "3 open" });
+          await button.click();
+          await expect(button).toBeDisabled();
+          await page.setViewportSize(portrait);
+          // A press ends the round, so the test stays short.
+          await page.keyboard.press("Space");
+          await expect.poll(shown, { timeout: 15_000 }).toEqual(ended);
+          await page.setViewportSize(size);
+          if (size === landscape) await expect(button).toBeEnabled();
+          expect(await shown()).toEqual(ended);
+
+          await page.reload();
+          await expect(page.getByRole("progressbar")).toHaveCount(0);
+          if (size === landscape) await expect(button).toBeEnabled();
+          await expect.poll(shown).toEqual(ended);
+          // The loading screen covers the game until it fades.
+          await expect(page.locator(".sl")).toHaveCount(0);
+          // Each open reel stands as one tall picture, and no other reel does.
+          const scene = readScene(
+            JSON.parse(
+              await readFile(join(openingSixDir, "scene/scene.json"), "utf8"),
+            ) as unknown,
+          );
+          const reels = await page.screenshot({
+            clip: clipForElement(scene, size.width, size.height, "reel-cells"),
+          });
+          expect(await reelsUnderTallPicture(reels)).toEqual(
+            ended.grid.map((reel) => reel.every((id) => id === "top")),
+          );
+          expect(errors).toEqual([]);
+        } finally {
+          await context.close();
+          await staticServer.stop();
+        }
       });
-      expect(await reelsUnderTallPicture(reels)).toEqual(
-        ended.grid.map((reel) => reel.every((id) => id === "top")),
-      );
-      expect(errors).toEqual([]);
-    } finally {
-      await context.close();
-      await staticServer.stop();
     }
   });
-});
