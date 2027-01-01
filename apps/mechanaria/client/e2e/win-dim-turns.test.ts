@@ -51,9 +51,43 @@ const loseGraphics = async (page: Page) => {
 /** Which of the two states the reels are to show when the interruption has passed. */
 type Ends = "held" | "rest";
 
+/** A picture after a new size makes the page draw one, and so notice the size. */
+const sized = async (page: Page, width: number, height: number) => {
+  await page.setViewportSize({ width, height });
+  await page.screenshot();
+};
+const landscape = (page: Page) => sized(page, 640, 360);
+const portrait = (page: Page) => sized(page, 360, 640);
+
+/** Counts how often the page reads the pixels of a picture. */
+const countReads = (page: Page) =>
+  page.addInitScript(() => {
+    const context = OffscreenCanvasRenderingContext2D.prototype;
+    const read: unknown = Reflect.get(context, "getImageData");
+    if (typeof read !== "function") throw new Error("No pixels to count.");
+    Reflect.set(
+      context,
+      "getImageData",
+      function (this: unknown, ...part: unknown[]): unknown {
+        const reads: unknown = Reflect.get(window, "__dimReads");
+        Reflect.set(window, "__dimReads", Number(reads ?? 0) + 1);
+        const pixels: unknown = Reflect.apply(read, this, part);
+        return pixels;
+      },
+    );
+  });
+const reads = (page: Page) =>
+  page.evaluate(() => Number(Reflect.get(window, "__dimReads") ?? 0));
+
 interface Interruption {
   readonly name: string;
   readonly act: (page: Page) => Promise<void>;
+  /** Looks at the reels as the interruption left them, and then takes it back. */
+  readonly back?: (page: Page) => Promise<void>;
+  /** The page loads again, and so reads its pictures again. */
+  readonly loads?: true;
+  /** How long until the reels are surely at rest again, where 3000 ms is too short. */
+  readonly over?: number;
   /** What is left of a win that was coming, holding or leaving. */
   readonly ends: readonly [Ends, Ends, Ends];
 }
@@ -70,17 +104,16 @@ const interruptions: readonly Interruption[] = [
   {
     name: "a press",
     act: (page) => page.keyboard.press("Space"),
+    // Pressed while the win leaves, it starts the next round, whose win has to pass too.
+    over: 6000,
     ends: ["rest", "rest", "rest"],
   },
   {
     name: "a rotation",
-    act: async (page) => {
-      // A picture after each size makes the page draw one, and so notice the size.
-      await page.setViewportSize({ width: 360, height: 640 });
-      await page.screenshot();
+    act: portrait,
+    back: async (page) => {
+      await landscape(page);
       await page.clock.runFor(100);
-      await page.setViewportSize({ width: 640, height: 360 });
-      await page.screenshot();
     },
     ends: ["held", "held", "rest"],
   },
@@ -96,6 +129,7 @@ const interruptions: readonly Interruption[] = [
   },
   {
     name: "a reload",
+    loads: true,
     act: async (page) => {
       const ready = session(page);
       await page.reload();
@@ -159,11 +193,12 @@ async function expectHeld(picture: Buffer, rest: Buffer, label: string) {
 }
 
 // A test for each interruption, so that none of them runs near its time limit in CI.
-for (const { name, act, ends } of interruptions) {
+for (const { name, act, back, loads, over = 3000, ends } of interruptions) {
   test(`${name} ends in the held win or at rest`, async ({ page }) => {
     const folder = await winGame(temp, true, true);
     await stillScene(folder);
     await page.setViewportSize({ width: 640, height: 360 });
+    await countReads(page);
     await page.clock.install();
     await page.route(/\/src\/open-game\.ts(?:\?|$)/, async (route) => {
       const response = await route.fetch();
@@ -190,11 +225,25 @@ for (const { name, act, ends } of interruptions) {
     try {
       await holdTime(page);
       await drawLess(page);
-      const clip = await reelsOf(page);
+      let clip = await reelsOf(page);
       const picture = () => page.screenshot({ clip });
       await startRound(page);
       await page.clock.runFor(9000);
       const rest = await picture();
+      const reelsLandscape = clip;
+      let restPortrait = rest;
+      let reelsPortrait = clip;
+      if (back) {
+        await portrait(page);
+        await page.clock.runFor(100);
+        reelsPortrait = clip = await reelsOf(page);
+        restPortrait = await picture();
+        await landscape(page);
+        await page.clock.runFor(100);
+        clip = reelsLandscape;
+      }
+      const loaded = await reads(page);
+      expect(loaded, "pictures read while loading").toBeGreaterThan(0);
       for (const [i, [moment, at, then]] of moments.entries()) {
         const label = `${name} while the win is ${moment}`;
         await startRound(page);
@@ -203,10 +252,22 @@ for (const { name, act, ends } of interruptions) {
         expect(await changed(rest, await picture()), label).toBeGreaterThan(0);
         await act(page);
         await page.clock.runFor(then);
-        const after = await picture();
-        if (ends[i] === "held") await expectHeld(after, rest, label);
-        else expect(await changed(rest, after), label).toBe(0);
-        await page.clock.runFor(8000);
+        const look = async (still: Buffer, where: string) => {
+          const after = await picture();
+          if (ends[i] === "held") await expectHeld(after, still, where);
+          else expect(await changed(still, after), where).toBe(0);
+        };
+        if (back) {
+          clip = reelsPortrait;
+          await look(restPortrait, `${label}, in portrait`);
+          await back(page);
+          clip = reelsLandscape;
+        }
+        await look(rest, label);
+        if (!loads) {
+          expect(await reads(page), `${label}: pictures read`).toBe(loaded);
+        }
+        await page.clock.runFor(over);
         expect(await changed(rest, await picture()), `${label}, over`).toBe(0);
       }
     } finally {
