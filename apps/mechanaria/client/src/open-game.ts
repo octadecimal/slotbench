@@ -7,7 +7,7 @@ import {
   type RoundValidator,
 } from "mechanaria-engine-core/wire";
 import { createNetwork } from "mechanaria-engine-frontend/systems/network";
-import { checkFrontendErrors } from "./check-frontend.ts";
+import { checkFrontendErrors, frontendWorld } from "./check-frontend.ts";
 import type { PageGame } from "./game-files.ts";
 import { scenesOf } from "./game-parts.ts";
 import { registry } from "./registry.ts";
@@ -19,6 +19,7 @@ const report = (failure: unknown) => console.error(failure);
 /** Shared runtime helpers passed into the lazy `page-host` chunk without splitting `index`. */
 const hostHelpers = {
   mustRun,
+  frontendWorld,
   scenesOf,
   registry,
   showFailure,

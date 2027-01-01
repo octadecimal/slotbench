@@ -1,7 +1,7 @@
 import { mustPass } from "mechanaria-engine-core/contract";
 import { checkGame, type Game } from "mechanaria-engine-core/document";
 import { expect, it } from "vitest";
-import { checkFrontend } from "./check-frontend.ts";
+import { checkFrontend } from "./check-made-game.ts";
 import { facts, game, scene } from "./game.test-support.ts";
 import { statusWords } from "./status-line.ts";
 
@@ -141,3 +141,57 @@ it("refuses the shared interface for a game it cannot lie over", () => {
     }),
   ).toEqual([expect.stringContaining("JPY does not")]);
 });
+
+/** The test game as a page with the interface takes it: no buttons and no displays. */
+function bareGame() {
+  const bare = JSON.parse(JSON.stringify(game)) as {
+    frontend: {
+      children: Record<string, { references?: object; settings?: object }>;
+    };
+    backend: { children: Record<string, { settings: object }> };
+  };
+  const { children } = bare.frontend;
+  delete children["hud"]!.references;
+  for (const name of ["balance", "bet", "win"]) delete children[name];
+  Reflect.deleteProperty(
+    children["winPresentation"]!.references!,
+    "counter.root",
+  );
+  return bare;
+}
+
+/** The test game with one label, as it is changed here, and what is refused of it. */
+function labelRefusals(references: string, format: string) {
+  const bare = bareGame();
+  bare.frontend.children["sign"] = {
+    ...{ library: "mechanaria-label-frontend", version: "0.1.0" },
+    settings: { word: "balance", format },
+    references: {
+      [references]: { scene: "pocket-table", element: "balance-readout" },
+    },
+  };
+  return checkFrontend({
+    game: mustPass("The game", checkGame(bare)),
+    facts,
+    scene,
+    page: { schemaVersion: 1, controls: true },
+  })
+    .errors.map(({ message }) => message)
+    .filter((message) => message.startsWith('The page has "controls"'));
+}
+
+it.each(["root", "value", "word"])(
+  "refuses a label that shows an amount by its %s",
+  (reference) => {
+    expect(labelRefusals(reference, "money")).toEqual([
+      expect.stringContaining('button or display "sign"'),
+    ]);
+  },
+);
+
+it.each(["root", "value", "word"])(
+  "allows a plain sign, set by its %s",
+  (reference) => {
+    expect(labelRefusals(reference, "none")).toEqual([]);
+  },
+);

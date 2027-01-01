@@ -8,6 +8,7 @@ import { createNetwork } from "mechanaria-engine-frontend/systems/network";
 import type { PageStage } from "mechanaria-engine-frontend/systems/stage";
 import type { PageGame } from "./game-files.ts";
 import type { HostHelpers } from "./open-game.ts";
+import { controlsErrors } from "./page-controls-check.ts";
 import type { PageBorders } from "./page-borders.ts";
 import type { PageChrome } from "./page-chrome.ts";
 import type { PageControls } from "./page-controls.ts";
@@ -130,8 +131,15 @@ export async function openPageGame(
   loading: PageGame | Promise<PageGame>,
   helpers: HostHelpers,
 ) {
-  const { mustRun, scenesOf, registry, showFailure, startSystems, showStatus } =
-    helpers;
+  const {
+    mustRun,
+    frontendWorld,
+    scenesOf,
+    registry,
+    showFailure,
+    startSystems,
+    showStatus,
+  } = helpers;
   const line = page.querySelector<HTMLElement>('[role="status"]');
   if (!line) throw new Error("The page has no status line.");
 
@@ -198,6 +206,11 @@ export async function openPageGame(
           }
         : loaded;
     mustRun(files);
+    const refused = controlsErrors(files, frontendWorld, scenesOf(files));
+    if (refused.length > 0) {
+      const lines = refused.map(({ at, message }) => `${at}: ${message}`);
+      throw new Error(lines.join("\n"));
+    }
     const { fingerprint } = mustPass(
       "The game's fingerprint",
       checkGameFingerprint({

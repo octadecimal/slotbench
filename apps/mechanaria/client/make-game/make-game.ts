@@ -34,7 +34,7 @@ import { format } from "prettier";
 import sharp from "sharp";
 import { checkBudget } from "../src/check-budget.ts";
 import { checkCelebration } from "../src/check-celebration.ts";
-import { checkFrontend } from "../src/check-frontend.ts";
+import { checkFrontend } from "../src/check-made-game.ts";
 import { scenesOf } from "../src/game-parts.ts";
 import { readGameImageInfo } from "./budget-images.ts";
 import { checkPicturesFolder } from "./check-pictures.ts";

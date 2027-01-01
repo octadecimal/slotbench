@@ -281,6 +281,29 @@ test("leaves every control where it is without Auto, in both layouts", async ({
   await expect(auto(page)).not.toBeFocused();
 });
 
+test("refuses by name, on the page, a game that has its own buttons", async ({
+  page,
+}) => {
+  const parent = join(temp, "own");
+  await mkdir(parent);
+  const own = await copyGame(parent, "opening-six");
+  // The dev server refuses such a folder itself, so the page is given the line alone.
+  await writeFile(join(own, "page.json"), JSON.stringify({ schemaVersion: 1 }));
+  const refused = await startDev(own, "own-buttons");
+  try {
+    await page.route("**/game/page.json", (route) =>
+      route.fulfill({ json: { schemaVersion: 1, controls: true } }),
+    );
+    await page.goto(refused.resolvedUrls!.local[0]!);
+    await expect(page.getByRole("alert")).toContainText(
+      'The page has "controls", so the game cannot have its own button',
+      { timeout: 30_000 },
+    );
+  } finally {
+    await refused.close();
+  }
+});
+
 test("changes the bet, and the next round pays it", async ({ page }) => {
   const { asked } = await open(page);
   await page.locator(".sb-bet").click();
