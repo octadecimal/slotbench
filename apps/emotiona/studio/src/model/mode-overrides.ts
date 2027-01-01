@@ -248,7 +248,7 @@ function baseWinRulesSnapshot(draft: LinesDraft): ModeWinRules {
 function baseGridEffectsSnapshot(
   draft: LinesDraft,
 ): GridEffectsConfigV8 | null {
-  return draft.gridEffects
+  return draft.gridEffects && !draft.gridEffects.reelShift
     ? structuredClone(withoutCascadeMultipliers(draft.gridEffects))
     : null;
 }
@@ -327,7 +327,9 @@ export function resolveModeDraft(
   const resolvedGridEffects: GridEffectsConfigV8 | undefined =
     gridEffectsOverridden
       ? (override.gridEffects ?? undefined)
-      : draft.gridEffects && withoutCascadeMultipliers(draft.gridEffects);
+      : draft.gridEffects && !draft.gridEffects.reelShift
+        ? withoutCascadeMultipliers(draft.gridEffects)
+        : undefined;
 
   const resolvedDraft: LinesDraft = {
     ...draft,
@@ -475,6 +477,9 @@ export function setModeGridEffects(
   }
   if (next === undefined) {
     return revertSection(draft, modeId, "gridEffects");
+  }
+  if (next?.reelShift) {
+    throw new Error("Reel shift is allowed only in the base mode.");
   }
   const existing = draft.modeOverrides?.[modeId] ?? {};
   return setModeOverride(draft, modeId, {

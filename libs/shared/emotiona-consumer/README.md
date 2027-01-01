@@ -175,6 +175,12 @@ A Collect action can name a marker. It runs only when the marker shows on the st
 
 Such a game declares the `scaled-collect` capability. `archive.math.markerCollects` holds each guarded action with its marker and coin table. Its `grid-transformed` event carries `subtotal`, the coin sum, and `markerCount`, so `collected` is their product. The following credit already includes the count, so never multiply it again. `verifyArchive` recomputes the count from the starting grid and the sum from the recorded draws, and checks the credit. In a marker game it also checks every recorded grid action, guarded or not, against its frozen settings and draws: order, selected cells, grid changes, held cells and amount. It also rejects a package that leaves out an action the grid, held cells and starting markers required, unless the hard cap ended the round first. It does not rerun the seed; Rust seeded replay checks the drawn values.
 
+## Reel shift
+
+A reel shift game credits the revealed grid first. If a marker is one stop above an eligible reel, all matching reels move down together and a second evaluation pays the resulting grid. The move uses no additional draws. A hard cap on the original grid ends the round before the shift.
+
+The `reel-shift` capability requires `grid-transformations`. `archive.math.reelShift` retains the marker, eligible reel indices and frozen strips. The transformation gives `reelMoves` as ordered `[reel, originalStop, finalStop]` triples. All three indices are zero-based. The verifier checks the moves, windows and sequence of evaluations and credits against the frozen definition and recorded draws. Playback exposes the same triples, including when the visible symbols are identical.
+
 ## Visual Kit (`v9`): themes and symbol artwork
 
 A `v9` archive adds `visual-kit.json` and its artwork in `assets/<sha256>.<png|webp|svg>`. A kit works with every kind of game, including alternate wagers, and never changes the math identity.

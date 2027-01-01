@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{
     Amount,
-    grid_effects::{ActionKind, Repeat, Selection, cascade_multiplier},
+    grid_effects::{ActionKind, Repeat, Selection, cascade_multiplier, matching_preceding_stop},
     maximum_return::{FastRoundOutcome, PolicyKind, RoundAward},
     resolution::ResolvedSnapshot,
     round::{Payload, RoundError, Rules},
@@ -103,6 +103,7 @@ struct FastGridEffects {
     cascade_multipliers: Vec<u32>,
     refill: Option<WeightedTable<u16>>,
     actions: Vec<FastAction>,
+    reel_shift: Option<(u16, Vec<usize>)>,
 }
 
 #[derive(Debug)]
@@ -260,6 +261,9 @@ impl FastComposed {
                     cascade_multipliers: cfg.cascade_multipliers().to_vec(),
                     refill,
                     actions,
+                    reel_shift: cfg
+                        .reel_shift()
+                        .map(|shift| (sym_to_id[shift.marker.as_str()], shift.reels.clone())),
                 }
             });
             FastMode {
@@ -1148,6 +1152,8 @@ fn run_spin(
     let spin_start_feature_held = *feature_held;
     let mut repeats = 0_u8;
     let mut winning_grids = 0_u32;
+    let mut stops = [0_usize; MAX_REELS];
+    let mut shifted = false;
 
     // BeginSpin
     *steps += 1;
@@ -1155,7 +1161,6 @@ fn run_spin(
     // Reveal
     match &mode.source {
         FastSource::Cyclic { strips, bounds } => {
-            let mut stops = [0_usize; MAX_REELS];
             for (reel, &bound) in bounds.iter().enumerate() {
                 stops[reel] = stream.draw(bound).map_err(RoundError::Stream)?.value as usize;
                 *draws += 1;
@@ -1448,7 +1453,30 @@ fn run_spin(
             return Ok(false);
         };
         match grid_cfg.repeat {
-            Repeat::None => return Ok(false),
+            Repeat::None => {
+                if !shifted
+                    && let Some((marker, eligible)) = &grid_cfg.reel_shift
+                    && let FastSource::Cyclic { strips, .. } = &mode.source
+                {
+                    for &reel in eligible {
+                        let strip = &strips[reel];
+                        if let Some(stop) = matching_preceding_stop(strip, stops[reel], marker) {
+                            shifted = true;
+                            for row in 0..dims.rows {
+                                let cell = reel * dims.rows + row;
+                                if fast.inactive_mask & (1_u64 << cell) == 0 {
+                                    grid[cell] = strip[(stop + row) % strip.len()];
+                                }
+                            }
+                        }
+                    }
+                    if shifted {
+                        *steps += 1;
+                        continue;
+                    }
+                }
+                return Ok(false);
+            }
             Repeat::Cascade => {
                 let barriers = fast.inactive_mask | spin_held | *feature_held;
                 let remove_mask = win_mask & !barriers;

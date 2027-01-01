@@ -152,6 +152,17 @@ export function linesAuthoringJson(
 ) {
   const { freeSpins, holdSpin, gridEffects, modeOverrides } = draft;
   const independent = draft.source === "independent";
+  if (
+    gridEffects?.reelShift &&
+    (independent ||
+      freeSpins ||
+      holdSpin ||
+      draft.wagerModes?.some(({ enabled }) => enabled))
+  ) {
+    throw new Error(
+      "Reel shift requires ordinary-stake cyclic base play without features.",
+    );
+  }
   const enabledSymbolIds = draft.symbols
     .filter(({ enabled }) => enabled)
     .map(({ id }) => id);

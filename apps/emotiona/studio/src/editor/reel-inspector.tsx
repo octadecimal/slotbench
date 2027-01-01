@@ -1,6 +1,6 @@
 import { Button } from "@slotbench/ui/button";
 import { Toggle } from "@slotbench/ui/toggle";
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { useStudioSelector, useStudioValue } from "../model/draft";
 import { fitSession } from "../fit/fit-session";
 import {
@@ -109,14 +109,17 @@ function RebuildReelForm({
 function DrawSourceDisclosure({
   source,
   disabled,
+  reelShiftEnabled = false,
   defaultOpen,
   onChangeSource,
 }: {
   source: "cyclic" | "independent";
   disabled: boolean;
+  reelShiftEnabled?: boolean;
   defaultOpen?: boolean;
   onChangeSource: (source: string) => void;
 }) {
+  const description = useId();
   return (
     <details className="studio-reel-lengths" open={defaultOpen}>
       <summary>Draw source</summary>
@@ -124,14 +127,23 @@ function DrawSourceDisclosure({
         Source
         <select
           aria-label="Draw source"
+          aria-describedby={reelShiftEnabled ? description : undefined}
           value={source}
           disabled={disabled}
           onChange={(event) => onChangeSource(event.target.value)}
         >
           <option value="cyclic">Cyclic reel strips</option>
-          <option value="independent">Independent cells</option>
+          <option value="independent" disabled={reelShiftEnabled}>
+            Independent cells
+          </option>
         </select>
       </label>
+      {reelShiftEnabled && (
+        <p className="studio-symbol-note" id={description}>
+          Reel shift requires cyclic reel strips. Turn off Reel shift to use
+          independent cells.
+        </p>
+      )}
     </details>
   );
 }
@@ -831,6 +843,7 @@ export function ReelsStageInspector(
         <DrawSourceDisclosure
           source={source}
           disabled={readOnly || pending}
+          reelShiftEnabled={value.gridEffects?.reelShift !== undefined}
           onChangeSource={onChangeSource}
         />
         <ReelLengthControls

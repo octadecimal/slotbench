@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import { resolveLines } from "../round-contract/resolution";
+import { classicWinRules } from "../round-contract/win-rules";
 import { createStudioDraft } from "../model/draft";
 import { fitSession } from "../fit/fit-session";
 import {
@@ -255,6 +256,60 @@ it("portals the reel inspector on header selection, toggles scroll modes, and re
   await user.selectOptions(inspector.getByLabelText("Draw source"), "cyclic");
   expect(draft.revision.get().value.source).toBe("cyclic");
 });
+
+it.each([false, true])(
+  "blocks Independent cells with reel shift enabled (zero weights: %s)",
+  async (zeroWeights) => {
+    const base = decodeLinesDraft(orchardLines);
+    const cyclic = zeroWeights
+      ? {
+          ...base,
+          cellWeights: base.symbols.map(({ id }): [string, number] => [id, 0]),
+        }
+      : base;
+    const initial = decodeLinesDraft({
+      ...cyclic,
+      winRules: classicWinRules,
+      gridEffects: {
+        repeat: "none",
+        limit: 0,
+        actions: [],
+        reelShift: { marker: "cherry", reels: [1] },
+      },
+    });
+    const { user, draft } = await renderReelsInShell(initial);
+    const inspector = within(
+      screen.getByRole("complementary", { name: "Inspector" }),
+    );
+    await user.click(inspector.getByText("Draw source"));
+    const source = inspector.getByLabelText("Draw source");
+    expect(source).toHaveAccessibleDescription(
+      "Reel shift requires cyclic reel strips. Turn off Reel shift to use independent cells.",
+    );
+    expect(
+      within(source).getByRole("option", { name: "Independent cells" }),
+    ).toBeDisabled();
+    expect(() =>
+      fireEvent.change(source, { target: { value: "independent" } }),
+    ).not.toThrow();
+    expect(source).toHaveValue("cyclic");
+    expect(draft.history.get().position).toBe(0);
+    expect(
+      screen.queryByRole("button", { name: "Apply weights and switch source" }),
+    ).toBeNull();
+
+    act(() => draft.edit("Disable reel shift", () => cyclic));
+    expect(source).not.toHaveAccessibleDescription();
+    await user.selectOptions(source, "independent");
+    if (zeroWeights) {
+      expect(
+        screen.getByRole("button", { name: "Apply weights and switch source" }),
+      ).toBeVisible();
+    } else {
+      expect(draft.revision.get().value.source).toBe("independent");
+    }
+  },
+);
 
 it("enables Fit this reel and Fit arrangement on Free Spins with CappedContinuation and pre-selects genetic scopes", async () => {
   const user = userEvent.setup();

@@ -1169,7 +1169,8 @@ function ModesReelsSection({
   readonly onSelectMode: (modeId: string) => void;
 }) {
   const phone = usePhoneLayout();
-  const { inheritance, source } = activeMode;
+  const { inheritance, source, gridEffects } = activeMode;
+  const reelShift = gridEffects?.reelShift;
   return (
     <div className="studio-par-stack">
       <ModePills
@@ -1323,31 +1324,42 @@ function ModesReelsSection({
         </>
       )}
 
-      {activeMode.gridEffects && (
+      {gridEffects && (
         <div className="studio-par-subcard">
           <h4>
-            {activeMode.gridEffects.untilNoWin
-              ? `Grid effects · ${activeMode.gridEffects.repeat} · Until no win (safety bound ${activeMode.gridEffects.limit} falls)`
-              : `Grid effects · ${activeMode.gridEffects.repeat} (limit ${activeMode.gridEffects.limit})`}
+            {reelShift
+              ? "Grid effects · Reel shift"
+              : gridEffects.untilNoWin
+                ? `Grid effects · ${gridEffects.repeat} · Until no win (safety bound ${gridEffects.limit} falls)`
+                : `Grid effects · ${gridEffects.repeat} (limit ${gridEffects.limit})`}
           </h4>
-          {activeMode.gridEffects.cascadeMultipliers && (
+          {reelShift && (
+            <p className="studio-par-note">
+              Marker {reelShift.marker} can shift{" "}
+              {reelShift.reels.length === 1 ? "reel" : "reels"}{" "}
+              {reelShift.reels.map((reel) => reel + 1).join(", ")} down when it
+              is just above the grid. Score the initial grid and score again
+              only if a reel moves.
+            </p>
+          )}
+          {gridEffects.cascadeMultipliers && (
             <p className="studio-par-note">
               Cascade multipliers:{" "}
-              {activeMode.gridEffects.cascadeMultipliers
+              {gridEffects.cascadeMultipliers
                 .map((step) => `×${String(step)}`)
                 .join(", ")}{" "}
               for each winning grid in turn. The last holds, and the next spin
               starts again.
             </p>
           )}
-          {activeMode.gridEffects.untilNoWin && (
+          {gridEffects.untilNoWin && (
             <p className="studio-par-note">
               Repeats until a losing grid; fails the round without crediting if
-              a win remains after fall {activeMode.gridEffects.limit} (unlike
-              ordinary settling limits).
+              a win remains after fall {gridEffects.limit} (unlike ordinary
+              settling limits).
             </p>
           )}
-          {activeMode.gridEffects.actions.length > 0 && (
+          {gridEffects.actions.length > 0 && (
             <div className="studio-par-table-wrap">
               <table className="studio-par-table">
                 <thead>
@@ -1362,7 +1374,7 @@ function ModesReelsSection({
                   </tr>
                 </thead>
                 <tbody>
-                  {activeMode.gridEffects.actions.map((action) => (
+                  {gridEffects.actions.map((action) => (
                     <tr key={action.id}>
                       <td>{action.id}</td>
                       <td>{action.kind}</td>

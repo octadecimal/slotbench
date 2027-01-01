@@ -270,6 +270,8 @@ export function RoundReplay({
       before: beats.find(
         (beat) =>
           beat.kind === "clear" ||
+          (frame.transformation?.reelMoves !== undefined &&
+            beat.kind === "highlight") ||
           (beat.kind === "effect" && beat.frame !== frame),
       ),
       after: beats.find((beat) => beat.frame === frame),

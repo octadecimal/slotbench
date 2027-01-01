@@ -47,6 +47,52 @@ function loadRunFixture(filename: string): Uint8Array {
   return loadFixture(resolve(RUN_FIXTURES_DIR, filename));
 }
 
+describe("reel shift packages", () => {
+  it("replays the original and shifted wins for an exact mean of 16/3", () => {
+    const verified = verifyArchive(loadRunFixture("run-v8-reel-shift.tar"));
+    if (!verified.ok) throw new Error(verified.error.message);
+    const { archive } = verified;
+    if (archive.kind !== "run-package") throw new Error("expected run package");
+    expect(archive.odds.rtp).toEqual(makeShare(16n, 3n));
+    expect(archive.math.requiredEventCapabilities).toEqual([
+      "grid-transformations",
+      "reel-shift",
+    ]);
+    const round = archive.rounds.find((round) => round["total"] === "8000000")!;
+    const frames = projectRoundTimeline(archive, round);
+    const shift = frames.findIndex(({ kind }) => kind === "grid-transformed");
+    expect(frames[shift]?.title).toBe("Shift reels 2 down");
+    expect(frames[shift]?.transformation?.reelMoves).toEqual([[1, 1, 0]]);
+    expect(frames[shift - 1]?.kind).toBe("award-applied");
+    expect(frames[shift + 1]?.kind).toBe("win-rules-evaluated");
+    expect(frames[shift + 2]?.kind).toBe("award-applied");
+  });
+
+  it("rejects mismatched final stops and a missing reel shift capability", () => {
+    const bytes = loadRunFixture("run-v8-reel-shift.tar");
+    const altered = repackWithRecomputedDigests(bytes, (_manifest, parts) => {
+      const ledger = parts.find(({ path }) => path === "events.ndjson")!;
+      const rounds = parseNdjson(ledger.body);
+      const shifted = rounds.find(({ total }) => total === "8000000")!;
+      const events = shifted["events"] as {
+        payload: Record<string, unknown>;
+      }[];
+      const move = events.find(
+        ({ payload }) => payload["operation"] === "reel-shift",
+      )!;
+      move.payload["reelMoves"] = [[1, 1, 2]];
+      ledger.body = encodeNdjson(rounds);
+    });
+    const result = verifyArchive(altered);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.message).toMatch(/moves disagree/u);
+    const noCapability = repackWithRecomputedDigests(bytes, (manifest) => {
+      manifest["requiredEventCapabilities"] = ["grid-transformations"];
+    });
+    expect(verifyArchive(noCapability).ok).toBe(false);
+  });
+});
+
 interface TarPart {
   path: string;
   body: Uint8Array;

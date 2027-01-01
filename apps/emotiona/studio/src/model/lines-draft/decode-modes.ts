@@ -409,6 +409,9 @@ export function decodeModeOverridesMap(
         if (hasMarkerCollect(settings)) {
           throw new Error("A collect marker is allowed only in the base mode.");
         }
+        if (settings.reelShift !== undefined) {
+          throw new Error("Reel shift is allowed only in the base mode.");
+        }
         return settings;
       });
     }

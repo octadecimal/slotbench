@@ -607,7 +607,7 @@ export function sweepParameters(
         increment: "1",
       });
     }
-  } else {
+  } else if (!resolvedDraft.gridEffects?.reelShift) {
     // 2b. Cyclic per-reel symbol stop counts (active mode when source === "cyclic")
     for (let reel = 0; reel < resolvedDraft.strips.length; reel++) {
       const strip = resolvedDraft.strips[reel];

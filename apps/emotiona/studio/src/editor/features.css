@@ -815,6 +815,33 @@
   font-size: var(--text-label);
 }
 
+.studio-reel-shift-control {
+  min-block-size: 44px;
+  align-items: center;
+}
+
+.studio-reel-shift-fields {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+}
+
+.studio-reel-shift-fields > label {
+  display: grid;
+  gap: 4px;
+}
+
+.studio-reel-shift-reels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.studio-reel-shift-reels > label {
+  display: flex;
+  gap: 4px;
+}
+
 .studio-feature-inspector details {
   margin-top: 12px;
 }

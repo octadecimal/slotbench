@@ -18,7 +18,7 @@ use super::{
         selection_label, stack_label, symbol_role_label, trigger_timing_label,
         wager_mode_kind_label, with_base_unit, within_label,
     },
-    modes::{cascade_multiplier_steps, marker_condition},
+    modes::{cascade_multiplier_steps, marker_condition, reel_shift_description},
 };
 
 use crate::visual_kit::ParSheetVisuals;
@@ -1869,6 +1869,9 @@ fn write_modes_sections(
                     );
                 }
                 if ge.actions.is_empty() {
+                    if let Some(shift) = &ge.reel_shift {
+                        repeat_cell = reel_shift_description(shift);
+                    }
                     write_row(
                         writer,
                         &[

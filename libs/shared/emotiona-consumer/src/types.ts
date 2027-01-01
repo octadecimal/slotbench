@@ -14,7 +14,8 @@ export type EventCapability =
   | "locked-coins"
   | "alternate-wager"
   | "round-counter"
-  | "scaled-collect";
+  | "scaled-collect"
+  | "reel-shift";
 
 export interface RoundCounterConfig {
   readonly markerSymbolId: string;
@@ -57,6 +58,18 @@ export interface GridDimensions {
 export interface GridLayout {
   readonly heights: readonly number[];
   readonly inactive: readonly (readonly [number, number])[];
+}
+
+export type ReelMove = readonly [
+  reel: number,
+  originalStop: number,
+  finalStop: number,
+];
+
+export interface ReelShift {
+  readonly marker: string;
+  readonly reels: readonly number[];
+  readonly strips: readonly (readonly string[])[];
 }
 
 export interface MaximumReturnPolicy {
@@ -227,6 +240,7 @@ export interface ParsedMathSummary {
   readonly markerCollects?: readonly MarkerCollect[] | undefined;
   /** Every base grid action, kept only when one of them has a marker. */
   readonly markerGrid?: MarkerGrid | undefined;
+  readonly reelShift?: ReelShift | undefined;
   readonly requiredEventCapabilities: readonly EventCapability[];
   readonly mathHash: string;
 }
