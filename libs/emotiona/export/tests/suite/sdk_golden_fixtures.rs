@@ -1495,57 +1495,61 @@ fn symbol_drops_replay_rejects_every_changed_piece_of_evidence() {
 fn symbol_drops_replay_rejects_an_unpaid_removal_once_collected_only() {
     let bytes = build_v8_symbol_drops_collected();
     assert!(read_run_package(bytes.as_slice(), None).is_ok());
-    let mut inserted = 0;
     let altered = repack_with_recomputed_digests(&bytes, |_, parts| {
         let (_, ledger) = parts
             .iter_mut()
             .find(|(path, _)| path == "events.ndjson")
             .unwrap();
         let mut rounds = parse_ndjson(ledger);
-        for round in &mut rounds {
-            let events = round["events"].as_array_mut().unwrap();
-            let grid = events
+        let round = rounds
+            .iter_mut()
+            .find(|round| round["total"] == "2000000")
+            .unwrap();
+        let events = round["events"].as_array_mut().unwrap();
+        let grid = events
+            .iter()
+            .find(|event| event["payload"]["kind"] == "grid-revealed")
+            .map(|event| event["payload"]["columns"].clone())
+            .unwrap();
+        // Three P show on the bottom row, with no collector on the board.
+        let positions = [[0, 2], [1, 2], [2, 2]];
+        let mut emptied = grid.clone();
+        for [reel, row] in positions {
+            assert_eq!(grid[reel][row], "P");
+            emptied[reel][row] = Value::Null;
+        }
+        let left = emptied.to_string();
+        assert!(
+            !["\"K\"", "\"P\"", "\"Q\""]
                 .iter()
-                .find(|event| event["payload"]["kind"] == "grid-revealed")
-                .map(|event| event["payload"]["columns"].clone())
-                .unwrap();
-            let cells: Vec<&Value> = grid
-                .as_array()
-                .unwrap()
-                .iter()
-                .flat_map(|reel| reel.as_array().unwrap())
-                .collect();
-            // A round that ends with value symbols and no collector showing.
-            if cells.iter().any(|cell| **cell == "K")
-                || !cells.iter().any(|cell| **cell == "P" || **cell == "Q")
-            {
-                continue;
-            }
-            let end = events.len() - 1;
-            let mut leave = events[end].clone();
-            leave["payload"] = json!({
-                "kind": "grid-transformed",
-                "operation": "symbol-leave",
-                "action": "symbol-leave",
-                "before": grid,
-                "after": grid,
-                "positions": [],
-                "held": [],
-                "drawSequences": [],
-                "collected": "0",
-                "subtotal": "0",
-                "markerCount": 0,
-            });
-            events.insert(end, leave);
-            for (sequence, event) in events.iter_mut().enumerate() {
-                event["sequence"] = json!(sequence);
-            }
-            inserted += 1;
+                .any(|symbol| left.contains(symbol))
+        );
+        let end = events.len() - 1;
+        let mut leave = events[end].clone();
+        leave["payload"] = json!({
+            "kind": "grid-transformed",
+            "operation": "symbol-leave",
+            "action": "symbol-leave",
+            "before": grid,
+            "after": emptied,
+            "positions": positions,
+            "held": [],
+            "drawSequences": [],
+            "collected": "0",
+            "subtotal": "3000000",
+            "markerCount": 0,
+        });
+        events.insert(end, leave);
+        for (sequence, event) in events.iter_mut().enumerate() {
+            event["sequence"] = json!(sequence);
         }
         *ledger = rounds.iter().flat_map(canonical_line).collect();
     });
-    assert!(inserted > 0, "no round stops without a collector");
-    assert!(read_run_package(altered.as_slice(), None).is_err());
+    let error = read_run_package(altered.as_slice(), None).expect_err("unpaid removal");
+    assert_eq!(
+        error.to_string(),
+        "delivered events differ from deterministic replay"
+    );
 }
 
 #[test]

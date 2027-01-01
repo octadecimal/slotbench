@@ -28,6 +28,7 @@ import {
   type MaximumReturnPolicyKind,
   type PatternPins,
 } from "./index.js";
+
 const REPO_ROOT = resolve(import.meta.dirname, "../../../..");
 const V1_FIXTURE = resolve(
   REPO_ROOT,
@@ -211,38 +212,61 @@ describe("symbol drop packages", () => {
   });
 
   it("rejects a removal without a collector when symbols leave once collected", () => {
-    const altered = alter("run-v8-symbol-drops-collected.tar", (events) => {
-      // The round that ends with value symbols and no collector on its board.
-      const end = events.length - 1;
-      const reveal = events.find(
-        ({ payload }) => payload["kind"] === "grid-revealed",
-      )!;
-      const grid = reveal.payload["columns"] as string[][];
-      const cells = grid.flat();
-      if (cells.includes("K") || !cells.some((cell) => "PQ".includes(cell))) {
-        return false;
-      }
-      events.splice(end, 0, {
-        ...events[end]!,
-        payload: {
-          kind: "grid-transformed",
-          operation: "symbol-leave",
-          action: "symbol-leave",
-          before: grid,
-          after: grid,
-          positions: [],
-          held: [],
-          drawSequences: [],
-          collected: "0",
-          subtotal: "0",
-          markerCount: 0,
-        },
-      });
-      events.forEach((event, sequence) => (event.sequence = sequence));
-      return true;
-    });
+    const altered = repackWithRecomputedDigests(
+      loadRunFixture("run-v8-symbol-drops-collected.tar"),
+      (_manifest, parts) => {
+        const ledger = parts.find(({ path }) => path === "events.ndjson")!;
+        const rounds = parseNdjson(ledger.body);
+        const round = rounds.find(({ total }) => total === "2000000")!;
+        const events = round["events"] as Evidence[];
+        const reveal = events.find(
+          ({ payload }) => payload["kind"] === "grid-revealed",
+        )!;
+        const grid = reveal.payload["columns"] as string[][];
+        // Three P show on the bottom row, with no collector on the board.
+        const positions = [
+          [0, 2],
+          [1, 2],
+          [2, 2],
+        ];
+        expect([grid[0]![2], grid[1]![2], grid[2]![2]]).toEqual([
+          "P",
+          "P",
+          "P",
+        ]);
+        const emptied: (string | null)[][] = grid.map((reel, index) =>
+          reel.map((symbol, row) => (index < 3 && row === 2 ? null : symbol)),
+        );
+        expect(
+          emptied.flat().filter((cell) => ["K", "P", "Q"].includes(cell ?? "")),
+        ).toEqual([]);
+        const end = events.length - 1;
+        events.splice(end, 0, {
+          ...events[end]!,
+          payload: {
+            kind: "grid-transformed",
+            operation: "symbol-leave",
+            action: "symbol-leave",
+            before: grid,
+            after: emptied,
+            positions,
+            held: [],
+            drawSequences: [],
+            collected: "0",
+            subtotal: "3000000",
+            markerCount: 0,
+          },
+        });
+        events.forEach((event, sequence) => (event.sequence = sequence));
+        ledger.body = encodeNdjson(rounds);
+      },
+    );
     const result = verifyArchive(altered);
     expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.message).toBe(
+      "expected round-completed in symbol drop ledger",
+    );
   });
 
   it("rejects a line credit that pays a trio again", () => {
