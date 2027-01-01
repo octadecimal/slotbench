@@ -485,6 +485,43 @@ describe("picture cost budget", () => {
     ).toBe(true);
   });
 
+  it("counts the tall pictures of open reels and how much larger than shown they are", async () => {
+    const dir = join(gamesDir, "opening-six");
+    const opened = await readGameFolder(dir);
+    const imageInfo = new Map(await readGameImageInfo(dir, opened.manifest));
+    const check = () =>
+      checkBudget({
+        game: opened.game,
+        scene: scenesOf(opened)["pocket-table"]!,
+        rounds: opened.rounds,
+        math: opened.math,
+        imageInfo,
+      });
+
+    const result = await check();
+    const threeOpen = result.moments.filter((m) => m.moment === "big-win");
+    expect(threeOpen).toHaveLength(2);
+    for (const { layers, layout } of threeOpen) {
+      const tall = layers.filter((l) => l.name.startsWith("tall:"));
+      expect(tall.map((l) => l.name).sort(), layout).toEqual(
+        ["tall-top", "tall-water"].flatMap((id) =>
+          [1, 2, 3].map((reel) => `tall:${id} reel ${reel}`),
+        ),
+      );
+      for (const { coverage } of tall) expect(coverage).toBeGreaterThan(0);
+    }
+
+    const stored = imageInfo.get("tall-top-1")!;
+    imageInfo.set("tall-top-1", {
+      ...stored,
+      width: stored.width * 4,
+      height: stored.height * 4,
+    });
+    expect((await check()).problems).toEqual([
+      expect.stringMatching(/overscale: .*tall-top/),
+    ]);
+  });
+
   it("rejects a win-only picture (piece-gardener-cheer-1) at four times its drawn size during played rounds", async () => {
     const brokenInfo = new Map(sampleSixInfo);
     const cheer = sampleSixInfo.get("piece-gardener-cheer-1")!;
