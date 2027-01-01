@@ -1,7 +1,7 @@
 import { verifyArchive } from "@emotiona/consumer";
 import { Button } from "@slotbench/ui/button";
 import { panelClassName } from "@slotbench/ui/panel";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { sendStudioRequest } from "../auth/service-transport";
 import { resolveActiveTargets } from "../model/active-targets";
 import { buildAllocationLedger } from "../model/lines-allocation";
@@ -326,6 +326,14 @@ export function RoundCounterAnalysisPanel({
     [targetsPlanState.plan],
   );
 
+  // The search for the current inputs. Aborting it closes the request, which
+  // stops the server's search too.
+  const search = useRef<AbortController | null>(null);
+  useEffect(
+    () => () => search.current?.abort(),
+    [authoringJson, targetsPlanKey, minSeeds],
+  );
+
   useEffect(() => {
     if (!authoringJson || !draft.gridEffects?.roundCounter) {
       setReport(null);
@@ -440,6 +448,7 @@ export function RoundCounterAnalysisPanel({
     setDownloadError(null);
     setDownloadStatus(null);
     const controller = new AbortController();
+    search.current = controller;
     try {
       const created = await createRoundCounterRun(
         {
@@ -459,12 +468,15 @@ export function RoundCounterAnalysisPanel({
         `Approved run ${created.runId} verified (${created.poolCount} retained rounds, digest ${created.resultDigest.slice(0, 12)}…). Ready to download.`,
       );
     } catch (err: unknown) {
-      setApprovedRun(null);
-      setDownloadError(
-        err instanceof Error
-          ? err.message
-          : "v10 pool generation and verification blocked.",
-      );
+      if (controller.signal.aborted) {
+        setDownloadStatus("Generation cancelled. Nothing was changed.");
+      } else {
+        setDownloadError(
+          err instanceof Error
+            ? err.message
+            : "v10 pool generation and verification blocked.",
+        );
+      }
     } finally {
       setGeneratingRun(false);
     }
@@ -654,6 +666,15 @@ export function RoundCounterAnalysisPanel({
                       ? "Generating & verifying v10 pool…"
                       : "Generate & verify v10 pool"}
                   </Button>
+                  {generatingRun && (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      onClick={() => search.current?.abort()}
+                    >
+                      Cancel generation
+                    </Button>
+                  )}
                   <Button
                     type="button"
                     disabled={!downloadReady}

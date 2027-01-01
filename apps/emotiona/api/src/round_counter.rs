@@ -1,6 +1,9 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::{Arc, Mutex, OnceLock},
+    sync::{
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use axum::{
@@ -28,8 +31,8 @@ use emotiona_contract::{
     stream::Seed,
 };
 use emotiona_export::{
-    Kind, RoundCounterPackage, RoundCounterPackageSettings, encode_round_counter_run,
-    read_round_counter_package,
+    Kind, MAX_SEARCH_PER_STATE, Origin, RoundCounterPackage, RoundCounterPackageSettings,
+    encode_round_counter_run, read_round_counter_package,
 };
 use rusqlite::{Connection, OptionalExtension as _, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
@@ -493,6 +496,25 @@ struct CreateRunResponse {
     stationary_hit_rate: Share,
 }
 
+/// Raises its flag when dropped. A request future is dropped when its client
+/// goes, while the blocking search it started runs on until it sees the flag.
+struct CancelOnDrop(Arc<AtomicBool>);
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+fn run_cancelled() -> ApiError {
+    ApiError::new(
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "round_counter_export_blocked",
+        "Generation was cancelled. Nothing was changed.",
+        Some("package"),
+    )
+}
+
 async fn create_run(
     State(state): State<AppState>,
     Extension(account): Extension<CurrentAccount>,
@@ -500,12 +522,15 @@ async fn create_run(
 ) -> Result<Response, ApiError> {
     let auth = state.auth.clone();
     let account_id = account.account_id;
+    let cancel = CancelOnDrop(Arc::new(AtomicBool::new(false)));
+    let flag = Arc::clone(&cancel.0);
     crate::handle_with_limit(
         request,
         Some(state.run_limit),
         state.run_gate,
         MAX_V8_REQUEST_BYTES,
         move |body| {
+            let cancelled = || flag.load(Ordering::Relaxed);
             let input: CreateRunInput<'_> = serde_json::from_str(json_body(body)?.get())
                 .map_err(|_| ApiError::invalid_spec("roundCounterRun"))?;
             let snapshot =
@@ -612,7 +637,7 @@ async fn create_run(
                 prefix.copy_from_slice(&d[..24]);
                 prefix
             });
-            let max_search = input.max_search_per_state.unwrap_or(50_000);
+            let max_search = input.max_search_per_state.unwrap_or(MAX_SEARCH_PER_STATE);
             let settings = RoundCounterPackageSettings {
                 cap: input.cap,
                 min_distinct_seeds_per_group: input.min_distinct_seeds_per_group,
@@ -622,14 +647,21 @@ async fn create_run(
             let input_digest = format!("{:x}", Sha256::digest(input.draft.get().as_bytes()));
             let bytes = encode_round_counter_run(
                 Kind::Verified,
-                run_id.clone(),
-                input.revision_id.clone(),
-                input_digest.clone(),
+                Origin {
+                    run_id: run_id.clone(),
+                    revision_id: input.revision_id.clone(),
+                    input_digest: input_digest.clone(),
+                    result_digest: String::new(),
+                },
                 &snapshot,
                 settings,
                 MAX_PACKAGE_BYTES,
+                &cancelled,
             )
             .map_err(|err| {
+                if err.kind() == std::io::ErrorKind::Interrupted {
+                    return run_cancelled();
+                }
                 ApiError::new(
                     StatusCode::UNPROCESSABLE_ENTITY,
                     "round_counter_export_blocked",
@@ -664,6 +696,10 @@ async fn create_run(
             // Enforce ALL mandatory Targets diversity minima against the actual retained pool!
             validate_pool_against_plan_minima(&input.plan, &verified)?;
 
+            // The one write. A client that has gone by now leaves no run behind.
+            if cancelled() {
+                return Err(run_cancelled());
+            }
             let now = auth.now_secs();
             let result_digest = verified.origin.result_digest.clone();
             let package_hash = verified.package_hash.clone();

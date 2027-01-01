@@ -13,8 +13,8 @@ pub use par_sheet::{
     render_csv, render_html, render_markdown, write_csv, write_html, write_markdown,
 };
 pub use round_counter::{
-    ROUND_COUNTER_ARCHIVE_VERSION, RoundCounterGroupSpec, RoundCounterPackage,
-    RoundCounterPackageSettings, RoundCounterPoolRound, RoundCounterStateSpec,
+    MAX_SEARCH_PER_STATE, ROUND_COUNTER_ARCHIVE_VERSION, RoundCounterGroupSpec,
+    RoundCounterPackage, RoundCounterPackageSettings, RoundCounterPoolRound, RoundCounterStateSpec,
     RoundCounterStateTable, encode_round_counter_package, encode_round_counter_run,
     read_round_counter_package,
 };

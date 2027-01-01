@@ -1,5 +1,18 @@
 use crate::common;
 
+use emotiona_api::{Config, RunGate, serve};
+use num_bigint::BigUint;
+use num_rational::BigRational;
+use std::{
+    sync::{Arc, Mutex, mpsc},
+    time::Duration,
+};
+use tokio::{
+    io::AsyncWriteExt,
+    net::{TcpListener, TcpStream},
+    sync::Semaphore,
+};
+
 use axum::{
     Router,
     body::{Body, to_bytes},
@@ -1566,4 +1579,146 @@ async fn targets_diversity_counts_replay_identities_separately_over_positive_sta
         body["error"]["code"], "round_counter_export_blocked",
         "{body}"
     );
+}
+
+/// A run request for the counter game with `copies` more `B` stops on each of the
+/// first three reels, where only one stop combination per `copies + 1` cubed pays
+/// the full line. Targets match the exact stationary analysis.
+async fn rare_line_run(site: &common::TestSite, cookie: &str, copies: usize) -> Value {
+    let mut draft = counter_draft();
+    let reel = |symbol: &str| {
+        let mut strip = vec!["B".to_owned(); copies + 1];
+        strip[0] = symbol.to_owned();
+        strip
+    };
+    draft["modes"][0]["strips"] = json!([reel("M"), reel("M"), reel("A"), ["B"], ["B"]]);
+    let (status, analysis) = post_json(
+        site.router(),
+        ANALYSIS_PATH,
+        cookie,
+        json!({ "draft": draft }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{analysis}");
+    let share = |value: &Value| {
+        let part = |key: &str| value[key].as_str().unwrap().parse::<BigUint>().unwrap();
+        BigRational::new(part("numerator").into(), part("denominator").into())
+    };
+    let wire = |value: BigRational| {
+        json!({
+            "numerator": value.numer().to_string(),
+            "denominator": value.denom().to_string()
+        })
+    };
+    let hit = share(&analysis["stationaryHitRate"]);
+    let rtp = share(&analysis["stationaryRtp"]);
+    let one = BigRational::from_integer(1.into());
+    json!({
+        "draft": draft,
+        "cap": "12000000",
+        "minDistinctSeedsPerGroup": 2,
+        "seedPrefix": vec![7_u8; 24],
+        "plan": {
+            "cap": "12000000",
+            "hitRate": wire(hit.clone()),
+            "rtp": wire(rtp.clone()),
+            "exacts": [{ "payout": "0", "probability": wire(one - &hit) }],
+            "ranges": [{
+                "lower": "1",
+                "upper": "12000000",
+                "probability": wire(hit.clone()),
+                "mean": wire(&rtp / &hit)
+            }]
+        },
+        "expectedMathHash": resolve_lines(&draft.to_string()).unwrap().math_hash(),
+        "approvedRtp": wire(rtp),
+        "approvedHitRate": wire(hit)
+    })
+}
+
+#[tokio::test]
+async fn an_omitted_search_budget_covers_what_fifty_thousand_attempts_miss() {
+    let site = site();
+    let cookie = site.sign_in().await;
+    let mut body = rare_line_run(&site, &cookie, 49).await;
+
+    body["maxSearchPerState"] = json!(50_000);
+    let (status, short) = post_json(site.router(), RUNS_PATH, &cookie, body.clone()).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{short}");
+    let message = short["error"]["message"].as_str().unwrap();
+    assert!(message.contains("after 50000 attempts"), "{message}");
+    assert!(message.ends_with("Nothing was changed."), "{message}");
+
+    body.as_object_mut().unwrap().remove("maxSearchPerState");
+    let (status, covered) = post_json(site.router(), RUNS_PATH, &cookie, body).await;
+    assert_eq!(status, StatusCode::OK, "{covered}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_whose_client_has_gone_stops_and_stores_nothing() {
+    let site = site();
+    let cookie = site.sign_in().await;
+    let body = rare_line_run(&site, &cookie, 7).await.to_string();
+    let stored = || {
+        rusqlite::Connection::open(site.root.path().join("data/accounts.sqlite3"))
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM round_counter_runs", [], |row| {
+                row.get::<_, u32>(0)
+            })
+            .unwrap()
+    };
+
+    // The same request is stored when its client stays.
+    for (client_stays, expected) in [(true, 1), (false, 1)] {
+        let (entered, entry) = mpsc::channel();
+        let (release, released) = mpsc::channel::<()>();
+        let released = Mutex::new(released);
+        let run_limit = Arc::new(Semaphore::new(1));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(serve(
+            listener,
+            Config {
+                run_limit: run_limit.clone(),
+                run_gate: Some(RunGate::new(move || {
+                    let _ = entered.send(());
+                    let _ = released
+                        .lock()
+                        .unwrap()
+                        .recv_timeout(Duration::from_secs(30));
+                })),
+                ..Config::new(site.auth.clone())
+            },
+            std::future::pending(),
+            Duration::ZERO,
+        ));
+        let mut client = TcpStream::connect(address).await.unwrap();
+        client
+            .write_all(
+                format!(
+                    "POST {RUNS_PATH} HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost\r\n\
+                     Cookie: {cookie}\r\nContent-Type: application/json\r\n\
+                     Content-Length: {}\r\n\r\n{body}",
+                    body.len()
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+        tokio::task::spawn_blocking(move || entry.recv_timeout(Duration::from_secs(10)))
+            .await
+            .unwrap()
+            .expect("the run never reached the gate");
+        let kept = client_stays.then_some(client);
+        // The run is held at the gate while the server notices a closed socket.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        release.send(()).unwrap();
+        let _slot = tokio::time::timeout(Duration::from_secs(30), run_limit.acquire())
+            .await
+            .expect("the run never returned its slot")
+            .unwrap();
+        assert_eq!(stored(), expected, "client stays: {client_stays}");
+        drop(kept);
+        server.abort();
+    }
 }

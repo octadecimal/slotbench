@@ -485,6 +485,88 @@ describe("RoundCounterAnalysisPanel export cap gate", () => {
     );
     expect(createObjectUrlSpy).not.toHaveBeenCalled();
   });
+
+  it("cancels a running search from the button, a draft change or leaving the panel", async () => {
+    const third = { numerator: "1", denominator: "3" };
+    const states = Array.from({ length: 7 }, () => third);
+    const mockAnalysis = {
+      markerSymbolId: "cherry",
+      wildSymbolId: "seven",
+      threshold: 7,
+      totalCombinations: 32,
+      maxCombinedAward: "12000000",
+      period: 1,
+      reachableStates: [0, 1, 2, 3, 4, 5, 6],
+      stationaryWeights: states,
+      transitions: states.map(() => states),
+      stateMeanReturns: states,
+      stateHitRates: states,
+      stateConversionRates: states,
+      stationaryRtp: third,
+      stationaryHitRate: third,
+      stationaryConversionRate: third,
+    };
+    const searches: AbortSignal[] = [];
+    vi.spyOn(transport, "sendStudioRequest").mockImplementation(
+      (url, _body, signal) => {
+        if (url === "/api/studio/round-counter/runs") {
+          searches.push(signal);
+          return new Promise((_resolve, reject) => {
+            signal.addEventListener("abort", () =>
+              reject(new DOMException("Aborted", "AbortError")),
+            );
+          });
+        }
+        return Promise.resolve(
+          new Response(
+            JSON.stringify(
+              url === "/api/studio/round-counter/analysis"
+                ? mockAnalysis
+                : { assessment: { blockers: [] } },
+            ),
+            { status: 200 },
+          ),
+        );
+      },
+    );
+    const draft = makeCompatible12xDraft(12_000_000n);
+    const view = render(
+      <RoundCounterAnalysisPanel draft={draft} showPackageDownload />,
+    );
+    const generate = async () => {
+      const button = await screen.findByRole("button", {
+        name: /Generate & verify v10 pool/i,
+      });
+      await waitFor(() => expect(button).toBeEnabled());
+      fireEvent.click(button);
+    };
+    expect(
+      screen.queryByRole("button", { name: "Cancel generation" }),
+    ).toBeNull();
+
+    await generate();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel generation" }));
+    expect(searches[0]?.aborted).toBe(true);
+    await waitFor(() =>
+      expect(screen.getByRole("status")).toHaveTextContent(
+        "Generation cancelled. Nothing was changed.",
+      ),
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    await generate();
+    view.rerender(
+      <RoundCounterAnalysisPanel
+        draft={makeCompatible12xDraft(13_000_000n)}
+        showPackageDownload
+      />,
+    );
+    expect(searches[1]?.aborted).toBe(true);
+
+    await generate();
+    view.unmount();
+    expect(searches[2]?.aborted).toBe(true);
+  });
 });
 
 describe("Exact stationary optimizer progress & report decoding (27 and >4096 stops)", () => {

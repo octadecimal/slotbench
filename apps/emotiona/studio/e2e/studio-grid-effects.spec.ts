@@ -578,6 +578,139 @@ test("blocks incompatible drafts non-destructively, authors paid-round counter o
   ).toContainText("32 stops");
 });
 
+/** A 32-stop counter game whose Targets equal its exact stationary analysis. */
+function makeExportableCounterDefinitionJson(): string {
+  const base = decodeLinesDraft(orchardLines);
+  const locked = (numerator: bigint, denominator: bigint) => ({
+    kind: "locked" as const,
+    value: { numerator, denominator },
+  });
+  return exportDefinition({
+    ...base,
+    strips: [
+      ["bell", "lemon", "lemon", "lemon"],
+      ["bell", "lemon", "lemon", "lemon"],
+      ["cherry", "lemon"],
+      ["lemon"],
+      ["lemon"],
+    ],
+    lines: [{ id: "mid", rows: [1, 1, 1, 1, 1] }],
+    awards: [{ symbolId: "cherry", count: 3, multiplier: "10" }],
+    winRules: {
+      between: "sum",
+      stack: "highest",
+      wilds: [{ symbolId: "seven", excludes: [], ownPay: true }],
+      multipliers: [],
+      rules: [
+        {
+          id: "lines",
+          kind: "line",
+          direction: "left-to-right",
+          minimum: 1,
+          priority: 0,
+          exclusive: false,
+          overlap: true,
+          within: "highest-per-path",
+          symbols: [],
+          awards: [],
+        },
+        {
+          id: "crossing-prize",
+          kind: "scatter",
+          direction: "left-to-right",
+          minimum: 1,
+          priority: 5,
+          exclusive: false,
+          overlap: true,
+          within: "highest",
+          symbols: ["seven"],
+          awards: [{ count: 1, amount: "2000000" }],
+        },
+      ],
+    },
+    gridEffects: {
+      repeat: "none",
+      limit: 0,
+      actions: [],
+      roundCounter: {
+        markerSymbolId: "bell",
+        wildSymbolId: "seven",
+        threshold: 7,
+      },
+    },
+    targets: {
+      cap: 12_000_000n,
+      zero: { share: locked(919_609n, 1_153_984n) },
+      ranges: [
+        {
+          lower: 1n,
+          upper: 12_000_000n,
+          share: locked(234_375n, 1_153_984n),
+          exacts: [],
+          remainder: {
+            share: {
+              kind: "flexible",
+              value: { numerator: 1n, denominator: 1n },
+            },
+            mean: { numerator: 113_099n, denominator: 46_875n },
+          },
+        },
+      ],
+    },
+  });
+}
+
+test("cancels a paid-round counter search, then downloads a package that verifies offline", async ({
+  page,
+}, info) => {
+  await page.goto("/");
+  const library = page.getByRole("region", { name: "Library controls" });
+  await page.getByText("Personal library", { exact: true }).click();
+  await page.getByText("Import definition or table", { exact: true }).click();
+  await library
+    .getByLabel("Import text")
+    .fill(makeExportableCounterDefinitionJson());
+  await library.getByRole("button", { name: "Preview import" }).click();
+  await library
+    .getByLabel("New draft name")
+    .fill(`Counter export ${info.project.name}`);
+  await library.getByRole("button", { name: "Create imported draft" }).click();
+  await openStage(page, "Export");
+
+  const generate = page.getByRole("button", {
+    name: "Generate & verify v10 pool",
+  });
+  const download = page.getByRole("button", {
+    name: /Download v10 state-conditioned package/u,
+  });
+  await expect(generate).toBeEnabled();
+  // Hold the search request so that it is still running when cancelled.
+  const runs = "**/api/studio/round-counter/runs";
+  await page.route(runs, () => undefined);
+  const aborted = page.waitForEvent("requestfailed");
+  await generate.click();
+  await page.getByRole("button", { name: "Cancel generation" }).click();
+  await aborted;
+  await expect(
+    page.getByText("Generation cancelled. Nothing was changed."),
+  ).toBeVisible();
+  await expect(download).toBeDisabled();
+
+  await page.unroute(runs);
+  await generate.click();
+  await expect(page.getByText(/^Approved run /u)).toBeVisible();
+  const saved = page.waitForEvent("download");
+  await download.click();
+  const archive = info.outputPath("counter.tar");
+  await (await saved).saveAs(archive);
+
+  await page.goto("/verify", { waitUntil: "networkidle" });
+  await page
+    .getByLabel("Choose an Emotiona .tar archive")
+    .setInputFiles(archive);
+  await expect(page.getByText(/Verified/iu).first()).toBeVisible();
+});
+
 test("authors rising cascade multipliers by keyboard, undo/redo, save/reopen and a forced cascade", async ({
   page,
 }) => {
