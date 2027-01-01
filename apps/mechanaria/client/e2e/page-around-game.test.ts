@@ -906,6 +906,193 @@ test.describe("page around a game", () => {
     }
   });
 
+  test.describe("the keys go back to the game after a clicked page button", () => {
+    test.use({ hasTouch: true });
+
+    /** Opens the page and counts the spins that it asks for. */
+    async function openForKeys(page: Page) {
+      // One for each spin of a test, and some to spare.
+      await startBackend(sampleWithPage, Array(12).fill("loss").join(","));
+      const url = await startClient(sampleWithPage, "s6-page");
+      await page.setViewportSize({ width: 640, height: 360 });
+      let spins = 0;
+      page.on("request", (req) => {
+        if (new URL(req.url()).pathname === "/api/spin") spins += 1;
+      });
+      await page.goto(url);
+      await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled({
+        timeout: 30_000,
+      });
+      await expect(page.locator(".sl")).toHaveCount(0);
+      await exposeGame(page);
+      const resting = () =>
+        page.waitForFunction(
+          () => window.__pageTestGame?.model.read("lifecycle") === "idle",
+        );
+      let expected = 0;
+      return {
+        async spaceSpins(after: string) {
+          await page.keyboard.press("Space");
+          expected += 1;
+          await expect.poll(() => spins, `Space spins ${after}`).toBe(expected);
+          await resting();
+        },
+        async noSpin(after: string) {
+          expect(
+            await page.evaluate(() =>
+              window.__pageTestGame?.model.read("lifecycle"),
+            ),
+            `no spin ${after}`,
+          ).toBe("idle");
+          expect(spins, `no spin ${after}`).toBe(expected);
+        },
+      };
+    }
+
+    test("full screen gives Space back after a pointer, and keeps it after a key", async ({
+      page,
+    }) => {
+      const watcher = watchErrors(page);
+      try {
+        const keys = await openForKeys(page);
+        const fs = page.locator("#ds-fs");
+        const full = (on: boolean) =>
+          expect(fs).toHaveAttribute("aria-pressed", String(on));
+
+        await fs.click();
+        await full(true);
+        await keys.spaceSpins("after a click into full screen");
+        await full(true);
+        await fs.click();
+        await full(false);
+        await keys.spaceSpins("after a click out of full screen");
+        await full(false);
+
+        await fs.tap();
+        await full(true);
+        await keys.spaceSpins("after a tap");
+        await full(true);
+        // Leaving without the button, as Escape does, which a test cannot press.
+        await page.evaluate(() => document.exitFullscreen());
+        await full(false);
+        await keys.spaceSpins("after full screen was left");
+
+        await fs.focus();
+        await page.keyboard.press("Space");
+        await full(true);
+        await expect(fs).toBeFocused();
+        await keys.noSpin("after a key pressed the button");
+        await page.keyboard.press("Space");
+        await full(false);
+        await expect(fs).toBeFocused();
+
+        // A click that no pointer made, as a screen reader's can be.
+        await fs.evaluate((button: HTMLButtonElement) => button.click());
+        await full(true);
+        await expect(fs).toBeFocused();
+        await page.keyboard.press("Space");
+        await full(false);
+        await keys.noSpin("after a click without a pointer");
+
+        await page.evaluate(() => {
+          document.documentElement.requestFullscreen = () =>
+            Promise.reject(new Error("refused"));
+        });
+        await fs.click();
+        await keys.spaceSpins("after full screen was refused");
+        expect(watcher.problems).toEqual([]);
+      } finally {
+        watcher.stop();
+      }
+    });
+
+    test("the info window gives Space back once it is closed, and never spins behind it", async ({
+      page,
+    }) => {
+      const watcher = watchErrors(page);
+      try {
+        const keys = await openForKeys(page);
+        const info = page.locator("#ds-info-btn");
+        const pop = page.locator("#ds-info-pop");
+        const close = page.locator(".ds-info-close");
+        const isOpen = () =>
+          expect(page.locator("#ds-info-pop.ds-open")).toBeVisible();
+
+        await info.click();
+        await isOpen();
+        await page.locator("#ds-info-title").click();
+        await page.keyboard.press("Space");
+        await isOpen();
+        await keys.noSpin("behind the open text");
+        await close.click();
+        await expect(pop).toBeHidden();
+        await keys.spaceSpins("after the close button");
+
+        await info.click();
+        await isOpen();
+        await page.keyboard.press("Escape");
+        await expect(pop).toBeHidden();
+        await keys.spaceSpins("after Escape");
+
+        await info.tap();
+        await isOpen();
+        await page.touchscreen.tap(40, 250);
+        await expect(pop).toBeHidden();
+        await keys.spaceSpins("after a tap beside the text");
+
+        await info.click();
+        await isOpen();
+        await info.click();
+        await expect(pop).toBeHidden();
+        await keys.spaceSpins("after the info button closed it");
+
+        // Space on the focused close button closes, and does only that.
+        await info.click();
+        await isOpen();
+        await page.keyboard.press("Space");
+        await expect(pop).toBeHidden();
+        await keys.noSpin("with the Space that closed the text");
+        await keys.spaceSpins("after that");
+
+        // Full screen in the info window, where a small screen puts it.
+        await info.click();
+        await isOpen();
+        await page.evaluate(() => {
+          const button = document.querySelector("#ds-fs")!;
+          button.classList.add("ds-in-info");
+          document.querySelector("#ds-info-pop")!.append(button);
+        });
+        await page.locator("#ds-fs").click();
+        await expect(page.locator("#ds-fs")).toHaveAttribute(
+          "aria-pressed",
+          "true",
+        );
+        await page.keyboard.press("Space");
+        await isOpen();
+        await keys.noSpin("behind the open text, after full screen");
+        // Firefox keeps Escape for itself in full screen.
+        await close.click();
+        await expect(pop).toBeHidden();
+        await keys.spaceSpins("after that text closed");
+
+        // Opened without a pointer: the focus stays with the buttons.
+        await info.evaluate((button: HTMLButtonElement) => {
+          button.focus();
+          button.click();
+        });
+        await isOpen();
+        await close.evaluate((button: HTMLButtonElement) => button.click());
+        await expect(info).toBeFocused();
+        await page.keyboard.press("Space");
+        await isOpen();
+        await keys.noSpin("after a click without a pointer");
+        expect(watcher.problems).toEqual([]);
+      } finally {
+        watcher.stop();
+      }
+    });
+  });
+
   test("omits fullscreen button when browser has no fullscreen API and renders info text strictly as plain text", async ({
     page,
   }) => {

@@ -1119,6 +1119,38 @@ test.describe("standalone page without a server", () => {
     }
   });
 
+  test("a recorded round picked in the info window by pointer leaves Space to the game", async ({
+    browser,
+  }) => {
+    const staticServer = await serveStatic(standaloneOut);
+    // So small that the round buttons stand in the info window.
+    const ctx = await browser.newContext({
+      viewport: { width: 400, height: 240 },
+    });
+    const page = await ctx.newPage();
+    const watcher = watchErrors(page);
+    try {
+      await page.goto(staticServer.url);
+      const spin = page.getByRole("button", { name: "Spin" });
+      await expect(spin).toBeEnabled({ timeout: 30_000 });
+      await expect(page.locator(".sl")).toHaveCount(0);
+
+      await page.locator("#ds-info-btn").click();
+      const round = page.locator("#ds-info-pop #ds-rounds button").first();
+      await round.click();
+      await expect(page.locator("#ds-info-pop")).toBeHidden();
+      await expect(round).toBeEnabled();
+      await page.keyboard.press("Space");
+      await expect(round).toBeDisabled();
+      await expect(page.locator("#ds-info-pop")).toBeHidden();
+      expect(watcher.problems).toEqual([]);
+    } finally {
+      watcher.stop();
+      await ctx.close();
+      await staticServer.stop();
+    }
+  });
+
   test("recorded-round quiet loss button renders plain text, pays 0, and triggers no celebration on any frame", async ({
     browser,
   }) => {

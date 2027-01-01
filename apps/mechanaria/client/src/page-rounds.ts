@@ -33,7 +33,7 @@ export interface PageRoundsOptions {
   readonly clearQueuedRound: () => void;
   readonly triggerSpin: () => void;
   readonly infoDialog?: HTMLDivElement;
-  readonly closeInfoDialog?: () => void;
+  readonly closeInfoDialog?: (byPointer: boolean) => void;
   readonly disabled?: boolean;
   readonly blocked?: boolean;
   readonly initiallyHidden?: boolean;
@@ -220,7 +220,7 @@ export function startPageRounds({
         syncBusy();
         if (bar.classList.contains("ds-rounds-in-info")) {
           // Close the info window before the round begins so the round is visible immediately.
-          closeInfoDialog?.();
+          closeInfoDialog?.(event.detail > 0);
         }
         queueRound(entry.round);
         triggerSpin();
