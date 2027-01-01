@@ -60,6 +60,21 @@ async function withInterface(name = "opening-six") {
   };
 }
 
+/** The game with its symbols lit for a win, and the others darkened. */
+function dimmed(game: Awaited<ReturnType<typeof withInterface>>) {
+  const json = structuredClone(game.game);
+  const child = json.frontend.children["winPresentation"];
+  if (!child || !("settings" in child)) {
+    throw new Error("The game has no presentation of its wins.");
+  }
+  Object.assign(child.settings, {
+    "highlight.style": "symbols",
+    "highlight.dim": 0.5,
+    "highlight.grow": 0.14,
+  });
+  return { ...game, game: mustPass("The game", checkGame(json)) };
+}
+
 describe("celebration check of the amount on the page", () => {
   beforeEach(() => {
     lie.current = undefined;
@@ -74,6 +89,12 @@ describe("celebration check of the amount on the page", () => {
     expect(await checkCelebration(await withInterface("falling-six"))).toEqual(
       [],
     );
+  });
+
+  // A round that pays up to its bet is then neither dimmed nor enlarged, nor called a win.
+  it("passes such a game when it dims the losing symbols", async () => {
+    const game = await withInterface("falling-six");
+    expect(await checkCelebration(dimmed(game))).toEqual([]);
   });
 
   it("reports a false amount on the page", async () => {
