@@ -195,6 +195,11 @@ export interface ReelFrame {
 export interface ReelPart extends StagePart {
   /** A reel's pixel offset and strip position for one frame. Omit the frame at rest. */
   roll(y: number, frame?: ReelFrame): void;
+  /**
+   * Fades what passes the top and the bottom of the reel, over `zone` parts of a row of
+   * the layout that is drawn. 0 cuts nothing. Absent where a stage has no soft edge.
+   */
+  fadeEdges?(zone: number): void;
   /** A frame, an ordinary pixel move, or a return to rest. */
   onRoll(listener: (frame: ReelFrame | "move" | undefined) => void): () => void;
   /**

@@ -39,6 +39,12 @@ import type { Solid } from "../../scene/solid.ts";
 import { BoxLayer } from "./draw-boxes.ts";
 import { createDigitText } from "./digit-text.ts";
 import { createSubmerged, type Submerged } from "./submerge.ts";
+import {
+  createEdgeCut,
+  createEdgeShade,
+  type EdgeCut,
+  type EdgeShade,
+} from "./edge-fade.ts";
 import { runSyncPreloadStep } from "./preload.ts";
 import {
   CanvasTextMetrics,
@@ -142,6 +148,9 @@ function isSameTall(a: TallState | undefined, b: TallState | undefined) {
 
 /** How soft the edge of a waterline is, in parts of a cell. */
 const waterlineSoft = 0.24;
+/** In how many strips a soft edge fades a picture. The blurred one needs fewer. */
+const edgeSteps = 12;
+const blurEdgeSteps = 6;
 
 /** A tall picture drawn above the dark sheet of a win. */
 export interface LiftedTall {
@@ -202,6 +211,9 @@ export interface DrawnPartGpuHooks {
 }
 
 /** How what lies in `element` by `matrix` fits into a reel that fills `reel`. */
+/** Reused to place a picture, which happens in every frame of a roll. */
+const placing = new Matrix();
+
 function fitIntoReel(
   reel: Box,
   element: Box,
@@ -322,6 +334,42 @@ export class DrawnPart implements StagePart {
   protected prepareSinking() {
     this.#sinks = true;
     for (const prepare of this.#prepareSinking) prepare();
+  }
+  /** How deep the soft edges of a reel are, in rows. 0 cuts nothing. */
+  #zone = 0;
+  readonly #edged = new Set<() => void>();
+  /** The clips of this part, whose meshes take a shader in place of strips. */
+  readonly #rigs = new Set<Container>();
+  #edgeShade: EdgeShade | undefined;
+  /** Fades what passes the top and the bottom of this part, over `zone` rows. */
+  protected setEdges(zone: number, rows: number) {
+    this.#zone = zone;
+    this.#cutEdges(rows);
+  }
+  /** Places the pictures again, and cuts them, after the part moved. */
+  protected cutEdges(rows: number) {
+    if (this.#zone > 0) this.#cutEdges(rows);
+  }
+  #cutEdges(rows: number) {
+    for (const refresh of this.#edged) refresh();
+    this.#edgeShade ??= createEdgeShade();
+    const parent = this.container.parent;
+    if (parent) {
+      const { y, height } = this.rest;
+      const top = parent.toGlobal({ x: 0, y }).y;
+      const bottom = parent.toGlobal({ x: 0, y: y + height }).y;
+      this.#edgeShade.set(
+        top,
+        bottom,
+        ((bottom - top) / rows) * Math.max(this.#zone, 1e-6),
+      );
+      for (const rig of this.#rigs) this.#edgeShade.apply(rig);
+    }
+    this.#changed();
+  }
+  /** Draws a clip of this part with its meshes faded at the edges. */
+  protected fadeRig(rig: Container) {
+    this.#rigs.add(rig);
   }
   fadeSlot(row: number, opacity: number, dive?: Dive) {
     const before = this.#rowDive.get(row);
@@ -776,6 +824,7 @@ export class DrawnPart implements StagePart {
       slot.addChild(shadowSprite, symbolSprite);
       this.#attached.addChild(slot);
     }
+    if (rigParent) this.#rigs.add(rigParent);
     let isRemoved = false;
     let shown: string | undefined;
     let unregisterCell: (() => void) | undefined;
@@ -812,7 +861,7 @@ export class DrawnPart implements StagePart {
       sprite.tint =
         brightness < 1 ? scaleHexTint(look.tint, brightness) : look.tint;
       sprite.setFromMatrix(
-        new Matrix(
+        placing.set(
           look.matrix.a * s,
           look.matrix.b * s,
           look.matrix.c * s,
@@ -824,6 +873,43 @@ export class DrawnPart implements StagePart {
       sprite.visible = true;
     };
     const sprites = [symbolSprite, shadowSprite];
+    /** The parts of the pictures for a soft edge. */
+    let edges: { sprite: Sprite; cut: EdgeCut }[] | undefined;
+    const fade = () => {
+      for (const one of edges ?? []) one.cut.whole();
+      if (this.#zone === 0 || row === undefined) return;
+      if (this.#rowDive.has(row)) return;
+      edges ??= [
+        { sprite: symbolSprite, steps: edgeSteps },
+        { sprite: shadowSprite, steps: edgeSteps },
+        ...(blurSprite ? [{ sprite: blurSprite, steps: blurEdgeSteps }] : []),
+      ].map(({ sprite, steps }) => ({
+        sprite,
+        cut: createEdgeCut(sprite, steps),
+      }));
+      // The opening in this part's own coordinates, which move with the reel.
+      const top = this.rest.y - this.pose.y;
+      const depth = (this.#zone * this.rest.height) / reelOptions!.rows;
+      for (const { sprite, cut } of edges) {
+        let scale = 1;
+        let shift = 0;
+        for (
+          let node = sprite.parent;
+          node && node !== this.container && node !== this.#shadowContainer;
+          node = node.parent
+        ) {
+          node.updateLocalTransform();
+          const { d, ty } = node.localTransform;
+          scale *= d;
+          shift = shift * d + ty;
+        }
+        cut.cut(
+          (top - shift) / scale,
+          (top + this.rest.height - shift) / scale,
+          depth / scale,
+        );
+      }
+    };
     /** The parts of both pictures for a waterline. */
     let submerged: Submerged[] | undefined;
     const prepare = () => {
@@ -902,6 +988,7 @@ export class DrawnPart implements StagePart {
         }
       }
       sink();
+      fade();
     };
     const readShown = () => shown;
     if (
@@ -913,6 +1000,7 @@ export class DrawnPart implements StagePart {
       this.#shownByRow.set(row, readShown);
     }
     this.#symbolNodes.add(refresh);
+    if (reelOptions) this.#edged.add(refresh);
     if (position) {
       this.#prepareSinking.add(prepare);
       // Only a reel with a tall picture has symbols that leave this way.
@@ -926,6 +1014,9 @@ export class DrawnPart implements StagePart {
       if (isRemoved) return;
       isRemoved = true;
       this.#symbolNodes.delete(refresh);
+      this.#edged.delete(refresh);
+      if (rigParent) this.#rigs.delete(rigParent);
+      for (const one of edges ?? []) one.cut.destroy();
       this.#prepareSinking.delete(prepare);
       for (const one of submerged ?? []) one.destroy();
       if (row !== undefined) this.#rowRefresh.get(row)?.delete(refresh);
@@ -1098,6 +1189,7 @@ export class DrawnReel extends DrawnPart implements ReelPart {
     const height = this.rest.height;
     super.setRest(rest, atRest, scene);
     if (rest.height !== height) this.#travel.relayout();
+    this.cutEdges(this.#rows);
   }
   override move(x: number, y: number) {
     this.setBlur(0);
@@ -1106,6 +1198,10 @@ export class DrawnReel extends DrawnPart implements ReelPart {
   roll(y: number, frame?: ReelFrame) {
     this.#travel.roll(y, frame);
     this.setBlur(frame && !frame.settled ? (frame.blur ?? 0) : 0);
+    this.cutEdges(this.#rows);
+  }
+  fadeEdges(zone: number) {
+    this.setEdges(zone, this.#rows);
   }
   readonly onRoll = this.#travel.onRoll;
 
@@ -1141,6 +1237,7 @@ export class DrawnReel extends DrawnPart implements ReelPart {
       const clips = element.tallClips();
       if (!clips) return { element, sprite, nodes: [sprite] };
       const holder = new Container({ visible: false });
+      this.fadeRig(holder);
       const played = { clips, holder, drawing: clips.attach(holder) };
       return { element, sprite, nodes: [sprite, holder], played };
     };

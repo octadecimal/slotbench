@@ -42,6 +42,7 @@ describe("a group's face", () => {
       "leaveBy",
       "leaveRow",
       "leaveSink",
+      "edgeFade",
       "waterline",
     ]);
     expect(reelSet?.children).toEqual({});
