@@ -405,6 +405,7 @@ export function mountControls({
     // Not `hidden`: its row keeps its height, so that no other control moves.
     setAttribute(autoButton, "data-absent", String(!state.autoAllowed));
     const autoHadFocus = page.activeElement === autoButton;
+    const playHadFocus = page.activeElement === playButton;
     setDisabled(
       autoButton,
       !state.ready || disconnected || (remaining === 0 && (working || low)),
@@ -441,10 +442,17 @@ export function mountControls({
       disconnected || !state.ready || working || remaining !== 0,
     );
     setDisabled(menuButton, !state.ready);
-    // A button that is turned off loses the focus of a keyboard. It goes to Spin, and
-    // to the menu while Spin is off too, as with a balance below the bet.
-    if (autoHadFocus && autoButton.disabled) {
-      const next = playButton.disabled ? menuButton : playButton;
+    // A button that is turned off loses the focus of a keyboard. It goes to Spin, with
+    // a balance below the bet to Bet, and else to the menu.
+    if (
+      (autoHadFocus && autoButton.disabled) ||
+      (playHadFocus && low && playButton.disabled)
+    ) {
+      const next = !playButton.disabled
+        ? playButton
+        : low && !betButton.disabled
+          ? betButton
+          : menuButton;
       next.focus({ preventScroll: true });
     }
     setDisabled(fullscreenButton, !state.ready);

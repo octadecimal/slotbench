@@ -1105,7 +1105,8 @@ for (const [name, change] of [
 }
 
 // The button of Auto has the focus of a keyboard, and is off once the run ends.
-// A balance below the bet turns Spin off too, and the menu is then the way on.
+// A balance below the bet turns Spin off too. Between two rounds Bet is not yet to be
+// used either, and the menu is then the way on.
 for (const [change, next] of [
   ["more-bet", ".sb-play"],
   ["less-balance", ".sb-menu"],
@@ -1125,6 +1126,29 @@ for (const [change, next] of [
     );
     await expect(auto(page)).toBeDisabled();
     await expect(page.locator(next)).toBeFocused();
+  });
+}
+
+// After a round that runs longer than the shortest time between two, Bet is to be used.
+for (const by of ["Auto", "a spin by hand"] as const) {
+  test(`gives the focus to Bet when ${by} leaves too little for a round`, async ({
+    page,
+  }) => {
+    server = createServer(serverPort);
+    await alone(page, 3_500);
+    if (by === "Auto") {
+      await startAuto(page);
+      await expect(page.locator("html")).toHaveAttribute("data-rounds", "1");
+      await auto(page).focus();
+    } else {
+      await spin(page).focus();
+      await page.keyboard.press("Enter");
+    }
+    await page.evaluate(() =>
+      document.dispatchEvent(new Event("less-balance")),
+    );
+    await expect(spin(page)).toBeDisabled();
+    await expect(page.locator(".sb-bet")).toBeFocused();
   });
 }
 
