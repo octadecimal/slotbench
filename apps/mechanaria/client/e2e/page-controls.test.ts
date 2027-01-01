@@ -16,11 +16,32 @@ let temp: string;
 let serverPort: string;
 let folder: string;
 let dev: ViteDevServer;
+let falling: ViteDevServer | undefined;
+let fallingFolder: string;
 let server: ReturnType<typeof createServer>;
 
 test.describe.configure({ mode: "default" });
 // Small, so that drawing without a graphics card stays quick.
 test.use({ viewport: { width: 640, height: 360 } });
+
+async function startDev(game: string, key: string) {
+  process.env.MECHANARIA_GAME = game;
+  process.env.MECHANARIA_SERVER_PORT = serverPort;
+  try {
+    const started = await vite({
+      configFile,
+      clearScreen: false,
+      logLevel: "silent",
+      cacheDir: join(temp, `vite-${key}`),
+      server: { port: 0, watch: null, hmr: false },
+    });
+    await started.listen(0);
+    return started;
+  } finally {
+    delete process.env.MECHANARIA_GAME;
+    delete process.env.MECHANARIA_SERVER_PORT;
+  }
+}
 
 test.beforeAll(async ({ browserName }, info) => {
   void browserName;
@@ -30,22 +51,11 @@ test.beforeAll(async ({ browserName }, info) => {
   folder = await copyGame(temp, "opening-six");
   await shortStops(folder);
   await withSharedInterface(folder);
+  fallingFolder = await copyGame(temp, "falling-six");
+  await shortStops(fallingFolder);
+  await withSharedInterface(fallingFolder);
   serverPort = String(await freePort());
-  process.env.MECHANARIA_GAME = folder;
-  process.env.MECHANARIA_SERVER_PORT = serverPort;
-  try {
-    dev = await vite({
-      configFile,
-      clearScreen: false,
-      logLevel: "silent",
-      cacheDir: join(temp, "vite"),
-      server: { port: 0, watch: null, hmr: false },
-    });
-    await dev.listen(0);
-  } finally {
-    delete process.env.MECHANARIA_GAME;
-    delete process.env.MECHANARIA_SERVER_PORT;
-  }
+  dev = await startDev(folder, "opening");
 });
 
 test.afterEach(async () => {
@@ -54,6 +64,7 @@ test.afterEach(async () => {
 
 test.afterAll(async () => {
   await dev.close();
+  await falling?.close();
   await rm(temp, { recursive: true, force: true });
 });
 
@@ -70,13 +81,21 @@ interface Options {
   readonly rounds?: string;
   /** Time passes on the page only when the test says so. */
   readonly held?: boolean;
+  /** Falling Six in place of Opening Six. */
+  readonly falls?: boolean;
 }
 
 /** The page of the game, ready, with a count of the spins that it asks for. */
-async function open(page: Page, { rounds = "loss", held }: Options = {}) {
+async function open(
+  page: Page,
+  { rounds = "loss", held, falls }: Options = {},
+) {
   server = createServer(serverPort);
   // The server plays each listed round once.
-  await server.start({ game: folder, rounds: Array(30).fill(rounds).join() });
+  await server.start({
+    game: falls ? fallingFolder : folder,
+    rounds: Array(30).fill(rounds).join(),
+  });
   // One entry for each round that is asked for. An ask again for the same round adds none.
   const asked: string[] = [];
   page.on("request", (request) => {
@@ -90,7 +109,8 @@ async function open(page: Page, { rounds = "loss", held }: Options = {}) {
     if (message.type() === "error") problems.push(message.text());
   });
   if (held) await page.clock.install();
-  await page.goto(dev.resolvedUrls!.local[0]!);
+  if (falls) falling ??= await startDev(fallingFolder, "falling");
+  await page.goto((falls ? falling! : dev).resolvedUrls!.local[0]!);
   await expect(spin(page)).toBeEnabled({ timeout: 30_000 });
   await expect(page.locator(".sl")).toHaveCount(0);
   if (held) {
@@ -351,3 +371,224 @@ test("skips a win without paying for a next round", async ({ page }) => {
   await page.waitForTimeout(1_000);
   expect(asked).toHaveLength(1);
 });
+
+/** Starts Auto and waits for the pause after its first round. */
+async function inThePause(page: Page) {
+  const opened = await open(page);
+  await startAuto(page);
+  await expect(balance(page)).toHaveText("999.00");
+  return opened;
+}
+
+const middleOf = async (page: Page, control: ReturnType<typeof auto>) => {
+  const box = (await control.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+};
+
+for (const [name, control] of [
+  ["End auto", auto],
+  ["Spin", spin],
+] as const) {
+  for (const key of ["pointer", "Enter", "Space"] as const) {
+    test(`ends Auto at the press of ${name} by ${key}, held past the next round`, async ({
+      page,
+    }) => {
+      const { asked } = await inThePause(page);
+      if (key === "pointer") {
+        await middleOf(page, control(page));
+        await page.mouse.down();
+      } else {
+        await control(page).focus();
+        await page.keyboard.down(key);
+      }
+      await expect(auto(page)).toHaveAttribute("aria-pressed", "false");
+      // Well past the time at which the next round was due, with the key repeating.
+      await page.waitForTimeout(3_000);
+      if (key !== "pointer") await page.keyboard.down(key);
+      if (key === "pointer") await page.mouse.up();
+      else await page.keyboard.up(key);
+      await expect(page.locator("dialog")).toBeHidden();
+      await asksNoMore(page, asked);
+      expect(asked).toHaveLength(1);
+      // The next press is an ordinary one.
+      await auto(page).click();
+      await expect(page.locator("dialog")).toBeVisible();
+    });
+  }
+}
+
+test("keeps the run that a held Enter just started", async ({ page }) => {
+  await open(page);
+  await auto(page).click();
+  await button(page, "Start auto play").focus();
+  await page.keyboard.down("Enter");
+  await expect(auto(page)).toBeFocused();
+  await page.keyboard.down("Enter");
+  await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
+  await expect(auto(page)).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Enter");
+  await expect(auto(page)).toHaveAttribute("aria-pressed", "false");
+});
+
+test("does nothing on End auto with Shift", async ({ page }) => {
+  await inThePause(page);
+  await auto(page).focus();
+  await page.keyboard.press("Shift+Enter");
+  await page.keyboard.press("Shift+Space");
+  await expect(auto(page)).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("dialog")).toBeHidden();
+  await page.keyboard.press("Space");
+  await expect(auto(page)).toHaveAttribute("aria-pressed", "false");
+});
+
+for (const [name, drag] of [
+  [
+    "a pointer dragged off Stop",
+    async (page: Page) => {
+      await middleOf(page, spin(page));
+      await page.mouse.down();
+      await page.mouse.move(20, 100, { steps: 4 });
+      await page.mouse.up();
+    },
+  ],
+  [
+    "Space held on Stop while other keys are pressed",
+    async (page: Page) => {
+      await spin(page).focus();
+      await page.keyboard.down("Space");
+      await page.keyboard.press("Shift+Enter");
+      await page.keyboard.up("Space");
+    },
+  ],
+] as const) {
+  test(`counts the win on after ${name}, and skips at the next press`, async ({
+    page,
+  }) => {
+    await open(page, { rounds: "big-win", held: true });
+    await startAuto(page);
+    // Into the count of the first win, and no further.
+    await expect(async () => {
+      await page.clock.runFor(100);
+      expect(await win(page).textContent()).not.toBe("0.00");
+    }).toPass({ intervals: [1] });
+    await drag(page);
+    await expect(auto(page)).toHaveAttribute("aria-pressed", "false");
+    await page.clock.runFor(200);
+    await expect(said(page)).not.toContainText("demo credits.");
+    await page.locator("canvas").click({ position: { x: 20, y: 100 } });
+    await page.clock.runFor(300);
+    await expect(said(page)).toContainText("demo credits.");
+  });
+}
+
+for (const [name, falls, round] of [
+  ["whose grid changes", false, "two-open"],
+  ["that falls", true, "two-wins"],
+] as const) {
+  test(`counts a round ${name} once, when it is over`, async ({ page }) => {
+    const { asked } = await open(page, {
+      falls,
+      rounds: `loss,loss,${round}`,
+      held: true,
+    });
+    await page.evaluate(() => {
+      const status = document.querySelector('.sb-overlay [role="status"]')!;
+      const root = document.documentElement;
+      new MutationObserver(() => {
+        if (status.textContent.includes("demo credits."))
+          root.dataset["heard"] = `${root.dataset["heard"] ?? ""}x`;
+      }).observe(status, { childList: true });
+    });
+    await startAuto(page, "3");
+    await expect(async () => {
+      await page.clock.runFor(500);
+      expect(await auto(page).getAttribute("aria-pressed")).toBe("false");
+    }).toPass({ intervals: [1] });
+    await expect(said(page)).toContainText("Win ");
+    expect(asked).toHaveLength(3);
+    await expect(page.locator("html")).toHaveAttribute("data-heard", "xxx");
+  });
+}
+
+/**
+ * The interface alone, over a game that the test plays. A page of a game gives it no way
+ * to change the balance or the bet between two rounds of Auto, so this one does.
+ */
+async function alone(page: Page) {
+  const harness = new URL("harness", dev.resolvedUrls!.local[0]!).href;
+  await page.route(harness, (route) =>
+    route.fulfill({
+      contentType: "text/html",
+      body: "<!doctype html><canvas></canvas>",
+    }),
+  );
+  await page.goto(harness);
+  await page.evaluate(async () => {
+    const path = "/src/page-controls-view.ts";
+    const { mountControls } = (await import(
+      path
+    )) as typeof import("../src/page-controls-view.ts");
+    const root = document.documentElement;
+    let balance = 100_000;
+    let bet = 100;
+    let roundId = 0;
+    let phase: "idle" | "spinning" = "idle";
+    const view = mountControls({
+      page: document,
+      canvas: document.querySelector("canvas")!,
+      title: "Harness",
+      rules: [],
+      read: () => ({
+        ready: true,
+        phase,
+        roundId,
+        balance,
+        bet,
+        bets: [100, 500],
+        shownWin: 0,
+        shown: undefined,
+        settled: { amount: 0, bet },
+        disconnected: false,
+        autoAllowed: true,
+      }),
+      spin() {
+        balance -= bet;
+        roundId += 1;
+        phase = "spinning";
+        root.dataset["rounds"] = String(roundId);
+        setTimeout(() => (phase = "idle"), 100);
+        return true;
+      },
+      skip() {},
+      chooseBet() {},
+      now: () => performance.now(),
+    });
+    view.show();
+    setInterval(view.sync, 20);
+    document.addEventListener("more-bet", () => (bet = 500));
+    document.addEventListener("less-balance", () => (balance = 50));
+  });
+}
+
+for (const [name, change] of [
+  ["a bet that would pass the loss limit", "more-bet"],
+  ["a balance below the bet", "less-balance"],
+] as const) {
+  test(`asks for no round of Auto with ${name}`, async ({ page }) => {
+    server = createServer(serverPort);
+    await alone(page);
+    await startAuto(page, "Unlimited", "2.00");
+    const root = page.locator("html");
+    await expect(root).toHaveAttribute("data-rounds", "1");
+    // The first round is over, and the next is not yet due.
+    await page.waitForTimeout(500);
+    await page.evaluate(
+      (type) => document.dispatchEvent(new Event(type)),
+      change,
+    );
+    await expect(auto(page)).toHaveAttribute("aria-pressed", "false");
+    await page.waitForTimeout(3_000);
+    await expect(root).toHaveAttribute("data-rounds", "1");
+  });
+}

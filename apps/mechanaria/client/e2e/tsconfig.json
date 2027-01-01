@@ -6,5 +6,5 @@
   "compilerOptions": {
     "types": ["node"]
   },
-  "include": [".", "../src/page-controls-files.d.ts"]
+  "include": ["."]
 }

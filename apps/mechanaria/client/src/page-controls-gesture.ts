@@ -184,7 +184,7 @@ export function createSpinGesture({
     // Some browsers give no `code`.
     const token = e.code || activation;
     // A new press of a held key proves that its release was lost.
-    if (token && !e.repeat) {
+    if (token && !e.repeat && !composing(e)) {
       spentKeys.delete(token);
       if (pending && "key" in pending && pending.key === token) drop();
     }
