@@ -89,6 +89,10 @@ export function lookFadeAlphas(progress: number): readonly [number, number] {
   ];
 }
 
+// A hidden group hides its parts, whatever each part says of itself.
+const isShown = (node: Container | undefined | null): boolean =>
+  !!node && node.visible && (!node.parent || isShown(node.parent));
+
 function invertible(m: Matrix) {
   const det = m.a * m.d - m.b * m.c;
   const norm = m.a * m.a + m.b * m.b + m.c * m.c + m.d * m.d;
@@ -797,7 +801,7 @@ export function buildScene(
         const free =
           full > 1 &&
           !(mask instanceof Sprite) &&
-          !edgeElements.some((id) => elements.get(id)?.pose.visible);
+          !edgeElements.some((id) => isShown(elements.get(id)?.container));
         if (free && freeLayer.parent !== container) {
           container.addChildAt(freeLayer, container.getChildIndex(strips!) + 1);
         }
