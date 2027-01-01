@@ -774,9 +774,9 @@ describe("how the old symbols leave under a clip", () => {
   const settings = {
     leaveFrom: 100,
     leaveBy: 500,
-    leaveRow: 100,
-    leaveSink: 0.34,
-    waterline: 0.16,
+    leaveRow: 150,
+    leaveSink: 0.3,
+    waterline: 0.2,
   };
 
   const at = async (ms: number, more: Data = {}) => {
@@ -789,8 +789,8 @@ describe("how the old symbols leave under a clip", () => {
   it("lets the lowest row be gone first, and each above it later", async () => {
     const { seen } = await at(496);
     expect(seen(1, 2)).toBeCloseTo(1 - 396 / 400);
-    expect(seen(1, 1)).toBeCloseTo(1 - 396 / 500);
-    expect(seen(1, 0)).toBeCloseTo(1 - 396 / 600);
+    expect(seen(1, 1)).toBeCloseTo(1 - 396 / 550);
+    expect(seen(1, 0)).toBeCloseTo(1 - 396 / 700);
   });
 
   it("is gone in the lowest row at its time, and in the top row two steps later", async () => {
@@ -800,7 +800,7 @@ describe("how the old symbols leave under a clip", () => {
       true,
       false,
     ]);
-    await advance(208);
+    await advance(304);
     expect([0, 1, 2].map((row) => seen(1, row))).toEqual([0, 0, 0]);
   });
 
@@ -808,9 +808,9 @@ describe("how the old symbols leave under a clip", () => {
     const { dive, seen } = await at(304);
     const gone = 1 - seen(1, 2);
     expect(dive(1, 2)!.down).toBeGreaterThan(0);
-    expect(dive(1, 2)!.down).toBeLessThan(0.34);
+    expect(dive(1, 2)!.down).toBeLessThan(0.3);
     expect(dive(1, 2)!.waterline).toEqual({
-      height: 0.16,
+      height: 0.2,
       ramp: Math.min(1, gone * 4),
     });
   });

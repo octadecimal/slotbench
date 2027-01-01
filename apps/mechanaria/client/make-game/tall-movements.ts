@@ -23,11 +23,11 @@ const at = (ms: number, pose: Pose) => ({ at: ms / length, pose });
 /** A part of a picture that grows from `from` to `full` and then breathes. */
 function grow(from: number, full: number, sway: number) {
   // Too small to be seen: nothing lies under a symbol that has not left yet.
-  const bud: Pose = [0, 0, 0, 0.001, 0.001];
+  const small: Pose = [0, 0, 0, 0.001, 0.001];
   const breathing: Pose = [0, 0, sway, 1.01, 1.015];
   return [
-    at(0, bud),
-    ...(from > 0 ? [at(from, bud)] : []),
+    at(0, small),
+    ...(from > 0 ? [at(from, small)] : []),
     at(full - 100, [0, 0, 0, 1.04, 1.06]),
     at(full, still),
     at(loopStart, still),
@@ -123,13 +123,13 @@ const reach = [
   },
   {
     kind: "sequence",
-    id: "piece-gardener-tap",
-    name: "quick tap",
+    id: "piece-gardener-reach-out",
+    name: "reach out",
     length: 600,
     blocks: [
       { id: "b1", clipId: "piece-gardener-reach", start: 0, length: 600 },
     ],
-    markers: [{ name: "touch", at: 180 }],
+    markers: [{ name: "there", at: 220 }],
   },
 ];
 

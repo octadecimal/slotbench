@@ -318,7 +318,7 @@ describe("a symbol that sinks behind a waterline", () => {
     const texture = symbol!.texture;
     it.reel.fadeSlot(1, 0.9, {
       down: 0,
-      waterline: { height: 0.16, ramp: 0 },
+      waterline: { height: 0.2, ramp: 0 },
     });
     expect(it.added()).toHaveLength(1);
     expect(symbol!.texture).toBe(texture);

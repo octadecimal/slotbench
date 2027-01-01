@@ -84,7 +84,7 @@ describe("the figure's reach to the reels", () => {
     const game = await play();
     const reaching = () =>
       (game.stage.running.read("playing") as { clip: string }[]).some(
-        ({ clip }) => clip === "quick tap",
+        ({ clip }) => clip === "reach out",
       );
     await game.until(reaching);
     const pressedAt = game.clock.system.now();

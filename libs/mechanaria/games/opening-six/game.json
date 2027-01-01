@@ -60,11 +60,11 @@
           "tensionSymbol": "top",
           "tensionCount": 3,
           "tallSymbol": "top",
-          "leaveFrom": 260,
-          "leaveBy": 585,
-          "leaveRow": 100,
-          "leaveSink": 0.34,
-          "waterline": 0.16
+          "leaveFrom": 200,
+          "leaveBy": 500,
+          "leaveRow": 90,
+          "leaveSink": 0.3,
+          "waterline": 0.2
         },
         "references": {
           "reels.root": { "scene": "pocket-table", "element": "reel-area" },
@@ -397,7 +397,7 @@
                 "wait": false,
                 "with": {
                   "scene": { "value": "pocket-table" },
-                  "clip": { "value": "quick tap" }
+                  "clip": { "value": "reach out" }
                 }
               },
               {
