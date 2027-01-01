@@ -53,6 +53,8 @@ function game(
   const model = createModel({
     "shown.grid": { type: "data", start: landed },
     lifecycle: { type: "text", start: "presenting" },
+    "round.events": { type: "data", start: [] },
+    "round.cursor": { type: "number", start: 0 },
   });
   const named = options.references ?? ["cells", "tall", "tallUnder"];
   const elements: Record<string, string> = {
