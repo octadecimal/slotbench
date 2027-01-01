@@ -849,12 +849,20 @@ for (const { made, played } of openingSix)
       });
     }
 
-    if (made) {
-      test("closes the open reels of the round before on an early press, as a reload does", async ({
+    /** The rounds that follow "3 open", each of which opens only one reel. */
+    const after = made
+      ? [
+          { next: "1 open", file: "one-open", pays: true },
+          { next: "No win", file: "loss-open", pays: false },
+        ]
+      : [];
+    for (const { next, file, pays } of after) {
+      test(`closes the open reels of the round before on an early press in "${next}", as a reload does`, async ({
         browser,
       }) => {
-        const oneOpen = await readRoundFile(openingSixDir, "one-open");
-        const open = lastGridOf(oneOpen).map((reel) =>
+        const round = await readRoundFile(openingSixDir, file);
+        expect(BigInt(round.total) > 0n).toBe(pays);
+        const open = lastGridOf(round).map((reel) =>
           reel.every((id) => id === "top"),
         );
         expect(open.filter(Boolean)).toHaveLength(1);
@@ -877,7 +885,7 @@ for (const { made, played } of openingSix)
           page.on("pageerror", (e) => errors.push(String(e)));
           await page.goto(staticServer.url);
           await expect(page.getByRole("progressbar")).toHaveCount(0);
-          for (const name of ["3 open", "1 open"]) {
+          for (const name of ["3 open", next]) {
             const button = page.getByRole("button", { name });
             await button.click();
             await expect(button).toBeDisabled();
