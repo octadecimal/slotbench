@@ -75,6 +75,16 @@ test("authors reel shift by keyboard and verifies a retained shift offline", asy
     page.getByRole("option", { name: /Shift reels 1, 4 down/u }),
   ).toBeAttached();
 
+  await openStage(page, "Export");
+  await click("PAR sheet");
+  await click("Modes & Reels");
+  await expect(
+    page.getByRole("heading", { name: "Grid effects · Reel shift" }),
+  ).toBeVisible();
+  await expect(
+    page.getByText(/Marker lemon can shift reels 1, 3, 4, 5 down/u),
+  ).toBeVisible();
+
   await page.goto("/verify");
   await page
     .getByLabel("Choose an Emotiona .tar archive")

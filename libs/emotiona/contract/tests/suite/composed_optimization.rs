@@ -2830,11 +2830,70 @@ fn cascade_multipliers_stay_fixed_through_optimization_and_forced_training() {
 
 #[test]
 fn reel_shift_keeps_strips_fixed_and_awards_adjustable() {
-    let snapshot = resolve_lines(include_str!("../fixtures/reel-shift-v8.json")).unwrap();
+    let fixture = include_str!("../fixtures/reel-shift-v8.json");
+    let snapshot = resolve_lines(fixture).unwrap();
     let support = GeneSupport::for_snapshot(&snapshot);
     assert!(!support.reel_counts);
     assert!(!support.strip_arrangement);
     assert!(support.awards);
+
+    let mut settings = empty_settings(31, small_ga_config());
+    settings.awards = vec![AwardBounds {
+        symbol_id: "A".into(),
+        count: 3,
+        min: Amount(1_000_000),
+        max: Amount(4_000_000),
+        increment: Amount(1_000_000),
+    }];
+    let search = GeneticSearch::new(&snapshot, &settings).expect("award-only search");
+    let mut checkpoint = search.initial_checkpoint();
+    assert!(search.step(&mut checkpoint));
+    assert_eq!(checkpoint.completed_steps, 1);
+    let report = search.report(&checkpoint, None, false);
+    let original = &snapshot.composed().unwrap().base;
+    let mut changed_awards = false;
+    for candidate in &report.ranked {
+        let (rebuilt, _) = search.snapshot_for(&candidate.genome).unwrap();
+        let base = &rebuilt.composed().unwrap().base;
+        assert_eq!(base.source, original.source);
+        assert_eq!(base.grid_effects, original.grid_effects);
+        changed_awards |= base.awards != original.awards;
+    }
+    assert!(changed_awards, "the search must evaluate an adjusted award");
+
+    let mut plain: Value = serde_json::from_str(fixture).unwrap();
+    plain["modes"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("gridEffects");
+    let plain = resolve_lines(&plain.to_string()).unwrap();
+    let mut counts = settings.clone();
+    counts.counts = vec![
+        CountBounds {
+            reel: 1,
+            symbol_id: "A".into(),
+            min: 1,
+            max: 2,
+        },
+        CountBounds {
+            reel: 1,
+            symbol_id: "M".into(),
+            min: 1,
+            max: 2,
+        },
+    ];
+    assert!(GeneSpace::new(&plain, &counts).is_some());
+    assert!(GeneSpace::new(&snapshot, &counts).is_none());
+
+    settings.strip_arrangements = vec![StripArrangementBounds {
+        reel: 1,
+        min_length: 3,
+        max_length: 3,
+        limits: vec![],
+        fill_symbols: vec!["A".into(), "M".into()],
+    }];
+    assert!(GeneSpace::new(&plain, &settings).is_some());
+    assert!(GeneSpace::new(&snapshot, &settings).is_none());
 }
 
 #[test]

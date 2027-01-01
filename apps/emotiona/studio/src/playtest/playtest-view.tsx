@@ -63,6 +63,7 @@ import {
 import {
   buildPlaytestChoreography,
   initialPreviewGrid,
+  payoutTone,
   wagerMicros,
   type PayoutFormatter,
   type PlaytestChoreography,
@@ -1468,8 +1469,9 @@ export function PlaytestView({
                     : view.hudMetaValue,
                 showSkipFeature: true,
                 amountText,
-                amountTone:
-                  cascade && cascade.runningTotal > 0n
+                amountTone: shiftInMotion
+                  ? payoutTone(shiftInMotion.runningTotal, bigWinThreshold)
+                  : cascade && cascade.runningTotal > 0n
                     ? cascade.chainIndex >= 3
                       ? "big"
                       : "hit"
@@ -1528,11 +1530,7 @@ export function PlaytestView({
 
       const settledAmountTone = choreography.hasAnyFeature
         ? "feature"
-        : round.payout >= bigWinThreshold
-          ? "big"
-          : round.payout > 0n
-            ? "hit"
-            : "none";
+        : payoutTone(round.payout, bigWinThreshold);
 
       // Check Auto-Spin stop conditions before finalizing subtitle
       let autoStopReason: string | undefined;

@@ -31,6 +31,13 @@ export interface OutcomeChip {
 
 export type AmountTone = "none" | "hit" | "big" | "feature";
 
+export function payoutTone(
+  payout: bigint,
+  bigWinThreshold: bigint,
+): AmountTone {
+  return payout >= bigWinThreshold ? "big" : payout > 0n ? "hit" : "none";
+}
+
 export interface FeatureEntryBanner {
   readonly grid: CabinetGrid;
   readonly winCells: ReadonlySet<string>;
@@ -825,12 +832,7 @@ function buildGridTransformStep(options: {
     hudMetaLabel: "Round total",
     hudMetaValue: stepRunningTotal > 0n ? `+${fmt(stepRunningTotal)}` : fmt(0n),
     amountText: stepRunningTotal > 0n ? `+${fmt(stepRunningTotal)}` : fmt(0n),
-    amountTone:
-      stepRunningTotal >= bigWinThreshold
-        ? "big"
-        : stepRunningTotal > 0n
-          ? "hit"
-          : "none",
+    amountTone: payoutTone(stepRunningTotal, bigWinThreshold),
     outcomeSub:
       heldSet.size > 0 ? `${stepLabel} · Sticky cells preserved` : stepLabel,
     chips: stepChips,
