@@ -849,6 +849,63 @@ for (const { made, played } of openingSix)
       });
     }
 
+    if (made) {
+      test("closes the open reels of the round before on an early press, as a reload does", async ({
+        browser,
+      }) => {
+        const oneOpen = await readRoundFile(openingSixDir, "one-open");
+        const open = lastGridOf(oneOpen).map((reel) =>
+          reel.every((id) => id === "top"),
+        );
+        expect(open.filter(Boolean)).toHaveLength(1);
+        const scene = readScene(
+          JSON.parse(
+            await readFile(join(openingSixDir, "scene/scene.json"), "utf8"),
+          ) as unknown,
+        );
+        const clip = clipForElement(
+          scene,
+          landscape.width,
+          landscape.height,
+          "reel-cells",
+        );
+        const staticServer = await serveStatic(standaloneOut);
+        const context = await browser.newContext({ viewport: landscape });
+        const page = await context.newPage();
+        try {
+          const errors: string[] = [];
+          page.on("pageerror", (e) => errors.push(String(e)));
+          await page.goto(staticServer.url);
+          await expect(page.getByRole("progressbar")).toHaveCount(0);
+          for (const name of ["3 open", "1 open"]) {
+            const button = page.getByRole("button", { name });
+            await button.click();
+            await expect(button).toBeDisabled();
+            // The press has to come while the reels still spin.
+            await page.waitForTimeout(320);
+            await page.keyboard.press("Space");
+            await expect(button).toBeEnabled();
+          }
+          const skipped = await reelsUnderTallPicture(
+            await page.screenshot({ clip }),
+          );
+          await page.reload();
+          await expect(page.getByRole("progressbar")).toHaveCount(0);
+          await expect(page.locator(".sl")).toHaveCount(0);
+          await expect
+            .poll(async () =>
+              reelsUnderTallPicture(await page.screenshot({ clip })),
+            )
+            .toEqual(open);
+          expect(skipped).toEqual(open);
+          expect(errors).toEqual([]);
+        } finally {
+          await context.close();
+          await staticServer.stop();
+        }
+      });
+    }
+
     if (!made) return;
     for (const size of [landscape, portrait]) {
       const where = size === portrait ? "in portrait" : "in landscape";
