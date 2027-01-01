@@ -1,3 +1,4 @@
+import { conversionTriggerMarkers } from "../round-contract/composed";
 import { isActive } from "../round-contract/topology";
 import { draftActiveCellCount, draftLayout } from "../model/grid-dimensions";
 import type { LinesDraft } from "../model/lines-draft";
@@ -56,8 +57,14 @@ export function preserveFeatureTrigger(before: LinesDraft, after: LinesDraft) {
   };
 
   if (before.freeSpins) {
-    const { modeId, symbolId, entryThreshold, retriggerThreshold } =
-      before.freeSpins;
+    const { modeId, symbolId, conversion } = before.freeSpins;
+    // A conversion needs three markers on the paid grid and any one after it.
+    const entryThreshold = conversion
+      ? conversionTriggerMarkers
+      : before.freeSpins.entryThreshold;
+    const retriggerThreshold = conversion
+      ? 1
+      : before.freeSpins.retriggerThreshold;
     if (breaksTrigger(symbolId, linesMode.id, entryThreshold))
       throw new Error(
         `This reel change would make the Free Spins entry trigger “${symbolId}” unreachable.`,

@@ -1,0 +1,139 @@
+import {
+  conversionStageMarkers,
+  conversionStages,
+  conversionStageSpins,
+} from "./composed";
+import type { readSeededEvents } from "./seeded";
+import { ensure } from "./wire";
+
+type Events = ReturnType<typeof readSeededEvents>["events"];
+type Grid = readonly (readonly (string | null)[])[];
+
+const maxProgress = conversionStageMarkers * conversionStages;
+const stageOf = (progress: number) =>
+  Math.floor(progress / conversionStageMarkers);
+
+/** Every changed cell is listed once, in grid order, with one destination. */
+function checkConverted(
+  before: Grid,
+  after: Grid,
+  positions: readonly (readonly [number, number])[],
+) {
+  const changed: [number, number][] = [];
+  const destinations = new Set<string | null>();
+  for (const [reel, column] of before.entries()) {
+    for (const [row, symbol] of column.entries()) {
+      const next = after[reel]?.[row];
+      if (next === symbol) continue;
+      ensure(
+        symbol !== null && typeof next === "string",
+        "Symbol conversion changed an inactive grid cell.",
+      );
+      changed.push([reel, row]);
+      destinations.add(next);
+    }
+  }
+  ensure(
+    changed.length > 0 &&
+      destinations.size === 1 &&
+      JSON.stringify(changed) === JSON.stringify(positions),
+    "Symbol conversion positions disagree with the grid.",
+  );
+}
+
+/** Progress, added spins, event order and grid continuity of each spin. */
+export function verifySymbolConversion(events: Events) {
+  const converting = events.some(
+    ({ payload }) =>
+      payload.kind === "variable-set" &&
+      payload.id === "counter-mode" &&
+      payload.value.value === "symbol-conversion",
+  );
+  if (!converting) {
+    ensure(
+      !events.some(
+        ({ payload }) =>
+          payload.kind === "grid-transformed" &&
+          payload.operation === "symbol-convert",
+      ),
+      "Symbol conversion outside its feature.",
+    );
+    return;
+  }
+  let phase: "ready" | "consumed" | "spinning" | "revealed" | "converted" =
+    "ready";
+  let progress = 0;
+  let crossed = 0;
+  let grid: Grid = [];
+  for (const { payload, modePath } of events) {
+    if (modePath.length === 1) continue;
+    switch (payload.kind) {
+      case "variable-set": {
+        if (payload.previous === null) break;
+        const previous = Number(payload.previous.value);
+        const value = Number(payload.value.value);
+        if (payload.id === "conversion-progress") {
+          ensure(
+            phase === "revealed" && value > previous && value <= maxProgress,
+            "Invalid symbol conversion progress.",
+          );
+          ensure(previous === progress, "Invalid symbol conversion progress.");
+          crossed = stageOf(value) - stageOf(progress);
+          progress = value;
+        } else if (payload.id === "spins-remaining") {
+          if (phase === "ready") {
+            ensure(value === previous - 1, "Invalid symbol conversion spins.");
+            phase = "consumed";
+          } else {
+            ensure(
+              phase === "revealed" &&
+                crossed > 0 &&
+                value === previous + crossed * conversionStageSpins,
+              "Invalid symbol conversion spins.",
+            );
+            crossed = 0;
+          }
+        }
+        break;
+      }
+      case "spin-started":
+        ensure(phase === "consumed", "Invalid symbol conversion order.");
+        phase = "spinning";
+        break;
+      case "grid-revealed":
+      case "cells-revealed":
+        ensure(phase === "spinning", "Invalid symbol conversion order.");
+        grid = payload.columns;
+        phase = "revealed";
+        break;
+      case "grid-transformed":
+        ensure(
+          phase === "revealed" &&
+            JSON.stringify(payload.before) === JSON.stringify(grid),
+          "Symbol conversion does not continue from the revealed grid.",
+        );
+        grid = payload.after;
+        if (payload.operation === "forced-grid") break;
+        ensure(
+          payload.operation === "symbol-convert" &&
+            payload.action === "symbol-convert" &&
+            crossed === 0 &&
+            stageOf(progress) > 0 &&
+            payload.drawSequences.length === 0 &&
+            payload.held.length === 0 &&
+            payload.collected === 0n,
+          "Invalid symbol conversion.",
+        );
+        checkConverted(payload.before, payload.after, payload.positions);
+        phase = "converted";
+        break;
+      case "win-rules-evaluated":
+        ensure(
+          (phase === "revealed" || phase === "converted") && crossed === 0,
+          "Invalid symbol conversion order.",
+        );
+        phase = "ready";
+        break;
+    }
+  }
+}
