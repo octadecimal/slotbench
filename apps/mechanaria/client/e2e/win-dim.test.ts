@@ -313,6 +313,17 @@ async function changed(one: Buffer, other: Buffer) {
   return first.filter((value, i) => value !== second[i]).length;
 }
 
+/** The colors in the middle of a cell, where its symbol is opaque. */
+async function middleOf(picture: Buffer, reel: number, row: number) {
+  const { data, info } = await sharp(picture)
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  const x = Math.floor(((reel + 0.5) / 5) * info.width);
+  const y = Math.floor(((row + 0.5) / 3) * info.height);
+  const at = (y * info.width + x) * info.channels;
+  return [data[at]!, data[at + 1]!, data[at + 2]!];
+}
+
 /** The most that any channel of a pixel between the symbols differs from `rest`. */
 async function changedBetween(rest: Buffer, now: Buffer) {
   const raw = (picture: Buffer) =>
@@ -372,8 +383,18 @@ for (const [layout, viewport, rows] of [
           largest = Math.max(largest, await changedBetween(rest, frame));
         }
         // The sheet proves that the comparison sees a dark box where there is one.
-        if (look === "dim") expect(largest).toBe(0);
-        else expect(largest).toBeGreaterThan(20);
+        if (look === "dim") {
+          expect(largest).toBe(0);
+          // While both lines stand, a symbol that lost has half its brightness.
+          const [full, dimmed] = await Promise.all(
+            [rest, frames[(2800 - 1000) / 20]!].map((picture) =>
+              middleOf(picture, 3, 1),
+            ),
+          );
+          for (const [i, value] of full!.entries()) {
+            expect(Math.abs(dimmed![i]! - value / 2)).toBeLessThanOrEqual(2);
+          }
+        } else expect(largest).toBeGreaterThan(20);
       } finally {
         await dev.close();
       }
