@@ -110,7 +110,11 @@ describe("scene-folder store", () => {
     const scene = BuiltScene.parse(
       JSON.parse(await readFile(scenePath, "utf8")),
     );
-    scene.layouts.portrait!.rowScale = 1.25;
+    const portrait = scene.layouts.portrait;
+    if (!portrait) {
+      throw new Error("The rowScale save test requires a portrait layout");
+    }
+    portrait.rowScale = 1.25;
     await writeFile(scenePath, JSON.stringify(scene));
 
     const store = await openSceneFolder(repository, gameFolder);
