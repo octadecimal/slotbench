@@ -378,7 +378,11 @@
           "properties": {
             "kind": { "type": "string", "const": "sound" },
             "title": { "type": "string", "minLength": 1 },
-            "about": { "type": "string" }
+            "about": { "type": "string" },
+            "optional": {
+              "description": "Whether most games leave it unset, which is then not said.",
+              "type": "boolean"
+            }
           },
           "required": ["kind", "title"],
           "additionalProperties": false

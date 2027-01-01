@@ -115,11 +115,13 @@
     "winSound": {
       "kind": "sound",
       "title": "Win",
+      "optional": true,
       "about": "Plays once in a round that pays more than its bet, when its amount is first shown, also after a skip."
     },
     "bigWinSound": {
       "kind": "sound",
       "title": "Big win",
+      "optional": true,
       "about": "Plays instead of the win's sound when the win is shown as big."
     }
   },
