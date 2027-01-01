@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 import { readScene } from "../../scene/index.ts";
 import { createClock } from "../clock/index.ts";
 import { buildScene } from "./build-scene.ts";
+import { scaleHexTint } from "./drawn-part.ts";
 
 const place = (x: number, y: number, more: object = {}) => ({
   position: { x, y },
@@ -1140,6 +1141,453 @@ describe("buildScene", () => {
 
     built.dispose();
   });
+
+  it("darkens each symbol that is not among the winners by its color, without a sheet", () => {
+    const scene = readScene(wholeGame);
+    const textures = sceneTextures(scene);
+    const table = buildScene(scene, textures, () => {}, new Texture());
+    const reelsEl = table.elements.get("reels")!;
+    const [first, second] = [...scene.symbols.keys()];
+    const reel = reelsEl.reel(0);
+    const sprites = [0, 1].map((row) => {
+      const box = reelsEl.grid.cells[0]![row]!;
+      const before = reel.container.children[0]!.children.length;
+      reel
+        .attachSymbol(
+          { x: box.x + box.width / 2, y: box.y + box.height / 2 },
+          row,
+        )
+        .show(row === 0 ? first! : second!);
+      return reel.container.children[0]!.children[before] as Sprite;
+    });
+    const untouched = sprites.map((sprite) => sprite.tint);
+
+    reelsEl.setSymbolWin({
+      sheetOpacity: 0,
+      nonWinnerScale: 0.95,
+      othersBrightness: 0.5,
+      winners: [{ reel: 0, row: 0, brightness: 1, glowOpacity: 0.9 }],
+    });
+    const strips = reelsEl.container.children.find(
+      (child): child is Container =>
+        child instanceof Container && child.mask != null,
+    )!;
+    const sheet = strips.children.find((child) => child instanceof Graphics);
+    expect(sheet?.visible ?? false).toBe(false);
+    expect(sprites[1]!.tint).toBe(scaleHexTint(untouched[1]!, 0.5));
+    // The winner stands on its strip no longer, and its copy is not darkened.
+    expect(sprites[0]!.renderable).toBe(false);
+    const copies = (strips.children.at(-1)!.children[1] as Container).children;
+    expect(copies[0]!.tint).toBe(untouched[0]);
+
+    reelsEl.setSymbolWin(undefined);
+    expect(sprites.map((sprite) => sprite.tint)).toEqual(untouched);
+  });
+
+  it.each([
+    ["grows a winner that has room", 10, 1.1],
+    ["keeps winners at their size whose solid parts would touch", 2000, 1],
+  ])("%s", (_name, side, expected) => {
+    const scene = readScene(wholeGame);
+    const textures = sceneTextures(scene);
+    const pixels = {
+      data: new Uint8ClampedArray(side * side * 4).fill(255),
+      width: side,
+      height: side,
+    };
+    const table = buildScene(
+      scene,
+      textures,
+      () => {},
+      new Texture(),
+      false,
+      scene.id,
+      () => undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      () => pixels,
+    );
+    const reelsEl = table.elements.get("reels")!;
+    const first = [...scene.symbols.keys()][0]!;
+    for (const column of [0, 1]) {
+      const box = reelsEl.grid.cells[column]![0]!;
+      reelsEl
+        .reel(column)
+        .attachSymbol(
+          { x: box.x + box.width / 2, y: box.y + box.height / 2 },
+          0,
+        )
+        .show(first);
+    }
+    reelsEl.prepareSymbolSolids();
+    const copies = () => {
+      const strips = reelsEl.container.children.find(
+        (child): child is Container =>
+          child instanceof Container && child.mask != null,
+      )!;
+      return (strips.children.at(-1)!.children[1] as Container)
+        .children as Sprite[];
+    };
+    const show = (scale: number) =>
+      reelsEl.setSymbolWin({
+        sheetOpacity: 0,
+        nonWinnerScale: 1,
+        othersBrightness: 0.5,
+        fullScale: 1.1,
+        winners: [0, 1].map((reel) => ({
+          reel,
+          row: 0,
+          brightness: 1,
+          glowOpacity: 0,
+          scale,
+        })),
+      });
+    show(1);
+    const resting = copies()[0]!.scale.x;
+    show(1.1);
+    expect(copies()[0]!.scale.x / resting).toBeCloseTo(expected, 5);
+  });
+
+  it("fits a winner's growth to the rows of the layout that is drawn, also after a rotation", () => {
+    const source = structuredClone(wholeGame);
+    const scene = readScene({
+      ...source,
+      grid: { ...source.grid, maskId: undefined },
+      layouts: {
+        ...source.layouts,
+        portrait: { ...source.layouts.portrait, rowScale: 1.25 },
+      },
+    });
+    // The sample's dot is 48 pixels square, and here solid all over.
+    const pixels = {
+      data: new Uint8ClampedArray(48 * 48 * 4).fill(255),
+      width: 48,
+      height: 48,
+    };
+    const table = buildScene(
+      scene,
+      sceneTextures(scene),
+      () => {},
+      undefined,
+      false,
+      scene.id,
+      () => undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      () => pixels,
+    );
+    const reelsEl = table.elements.get("reels")!;
+    for (const row of [0, 1]) {
+      const box = reelsEl.grid.cells[0]![row]!;
+      reelsEl
+        .reel(0)
+        .attachSymbol(
+          { x: box.x + box.width / 2, y: box.y + box.height / 2 },
+          row,
+        )
+        .show("sym.dot");
+    }
+    reelsEl.prepareSymbolSolids();
+    const drawnAt = (scale: number) => {
+      reelsEl.setSymbolWin({
+        sheetOpacity: 0,
+        nonWinnerScale: 1,
+        othersBrightness: 0.5,
+        fullScale: 1.5,
+        winners: [0, 1].map((row) => ({
+          reel: 0,
+          row,
+          brightness: 1,
+          glowOpacity: 0,
+          scale,
+        })),
+      });
+      const strips = reelsEl.container.children.find(
+        (child): child is Container => child instanceof Container,
+      )!;
+      return (strips.children.at(-1)!.children[1] as Container).children[0]!
+        .scale.x;
+    };
+    const growth = () => {
+      const resting = drawnAt(1);
+      return drawnAt(1.5) / resting;
+    };
+    // Two winners above one another stay 1 scene pixel apart: (row - gap) / height of the dot.
+    const landscape = (36 - 1) / 30.6;
+    // Portrait places the reels at 0.9, and the pixel is a scene pixel.
+    const portrait = (45 - 1 / 0.9) / 38.25;
+
+    expect(growth()).toBeCloseTo(landscape, 3);
+    table.turn(true);
+    expect(growth()).toBeCloseTo(portrait, 3);
+    table.turn(false);
+    expect(growth()).toBeCloseTo(landscape, 3);
+  });
+
+  it("reads every picture while loading and none after, also for an open reel in a win", () => {
+    const scene = readScene(wholeGame);
+    const bytes = new Uint8ClampedArray(400).fill(255);
+    let reads = 0;
+    const pixels = {
+      get data() {
+        reads++;
+        return bytes;
+      },
+      width: 10,
+      height: 10,
+    };
+    const table = buildScene(
+      scene,
+      sceneTextures(scene),
+      () => {},
+      undefined,
+      false,
+      scene.id,
+      () => undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      () => pixels,
+    );
+    const reelsEl = table.elements.get("reels")!;
+    const box = reelsEl.grid.cells[0]![0]!;
+    reelsEl
+      .reel(0)
+      .attachSymbol({ x: box.x + box.width / 2, y: box.y + box.height / 2 }, 0)
+      .show("sym.dot");
+    reelsEl.prepareSymbolSolids();
+    // The module that opens reels registers its picture after the win's prepared.
+    const tall = reelsEl
+      .reel(1)
+      .attachTall(table.elements.get("host")!, table.elements.get("spin"));
+    const loaded = reads;
+    expect(loaded).toBeGreaterThan(0);
+
+    tall.show({ rise: 1, opacity: 1, beneath: 1, rolled: 0 });
+    const win = () =>
+      reelsEl.setSymbolWin({
+        sheetOpacity: 0,
+        nonWinnerScale: 1,
+        othersBrightness: 0.5,
+        fullScale: 1.5,
+        winners: [0, 1].map((reel) => ({
+          reel,
+          row: 0,
+          brightness: 1,
+          glowOpacity: 0,
+          scale: 1.5,
+        })),
+      });
+    win();
+    table.turn(true);
+    win();
+
+    expect(reads).toBe(loaded);
+  });
+
+  it("draws a win again for the layout it is rotated to, beside an open reel with another picture there", () => {
+    const source = structuredClone(wholeGame);
+    // Rows and reel placement are the same in both layouts, so only the picture differs.
+    for (const id of ["reels-group", "reels"] as const) {
+      source.layouts.portrait.placements[id] = structuredClone(
+        source.layouts.landscape.placements[id],
+      );
+    }
+    source.variants.push({
+      id: "host-port-1",
+      assetId: "host",
+      sourceId: "host-port-1",
+      crop: {
+        source: { width: 30, height: 72 },
+        region: { x: 0, y: 0, width: 30, height: 72 },
+        output: { width: 30, height: 72 },
+      },
+      pivot: { x: 15, y: 68 },
+    });
+    Object.assign(source.layouts.portrait.pictures, { host: "host-port-1" });
+    const scene = readScene(source);
+    const textures = sceneTextures(scene);
+    const dot = textures.get(scene.symbols.get("sym.dot")!.symbol.id);
+    const solid = (width: number) => ({
+      data: new Uint8ClampedArray(width * 48 * 4).fill(255),
+      width,
+      height: 48,
+    });
+    // The dot reaches far to the right, to within a few pixels of the reel beside it.
+    const pixels = { dot: solid(64), other: solid(48) };
+
+    /** A table with a winner beside an open reel, and how large it's drawn. */
+    const won = (portrait: boolean) => {
+      const table = buildScene(
+        scene,
+        textures,
+        () => {},
+        undefined,
+        false,
+        scene.id,
+        () => undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        (texture) => (texture === dot ? pixels.dot : pixels.other),
+      );
+      table.turn(portrait);
+      const reelsEl = table.elements.get("reels")!;
+      const box = reelsEl.grid.cells[1]![1]!;
+      reelsEl
+        .reel(1)
+        .attachSymbol(
+          { x: box.x + box.width / 2, y: box.y + box.height / 2 },
+          1,
+        )
+        .show("sym.dot");
+      reelsEl.prepareSymbolSolids();
+      reelsEl
+        .reel(2)
+        .attachTall(table.elements.get("host")!)
+        .show({ rise: 1, opacity: 1, beneath: 0, rolled: 0 });
+      reelsEl.setSymbolWin({
+        sheetOpacity: 0,
+        nonWinnerScale: 1,
+        othersBrightness: 0.5,
+        fullScale: 1.5,
+        winners: [1, 2].map((reel) => ({
+          reel,
+          row: 1,
+          brightness: 1,
+          glowOpacity: 0,
+          scale: 1.5,
+        })),
+      });
+      const strips = reelsEl.container.children.find(
+        (child): child is Container => child instanceof Container,
+      )!;
+      return {
+        table,
+        width: () =>
+          (strips.children.at(-1)!.children[1] as Container).children[0]!.scale
+            .x,
+      };
+    };
+
+    const landscape = won(false).width();
+    const portrait = won(true).width();
+    expect(portrait).not.toBeCloseTo(landscape, 3);
+
+    for (const startsPortrait of [false, true]) {
+      const { table, width } = won(startsPortrait);
+      table.turn(!startsPortrait);
+      expect(width()).toBeCloseTo(startsPortrait ? landscape : portrait, 6);
+    }
+  });
+
+  it.each([
+    ["each hidden", ["frame", "overlay"]],
+    ["in a hidden group", ["edges", "overlay"]],
+  ])(
+    "draws a winner past the opening only where nothing frames it, and only while its reel stands, with frame and overlay %s",
+    (_name, hidden) => {
+      // The frame in a group of its own. An overlay has to stay beside the reels.
+      const source = structuredClone(wholeGame);
+      const group = source.hierarchy.elements.find(
+        ({ id }) => id === "reels-group",
+      )!;
+      group.children = ["overlay", "reels", "frame-shadow"];
+      const { roots } = source.hierarchy;
+      roots.splice(roots.indexOf("reels-group"), 0, "edges");
+      source.hierarchy.elements.push({
+        id: "edges",
+        name: "Edges",
+        kind: "group",
+        children: ["frame"],
+      });
+      for (const { placements } of Object.values(source.layouts)) {
+        Object.assign(placements, { edges: placements["reels-group"] });
+      }
+      const scene = readScene(source);
+      const pixels = {
+        data: new Uint8ClampedArray(400).fill(255),
+        width: 10,
+        height: 10,
+      };
+      const table = buildScene(
+        scene,
+        sceneTextures(scene),
+        () => {},
+        undefined,
+        false,
+        scene.id,
+        () => undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        () => pixels,
+      );
+      const reelsEl = table.elements.get("reels")!;
+      const box = reelsEl.grid.cells[0]![0]!;
+      reelsEl
+        .reel(0)
+        .attachSymbol(
+          { x: box.x + box.width / 2, y: box.y + box.height / 2 },
+          0,
+        )
+        .show([...scene.symbols.keys()][0]);
+      reelsEl.prepareSymbolSolids();
+      const strips = reelsEl.container.children.find(
+        (child): child is Container =>
+          child instanceof Container && child.mask != null,
+      )!;
+      /** How many winners are drawn inside the cut of the reels, and outside it. */
+      const drawn = () => {
+        const shown = (group: unknown) =>
+          group instanceof Container
+            ? group.children.filter(
+                (child) => child instanceof Sprite && child.visible,
+              ).length
+            : 0;
+        const layers = reelsEl.container.children.filter(
+          (child) => child instanceof Container && child.visible,
+        );
+        const inside = strips.children.at(-1) as Container;
+        const outside = layers[layers.indexOf(strips) + 1] as
+          Container | undefined;
+        return {
+          inside: inside.visible ? shown(inside.children[1]) : 0,
+          outside:
+            outside instanceof Container ? shown(outside.children[1]) : 0,
+        };
+      };
+      const show = (trackRoll: boolean) =>
+        reelsEl.setSymbolWin({
+          sheetOpacity: 0,
+          nonWinnerScale: 1,
+          othersBrightness: 0.5,
+          fullScale: 1.1,
+          winners: [
+            { reel: 0, row: 0, brightness: 1, glowOpacity: 0, scale: 1.1 },
+          ],
+          trackRoll,
+        });
+
+      show(false);
+      expect(drawn()).toEqual({ inside: 1, outside: 0 });
+
+      for (const id of hidden) table.elements.get(id)!.show(false);
+      show(false);
+      expect(drawn()).toEqual({ inside: 0, outside: 1 });
+
+      show(true);
+      reelsEl.reel(0).roll(5, { distance: 0.1 });
+      expect(drawn()).toEqual({ inside: 1, outside: 0 });
+    },
+  );
 
   it("hides the moving strip slot carrying each promoted winner across whole-cell steps, early stops, skips, jumps, turns, and look changes", () => {
     const scene = readScene(wholeGame);

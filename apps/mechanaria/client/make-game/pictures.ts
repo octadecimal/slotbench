@@ -105,6 +105,9 @@ const winsSchema = z.strictObject({
     .string()
     .regex(/^#[0-9a-fA-F]{6}$/, "Color must be #rrggbb.")
     .optional(),
+  dim: z.number().min(0.2).max(0.7).optional(),
+  grow: z.number().min(0).max(0.2).optional(),
+  easeMs: z.number().min(100).max(400).optional(),
   particle: pngPathSchema.optional(),
 });
 
@@ -176,6 +179,17 @@ function picturesRules(doc: PicturesList): Problem[] {
         "wins/bigLimit",
         `bigLimit (${big}) must be greater than mediumLimit (${medium}).`,
       );
+    }
+    if (doc.wins.style !== "symbols" && doc.wins.dim !== undefined) {
+      fail("wins/dim", 'dim is only for wins.style "symbols".');
+    }
+    for (const name of ["grow", "easeMs"] as const) {
+      if (doc.wins[name] === undefined) continue;
+      if (doc.wins.style !== "symbols") {
+        fail(`wins/${name}`, `${name} is only for wins.style "symbols".`);
+      } else if (doc.wins.dim === undefined) {
+        fail(`wins/${name}`, `${name} cannot be set without wins.dim.`);
+      }
     }
     if (doc.wins.style === "symbols") {
       if (doc.wins.boxKind !== undefined) {

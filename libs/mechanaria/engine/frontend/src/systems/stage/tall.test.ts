@@ -201,6 +201,32 @@ describe("the tall picture of a reel", () => {
     built.dispose();
   });
 
+  it("dims a reel that did not win as a whole, at its size, and not what lies beneath", () => {
+    const { area, added, node } = made();
+    const [beneath, tall] = added;
+    node.show(standing);
+    const full = [beneath!.tint, tall!.tint];
+    const size = matrix(tall!);
+    const win = (reel: number) =>
+      area.setSymbolWin({
+        sheetOpacity: 0,
+        nonWinnerScale: 0.95,
+        othersBrightness: 0.5,
+        winners: [{ reel, row: 0, brightness: 1, glowOpacity: 0 }],
+      });
+    win(0);
+    expect(tall!.tint).toBeLessThan(full[1]!);
+    expect(beneath!.tint).toBe(full[0]);
+    expect(matrix(tall!)).toEqual(size);
+    // The same reel as a winner stays as bright as it is.
+    win(1);
+    expect(tall!.tint).toBe(full[1]);
+    expect(matrix(tall!)).toEqual(size);
+    win(0);
+    area.setSymbolWin(undefined);
+    expect(tall!.tint).toBe(full[1]);
+  });
+
   it("tells which reels it stands on", () => {
     const { area, node } = made();
     expect(area.openReels()).toEqual([]);

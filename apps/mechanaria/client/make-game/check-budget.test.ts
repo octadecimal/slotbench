@@ -1132,6 +1132,77 @@ describe("picture cost budget", () => {
     }
   });
 
+  it("counts the larger winners of a dimmed win of all 15 cells, and no sheet", async () => {
+    // The symbols style and dimming are settings of the game: its pictures are the same.
+    const folder = join(gamesDir, "sample-six");
+    const opened = await readGameFolder(folder);
+    const imageInfo = await readGameImageInfo(folder, opened.manifest);
+    const scene = scenesOf(opened)["pocket-table"]!;
+    const big = opened.rounds.get("big-win")!;
+    const all15 = [0, 1, 2, 3, 4].flatMap((col) =>
+      [0, 1, 2].map((row): [number, number] => [col, row]),
+    );
+    const rounds = new Map(opened.rounds).set("big-win", {
+      ...big,
+      events: big.events.map((e) =>
+        e.payload.kind === "win-rules-evaluated"
+          ? {
+              ...e,
+              payload: {
+                ...e.payload,
+                candidates: [
+                  {
+                    ...e.payload.candidates[0]!,
+                    disposition: "accepted" as const,
+                    positions: all15,
+                  },
+                ],
+              },
+            }
+          : e,
+      ),
+    });
+    /** The layers of the landscape big win, drawn with these settings as well. */
+    const winLayers = async (wins: Record<string, string | number>) => {
+      const game = structuredClone(opened.game);
+      const { winPresentation } = game.frontend.children;
+      if (!winPresentation || !("settings" in winPresentation)) {
+        throw new Error("No win settings.");
+      }
+      Object.assign(winPresentation.settings, wins);
+      const result = await checkBudget({
+        game,
+        scene,
+        rounds,
+        math: opened.math,
+        imageInfo,
+      });
+      expect(result.problems).toEqual([]);
+      return result.moments.find(
+        (m) => m.layout === "landscape" && m.moment === "big-win",
+      )!.layers;
+    };
+    const glowsIn = (layers: Awaited<ReturnType<typeof winLayers>>) =>
+      layers.filter((l) => l.name.startsWith("symbol-win-glow:"));
+    const sheetIn = (layers: Awaited<ReturnType<typeof winLayers>>) =>
+      layers.some((l) => l.name.startsWith("symbol-win-sheet:"));
+
+    const plain = await winLayers({ "highlight.style": "symbols" });
+    const dimmed = await winLayers({
+      "highlight.style": "symbols",
+      "highlight.dim": 0.5,
+      "highlight.grow": 0.14,
+    });
+
+    // With wins.dim there is no sheet to count, and the winners are drawn larger.
+    expect(sheetIn(plain)).toBe(true);
+    expect(sheetIn(dimmed)).toBe(false);
+    expect(glowsIn(dimmed)).toHaveLength(15);
+    expect(
+      Math.max(...glowsIn(dimmed).map((l) => l.box.width)),
+    ).toBeGreaterThan(Math.max(...glowsIn(plain).map((l) => l.box.width)));
+  });
+
   it("matches stage-drawn width for every winner, glow, and outer-reel symbol in both layouts even when the winning symbol scale changes", async () => {
     const root = await mkdtemp(join(tmpdir(), "mechanaria-budget-live-"));
     try {

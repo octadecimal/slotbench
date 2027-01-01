@@ -24,6 +24,25 @@ export interface SymbolGlow {
   readonly padY: number;
 }
 
+/** The pixels of a picture. */
+export interface Pixels {
+  readonly data: Uint8ClampedArray;
+  readonly width: number;
+  readonly height: number;
+}
+
+export function pixelsOf(texture: Texture): Pixels | undefined {
+  const bitmap = texture.source.resource as ImageBitmap | undefined;
+  if (!bitmap || typeof OffscreenCanvas === "undefined") return undefined;
+  const { width, height } = bitmap;
+  const ctx = new OffscreenCanvas(width, height).getContext("2d", {
+    willReadFrequently: true,
+  });
+  if (!ctx) return undefined;
+  ctx.drawImage(bitmap, 0, 0);
+  return ctx.getImageData(0, 0, width, height);
+}
+
 export interface SymbolBlur {
   readonly texture: Texture;
   readonly offsetX: number;

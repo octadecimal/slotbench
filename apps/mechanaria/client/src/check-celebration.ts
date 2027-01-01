@@ -61,6 +61,14 @@ export interface CelebrationCheckInput {
   readonly extraLibraries?: readonly Library[];
 }
 
+/** Whether any symbol is darker than its picture, or not its own size. */
+const dimsOrEnlarges = (state: ElementSnapshot["symbolWin"]) =>
+  state !== undefined &&
+  (state.sheetOpacity > 0 ||
+    (state.othersBrightness ?? 1) < 1 ||
+    state.nonWinnerScale !== 1 ||
+    state.winners.some((w) => w.brightness < 1 || (w.scale ?? 1) !== 1));
+
 const elementAt = (snapshot: StageSnapshot, key: string) => {
   const [scene, el] = key.split(".");
   return scene && el ? snapshot.scenes[scene]?.elements[el] : undefined;
@@ -1176,6 +1184,15 @@ function compareCase(
   ) => {
     const { reels: qReels, ...qElRest } = qRest;
     const { reels: lReels, ...lElRest } = lRest;
+    // Neither run has won anything here. Alike in both, a dimmed symbol would differ nowhere.
+    if (
+      q.phase === "win" &&
+      (dimsOrEnlarges(qElRest.symbolWin) || dimsOrEnlarges(lElRest.symbolWin))
+    ) {
+      fail(
+        `A symbol was dimmed or enlarged on ${key} with nothing to celebrate`,
+      );
+    }
     if (!sameValue(qElRest, lElRest)) {
       fail(`Element or reel state changed: ${key}`);
     }

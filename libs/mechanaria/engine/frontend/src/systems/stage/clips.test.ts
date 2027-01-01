@@ -21,6 +21,7 @@ import { describe, expect, it } from "vitest";
 import { extractClipFacts, loadSceneMotion } from "../../motion/index.ts";
 import { readScene, type Scene } from "../../scene/index.ts";
 import { buildScene, type BuiltStageScene } from "./build-scene.ts";
+import { scaleHexTint } from "./drawn-part.ts";
 import { createStageMotion, type StageMotion } from "./motion.ts";
 
 const settle = async () => {
@@ -3368,6 +3369,65 @@ describe("symbol clips on real Pixi stage", () => {
     const mesh = band?.children[0];
     return mesh instanceof Mesh ? mesh : undefined;
   }
+
+  it("dims a losing symbol once, by its color, also while its clip takes over and hands back", async () => {
+    const { scene, textures } = await buildSymbolFixture();
+    const { clock, stage, built, draw, dispose } = openRealStage(
+      scene,
+      textures,
+    );
+    try {
+      const area = stage.system.element({
+        scene: "sym-arena",
+        element: "reels",
+      });
+      const reel = area.reel(0);
+      const nodes = [80, 180, 280].map((y, row) => {
+        const node = reel.attachSymbol({ x: 120, y }, row);
+        node.show("cherry");
+        return node;
+      });
+      /** The share of its red that a picture keeps: its own tint and every one above. */
+      const share = (node: Container | null): number =>
+        node ? ((node.tint >> 16) / 255) * share(node.parent) : 1;
+      const slot = (row: number) => built.symbolSlot(0, row)!;
+      const shadows = () =>
+        built.elements
+          .get("reels")!
+          .container.children[0]!.children[1]!.children[0]!.children.filter(
+            (child) => child.visible,
+          );
+      // The shadow lies in a layer of its own.
+      const untouched = shadows().map((shadow) => shadow.tint);
+      area.setSymbolWin!({
+        sheetOpacity: 0,
+        nonWinnerScale: 0.95,
+        othersBrightness: 0.6,
+        winners: [{ reel: 0, row: 0, brightness: 1, glowOpacity: 0 }],
+      });
+      draw();
+      expect(share(slot(1).sprite)).toBeCloseTo(0.6, 2);
+      expect(share(slot(0).cell)).toBe(1);
+      expect(shadows().map((shadow) => shadow.tint)).toEqual(
+        untouched.map((tint, row) => scaleHexTint(tint, row === 0 ? 1 : 0.6)),
+      );
+
+      const done = nodes[1]!.playClip("win");
+      clock.advance(100);
+      draw();
+      expect(share(symbolMesh(built, 0, 1)!)).toBeCloseTo(0.6, 2);
+      clock.advance(1000);
+      await done;
+      draw();
+      expect(share(slot(1).sprite)).toBeCloseTo(0.6, 2);
+
+      area.setSymbolWin!(undefined);
+      draw();
+      expect(share(slot(1).sprite)).toBe(1);
+    } finally {
+      dispose();
+    }
+  });
 
   it("lifts the whole cell out of the mask behind overlay and frame, keeps shadow inside mask, preserves order, and puts it back", async () => {
     const { scene, textures } = await buildSymbolFixture();

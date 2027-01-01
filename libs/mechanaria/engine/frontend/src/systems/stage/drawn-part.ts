@@ -35,6 +35,7 @@ import {
   multiply,
   relative,
 } from "../../scene/matrix.ts";
+import type { Solid } from "../../scene/solid.ts";
 import { BoxLayer } from "./draw-boxes.ts";
 import { createDigitText } from "./digit-text.ts";
 import { createSubmerged, type Submerged } from "./submerge.ts";
@@ -61,6 +62,8 @@ export interface SymbolLook {
   readonly shadow?: SymbolImageLook;
   readonly glow?: SymbolImageLook;
   readonly blur?: SymbolImageLook;
+  /** Its solid part, measured where winners grow. */
+  readonly solid?: Solid;
 }
 
 interface CanvasPoint {
@@ -142,7 +145,8 @@ const waterlineSoft = 0.24;
 
 /** A tall picture drawn above the dark sheet of a win. */
 export interface LiftedTall {
-  readonly layer: RenderLayer;
+  /** Without it the picture stays in its reel, and only its brightness changes. */
+  readonly layer?: RenderLayer;
   readonly brightness: number;
 }
 
@@ -161,6 +165,8 @@ export interface DrawnReelOptions {
   readonly rows: number;
   readonly symbolHost: () => SymbolClipHost | undefined;
   readonly registerCell?: (slot: SymbolCellSlot) => () => void;
+  /** Hears which element stands on an open reel. */
+  readonly onTall?: (picture: DrawnElement) => void;
 }
 
 function fallbackSymbolResult(
@@ -195,6 +201,25 @@ export interface DrawnPartGpuHooks {
   readonly registerText?: (read: () => string) => () => void;
 }
 
+/** How what lies in `element` by `matrix` fits into a reel that fills `reel`. */
+function fitIntoReel(
+  reel: Box,
+  element: Box,
+  { a, b, c, d, tx, ty }: Matrix,
+  down: number,
+) {
+  const { x, y, width, height } = element;
+  const scale = Math.min(reel.width / width, reel.height / height);
+  return new Matrix(
+    a * scale,
+    b * scale,
+    c * scale,
+    d * scale,
+    reel.x + reel.width / 2 + (tx - x - width / 2) * scale,
+    reel.y + reel.height / 2 + (ty - y - height / 2) * scale + down,
+  );
+}
+
 /** An element or a reel that is drawn by a Pixi container. */
 export class DrawnPart implements StagePart {
   readonly container: Container;
@@ -206,6 +231,9 @@ export class DrawnPart implements StagePart {
   readonly #rowRefresh = new Map<number, Set<() => void>>();
   readonly #fallbackSlots = new Map<number, Container>();
   #symbolScale = 1;
+  /** How bright the symbols of this part are, and the rows that have their own. */
+  #brightness = 1;
+  #rowBrightness: ReadonlyMap<number, number> = new Map();
   #hiddenRows = new Set<number>();
   readonly #liftedSync = new Set<() => void>();
   readonly #shadowContainer: Container | undefined;
@@ -319,6 +347,12 @@ export class DrawnPart implements StagePart {
   fallbackSlotAt(row: number): Container | undefined {
     return this.#fallbackSlots.get(row);
   }
+  #brightnessOf(row: number | undefined): number {
+    return (
+      (row === undefined ? undefined : this.#rowBrightness.get(row)) ??
+      this.#brightness
+    );
+  }
   setSymbolPresentation(
     scale: number,
     hiddenRows: ReadonlySet<number>,
@@ -326,13 +360,25 @@ export class DrawnPart implements StagePart {
       number,
       { readonly scale: number; readonly tint: number }
     >,
+    brightness = 1,
+    rowBrightness: ReadonlyMap<number, number> = new Map(),
   ) {
+    const relit =
+      brightness !== this.#brightness ||
+      rowBrightness.size !== this.#rowBrightness.size ||
+      [...rowBrightness].some(
+        ([row, own]) => this.#rowBrightness.get(row) !== own,
+      );
+    this.#brightness = brightness;
+    this.#rowBrightness = rowBrightness;
     let fallbacksChanged = false;
     for (const [row, container] of this.#fallbackSlots) {
       if (container.destroyed) continue;
       const promoted = promotedFallbacks?.get(row);
       const nextScale = promoted ? promoted.scale : scale;
-      const nextTint = promoted ? promoted.tint : 0xffffff;
+      const nextTint = promoted
+        ? promoted.tint
+        : scaleHexTint(0xffffff, this.#brightnessOf(row));
       if (
         container.scale.x !== nextScale ||
         container.scale.y !== nextScale ||
@@ -353,8 +399,8 @@ export class DrawnPart implements StagePart {
         }
       }
     }
-    if (same && !fallbacksChanged) return;
-    if (!same) {
+    if (same && !fallbacksChanged && !relit) return;
+    if (!same || relit) {
       this.#symbolScale = scale;
       this.#hiddenRows = new Set(hiddenRows);
       this.lookChanged();
@@ -409,6 +455,7 @@ export class DrawnPart implements StagePart {
       container.position.set(slot.center.x, slot.center.y);
       container.pivot.set(slot.center.x, slot.center.y);
       container.scale.set(this.#symbolScale);
+      container.tint = scaleHexTint(0xffffff, this.#brightnessOf(slot.row));
       container.alpha = this.#rowOpacity.get(slot.row) ?? 1;
       this.#attached.addChild(container);
       this.#fallbackSlots.set(slot.row, container);
@@ -755,10 +802,15 @@ export class DrawnPart implements StagePart {
         },
       });
     }
-    const place = (sprite: Sprite, look: SymbolImageLook) => {
+    const place = (
+      sprite: Sprite,
+      look: SymbolImageLook,
+      brightness: number,
+    ) => {
       const s = this.#symbolScale;
       sprite.texture = look.texture;
-      sprite.tint = look.tint;
+      sprite.tint =
+        brightness < 1 ? scaleHexTint(look.tint, brightness) : look.tint;
       sprite.setFromMatrix(
         new Matrix(
           look.matrix.a * s,
@@ -804,6 +856,11 @@ export class DrawnPart implements StagePart {
         lastRest = this.rest;
       }
       const blur = this.#blur;
+      // Each picture is darkened in one place: by the cell that holds it, which also holds
+      // a clip's, or else by its own color.
+      const lit = this.#brightnessOf(row);
+      const own = cellContainer ? 1 : lit;
+      if (cellContainer) cellContainer.tint = scaleHexTint(0xffffff, lit);
       const seen = row === undefined ? 1 : (this.#rowOpacity.get(row) ?? 1);
       if (shown === undefined || seen === 0) {
         symbolSprite.visible = false;
@@ -820,13 +877,13 @@ export class DrawnPart implements StagePart {
           : 1;
         const blurAlpha = hasBlur ? Math.min(1, 2 * blur) : 0;
         if (look.shadow) {
-          place(shadowSprite, look.shadow);
+          place(shadowSprite, look.shadow, lit);
           shadowSprite.alpha = seen;
         } else {
           shadowSprite.visible = false;
         }
         if (sharpAlpha > 0) {
-          place(symbolSprite, look.symbol);
+          place(symbolSprite, look.symbol, own);
           symbolSprite.alpha = sharpAlpha * seen;
           symbolSprite.renderable =
             row === undefined || !this.#hiddenRows.has(row);
@@ -835,7 +892,7 @@ export class DrawnPart implements StagePart {
         }
         if (blurSprite) {
           if (hasBlur && blurAlpha > 0 && look.blur) {
-            place(blurSprite, look.blur);
+            place(blurSprite, look.blur, own);
             blurSprite.alpha = blurAlpha * seen;
             blurSprite.renderable =
               row === undefined || !this.#hiddenRows.has(row);
@@ -1053,15 +1110,23 @@ export class DrawnReel extends DrawnPart implements ReelPart {
   readonly onRoll = this.#travel.onRoll;
 
   readonly #rows: number;
+  readonly #reelOptions: DrawnReelOptions | undefined;
   #tall:
     | { isOpen: () => boolean; lift: (to: LiftedTall | undefined) => void }
     | undefined;
   constructor(...args: ConstructorParameters<typeof DrawnPart>) {
     super(...args);
     this.#rows = args[5]?.rows ?? 1;
+    this.#reelOptions = args[5];
   }
   get isOpen() {
     return this.#tall?.isOpen() ?? false;
+  }
+  #standing:
+    (() => { texture: Texture; matrix: Matrix } | undefined) | undefined;
+  /** The tall picture as it stands on this reel, in the reel's coordinates. */
+  standingPicture() {
+    return this.#standing?.();
   }
   /** Draws the tall picture above what `layer` is above, or back in its reel. */
   liftTall(to: LiftedTall | undefined) {
@@ -1101,21 +1166,18 @@ export class DrawnReel extends DrawnPart implements ReelPart {
       matrix: Matrix,
       down: number,
     ) => {
-      const reel = this.rest;
-      const { x, y, width, height } = element.rest;
-      const scale = Math.min(reel.width / width, reel.height / height);
-      const { a, b, c, d, tx, ty } = matrix;
-      node.setFromMatrix(
-        new Matrix(
-          a * scale,
-          b * scale,
-          c * scale,
-          d * scale,
-          reel.x + reel.width / 2 + (tx - x - width / 2) * scale,
-          reel.y + reel.height / 2 + (ty - y - height / 2) * scale + down,
-        ),
+      node.setFromMatrix(fitIntoReel(this.rest, element.rest, matrix, down));
+    };
+    this.#standing = () => {
+      const art = front.element.art?.();
+      return (
+        art && {
+          texture: art.texture,
+          matrix: fitIntoReel(this.rest, front.element.rest, art.matrix, 0),
+        }
       );
     };
+    this.#reelOptions?.onTall?.(front.element);
     const tinted = (node: Container, tint: string | number) =>
       lifted && front.nodes.some((one) => one === node)
         ? scaleHexTint(tint, lifted.brightness)
@@ -1226,6 +1288,7 @@ export class DrawnElement extends DrawnPart implements StageElement {
   readonly #setSymbolWin:
     ((state: SymbolWinState | undefined) => void) | undefined;
   readonly #prepareSymbolGlows: (() => void) | undefined;
+  readonly #prepareSymbolSolids: (() => void) | undefined;
   readonly #onLookChanged: (() => void) | undefined;
   #localMatrix: SceneMatrix = identity;
   #parentElement: DrawnElement | undefined;
@@ -1251,6 +1314,7 @@ export class DrawnElement extends DrawnPart implements StageElement {
     symbolWinHooks?: {
       readonly setSymbolWin: (state: SymbolWinState | undefined) => void;
       readonly prepareSymbolGlows?: () => void;
+      readonly prepareSymbolSolids?: () => void;
       readonly onLookChanged: () => void;
     },
     onShade?: (brightness: number) => void,
@@ -1278,6 +1342,7 @@ export class DrawnElement extends DrawnPart implements StageElement {
     this.#part = part;
     this.#setSymbolWin = symbolWinHooks?.setSymbolWin;
     this.#prepareSymbolGlows = symbolWinHooks?.prepareSymbolGlows;
+    this.#prepareSymbolSolids = symbolWinHooks?.prepareSymbolSolids;
     this.#onLookChanged = symbolWinHooks?.onLookChanged;
     this.tallClips = () => gpuHooks?.tallClips?.(sceneId, id);
   }
@@ -1296,6 +1361,11 @@ export class DrawnElement extends DrawnPart implements StageElement {
   prepareSymbolGlows() {
     this.#prepareSymbolGlows?.();
   }
+  prepareSymbolSolids() {
+    this.#prepareSymbolSolids?.();
+  }
+  /** Its own pictures in each layout and look. */
+  artTextures: (() => readonly Texture[]) | undefined;
   endSymbolClip(request: {
     readonly clip: string;
     readonly symbol: string | null;

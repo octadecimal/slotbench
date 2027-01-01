@@ -44,6 +44,31 @@
       "options": ["boxes", "symbols"],
       "default": "boxes"
     },
+    "dim": {
+      "type": "number",
+      "title": "Dim losing symbols",
+      "about": "With the style symbols, how much of its brightness a losing symbol loses, from 0.2 to 0.7. It takes the place of the dark sheet. At 0 the sheet stays.",
+      "default": 0,
+      "min": 0,
+      "max": 0.7
+    },
+    "grow": {
+      "type": "number",
+      "title": "Winners grow",
+      "about": "With dim, how much larger a winner becomes.",
+      "default": 0.12,
+      "min": 0,
+      "max": 0.2
+    },
+    "easeMs": {
+      "type": "number",
+      "title": "Dimming and growth time",
+      "about": "With dim, the time in which both come, and in which they pass from one line to the next.",
+      "default": 180,
+      "unit": "ms",
+      "min": 100,
+      "max": 400
+    },
     "quiet": {
       "type": "choice",
       "title": "Return up to the bet",
