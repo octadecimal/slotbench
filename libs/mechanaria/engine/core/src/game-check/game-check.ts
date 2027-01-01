@@ -29,8 +29,8 @@ import { symbolProblems } from "./symbol-problems.ts";
 interface CheckedGrid {
   readonly columns: number;
   readonly rows: number;
-  /** What rests on the reels. Empty when the scene lists no symbols. */
-  readonly symbols?: readonly unknown[];
+  /** What rests on each reel. Empty when the scene lists no symbols. */
+  readonly rest?: readonly unknown[];
 }
 
 interface CheckedLook {
@@ -472,7 +472,7 @@ function softEdgeProblems(
       const pictured = scene.symbols;
       const why = [
         ...(scene.reelClip ? ["with a mask picture at the reels"] : []),
-        ...(scene.grid.symbols?.length === 0
+        ...(scene.grid.rest?.length === 0
           ? ["on reels that repeat their grid, as the scene lists no symbols"]
           : []),
         ...mathSymbols

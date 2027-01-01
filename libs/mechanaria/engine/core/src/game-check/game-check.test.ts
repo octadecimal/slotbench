@@ -64,7 +64,7 @@ it("refuses a soft edge at reels it cannot be drawn with, by name", () => {
     refused("with a mask picture at the reels"),
   ]);
   expect(
-    errorsFor(0.3, { ...table, grid: { ...table.grid, symbols: [] } }),
+    errorsFor(0.3, { ...table, grid: { ...table.grid, rest: [] } }),
   ).toEqual([
     refused("on reels that repeat their grid, as the scene lists no symbols"),
   ]);
