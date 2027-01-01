@@ -49,6 +49,10 @@ export interface FrameMeter {
   readonly subscribeFrame: (
     listener: (sample: FrameSample) => void,
   ) => () => void;
+  /** Whether something moves that does not rest. */
+  readonly isBusy: () => boolean;
+  readonly onRestOnlyChange: (restOnly: boolean, atMs: number) => void;
+  readonly subscribeBusy: (listener: (busy: boolean) => void) => () => void;
   readonly subscribeMoving: (
     listener: (moving: boolean, atMs: number) => void,
   ) => () => void;
@@ -83,6 +87,15 @@ export function createFrameMeter(
   const movingListeners = new Set<(isMoving: boolean, atMs: number) => void>();
 
   const isVisibleMoving = () => clockMoving && !hidden;
+  let restOnly = false;
+  let busy = false;
+  const busyListeners = new Set<(busy: boolean) => void>();
+  const isBusy = () => isVisibleMoving() && !restOnly;
+  const checkBusy = () => {
+    if (isBusy() === busy) return;
+    busy = !busy;
+    for (const listener of [...busyListeners]) listener(busy);
+  };
 
   const closeStretch = (atMs: number) => {
     if (recording === 0) {
@@ -105,6 +118,7 @@ export function createFrameMeter(
   };
 
   const notifyMoving = (next: boolean, atMs: number) => {
+    checkBusy();
     for (const listener of [...movingListeners]) listener(next, atMs);
   };
 
@@ -148,6 +162,15 @@ export function createFrameMeter(
 
   return {
     isMoving: isVisibleMoving,
+    isBusy,
+    onRestOnlyChange(next) {
+      restOnly = next;
+      checkBusy();
+    },
+    subscribeBusy(listener) {
+      busyListeners.add(listener);
+      return () => void busyListeners.delete(listener);
+    },
     record() {
       let active = true;
       recording++;

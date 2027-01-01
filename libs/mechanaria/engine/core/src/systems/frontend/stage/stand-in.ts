@@ -4,6 +4,7 @@ import { createStageClips, type StageMotionPlay } from "./clips/index.ts";
 import type {
   Box,
   ClipFact,
+  Dive,
   DrawingNode,
   Pose,
   ReelFrame,
@@ -20,6 +21,7 @@ import type {
   TextLook,
   TextNode,
 } from "./contract.ts";
+import { tallClip } from "./contract.ts";
 import { reelBoxes, reelGrid, reelTravel } from "./grid.ts";
 import { elementFinder, reelOf, removed } from "./find.ts";
 import { runStage, type StageRun, type SymbolClipHost } from "./run-stage.ts";
@@ -112,6 +114,8 @@ export interface StandInStage extends StageRun {
   attached(part: StagePart): readonly Attached[];
   /** How much of a row of a reel can be seen. 1 until it is faded. */
   slotOpacity(reel: StagePart, row: number): number;
+  /** How far what was attached for a row has sunk, or undefined. */
+  slotDive(reel: StagePart, row: number): Dive | undefined;
   /** Currently lifted symbol grid cells for a scene, in reels' order. */
   lifted(
     scene: string,
@@ -157,6 +161,9 @@ export function createStandInStage(
               : undefined,
           ),
         );
+      }
+      for (const element of sceneMap.values()) {
+        element.playsOnOpenReels(scenes[id]!.clips);
       }
       return [id, sceneMap] as const;
     }),
@@ -334,6 +341,12 @@ export function createStandInStage(
         throw new Error("It is not a reel of this stage.");
       }
       return reel.slotOpacity(row);
+    },
+    slotDive(reel, row) {
+      if (!(reel instanceof RecordedReel)) {
+        throw new Error("It is not a reel of this stage.");
+      }
+      return reel.slotDive(row);
     },
     attached(part) {
       if (!(part instanceof RecordedPart)) {
@@ -630,6 +643,8 @@ class RecordedReel extends RecordedPart implements ReelPart {
   #blur = 0;
   readonly #slots = new Map<number, number>();
   #tall: (() => TallState | undefined) | undefined;
+  /** The clips of the scene, which the elements of an open reel may have. */
+  clips: readonly ClipFact[] | undefined;
   attachTall(picture: StageElement, beneath?: StageElement): TallNode {
     const start = {
       tall: nameOf(picture),
@@ -640,6 +655,17 @@ class RecordedReel extends RecordedPart implements ReelPart {
     const { set, remove } = this.attachNode("tall picture", start);
     this.#tall = () => state;
     return {
+      clips: (row) => {
+        const found = tallClip(this.clips, start.tall, row);
+        const under =
+          start.beneath === undefined
+            ? undefined
+            : tallClip(this.clips, start.beneath, row);
+        return {
+          ...(found && { picture: found }),
+          ...(under && { beneath: under }),
+        };
+      },
       show: (next) => {
         state = next && { ...next };
         set({ ...start, state });
@@ -653,8 +679,14 @@ class RecordedReel extends RecordedPart implements ReelPart {
   get isOpen() {
     return this.#tall?.() !== undefined;
   }
-  fadeSlot(row: number, opacity: number) {
+  readonly #dives = new Map<number, Dive>();
+  fadeSlot(row: number, opacity: number, dive?: Dive) {
     this.#slots.set(row, opacity);
+    if (dive) this.#dives.set(row, dive);
+    else this.#dives.delete(row);
+  }
+  slotDive(row: number) {
+    return this.#dives.get(row);
   }
   slotOpacity(row: number) {
     return this.#slots.get(row) ?? 1;
@@ -723,6 +755,9 @@ class RecordedElement extends RecordedPart implements StageElement {
   }
   part(name: string) {
     return this.#part?.(name);
+  }
+  playsOnOpenReels(clips: readonly ClipFact[] | undefined) {
+    for (const reel of this.#reels) reel.clips = clips;
   }
   get name() {
     return this.#name;

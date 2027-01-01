@@ -1,5 +1,11 @@
 import wholeGame from "@slotbench/scene/fixtures/whole-game.json" with { type: "json" };
-import { Container, Sprite, Texture, type Matrix } from "pixi.js";
+import {
+  Container,
+  Sprite,
+  Texture,
+  TextureSource,
+  type Matrix,
+} from "pixi.js";
 import { describe, expect, it } from "vitest";
 import { readScene } from "../../scene/index.ts";
 import { buildScene } from "./build-scene.ts";
@@ -24,7 +30,12 @@ function table() {
     }
     for (const { symbol, shadow } of layout.symbols.values()) {
       for (const id of [symbol.id, ...(shadow ? [shadow.id] : [])]) {
-        textures.set(id, textures.get(id) ?? new Texture({ label: id }));
+        // A symbol's picture has a size, so that part of it can be drawn.
+        const source = new TextureSource({ width: 100, height: 100 });
+        textures.set(
+          id,
+          textures.get(id) ?? new Texture({ label: id, source }),
+        );
       }
     }
   }
@@ -193,9 +204,10 @@ describe("a win through an open reel, in the style that lights the winners", () 
       it.built.elements.get("host")!,
       it.built.elements.get("spin"),
     );
+    // The parts for a waterline have no picture of their own.
     const [beneath, tall] = it
       .sprites(it.reel.container)
-      .filter((sprite) => !before.has(sprite));
+      .filter((sprite) => !before.has(sprite) && sprite.texture.label);
     node.show(standing);
     /** Sprites that a win drew again, above the dark sheet. */
     const copies = () =>
@@ -248,5 +260,88 @@ describe("a win through an open reel, in the style that lights the winners", () 
     node.show(undefined);
     win([winner(0, 0.6)]);
     expect(tall.parentRenderLayer).toBeNull();
+  });
+});
+
+describe("a symbol that sinks behind a waterline", () => {
+  const shown = () => {
+    const it = table();
+    // Only a reel with a tall picture has symbols that sink.
+    it.reel.attachTall(it.built.elements.get("host")!);
+    const before = new Set(it.sprites(it.reel.container));
+    it.reel.attachSymbol({ x: 0, y: 100 }, 1).show("sym.dot");
+    const added = () =>
+      it
+        .sprites(it.reel.container)
+        .filter((sprite) => !before.has(sprite) && sprite.visible);
+    return { ...it, added };
+  };
+  const cell = (it: ReturnType<typeof shown>) =>
+    it.reel.rest.height / it.area.grid.rows;
+
+  it("moves down by parts of a cell, and comes back", () => {
+    const it = shown();
+    const y = () => matrix(it.added()[0]!)[5]!;
+    const rest = y();
+    it.reel.fadeSlot(1, 0.5, { down: 0.5 });
+    expect(y()).toBeCloseTo(rest + cell(it) / 2, 2);
+    it.reel.fadeSlot(1, 1);
+    expect(y()).toBeCloseTo(rest, 2);
+  });
+
+  it("is drawn down to the line, and softer just above it", () => {
+    const it = shown();
+    const whole = it.added().length;
+    // Half a cell above the bottom of its cell is its centre.
+    it.reel.fadeSlot(1, 1, {
+      down: 0,
+      waterline: { height: 0.5, ramp: 1 },
+    });
+    const parts = it.added();
+    expect(parts.length).toBeGreaterThan(whole);
+    for (const part of parts) {
+      const bottom = part.getBounds().maxY;
+      expect(bottom).toBeLessThanOrEqual(
+        it.reel.container.toGlobal({ x: 0, y: 100 }).y + 0.001,
+      );
+    }
+    const alphas = parts.map(({ alpha }) => alpha);
+    expect(Math.min(...alphas)).toBeLessThan(0.2);
+    expect(Math.max(...alphas)).toBe(1);
+    it.reel.fadeSlot(1, 1);
+    expect(it.added()).toHaveLength(whole);
+  });
+
+  it("follows a line that stands higher, though nothing else changed", () => {
+    const it = shown();
+    const behind = (height: number) => {
+      it.reel.fadeSlot(1, 0.9, { down: 0, waterline: { height, ramp: 1 } });
+      return Math.max(...it.added().map((part) => part.getBounds().maxY));
+    };
+    const low = behind(0.2);
+    expect(behind(0.5)).toBeLessThan(low);
+  });
+
+  it("makes no source of its own for the parts it draws behind the line", () => {
+    const it = shown();
+    const strips = it
+      .sprites(it.reel.container)
+      .filter((sprite) => !sprite.visible && sprite.texture.dynamic);
+    expect(strips.length).toBeGreaterThan(0);
+    for (const { texture } of strips) {
+      expect(texture.source).toBe(Texture.EMPTY.source);
+    }
+  });
+
+  it("is whole while the line has not risen", () => {
+    const it = shown();
+    const [symbol] = it.added();
+    const texture = symbol!.texture;
+    it.reel.fadeSlot(1, 0.9, {
+      down: 0,
+      waterline: { height: 0.2, ramp: 0 },
+    });
+    expect(it.added()).toHaveLength(1);
+    expect(symbol!.texture).toBe(texture);
   });
 });

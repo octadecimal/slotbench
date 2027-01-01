@@ -284,3 +284,19 @@ describe("createFrameMeter", () => {
     expect(meter.snapshot(16_100).stretches).toHaveLength(0);
   });
 });
+
+describe("movement that rests", () => {
+  it("is movement, but keeps nothing busy", () => {
+    const meter = createFrameMeter(() => 0);
+    const heard: boolean[] = [];
+    meter.subscribeBusy((busy) => heard.push(busy));
+    meter.onMovingChange(true, 0);
+    expect([meter.isMoving(), meter.isBusy()]).toEqual([true, true]);
+    meter.onRestOnlyChange(true, 10);
+    expect([meter.isMoving(), meter.isBusy()]).toEqual([true, false]);
+    meter.onRestOnlyChange(false, 20);
+    meter.onMovingChange(false, 30);
+    expect(meter.isBusy()).toBe(false);
+    expect(heard).toEqual([true, false, true, false]);
+  });
+});

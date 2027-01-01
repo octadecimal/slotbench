@@ -194,7 +194,13 @@ export function resolveGraph(
         continue;
       }
       // A module can do without it, and nothing is there to take.
-      if ("optional" in reference && reference.optional && under && !found) {
+      if (
+        part &&
+        "optional" in reference &&
+        reference.optional &&
+        under &&
+        !found
+      ) {
         continue;
       }
       const why = !part

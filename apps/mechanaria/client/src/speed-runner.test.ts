@@ -380,6 +380,17 @@ describe("speed-runner & speed-probe", () => {
     detach();
   });
 
+  it("waits only for what does not rest, and still reports other movement", async () => {
+    const meter = createFrameMeter(() => 1000);
+    meter.onMovingChange(true, 1000);
+    const still = waitForStill({ meter }, 1000);
+    // An open reel's loop is all that goes on.
+    meter.onRestOnlyChange(true, 1000);
+    await expect(still).resolves.toBeUndefined();
+    meter.onRestOnlyChange(false, 1000);
+    await expect(waitForStill({ meter }, 20)).rejects.toThrow(/still moving/);
+  });
+
   it("Fault 2b: waitForStill rejects with no-judgement error when still moving after timeout", async () => {
     const now = 1000;
     const meter = createFrameMeter(() => now);

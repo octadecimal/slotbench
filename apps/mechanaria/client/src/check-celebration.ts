@@ -38,6 +38,7 @@ import { input } from "mechanaria-engine-core/systems/frontend/input";
 import { network } from "mechanaria-engine-core/systems/frontend/network";
 import {
   stage,
+  tallClip,
   type Attached,
   type Box,
   type ElementSnapshot,
@@ -111,8 +112,34 @@ function hasQuietBeginning(round: RecordedRound): boolean {
   return firstAbove !== undefined && firstAbove > firstEval;
 }
 
+/**
+ * Takes the time in the loop of a clip, or after a clip that ends, out of an open reel.
+ * A reel that still opens keeps its time. This is for two runs that are no longer at
+ * the same moment: at the same moment the times must be the same.
+ */
+function withoutLoopTime(
+  one: ElementSnapshot["reels"][number]["attached"][number],
+  clips: Scene["clips"],
+) {
+  if (!("state" in one) || !one.state?.clip) return one;
+  const { row, time } = one.state.clip;
+  if (time === undefined) return one;
+  const opensAt = [one.tall, one.beneath]
+    .filter((element) => element !== undefined)
+    .map((element) => tallClip(clips, element, row)?.opensAt);
+  // What has no clip takes the time of the opening, which the picture has risen by.
+  const opens =
+    opensAt.some((at) => at !== undefined && time < at) ||
+    (opensAt.includes(undefined) && one.state.rise < 1);
+  return opens ? one : { ...one, state: { ...one.state, clip: { row } } };
+}
+
 function sameValue(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;
+  // Two runs that do the same at different times round their numbers differently.
+  if (typeof a === "number" && typeof b === "number") {
+    return Math.abs(a - b) < 1e-9;
+  }
   if (typeof a !== "object" || typeof b !== "object" || !a || !b) return false;
   if (Array.isArray(a) || Array.isArray(b)) {
     return (
@@ -719,6 +746,7 @@ function compareCase(
   quiet: RunResult,
   loss: RunResult,
   parts: ResolvedParts,
+  scenes: Readonly<Record<string, Scene>>,
 ): string[] {
   const issues = new Set<string>();
   const fail = (msg: string) => issues.add(`[${label}] ${msg}`);
@@ -1141,8 +1169,10 @@ function compareCase(
   const checkReels = (
     key: string,
     q: RecordedStep,
+    l: RecordedStep,
     qRest: Omit<ElementSnapshot, "pose" | "attached">,
     lRest: Omit<ElementSnapshot, "pose" | "attached">,
+    clips: Scene["clips"],
   ) => {
     const { reels: qReels, ...qElRest } = qRest;
     const { reels: lReels, ...lElRest } = lRest;
@@ -1161,8 +1191,14 @@ function compareCase(
     for (let col = 0; col < qReels.length; col += 1) {
       const qReel = qReels[col]!;
       const lReel = lReels[col]!;
-      const { attached: qReelAtt, ...qReelRest } = qReel;
-      const { attached: lReelAtt, ...lReelRest } = lReel;
+      const { attached: qAll, ...qReelRest } = qReel;
+      const { attached: lAll, ...lReelRest } = lReel;
+      // The shorter run has ended and its last step stands in, so the loops of the
+      // other have gone on.
+      const compared = (all: typeof qAll) =>
+        q.atMs === l.atMs ? all : all.map((one) => withoutLoopTime(one, clips));
+      const qReelAtt = compared(qAll);
+      const lReelAtt = compared(lAll);
       if (!sameValue(qReelRest, lReelRest)) {
         fail(`Reel ${col} state changed: ${key}`);
       }
@@ -1296,7 +1332,7 @@ function compareCase(
     const { pose: qPose, attached: qAtt, ...qRest } = qEl;
     const { pose: lPose, attached: lAtt, ...lRest } = lEl;
     if (parts.reelsCellsByScene.get(sceneId) === elId) {
-      checkReels(key, q, qRest, lRest);
+      checkReels(key, q, l, qRest, lRest, scenes[sceneId]?.clips);
     } else if (!sameValue(qRest, lRest)) {
       fail(`Element or reel state changed: ${key}`);
     }
@@ -1685,7 +1721,7 @@ export async function checkCelebration({
       maxPre > 0 ? await run(lossRound, maxPre, earlyLossPrelude) : undefined;
     for (const { entry, result } of runs) {
       const refLoss = entry.prelude && preLoss ? preLoss : lossRun;
-      problems.push(...compareCase(entry, result, refLoss, parts));
+      problems.push(...compareCase(entry, result, refLoss, parts, scenes));
     }
   }
 
@@ -1721,6 +1757,7 @@ export async function checkCelebration({
         quietRun,
         lossRun,
         parts,
+        scenes,
       ),
     );
   }
