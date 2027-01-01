@@ -368,6 +368,20 @@ export class DrawnPart implements StagePart {
     const line = edgeLine(this.#frame, 0, rows, this.#zone, this.#line);
     return line.whole ? undefined : (line.depth * this.rest.height) / rows;
   }
+  protected cutPicture(edge: EdgeCut, slot: number, rows: number) {
+    if (this.#zone === 0) return;
+    const line = edgeLine(this.#frame, slot, rows, this.#zone, this.#line);
+    if (line.whole) return;
+    const height = this.rest.height / rows;
+    this.#atRestOfCut.moved = line.moved * height;
+    this.#atRestOfCut.keep = 1 - line.depth / this.#zone;
+    edge.cut(
+      this.rest.y,
+      this.rest.y + this.rest.height,
+      line.depth * height,
+      line.own ? this.#atRestOfCut : undefined,
+    );
+  }
   /** Takes the frame of a roll, before anything is placed for it. */
   protected takeFrame(frame: ReelFrame | undefined) {
     this.#frame = frame;
@@ -1228,6 +1242,16 @@ export class DrawnPart implements StagePart {
 }
 
 export class DrawnReel extends DrawnPart implements ReelPart {
+  get fadesEdges() {
+    return this.softEdged;
+  }
+  /**
+   * Cuts a picture that another layer draws for `slot` of this reel, as a winner's. Its
+   * parent has the scene's coordinates.
+   */
+  cutAtEdges(edge: EdgeCut, slot: number) {
+    this.cutPicture(edge, slot, this.#rows);
+  }
   readonly #travel = reelTravel(
     (x, y) => super.move(x, y),
     () => this.rest.height,

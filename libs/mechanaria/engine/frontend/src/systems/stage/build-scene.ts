@@ -33,6 +33,7 @@ import {
   type SymbolImageLook,
   type SymbolLook,
 } from "./drawn-part.ts";
+import { createEdgeCut, type EdgeCut } from "./edge-fade.ts";
 import { runSyncPreloadStep } from "./preload.ts";
 import {
   fitInside,
@@ -749,6 +750,17 @@ export function buildScene(
       const glowPool: Sprite[] = [];
       const symbolPool: Sprite[] = [];
       const attachedFallbacks = new Set<Container>();
+      /** What cuts a winner's pictures at the soft edge, as its reel leaves. */
+      const winEdges = new Map<Sprite, EdgeCut>();
+      const fadeWinner = (sprite: Sprite, reel: number, slot: number) => {
+        if (!reels[reel]!.fadesEdges) return;
+        let edge = winEdges.get(sprite);
+        if (!edge) winEdges.set(sprite, (edge = createEdgeCut(sprite)));
+        reels[reel]!.cutAtEdges(edge, slot);
+      };
+      cleanupCallbacks.push(() => {
+        for (const edge of winEdges.values()) edge.destroy();
+      });
       const detachAllFallbacks = () => {
         for (const slot of attachedFallbacks) {
           if (!slot.destroyed) winFallbackLayer.detach(slot);
@@ -782,6 +794,7 @@ export function buildScene(
           detachAllFallbacks();
           capturedSymbols.clear();
           stoppedDuringFade.fill(false);
+          for (const edge of winEdges.values()) edge.whole();
           for (const sp of glowPool) sp.visible = false;
           for (const sp of symbolPool) sp.visible = false;
           for (const reel of reels) {
@@ -838,6 +851,7 @@ export function buildScene(
             ? fitting(state.winners, idOf, looksMap, full, free)
             : undefined;
         let usedFree = 0;
+        for (const edge of winEdges.values()) edge.whole();
 
         for (const winner of state.winners) {
           if (reels[winner.reel]?.isOpen) {
@@ -937,6 +951,9 @@ export function buildScene(
               ),
             );
             glowSprite.visible = true;
+            if (state.trackRoll && live.rolling) {
+              fadeWinner(glowSprite, winner.reel, winner.row + whole);
+            }
             usedGlow++;
           }
 
@@ -962,6 +979,9 @@ export function buildScene(
             ),
           );
           symSprite.visible = true;
+          if (state.trackRoll && live.rolling) {
+            fadeWinner(symSprite, winner.reel, winner.row + whole);
+          }
           usedSym++;
         }
 
