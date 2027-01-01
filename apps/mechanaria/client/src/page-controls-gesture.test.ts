@@ -34,13 +34,13 @@ function fakePage() {
   });
   const button = new Button();
   // Typed as no more than what they are, and taken below for the page's own.
-  const auto: object = { contains: () => false };
+  const auto: object = new Button();
   const page: object = Object.assign(new EventTarget(), {
     defaultView: window,
     hidden: false,
     elementFromPoint: () => button,
   });
-  /** Sends an event of Spin to the page, and says whether it was left to the browser. */
+  /** Sends an event, of Spin where it names no target. False when it was stopped. */
   const send = (type: string, fields: object) => {
     const event = new Event(type, { cancelable: true });
     for (const [name, value] of Object.entries({ target: button, ...fields })) {
@@ -51,6 +51,38 @@ function fakePage() {
   const spinButton: object = button;
   return { page, spinButton, auto, send };
 }
+
+/** A gesture over a page where a round can be paid, or Auto is ended, and what it pays. */
+function overAPage() {
+  const { page, spinButton, auto, send } = fakePage();
+  let autoActive = false;
+  const spin = vi.fn();
+  createSpinGesture({
+    page: page as Document,
+    button: spinButton as HTMLButtonElement,
+    autoButton: auto as HTMLButtonElement,
+    eligible: () => !autoActive,
+    round: () => 1,
+    spin,
+    isAutoActive: () => autoActive,
+    stopAuto: () => {
+      autoActive = false;
+    },
+    isSkippable: () => false,
+    skip: () => {},
+  });
+  const onAuto = { target: auto };
+  /** A press of "End auto" by a finger, as far as `release`. */
+  const pressEndAuto = (release = "pointerup") => {
+    autoActive = true;
+    send("pointerdown", { ...pointer, ...onAuto });
+    send(release, { ...pointer, ...onAuto });
+  };
+  return { send, spin, onAuto, pressEndAuto };
+}
+
+/** As a screen reader or `click()` activates Spin, with no press before it. */
+const readerClick = () => ({ ...click, detail: 0 });
 
 /** A gesture over a round that a press can skip, and what it pays. */
 function overASkippableRound() {
@@ -95,7 +127,8 @@ it.each([
   const { send, spin } = overASkippableRound();
   send("pointerdown", pointer);
   send("pointerup", pointer);
-  vi.runAllTimers();
+  // Late, but within the time that a press waits for its click.
+  vi.advanceTimersByTime(400);
   send("click", { ...click, ...fields });
   expect(spin).not.toHaveBeenCalled();
 });
@@ -118,4 +151,63 @@ it("keeps a held key that skipped from becoming a click", () => {
   expect(send("keydown", { ...enter, repeat: true, ctrlKey: true })).toBe(
     false,
   );
+});
+
+// A press that has done what it does takes one click, and only for a short while.
+it.each([
+  [
+    "a press of End auto, which brings none as the button turns off",
+    "pointerup",
+  ],
+  ["a cancelled press", "pointercancel"],
+])("lets Spin be clicked after %s", (_name, release) => {
+  const { send, spin, pressEndAuto } = overAPage();
+  pressEndAuto(release);
+  vi.advanceTimersByTime(release === "pointercancel" ? 0 : 600);
+  send("click", readerClick());
+  expect(spin).toHaveBeenCalledTimes(1);
+});
+
+it("takes one click and no more", () => {
+  const { send, spin, pressEndAuto } = overAPage();
+  pressEndAuto();
+  vi.advanceTimersByTime(1);
+  send("click", readerClick());
+  expect(spin).not.toHaveBeenCalled();
+  send("click", readerClick());
+  expect(spin).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  ["Tab", "keydown", { key: "Tab", code: "Tab" }],
+  ["Shift", "keydown", { key: "Shift", code: "ShiftLeft" }],
+  ["a tap elsewhere", "pointerdown", { ...pointer, target: {} }],
+  [
+    "a tap elsewhere with another id",
+    "pointerdown",
+    { ...pointer, pointerId: 9, target: {} },
+  ],
+])("pays nothing for a late click after %s", (_name, type, fields) => {
+  const { send, spin, pressEndAuto } = overAPage();
+  pressEndAuto();
+  vi.advanceTimersByTime(100);
+  send(type, { ...click, metaKey: false, repeat: false, ...fields });
+  vi.advanceTimersByTime(300);
+  send("click", readerClick());
+  expect(spin).not.toHaveBeenCalled();
+});
+
+it("stops a late click without an id on End auto", () => {
+  const { send, onAuto, pressEndAuto } = overAPage();
+  pressEndAuto();
+  vi.advanceTimersByTime(300);
+  expect(send("click", { ...click, detail: 1, ...onAuto })).toBe(false);
+  // The next one is the button's own, and opens its sheet.
+  expect(send("click", { ...click, detail: 1, ...onAuto })).toBe(true);
+});
+
+it("leaves a click of another control alone", () => {
+  const { send, pressEndAuto } = overAPage();
+  pressEndAuto();
+  expect(send("click", { ...click, detail: 1, target: {} })).toBe(true);
 });

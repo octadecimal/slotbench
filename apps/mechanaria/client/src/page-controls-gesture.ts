@@ -43,6 +43,9 @@ export interface SpinGesture {
 const pageControl =
   "button,a[href],summary,input,textarea,select,[contenteditable],[role][tabindex]";
 
+/** The longest wait for the click that follows the release of a press. */
+const CLICK_WAIT_MS = 500;
+
 const activationOf = (key: string) =>
   key === " " || key === "Spacebar"
     ? "Space"
@@ -90,13 +93,19 @@ export function createSpinGesture({
   let latchTimer: number | undefined;
   /** The keys and pointers that are down, or just let go, and have done what they do. */
   const spentKeys = new Set<string>();
-  const spentPointers = new Set<number>();
-  // Set from a pointer's press that has done what it does until its click. A touch
-  // browser may send that click late, without the pointer's id and without a count.
-  let owesClick = false;
+  /** Each spent pointer's press, until its click, or a while after its release. */
+  const spentPointers = new Map<number, { released: boolean; end?: number }>();
 
   const drop = () => {
     pending = undefined;
+  };
+  const forget = (pointer: number) => {
+    window.clearTimeout(spentPointers.get(pointer)?.end);
+    spentPointers.delete(pointer);
+  };
+  const spend = (pointer: number) => {
+    forget(pointer);
+    spentPointers.set(pointer, { released: false });
   };
   const latch = () => {
     latched = true;
@@ -199,7 +208,6 @@ export function createSpinGesture({
       e.preventDefault();
       return;
     }
-    owesClick = false;
     const onAuto = isOnAutoButton(e.target);
     if (!(onAuto || isSpinKey(e)) || e.defaultPrevented) return;
     if (activation || composing(e)) latch();
@@ -263,8 +271,9 @@ export function createSpinGesture({
 
   const onPointerDown = (e: PointerEvent) => {
     flushDisabled();
-    spentPointers.delete(e.pointerId);
-    if (e.isPrimary) owesClick = false;
+    // A new press on a control proves an older one of its pointer over. A press elsewhere
+    // does not: a late click of that older one may still come.
+    if (isOnButton(e.target) || isOnAutoButton(e.target)) forget(e.pointerId);
     // Any new contact drops a mouse or pen press, and a new primary one also drops an
     // older press of its own type.
     if (
@@ -277,15 +286,13 @@ export function createSpinGesture({
     }
     if (!e.isPrimary || e.button !== 0 || modified(e)) return;
     if (endsAutoHere(e.target)) {
-      spentPointers.add(e.pointerId);
-      owesClick = true;
+      spend(e.pointerId);
       stopAuto();
       return;
     }
     if (!isOnButton(e.target) || !isInside(e)) return;
     if (taken(e)) {
-      spentPointers.add(e.pointerId);
-      owesClick = true;
+      spend(e.pointerId);
       return;
     }
     drop();
@@ -296,10 +303,12 @@ export function createSpinGesture({
 
   const onPointerUp = (e: PointerEvent) => {
     flushDisabled();
-    if (spentPointers.has(e.pointerId)) {
+    const spent = spentPointers.get(e.pointerId);
+    if (spent && !spent.released) {
       latch();
-      // The click of this press follows at once, and is the last of it.
-      window.setTimeout(() => spentPointers.delete(e.pointerId));
+      spent.released = true;
+      // A drag-off may bring no click, and a button turned off brings none either.
+      spent.end = window.setTimeout(() => forget(e.pointerId), CLICK_WAIT_MS);
       return;
     }
     if (isOnButton(e.target)) latch();
@@ -312,7 +321,7 @@ export function createSpinGesture({
   };
 
   const onPointerCancel = (e: PointerEvent) => {
-    spentPointers.delete(e.pointerId);
+    forget(e.pointerId);
     if (pending && "pointer" in pending && pending.pointer === e.pointerId) {
       drop();
     }
@@ -329,29 +338,31 @@ export function createSpinGesture({
     }
   };
 
+  /**
+   * The spent press that a click belongs to, if any. A late one may carry no pointer id,
+   * and then cannot be told from a screen reader's: it is taken, as never to pay wrongly
+   * comes first.
+   */
+  const spentBy = (e: MouseEvent) => {
+    if (!isOnButton(e.target) && !isOnAutoButton(e.target)) return undefined;
+    const pointer =
+      "pointerType" in e && e.pointerType !== "" && "pointerId" in e
+        ? e.pointerId
+        : undefined;
+    if (typeof pointer !== "number") return spentPointers.keys().next().value;
+    return spentPointers.has(pointer) ? pointer : undefined;
+  };
+
   /** From a screen reader or `click()`, which make no press and no key. */
   const onClick = (e: MouseEvent) => {
-    const owed = owesClick;
-    owesClick = false;
-    // A click with a count is a pointer's. One of a spent press does nothing, wherever
-    // it lands.
-    if (
-      e.detail !== 0 &&
-      "pointerId" in e &&
-      typeof e.pointerId === "number" &&
-      spentPointers.has(e.pointerId)
-    ) {
+    const spent = spentBy(e);
+    if (spent !== undefined) {
+      forget(spent);
       e.preventDefault();
       e.stopPropagation();
       return;
     }
-    if (
-      !isOnButton(e.target) ||
-      e.detail !== 0 ||
-      modified(e) ||
-      latched ||
-      owed
-    ) {
+    if (!isOnButton(e.target) || e.detail !== 0 || modified(e) || latched) {
       return;
     }
     if ("pointerType" in e && e.pointerType !== "") return;
@@ -360,7 +371,10 @@ export function createSpinGesture({
 
   const onBlur = (e: Event) => {
     // The release of a held key is then never heard.
-    if (e.target === window) spentKeys.clear();
+    if (e.target === window) {
+      spentKeys.clear();
+      for (const pointer of spentPointers.keys()) forget(pointer);
+    }
     if (
       e.target === window ||
       (pending && "key" in pending && isOnButton(e.target))
@@ -388,7 +402,9 @@ export function createSpinGesture({
   page.addEventListener(
     "visibilitychange",
     () => {
-      if (page.hidden) drop();
+      if (!page.hidden) return;
+      drop();
+      for (const pointer of spentPointers.keys()) forget(pointer);
     },
     capture,
   );

@@ -871,6 +871,27 @@ for (const key of ["Enter", "Space"] as const) {
   });
 }
 
+test.describe("a finger on End auto", () => {
+  test.use({ hasTouch: true });
+
+  // The button turns off at the press, so the browser may send no click for it.
+  test("ends Auto alone, and leaves Spin to a later click", async ({
+    page,
+  }) => {
+    const { asked } = await inThePause(page);
+    await auto(page).tap({ force: true });
+    await expect(auto(page)).toHaveAttribute("aria-pressed", "false");
+    await expect(page.locator("dialog")).toBeHidden();
+    // Past the time that a press waits for its click, and with the round over.
+    await expect(spin(page)).toHaveAttribute("aria-label", "Spin");
+    await page.waitForTimeout(600);
+    expect(asked).toHaveLength(1);
+    // As a screen reader activates it.
+    await spin(page).evaluate((button: HTMLElement) => button.click());
+    await expect.poll(() => asked.length).toBe(2);
+  });
+});
+
 test("keeps the run that a held Enter just started", async ({ page }) => {
   await open(page);
   await auto(page).click();
