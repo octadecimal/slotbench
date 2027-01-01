@@ -1,4 +1,4 @@
-import type { Matrix } from '@slotbench/scene';
+import { gridForLayout, type Matrix } from '@slotbench/scene';
 import type { BuiltScene, Placement, PortraitLayout } from '../contracts/index.ts';
 import { drawScene, type Sprite } from './drawing.ts';
 
@@ -324,7 +324,7 @@ export function reelGridSpan(
   const layout = layoutName === 'portrait' ? scene.layouts.portrait : scene.layouts.landscape;
   if (!node || !layout) return undefined;
 
-  const { opening } = scene.grid;
+  const { opening } = gridForLayout(scene, layoutName);
   const landSafe = scene.layouts.landscape.safeArea;
   const box = transformBox(
     node.world,

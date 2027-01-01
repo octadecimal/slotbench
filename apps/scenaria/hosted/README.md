@@ -266,3 +266,11 @@ corepack pnpm --filter scenaria exec vite preview tools/scene-light --outDir ../
 ```
 
 The page opens in lamp mode. Select **Sun and frame** to measure six pieces and a frame under a turning sun.
+
+### Portrait row height
+
+Shared scene format [Slice 12](../../../docs/plans/shared-scene-format.md#slice-12-rows-of-their-own-height-in-portrait)
+adds optional `layouts.portrait.rowScale`. Once a scene or an edit with this field
+is stored, every Scenaria app, worker and recovery reader needs this release or
+later. Earlier readers reject the document. Scenaria has no control that sets
+the field, and this release needs no migration or worker update.

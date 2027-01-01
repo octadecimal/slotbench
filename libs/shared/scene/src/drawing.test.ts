@@ -5,6 +5,8 @@ import { frozenDrawScene } from "../test-support/frozen-drawing.js";
 import { PrePortraitRowsScene } from "../test-support/pre-portrait-rows-schema.js";
 import {
   BuiltScene,
+  clipCoverage,
+  coveragePicture,
   drawScene,
   gridCells,
   gridSprites,
@@ -114,6 +116,22 @@ describe("portrait row height", () => {
     }
     delete scene.grid.maskId;
     expect(drawScene(scene, 0, portrait)).toEqual(scaled);
+  });
+
+  it("clips inside a fractional pixel in both worker and editor coverage", () => {
+    const clip = {
+      size: { width: 1, height: 1.75 },
+      transform: { a: 1, b: 0, c: 0, d: 2, tx: 0, ty: 0 },
+    };
+    const images = new Map<string, Uint8Array>();
+    const coverage = clipCoverage(clip, images);
+    expect(coverage({ x: 0.5, y: 3.25 })).toBe(1);
+    expect(coverage({ x: 0.5, y: 3.5 })).toBe(0);
+    expect(
+      coveragePicture(clip, { width: 1, height: 4 }, images).filter(
+        (_, i) => i % 4 === 0,
+      ),
+    ).toEqual(Uint8Array.of(255, 255, 255, 0));
   });
 });
 
