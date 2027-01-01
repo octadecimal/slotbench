@@ -86,17 +86,22 @@ export interface EdgeCut {
   destroy(): void;
 }
 
-/** Makes the mesh for `sprite`, once, directly behind it in its parent. */
+/** Makes the mesh for `sprite`, once, to be drawn directly behind it. */
 export function createEdgeCut(
   sprite: Sprite,
   fadedPicture: (texture: Texture) => FadedPicture = createFadedPicture,
 ): EdgeCut {
-  const parent = sprite.parent!;
   const { mesh: drawn, shade } = fadedPicture(sprite.texture);
   drawn.visible = false;
-  parent.addChildAt(drawn, parent.getChildIndex(sprite) + 1);
-  /** The sprite's rectangle now, in its own coordinates. */
-  const box = new Float32Array(4);
+  /** A sprite of a pool may have been put elsewhere since the last cut. */
+  const follow = (parent: Container) => {
+    if (drawn.parent !== parent) {
+      parent.addChildAt(drawn, parent.getChildIndex(sprite) + 1);
+    }
+  };
+  follow(sprite.parent!);
+  /** Lays the mesh's rectangle of one by one over the sprite's. */
+  const laid = new Matrix();
   return {
     cut(top, bottom, depth, rest) {
       drawn.visible = false;
@@ -113,28 +118,24 @@ export function createEdgeCut(
       if (starts >= top + depth && ends <= bottom - depth) return;
       sprite.visible = false;
       if (ends <= top || starts >= bottom) return;
-      if (
-        box[0] !== minX ||
-        box[1] !== maxX ||
-        box[2] !== minY ||
-        box[3] !== maxY
-      ) {
-        box[0] = minX;
-        box[1] = maxX;
-        box[2] = minY;
-        box[3] = maxY;
-        const { positions } = drawn.geometry;
-        positions[0] = positions[6] = minX;
-        positions[2] = positions[4] = maxX;
-        positions[1] = positions[3] = minY;
-        positions[5] = positions[7] = maxY;
-        drawn.geometry.getBuffer("aPosition").update();
-      }
+      const parent = sprite.parent!;
+      follow(parent);
       drawn.texture = sprite.texture;
       drawn.tint = sprite.tint;
       drawn.alpha = sprite.alpha;
       drawn.renderable = sprite.renderable;
-      drawn.setFromMatrix(sprite.localTransform);
+      const { a, b, c, tx } = sprite.localTransform;
+      const width = maxX - minX;
+      const height = maxY - minY;
+      laid.set(
+        a * width,
+        b * width,
+        c * height,
+        d * height,
+        a * minX + c * minY + tx,
+        b * minX + d * minY + ty,
+      );
+      drawn.setFromMatrix(laid);
       drawn.visible = true;
       shade.set(parent, top, bottom, depth);
     },
@@ -142,10 +143,8 @@ export function createEdgeCut(
       drawn.visible = false;
     },
     destroy() {
-      const { geometry } = drawn;
-      // The texture and its source belong to the symbol's own picture.
+      // The texture is the symbol's own, and the geometry is everyone's.
       drawn.destroy();
-      geometry.destroy(true);
     },
   };
 }
@@ -205,8 +204,11 @@ export interface EdgeShade {
    * With no depth the edges cut in a line.
    */
   set(node: Container, top: number, bottom: number, depth: number): void;
-  /** Gives every mesh in `root` that has none the fading shader. */
-  apply(root: Container): void;
+  /**
+   * Gives every mesh in `root` that has none the fading shader. `warm` draws each one
+   * once, unseen, so that its geometry is uploaded now and not when it is first seen.
+   */
+  apply(root: Container, warm?: (node: Container) => void): void;
 }
 
 export interface FadedPicture {
@@ -215,14 +217,27 @@ export interface FadedPicture {
   readonly shade: Pick<EdgeShade, "set">;
 }
 
+let quad: MeshGeometry | undefined;
+
+/** One by one, for every mesh of a picture: none is made or uploaded in a round. */
+const unitQuad = () =>
+  (quad ??= new MeshGeometry({
+    positions: new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]),
+    uvs: new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]),
+    indices: new Uint32Array([0, 1, 2, 0, 2, 3]),
+  }));
+
+/** A mesh that a stage draws unseen while it loads, to compile the shader. */
+export function createEdgeWarmup(): Container {
+  const { mesh } = createFadedPicture(Texture.WHITE);
+  mesh.scale.set(32);
+  return mesh;
+}
+
 function createFadedPicture(texture: Texture): FadedPicture {
   const shade = createEdgeShade();
   const mesh: FadedMesh = new Mesh({
-    geometry: new MeshGeometry({
-      positions: new Float32Array(8),
-      uvs: new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]),
-      indices: new Uint32Array([0, 1, 2, 0, 2, 3]),
-    }),
+    geometry: unitQuad(),
     texture,
   });
   shade.fade(mesh);
@@ -262,16 +277,22 @@ export function createEdgeShade(): EdgeShade & {
     node.shader = shader;
     node.onRender = follow;
   };
-  const apply = (node: Container) => {
-    for (const child of node.children) apply(child);
-    if (isMesh(node) && !node.shader) fade(node);
+  const apply = (node: Container, warm?: (node: Container) => void) => {
+    for (const child of node.children) apply(child, warm);
+    if (!isMesh(node) || node.shader) return;
+    fade(node);
+    // The same geometry and shader, on a mesh that may be thrown away.
+    warm?.(new Mesh({ geometry: node.geometry, shader: node.shader! }));
   };
   return {
     set(node, top, bottom, depth) {
-      const from = heightInGroup(node, top);
-      const to = heightInGroup(node, bottom);
+      // As they will be kept, or nothing would ever compare as unchanged.
+      const from = Math.fround(heightInGroup(node, top));
+      const to = Math.fround(heightInGroup(node, bottom));
       // The shader divides by the depth.
-      const deep = Math.max(0.001, heightInGroup(node, top + depth) - from);
+      const deep = Math.fround(
+        Math.max(0.001, heightInGroup(node, top + depth) - from),
+      );
       if (edge[0] === from && edge[1] === to && edge[2] === deep) return;
       edge[0] = from;
       edge[1] = to;

@@ -178,6 +178,8 @@ export interface DrawnReelOptions {
   readonly onTall?: (picture: DrawnElement) => void;
   /** A reel's edges are soft from now on: the opening has to let its own rows past. */
   readonly onEdges?: () => void;
+  /** Draws a mesh unseen, once, and destroys it. */
+  readonly warm?: ((node: Container) => void) | undefined;
 }
 
 function fallbackSymbolResult(
@@ -210,6 +212,8 @@ export interface DrawnPartGpuHooks {
   ) => boolean | void;
   readonly maxTextureSize?: () => number;
   readonly registerText?: (read: () => string) => () => void;
+  /** Draws `node` unseen, once, and destroys it: for its shader and geometry. */
+  readonly warm?: (node: Container) => void;
 }
 
 /** Reused to place a picture, which happens in every frame of a roll. */
@@ -343,6 +347,8 @@ export class DrawnPart implements StagePart {
     this.#sinks = true;
     for (const prepare of this.#prepareSinking) prepare();
   }
+  /** Draws a mesh unseen, where the stage can, for what it uploads. */
+  protected warm: ((node: Container) => void) | undefined;
   /** How deep the soft edges of a reel may become, in rows. 0 cuts nothing. */
   #zone = 0;
   /** The last frame of a roll. The edges follow how far the reel is from rest. */
@@ -352,6 +358,12 @@ export class DrawnPart implements StagePart {
   readonly #edged = new Set<() => void>();
   /** The clips of this part, whose meshes take the same shader, and their slot. */
   readonly #rigs = new Map<Container, Rig>();
+  /** Runs `listener` when the edges are set, and now if they already are. */
+  protected whenEdged(listener: () => void) {
+    this.#edged.add(listener);
+    listener();
+    return () => void this.#edged.delete(listener);
+  }
   /** Fades what passes the top and the bottom of this part, over `zone` rows. */
   protected setEdges(zone: number, rows: number) {
     this.#zone = zone;
@@ -424,7 +436,7 @@ export class DrawnPart implements StagePart {
       this.rest.y + this.rest.height + far,
       line.depth * height,
     );
-    shade.apply(node);
+    shade.apply(node, this.warm);
   }
   /** Draws a clip of this part with its meshes faded at the edges. */
   protected fadeRig(node: Container, slot: Rig["slot"]) {
@@ -1291,6 +1303,7 @@ export class DrawnReel extends DrawnPart implements ReelPart {
     super(...args);
     this.#rows = args[5]?.rows ?? 1;
     this.#reelOptions = args[5];
+    this.warm = args[5]?.warm;
   }
   get isOpen() {
     return this.#tall?.isOpen() ?? false;
@@ -1324,9 +1337,8 @@ export class DrawnReel extends DrawnPart implements ReelPart {
     /** Cuts a tall picture that reaches into a soft edge, as it moves with its reel. */
     const fade = (sprite: Sprite) => {
       edges.get(sprite)?.whole();
-      if (!this.softEdged) return;
-      let edge = edges.get(sprite);
-      if (!edge) edges.set(sprite, (edge = createEdgeCut(sprite)));
+      const edge = edges.get(sprite);
+      if (!edge) return;
       const depth = this.tallDepth(this.#rows);
       if (depth === undefined) return;
       const top = this.rest.y - this.pose.y;
@@ -1336,6 +1348,14 @@ export class DrawnReel extends DrawnPart implements ReelPart {
     const back = beneath && made(beneath);
     for (const node of front.nodes) this.addOutside(node, "front");
     for (const node of back?.nodes ?? []) this.addOutside(node, "behind");
+    // Made with the pictures and not when a reel first opens, in a round.
+    const prepareEdges = () => {
+      if (!this.softEdged) return;
+      for (const { sprite } of back ? [front, back] : [front]) {
+        if (!edges.has(sprite)) edges.set(sprite, createEdgeCut(sprite));
+      }
+    };
+    const unprepare = this.whenEdged(prepareEdges);
     let state: TallState | undefined;
     let lifted: LiftedTall | undefined;
     let above: RenderLayer | undefined;
@@ -1433,6 +1453,7 @@ export class DrawnReel extends DrawnPart implements ReelPart {
       state = undefined;
       leave();
       for (const one of [front, back]) one?.played?.drawing.destroy();
+      unprepare();
       for (const edge of edges.values()) edge.destroy();
     };
     front.sprite.once("destroyed", release);

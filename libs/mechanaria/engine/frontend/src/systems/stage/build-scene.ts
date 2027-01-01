@@ -33,7 +33,7 @@ import {
   type SymbolImageLook,
   type SymbolLook,
 } from "./drawn-part.ts";
-import { createEdgeCut, type EdgeCut } from "./edge-fade.ts";
+import { createEdgeCut, createEdgeWarmup, type EdgeCut } from "./edge-fade.ts";
 import { runSyncPreloadStep } from "./preload.ts";
 import {
   fitInside,
@@ -660,10 +660,19 @@ export function buildScene(
                 symbolHost,
                 ...(registerCell && { registerCell }),
                 onEdges: () => {
+                  // Once for the scene, and only for a game that asks for soft edges.
+                  if (!softEdges) {
+                    const warm = () => gpuHooks?.warm?.(createEdgeWarmup());
+                    warm();
+                    const leave = gpuHooks?.registerRestore?.(warm);
+                    if (leave) cleanupCallbacks.push(leave);
+                    prepareWinnerEdges?.();
+                  }
                   softEdges = true;
                   drawOpening(activeReelGrid);
                   changed();
                 },
+                warm: gpuHooks?.warm,
                 onTall: (picture) => {
                   tallElements.add(picture);
                   if (solidsWanted) measureTall(picture);
@@ -677,6 +686,8 @@ export function buildScene(
           })
         : [];
     let softEdges = false;
+    /** Makes what cuts a winner's pictures at the soft edge, while the game loads. */
+    let prepareWinnerEdges: (() => void) | undefined;
     const mask =
       reels.length === 0
         ? undefined
@@ -761,6 +772,20 @@ export function buildScene(
       cleanupCallbacks.push(() => {
         for (const edge of winEdges.values()) edge.destroy();
       });
+      prepareWinnerEdges = () => {
+        const most = reels.length * activeReelGrid.rows;
+        for (const [pool, group] of [
+          [glowPool, winGlowGroup],
+          [symbolPool, winSymbolGroup],
+        ] as const) {
+          while (pool.length < most) {
+            const sprite = new Sprite({ visible: false });
+            pool.push(sprite);
+            group.addChild(sprite);
+            winEdges.set(sprite, createEdgeCut(sprite));
+          }
+        }
+      };
       const detachAllFallbacks = () => {
         for (const slot of attachedFallbacks) {
           if (!slot.destroyed) winFallbackLayer.detach(slot);

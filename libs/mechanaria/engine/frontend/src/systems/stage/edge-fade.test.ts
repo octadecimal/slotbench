@@ -61,12 +61,19 @@ describe("the soft edge of a reel", () => {
         0.5,
         0x336699,
       ]);
-      // Adding 0 makes a -0 into 0.
-      expect([...mesh.geometry.positions].map((at) => at + 0)).toEqual([
-        0, 0, 10, 0, 10, 100, 0, 100,
-      ]);
+      // Its rectangle of one by one lies over the sprite's.
+      expect([mesh.scale.x, mesh.scale.y]).toEqual([10, 100]);
     });
   }
+
+  it("goes where its sprite was put since, as a sprite of a pool is", () => {
+    const { sprite, mesh, edge } = cut(-30);
+    const other = new Container();
+    other.addChild(sprite);
+    sprite.visible = true;
+    edge.cut(0, 300, 20);
+    expect(mesh.parent).toBe(other);
+  });
 
   it("draws nothing of a picture outside the opening", () => {
     const { sprite, mesh } = cut(-120);
