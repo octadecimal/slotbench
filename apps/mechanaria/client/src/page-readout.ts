@@ -32,7 +32,7 @@ export const resultWord = ({ amount, aboveBet }: Payout): Word =>
   amount > 0 && !aboveBet ? "Returned" : "Win";
 
 /** The word and the amount that stand in the interface's place for the win. */
-export const resultText = (shownWin: number, word: Word = "Win") => ({
+export const resultText = (shownWin: number, word: Word) => ({
   word,
   amount: money(shownWin),
 });
@@ -59,17 +59,22 @@ export function createPageResult(
       amount: Number(model.read("settled.win")),
       aboveBet: model.read("settled.aboveBet") === true,
     };
-    // A jump back starts over: the word of a later step says nothing of this one.
+    const leaving = counter.read("isLeaving") === true;
+    // A jump back starts over: the word of a later step says nothing of this one. The
+    // next round also puts the place back, while the amount of the last one leaves.
     const before = cursor;
     cursor = Number(model.read("round.cursor"));
-    if (shownWin === 0 || cursor < before) word = undefined;
+    if (shownWin === 0 || (cursor < before && !leaving)) word = undefined;
     // The word stays that of the amount, also while it leaves for the next round.
-    if (shownWin > 0 && counter.read("isLeaving") !== true) {
+    if (shownWin > 0 && !leaving) {
       if (shownWin > Number(model.read("settled.bet"))) word = "Win";
       else if (!settled.aboveBet) word = "Returned";
       // The total is above the bet and the amount not yet. A word that stands stays.
       else word ??= counting ? "Win" : "Returned";
     }
-    return { shownWin, word, counting, settled };
+    // No amount stands without a word, and one that was never read as it stood is not
+    // called a win.
+    const said: Word = shownWin === 0 ? "Win" : (word ??= "Returned");
+    return { shownWin, word: said, counting, settled };
   };
 }

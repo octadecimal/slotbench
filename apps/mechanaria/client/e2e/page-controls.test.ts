@@ -580,6 +580,40 @@ test("skips a win without paying for a next round", async ({ page }) => {
   expect(asked).toHaveLength(1);
 });
 
+test.describe("the buttons at the top", () => {
+  test.use({ hasTouch: true });
+
+  // A game without sounds has no Sound button. It is the leftmost of a row held at the right.
+  test("stay where they are without the Sound button, in both layouts", async ({
+    page,
+  }) => {
+    await open(page);
+    const sound = page.locator(".sb-audio");
+    const places = async () => [
+      await page.locator(".sb-fullscreen").boundingBox(),
+      await button(page, "Game menu").boundingBox(),
+    ];
+    for (const [layout, width, height] of [
+      ["landscape", 844, 390],
+      ["portrait", 390, 844],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      await expect(page.locator(".sb-overlay")).toHaveAttribute(
+        "data-layout",
+        layout,
+      );
+      await expect(sound).toBeVisible();
+      await expect(page.locator(".sb-fullscreen")).toBeVisible();
+      const withSound = await places();
+      // As the interface leaves it for a game that has no sounds.
+      await sound.evaluate((one: HTMLElement) => (one.hidden = true));
+      await expect(sound).toBeHidden();
+      expect(await places()).toEqual(withSound);
+      await sound.evaluate((one: HTMLElement) => (one.hidden = false));
+    }
+  });
+});
+
 test.describe("a press of Spin while a win counts", () => {
   test.use({ hasTouch: true });
 
@@ -703,6 +737,33 @@ for (const how of [
       expect(order).toEqual(["Returned", "Win"]);
     }
   });
+}
+
+// Both pay up to the bet of 1.00, and the server answers while the last amount still leaves.
+for (const [round, amount] of [
+  ["one-win", "0.50"],
+  ["just-the-bet", "1.00"],
+] as const) {
+  for (const by of ["by hand", "by Auto"] as const) {
+    test(`says no "Win" as ${amount} leaves for a next round ${by}`, async ({
+      page,
+    }) => {
+      await recordWords(page);
+      const { asked } = await open(page, { falls: true, rounds: round });
+      if (by === "by Auto") await startAuto(page);
+      else {
+        await spin(page).click();
+        await expect(said(page)).toContainText("demo credits.");
+        await spin(page).click();
+      }
+      // The amount of the first round has left, and that of the second stands.
+      await expect.poll(() => asked.length).toBeGreaterThanOrEqual(2);
+      await expect(win(page)).toHaveText("0.00");
+      await expect(win(page)).toHaveText(amount);
+      const words = (await wordsOf(page)).map((one) => one.split(" ")[0]);
+      expect([...new Set(words)]).toEqual(["Returned"]);
+    });
+  }
 }
 
 test("writes nothing at rest", async ({ page }) => {
@@ -1056,7 +1117,7 @@ async function alone(page: Page, roundMs = 100) {
         bet,
         bets: [100, 500],
         shownWin: 0,
-        word: undefined,
+        word: "Win",
         settled: { amount: 0, aboveBet: false },
         disconnected: false,
         autoAllowed: true,
@@ -1178,7 +1239,7 @@ test("stays busy while the controls are painted as waiting", async ({
         bet: 100,
         bets: [100],
         shownWin: 0,
-        word: undefined,
+        word: "Win",
         settled: { amount: 0, aboveBet: false },
         disconnected: false,
         autoAllowed: true,

@@ -677,7 +677,7 @@ async function runSingleRound(
     clock.advance(16);
   }
 
-  return {
+  const result = {
     restSnapshot,
     spinSteps,
     winSteps,
@@ -703,6 +703,24 @@ async function runSingleRound(
     reelGrids,
     skippedWhilePresenting,
   };
+
+  // The next round, whose answer is here while the amount of this one still leaves.
+  let changedOnLeaving: string | undefined;
+  const stood = page?.();
+  if (stood && stood.amount !== money(0)) {
+    pressSpin(input, parts);
+    for (let i = 0; i < 100; i++) {
+      await settleMicrotasks(24);
+      const left = page!();
+      if (left.amount === money(0)) break;
+      if (left.word !== stood.word) {
+        changedOnLeaving = `The word beside ${left.amount} turned from "${stood.word}" to "${left.word}" as the amount left for the next round.`;
+      }
+      clock.advance(16);
+    }
+  }
+
+  return { ...result, changedOnLeaving };
 }
 
 type RunResult = Awaited<ReturnType<typeof runSingleRound>>;
@@ -809,6 +827,7 @@ function compareCase(
     ["Quiet", quiet],
     ["Losing", loss],
   ] as const) {
+    if (run.changedOnLeaving) fail(run.changedOnLeaving);
     if (run.failures.length > 0) {
       fail(`${tag} round failed: ${run.failures.map(String).join("; ")}`);
     }

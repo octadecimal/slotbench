@@ -27,7 +27,7 @@ export interface ControlsState {
   /** What the player sees now. */
   readonly shownWin: number;
   /** The word beside the amount that is shown, also while it fades away. */
-  readonly word: Word | undefined;
+  readonly word: Word;
   /** The payout of the last round, for its announcement. */
   readonly settled: Payout;
   readonly disconnected: boolean;

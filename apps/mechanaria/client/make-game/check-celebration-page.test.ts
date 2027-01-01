@@ -11,13 +11,28 @@ vi.setConfig({ testTimeout: 90_000 });
 
 /** What the page does wrong, if anything. */
 const lie = vi.hoisted(() => ({
-  current: undefined as "amount" | "word" | undefined,
+  current: undefined as "amount" | "word" | "leaving" | undefined,
 }));
 
 vi.mock("../src/page-readout.ts", async (original) => {
   const real = await original<typeof PageReadout>();
   return {
     ...real,
+    // "Win" once the next round has put its place back, while the amount leaves.
+    createPageResult: (...args: Parameters<typeof real.createPageResult>) => {
+      const read = real.createPageResult(...args);
+      let cursor = 0;
+      let back = false;
+      return () => {
+        const result = read();
+        const now = Number(args[0].read("round.cursor"));
+        back = result.shownWin > 0 && (back || now < cursor);
+        cursor = now;
+        return lie.current === "leaving" && back
+          ? { ...result, word: "Win" as const }
+          : result;
+      };
+    },
     resultText: (...shown: Parameters<typeof real.resultText>) => {
       const text = real.resultText(...shown);
       if (lie.current === "word") return { ...text, word: "Win" };
@@ -109,6 +124,14 @@ describe("celebration check of the amount on the page", () => {
     expect(
       (await checkCelebration(await withInterface())).join("\n"),
     ).toContain('(expected "Returned"');
+  });
+
+  // Only the round after shows it, which the check therefore starts.
+  it("reports a word that turns as the amount leaves", async () => {
+    lie.current = "leaving";
+    expect(
+      (await checkCelebration(await withInterface())).join("\n"),
+    ).toContain('turned from "Returned" to "Win"');
   });
 
   it("fails when the amount is shown nowhere", async () => {

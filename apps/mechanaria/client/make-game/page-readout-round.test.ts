@@ -6,12 +6,12 @@ import { scenesOf } from "../src/game-parts.ts";
 import { openHeadlessGame, settleMicrotasks } from "../src/headless-game.ts";
 import { createPageResult, resultText } from "../src/page-readout.ts";
 
-/** Falling Six, playing a round that pays 0.50 and then 5.00 on a bet of 1.00. */
-async function playing() {
+/** Falling Six on a bet of 1.00, whose server answers each spin at once with this round. */
+async function playing(name = "two-wins") {
   const { game, scene, rounds } = await readGameFolder(
     join(import.meta.dirname, "../../../../libs/mechanaria/games/falling-six"),
   );
-  const round = rounds.get("two-wins")!;
+  const round = rounds.get(name)!;
   const session = {
     sessionId: "a".repeat(32),
     balance: "100000",
@@ -61,6 +61,32 @@ async function playing() {
   await until(() => model.read("lifecycle") === "presenting");
   return { ...opened, until, read, events: round.events.length };
 }
+
+describe.each([
+  ["half the bet", "one-win", "0.50", "Returned"],
+  ["just the bet", "just-the-bet", "1.00", "Returned"],
+  ["more than the bet", "big-win", "8.00", "Win"],
+])("the word as the amount leaves, after %s", (_case, name, paid, word) => {
+  it("stays that of the amount, until the next round shows its own", async () => {
+    const { model, input, clock, until, read } = await playing(name);
+    await until(() => model.read("lifecycle") === "idle");
+    expect(read()).toEqual({ amount: paid, word });
+    // The next round: the amount fades away while its answer is already here.
+    input.pressSpace();
+    const seen: string[] = [];
+    let gone = false;
+    for (let i = 0; i < 1_000 && !gone; i += 1) {
+      await settleMicrotasks();
+      const now = read();
+      gone = now.amount === "0.00";
+      if (!gone) seen.push(now.word);
+      clock.advance(16);
+    }
+    expect(gone).toBe(true);
+    expect(seen.length).toBeGreaterThan(1);
+    expect([...new Set(seen)]).toEqual([word]);
+  });
+});
 
 describe("the word beside the amount, in a round that pays in steps", () => {
   it('says no "Win" beside an amount up to the bet, after a jump to every step', async () => {
