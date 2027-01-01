@@ -205,6 +205,8 @@ export interface ReelPart extends StagePart {
    * the layout that is drawn. 0 cuts nothing. Absent where a stage has no soft edge.
    */
   fadeEdges?(zone: number): void;
+  /** Makes the blurred pictures of the symbols, for a reel that blurs. */
+  prepareBlur?(): void;
   /** A frame, an ordinary pixel move, or a return to rest. */
   onRoll(listener: (frame: ReelFrame | "move" | undefined) => void): () => void;
   /**

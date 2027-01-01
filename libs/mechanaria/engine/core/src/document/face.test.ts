@@ -21,8 +21,10 @@ describe("a group's face", () => {
     ]);
     expect(Object.keys(reelSet?.settings ?? {})).toEqual([
       "speed",
+      "speedUpMs",
       "stagger",
       "bounce",
+      "knock",
       "pullDistance",
       "pullMs",
       "startStagger",
