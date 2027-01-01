@@ -8,6 +8,7 @@ use std::{
 
 use emotiona_contract::{
     Amount, Share,
+    composed::BASE_WAGER,
     resolution::{ResolvedSnapshot, read_canonical_lines},
     round::{Rules, STATEFUL_ROUND_VERSION, play_resolved_round_with_counter},
     round_counter::{enumerate_round_counter, fast_outcome_with_counter},
@@ -31,12 +32,14 @@ pub const ROUND_COUNTER_ARCHIVE_VERSION: u32 = 10;
 /// Maximum distinct seeds per `(entry, exit, payout)` group allowed during encoding.
 pub const MAX_MIN_DISTINCT_SEEDS_PER_GROUP: u32 = 256;
 /// Maximum seed search attempts per entry state allowed during encoding.
-pub const MAX_SEARCH_PER_STATE: u32 = 200_000;
+pub const MAX_SEARCH_PER_STATE: u32 = 1_000_000;
 /// Maximum retained pool rounds across all states in one v10 package.
 pub const MAX_POOL_ROUNDS: usize = 16_384;
 
 const ROUND_COUNTER_SEED_DOMAIN: &[u8] = b"emotiona-round-counter-seed-v1\0";
 const PACKAGE_HASH_DOMAIN: &[u8] = b"emotiona-round-counter-package-v1\0";
+/// Search attempts between two checks for cancellation.
+const CANCEL_CHECK_ATTEMPTS: u32 = 1_024;
 
 const MANIFEST_FILE: File = File {
     path: "manifest.json",
@@ -246,23 +249,17 @@ fn compute_package_hash(math_hash: &str, state_table_bytes: &[u8], pool_bytes: &
 
 /// Encode a `v10` state-conditioned round-counter run package, deriving a real cryptographic
 /// `origin.result_digest` from the generated `state-table.json`, `pool.ndjson`, and `events.ndjson`
-/// evidence bytes instead of reusing `math_hash`.
+/// evidence bytes instead of reusing `math_hash`, replacing the given one.
+/// Fails with [`io::ErrorKind::Interrupted`] once `cancelled` answers true.
 pub fn encode_round_counter_run(
     kind: Kind,
-    run_id: String,
-    revision_id: Option<String>,
-    input_digest: String,
+    origin: Origin,
     snapshot: &ResolvedSnapshot,
     settings: RoundCounterPackageSettings,
     max_bytes: usize,
+    cancelled: &dyn Fn() -> bool,
 ) -> io::Result<Vec<u8>> {
-    let origin = Origin {
-        run_id,
-        revision_id,
-        input_digest,
-        result_digest: String::new(),
-    };
-    encode_round_counter_inner(kind, origin, true, snapshot, settings, max_bytes)
+    encode_round_counter_inner(kind, origin, true, snapshot, settings, max_bytes, cancelled)
 }
 
 /// Encode a `v10` state-conditioned round-counter package.
@@ -275,7 +272,9 @@ pub fn encode_round_counter_package(
     settings: RoundCounterPackageSettings,
     max_bytes: usize,
 ) -> io::Result<Vec<u8>> {
-    encode_round_counter_inner(kind, origin, false, snapshot, settings, max_bytes)
+    encode_round_counter_inner(kind, origin, false, snapshot, settings, max_bytes, &|| {
+        false
+    })
 }
 
 fn encode_round_counter_inner(
@@ -285,6 +284,7 @@ fn encode_round_counter_inner(
     snapshot: &ResolvedSnapshot,
     settings: RoundCounterPackageSettings,
     max_bytes: usize,
+    cancelled: &dyn Fn() -> bool,
 ) -> io::Result<Vec<u8>> {
     require(
         valid_id(&origin.run_id)
@@ -299,12 +299,13 @@ fn encode_round_counter_inner(
     )?;
     require(
         (1..=MAX_SEARCH_PER_STATE).contains(&settings.max_search_per_state),
-        "maxSearchPerState must be between 1 and 200000",
+        "maxSearchPerState must be between 1 and 1000000",
     )?;
     require(
         snapshot.has_round_counter(),
         "v10 round-counter package requires a roundCounter snapshot",
     )?;
+    check_cancelled(cancelled)?;
     let analysis = enumerate_round_counter(snapshot).map_err(invalid)?;
     analysis.validate_cap(Some(settings.cap)).map_err(|_| {
         invalid("cap must be a whole wager multiple covering the largest combined award")
@@ -346,17 +347,16 @@ fn encode_round_counter_inner(
             .iter()
             .map(|&(exit, payout, _, _)| ((exit, payout), Vec::with_capacity(min_seeds)))
             .collect();
-        let mut seen_seeds: BTreeSet<Seed> = BTreeSet::new();
         let mut unsatisfied = collected.len();
 
         for attempt in 0..settings.max_search_per_state {
             if unsatisfied == 0 {
                 break;
             }
-            let seed = derive_seed(settings.seed_prefix, entry as u32, attempt);
-            if !seen_seeds.insert(seed) {
-                continue;
+            if attempt % CANCEL_CHECK_ATTEMPTS == 0 {
+                check_cancelled(cancelled)?;
             }
+            let seed = derive_seed(settings.seed_prefix, entry as u32, attempt);
             let (outcome, rc_state, _) =
                 fast_outcome_with_counter(snapshot, seed, settings.cap, entry as u32)
                     .map_err(|err| invalid(format!("round evaluation failed: {err:?}")))?;
@@ -366,6 +366,7 @@ fn encode_round_counter_inner(
                 .ok_or_else(|| invalid("payout overflow"))?;
             if let Some(bucket) = collected.get_mut(&(rc_state.exit, payout))
                 && bucket.len() < min_seeds
+                && !bucket.contains(&seed)
             {
                 bucket.push(seed);
                 if bucket.len() == min_seeds {
@@ -374,10 +375,15 @@ fn encode_round_counter_inner(
             }
         }
 
-        if unsatisfied > 0 {
+        if let Some((&(exit, payout), bucket)) = collected
+            .iter()
+            .find(|(_, bucket)| bucket.len() < min_seeds)
+        {
             return Err(invalid(format!(
-                "incomplete round-counter coverage for entry state {entry}: {unsatisfied} positive group(s) below distinct-seed minimum {}",
-                settings.min_distinct_seeds_per_group
+                "incomplete round-counter coverage for entry state {entry}: after {} attempts, {unsatisfied} positive group(s) below distinct-seed minimum {min_seeds}, first the payout {}\u{d7} with exit state {exit} (found {} of {min_seeds}). Nothing was changed.",
+                settings.max_search_per_state,
+                wager_multiple(payout),
+                bucket.len(),
             )));
         }
 
@@ -445,6 +451,7 @@ fn encode_round_counter_inner(
     let fixed = definition_bytes.len() + state_table_bytes.len();
 
     for row in &pool_rows {
+        check_cancelled(cancelled)?;
         let round = play_resolved_round_with_counter(snapshot, row.seed, rules, Some(row.entry))
             .map_err(|err| invalid(format!("deterministic replay failed: {err:?}")))?;
         require(
@@ -877,6 +884,26 @@ pub fn read_round_counter_package(
     })
 }
 
+fn check_cancelled(cancelled: &dyn Fn() -> bool) -> io::Result<()> {
+    if cancelled() {
+        return Err(io::Error::new(
+            io::ErrorKind::Interrupted,
+            "round-counter search cancelled",
+        ));
+    }
+    Ok(())
+}
+
+/// A payout as a multiple of the wager, such as `12` or `2.5`.
+fn wager_multiple(amount: Amount) -> String {
+    let (whole, fraction) = (amount.0 / BASE_WAGER.0, amount.0 % BASE_WAGER.0);
+    if fraction == 0 {
+        return whole.to_string();
+    }
+    let digits = format!("{fraction:06}");
+    format!("{whole}.{}", digits.trim_end_matches('0'))
+}
+
 fn check_size(size: usize, max_bytes: usize) -> io::Result<()> {
     if size > max_bytes {
         return Err(io::Error::new(
@@ -890,10 +917,32 @@ fn check_size(size: usize, max_bytes: usize) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use emotiona_contract::{composed::BASE_WAGER, resolution::resolve_lines};
+    use emotiona_contract::resolution::resolve_lines;
     use serde_json::json;
+    use std::cell::Cell;
 
     fn sample_snapshot() -> ResolvedSnapshot {
+        snapshot_with_strips(json!([
+            ["M", "B", "B", "B"],
+            ["M", "B", "B", "B"],
+            ["A", "B"],
+            ["B"],
+            ["B"]
+        ]))
+    }
+
+    /// One `M` on each of the first two reels and one `A` on the third, so the 12x
+    /// line win needs one exact stop on each of them: 1 of 512 stop combinations.
+    fn single_stop_snapshot() -> ResolvedSnapshot {
+        let reel = |symbol: &'static str| {
+            let mut strip = vec!["B"; 8];
+            strip[0] = symbol;
+            strip
+        };
+        snapshot_with_strips(json!([reel("M"), reel("M"), reel("A"), ["B"], ["B"]]))
+    }
+
+    fn snapshot_with_strips(strips: Value) -> ResolvedSnapshot {
         let draft = json!({
             "version": 1,
             "evaluatorVersion": 8,
@@ -946,13 +995,7 @@ mod tests {
             "modes": [{
                 "id": "base",
                 "symbols": ["A", "B", "M", "W"],
-                "strips": [
-                    ["M", "B", "B", "B"],
-                    ["M", "B", "B", "B"],
-                    ["A", "B"],
-                    ["B"],
-                    ["B"]
-                ],
+                "strips": strips,
                 "lines": [{ "id": "mid", "rows": [1, 1, 1, 1, 1] }],
                 "awards": [{ "symbolId": "A", "count": 3, "amount": ["10"], "quantize": "exact" }]
             }],
@@ -1029,6 +1072,104 @@ mod tests {
         let mut out = Vec::new();
         archive::write(&mut out, &tar_entries).unwrap();
         out
+    }
+
+    fn settings(max_search_per_state: u32) -> RoundCounterPackageSettings {
+        RoundCounterPackageSettings {
+            cap: Amount(12 * BASE_WAGER.0),
+            min_distinct_seeds_per_group: 2,
+            seed_prefix: [3_u8; 24],
+            max_search_per_state,
+        }
+    }
+
+    fn encode(snapshot: &ResolvedSnapshot, max_search: u32) -> io::Result<Vec<u8>> {
+        encode_round_counter_package(
+            Kind::Verified,
+            sample_origin(),
+            snapshot,
+            settings(max_search),
+            16 * 1024 * 1024,
+        )
+    }
+
+    #[test]
+    fn covers_a_single_stop_payout_and_stops_early_with_unchanged_bytes() {
+        let snapshot = single_stop_snapshot();
+        let analysis = enumerate_round_counter(&snapshot).unwrap();
+        assert_eq!(analysis.total_combinations, 512);
+        assert!((0..7).any(|entry| {
+            analysis
+                .positive_groups(entry)
+                .iter()
+                .any(|&(_, _, count, _)| count == 1)
+        }));
+
+        let bytes = encode(&snapshot, 1_000_000).expect("the full budget is allowed");
+        assert_eq!(bytes, encode(&snapshot, 100_000).unwrap());
+        let package = read_round_counter_package(bytes.as_slice(), None).unwrap();
+        for state in &package.state_table.states {
+            assert!(state.groups.iter().all(|group| group.retained_seeds == 2));
+        }
+        assert!(encode(&snapshot, 1_000_001).is_err());
+    }
+
+    /// Captured from the search as it was before this budget changed.
+    #[test]
+    fn keeps_the_bytes_of_an_earlier_successful_search() {
+        let bytes = encode(&sample_snapshot(), 4_000).unwrap();
+        assert_eq!(
+            sha256_hex(&bytes),
+            "05c3bfc0fde822c995d57c5b34e593c76fe77a7c1b232e1ff5c1a314d554c57a"
+        );
+    }
+
+    #[test]
+    fn an_exhausted_search_names_the_state_and_payout_and_changes_nothing() {
+        let error = encode(&single_stop_snapshot(), 100)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.starts_with("incomplete round-counter coverage for entry state "),
+            "{error}"
+        );
+        assert!(error.contains("after 100 attempts"), "{error}");
+        assert!(error.contains("\u{d7} with exit state "), "{error}");
+        assert!(error.ends_with("Nothing was changed."), "{error}");
+    }
+
+    #[test]
+    fn cancelling_at_any_check_stops_the_search_and_the_replay() {
+        let snapshot = single_stop_snapshot();
+        let run = |cancel_at: u32| {
+            let checks = Cell::new(0_u32);
+            let result = encode_round_counter_run(
+                Kind::Verified,
+                sample_origin(),
+                &snapshot,
+                settings(1_000_000),
+                16 * 1024 * 1024,
+                &|| {
+                    checks.set(checks.get() + 1);
+                    checks.get() >= cancel_at
+                },
+            );
+            (result, checks.get())
+        };
+        let (finished, total) = run(u32::MAX);
+        assert!(finished.is_ok());
+        for cancel_at in 1..=total {
+            let (result, checks) = run(cancel_at);
+            assert_eq!(result.unwrap_err().kind(), io::ErrorKind::Interrupted);
+            assert_eq!(checks, cancel_at);
+        }
+    }
+
+    #[test]
+    fn writes_payouts_as_wager_multiples() {
+        assert_eq!(wager_multiple(Amount(12 * BASE_WAGER.0)), "12");
+        assert_eq!(wager_multiple(Amount(BASE_WAGER.0 * 5 / 2)), "2.5");
+        assert_eq!(wager_multiple(Amount(0)), "0");
     }
 
     #[test]
@@ -1372,7 +1513,7 @@ mod tests {
                 cap: Amount(12 * BASE_WAGER.0),
                 min_distinct_seeds_per_group: 1,
                 seed_prefix: [9_u8; 24],
-                max_search_per_state: 1_000_000,
+                max_search_per_state: MAX_SEARCH_PER_STATE + 1,
             },
             16 * 1024 * 1024,
         );
