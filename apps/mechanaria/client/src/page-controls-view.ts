@@ -397,6 +397,7 @@ export function mountControls({
 
     const mode = remaining !== 0 ? "end" : low ? "low" : "open";
     setHidden(autoButton, !state.autoAllowed);
+    const autoHadFocus = page.activeElement === autoButton;
     setDisabled(
       autoButton,
       !state.ready || disconnected || (remaining === 0 && (working || low)),
@@ -433,6 +434,12 @@ export function mountControls({
       disconnected || !state.ready || working || remaining !== 0,
     );
     setDisabled(menuButton, !state.ready);
+    // A button that is turned off loses the focus of a keyboard. It goes to Spin, and
+    // to the menu while Spin is off too, as with a balance below the bet.
+    if (autoHadFocus && autoButton.disabled) {
+      const next = playButton.disabled ? menuButton : playButton;
+      next.focus({ preventScroll: true });
+    }
     setDisabled(fullscreenButton, !state.ready);
     if (mixer) {
       setDisabled(audioButton, !state.ready);
@@ -805,7 +812,6 @@ export function mountControls({
       return;
     }
     endAuto();
-    if (autoButton.disabled) playButton.focus({ preventScroll: true });
   });
   on(betButton, "click", () => openPanel("bet"));
   on(closeButton, "click", closePanel);

@@ -647,6 +647,16 @@ for (const [name, control] of [
   }
 }
 
+for (const key of ["Enter", "Space"] as const) {
+  test(`gives the focus to Spin when ${key} ends Auto`, async ({ page }) => {
+    await inThePause(page);
+    await auto(page).focus();
+    await page.keyboard.press(key);
+    await expect(auto(page)).toHaveAttribute("aria-pressed", "false");
+    await expect(spin(page)).toBeFocused();
+  });
+}
+
 test("keeps the run that a held Enter just started", async ({ page }) => {
   await open(page);
   await auto(page).click();
@@ -821,6 +831,30 @@ for (const [name, change] of [
     await expect(auto(page)).toHaveAttribute("aria-pressed", "false");
     await page.waitForTimeout(3_000);
     await expect(root).toHaveAttribute("data-rounds", "1");
+  });
+}
+
+// The button of Auto has the focus of a keyboard, and is off once the run ends.
+// A balance below the bet turns Spin off too, and the menu is then the way on.
+for (const [change, next] of [
+  ["more-bet", ".sb-play"],
+  ["less-balance", ".sb-menu"],
+] as const) {
+  test(`keeps the focus in the interface when Auto ends by ${change}`, async ({
+    page,
+  }) => {
+    server = createServer(serverPort);
+    await alone(page);
+    await startAuto(page, "Unlimited", "2.00");
+    await expect(page.locator("html")).toHaveAttribute("data-rounds", "1");
+    await auto(page).focus();
+    await page.waitForTimeout(500);
+    await page.evaluate(
+      (type) => document.dispatchEvent(new Event(type)),
+      change,
+    );
+    await expect(auto(page)).toBeDisabled();
+    await expect(page.locator(next)).toBeFocused();
   });
 }
 
