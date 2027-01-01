@@ -220,12 +220,21 @@ export interface FadedPicture {
 let quad: MeshGeometry | undefined;
 
 /** One by one, for every mesh of a picture: none is made or uploaded in a round. */
-const unitQuad = () =>
-  (quad ??= new MeshGeometry({
+const unitQuad = () => (quad ??= pinnedQuad());
+
+/** Kept on the graphics as pictures are: Pixi drops what stands unused for a while. */
+function pinnedQuad() {
+  const geometry = new MeshGeometry({
     positions: new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]),
     uvs: new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]),
     indices: new Uint32Array([0, 1, 2, 0, 2, 3]),
-  }));
+  });
+  geometry.autoGarbageCollect = false;
+  for (const buffer of [...geometry.buffers, geometry.indexBuffer]) {
+    buffer.autoGarbageCollect = false;
+  }
+  return geometry;
+}
 
 /** A mesh that a stage draws unseen while it loads, to compile the shader. */
 export function createEdgeWarmup(): Container {

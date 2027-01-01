@@ -1,6 +1,6 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Browser, type Page } from "@playwright/test";
 import sharp from "sharp";
 import {
   openGame,
@@ -43,6 +43,7 @@ async function softGame(name: string, edgeFade: number) {
     springMs: 300,
     minSpinMs: 2000,
     stagger: 0,
+    tensionCount: 3,
   });
   await writeFile(path, JSON.stringify(game));
   return folder;
@@ -84,27 +85,94 @@ const sameOutside = async (one: Buffer, other: Buffer, at: Around) =>
 
 const frameMs = 50;
 
+/** What the graphics are asked to make, by name, since the count was cleared. */
+declare global {
+  interface Window {
+    __made?: Record<string, number>;
+  }
+}
+
+const making = [
+  "createProgram",
+  "createTexture",
+  "createBuffer",
+  "createVertexArray",
+] as const;
+
+function countWhatIsMade(names: typeof making) {
+  const made: Record<string, number> = (window.__made = {});
+  for (const name of names) {
+    const real = Reflect.get(WebGL2RenderingContext.prototype, name) as (
+      ...args: unknown[]
+    ) => unknown;
+    Reflect.set(
+      WebGL2RenderingContext.prototype,
+      name,
+      function (this: WebGL2RenderingContext, ...args: unknown[]) {
+        made[name] = (made[name] ?? 0) + 1;
+        return real.apply(this, args);
+      },
+    );
+  }
+}
+
+/** Something that happens to a round, before the picture with this number. */
+interface Interruption {
+  readonly frame: number;
+  readonly act: (page: Page) => Promise<unknown>;
+}
+
 /** One round of a game, a picture every `frameMs`, from rest to rest. */
-async function play(page: Page, folder: string) {
+async function play(
+  page: Page,
+  folder: string,
+  { round = "loss", interruption = undefined as Interruption | undefined } = {},
+) {
   await page.clock.install({ time: 0 });
-  const dev = await openGame(page, folder, "loss");
+  await page.addInitScript(countWhatIsMade, making);
+  const dev = await openGame(page, folder, round);
   // The same moment in both games, so that their pictures can be laid side by side.
   await page.clock.pauseAt(120_000);
-  const at = await around(page);
+  let at = await around(page);
   const shot = () => page.screenshot({ clip: at.clip });
   const rest = await shot();
+  await page.evaluate(() => {
+    for (const name of Object.keys(window.__made!)) delete window.__made![name];
+  });
   await startRound(page);
   const frames: Buffer[] = [];
   // Long past the landing and its bounce.
   for (let i = 0; i < 80; i++) {
+    if (i === interruption?.frame) {
+      await interruption.act(page);
+      at = await around(page);
+    }
     await page.clock.runFor(frameMs);
     frames.push(await shot());
   }
-  await page.clock.runFor(1000);
-  const landed = await shot();
+  await page.clock.runFor(4000);
+  // A rotation or a reload moves the reels on the page.
+  const landed = await page.screenshot({ clip: (await around(page)).clip });
+  const made = await page.evaluate(() => ({ ...window.__made }));
   await dev.close();
   await stopServer();
-  return { at, rest, frames, landed };
+  return { at, rest, frames, landed, made };
+}
+
+/** Plays the same round in a game without the soft edge, and in one with it. */
+async function both(
+  browser: Browser,
+  viewport: { width: number; height: number },
+  options?: Parameters<typeof play>[2],
+) {
+  const run = async (name: string, edgeFade: number) => {
+    const folder = await softGame(name, edgeFade);
+    const context = await browser.newContext({ viewport });
+    const played = await play(await context.newPage(), folder, options);
+    await context.close();
+    return played;
+  };
+  return { hard: await run("hard", 0), soft: await run("soft", zone) };
 }
 
 for (const [layout, viewport] of [
@@ -114,20 +182,19 @@ for (const [layout, viewport] of [
   test(`a soft edge fades a moving reel and nothing at rest, in ${layout}`, async ({
     browser,
   }) => {
-    const run = async (name: string, edgeFade: number) => {
-      const folder = await softGame(name, edgeFade);
-      const context = await browser.newContext({ viewport });
-      const played = await play(await context.newPage(), folder);
-      await context.close();
-      return played;
-    };
-    const hard = await run("hard", 0);
-    const soft = await run("soft", zone);
+    const { hard, soft } = await both(browser, viewport);
     const { at } = soft;
     const { row, clip } = at;
     expect(soft.frames.length).toBe(hard.frames.length);
     const all = (one: Buffer, other: Buffer) =>
       same(one, other, at, 0, clip.height);
+    // A round makes nothing for the soft edge.
+    expect(soft.made["createProgram"] ?? 0).toBe(0);
+    for (const name of making) {
+      expect(soft.made[name] ?? 0, name).toBeLessThanOrEqual(
+        hard.made[name] ?? 0,
+      );
+    }
     // At rest every symbol is whole.
     expect(await all(soft.rest, hard.rest)).toBe(true);
     expect(await all(soft.landed, hard.landed)).toBe(true);
@@ -162,5 +229,97 @@ for (const [layout, viewport] of [
         .map((frame) => sameOutside(frame, soft.landed, at)),
     );
     expect(late).toContain(false);
+  });
+}
+
+const press = (page: Page) => page.keyboard.press("Space");
+
+const interruptions: readonly (readonly [string, string, Interruption])[] = [
+  ["a press during the start", "loss", { frame: 2, act: press }],
+  ["a press during the landing", "loss", { frame: 41, act: press }],
+  ["a press during Anticipation", "tension-miss", { frame: 48, act: press }],
+  [
+    "a rotation in the middle of a roll",
+    "loss",
+    {
+      frame: 20,
+      act: async (page) => {
+        await page.setViewportSize({ width: 450, height: 800 });
+        // One picture, in which the game takes the new layout.
+        await page.clock.runFor(frameMs);
+      },
+    },
+  ],
+  [
+    "a reload in the middle of a roll",
+    "loss",
+    {
+      frame: 20,
+      act: async (page) => {
+        await page.reload();
+        await page.clock.runFor(8000);
+        await expect(
+          page.getByRole("button", { name: "Spin", exact: true }),
+        ).toBeEnabled();
+      },
+    },
+  ],
+  [
+    "lost graphics in the middle of a roll",
+    "loss",
+    {
+      frame: 20,
+      act: async (page) => {
+        const lost = await page
+          .locator("canvas")
+          .first()
+          .evaluateHandle((canvas: HTMLCanvasElement) => {
+            const extension = canvas
+              .getContext("webgl2")
+              ?.getExtension("WEBGL_lose_context");
+            if (!extension) throw new Error("No graphics to lose.");
+            return extension;
+          });
+        await lost.evaluate((extension) => extension.loseContext());
+        await page.clock.runFor(200);
+        await lost.evaluate((extension) => extension.restoreContext());
+        await page.clock.runFor(200);
+      },
+    },
+  ],
+];
+
+for (const [name, round, interruption] of interruptions) {
+  test(`after ${name}, every symbol at rest is whole`, async ({ browser }) => {
+    const { hard, soft } = await both(
+      browser,
+      { width: 800, height: 450 },
+      { round, interruption },
+    );
+    const [one, two] = await Promise.all([
+      pixels(soft.landed),
+      pixels(hard.landed),
+    ]);
+    expect(one.equals(two)).toBe(true);
+    if (!name.startsWith("a rotation")) return;
+    // From the first picture after it, the zone is that of the new rows.
+    const { at } = soft;
+    const band = Math.ceil(zone * at.row) + 2;
+    for (let i = interruption.frame; i < interruption.frame + 10; i++) {
+      const frame = soft.frames[i]!;
+      expect(
+        await same(
+          frame,
+          hard.frames[i]!,
+          at,
+          at.row + band,
+          at.clip.height - at.row - band,
+        ),
+        `frame ${i}`,
+      ).toBe(true);
+      expect(await sameOutside(frame, soft.landed, at), `frame ${i}`).toBe(
+        true,
+      );
+    }
   });
 }
