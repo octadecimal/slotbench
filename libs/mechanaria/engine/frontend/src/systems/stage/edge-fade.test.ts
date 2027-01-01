@@ -25,6 +25,7 @@ const plain = (texture: Texture) => ({
     texture,
   }),
   shade: { set: () => {} },
+  follow: () => {},
 });
 
 /** A picture 100 high with its top at `y`, cut at a zone 20 deep inside 0 to 300. */
@@ -98,16 +99,28 @@ describe("the soft edge of a reel", () => {
 
 describe("what hangs over an edge at rest", () => {
   it("is not cut while the reel has not moved, and less is kept the further it has", () => {
-    // 30 over the top at rest, and since moved down by 10.
+    // 30 over the bottom at rest, and still 10 above where it will stand there.
     const { sprite, mesh, edge } = cut(100);
-    sprite.y = -20;
+    sprite.y = 220;
     sprite.visible = true;
-    edge.cut(0, 300, 10, { moved: 10, keep: 1 });
+    edge.cut(0, 300, 10, { moved: -10, keep: 1 });
     expect(sprite.visible).toBe(true);
     expect(mesh.visible).toBe(false);
-    edge.cut(0, 300, 10, { moved: 10, keep: 0 });
+    edge.cut(0, 300, 10, { moved: -10, keep: 0 });
     expect(sprite.visible).toBe(false);
     expect(mesh.visible).toBe(true);
+  });
+
+  it("is never taken at the top by an own row that leaves it", () => {
+    // 30 over the top at rest, and since moved down: by less than the zone, and more.
+    for (const moved of [1, 10, 40]) {
+      const { sprite, mesh, edge } = cut(100);
+      sprite.y = moved - 30;
+      sprite.visible = true;
+      edge.cut(0, 300, 50, { moved, keep: 0 });
+      expect(sprite.visible).toBe(true);
+      expect(mesh.visible).toBe(false);
+    }
   });
 });
 
@@ -200,15 +213,29 @@ it("measures a height within the render group, which a filter leaves in place", 
 });
 
 describe("the reach of a clip's edges", () => {
-  const line = { own: true, whole: false, depth: 0.1, moved: 0.1 };
+  const line = { own: true, whole: false, depth: 0.1, moved: -0.1 };
+  const hang = { top: 20, bottom: 40 };
 
-  it("reaches half a row past the reel, less as the zone grows", () => {
-    expect(clipReach(line, 0.4, 100, true, 300)).toBeCloseTo(37.5);
-    expect(clipReach({ ...line, depth: 0.4 }, 0.4, 100, true, 300)).toBe(0);
+  it("reaches as far as it hung over at rest, less as the zone grows", () => {
+    expect(clipReach(line, 0.4, hang, 300)).toEqual({ top: 15, bottom: 30 });
+    expect(clipReach({ ...line, depth: 0.4 }, 0.4, hang, 300)).toEqual({
+      top: 0,
+      bottom: 0,
+    });
   });
 
-  it("reaches nowhere for a picture that hangs over nothing", () => {
-    expect(clipReach(line, 0.4, 100, false, 300)).toBe(0);
+  it("takes nothing at the top that an own row leaves", () => {
+    expect(clipReach({ ...line, moved: 0.1 }, 0.4, hang, 300)).toEqual({
+      top: 3000,
+      bottom: 30,
+    });
+  });
+
+  it("reaches nowhere for a picture of another row", () => {
+    expect(clipReach({ ...line, own: false }, 0.4, hang, 300)).toEqual({
+      top: 0,
+      bottom: 0,
+    });
   });
 
   it("leaves an own row whole in the pull-back, the bounce and at rest", () => {
@@ -216,7 +243,10 @@ describe("the reach of a clip's edges", () => {
       { ...line, whole: true },
       { ...line, depth: 0 },
     ]) {
-      expect(clipReach(free, 0.4, 100, true, 300)).toBe(3000);
+      expect(clipReach(free, 0.4, hang, 300)).toEqual({
+        top: 3000,
+        bottom: 3000,
+      });
     }
   });
 });

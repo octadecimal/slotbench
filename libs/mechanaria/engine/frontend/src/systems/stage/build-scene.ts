@@ -664,11 +664,16 @@ export function buildScene(
                 onEdges: () => {
                   // Once for the scene, and only for a game that asks for soft edges.
                   if (!softEdges) {
+                    // The shader measures in the render group: the reels' own
+                    // coordinates, which no fit and no rotation changes.
+                    container.enableRenderGroup();
                     const warm = () => gpuHooks?.warm?.(createEdgeWarmup());
                     warm();
                     const leave = gpuHooks?.registerRestore?.(() => {
                       warm();
-                      for (const reel of reels) reel.rewarmEdges();
+                      for (const reel of reels) {
+                        reel.rewarmEdges(first.grid.rows);
+                      }
                     });
                     if (leave) cleanupCallbacks.push(leave);
                     prepareWinnerEdges?.();

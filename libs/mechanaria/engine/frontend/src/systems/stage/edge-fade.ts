@@ -60,20 +60,33 @@ export function edgeLine(
   return into;
 }
 
+/** How far a clip's picture hangs over each edge of its reel at rest. */
+export interface Hang {
+  readonly top: number;
+  readonly bottom: number;
+}
+
 /**
- * How far past the reel a clip's edges lie. How far its parts hang over is not known:
- * half a row covers a winner's, less as the zone grows. A clip of an own row is left
- * whole in the pull-back, the bounce and at rest.
+ * How far past the reel's top and bottom a symbol's clip is cut. One of an own row is
+ * left whole in the pull-back, the bounce and at rest, and at the top it leaves. It
+ * reaches past the bottom as far as it hung over at rest, less as the zone grows.
  */
 export function clipReach(
   line: EdgeLine,
   zone: number,
-  row: number,
-  hangs: boolean,
+  hang: Hang,
   reel: number,
-) {
-  if (line.whole || (hangs && line.depth === 0)) return reel * 10;
-  return hangs ? (1 - line.depth / zone) * (row / 2) : 0;
+): Hang {
+  const free = reel * 10;
+  if (line.whole || (line.own && line.depth === 0)) {
+    return { top: free, bottom: free };
+  }
+  if (!line.own) return { top: 0, bottom: 0 };
+  const keep = 1 - line.depth / zone;
+  return {
+    top: line.moved > 0 ? free : hang.top * keep,
+    bottom: hang.bottom * keep,
+  };
 }
 
 /** A mesh with a shader of its own. */
@@ -97,6 +110,8 @@ export interface EdgeCut {
    * `rest` the edges lie further out by what the picture hangs over them at rest.
    */
   cut(top: number, bottom: number, depth: number, rest?: AtRest): void;
+  /** What draws the picture in the sprite's place. */
+  readonly mesh: Container;
   /** Hides the mesh. The sprite's own picture is for the caller to restore. */
   whole(): void;
   destroy(): void;
@@ -107,29 +122,44 @@ export function createEdgeCut(
   sprite: Sprite,
   fadedPicture: (texture: Texture) => FadedPicture = createFadedPicture,
 ): EdgeCut {
-  const { mesh: drawn, shade } = fadedPicture(sprite.texture);
+  const {
+    mesh: drawn,
+    shade,
+    follow: retexture,
+  } = fadedPicture(sprite.texture);
   drawn.visible = false;
   /** A sprite of a pool may have been put elsewhere since the last cut. */
   const follow = (parent: Container) => {
-    if (drawn.parent !== parent) {
-      parent.addChildAt(drawn, parent.getChildIndex(sprite) + 1);
+    if (
+      drawn.parent === parent &&
+      parent.children[parent.getChildIndex(sprite) + 1] === drawn
+    ) {
+      return;
     }
+    drawn.removeFromParent();
+    parent.addChildAt(drawn, parent.getChildIndex(sprite) + 1);
   };
   follow(sprite.parent!);
   /** Lays the mesh's rectangle of one by one over the sprite's. */
   const laid = new Matrix();
   return {
+    mesh: drawn,
     cut(top, bottom, depth, rest) {
       drawn.visible = false;
       if (!sprite.visible) return;
       const { minX, maxX, minY, maxY } = sprite.visualBounds;
       sprite.updateLocalTransform();
-      const { d, ty } = sprite.localTransform;
-      const starts = ty + d * minY;
-      const ends = ty + d * maxY;
+      const { a, b, c, d, tx, ty } = sprite.localTransform;
+      // Of all four corners: a picture may be mirrored or rotated.
+      const starts =
+        ty + Math.min(b * minX, b * maxX) + Math.min(d * minY, d * maxY);
+      const ends =
+        ty + Math.max(b * minX, b * maxX) + Math.max(d * minY, d * maxY);
       if (rest) {
         top -= Math.max(0, top - (starts - rest.moved)) * rest.keep;
         bottom += Math.max(0, ends - rest.moved - bottom) * rest.keep;
+        // An own row that leaves moves away from the top, which never takes of it.
+        if (rest.moved > 0) top = Math.min(top, starts - depth);
       }
       if (starts >= top + depth && ends <= bottom - depth) return;
       sprite.visible = false;
@@ -137,10 +167,10 @@ export function createEdgeCut(
       const parent = sprite.parent!;
       follow(parent);
       drawn.texture = sprite.texture;
+      retexture();
       drawn.tint = sprite.tint;
       drawn.alpha = sprite.alpha;
       drawn.renderable = sprite.renderable;
-      const { a, b, c, tx } = sprite.localTransform;
       const width = maxX - minX;
       const height = maxY - minY;
       laid.set(
@@ -198,16 +228,16 @@ const fadedMesh = () =>
       roundPixelsBitGl,
       {
         name: "edge-fade-bit",
-        // How far inside each edge, in depths of the zone. The vertex part works it
-        // out: a fragment on a phone may be too coarse for a place in the scene.
+        // How far inside each edge, and the zone's depth. The vertex part works it
+        // out: a fragment on a phone may be too coarse for a place in the reels.
         vertex: {
-          header: "out vec2 vEdge; uniform vec3 uEdge;",
-          end: "float edgeY = (modelMatrix * vec3(position, 1.0)).y; vEdge = vec2(edgeY - uEdge.x, uEdge.y - edgeY) / uEdge.z;",
+          header: "out highp vec3 vEdge; uniform vec3 uEdge;",
+          end: "float edgeY = (modelMatrix * vec3(position, 1.0)).y; vEdge = vec3(edgeY - uEdge.x, uEdge.y - edgeY, uEdge.z);",
         },
         fragment: {
-          header: "in vec2 vEdge;",
+          header: "in highp vec3 vEdge;",
           // The color is premultiplied, so all of it.
-          end: "finalColor *= smoothstep(0.0, 1.0, vEdge.x) * smoothstep(0.0, 1.0, vEdge.y);",
+          end: "finalColor *= smoothstep(0.0, vEdge.z, vEdge.x) * smoothstep(0.0, vEdge.z, vEdge.y);",
         },
       },
     ],
@@ -231,6 +261,8 @@ export interface FadedPicture {
   /** A mesh of one rectangle that shows the picture with the fading shader. */
   readonly mesh: FadedMesh;
   readonly shade: Pick<EdgeShade, "set">;
+  /** Takes the mesh's texture to the shader, after it changed. */
+  readonly follow: () => void;
 }
 
 let quad: MeshGeometry | undefined;
@@ -245,11 +277,15 @@ function pinnedQuad() {
     uvs: new Float32Array([0, 0, 1, 0, 1, 1, 0, 1]),
     indices: new Uint32Array([0, 1, 2, 0, 2, 3]),
   });
+  pin(geometry);
+  return geometry;
+}
+
+function pin(geometry: MeshGeometry) {
   geometry.autoGarbageCollect = false;
   for (const buffer of [...geometry.buffers, geometry.indexBuffer]) {
     buffer.autoGarbageCollect = false;
   }
-  return geometry;
 }
 
 /**
@@ -275,12 +311,13 @@ function createFadedPicture(texture: Texture): FadedPicture {
     geometry: unitQuad(),
     texture,
   });
-  shade.fade(mesh);
-  return { mesh, shade };
+  const follow = shade.fade(mesh);
+  return { mesh, shade, follow };
 }
 
 export function createEdgeShade(): EdgeShade & {
-  fade(mesh: FadedMesh): void;
+  /** Gives `mesh` the shader. The result takes a new texture to it. */
+  fade(mesh: FadedMesh): () => void;
 } {
   const edge = new Float32Array(3);
   const edges = new UniformGroup({
@@ -301,21 +338,25 @@ export function createEdgeShade(): EdgeShade & {
       },
     });
     node.once("destroyed", () => shader.destroy());
+    let shown: Texture | undefined;
     const follow = () => {
-      // A clip may swap a part's picture while it plays.
-      const { source, textureMatrix } = node.texture;
+      if (node.texture === shown) return;
+      shown = node.texture;
+      const { source, textureMatrix } = shown;
       shader.resources["uTexture"] = source;
       shader.resources["uSampler"] = source.style;
       textureUniforms.uniforms.uTextureMatrix = textureMatrix.mapCoord;
     };
     follow();
     node.shader = shader;
-    node.onRender = follow;
+    return follow;
   };
   const apply = (node: Container, warm?: (node: Container) => void) => {
     for (const child of node.children) apply(child, warm);
     if (!isMesh(node) || node.shader) return;
-    fade(node);
+    // A clip may swap a part's picture while it plays.
+    node.onRender = fade(node);
+    pin(node.geometry);
     // The same geometry and shader, on a mesh that may be thrown away.
     warm?.(new Mesh({ geometry: node.geometry, shader: node.shader! }));
   };
@@ -324,7 +365,7 @@ export function createEdgeShade(): EdgeShade & {
       // As they will be kept, or nothing would ever compare as unchanged.
       const from = Math.fround(heightInGroup(node, top));
       const to = Math.fround(heightInGroup(node, bottom));
-      // The shader divides by the depth.
+      // A step in the shader needs a way to take.
       const deep = Math.fround(
         Math.max(0.001, heightInGroup(node, top + depth) - from),
       );

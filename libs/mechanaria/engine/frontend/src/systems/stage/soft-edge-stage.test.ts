@@ -42,7 +42,7 @@ vi.mock("./edge-fade.ts", async (original) => {
         bottom: actual.heightInGroup(node, bottom),
         depth,
       });
-    return { mesh, shade: { set } };
+    return { mesh, shade: { set }, follow: () => {} };
   };
   const isMesh = (node: Container): node is Mesh<MeshGeometry, Shader> =>
     node instanceof Mesh;
@@ -412,7 +412,6 @@ describe("a soft edge on the stage", () => {
     ({ open, portrait }) => {
       const { gpuHooks, clips } = graphics();
       const it = table({ portrait, gpuHooks });
-      const opening = openingOf(it);
       const reels = Array.from({ length: open }, (_, column) =>
         it.area.reel(column),
       );
@@ -425,6 +424,7 @@ describe("a soft edge on the stage", () => {
         node.show(playing);
         reel.roll(3, { distance: 1.5, landsAt: 20 });
       }
+      const opening = openingOf(it);
       for (const [column, reel] of reels.entries()) {
         const drawn = all(reel.container).filter(
           (node) => node instanceof Mesh && node.visible,

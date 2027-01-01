@@ -44,11 +44,13 @@ import {
   createEdgeCut,
   createEdgeShade,
   edgeLine,
+  heightInGroup,
   rewarmFaded,
   type EdgeCut,
   type EdgeLine,
   type EdgeShade,
   type AtRest,
+  type Hang,
 } from "./edge-fade.ts";
 import { runSyncPreloadStep } from "./preload.ts";
 import {
@@ -225,6 +227,8 @@ const placing = new Matrix();
 interface Rig {
   readonly slot: number | "tall";
   shade?: EdgeShade;
+  /** Measured when its reel starts, until it stands again. */
+  hang?: Hang | undefined;
 }
 
 /** How what lies in `element` by `matrix` fits into a reel that fills `reel`. */
@@ -382,7 +386,9 @@ export class DrawnPart implements StagePart {
     const frame = this.#frame;
     // The picture is of the reel's own rows, however few they are.
     const whole =
-      frame !== undefined && (frame.landed === true || frame.distance < 0);
+      frame !== undefined &&
+      !frame.settled &&
+      (frame.landed === true || frame.distance < 0);
     const line = edgeLine(frame, 0, rows, this.#zone, this.#line);
     return whole ? undefined : (line.depth * this.rest.height) / rows;
   }
@@ -410,38 +416,67 @@ export class DrawnPart implements StagePart {
   }
   #cutEdges(rows: number) {
     for (const refresh of this.#edged) refresh();
-    for (const [node, rig] of this.#rigs) this.#cutRig(node, rig, rows);
+    this.cutRigs(rows);
     this.#changed();
+  }
+  /** Gives the clips' meshes the shader, and sets where they are cut. */
+  protected cutRigs(rows: number) {
+    for (const [node, rig] of this.#rigs) this.#cutRig(node, rig, rows);
   }
   #cutRig(node: Container, rig: Rig, rows: number) {
     const parent = this.container.parent;
     if (!parent || this.#zone === 0) return;
     const shade = (rig.shade ??= createEdgeShade());
-    const line = edgeLine(
-      this.#frame,
-      rig.slot === "tall" ? 0 : rig.slot,
-      rows,
-      this.#zone,
-      this.#line,
-    );
-    const height = this.rest.height / rows;
-    // A tall picture fills its reel and hangs over nothing.
-    const hangs = line.own && rig.slot !== "tall";
-    const far = clipReach(line, this.#zone, height, hangs, this.rest.height);
-    shade.set(
-      parent,
-      this.rest.y - far,
-      this.rest.y + this.rest.height + far,
-      line.depth * height,
-    );
+    const { y, height } = this.rest;
+    if (rig.slot === "tall") {
+      // A tall picture fills its reel: nothing of it hangs over at rest.
+      const depth = this.tallDepth(rows);
+      const far = depth === undefined ? height * 10 : 0;
+      shade.set(parent, y - far, y + height + far, depth ?? 0);
+    } else {
+      const line = edgeLine(
+        this.#frame,
+        rig.slot,
+        rows,
+        this.#zone,
+        this.#line,
+      );
+      const row = height / rows;
+      if (!this.#frame || this.#frame.settled) rig.hang = undefined;
+      else rig.hang ??= this.#hangOf(node, line.moved * row);
+      const far = clipReach(
+        line,
+        this.#zone,
+        rig.hang ?? { top: 0, bottom: 0 },
+        height,
+      );
+      shade.set(parent, y - far.top, y + height + far.bottom, line.depth * row);
+    }
     // A symbol's clip is drawn first in a round, where nothing is warmed: that would
     // make a texture.
     shade.apply(node, rig.slot === "tall" ? this.warm : undefined);
   }
+  /** What of a clip hangs over the reel at rest, which is `moved` above where it is. */
+  #hangOf(node: Container, moved: number): Hang {
+    const parent = this.container.parent!;
+    const { minY, maxY } = node.getLocalBounds();
+    if (maxY <= minY) return { top: 0, bottom: 0 };
+    const top = heightInGroup(parent, this.rest.y + moved);
+    const bottom = heightInGroup(
+      parent,
+      this.rest.y + this.rest.height + moved,
+    );
+    return {
+      top: Math.max(0, top - heightInGroup(node, minY)),
+      bottom: Math.max(0, heightInGroup(node, maxY) - bottom),
+    };
+  }
   /** Uploads the clips' geometry again, after lost graphics. */
-  rewarmEdges() {
+  rewarmEdges(rows: number) {
     const { warm } = this;
-    if (!warm) return;
+    if (!warm || !this.softEdged) return;
+    // A clip that a win made is given the shader first.
+    this.cutRigs(rows);
     for (const node of this.#rigs.keys()) rewarmFaded(node, warm);
   }
   /** Draws a clip of this part with its meshes faded at the edges. */
@@ -950,6 +985,7 @@ export class DrawnPart implements StagePart {
       sprite.visible = true;
     };
     const sprites = [symbolSprite, shadowSprite];
+    let wasOut = false;
     /** The parts of the pictures for a soft edge. */
     let edges: { sprite: Sprite; cut: EdgeCut }[] | undefined;
     const fade = () => {
@@ -966,28 +1002,20 @@ export class DrawnPart implements StagePart {
         this.#zone,
         this.#line,
       );
-      if (line.whole) return;
-      const height = this.rest.height / reelOptions.rows;
-      // The opening in this part's own coordinates, which move with the reel.
-      const top = this.rest.y - this.pose.y;
+      const reel = this.container.parent;
+      if (line.whole || !reel) return;
+      // The opening in the reels' coordinates, which a lifted cell shares.
+      const top = heightInGroup(reel, this.rest.y);
+      const tall = heightInGroup(reel, this.rest.y + this.rest.height) - top;
+      const height = tall / reelOptions.rows;
       for (const { sprite, cut } of edges) {
-        let scale = 1;
-        let shift = 0;
-        for (
-          let node = sprite.parent;
-          node && node !== this.container && node !== this.#shadowContainer;
-          node = node.parent
-        ) {
-          node.updateLocalTransform();
-          const { d, ty } = node.localTransform;
-          scale *= d;
-          shift = shift * d + ty;
-        }
+        const shift = heightInGroup(sprite.parent!, 0);
+        const scale = heightInGroup(sprite.parent!, 1) - shift;
         this.#atRestOfCut.moved = (line.moved * height) / scale;
         this.#atRestOfCut.keep = 1 - line.depth / this.#zone;
         cut.cut(
           (top - shift) / scale,
-          (top + this.rest.height - shift) / scale,
+          (top + tall - shift) / scale,
           (line.depth * height) / scale,
           line.own ? this.#atRestOfCut : undefined,
         );
@@ -1054,8 +1082,12 @@ export class DrawnPart implements StagePart {
         if (sharpAlpha > 0) {
           place(symbolSprite, look.symbol, own);
           symbolSprite.alpha = sharpAlpha * seen;
-          symbolSprite.renderable =
-            row === undefined || !this.#hiddenRows.has(row);
+          // With a soft edge this runs in every frame of a roll, and a clip may have
+          // hidden the picture: only a change of the row's own state is written.
+          const out = row !== undefined && this.#hiddenRows.has(row);
+          if (this.#zone === 0 || out !== wasOut)
+            symbolSprite.renderable = !out;
+          wasOut = out;
         } else {
           symbolSprite.visible = false;
         }
@@ -1083,7 +1115,9 @@ export class DrawnPart implements StagePart {
       this.#shownByRow.set(row, readShown);
     }
     this.#symbolNodes.add(refresh);
+    // Now too, where the edge was set first: what cuts is made while the game loads.
     if (reelOptions) this.#edged.add(refresh);
+    if (reelOptions && this.#zone > 0) refresh();
     if (position) {
       this.#prepareSinking.add(prepare);
       // Only a reel with a tall picture has symbols that leave this way.
@@ -1357,7 +1391,10 @@ export class DrawnReel extends DrawnPart implements ReelPart {
     const prepareEdges = () => {
       if (!this.softEdged) return;
       for (const { sprite } of back ? [front, back] : [front]) {
-        if (!edges.has(sprite)) edges.set(sprite, createEdgeCut(sprite));
+        if (edges.has(sprite)) continue;
+        const cut = createEdgeCut(sprite);
+        edges.set(sprite, cut);
+        if (sprite === front.sprite) above?.attach(cut.mesh);
       }
     };
     let state: TallState | undefined;
@@ -1366,8 +1403,11 @@ export class DrawnReel extends DrawnPart implements ReelPart {
     const rise = () => {
       const layer = state ? lifted?.layer : undefined;
       if (above === layer) return;
-      above?.detach(...front.nodes);
-      layer?.attach(...front.nodes);
+      // The picture's mesh at a soft edge goes with it.
+      const cut = edges.get(front.sprite);
+      const nodes = cut ? [...front.nodes, cut.mesh] : front.nodes;
+      above?.detach(...nodes);
+      layer?.attach(...nodes);
       above = layer;
     };
     /** Fits what lies in the element by `matrix` into the reel. */
@@ -1444,6 +1484,7 @@ export class DrawnReel extends DrawnPart implements ReelPart {
     const unedge = this.whenEdged(() => {
       prepareEdges();
       draw();
+      this.cutRigs(this.#rows);
     });
     this.#tall = {
       isOpen: () => state !== undefined,
