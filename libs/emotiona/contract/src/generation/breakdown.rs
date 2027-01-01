@@ -302,6 +302,7 @@ fn record_round(
     let mut locked_actions = BTreeMap::<[usize; 2], String>::new();
     let mut grid: Vec<Vec<Option<String>>> = Vec::new();
     let mut grid_sequence = 0;
+    let mut shifted_grid = None;
     let mut first_grid = None;
     let wager = generation.snapshot.wager();
     let is_classic =
@@ -340,6 +341,9 @@ fn record_round(
                 collection = None;
             }
             Payload::GridTransformed(change) => {
+                if change.operation == "reel-shift" {
+                    shifted_grid = Some(event.sequence);
+                }
                 if change.operation == "carry-lock" {
                     first_grid.get_or_insert(event.sequence);
                 }
@@ -512,6 +516,15 @@ fn record_round(
             (!substitutes.is_empty(), "Wild substitution"),
             (delta.0 > 0 && shared_wild, "Shared wild"),
             (delta < requested, "Truncated award"),
+            (
+                generation
+                    .snapshot
+                    .composed()
+                    .is_some_and(|game| game.reel_shift().is_some())
+                    && shifted_grid != Some(grid_sequence),
+                "Original reel grid",
+            ),
+            (shifted_grid == Some(grid_sequence), "Shifted reel grid"),
         ] {
             if applies {
                 tags.entry(tag)

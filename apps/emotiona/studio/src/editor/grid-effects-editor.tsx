@@ -73,6 +73,14 @@ export function normalizeGridEffectsForSave(
   config: GridEffectsConfigV8,
   symbols: readonly LinesSymbol[],
 ): GridEffectsConfigV8 {
+  if (config.reelShift !== undefined) {
+    return {
+      repeat: "none",
+      limit: 0,
+      actions: [],
+      reelShift: config.reelShift,
+    };
+  }
   if (config.roundCounter !== undefined) {
     return {
       repeat: "none",
@@ -150,7 +158,8 @@ export function roundCounterEligibilityIssues(
     draft.gridEffects.roundCounter === undefined &&
     (draft.gridEffects.repeat !== "none" ||
       draft.gridEffects.limit !== 0 ||
-      draft.gridEffects.actions.length > 0)
+      draft.gridEffects.actions.length > 0 ||
+      draft.gridEffects.reelShift !== undefined)
   ) {
     issues.push(
       "Set Repeat behavior to No repeat and remove ordered grid actions before enabling a paid-round counter.",
@@ -1447,6 +1456,23 @@ export function GridEffectsEditor({
   const [view, setView] = useState<(typeof views)[number]>("Flow");
   const symbols = value.symbols.filter(({ enabled }) => enabled);
   const roundCounter = config.roundCounter;
+  const reelShift = config.reelShift;
+  const dimensions = draftDimensions(value);
+  const layout = value.winRules?.layout;
+  const shiftBlocker =
+    value.source === "independent" ||
+    value.freeSpins ||
+    value.holdSpin ||
+    hasAlternateWager(value)
+      ? "Reel shift requires cyclic reels on an ordinary paid spin without features."
+      : config.repeat !== "none" || config.actions.length > 0 || roundCounter
+        ? "Set Repeat behavior to No repeat and remove other grid actions first."
+        : layout &&
+            layout.inactive.some(([reel, row]) =>
+              isActive(layout, [reel, row + 1]),
+            )
+          ? "Active cells must start at the top and have no gaps."
+          : undefined;
   const crossingRule =
     value.autoRoundCounter?.crossingPrize === true
       ? value.winRules?.rules.find((r) =>
@@ -1466,7 +1492,9 @@ export function GridEffectsEditor({
           <p>
             {roundCounter
               ? "Paid-round counter carries 0–6 markers across paid spins, converts at 7 via Mystery, and resets to 0."
-              : "Actions run in order before Win Rules, including after each refill or respin."}
+              : reelShift
+                ? "Score the starting grid and score again if any selected reel shifts."
+                : "Actions run in order before Win Rules, including after each refill or respin."}
           </p>
           <div className="studio-preview-line">
             <div className="studio-feature-row">
@@ -1572,13 +1600,15 @@ export function GridEffectsEditor({
             )}
             <li>Evaluate and credit Win Rules</li>
             <li>
-              {config.repeat === "cascade"
-                ? config.untilNoWin
-                  ? `Remove accepted wins, drop and refill until no win · safety bound ${config.limit}`
-                  : `Remove accepted wins, drop and refill · up to ${config.limit}`
-                : config.repeat === "respin"
-                  ? `Respin unheld cells · up to ${config.limit}`
-                  : "No repeat · settle spin"}
+              {reelShift
+                ? `Shift eligible reels with ${reelShift.marker} just above the window, then evaluate and credit again`
+                : config.repeat === "cascade"
+                  ? config.untilNoWin
+                    ? `Remove accepted wins, drop and refill until no win · safety bound ${config.limit}`
+                    : `Remove accepted wins, drop and refill · up to ${config.limit}`
+                  : config.repeat === "respin"
+                    ? `Respin unheld cells · up to ${config.limit}`
+                    : "No repeat · settle spin"}
             </li>
             <li>Settle round</li>
           </ol>
@@ -1594,6 +1624,108 @@ export function GridEffectsEditor({
         </>
       )}
       {view === "Rules" && (
+        <fieldset className="studio-feature-card">
+          <legend>Reel shift</legend>
+          <p className="studio-note">
+            After the starting grid pays, selected reels with the marker one
+            stop above the window move down together. If any reel moves, the new
+            grid pays once more.
+          </p>
+          {reelShift ? (
+            <div className="studio-reel-shift-fields">
+              <label>
+                Shift marker
+                <select
+                  className="studio-reel-shift-control"
+                  value={reelShift.marker}
+                  onChange={(event) => {
+                    change("Change reel shift marker", {
+                      ...config,
+                      reelShift: {
+                        ...reelShift,
+                        marker: event.currentTarget.value,
+                      },
+                    });
+                  }}
+                >
+                  {symbols.map((symbol) => (
+                    <option key={symbol.id} value={symbol.id}>
+                      {symbol.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <div
+                className="studio-reel-shift-reels"
+                role="group"
+                aria-label="Eligible reels"
+              >
+                {Array.from({ length: dimensions.reels }, (_, reel) => {
+                  const selected = reelShift.reels.includes(reel);
+                  return (
+                    <label key={reel} className="studio-reel-shift-control">
+                      Reel {reel + 1}
+                      <input
+                        type="checkbox"
+                        checked={selected}
+                        disabled={selected && reelShift.reels.length === 1}
+                        onChange={() => {
+                          const reels = selected
+                            ? reelShift.reels.filter((item) => item !== reel)
+                            : [...reelShift.reels, reel].sort((a, b) => a - b);
+                          change("Change eligible shift reels", {
+                            ...config,
+                            reelShift: { ...reelShift, reels },
+                          });
+                        }}
+                      />
+                    </label>
+                  );
+                })}
+              </div>
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() =>
+                  change("Disable reel shift", {
+                    repeat: "none",
+                    limit: 0,
+                    actions: [],
+                  })
+                }
+              >
+                Disable reel shift
+              </Button>
+            </div>
+          ) : (
+            <>
+              {shiftBlocker && <p className="studio-note">{shiftBlocker}</p>}
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={shiftBlocker !== undefined || symbols.length === 0}
+                onClick={() => {
+                  const marker = symbols[0]?.id;
+                  if (marker !== undefined)
+                    change("Enable reel shift", {
+                      ...config,
+                      reelShift: {
+                        marker,
+                        reels: Array.from(
+                          { length: dimensions.reels },
+                          (_, reel) => reel,
+                        ),
+                      },
+                    });
+                }}
+              >
+                Enable reel shift
+              </Button>
+            </>
+          )}
+        </fieldset>
+      )}
+      {view === "Rules" && !reelShift && (
         <>
           <fieldset
             className="studio-feature-card"
@@ -1795,7 +1927,7 @@ export function GridEffectsEditor({
       )}
       {view === "Test" && <FeatureTest key={revisionId} value={value} />}
       <FeatureActions
-        canEnable={symbols.length > 0 && !roundCounter}
+        canEnable={symbols.length > 0 && !roundCounter && !reelShift}
         onEnableFreeSpins={onEnableFreeSpins}
         onEnableHoldSpin={onEnableHoldSpin}
         disable={[

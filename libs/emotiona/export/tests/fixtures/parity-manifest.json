@@ -428,6 +428,32 @@
       ]
     },
     {
+      "id": "run-v8-reel-shift",
+      "path": "libs/emotiona/export/tests/fixtures/run-v8-reel-shift.tar",
+      "version": 8,
+      "kind": "verified",
+      "mathHash": "31a33e52f5991981c17bebbb285290f49f5dc3aed60e7dd17e0ee78b4c4949a9",
+      "planHash": "7b4496a655348dd5cb6651a451e635c3eb64dc58400d2b9b26796259e6d67f36",
+      "runHash": "d05627a6f6e9e588c33ece2ea9836c76e601c013047b96b790bc80242fb7f91d",
+      "distributionHash": null,
+      "checkpointSha256": null,
+      "wager": "1000000",
+      "hitRate": {
+        "numerator": "1",
+        "denominator": "1"
+      },
+      "rtp": {
+        "numerator": "16",
+        "denominator": "3"
+      },
+      "roundCount": 2,
+      "eventCount": 21,
+      "requiredEventCapabilities": [
+        "grid-transformations",
+        "reel-shift"
+      ]
+    },
+    {
       "id": "run-v9-visual-kit",
       "path": "libs/emotiona/export/tests/fixtures/run-v9-visual-kit.tar",
       "version": 9,

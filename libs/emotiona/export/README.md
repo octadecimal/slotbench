@@ -85,6 +85,9 @@ seed reaches the cap before entering a feature or applying a grid action.
 A v8 game whose Collect actions name a marker also declares `scaled-collect`.
 See [marker collect](../../shared/emotiona-consumer/README.md#marker-collect).
 
+A v8 game with reel shift declares `reel-shift` alongside `grid-transformations`.
+The deterministic replay checks the initial stops, the reels that moved, and the evaluation and credits for each played grid. See [reel shift](../../shared/emotiona-consumer/README.md#reel-shift).
+
 Readers need v7 support and every declared capability before playing the
 rounds. The reader checks the exact list against the frozen evaluator,
 then verifies the complete ledger. It rejects unknown evaluator versions,

@@ -413,6 +413,13 @@ impl Resolved {
             .is_some_and(grid_effects::Config::has_marker_collect)
     }
 
+    pub fn reel_shift(&self) -> Option<&grid_effects::ReelShift> {
+        self.base
+            .grid_effects
+            .as_ref()
+            .and_then(grid_effects::Config::reel_shift)
+    }
+
     pub fn has_locked_coins(&self) -> bool {
         self.features
             .iter()
@@ -420,13 +427,27 @@ impl Resolved {
     }
 }
 
-/// Marker conditions are limited to one paid grid: no features, no alternate wager.
-pub(crate) fn validate_marker_collect(
+pub(crate) fn validate_base_grid_options(
     base: &ComposedModeDefinition,
     feature_modes: &[ComposedModeDefinition],
     features: &[FeatureConfig],
     wager_mode: Option<&WagerMode>,
 ) -> Result<(), &'static str> {
+    let shifts = |mode: &ComposedModeDefinition| {
+        mode.grid_effects
+            .as_ref()
+            .and_then(grid_effects::Config::reel_shift)
+            .is_some()
+    };
+    if shifts(base) || feature_modes.iter().any(shifts) {
+        require(
+            features.is_empty()
+                && feature_modes.is_empty()
+                && wager_mode.is_none()
+                && matches!(base.source, ModeSource::Cyclic(_)),
+            "reelShift requires ordinary-stake cyclic base play without features",
+        )?;
+    }
     let guarded = |mode: &ComposedModeDefinition| {
         mode.grid_effects
             .as_ref()

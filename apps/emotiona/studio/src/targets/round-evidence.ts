@@ -113,6 +113,7 @@ export async function readTargetRound(
   let wins: string[] = [];
   const spins: string[] = [];
   const tags = new Set<string>();
+  let shiftedGrid = false;
   for (const { sequence, payload, modePath, delta } of events) {
     switch (payload.kind) {
       case "feature-entered":
@@ -133,6 +134,7 @@ export async function readTargetRound(
         break;
       case "grid-transformed":
         grid = payload.after;
+        if (payload.operation === "reel-shift") shiftedGrid = true;
         if (payload.lockedValues) {
           for (const [[col, row]] of payload.lockedValues) {
             const key = `${col},${row}`;
@@ -181,7 +183,9 @@ export async function readTargetRound(
           ? isV8
             ? (modePath.at(-1) ?? "Feature")
             : "Free Spins"
-          : "Base";
+          : shiftedGrid
+            ? "Shifted reel grid"
+            : "Base";
         const win = candidates.find(({ id }) => id === payload.id);
         if (win) {
           tags.add("Symbol · " + win.symbolId);

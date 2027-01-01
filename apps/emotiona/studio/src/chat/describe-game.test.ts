@@ -4,6 +4,7 @@ import type { LinesDraft, LinesSymbol } from "../model/lines-draft";
 import { orchardFreeSpins } from "../model/orchard-free-spins";
 import { orchardLines } from "../model/lines-starter";
 import { showcaseStarters } from "../model/showcase-starters";
+import { classicWinRules } from "../round-contract/win-rules";
 import { limits, requestSamples } from "./contract-files";
 import { buildRequest, describeGame } from "./describe-game";
 import type { MessageInput } from "./describe-game";
@@ -150,6 +151,38 @@ describe("building a request", () => {
     const built = buildRequest(message());
     expect(built).toMatchObject({ ok: true });
     if (built.ok) expect(readRequest(built.body)).toMatchObject({ ok: true });
+  });
+
+  it("describes reel shift using only the v1 grid effects flag", () => {
+    const draft = decodeLinesDraft({
+      ...orchardLines,
+      winRules: classicWinRules,
+      gridEffects: {
+        repeat: "none",
+        limit: 0,
+        actions: [],
+        reelShift: { marker: "cherry", reels: [1] },
+      },
+    });
+    expect(draft.gridEffects?.reelShift).toEqual({
+      marker: "cherry",
+      reels: [1],
+    });
+    const built = buildRequest(
+      message({ open: { draft, name: "Reel shift" } }),
+    );
+    if (!built.ok) throw new Error("Expected a v1 chat request");
+    const read = readRequest(built.body);
+    expect(read).toMatchObject({
+      ok: true,
+      request: { game: { figures: { estimate: true } } },
+    });
+    if (!read.ok) throw new Error(read.detail);
+    expect(read.request.game?.features).toEqual({
+      freeSpins: null,
+      holdSpin: null,
+      gridEffects: true,
+    });
   });
 
   it("builds one with no game open", () => {

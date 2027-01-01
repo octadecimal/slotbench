@@ -13,6 +13,7 @@ import {
 } from "./canonical-json.js";
 import { parseMaximumReturnPolicy } from "./identities.js";
 import { WAGER_UNITS } from "./rational.js";
+import { readReelMoves } from "./reel-shift.js";
 import {
   asBoolean,
   asJsonArray,
@@ -25,6 +26,7 @@ import {
 import type {
   GridDimensions,
   GridLayout,
+  ReelMove,
   RoundMaximumReturn,
   VerifiedArchive,
 } from "./types.js";
@@ -175,6 +177,7 @@ export interface GridTransformationFrame {
   /** A marker collection's coin sum before the visible marker count. */
   readonly subtotal?: bigint;
   readonly markerCount?: number;
+  readonly reelMoves?: readonly ReelMove[];
 }
 
 export type VariableValue =
@@ -675,6 +678,12 @@ function formatEventTitle(
         payload["operation"],
         "grid-transformed.operation",
       );
+      if (operation === "reel-shift") {
+        const reels = readReelMoves(payload["reelMoves"]).map(
+          ([reel]) => reel + 1,
+        );
+        return `Shift reels ${reels.join(", ")} down`;
+      }
       if (Object.hasOwn(payload, "markerCount")) {
         const count = asU32(
           payload["markerCount"],
@@ -1024,6 +1033,9 @@ export function projectRawRoundTimeline(
           heldCells,
           drawSequences,
           collected,
+          ...(operation === "reel-shift" && {
+            reelMoves: readReelMoves(payload["reelMoves"]),
+          }),
           ...(Object.hasOwn(payload, "markerCount") && {
             subtotal: parseAmountU64(
               payload["subtotal"],

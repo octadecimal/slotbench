@@ -163,6 +163,9 @@ export function ReelsEditor(props: EditorProps<LinesDraft>) {
     () => new Map(active.symbols.map((symbol) => [symbol.id, symbol])),
     [active.symbols],
   );
+  const shift = active.gridEffects?.reelShift;
+  const preceding = wrap(center - centerRow - 1, length);
+  const precedingSymbol = active.strips[reel]?.[preceding];
   const locked = new Set(active.lockedStops?.map(stopId));
   const selected = selection?.kind === "reel-stop" ? selection.id : undefined;
   const position = selectedStop(active, selection);
@@ -247,6 +250,7 @@ export function ReelsEditor(props: EditorProps<LinesDraft>) {
   function changeSource(rawSource: string) {
     if (readOnly) return;
     const nextSource = decodeReelSource(rawSource);
+    if (nextSource === "independent" && shift) return;
     if (
       nextSource === "independent" &&
       !cellWeightRows(active).some(([, weight]) => weight > 0)
@@ -385,6 +389,13 @@ export function ReelsEditor(props: EditorProps<LinesDraft>) {
                 <h2 className="ui-heading">Reel strips</h2>
                 <ReelScrollMode draft={draft} disabled={pending} />
               </div>
+            )}
+            {shift?.reels.includes(reel) && precedingSymbol && (
+              <p className="studio-note">
+                Reel {reel + 1} preceding stop {preceding + 1} ·{" "}
+                {symbols.get(precedingSymbol)?.name ?? precedingSymbol}
+                {precedingSymbol === shift.marker && " · shift marker"}
+              </p>
             )}
 
             <div

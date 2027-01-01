@@ -319,6 +319,13 @@ export function requiredEventCapabilitiesForDefinition(
     if (hasRoundCounter) {
       capabilities.push("round-counter");
     }
+    if (
+      typeof baseGridEffects === "object" &&
+      baseGridEffects !== null &&
+      "reelShift" in baseGridEffects
+    ) {
+      capabilities.push("reel-shift");
+    }
     const actions =
       typeof baseGridEffects === "object" &&
       baseGridEffects !== null &&

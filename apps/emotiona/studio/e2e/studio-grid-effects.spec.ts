@@ -5,9 +5,11 @@ import { decodeLinesDraft, type LinesDraft } from "../src/model/lines-draft";
 import { orchardLines } from "../src/model/lines-starter";
 import { classicWinRules } from "../src/round-contract/win-rules";
 import {
+  closePhonePanelSheet,
   expectRaisedSelection,
   isPhoneViewport,
   openStage,
+  openUtilityPanel,
   playtestTrigger,
   redoDraft,
   saveDraft,
@@ -19,6 +21,118 @@ const V10_FIXTURE_PATH = path.resolve(
   import.meta.dirname,
   "../../../../libs/emotiona/export/tests/fixtures/round-counter-v10.tar",
 );
+const REEL_SHIFT_FIXTURE_PATH = path.resolve(
+  import.meta.dirname,
+  "../../../../libs/emotiona/export/tests/fixtures/run-v8-reel-shift.tar",
+);
+
+test("authors reel shift by keyboard and verifies a retained shift offline", async ({
+  page,
+}) => {
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/?studio-preview=game");
+  const click = (name: string) =>
+    page.getByRole("button", { name, exact: true }).click();
+  const hash = page.getByLabel("Math hash");
+  await click("Start 5×3 Lines");
+  await click("Features");
+  await click("Enable Grid effects");
+  await click("Rules");
+  await click("Remove action 1");
+  await page.getByLabel("Repeat behavior").selectOption("none");
+  await click("Apply repeat and weights");
+  await expect(hash).toHaveText(/^[0-9a-f]{64}$/u);
+  const plain = await hash.textContent();
+  await click("Enable reel shift");
+  const marker = page.getByRole("combobox", { name: "Shift marker" });
+  const second = page.getByRole("checkbox", { name: "Reel 2", exact: true });
+  await marker.focus();
+  await page.keyboard.type("Lemon");
+  await expect(marker).toHaveValue("lemon");
+  await second.press("Space");
+  await expect(second).not.toBeChecked();
+  await expect(hash).not.toHaveText(plain ?? "");
+  const shifted = await hash.textContent();
+  await undoDraft(page);
+  await expect(second).toBeChecked();
+  await redoDraft(page);
+  await expect(hash).toHaveText(shifted ?? "");
+  await expect(second).not.toBeChecked();
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(page.viewportSize()?.width ?? 0);
+  await saveDraft(page, "Reel shift fixture");
+  await page.reload();
+  await click("Features");
+  await click("Rules");
+  await expect(hash).toHaveText(shifted ?? "");
+  await expect(marker).toHaveValue("lemon");
+  await expect(second).not.toBeChecked();
+  await click("Reels");
+  await expect(page.getByText(/Reel 1 preceding stop/u)).toBeVisible();
+  const openDrawSource = async () => {
+    const inspector = await openUtilityPanel(page, "Inspector");
+    const source = inspector.getByLabel("Draw source");
+    if (!(await source.isVisible())) {
+      await inspector.getByText("Draw source", { exact: true }).click();
+    }
+    return source;
+  };
+  const blockedSource = await openDrawSource();
+  await expect(blockedSource).toHaveValue("cyclic");
+  await expect(blockedSource).toHaveAccessibleDescription(
+    "Reel shift requires cyclic reel strips. Turn off Reel shift to use independent cells.",
+  );
+  await expect(
+    blockedSource.getByRole("option", { name: "Independent cells" }),
+  ).toBeDisabled();
+  await closePhonePanelSheet(page);
+  await click("Features");
+  await click("Test");
+  await page.getByRole("spinbutton", { name: "Seed" }).fill("4");
+  await click("Run seeded round");
+  await expect(
+    page.getByRole("option", { name: /Shift reels 1, 4 down/u }),
+  ).toBeAttached();
+
+  await openStage(page, "Export");
+  await click("PAR sheet");
+  await click("Modes & Reels");
+  await expect(
+    page.getByRole("heading", { name: "Grid effects · Reel shift" }),
+  ).toBeVisible();
+  await expect(
+    page.getByText(/Marker lemon can shift reels 1, 3, 4, 5 down/u),
+  ).toBeVisible();
+
+  await openStage(page, "Game");
+  await click("Features");
+  await click("Rules");
+  await click("Disable reel shift");
+  await click("Reels");
+  const availableSource = await openDrawSource();
+  await availableSource.selectOption("independent");
+  await expect(availableSource).toHaveValue("independent");
+  expect(pageErrors).toEqual([]);
+
+  await page.goto("/verify");
+  await page
+    .getByLabel("Choose an Emotiona .tar archive")
+    .setInputFiles(REEL_SHIFT_FIXTURE_PATH);
+  await expect(page.getByText(/Verified/i).first()).toBeVisible();
+  await page.getByRole("tab", { name: "Pool" }).click();
+  await (
+    isPhoneViewport(page)
+      ? page.locator(".verifier-payouts .verifier-detail-row").last()
+      : page.locator(".verifier-payout-select").last()
+  ).click();
+  await page.getByRole("button", { name: /^Replay round #\d+$/u }).click();
+  await page.getByLabel("Event timeline scrubber").fill("8");
+  await expect(
+    page.getByText("Shift reels 2 down", { exact: true }).first(),
+  ).toBeVisible();
+});
 
 function makeCompatible12xDefinitionJson(): string {
   const base = decodeLinesDraft(orchardLines);

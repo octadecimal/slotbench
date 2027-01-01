@@ -3463,6 +3463,173 @@ fn draw_count(round: &GeneratedRound) -> usize {
         .count()
 }
 
+fn reel_shift_doc() -> Value {
+    serde_json::from_str(include_str!("../fixtures/reel-shift-v8.json")).unwrap()
+}
+
+#[test]
+fn reel_shift_pays_each_grid_once_and_obeys_the_hard_cap() {
+    let snapshot = resolve_lines(&reel_shift_doc().to_string()).expect("valid reel shift");
+    let cap = Amount(100_000_000);
+    let mut returns = [None; 3];
+    for index in 0..2048 {
+        let seed = seed_from_u64(index);
+        assert_fast_matches_play(&snapshot, seed, cap);
+        let round =
+            play_resolved_round(&snapshot, seed, snapshot.default_rules(Some(cap))).unwrap();
+        assert_eq!(draw_count(&round), 3);
+        let stops = round
+            .events()
+            .iter()
+            .find_map(|event| match &event.payload {
+                Payload::GridRevealed { stops, .. } => Some(stops),
+                _ => None,
+            })
+            .unwrap();
+        let stop = stops[1] as usize;
+        assert_eq!(
+            round
+                .events()
+                .iter()
+                .filter(|event| matches!(event.payload, Payload::WinRulesEvaluated { .. }))
+                .count(),
+            1 + usize::from(stop == 1)
+        );
+        let shifts = round
+            .events()
+            .iter()
+            .filter_map(|event| match &event.payload {
+                Payload::GridTransformed(change) => Some(change),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(shifts.len(), usize::from(stop == 1));
+        if stop == 1 {
+            let change = shifts[0];
+            assert_eq!(change.operation, "reel-shift");
+            assert!(change.draw_sequences.is_empty());
+            let change = serde_json::to_value(change).unwrap();
+            assert_eq!(change["reelMoves"], json!([[1, 1, 0]]));
+            for (cap, expected_shifts) in [(Amount(4_000_000), 0), (Amount(6_000_000), 1)] {
+                assert_fast_matches_play(&snapshot, seed, cap);
+                let capped =
+                    play_resolved_round(&snapshot, seed, snapshot.default_rules(Some(cap)))
+                        .unwrap();
+                assert_eq!(capped.total(), cap.into());
+                assert_eq!(
+                    capped
+                        .events()
+                        .iter()
+                        .filter(|event| matches!(event.payload, Payload::GridTransformed(_)))
+                        .count(),
+                    expected_shifts
+                );
+            }
+        }
+        returns[stop] = Some(round.total().0);
+    }
+    let returns = returns.map(Option::unwrap);
+    assert_eq!(returns, [4_000_000, 8_000_000, 4_000_000]);
+    assert_eq!(
+        (returns.iter().sum::<u128>(), returns.len()),
+        (16_000_000, 3)
+    );
+}
+
+#[test]
+fn reel_shift_rechecks_losses_and_preserves_maximum_return_policies() {
+    let mut draft = reel_shift_doc();
+    let snapshot = resolve_lines(&draft.to_string()).unwrap();
+    let high_cap = Amount(100_000_000);
+    let seed = (0..64)
+        .map(seed_from_u64)
+        .find(|&seed| {
+            play_resolved_round(&snapshot, seed, snapshot.default_rules(Some(high_cap)))
+                .is_ok_and(|round| round.total().0 == 8_000_000)
+        })
+        .unwrap();
+    let cap = Amount(4_000_000);
+    for (kind, credited, eligible) in [
+        ("capped-continuation", 4_000_000, true),
+        ("natural-limit", 8_000_000, true),
+        ("pool-exclusion", 8_000_000, false),
+    ] {
+        draft["maximumReturnPolicy"] = json!({ "version": 1, "kind": kind });
+        let snapshot = resolve_lines(&draft.to_string()).unwrap();
+        let round =
+            play_resolved_round(&snapshot, seed, snapshot.default_rules(Some(cap))).unwrap();
+        let settlement = round.maximum_return().unwrap();
+        assert_eq!(settlement.raw_award.0, 8_000_000);
+        assert_eq!(settlement.credited_award.0, credited);
+        assert_eq!(settlement.pool_eligible, eligible);
+        assert_fast_matches_play(&snapshot, seed, cap);
+    }
+    draft.as_object_mut().unwrap().remove("maximumReturnPolicy");
+    draft["modes"][0]["winRules"]["wilds"] = json!([]);
+    let snapshot = resolve_lines(&draft.to_string()).unwrap();
+    let round =
+        play_resolved_round(&snapshot, seed, snapshot.default_rules(Some(high_cap))).unwrap();
+    assert_eq!(round.total().0, 4_000_000);
+    let accepted: Vec<_> = round
+        .events()
+        .iter()
+        .filter_map(|event| match &event.payload {
+            Payload::WinRulesEvaluated { candidates } => {
+                Some(candidates.iter().filter(|win| win.accepted()).count())
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(accepted, [1, 0]);
+    assert_fast_matches_play(&snapshot, seed, high_cap);
+}
+
+#[test]
+fn reel_shift_moves_only_matching_eligible_reels_together() {
+    let mut doc = reel_shift_doc();
+    doc["dimensions"] = json!({ "reels": 5, "rows": 2 });
+    doc["layout"] = json!({ "heights": [2, 2, 2, 1, 2], "inactive": [] });
+    doc["modes"][0]["strips"] = json!([["M"], ["M"], ["A", "M", "M"], ["M"], ["A"]]);
+    doc["modes"][0]["lines"][0]["rows"] = json!([0, 0, 0, 0, 0]);
+    doc["modes"][0]["awards"][0]["count"] = json!(5);
+    doc["modes"][0]["gridEffects"]["reelShift"]["reels"] = json!([1, 2, 3]);
+    let snapshot = resolve_lines(&doc.to_string()).unwrap();
+    let cap = Amount(100_000_000);
+    let mut seen = [false; 3];
+    for index in 0..64 {
+        let seed = seed_from_u64(index);
+        assert_fast_matches_play(&snapshot, seed, cap);
+        let round =
+            play_resolved_round(&snapshot, seed, snapshot.default_rules(Some(cap))).unwrap();
+        assert_eq!(draw_count(&round), 5);
+        let change = round
+            .events()
+            .iter()
+            .find_map(|event| match &event.payload {
+                Payload::GridTransformed(change) => Some(change),
+                _ => None,
+            })
+            .unwrap();
+        let original = match change.before[2].as_slice() {
+            [Some(a), Some(b)] if a == "A" && b == "M" => 0,
+            [Some(a), Some(b)] if a == "M" && b == "M" => 1,
+            _ => 2,
+        };
+        seen[original] = true;
+        let expected = match original {
+            0 => vec![[1, 0, 0], [2, 0, 2], [3, 0, 0]],
+            1 => vec![[1, 0, 0], [3, 0, 0]],
+            _ => vec![[1, 0, 0], [2, 2, 1], [3, 0, 0]],
+        };
+        assert_eq!(change.reel_moves, expected);
+        assert_eq!(change.before[0], change.after[0]);
+        assert_eq!(change.before[1], change.after[1]);
+        assert_eq!(change.after[3], [Some("M".into()), None]);
+        assert!(change.draw_sequences.is_empty());
+    }
+    assert_eq!(seen, [true; 3]);
+}
+
 #[test]
 fn marker_collect_multiplies_by_the_starting_marker_count() {
     // 2x + 3x + 5x pays 0x, 10x and 20x with no, one and two markers.

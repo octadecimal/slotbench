@@ -1522,6 +1522,155 @@ describe("Live Math Cabinet playback, Auto-Spin, choreography, and reduced motio
     expect(screen.getByText("+2×")).toBeInTheDocument();
   });
 
+  it("keeps the initial win tone through reel shift highlight and drop", async () => {
+    mockReducedMotion(false);
+    vi.useFakeTimers();
+    const draft = createStudioDraft(
+      makeDraft(),
+      decodeLinesDraft,
+      linesMode.id,
+    );
+    const seed = makeSeedBytes(0x70);
+    const before = Array.from({ length: 5 }, () => ["cherry", "bell", "lemon"]);
+    const after = before.map((column, reel) =>
+      reel === 1 ? ["lemon", ...column.slice(0, -1)] : column,
+    );
+    const stops = [0, 1, 0, 0, 0];
+    const dimensions = { reels: 5, rows: 3 };
+    const events: Record<string, unknown>[] = [];
+    let running = 0n;
+    const push = (payload: Record<string, unknown>, delta = 0n) => {
+      running += delta;
+      events.push({
+        sequence: events.length,
+        modePath: ["base"],
+        payload,
+        delta: delta.toString(),
+        runningTotal: running.toString(),
+      });
+    };
+    const score = (positions: number[][]) => {
+      const id = `grid-${events.length}.win-0`;
+      push({
+        kind: "win-rules-evaluated",
+        candidates: [
+          {
+            id,
+            ruleId: "lines",
+            lineId: "top",
+            symbolId: "cherry",
+            positions,
+            base: "1000000",
+            bonuses: [],
+            multiplier: "1",
+            amount: "1000000",
+            disposition: "accepted",
+          },
+        ],
+      });
+      push({ kind: "award-applied", id, requested: "1000000" }, 1_000_000n);
+    };
+    push({ kind: "round-started", dimensions });
+    push({ kind: "spin-started" });
+    stops.forEach((value, reel) =>
+      push({ kind: "drawn", id: `reel-${reel}`, bound: 4, value, rejected: 0 }),
+    );
+    push({ kind: "grid-revealed", stops, columns: before });
+    score([
+      [0, 0],
+      [1, 0],
+      [2, 0],
+    ]);
+    push({
+      kind: "grid-transformed",
+      action: "reel-shift",
+      operation: "reel-shift",
+      before,
+      after,
+      positions: [
+        [1, 0],
+        [1, 1],
+        [1, 2],
+      ],
+      held: [],
+      drawSequences: [],
+      collected: "0",
+      reelMoves: [[1, 1, 0]],
+    });
+    score([
+      [0, 0],
+      [1, 1],
+      [2, 0],
+    ]);
+    push({ kind: "round-completed", reason: "finished" });
+    const playback = readPlayback({
+      kind: "natural",
+      protocol: "seeded-v1",
+      round: {
+        version: 1,
+        streamVersion: 1,
+        evaluatorVersion: 8,
+        snapshotId: MOCK_HASH,
+        dimensions,
+        seed,
+        wager: "1000000",
+        rules: { stepLimit: 4096, cap: "10000000" },
+        total: "2000000",
+        events,
+      },
+    });
+    vi.spyOn(playtestClient, "fetchNaturalPlaytest").mockResolvedValue({
+      version: 1,
+      source: "natural-draft",
+      snapshotId: MOCK_HASH,
+      sessionSeed: "1".repeat(64),
+      startIndex: 0,
+      rounds: [
+        {
+          index: 0,
+          seedTag: "70707070",
+          payout: 2_000_000n,
+          featureEntries: 0,
+          snapshotId: MOCK_HASH,
+          seed,
+          playback,
+        },
+      ],
+    });
+    const { container } = render(
+      <PlaytestView
+        draft={draft}
+        source={orchardSource}
+        returnStage="game"
+        launchOptions={{ fromStage: "game" }}
+        onClose={vi.fn()}
+        openStage={vi.fn()}
+      />,
+    );
+    const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+    await advance(0);
+    fireEvent.click(screen.getByRole("button", { name: /Spin · 1×/i }));
+    await advance(0);
+
+    const grid = screen.getByRole("img", { name: "5 by 3 reel grid" });
+    const outcome = container.querySelector(".pt-outcome-amount");
+    const checkBeat = async (beat: string, amount: string, tone: string) => {
+      for (
+        let wait = 0;
+        grid.getAttribute("data-motion-beat") !== beat;
+        wait += 10
+      ) {
+        expect(wait).toBeLessThan(1000);
+        await advance(10);
+      }
+      expect(outcome).toHaveTextContent(amount);
+      expect(outcome).toHaveAttribute("data-tone", tone);
+    };
+    await checkBeat("highlight", "+1×", "hit");
+    await checkBeat("drop", "+1×", "hit");
+    await checkBeat("settle", "+2×", "big");
+  });
+
   it.each(["Snap", "Space", "Turbo", "reduced motion"])(
     "settles once when %s interrupts the clear beat",
     async (action) => {

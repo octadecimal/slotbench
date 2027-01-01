@@ -368,9 +368,14 @@ export function readGridEffectsV8(
     input !== null &&
     "cascadeMultipliers" in input &&
     input.cascadeMultipliers !== undefined;
+  const hasReelShift =
+    typeof input === "object" &&
+    input !== null &&
+    "reelShift" in input &&
+    input.reelShift !== undefined;
   const wire = object(
     input,
-    `repeat limit${hasUntilNoWin ? " untilNoWin" : ""}${hasCascadeMultipliers ? " cascadeMultipliers" : ""}${hasRefill ? " refill" : ""} actions${hasRoundCounter ? " roundCounter" : ""}`,
+    `repeat limit${hasUntilNoWin ? " untilNoWin" : ""}${hasCascadeMultipliers ? " cascadeMultipliers" : ""}${hasRefill ? " refill" : ""} actions${hasRoundCounter ? " roundCounter" : ""}${hasReelShift ? " reelShift" : ""}`,
   );
   const repeat = choice(wire.repeat, repeatsV8);
   const limit = index(wire.limit);
@@ -449,6 +454,42 @@ export function readGridEffectsV8(
     );
     roundCounter = { markerSymbolId, wildSymbolId, threshold };
   }
+  let reelShift: { marker: string; reels: number[] } | undefined;
+  if (hasReelShift) {
+    const shift = object(wire.reelShift, "marker reels");
+    const marker = id(shift.marker);
+    const reels = array(shift.reels, index);
+    ensure(
+      symbols.includes(marker),
+      "The reel shift marker must be an enabled symbol.",
+    );
+    ensure(
+      reels.length > 0 &&
+        reels.every(
+          (reel, i) =>
+            reel < dimensions.reels && (i === 0 || reels[i - 1]! < reel),
+        ),
+      "Reel shift requires sorted distinct in-range reels.",
+    );
+    ensure(
+      repeat === "none" && actions.length === 0 && roundCounter === undefined,
+      "Reel shift excludes repeats and other grid actions.",
+    );
+    if (layout) {
+      const inactive = new Set(layout.inactive.map(String));
+      ensure(
+        layout.heights.every((height, reel) =>
+          Array.from({ length: height - 1 }, (_, i) => i + 1).every(
+            (row) =>
+              inactive.has(String([reel, row])) ||
+              !inactive.has(String([reel, row - 1])),
+          ),
+        ),
+        "Reel shift requires contiguous active rows from the top.",
+      );
+    }
+    reelShift = { marker, reels };
+  }
   const needsRefill =
     repeat !== "none" ||
     actions.some((a) => a.kind === "mystery" || a.kind === "refill");
@@ -474,6 +515,7 @@ export function readGridEffectsV8(
     ...(refill !== undefined && refill.length > 0 ? { refill } : {}),
     actions,
     ...(roundCounter !== undefined && { roundCounter }),
+    ...(reelShift !== undefined && { reelShift }),
   };
 }
 
@@ -575,9 +617,14 @@ export function readGridTransformation(
     input !== null &&
     (("subtotal" in input && input.subtotal !== undefined) ||
       ("markerCount" in input && input.markerCount !== undefined));
+  const isReelShift =
+    typeof input === "object" &&
+    input !== null &&
+    "operation" in input &&
+    input.operation === "reel-shift";
   const wire = object(
     input,
-    `kind action operation before after positions held${hasHeldCells ? " heldCells" : ""}${hasLockedValues ? " lockedValues" : ""} drawSequences collected${hasScale ? " subtotal markerCount" : ""}`,
+    `kind action operation before after positions held${hasHeldCells ? " heldCells" : ""}${hasLockedValues ? " lockedValues" : ""} drawSequences collected${hasScale ? " subtotal markerCount" : ""}${isReelShift ? " reelMoves" : ""}`,
   );
   const maxCells = dimensions.reels * dimensions.rows;
   const grid = (value: unknown) =>
@@ -639,6 +686,7 @@ export function readGridTransformation(
       ...repeats,
       "forced-grid",
       "carry-lock",
+      "reel-shift",
     ] as const),
     before: grid(wire.before),
     after: grid(wire.after),
@@ -648,6 +696,12 @@ export function readGridTransformation(
     ...(lockedValues !== undefined && { lockedValues }),
     drawSequences: array(wire.drawSequences, index),
     collected: amount(wire.collected),
+    ...(isReelShift && {
+      reelMoves: array(wire.reelMoves, (move): [number, number, number] => {
+        const parts = array(move, index, 3);
+        return [parts[0]!, parts[1]!, parts[2]!];
+      }),
+    }),
     ...(hasScale && {
       subtotal: amount(wire.subtotal),
       markerCount: index(wire.markerCount),

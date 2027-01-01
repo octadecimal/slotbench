@@ -14,6 +14,7 @@ import {
   type JsonValue,
 } from "./canonical-json.js";
 import { hasMarkerAction, parseMarkerGrid } from "./marker-collect.js";
+import { parseReelShift } from "./reel-shift.js";
 import { isValidResolutionId, parseAmountU64 } from "./parse-helpers.js";
 import { MAX_WAGER_COST, WAGER_UNITS, gcd, type Share } from "./rational.js";
 import { sha256Hex } from "./sha256.js";
@@ -39,6 +40,7 @@ import type {
   ParsedMathSummary,
   PatternPins,
   RangeTarget,
+  ReelShift,
   RetentionPolicy,
   RoundCounterConfig,
   RunSupplements,
@@ -855,6 +857,7 @@ function parseComposedMathInner(arr: JsonArray): {
   readonly cascadeMultipliers: readonly number[] | undefined;
   readonly markerCollects: readonly MarkerCollect[] | undefined;
   readonly markerGrid: MarkerGrid | undefined;
+  readonly reelShift: ReelShift | undefined;
   readonly requiredEventCapabilities: readonly EventCapability[];
 } {
   if (arr.length !== 8 && arr.length !== 9) {
@@ -889,6 +892,16 @@ function parseComposedMathInner(arr: JsonArray): {
   const baseHasUntilNoWin = gridEffectsHasUntilNoWin(baseGridEffects);
   const cascadeMultipliers = parseCascadeMultipliers(baseGridEffects);
   const baseSymbols = modeSymbols[0]!;
+  const reelShift =
+    isJsonObject(baseGridEffects) && Object.hasOwn(baseGridEffects, "reelShift")
+      ? parseReelShift(
+          baseGridEffects,
+          baseTuple[2],
+          baseSymbols,
+          dimensions,
+          layout,
+        )
+      : undefined;
   const markerGrid = parseMarkerGrid(
     baseGridEffects,
     baseSymbols,
@@ -960,6 +973,11 @@ function parseComposedMathInner(arr: JsonArray): {
       featureHasGridEffects = true;
     }
     const override = sparse["gridEffects"];
+    if (isJsonObject(override) && Object.hasOwn(override, "reelShift")) {
+      throw new CanonicalJsonError(
+        "reel shift is allowed only in the base mode",
+      );
+    }
     if (hasMarkerAction(override)) {
       throw new CanonicalJsonError("a marker condition excludes features");
     }
@@ -1032,6 +1050,14 @@ function parseComposedMathInner(arr: JsonArray): {
       "a marker condition excludes features and alternate wagers",
     );
   }
+  if (
+    reelShift !== undefined &&
+    (hasFeatures || featureOverrides.length > 0 || wagerMode !== undefined)
+  ) {
+    throw new CanonicalJsonError(
+      "reel shift excludes features and alternate wagers",
+    );
+  }
 
   const isBuyBonus = wagerMode?.kind === "buy-bonus";
   const hasTopology =
@@ -1067,6 +1093,7 @@ function parseComposedMathInner(arr: JsonArray): {
   if (markerCollects !== undefined) {
     capabilities.push("scaled-collect");
   }
+  if (reelShift !== undefined) capabilities.push("reel-shift");
 
   return {
     evaluatorVersion: 8,
@@ -1083,6 +1110,7 @@ function parseComposedMathInner(arr: JsonArray): {
     cascadeMultipliers,
     markerCollects,
     markerGrid,
+    reelShift,
     requiredEventCapabilities: capabilities,
   };
 }
@@ -1145,6 +1173,7 @@ export function parseCanonicalRunMath(bytes: Uint8Array): ParsedMathSummary {
       cascadeMultipliers: parsed.cascadeMultipliers,
       markerCollects: parsed.markerCollects,
       markerGrid: parsed.markerGrid,
+      ...(parsed.reelShift && { reelShift: parsed.reelShift }),
       requiredEventCapabilities: parsed.requiredEventCapabilities,
       mathHash,
     };

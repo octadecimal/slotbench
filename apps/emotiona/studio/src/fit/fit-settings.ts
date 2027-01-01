@@ -637,9 +637,9 @@ export function geneticGeneSupport(draft: LinesDraft): GeneticGeneSupport {
   }
 
   let awards = baseDraft.awards.length > 0 && hasLineRule;
-  let reelCounts = !isIndependent;
+  let reelCounts = !isIndependent && !baseDraft.gridEffects?.reelShift;
   let baseWeights = isIndependent;
-  let stripArrangement = !isIndependent;
+  let stripArrangement = reelCounts;
   let ruleAwards = hasRuleAwards;
   let gridRefillWeights = hasGridRefill;
   let gridCollectWeights = hasGridCollect;
@@ -753,10 +753,10 @@ export function geneticGeneSupportForResolved(
     }
     return {
       awards: base.awards.length > 0 && hasLineRule,
-      reelCounts: !isIndependent,
+      reelCounts: !isIndependent && !base.gridEffects?.reelShift,
       baseWeights: isIndependent,
       featureWeights: firstAdditiveMode?.independentWeights !== undefined,
-      stripArrangement: !isIndependent,
+      stripArrangement: !isIndependent && !base.gridEffects?.reelShift,
       ruleAwards: hasRuleAwards,
       gridRefillWeights: hasGridRefill,
       gridCollectWeights: hasGridCollect,

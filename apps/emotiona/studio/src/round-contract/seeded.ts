@@ -474,7 +474,125 @@ export function readSeededEvents(
     );
     total = runningTotal;
   }
+  verifyReelShift(events, hasV8Dimensions, dimensions);
   return { events, total, completion: last.payload.reason };
+}
+
+function verifyReelShift(
+  events: readonly ReturnType<typeof readEvent>[],
+  composed: boolean,
+  dimensions: GridDimensions,
+) {
+  const shiftAt = events.findIndex(
+    ({ payload }) =>
+      payload.kind === "grid-transformed" && payload.operation === "reel-shift",
+  );
+  if (shiftAt < 0) return;
+
+  const start = events[0]?.payload;
+  const revealAt = dimensions.reels + 2;
+  const reveal = events[revealAt]?.payload;
+  const shift = events[shiftAt]?.payload;
+  ensure(
+    composed &&
+      start?.kind === "round-started" &&
+      !start.wagerMode &&
+      start.entryCounter === undefined &&
+      events[1]?.payload.kind === "spin-started" &&
+      reveal?.kind === "grid-revealed" &&
+      !reveal.heldCells &&
+      !reveal.lockedValues &&
+      shift?.kind === "grid-transformed" &&
+      shift.reelMoves &&
+      shift.reelMoves.length > 0 &&
+      shift.action === "reel-shift" &&
+      shift.drawSequences.length === 0 &&
+      shift.held.length === 0 &&
+      !shift.heldCells &&
+      !shift.lockedValues &&
+      shift.collected === 0n &&
+      shift.subtotal === undefined &&
+      JSON.stringify(reveal.columns) === JSON.stringify(shift.before),
+    "Invalid reel shift evidence.",
+  );
+  const moved = new Set<number>();
+  let precedingReel = -1;
+  for (const [reel, original, final] of shift.reelMoves) {
+    const draw = events[reel + 2]?.payload;
+    ensure(
+      reel < dimensions.reels &&
+        reel > precedingReel &&
+        draw?.kind === "drawn" &&
+        original === reveal.stops[reel] &&
+        final === (original + draw.bound - 1) % draw.bound,
+      "Reel shift stops disagree with the original draw.",
+    );
+    moved.add(reel);
+    precedingReel = reel;
+  }
+  const positions: number[][] = [];
+  for (const [reel, before] of shift.before.entries()) {
+    const draw = events[reel + 2]?.payload;
+    ensure(
+      draw?.kind === "drawn" &&
+        draw.id === `reel-${reel}` &&
+        draw.value === reveal.stops[reel],
+      "Reel reveal stops disagree with their draws.",
+    );
+    const after = shift.after[reel]!;
+    let inactive = false;
+    for (const [row, symbol] of before.entries()) {
+      inactive ||= symbol === null;
+      ensure(!inactive || symbol === null, "Reel shift has an inactive gap.");
+      const changed = moved.has(reel) && !inactive;
+      if (changed) positions.push([reel, row]);
+      ensure(
+        changed
+          ? after[row] !== null &&
+              (row === 0
+                ? draw.bound !== 1 || after[row] === symbol
+                : after[row] === before[row - 1])
+          : after[row] === symbol,
+        "Reel shift window disagrees with the original grid.",
+      );
+    }
+  }
+  ensure(
+    JSON.stringify(positions) === JSON.stringify(shift.positions),
+    "Reel shift positions disagree with moved reels.",
+  );
+
+  const checkEvaluation = (from: number, to: number, capped: boolean) => {
+    const evaluation = events[from]?.payload;
+    ensure(
+      evaluation?.kind === "win-rules-evaluated",
+      "Missing reel shift evaluation.",
+    );
+    const wins = evaluation.candidates.filter(
+      ({ disposition }) => disposition === "accepted",
+    );
+    const credits = events.slice(from + 1, to);
+    ensure(
+      (capped
+        ? credits.length > 0 && credits.length <= wins.length
+        : credits.length === wins.length) &&
+        wins.every(({ id }) => id.startsWith(`grid-${from}.`)) &&
+        credits.every(
+          ({ payload }, i) =>
+            payload.kind === "award-applied" &&
+            payload.id === wins[i]?.id &&
+            payload.requested === wins[i].amount,
+        ),
+      "Reel shift evaluation disagrees with its credits.",
+    );
+  };
+  checkEvaluation(revealAt + 1, shiftAt, false);
+  const completion = events.at(-1)?.payload;
+  checkEvaluation(
+    shiftAt + 1,
+    events.length - 1,
+    completion?.kind === "round-completed" && completion.reason === "hard-cap",
+  );
 }
 
 export type ExpectedRoundExecution = {

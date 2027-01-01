@@ -21,7 +21,7 @@ use super::{
         retention_policy_label, rule_kind_label, scope_code, scope_label, selection_label,
         stack_label, symbol_role_label, trigger_timing_label, with_base_unit, within_label,
     },
-    modes::{cascade_multiplier_steps, marker_condition},
+    modes::{cascade_multiplier_steps, marker_condition, reel_shift_description},
 };
 
 use crate::visual_kit::{ParSheetVisuals, is_valid_hex_color};
@@ -1741,6 +1741,11 @@ fn write_single_mode(
                 "<p class=\"meta-note\">Cascade multipliers: <strong>{}</strong> for each winning grid in turn. The last holds, and the next spin starts again.</p>",
                 cascade_multiplier_steps(&ge.cascade_multipliers)
             )?;
+        }
+        if let Some(shift) = &ge.reel_shift {
+            writer.write_all(b"<p class=\"meta-note\">")?;
+            write_html_text(writer, &reel_shift_description(shift))?;
+            writer.write_all(b"</p>\n")?;
         }
         if let Some(rc) = &ge.round_counter {
             writer.write_all(

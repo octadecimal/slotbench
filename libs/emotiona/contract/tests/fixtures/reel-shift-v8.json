@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "evaluatorVersion": 8,
+  "streamVersion": 1,
+  "id": "reel-shift",
+  "modeId": "base",
+  "dimensions": { "reels": 3, "rows": 1 },
+  "modes": [
+    {
+      "id": "base",
+      "symbols": ["A", "M"],
+      "strips": [["A"], ["M", "A", "A"], ["A"]],
+      "lines": [{ "id": "mid", "rows": [0, 0, 0] }],
+      "awards": [
+        { "symbolId": "A", "count": 3, "amount": ["4"], "quantize": "exact" }
+      ],
+      "winRules": {
+        "between": "sum",
+        "stack": "highest",
+        "wilds": [{ "symbolId": "M", "excludes": [], "ownPay": false }],
+        "multipliers": [],
+        "rules": [
+          {
+            "id": "paylines",
+            "kind": "line",
+            "direction": "left-to-right",
+            "minimum": 3,
+            "priority": 10,
+            "exclusive": false,
+            "overlap": true,
+            "within": "highest-per-path",
+            "symbols": [],
+            "awards": []
+          }
+        ]
+      },
+      "gridEffects": {
+        "repeat": "none",
+        "limit": 0,
+        "actions": [],
+        "reelShift": { "marker": "M", "reels": [1] }
+      }
+    }
+  ]
+}

@@ -219,6 +219,8 @@ export {
   type ParsedMathSummary,
   type PatternPins,
   type RangeTarget,
+  type ReelMove,
+  type ReelShift,
   type RetentionPolicy,
   type RoundCounterConfig,
   type RoundCounterGroupSpec,

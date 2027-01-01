@@ -260,6 +260,8 @@ pub struct GridEffectsSpec {
     pub actions: Vec<GridActionSpec>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub round_counter: Option<RoundCounterSpec>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reel_shift: Option<grid_effects::ReelShift>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -519,7 +521,21 @@ fn extract_grid_effects(config: &grid_effects::Config) -> GridEffectsSpec {
             wild_symbol_id: rc.wild_symbol_id.clone(),
             threshold: rc.threshold,
         }),
+        reel_shift: config.reel_shift().cloned(),
     }
+}
+
+pub(crate) fn reel_shift_description(shift: &grid_effects::ReelShift) -> String {
+    let reels = shift
+        .reels
+        .iter()
+        .map(|reel| (reel + 1).to_string())
+        .collect::<Vec<_>>();
+    format!(
+        "Reel shift with marker {} on reels {}. Score the initial grid and score again if a reel moves.",
+        shift.marker,
+        reels.join(", "),
+    )
 }
 
 /// The listed steps as the reports print them, such as `×1, ×2, ×5`.

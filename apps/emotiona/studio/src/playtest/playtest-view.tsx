@@ -63,6 +63,7 @@ import {
 import {
   buildPlaytestChoreography,
   initialPreviewGrid,
+  payoutTone,
   wagerMicros,
   type PayoutFormatter,
   type PlaytestChoreography,
@@ -1431,9 +1432,15 @@ export function PlaytestView({
               const view = choreographyFor(fmt).steps[stepIndex] ?? step;
               const cascade = view.motion?.cascade;
               const beforeLanding = cascade && beat.frame.motionBeat !== "drop";
-              const amountText = cascade
-                ? fmt(cascade.runningTotal, { signed: true })
-                : view.amountText;
+              const shiftInMotion =
+                view.motion?.reelShift && beat.frame.motionBeat !== "settle"
+                  ? view.motion.reelShift
+                  : undefined;
+              const amountText = shiftInMotion
+                ? fmt(shiftInMotion.runningTotal, { signed: true })
+                : cascade
+                  ? fmt(cascade.runningTotal, { signed: true })
+                  : view.amountText;
               return {
                 mode: stepMode,
                 grid: view.grid,
@@ -1457,13 +1464,14 @@ export function PlaytestView({
                       : `Cascade ${cascade.chainIndex} · Highlighting winning cells`,
                 hudMetaLabel: view.hudMetaLabel,
                 hudMetaValue:
-                  cascade && view.hudMetaLabel !== "Locked"
+                  shiftInMotion || (cascade && view.hudMetaLabel !== "Locked")
                     ? amountText
                     : view.hudMetaValue,
                 showSkipFeature: true,
                 amountText,
-                amountTone:
-                  cascade && cascade.runningTotal > 0n
+                amountTone: shiftInMotion
+                  ? payoutTone(shiftInMotion.runningTotal, bigWinThreshold)
+                  : cascade && cascade.runningTotal > 0n
                     ? cascade.chainIndex >= 3
                       ? "big"
                       : "hit"
@@ -1472,14 +1480,16 @@ export function PlaytestView({
                   beforeLanding && cascade.wins.totalAward > 0n
                     ? `Cascade win ${fmt(cascade.wins.totalAward, { signed: true })}`
                     : view.outcomeSub,
-                chips: cascade
-                  ? [
-                      ...cascade.wins.chips,
-                      ...(beforeLanding
-                        ? []
-                        : view.chips.filter((chip) => chip.tone !== "win")),
-                    ]
-                  : view.chips,
+                chips: shiftInMotion
+                  ? []
+                  : cascade
+                    ? [
+                        ...cascade.wins.chips,
+                        ...(beforeLanding
+                          ? []
+                          : view.chips.filter((chip) => chip.tone !== "win")),
+                      ]
+                    : view.chips,
                 canInspectLatest: false,
                 ...beat.frame,
               };
@@ -1520,11 +1530,7 @@ export function PlaytestView({
 
       const settledAmountTone = choreography.hasAnyFeature
         ? "feature"
-        : round.payout >= bigWinThreshold
-          ? "big"
-          : round.payout > 0n
-            ? "hit"
-            : "none";
+        : payoutTone(round.payout, bigWinThreshold);
 
       // Check Auto-Spin stop conditions before finalizing subtitle
       let autoStopReason: string | undefined;
