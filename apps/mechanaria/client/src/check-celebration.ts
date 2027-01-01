@@ -448,7 +448,7 @@ interface BoxTrack {
 
 type Prelude = {
   readonly round: RecordedRound;
-  readonly mode: "celebrate" | "mid-boxes" | "early-loss";
+  readonly mode: "celebrate" | "mid-boxes" | "loss";
 };
 
 /** Asks for a round, or skips the one that is shown. */
@@ -581,15 +581,29 @@ async function runSingleRound(
     const preTarget =
       idx("award-applied") >= 0 ? idx("award-applied") : preWinEval;
     await spinAndStart();
+    // Where the portrait rows have another height, a strip keeps how far it went, as
+    // in the symbols module. There the loss lands its reels too, or the run after it
+    // would pass other symbols than the run after a win.
+    const stripsKeepPlace = [...parts.reelsCellsByScene].some(
+      ([scene, element]) => {
+        const area = stage.system.element({ scene, element });
+        return area.layoutGrids?.some(
+          (grid) => grid.opening.height !== area.grid.opening.height,
+        );
+      },
+    );
+    const landsFirst = prelude.mode === "loss" && stripsKeepPlace;
     const waitTo =
-      prelude.mode === "early-loss" ? idx("grid-revealed") : preWinEval;
+      prelude.mode === "loss" && !stripsKeepPlace
+        ? idx("grid-revealed")
+        : preWinEval;
     await stepUntil(
       300,
       () =>
         read("lifecycle") !== "presenting" ||
         (read("round.cursor") as number) >= waitTo,
     );
-    if (prelude.mode !== "early-loss") {
+    if (prelude.mode !== "loss") {
       const boxesAt = clock.system.now();
       const clipsAt = stage.playedClips.length;
       await stepUntil(500, () => {
@@ -615,6 +629,9 @@ async function runSingleRound(
     skippedWhilePresenting = read("lifecycle") === "presenting";
     if (skippedWhilePresenting) pressSpin(input, parts);
     await stepUntil(500, () => read("lifecycle") === "idle");
+    // The loss is what the others are compared with, so the sounds of its landing
+    // end first, in two seconds. After a win nothing waits, so that what it leaves shows.
+    if (landsFirst) await stepUntil(125, () => false);
   }
 
   const winMinor = toMinorUnits(round.total, defaultBet, round.wager) ?? "0";
@@ -1835,9 +1852,9 @@ export async function checkCelebration({
   );
   const celebratePrelude: Prelude = { round: bigWin, mode: "celebrate" };
   const midBoxesPrelude: Prelude = { round: bigWin, mode: "mid-boxes" };
-  const earlyLossPrelude: Prelude = {
+  const lossPrelude: Prelude = {
     round: makeLossFrom(bigWin),
-    mode: "early-loss",
+    mode: "loss",
   };
   const run = (r: RecordedRound, minWinSteps?: number, prelude?: Prelude) =>
     runSingleRound(game, scenes, parts, libraries, r, minWinSteps, prelude);
@@ -1890,7 +1907,7 @@ export async function checkCelebration({
 
     const lossRun = await run(lossRound, maxWin);
     const preLoss =
-      maxPre > 0 ? await run(lossRound, maxPre, earlyLossPrelude) : undefined;
+      maxPre > 0 ? await run(lossRound, maxPre, lossPrelude) : undefined;
     for (const { entry, result } of runs) {
       const refLoss = entry.prelude && preLoss ? preLoss : lossRun;
       problems.push(...compareCase(entry, result, refLoss, parts, scenes));

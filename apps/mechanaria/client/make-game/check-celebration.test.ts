@@ -1,4 +1,11 @@
-import { cp, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import {
+  cp,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BuiltScene } from "@slotbench/scene";
@@ -8,7 +15,10 @@ import { createRunning, defineModule } from "mechanaria-engine-core/contract";
 import { clock } from "mechanaria-engine-core/systems/clock";
 import {
   stage,
+  type ReelPart,
   type Shape,
+  type StageElement,
+  type SymbolNode,
 } from "mechanaria-engine-core/systems/frontend/stage";
 import { readScene } from "mechanaria-engine-frontend/scene";
 import { readGameFolder } from "mechanaria-game-folder";
@@ -2917,5 +2927,119 @@ describe("celebration check across all games", async () => {
         `expected checkCelebration to flag ${expectedClip} when ${orchName} is ungated`,
       ).toBe(true);
     }
+  });
+
+  describe("with taller portrait rows, whose strips keep how far they went", () => {
+    const tallRows = async () => {
+      const copy = await mkdtemp(join(tmpdir(), "tall-rows-"));
+      try {
+        await cp(join(gamesRoot, "pocket-lines"), copy, {
+          recursive: true,
+          filter: (source) => !source.includes("node_modules"),
+        });
+        const file = join(copy, "scene", "scene.json");
+        const document = JSON.parse(await readFile(file, "utf8")) as {
+          layouts: { portrait: { rowScale?: number } };
+        };
+        document.layouts.portrait.rowScale = 1.25;
+        await writeFile(file, JSON.stringify(document));
+        const folder = await readGameFolder(copy);
+        expect(folder.warnings).toEqual([]);
+        expect(folder.scene.motion).toBeDefined();
+        return folder;
+      } finally {
+        await rm(copy, { recursive: true });
+      }
+    };
+
+    it("compares a round after a skipped big win with one after a loss", async () => {
+      expect(await checkCelebration(await tallRows())).toEqual([]);
+    });
+
+    /**
+     * The problems of a game in which `fault` happens to a symbol of the strip, `row`
+     * rows below the top row, only in a loss that follows a win.
+     */
+    const withStripFault = async (
+      row: number,
+      fault: (at: {
+        readonly cells: StageElement;
+        readonly reel: ReelPart;
+        readonly picture: SymbolNode;
+        readonly symbol: string;
+      }) => void,
+    ) => {
+      const create = symbols.create.bind(symbols);
+      let faults = 0;
+      const spy = vi.spyOn(symbols, "create").mockImplementation((context) => {
+        const cells = context
+          .system(stage)
+          .element(context.references["cells"])!;
+        let won = false;
+        for (let column = 0; column < cells.grid.columns; column += 1) {
+          const reel = cells.reel(column);
+          const attach = reel.attachSymbol.bind(reel);
+          reel.attachSymbol = (center, at) => {
+            const picture = attach(center, at);
+            if (at !== row) return picture;
+            return {
+              ...picture,
+              show: (symbol) => {
+                picture.show(symbol);
+                const win = context.model.read("settled.win");
+                if (win !== "0") won = true;
+                else if (won && symbol !== undefined) {
+                  faults += 1;
+                  fault({ cells, reel, picture, symbol });
+                }
+              },
+            };
+          };
+        }
+        return create(context);
+      });
+      try {
+        const problems = await checkCelebration(await tallRows());
+        expect(faults).toBeGreaterThan(0);
+        return problems.filter((problem) =>
+          problem.includes("skipped-big-win"),
+        );
+      } finally {
+        spy.mockRestore();
+      }
+    };
+
+    it("reports a passing symbol that is dimmed in a loss", async () => {
+      const problems = await withStripFault(-1, ({ reel }) => {
+        reel.shade!(0.5);
+      });
+      expect(problems.join("\n")).toMatch(/state changed/);
+    });
+
+    it("reports a passing symbol that is enlarged in a loss", async () => {
+      const problems = await withStripFault(-1, ({ cells }) => {
+        cells.setSymbolWin!({
+          sheetOpacity: 0,
+          nonWinnerScale: 1.2,
+          winners: [],
+        });
+      });
+      expect(problems.join("\n")).toMatch(/state changed/);
+    });
+
+    // Only the pictures of the three rows can play a clip, also on a passing symbol.
+    it("reports a passing symbol that plays a clip in a loss", async () => {
+      const problems = await withStripFault(0, ({ picture }) => {
+        void picture.playClip("win");
+      });
+      expect(problems.join("\n")).toMatch(/clip/i);
+    });
+
+    it("reports another symbol in the three rows of a loss", async () => {
+      const problems = await withStripFault(0, ({ picture, symbol }) => {
+        picture.show(symbol === "cherry" ? "lemon" : "cherry");
+      });
+      expect(problems.join("\n")).toMatch(/state changed/);
+    });
   });
 });
