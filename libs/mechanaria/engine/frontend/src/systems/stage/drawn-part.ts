@@ -365,8 +365,12 @@ export class DrawnPart implements StagePart {
    * the pull-back.
    */
   protected tallDepth(rows: number): number | undefined {
-    const line = edgeLine(this.#frame, 0, rows, this.#zone, this.#line);
-    return line.whole ? undefined : (line.depth * this.rest.height) / rows;
+    const frame = this.#frame;
+    // The picture is of the reel's own rows, however few they are.
+    const whole =
+      frame !== undefined && (frame.landed === true || frame.distance < 0);
+    const line = edgeLine(frame, 0, rows, this.#zone, this.#line);
+    return whole ? undefined : (line.depth * this.rest.height) / rows;
   }
   protected cutPicture(edge: EdgeCut, slot: number, rows: number) {
     if (this.#zone === 0) return;

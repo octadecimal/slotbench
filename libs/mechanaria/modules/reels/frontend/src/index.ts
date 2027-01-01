@@ -358,12 +358,14 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
           );
           const targetBlur = ms < plan.landsIn ? blurOf(velocity) : 0;
           const blur = stepBlur(mine, reel, now, targetBlur);
+          const landed = ms < plan.landsIn ? {} : ({ landed: true } as const);
           if (distance === undefined) {
             if (blur > 1e-4) {
               part.place(0, {
                 distance: plan.landsAt,
                 landsAt: plan.landsAt,
                 blur,
+                ...landed,
               });
             } else {
               mine.blur[reel] = 0;
@@ -379,6 +381,7 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
               distance,
               landsAt: plan.landsAt,
               blur,
+              ...landed,
             });
           }
         } else {

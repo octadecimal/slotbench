@@ -101,11 +101,17 @@ describe("what hangs over an edge at rest", () => {
 
 describe("the line of a slot's picture", () => {
   const rows = 3;
-  const line = (distance: number, slot: number, landsAt?: number) =>
+  const line = (
+    distance: number,
+    slot: number,
+    landsAt?: number,
+    landed?: true,
+  ) =>
     edgeLine(
       {
         distance,
         ...(landsAt !== undefined && { landsAt }),
+        ...(landed && { landed }),
       },
       slot,
       rows,
@@ -156,9 +162,19 @@ describe("the line of a slot's picture", () => {
     expect(line(9.9, 2, 10).own).toBe(false);
   });
 
-  it("leaves the landing rows whole in the bounce", () => {
-    expect(line(10.08, 0, 10)).toMatchObject({ own: true, whole: true });
-    expect(line(10.08, -1, 10)).toMatchObject({ own: false, whole: false });
+  it("leaves the landed rows whole whichever way they swing", () => {
+    // Below its place the reel draws row 0 in slot 0, above it in slot -1.
+    expect(line(10.08, 0, 10, true)).toMatchObject({ own: true, whole: true });
+    expect(line(10.08, -1, 10, true)).toMatchObject({ own: false });
+    expect(line(9.92, -1, 10, true)).toMatchObject({ own: true, whole: true });
+    expect(line(9.92, 2, 10, true)).toMatchObject({ own: false, whole: false });
+    // Before it arrived the same distance is still on the way.
+    expect(line(9.92, -1, 10).whole).toBe(false);
+  });
+
+  it("keeps the zone for what peeks in as deep as the swing", () => {
+    expect(line(9.92, 2, 10, true).depth).toBeCloseTo(0.08);
+    expect(line(10.08, -1, 10, true).depth).toBeCloseTo(0.08);
   });
 });
 

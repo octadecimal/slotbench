@@ -45,13 +45,14 @@ export function edgeLine(
   const distance = rolling ? frame.distance : 0;
   const landsAt = rolling ? frame.landsAt : undefined;
   const left = landsAt === undefined ? Infinity : landsAt - distance;
-  const fromStart = Math.abs(distance) <= Math.abs(left);
+  const landed = rolling && frame.landed === true;
+  const fromStart = !landed && Math.abs(distance) <= Math.abs(left);
   // Where this picture stood at the start, or will stand after the landing.
   const row =
     slot - Math.floor(distance) + (fromStart ? 0 : (landsAt as number));
   const own = row >= 0 && row < rows;
   into.own = own;
-  into.whole = own && (distance < 0 || left < 0);
+  into.whole = own && (landed || distance < 0);
   into.depth = rolling
     ? Math.min(zone, fromStart ? Math.abs(distance) : Math.abs(left))
     : 0;
