@@ -1276,7 +1276,7 @@ describe("buildScene", () => {
     reelsEl
       .reel(0)
       .attachSymbol({ x: box.x + box.width / 2, y: box.y + box.height / 2 }, 0)
-      .show([...scene.symbols.keys()][0]!);
+      .show([...scene.symbols.keys()][0]);
     reelsEl.prepareSymbolSolids();
     const strips = reelsEl.container.children.find(
       (child): child is Container =>
@@ -1286,7 +1286,9 @@ describe("buildScene", () => {
     const drawn = () => {
       const shown = (group: unknown) =>
         group instanceof Container
-          ? group.children.filter((child) => child.visible).length
+          ? group.children.filter(
+              (child) => child instanceof Sprite && child.visible,
+            ).length
           : 0;
       const layers = reelsEl.container.children.filter(
         (child) => child instanceof Container && child.visible,
@@ -1296,7 +1298,7 @@ describe("buildScene", () => {
         Container | undefined;
       return {
         inside: inside.visible ? shown(inside.children[1]) : 0,
-        outside: shown(outside?.children[1]),
+        outside: outside instanceof Container ? shown(outside.children[1]) : 0,
       };
     };
     const show = (trackRoll: boolean) =>
