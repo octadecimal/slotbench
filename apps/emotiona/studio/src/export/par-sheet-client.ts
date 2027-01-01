@@ -6,6 +6,7 @@ import {
 } from "../runs/client";
 import type { SavedGenerationRun } from "../runs/selection";
 import { readWagerMode, type WagerMode } from "../round-contract/composed";
+import type { SymbolDropsConfig } from "../round-contract/symbol-drops";
 import { linesAuthoringJson } from "../model/lines-draft";
 import type { LinesDraft, LinesSymbol } from "../model/lines-draft";
 import type { VisualThemeKit } from "../model/theme-kit";
@@ -250,6 +251,7 @@ export interface ParSheetGridEffectsSpec {
     readonly marker: string;
     readonly reels: readonly number[];
   };
+  readonly symbolDrops?: SymbolDropsConfig;
   readonly refillTotalWeight: number;
   readonly refill: readonly ParSheetRefillWeightEntry[];
   readonly actions: readonly ParSheetGridActionSpec[];
@@ -1145,6 +1147,22 @@ function readGridSelection(
   fail(`${label}.kind has unknown selection`);
 }
 
+function readSymbolDrops(value: unknown, label: string): SymbolDropsConfig {
+  const rec = asRecord(value, label);
+  return {
+    collector: asString(rec.collector, `${label}.collector`),
+    values: asArray(rec.values, `${label}.values`).map((item, index) => {
+      const [symbol, amount] = asArray(item, `${label}.values[${index}]`);
+      const units = asString(amount, `${label}.values[${index}].amount`);
+      if (!/^\d{1,13}$/u.test(units)) fail(`${label} has an invalid value`);
+      return [asString(symbol, `${label}.values[${index}].symbol`), units];
+    }),
+    ...(rec.leave === undefined
+      ? {}
+      : { leave: asEnum(rec.leave, ["collected"], `${label}.leave`) }),
+  };
+}
+
 function readGridEffects(
   value: unknown,
   label: string,
@@ -1154,6 +1172,10 @@ function readGridEffects(
     rec.reelShift === undefined
       ? undefined
       : asRecord(rec.reelShift, `${label}.reelShift`);
+  const drops =
+    rec.symbolDrops === undefined
+      ? undefined
+      : readSymbolDrops(rec.symbolDrops, `${label}.symbolDrops`);
   return {
     repeat: asEnum(rec.repeat, repeatValues, `${label}.repeat`),
     limit: asCount(rec.limit, `${label}.limit`),
@@ -1166,6 +1188,7 @@ function readGridEffects(
         ),
       },
     }),
+    ...(drops && { symbolDrops: drops }),
     ...(rec.cascadeMultipliers !== undefined
       ? {
           cascadeMultipliers: asArray(

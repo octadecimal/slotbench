@@ -1459,4 +1459,42 @@ describe("PAR sheet panels and grouped downloads", () => {
       ),
     ).toBeVisible();
   });
+
+  it("describes the collector, values and removal for symbol drops", async () => {
+    const baseSheet = makeMultiModeSheet();
+    const { user } = await renderPanels(() => ({
+      ...baseSheet,
+      modes: [
+        {
+          ...baseSheet.modes[0]!,
+          gridEffects: {
+            repeat: "none",
+            limit: 0,
+            refillTotalWeight: 0,
+            refill: [],
+            actions: [],
+            symbolDrops: {
+              collector: "K",
+              values: [
+                ["P", "1000000"],
+                ["Q", "2500000"],
+              ],
+              leave: "collected",
+            },
+          },
+        },
+        ...baseSheet.modes.slice(1),
+      ],
+    }));
+
+    await user.click(screen.getByRole("button", { name: "Modes & Reels" }));
+    expect(
+      screen.getByRole("heading", { name: "Grid effects · Symbol drops" }),
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        "Collector K. Values P 1×, Q 2.5×. Value symbols leave only when collected. A run with the same first three tiles pays only what it adds.",
+      ),
+    ).toBeVisible();
+  });
 });

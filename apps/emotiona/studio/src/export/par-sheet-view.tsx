@@ -1,4 +1,5 @@
 import { Chip } from "@slotbench/ui/chip";
+import { multiplier } from "../model/paytable-model";
 import { Button, IconButton } from "@slotbench/ui/button";
 import { Panel, PanelFooter, PanelHeader } from "@slotbench/ui/panel";
 import { InspectorTabs } from "../stage-kit/inspector-tabs";
@@ -1171,6 +1172,7 @@ function ModesReelsSection({
   const phone = usePhoneLayout();
   const { inheritance, source, gridEffects } = activeMode;
   const reelShift = gridEffects?.reelShift;
+  const symbolDrops = gridEffects?.symbolDrops;
   return (
     <div className="studio-par-stack">
       <ModePills
@@ -1329,7 +1331,9 @@ function ModesReelsSection({
           <h4>
             {reelShift
               ? "Grid effects · Reel shift"
-              : gridEffects.untilNoWin
+              : symbolDrops
+                ? "Grid effects · Symbol drops"
+                : gridEffects.untilNoWin
                 ? `Grid effects · ${gridEffects.repeat} · Until no win (safety bound ${gridEffects.limit} falls)`
                 : `Grid effects · ${gridEffects.repeat} (limit ${gridEffects.limit})`}
           </h4>
@@ -1340,6 +1344,20 @@ function ModesReelsSection({
               {reelShift.reels.map((reel) => reel + 1).join(", ")} down when it
               is just above the grid. Score the initial grid and score again
               only if a reel moves.
+            </p>
+          )}
+          {symbolDrops && (
+            <p className="studio-par-note">
+              Collector {symbolDrops.collector}. Values{" "}
+              {symbolDrops.values
+                .map(
+                  ([symbol, amount]) =>
+                    `${symbol} ${multiplier(BigInt(amount))}×`,
+                )
+                .join(", ")}
+              . Value symbols leave{" "}
+              {symbolDrops.leave ? "only when collected" : "always"}. A run with
+              the same first three tiles pays only what it adds.
             </p>
           )}
           {gridEffects.cascadeMultipliers && (
