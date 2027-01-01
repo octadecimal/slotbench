@@ -1390,6 +1390,103 @@ describe("buildScene", () => {
     expect(reads).toBe(loaded);
   });
 
+  it("draws a win again for the layout it is rotated to, beside an open reel with another picture there", () => {
+    const source = structuredClone(wholeGame);
+    // Rows and reel placement are the same in both layouts, so only the picture differs.
+    for (const id of ["reels-group", "reels"] as const) {
+      source.layouts.portrait.placements[id] = structuredClone(
+        source.layouts.landscape.placements[id],
+      );
+    }
+    source.variants.push({
+      id: "host-port-1",
+      assetId: "host",
+      sourceId: "host-port-1",
+      crop: {
+        source: { width: 30, height: 72 },
+        region: { x: 0, y: 0, width: 30, height: 72 },
+        output: { width: 30, height: 72 },
+      },
+      pivot: { x: 15, y: 68 },
+    });
+    Object.assign(source.layouts.portrait.pictures, { host: "host-port-1" });
+    const scene = readScene(source);
+    const textures = sceneTextures(scene);
+    const dot = textures.get(scene.symbols.get("sym.dot")!.symbol.id);
+    const solid = (width: number) => ({
+      data: new Uint8ClampedArray(width * 48 * 4).fill(255),
+      width,
+      height: 48,
+    });
+    // The dot reaches far to the right, to within a few pixels of the reel beside it.
+    const pixels = { dot: solid(64), other: solid(48) };
+
+    /** A table with a winner beside an open reel, and how large it's drawn. */
+    const won = (portrait: boolean) => {
+      const table = buildScene(
+        scene,
+        textures,
+        () => {},
+        undefined,
+        false,
+        scene.id,
+        () => undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        (texture) => (texture === dot ? pixels.dot : pixels.other),
+      );
+      table.turn(portrait);
+      const reelsEl = table.elements.get("reels")!;
+      const box = reelsEl.grid.cells[1]![1]!;
+      reelsEl
+        .reel(1)
+        .attachSymbol(
+          { x: box.x + box.width / 2, y: box.y + box.height / 2 },
+          1,
+        )
+        .show("sym.dot");
+      reelsEl.prepareSymbolSolids();
+      reelsEl
+        .reel(2)
+        .attachTall(table.elements.get("host")!)
+        .show({ rise: 1, opacity: 1, beneath: 0, rolled: 0 });
+      reelsEl.setSymbolWin({
+        sheetOpacity: 0,
+        nonWinnerScale: 1,
+        othersBrightness: 0.5,
+        fullScale: 1.5,
+        winners: [1, 2].map((reel) => ({
+          reel,
+          row: 1,
+          brightness: 1,
+          glowOpacity: 0,
+          scale: 1.5,
+        })),
+      });
+      const strips = reelsEl.container.children.find(
+        (child): child is Container => child instanceof Container,
+      )!;
+      return {
+        table,
+        width: () =>
+          (strips.children.at(-1)!.children[1] as Container).children[0]!.scale
+            .x,
+      };
+    };
+
+    const landscape = won(false).width();
+    const portrait = won(true).width();
+    expect(portrait).not.toBeCloseTo(landscape, 3);
+
+    for (const startsPortrait of [false, true]) {
+      const { table, width } = won(startsPortrait);
+      table.turn(!startsPortrait);
+      expect(width()).toBeCloseTo(startsPortrait ? landscape : portrait, 6);
+    }
+  });
+
   it.each([
     ["each hidden", ["frame", "overlay"]],
     ["in a hidden group", ["edges", "overlay"]],

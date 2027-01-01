@@ -1000,6 +1000,7 @@ export function buildScene(
             key: string;
             looks: unknown;
             grid: unknown;
+            placed: unknown;
             sizes: Map<string, number>;
           }
         | undefined;
@@ -1021,14 +1022,15 @@ export function buildScene(
         const key = JSON.stringify([
           full,
           free,
-          gap,
           open,
           closed.map((w) => [w.reel, w.row, idOf(w)]),
         ]);
         if (
           fitted?.key === key &&
           fitted.looks === looksMap &&
-          fitted.grid === activeReelGrid
+          fitted.grid === activeReelGrid &&
+          // Each layout has its own, also where the rows are the same.
+          fitted.placed === activeReelScale
         ) {
           return fitted.sizes;
         }
@@ -1090,7 +1092,13 @@ export function buildScene(
           }
           sizes.set(`${winner.reel}:${winner.row}`, fits);
         }
-        fitted = { key, looks: looksMap, grid: activeReelGrid, sizes };
+        fitted = {
+          key,
+          looks: looksMap,
+          grid: activeReelGrid,
+          placed: activeReelScale,
+          sizes,
+        };
         return sizes;
       };
 
@@ -1506,11 +1514,11 @@ export function buildScene(
   const turn = (tall: boolean) => {
     const next = tall && portrait ? "portrait" : "landscape";
     if (current === next) return false;
-    const priorGrid = reelsElement?.grid;
     current = next;
     for (const apply of updates[next]) apply();
     applyLook(next);
-    if (reelsElement?.grid !== priorGrid) reelsElement?.lookChanged();
+    // An active win is drawn again for this layout's rows, placement and pictures.
+    reelsElement?.lookChanged();
     for (const [id, front] of fronts) syncFront(id, front);
     return true;
   };
