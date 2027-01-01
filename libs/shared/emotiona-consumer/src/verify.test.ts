@@ -24,10 +24,12 @@ import {
   type DiversityFits,
   type FrozenAllocation,
   type GenerationSettings,
+  type JsonArray,
   type JsonObject,
   type MaximumReturnPolicyKind,
   type PatternPins,
 } from "./index.js";
+import { verifySymbolConversionRound } from "./symbol-conversion.js";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../../..");
 const V1_FIXTURE = resolve(
@@ -364,12 +366,41 @@ describe("symbol conversion packages", () => {
   }
   const fixture = () => loadRunFixture("run-v8-symbol-conversion.tar");
 
+  // The manifest counts the events, so a removed one fails for what it removes.
   const alter = (change: (events: Evidence[]) => void): Uint8Array =>
-    repackWithRecomputedDigests(fixture(), (_manifest, parts) => {
+    repackWithRecomputedDigests(fixture(), (manifest, parts) => {
       const ledger = parts.find(({ path }) => path === "events.ndjson")!;
       const rounds = parseNdjson(ledger.body);
-      change(rounds[0]!["events"] as Evidence[]);
+      const events = rounds[0]!["events"] as Evidence[];
+      change(events);
+      (manifest["odds"] as { eventCount: number }).eventCount = events.length;
       ledger.body = encodeNdjson(rounds);
+    });
+
+  /** Repack under a changed definition, with every identity that names it. */
+  const redefine = (from: string, to: string): Uint8Array =>
+    repackWithRecomputedDigests(fixture(), (manifest, parts) => {
+      const part = (name: string) => parts.find(({ path }) => path === name)!;
+      const definition = part("definition.json");
+      const text = decodeUtf8Strict(definition.body);
+      expect(text).toContain(from);
+      definition.body = encodeUtf8(text.replace(from, to));
+      const mathHash = computeMathHash(definition.body.subarray(0, -1));
+      manifest["mathHash"] = mathHash;
+      manifest["requiredEventCapabilities"] = parseCanonicalRunMath(
+        definition.body,
+      ).requiredEventCapabilities;
+      const targets = JSON.parse(
+        decodeUtf8Strict(part("targets.json").body),
+      ) as {
+        allocation: { identity: { mathHash: string } };
+      };
+      targets.allocation.identity.mathHash = mathHash;
+      part("targets.json").body = encodeCanonicalJsonLine(targets);
+      const rounds = parseNdjson(part("events.ndjson").body);
+      for (const round of rounds) round["snapshotId"] = mathHash;
+      part("events.ndjson").body = encodeNdjson(rounds);
+      rebuildIdentities(manifest, parts);
     });
 
   const find = (events: Evidence[], match: (e: Evidence) => boolean) => {
@@ -437,6 +468,74 @@ describe("symbol conversion packages", () => {
     ["missing added spins", (events: Evidence[]) => remove(events, grants)],
   ])("rejects %s", (_name, change) => {
     expect(verifyArchive(alter(change)).ok).toBe(false);
+  });
+
+  const reveals = ({ payload }: Evidence) =>
+    payload["kind"] === "grid-revealed";
+  it.each([
+    [
+      "symbols on a cell the layout leaves out",
+      () =>
+        redefine(
+          '"rows":2},null,',
+          '"rows":2},{"heights":[2,2,2,2,2],"inactive":[[0,1]]},',
+        ),
+      /conversion reveal disagrees with the layout/u,
+    ],
+    [
+      "active cells left empty",
+      () =>
+        alter((events) => {
+          const move = find(events, converts);
+          const reveal = events
+            .slice(0, events.indexOf(move))
+            .filter(reveals)
+            .at(-1)!;
+          const columns = reveal.payload["columns"] as (string | null)[][];
+          const positions = move.payload["positions"] as [number, number][];
+          for (const [reel, row] of positions) columns[reel]![row] = null;
+          remove(events, converts);
+        }),
+      /conversion reveal disagrees with the layout/u,
+    ],
+    [
+      "held cells on a reveal",
+      () =>
+        alter((events) => {
+          find(events, reveals).payload["heldCells"] = [
+            { position: [0, 0], scope: "spin" },
+          ];
+        }),
+      /conversion reveal holds cells/u,
+    ],
+  ])("rejects %s", (_name, tamper, message) => {
+    const verified = verifyArchive(tamper());
+    expect(verified.ok ? "" : verified.error.message).toMatch(message);
+  });
+
+  it("accepts a round whose layout leaves cells out", () => {
+    const verified = verifyArchive(fixture());
+    if (!verified.ok) throw new Error(verified.error.message);
+    const { archive } = verified;
+    if (archive.kind !== "run-package") throw new Error("expected run package");
+    const { dimensions, symbolConversion } = archive.math;
+    // A third row that the layout leaves out is empty in every recorded grid.
+    const grids = ["columns", "before", "after"];
+    const events = JSON.parse(
+      JSON.stringify(archive.rounds[0]!["events"]),
+      (key, value: unknown) =>
+        grids.includes(key)
+          ? (value as (string | null)[][]).map((reel) => [...reel, null])
+          : value,
+    ) as JsonArray;
+    const taller = { reels: dimensions.reels, rows: dimensions.rows + 1 };
+    const layout = {
+      heights: Array.from({ length: dimensions.reels }, () => dimensions.rows),
+      inactive: [],
+    };
+    expect(() =>
+      verifySymbolConversionRound(events, symbolConversion!, taller, layout),
+    ).not.toThrow();
   });
 
   it.each([

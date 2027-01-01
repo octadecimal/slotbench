@@ -5,7 +5,8 @@ import {
   asString,
   assertExactKeys,
 } from "./parse-helpers.js";
-import type { SymbolConversion } from "./types.js";
+import { isCellActive } from "./layout.js";
+import type { GridDimensions, GridLayout, SymbolConversion } from "./types.js";
 
 export const CONVERSION_OPERATION = "symbol-convert";
 const PROGRESS = "conversion-progress";
@@ -87,6 +88,8 @@ export function isConversionVariable(id: string, value: JsonValue | undefined) {
 export function verifySymbolConversionRound(
   events: JsonArray,
   conversion: SymbolConversion,
+  dimensions: GridDimensions,
+  layout: GridLayout | undefined,
 ) {
   const payloads = events.map((value) =>
     asJsonObject(
@@ -124,11 +127,32 @@ export function verifySymbolConversionRound(
     while (payloads[cursor]?.["kind"] === "drawn") cursor += 1;
     const dealt = payloads[cursor]?.["kind"] === "cells-revealed";
     const payload = next(dealt ? "cells-revealed" : "grid-revealed");
-    return asJsonArray(payload["columns"], "revealed columns").map((reel) =>
-      asJsonArray(reel, "revealed reel").map((cell) =>
-        cell === null ? null : asString(cell, "revealed symbol"),
-      ),
+    if (
+      Object.hasOwn(payload, "heldCells") ||
+      Object.hasOwn(payload, "lockedValues")
+    ) {
+      throw new Error("conversion reveal holds cells");
+    }
+    const grid = asJsonArray(payload["columns"], "revealed columns").map(
+      (reel) =>
+        asJsonArray(reel, "revealed reel").map((cell) =>
+          cell === null ? null : asString(cell, "revealed symbol"),
+        ),
     );
+    if (
+      grid.length !== dimensions.reels ||
+      grid.some(
+        (cells, reel) =>
+          cells.length !== dimensions.rows ||
+          cells.some(
+            (cell, row) =>
+              (cell !== null) !== isCellActive(layout, dimensions, reel, row),
+          ),
+      )
+    ) {
+      throw new Error("conversion reveal disagrees with the layout");
+    }
+    return grid;
   };
   const evaluate = () => {
     const evaluation = next("win-rules-evaluated");

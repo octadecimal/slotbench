@@ -2105,7 +2105,12 @@ function validateRunRound(
     verifySymbolDropRound(eventsArr, math.symbolDrops, math.dimensions);
   }
   if (math.symbolConversion) {
-    verifySymbolConversionRound(eventsArr, math.symbolConversion);
+    verifySymbolConversionRound(
+      eventsArr,
+      math.symbolConversion,
+      math.dimensions,
+      math.layout,
+    );
   }
   if (
     roundMaxReturn !== undefined &&
