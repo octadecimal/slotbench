@@ -25,6 +25,8 @@ let folder: string;
 let dev: ViteDevServer;
 let falling: ViteDevServer | undefined;
 let fallingFolder: string;
+let slow: ViteDevServer | undefined;
+let slowFolder: string;
 let server: ReturnType<typeof createServer> | undefined;
 
 test.describe.configure({ mode: "default" });
@@ -68,6 +70,18 @@ async function withThreeKindsOfSound(game: string) {
   await writeFile(path, json);
 }
 
+/** A copy whose wins count long, well past the shortest time between two rounds. */
+async function withLongCounts(game: string) {
+  const path = join(game, "game.json");
+  const json = await readFile(path, "utf8");
+  const slow = json.replace(
+    /("counter\.(?:countUpTime|mediumTime|bigTime)": )\d+/g,
+    "$18000",
+  );
+  if (slow === json) throw new Error("The game has no times of a count.");
+  await writeFile(path, slow);
+}
+
 test.beforeAll(async ({ browserName }, info) => {
   void browserName;
   temp = await mkdtemp(
@@ -77,6 +91,12 @@ test.beforeAll(async ({ browserName }, info) => {
   await shortStops(folder);
   await withSharedInterface(folder);
   await withThreeKindsOfSound(folder);
+  const slowParent = join(temp, "slow");
+  await mkdir(slowParent);
+  slowFolder = await copyGame(slowParent, "opening-six");
+  await shortStops(slowFolder);
+  await withSharedInterface(slowFolder);
+  await withLongCounts(slowFolder);
   fallingFolder = await copyGame(temp, "falling-six");
   await shortStops(fallingFolder);
   await withSharedInterface(fallingFolder);
@@ -94,6 +114,7 @@ test.afterEach(async () => {
 test.afterAll(async () => {
   await dev.close();
   await falling?.close();
+  await slow?.close();
   await rm(temp, { recursive: true, force: true });
 });
 
@@ -112,17 +133,27 @@ interface Options {
   readonly held?: boolean;
   /** Falling Six in place of Opening Six. */
   readonly falls?: boolean;
+  /** Opening Six with wins that count for eight seconds. */
+  readonly long?: boolean;
+}
+
+/** Starts a big win, and waits past the shortest time between two rounds, into its count. */
+async function intoALongCount(page: Page) {
+  await spin(page).click();
+  await page.waitForTimeout(3_000);
+  await expect(win(page)).not.toHaveText("0.00", { timeout: 10_000 });
+  await expect(said(page)).not.toContainText("demo credits.");
 }
 
 /** The page of the game, ready, with a count of the spins that it asks for. */
 async function open(
   page: Page,
-  { rounds = "loss", held, falls }: Options = {},
+  { rounds = "loss", held, falls, long }: Options = {},
 ) {
   server = createServer(serverPort);
   // The server plays each listed round once.
   await server.start({
-    game: falls ? fallingFolder : folder,
+    game: falls ? fallingFolder : long ? slowFolder : folder,
     rounds: Array(30).fill(rounds).join(),
   });
   // One entry for each round that is asked for. An ask again for the same round adds none.
@@ -139,7 +170,9 @@ async function open(
   });
   if (held) await page.clock.install();
   if (falls) falling ??= await startDev(fallingFolder, "falling");
-  await page.goto((falls ? falling! : dev).resolvedUrls!.local[0]!);
+  if (long) slow ??= await startDev(slowFolder, "slow");
+  const served = falls ? falling! : long ? slow! : dev;
+  await page.goto(served.resolvedUrls!.local[0]!);
   await expect(spin(page)).toBeEnabled({ timeout: 30_000 });
   await expect(page.locator(".sl")).toHaveCount(0);
   if (held) {
@@ -477,11 +510,11 @@ test("is off after a reload", async ({ page }) => {
 });
 
 test("skips a win without paying for a next round", async ({ page }) => {
-  const { asked } = await open(page, { rounds: "big-win" });
-  await spin(page).click();
-  await expect(win(page)).not.toHaveText("0.00", { timeout: 10_000 });
+  const { asked } = await open(page, { rounds: "big-win", long: true });
+  await intoALongCount(page);
   await page.locator("canvas").click({ position: { x: 20, y: 300 } });
-  await expect(spin(page)).toHaveAttribute("aria-label", "Spin");
+  // Long before the count would be over by itself.
+  await expect(said(page)).toContainText("demo credits.", { timeout: 4_000 });
   await page.waitForTimeout(1_000);
   expect(asked).toHaveLength(1);
 });
@@ -491,9 +524,8 @@ test.describe("a press of Spin while a win counts", () => {
 
   for (const by of ["a tap", "a held pointer", "Enter", "Space"] as const) {
     test(`skips by ${by}, and pays for no next round`, async ({ page }) => {
-      const { asked } = await open(page, { rounds: "big-win" });
-      await spin(page).click();
-      await expect(win(page)).not.toHaveText("0.00", { timeout: 10_000 });
+      const { asked } = await open(page, { rounds: "big-win", long: true });
+      await intoALongCount(page);
       if (by === "a tap") await spin(page).tap({ force: true });
       else if (by === "a held pointer") {
         await middleOf(page, spin(page));
@@ -528,6 +560,21 @@ test("says Returned for a return of just the bet", async ({ page }) => {
   );
   await expect(page.locator(".sb-result small")).toHaveText("Returned");
   await expect(win(page)).toHaveText("1.00");
+});
+
+test("keeps Returned on the page when the bet is changed", async ({ page }) => {
+  await open(page, { rounds: "just-the-bet" });
+  await button(page, "Bet 1.00 demo credits").click();
+  await button(page, "2.00").click();
+  await button(page, "Close").click();
+  await spin(page).click();
+  await expect(said(page)).toContainText("Returned 2.00.", { timeout: 10_000 });
+  await button(page, "Bet 2.00 demo credits").click();
+  await button(page, "1.00").click();
+  await button(page, "Close").click();
+  await expect(page.locator(".sb-bet")).toContainText("1.00");
+  await expect(win(page)).toHaveText("2.00");
+  await expect(page.locator(".sb-result small")).toHaveText("Returned");
 });
 
 test('says no "Win" before the step that goes above the bet', async ({
@@ -596,9 +643,15 @@ test("keeps the bet, Auto and the open panel through a rotation", async ({
   await button(page, "5.00").click();
   await button(page, "Close").click();
   await startAuto(page);
-  await expect(auto(page)).toHaveAttribute("aria-pressed", "true");
   await button(page, "Game menu").click();
+  // The first round is still running.
+  await expect(said(page)).not.toContainText("demo credits.");
   await page.setViewportSize({ width: 360, height: 640 });
+  const overlay = page.locator(".sb-overlay");
+  await expect(overlay).toHaveAttribute("data-layout", "portrait");
+  await expect(said(page)).toContainText("Balance 995.00 demo credits.", {
+    timeout: 10_000,
+  });
   await expect(page.locator("dialog")).toBeVisible();
   await expect(auto(page)).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator(".sb-bet")).toContainText("5.00");
@@ -629,6 +682,41 @@ test("keeps the volumes, also through a rotation and a reload", async ({
   await page.getByRole("button", { name: /^Audio/ }).click();
   await expect(volumes.nth(1)).toHaveValue("21");
   expect(problems).toEqual([]);
+});
+
+test("changes how loud a channel plays", async ({ page }) => {
+  await page.addInitScript(() => {
+    const nodes: GainNode[] = [];
+    const Real = window.GainNode;
+    window.GainNode = class extends Real {
+      constructor(context: BaseAudioContext, options?: GainOptions) {
+        super(context, options);
+        nodes.push(this);
+      }
+    };
+    document.addEventListener("read-gains", () => {
+      document.documentElement.dataset["gains"] = nodes
+        .map((node) => node.gain.value.toFixed(2))
+        .join();
+    });
+  });
+  const gains = () =>
+    page.evaluate(() => {
+      document.dispatchEvent(new Event("read-gains"));
+      return (document.documentElement.dataset["gains"] ?? "").split(",");
+    });
+  await open(page);
+  // The reels' sounds are effects, which start at full.
+  await spin(page).click();
+  await expect.poll(gains).toContain("1.00");
+  await expect.poll(gains).not.toContain("0.50");
+  await button(page, "Game menu").click();
+  await page.getByRole("button", { name: /^Audio/ }).click();
+  await page.getByRole("slider").first().fill("50");
+  await expect.poll(gains).toContain("0.50");
+  await page.keyboard.press("Escape");
+  await button(page, "Mute sound").click();
+  await expect.poll(gains).not.toContain("0.50");
 });
 
 for (const [name, device, width, height] of [
@@ -823,7 +911,7 @@ for (const [name, falls, round] of [
  * The interface alone, over a game that the test plays. A page of a game gives it no way
  * to change the balance or the bet between two rounds of Auto, so this one does.
  */
-async function alone(page: Page) {
+async function alone(page: Page, roundMs = 100) {
   const harness = new URL("harness", dev.resolvedUrls!.local[0]).href;
   await page.route(harness, (route) =>
     route.fulfill({
@@ -832,7 +920,7 @@ async function alone(page: Page) {
     }),
   );
   await page.goto(harness);
-  await page.evaluate(async () => {
+  await page.evaluate(async (roundMs) => {
     // From the harness, `..` is the root that Vite serves the source from.
     const { mountControls } = await import("../src/page-controls-view.ts");
     const root = document.documentElement;
@@ -863,10 +951,12 @@ async function alone(page: Page) {
         roundId += 1;
         phase = "spinning";
         root.dataset["rounds"] = String(roundId);
-        setTimeout(() => (phase = "idle"), 100);
+        setTimeout(() => (phase = "idle"), roundMs);
         return true;
       },
-      skip() {},
+      // At once, and not a moment later as the engine does: only what the interface
+      // itself makes of a press then keeps it from paying for the next round.
+      skip: () => (phase = "idle"),
       chooseBet() {},
       now: () => performance.now(),
     });
@@ -874,7 +964,7 @@ async function alone(page: Page) {
     setInterval(view.sync, 20);
     document.addEventListener("more-bet", () => (bet = 500));
     document.addEventListener("less-balance", () => (balance = 50));
-  });
+  }, roundMs);
 }
 
 for (const [name, change] of [
@@ -920,6 +1010,32 @@ for (const [change, next] of [
     );
     await expect(auto(page)).toBeDisabled();
     await expect(page.locator(next)).toBeFocused();
+  });
+}
+
+// The shortest time between two rounds has passed, and the round still runs.
+for (const by of ["the picture", "a held pointer", "Enter", "Space"] as const) {
+  test(`starts no round by ${by} when a skip ends one at once`, async ({
+    page,
+  }) => {
+    server = createServer(serverPort);
+    await alone(page, 60_000);
+    const root = page.locator("html");
+    await spin(page).click();
+    await expect(root).toHaveAttribute("data-rounds", "1");
+    await page.waitForTimeout(3_000);
+    if (by === "the picture") {
+      await page.locator("canvas").click({ position: { x: 5, y: 5 } });
+    } else if (by === "a held pointer") {
+      await middleOf(page, spin(page));
+      await page.mouse.down();
+      await page.mouse.up();
+    } else {
+      await spin(page).focus();
+      await page.keyboard.press(by);
+    }
+    await expect(spin(page)).toHaveAttribute("aria-label", "Spin");
+    await expect(root).toHaveAttribute("data-rounds", "1");
   });
 }
 

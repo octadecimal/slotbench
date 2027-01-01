@@ -91,6 +91,9 @@ export function createSpinGesture({
   /** The keys and pointers that are down, or just let go, and have done what they do. */
   const spentKeys = new Set<string>();
   const spentPointers = new Set<number>();
+  // Set from a pointer's press that has done what it does until its click. A touch
+  // browser may send that click late, without the pointer's id and without a count.
+  let owesClick = false;
 
   const drop = () => {
     pending = undefined;
@@ -196,6 +199,7 @@ export function createSpinGesture({
       e.preventDefault();
       return;
     }
+    owesClick = false;
     const onAuto = isOnAutoButton(e.target);
     if (!(onAuto || isSpinKey(e)) || e.defaultPrevented) return;
     if (activation || composing(e)) latch();
@@ -260,6 +264,7 @@ export function createSpinGesture({
   const onPointerDown = (e: PointerEvent) => {
     flushDisabled();
     spentPointers.delete(e.pointerId);
+    if (e.isPrimary) owesClick = false;
     // Any new contact drops a mouse or pen press, and a new primary one also drops an
     // older press of its own type.
     if (
@@ -273,12 +278,14 @@ export function createSpinGesture({
     if (!e.isPrimary || e.button !== 0 || modified(e)) return;
     if (endsAutoHere(e.target)) {
       spentPointers.add(e.pointerId);
+      owesClick = true;
       stopAuto();
       return;
     }
     if (!isOnButton(e.target) || !isInside(e)) return;
     if (taken(e)) {
       spentPointers.add(e.pointerId);
+      owesClick = true;
       return;
     }
     drop();
@@ -324,6 +331,8 @@ export function createSpinGesture({
 
   /** From a screen reader or `click()`, which make no press and no key. */
   const onClick = (e: MouseEvent) => {
+    const owed = owesClick;
+    owesClick = false;
     // A click with a count is a pointer's. One of a spent press does nothing, wherever
     // it lands.
     if (
@@ -336,7 +345,13 @@ export function createSpinGesture({
       e.stopPropagation();
       return;
     }
-    if (!isOnButton(e.target) || e.detail !== 0 || modified(e) || latched) {
+    if (
+      !isOnButton(e.target) ||
+      e.detail !== 0 ||
+      modified(e) ||
+      latched ||
+      owed
+    ) {
       return;
     }
     if ("pointerType" in e && e.pointerType !== "") return;
