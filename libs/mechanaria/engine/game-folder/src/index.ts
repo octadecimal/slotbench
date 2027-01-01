@@ -24,6 +24,8 @@ import {
 import type { SceneWarning } from "mechanaria-engine-frontend/scene";
 import { readScene } from "mechanaria-engine-frontend/scene";
 import { readMathPackage } from "mechanaria-round-picker-backend";
+import { winHighlight } from "mechanaria-win-highlight-frontend";
+import { winPresentation } from "mechanaria-win-presentation-frontend";
 import sharp from "sharp";
 import { z } from "zod";
 
@@ -44,6 +46,13 @@ const roundsFolder = "math/rounds";
 
 /** Maximum size of a scene motion JSON file read by `readGameFolder` (2 MiB). */
 export const MAX_MOTION_BYTES = 2 * 1024 * 1024;
+
+/** What `quietFallProblems` must know to find a highlight, also inside a group. */
+const highlights = {
+  libraries: [winHighlight, winPresentation],
+  systems: [],
+  engineFields: {},
+};
 
 const parse = (bytes: Buffer): unknown => JSON.parse(bytes.toString("utf8"));
 const reason = (error: unknown) =>
@@ -488,7 +497,9 @@ export async function readGameFolder(folder: string) {
   }
 
   if (game) {
-    for (const { at, message } of quietFallProblems(game, rounds.values())) {
+    // The math's rounds are what the game plays. The samples beside them are optional.
+    const played = math?.rounds ?? [];
+    for (const { at, message } of quietFallProblems(game, highlights, played)) {
       problem(gameFile, `${at}: ${message}`);
     }
   }

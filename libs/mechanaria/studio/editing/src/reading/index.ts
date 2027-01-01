@@ -94,6 +94,7 @@ export function read({
       ...errors,
       ...quietFallProblems(
         game,
+        world,
         rounds.map(({ answer }) => answer.round),
       ),
     ],

@@ -4,6 +4,7 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  readdir,
   rm,
   symlink,
   writeFile,
@@ -192,6 +193,26 @@ it("refuses amount by name for a game whose symbols fall", async () => {
     /game\.json: frontend\/children\/winPresentation\/settings\/highlight\.quiet: wins\.quiet "amount" is only for games without falls.*Choose "box"/,
   );
 });
+
+it.each([
+  ["no sample rounds", []],
+  ["only a losing sample", ["loss.json"]],
+] as const)(
+  "refuses amount for falls in the math, with %s",
+  async (_what, kept) => {
+    const made = await withQuiet("falling-six", "amount");
+    const samples = join(made, "math/rounds");
+    const files = await readdir(samples);
+    await Promise.all(
+      files
+        .filter((file) => !(kept as readonly string[]).includes(file))
+        .map((file) => rm(join(samples, file))),
+    );
+    await expect(readGameFolder(made)).rejects.toThrow(
+      /wins\.quiet "amount" is only for games without falls/,
+    );
+  },
+);
 
 it.each([
   ["opening-six", "amount"],
