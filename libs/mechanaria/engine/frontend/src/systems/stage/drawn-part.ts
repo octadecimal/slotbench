@@ -44,6 +44,7 @@ import {
   createEdgeCut,
   createEdgeShade,
   edgeLine,
+  rewarmFaded,
   type EdgeCut,
   type EdgeLine,
   type EdgeShade,
@@ -433,7 +434,15 @@ export class DrawnPart implements StagePart {
       this.rest.y + this.rest.height + far,
       line.depth * height,
     );
-    shade.apply(node, this.warm);
+    // A symbol's clip is drawn first in a round, where nothing is warmed: that would
+    // make a texture.
+    shade.apply(node, rig.slot === "tall" ? this.warm : undefined);
+  }
+  /** Uploads the clips' geometry again, after lost graphics. */
+  rewarmEdges() {
+    const { warm } = this;
+    if (!warm) return;
+    for (const node of this.#rigs.keys()) rewarmFaded(node, warm);
   }
   /** Draws a clip of this part with its meshes faded at the edges. */
   protected fadeRig(node: Container, slot: Rig["slot"]) {

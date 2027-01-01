@@ -252,6 +252,16 @@ function pinnedQuad() {
   return geometry;
 }
 
+/**
+ * Draws every faded mesh in `root` unseen once more. Lost graphics took its geometry,
+ * which would otherwise be uploaded in the next round.
+ */
+export function rewarmFaded(root: Container, warm: (node: Container) => void) {
+  for (const child of root.children) rewarmFaded(child, warm);
+  if (!isMesh(root) || !root.shader) return;
+  warm(new Mesh({ geometry: root.geometry, shader: root.shader }));
+}
+
 /** A mesh that a stage draws unseen while it loads, to compile the shader. */
 export function createEdgeWarmup(): Container {
   const { mesh } = createFadedPicture(Texture.WHITE);

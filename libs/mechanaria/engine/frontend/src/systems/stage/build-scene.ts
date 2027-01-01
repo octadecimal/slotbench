@@ -666,7 +666,10 @@ export function buildScene(
                   if (!softEdges) {
                     const warm = () => gpuHooks?.warm?.(createEdgeWarmup());
                     warm();
-                    const leave = gpuHooks?.registerRestore?.(warm);
+                    const leave = gpuHooks?.registerRestore?.(() => {
+                      warm();
+                      for (const reel of reels) reel.rewarmEdges();
+                    });
                     if (leave) cleanupCallbacks.push(leave);
                     prepareWinnerEdges?.();
                   }
