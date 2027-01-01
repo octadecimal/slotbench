@@ -215,6 +215,12 @@ export interface DrawnPartGpuHooks {
 /** Reused to place a picture, which happens in every frame of a roll. */
 const placing = new Matrix();
 
+/** A clip whose meshes are faded: the slot of its symbol, or the tall picture's. */
+interface Rig {
+  readonly slot: number | "tall";
+  shade?: EdgeShade;
+}
+
 /** How what lies in `element` by `matrix` fits into a reel that fills `reel`. */
 function fitIntoReel(
   reel: Box,
@@ -345,11 +351,22 @@ export class DrawnPart implements StagePart {
   readonly #atRestOfCut: AtRest = { moved: 0, keep: 0 };
   readonly #edged = new Set<() => void>();
   /** The clips of this part, whose meshes take the same shader, and their slot. */
-  readonly #rigs = new Map<Container, { slot: number; shade?: EdgeShade }>();
+  readonly #rigs = new Map<Container, Rig>();
   /** Fades what passes the top and the bottom of this part, over `zone` rows. */
   protected setEdges(zone: number, rows: number) {
     this.#zone = zone;
     this.#cutEdges(rows);
+  }
+  protected get softEdged() {
+    return this.#zone > 0;
+  }
+  /**
+   * How deep the zone is for the reel's tall picture, which is its own: none is cut in
+   * the pull-back.
+   */
+  protected tallDepth(rows: number): number | undefined {
+    const line = edgeLine(this.#frame, 0, rows, this.#zone, this.#line);
+    return line.whole ? undefined : (line.depth * this.rest.height) / rows;
   }
   /** Takes the frame of a roll, before anything is placed for it. */
   protected takeFrame(frame: ReelFrame | undefined) {
@@ -364,20 +381,24 @@ export class DrawnPart implements StagePart {
     for (const [node, rig] of this.#rigs) this.#cutRig(node, rig, rows);
     this.#changed();
   }
-  #cutRig(
-    node: Container,
-    rig: { slot: number; shade?: EdgeShade },
-    rows: number,
-  ) {
+  #cutRig(node: Container, rig: Rig, rows: number) {
     const parent = this.container.parent;
     if (!parent || this.#zone === 0) return;
     const shade = (rig.shade ??= createEdgeShade());
-    const line = edgeLine(this.#frame, rig.slot, rows, this.#zone, this.#line);
+    const line = edgeLine(
+      this.#frame,
+      rig.slot === "tall" ? 0 : rig.slot,
+      rows,
+      this.#zone,
+      this.#line,
+    );
     const height = this.rest.height / rows;
     // How far a clip's parts hang over is not known: half a row covers a winner's.
-    const kept = line.own ? (1 - line.depth / this.#zone) * (height / 2) : 0;
+    // A tall picture fills its reel and hangs over nothing.
+    const hangs = line.own && rig.slot !== "tall";
+    const kept = hangs ? (1 - line.depth / this.#zone) * (height / 2) : 0;
     // A clip of an own row is left whole in the pull-back, the bounce and at rest.
-    const free = line.own && (line.whole || line.depth === 0);
+    const free = line.whole || (hangs && line.depth === 0);
     const far = free ? this.rest.height * 10 : kept;
     shade.set(
       parent,
@@ -388,7 +409,7 @@ export class DrawnPart implements StagePart {
     shade.apply(node);
   }
   /** Draws a clip of this part with its meshes faded at the edges. */
-  protected fadeRig(node: Container, slot: number) {
+  protected fadeRig(node: Container, slot: Rig["slot"]) {
     this.#rigs.set(node, { slot });
   }
   fadeSlot(row: number, opacity: number, dive?: Dive) {
@@ -1266,11 +1287,23 @@ export class DrawnReel extends DrawnPart implements ReelPart {
       if (!clips) return { element, sprite, nodes: [sprite] };
       const holder = new Container({ visible: false });
       // The tall picture stands over the reel's own rows.
-      this.fadeRig(holder, 0);
+      this.fadeRig(holder, "tall");
       const played = { clips, holder, drawing: clips.attach(holder) };
       return { element, sprite, nodes: [sprite, holder], played };
     };
     this.prepareSinking();
+    const edges = new Map<Sprite, EdgeCut>();
+    /** Cuts a tall picture that reaches into a soft edge, as it moves with its reel. */
+    const fade = (sprite: Sprite) => {
+      edges.get(sprite)?.whole();
+      if (!this.softEdged) return;
+      let edge = edges.get(sprite);
+      if (!edge) edges.set(sprite, (edge = createEdgeCut(sprite)));
+      const depth = this.tallDepth(this.#rows);
+      if (depth === undefined) return;
+      const top = this.rest.y - this.pose.y;
+      edge.cut(top, top + this.rest.height, depth);
+    };
     const front = made(picture);
     const back = beneath && made(beneath);
     for (const node of front.nodes) this.addOutside(node, "front");
@@ -1337,6 +1370,7 @@ export class DrawnReel extends DrawnPart implements ReelPart {
       sprite.tint = tinted(sprite, art.tint);
       sprite.alpha = opacity;
       fit(sprite, element, art.matrix, rolled + below);
+      fade(sprite);
     };
     const draw = () => {
       rise();
@@ -1344,6 +1378,7 @@ export class DrawnReel extends DrawnPart implements ReelPart {
         for (const node of [...front.nodes, ...(back?.nodes ?? [])]) {
           node.visible = false;
         }
+        for (const edge of edges.values()) edge.whole();
         return;
       }
       const rolled = (state.rolled * this.rest.height) / this.#rows;
@@ -1370,6 +1405,7 @@ export class DrawnReel extends DrawnPart implements ReelPart {
       state = undefined;
       leave();
       for (const one of [front, back]) one?.played?.drawing.destroy();
+      for (const edge of edges.values()) edge.destroy();
     };
     front.sprite.once("destroyed", release);
     return {
