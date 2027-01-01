@@ -4,7 +4,7 @@
 **Area:** Shared
 **Affects:** Animatica, Mechanaria, Scenaria
 
-Proposed on Dec 27, 2026, after a trial on three made-up games and a trial of one game in Mechanaria's engine. Slices 1 to 4 merged on Dec 27, 2026 and are live on www.scenaria.app. Nothing stores a scene in the new form yet. Slices 5, 5a, 6, 7 and 8, with which Mechanaria plays such a scene, were released on Dec 28, 2026 (Decision 13). Slice 10 is proposed until Slices 5 and 7 are merged. Slice 9, a light in the scene, was released on Dec 27, 2026 (Decision 10). Slice 9b, daylight, was released on Dec 28, 2026 (Decision 12). Slice 9a, shading for a piece or a symbol, is proposed. So are Slices 11 and 11a, with which a scene says how it is drawn. No slice authorizes a server setting, a database migration, a change to a stored scene, or paid inference.
+Proposed on Dec 27, 2026, after a trial on three made-up games and a trial of one game in Mechanaria's engine. Slices 1 to 4 merged on Dec 27, 2026 and are live on www.scenaria.app. Nothing stores a scene in the new form yet. Slices 5, 5a, 6, 7 and 8, with which Mechanaria plays such a scene, were released on Dec 28, 2026 (Decision 13). Slice 10 is proposed until Slices 5 and 7 are merged. Slice 9, a light in the scene, was released on Dec 27, 2026 (Decision 10). Slice 9b, daylight, was released on Dec 28, 2026 (Decision 12). Slice 9a, shading for a piece or a symbol, is proposed. So are Slices 11 and 11a, with which a scene says how it is drawn. Slices 12 and 12a, rows of their own height in portrait, are authorized (Jan 1, 2027). No slice authorizes a server setting, a database migration, a change to a stored scene, or paid inference.
 
 [Planning index](../plans.md) · [Decisions](#decisions) · [Decided for the owner](#decided-for-the-owner-can-be-changed) · [Design](#design) · [Compatibility and rollback](#compatibility-and-rollback) · [What the engine trial lacked](#what-the-engine-trial-lacked-and-who-owns-it) · [What can start together](#what-can-start-together) · [Slices](#slices) · [Later](#later) · [Set aside](#considered-and-set-aside) · [Risks](#risks)
 
@@ -69,7 +69,7 @@ type BuiltScene = {
   // ...every field of today, in today's order
   layouts: {
     landscape: Layout;
-    portrait?: Layout & { pictures?: Pictures };
+    portrait?: Layout & { pictures?: Pictures; rowScale?: number };   // rowScale: Slice 12
   };
   grid: Grid & { symbolScale?: number };   // its symbols may now be any SymbolId
   symbols?: {
@@ -105,7 +105,8 @@ type OwnShadow = { kind: "shadow" | "glow"; id; name; lock?; tint; assetId; vari
 
 - The portrait layout has its own size, safe area and one placement for every element. The tree and the depth order are shared (Decision 1).
 - **The grid and the reel mask stay in landscape pixels.** The reels element's own coordinates are landscape pixels, minus the landscape safe area's corner, in both layouts. So the placement of the reels moves and scales the opening, the mask and the symbols together. The overlay is an element of its own with its own placement in each layout. Only the group around both moves all of them together. The mask's file keeps the landscape size.
-- **Both layouts share one grid,** so its cells keep their proportions. The reels must therefore be scaled by the same amount in both directions in the portrait layout. An uneven scale stretches cells and symbols. It gives a [warning](#which-picture-shows) and no error, because half-finished work must be storable. Cells of its own for the portrait layout could come later as an optional field.
+- **Both layouts share one grid,** so its cells keep their proportions. The reels must therefore be scaled by the same amount in both directions in the portrait layout. An uneven scale stretches cells and symbols. It gives a [warning](#which-picture-shows) and no error, because half-finished work must be storable.
+- **Portrait can have rows of another height** ([Slice 12](#slice-12-rows-of-their-own-height-in-portrait)). `layouts.portrait.rowScale` says how many times as high a row is there, from 0.5 to 2. Without it, or with 1, a row is as high as in landscape and nothing changes. In the portrait layout the opening is then `grid.opening` with its height multiplied by this number. Its left edge, its top edge and its width stay, and so do the numbers of columns and rows. The reels' placement then moves and scales it as before. The height is exact and may have a fraction. **With any number but 1, a mask picture for the reels is not used in portrait,** because it is made for the landscape rows. The opening alone cuts the symbols there. It may reach below the landscape picture. Symbols keep their proportions: each is fitted into the new cell by the [same rule](#symbols), so one that was held small by a low cell can grow a little. One number is enough, because the placement already sets the place and the width. And it is a factor, so an edit of the landscape opening still moves both layouts.
 - Today's edits change the landscape placements only.
 - **The safe area is what must always be seen. The rest is background for screens of another shape.** That is what it was [designed to mean](mockups/workspace/README.md): the part outside it is artwork for wider or taller screens. The format has it already, so filling the window needs no new field. In code today, though, it only moves the point from which places are measured. Scenaria sets it to the whole picture, and only the shared fixture, which Pocket Lines uses, has a margin around it.
 - **So Mechanaria gets a new way to fit a scene that has a portrait layout.** The scene grows until it fills the window, or until its safe area touches an edge. Then each direction is placed by itself. Where the scene is larger than the window, the safe area is centered, and moved only as far as needed so that no gap opens. Where the scene is smaller, the whole scene is centered and nothing of it is cut. A scene with one layout is fitted as today, so existing games do not change. A trial of this rule on 200,000 random sizes never cut the safe area, and never drew a scene smaller than today.
@@ -292,6 +293,7 @@ type BuiltScene = {
 - **Before anything writes a new part,** each of these runs that release or a later one: the hosted app, the hosted worker, which [runs from its own copy](../../apps/scenaria/AGENTS.md#deployment) that no deployment replaces, and each local Scenaria with its worker. The first slice that writes one, in Scenaria's whole-game plan or in Animatica's [Slice 18](animatica-studio.md#slice-18-let-scenaria-save-animations), has this list as its gate. Updating the hosted worker is a server step that needs the owner's word.
 - **A light has the same rule with a later release.** Once a scene with a light, `lit` or `ground` is stored, a rollback must not go past the release that has Slice 9, Slice 9b and [Slice 6a of Scenaria's plan](scenaria-whole-game.md#slice-6a-a-light-that-casts-the-shadows). Slice 6a stores new kinds of edits, and an older release cannot read them in a backup. Everything in the list above needs that release first. A scene with a [night](#night) needs the release with Slice 6d of that plan in the same way, and the edits of Slices 6b and 6c need theirs. No lasting project holds a light or a night before Slice 6e there turns them on.
 - **The words on how a scene is drawn have the same rule.** Once a scene or an edit with `art` is stored, a rollback must not go past the release with [Slice 11](#slice-11-every-app-keeps-how-a-scene-is-drawn). Everything in the list above needs that release first.
+- **Rows of their own height have the same rule.** Once a scene or an edit with `rowScale` is stored in a project, a rollback must not go past the release with [Slice 12](#slice-12-rows-of-their-own-height-in-portrait). Everything in the list above needs that release first. An older reader refuses such a scene as a whole and never draws it with the wrong rows. Until a later slice gives Scenaria a control for it, only game folders outside Scenaria's projects hold one.
 - **Mechanaria stores nothing.** Its scenes are files in Git, so a revert takes the scene and the code back together.
 
 ## What the engine trial lacked, and who owns it
@@ -319,6 +321,7 @@ One game of the first trial was played in Mechanaria's engine by hand, with work
 - **Released (Decision 13):** Slices 5, 5a, 6 and 7, one after the other, because each changes Mechanaria's stage. Slice 8 follows Slice 6. **So that the first real game is played soon,** [its plan](mechanaria-play-a-game.md#what-can-start-together) goes in between: its Slice 3 beside or after Slice 5a, its Slices 2, 3a and 4 after Slice 6, and then Slices 7 and 8 here.
 - **Slice 9 is released.** It starts after Slice 6 of Scenaria's whole-game plan, because both change how edits are kept. Slice 9b follows it, then Slice 6a there. Only those and Slices 9a and 10 here wait for it. Slice 10 does not wait for Slice 9a.
 - **Slices 11 and 11a** wait for the full screen work of January, and nothing waits for them.
+- **Slice 12** starts at once, and Slice 12a right after it. Slice 12a builds on [reels that open](mechanaria-play-a-game.md#reels-that-open) with their clips, which are merged (#980, #987, #992). It can begin on top of Slice 12 before that one is merged. It changes Mechanaria's stage, so whatever else changes the stage at that time rebases.
 - **Scenaria's whole-game plan** can be written now. Its picture making needs only Slice 1. Its first stored scene needs Slices 3 and 4 and the list above.
 - **[Scenaria's shared interface](scenaria-shared-ui.md) Slices 2 to 6** own `apps/scenaria/studio`, `libs/scenaria/ui` and the existing files in `apps/scenaria/tests`. No slice here edits those. New tests are new files. Three things in the studio are left for Scenaria's whole-game plan. The spin preview passes no symbol list to `reelLength`. A redesign is still offered for pieces that Slice 4 protects. And `Canvas.tsx` drops the portrait layout from the scene that it draws during a drag, which would switch smooth drawing off. Until that plan stores a scene with new parts, none of them can show.
 
@@ -618,10 +621,46 @@ The slice covers:
 
 **Verify** Bringing symbols in, bringing others in, a mix of two looks, only kept ones, a new size alone, undo and redo each leave the right words in the scene. In Animatica: the box with the scene's words, with the person's own, after a reload, and after the scene changed. The box for a burst has no outline in it. One coin and one burst are made on Desktop for two scenes that are drawn in different ways, and laid beside them for the owner to see.
 
+### Slice 12: Rows of their own height in portrait
+
+- **Status:** authorized on Jan 1, 2027
+- **Merge:** on green
+- **Risk:** data
+- **Touches:** `libs/shared/scene/**`, `libs/scenaria/**`, `apps/scenaria/tests/**`, `apps/scenaria/hosted/README.md`, `apps/animatica/**`, `libs/mechanaria/engine/frontend/src/scene/**`, `docs/plans/shared-scene-format.md`
+
+**Outcome** A scene can say that its rows stand further apart, or closer, in portrait than in landscape. Scenaria and Animatica show it and never lose it. **Changes for members** None. Nothing in an app writes it yet. The merge deploys Scenaria, and nothing looks different there.
+
+- **The format gets one number, `layouts.portrait.rowScale`,** with the meaning and the limits in [Layouts](#layouts). It is optional and comes last in its object. Nothing else joins: no number for the columns, no gaps, no size of a symbol for one layout.
+- **One function in the shared library gives the grid of a layout.** `drawScene` uses it for the cells, the symbols, what cuts them, the light and the night. So do the other places that read `grid.opening` for a portrait picture, such as `reelGridSpan` in Scenaria's layout standard and the fallback for a missing mask in Animatica's live picture. Without the number it gives the scene's own grid, unchanged.
+- **The height that comes out is exact and not rounded.** Only the stored opening is in whole pixels, so the functions that draw the cells take a height with a fraction.
+- **Scenaria keeps the number through everything:** each edit of today, undo and redo, backup, recovery and the copy into a game's folder. Comparing two versions sees it, and restoring one brings back the number that it had, or none. There is no control for it.
+- **Mechanaria refuses a scene with the number by name,** as it does a light, until [Slice 12a](#slice-12a-mechanaria-plays-rows-of-their-own-height). So it never shows half of it.
+
+**Verify** Scenes without the number, among them every scene file in the repository: the same bytes after opening and saving in Scenaria and in Animatica, and the same picture in every pixel, in both layouts. A test holds a copy of the portrait layout's schema from before this slice: it takes a scene without the number and refuses the same one with it. 0.5, 1 and 2 are taken. Less, more, zero and text are refused by name. With 1, the picture equals the one without it, also in a scene with a mask picture. With 1.25, in an opening whose new height is not a whole number, with a symbol that the height of its cell held small, with and without a mask picture, and with a portrait safe area that does not start at 0: every cell stands where the rule puts it, symbols keep their proportions, landscape is the same as without the number, and Scenaria and Animatica match the reference picture within the [limit](#drawing), also with a light and with a night. Through Scenaria: each kind of edit, undo and redo, a version restored that differs in the number alone, one without it and one with a mask picture, a backup restored, and the copy into a game's folder. Mechanaria's refusal names the number.
+
+### Slice 12a: Mechanaria plays rows of their own height
+
+- **Status:** authorized on Jan 1, 2027
+- **Merge:** on green
+- **Depends on:** Slice 12
+- **Touches:** `libs/mechanaria/**`, `apps/mechanaria/**`, `docs/plans/shared-scene-format.md`
+
+**Outcome** A game whose scene has the number plays in portrait with its own row height, and rotates at any moment. **Changes for members** None. No game in the repository has the number.
+
+- **Everything on the reels uses the grid of the layout that is shown.** Today most of it is measured once, in landscape: the rectangle that cuts the reels, the cells and the middles of the symbols in them, the dark sheet, the lit symbols and the boxes of a win, the tall pictures of open reels and their clips, the clips on symbols, and the height of a row that turns the reels' travel into pixels. The stage's stand-in for tests and the check of what the graphics card holds do the same.
+- **Both layouts share the pictures.** Each layout has its own sizes and places for symbols, their glow and their smeared copies, so a symbol that is larger in portrait does not shrink as it starts to blur. A strip gets as many more symbols above and below as the layout that needs more of them. Nothing new is made in a round or at a rotation.
+- **A rotation changes all of it at once,** before anything is drawn and before clips are placed again. How far a reel has traveled is already counted in rows. So each symbol stands between the same two places as before, and the reel stops at the same moment on the same symbols. The moments of a wave that has begun stay as they were.
+- **A tall picture needs the shape of its layout,** one cell wide and all rows high. So a game with the number gives its tall pictures a portrait picture of their own, as it can today. Without one, the landscape picture is fitted in as today and leaves a gap. Mechanaria's instructions say so.
+- **Two cases are still refused by name:** the number in a scene with a mask picture for the reels, and in one with symbols that have no picture. No game needs them today.
+- **If this slice is not merged by the end of January 5, 2027,** the first game with reels that open keeps the spacing of today, and the slice goes on without a date. The shared interface over a game and the keys after a click go first.
+
+**Verify** With a copy of the sample game with reels that open, without its mask picture and with 1.25, and once more with 0.8 and a portrait safe area that does not start at 0. At rest in both layouts it matches the picture that the shared library draws, within the [limit](#drawing). In portrait: a spin with its blur, a win in both styles, a small return, and one and three open reels with and without clips. Each of these is rotated in its middle, from either layout, and then equals one that opened in the other layout and came to the same moment: the cells, what cuts them, the dark sheet, the lit symbols and the open reels. A wave that is rotated in its middle goes on without a jump and ends in the right cells. A press, a reload and lost graphics in portrait. Counted: no texture is made and none uploaded in the first portrait spin, the first portrait win and a rotation in a round. The two refusals. Every game in the repository plays and looks as before. The speed check and the [layer budget](mechanaria-full-screen-demo.md#what-a-picture-may-cost) hold for the copy. The pull request has pictures of it in both layouts, with and without the number, and a clip of a rotation in the middle of a spin.
+
 ## Later
 
 None of these is authorized here.
 
+- **A control for the height of the rows in portrait** in Scenaria, and a mask picture for them.
 - **Scenaria: a whole game from one concept.** Making the pictures, the controls, and the commands that write and change new parts, including shadows with sliders. It is the next plan (Decision 6).
 - **The shared game file** (Decision 7). Symbol ids here are already the math's, so the file has nothing to translate. The engine trial suggests that it fixes the grid and the list of symbols before the concept is drawn. There, the concept had three reels and the math had five, and the frame had to be rebuilt by hand.
 - **A Mechanaria client for any game,** which opens a game by its shared file instead of naming one game's files.
