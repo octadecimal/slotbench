@@ -250,6 +250,7 @@ export function ReelsEditor(props: EditorProps<LinesDraft>) {
   function changeSource(rawSource: string) {
     if (readOnly) return;
     const nextSource = decodeReelSource(rawSource);
+    if (nextSource === "independent" && shift) return;
     if (
       nextSource === "independent" &&
       !cellWeightRows(active).some(([, weight]) => weight > 0)

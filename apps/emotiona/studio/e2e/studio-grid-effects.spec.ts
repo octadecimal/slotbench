@@ -5,9 +5,11 @@ import { decodeLinesDraft, type LinesDraft } from "../src/model/lines-draft";
 import { orchardLines } from "../src/model/lines-starter";
 import { classicWinRules } from "../src/round-contract/win-rules";
 import {
+  closePhonePanelSheet,
   expectRaisedSelection,
   isPhoneViewport,
   openStage,
+  openUtilityPanel,
   playtestTrigger,
   redoDraft,
   saveDraft,
@@ -27,6 +29,8 @@ const REEL_SHIFT_FIXTURE_PATH = path.resolve(
 test("authors reel shift by keyboard and verifies a retained shift offline", async ({
   page,
 }) => {
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
   await page.goto("/?studio-preview=game");
   const click = (name: string) =>
     page.getByRole("button", { name, exact: true }).click();
@@ -67,6 +71,23 @@ test("authors reel shift by keyboard and verifies a retained shift offline", asy
   await expect(second).not.toBeChecked();
   await click("Reels");
   await expect(page.getByText(/Reel 1 preceding stop/u)).toBeVisible();
+  const openDrawSource = async () => {
+    const inspector = await openUtilityPanel(page, "Inspector");
+    const source = inspector.getByLabel("Draw source");
+    if (!(await source.isVisible())) {
+      await inspector.getByText("Draw source", { exact: true }).click();
+    }
+    return source;
+  };
+  const blockedSource = await openDrawSource();
+  await expect(blockedSource).toHaveValue("cyclic");
+  await expect(blockedSource).toHaveAccessibleDescription(
+    "Reel shift requires cyclic reel strips. Turn off Reel shift to use independent cells.",
+  );
+  await expect(
+    blockedSource.getByRole("option", { name: "Independent cells" }),
+  ).toBeDisabled();
+  await closePhonePanelSheet(page);
   await click("Features");
   await click("Test");
   await page.getByRole("spinbutton", { name: "Seed" }).fill("4");
@@ -84,6 +105,16 @@ test("authors reel shift by keyboard and verifies a retained shift offline", asy
   await expect(
     page.getByText(/Marker lemon can shift reels 1, 3, 4, 5 down/u),
   ).toBeVisible();
+
+  await openStage(page, "Game");
+  await click("Features");
+  await click("Rules");
+  await click("Disable reel shift");
+  await click("Reels");
+  const availableSource = await openDrawSource();
+  await availableSource.selectOption("independent");
+  await expect(availableSource).toHaveValue("independent");
+  expect(pageErrors).toEqual([]);
 
   await page.goto("/verify");
   await page

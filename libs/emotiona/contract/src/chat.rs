@@ -275,15 +275,6 @@ pub struct Features {
     #[serde(deserialize_with = "present")]
     pub hold_spin: Option<HoldSpin>,
     pub grid_effects: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reel_shift: Option<ReelShift>,
-}
-
-#[derive(Debug, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ReelShift {
-    pub marker_ref: String,
-    pub reels: Vec<usize>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
