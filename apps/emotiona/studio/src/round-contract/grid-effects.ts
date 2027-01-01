@@ -198,7 +198,13 @@ function readAction(input: unknown) {
   const actionId = id(wire.id);
   const select = selection(wire.select);
   ensure(
-    !["cascade", "respin", "forced-grid", "carry-lock"].includes(actionId),
+    ![
+      "cascade",
+      "respin",
+      "forced-grid",
+      "carry-lock",
+      "symbol-convert",
+    ].includes(actionId),
     "Reserved grid action ID.",
   );
   ensure(
@@ -280,7 +286,13 @@ function readActionV8(
   const actionId = id(wire.id);
   const select = selection(wire.select, dimensions);
   ensure(
-    !["cascade", "respin", "forced-grid", "carry-lock"].includes(actionId),
+    ![
+      "cascade",
+      "respin",
+      "forced-grid",
+      "carry-lock",
+      "symbol-convert",
+    ].includes(actionId),
     "Reserved grid action ID.",
   );
   ensure(
@@ -749,6 +761,7 @@ export function readGridTransformation(
       "reel-shift",
       "symbol-leave",
       "symbol-fall",
+      "symbol-convert",
     ] as const),
     before: grid(wire.before),
     after: grid(wire.after),

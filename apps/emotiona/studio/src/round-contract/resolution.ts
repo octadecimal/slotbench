@@ -556,6 +556,13 @@ function resolveComposedDraft(
       "Paid-round counter is allowed only on the base mode",
     );
   }
+  requireValue(
+    wagerMode === undefined ||
+      features.every(
+        (feature) => feature.behavior.kind !== "symbol-conversion",
+      ),
+    "Symbol conversion cannot be used with an Ante Bet or Buy Bonus.",
+  );
   validateRoundCounter(base, features, wagerMode, dimensions, layout);
   validateReelShift(base, sortedFeatureModes, wagerMode);
   validateSymbolDrops(base, sortedFeatureModes, wagerMode, dimensions, layout);

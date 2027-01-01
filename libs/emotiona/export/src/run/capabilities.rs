@@ -2,7 +2,7 @@ use crate::{invalid, require};
 use emotiona_contract::{
     free_spins, grid_effects, independent, lines,
     resolution::ResolvedSnapshot,
-    round::{Event, Payload},
+    round::{Event, Payload, Variable},
     win_rules,
 };
 use serde::{Deserialize, Serialize};
@@ -21,6 +21,7 @@ pub enum EventCapability {
     ScaledCollect,
     ReelShift,
     SymbolDrops,
+    SymbolConversion,
 }
 
 /// Event capabilities a seeded archive must declare for this resolved snapshot.
@@ -39,7 +40,7 @@ pub fn required_event_capabilities(
         if composed.has_topology() {
             capabilities.push(TopologyWinRules);
         }
-        if composed.has_grid_effects() {
+        if composed.has_grid_effects() || composed.has_symbol_conversion() {
             capabilities.push(GridTransformations);
         }
         if composed.has_locked_coins() {
@@ -59,6 +60,9 @@ pub fn required_event_capabilities(
         }
         if composed.symbol_drops().is_some() {
             capabilities.push(SymbolDrops);
+        }
+        if composed.has_symbol_conversion() {
+            capabilities.push(SymbolConversion);
         }
         return Ok(capabilities);
     }
@@ -88,9 +92,15 @@ pub(crate) fn check_events(capabilities: &[EventCapability], events: &[Event]) -
                     "event requires an undeclared capability",
                 )?;
             }
-            Payload::VariableSet { .. } => {
+            Payload::VariableSet { id, value, .. } => {
                 require(
                     capabilities.contains(&ScopedVariables),
+                    "event requires an undeclared capability",
+                )?;
+                let conversion = id == "conversion-progress"
+                    || (id == "counter-mode" && *value == Variable::Text("symbol-conversion"));
+                require(
+                    !conversion || capabilities.contains(&SymbolConversion),
                     "event requires an undeclared capability",
                 )?;
             }
@@ -101,6 +111,12 @@ pub(crate) fn check_events(capabilities: &[EventCapability], events: &[Event]) -
                 )?;
                 // Symbol drop operations carry counts and reel moves of their
                 // own, so they need their capability in place of the two below.
+                if change.operation == "symbol-convert" {
+                    require(
+                        capabilities.contains(&SymbolConversion),
+                        "event requires an undeclared capability",
+                    )?;
+                }
                 let drop = matches!(change.operation, "symbol-leave" | "symbol-fall");
                 if drop {
                     require(
@@ -164,4 +180,35 @@ pub(crate) fn check_events(capabilities: &[EventCapability], events: &[Event]) -
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use emotiona_contract::{Amount, maximum_return::RoundAward, round::Scope};
+
+    #[test]
+    fn conversion_variables_need_their_capability() {
+        use EventCapability::*;
+        for (id, value) in [
+            ("conversion-progress", Variable::Counter(0)),
+            ("counter-mode", Variable::Text("symbol-conversion")),
+        ] {
+            let event = Event {
+                sequence: 0,
+                mode_path: vec!["base".into(), "free".into()],
+                delta: Amount(0),
+                running_total: RoundAward(0),
+                payload: Payload::VariableSet {
+                    scope: Scope::Feature,
+                    id: id.into(),
+                    previous: None,
+                    value,
+                },
+            };
+            let events = std::slice::from_ref(&event);
+            assert!(check_events(&[ScopedVariables], events).is_err(), "{id}");
+            assert!(check_events(&[ScopedVariables, SymbolConversion], events).is_ok());
+        }
+    }
 }

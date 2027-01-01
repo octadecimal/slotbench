@@ -1,0 +1,58 @@
+{
+  "version": 1,
+  "evaluatorVersion": 8,
+  "streamVersion": 1,
+  "id": "symbol-conversion",
+  "modeId": "base",
+  "dimensions": { "reels": 5, "rows": 2 },
+  "modes": [
+    {
+      "id": "base",
+      "symbols": ["A", "B", "C", "D", "M", "S", "X"],
+      "strips": [["M"], ["M"], ["M"], ["X"], ["X"]],
+      "lines": [{ "id": "top", "rows": [0, 0, 0, 0, 0] }],
+      "awards": [
+        { "symbolId": "S", "count": 5, "amount": ["10"], "quantize": "exact" }
+      ],
+      "winRules": {
+        "between": "sum",
+        "stack": "highest",
+        "wilds": [],
+        "multipliers": [],
+        "rules": [
+          {
+            "id": "paylines",
+            "kind": "line",
+            "direction": "left-to-right",
+            "minimum": 3,
+            "priority": 10,
+            "exclusive": false,
+            "overlap": true,
+            "within": "highest-per-path",
+            "symbols": [],
+            "awards": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "free",
+      "parent": "base",
+      "strips": [
+        ["S", "A", "X", "X"],
+        ["A", "M", "X", "X", "X"],
+        ["S", "X", "X", "X"],
+        ["A", "A", "X", "X"],
+        ["S", "X", "X", "X"]
+      ]
+    }
+  ],
+  "features": [
+    {
+      "modeId": "free",
+      "priority": 10,
+      "trigger": { "symbolId": "M", "from": ["base"], "entryThreshold": 3, "timing": "initial" },
+      "behavior": { "kind": "symbol-conversion", "sources": ["A", "B", "C", "D"], "destination": "S" }
+    }
+  ]
+}

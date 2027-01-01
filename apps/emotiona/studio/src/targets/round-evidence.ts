@@ -1,3 +1,4 @@
+import { conversionStageMarkers } from "../round-contract/composed";
 import {
   composedEvaluatorVersion,
   maxComposedSteps,
@@ -172,10 +173,26 @@ export async function readTargetRound(
           payload.id === "spins-remaining" &&
           payload.value.type === "counter" &&
           payload.previous?.type === "counter" &&
-          payload.value.value > payload.previous.value &&
-          (!isV8 || counterModes.at(-1) === "additive")
-        )
-          extensions += 1;
+          payload.value.value > payload.previous.value
+        ) {
+          if (!isV8 || counterModes.at(-1) === "additive") extensions += 1;
+          // A conversion grants spins at a stage, which is not a retrigger.
+          if (counterModes.at(-1) === "symbol-conversion")
+            tags.add(
+              `Conversion · ${payload.value.value - payload.previous.value} spins added`,
+            );
+        }
+        if (
+          payload.scope === "feature" &&
+          payload.id === "conversion-progress" &&
+          payload.value.type === "counter"
+        ) {
+          const stage = Math.floor(
+            payload.value.value / conversionStageMarkers,
+          );
+          for (let reached = 1; reached <= stage; reached += 1)
+            tags.add(`Conversion · stage ${reached}`);
+        }
         break;
       case "win-rules-evaluated":
         if (wins.length > 0) spins.push(wins.join(" + "));

@@ -25,6 +25,7 @@ const EFFECT_LABELS: Readonly<Partial<Record<string, string>>> = {
   respin: "Respin",
   "symbol-leave": "Value symbols leave",
   "symbol-fall": "Symbols fall",
+  "symbol-convert": "Convert symbols",
 };
 
 export interface MotionBeat {

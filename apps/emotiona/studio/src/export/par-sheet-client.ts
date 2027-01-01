@@ -51,6 +51,7 @@ export type ParSheetEventCapability =
   | "alternate-wager"
   | "reel-shift"
   | "symbol-drops"
+  | "symbol-conversion"
   | "scaled-collect";
 
 export type ParSheetPolicyKind =
@@ -290,6 +291,14 @@ export type ParSheetFeatureBehaviorSpec =
       readonly fullGridBonus?: string;
       readonly fullGridBonusMultiple?: string;
       readonly multiplier: ParSheetMultiplierConfig;
+    }
+  | {
+      readonly kind: "symbol-conversion";
+      readonly initialSpins: number;
+      readonly stageMarkers: number;
+      readonly stageSpins: number;
+      readonly sources: readonly string[];
+      readonly destination: string;
     };
 
 export interface ParSheetFeatureSpec {
@@ -403,6 +412,11 @@ export interface ParSheetFeaturePerformance {
   readonly resetsPerRound: ParSheetShare;
   readonly rtp: ParSheetShare;
   readonly avgWinPerEntry?: ParSheetShare;
+  readonly conversion?: {
+    /** Chance a round reaches each stage, first stage first. */
+    readonly stageProbability: readonly ParSheetShare[];
+    readonly spinsGrantedPerRound: ParSheetShare;
+  };
 }
 
 export interface ParSheetSymbolRtpEntry {
@@ -612,6 +626,7 @@ const eventCapabilityValues = [
   "scaled-collect",
   "reel-shift",
   "symbol-drops",
+  "symbol-conversion",
 ] as const;
 const policyKindValues = [
   "capped-continuation",
@@ -1355,6 +1370,20 @@ function readMultiplierConfig(
   };
 }
 
+function readConversionPerformance(value: unknown, label: string) {
+  const rec = asRecord(value, label);
+  return {
+    stageProbability: asArray(
+      rec.stageProbability,
+      `${label}.stageProbability`,
+    ).map((item, idx) => asShare(item, `${label}.stageProbability[${idx}]`)),
+    spinsGrantedPerRound: asShare(
+      rec.spinsGrantedPerRound,
+      `${label}.spinsGrantedPerRound`,
+    ),
+  };
+}
+
 function readFeature(value: unknown, idx: number): ParSheetFeatureSpec {
   const label = `features[${idx}]`;
   const rec = asRecord(value, label);
@@ -1409,8 +1438,29 @@ function readFeature(value: unknown, idx: number): ParSheetFeatureSpec {
         `${label}.behavior.multiplier`,
       ),
     };
+  } else if (behaviorKind === "symbol-conversion") {
+    behavior = {
+      kind: "symbol-conversion",
+      initialSpins: asCount(
+        behaviorRec.initialSpins,
+        `${label}.behavior.initialSpins`,
+      ),
+      stageMarkers: asCount(
+        behaviorRec.stageMarkers,
+        `${label}.behavior.stageMarkers`,
+      ),
+      stageSpins: asCount(
+        behaviorRec.stageSpins,
+        `${label}.behavior.stageSpins`,
+      ),
+      sources: asStringArray(behaviorRec.sources, `${label}.behavior.sources`),
+      destination: asString(
+        behaviorRec.destination,
+        `${label}.behavior.destination`,
+      ),
+    };
   } else {
-    fail(`${label}.behavior.kind must be additive or reset`);
+    fail(`${label}.behavior.kind is not a known feature behavior`);
   }
   return {
     modeId: asString(rec.modeId, `${label}.modeId`),
@@ -1714,6 +1764,14 @@ function readBreakdown(value: unknown): ParSheetBreakdownSummary {
         ),
         rtp: asShare(f.rtp, `breakdown.featurePerformance[${idx}].rtp`),
         ...(avgWinPerEntry !== undefined ? { avgWinPerEntry } : {}),
+        ...(f.conversion !== undefined && f.conversion !== null
+          ? {
+              conversion: readConversionPerformance(
+                f.conversion,
+                `breakdown.featurePerformance[${idx}].conversion`,
+              ),
+            }
+          : {}),
       };
     }),
     symbolRtp: asArray(rec.symbolRtp, "breakdown.symbolRtp").map(

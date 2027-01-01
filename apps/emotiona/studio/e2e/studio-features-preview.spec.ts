@@ -1056,3 +1056,109 @@ test("authors Hold & Spin alongside Free Spins with priority ordering, forced/se
     exportNav.getByRole("button", { name: "Package", exact: true }),
   ).toBeVisible();
 });
+
+test("authors symbol conversion by keyboard and plays a forced stage crossing", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  await page.goto("/?studio-preview=game");
+  const click = (name: string) =>
+    page.getByRole("button", { name, exact: true }).click();
+  await click("Start 5×3 Lines");
+  await click("Features");
+  await click("Enable Free Spins");
+  const hash = page.getByLabel("Math hash");
+  await expect(hash).toHaveText(/^[0-9a-f]{64}$/u);
+  const additive = await hash.textContent();
+
+  const flow = page.getByRole("group", { name: "Feature flow" });
+  await flow.getByRole("button", { name: /Entry trigger/u }).click();
+  let inspector = await openUtilityPanel(page, "Inspector");
+  const toggle = inspector.getByRole("checkbox", {
+    name: "Convert symbol types",
+  });
+  await toggle.press("Space");
+  await expect(toggle).toBeChecked();
+  const first = inspector.getByRole("combobox", { name: "First symbol" });
+  const destination = inspector.getByRole("combobox", { name: "Destination" });
+  const source = await first.inputValue();
+  const target = await destination.inputValue();
+  const targetName = await destination.locator("option:checked").textContent();
+  const sourceName = await first.locator("option:checked").textContent();
+  // A repeated symbol is reported until the keyboard puts the source back.
+  await first.focus();
+  await page.keyboard.type(targetName ?? "");
+  await expect(first).toHaveValue(target);
+  await expect(destination).toHaveValue(target);
+  await expect(
+    inspector.getByText("Choose six different symbols."),
+  ).toBeVisible();
+  await page.waitForTimeout(1_100);
+  await page.keyboard.type(sourceName ?? "");
+  await expect(first).toHaveValue(source);
+  await expect(
+    inspector.getByText("Choose six different symbols."),
+  ).toHaveCount(0);
+  await closePhonePanelSheet(page);
+
+  await expect(flow).toContainText("+2 spins each stage");
+  await expect(hash).toHaveText(/^[0-9a-f]{64}$/u);
+  await expect(hash).not.toHaveText(additive ?? "");
+  const converted = await hash.textContent();
+  // Each keystroke that changed a value is its own step back to Free Spins.
+  for (let step = 0; step < 12; step += 1) {
+    if ((await hash.textContent()) === additive) break;
+    await undoDraft(page);
+  }
+  await expect(hash).toHaveText(additive ?? "");
+  for (let step = 0; step < 12; step += 1) {
+    if ((await hash.textContent()) === converted) break;
+    await redoDraft(page);
+  }
+  await expect(hash).toHaveText(converted ?? "");
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(page.viewportSize()?.width ?? 0);
+  await saveDraft(page, "Conversion demo");
+  await page.reload();
+  await click("Features");
+  await expect(hash).toHaveText(converted ?? "");
+  await expect(flow).toContainText("+2 spins each stage");
+  await page.getByRole("tab", { name: "Rules", exact: true }).click();
+  const rules = page.getByRole("list", { name: "Ordered feature rules" });
+  await expect(rules.getByRole("button").nth(3)).toContainText("Stages");
+  await expect(rules).not.toContainText("Retrigger");
+
+  await page.getByRole("tab", { name: "Test", exact: true }).click();
+  const sample = page.getByRole("region", { name: "Free Spins sample replay" });
+  await sample.getByRole("button", { name: "Step →" }).click();
+  await sample.getByRole("button", { name: "Step →" }).click();
+  await expect(sample).toContainText("New stage added 2 spins");
+  await expect(sample).toContainText("3 of 12 markers");
+
+  const forced = page.waitForResponse((response) =>
+    response.url().endsWith("/api/studio/feature-test"),
+  );
+  await click("Force stage crossing");
+  const forcedResponse = await forced;
+  expect(forcedResponse.ok(), await forcedResponse.text()).toBe(true);
+  expect(await forcedResponse.json()).toMatchObject({
+    events: expect.arrayContaining([
+      expect.objectContaining({
+        payload: expect.objectContaining({
+          kind: "variable-set",
+          id: "conversion-progress",
+        }),
+      }),
+    ]),
+  });
+  await expect(
+    page.getByRole("option", { name: /Convert symbols/u }).first(),
+  ).toBeAttached();
+  inspector = await openUtilityPanel(page, "Inspector");
+  await expect(inspector.getByText("Stages")).toBeVisible();
+  await closePhonePanelSheet(page);
+  expect(pageErrors).toEqual([]);
+});

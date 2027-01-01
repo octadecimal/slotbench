@@ -9,7 +9,7 @@ import {
   requireGenerationOwner,
 } from "../runs/client";
 import { readDiversityComparison } from "../runs/diversity";
-import { maxComposedSteps } from "../round-contract/composed";
+import { conversionStages, maxComposedSteps } from "../round-contract/composed";
 import { readSeededRound } from "../round-contract/seeded";
 import {
   lessThan,
@@ -130,6 +130,18 @@ export function readBreakdown(
     return { rtp: ratio(row.rtp), events: references(row.events) };
   };
   const path = (value: unknown) => array(value, 17).map(label);
+  const conversion = (value: unknown) => {
+    const row = generationRecord(value);
+    const stageProbability = array(row.stageProbability, conversionStages).map(
+      (share) => ratio(share, true),
+    );
+    if (stageProbability.length !== conversionStages) invalidGeneration();
+    return {
+      stageProbability,
+      spinsGrantedPerRound: ratio(row.spinsGrantedPerRound),
+      crossings: references(row.crossings),
+    };
+  };
   const awardKeys = new Set<string>();
   const awards = array(wire.awards, 500_000).map((value) => {
     const [key, row] = array(value, 2);
@@ -192,6 +204,9 @@ export function readBreakdown(
       entries: references(row.entries),
       retriggers: references(row.retriggers),
       resets: row.resets === undefined ? [] : references(row.resets),
+      ...(row.conversion !== undefined && {
+        conversion: conversion(row.conversion),
+      }),
     };
   });
   const seen = new Set<number>();

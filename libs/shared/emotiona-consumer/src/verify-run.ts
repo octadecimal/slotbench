@@ -52,6 +52,11 @@ import {
 import { MarkerRoundAudit } from "./marker-collect.js";
 import { verifyReelShiftRound } from "./reel-shift.js";
 import {
+  CONVERSION_OPERATION,
+  isConversionVariable,
+  verifySymbolConversionRound,
+} from "./symbol-conversion.js";
+import {
   isSymbolDropOperation,
   verifySymbolDropRound,
 } from "./symbol-drops.js";
@@ -136,6 +141,7 @@ const VALID_CAPABILITIES = new Set<EventCapability>([
   "scaled-collect",
   "reel-shift",
   "symbol-drops",
+  "symbol-conversion",
 ]);
 
 const VALID_FAMILIES = new Set<DiversityFamily>(FAMILY_DECLARATION_ORDER);
@@ -1693,6 +1699,15 @@ function validateRunRound(
         ) {
           throw new Error("event requires an undeclared reel shift capability");
         }
+        const isConversion = payload["operation"] === CONVERSION_OPERATION;
+        if (
+          isConversion &&
+          (!math.symbolConversion || !capabilities.has("symbol-conversion"))
+        ) {
+          throw new Error(
+            "event requires an undeclared symbol conversion capability",
+          );
+        }
         assertExactKeys(
           payload,
           [
@@ -1708,7 +1723,9 @@ function validateRunRound(
             ...(guarded || leaves ? ["subtotal", "markerCount"] : []),
             ...(isReelShift || (isDrop && !leaves) ? ["reelMoves"] : []),
           ],
-          isReelShift || isDrop ? [] : ["heldCells", "lockedValues"],
+          isReelShift || isDrop || isConversion
+            ? []
+            : ["heldCells", "lockedValues"],
           guarded ? "marker collect evidence" : "grid-transformed",
         );
         asString(payload["action"], "grid-transformed.action");
@@ -1937,6 +1954,14 @@ function validateRunRound(
           throw new Error("variable-set on inactive scope");
         }
         const nextVar = parseVariable(payload["value"], "variable-set.value");
+        if (
+          isConversionVariable(varId, nextVar.canonicalValue) &&
+          (!math.symbolConversion || !capabilities.has("symbol-conversion"))
+        ) {
+          throw new Error(
+            "event requires an undeclared symbol conversion capability",
+          );
+        }
         const prevRaw = payload["previous"];
         const existing = targetScope.get(varId);
         if (prevRaw === null) {
@@ -2078,6 +2103,14 @@ function validateRunRound(
   }
   if (math.symbolDrops) {
     verifySymbolDropRound(eventsArr, math.symbolDrops, math.dimensions);
+  }
+  if (math.symbolConversion) {
+    verifySymbolConversionRound(
+      eventsArr,
+      math.symbolConversion,
+      math.dimensions,
+      math.layout,
+    );
   }
   if (
     roundMaxReturn !== undefined &&

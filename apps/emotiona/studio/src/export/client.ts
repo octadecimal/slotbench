@@ -240,6 +240,16 @@ export function requiredEventCapabilitiesForDefinition(
         behavior.kind === "reset"
       );
     });
+    const hasConversion = features.some((feature) => {
+      if (typeof feature !== "object" || feature === null) return false;
+      const behavior = (feature as Record<string, unknown>).behavior;
+      return (
+        typeof behavior === "object" &&
+        behavior !== null &&
+        "kind" in behavior &&
+        behavior.kind === "symbol-conversion"
+      );
+    });
     const baseWinRules: unknown = baseTuple[5];
     const baseGridEffects: unknown = baseTuple[6];
     const isBuyBonus = wagerMode?.kind === "buy-bonus";
@@ -307,7 +317,8 @@ export function requiredEventCapabilitiesForDefinition(
     if (hasTopology) {
       capabilities.push("topology-win-rules");
     }
-    if (hasGridEffects) {
+    // A conversion rewrites the grid without any Grid Effects.
+    if (hasGridEffects || hasConversion) {
       capabilities.push("grid-transformations");
     }
     if (hasLockedCoins) {
@@ -348,6 +359,7 @@ export function requiredEventCapabilitiesForDefinition(
     ) {
       capabilities.push("scaled-collect");
     }
+    if (hasConversion) capabilities.push("symbol-conversion");
     return capabilities;
   }
   return capabilitiesByEvaluator.get(evaluatorVersion);

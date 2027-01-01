@@ -1,3 +1,9 @@
+import {
+  conversionSpins,
+  conversionStageMarkers,
+  conversionStageSpins,
+  conversionTriggerMarkers,
+} from "../../round-contract/composed";
 import type { StepOn, TriggerTiming } from "../../round-contract/composed";
 import { freeSpinsFields } from "../../round-contract/free-spins";
 import type { GridEffectsConfigV8 } from "../../round-contract/grid-effects";
@@ -191,6 +197,22 @@ export function ruleDescription(
   const extraSpinWord = config.retriggerSpins === 1 ? "spin" : "spins";
   const timing = config.timing ?? "initial";
   const stepOn = config.stepOn ?? "spin";
+  if (config.conversion) {
+    switch (part) {
+      case "entry":
+        return `After the paid spin, ${conversionTriggerMarkers} or more ${pluralizeSymbol(symbolName, 2)} enter Free Spins with ${conversionSpins} spins.`;
+      case "feature":
+        return hasFeatureWeights
+          ? "Play each free spin with Feature cell weights."
+          : "Play each free spin with its own reels and paytable.";
+      case "credit":
+        return "Turn every unlocked source into the destination, then pay the converted grid at 1×.";
+      case "retrigger":
+        return `Every ${conversionStageMarkers} ${pluralizeSymbol(symbolName, conversionStageMarkers)} unlock the next of four symbols and add ${conversionStageSpins} spins.`;
+      case "exit":
+        return "Finish when no spins remain. Marker progress starts again with the next round.";
+    }
+  }
   switch (part) {
     case "entry": {
       const when =

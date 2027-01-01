@@ -1,5 +1,10 @@
 import { readRecord } from "../games/client";
 import { composedEvaluatorVersion } from "../round-contract/composed";
+import {
+  conversionSpins,
+  conversionStageSpins,
+  conversionTriggerMarkers,
+} from "../round-contract/composed";
 import type { FeatureConfig } from "../round-contract/composed";
 import { resolveLinesMath } from "../round-contract/resolution";
 import { isActive, isFullLayout } from "../round-contract/topology";
@@ -114,6 +119,21 @@ export function previewDefinition(text: string) {
 function featureConfigToDraftFreeSpins(
   feature: FeatureConfig,
 ): DraftFreeSpinsConfig {
+  if (feature.behavior.kind === "symbol-conversion") {
+    const { sources, destination } = feature.behavior;
+    return {
+      modeId: feature.modeId,
+      ...(feature.priority !== 0 && { priority: feature.priority }),
+      symbolId: feature.trigger.symbolId,
+      entryThreshold: conversionTriggerMarkers,
+      retriggerThreshold: conversionTriggerMarkers,
+      initialSpins: conversionSpins,
+      retriggerSpins: conversionStageSpins,
+      initialMultiplier: 1,
+      multiplierIncrement: 0,
+      conversion: { sources, destination },
+    };
+  }
   if (feature.behavior.kind !== "additive") {
     throw new Error("Expected an additive feature.");
   }
@@ -258,7 +278,7 @@ function importComposedWagerModeDraft(
   let freeSpins: DraftFreeSpinsConfig | undefined;
   let holdSpin: DraftHoldSpinConfig | undefined;
   for (const feat of comp.features) {
-    if (feat.behavior.kind === "additive") {
+    if (feat.behavior.kind !== "reset") {
       if (freeSpins !== undefined || feat.modeId !== "free-spins") {
         throw new Error(
           "Use a Studio editor definition to preserve modes, features or independent reels.",

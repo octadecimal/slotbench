@@ -189,6 +189,28 @@ export function Features({
             </div>
           </>
         )}
+        {report.features.map(
+          ({ path, conversion }) =>
+            conversion && (
+              <Facts
+                key={path.join("/")}
+                items={[
+                  ...conversion.stageProbability.map((share, stage) => ({
+                    label: `Reaches stage ${stage + 1}`,
+                    value: <Exact value={share} />,
+                    detail: "of rounds",
+                  })),
+                  {
+                    label: "Added spins",
+                    value: (
+                      <Exact value={conversion.spinsGrantedPerRound} unit="" />
+                    ),
+                    detail: "per round",
+                  },
+                ]}
+              />
+            ),
+        )}
         <PanelFooter>
           <p>
             Entry rate counts each paid round once. Visits count every entry,

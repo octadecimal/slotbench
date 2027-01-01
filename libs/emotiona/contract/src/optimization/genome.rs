@@ -63,7 +63,8 @@ impl ModeInheritanceFlags {
     }
 }
 
-fn first_additive_feature(
+/// Feature weights are fitted for any Free Spins. Rule genes need `Additive`.
+fn first_free_spins_feature(
     comp: &composed::Resolved,
 ) -> Option<(
     usize,
@@ -71,7 +72,7 @@ fn first_additive_feature(
     &composed::ComposedModeDefinition,
 )> {
     comp.features.iter().enumerate().find_map(|(idx, feat)| {
-        matches!(feat.behavior, FeatureBehavior::Additive { .. }).then(|| {
+        (!matches!(feat.behavior, FeatureBehavior::Reset { .. })).then(|| {
             let mode = comp
                 .mode(&feat.mode_id)
                 .expect("validated composed feature mode");
@@ -145,8 +146,8 @@ impl GeneSupport {
             let base_strips_adjustable = !base_is_independent
                 && comp.reel_shift().is_none()
                 && comp.symbol_drops().is_none();
-            let first_additive = first_additive_feature(comp);
-            let feature_has_independent = first_additive
+            let first_free = first_free_spins_feature(comp);
+            let feature_has_independent = first_free
                 .is_some_and(|(_, _, mode)| matches!(mode.source, ModeSource::Independent(_)));
             let rule_awards = comp.base.win_rules.has_non_line_awards();
             let grid_refill_weights = comp
@@ -159,7 +160,9 @@ impl GeneSupport {
                 .grid_effects
                 .as_ref()
                 .is_some_and(grid_effects::Config::has_collect_actions);
-            let free_spins_rules = first_additive.is_some();
+            let free_spins_rules = first_free.is_some_and(|(_, feat, _)| {
+                matches!(feat.behavior, FeatureBehavior::Additive { .. })
+            });
             let mut modes = BTreeMap::new();
             for feat in &comp.features {
                 let Some(mode) = comp.mode(&feat.mode_id) else {
@@ -799,8 +802,8 @@ enum InnerPatcher<'a> {
         config: &'a RawValue,
     },
     Composed {
-        first_additive_index: Option<usize>,
-        first_additive_mode_id: Option<String>,
+        first_free_index: Option<usize>,
+        first_free_mode_id: Option<String>,
         mode_inheritance: Vec<ResolvedModeInheritance>,
     },
 }
@@ -903,9 +906,9 @@ impl<'a> InnerPatcher<'a> {
             {
                 return None;
             }
-            let first_additive = first_additive_feature(comp);
-            let first_additive_index = first_additive.map(|(idx, _, _)| idx);
-            let first_additive_mode_id = first_additive.map(|(_, feat, _)| feat.mode_id.clone());
+            let first_free = first_free_spins_feature(comp);
+            let first_free_index = first_free.map(|(idx, _, _)| idx);
+            let first_free_mode_id = first_free.map(|(_, feat, _)| feat.mode_id.clone());
             let mut mode_inheritance = Vec::with_capacity(comp.feature_modes.len());
             for mode in &comp.feature_modes {
                 let explicit = inherited_from_base.get(&mode.mode_id).copied();
@@ -914,21 +917,20 @@ impl<'a> InnerPatcher<'a> {
                 let init_lines = mode.lines == comp.base.lines;
                 let init_win_rules = mode.win_rules == comp.base.win_rules;
                 let init_grid_effects = mode.grid_effects == comp.feature_base_grid_effects();
-                let is_first_additive =
-                    first_additive_mode_id.as_deref() == Some(mode.mode_id.as_str());
+                let is_first_free = first_free_mode_id.as_deref() == Some(mode.mode_id.as_str());
                 let explicit_source = explicit.and_then(|f| f.source);
-                if is_first_additive
+                if is_first_free
                     && let (Some(es), Some(ms)) = (explicit_source, mirror_feature_source)
                     && es != ms
                 {
                     return None;
                 }
-                let source_hint = explicit_source.or(if is_first_additive {
+                let source_hint = explicit_source.or(if is_first_free {
                     mirror_feature_source
                 } else {
                     None
                 });
-                let inherit_source = if has_feature_weight_gene && is_first_additive {
+                let inherit_source = if has_feature_weight_gene && is_first_free {
                     if source_hint == Some(true) {
                         return None;
                     }
@@ -951,8 +953,8 @@ impl<'a> InnerPatcher<'a> {
                 });
             }
             return Some(Self::Composed {
-                first_additive_index,
-                first_additive_mode_id,
+                first_free_index,
+                first_free_mode_id,
                 mode_inheritance,
             });
         }
@@ -1056,8 +1058,8 @@ impl<'a> InnerPatcher<'a> {
         patch: &MaterializePatch<'_>,
     ) -> Result<Vec<u8>, Rejection> {
         if let Self::Composed {
-            first_additive_index,
-            first_additive_mode_id,
+            first_free_index,
+            first_free_mode_id,
             mode_inheritance,
         } = self
         {
@@ -1116,7 +1118,7 @@ impl<'a> InnerPatcher<'a> {
                     feat_mode.source = ModeSource::Cyclic(strips.clone());
                 } else if let Some(weights) = mode_patch.and_then(|p| p.weights.as_ref()) {
                     feat_mode.source = ModeSource::Independent(weights.clone());
-                } else if first_additive_mode_id.as_deref() == Some(feat_mode.mode_id.as_str())
+                } else if first_free_mode_id.as_deref() == Some(feat_mode.mode_id.as_str())
                     && let Some(fw) = patch.feature_weights
                 {
                     feat_mode.source = ModeSource::Independent(fw.to_vec());
@@ -1164,7 +1166,7 @@ impl<'a> InnerPatcher<'a> {
             }
 
             if let Some(fs_patch) = patch.composed_free_spins_rules {
-                let idx = (*first_additive_index).ok_or(Rejection::InvalidSnapshot)?;
+                let idx = (*first_free_index).ok_or(Rejection::InvalidSnapshot)?;
                 let FeatureBehavior::Additive {
                     initial_spins,
                     retrigger_spins,
@@ -1706,7 +1708,7 @@ fn hold_spin_rule_baseline_for_feature(
 
 fn free_spins_rule_baseline(source: &ResolvedSnapshot) -> Option<FreeSpinsRuleBaseline> {
     if let Some(comp) = source.composed() {
-        let (_, feat, mode) = first_additive_feature(comp)?;
+        let (_, feat, mode) = first_free_spins_feature(comp)?;
         free_spins_rule_baseline_for_feature(feat, mode)
     } else {
         let cfg = &source.free_spins()?.config;
@@ -1853,7 +1855,7 @@ type FeatureIndependentRef<'a> = (&'a [String], &'a [(String, u32)]);
 
 fn feature_independent_source(source: &ResolvedSnapshot) -> Option<FeatureIndependentRef<'_>> {
     if let Some(comp) = source.composed() {
-        let (_, _, mode) = first_additive_feature(comp)?;
+        let (_, _, mode) = first_free_spins_feature(comp)?;
         match &mode.source {
             ModeSource::Independent(weights) => Some((mode.symbols.as_slice(), weights.as_slice())),
             ModeSource::Cyclic(_) => None,
@@ -2725,8 +2727,7 @@ impl<'a> GeneSpace<'a> {
         let mut mode_spaces = Vec::new();
         if let Some(comp) = source.composed() {
             let mode_inheritance = patcher.composed_mode_inheritance()?;
-            let first_additive_id =
-                first_additive_feature(comp).map(|(_, f, _)| f.mode_id.as_str());
+            let first_free_id = first_free_spins_feature(comp).map(|(_, f, _)| f.mode_id.as_str());
             for (mode_id, mg) in &settings.mode_genes {
                 let mode_index = comp
                     .feature_modes
@@ -2738,11 +2739,11 @@ impl<'a> GeneSpace<'a> {
                 let inh = mode_inheritance[mode_index];
                 let mode_support = support.modes.get(mode_id).copied()?;
 
-                let is_first_additive = first_additive_id == Some(mode_id.as_str());
-                if is_first_additive && settings.feature_weights.is_some() && mg.weights.is_some() {
+                let is_first_free = first_free_id == Some(mode_id.as_str());
+                if is_first_free && settings.feature_weights.is_some() && mg.weights.is_some() {
                     return None;
                 }
-                if is_first_additive
+                if is_first_free
                     && settings.free_spins_rules.is_some()
                     && mg.free_spins_rules.is_some()
                 {

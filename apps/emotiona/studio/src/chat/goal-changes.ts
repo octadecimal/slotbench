@@ -516,6 +516,10 @@ function freeSpins(draft: LinesDraft, goal: Named<"free-spins">): Changed {
     ([name, value]) =>
       base.freeSpins?.[name as keyof typeof base.freeSpins] !== value,
   );
+  if (differs && base.freeSpins?.conversion)
+    throw new Refused(
+      "These Free Spins convert symbol types, which fixes their spins and triggers. Turn off Convert symbol types in Features to change them.",
+    );
   if (!base.freeSpins || !differs)
     return { draft: base, note: has ? "" : "Adds Free Spins." };
   return {
