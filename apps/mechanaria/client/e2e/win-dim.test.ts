@@ -111,7 +111,7 @@ async function openingGame(root: string, edge: Edge | undefined) {
     grid: { maskId?: string };
     layouts: Record<
       string,
-      { placements: Record<string, { visible?: boolean }> }
+      { placements: Record<string, { visible?: boolean; opacity?: number }> }
     >;
   };
   for (const symbol of scene.symbols) symbol.scale = 1.3;
@@ -124,7 +124,10 @@ async function openingGame(root: string, edge: Edge | undefined) {
       "piece-gardener",
     ]) {
       const placement = placements[id];
-      if (placement && id !== edge) placement.visible = false;
+      if (!placement) continue;
+      if (id !== edge) placement.visible = false;
+      // Nearly clear: it still stands there, and hides nothing that is drawn past the opening.
+      else placement.opacity = 0.02;
     }
   }
   await writeFile(scenePath, JSON.stringify(scene));
