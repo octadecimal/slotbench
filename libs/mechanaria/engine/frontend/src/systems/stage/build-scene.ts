@@ -678,7 +678,9 @@ export function buildScene(
         const state = activeSymbolWin;
         if (
           !state ||
-          (state.sheetOpacity <= 0.001 && state.winners.length === 0)
+          (state.sheetOpacity <= 0.001 &&
+            state.winners.length === 0 &&
+            (state.othersBrightness ?? 1) >= 0.999)
         ) {
           winSheetLayer!.visible = false;
           winWinnerLayer.visible = false;
@@ -712,6 +714,10 @@ export function buildScene(
             >(),
         );
         const nextFallbacks = new Set<Container>();
+        // Without a sheet the winners' rows keep their own brightness on the strips too, for
+        // their shadows and their clips.
+        const { othersBrightness } = state;
+        const rowBrightness = reels.map(() => new Map<number, number>());
         const { opening, rows, cells } = activeReelGrid;
         const cellH = opening.height / Math.max(1, rows);
         const openingBottom = opening.y + opening.height;
@@ -724,9 +730,12 @@ export function buildScene(
         for (const winner of state.winners) {
           if (reels[winner.reel]?.isOpen) {
             if (!(state.trackRoll && stoppedDuringFade[winner.reel])) {
+              // A won reel fills itself already, and stays as bright as it is.
               lifted.set(
                 winner.reel,
-                Math.max(winner.brightness, lifted.get(winner.reel) ?? 0),
+                othersBrightness === undefined
+                  ? Math.max(winner.brightness, lifted.get(winner.reel) ?? 0)
+                  : 1,
               );
             }
             continue;
@@ -765,6 +774,12 @@ export function buildScene(
           const symLook =
             symbolId !== undefined ? looksMap.get(symbolId) : undefined;
           const s = winner.scale ?? 1;
+          if (othersBrightness !== undefined) {
+            rowBrightness[winner.reel]!.set(
+              winner.row + whole,
+              winner.brightness,
+            );
+          }
 
           if (!symLook) {
             const slotRow = winner.row + whole;
@@ -848,15 +863,19 @@ export function buildScene(
             state.nonWinnerScale,
             hiddenByReel[col]!,
             promotedFallbacksByReel[col],
+            othersBrightness,
+            rowBrightness[col],
           );
         }
 
         for (const [column, reel] of reels.entries()) {
           const brightness = lifted.get(column);
           reel.liftTall(
-            brightness === undefined
-              ? undefined
-              : { layer: winFallbackLayer, brightness },
+            brightness !== undefined
+              ? { layer: winFallbackLayer, brightness }
+              : othersBrightness === undefined
+                ? undefined
+                : { brightness: othersBrightness },
           );
         }
 

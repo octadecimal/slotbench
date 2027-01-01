@@ -79,6 +79,11 @@ export interface SymbolWinState {
   readonly sheetOpacity: number;
   /** Scale factor around each non-winning symbol's cell center (`1` when still or with reduced motion). */
   readonly nonWinnerScale: number;
+  /**
+   * How bright each symbol that is not among the winners stays, `0..1`, by its own color.
+   * Without it they keep theirs, and the sheet darkens them.
+   */
+  readonly othersBrightness?: number;
   /** Winning cells standing above the dark sheet. */
   readonly winners: readonly SymbolWinCell[];
   /** When true, winners track reel strip travel during a new spin until the sheet fades out. */

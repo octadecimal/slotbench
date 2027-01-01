@@ -142,7 +142,8 @@ const waterlineSoft = 0.24;
 
 /** A tall picture drawn above the dark sheet of a win. */
 export interface LiftedTall {
-  readonly layer: RenderLayer;
+  /** Without it the picture stays in its reel, and only its brightness changes. */
+  readonly layer?: RenderLayer;
   readonly brightness: number;
 }
 
@@ -206,6 +207,9 @@ export class DrawnPart implements StagePart {
   readonly #rowRefresh = new Map<number, Set<() => void>>();
   readonly #fallbackSlots = new Map<number, Container>();
   #symbolScale = 1;
+  /** How bright the symbols of this part are, and the rows that have their own. */
+  #brightness = 1;
+  #rowBrightness: ReadonlyMap<number, number> = new Map();
   #hiddenRows = new Set<number>();
   readonly #liftedSync = new Set<() => void>();
   readonly #shadowContainer: Container | undefined;
@@ -319,6 +323,12 @@ export class DrawnPart implements StagePart {
   fallbackSlotAt(row: number): Container | undefined {
     return this.#fallbackSlots.get(row);
   }
+  #brightnessOf(row: number | undefined): number {
+    return (
+      (row === undefined ? undefined : this.#rowBrightness.get(row)) ??
+      this.#brightness
+    );
+  }
   setSymbolPresentation(
     scale: number,
     hiddenRows: ReadonlySet<number>,
@@ -326,13 +336,25 @@ export class DrawnPart implements StagePart {
       number,
       { readonly scale: number; readonly tint: number }
     >,
+    brightness = 1,
+    rowBrightness: ReadonlyMap<number, number> = new Map(),
   ) {
+    const relit =
+      brightness !== this.#brightness ||
+      rowBrightness.size !== this.#rowBrightness.size ||
+      [...rowBrightness].some(
+        ([row, own]) => this.#rowBrightness.get(row) !== own,
+      );
+    this.#brightness = brightness;
+    this.#rowBrightness = rowBrightness;
     let fallbacksChanged = false;
     for (const [row, container] of this.#fallbackSlots) {
       if (container.destroyed) continue;
       const promoted = promotedFallbacks?.get(row);
       const nextScale = promoted ? promoted.scale : scale;
-      const nextTint = promoted ? promoted.tint : 0xffffff;
+      const nextTint = promoted
+        ? promoted.tint
+        : scaleHexTint(0xffffff, this.#brightnessOf(row));
       if (
         container.scale.x !== nextScale ||
         container.scale.y !== nextScale ||
@@ -353,8 +375,8 @@ export class DrawnPart implements StagePart {
         }
       }
     }
-    if (same && !fallbacksChanged) return;
-    if (!same) {
+    if (same && !fallbacksChanged && !relit) return;
+    if (!same || relit) {
       this.#symbolScale = scale;
       this.#hiddenRows = new Set(hiddenRows);
       this.lookChanged();
@@ -409,6 +431,7 @@ export class DrawnPart implements StagePart {
       container.position.set(slot.center.x, slot.center.y);
       container.pivot.set(slot.center.x, slot.center.y);
       container.scale.set(this.#symbolScale);
+      container.tint = scaleHexTint(0xffffff, this.#brightnessOf(slot.row));
       container.alpha = this.#rowOpacity.get(slot.row) ?? 1;
       this.#attached.addChild(container);
       this.#fallbackSlots.set(slot.row, container);
@@ -755,10 +778,15 @@ export class DrawnPart implements StagePart {
         },
       });
     }
-    const place = (sprite: Sprite, look: SymbolImageLook) => {
+    const place = (
+      sprite: Sprite,
+      look: SymbolImageLook,
+      brightness: number,
+    ) => {
       const s = this.#symbolScale;
       sprite.texture = look.texture;
-      sprite.tint = look.tint;
+      sprite.tint =
+        brightness < 1 ? scaleHexTint(look.tint, brightness) : look.tint;
       sprite.setFromMatrix(
         new Matrix(
           look.matrix.a * s,
@@ -804,6 +832,11 @@ export class DrawnPart implements StagePart {
         lastRest = this.rest;
       }
       const blur = this.#blur;
+      // Each picture is darkened in one place: by the cell that holds it, which also holds
+      // a clip's, or else by its own color.
+      const lit = this.#brightnessOf(row);
+      const own = cellContainer ? 1 : lit;
+      if (cellContainer) cellContainer.tint = scaleHexTint(0xffffff, lit);
       const seen = row === undefined ? 1 : (this.#rowOpacity.get(row) ?? 1);
       if (shown === undefined || seen === 0) {
         symbolSprite.visible = false;
@@ -820,13 +853,13 @@ export class DrawnPart implements StagePart {
           : 1;
         const blurAlpha = hasBlur ? Math.min(1, 2 * blur) : 0;
         if (look.shadow) {
-          place(shadowSprite, look.shadow);
+          place(shadowSprite, look.shadow, lit);
           shadowSprite.alpha = seen;
         } else {
           shadowSprite.visible = false;
         }
         if (sharpAlpha > 0) {
-          place(symbolSprite, look.symbol);
+          place(symbolSprite, look.symbol, own);
           symbolSprite.alpha = sharpAlpha * seen;
           symbolSprite.renderable =
             row === undefined || !this.#hiddenRows.has(row);
@@ -835,7 +868,7 @@ export class DrawnPart implements StagePart {
         }
         if (blurSprite) {
           if (hasBlur && blurAlpha > 0 && look.blur) {
-            place(blurSprite, look.blur);
+            place(blurSprite, look.blur, own);
             blurSprite.alpha = blurAlpha * seen;
             blurSprite.renderable =
               row === undefined || !this.#hiddenRows.has(row);

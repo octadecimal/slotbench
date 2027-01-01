@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 import { readScene } from "../../scene/index.ts";
 import { createClock } from "../clock/index.ts";
 import { buildScene } from "./build-scene.ts";
+import { scaleHexTint } from "./drawn-part.ts";
 
 const place = (x: number, y: number, more: object = {}) => ({
   position: { x, y },
@@ -1139,6 +1140,48 @@ describe("buildScene", () => {
     expect(frame.texture).toBe(textures.get("frame-1"));
 
     built.dispose();
+  });
+
+  it("darkens each symbol that is not among the winners by its color, without a sheet", () => {
+    const scene = readScene(wholeGame);
+    const textures = sceneTextures(scene);
+    const table = buildScene(scene, textures, () => {}, new Texture());
+    const reelsEl = table.elements.get("reels")!;
+    const [first, second] = [...scene.symbols.keys()];
+    const reel = reelsEl.reel(0);
+    const sprites = [0, 1].map((row) => {
+      const box = reelsEl.grid.cells[0]![row]!;
+      const before = reel.container.children[0]!.children.length;
+      reel
+        .attachSymbol(
+          { x: box.x + box.width / 2, y: box.y + box.height / 2 },
+          row,
+        )
+        .show(row === 0 ? first! : second!);
+      return reel.container.children[0]!.children[before] as Sprite;
+    });
+    const untouched = sprites.map((sprite) => sprite.tint);
+
+    reelsEl.setSymbolWin({
+      sheetOpacity: 0,
+      nonWinnerScale: 0.95,
+      othersBrightness: 0.5,
+      winners: [{ reel: 0, row: 0, brightness: 1, glowOpacity: 0.9 }],
+    });
+    const strips = reelsEl.container.children.find(
+      (child): child is Container =>
+        child instanceof Container && child.mask != null,
+    )!;
+    const sheet = strips.children.find((child) => child instanceof Graphics);
+    expect(sheet?.visible ?? false).toBe(false);
+    expect(sprites[1]!.tint).toBe(scaleHexTint(untouched[1]!, 0.5));
+    // The winner stands on its strip no longer, and its copy is not darkened.
+    expect(sprites[0]!.renderable).toBe(false);
+    const copies = (strips.children.at(-1)!.children[1] as Container).children;
+    expect(copies[0]!.tint).toBe(untouched[0]);
+
+    reelsEl.setSymbolWin(undefined);
+    expect(sprites.map((sprite) => sprite.tint)).toEqual(untouched);
   });
 
   it("hides the moving strip slot carrying each promoted winner across whole-cell steps, early stops, skips, jumps, turns, and look changes", () => {

@@ -33,6 +33,9 @@ function open({
   style = "boxes",
   kind = "plain",
   color = defaultBoxColor,
+  dim = 0,
+  grow = 0.12,
+  easeMs = 180,
   references = { cells, sound: chime },
   withEngineFields = true,
 }: {
@@ -44,6 +47,9 @@ function open({
   style?: "boxes" | "symbols";
   kind?: "gilded" | "corners" | "plain";
   color?: string;
+  dim?: number;
+  grow?: number;
+  easeMs?: number;
   references?: Record<string, typeof cells | typeof chime>;
   withEngineFields?: boolean;
 } = {}) {
@@ -94,6 +100,9 @@ function open({
       style,
       kind,
       color,
+      dim,
+      grow,
+      easeMs,
     },
     references,
     model: model.reader,
@@ -2585,5 +2594,129 @@ describe("gilded and corners boxes", () => {
           ?.symbolGlowsPrepared,
       ).toBe(true);
     });
+  });
+});
+
+describe("symbols win style with dim", () => {
+  const rootRef = { scene: "table", element: "reels" };
+  const lines: [number, number][][] = [
+    [
+      [0, 0],
+      [1, 0],
+    ],
+    [
+      [0, 1],
+      [1, 2],
+    ],
+  ];
+
+  function dimmed(more: Parameters<typeof open>[0] = {}) {
+    const game = open({
+      time: 600,
+      style: "symbols",
+      dim: 0.5,
+      grow: 0.1,
+      easeMs: 200,
+      references: { root: rootRef, cells, sound: chime },
+      ...more,
+    });
+    game.model.write("round.events", [
+      {
+        payload: {
+          kind: "win-rules-evaluated",
+          candidates: lines.map((positions) => ({
+            disposition: "accepted",
+            positions,
+          })),
+        },
+      },
+    ]);
+    const state = () =>
+      game.stage.snapshot().scenes["table"]?.elements["reels"]?.symbolWin;
+    const winner = (reel: number, row: number) =>
+      state()!.winners.find((one) => one.reel === reel && one.row === row)!;
+    return { ...game, state, winner };
+  }
+
+  it("dims each losing symbol in the ease time, without a sheet, and never darkens a winner of the line", async () => {
+    const { clock, state, winner, mark } = dimmed();
+    const done = mark(...lines[0]!);
+    clock.advance(16);
+    expect(winner(1, 0).brightness).toBe(1);
+
+    clock.advance(84);
+    expect(state()!.sheetOpacity).toBe(0);
+    // Halfway, to the nearest frame.
+    expect(state()!.othersBrightness).toBeCloseTo(0.75, 1);
+    expect(winner(1, 0).brightness).toBe(1);
+
+    clock.advance(132);
+    expect(state()!.othersBrightness).toBeCloseTo(0.5, 4);
+    expect(state()!.nonWinnerScale).toBeCloseTo(0.95, 4);
+
+    clock.advance(200);
+    expect(winner(0, 0).brightness).toBe(1);
+    expect(winner(0, 0).scale).toBeGreaterThanOrEqual(1.1);
+    expect(winner(0, 0).scale).toBeLessThanOrEqual(1.1 * 1.02);
+    // A winner of a line that is still to come is barely dimmed and not enlarged.
+    expect(winner(0, 1).brightness).toBeCloseTo(1 - 0.5 * 0.45, 4);
+    expect(winner(0, 1).scale).toBeUndefined();
+    clock.advance(300);
+    await done;
+  });
+
+  it("enlarges only the shown line, and all of them when the lines are held", async () => {
+    const { clock, winner, mark, running } = dimmed();
+    const first = mark(...lines[0]!);
+    clock.advance(700);
+    await first;
+    const second = mark(...lines[1]!);
+    clock.advance(400);
+    expect(winner(0, 0).brightness).toBeCloseTo(1 - 0.5 * 0.45, 4);
+    expect(winner(0, 0).scale).toBeUndefined();
+    expect(winner(0, 1).brightness).toBe(1);
+    expect(winner(0, 1).scale).toBeGreaterThanOrEqual(1.1);
+    clock.advance(300);
+    await second;
+
+    await running.call("hold");
+    clock.advance(400);
+    for (const [reel, row] of lines.flat()) {
+      expect(winner(reel, row).brightness).toBe(1);
+      expect(winner(reel, row).scale).toBeGreaterThanOrEqual(1.1);
+    }
+  });
+
+  it("only dims, without growth or a step back, at a strength of 0", async () => {
+    const { clock, state, winner, mark } = dimmed({ strength: 0 });
+    const done = mark(...lines[0]!);
+    clock.advance(400);
+    expect(state()!.othersBrightness).toBeCloseTo(0.5, 4);
+    expect(state()!.nonWinnerScale).toBe(1);
+    expect(winner(0, 0).scale).toBeUndefined();
+    clock.advance(300);
+    await done;
+  });
+
+  it("brings the brightness back as it leaves, and marks nothing in a quiet round", async () => {
+    const { clock, state, mark, running, model } = dimmed();
+    const done = mark(...lines[0]!);
+    clock.advance(700);
+    await done;
+    await running.call("clear", { soft: true });
+    clock.advance(350);
+    expect(state()!.othersBrightness).toBeGreaterThan(0.5);
+    expect(state()!.othersBrightness).toBeLessThan(1);
+    clock.advance(400);
+    expect(state()).toBeUndefined();
+
+    model.write("settled.celebrates", false);
+    void mark(...lines[0]!);
+    expect(state()).toBeUndefined();
+  });
+
+  it("refuses a dim outside its limits or beside boxes by name", () => {
+    expect(() => dimmed({ dim: 0.1 })).toThrow(/dim.*0\.2.*0\.7/);
+    expect(() => dimmed({ style: "boxes" })).toThrow(/dim.*symbols/);
   });
 });
