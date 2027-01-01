@@ -35,6 +35,49 @@ vi.setConfig({ testTimeout: 90_000, hookTimeout: 90_000 });
 
 const gamesDir = join(import.meta.dirname, "../../../../libs/mechanaria/games");
 
+it("keeps Opening Six with taller portrait rows within the picture budget", async () => {
+  const dir = join(gamesDir, "opening-six");
+  const opened = await readGameFolder(dir);
+  const base = scenesOf(opened)["pocket-table"]!;
+  const document = structuredClone(base.document);
+  document.layouts.portrait!.rowScale = 1.25;
+  delete document.grid.maskId;
+  const scene = {
+    ...readScene(document),
+    ...(base.motion && { motion: base.motion }),
+    ...(base.clips && { clips: base.clips }),
+  };
+  const result = await checkBudget({
+    game: opened.game,
+    scene,
+    rounds: new Map([
+      ["loss", opened.rounds.get("loss")!],
+      ["big-win", opened.rounds.get("big-win")!],
+    ]),
+    imageInfo: await readGameImageInfo(dir, opened.manifest),
+  });
+  expect(result.problems).toEqual([]);
+  for (const name of ["landscape", "portrait"]) {
+    const reports = result.moments.filter(({ layout }) => layout === name);
+    expect(
+      reports
+        .flatMap(({ layers }) => layers)
+        .some(({ name }) => name.startsWith("reel-mask:")),
+    ).toBe(false);
+    expect(
+      reports.some(({ layers }) =>
+        layers.some(({ name }) => name.startsWith("symbol-blur:")),
+      ),
+      `${name} spin includes blurred symbols`,
+    ).toBe(true);
+    expect(
+      reports.some(({ layers }) =>
+        layers.some(({ name }) => name.startsWith("tall:")),
+      ),
+    ).toBe(true);
+  }
+});
+
 function withInjectedModule(
   baseGame: Awaited<ReturnType<typeof readGameFolder>>["game"],
   libraryName: string,

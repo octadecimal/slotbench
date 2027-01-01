@@ -34,6 +34,20 @@ export function reelBoxes({ opening, cells }: ReelGrid): Box[] {
   );
 }
 
+/** Extends a resting reel with the scene's symbol strip, as in the shared drawing. */
+export function restingReelSymbol(
+  reel: readonly (string | null)[],
+  rows: number,
+  strip: readonly string[],
+  row: number,
+) {
+  const length = rows + 2 * strip.length;
+  const index = ((row % length) + length) % length;
+  if (index < rows) return reel[index] ?? null;
+  const last = strip.indexOf(reel[rows - 1] ?? "");
+  return strip[(last + index - rows + 1) % strip.length];
+}
+
 /** Moves an attachment to the same row of a reel whose opening changed. */
 export function placeReelSlot(
   center: { readonly x: number; readonly y: number },

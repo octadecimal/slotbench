@@ -798,6 +798,9 @@ export class DrawnPart implements StagePart {
           center,
           placeReelSlot(at, row, reelOptions.rows, attachedRest, this.rest),
         );
+        const fallback = this.#fallbackSlots.get(row);
+        fallback?.position.set(center.x, center.y);
+        fallback?.pivot.set(center.x, center.y);
         lastRest = this.rest;
       }
       const blur = this.#blur;

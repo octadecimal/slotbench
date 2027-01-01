@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { expect, type Page } from "@playwright/test";
 import { BuiltScene, drawScene, transformPoint } from "@slotbench/scene";
 import wholeGame from "@slotbench/scene/fixtures/whole-game.json" with { type: "json" };
-import { portraitRows } from "./portrait-rows.test-support.ts";
+import { portraitRows } from "./portrait-rows-fixture.ts";
 
 /** Checks every pixel of the canvas against the shared picture of the whole game. */
 export async function expectWholeGamePicture(

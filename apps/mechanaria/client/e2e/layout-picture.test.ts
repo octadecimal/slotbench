@@ -76,35 +76,37 @@ for (const destination of ["landscape", "portrait"] as const) {
       });
     }
     await samePicture();
-    await turn(start);
-    for (const view of [page, comparison]) {
-      await view.evaluate(() => {
-        const proof = window.spinProof;
-        const area = proof.stage.system.element({
-          scene: "whole-game",
-          element: "reels",
+    for (const [style, celebrates] of [
+      ["symbols", true],
+      ["boxes", true],
+      ["symbols", false],
+    ] as const) {
+      await turn(start);
+      for (const view of [page, comparison]) {
+        await view.evaluate(
+          ([style, celebrates]) => {
+            const proof = window.spinProof;
+            proof.showWin(style, celebrates);
+            proof.advance(240);
+            proof.stage.draw();
+          },
+          [style, celebrates] as const,
+        );
+      }
+      await turn(finish);
+      await samePicture();
+      const marked = await canvas(page).screenshot();
+      for (const view of [page, comparison]) {
+        await view.evaluate(async () => {
+          await window.spinProof.clearWin();
+          window.spinProof.stage.draw();
         });
-        for (let column = 0; column < area.grid.columns; column++) {
-          area.reel(column).roll(0, { distance: 0, settled: true });
-        }
-        area.setSymbolWin?.({
-          sheetOpacity: 0.7,
-          nonWinnerScale: 0.95,
-          winners: [
-            {
-              reel: 1,
-              row: 2,
-              brightness: 1,
-              glowOpacity: 0,
-              symbol: "sym.dot",
-            },
-          ],
-        });
-        proof.stage.draw();
-      });
+      }
+      expect(
+        await canvas(page).screenshot(),
+        `${style} with ${celebrates ? "a win" : "a small return"} draws a mark`,
+      ).not.toEqual(marked);
     }
-    await turn(finish);
-    await samePicture();
     const meter = await page.evaluate(() =>
       window.__mechanariaWebGLMeter!.snapshot(),
     );

@@ -129,8 +129,21 @@ export interface Scene extends SceneLayout {
 /** Reads a scene document through `@slotbench/scene`. Throws when it cannot be drawn. */
 export function readScene(json: unknown): Scene {
   const document = mustPass("The scene", check(BuiltScene, json));
-  if (document.layouts.portrait?.rowScale !== undefined)
-    throw new RangeError("Mechanaria cannot draw layouts.portrait.rowScale");
+  if (document.layouts.portrait?.rowScale !== undefined) {
+    const { maskId, symbols } = document.grid;
+    if (maskId !== undefined) {
+      throw new RangeError(
+        `Mechanaria cannot draw layouts.portrait.rowScale with reel mask "${maskId}"`,
+      );
+    }
+    const pictured = new Set(document.symbols?.map(({ id }) => id));
+    const missing = symbols.find((id) => !pictured.has(id));
+    if (missing !== undefined) {
+      throw new RangeError(
+        `Mechanaria cannot draw layouts.portrait.rowScale because symbol "${missing}" has no picture`,
+      );
+    }
+  }
   const lights = document.hierarchy.elements.filter((e) => e.kind === "light");
   if (lights.length)
     throw new RangeError(

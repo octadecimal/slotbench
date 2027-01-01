@@ -16,6 +16,7 @@ import {
 import {
   reelStripPadding,
   restBoxes,
+  symbolSmearRadius,
   type Scene,
   type SceneLayout,
   type SceneElement,
@@ -238,8 +239,12 @@ export function buildScene(
       if (!texture) throw new Error(`"${id}" was not decoded.`);
       return { texture, tint, matrix: pixiMatrix(transform) };
     };
-    const prepareSymbols = (layout: SceneLayout) => ({
+    const prepareSymbols = (layout: SceneLayout, resized: boolean) => ({
       symbolSpecs: layout.symbols,
+      smearRadius: symbolSmearRadius(
+        layout.grid.opening.height / layout.grid.rows,
+      ),
+      resized,
       symbols: new Map<string, SymbolLook>(
         [...layout.symbols].map(([id, { symbol, shadow }]) => [
           id,
@@ -250,10 +255,10 @@ export function buildScene(
         ]),
       ),
     });
-    const landscapeSymbols = prepareSymbols(wide);
+    const landscapeSymbols = prepareSymbols(wide, false);
     const portraitSymbols =
       tall && tall.symbols !== wide.symbols
-        ? prepareSymbols(tall)
+        ? prepareSymbols(tall, true)
         : landscapeSymbols;
     return {
       landscape: pictures(wide),
@@ -333,8 +338,7 @@ export function buildScene(
       }
     });
   };
-  const { above, below, blurAbove, blurBelow, smearRadius } =
-    reelStripPadding(scene);
+  const { above, below, blurAbove, blurBelow } = reelStripPadding(scene);
   let blursBuilt = false;
   const ensureSymbolBlurs = () => {
     if (blursBuilt || !prepareSymbolBlurs) return;
@@ -342,6 +346,7 @@ export function buildScene(
     runSyncPreloadStep("Symbol blur preload", () => {
       const specs: SymbolBlurSpec[] = [];
       for (const entry of allSymbolLooks) {
+        const { smearRadius } = entry;
         for (const { symbol } of entry.symbolSpecs.values()) {
           if (emptyImages?.has(symbol.id)) continue;
           const shownBox = boxThrough(symbol.transform, {
@@ -362,6 +367,7 @@ export function buildScene(
       const builtBlurs = prepareSymbolBlurs(specs);
       if (builtBlurs.size === 0) return;
       for (const entry of allSymbolLooks) {
+        const { smearRadius } = entry;
         for (const [symId, { symbol }] of entry.symbolSpecs) {
           const shownBox = boxThrough(symbol.transform, {
             x: 0,
@@ -369,16 +375,31 @@ export function buildScene(
             width: symbol.width,
             height: symbol.height,
           });
-          const key = `${symbol.id}:${Math.max(1, Math.round(shownBox.width))}x${Math.max(1, Math.round(shownBox.height))}:${smearRadius}`;
+          const width = Math.max(1, Math.round(shownBox.width));
+          const height = Math.max(1, Math.round(shownBox.height));
+          const key = `${symbol.id}:${width}x${height}:${smearRadius}`;
           const blur = builtBlurs.get(key);
           const existing = entry.symbols.get(symId);
           if (blur && existing) {
+            // The baked texture is centered and has whole pixels. Line it up with
+            // the exact size and pivot of the sharp picture where the row changed.
+            const sx = entry.resized ? shownBox.width / width : 1;
+            const sy = entry.resized ? shownBox.height / height : 1;
+            const cx = entry.resized ? shownBox.x + shownBox.width / 2 : 0;
+            const cy = entry.resized ? shownBox.y + shownBox.height / 2 : 0;
             entry.symbols.set(symId, {
               ...existing,
               blur: {
                 texture: blur.texture,
                 tint: symbol.tint,
-                matrix: new PixiMatrix(1, 0, 0, 1, blur.offsetX, blur.offsetY),
+                matrix: new PixiMatrix(
+                  sx,
+                  0,
+                  0,
+                  sy,
+                  cx + blur.offsetX * sx,
+                  cy + blur.offsetY * sy,
+                ),
               },
             });
           }

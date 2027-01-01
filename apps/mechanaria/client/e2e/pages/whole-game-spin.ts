@@ -1,5 +1,6 @@
 import wholeGame from "@slotbench/scene/fixtures/whole-game.json" with { type: "json" };
 import wholeGamePictures from "@slotbench/scene/fixtures/whole-game-images.json" with { type: "json" };
+import { engineFields } from "mechanaria-engine-core/engine";
 import { createModel } from "mechanaria-engine-core/model";
 import { createStandInClock } from "mechanaria-engine-core/systems/clock";
 import { createAssets } from "mechanaria-engine-frontend/systems/assets";
@@ -11,7 +12,8 @@ import {
 } from "mechanaria-engine-frontend/systems/stage";
 import { reels } from "mechanaria-reels-frontend";
 import { symbols } from "mechanaria-symbols-frontend";
-import { portraitRows } from "../portrait-rows.test-support.ts";
+import { winHighlight } from "mechanaria-win-highlight-frontend";
+import { portraitRows } from "../portrait-rows-fixture.ts";
 
 declare global {
   interface Window {
@@ -21,6 +23,8 @@ declare global {
       startSpin(): void;
       stopSpin(): void;
       advance(ms: number): void;
+      showWin(style: "boxes" | "symbols", celebrates: boolean): void;
+      clearWin(): Promise<void>;
     };
   }
 }
@@ -62,33 +66,14 @@ const stage = await createStage({
 });
 
 const model = createModel({
+  ...engineFields,
   "shown.grid": { type: "data", start: [] },
   lifecycle: { type: "text", start: "idle" },
 });
-const systems = new Map<unknown, unknown>([
-  [clock, clock.system],
-  [stage, stage.system],
-]);
 const reelsRef = { scene: scene.id, element: "reels" };
-
-symbols.create({
-  settings: { grid: "shown.grid" },
-  references: { cells: reelsRef },
+const context = {
   model: model.reader,
-  word: (key) => key,
-  system: <System>(contract: unknown) => {
-    for (const [key, value] of systems) {
-      if (key === contract) return value as System;
-    }
-    return stage.system as System;
-  },
-});
-
-const runningReels = reels.create({
-  settings: { speed: 12, stagger: 140, bounce: 0.2 },
-  references: { cells: reelsRef },
-  model: model.reader,
-  word: (key) => key,
+  word: (key: string) => key,
   system: <System>(contract: unknown) => {
     if (
       typeof contract === "object" &&
@@ -108,7 +93,42 @@ const runningReels = reels.create({
     }
     return { sound: () => undefined } as System;
   },
+};
+
+symbols.create({
+  ...context,
+  settings: { grid: "shown.grid" },
+  references: { cells: reelsRef },
 });
+
+const runningReels = reels.create({
+  ...context,
+  settings: { speed: 12, stagger: 140, bounce: 0.2 },
+  references: { cells: reelsRef },
+});
+
+const highlights = new Map(
+  params.has("portrait-rows")
+    ? (["boxes", "symbols"] as const).map(
+        (style) =>
+          [
+            style,
+            winHighlight.create({
+              ...context,
+              settings: {
+                ...Object.fromEntries(
+                  Object.entries(winHighlight.descriptor.settings).map(
+                    ([key, setting]) => [key, setting.default],
+                  ),
+                ),
+                style,
+              },
+              references: { root: reelsRef, cells: reelsRef, glow: reelsRef },
+            }),
+          ] as const,
+      )
+    : [],
+);
 
 stage.draw();
 
@@ -122,5 +142,29 @@ window.spinProof = {
     void runningReels.call("stop", {});
   },
   advance: (ms) => manual?.advance(ms),
+  showWin(style, celebrates) {
+    const highlight = highlights.get(style);
+    if (!highlight) throw new Error("The win fixture was not started.");
+    const area = stage.system.element(reelsRef);
+    for (let column = 0; column < area.grid.columns; column++) {
+      area.reel(column).roll(0, { distance: 0, settled: true });
+    }
+    model.write("settled.winMultiple", {
+      numerator: celebrates ? "8" : "1",
+      denominator: "1",
+    });
+    model.write("settled.celebrates", celebrates);
+    model.write("settled.aboveBet", celebrates);
+    void highlight.call("mark", {
+      positions: [
+        [0, 0],
+        [1, 2],
+      ],
+    });
+  },
+  async clearWin() {
+    for (const highlight of highlights.values())
+      await highlight.call("clear", {});
+  },
 };
 document.title = "Ready";

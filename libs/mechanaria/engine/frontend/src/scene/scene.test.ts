@@ -72,11 +72,31 @@ it("reads each layout's pictures when only the landscape layout hides one", () =
   ).toBe("logo-1");
 });
 
-it.each([1, 1.25])("refuses portrait rowScale %s by name", (rowScale) => {
-  const portrait = { ...wholeGame.layouts.portrait, rowScale };
+it.each([1, 1.25])(
+  "refuses portrait rowScale %s with a reel mask",
+  (rowScale) => {
+    const portrait = { ...wholeGame.layouts.portrait, rowScale };
+    expect(() =>
+      readScene({ ...wholeGame, layouts: { ...wholeGame.layouts, portrait } }),
+    ).toThrow('layouts.portrait.rowScale with reel mask "wg-reel-mask"');
+  },
+);
+
+it("refuses portrait rowScale with an unpictured symbol", () => {
+  const portrait = { ...wholeGame.layouts.portrait, rowScale: 1.25 };
+  const grid = {
+    ...wholeGame.grid,
+    maskId: undefined,
+    symbols: [...wholeGame.grid.symbols],
+  };
+  grid.symbols[0] = "sun";
   expect(() =>
-    readScene({ ...wholeGame, layouts: { ...wholeGame.layouts, portrait } }),
-  ).toThrow("Mechanaria cannot draw layouts.portrait.rowScale");
+    readScene({
+      ...wholeGame,
+      grid,
+      layouts: { ...wholeGame.layouts, portrait },
+    }),
+  ).toThrow('layouts.portrait.rowScale because symbol "sun" has no picture');
 });
 const sprites = (id: string) => [
   { id: `${id}-art`, name: "artwork", kind: "artwork" },

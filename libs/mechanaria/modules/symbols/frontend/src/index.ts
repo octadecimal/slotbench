@@ -7,6 +7,7 @@ import {
 import { clock } from "mechanaria-engine-core/systems/clock";
 import {
   parseReelPosition,
+  restingReelSymbol,
   stage,
   type StageElement,
   type SymbolNode,
@@ -276,7 +277,9 @@ function symbolsOn(area: StageElement, tall: () => TallReels | undefined) {
   const { opening, rows, cells, symbols, rest, stripPadding } = area.grid;
   const list = [...symbols];
   const listed = list.length > 0;
-  const sameRestStripAsDrawing = (area.layoutGrids?.length ?? 0) > 1;
+  const scaledRows = area.layoutGrids?.some(
+    (grid) => grid.opening.height !== opening.height,
+  );
   const height = opening.height / rows;
   const gridCells: GridCellHandle[][] = [];
   const fades: (() => void)[] = [];
@@ -330,6 +333,18 @@ function symbolsOn(area: StageElement, tall: () => TallReels | undefined) {
         });
       }
       let shown: string | null | undefined;
+      let fallbackCell = cell;
+      if (scaledRows) {
+        part.onLayout(() => {
+          const next = area.grid;
+          const nextTop = next.cells[column]![0]!;
+          fallbackCell = next.cells[column]![gridRow] ?? {
+            ...nextTop,
+            y: nextTop.y + (gridRow * next.opening.height) / rows,
+          };
+          if (shown === null) drawing.draw([emptyShape(fallbackCell)]);
+        });
+      }
       return (id: string | null | undefined) => {
         if (id === shown) return;
         const hadPicture =
@@ -340,7 +355,11 @@ function symbolsOn(area: StageElement, tall: () => TallReels | undefined) {
           drawing.draw(
             id === undefined || hasPicture
               ? []
-              : [id === null ? emptyShape(cell) : symbolShape(id, cell)],
+              : [
+                  id === null
+                    ? emptyShape(fallbackCell)
+                    : symbolShape(id, fallbackCell),
+                ],
           );
           word.write(hasPicture ? "" : (id ?? ""));
         }
@@ -388,33 +407,26 @@ function symbolsOn(area: StageElement, tall: () => TallReels | undefined) {
       const index = (column + (phase ?? 0) - cell - 1) % list.length;
       return list[index < 0 ? index + list.length : index];
     };
-    const restingSymbol = (row: number) => {
-      const length = rows + 2 * list.length;
-      const index = ((row % length) + length) % length;
-      if (index < rows) return current[index] ?? null;
-      const last = list.indexOf(current[rows - 1] ?? "");
-      return list[(last + index - rows + 1) % list.length];
-    };
     const atRest = () => {
       for (const [i, draw] of slots.entries()) {
         const row = i - above;
+        if (scaledRows && !moved && current.length > 0) {
+          draw(restingReelSymbol(current, rows, list, row));
+          continue;
+        }
         draw(
           moved
             ? row >= -rows && row < rows
               ? (current[(row + rows) % rows] ?? null)
               : undefined
-            : sameRestStripAsDrawing &&
-                phase === undefined &&
-                current.length > 0
-              ? restingSymbol(row)
-              : (row < 0 &&
-                    row >= -rollingAbove &&
-                    (rollingAbove > 1 || phase !== undefined)) ||
-                  (row >= rows && current.length > 0)
-                ? fromList(row)
-                : row >= 0 && row < rows
-                  ? (current[row] ?? null)
-                  : undefined,
+            : (row < 0 &&
+                  row >= -rollingAbove &&
+                  (rollingAbove > 1 || phase !== undefined)) ||
+                (row >= rows && current.length > 0)
+              ? fromList(row)
+              : row >= 0 && row < rows
+                ? (current[row] ?? null)
+                : undefined,
         );
       }
     };

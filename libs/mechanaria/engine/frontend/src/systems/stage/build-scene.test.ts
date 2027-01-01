@@ -167,6 +167,27 @@ describe("buildScene", () => {
         () => {},
         undefined,
         name === "portrait",
+        scene.id,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        (specs) =>
+          new Map(
+            [...specs].map(({ imageId, width, height, smearRadius }) => {
+              const id = `${imageId}:${width}x${height}:${smearRadius}`;
+              return [
+                id,
+                {
+                  texture: new Texture({ label: id }),
+                  offsetX: -width / 2,
+                  offsetY: -height / 2,
+                  width,
+                  height,
+                },
+              ];
+            }),
+          ),
       );
       const area = table.elements.get("reels")!;
       const row = grid.rows - 1;
@@ -178,12 +199,13 @@ describe("buildScene", () => {
       expect(cell.height).toBeCloseTo(sharedCell.size.height);
       const reel = area.reel(0);
       expect(reel.rest.height).toBeCloseTo(sharedCell.size.height * grid.rows);
+      const id = grid.symbols[row * grid.columns]!;
       reel
         .attachSymbol(
           { x: cell.x + cell.width / 2, y: cell.y + cell.height / 2 },
           row,
         )
-        .show(grid.symbols[row * grid.columns]);
+        .show(id);
       const descendants = (node: Container): Container[] => [
         node,
         ...node.children.flatMap(descendants),
@@ -216,10 +238,21 @@ describe("buildScene", () => {
         (item) => item.kind === "reels",
       )[row * grid.columns]!;
       const rowHeight = cell.height;
+      const firstBlur = table.symbolLook(id)!.blur!.texture;
       reel.roll(rowHeight * 0.625, { distance: 3.625, blur: 0.7 });
       table.turn(name === "landscape");
       const otherHeight = area.grid.cells[0]![row]!.height;
       expect(reel.pose.y).toBeCloseTo(otherHeight * 0.625);
+      const turnedBlur = table.symbolLook(id)!.blur!.texture;
+      expect(turnedBlur).not.toBe(firstBlur);
+      expect(
+        descendants(reel.container).some(
+          (node) =>
+            node instanceof Sprite &&
+            node.visible &&
+            node.texture === turnedBlur,
+        ),
+      ).toBe(true);
       reel.roll(0, { distance: 3, settled: true });
       const turned = sprite.toGlobal({ x: 0, y: 0 });
       expect(turned.x).toBeCloseTo(otherSprite.transform.tx);
@@ -2096,6 +2129,35 @@ describe("buildScene", () => {
       blurAbove: 2,
       blurBelow: 1,
     });
+    table.dispose();
+  });
+
+  it("keeps the extra sharp strip row required only by the shorter portrait cells", () => {
+    const doc = sampleDocument();
+    const scene = readScene({
+      ...doc,
+      layouts: {
+        ...doc.layouts,
+        portrait: {
+          ...doc.layouts.landscape,
+          size: { width: 400, height: 500 },
+          rowScale: 0.8,
+        },
+      },
+      grid: { ...doc.grid, symbols: Array.from({ length: 6 }, () => "sun") },
+      symbols: [
+        { id: "sun", name: "Sun", assetId: "sun", variantId: "sym-sun" },
+      ],
+      variants: [
+        ...doc.variants,
+        variant("sym-sun", 30, 20, { assetId: "sun", pivot: { x: 15, y: 6 } }),
+      ],
+    });
+    const table = buildScene(scene, sceneTextures(scene), () => {});
+    const area = table.elements.get("reels")!;
+    expect(area.grid.stripPadding?.above).toBe(2);
+    table.turn(true);
+    expect(area.grid.stripPadding?.above).toBe(2);
     table.dispose();
   });
 
