@@ -3,6 +3,8 @@ import type { MotionDocument } from "@slotbench/motion";
 import wholeGame from "@slotbench/scene/fixtures/whole-game.json" with { type: "json" };
 import {
   Container,
+  Graphics,
+  RenderLayer,
   Mesh,
   Matrix,
   MeshGeometry,
@@ -12,10 +14,11 @@ import {
   TextureSource,
 } from "pixi.js";
 import { describe, expect, it, vi } from "vitest";
-import { readScene } from "../../scene/index.ts";
+import { readScene, type SceneElement } from "../../scene/index.ts";
 import { extractClipFacts } from "../../motion/index.ts";
 import { buildScene } from "./build-scene.ts";
 import type { DrawnPartGpuHooks } from "./drawn-part.ts";
+import type { SymbolGlow } from "./textures.ts";
 import { heightInGroup } from "./edge-fade.ts";
 import type * as EdgeFade from "./edge-fade.ts";
 
@@ -24,9 +27,13 @@ const lines = vi.hoisted(
   () => new Map<unknown, { top: number; bottom: number; depth: number }>(),
 );
 
+/** How many meshes were made for pictures. */
+const made = vi.hoisted(() => ({ count: 0 }));
+
 vi.mock("./edge-fade.ts", async (original) => {
   const actual = await original<typeof EdgeFade>();
   const plain = (texture: Texture) => {
+    made.count++;
     const mesh = new Mesh({
       geometry: new MeshGeometry({
         positions: new Float32Array(8),
@@ -96,9 +103,33 @@ interface Options {
   /** With a symbol that plays a clip, so that each cell has a place for one. */
   readonly symbolClips?: boolean;
   readonly gpuHooks?: DrawnPartGpuHooks;
+  /** With a glow baked for every symbol. */
+  readonly glows?: boolean;
+  /** The nodes of the portrait layout that it does not show. */
+  readonly hiddenInPortrait?: readonly string[];
 }
 
-function table({ portrait = false, symbolClips, gpuHooks }: Options = {}) {
+/** The same elements, with the named ones not shown. */
+const without = (
+  elements: readonly SceneElement[],
+  hidden: readonly string[],
+): SceneElement[] =>
+  elements.map((element) => ({
+    ...element,
+    children: without(element.children, hidden),
+    placement: {
+      ...element.placement,
+      ...(hidden.includes(element.id) && { visible: false }),
+    },
+  }));
+
+function table({
+  portrait = false,
+  symbolClips,
+  gpuHooks,
+  glows,
+  hiddenInPortrait,
+}: Options = {}) {
   const read = readScene(wholeGame);
   const motion: MotionDocument = {
     schemaVersion: 1,
@@ -125,6 +156,18 @@ function table({ portrait = false, symbolClips, gpuHooks }: Options = {}) {
         motion: { document: motion, checksum: "", clips, pictures: [] },
       }
     : read;
+  const upright = hiddenInPortrait && {
+    ...whole.portrait!,
+    elements: without(whole.portrait!.elements, hiddenInPortrait),
+  };
+  const shown = upright ? { ...whole, portrait: upright } : whole;
+  const glow: SymbolGlow = {
+    texture: new Texture({ label: "glow", source: new TextureSource() }),
+    coreWidth: 100,
+    coreHeight: 100,
+    padX: 10,
+    padY: 10,
+  };
   const textures = new Map<string, Texture>();
   const layouts = [
     whole,
@@ -156,7 +199,7 @@ function table({ portrait = false, symbolClips, gpuHooks }: Options = {}) {
     height: 10,
   };
   const built = buildScene(
-    whole,
+    shown,
     textures,
     () => {},
     undefined,
@@ -165,7 +208,7 @@ function table({ portrait = false, symbolClips, gpuHooks }: Options = {}) {
     () => undefined,
     gpuHooks,
     undefined,
-    undefined,
+    glows ? (ids) => new Map([...ids].map((id) => [id, glow])) : undefined,
     undefined,
     () => pixels,
   );
@@ -235,10 +278,14 @@ function openingOf({ area }: ReturnType<typeof table>) {
 }
 
 /** A symbol in the bottom row of the first reel, and the place for its clip. */
-function symbolWithClip(row: 1 | 2, options: Options = {}) {
+function symbolWithClip(
+  row: 1 | 2,
+  options: Options & { readonly fadeFirst?: boolean } = {},
+) {
   const it = table({ ...options, symbolClips: true });
   const box = it.area.grid.cells[0]![row]!;
   const reel = it.area.reel(0);
+  if (options.fadeFirst) reel.fadeEdges(0.4);
   const before = new Set(all(it.built.container));
   reel
     .attachSymbol({ x: box.x + box.width / 2, y: box.y + box.height / 2 }, row)
@@ -248,8 +295,10 @@ function symbolWithClip(row: 1 | 2, options: Options = {}) {
     (node) => node instanceof Sprite && node.parent!.children.length > 2,
   )!;
   const clip = clipMesh();
-  sprite.parent!.children[1]!.addChild(clip);
-  return { ...it, reel, added, clip };
+  sprite
+    .parent!.children.find((node) => node.constructor === Container)!
+    .addChild(clip);
+  return { ...it, reel, added, clip, sprite: sprite as Sprite };
 }
 
 describe("a soft edge on the stage", () => {
@@ -441,20 +490,152 @@ describe("a soft edge on the stage", () => {
     },
   );
 
-  it("uploads the clips' geometry again after lost graphics, before the next round", () => {
+  // A game sets the edge first, and attaches tall pictures and symbols after it.
+  it("makes and uploads while the game loads, and again after lost graphics", () => {
     const { gpuHooks, clips, warmed, restore } = graphics();
-    const it = symbolWithClip(2, { gpuHooks });
-    const other = it.area.reel(1);
-    other.attachTall(it.built.elements.get("host")!);
-    other.fadeEdges(0.4);
-    it.reel.fadeEdges(0.4);
-    // The open reel's clip is made and uploaded while the game loads.
+    const it = table({ symbolClips: true, gpuHooks });
+    const reel = it.area.reel(0);
+    reel.fadeEdges(0.4);
+    const meshes = () =>
+      all(it.built.container).filter((node) => node instanceof Mesh);
+    const before = meshes().length;
+    const box = it.area.grid.cells[0]![2]!;
+    // A symbol that is empty at rest has what cuts it all the same.
+    reel.attachSymbol(
+      { x: box.x + box.width / 2, y: box.y + box.height / 2 },
+      2,
+    );
+    expect(meshes().length).toBe(before + 3);
+    reel.attachTall(it.built.elements.get("host")!);
     expect(warmed).toContain(clips[0]!.geometry);
-    // A symbol's clip may be made in a round, where warming it would make a texture.
-    expect(warmed).not.toContain(it.clip.geometry);
 
     restore();
     expect(warmed).toContain(clips[0]!.geometry);
+  });
+
+  it("uploads a symbol clip that a win made, after lost graphics and not in a round", () => {
+    const { gpuHooks, warmed, restore } = graphics();
+    const it = symbolWithClip(2, { gpuHooks, fadeFirst: true });
+    expect(warmed).not.toContain(it.clip.geometry);
+    restore();
     expect(warmed).toContain(it.clip.geometry);
+  });
+
+  it("measures in the reels' own coordinates, only for a game with a soft edge", () => {
+    const groups = () =>
+      all(it0.built.container).filter((node) => node.isRenderGroup);
+    const it0 = table();
+    expect(groups()).toEqual([]);
+    it0.area.reel(0).fadeEdges(0.4);
+    const [group] = groups();
+    // The reels' element, above all that a reel draws.
+    expect(all(group!)).toContain(it0.area.reel(0).container);
+    expect(groups()).toHaveLength(1);
+  });
+
+  it("keeps a lifted tall picture's mesh in the layer that lifts the picture", () => {
+    for (const liftedFirst of [false, true]) {
+      const it0 = table();
+      const reel = it0.area.reel(1);
+      const node = reel.attachTall(it0.built.elements.get("host")!);
+      const layer = new RenderLayer();
+      it0.built.container.addChild(layer);
+      const lift = () => reel.liftTall({ layer, brightness: 1 });
+      if (liftedFirst) lift();
+      reel.fadeEdges(0.4);
+      node.show(standing);
+      if (!liftedFirst) lift();
+      reel.roll(3, { distance: 1.5, landsAt: 20 });
+      const [mesh] = all(reel.container).filter(
+        (one) => one instanceof Mesh && one.visible,
+      );
+      expect(mesh!.parentRenderLayer).toBe(layer);
+    }
+  });
+
+  it("cuts a climbing tall picture once a press ended its pull-back", () => {
+    const it0 = table();
+    const reel = it0.area.reel(1);
+    const node = reel.attachTall(it0.built.elements.get("host")!);
+    reel.fadeEdges(0.4);
+    node.show(standing);
+    reel.roll(1, { distance: -0.1 });
+    reel.roll(0, { distance: -1, settled: true });
+    node.show({ ...standing, rise: 0.2 });
+    const opening = openingOf(it0);
+    const drawn = drawnMeshes(reel.container);
+    expect(drawn).toHaveLength(1);
+    expect(drawn[0]!.bottom).toBeCloseTo(opening.bottom);
+  });
+
+  it("reaches past the opening only as far as a symbol's clip hung at rest", () => {
+    for (const hang of [0, 10]) {
+      const it0 = symbolWithClip(2, { fadeFirst: true });
+      const { y, height } = it0.area.grid.opening;
+      // The clip's lowest point, at rest, lies this far below the opening.
+      it0.clip.position.set(it0.area.grid.opening.x, y + height + hang - 9);
+      const opening = openingOf(it0);
+      // The reel has moved as far as its frame says.
+      it0.reel.roll((0.1 * height) / 3, { distance: 0.1, landsAt: 20 });
+      expect(lines.get(it0.clip)!.bottom).toBeCloseTo(
+        opening.bottom + hang * 0.75,
+      );
+      expect(lines.get(it0.clip)!.top).toBeLessThan(opening.top - height);
+    }
+  });
+
+  it("leaves a picture hidden that its clip hid", () => {
+    const it0 = symbolWithClip(2, { fadeFirst: true });
+    const sprite = it0.sprite;
+    sprite.renderable = false;
+    it0.reel.roll(1, { distance: 0.05, landsAt: 20 });
+    expect(sprite.renderable).toBe(false);
+  });
+
+  it("widens the opening anew for a layout that frames the reels otherwise", () => {
+    const framing = ["overlay", "frame", "frame-shadow"];
+    const it0 = table({ hiddenInPortrait: framing });
+    it0.area.reel(0).fadeEdges(0.4);
+    const top = () =>
+      all(it0.built.container).find((node) => node.mask instanceof Graphics)!
+        .mask as Graphics;
+    const framed = top().bounds.minY;
+    it0.built.turn(true);
+    expect(top().bounds.minY).toBeLessThan(framed);
+  });
+
+  it("makes no mesh in a win, and fades the glow that leaves with its winner", () => {
+    const it0 = table({ glows: true });
+    for (const id of ["overlay", "frame", "frame-shadow"]) {
+      it0.built.elements.get(id)?.show(false);
+    }
+    it0.area.reel(0).fadeEdges(0.4);
+    const loaded = made.count;
+    const id = [...it0.scene.symbols.keys()][0]!;
+    it0.area.prepareSymbolGlows?.();
+    it0.area.setSymbolWin({
+      sheetOpacity: 0,
+      nonWinnerScale: 1,
+      othersBrightness: 0.5,
+      fullScale: 2,
+      winners: [
+        {
+          reel: 0,
+          row: 2,
+          symbol: id,
+          brightness: 1,
+          glowOpacity: 1,
+          scale: 2,
+        },
+      ],
+      trackRoll: true,
+    });
+    it0.area.reel(0).roll(22, { distance: 0.6, landsAt: 20 });
+    expect(made.count).toBe(loaded);
+    const glows = all(it0.built.container).filter(
+      (node) =>
+        node instanceof Mesh && node.visible && node.texture.label === "glow",
+    );
+    expect(glows).toHaveLength(1);
   });
 });
