@@ -111,6 +111,16 @@
       "kind": "sound",
       "title": "Counting",
       "about": "Plays from the start of a count to its end, so it should loop."
+    },
+    "winSound": {
+      "kind": "sound",
+      "title": "Win",
+      "about": "Plays once in a round that pays more than its bet, when its amount is first shown, also after a skip."
+    },
+    "bigWinSound": {
+      "kind": "sound",
+      "title": "Big win",
+      "about": "Plays instead of the win's sound when the win is shown as big."
     }
   },
   "template": {

@@ -42,6 +42,8 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
 
   const timer = context.system(clock);
   const tick = context.system(audio).sound(references["tick"]);
+  const winSound = context.system(audio).sound(references["winSound"]);
+  const bigWinSound = context.system(audio).sound(references["bigWinSound"]);
   const stageSystem = context.system(stage);
   const root = stageSystem.element(references["root"]);
   const value = stageSystem.element(references["value"]);
@@ -104,10 +106,21 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
     return value === 0n ? "" : formatMoney(String(value), session);
   };
 
+  /** Whether this round has had the sound of its win, which it has once at most. */
+  let sounded = false;
+  /** Only with an amount to see, and never for a round that pays its bet or less. */
+  const soundWin = () => {
+    if (sounded || shown <= 0n || !celebrates()) return;
+    sounded = true;
+    const big = sizeForRound() === "big";
+    ((big ? bigWinSound : undefined) ?? winSound)?.play();
+  };
+
   const show = (next: bigint) => {
     shown = next;
     text?.fade?.(1);
     text?.write(formatAmount(next));
+    soundWin();
   };
   const showModel = () => show(BigInt(model.read(amount) as string));
 
@@ -327,7 +340,15 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
     fadeOnSoftReset = false;
     show(next);
   });
+  // Falling symbols can put the win above the bet while the amount stands still.
+  model.subscribe(["settled.celebrates"], soundWin);
   model.subscribe(["lifecycle"], () => {
+    // Nothing of a win is heard in the round that follows it.
+    if (model.read("lifecycle") === "waiting") {
+      sounded = false;
+      winSound?.stop();
+      bigWinSound?.stop();
+    }
     if (fading && model.read("lifecycle") === "idle") {
       stopFade(true);
     }
@@ -397,6 +418,11 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
           keepScaled(0n);
         }
         showModel();
+        // A skip keeps the amount, and its sound plays out. Without an amount it ends.
+        if (shown === 0n) {
+          winSound?.stop();
+          bigWinSound?.stop();
+        }
       },
     })),
     replay: {
