@@ -711,6 +711,25 @@ Turning in the middle of a round is there since [Slice 5a of the format plan](sh
 
 **Verify** With `wins.dim`, pictures at each 20 ms of a win and of its leaving show no changed pixel in the opening of the reels outside every symbol, its shadow and its glow, at rest and in that picture, with the amount, the figure and the particles left out, in both layouts and with rows of another height. The opaque pixels of a losing symbol, also with a clip or a second look, have the named share of their brightness at rest within rounding, and its own light adds the same share of its light. One, two and five lines, and fifteen winners. Every pair of the sample's symbols as winners beside, above and at a corner of one another, and a column of three: the solid parts never overlap at any moment, also while lines change and come together, and a pair that fills its cells does not grow. A winner in each corner cell is whole in a copy of `opening-six` without frame, overlay and mask picture, and inside the opening in copies with each of the three. In all of them nothing of a turning reel shows outside the opening. The shared controls stay in front, and the pull request names each size of screen at which a larger winner reaches beneath one. One and three open reels that win, and that do not, with and without a clip and the picture beneath. A spin 100 ms and 350 ms after a win: no symbol changes its brightness or size by more than a fifth of its way between two frames of 16 ms, and the reels start as soon as before. Rounds that pay nothing, half the bet, exactly the bet and a hundredth above it, with both words of `wins.quiet`. In the first three no symbol is dimmed or enlarged in any frame, and a test that puts one in makes the check fail. With less movement and with a strength of 0 and 0.5. A press, a rotation, a jump, a reload and lost graphics in the coming, the holding and the leaving end with every symbol at its normal size and brightness, or in the held win where the round still holds it. The three fields without `dim`, beside `boxes` and outside their limits are refused by name. Every game in the repository gives the same folder and the same pictures as before. A round makes and uploads no texture, the [layer budget](mechanaria-full-screen-demo.md#what-a-picture-may-cost) holds without the sheet, and the [speed check](mechanaria-full-screen-demo.md#speed) passes with fifteen winners. On [the owner's phone](mechanaria-full-screen-demo.md#on-the-owners-phone) no half second shows fewer than 60 pictures a second. The pull request has a clip of a win in each layout, beside the same win with the sheet.
 
+### Slice 13: The shared interface over a game
+
+- **Status:** merged in #996
+- **Merge:** on green
+- **Depends on:** Slice 5c
+- **Touches:** `apps/mechanaria/**`, `libs/mechanaria/engine/**`, `libs/mechanaria/modules/counter/**`, `libs/mechanaria/groups/**`, `docs/plans/mechanaria-play-a-game.md`
+
+A game whose `page.json` says `"controls": true` is played with one shared interface over its scene: balance, bet, win, Spin with Stop and Skip, Auto, sound with its volumes, full screen on touch screens, and a menu with the rules. The game then has no buttons or displays of its own. A page without the line is unchanged and loads nothing of the interface.
+
+Rules:
+
+- The interface reads the model and the counter, and asks for a spin or a bet as a game's own buttons would. It computes no money, and shows nothing of a result before the counter does.
+- "Win" or "Returned" changes only with the amount shown. A return up to the bet is "Returned" and stays quiet.
+- One press does one thing, decided when it begins, and the rest of it is swallowed, its repeats, release and click among them.
+- Auto exists only where the session allows `autoplay`. Each of its rounds is an ordinary spin. It checks the balance and the loss limit right before each bet, and ends at a press that stops it, a hidden page, a lost connection, lost graphics or a refused round.
+- The scene makes room for the interface: every reel and open tall picture stays clear of each control at every size. The interface never moves for a scene.
+- A game that asks for the interface and has its own buttons or displays, has no counter, or uses a currency without two decimals, is refused by name.
+- The celebration check reads the amount and the word on the page when the scene shows no amount, and fails when neither shows one.
+
 ## Later
 
 None of these is authorized here.
