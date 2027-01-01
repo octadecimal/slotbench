@@ -1689,6 +1689,80 @@ describe("stopped reels keep their landed symbols until the next spin", () => {
     expect(rises()).toEqual([undefined, 1, 1, 1, undefined]);
   });
 
+  /** Plays three open reels to the end, and gets the round that follows them. */
+  async function afterThreeOpen(next: "one" | "three" | "none" | "landed") {
+    const played = playCherries(0);
+    const { engine, answer, opened, rises, untilIdle } = played;
+    engine.present(opened);
+    await untilIdle();
+    expect(rises()).toEqual([undefined, 1, 1, 1, undefined]);
+    const oneOpen = gridOf("loss").map((reel, at) =>
+      at === 0 ? reel.map(() => "cherry") : reel,
+    );
+    const opening = openingRound(answer);
+    const round = {
+      one: {
+        ...opening,
+        events: opening.events.map((event) =>
+          event.payload.kind === "grid-transformed"
+            ? { ...event, payload: { ...event.payload, after: oneOpen } }
+            : event,
+        ),
+      },
+      three: opened.outcome === "settled" ? opened.round : opening,
+      none: rounds.loss,
+      // A whole reel of the symbol that can open, with nothing that opens it.
+      landed: {
+        ...rounds.loss,
+        events: rounds.loss.events.map((event) =>
+          event.payload.kind === "grid-revealed"
+            ? { ...event, payload: { ...event.payload, columns: cherries } }
+            : event,
+        ),
+      },
+    }[next];
+    return { ...played, next: { ...answer, requestId: "request-2", round } };
+  }
+
+  it.each([
+    ["one", [1, undefined, undefined, undefined, undefined]],
+    ["three", [undefined, 1, 1, 1, undefined]],
+    ["none", [undefined, undefined, undefined, undefined, undefined]],
+    ["landed", [undefined, undefined, undefined, undefined, undefined]],
+  ] as const)(
+    "shows after a skip what the next round shows at its end: %s open",
+    async (kind, expected) => {
+      const straight = await afterThreeOpen(kind);
+      straight.engine.present(straight.next);
+      await straight.untilIdle();
+      expect(straight.rises()).toEqual(expected);
+      const skipped = await afterThreeOpen(kind);
+      skipped.engine.present(skipped.next);
+      for (let frames = 0; frames < 20; frames += 1) await skipped.frame();
+      expect(skipped.read("lifecycle")).toBe("presenting");
+      skipped.engine.skip();
+      for (let frames = 0; frames < 60; frames += 1) await skipped.frame();
+      expect(skipped.rises()).toEqual(expected);
+      expect(skipped.reported).toEqual([]);
+    },
+  );
+
+  it("keeps the older open reels at a jump only until the new grid", async () => {
+    const { engine, next, rises } = await afterThreeOpen("one");
+    const at = (kind: string) =>
+      next.round.events.findIndex(({ payload }) => payload.kind === kind);
+    engine.present(next);
+    for (const [step, expected] of [
+      [at("grid-revealed"), [undefined, 1, 1, 1, undefined]],
+      [at("grid-revealed") + 1, Array(5).fill(undefined)],
+      [at("grid-transformed") + 1, [1, ...Array<undefined>(4)]],
+      [at("grid-revealed"), [undefined, 1, 1, 1, undefined]],
+    ] as const) {
+      engine.jumpTo(step);
+      expect(rises()).toEqual(expected);
+    }
+  });
+
   it("shows no tall picture after a reload to the landing, and a standing one after it", async () => {
     const length = playCherries(500).opening + 3;
     for (let step = 1; step <= length; step += 1) {
