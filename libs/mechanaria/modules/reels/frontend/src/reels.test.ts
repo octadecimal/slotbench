@@ -85,6 +85,12 @@ function play(
     },
   };
   let gridState = options?.grid;
+  /** The reels whose blurred pictures the module asked for. */
+  const askedForBlur: number[] = [];
+  for (let column = 0; column < (options?.columns ?? 3); column += 1) {
+    stage.system.element(area).reel(column).prepareBlur = () =>
+      void askedForBlur.push(column);
+  }
   const running = reels.create({
     settings: {
       speed: 28,
@@ -178,6 +184,7 @@ function play(
     return state;
   };
   return {
+    askedForBlur,
     clock,
     stage,
     running,
@@ -1359,6 +1366,13 @@ function expectTimes(
     ).toBeLessThanOrEqual(within);
   }
 }
+
+describe("the blurred pictures", () => {
+  it("are asked for only where the reels blur", () => {
+    expect(play().askedForBlur).toEqual([]);
+    expect(play({ blurSpeed: 7 }).askedForBlur).toEqual([0, 1, 2]);
+  });
+});
 
 describe("a spin at one speed", () => {
   it.each([5, 3])(
