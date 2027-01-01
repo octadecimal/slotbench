@@ -23,7 +23,11 @@ const gameTests = [
   "**/standalone-page.test.ts",
 ];
 const winTests = ["**/win-sizes.test.ts"];
-const boxTests = ["**/win-boxes.test.ts", "**/picture-budget.test.ts"];
+const boxTests = [
+  "**/win-boxes.test.ts",
+  "**/win-dim.test.ts",
+  "**/picture-budget.test.ts",
+];
 // The tests that skip a win and those of a quiet round are a group of their own, so that every
 // group stays short in CI.
 const skipTests = /skips cleanly at/;
