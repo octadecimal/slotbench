@@ -78,6 +78,21 @@ export const symbols = defineModule(descriptor, (context, descriptor) => {
     };
     return { reels: waveDelays(wave, cells, tallSymbol, found), ms };
   };
+  /** How many events of the round have been passed. */
+  const passed = () => Number(context.model.read("round.cursor"));
+  // A new grid comes with a spin. A jump replays no spin, so it is told by the round.
+  if (tall) {
+    // A model without this field fails here, and not in the middle of a round.
+    context.model.read("round.events");
+    context.model.subscribe(["round.cursor"], () => {
+      const events = context.model.read("round.events");
+      if (!Array.isArray(events)) return;
+      const at = (events as readonly Json[])
+        .slice(0, passed())
+        .findLastIndex(isNewGrid);
+      if (at >= 0) tall.spun(at);
+    });
+  }
   const moving = Array.from({ length: cells?.grid.columns ?? 0 }, () => false);
   let snapEpoch = 0;
 
@@ -266,7 +281,7 @@ export const symbols = defineModule(descriptor, (context, descriptor) => {
     replay: {
       remember: () => tall?.remember() ?? (() => {}),
       apply(trigger: string, data: Data) {
-        if (trigger === "open") tall?.replay(opening(data).reels);
+        if (trigger === "open") tall?.replay(opening(data).reels, passed());
       },
     },
   };
@@ -410,7 +425,7 @@ function symbolsOn(area: StageElement, tall: () => TallReels | undefined) {
     const atRest = () => {
       for (const [i, draw] of slots.entries()) {
         const row = i - above;
-        if (scaledRows && !moved && current.length > 0) {
+        if (scaledRows && phase === undefined && !moved && current.length > 0) {
           draw(restingReelSymbol(current, rows, list, row));
           continue;
         }
@@ -436,10 +451,9 @@ function symbolsOn(area: StageElement, tall: () => TallReels | undefined) {
       if (!frame || frame === "move" || frame.settled) {
         moved = frame === "move";
         shifted = false;
-        if (frame !== "move")
-          phase = frame
-            ? ((phase ?? 0) + frame.distance) % list.length
-            : undefined;
+        if (frame && frame !== "move")
+          phase = ((phase ?? 0) + frame.distance) % list.length;
+        else if (!frame && !scaledRows) phase = undefined;
         start = landing = undefined;
         atRest();
         fade();
@@ -474,6 +488,15 @@ function symbolsOn(area: StageElement, tall: () => TallReels | undefined) {
         if (resultGrid && result >= 0 && result < rows)
           draw(resultGrid[result] ?? null);
         else if (cell >= 0 && cell < rows) draw(start[cell] ?? null);
+        else if (
+          scaledRows &&
+          phase === undefined &&
+          start.length > 0 &&
+          cell >= -rollingAbove &&
+          cell < rows + below
+        )
+          // The first spin carries the visible edges of the shared resting drawing with it.
+          draw(restingReelSymbol(start, rows, list, cell));
         else draw(fromList(cell));
       }
       fade();
@@ -534,6 +557,15 @@ function symbolsOn(area: StageElement, tall: () => TallReels | undefined) {
       return shown;
     },
   };
+}
+
+/** Whether an event of the round puts a new grid on the reels. */
+function isNewGrid(event: Json): boolean {
+  // The engine writes the events, from a round that it has checked.
+  const { payload } = event as {
+    readonly payload?: { readonly kind?: string };
+  };
+  return payload?.kind === "grid-revealed";
 }
 
 interface ReadGrid {

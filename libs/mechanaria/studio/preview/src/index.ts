@@ -128,7 +128,18 @@ export function readScenes(
 ): Studio["scenes"] {
   const scenes = Object.fromEntries(
     Object.entries(read(documents)).map(
-      ([id, { revision, grid, symbols, looks, warnings, elements }]) => {
+      ([
+        id,
+        {
+          revision,
+          grid,
+          symbols,
+          portraitRowsScaled,
+          looks,
+          warnings,
+          elements,
+        },
+      ]) => {
         const clips =
           motions && Object.hasOwn(motions, id)
             ? readMotionClips(motions[id])
@@ -140,6 +151,7 @@ export function readScenes(
             revision,
             grid: { columns: grid.columns, rows: grid.rows },
             symbols: [...symbols.keys()],
+            ...(portraitRowsScaled && { portraitRowsScaled }),
             ...(looks && { looks: [...looks.keys()] }),
             ...(clips && { clips }),
             ...(warnings && { warnings }),
