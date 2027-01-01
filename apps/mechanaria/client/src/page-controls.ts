@@ -13,10 +13,10 @@ import {
   type Channel,
   type Controls,
   type Mixer,
-  type Payout,
 } from "./page-controls-view.ts";
 import "./page-controls.css";
 import fontLicence from "./page-controls-outfit-licence.txt?url&no-inline";
+import { createPageResult, type Targets } from "./page-readout.ts";
 
 const SOUND_KEY = "mechanaria-sound";
 const CHANNELS: readonly Channel[] = ["effect", "ambience", "music"];
@@ -102,13 +102,7 @@ export interface PageControlsOptions {
   readonly model: ModelReader;
   readonly input: Pick<PageInput, "triggerSpin" | "chooseBet">;
   readonly network: Running;
-  /** Everything the game's orchestrations reach, among it the counter. */
-  readonly targets: Readonly<
-    Record<
-      string,
-      { readonly offer: { readonly reads: object }; readonly running: Running }
-    >
-  >;
+  readonly targets: Targets;
   readonly audio: Pick<PageAudio, "level">;
   readonly sounds: SoundBank;
   readonly clock: Clock;
@@ -138,10 +132,7 @@ export function startPageControls({
   storage,
   locked = false,
 }: PageControlsOptions): PageControls {
-  const counter = Object.values(targets).find(({ offer }) =>
-    Object.hasOwn(offer.reads, "shownAmount"),
-  )?.running;
-  if (!counter) throw new Error("The game has no counter.");
+  const result = createPageResult(model, targets);
   page.documentElement.dataset["fontLicence"] = fontLicence;
 
   const text = (field: string) => model.read(field) as string;
@@ -151,18 +142,10 @@ export function startPageControls({
 
   let roundId = 0;
   let disconnected = false;
-  let shown: Payout | undefined;
 
   const read = () => {
     const now = lifecycle();
-    const shownWin = Number(counter.read("shownAmount"));
-    const settled = {
-      amount: amount("settled.win"),
-      bet: amount("shown.bet"),
-    };
-    // The words stay those of the amount, also while it leaves for the next round.
-    if (shownWin === 0) shown = undefined;
-    else if (counter.read("isLeaving") !== true) shown = settled;
+    const { shownWin, shown, settled } = result();
     const phase =
       now === "waiting"
         ? ("spinning" as const)

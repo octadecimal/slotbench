@@ -5,13 +5,9 @@
  */
 import { createSpinGesture } from "./page-controls-gesture.ts";
 import { fromPointer, giveKeysBack } from "./page-keys.ts";
+import { money, resultText, resultWord, type Payout } from "./page-readout.ts";
 
 /** A payout as the words describe it, in whole hundredths. */
-export interface Payout {
-  readonly amount: number;
-  readonly bet: number;
-}
-
 export interface ControlsState {
   readonly ready: boolean;
   /** `win` covers the count-up. */
@@ -88,15 +84,6 @@ const AUTO_WORDS = {
   noLimit: "No net loss limit. Auto stops if you can’t cover the next bet.",
   limit: "Stops before the next bet could take you past the limit.",
 };
-
-const currency = new Intl.NumberFormat("en-US", {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
-const money = (hundredths: number) => currency.format(hundredths / 100);
-
-const resultWord = ({ amount, bet }: Payout) =>
-  amount > 0 && amount <= bet ? "Returned" : "Win";
 
 const VOLUME_PATH =
   "M11 5 6 9H3v6h3l5 4zM15 9a4 4 0 0 1 0 6m3-9a8 8 0 0 1 0 12";
@@ -305,6 +292,8 @@ export function mountControls({
   /** The lowest balance that a bet of Auto may leave. Unset without a loss limit. */
   let lossFloor: number | undefined;
   let nextStart = 0;
+  /** A result stands in the live region, and the next round of Auto leaves it there. */
+  let resultSpoken = false;
   let activeRound: number | undefined;
   let turning: Animation | undefined;
   let painted = "";
@@ -381,8 +370,9 @@ export function mountControls({
 
     setText(balanceView, money(state.balance));
     setText(betView, money(bet));
-    setText(winView, money(state.shownWin));
-    setText(resultLabel, shown ? resultWord(shown) : "Win");
+    const result = resultText(state.shownWin, shown);
+    setText(winView, result.amount);
+    setText(resultLabel, result.word);
     setAttribute(betButton, "aria-label", `Bet ${money(bet)} demo credits`);
 
     setAttribute(playButton, "data-phase", playPhase);
@@ -491,6 +481,7 @@ export function mountControls({
         },
       );
     }
+    resultSpoken = false;
     if (!quietly) announce("Spinning");
     paint(read());
     return true;
@@ -504,6 +495,7 @@ export function mountControls({
     const settledNow = activeRound !== undefined && state.phase === "idle";
     if (settledNow) {
       activeRound = undefined;
+      resultSpoken = true;
       if (remaining !== 0) {
         if (remaining !== UNLIMITED) remaining -= 1;
         if (!withinLimits(state)) remaining = 0;
@@ -519,11 +511,13 @@ export function mountControls({
       endAuto();
       return;
     }
-    // The settlement stays in the live region when Auto starts at once.
+    // Auto asks at a later frame than the one that ends a round: the engine may still be
+    // ending it in this call, and would not hear the ask. The result stays spoken.
     if (
       remaining !== 0 &&
       activeRound === undefined &&
-      gesture.start(() => startRound(settledNow))
+      !settledNow &&
+      gesture.start(() => startRound(resultSpoken))
     ) {
       return;
     }

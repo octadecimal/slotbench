@@ -199,17 +199,20 @@ export function createSpinGesture({
     const onAuto = isOnAutoButton(e.target);
     if (!(onAuto || isSpinKey(e)) || e.defaultPrevented) return;
     if (activation || composing(e)) latch();
-    if (!activation || shortcut(e) || composing(e)) return;
+    if (!activation || composing(e)) return;
     if (onAuto) {
       // Otherwise the key is the button's own, and opens the sheet of Auto.
       if (endsAutoHere(e.target) && token) {
+        // Held or modified, the key still never becomes the click of "End auto".
         e.preventDefault();
+        if (shortcut(e)) return;
         spentKeys.add(token);
         // With Shift the key does nothing, as on Spin.
         if (!e.shiftKey) stopAuto();
       }
       return;
     }
+    if (shortcut(e)) return;
     // Also keeps the game's own input from spinning for the same key.
     e.preventDefault();
     if (e.shiftKey || !token) return;
@@ -236,6 +239,10 @@ export function createSpinGesture({
       e.preventDefault();
       latch();
       return;
+    }
+    // Some browsers click a button on the release of Space.
+    if (activation && !composing(e) && endsAutoHere(e.target)) {
+      e.preventDefault();
     }
     const onSpin = isSpinKey(e);
     if (onSpin && (activation || composing(e))) {

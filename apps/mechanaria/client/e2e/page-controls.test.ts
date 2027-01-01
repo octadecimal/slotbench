@@ -131,13 +131,22 @@ async function startAuto(
   await button(page, "Start auto play").click();
 }
 
-/** Lets held time pass until the page has asked for so many spins and shows no round. */
-async function playUntil(page: Page, asked: string[], count: number) {
+/**
+ * Jumps held time on until something is so. A jump draws one picture at most, and a
+ * processor that draws every picture of many rounds takes minutes for them.
+ */
+async function jumpUntil(page: Page, check: () => Promise<void> | void) {
   await expect(async () => {
-    await page.clock.runFor(500);
-    expect(asked.length).toBeGreaterThanOrEqual(count);
+    await page.clock.fastForward(1_000);
+    await check();
   }).toPass({ intervals: [1] });
 }
+
+/** Lets held time pass until the page has asked for so many spins. */
+const playUntil = (page: Page, asked: string[], count: number) =>
+  jumpUntil(page, () => {
+    expect(asked.length).toBeGreaterThanOrEqual(count);
+  });
 
 /** Lets time pass for longer than Auto waits, and says that nothing more was asked. */
 async function asksNoMore(page: Page, asked: string[]) {
@@ -253,6 +262,12 @@ test("goes on past twenty rounds without a limit, and shows no number", async ({
   await playUntil(page, asked, 22);
   await expect(page.locator(".sb-page")).not.toContainText(/Infinity|NaN|left/);
   await expect(spin(page)).toHaveAttribute("aria-label", "Stop auto play");
+  await auto(page).click();
+  await expect(auto(page)).toHaveAttribute("aria-pressed", "false");
+  const count = asked.length;
+  await page.clock.fastForward(10_000);
+  await page.clock.fastForward(10_000);
+  expect(asked).toHaveLength(count);
 });
 
 for (const [rounds, limit, count, name] of [
@@ -264,9 +279,14 @@ for (const [rounds, limit, count, name] of [
     const { asked } = await open(page, { held: true });
     await startAuto(page, rounds, limit);
     await playUntil(page, asked, count);
-    await page.clock.runFor(10_000);
+    // The answer to the last round comes in real time, and the round ends in held time.
+    await jumpUntil(page, () =>
+      expect(auto(page)).toHaveAttribute("aria-pressed", "false", {
+        timeout: 1,
+      }),
+    );
+    await page.clock.fastForward(10_000);
     expect(asked).toHaveLength(count);
-    await expect(auto(page)).toHaveAttribute("aria-pressed", "false");
   });
 }
 
@@ -431,16 +451,19 @@ test("keeps the run that a held Enter just started", async ({ page }) => {
   await expect(auto(page)).toHaveAttribute("aria-pressed", "false");
 });
 
-test("does nothing on End auto with Shift", async ({ page }) => {
-  await inThePause(page);
-  await auto(page).focus();
-  await page.keyboard.press("Shift+Enter");
-  await page.keyboard.press("Shift+Space");
-  await expect(auto(page)).toHaveAttribute("aria-pressed", "true");
-  await expect(page.locator("dialog")).toBeHidden();
-  await page.keyboard.press("Space");
-  await expect(auto(page)).toHaveAttribute("aria-pressed", "false");
-});
+for (const key of ["Enter", "Space"] as const) {
+  test(`does nothing on End auto when ${key} is modified`, async ({ page }) => {
+    await inThePause(page);
+    await auto(page).focus();
+    for (const modifier of ["Shift", "Control", "Alt", "Meta"]) {
+      await page.keyboard.press(`${modifier}+${key}`);
+    }
+    await expect(auto(page)).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator("dialog")).toBeHidden();
+    await page.keyboard.press(key);
+    await expect(auto(page)).toHaveAttribute("aria-pressed", "false");
+  });
+}
 
 for (const [name, drag] of [
   [
@@ -489,7 +512,7 @@ for (const [name, falls, round] of [
   test(`counts a round ${name} once, when it is over`, async ({ page }) => {
     const { asked } = await open(page, {
       falls,
-      rounds: `loss,loss,${round}`,
+      rounds: `loss,${round},loss`,
       held: true,
     });
     await page.evaluate(() => {
