@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page, type Request } from "@playwright/test";
 import {
   createServer as vite,
   preview,
@@ -158,8 +158,14 @@ async function open(
   });
   // One entry for each round that is asked for. An ask again for the same round adds none.
   const asked: string[] = [];
+  const open = new Set<Request>();
+  unanswered.set(page, open);
+  const answered = (request: Request) => open.delete(request);
+  page.on("requestfinished", answered);
+  page.on("requestfailed", answered);
   page.on("request", (request) => {
     if (new URL(request.url()).pathname !== "/api/spin") return;
+    open.add(request);
     const body = request.postData() ?? "";
     if (!asked.includes(body)) asked.push(body);
   });
@@ -193,12 +199,18 @@ async function startAuto(
   await button(page, "Start auto play").click();
 }
 
+/** The spins that a page waits to have answered. */
+const unanswered = new WeakMap<Page, Set<Request>>();
+
 /**
  * Jumps held time on until something is so. A jump draws one picture at most, and a
- * processor that draws every picture of many rounds takes minutes for them.
+ * processor that draws every picture of many rounds takes minutes for them. Time stands
+ * while an answer is on its way, which takes real time: a few jumps would be longer than
+ * the page waits before it asks again, and then says that the connection is lost.
  */
 async function jumpUntil(page: Page, check: () => Promise<void> | void) {
   await expect(async () => {
+    await expect.poll(() => unanswered.get(page)?.size).toBe(0);
     await page.clock.fastForward(1_000);
     await check();
   }).toPass({ intervals: [1] });
@@ -369,6 +381,12 @@ for (const [layout, width, height] of [
           }),
         controls,
       );
+    // The controls fade in when the page shows them.
+    await expect
+      .poll(async () =>
+        (await look()).filter((line) => !line.includes(" visible 1 ")),
+      )
+      .toEqual([]);
     const rest = await look();
     /** What is at rest, with the controls named here dimmed as they are. */
     const dimmed = (opacities: Readonly<Record<string, string>>) =>
@@ -378,8 +396,6 @@ for (const [layout, width, height] of [
           " ",
         );
       });
-    for (const line of rest) expect(line).toContain(" visible 1 ");
-
     await spin(page).click();
     await expect(spin(page)).toHaveAttribute("aria-disabled", "true");
     await expect
