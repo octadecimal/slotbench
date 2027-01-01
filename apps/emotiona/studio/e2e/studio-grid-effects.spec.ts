@@ -1,13 +1,23 @@
+import { verifyArchive } from "@emotiona/consumer";
+import { spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
-import { exportDefinition } from "../src/library/imports";
-import { decodeLinesDraft, type LinesDraft } from "../src/model/lines-draft";
+import { exportDefinition, previewDefinition } from "../src/library/imports";
+import {
+  decodeLinesDraft,
+  linesAuthoringJson,
+  type LinesDraft,
+} from "../src/model/lines-draft";
 import { orchardLines } from "../src/model/lines-starter";
 import { classicWinRules } from "../src/round-contract/win-rules";
 import {
+  closeDraftMenu,
   closePhonePanelSheet,
   expectRaisedSelection,
   isPhoneViewport,
+  openSavedHistory,
   openStage,
   openUtilityPanel,
   playtestTrigger,
@@ -899,4 +909,267 @@ test("authors a collect marker by keyboard, undo/redo, save/reopen/import and a 
   await click("Features");
   await click("Rules");
   await expect(marker).toHaveValue("lemon");
+});
+
+/**
+ * A 5x3 game with 1,022 stops per reel: four ordinary symbols, four value
+ * symbols and a collector, spread by a fixed linear congruential sequence.
+ */
+function longReelDropsDefinition() {
+  let state = 17;
+  const next = (bound: number) => {
+    state = (state * 48_271) % 2_147_483_647;
+    return state % bound;
+  };
+  const pick = (symbols: string) => symbols[next(symbols.length)]!;
+  const strips = Array.from({ length: 5 }, () =>
+    Array.from({ length: 1022 }, () => {
+      const roll = next(20);
+      return roll < 5 ? pick("PQRS") : roll < 9 ? "K" : pick("ABCD");
+    }),
+  );
+  return JSON.stringify({
+    version: 1,
+    evaluatorVersion: 8,
+    streamVersion: 1,
+    id: "long-reel-drops",
+    modeId: "base",
+    dimensions: { reels: 5, rows: 3 },
+    modes: [
+      {
+        id: "base",
+        symbols: ["A", "B", "C", "D", "K", "P", "Q", "R", "S"],
+        strips,
+        lines: [0, 1, 2].map((row) => ({
+          id: `row-${row + 1}`,
+          rows: [row, row, row, row, row],
+        })),
+        awards: ["A", "B", "C", "D"].flatMap((symbolId) =>
+          [
+            [3, "2"],
+            [4, "5"],
+            [5, "12"],
+          ].map(([count, amount]) => ({
+            symbolId,
+            count,
+            amount: [amount],
+            quantize: "exact",
+          })),
+        ),
+        winRules: {
+          between: "sum",
+          stack: "highest",
+          wilds: [],
+          multipliers: [],
+          rules: classicWinRules.rules.map((rule) => ({
+            ...rule,
+            minimum: 3,
+          })),
+        },
+        gridEffects: {
+          repeat: "none",
+          limit: 0,
+          actions: [],
+          symbolDrops: {
+            collector: "K",
+            values: [
+              ["P", "1000000"],
+              ["Q", "2000000"],
+              ["R", "3000000"],
+            ],
+          },
+        },
+      },
+    ],
+  });
+}
+
+test("authors symbol drops on 1,022-stop reels and verifies the downloaded drops", async ({
+  page,
+}, info) => {
+  test.setTimeout(120_000);
+  const pageErrors: string[] = [];
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+  const click = (name: string) =>
+    page.getByRole("button", { name, exact: true }).click();
+  const hash = page.getByLabel("Math hash");
+  const definition = longReelDropsDefinition();
+  await page.goto("/");
+  const library = page.getByRole("region", { name: "Library controls" });
+  await page.getByText("Personal library", { exact: true }).click();
+  await page.getByText("Import definition or table", { exact: true }).click();
+  await library.getByLabel("Import text").fill(definition);
+  await library.getByRole("button", { name: "Preview import" }).click();
+  await library
+    .getByLabel("New draft name")
+    .fill(`Symbol drops ${info.project.name}`);
+  await library.getByRole("button", { name: "Create imported draft" }).click();
+  await click("Features");
+  await click("Rules");
+  await expect(hash).toHaveText(/^[0-9a-f]{64}$/u);
+  const imported = await hash.textContent();
+
+  const card = page.getByRole("group", { name: "Symbol drops" });
+  const add = card.getByRole("button", { name: "Add value symbol" });
+  await add.press("Enter");
+  const fourth = card.getByLabel("Value of S (× wager)");
+  await fourth.fill("4");
+  await fourth.press("Enter");
+  const leave = card.getByLabel("When value symbols leave");
+  await leave.focus();
+  await page.keyboard.type("Only");
+  await expect(leave).toHaveValue("collected");
+  await expect(hash).not.toHaveText(imported ?? "");
+  const authored = await hash.textContent();
+  await undoDraft(page);
+  await expect(leave).toHaveValue("always");
+  await redoDraft(page);
+  await expect(leave).toHaveValue("collected");
+  await expect(hash).toHaveText(authored ?? "");
+  if (isPhoneViewport(page)) {
+    for (const control of [add, leave, fourth]) {
+      expect((await control.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+    }
+  }
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(page.viewportSize()?.width ?? 0);
+
+  await saveDraft(page);
+  await page.reload();
+  await click("Features");
+  await click("Rules");
+  await expect(hash).toHaveText(authored ?? "");
+  await expect(fourth).toHaveValue("4");
+  await expect(leave).toHaveValue("collected");
+
+  await click("Reels");
+  await expect(page.getByText(/Reel 1 can refill from above/u)).toBeVisible();
+  await click("Win rules");
+  await expect(page.getByText(/Single-board evaluation\./u)).toBeVisible();
+  await click("Features");
+  await click("Test");
+  await expect(page.getByLabel("Forced grid symbol")).toHaveCount(0);
+  await click("Run seeded round");
+  // Every board of the round is its own step.
+  await expect(
+    page.getByRole("option", { name: /Symbols fall/u }).first(),
+  ).toBeAttached();
+  await playtestTrigger(page).click();
+  await page.getByRole("button", { name: /^Spin/u }).click();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+
+  // Generate from the same math and check what the package retained.
+  const draft = previewDefinition(definition);
+  const symbolDrops = {
+    collector: "K",
+    values: [
+      ["P", "1000000"],
+      ["Q", "2000000"],
+      ["R", "3000000"],
+      ["S", "4000000"],
+    ] as const,
+    leave: "collected" as const,
+  };
+  const authoring: unknown = JSON.parse(
+    linesAuthoringJson({
+      ...draft,
+      gridEffects: { repeat: "none", limit: 0, actions: [], symbolDrops },
+    }),
+  );
+  const jobs = "/api/generation/jobs";
+  const id = randomBytes(16).toString("hex");
+  const started = await page.request.post(jobs, {
+    headers: { Origin: new URL(page.url()).origin },
+    data: {
+      version: 1,
+      driver: "lines-generation-v1",
+      owner: "studio-member",
+      id,
+      draft: authoring,
+      plan: {
+        cap: "100000000000",
+        exacts: [],
+        ranges: [
+          {
+            lower: "1",
+            upper: "100000000000",
+            probability: { numerator: "1", denominator: "1" },
+          },
+        ],
+      },
+      settings: {
+        seedPrefix: Array<number>(24).fill(0),
+        seedBudget: 128,
+        evidenceSeeds: 64,
+        enumerationLimit: 1,
+        maxRetained: 128,
+      },
+    },
+  });
+  expect(started.status(), await started.text()).toBe(202);
+  await expect
+    .poll(
+      async () => (await page.request.get(`${jobs}/${id}/result`)).status(),
+      { timeout: 60_000 },
+    )
+    .toBe(200);
+  await closePhonePanelSheet(page);
+  const menu = await openSavedHistory(page, "Runs");
+  const entry = menu
+    .getByRole("region", { name: "Run history" })
+    .locator("details", { hasText: id });
+  await entry.locator("summary").click();
+  const select = entry.getByRole("button", { name: "Select verified run" });
+  await select.click();
+  await expect(select).toBeEnabled();
+  await closeDraftMenu(page);
+  await openStage(page, "Export");
+  await expect(page.getByLabel("Generation run")).toHaveValue(id);
+  await click("PAR sheet");
+  await click("Modes & Reels");
+  await expect(
+    page.getByRole("heading", { name: "Grid effects · Symbol drops" }),
+  ).toBeVisible();
+  await click("Readiness");
+  const [file] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("button", { name: /^(Verify|Save) and download$/u }).click(),
+  ]);
+  const archivePath = info.outputPath("symbol-drops.tar");
+  await file.saveAs(archivePath);
+
+  const verified = verifyArchive(new Uint8Array(await readFile(archivePath)));
+  if (!verified.ok || verified.archive.kind !== "run-package")
+    throw new Error("Expected a verified run package");
+  const boards = verified.archive.rounds.map((round) => {
+    const events = round["events"] as {
+      payload: { operation?: string; markerCount?: number };
+    }[];
+    return events.filter(({ payload }) => payload.operation === "symbol-leave");
+  });
+  expect(
+    boards.some(
+      (leaves) =>
+        leaves.length >= 3 &&
+        leaves.some(({ payload }) => (payload.markerCount ?? 0) >= 2),
+    ),
+  ).toBe(true);
+  const consumer = process.env.EMOTIONA_E2E_PACKAGE_CONSUMER;
+  if (!consumer) throw new Error("Expected the built Rust package consumer");
+  const replayed = spawnSync(consumer, ["--run", archivePath, "0"], {
+    encoding: "utf8",
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  expect(replayed.status, replayed.stderr).toBe(0);
+
+  await page.goto("/verify", { waitUntil: "networkidle" });
+  await page
+    .getByLabel("Choose an Emotiona .tar archive")
+    .setInputFiles(archivePath);
+  await expect(
+    page.getByRole("heading", { name: "Every offline check passed" }),
+  ).toBeVisible();
+  expect(pageErrors).toEqual([]);
 });
