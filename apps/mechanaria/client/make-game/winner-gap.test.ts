@@ -66,9 +66,9 @@ it("keeps the solid parts of any two of the sample's winners apart at their larg
       document.layouts.portrait!.rowScale = rows;
       const scene = readScene(document);
       for (const layout of [scene, scene.portrait!]) {
+        // A symbol's transform is in the cell's own units, before the cell is placed.
         const cell = layout.cells[0]!;
-        const width = cell.size.width * cell.transform.a;
-        const height = cell.size.height * cell.transform.d;
+        const { width, height } = cell.size;
         const gap = gapIn({ width, height });
         const parts = [...pictures].map(([id, picture]) => {
           const { symbol } = layout.symbols.get(id)!;
