@@ -4,7 +4,7 @@ import { expect, it } from "vitest";
 import { StudioHost } from "../studio/host";
 import { studioRegistry } from "../studio/production";
 
-it("offers symbol conversion under Free Spins, keeps symbols distinct and samples stage crossings", async () => {
+it("offers symbol conversion under Free Spins, warns on a repeated symbol and samples stage crossings", async () => {
   const user = userEvent.setup();
   render(<StudioHost registry={studioRegistry} viewer="conversion-unit" />);
   await user.click(screen.getByRole("button", { name: "Start 5×3 Lines" }));
@@ -36,15 +36,15 @@ it("offers symbol conversion under Free Spins, keeps symbols distinct and sample
   expect(flow).toHaveTextContent("+2 spins each stage");
   expect(flow).not.toHaveTextContent("Retrigger");
 
-  // Choosing a symbol that is already used swaps the two.
-  await user.selectOptions(
-    inspector.getByRole("combobox", { name: "First symbol" }),
-    first[5]!,
+  // A repeated symbol is reported; no other field moves.
+  const firstField = inspector.getByRole("combobox", { name: "First symbol" });
+  await user.selectOptions(firstField, first[5]!);
+  expect(chosen()).toEqual([first[0], first[5], ...first.slice(2)]);
+  expect(inspector.getByRole("status")).toHaveTextContent(
+    "Choose six different symbols.",
   );
-  const swapped = chosen();
-  expect(swapped[1]).toBe(first[5]);
-  expect(swapped[5]).toBe(first[1]);
-  expect(new Set(swapped).size).toBe(6);
+  await user.selectOptions(firstField, first[1]!);
+  expect(inspector.queryByRole("status")).toBeNull();
 
   await user.click(screen.getByRole("button", { name: "Test round →" }));
   const replay = screen.getByRole("region", {

@@ -1,3 +1,4 @@
+import { useState } from "react";
 import {
   conversionSpins,
   conversionStageMarkers,
@@ -120,18 +121,28 @@ export function ConversionInspector({
   edit: Edit;
 }) {
   const { conversion } = config;
+  // A repeat cannot be saved, so it waits here until the six differ again.
+  const [pending, setPending] = useState<{
+    readonly over: string;
+    readonly values: readonly string[];
+  }>();
   if (!conversion) return null;
-  const chosen = [
+  const saved = [
     config.symbolId,
     ...conversion.sources,
     conversion.destination,
   ];
-  // Choosing a symbol another field holds swaps the two.
+  const over = saved.join(" ");
+  const chosen = pending?.over === over ? pending.values : saved;
+  // Each field changes alone: arrowing through a list must not move others.
   function choose(slot: number, symbol: string) {
     const next = [...chosen];
-    const other = next.indexOf(symbol);
-    if (other >= 0) next[other] = next[slot]!;
     next[slot] = symbol;
+    if (new Set(next).size !== next.length) {
+      setPending({ over, values: next });
+      return;
+    }
+    setPending(undefined);
     edit("Edit symbol conversion", (current) => ({
       ...current,
       freeSpins: {
@@ -171,6 +182,11 @@ export function ConversionInspector({
           </label>
         ))}
       </div>
+      {new Set(chosen).size !== chosen.length && (
+        <p className="studio-feature-warning" role="status">
+          Choose six different symbols.
+        </p>
+      )}
       <div className="studio-preview-line">
         <div className="studio-feature-row">
           <span>Trigger</span>
