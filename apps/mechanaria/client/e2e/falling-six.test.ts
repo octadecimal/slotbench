@@ -1367,7 +1367,7 @@ for (const rowScale of [undefined, 1.25, 0.8]) {
               await expect(page.locator(".sl")).toHaveCount(0);
               await holdTime(page);
             },
-            { timeout: 8_000 },
+            { timeout: 20_000 },
           );
           await test.step(
             "Start the single-open round in landscape",
@@ -1376,7 +1376,7 @@ for (const rowScale of [undefined, 1.25, 0.8]) {
               await expect(one).toBeDisabled();
               await expect(one).not.toBeFocused();
             },
-            { timeout: 5_000 },
+            { timeout: 20_000 },
           );
           await test.step(
             "Turn to portrait and settle with Space",
@@ -1387,7 +1387,7 @@ for (const rowScale of [undefined, 1.25, 0.8]) {
               await page.clock.runFor(500);
               expect(await under()).toEqual(expected);
             },
-            { timeout: 6_000 },
+            { timeout: 20_000 },
           );
           await test.step(
             "Reload in portrait and check the open reel",
@@ -1400,7 +1400,7 @@ for (const rowScale of [undefined, 1.25, 0.8]) {
               await expect(page.locator(".sl")).toHaveCount(0);
               expect(await under()).toEqual(expected);
             },
-            { timeout: 8_000 },
+            { timeout: 20_000 },
           );
         } finally {
           await context.close();

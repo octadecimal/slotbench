@@ -40,6 +40,8 @@ interface CheckedLook {
 export interface CheckedScene extends SceneTree {
   readonly grid: CheckedGrid;
   readonly portrait?: SceneTree & { readonly grid: CheckedGrid };
+  /** Whether the portrait opening uses a different row height. */
+  readonly portraitRowsScaled?: boolean;
   readonly symbols: { has(id: string): boolean } | readonly string[];
   readonly looks?:
     | ReadonlyMap<string, CheckedLook>
@@ -405,7 +407,7 @@ export function isWhole({ group, children }: ResolvedGroup): boolean {
 
 function gridProblems(
   game: Game,
-  { grid: { reels, rows } }: MathFacts,
+  { grid: { reels, rows }, symbols }: MathFacts,
   scenes: Readonly<Record<string, CheckedScene>>,
 ): Problem[] {
   return Object.keys(game.scenes).flatMap((id): Problem[] => {
@@ -441,8 +443,28 @@ function gridProblems(
         }
       }
     }
+    for (const message of portraitSymbolProblems(scene, symbols)) {
+      found.push({ rule: "schema", at: `scenes/${id}`, message });
+    }
     return found;
   });
+}
+
+/** Every math symbol needs a picture when the portrait rows change height. */
+export function portraitSymbolProblems(
+  scene: Pick<CheckedScene, "portraitRowsScaled" | "symbols">,
+  mathSymbols: readonly string[],
+): string[] {
+  if (!scene.portraitRowsScaled) return [];
+  const pictures = scene.symbols;
+  return mathSymbols
+    .filter(
+      (id) => !("has" in pictures ? pictures.has(id) : pictures.includes(id)),
+    )
+    .map(
+      (id) =>
+        `Mechanaria cannot draw layouts.portrait.rowScale because symbol "${id}" has no picture.`,
+    );
 }
 
 export interface DrawnLook {

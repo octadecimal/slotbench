@@ -9,7 +9,10 @@ import {
   checkPage,
   type Page,
 } from "mechanaria-engine-core/document";
-import { quietFallProblems } from "mechanaria-engine-core/game-check";
+import {
+  portraitSymbolProblems,
+  quietFallProblems,
+} from "mechanaria-engine-core/game-check";
 import { checkMathFacts } from "mechanaria-engine-core/math";
 import { assetManifestSchema } from "mechanaria-engine-core/systems/frontend/assets";
 import {
@@ -405,14 +408,9 @@ export async function readGameFolder(folder: string) {
 
   const targetFacts = math?.facts ?? facts;
   const targetGrid = targetFacts?.grid;
-  if (scene && (scene.document.layouts.portrait?.rowScale ?? 1) !== 1) {
-    for (const id of targetFacts?.symbols ?? []) {
-      if (!scene.symbols.has(id)) {
-        problem(
-          sceneFile,
-          `Mechanaria cannot draw layouts.portrait.rowScale because symbol "${id}" has no picture.`,
-        );
-      }
+  if (scene && targetFacts) {
+    for (const message of portraitSymbolProblems(scene, targetFacts.symbols)) {
+      problem(sceneFile, message);
     }
   }
   if (scene && targetGrid) {

@@ -62,6 +62,15 @@ it("measures the portrait spin all the way down the taller opening in Opening Si
   const input = await openingSixWithTallerPortraitRows();
   const result = await checkBudget(input);
   expect(result.problems).toEqual([]);
+  const portraitRest = result.moments.find(
+    ({ layout, moment }) => layout === "portrait" && moment === "rest",
+  );
+  const restingSymbols = portraitRest!.layers.filter(({ name }) =>
+    name.startsWith("symbol:"),
+  );
+  expect(
+    Math.max(...restingSymbols.map(({ box }) => box.y + box.height)),
+  ).toBeCloseTo(492.44, 2);
   const portrait = input.scene.portrait!;
   const bottom = Math.max(
     ...portrait.cells.map(
@@ -106,12 +115,13 @@ it("refuses a spin when only the taller portrait rows exceed the picture budget"
   delete document.looks;
   const rounds = new Map([["loss", input.rounds.get("loss")!]]);
   // The existing portrait spin peaks at 2.37x, and the taller one at 2.46x.
-  const measure = () =>
+  const measure = (peakLimit: number) =>
     checkBudget(
       { ...input, scene: readScene(document), rounds },
-      { peakLimit: 2.41 },
+      { peakLimit },
     );
-  const result = await measure();
+  expect((await measure(2.5)).problems).toEqual([]);
+  const result = await measure(2.41);
   expect(result.problems).toContainEqual(
     expect.stringMatching(
       /^portrait\/normal\/spin: layer coverage .* exceeds 2\.41x limit/,
@@ -122,7 +132,7 @@ it("refuses a spin when only the taller portrait rows exceed the picture budget"
   ).toBe(true);
 
   document.layouts.portrait!.rowScale = 1;
-  expect((await measure()).problems).toEqual([]);
+  expect((await measure(2.41)).problems).toEqual([]);
 });
 
 function withInjectedModule(

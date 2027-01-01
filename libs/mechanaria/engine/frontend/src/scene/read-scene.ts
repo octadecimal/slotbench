@@ -117,6 +117,7 @@ export interface SceneMotion {
 export interface Scene extends SceneLayout {
   readonly document: BuiltScene;
   readonly portrait?: SceneLayout;
+  readonly portraitRowsScaled?: boolean;
   readonly looks?: ReadonlyMap<
     string,
     { readonly landscape: SceneLayout; readonly portrait?: SceneLayout }
@@ -129,7 +130,8 @@ export interface Scene extends SceneLayout {
 /** Reads a scene document through `@slotbench/scene`. Throws when it cannot be drawn. */
 export function readScene(json: unknown): Scene {
   const document = mustPass("The scene", check(BuiltScene, json));
-  if ((document.layouts.portrait?.rowScale ?? 1) !== 1) {
+  const portraitRowsScaled = (document.layouts.portrait?.rowScale ?? 1) !== 1;
+  if (portraitRowsScaled) {
     const { maskId, symbols } = document.grid;
     if (maskId !== undefined) {
       throw new RangeError(
@@ -176,6 +178,7 @@ export function readScene(json: unknown): Scene {
     ...landscape,
     document,
     ...(portrait && { portrait }),
+    ...(portraitRowsScaled && { portraitRowsScaled }),
     ...(document.looks?.length && {
       looks: new Map(document.looks.map((look) => [look.id, forLook(look)])),
     }),

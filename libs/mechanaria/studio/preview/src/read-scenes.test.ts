@@ -83,3 +83,25 @@ it("gives a scene as plain data, by the id that the game uses", () => {
 it("refuses a document that is no scene", () => {
   expect(() => readScenes({ table: {} })).toThrow("The scene is not valid.");
 });
+
+it("keeps the portrait row-height fact and pictured symbol ids for the studio check", () => {
+  const landscape = scene.layouts.landscape;
+  const picture = {
+    id: "sun",
+    name: "Sun",
+    assetId: "table",
+    variantId: "wood",
+  };
+  const documents = {
+    table: {
+      ...scene,
+      layouts: { landscape, portrait: { ...landscape, rowScale: 1.25 } },
+      grid: { ...scene.grid, symbols: Array<string>(8).fill("sun") },
+      symbols: [picture],
+    },
+  };
+  expect(readScenes(documents).read().table).toMatchObject({
+    portraitRowsScaled: true,
+    symbols: ["sun"],
+  });
+});
