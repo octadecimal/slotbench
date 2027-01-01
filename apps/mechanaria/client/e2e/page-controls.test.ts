@@ -516,7 +516,7 @@ for (const [name, falls, round] of [
  * to change the balance or the bet between two rounds of Auto, so this one does.
  */
 async function alone(page: Page) {
-  const harness = new URL("harness", dev.resolvedUrls!.local[0]!).href;
+  const harness = new URL("harness", dev.resolvedUrls!.local[0]).href;
   await page.route(harness, (route) =>
     route.fulfill({
       contentType: "text/html",
@@ -525,10 +525,8 @@ async function alone(page: Page) {
   );
   await page.goto(harness);
   await page.evaluate(async () => {
-    const path = "/src/page-controls-view.ts";
-    const { mountControls } = (await import(
-      path
-    )) as typeof import("../src/page-controls-view.ts");
+    // From the harness, `..` is the root that Vite serves the source from.
+    const { mountControls } = await import("../src/page-controls-view.ts");
     const root = document.documentElement;
     let balance = 100_000;
     let bet = 100;
