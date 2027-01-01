@@ -755,6 +755,26 @@ describe("the loop of an open reel", () => {
     expect(it.time.waiting()).toBe(0);
   });
 
+  it.each([0, 50])(
+    "stands fully at once after a jump with less movement, with a loop from %i ms",
+    (loopStart) => {
+      const it = game({
+        clips: [
+          made("tall", "opens", loopStart),
+          made("under", "opens", loopStart),
+        ],
+      });
+      it.stage.setReducedMotion(true);
+      const restore = it.running.replay!.remember();
+      restore();
+      it.running.replay!.apply("open", { before: landed, after: all });
+      it.running.snap();
+      expect(it.tall(0)).toMatchObject({ opacity: 1, beneath: 1 });
+      expect([0, 1, 2].map((row) => it.seen(0, row))).toEqual([0, 0, 0]);
+      expect(it.time.waiting()).toBe(0);
+    },
+  );
+
   it("starts again when the same reel opens a second time", async () => {
     const { open, advance, tall, events } = game({ clips });
     void open();

@@ -206,7 +206,8 @@ export function createTallReels({
   const standing = (reel: TallReel): Opening => {
     const one = opened(reel, -Infinity, 0, reducedMotion());
     const { picture, beneath: under } = one.clips;
-    if (!picture && !under) return one;
+    // With less movement it does not fade in either.
+    if (one.still || (!picture && !under)) return one;
     return {
       ...one,
       start: clock.now() - opensAfter({ ...one, still: false }),
