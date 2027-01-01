@@ -377,7 +377,7 @@ fn symbol_drops_reject_every_unsupported_setting() {
     rejected(&amount("0"));
     rejected(&amount("1000000000001"));
 
-    let edits: [fn(&mut Value); 24] = [
+    let edits: [fn(&mut Value); 25] = [
         |d| drops(d)["leave"] = json!("always"),
         |d| drops(d)["leave"] = Value::Null,
         |d| drops(d)["extra"] = json!(1),
@@ -413,6 +413,7 @@ fn symbol_drops_reject_every_unsupported_setting() {
         |d| d["modes"][0]["winRules"]["rules"][0]["exclusive"] = json!(true),
         |d| d["modes"][0]["winRules"]["rules"][0]["within"] = json!("sum"),
         |d| d["modes"][0]["awards"][0]["count"] = json!(2),
+        |d| d["modes"][0]["awards"][0]["count"] = json!(1),
         |d| d["modes"][0]["awards"][1]["amount"] = json!(["1"]),
     ];
     for (index, edit) in edits.into_iter().enumerate() {

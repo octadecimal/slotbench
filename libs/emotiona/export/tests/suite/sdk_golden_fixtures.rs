@@ -1419,6 +1419,8 @@ fn symbol_drops_par_reconciles_every_part_of_the_return() {
     }
 }
 
+type Edit = dyn Fn(&mut Vec<Value>) -> bool;
+
 #[test]
 fn symbol_drops_replay_rejects_every_changed_piece_of_evidence() {
     let bytes = build_v8_symbol_drops();
@@ -1467,7 +1469,7 @@ fn symbol_drops_replay_rejects_every_changed_piece_of_evidence() {
             .rposition(|event| event["payload"]["operation"] == "symbol-fall");
         fall.map(|index| events.remove(index)).is_some()
     };
-    let changes: [&dyn Fn(&mut Vec<Value>) -> bool; 5] = [
+    let changes: [&Edit; 5] = [
         &top_stop,
         &entering,
         &collectors,

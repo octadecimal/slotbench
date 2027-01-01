@@ -101,8 +101,8 @@ fn present_leave<'de, D: serde::Deserializer<'de>>(
 
 fn present_symbol_drops<'de, D: serde::Deserializer<'de>>(
     input: D,
-) -> Result<Option<SymbolDrops>, D::Error> {
-    SymbolDrops::deserialize(input).map(Some)
+) -> Result<Option<Box<SymbolDrops>>, D::Error> {
+    Box::<SymbolDrops>::deserialize(input).map(Some)
 }
 
 pub(crate) fn matching_preceding_stop<T: PartialEq>(
@@ -157,7 +157,7 @@ pub struct Config {
         deserialize_with = "present_symbol_drops",
         skip_serializing_if = "Option::is_none"
     )]
-    pub(crate) symbol_drops: Option<SymbolDrops>,
+    pub(crate) symbol_drops: Option<Box<SymbolDrops>>,
 }
 
 fn present_bool<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<bool>, D::Error> {
@@ -304,7 +304,7 @@ impl Config {
     }
 
     pub fn symbol_drops(&self) -> Option<&SymbolDrops> {
-        self.symbol_drops.as_ref()
+        self.symbol_drops.as_deref()
     }
 
     pub(crate) fn uses_refill(&self) -> bool {
