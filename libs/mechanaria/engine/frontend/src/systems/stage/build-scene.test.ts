@@ -146,6 +146,75 @@ function sceneTextures(scene: ReturnType<typeof readScene>) {
 }
 
 describe("buildScene", () => {
+  it.each(["landscape", "portrait"] as const)(
+    "places the scaled scene's resting symbol as the shared drawing does in %s",
+    (name) => {
+      const source = structuredClone(wholeGame);
+      const grid = { ...source.grid, maskId: undefined };
+      const scene = readScene({
+        ...source,
+        grid,
+        layouts: {
+          ...source.layouts,
+          portrait: { ...source.layouts.portrait, rowScale: 1.25 },
+        },
+      });
+      const layout = name === "portrait" ? scene.portrait! : scene;
+      const textures = sceneTextures(scene);
+      const table = buildScene(
+        scene,
+        textures,
+        () => {},
+        undefined,
+        name === "portrait",
+      );
+      const area = table.elements.get("reels")!;
+      const row = grid.rows - 1;
+      const cell = area.grid.cells[0]![row]!;
+      const expected = layout.reelSprites.filter(
+        (sprite) => sprite.kind === "reels",
+      )[row * grid.columns]!;
+      const sharedCell = layout.cells[row * grid.columns]!;
+      expect(cell.height).toBeCloseTo(sharedCell.size.height);
+      const reel = area.reel(0);
+      expect(reel.rest.height).toBeCloseTo(sharedCell.size.height * grid.rows);
+      reel
+        .attachSymbol(
+          { x: cell.x + cell.width / 2, y: cell.y + cell.height / 2 },
+          row,
+        )
+        .show(grid.symbols[row * grid.columns]);
+      const descendants = (node: Container): Container[] => [
+        node,
+        ...node.children.flatMap(descendants),
+      ];
+      const sprite = descendants(table.container).find(
+        (node) =>
+          node instanceof Sprite &&
+          node.visible &&
+          node.texture === textures.get(expected.imageId),
+      )!;
+      const topLeft = sprite.toGlobal({ x: 0, y: 0 });
+      const bottomRight = sprite.toGlobal({
+        x: expected.size.width,
+        y: expected.size.height,
+      });
+      expect(topLeft.x).toBeCloseTo(expected.transform.tx);
+      expect(topLeft.y).toBeCloseTo(expected.transform.ty);
+      expect(bottomRight.x).toBeCloseTo(
+        expected.transform.tx +
+          expected.transform.a * expected.size.width +
+          expected.transform.c * expected.size.height,
+      );
+      expect(bottomRight.y).toBeCloseTo(
+        expected.transform.ty +
+          expected.transform.b * expected.size.width +
+          expected.transform.d * expected.size.height,
+      );
+      table.dispose();
+    },
+  );
+
   it("reuses the reel's Pixi nodes and prepared textures across strip frames", () => {
     const scene = readScene(wholeGame);
     const textures = sceneTextures(scene);

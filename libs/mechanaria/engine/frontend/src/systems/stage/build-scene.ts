@@ -238,12 +238,10 @@ export function buildScene(
       if (!texture) throw new Error(`"${id}" was not decoded.`);
       return { texture, tint, matrix: pixiMatrix(transform) };
     };
-    return {
-      landscape: pictures(wide),
-      portrait: pictures(tall ?? wide),
-      symbolSpecs: wide.symbols,
+    const prepareSymbols = (layout: SceneLayout) => ({
+      symbolSpecs: layout.symbols,
       symbols: new Map<string, SymbolLook>(
-        [...wide.symbols].map(([id, { symbol, shadow }]) => [
+        [...layout.symbols].map(([id, { symbol, shadow }]) => [
           id,
           {
             symbol: image(symbol),
@@ -251,6 +249,16 @@ export function buildScene(
           },
         ]),
       ),
+    });
+    const landscapeSymbols = prepareSymbols(wide);
+    const portraitSymbols =
+      tall && tall.symbols !== wide.symbols
+        ? prepareSymbols(tall)
+        : landscapeSymbols;
+    return {
+      landscape: pictures(wide),
+      portrait: pictures(tall ?? wide),
+      symbolLooks: { landscape: landscapeSymbols, portrait: portraitSymbols },
     };
   }
   const glowLookOf = (
@@ -285,6 +293,11 @@ export function buildScene(
       prepareLook(landscape, portrait),
     ]),
   );
+  const allSymbolLooks = new Set(
+    [normal, ...looks.values()].flatMap(({ symbolLooks }) =>
+      Object.values(symbolLooks),
+    ),
+  );
   const cleanupCallbacks: (() => void)[] = [];
   let glowsAttempted = false;
   const ensureSymbolGlows = () => {
@@ -292,9 +305,8 @@ export function buildScene(
     glowsAttempted = true;
     if (!prepareSymbolGlows) return;
     runSyncPreloadStep("Symbol glow preload", () => {
-      const allLooks = [normal, ...looks.values()];
       const imageIds = new Set<string>();
-      for (const entry of allLooks) {
+      for (const entry of allSymbolLooks) {
         for (const { symbol } of entry.symbolSpecs.values()) {
           if (!emptyImages?.has(symbol.id)) imageIds.add(symbol.id);
         }
@@ -302,7 +314,7 @@ export function buildScene(
       if (imageIds.size === 0) return;
       const builtGlows = prepareSymbolGlows(imageIds);
       if (builtGlows.size === 0) return;
-      for (const entry of allLooks) {
+      for (const entry of allSymbolLooks) {
         for (const [symId, { symbol }] of entry.symbolSpecs) {
           const glow = glowLookOf(symbol, builtGlows);
           const existing = entry.symbols.get(symId);
@@ -328,9 +340,8 @@ export function buildScene(
     if (blursBuilt || !prepareSymbolBlurs) return;
     blursBuilt = true;
     runSyncPreloadStep("Symbol blur preload", () => {
-      const allLooks = [normal, ...looks.values()];
       const specs: SymbolBlurSpec[] = [];
-      for (const entry of allLooks) {
+      for (const entry of allSymbolLooks) {
         for (const { symbol } of entry.symbolSpecs.values()) {
           if (emptyImages?.has(symbol.id)) continue;
           const shownBox = boxThrough(symbol.transform, {
@@ -350,7 +361,7 @@ export function buildScene(
       if (specs.length === 0) return;
       const builtBlurs = prepareSymbolBlurs(specs);
       if (builtBlurs.size === 0) return;
-      for (const entry of allLooks) {
+      for (const entry of allSymbolLooks) {
         for (const [symId, { symbol }] of entry.symbolSpecs) {
           const shownBox = boxThrough(symbol.transform, {
             x: 0,
@@ -415,7 +426,7 @@ export function buildScene(
     return scaleHexTint(str, shade);
   };
   const blendArt = new Map<string, Sprite>();
-  const symbolLooks = () => look.symbols;
+  const symbolLooks = () => look.symbolLooks[current ?? "landscape"].symbols;
   const elements = new Map<string, DrawnElement>();
   const symbolSlots = new Map<string, SymbolCellSlot>();
   const symbolSlotListeners = new Set<
@@ -472,13 +483,25 @@ export function buildScene(
   ): Container {
     const { id, kind, children } = element;
     const first = landscape.place(id);
-    const reelGrid =
-      kind === "reels" && first.grid.symbols.size > 0
+    const portraitPlace = portrait && portraitElement && portrait.place(id);
+    const scaledRows =
+      kind === "reels" &&
+      scene.portrait &&
+      scene.portrait.grid.opening.height !== scene.grid.opening.height;
+    const withPadding = (grid: typeof first.grid) =>
+      kind === "reels" && grid.symbols.size > 0
         ? {
-            ...first.grid,
+            ...grid,
             stripPadding: { above, below, blurAbove, blurBelow },
           }
-        : first.grid;
+        : grid;
+    const reelGrid = withPadding(first.grid);
+    const portraitGrid =
+      scaledRows && portraitPlace ? withPadding(portraitPlace.grid) : reelGrid;
+    const landscapeReelRests = kind === "reels" ? reelBoxes(reelGrid) : [];
+    const portraitReelRests =
+      portraitGrid === reelGrid ? landscapeReelRests : reelBoxes(portraitGrid);
+    let activeReelGrid = reelGrid;
     const container = new Container();
     for (const child of children
       .map((child, i) => build(child, portraitElement?.children[i], id))
@@ -535,7 +558,7 @@ export function buildScene(
       : undefined;
     const reels =
       kind === "reels"
-        ? reelBoxes(first.grid).map((rest, column) => {
+        ? landscapeReelRests.map((rest, column) => {
             const shadows = new Container();
             const cells = new Container();
             shadowLayer.addChild(shadows);
@@ -668,8 +691,8 @@ export function buildScene(
             >(),
         );
         const nextFallbacks = new Set<Container>();
-        const opening = first.grid.opening;
-        const cellH = opening.height / Math.max(1, first.grid.rows);
+        const { opening, rows, cells } = activeReelGrid;
+        const cellH = opening.height / Math.max(1, rows);
         const openingBottom = opening.y + opening.height;
         const looksMap = symbolLooks();
         let usedGlow = 0;
@@ -687,7 +710,7 @@ export function buildScene(
             }
             continue;
           }
-          const cell = first.grid.cells[winner.reel]?.[winner.row];
+          const cell = cells[winner.reel]?.[winner.row];
           const live = reelLive[winner.reel];
           if (!cell || !live) continue;
           if (state.trackRoll && stoppedDuringFade[winner.reel]) continue;
@@ -901,9 +924,11 @@ export function buildScene(
 
     const layoutGrids =
       kind === "reels"
-        ? [reelGrid]
-        : portrait && portraitElement
-          ? [first.grid, portrait.place(id).grid]
+        ? portraitGrid === reelGrid
+          ? [reelGrid]
+          : [reelGrid, portraitGrid]
+        : portraitPlace
+          ? [first.grid, portraitPlace.grid]
           : [first.grid];
     const part = new DrawnElement(
       sceneId,
@@ -970,6 +995,9 @@ export function buildScene(
         visible: current.placement.visible,
       };
       const reelRest = { x: 0, y: 0, opacity: 1, visible: true };
+      const selectedGrid = measured === landscape ? reelGrid : portraitGrid;
+      const reelRests =
+        measured === landscape ? landscapeReelRests : portraitReelRests;
       return () => {
         container.scale.set(scaleX, scaleY);
         container.rotation = rotation;
@@ -994,14 +1022,27 @@ export function buildScene(
             drawWinSheetRect(bounds);
           }
         }
-        // The reels and their mask keep their own landscape coordinates.
-        part.grid = kind === "reels" ? reelGrid : grid;
+        if (activeReelGrid !== selectedGrid) {
+          activeReelGrid = selectedGrid;
+          const { x, y, width, height } = selectedGrid.opening;
+          if (mask instanceof Graphics) {
+            mask.clear().rect(x, y, width, height).fill("#ffffff");
+            drawWinSheetRect(selectedGrid.opening);
+          }
+        }
+        part.grid = kind === "reels" ? selectedGrid : grid;
         part.setTransform(
           local,
           parent === undefined ? undefined : elements.get(parent),
         );
-        part.setRest(kind === "reels" ? first.own : own, rest, sceneBox);
-        for (const reel of reels) reel.setRest(reel.rest, reelRest, sceneBox);
+        part.setRest(
+          kind === "reels" ? selectedGrid.opening : own,
+          rest,
+          sceneBox,
+        );
+        for (const [column, reel] of reels.entries()) {
+          reel.setRest(reelRests[column]!, reelRest, sceneBox);
+        }
       };
     };
     updates.landscape.push(prepare(landscape, element));
@@ -1468,7 +1509,7 @@ export function buildScene(
       };
     },
     symbolLook(id: string): SymbolLook | undefined {
-      return look.symbols.get(id);
+      return symbolLooks().get(id);
     },
     get liftedLayer(): Container | undefined {
       return liftedLayer;
