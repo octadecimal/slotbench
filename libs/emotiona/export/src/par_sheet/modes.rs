@@ -262,6 +262,8 @@ pub struct GridEffectsSpec {
     pub round_counter: Option<RoundCounterSpec>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reel_shift: Option<grid_effects::ReelShift>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub symbol_drops: Option<grid_effects::SymbolDrops>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -522,6 +524,7 @@ fn extract_grid_effects(config: &grid_effects::Config) -> GridEffectsSpec {
             threshold: rc.threshold,
         }),
         reel_shift: config.reel_shift().cloned(),
+        symbol_drops: config.symbol_drops().cloned(),
     }
 }
 
@@ -536,6 +539,33 @@ pub(crate) fn reel_shift_description(shift: &grid_effects::ReelShift) -> String 
         shift.marker,
         reels.join(", "),
     )
+}
+
+pub(crate) fn symbol_drops_description(drops: &grid_effects::SymbolDrops) -> String {
+    let values: Vec<_> = drops
+        .values
+        .iter()
+        .map(|(symbol, amount)| format!("{symbol} {}", multiple(*amount)))
+        .collect();
+    let leave = if drops.only_when_collected() {
+        "only when collected"
+    } else {
+        "always"
+    };
+    format!(
+        "Symbol drops with collector {}. Values {}. Value symbols leave {leave}. \
+         A run with the same first three tiles pays only what it adds.",
+        drops.collector,
+        values.join(", "),
+    )
+}
+
+/// A value in wager multiples, such as `2×` or `0.5×`.
+fn multiple(amount: Amount) -> String {
+    let fraction = format!("{:06}", amount.0 % 1_000_000);
+    let fraction = fraction.trim_end_matches('0');
+    let point = if fraction.is_empty() { "" } else { "." };
+    format!("{}{point}{fraction}×", amount.0 / 1_000_000)
 }
 
 /// The listed steps as the reports print them, such as `×1, ×2, ×5`.

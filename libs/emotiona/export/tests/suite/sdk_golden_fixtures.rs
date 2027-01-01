@@ -6,9 +6,11 @@ use std::{
 
 use emotiona_contract::{
     Amount,
+    composed::MAX_STEPS_V8,
     feasibility::{DiversityMinima, ExactTarget, PlanInput, RangeTarget, Share},
     generation::{Family, FitPreferences, Generation, RetentionPolicy, Settings},
     resolution::{ResolvedSnapshot, resolve_lines},
+    round::play_resolved_round,
 };
 use emotiona_export::{
     EventCapability, Kind, Origin, ParSheet, ParSheetOptions, Supplements, VISUAL_KIT_VERSION,
@@ -1304,6 +1306,222 @@ fn reel_shift_replay_rejects_changed_stop_evidence() {
     assert!(error.to_string().contains("deterministic replay"));
 }
 
+fn symbol_drops_doc() -> Value {
+    serde_json::from_str(include_str!(
+        "../../../contract/tests/fixtures/symbol-drops-v8.json"
+    ))
+    .unwrap()
+}
+
+fn symbol_drops_package(draft: &Value, id: &str, exacts: &[(u64, u64)], seeds: u32) -> Vec<u8> {
+    let snapshot = resolve_lines(&draft.to_string()).unwrap();
+    let whole = exacts.iter().map(|&(_, parts)| parts).sum();
+    let plan = PlanInput {
+        cap: Amount(100_000_000),
+        hit_rate: None,
+        rtp: None,
+        exacts: exacts
+            .iter()
+            .map(|&(payout, parts)| ExactTarget {
+                payout: Amount(payout),
+                probability: share(parts, whole),
+                minima: DiversityMinima::default(),
+            })
+            .collect(),
+        ranges: vec![],
+    };
+    let run = Generation::prepare(
+        &snapshot,
+        &plan,
+        Settings {
+            seed_prefix: [17; 24],
+            seed_budget: seeds,
+            evidence_seeds: 32,
+            enumeration_limit: 0,
+            max_retained: exacts.len() as u32,
+            retention_policy: RetentionPolicy::PerBucket,
+        },
+    )
+    .unwrap();
+    let mut discovery = run.start();
+    run.scan(&mut discovery, 0..seeds).unwrap();
+    encode_run_package(
+        Kind::Verified,
+        origin(id, Some("rev-1")),
+        &run,
+        &snapshot,
+        &discovery,
+        MAX_FIXTURE_BYTES,
+    )
+    .unwrap()
+}
+
+/// The planned example, whose 14× round drops three times.
+fn build_v8_symbol_drops() -> Vec<u8> {
+    symbol_drops_package(
+        &symbol_drops_doc(),
+        "sdk-v8-symbol-drops",
+        &[(4_000_000, 1), (14_000_000, 1)],
+        8_192,
+    )
+}
+
+/// Symbols leave only once collected, and the last reel often shows no collector.
+fn build_v8_symbol_drops_collected() -> Vec<u8> {
+    let mut draft = symbol_drops_doc();
+    draft["modes"][0]["strips"][4] = json!(["D", "C", "B"]);
+    draft["modes"][0]["gridEffects"]["symbolDrops"]["leave"] = json!("collected");
+    symbol_drops_package(
+        &draft,
+        "sdk-v8-symbol-drops-collected",
+        &[(2_000_000, 1), (5_000_000, 1)],
+        256,
+    )
+}
+
+#[test]
+fn symbol_drops_par_reconciles_every_part_of_the_return() {
+    let bytes = build_v8_symbol_drops();
+    let run = read_run_package(bytes.as_slice(), None).unwrap();
+    assert_eq!(run.rtp, share(9, 1));
+    let sheet = ParSheet::from_run_package(&run, None, ParSheetOptions::default()).unwrap();
+    let breakdown = sheet.breakdown.as_ref().unwrap();
+    assert_eq!(breakdown.credited_rtp, share(9, 1));
+    let rtp = |tag: &str| {
+        breakdown
+            .tags
+            .iter()
+            .find(|entry| entry.tag == tag)
+            .map_or_else(|| share(0, 1), |entry| entry.rtp.clone())
+    };
+    for parts in [
+        &[
+            "First line pay",
+            "Longer-run difference",
+            "Symbol collection",
+        ][..],
+        &["Opening board", "Later boards"][..],
+    ] {
+        let sum = parts
+            .iter()
+            .fold(share(0, 1), |sum, part| &sum + &rtp(part));
+        assert_eq!(sum, share(9, 1), "{parts:?}");
+        assert!(parts.iter().all(|part| rtp(part) != share(0, 1)));
+    }
+    for rendered in [
+        render_markdown(&sheet),
+        render_csv(&sheet),
+        render_html(&sheet),
+    ] {
+        assert!(rendered.contains("Symbol drops with collector K"));
+        assert!(rendered.contains("Longer-run difference"));
+        assert!(rendered.contains("Later boards"));
+    }
+}
+
+#[test]
+fn symbol_drops_replay_rejects_every_changed_piece_of_evidence() {
+    let bytes = build_v8_symbol_drops();
+    let edit = |change: &dyn Fn(&mut Vec<Value>) -> bool| {
+        repack_with_recomputed_digests(&bytes, |_, parts| {
+            let (_, ledger) = parts
+                .iter_mut()
+                .find(|(path, _)| path == "events.ndjson")
+                .unwrap();
+            let mut changed = false;
+            *ledger = ledger
+                .split(|byte| *byte == b'\n')
+                .filter(|line| !line.is_empty())
+                .flat_map(|line| {
+                    let mut round: Value = serde_json::from_slice(line).unwrap();
+                    changed |= change(round["events"].as_array_mut().unwrap());
+                    canonical_line(&round)
+                })
+                .collect();
+            assert!(changed);
+        })
+    };
+    let on_operation = |operation: &'static str, change: fn(&mut Value)| {
+        move |events: &mut Vec<Value>| {
+            events
+                .iter_mut()
+                .find(|event| event["payload"]["operation"] == operation)
+                .map(|event| change(&mut event["payload"]))
+                .is_some()
+        }
+    };
+    let top_stop = on_operation("symbol-fall", |fall| fall["reelMoves"][0][2] = json!(1));
+    let entering = on_operation("symbol-fall", |fall| fall["after"][0][0] = json!("C"));
+    let collectors = on_operation("symbol-leave", |leave| leave["markerCount"] = json!(2));
+    let repeated_credit = |events: &mut Vec<Value>| {
+        events
+            .iter_mut()
+            .filter(|event| event["payload"]["requested"] == "3000000")
+            .map(|event| event["payload"]["requested"] = json!("5000000"))
+            .count()
+            > 0
+    };
+    let missing_drop = |events: &mut Vec<Value>| {
+        let fall = events
+            .iter()
+            .rposition(|event| event["payload"]["operation"] == "symbol-fall");
+        fall.map(|index| events.remove(index)).is_some()
+    };
+    let changes: [&dyn Fn(&mut Vec<Value>) -> bool; 5] = [
+        &top_stop,
+        &entering,
+        &collectors,
+        &repeated_credit,
+        &missing_drop,
+    ];
+    for change in changes {
+        assert!(read_run_package(edit(change).as_slice(), None).is_err());
+    }
+    let undeclared = repack_with_recomputed_digests(&bytes, |manifest, _| {
+        manifest["requiredEventCapabilities"] = json!(["grid-transformations"]);
+    });
+    assert!(read_run_package(undeclared.as_slice(), None).is_err());
+}
+
+#[test]
+fn largest_symbol_drop_records_stay_within_the_limit() {
+    let id = |letter: char| letter.to_string().repeat(64);
+    let (line, collector, value) = (id('A'), id('K'), id('P'));
+    let strip: Vec<&String> = std::iter::repeat_n(&line, 7)
+        .chain([&collector])
+        .chain(std::iter::repeat_n(&value, 32))
+        .collect();
+    let mut draft = symbol_drops_doc();
+    draft["dimensions"] = json!({ "reels": 8, "rows": 8 });
+    let mode = &mut draft["modes"][0];
+    mode["symbols"] = json!([line, collector, value]);
+    mode["strips"] = json!(vec![strip; 8]);
+    mode["lines"] = json!(
+        (0..8)
+            .map(|row| json!({ "id": id((b'a' + row) as char), "rows": vec![row; 8] }))
+            .collect::<Vec<_>>()
+    );
+    mode["awards"] = json!(
+        (3..=8)
+            .map(|count| json!({
+                "symbolId": line, "count": count, "amount": [count.to_string()], "quantize": "exact"
+            }))
+            .collect::<Vec<_>>()
+    );
+    mode["gridEffects"]["symbolDrops"] =
+        json!({ "collector": collector, "values": [[value, "1000000000000"]] });
+    let snapshot = resolve_lines(&draft.to_string()).unwrap();
+    let mut longest = (0, 0);
+    for index in 0..64_u8 {
+        let round = play_resolved_round(&snapshot, [index; 32], snapshot.default_rules(None))
+            .expect("the largest game stays within the step budget");
+        let bytes = serde_json::to_vec(round.events()).unwrap().len();
+        longest = (longest.0.max(round.events().len()), longest.1.max(bytes));
+    }
+    assert!(longest.0 < MAX_STEPS_V8 as usize / 10, "{longest:?}");
+    assert!(longest.1 < 2 * 1024 * 1024 * 3 / 4, "{longest:?}");
+}
+
 struct GoldenSpec {
     filename: &'static str,
     expected_version: u32,
@@ -1448,6 +1666,24 @@ const SPECS: &[GoldenSpec] = &[
             EventCapability::ReelShift,
         ],
         build: build_v8_reel_shift,
+    },
+    GoldenSpec {
+        filename: "run-v8-symbol-drops.tar",
+        expected_version: 8,
+        expected_capabilities: &[
+            EventCapability::GridTransformations,
+            EventCapability::SymbolDrops,
+        ],
+        build: build_v8_symbol_drops,
+    },
+    GoldenSpec {
+        filename: "run-v8-symbol-drops-collected.tar",
+        expected_version: 8,
+        expected_capabilities: &[
+            EventCapability::GridTransformations,
+            EventCapability::SymbolDrops,
+        ],
+        build: build_v8_symbol_drops_collected,
     },
     GoldenSpec {
         filename: V9_FIXTURE,

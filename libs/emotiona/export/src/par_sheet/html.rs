@@ -21,7 +21,10 @@ use super::{
         retention_policy_label, rule_kind_label, scope_code, scope_label, selection_label,
         stack_label, symbol_role_label, trigger_timing_label, with_base_unit, within_label,
     },
-    modes::{cascade_multiplier_steps, marker_condition, reel_shift_description},
+    modes::{
+        cascade_multiplier_steps, marker_condition, reel_shift_description,
+        symbol_drops_description,
+    },
 };
 
 use crate::visual_kit::{ParSheetVisuals, is_valid_hex_color};
@@ -1745,6 +1748,11 @@ fn write_single_mode(
         if let Some(shift) = &ge.reel_shift {
             writer.write_all(b"<p class=\"meta-note\">")?;
             write_html_text(writer, &reel_shift_description(shift))?;
+            writer.write_all(b"</p>\n")?;
+        }
+        if let Some(drops) = &ge.symbol_drops {
+            writer.write_all(b"<p class=\"meta-note\">")?;
+            write_html_text(writer, &symbol_drops_description(drops))?;
             writer.write_all(b"</p>\n")?;
         }
         if let Some(rc) = &ge.round_counter {

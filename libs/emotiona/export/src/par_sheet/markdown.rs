@@ -17,7 +17,10 @@ use super::{
         retention_policy_label, rule_kind_label, scope_code, scope_label, selection_label,
         stack_label, symbol_role_label, trigger_timing_label, with_base_unit, within_label,
     },
-    modes::{cascade_multiplier_steps, marker_condition, reel_shift_description},
+    modes::{
+        cascade_multiplier_steps, marker_condition, reel_shift_description,
+        symbol_drops_description,
+    },
 };
 
 use crate::visual_kit::ParSheetVisuals;
@@ -1550,6 +1553,13 @@ fn write_single_mode(mode: &ModeSpec, writer: &mut impl Write) -> io::Result<()>
                 writer,
                 "{}\n",
                 escape_markdown(&reel_shift_description(shift))
+            )?;
+        }
+        if let Some(drops) = &ge.symbol_drops {
+            writeln!(
+                writer,
+                "{}\n",
+                escape_markdown(&symbol_drops_description(drops))
             )?;
         }
         if let Some(rc) = &ge.round_counter {

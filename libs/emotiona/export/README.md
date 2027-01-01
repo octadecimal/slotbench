@@ -88,6 +88,8 @@ See [marker collect](../../shared/emotiona-consumer/README.md#marker-collect).
 A v8 game with reel shift declares `reel-shift` alongside `grid-transformations`.
 The deterministic replay checks the initial stops, the reels that moved, and the evaluation and credits for each played grid. See [reel shift](../../shared/emotiona-consumer/README.md#reel-shift).
 
+A v8 game with symbol drops declares `symbol-drops` alongside `grid-transformations`. Its `symbol-leave` and `symbol-fall` events need neither `scaled-collect` nor `reel-shift`. The deterministic replay rebuilds every board, credit and fall. See [symbol drops](../../shared/emotiona-consumer/README.md#symbol-drops).
+
 Readers need v7 support and every declared capability before playing the
 rounds. The reader checks the exact list against the frozen evaluator,
 then verifies the complete ledger. It rejects unknown evaluator versions,

@@ -58,6 +58,53 @@ fn present_reel_shift<'de, D: serde::Deserializer<'de>>(
     ReelShift::deserialize(input).map(Some)
 }
 
+/// Value symbols leave together, the rest fall and each reel's next stops enter
+/// from above. `leave` is omitted for the default, which removes them even when
+/// no collector pays for them.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SymbolDrops {
+    pub collector: String,
+    pub values: Vec<(String, Amount)>,
+    #[serde(
+        default,
+        deserialize_with = "present_leave",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub leave: Option<DropLeave>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DropLeave {
+    Collected,
+}
+
+impl SymbolDrops {
+    pub fn value(&self, symbol: &str) -> Option<Amount> {
+        self.values
+            .iter()
+            .find(|(id, _)| id == symbol)
+            .map(|&(_, amount)| amount)
+    }
+
+    pub fn only_when_collected(&self) -> bool {
+        self.leave == Some(DropLeave::Collected)
+    }
+}
+
+fn present_leave<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> Result<Option<DropLeave>, D::Error> {
+    DropLeave::deserialize(input).map(Some)
+}
+
+fn present_symbol_drops<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> Result<Option<SymbolDrops>, D::Error> {
+    SymbolDrops::deserialize(input).map(Some)
+}
+
 pub(crate) fn matching_preceding_stop<T: PartialEq>(
     strip: &[T],
     stop: usize,
@@ -104,6 +151,13 @@ pub struct Config {
         skip_serializing_if = "Option::is_none"
     )]
     pub(crate) reel_shift: Option<ReelShift>,
+    #[serde(
+        default,
+        rename = "symbolDrops",
+        deserialize_with = "present_symbol_drops",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) symbol_drops: Option<SymbolDrops>,
 }
 
 fn present_bool<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<bool>, D::Error> {
@@ -247,6 +301,10 @@ impl Config {
 
     pub fn reel_shift(&self) -> Option<&ReelShift> {
         self.reel_shift.as_ref()
+    }
+
+    pub fn symbol_drops(&self) -> Option<&SymbolDrops> {
+        self.symbol_drops.as_ref()
     }
 
     pub(crate) fn uses_refill(&self) -> bool {
@@ -449,6 +507,10 @@ impl Config {
             "Evaluator 7 does not support reel shifts",
         )?;
         require(
+            self.symbol_drops.is_none(),
+            "Evaluator 7 does not support symbol drops",
+        )?;
+        require(
             (1..=MAX_REPEATS).contains(&self.limit),
             "invalid grid repeat limit",
         )?;
@@ -600,6 +662,33 @@ impl Config {
                     })
                 }),
                 "reelShift requires contiguous active rows from the top",
+            )?;
+        }
+        if let Some(drops) = &mut self.symbol_drops {
+            require(
+                self.repeat == Repeat::None
+                    && self.actions.is_empty()
+                    && self.reel_shift.is_none()
+                    && self.round_counter.is_none(),
+                "symbolDrops excludes repeats, grid actions, reel shifts and round counters",
+            )?;
+            require(
+                symbols.contains(&drops.collector),
+                "the symbol drop collector must be an enabled symbol",
+            )?;
+            drops.values.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+            require(
+                (1..=8).contains(&drops.values.len())
+                    && drops.values.windows(2).all(|pair| pair[0].0 != pair[1].0),
+                "symbolDrops needs one to eight distinct value symbols",
+            )?;
+            require(
+                drops.values.iter().all(|(id, amount)| {
+                    symbols.contains(id)
+                        && *id != drops.collector
+                        && (1..=MAX_COIN).contains(&amount.0)
+                }),
+                "invalid symbol drop value",
             )?;
         }
         require(self.actions.len() <= MAX_ACTIONS, "too many grid actions")?;

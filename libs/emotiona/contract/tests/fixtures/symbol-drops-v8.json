@@ -1,0 +1,60 @@
+{
+  "version": 1,
+  "evaluatorVersion": 8,
+  "streamVersion": 1,
+  "id": "symbol-drops",
+  "modeId": "base",
+  "dimensions": { "reels": 5, "rows": 3 },
+  "modes": [
+    {
+      "id": "base",
+      "symbols": ["A", "B", "C", "D", "K", "P", "Q"],
+      "strips": [
+        ["C", "P", "Q", "A", "B", "P"],
+        ["K", "A", "C", "P"],
+        ["D", "A", "B", "P"],
+        ["B", "A", "D"],
+        ["D", "C", "K"]
+      ],
+      "lines": [
+        { "id": "top", "rows": [0, 0, 0, 0, 0] },
+        { "id": "mid", "rows": [1, 1, 1, 1, 1] },
+        { "id": "bot", "rows": [2, 2, 2, 2, 2] }
+      ],
+      "awards": [
+        { "symbolId": "A", "count": 3, "amount": ["2"], "quantize": "exact" },
+        { "symbolId": "A", "count": 4, "amount": ["5"], "quantize": "exact" },
+        { "symbolId": "A", "count": 5, "amount": ["12"], "quantize": "exact" }
+      ],
+      "winRules": {
+        "between": "sum",
+        "stack": "highest",
+        "wilds": [],
+        "multipliers": [],
+        "rules": [
+          {
+            "id": "paylines",
+            "kind": "line",
+            "direction": "left-to-right",
+            "minimum": 3,
+            "priority": 10,
+            "exclusive": false,
+            "overlap": true,
+            "within": "highest-per-path",
+            "symbols": [],
+            "awards": []
+          }
+        ]
+      },
+      "gridEffects": {
+        "repeat": "none",
+        "limit": 0,
+        "actions": [],
+        "symbolDrops": {
+          "collector": "K",
+          "values": [["P", "1000000"], ["Q", "2000000"]]
+        }
+      }
+    }
+  ]
+}

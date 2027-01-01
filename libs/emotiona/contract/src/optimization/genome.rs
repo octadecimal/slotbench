@@ -142,7 +142,9 @@ impl GeneSupport {
     pub fn for_snapshot(source: &ResolvedSnapshot) -> Self {
         if let Some(comp) = source.composed() {
             let base_is_independent = matches!(comp.base.source, ModeSource::Independent(_));
-            let base_strips_adjustable = !base_is_independent && comp.reel_shift().is_none();
+            let base_strips_adjustable = !base_is_independent
+                && comp.reel_shift().is_none()
+                && comp.symbol_drops().is_none();
             let first_additive = first_additive_feature(comp);
             let feature_has_independent = first_additive
                 .is_some_and(|(_, _, mode)| matches!(mode.source, ModeSource::Independent(_)));

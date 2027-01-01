@@ -454,6 +454,58 @@
       ]
     },
     {
+      "id": "run-v8-symbol-drops",
+      "path": "libs/emotiona/export/tests/fixtures/run-v8-symbol-drops.tar",
+      "version": 8,
+      "kind": "verified",
+      "mathHash": "b7714f9f3b9e417965205666e254ee571dbc7e53db19d7c15199aba72f3aa336",
+      "planHash": "4986008b0525ce176185d19d9734488d12f07d141347a8fcf09ae562b88c271e",
+      "runHash": "3a2ac01267598b7a9dbe4f3812203e5954d02f6d0e8c8e84fbe7c2419cb9ced5",
+      "distributionHash": null,
+      "checkpointSha256": null,
+      "wager": "1000000",
+      "hitRate": {
+        "numerator": "1",
+        "denominator": "1"
+      },
+      "rtp": {
+        "numerator": "9",
+        "denominator": "1"
+      },
+      "roundCount": 2,
+      "eventCount": 38,
+      "requiredEventCapabilities": [
+        "grid-transformations",
+        "symbol-drops"
+      ]
+    },
+    {
+      "id": "run-v8-symbol-drops-collected",
+      "path": "libs/emotiona/export/tests/fixtures/run-v8-symbol-drops-collected.tar",
+      "version": 8,
+      "kind": "verified",
+      "mathHash": "798366c04b40f792ee858666919eda0847b986c108cb025db8ccea578f3597fa",
+      "planHash": "c9c1a56407ccbb685749066e957049a8f714377fae1e14a2efca7f714a7ce17d",
+      "runHash": "7af13af5ce651dbfddbfb3b468869b65c27f679b88a004ae774c88e23c35568b",
+      "distributionHash": null,
+      "checkpointSha256": null,
+      "wager": "1000000",
+      "hitRate": {
+        "numerator": "1",
+        "denominator": "1"
+      },
+      "rtp": {
+        "numerator": "7",
+        "denominator": "2"
+      },
+      "roundCount": 2,
+      "eventCount": 29,
+      "requiredEventCapabilities": [
+        "grid-transformations",
+        "symbol-drops"
+      ]
+    },
+    {
       "id": "run-v9-visual-kit",
       "path": "libs/emotiona/export/tests/fixtures/run-v9-visual-kit.tar",
       "version": 9,

@@ -1758,3 +1758,70 @@ async fn marker_collect_pays_through_studio_endpoints_and_export() {
     let _ = stop.send(());
     assert!(server.await.unwrap().unwrap());
 }
+
+#[tokio::test]
+async fn symbol_drops_seeded_round_and_painted_grid() {
+    let draft: Value = serde_json::from_str(include_str!(
+        "../../../../../libs/emotiona/contract/tests/fixtures/symbol-drops-v8.json"
+    ))
+    .unwrap();
+    let snapshot = resolve_lines(&draft.to_string()).unwrap();
+    let cap = Amount(100_000_000);
+    let seed = (0..=u16::MAX)
+        .map(|index| {
+            let mut seed = [0_u8; 32];
+            seed[30..].copy_from_slice(&index.to_be_bytes());
+            seed
+        })
+        .find(|&seed| {
+            play_resolved_round(&snapshot, seed, snapshot.default_rules(Some(cap)))
+                .is_ok_and(|round| round.total().0 == 14_000_000)
+        })
+        .unwrap();
+    let site = site();
+    let owner = site.signed_in_router().await;
+    let (status, seeded) = json_reply(
+        call(
+            &owner,
+            "POST",
+            "/api/studio/seeded-round",
+            json!({
+                "draft": draft,
+                "seed": seed,
+                "rules": { "stepLimit": MAX_STEPS_V8, "cap": "100000000" }
+            }),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{seeded}");
+    assert_eq!(seeded["total"], "14000000");
+    let operations: Vec<_> = seeded["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|event| event["payload"]["operation"].as_str())
+        .collect();
+    assert_eq!(operations, ["symbol-leave", "symbol-fall"].repeat(3));
+
+    // A painted grid has no stops, so it is scored as one board.
+    let (status, painted) = json_reply(
+        call(
+            &owner,
+            "POST",
+            "/api/studio/lines-scenario",
+            json!({
+                "draft": draft,
+                "modeId": "base",
+                "columns": [
+                    ["A", "P", "K"], ["A", "P", "C"], ["A", "P", "B"],
+                    ["B", "A", "D"], ["D", "C", "K"]
+                ]
+            }),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{painted}");
+    assert_eq!(painted["total"], "2000000");
+}
