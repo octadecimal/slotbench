@@ -883,23 +883,38 @@ for (const { made, played } of openingSix)
         try {
           const errors: string[] = [];
           page.on("pageerror", (e) => errors.push(String(e)));
+          const ready = async () => {
+            await expect(page.getByRole("progressbar")).toHaveCount(0);
+            await expect(
+              page.getByRole("button", { name: next }),
+            ).toBeEnabled();
+            // The loading screen comes late, so this counts only after the button.
+            await expect(page.locator(".sl")).toHaveCount(0);
+          };
+          // The time is held, so that each press comes while the reels still spin.
+          await page.clock.install();
           await page.goto(staticServer.url);
-          await expect(page.getByRole("progressbar")).toHaveCount(0);
+          await ready();
+          await holdTime(page);
           for (const name of ["3 open", next]) {
             const button = page.getByRole("button", { name });
             await button.click();
+            await page.clock.runFor(320);
             await expect(button).toBeDisabled();
-            // The press has to come while the reels still spin.
-            await page.waitForTimeout(320);
             await page.keyboard.press("Space");
-            await expect(button).toBeEnabled();
+            await expect
+              .poll(async () => {
+                await page.clock.runFor(100);
+                return button.isEnabled();
+              })
+              .toBe(true);
           }
           const skipped = await reelsUnderTallPicture(
             await page.screenshot({ clip }),
           );
+          await page.clock.resume();
           await page.reload();
-          await expect(page.getByRole("progressbar")).toHaveCount(0);
-          await expect(page.locator(".sl")).toHaveCount(0);
+          await ready();
           await expect
             .poll(async () =>
               reelsUnderTallPicture(await page.screenshot({ clip })),

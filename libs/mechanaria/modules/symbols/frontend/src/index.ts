@@ -81,6 +81,8 @@ export const symbols = defineModule(descriptor, (context, descriptor) => {
   const passed = () => Number(context.model.read("round.cursor"));
   // A new grid comes with a spin. A jump replays no spin, so it is told by the round.
   if (tall) {
+    // A model without this field fails here, and not in the middle of a round.
+    context.model.read("round.events");
     context.model.subscribe(["round.cursor"], () => {
       const events = context.model.read("round.events");
       if (!Array.isArray(events)) return;
