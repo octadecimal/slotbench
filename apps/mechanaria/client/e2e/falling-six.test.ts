@@ -628,6 +628,52 @@ async function reelsUnderTallPicture(png: Buffer): Promise<boolean[]> {
   );
 }
 
+/**
+ * For each of the fifteen places of the reels, how much of it is not the bare reel, whose
+ * color is `bare`. An empty place, and a black picture, give nothing.
+ */
+async function drawnInPlaces(png: Buffer, bare?: readonly number[]) {
+  const { data, info } = await sharp(png)
+    .removeAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  const pixel = (x: number, y: number) => {
+    const at = (y * info.width + x) * info.channels;
+    return [data[at]!, data[at + 1]!, data[at + 2]!];
+  };
+  /** The color that most of the reels have, if none is given. */
+  const mostCommon = () => {
+    const counts = new Map<string, number>();
+    for (let y = 0; y < info.height; y += 2) {
+      for (let x = 0; x < info.width; x += 2) {
+        const key = pixel(x, y).join();
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+      }
+    }
+    const [key] = [...counts].sort((a, b) => b[1] - a[1])[0]!;
+    return key.split(",").map(Number);
+  };
+  const color = bare ?? mostCommon();
+  const [width, height] = [info.width / 5, info.height / 3];
+  const places = Array.from({ length: 15 }, (_, place) => {
+    // The middle of the place, away from the lines between the reels.
+    const left = Math.round(((place % 5) + 0.2) * width);
+    const top = Math.round((Math.floor(place / 5) + 0.2) * height);
+    let all = 0;
+    let drawn = 0;
+    for (let y = top; y < top + 0.6 * height; y++) {
+      for (let x = left; x < left + 0.6 * width; x++) {
+        all += 1;
+        if (pixel(x, y).some((value, i) => Math.abs(value - color[i]!) > 12)) {
+          drawn += 1;
+        }
+      }
+    }
+    return drawn / all;
+  });
+  return { places, color };
+}
+
 const openingSixDir = fileURLToPath(
   new URL("../../../../libs/mechanaria/games/opening-six", import.meta.url),
 );
@@ -776,6 +822,96 @@ for (const { made, played } of openingSix)
     }
 
     if (!made) return;
+    for (const size of [landscape, portrait]) {
+      const where = size === portrait ? "in portrait" : "in landscape";
+      test(`leaves no place of the reels empty in any picture of an opening ${where}`, async ({
+        browser,
+      }) => {
+        const scene = readScene(
+          JSON.parse(
+            await readFile(join(openingSixDir, "scene/scene.json"), "utf8"),
+          ) as unknown,
+        );
+        const clip = clipForElement(
+          scene,
+          size.width,
+          size.height,
+          "reel-cells",
+        );
+        const staticServer = await serveStatic(standaloneOut);
+        // The rounds to pick are shown in landscape only.
+        const context = await browser.newContext({ viewport: landscape });
+        const page = await context.newPage();
+        try {
+          await page.clock.install();
+          await page.goto(staticServer.url);
+          const button = page.getByRole("button", { name: "3 open" });
+          await expect(button).toBeEnabled();
+          await expect(page.locator(".sl")).toHaveCount(0);
+          await holdTime(page);
+          await button.click();
+          await expect(button).toBeDisabled();
+          await page.setViewportSize(size);
+          await page.clock.runFor(100);
+          // The reels have landed when the last one shows the same picture twice.
+          const lastReel = {
+            ...clip,
+            x: clip.x + (clip.width / 5) * 4,
+            width: clip.width / 5,
+          };
+          // It spins first: a reel that has not started yet looks landed too.
+          const atStart = await page.screenshot({ clip: lastReel });
+          await expect
+            .poll(
+              async () => {
+                await page.clock.runFor(100);
+                return (await page.screenshot({ clip: lastReel })).equals(
+                  atStart,
+                );
+              },
+              { intervals: [0], timeout: 20_000 },
+            )
+            .toBe(false);
+          let last = await page.screenshot({ clip: lastReel });
+          await expect
+            .poll(
+              async () => {
+                await page.clock.runFor(100);
+                const now = await page.screenshot({ clip: lastReel });
+                const same = now.equals(last);
+                last = now;
+                return same;
+              },
+              { intervals: [0], timeout: 20_000 },
+            )
+            .toBe(true);
+          // Every picture of the opening at 60 a second, until its three reels stand.
+          const open = [false, true, true, true, false];
+          const empty: string[] = [];
+          let color: readonly number[] | undefined;
+          let stood = false;
+          for (let frame = 0; frame < 240 && !stood; frame++) {
+            const png = await page.screenshot({ clip });
+            const drawn = await drawnInPlaces(png, color);
+            color = drawn.color;
+            drawn.places.forEach((share, place) => {
+              if (share < 0.08) empty.push(`picture ${frame}, place ${place}`);
+            });
+            if (frame % 12 === 11) {
+              const under = await reelsUnderTallPicture(png);
+              stood = under.every((is, reel) => is === open[reel]);
+            }
+            await page.clock.runFor(frame % 3 === 2 ? 16 : 17);
+          }
+          expect(stood).toBe(true);
+          expect(empty).toEqual([]);
+        } finally {
+          await context.close();
+          await staticServer.stop();
+        }
+      });
+    }
+
     test("keeps its open reels through a rotation in mid-wave, a second opening and lost graphics", async ({
       browser,
     }) => {
