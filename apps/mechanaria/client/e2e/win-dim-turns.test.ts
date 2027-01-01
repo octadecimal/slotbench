@@ -16,20 +16,36 @@ import {
 // A dimmed win that is pressed, turned, jumped, reloaded or loses the graphics.
 useDimGames();
 
-/** Loses the page's graphics and gives them back. */
+/** Loses the page's graphics and gives them back, each once the page has heard of it. */
 const loseGraphics = async (page: Page) => {
-  await page.evaluate(() => {
-    const context = document.querySelector("canvas")?.getContext("webgl2");
-    const loss = context?.getExtension("WEBGL_lose_context");
-    if (!loss) throw new Error("The graphics cannot be lost.");
-    loss.loseContext();
-    Reflect.set(window, "__dimLoss", loss);
-  });
+  await page.evaluate(
+    () =>
+      new Promise<void>((lost) => {
+        const canvas = document.querySelector("canvas");
+        const loss = canvas
+          ?.getContext("webgl2")
+          ?.getExtension("WEBGL_lose_context");
+        if (!canvas || !loss) throw new Error("The graphics cannot be lost.");
+        canvas.addEventListener("webglcontextlost", () => lost(), {
+          once: true,
+        });
+        Reflect.set(window, "__dimLoss", loss);
+        loss.loseContext();
+      }),
+  );
   await page.clock.runFor(100);
-  await page.evaluate(() => {
-    const loss = Reflect.get(window, "__dimLoss") as WEBGL_lose_context;
-    loss.restoreContext();
-  });
+  await page.evaluate(
+    () =>
+      new Promise<void>((restored) => {
+        const loss = Reflect.get(window, "__dimLoss") as WEBGL_lose_context;
+        document
+          .querySelector("canvas")
+          ?.addEventListener("webglcontextrestored", () => restored(), {
+            once: true,
+          });
+        loss.restoreContext();
+      }),
+  );
 };
 
 /** Which of the two states the reels are to show when the interruption has passed. */
@@ -59,9 +75,12 @@ const interruptions: readonly Interruption[] = [
   {
     name: "a rotation",
     act: async (page) => {
-      await page.setViewportSize({ width: 390, height: 844 });
+      // A picture after each size makes the page draw one, and so notice the size.
+      await page.setViewportSize({ width: 360, height: 640 });
+      await page.screenshot();
       await page.clock.runFor(100);
-      await page.setViewportSize({ width: 1280, height: 720 });
+      await page.setViewportSize({ width: 640, height: 360 });
+      await page.screenshot();
     },
     ends: ["held", "held", "rest"],
   },
@@ -87,11 +106,15 @@ const interruptions: readonly Interruption[] = [
   { name: "lost graphics", act: loseGraphics, ends: ["held", "held", "rest"] },
 ];
 
-/** When a win of two lines comes on, stands and goes, in ms after the spin. */
+/**
+ * When a win of two lines comes on, stands and goes, in ms after the spin, and how long
+ * after an interruption then the reels are looked at. All lines are held from about 2200 to
+ * 3900 ms, so a look that expects them falls well inside that.
+ */
 const moments = [
-  ["coming", 1100],
-  ["holding", 2600],
-  ["leaving", 4100],
+  ["coming", 1100, 1500],
+  ["holding", 2600, 700],
+  ["leaving", 4100, 1000],
 ] as const;
 
 /** How many pixels of a cell are not its ground: larger for a larger symbol. */
@@ -102,11 +125,13 @@ async function sizeOf(picture: Buffer, reel: number, row: number) {
   const width = Math.floor(info.width / 5);
   const height = Math.floor(info.height / 3);
   const at = (x: number, y: number) => (y * info.width + x) * info.channels;
-  // A little inside the corner, away from the line between rows.
-  const ground = at(reel * width + 4, row * height + 6);
+  // A little inside the cell, away from the line between rows, at any size of the page.
+  const across = Math.round(width * 0.04);
+  const down = Math.round(height * 0.06);
+  const ground = at(reel * width + across, row * height + down);
   let size = 0;
-  for (let y = row * height + 6; y < (row + 1) * height - 6; y++) {
-    for (let x = reel * width + 4; x < (reel + 1) * width - 4; x++) {
+  for (let y = row * height + down; y < (row + 1) * height - down; y++) {
+    for (let x = reel * width + across; x < (reel + 1) * width - across; x++) {
       const differs = [0, 1, 2].some(
         (c) => Math.abs(data[at(x, y) + c]! - data[ground + c]!) > 24,
       );
@@ -133,58 +158,59 @@ async function expectHeld(picture: Buffer, rest: Buffer, label: string) {
   }
 }
 
-test("each interruption ends in the held win or at rest", async ({ page }) => {
-  const folder = await winGame(temp, true, true);
-  await stillScene(folder);
-  await page.setViewportSize({ width: 1280, height: 720 });
-  await page.clock.install();
-  await page.route(/\/src\/open-game\.ts(?:\?|$)/, async (route) => {
-    const response = await route.fetch();
-    const source = await response.text();
-    const listener = "input.running.listen(";
-    expect(source).toContain(listener);
-    // The steps of `twoLines`: its marks, its first award and its end.
-    await route.fulfill({
-      response,
-      body: source.replace(
-        listener,
-        'window.__dimJump = (kind) => { engine.jumpTo({ "award-applied": 9, "round-completed": 11 }[kind]); engine.walkOn(); }; ' +
+// A test for each interruption, so that none of them runs near its time limit in CI.
+for (const { name, act, ends } of interruptions) {
+  test(`${name} ends in the held win or at rest`, async ({ page }) => {
+    const folder = await winGame(temp, true, true);
+    await stillScene(folder);
+    await page.setViewportSize({ width: 640, height: 360 });
+    await page.clock.install();
+    await page.route(/\/src\/open-game\.ts(?:\?|$)/, async (route) => {
+      const response = await route.fetch();
+      const source = await response.text();
+      const listener = "input.running.listen(";
+      expect(source).toContain(listener);
+      // The steps of `twoLines`: its marks, its first award and its end.
+      await route.fulfill({
+        response,
+        body: source.replace(
           listener,
-      ),
+          'window.__dimJump = (kind) => { engine.jumpTo({ "award-applied": 9, "round-completed": 11 }[kind]); engine.walkOn(); }; ' +
+            listener,
+        ),
+      });
     });
-  });
-  // More than one round a case, as a press may start one: a spin with none left is refused.
-  const rounds = 2 * interruptions.length * moments.length;
-  const dev = await openGame(
-    page,
-    folder,
-    Array.from({ length: rounds }, () => "two-lines").join(","),
-  );
-  try {
-    await holdTime(page);
-    await drawLess(page);
-    const clip = await reelsOf(page);
-    const picture = () => page.screenshot({ clip });
-    await startRound(page);
-    await page.clock.runFor(9000);
-    const rest = await picture();
-    for (const { name, act, ends } of interruptions) {
-      for (const [i, [moment, at]] of moments.entries()) {
+    // More than one round a case, as a press may start one: a spin with none left is refused.
+    const rounds = 2 * moments.length;
+    const dev = await openGame(
+      page,
+      folder,
+      Array.from({ length: rounds }, () => "two-lines").join(","),
+    );
+    try {
+      await holdTime(page);
+      await drawLess(page);
+      const clip = await reelsOf(page);
+      const picture = () => page.screenshot({ clip });
+      await startRound(page);
+      await page.clock.runFor(9000);
+      const rest = await picture();
+      for (const [i, [moment, at, then]] of moments.entries()) {
         const label = `${name} while the win is ${moment}`;
         await startRound(page);
         await page.clock.runFor(at);
         // Without a win on the reels, the case would say nothing.
         expect(await changed(rest, await picture()), label).toBeGreaterThan(0);
         await act(page);
-        await page.clock.runFor(1000);
+        await page.clock.runFor(then);
         const after = await picture();
         if (ends[i] === "held") await expectHeld(after, rest, label);
         else expect(await changed(rest, after), label).toBe(0);
         await page.clock.runFor(8000);
         expect(await changed(rest, await picture()), `${label}, over`).toBe(0);
       }
+    } finally {
+      await dev.close();
     }
-  } finally {
-    await dev.close();
-  }
-});
+  });
+}
