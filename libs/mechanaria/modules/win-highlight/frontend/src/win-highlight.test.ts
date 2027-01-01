@@ -2807,7 +2807,11 @@ describe("symbols win style with dim", () => {
 
     model.write("settled.celebrates", false);
     void mark(...lines[0]!);
-    expect(state()).toBeUndefined();
+    // Through the whole time in which a win would come and hold.
+    for (let at = 0; at <= 4000; at += 50) {
+      expect(state(), `${String(at)} ms`).toBeUndefined();
+      clock.advance(50);
+    }
   });
 
   it("refuses a dim outside its limits or beside boxes by name", () => {
