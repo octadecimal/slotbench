@@ -1250,6 +1250,83 @@ describe("buildScene", () => {
     expect(copies()[0]!.scale.x / resting).toBeCloseTo(expected, 5);
   });
 
+  it("fits a winner's growth to the rows of the layout that is drawn, also after a rotation", () => {
+    const source = structuredClone(wholeGame);
+    const scene = readScene({
+      ...source,
+      grid: { ...source.grid, maskId: undefined },
+      layouts: {
+        ...source.layouts,
+        portrait: { ...source.layouts.portrait, rowScale: 1.25 },
+      },
+    });
+    // The sample's dot is 48 pixels square, and here solid all over.
+    const pixels = {
+      data: new Uint8ClampedArray(48 * 48 * 4).fill(255),
+      width: 48,
+      height: 48,
+    };
+    const table = buildScene(
+      scene,
+      sceneTextures(scene),
+      () => {},
+      undefined,
+      false,
+      scene.id,
+      () => undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      () => pixels,
+    );
+    const reelsEl = table.elements.get("reels")!;
+    for (const row of [0, 1]) {
+      const box = reelsEl.grid.cells[0]![row]!;
+      reelsEl
+        .reel(0)
+        .attachSymbol(
+          { x: box.x + box.width / 2, y: box.y + box.height / 2 },
+          row,
+        )
+        .show("sym.dot");
+    }
+    reelsEl.prepareSymbolSolids();
+    const drawnAt = (scale: number) => {
+      reelsEl.setSymbolWin({
+        sheetOpacity: 0,
+        nonWinnerScale: 1,
+        othersBrightness: 0.5,
+        fullScale: 1.5,
+        winners: [0, 1].map((row) => ({
+          reel: 0,
+          row,
+          brightness: 1,
+          glowOpacity: 0,
+          scale,
+        })),
+      });
+      const strips = reelsEl.container.children.find(
+        (child): child is Container => child instanceof Container,
+      )!;
+      return (strips.children.at(-1)!.children[1] as Container).children[0]!
+        .scale.x;
+    };
+    const growth = () => {
+      const resting = drawnAt(1);
+      return drawnAt(1.5) / resting;
+    };
+    // Two winners above one another stay 1 pixel apart: (row - 1) / height of the dot.
+    const landscape = (36 - 1) / 30.6;
+    const portrait = (45 - 1) / 38.25;
+
+    expect(growth()).toBeCloseTo(landscape, 3);
+    table.turn(true);
+    expect(growth()).toBeCloseTo(portrait, 3);
+    table.turn(false);
+    expect(growth()).toBeCloseTo(landscape, 3);
+  });
+
   it("draws a winner past the opening only where nothing frames it, and only while its reel stands", () => {
     const scene = readScene(wholeGame);
     const pixels = {
