@@ -737,10 +737,10 @@ A sound of the bank can have several files and stays one sound with one name for
 Rules:
 
 - The chance belongs to the sound alone. It touches no round, no picture and no film.
-- A win's sound plays once at most in a round, with the first amount that is celebrated, also when the round is skipped, and ends when the next round is asked for. A round that pays its bet or less starts none.
+- A win's sound plays once at most in a round, with the first amount that is celebrated, also when the round is skipped, and ends when the next round is asked for. A round that pays its bet or less starts none. The counter plays it, and no orchestration, because a skip runs none.
 - A skip plays no reel stop and ends those that play, so stops never pile up. The win's sound is the only one that a skip brings.
 - Spin's sound plays once for each spin that the interface asks for, each round of Auto among them, and not for a press that skips or is refused.
-- The limiter is the browser's compressor, after the player's volumes and last before the speakers. Below its threshold it scales every quiet sound by the same constant factor and compresses nothing.
+- The limiter is the browser's compressor, after the player's volumes and last before the speakers. Below its threshold it scales every quiet sound by the same constant factor and compresses nothing. In a fresh audio context the first sound comes out a little softer than the ones after it, which is left so.
 - A sound with fewer files for a variant than the reels it names, and a sound for Spin that the game lacks, are refused by name.
 - Real Safari is untested.
 
