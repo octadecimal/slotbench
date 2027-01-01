@@ -36,10 +36,10 @@ function grow(from: number, full: number, sway: number) {
   ];
 }
 
-/** A picture as a rig of parts, each with its own bone at its lower edge. */
+/** A picture as a rig of strips, each with its own bone at its lower edge. */
 function rig(
   id: string,
-  parts: readonly { id: string; y: number; h: number }[],
+  strips: readonly { id: string; y: number; h: number }[],
 ) {
   return {
     target: { kind: "element", id },
@@ -54,25 +54,32 @@ function rig(
       },
       pivot: { x: width / 2, y: height / 2 },
     },
-    bones: parts.map((part) => ({
+    bones: strips.map((part) => ({
       id: part.id,
       name: part.id,
       joint: { x: width / 2, y: part.y + part.h },
     })),
-    parts: parts.map((part) => ({
-      id: part.id,
-      pictureId: `${id}-1`,
-      region: { width, height: part.h, x: 0, y: part.y },
-      mesh: {
-        vertices: [
-          [0, part.y],
-          [width, part.y],
-          [width, part.y + part.h],
-          [0, part.y + part.h],
-        ].map(([x, y]) => [x, y, [[part.id, 1]]]),
-        indices: [0, 1, 2, 0, 2, 3],
+    // One part shows the whole picture, each strip of it with corners of its own.
+    parts: [
+      {
+        id: "picture",
+        pictureId: `${id}-1`,
+        region: { width, height, x: 0, y: 0 },
+        mesh: {
+          vertices: strips.flatMap((strip) =>
+            [
+              [0, strip.y],
+              [width, strip.y],
+              [width, strip.y + strip.h],
+              [0, strip.y + strip.h],
+            ].map(([x, y]) => [x, y, [[strip.id, 1]]]),
+          ),
+          indices: strips.flatMap((_, index) =>
+            [0, 1, 2, 0, 2, 3].map((corner) => 4 * index + corner),
+          ),
+        },
       },
-    })),
+    ],
   };
 }
 

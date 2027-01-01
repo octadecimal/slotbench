@@ -187,11 +187,11 @@
       ],
       "parts": [
         {
-          "id": "top",
+          "id": "picture",
           "pictureId": "tall-top-1",
           "region": {
             "width": 100,
-            "height": 90,
+            "height": 270,
             "x": 0,
             "y": 0
           },
@@ -200,47 +200,17 @@
               [0, 0, [["top", 1]]],
               [100, 0, [["top", 1]]],
               [100, 90, [["top", 1]]],
-              [0, 90, [["top", 1]]]
-            ],
-            "indices": [0, 1, 2, 0, 2, 3]
-          }
-        },
-        {
-          "id": "middle",
-          "pictureId": "tall-top-1",
-          "region": {
-            "width": 100,
-            "height": 90,
-            "x": 0,
-            "y": 90
-          },
-          "mesh": {
-            "vertices": [
+              [0, 90, [["top", 1]]],
               [0, 90, [["middle", 1]]],
               [100, 90, [["middle", 1]]],
               [100, 180, [["middle", 1]]],
-              [0, 180, [["middle", 1]]]
-            ],
-            "indices": [0, 1, 2, 0, 2, 3]
-          }
-        },
-        {
-          "id": "bottom",
-          "pictureId": "tall-top-1",
-          "region": {
-            "width": 100,
-            "height": 90,
-            "x": 0,
-            "y": 180
-          },
-          "mesh": {
-            "vertices": [
+              [0, 180, [["middle", 1]]],
               [0, 180, [["bottom", 1]]],
               [100, 180, [["bottom", 1]]],
               [100, 270, [["bottom", 1]]],
               [0, 270, [["bottom", 1]]]
             ],
-            "indices": [0, 1, 2, 0, 2, 3]
+            "indices": [0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7, 8, 9, 10, 8, 10, 11]
           }
         }
       ]
@@ -287,7 +257,7 @@
       ],
       "parts": [
         {
-          "id": "pool",
+          "id": "picture",
           "pictureId": "tall-water-1",
           "region": {
             "width": 100,
