@@ -1,7 +1,8 @@
 import { drawLight, sceneLight, sceneSun } from "./light.js";
 import { propContact } from "./contact.js";
 import {
-  Grid,
+  DrawingGrid,
+  type Grid,
   type CropTransform,
   type Dimensions,
   Point,
@@ -9,6 +10,7 @@ import {
 } from "./geometry.js";
 import {
   BuiltScene,
+  gridForLayout,
   isLamp,
   isSun,
   type Element,
@@ -278,7 +280,7 @@ function reelCells(
   checkSymbols = false,
   reach: { above: number; below: number } = { above: 0, below: 0 },
 ) {
-  const { opening, columns, rows, symbols } = Grid.parse(input);
+  const { opening, columns, rows, symbols } = DrawingGrid.parse(input);
   if (checkSymbols) {
     if (listedSymbols !== undefined) {
       const listedIds = new Set(listedSymbols.map((s) => s.id));
@@ -626,13 +628,14 @@ function drawValidatedScene(
   options?: DrawSceneOptions,
   positions?: ReadonlyMap<string, Point>,
 ) {
-  const { hierarchy, layouts, variants, grid, symbols, looks } = parsed;
+  const { hierarchy, layouts, variants, symbols, looks } = parsed;
   const layoutName = options?.layout ?? "landscape";
   if (layoutName === "portrait" && !layouts.portrait) {
     throw new RangeError("Scene has no portrait layout");
   }
   const savedLayout =
     layoutName === "portrait" ? layouts.portrait! : layouts.landscape;
+  const grid = gridForLayout(parsed, layoutName);
   const ground = options?.ground;
   if (
     ground &&

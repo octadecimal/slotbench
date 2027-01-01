@@ -15,6 +15,7 @@ Shared scene format, geometry, rest drawing (`drawScene`), reel cells and masks,
 
 - **`SymbolId`**: 1–64 characters from `[a-zA-Z0-9_.-]` (Emotiona math symbol rule).
 - **`layouts.portrait`**: Optional portrait `Layout` with optional `pictures` (`elementId -> variantId` of that element's `assetId`).
+- **`layouts.portrait.rowScale`**: Optional row-height factor from 0.5 to 2, defaulting to 1. In portrait, any other factor stretches or shrinks the opening from its top edge and uses that opening to clip the reels.
 - **`grid.symbolScale`**: Optional positive scale applied to stored symbol pictures.
 - **`symbols`**: Optional list of stored symbols (`id`, `name`, `assetId`, `variantId`, optional `shadow`, optional `scale`). When present, `grid.symbols` may only reference listed symbols or the three built-in shapes (`sun`, `moon`, `star`).
 - **`looks`**: Optional list of alternate looks (`id`, `name`, `pictures`, `portraitPictures`, `tints` for `prop`/`background`/`frame`/`foreground`/`panel`/`overlay`/`reels`, and `symbols` overrides with either a picture or a tint).
