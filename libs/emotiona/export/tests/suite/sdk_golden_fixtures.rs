@@ -1458,7 +1458,13 @@ fn symbol_drops_replay_rejects_every_changed_piece_of_evidence() {
     let repeated_credit = |events: &mut Vec<Value>| {
         events
             .iter_mut()
-            .filter(|event| event["payload"]["requested"] == "3000000")
+            .filter(|event| {
+                let payload = &event["payload"];
+                let line = payload["id"]
+                    .as_str()
+                    .is_some_and(|id| !id.ends_with(".collection"));
+                line && payload["requested"] == "3000000"
+            })
             .map(|event| event["payload"]["requested"] = json!("5000000"))
             .count()
             > 0
@@ -1483,6 +1489,63 @@ fn symbol_drops_replay_rejects_every_changed_piece_of_evidence() {
         manifest["requiredEventCapabilities"] = json!(["grid-transformations"]);
     });
     assert!(read_run_package(undeclared.as_slice(), None).is_err());
+}
+
+#[test]
+fn symbol_drops_replay_rejects_an_unpaid_removal_once_collected_only() {
+    let bytes = build_v8_symbol_drops_collected();
+    assert!(read_run_package(bytes.as_slice(), None).is_ok());
+    let mut inserted = 0;
+    let altered = repack_with_recomputed_digests(&bytes, |_, parts| {
+        let (_, ledger) = parts
+            .iter_mut()
+            .find(|(path, _)| path == "events.ndjson")
+            .unwrap();
+        let mut rounds = parse_ndjson(ledger);
+        for round in &mut rounds {
+            let events = round["events"].as_array_mut().unwrap();
+            let grid = events
+                .iter()
+                .find(|event| event["payload"]["kind"] == "grid-revealed")
+                .map(|event| event["payload"]["columns"].clone())
+                .unwrap();
+            let cells: Vec<&Value> = grid
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|reel| reel.as_array().unwrap())
+                .collect();
+            // A round that ends with value symbols and no collector showing.
+            if cells.iter().any(|cell| **cell == "K")
+                || !cells.iter().any(|cell| **cell == "P" || **cell == "Q")
+            {
+                continue;
+            }
+            let end = events.len() - 1;
+            let mut leave = events[end].clone();
+            leave["payload"] = json!({
+                "kind": "grid-transformed",
+                "operation": "symbol-leave",
+                "action": "symbol-leave",
+                "before": grid,
+                "after": grid,
+                "positions": [],
+                "held": [],
+                "drawSequences": [],
+                "collected": "0",
+                "subtotal": "0",
+                "markerCount": 0,
+            });
+            events.insert(end, leave);
+            for (sequence, event) in events.iter_mut().enumerate() {
+                event["sequence"] = json!(sequence);
+            }
+            inserted += 1;
+        }
+        *ledger = rounds.iter().flat_map(canonical_line).collect();
+    });
+    assert!(inserted > 0, "no round stops without a collector");
+    assert!(read_run_package(altered.as_slice(), None).is_err());
 }
 
 #[test]

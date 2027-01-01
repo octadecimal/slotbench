@@ -28,7 +28,6 @@ import {
   type MaximumReturnPolicyKind,
   type PatternPins,
 } from "./index.js";
-
 const REPO_ROOT = resolve(import.meta.dirname, "../../../..");
 const V1_FIXTURE = resolve(
   REPO_ROOT,
@@ -244,6 +243,83 @@ describe("symbol drop packages", () => {
     });
     const result = verifyArchive(altered);
     expect(result.ok).toBe(false);
+  });
+
+  it("rejects a line credit that pays a trio again", () => {
+    const micro = 1_000_000n;
+    const plus = (amount: unknown, extra: bigint) =>
+      (BigInt(String(amount)) + extra).toString();
+    // Board two is due 3× on a trio that already got 2×. Crediting the full 5×
+    // turns the 14× round into 16×, and every total moves with it.
+    const bytes = loadRunFixture("run-v8-symbol-drops.tar");
+    const original = verifyArchive(bytes);
+    if (!original.ok) throw new Error(original.error.message);
+    const { archive } = original;
+    if (archive.kind !== "run-package") throw new Error("expected run package");
+    const planHash = computePlanHash({
+      ...archive.allocation,
+      rtp: makeShare(10n, 1n),
+      exacts: archive.allocation.exacts.map((exact) =>
+        exact.payout === 14n * micro
+          ? { ...exact, payout: 16n * micro }
+          : exact,
+      ),
+    });
+    const runHash = computeRunHash(planHash, archive.settings);
+    const altered = repackWithRecomputedDigests(bytes, (manifest, parts) => {
+      const part = (name: string) => parts.find(({ path }) => path === name)!;
+      const rounds = parseNdjson(part("events.ndjson").body);
+      const round = rounds.find(({ total }) => total === "14000000")!;
+      const events = round["events"] as (Evidence & {
+        delta: string;
+        runningTotal: string;
+      })[];
+      const credit = events.findIndex(
+        ({ payload }) =>
+          payload["kind"] === "award-applied" &&
+          !String(payload["id"]).endsWith(".collection") &&
+          payload["requested"] === String(3n * micro),
+      );
+      expect(credit).toBeGreaterThan(-1);
+      events[credit]!.payload["requested"] = String(5n * micro);
+      events[credit]!.delta = String(5n * micro);
+      for (const event of events.slice(credit)) {
+        event.runningTotal = plus(event.runningTotal, 2n * micro);
+      }
+      round["total"] = String(16n * micro);
+      part("events.ndjson").body = encodeNdjson(rounds);
+
+      const pool = parseNdjson(part("pool.ndjson").body);
+      pool.find(({ payout }) => payout === "14000000")!["payout"] = String(
+        16n * micro,
+      );
+      part("pool.ndjson").body = encodeNdjson(pool);
+
+      const targets = JSON.parse(
+        new TextDecoder().decode(part("targets.json").body),
+      ) as JsonObject & {
+        checkpoint: { runHash: string };
+        allocation: {
+          exacts: { payout: string }[];
+          rtp: { numerator: string };
+        };
+      };
+      targets.allocation.exacts.find(
+        ({ payout }) => payout === "14000000",
+      )!.payout = String(16n * micro);
+      targets.allocation.rtp.numerator = "10";
+      targets.checkpoint.runHash = runHash;
+      part("targets.json").body = encodeCanonicalJsonLine(targets);
+      (manifest["odds"] as { rtp: { numerator: string } }).rtp.numerator = "10";
+      manifest["planHash"] = planHash;
+      manifest["runHash"] = runHash;
+    });
+    const result = verifyArchive(altered);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.message).toBe(
+      "symbol drop credit disagrees with the rebuilt board",
+    );
   });
 
   it("rejects a package without the symbol drop capability", () => {

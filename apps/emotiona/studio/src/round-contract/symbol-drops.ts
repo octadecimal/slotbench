@@ -69,7 +69,8 @@ export function verifySymbolDrops(
     !events.some(
       ({ payload }) =>
         payload.kind === "grid-transformed" &&
-        payload.operation === "symbol-leave",
+        (payload.operation === "symbol-leave" ||
+          payload.operation === "symbol-fall"),
     )
   )
     return;
@@ -149,10 +150,15 @@ export function verifySymbolDrops(
       .filter(({ disposition }) => disposition === "accepted")
       .map(({ id, amount, positions }) => {
         const row = positions[0]?.[1];
+        // A winning line is one straight row from the first reel.
         ensure(
           id.startsWith(`grid-${sequence}.`) &&
             row !== undefined &&
-            positions.length >= 3,
+            positions.length >= 3 &&
+            positions.length <= dimensions.reels &&
+            positions.every(
+              ([reel, other], index) => reel === index && other === row,
+            ),
           "Invalid symbol drop win.",
         );
         const trio = [0, 1, 2].map((reel) => stops[reel]![row]).join(",");
@@ -186,6 +192,9 @@ export function verifySymbolDrops(
     ensure(
       leave.operation === "symbol-leave" &&
         leave.action === "symbol-leave" &&
+        leave.heldCells === undefined &&
+        leave.lockedValues === undefined &&
+        leave.reelMoves === undefined &&
         positions.length > 0 &&
         leave.held.length === 0 &&
         leave.drawSequences.length === 0 &&
@@ -233,6 +242,10 @@ export function verifySymbolDrops(
     );
     ensure(
       fall.action === "symbol-fall" &&
+        fall.heldCells === undefined &&
+        fall.lockedValues === undefined &&
+        fall.subtotal === undefined &&
+        fall.markerCount === undefined &&
         fall.held.length === 0 &&
         fall.drawSequences.length === 0 &&
         fall.collected === 0n &&

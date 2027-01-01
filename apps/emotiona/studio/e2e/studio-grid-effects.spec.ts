@@ -1,9 +1,9 @@
-import { verifyArchive } from "@emotiona/consumer";
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
+import { verifyArchive } from "../../../../libs/shared/emotiona-consumer/src/index";
 import { exportDefinition, previewDefinition } from "../src/library/imports";
 import {
   decodeLinesDraft,

@@ -15,7 +15,58 @@ import { resizeDraftDimensions } from "../model/lines-draft/resize";
 import { resolveLines } from "./resolution";
 import { readSeededRound } from "./seeded";
 
-type Wire = { events: { payload: Record<string, unknown> }[] };
+interface WireEvent {
+  sequence: number;
+  delta: string;
+  runningTotal: string;
+  payload: Record<string, unknown>;
+}
+interface Wire {
+  total: string;
+  events: WireEvent[];
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null;
+const isWireEvent = (value: unknown): value is WireEvent =>
+  isRecord(value) &&
+  typeof value["sequence"] === "number" &&
+  typeof value["delta"] === "string" &&
+  typeof value["runningTotal"] === "string" &&
+  isRecord(value["payload"]);
+const isWire = (value: unknown): value is Wire =>
+  isRecord(value) &&
+  typeof value["total"] === "string" &&
+  Array.isArray(value["events"]) &&
+  value["events"].every(isWireEvent);
+
+/** A private copy of the 14× round that a test may alter. */
+function alterable(): Wire {
+  const round: unknown = structuredClone(
+    golden().rounds.find((round) => round["total"] === "14000000"),
+  );
+  if (!isWire(round)) throw new Error("expected the 14× round");
+  return round;
+}
+
+/** Renumbers an altered ledger so only the alteration itself is wrong. */
+function resequence(round: Wire) {
+  let running = 0n;
+  round.events.forEach((event, sequence) => {
+    running += BigInt(event.delta);
+    event.sequence = sequence;
+    event.runningTotal = String(running);
+  });
+  round.total = String(running);
+}
+
+function first(round: Wire, operation: string) {
+  const event = round.events.find(
+    ({ payload }) => payload["operation"] === operation,
+  );
+  if (!event) throw new Error(`expected ${operation}`);
+  return event.payload;
+}
 
 function golden() {
   const bytes = Uint8Array.from(atob(goldenBase64), (char) =>
@@ -36,7 +87,7 @@ interface Draft {
     awards: { count: number; amount: string[] }[];
     winRules: { rules: { minimum: number }[] };
     gridEffects: {
-      symbolDrops: { values: [string, string][] };
+      symbolDrops: { values: string[][] };
     };
   }[];
 }
@@ -102,20 +153,14 @@ it.each<[string, (events: Wire["events"]) => void, RegExp]>([
     /collection/u,
   ],
 ])("rejects altered %s from the ledger alone", (_, alter, message) => {
-  const round = golden().rounds.find((round) => round["total"] === "14000000")!;
-  const altered = structuredClone(round) as unknown as Wire;
+  const altered = alterable();
   alter(altered.events);
   expect(() => readSeededRound(altered)).toThrow(message);
 });
 
 it("rejects a second credit for the same trio", () => {
-  const round = golden().rounds.find((round) => round["total"] === "14000000")!;
-  const altered: Record<string, unknown> = structuredClone(round);
-  const ledger = altered["events"] as {
-    payload: Record<string, unknown>;
-    delta: string;
-    runningTotal: string;
-  }[];
+  const altered = alterable();
+  const ledger = altered.events;
   // Board three repeats the run that board two already paid in full.
   const collections = ledger.flatMap(({ payload }, i) =>
     String(payload["id"]).endsWith(".collection") ? [i] : [],
@@ -132,14 +177,103 @@ it("rejects a second credit for the same trio", () => {
     ...structuredClone(award),
     payload: { ...award.payload, id: candidates[0]!.id },
   });
-  let running = 0n;
-  ledger.forEach((event, sequence) => {
-    running += BigInt(event.delta);
-    event.runningTotal = String(running);
-    Object.assign(event, { sequence });
-  });
-  altered["total"] = String(running);
+  resequence(altered);
   expect(() => readSeededRound(altered)).toThrow(/credit/u);
+});
+
+/** The opening board and its line credits, cut before any symbols leave. */
+function openingBoard() {
+  const round = alterable();
+  const fall = round.events.find(
+    ({ payload }) => payload["operation"] === "symbol-fall",
+  )!;
+  const leaving = round.events.findIndex(
+    ({ payload }) => payload["operation"] === "symbol-leave",
+  );
+  const completion = round.events.at(-1)!;
+  round.events = [...round.events.slice(0, leaving), completion];
+  resequence(round);
+  return { round, fall };
+}
+
+it("rejects a fall that follows no removal", () => {
+  const { round, fall } = openingBoard();
+  // The ledger alone cannot see a missing drop, so this round stays readable.
+  expect(() => readSeededRound(round)).not.toThrow();
+  round.events.splice(-1, 0, fall);
+  resequence(round);
+  expect(() => readSeededRound(round)).toThrow(/Symbols leaving/u);
+});
+
+it.each<[string, string, unknown]>([
+  ["symbol-leave", "heldCells", [{ position: [0, 0], scope: "spin" }]],
+  ["symbol-leave", "lockedValues", [[[0, 0], "1"]]],
+  ["symbol-leave", "reelMoves", [[0, 3, 2]]],
+  ["symbol-fall", "heldCells", [{ position: [0, 0], scope: "spin" }]],
+  ["symbol-fall", "lockedValues", [[[0, 0], "1"]]],
+  ["symbol-fall", "subtotal", "0"],
+])("rejects %s with %s", (operation, field, value) => {
+  const round = alterable();
+  first(round, operation)[field] = value;
+  expect(() => readSeededRound(round)).toThrow();
+});
+
+it("rejects collector fields on a fall", () => {
+  const round = alterable();
+  Object.assign(first(round, "symbol-fall"), {
+    subtotal: "0",
+    markerCount: 0,
+  });
+  expect(() => readSeededRound(round)).toThrow(/Symbol fall disagrees/u);
+});
+
+it.each([
+  [
+    "a run that changes rows",
+    [
+      [0, 0],
+      [1, 1],
+      [2, 2],
+    ],
+  ],
+  [
+    "a run that starts after reel 1",
+    [
+      [1, 0],
+      [2, 0],
+      [3, 0],
+    ],
+  ],
+  [
+    "an offset diagonal",
+    [
+      [1, 0],
+      [2, 1],
+      [3, 2],
+    ],
+  ],
+  [
+    "reels out of order",
+    [
+      [0, 0],
+      [2, 0],
+      [1, 0],
+    ],
+  ],
+])("rejects %s as a winning line", (_, positions) => {
+  const round = alterable();
+  const evaluation = round.events.find(
+    ({ payload }) => payload["kind"] === "win-rules-evaluated",
+  )!;
+  const candidates = evaluation.payload["candidates"];
+  if (!Array.isArray(candidates)) throw new Error("expected candidates");
+  const accepted: unknown = candidates.find(
+    (candidate: unknown) =>
+      isRecord(candidate) && candidate["disposition"] === "accepted",
+  );
+  if (!isRecord(accepted)) throw new Error("expected an accepted candidate");
+  accepted["positions"] = positions;
+  expect(() => readSeededRound(round)).toThrow(/Invalid symbol drop win/u);
 });
 
 const imported = () => previewDefinition(JSON.stringify(draft));
@@ -242,7 +376,7 @@ it.each<[string, (math: Draft) => void, RegExp]>([
     /allows 32 drops, but reel 1 from stop/u,
   ],
 ])("rejects %s", async (_, alter, message) => {
-  const math = structuredClone(draft) as unknown as Draft;
+  const math: Draft = structuredClone(draft);
   alter(math);
   await expect(resolveLines(JSON.stringify(math))).rejects.toThrow(message);
 });
