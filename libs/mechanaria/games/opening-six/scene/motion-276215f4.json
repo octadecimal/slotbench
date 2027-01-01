@@ -1630,26 +1630,6 @@
       ]
     },
     {
-      "id": "piece-gardener-tap",
-      "kind": "sequence",
-      "name": "quick tap",
-      "length": 600,
-      "blocks": [
-        {
-          "id": "b1",
-          "clipId": "piece-gardener-reach",
-          "start": 0,
-          "length": 600
-        }
-      ],
-      "markers": [
-        {
-          "name": "touch",
-          "at": 180
-        }
-      ]
-    },
-    {
       "kind": "movement",
       "id": "tall-top-opens",
       "name": "opens",
