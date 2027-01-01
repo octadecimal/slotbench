@@ -556,6 +556,8 @@ export function buildScene(
   ensureSymbolBlurs();
 
   let reelsElement: DrawnElement | undefined;
+  /** Set where soft edges widen what cuts the reels. */
+  let redrawOpening: (() => void) | undefined;
   /** The frames and overlays of the scene, which lie over the edge of the reels. */
   const edgeElements: string[] = [];
   function build(
@@ -669,7 +671,8 @@ export function buildScene(
                     prepareWinnerEdges?.();
                   }
                   softEdges = true;
-                  drawOpening(activeReelGrid);
+                  redrawOpening = () => drawOpening(activeReelGrid);
+                  redrawOpening();
                   changed();
                 },
                 warm: gpuHooks?.warm,
@@ -712,8 +715,10 @@ export function buildScene(
     const drawOpening = (grid: typeof first.grid) => {
       if (!(mask instanceof Graphics)) return;
       const { x, y, width, height } = grid.opening;
-      const past =
-        softEdges && edgeElements.length === 0 ? height / grid.rows : 0;
+      const framed = edgeElements.some((id) =>
+        isShown(elements.get(id)?.container),
+      );
+      const past = softEdges && !framed ? height / grid.rows : 0;
       mask
         .clear()
         .rect(x, y - past, width, height + past * 2)
@@ -1580,6 +1585,8 @@ export function buildScene(
     if (current === next) return false;
     current = next;
     for (const apply of updates[next]) apply();
+    // After all of them, for a frame that only one layout shows.
+    redrawOpening?.();
     applyLook(next);
     // An active win is drawn again for this layout's rows, placement and pictures.
     reelsElement?.lookChanged();

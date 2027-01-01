@@ -100,6 +100,9 @@ async function client(folder: string) {
   }
 }
 
+/** Ends the server, so that a test can open a second game. */
+export const stopServer = () => server.kill();
+
 export async function openGame(page: Page, folder: string, roundName: string) {
   await server.start({ game: folder, rounds: roundName });
   const dev = await client(folder);
