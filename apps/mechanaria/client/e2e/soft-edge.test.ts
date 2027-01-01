@@ -17,8 +17,11 @@ useDimGames();
 
 const zone = 0.4;
 
-/** A still copy of Sample Six without a frame, with settings of its own for the roll. */
-async function softGame(name: string, edgeFade: number) {
+/**
+ * A still copy of Sample Six without a frame, with settings of its own for the roll. The
+ * reels stop together, unless the round is to show Anticipation.
+ */
+async function softGame(name: string, edgeFade: number, anticipates: boolean) {
   const root = join(temp, name);
   await mkdir(root);
   const folder = await winGame(root, false, true);
@@ -37,13 +40,15 @@ async function softGame(name: string, edgeFade: number) {
   };
   Object.assign(game.frontend.children.reelSet.settings, {
     edgeFade,
-    pullDistance: 0.3,
+    // A lift that still shows above the opening while the reel gets to its speed.
+    pullDistance: 0.6,
     pullMs: 300,
     bounce: 0.3,
     springMs: 300,
     minSpinMs: 2000,
-    stagger: 0,
-    tensionCount: 3,
+    // Four cells between two stops, which a reel that is held back needs.
+    stagger: anticipates ? 286 : 0,
+    tensionCount: anticipates ? 3 : 0,
   });
   await writeFile(path, JSON.stringify(game));
   return folder;
@@ -166,7 +171,11 @@ async function both(
   options?: Parameters<typeof play>[2],
 ) {
   const run = async (name: string, edgeFade: number) => {
-    const folder = await softGame(name, edgeFade);
+    const folder = await softGame(
+      name,
+      edgeFade,
+      options?.round === "tension-miss",
+    );
     const context = await browser.newContext({ viewport });
     const played = await play(await context.newPage(), folder, options);
     await context.close();

@@ -583,11 +583,11 @@ test.describe("Sample Six rounds", () => {
             await startRound(page);
             await page.clock.runFor(300);
             await picture("spin.png");
-            // Loss finishes around 2640 ms; jump the calm mid-spin window before 50 ms stepping.
-            await page.clock.runFor(2250);
+            // Loss finishes around 2363 ms; jump the calm mid-spin window before 50 ms stepping.
+            await page.clock.runFor(1950);
             const lossAt = await finishAt(lossStarted);
-            expect(lossAt).toBeGreaterThanOrEqual(2550);
-            expect(lossAt).toBeLessThanOrEqual(2800);
+            expect(lossAt).toBeGreaterThanOrEqual(2300);
+            expect(lossAt).toBeLessThanOrEqual(2550);
             expect((await inspectPicture()).hasPlate).toBe(false);
           };
           const runSmallWinTiming = async (restingFigure: Buffer) => {
@@ -601,15 +601,15 @@ test.describe("Sample Six rounds", () => {
             expect(
               (await figure(await picture("line.png"))).equals(restingFigure),
             ).toBe(false);
-            // Line win finishes around 3900 ms; jumping to 3750 ms still catches any early finish.
+            // Line win finishes around 3620 ms; jumping to 3470 ms still catches any early finish.
             const lineElapsed =
               (await page.evaluate(() => Date.now())) - lineStarted;
-            if (lineElapsed < 3750) {
-              await page.clock.runFor(3750 - lineElapsed);
+            if (lineElapsed < 3470) {
+              await page.clock.runFor(3470 - lineElapsed);
             }
             const lineAt = await finishAt(lineStarted);
-            expect(lineAt).toBeGreaterThanOrEqual(3800);
-            expect(lineAt).toBeLessThanOrEqual(4100);
+            expect(lineAt).toBeGreaterThanOrEqual(3520);
+            expect(lineAt).toBeLessThanOrEqual(3820);
             expect(await soundCount("620 ms")).toBe(0);
             await page.clock.runFor(400);
             // Align to the exact same breathing phase (t = 16 ms after snap) as restState.
