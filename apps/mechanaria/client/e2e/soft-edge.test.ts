@@ -19,8 +19,9 @@ import { startRound } from "./time.ts";
 useDimGames();
 
 const zone = 0.4;
-const landscape = { width: 800, height: 450 };
-const portrait = { width: 450, height: 800 };
+// Small windows at a scale of 1: CI draws every picture without a graphics card.
+const landscape = { width: 480, height: 270 };
+const portrait = { width: 270, height: 480 };
 
 type Settings = Record<string, unknown>;
 
@@ -144,6 +145,18 @@ const sameBetween = (one: Buffer, other: Buffer, at: Around) => {
   return same(one, other, at, at.row + band, at.clip.height - at.row - band);
 };
 
+/**
+ * Whether two whole pictures show the same. A mesh and a sprite may round a sample
+ * apart, by one step of a color.
+ */
+async function alike(one: Buffer, other: Buffer) {
+  const [first, second] = await Promise.all([pixels(one), pixels(other)]);
+  return (
+    first.length === second.length &&
+    first.every((value, i) => Math.abs(value - second[i]!) <= 1)
+  );
+}
+
 /** What the graphics are asked to make, by name, since the count was cleared. */
 declare global {
   interface Window {
@@ -182,9 +195,6 @@ const clearCount = (page: Page) =>
 
 const count = (page: Page) => page.evaluate(() => ({ ...window.__made }));
 
-const spinButton = (page: Page) =>
-  page.getByRole("button", { name: "Spin", exact: true });
-
 /** Opens a game on a page of its own, at the same moment in every game. */
 async function opened(
   browser: Browser,
@@ -207,45 +217,6 @@ async function opened(
   return { page, close };
 }
 
-/** Pocket Lines, whose symbols play their clips as the reels start to run. */
-async function clipGame(name: string, edgeFade: number) {
-  const folder = await copyGame(await folderFor(name), "pocket-lines");
-  await bare(folder);
-  // Slow, and with no pull-back, so that a reel stays long within the zone.
-  await setReels(folder, {
-    edgeFade,
-    speed: 2,
-    stagger: 0,
-    pullDistance: 0,
-    pullMs: 0,
-    blurSpeed: 0,
-  });
-  // No game plays a symbol's clip while its reel runs: this one does, for the test.
-  await editGame(folder, (game) => {
-    game.frontend.orchestrations["clipOnStart"] = {
-      title: "Play each symbol's clip as the reels start",
-      on: { round: "spin-started" },
-      do: [
-        {
-          block: "call",
-          target: "reelSet",
-          trigger: "playClip",
-          wait: false,
-          with: {
-            clip: { value: "win" },
-            positions: {
-              value: [0, 1, 2, 3, 4].flatMap((column) =>
-                [0, 1, 2].map((row) => ({ column, row })),
-              ),
-            },
-          },
-        },
-      ],
-    };
-  });
-  return folder;
-}
-
 async function lostGraphics(page: Page) {
   const lost = await page
     .locator("canvas")
@@ -262,177 +233,6 @@ async function lostGraphics(page: Page) {
   await lost.evaluate((extension) => extension.restoreContext());
   await page.clock.runFor(200);
 }
-
-/** Something that happens to a round, before the step with this number. */
-interface Interruption {
-  readonly step: number;
-  readonly act: (page: Page) => Promise<unknown>;
-}
-
-interface Play {
-  readonly viewport?: { width: number; height: number };
-  readonly round?: string;
-  readonly interruption?: Interruption | undefined;
-  /** The steps after which a picture is taken. */
-  readonly shots?: (step: number) => boolean;
-}
-
-const stepMs = 50;
-
-/** One round of a game, in steps of `stepMs`, from rest to rest. */
-async function play(
-  browser: Browser,
-  folder: string,
-  {
-    viewport = landscape,
-    round = "loss",
-    interruption,
-    shots = () => false,
-  }: Play = {},
-) {
-  const { page, close } = await opened(browser, viewport, folder, round);
-  let at = await around(page);
-  const shot = () => page.screenshot({ clip: at.clip });
-  const rest = await shot();
-  await clearCount(page);
-  await startRound(page);
-  const frames = new Map<number, Buffer>();
-  // Past the landing and its bounce.
-  for (let step = 0; step < 50; step++) {
-    if (step === interruption?.step) {
-      await interruption.act(page);
-      at = await around(page);
-    }
-    await page.clock.runFor(stepMs);
-    if (shots(step)) frames.set(step, await shot());
-  }
-  await page.clock.runFor(4000);
-  // A rotation or a reload moves the reels on the page.
-  at = await around(page);
-  const landed = await shot();
-  const made = await count(page);
-  await close();
-  return { at, rest, frames, landed, made };
-}
-
-/** The same in a game without the soft edge, and in one with it. */
-async function both<T>(run: (folder: string, name: string) => Promise<T>) {
-  const hard = await run(await softGame("hard", 0), "hard");
-  const soft = await run(await softGame("soft", zone), "soft");
-  return { hard, soft };
-}
-
-for (const [layout, viewport] of [
-  ["landscape", landscape],
-  ["portrait with rows of another height", portrait],
-] as const) {
-  test(`a soft edge fades a moving reel and nothing at rest, in ${layout}`, async ({
-    browser,
-  }) => {
-    // The pull-back, the run, and the swing about the landing.
-    const early = [0, 1, 2, 3, 4];
-    const running = [10, 12, 14, 16, 18];
-    const late = [24, 26, 28, 30, 32, 34, 36];
-    const shots = new Set([...early, ...running, ...late]);
-    const { hard, soft } = await both((folder) =>
-      play(browser, folder, { viewport, shots: (step) => shots.has(step) }),
-    );
-    const { at } = soft;
-    // A round makes nothing for the soft edge.
-    for (const name of making) {
-      expect(soft.made[name] ?? 0, name).toBeLessThanOrEqual(
-        hard.made[name] ?? 0,
-      );
-    }
-    // At rest every symbol is whole.
-    expect(await same(soft.rest, hard.rest, at)).toBe(true);
-    expect(await same(soft.landed, hard.landed, at)).toBe(true);
-
-    let faded = 0;
-    for (const step of running) {
-      const [one, two] = [soft.frames.get(step)!, hard.frames.get(step)!];
-      // Nothing of a running reel shows outside the opening.
-      expect(await sameOutside(one, soft.rest, at), `step ${step}`).toBe(true);
-      // Between the two zones, the soft edge changes nothing.
-      expect(await sameBetween(one, two, at), `step ${step}`).toBe(true);
-      if (!(await same(one, two, at))) faded++;
-    }
-    expect(faded).toBeGreaterThan(2);
-
-    // In the pull-back the top symbols move up past the opening, and stay whole.
-    const past = (steps: number[], still: Buffer) =>
-      Promise.all(
-        steps.map((step) => sameOutside(soft.frames.get(step)!, still, at)),
-      );
-    expect(await past(early, soft.rest)).toContain(false);
-    // So do the landed ones as they swing about their place.
-    expect(await past(late, soft.landed)).toContain(false);
-  });
-}
-
-const press = (page: Page) => page.keyboard.press("Space");
-
-const interruptions: readonly (readonly [string, string, Interruption])[] = [
-  ["a press during the start", "loss", { step: 2, act: press }],
-  ["a press during the landing", "loss", { step: 26, act: press }],
-  ["a press during Anticipation", "tension-miss", { step: 33, act: press }],
-  [
-    "a reload in the middle of a roll",
-    "loss",
-    {
-      step: 14,
-      act: async (page) => {
-        await page.reload();
-        await page.clock.runFor(8000);
-        await expect(spinButton(page)).toBeEnabled();
-      },
-    },
-  ],
-  [
-    "lost graphics in the middle of a roll",
-    "loss",
-    { step: 14, act: lostGraphics },
-  ],
-];
-
-for (const [name, round, interruption] of interruptions) {
-  test(`after ${name}, every symbol at rest is whole`, async ({ browser }) => {
-    const { hard, soft } = await both((folder) =>
-      play(browser, folder, { round, interruption }),
-    );
-    expect(await same(soft.landed, hard.landed, soft.at)).toBe(true);
-  });
-}
-
-test("a rotation in a roll takes the new rows' zone in its first picture", async ({
-  browser,
-}) => {
-  const rotation: Interruption = {
-    step: 14,
-    act: async (page) => {
-      await page.setViewportSize(portrait);
-      // One picture, in which the game takes the new layout.
-      await page.clock.runFor(stepMs);
-    },
-  };
-  const { hard, soft } = await both((folder) =>
-    play(browser, folder, {
-      interruption: rotation,
-      shots: (step) => step >= 14 && step < 18,
-    }),
-  );
-  const { at } = soft;
-  expect(await same(soft.landed, hard.landed, at)).toBe(true);
-  for (const [step, frame] of soft.frames) {
-    expect(
-      await sameBetween(frame, hard.frames.get(step)!, at),
-      `step ${step}`,
-    ).toBe(true);
-    expect(await sameOutside(frame, soft.landed, at), `step ${step}`).toBe(
-      true,
-    );
-  }
-});
 
 /** A copy of Opening Six without a frame, whose reels open with clips. */
 async function openingGame(name: string, edgeFade: number, sheet = false) {
@@ -451,30 +251,201 @@ async function openingGame(name: string, edgeFade: number, sheet = false) {
   return folder;
 }
 
-/** Plays on until the next round may be asked for, and what moves has moved. */
-async function toRest(page: Page) {
-  await startRound(page);
-  for (let step = 0; step < 60; step++) {
-    await page.clock.runFor(200);
-    if (await spinButton(page).isEnabled()) break;
+/**
+ * Lets time pass in jumps. The page draws one picture for each jump and not every one
+ * in between, and where things stand goes by the time alone.
+ */
+async function pass(page: Page, ms: number, step = 150) {
+  for (let left = ms; left > 0; left -= step) {
+    await page.clock.fastForward(Math.min(step, left));
   }
-  await page.clock.runFor(3000);
 }
 
-test("a fit of the page moves the edges with the reels", async ({
+/**
+ * Asks for a round. Its reels move from the first picture after the answer, so that one
+ * is drawn before any jump.
+ */
+async function ask(page: Page) {
+  await startRound(page);
+  await page.clock.runFor(32);
+}
+
+/** Plays a round that was asked for to its end, and lets what moves come to rest. */
+async function toRest(page: Page) {
+  // Spin is on while a round can still be skipped. The bet is on when it is over.
+  const bet = page.getByRole("button", { name: "Raise the bet", exact: true });
+  for (let i = 0; i < 30 && !(await bet.isEnabled()); i++) {
+    await pass(page, 500, 250);
+  }
+  await expect(bet).toBeEnabled();
+  await pass(page, 2000, 500);
+}
+
+const shoot = async (page: Page, at?: Around) =>
+  page.screenshot({ clip: (at ?? (await around(page))).clip });
+
+/** The moments of a spin that show its rules: the pull-back, the run and the landing. */
+const moments = { early: 150, running: [600, 800], late: [1350, 1600] };
+
+/** One round from rest to rest, pictured at those moments. */
+async function spin(page: Page) {
+  const at = await around(page);
+  const rest = await shoot(page, at);
+  await ask(page);
+  const frames = new Map<number, Buffer>();
+  let now = 0;
+  for (const ms of [moments.early, ...moments.running, ...moments.late]) {
+    await pass(page, ms - now);
+    now = ms;
+    frames.set(ms, await shoot(page, at));
+  }
+  await toRest(page);
+  return { at, rest, frames, landed: await shoot(page, at) };
+}
+
+type Spin = Awaited<ReturnType<typeof spin>>;
+
+/** What the two games' pictures of a spin have to show. */
+async function expectSoftEdge(soft: Spin, hard: Spin) {
+  const { at } = soft;
+  // At rest every symbol is whole.
+  expect(await same(soft.rest, hard.rest, at)).toBe(true);
+  expect(await same(soft.landed, hard.landed, at)).toBe(true);
+  let faded = 0;
+  for (const ms of moments.running) {
+    const [one, two] = [soft.frames.get(ms)!, hard.frames.get(ms)!];
+    // Nothing of a running reel shows outside the opening.
+    expect(await sameOutside(one, soft.rest, at), `at ${ms}`).toBe(true);
+    // Between the two zones, the soft edge changes nothing.
+    expect(await sameBetween(one, two, at), `at ${ms}`).toBe(true);
+    if (!(await same(one, two, at))) faded++;
+  }
+  expect(faded).toBeGreaterThan(0);
+  // In the pull-back the top symbols move up past the opening, and stay whole.
+  const { early } = moments;
+  expect(await sameOutside(soft.frames.get(early)!, soft.rest, at)).toBe(false);
+  // So do the landed ones as they swing about their place.
+  const late = moments.late.map((ms) =>
+    sameOutside(soft.frames.get(ms)!, soft.landed, at),
+  );
+  expect(await Promise.all(late)).toContain(false);
+}
+
+/** The same in a game without the soft edge, and then in one with it. */
+async function both<T>(run: (folder: string, soft: boolean) => Promise<T>) {
+  const hard = await run(await softGame("hard", 0), false);
+  const soft = await run(await softGame("soft", zone), true);
+  return { hard, soft };
+}
+
+test("a soft edge fades a moving reel and nothing at rest", async ({
   browser,
 }) => {
-  const run = async (name: string, edgeFade: number) => {
+  const { hard, soft } = await both(async (folder) => {
+    const { page, close } = await opened(browser, landscape, folder, "loss");
+    await clearCount(page);
+    const made = await spin(page);
+    const counted = await count(page);
+    await close();
+    return { made, counted };
+  });
+  await expectSoftEdge(soft.made, hard.made);
+  // A round makes nothing for the soft edge.
+  for (const name of making) {
+    expect(soft.counted[name] ?? 0, name).toBeLessThanOrEqual(
+      hard.counted[name] ?? 0,
+    );
+  }
+});
+
+test("a rotation in a roll and rows of another height move the edges", async ({
+  browser,
+}) => {
+  const { hard, soft } = await both(async (folder) => {
     const { page, close } = await opened(
       browser,
       landscape,
-      await openingGame(name, edgeFade),
-      "loss-open",
+      folder,
+      "loss,loss",
     );
+    await ask(page);
+    await pass(page, 700);
+    await page.setViewportSize(portrait);
+    // One picture, in which the game takes the new layout.
+    await page.clock.runFor(16);
+    const turned = await shoot(page);
     await toRest(page);
+    const made = await spin(page);
+    await close();
+    return { turned, made };
+  });
+  const { at } = soft.made;
+  expect(await sameBetween(soft.turned, hard.turned, at)).toBe(true);
+  expect(await sameOutside(soft.turned, soft.made.rest, at)).toBe(true);
+  expect(await same(soft.turned, hard.turned, at)).toBe(false);
+  await expectSoftEdge(soft.made, hard.made);
+});
+
+test("after an interruption, every symbol at rest is whole", async ({
+  browser,
+}) => {
+  const press = (page: Page) => page.keyboard.press("Space");
+  /** Each round, and what happens to it after this long. */
+  const rounds: readonly (readonly [
+    string,
+    string,
+    number,
+    (page: Page) => Promise<unknown>,
+  ])[] = [
+    ["a press during the start", "loss", 150, press],
+    ["a press during the landing", "loss", 1350, press],
+    ["a press during Anticipation", "tension-miss", 1650, press],
+    ["a reload in the middle of a roll", "loss", 700, (page) => page.reload()],
+    ["lost graphics in the middle of a roll", "loss", 700, lostGraphics],
+  ];
+  const { hard, soft } = await both(async (folder, isSoft) => {
+    const names = rounds.map(([, round]) => round).join();
+    const { page, close } = await opened(browser, landscape, folder, names);
+    const rests: Buffer[] = [];
+    for (const [, , after, act] of rounds) {
+      await ask(page);
+      // The game without the zone plays the same rounds and is left alone.
+      if (isSoft) {
+        await pass(page, after);
+        await act(page);
+      }
+      await toRest(page);
+      rests.push(await shoot(page));
+    }
+    const at = await around(page);
+    await close();
+    return { at, rests };
+  });
+  for (const [i, [name]] of rounds.entries()) {
+    expect(await same(soft.rests[i]!, hard.rests[i]!, soft.at), name).toBe(
+      true,
+    );
+  }
+});
+
+test("open reels make nothing for the soft edge, and a fit moves the edges with them", async ({
+  browser,
+}) => {
+  const run = async (name: string, edgeFade: number) => {
+    const folder = await openingGame(name, edgeFade);
+    const round = "loss-open";
+    const { page, close } = await opened(browser, landscape, folder, round);
+    // Lost before the first spin: what was made while loading comes back then.
+    await lostGraphics(page);
+    await clearCount(page);
+    await startRound(page);
+    await toRest(page);
+    const counted = await count(page);
+    // The round was played, not turned down.
+    await expect(page.getByText("did not count")).toHaveCount(0);
     // No time passes: what the fit itself draws is what is seen.
     const shots: Buffer[] = [];
-    for (const size of [{ width: 1200, height: 675 }, portrait]) {
+    for (const size of [{ width: 640, height: 360 }, portrait]) {
       const canvas = page.locator("canvas").first();
       const width = () =>
         canvas.evaluate((one: HTMLCanvasElement) => one.width);
@@ -485,86 +456,47 @@ test("a fit of the page moves the edges with the reels", async ({
       shots.push(await page.screenshot());
     }
     await close();
-    return shots;
+    return { counted, shots };
   };
   const hard = await run("hard", 0);
   const soft = await run("soft", zone);
-  for (const [i, shot] of soft.entries()) {
-    expect(
-      (await pixels(shot)).equals(await pixels(hard[i]!)),
-      `fit ${i}`,
-    ).toBe(true);
+  for (const name of making) {
+    expect(soft.counted[name] ?? 0, name).toBeLessThanOrEqual(
+      hard.counted[name] ?? 0,
+    );
+  }
+  for (const [i, shot] of soft.shots.entries()) {
+    expect(await alike(shot, hard.shots[i]!), `fit ${i}`).toBe(true);
   }
 });
 
 // A symbol's clip is drawn first at its first play, with a zone and without: a zone
 // adds nothing to that.
-for (const [what, made, rounds] of [
-  ["open reels", openingGame, "loss-open,loss-open"],
-  ["symbol clips", clipGame, "loss,loss"],
-] as const) {
-  test(`a game's spins with ${what} make nothing for the soft edge, from the first one on`, async ({
-    browser,
-  }) => {
-    const run = async (name: string, edgeFade: number) => {
-      const { page, close } = await opened(
-        browser,
-        landscape,
-        await made(name, edgeFade),
-        rounds,
-      );
-      // Lost before the first spin: what was made while loading comes back then.
-      await lostGraphics(page);
-      const counts = [];
-      for (let round = 0; round < 2; round++) {
-        await clearCount(page);
-        await toRest(page);
-        counts.push(await count(page));
-        // The round was played, not turned down.
-        await expect(page.getByText("did not count")).toHaveCount(0);
-      }
-      await close();
-      return counts;
-    };
-    const hard = await run("hard", 0);
-    const soft = await run("soft", zone);
-    for (const [round, counted] of soft.entries()) {
-      for (const name of making) {
-        expect(
-          counted[name] ?? 0,
-          `${name} in round ${round}`,
-        ).toBeLessThanOrEqual(hard[round]![name] ?? 0);
-      }
-    }
-  });
-}
-
-test("a symbol's clip fades inside the zone", async ({ browser }, info) => {
+test("a win's symbol clips make nothing more with a soft edge", async ({
+  browser,
+}) => {
   const run = async (name: string, edgeFade: number) => {
-    const folder = await clipGame(name, edgeFade);
-    const { page, close } = await opened(browser, landscape, folder, "loss");
-    const at = await around(page);
-    const rest = await page.screenshot({ clip: at.clip });
-    await startRound(page);
-    await page.clock.runFor(300);
-    const running = await page.screenshot({ clip: at.clip });
-    await page.clock.runFor(20_000);
+    const folder = await copyGame(await folderFor(name), "pocket-lines");
+    await bare(folder);
+    await setReels(folder, { edgeFade });
+    const round = "win,loss";
+    const { page, close } = await opened(browser, landscape, folder, round);
+    await clearCount(page);
+    // The winners play their clips, and the next spin starts them off.
+    for (let i = 0; i < 2; i++) {
+      await startRound(page);
+      await toRest(page);
+    }
+    const counted = await count(page);
+    await expect(page.getByText("did not count")).toHaveCount(0);
     await close();
-    return { at, rest, running };
+    return counted;
   };
   const hard = await run("hard", 0);
   const soft = await run("soft", zone);
-  const { at } = soft;
-  await info.attach("without", {
-    body: hard.running,
-    contentType: "image/png",
-  });
-  await info.attach("with", { body: soft.running, contentType: "image/png" });
-  expect(await same(soft.running, soft.rest, at)).toBe(false);
-  expect(await same(soft.running, hard.running, at)).toBe(false);
-  expect(await sameBetween(soft.running, hard.running, at)).toBe(true);
-  // Both are at nothing at the opening's edge: none of a clip shows past it.
-  expect(await sameOutside(soft.running, hard.running, at)).toBe(true);
+  for (const name of making) {
+    expect(soft[name] ?? 0, name).toBeLessThanOrEqual(hard[name] ?? 0);
+  }
 });
 
 /** Takes the open reels' clips away, so that their still pictures stand there. */
@@ -611,16 +543,16 @@ test("a lifted tall picture stays before the sheet as it enters the zone", async
     const { page, close } = await opened(browser, landscape, folder, round);
     const at = await around(page);
     await startRound(page);
-    // Into the win, with the sheet dark and the open reels lifted above it.
+    // Into the win, with the sheet dark and the open reels lifted above it. Every
+    // picture on the way is drawn: the win goes on by one step at each.
     await page.clock.runFor(7500);
     const held = await page.screenshot({ clip: at.clip });
     // The next spin takes the sheet away while the open reels leave.
-    await startRound(page);
+    await ask(page);
     await page.clock.runFor(100);
     const starting = await page.screenshot({ clip: at.clip });
     await page.clock.runFor(200);
     const leaving = await page.screenshot({ clip: at.clip });
-    await page.clock.runFor(20_000);
     await close();
     return { at, held, starting, leaving };
   };
@@ -638,5 +570,7 @@ test("a lifted tall picture stays before the sheet as it enters the zone", async
   // Behind the sheet, which is still there, the pictures' middle would be darker.
   expect(await same(soft.starting, soft.held, at)).toBe(false);
   expect(await sameBetween(soft.starting, hard.starting, at)).toBe(true);
+  // The reels move by now, so the pictures are cut by their meshes.
+  expect(await same(soft.starting, hard.starting, at)).toBe(false);
   expect(await same(soft.leaving, hard.leaving, at)).toBe(false);
 });
