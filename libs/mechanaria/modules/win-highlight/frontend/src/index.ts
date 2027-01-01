@@ -215,6 +215,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     if (style === "symbols") {
       reelArea?.prepareSymbolGlows?.();
     }
+    if (dims) reelArea?.prepareSymbolSolids?.();
   };
   prebuildBoxes();
 
@@ -587,6 +588,11 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
         reelArea?.setSymbolWin?.({
           sheetOpacity: dims ? 0 : sheetAlpha,
           ...(dims && { othersBrightness: 1 - sheetAlpha }),
+          ...(dims &&
+            activeStrength > 0 && {
+              fullScale:
+                1 + activeStrength * (grow + (1 + grow) * winnerBreath),
+            }),
           nonWinnerScale,
           winners,
           ...(trackRoll && { trackRoll: true }),

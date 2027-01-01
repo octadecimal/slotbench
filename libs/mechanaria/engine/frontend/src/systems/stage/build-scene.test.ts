@@ -1184,6 +1184,72 @@ describe("buildScene", () => {
     expect(sprites.map((sprite) => sprite.tint)).toEqual(untouched);
   });
 
+  it.each([
+    ["grows a winner that has room", 10, 1.1],
+    ["keeps winners at their size whose solid parts would touch", 2000, 1],
+  ])("%s", (_name, side, expected) => {
+    const scene = readScene(wholeGame);
+    const textures = sceneTextures(scene);
+    const pixels = {
+      data: new Uint8ClampedArray(side * side * 4).fill(255),
+      width: side,
+      height: side,
+    };
+    const table = buildScene(
+      scene,
+      textures,
+      () => {},
+      new Texture(),
+      false,
+      scene.id,
+      () => undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      () => pixels,
+    );
+    const reelsEl = table.elements.get("reels")!;
+    const first = [...scene.symbols.keys()][0]!;
+    for (const column of [0, 1]) {
+      const box = reelsEl.grid.cells[column]![0]!;
+      reelsEl
+        .reel(column)
+        .attachSymbol(
+          { x: box.x + box.width / 2, y: box.y + box.height / 2 },
+          0,
+        )
+        .show(first);
+    }
+    reelsEl.prepareSymbolSolids();
+    const copies = () => {
+      const strips = reelsEl.container.children.find(
+        (child): child is Container =>
+          child instanceof Container && child.mask != null,
+      )!;
+      return (strips.children.at(-1)!.children[1] as Container)
+        .children as Sprite[];
+    };
+    const show = (scale: number) =>
+      reelsEl.setSymbolWin({
+        sheetOpacity: 0,
+        nonWinnerScale: 1,
+        othersBrightness: 0.5,
+        fullScale: 1.1,
+        winners: [0, 1].map((reel) => ({
+          reel,
+          row: 0,
+          brightness: 1,
+          glowOpacity: 0,
+          scale,
+        })),
+      });
+    show(1);
+    const resting = copies()[0]!.scale.x;
+    show(1.1);
+    expect(copies()[0]!.scale.x / resting).toBeCloseTo(expected, 5);
+  });
+
   it("hides the moving strip slot carrying each promoted winner across whole-cell steps, early stops, skips, jumps, turns, and look changes", () => {
     const scene = readScene(wholeGame);
     const textures = sceneTextures(scene);
