@@ -25,7 +25,7 @@ let folder: string;
 let dev: ViteDevServer;
 let falling: ViteDevServer | undefined;
 let fallingFolder: string;
-let server: ReturnType<typeof createServer>;
+let server: ReturnType<typeof createServer> | undefined;
 
 test.describe.configure({ mode: "default" });
 // Small, so that drawing without a graphics card stays quick.
@@ -85,7 +85,10 @@ test.beforeAll(async ({ browserName }, info) => {
 });
 
 test.afterEach(async () => {
-  await (server as typeof server | undefined)?.end();
+  // The standalone page starts none, and one is ended only once.
+  const started = server;
+  server = undefined;
+  await started?.end();
 });
 
 test.afterAll(async () => {
@@ -375,7 +378,7 @@ const ends: readonly (readonly [string, (page: Page) => Promise<unknown>])[] = [
           .dispatchEvent(new Event("webglcontextlost"));
       }),
   ],
-  ["a lost connection", () => server.kill()],
+  ["a lost connection", () => server!.kill()],
   [
     "a refused round",
     (page) =>
