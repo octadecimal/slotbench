@@ -1060,10 +1060,15 @@ for (const { made, played } of openingSix)
         await holdTime(page);
         // The loop takes 1,400 ms.
         const wrong: string[] = [];
+        // Reels that stand still would be alike too.
+        let first: Awaited<ReturnType<typeof reelPixels>>[number] | undefined;
+        let moved = false;
         for (let picture = 0; picture < 30; picture++) {
           const png = await page.screenshot({ clip: cells });
           const under = (await reelsUnderTallPicture(png)).map(Number).join("");
           const reels = await reelPixels(png);
+          first ??= reels[1]!;
+          moved ||= apart(first, reels[1]!) > 0;
           const differ = Math.max(
             apart(reels[1]!, reels[2]!),
             apart(reels[1]!, reels[3]!),
@@ -1074,6 +1079,7 @@ for (const { made, played } of openingSix)
           await page.clock.runFor(50);
         }
         expect(wrong).toEqual([]);
+        expect(moved).toBe(true);
       } finally {
         await context.close();
         await staticServer.stop();
