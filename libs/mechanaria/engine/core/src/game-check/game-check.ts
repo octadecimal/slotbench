@@ -53,6 +53,13 @@ export interface CheckedScene extends SceneTree {
     | readonly string[];
   readonly clips?: readonly ClipFact[];
   readonly warnings?: readonly { readonly message: string }[];
+  /** The rows beyond the reel opening that the pictures of the symbols need. */
+  readonly reelPadding?: {
+    readonly above: number;
+    readonly below: number;
+    readonly blurAbove: number;
+    readonly blurBelow: number;
+  };
 }
 
 function isLookMap(
@@ -126,6 +133,7 @@ function collectErrors(
       ...unanswered,
       ...gridProblems(game, math, scenes),
       ...softEdgeProblems(top, math.symbols, scenes),
+      ...anticipationProblems(top, scenes),
       ...once([
         ...symbolProblems(blocks, math.symbols),
         ...lookProblems(blocks, scenes),
@@ -453,6 +461,62 @@ function gridProblems(
     }
     return found;
   });
+}
+
+/**
+ * Anticipation adds cells to a reel that is one gap of cells from its stop when it
+ * begins. So that gap has to hide the result: as many rows as the opening has, and
+ * as many more as show beyond it.
+ */
+function anticipationProblems(
+  top: ResolvedGroup,
+  scenes: Readonly<Record<string, CheckedScene>>,
+): Problem[] {
+  return modulesIn(top).flatMap(
+    ({ place, settings, references }): Problem[] => {
+      const symbol = own(settings, "tensionSymbol");
+      const count = own(settings, "tensionCount");
+      const speed = own(settings, "speed");
+      const stagger = own(settings, "stagger");
+      const startStagger = own(settings, "startStagger");
+      const area = own(references, "root");
+      if (typeof symbol !== "string" || symbol === "") return [];
+      if (typeof count !== "number" || count < 2) return [];
+      if (
+        typeof speed !== "number" ||
+        typeof stagger !== "number" ||
+        typeof startStagger !== "number"
+      )
+        return [];
+      if (!area || !("scene" in area)) return [];
+      const scene = own(scenes, area.scene);
+      // Reels that repeat their grid show the result from the start of it.
+      if (!scene || scene.grid.rest?.length === 0) return [];
+      const blurs = own(settings, "blurSpeed");
+      const blurred = typeof blurs === "number" && blurs > 0;
+      const padding = scene.reelPadding;
+      const above = (blurred ? padding?.blurAbove : padding?.above) ?? 1;
+      const below = (blurred ? padding?.blurBelow : padding?.below) ?? 0;
+      const edge = own(settings, "edgeFade");
+      const needed =
+        scene.grid.rows +
+        Math.max(
+          above - 1,
+          below,
+          typeof edge === "number" && edge > 0 ? 1 : 0,
+        );
+      const gap = Math.round(((stagger - startStagger) * speed) / 1000);
+      return gap >= needed
+        ? []
+        : [
+            {
+              rule: "schema",
+              at: place.at,
+              message: `Mechanaria cannot hold back a reel for the tensionSymbol "${symbol}": with this stagger, speed and startStagger, ${Math.max(0, gap)} cells lie between two stops, and ${needed} are needed, in scene "${area.scene}".`,
+            },
+          ];
+    },
+  );
 }
 
 /** What the soft edge of reels that ask for one cannot be drawn with. */

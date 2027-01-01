@@ -74,6 +74,59 @@ it("refuses a soft edge at reels it cannot be drawn with, by name", () => {
   expect(errorsFor(0, { ...table, reelClip: {} })).toEqual([]);
 });
 
+it("refuses anticipation at reels whose stops lie too close together", () => {
+  const reelSet = demo.frontend.children["reelSet"]!;
+  if (!("settings" in reelSet)) throw new Error("The reel set has settings.");
+  const table = { ...scenes["pocket-table"]!, symbols: ["cherry", "lemon"] };
+  const errorsFor = (
+    stagger: number,
+    scene: typeof table = table,
+    more: Record<string, number> = {},
+  ) =>
+    check({
+      game: {
+        ...demo,
+        frontend: {
+          ...demo.frontend,
+          children: {
+            ...demo.frontend.children,
+            reelSet: {
+              ...reelSet,
+              settings: {
+                ...reelSet.settings,
+                tensionSymbol: "cherry",
+                tensionCount: 3,
+                stagger,
+                ...more,
+              },
+            },
+          },
+        },
+      },
+      scenes: { "pocket-table": scene },
+    }).errors.map(({ message }) => message);
+  const refused = (gap: number, needed: number) =>
+    `Mechanaria cannot hold back a reel for the tensionSymbol "cherry": with this stagger, speed and startStagger, ${gap} cells lie between two stops, and ${needed} are needed, in scene "pocket-table".`;
+
+  // 286 ms at 14 cells a second are four cells, for three rows.
+  expect(errorsFor(286)).toEqual([]);
+  expect(errorsFor(140)).toEqual([refused(2, 3)]);
+  expect(errorsFor(286, table, { startStagger: 143 })).toEqual([refused(2, 3)]);
+  const tall = {
+    ...table,
+    reelPadding: { above: 3, below: 0, blurAbove: 4, blurBelow: 1 },
+  };
+  expect(errorsFor(286, tall)).toEqual([refused(4, 5)]);
+  // The blurred pictures count only for a reel that blurs.
+  const smeared = {
+    ...table,
+    reelPadding: { above: 1, below: 0, blurAbove: 3, blurBelow: 1 },
+  };
+  expect(errorsFor(214, smeared)).toEqual([]);
+  expect(errorsFor(214, smeared, { blurSpeed: 14 })).toEqual([refused(3, 5)]);
+  expect(errorsFor(214, table, { edgeFade: 0.3 })).toEqual([refused(3, 4)]);
+});
+
 /** The demo with other orchestrations in its top group. */
 const answering = (
   orchestrations: Game["frontend"]["orchestrations"],
