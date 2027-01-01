@@ -709,7 +709,7 @@ The dark sheet of the style `symbols` covered the whole opening of the reels, wh
 
 ### Slice 12f: Symbols come and go softly at the edge of the reels
 
-- **Status:** authorized on Jan 1, 2027
+- **Status:** merged in #1008
 - **Merge:** on green
 - **Depends on:** Slice 12e, shared-scene-format/12a
 - **Touches:** `libs/mechanaria/engine/**`, `libs/mechanaria/modules/reels/**`, `libs/mechanaria/modules/symbols/**`, `libs/mechanaria/groups/**`, `libs/mechanaria/AGENTS.md`, `apps/mechanaria/**`, `docs/plans/mechanaria-play-a-game.md`
