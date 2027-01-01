@@ -3,7 +3,7 @@
 **Status:** active
 **Area:** Emotiona
 
-Slices 1–9 established Evaluator 8 and per-mode editing. They were authorized and merged on 2026-12-18 (#329, #333, #338, #339, #341, #342, #343, #348 and #351). Development of slices 10–16 is authorized. The game rules below remain proposed. Review each change independently and merge only after the current revision passes its checks. Production promotion is separate.
+Slices 1–9 established Evaluator 8 and per-mode editing. They were authorized and merged on 2026-12-18 (#329, #333, #338, #339, #341, #342, #343, #348 and #351). Development of slices 10–17 is authorized. The game rules in slices 10–16 remain proposed. The rule in slice 17 is approved. Review each change independently and merge only after the current revision passes its checks. Production promotion is separate.
 
 [Planning index](../plans.md) · [Game and Studio](../emotiona/studio-design/game.md) · [Mathematics and execution](../emotiona/studio-design/math.md) · [Studio features and round state](studio-features.md) · [Real-game optimization extensions](optimize-real-games.md)
 
@@ -94,9 +94,9 @@ Each approved game needs its own private, editable Studio game in the owner's ac
 
 ## Slices
 
-Build 11, 10, 12, 13, 14, then 15. Slice 16 can start alongside 11. Keep their branches separate and check the shared event readers after integration. Slices 14 and 15 can each build on 13. Integrate 14 first.
+Build 11, 10, 12, 13, 17, 15, then 14. Slice 16 can start alongside 11. Keep their branches separate and check the shared event readers after integration. Slices 14, 15 and 17 each build on 13. Integrate 17 first, then 15, then 14.
 
-#### Shared checks for slices 10 through 15
+#### Shared checks for slices 10 through 15 and 17
 
 Start each slice with hand calculations, both evaluators and the serialized contract. Then connect Studio, reporting and export. Both parts must pass together.
 
@@ -319,6 +319,65 @@ Rules:
 - Disable strip order and stop count optimization and sweeps for the entire mode in `optimization/genome.rs`, `fit/fit-settings.ts` and `analysis/sweep.ts`. Keep eligible awards adjustable.
 
 **Done when** The shared checks pass. For strips `A | MAA | A`, M wild, only the centre eligible and only AAA paying 4×, stops 0, 1 and 2 pay 4×, 8× and 4×. Reconcile the mean of 16/3× and both contributions in Analyze and PAR. Test reels 2, 3 and 4 together and partly matching, unselected matches, wrap, consecutive markers, identical windows, initial-only wins and altered stops. Verify one draw per reel and cue order.
+
+### Slice 17: Drop the remaining symbols when value symbols leave
+
+- **Status:** authorized on Jan 1, 2027
+- **Merge:** on green
+- **Depends on:** Slice 13
+- **Risk:** shared protocol
+- **Touches:** `libs/emotiona/**`, `libs/shared/emotiona-consumer/**`, `apps/emotiona/**`, `docs/emotiona/**`
+
+**Outcome** On an ordinary paid grid, chosen value symbols leave together. The rest fall, and each reel's next stops enter from above in strip order. Repeat until no symbol is due to leave. The round uses one draw per reel and carries nothing into the next spin.
+
+**Rule** On every board, including the last:
+
+1. Score the paylines once. A winning run is identified by its first three tiles, meaning the exact strip stops on reels 1 to 3, in whatever row they now sit. Each such trio earns only its longest run per spin. A longer run pays the difference. A shorter or equal run pays nothing, even after the trio moves. A trio with any new tile is a new run.
+2. Collect each visible value symbol at its fixed value times the collectors visible on this board. With no collector it pays nothing. Later collectors never pay for earlier boards.
+3. Remove all visible value symbols together. **Always**, the default, removes them even when unpaid. **Only when collected** settles the spin if no collector is visible.
+4. Let the other symbols, including collectors, fall and fill each reel from the stops above its previous top stop.
+
+**Changes for members** Add **Symbol drops** beside Reel shift in `editor/grid-effects-editor.tsx`. Choose a collector, one to eight value symbols with fixed values, and when they leave. Each change is one undo step. Mark the stops that can enter next in `editor/reels-editor.tsx` and step through every board in `editor/feature-test.tsx`. Explain each blocker in place.
+
+- In `grid_effects.rs` and `round-contract/grid-effects.ts`, add optional `symbolDrops` with exactly `collector`, `values` as symbol and amount pairs sorted by symbol, and optional `leave: "collected"`. Omit `leave` for the default. Keep `repeat: "none"`, limit 0 and no actions or refill. Existing cascades, marker collects and reel shifts stay unchanged and cannot be combined with it.
+- Require a cyclic, ordinary-stake base grid with at least three reels, every cell active and no features. Allow one left-to-right Line rule with minimum three, the highest award per line, overlap and no exclusivity. Reject wilds, symbol multipliers, paylines that change row, and awards that fall as a run grows. Two horizontal lines can never share a trio. Value symbols are distinct from the collector and have no line awards. Protect all chosen symbols in `references.ts` and recheck after a resize.
+- Require at least as many staying stops as rows on each strip. Every drop removes a value stop, staying symbols never leave and a reel stops before reusing a stop. It therefore ends within its own count of value stops, and a strip stop identifies one tile. Compute the longest sequence from every stop of every reel while resolving. Reject more than 32 drops, naming the reel, stop and count. Never cut a round short at a drop limit. Check value times both cell counts in `u128` and `bigint`.
+- In `composed/engine.rs` and `composed/fast.rs`, share the drop rule and count each evaluation, credit, removal and fall. Record the full line award already requested per trio, even when a cap reduces the credit. A hard cap during line credits ends the round before symbols leave. During collection it ends before the fall. Reject a forced starting grid because it has no stops.
+- Keep the full award on each candidate and credit only the difference. Skip a zero credit. Record the removal as `GridTransformed` operation `symbol-leave` with `subtotal`, `markerCount` and `collected`. The count can be zero. Credit any collection as `grid-<sequence>.collection`, then record `symbol-fall` with `reelMoves` as reel, previous top stop and new top stop. Neither has draws.
+- Require `symbol-drops` with `grid-transformations` in `run/capabilities.rs`, `export/client.ts` and `identities.ts`. Accept a zero count and candidates without credits only under this option. Retain its settings and strips as `archive.math.symbolDrops`. In `seeded.ts` and `verify-run.ts`, rebuild every tile's stop, board, count and trio balance, and reject a missing or extra drop. Document the events in the consumer README.
+- Drive playback in `playtest/choreography.ts`, `grid-motion/reconstruct.ts`, `verifier/round-motion.ts`, `round-player/frame.ts` and `player.ts`. Highlight only lines that receive a credit. In `generation/breakdown.rs`, `targets/round-evidence.ts` and PAR, separate first line pays, longer-run differences and collections, and the opening board from later boards. Each split must reconcile to total return.
+- Fix strips, values and the leave setting in `optimization/genome.rs`, `fit/fit-settings.ts` and `analysis/sweep.ts`. Keep eligible line awards adjustable, and never propose awards that fall as a run grows.
+
+**Example** Read these cyclic strips downward, with stops counted from zero. A pays 2×, 5× and 12× for three, four and five. P is worth 1×, Q is worth 2× and K collects.
+
+| Reel | Strip | Starting stop |
+| --- | --- | ---: |
+| 1 | `C P Q A B P` | 3 |
+| 2 | `K A C P` | 1 |
+| 3 | `D A B P` | 1 |
+| 4 | `B A D` | 0 |
+| 5 | `D C K` | 0 |
+
+With all three rows as paylines, the top row starts as `AAABD` and the bottom as `PPPDK`.
+
+| Board | New line pay | Collected | Collectors |
+| --- | ---: | ---: | ---: |
+| 1 | 2× | 3× | 1 |
+| 2, the trio falls and becomes `AAAAC` | 3× | 4× | 2 |
+| 3, the same run stays | 0× | 2× | 2 |
+| 4, no value symbols remain | 0× | 0× | 2 |
+
+Three drops return 14×. Replace K on reel 5 with B. **Always** returns 8×, because the first three P symbols leave unpaid. **Only when collected** returns 2× without a drop.
+
+**Done when** The shared checks pass and both engines and readers agree on the example. Compare the mean over all 864 starting stops with an independent enumerator under both settings. Since collectors never leave, **Only when collected** must either stop on the opening board or match **Always** exactly. Also test:
+
+- a trio that shrinks and grows again, a five-symbol run, a new trio sharing two old tiles, equal awards for different lengths and a win on the final board
+- a collector that arrives after an unpaid removal, wrapped stops, a strip with exactly enough staying stops, one too few, 32 drops and a rejected 33rd
+- hard caps of 2× and 4× on the example, every maximum-return policy, overflow and the largest allowed game against the step and 2 MiB record limits
+- a 5×3 game with 1,022 stops per reel, four ordinary and four value symbols, two visible collectors and three drops, from saving and reopening in Studio through a verified package
+- altered top stops, collector counts, repeated line credits, missing drops and a missing capability, all rejected by both readers
+
+**Deferred** Wilds, other payline shapes, inactive cells, features and alternate wagers.
 
 ### Slice 14: Build position levels while every reel keeps moving
 
