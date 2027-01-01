@@ -465,6 +465,40 @@ test("says Returned for a return of just the bet", async ({ page }) => {
   await expect(win(page)).toHaveText("1.00");
 });
 
+test('says no "Win" before the step that goes above the bet', async ({
+  page,
+}) => {
+  await open(page, { falls: true, rounds: "two-wins" });
+  await page.evaluate(() => {
+    const result = document.querySelector(".sb-result")!;
+    const seen = () => {
+      const word = result.querySelector("small")!.textContent;
+      const amount = result.querySelector("strong")!.textContent;
+      if (amount === "0.00") return;
+      const root = document.documentElement;
+      root.dataset["words"] =
+        `${root.dataset["words"] ?? ""}${word} ${amount};`;
+    };
+    new MutationObserver(seen).observe(result, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+    });
+  });
+  await spin(page).click();
+  await expect(said(page)).toContainText("Win 5.50.", { timeout: 10_000 });
+  const words = await page.locator("html").getAttribute("data-words");
+  const seen = words!.split(";").filter(Boolean);
+  // The first step pays half the bet, and the amount stays on the page.
+  expect(seen).toContain("Returned 0.50");
+  expect(seen.at(-1)).toBe("Win 5.50");
+  // One change of the word, from the first step to the one that goes above.
+  const order = seen
+    .map((one) => one.split(" ")[0])
+    .filter((word, at, all) => word !== all[at - 1]);
+  expect(order).toEqual(["Returned", "Win"]);
+});
+
 test("writes nothing at rest", async ({ page }) => {
   await open(page);
   await spin(page).click();
@@ -745,7 +779,7 @@ async function alone(page: Page) {
         bets: [100, 500],
         shownWin: 0,
         shown: undefined,
-        settled: { amount: 0, bet },
+        settled: { amount: 0, aboveBet: false },
         disconnected: false,
         autoAllowed: true,
       }),

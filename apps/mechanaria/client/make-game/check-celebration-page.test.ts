@@ -29,10 +29,10 @@ vi.mock("../src/page-readout.ts", async (original) => {
   };
 });
 
-/** `opening-six` with the shared interface, and no displays of its own. */
-async function withInterface() {
+/** A sample game with the shared interface, and no displays of its own. */
+async function withInterface(name = "opening-six") {
   const folder = await readGameFolder(
-    join(import.meta.dirname, "../../../../libs/mechanaria/games/opening-six"),
+    join(import.meta.dirname, "../../../../libs/mechanaria/games", name),
   );
   const game = structuredClone(folder.game) as unknown;
   const drop = (owner: unknown, path: readonly string[]) => {
@@ -67,6 +67,13 @@ describe("celebration check of the amount on the page", () => {
 
   it("passes when the page shows what was won", async () => {
     expect(await checkCelebration(await withInterface())).toEqual([]);
+  });
+
+  // Its rounds pay in steps, the first below the bet and the last above it.
+  it("passes a game whose rounds pay in several steps", async () => {
+    expect(await checkCelebration(await withInterface("falling-six"))).toEqual(
+      [],
+    );
   });
 
   it("reports a false amount on the page", async () => {

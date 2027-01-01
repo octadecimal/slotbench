@@ -6,7 +6,8 @@ import type { ModelReader, Running } from "mechanaria-engine-core/contract";
 
 export interface Payout {
   readonly amount: number;
-  readonly bet: number;
+  /** Whether the total up to this step, with the step's own wins, is above the bet. */
+  readonly aboveBet: boolean;
 }
 
 /** Everything a game's orchestrations reach, among it the counter. */
@@ -24,8 +25,8 @@ const currency = new Intl.NumberFormat("en-US", {
 
 export const money = (hundredths: number) => currency.format(hundredths / 100);
 
-export const resultWord = ({ amount, bet }: Payout) =>
-  amount > 0 && amount <= bet ? "Returned" : "Win";
+export const resultWord = ({ amount, aboveBet }: Payout) =>
+  amount > 0 && !aboveBet ? "Returned" : "Win";
 
 /** The word and the amount that stand in the interface's place for the win. */
 export const resultText = (shownWin: number, shown: Payout | undefined) => ({
@@ -42,13 +43,14 @@ export function createPageResult(
     Object.hasOwn(offer.reads, "shownAmount"),
   )?.running;
   if (!counter) throw new Error("The game has no counter.");
-  const amount = (field: string) => Number(model.read(field));
   let shown: Payout | undefined;
   return () => {
     const shownWin = Number(counter.read("shownAmount"));
+    // The word goes by the step that is shown, not by the round's end, which is still
+    // to come in a round that pays in several steps.
     const settled: Payout = {
-      amount: amount("settled.win"),
-      bet: amount("shown.bet"),
+      amount: Number(model.read("settled.win")),
+      aboveBet: model.read("settled.aboveBet") === true,
     };
     // The words stay those of the amount, also while it leaves for the next round.
     if (shownWin === 0) shown = undefined;

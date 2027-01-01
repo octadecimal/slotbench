@@ -1158,9 +1158,12 @@ function compareCase(
       } else if (!quietly && step.lifecycle === "idle") {
         sawWinAmount ||= amount === quiet.formattedWin;
       }
+      // The word is that of the amount which this step ends on, so that it does not
+      // change while the amount counts up to it.
       const shown = parseDisplayedMinor(amount) ?? 0n;
+      const endsOn = BigInt(wave?.afterTotalMinor ?? "0");
       const expectedWord =
-        shown > 0n && shown <= BigInt(quiet.bet) ? "Returned" : "Win";
+        shown > 0n && endsOn <= BigInt(quiet.bet) ? "Returned" : "Win";
       if (word !== expectedWord) {
         fail(
           `The page shows "${word}" beside ${amount} (expected "${expectedWord}", ${side}, cursor=${step.cursor})`,
