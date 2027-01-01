@@ -13,6 +13,7 @@ import {
 } from "vite";
 import { copyGame, shortStops, withSharedInterface } from "./game-folder.ts";
 import { createServer, freePort } from "./server.ts";
+import { listenToSpeakers, soundsInOrder } from "./speakers.ts";
 import { drawLess, holdTime } from "./time.ts";
 
 const configFile = fileURLToPath(
@@ -594,6 +595,55 @@ test("skips a win without paying for a next round", async ({ page }) => {
   await expect(said(page)).toContainText("demo credits.", { timeout: 4_000 });
   await page.waitForTimeout(1_000);
   expect(asked).toHaveLength(1);
+});
+
+test("Spin sounds once for each spin that it asks for, and not for a skip", async ({
+  page,
+}) => {
+  await listenToSpeakers(page);
+  await page.route("**/game/page.json", (route) =>
+    route.fulfill({
+      json: { schemaVersion: 1, controls: true, spinSound: "button-click" },
+    }),
+  );
+  const { asked, problems } = await open(page, { held: true });
+  // The sample's bank has this sound, and with the interface nothing else plays it.
+  const clicks = async () =>
+    (await soundsInOrder(page)).filter((id) => id === "button-click").length;
+  const ready = () =>
+    jumpUntil(page, async () => {
+      await expect(spin(page)).toHaveAttribute("aria-label", "Spin", {
+        timeout: 1,
+      });
+      await expect(spin(page)).toBeEnabled({ timeout: 1 });
+    });
+
+  await spin(page).click();
+  await expect.poll(clicks).toBe(1);
+  await ready();
+  expect(await clicks()).toBe(1);
+
+  await spin(page).focus();
+  await page.keyboard.press("Space");
+  await expect.poll(clicks).toBe(2);
+  await ready();
+  expect(await clicks()).toBe(2);
+
+  // A press while the round is shown skips it, and asks for nothing.
+  await spin(page).click();
+  await expect.poll(() => asked.length).toBe(3);
+  await expect.poll(() => unanswered.get(page)?.size).toBe(0);
+  await spin(page).click({ force: true });
+  await ready();
+  expect([asked.length, await clicks()]).toEqual([3, 3]);
+
+  // Each round of Auto sounds like any other.
+  await startAuto(page);
+  await playUntil(page, asked, 5);
+  await spin(page).click();
+  await ready();
+  expect(await clicks()).toBe(asked.length);
+  expect(problems).toEqual([]);
 });
 
 test.describe("the buttons at the top", () => {
