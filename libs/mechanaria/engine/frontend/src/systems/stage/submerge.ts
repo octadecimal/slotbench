@@ -25,6 +25,8 @@ export function createSubmerged(sprite: Sprite): Submerged {
       frame: new Rectangle(0, 0, 1, 1),
       orig: new Rectangle(0, 0, 1, 1),
       dynamic: true,
+      // It gets the symbol's source when it is cut, so it needs none of its own.
+      source: Texture.EMPTY.source,
     });
   const top = part();
   const strips = Array.from({ length: steps }, () => {

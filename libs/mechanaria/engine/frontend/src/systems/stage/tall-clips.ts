@@ -112,7 +112,6 @@ export function createTallClips({
           last = { name, time, seen, drawn };
           return drawn;
         },
-        hide: () => hide(),
         destroy() {
           for (const { drawing } of drawings) drawing.destroy();
         },

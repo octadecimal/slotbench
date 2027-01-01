@@ -119,7 +119,6 @@ export interface TallDrawing {
    * when nothing is drawn.
    */
   draw(name: string, time: number): TallDrawn | undefined;
-  hide(): void;
   destroy(): void;
 }
 
@@ -300,7 +299,8 @@ export class DrawnPart implements StagePart {
     if (
       (this.#rowOpacity.get(row) ?? 1) === opacity &&
       before?.down === dive?.down &&
-      before?.waterline?.ramp === dive?.waterline?.ramp
+      before?.waterline?.ramp === dive?.waterline?.ramp &&
+      before?.waterline?.height === dive?.waterline?.height
     ) {
       return;
     }

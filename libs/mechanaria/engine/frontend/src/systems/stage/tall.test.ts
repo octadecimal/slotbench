@@ -312,6 +312,27 @@ describe("a symbol that sinks behind a waterline", () => {
     expect(it.added()).toHaveLength(whole);
   });
 
+  it("follows a line that stands higher, though nothing else changed", () => {
+    const it = shown();
+    const behind = (height: number) => {
+      it.reel.fadeSlot(1, 0.9, { down: 0, waterline: { height, ramp: 1 } });
+      return Math.max(...it.added().map((part) => part.getBounds().maxY));
+    };
+    const low = behind(0.2);
+    expect(behind(0.5)).toBeLessThan(low);
+  });
+
+  it("makes no source of its own for the parts it draws behind the line", () => {
+    const it = shown();
+    const strips = it
+      .sprites(it.reel.container)
+      .filter((sprite) => !sprite.visible && sprite.texture.dynamic);
+    expect(strips.length).toBeGreaterThan(0);
+    for (const { texture } of strips) {
+      expect(texture.source).toBe(Texture.EMPTY.source);
+    }
+  });
+
   it("is whole while the line has not risen", () => {
     const it = shown();
     const [symbol] = it.added();
