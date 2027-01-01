@@ -1,4 +1,7 @@
+import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
+import sharp from 'sharp';
+import { portraitRowsFixture } from '../../../../libs/shared/scene/test-support/portrait-rows.ts';
 import { composite, coveragePicture, drawScene, pixelAt } from '../../../../libs/scenaria/scene/index.ts';
 import { scene, syntheticImages } from '../../../../libs/scenaria/testing/index.ts';
 import { slotImages, slotPictures, slotScene, slotSize } from '../slot-fixture.ts';
@@ -154,6 +157,39 @@ test('browser and worker agree within limits across both layouts, both looks, fi
     expect(edgePixels).toBeLessThan(width * height * 0.05);
   }
 });
+
+for (const lighting of ['none', 'lamp', 'night'] as const) {
+  test(`fractional portrait row height matches the ${lighting} reference`, async ({ page }) => {
+    const { doc, images, rawImages } = await loadWholeGameFixture();
+    const scene = portraitRowsFixture(doc, lighting);
+    const { size } = scene.layouts.portrait!;
+    const pixels = await page.evaluate(async ({ scene, images }) => {
+      const canvas = document.createElement('canvas');
+      const renderer = await SceneRenderer.createSceneRenderer(canvas);
+      try {
+        const view = SceneRenderer.sceneView(scene, undefined, 0, { layout: 'portrait' });
+        renderer.render(view, new Map(Object.entries(images).map(([id, bytes]) => [id, Uint8Array.from(bytes)])));
+        const ctx = document.createElement('canvas').getContext('2d')!;
+        ctx.canvas.width = canvas.width;
+        ctx.canvas.height = canvas.height;
+        ctx.drawImage(canvas, 0, 0);
+        return Array.from(ctx.getImageData(0, 0, canvas.width, canvas.height).data);
+      } finally {
+        renderer.destroy();
+      }
+    }, { scene, images });
+    const referencePath = fileURLToPath(import.meta.resolve(`@slotbench/scene/fixtures/whole-game-portrait-rows-${lighting}.png`));
+    const reference = await sharp(referencePath).ensureAlpha().raw().toBuffer();
+    const drawn = drawScene(scene, 0, { layout: 'portrait' });
+    const worker = composite(size, drawn.sprites, rawImages, drawn.smooth);
+    expect(Buffer.from(worker).equals(reference)).toBe(true);
+    expect(pixels).toHaveLength(reference.length);
+    expect(pixels.some((value, i) => i % 4 === 3 && value > 0)).toBe(true);
+    const { interiorMaxDiff, meanDiff } = diffStats(pixels, reference, size, drawn.sprites, rawImages);
+    expect(interiorMaxDiff).toBeLessThanOrEqual(8);
+    expect(meanDiff).toBeLessThanOrEqual(1);
+  });
+}
 
 test('portrait spin at three offsets, scaled mask soft edge, and shadow outside host', async ({ page }) => {
   const { doc, images } = await loadWholeGameFixture();

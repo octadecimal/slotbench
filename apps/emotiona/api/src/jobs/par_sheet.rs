@@ -223,6 +223,7 @@ mod tests {
             run_gate: None,
             generation_stub: false,
             generation_checkpoints: Arc::default(),
+            searches: Default::default(),
         };
 
         for format in [

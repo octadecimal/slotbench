@@ -21,7 +21,7 @@ type Db = ReturnType<typeof openDatabase>;
 import { createProject, insertAccount, projectMigrations } from '../../../libs/scenaria/projects/index.ts';
 import { compareRevision, editScene, openScene, restore, RevisionConflict, validateHistory, WholeGameDisabled } from '../../../libs/scenaria/revisions/index.ts';
 import { restorable, restoreScene, sameJson } from '../../../libs/scenaria/revisions/changes.ts';
-import { SceneConflict, type Edit, type EditCommand } from '../../../libs/scenaria/scene/index.ts';
+import { applyEdit, LockError, SceneConflict, type Edit, type EditCommand } from '../../../libs/scenaria/scene/index.ts';
 import { approval as legacyApproval, layerScene } from '../../../libs/scenaria/testing/index.ts';
 import { syntheticScene, withDaylight } from '../tools/scene-light/synthetic.ts';
 import { backupPoint, restorePoint, validateInventory, type PrivateStore } from '../hosted/recovery.ts';
@@ -206,6 +206,7 @@ void test('Row 4: schema field coverage — every field of BuiltScene is driven 
   assert.ok(paths.size > 40, `Expected full schema walk, got ${paths.size} paths`);
 
   const base = wholeGameFixture();
+  base.layouts.portrait!.rowScale = 1.25;
   const clone = () => structuredClone(base);
   const swapOrder = (arr: string[]) => [arr[1]!, arr[0]!, ...arr.slice(2)];
 
@@ -313,6 +314,7 @@ void test('Row 4: schema field coverage — every field of BuiltScene is driven 
     'layouts.portrait.placements.*.visible': { kind: 'restored', mutate: t => { t.layouts.portrait!.placements.logo!.visible = false; } },
     'layouts.portrait.placements.*.opacity': { kind: 'restored', mutate: t => { t.layouts.portrait!.placements['frame-shadow']!.opacity = 0.5; } },
     'layouts.portrait.pictures': { kind: 'restored', mutate: t => { t.layouts.portrait!.pictures!.bg = 'bg-land-1'; } },
+    'layouts.portrait.rowScale': { kind: 'restored', mutate: t => { t.layouts.portrait!.rowScale = 0.8; } },
 
     grid: { kind: 'covered-by-parent' },
     'grid.columns': { kind: 'restored', mutate: t => {
@@ -486,6 +488,100 @@ void test('Row 4: schema field coverage — every field of BuiltScene is driven 
   }
 });
 
+void test('a revision differing only in portrait rowScale can be compared and restored in either direction', async t => {
+  const { db, scope, initial } = await seedWholeGameDb(t);
+  const features = { wholeGame: true };
+  const withRows = db.write(tx => editScene(tx, scope, {
+    commandId: 'portrait-rows', expectedRevision: initial.revisionId, target: 'bg',
+    edit: { type: 'SetPortraitLayout', layout: { ...initial.layouts.portrait!, rowScale: 1.25 } },
+  }, undefined, features));
+  assert.equal(withRows.scene.layouts.portrait?.rowScale, 1.25);
+  assert.ok(withRows.scene.grid.maskId);
+
+  const undone = db.write(tx => editScene(tx, scope, {
+    ...withRows.inverse!, commandId: 'undo-portrait-rows', expectedRevision: withRows.scene.revisionId,
+  }, undefined, features));
+  assert.equal(undone.scene.layouts.portrait?.rowScale, undefined);
+  const redone = db.write(tx => editScene(tx, scope, {
+    ...undone.inverse!, commandId: 'redo-portrait-rows', expectedRevision: undone.scene.revisionId,
+  }, undefined, features)).scene;
+  assert.equal(redone.layouts.portrait?.rowScale, 1.25);
+
+  const compared = db.read(tx => compareRevision(tx, scope, initial.revisionId, features));
+  assert.equal(compared.changes?.[0]?.edit.type, 'SetPortraitLayout');
+  const restored = db.write(tx => restore(tx, scope, {
+    commandId: 'restore-unscaled', expectedRevision: redone.revisionId, revisionId: initial.revisionId,
+  }, features)).scene;
+  assert.equal(restored.layouts.portrait?.rowScale, undefined);
+  const rerestored = db.write(tx => restore(tx, scope, {
+    commandId: 'restore-scaled', expectedRevision: restored.revisionId, revisionId: withRows.scene.revisionId,
+  }, features)).scene;
+  assert.deepEqual(rerestored, { ...withRows.scene, revisionId: rerestored.revisionId });
+});
+
+void test('portrait rowScale edits and restores respect layout locks on the reels and their group', () => {
+  for (const id of ['reels', 'reels-group']) {
+    for (const lock of ['layout', 'all', 'artwork', undefined] as const) {
+      const current = wholeGameFixture();
+      const element = current.hierarchy.elements.find(e => e.id === id);
+      assert.ok(element);
+      if (lock) element.lock = lock;
+      const target = structuredClone(current);
+      assert.ok(target.layouts.portrait);
+      target.layouts.portrait.rowScale = 1.25;
+      const direct = { target: 'bg', edit: { type: 'SetPortraitLayout', layout: target.layouts.portrait } } as const;
+      const planned = restorable(current, target, sameJson, true);
+      assert.deepEqual(planned, [direct]);
+      assert.ok(planned?.[0]);
+      const blocked = lock === 'layout' || lock === 'all';
+
+      for (const [path, change] of [['direct', direct], ['restore', planned[0]]] as const) {
+        const label = `${path}: ${id} / ${lock ?? 'unlocked'}`;
+        const command = { ...change, commandId: 'change-rows', expectedRevision: current.revisionId };
+        const changeRows = (actor: 'artist' | 'director', confirmation?: string) =>
+          applyEdit(current, command, { actor, revisionId: 'changed-rows', confirmation }).scene;
+        if (blocked) {
+          let confirmation: string | undefined;
+          assert.throws(() => changeRows('artist'), (error: unknown) => {
+            assert.ok(error instanceof LockError);
+            assert.deepEqual(error.locks.map(entry => entry.id), [id]);
+            confirmation = error.confirmation;
+            return true;
+          }, label);
+          assert.ok(confirmation, label);
+          assert.throws(() => changeRows('director', confirmation), LockError, label);
+          const confirmed = changeRows('artist', confirmation);
+          assert.equal(confirmed.layouts.portrait?.rowScale, 1.25, label);
+          assert.equal(confirmed.hierarchy.elements.find(e => e.id === id)?.lock, lock, label);
+        } else {
+          for (const actor of ['artist', 'director'] as const) {
+            assert.equal(changeRows(actor).layouts.portrait?.rowScale, 1.25, label);
+          }
+        }
+      }
+
+      const restoreRows = () => restoreScene(current, target, sameJson, 'restore-rows', randomUUID, true);
+      if (blocked) assert.throws(restoreRows, LockError);
+      else assert.equal(restoreRows().scene.layouts.portrait?.rowScale, 1.25);
+    }
+  }
+});
+
+void test('adding or removing rowScale 1 leaves reel layout locks intact', () => {
+  const current = wholeGameFixture();
+  const reels = current.hierarchy.elements.find(e => e.kind === 'reels');
+  assert.ok(reels);
+  reels.lock = 'all';
+  const target = structuredClone(current);
+  assert.ok(target.layouts.portrait);
+  target.layouts.portrait.rowScale = 1;
+  const explicit = restoreScene(current, target, sameJson, 'add-one', randomUUID, true).scene;
+  assert.equal(explicit.layouts.portrait?.rowScale, 1);
+  const implicit = restoreScene(explicit, current, sameJson, 'remove-one', randomUUID, true).scene;
+  assert.equal(implicit.layouts.portrait?.rowScale, undefined);
+  assert.equal(implicit.hierarchy.elements.find(e => e.id === reels.id)?.lock, 'all');
+});
+
 void test('Row 4: compare and restore refuse every new-part difference except animation, and keep current animation', async t => {
   const { db, scope, project, initial } = await seedWholeGameDb(t);
 
@@ -596,7 +692,9 @@ void test('Row 4: compare and restore refuse every new-part difference except an
 });
 
 void test('Row 5: backup and recovery preserve scenes with new parts and missing animation pictures', async t => {
-  const { db, dir, scope, project, initial } = await seedWholeGameDb(t);
+  const scene = wholeGameFixture();
+  scene.layouts.portrait!.rowScale = 1.25;
+  const { db, dir, scope, project, initial } = await seedWholeGameDb(t, scene);
 
   // Add a second revision via editScene
   const rev2 = db.write(tx => editScene(tx, scope, {

@@ -1,7 +1,13 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { verifyArchive } from "@emotiona/consumer";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as transport from "../auth/service-transport";
 import { enableRoundCounter } from "../editor/grid-effects-editor";
@@ -143,6 +149,198 @@ function makeCompatible12xDraft(capMicros: bigint): LinesDraft {
     },
   };
   return enableRoundCounter(compatible);
+}
+
+function loadGolden() {
+  const goldenBytes = new Uint8Array(readFileSync(GOLDEN_V10_TAR_PATH));
+  const goldenChecked = verifyArchive(goldenBytes);
+  expect(goldenChecked.ok).toBe(true);
+  if (
+    !goldenChecked.ok ||
+    goldenChecked.archive.kind !== "round-counter-package"
+  ) {
+    throw new Error("Expected golden v10 round-counter package");
+  }
+  const golden = goldenChecked.archive;
+  expect(golden.origin.resultDigest).not.toBe(golden.mathHash);
+
+  const mockAnalysis = {
+    markerSymbolId: golden.roundCounter.markerSymbolId,
+    wildSymbolId: golden.roundCounter.wildSymbolId,
+    threshold: golden.stateTable.threshold,
+    totalCombinations: Number(golden.stateTable.totalCombinations),
+    maxCombinedAward: golden.stateTable.maxCombinedAward.toString(),
+    period: golden.stateTable.period,
+    reachableStates: [...golden.stateTable.reachableStates],
+    stationaryWeights: golden.stateTable.states.map((s) => ({
+      numerator: s.stationaryWeight.numerator.toString(),
+      denominator: s.stationaryWeight.denominator.toString(),
+    })),
+    transitions: golden.stateTable.states.map((s) =>
+      s.exitProbabilities.map((p) => ({
+        numerator: p.numerator.toString(),
+        denominator: p.denominator.toString(),
+      })),
+    ),
+    stateMeanReturns: golden.stateTable.states.map((s) => ({
+      numerator: s.meanReturn.numerator.toString(),
+      denominator: s.meanReturn.denominator.toString(),
+    })),
+    stateHitRates: golden.stateTable.states.map((s) => ({
+      numerator: s.hitRate.numerator.toString(),
+      denominator: s.hitRate.denominator.toString(),
+    })),
+    stateConversionRates: golden.stateTable.states.map(() => ({
+      numerator: "1",
+      denominator: "4",
+    })),
+    stationaryRtp: {
+      numerator: golden.stateTable.stationaryRtp.numerator.toString(),
+      denominator: golden.stateTable.stationaryRtp.denominator.toString(),
+    },
+    stationaryHitRate: {
+      numerator: golden.stateTable.stationaryHitRate.numerator.toString(),
+      denominator: golden.stateTable.stationaryHitRate.denominator.toString(),
+    },
+    stationaryConversionRate: { numerator: "1", denominator: "4" },
+  };
+
+  return { goldenBytes, golden, mockAnalysis };
+}
+
+function json(value: unknown, status = 200) {
+  return new Response(JSON.stringify(value), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
+}
+
+function searchId(body: string) {
+  const parsed: unknown = JSON.parse(body);
+  if (
+    !parsed ||
+    typeof parsed !== "object" ||
+    !("searchId" in parsed) ||
+    typeof parsed.searchId !== "string"
+  ) {
+    throw new Error("The request names no search.");
+  }
+  return parsed.searchId;
+}
+
+function deferred<T>() {
+  let resolve: (value: T) => void = () => undefined;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+const settle = (action: () => void) =>
+  act(async () => {
+    action();
+    await new Promise((done) => setTimeout(done, 0));
+  });
+
+/** The panel over the golden v10 archive, with one run already approved. */
+async function approvedRun() {
+  const { goldenBytes, golden, mockAnalysis } = loadGolden();
+  const saved = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:v10");
+  vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(
+    () => undefined,
+  );
+  const realResolveLines = resolution.resolveLines;
+  vi.spyOn(resolution, "resolveLines").mockImplementation(async (draft) => ({
+    ...(await realResolveLines(draft)),
+    mathHash: golden.mathHash,
+  }));
+
+  const approval = (runId: string = golden.origin.runId) =>
+    json({
+      runId,
+      mathHash: golden.mathHash,
+      resultDigest: golden.origin.resultDigest,
+      packageHash: golden.packageHash,
+      poolCount: golden.pool.length,
+    });
+  const ids: string[] = [];
+  const searches: AbortSignal[] = [];
+  const cancelled: string[] = [];
+  const runs: Promise<Response>[] = [];
+  const cancels: Promise<Response>[] = [];
+  vi.spyOn(transport, "sendStudioRequest").mockImplementation(
+    (url, body, signal) => {
+      switch (url) {
+        case "/api/studio/round-counter/analysis":
+          return Promise.resolve(json(mockAnalysis));
+        case "/api/studio/lines-feasibility":
+          return Promise.resolve(json({ assessment: { blockers: [] } }));
+        case "/api/studio/round-counter/runs":
+          ids.push(searchId(body));
+          searches.push(signal);
+          return runs.shift() ?? Promise.resolve(approval());
+        case "/api/studio/round-counter/runs/cancel":
+          cancelled.push(searchId(body));
+          return (
+            cancels.shift() ?? Promise.resolve(json({ outcome: "stopped" }))
+          );
+        case "/api/studio/round-counter/package":
+          return Promise.resolve(new Response(goldenBytes));
+        default:
+          throw new Error(`Unexpected request: ${url}`);
+      }
+    },
+  );
+  render(
+    <RoundCounterAnalysisPanel
+      draft={makeGolden12xDraft()}
+      showPackageDownload
+    />,
+  );
+
+  const button = (name: RegExp) => screen.getByRole("button", { name });
+  const downloadButton = () =>
+    button(/Download v10 state-conditioned package/iu);
+  const says = (text: string | RegExp) =>
+    waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(text));
+  const generate = async () => {
+    const start = await screen.findByRole("button", {
+      name: /Generate & verify v10 pool/iu,
+    });
+    await waitFor(() => expect(start).toBeEnabled());
+    fireEvent.click(start);
+  };
+  await generate();
+  await says(/^Approved run /u);
+
+  return {
+    ids,
+    searches,
+    cancelled,
+    approval,
+    says,
+    generate,
+    downloadButton,
+    nextRun: (reply: Promise<Response>) => runs.push(reply),
+    nextCancel: (reply: Promise<Response>) => {
+      reply.catch(() => undefined);
+      cancels.push(reply);
+    },
+    minSeeds: (value: number) =>
+      fireEvent.change(
+        screen.getByLabelText("Min distinct seeds per positive group"),
+        { target: { value: String(value) } },
+      ),
+    /** Downloads the first approved run, checked by the real reader. */
+    async download() {
+      saved.mockClear();
+      await waitFor(() => expect(downloadButton()).toBeEnabled());
+      fireEvent.click(downloadButton());
+      await says(`Verified and downloaded approved run ${golden.origin.runId}`);
+      expect(saved).toHaveBeenCalledTimes(1);
+    },
+  };
 }
 
 describe("RoundCounterAnalysisPanel export cap gate", () => {
@@ -296,58 +494,7 @@ describe("RoundCounterAnalysisPanel export cap gate", () => {
   });
 
   it("requires an approved generated run before download, binds runId/resultDigest/packageHash to the real Rust golden tar, and blocks mismatched run evidence", async () => {
-    const goldenBytes = new Uint8Array(readFileSync(GOLDEN_V10_TAR_PATH));
-    const goldenChecked = verifyArchive(goldenBytes);
-    expect(goldenChecked.ok).toBe(true);
-    if (
-      !goldenChecked.ok ||
-      goldenChecked.archive.kind !== "round-counter-package"
-    ) {
-      throw new Error("Expected golden v10 round-counter package");
-    }
-    const golden = goldenChecked.archive;
-    expect(golden.origin.resultDigest).not.toBe(golden.mathHash);
-
-    const mockAnalysis = {
-      markerSymbolId: golden.roundCounter.markerSymbolId,
-      wildSymbolId: golden.roundCounter.wildSymbolId,
-      threshold: golden.stateTable.threshold,
-      totalCombinations: Number(golden.stateTable.totalCombinations),
-      maxCombinedAward: golden.stateTable.maxCombinedAward.toString(),
-      period: golden.stateTable.period,
-      reachableStates: [...golden.stateTable.reachableStates],
-      stationaryWeights: golden.stateTable.states.map((s) => ({
-        numerator: s.stationaryWeight.numerator.toString(),
-        denominator: s.stationaryWeight.denominator.toString(),
-      })),
-      transitions: golden.stateTable.states.map((s) =>
-        s.exitProbabilities.map((p) => ({
-          numerator: p.numerator.toString(),
-          denominator: p.denominator.toString(),
-        })),
-      ),
-      stateMeanReturns: golden.stateTable.states.map((s) => ({
-        numerator: s.meanReturn.numerator.toString(),
-        denominator: s.meanReturn.denominator.toString(),
-      })),
-      stateHitRates: golden.stateTable.states.map((s) => ({
-        numerator: s.hitRate.numerator.toString(),
-        denominator: s.hitRate.denominator.toString(),
-      })),
-      stateConversionRates: golden.stateTable.states.map(() => ({
-        numerator: "1",
-        denominator: "4",
-      })),
-      stationaryRtp: {
-        numerator: golden.stateTable.stationaryRtp.numerator.toString(),
-        denominator: golden.stateTable.stationaryRtp.denominator.toString(),
-      },
-      stationaryHitRate: {
-        numerator: golden.stateTable.stationaryHitRate.numerator.toString(),
-        denominator: golden.stateTable.stationaryHitRate.denominator.toString(),
-      },
-      stationaryConversionRate: { numerator: "1", denominator: "4" },
-    };
+    const { goldenBytes, golden, mockAnalysis } = loadGolden();
 
     const createObjectUrlSpy = vi
       .spyOn(URL, "createObjectURL")
@@ -484,6 +631,201 @@ describe("RoundCounterAnalysisPanel export cap gate", () => {
       ),
     );
     expect(createObjectUrlSpy).not.toHaveBeenCalled();
+  });
+
+  it("cancels a running search from the button, a draft change or leaving the panel", async () => {
+    const third = { numerator: "1", denominator: "3" };
+    const states = Array.from({ length: 7 }, () => third);
+    const mockAnalysis = {
+      markerSymbolId: "cherry",
+      wildSymbolId: "seven",
+      threshold: 7,
+      totalCombinations: 32,
+      maxCombinedAward: "12000000",
+      period: 1,
+      reachableStates: [0, 1, 2, 3, 4, 5, 6],
+      stationaryWeights: states,
+      transitions: states.map(() => states),
+      stateMeanReturns: states,
+      stateHitRates: states,
+      stateConversionRates: states,
+      stationaryRtp: third,
+      stationaryHitRate: third,
+      stationaryConversionRate: third,
+    };
+    const searches: AbortSignal[] = [];
+    const ids: string[] = [];
+    const cancelled: string[] = [];
+    vi.spyOn(transport, "sendStudioRequest").mockImplementation(
+      (url, body, signal) => {
+        if (url === "/api/studio/round-counter/runs/cancel") {
+          cancelled.push(searchId(body));
+          return Promise.resolve(json({ outcome: "stopped" }));
+        }
+        if (url === "/api/studio/round-counter/runs") {
+          searches.push(signal);
+          ids.push(searchId(body));
+          return new Promise((_resolve, reject) => {
+            signal.addEventListener("abort", () =>
+              reject(new DOMException("Aborted", "AbortError")),
+            );
+          });
+        }
+        return Promise.resolve(
+          new Response(
+            JSON.stringify(
+              url === "/api/studio/round-counter/analysis"
+                ? mockAnalysis
+                : { assessment: { blockers: [] } },
+            ),
+            { status: 200 },
+          ),
+        );
+      },
+    );
+    const draft = makeCompatible12xDraft(12_000_000n);
+    const view = render(
+      <RoundCounterAnalysisPanel draft={draft} showPackageDownload />,
+    );
+    const generate = async () => {
+      const button = await screen.findByRole("button", {
+        name: /Generate & verify v10 pool/i,
+      });
+      await waitFor(() => expect(button).toBeEnabled());
+      fireEvent.click(button);
+    };
+    expect(
+      screen.queryByRole("button", { name: "Cancel generation" }),
+    ).toBeNull();
+
+    await generate();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel generation" }));
+    await waitFor(() =>
+      expect(screen.getByRole("status")).toHaveTextContent(
+        "Generation cancelled. Nothing was changed.",
+      ),
+    );
+    expect(searches[0]?.aborted).toBe(true);
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    await generate();
+    view.rerender(
+      <RoundCounterAnalysisPanel
+        draft={makeCompatible12xDraft(13_000_000n)}
+        showPackageDownload
+      />,
+    );
+    expect(searches[1]?.aborted).toBe(true);
+
+    await generate();
+    window.dispatchEvent(new Event("pagehide"));
+    expect(cancelled.at(-1)).toBe(ids[2]);
+    view.unmount();
+    expect(searches[2]?.aborted).toBe(true);
+    expect(cancelled).toEqual([ids[0], ids[1], ids[2], ids[2]]);
+    expect(new Set(ids).size).toBe(3);
+  });
+
+  it("keeps an approved run downloadable after a cancelled and an exhausted replacement", async () => {
+    const studio = await approvedRun();
+
+    studio.nextRun(deferred<Response>().promise);
+    await studio.generate();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel generation" }));
+    await studio.says("Generation cancelled. Nothing was changed.");
+    expect(studio.cancelled).toEqual([studio.ids[1]]);
+    await studio.download();
+
+    const exhausted =
+      "incomplete round-counter coverage for entry state 0. Nothing was changed.";
+    studio.nextRun(
+      Promise.resolve(json({ error: { message: exhausted } }, 422)),
+    );
+    await studio.generate();
+    await waitFor(() =>
+      expect(screen.getByRole("alert")).toHaveTextContent(exhausted),
+    );
+    await studio.download();
+  });
+
+  it("cancels on a midflight minimum change and ignores the late success", async () => {
+    const studio = await approvedRun();
+    const late = deferred<Response>();
+    studio.nextRun(late.promise);
+    await studio.generate();
+
+    studio.minSeeds(3);
+    expect(studio.searches[1]?.aborted).toBe(true);
+    await studio.says(
+      "Generation cancelled because the inputs changed. Nothing was changed.",
+    );
+    expect(studio.cancelled).toEqual([studio.ids[1]]);
+    await settle(() => late.resolve(studio.approval("rcrun-late")));
+    expect(screen.queryByText(/rcrun-late/u)).toBeNull();
+    expect(studio.downloadButton()).toBeDisabled();
+
+    studio.minSeeds(2);
+    await studio.download();
+  });
+
+  it("does not call an already saved run cancelled", async () => {
+    const studio = await approvedRun();
+    const run = deferred<Response>();
+    studio.nextRun(run.promise);
+    studio.nextCancel(Promise.resolve(json({ outcome: "saved" })));
+    await studio.generate();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel generation" }));
+    await studio.says("Too late to cancel: the run was already saved.");
+    expect(studio.searches[1]?.aborted).toBe(false);
+    await settle(() => run.resolve(studio.approval()));
+    await studio.says(/^Too late to cancel\. Approved run /u);
+    await studio.download();
+
+    // The run's reply can also beat the cancel's.
+    const first = deferred<Response>();
+    const cancel = deferred<Response>();
+    studio.nextRun(first.promise);
+    studio.nextCancel(cancel.promise);
+    await studio.generate();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel generation" }));
+    await settle(() => first.resolve(studio.approval()));
+    await studio.says(/^Too late to cancel\. Approved run /u);
+    await settle(() => cancel.resolve(json({ outcome: "saved" })));
+    await studio.says(/^Too late to cancel\. Approved run /u);
+  });
+
+  it("says so when the saved run's reply is lost", async () => {
+    const studio = await approvedRun();
+    studio.nextRun(Promise.resolve(json({}, 502)));
+    studio.nextCancel(Promise.resolve(json({ outcome: "saved" })));
+    await studio.generate();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel generation" }));
+    await waitFor(() =>
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "The run was saved, but Studio did not receive it. Generate again.",
+      ),
+    );
+    await studio.download();
+  });
+
+  it.each([
+    [
+      "the server has no record of the search",
+      () => Promise.resolve(json({ outcome: "unknown" })),
+    ],
+    ["the cancel fails", () => Promise.reject(new TypeError("offline"))],
+  ])("does not claim nothing changed when %s", async (_case, reply) => {
+    const studio = await approvedRun();
+    studio.nextRun(deferred<Response>().promise);
+    studio.nextCancel(reply());
+    await studio.generate();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel generation" }));
+    await studio.says(
+      "Studio could not confirm the cancellation. A run may still be saved.",
+    );
+    expect(screen.queryByText(/Nothing was changed/u)).toBeNull();
+    expect(studio.searches[1]?.aborted).toBe(true);
+    await studio.download();
   });
 });
 

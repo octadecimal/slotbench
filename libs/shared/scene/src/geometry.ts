@@ -66,6 +66,11 @@ export const Grid = cells
   .refine(filled, unfilled);
 export type Grid = z.infer<typeof Grid>;
 
+/** Drawing can use a scaled opening. Stored openings are still whole pixels. */
+export const DrawingGrid = Grid.safeExtend({
+  opening: Region.extend({ height: z.number().positive() }),
+});
+
 export const Transform = z.strictObject({
   position: Point,
   scaleX: z.number().positive(),

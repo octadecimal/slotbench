@@ -698,7 +698,7 @@ export function changesBetween(from: BuiltScene, target: BuiltScene, equal: (a: 
   const currentP = unblocked.layouts.portrait;
   if (newP && !equal(currentP, newP)) {
     const canGranular = currentP && equal(currentP.size, newP.size) && equal(currentP.safeArea, newP.safeArea)
-      && equal(currentP.pictures, newP.pictures)
+      && equal(currentP.pictures, newP.pictures) && currentP.rowScale === newP.rowScale
       && target.hierarchy.elements.every(next => {
         const a = currentP.placements[next.id]!;
         const b = newP.placements[next.id]!;

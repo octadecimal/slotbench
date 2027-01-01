@@ -87,6 +87,16 @@ void test('reelGridSpan measures portrait width and landscape height, applies th
   assert.deepEqual(bigFrameSpan, portSpan);
 });
 
+void test('reelGridSpan uses the fractional portrait row height when rotation puts it across the layout', () => {
+  const base = legacyScene();
+  const { layout: portrait } = suggestPortraitLayout(base);
+  const scene = { ...base, layouts: { ...base.layouts, portrait: { ...portrait, rowScale: 1.25 } } };
+  const reels = base.hierarchy.elements.find(element => element.kind === 'reels')!;
+  const nodes = new Map([[reels.id, { world: { a: 0, b: 1, c: -1, d: 0, tx: 0, ty: 0 } }]]);
+  assert.equal(reelGridSpan(scene, 'portrait', nodes)?.percent,
+    Math.round(base.grid.opening.height * 125 / portrait.size.width));
+});
+
 void test('suggestPortraitLayout handles nested transforms, non-center pivots, and already-scaled 1254px background without double-scaling or overlap', () => {
   const bgScale = 2400 / 1254;
   const s = BuiltScene.parse({

@@ -38,6 +38,7 @@ export {
   BuiltScene,
   Color,
   Element,
+  gridForLayout,
   Hierarchy,
   isLamp,
   isSun,

@@ -1,7 +1,7 @@
 import { verifyArchive } from "@emotiona/consumer";
 import { Button } from "@slotbench/ui/button";
 import { panelClassName } from "@slotbench/ui/panel";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { sendStudioRequest } from "../auth/service-transport";
 import { resolveActiveTargets } from "../model/active-targets";
 import { buildAllocationLedger } from "../model/lines-allocation";
@@ -116,6 +116,7 @@ async function createRoundCounterRun(
       readonly denominator: bigint;
     };
     readonly maxSearchPerState?: number;
+    readonly searchId: string;
   },
   signal: AbortSignal,
 ): Promise<ApprovedRoundCounterRun> {
@@ -123,6 +124,7 @@ async function createRoundCounterRun(
     "/api/studio/round-counter/runs",
     JSON.stringify({
       draft: JSON.parse(params.draftJson) as unknown,
+      searchId: params.searchId,
       cap: params.capMicros.toString(),
       minDistinctSeedsPerGroup: params.minDistinctSeedsPerGroup,
       plan: params.plan,
@@ -190,6 +192,63 @@ async function createRoundCounterRun(
     minDistinctSeedsPerGroup: params.minDistinctSeedsPerGroup,
     poolCount: body.poolCount,
   };
+}
+
+/**
+ * What the server says a cancel did. "unconfirmed" covers a server that has no
+ * record of the search, as well as one that did not answer.
+ */
+type CancelOutcome = "stopped" | "saved" | "unconfirmed";
+
+interface Search {
+  readonly id: string;
+  readonly controller: AbortController;
+  /** Set once this search has asked the server to cancel it. */
+  cancel?: Promise<CancelOutcome>;
+}
+
+const unconfirmedCancel =
+  "Studio could not confirm the cancellation. A run may still be saved.";
+
+const supersededNotes: Readonly<Record<CancelOutcome, string>> = {
+  stopped:
+    "Generation cancelled because the inputs changed. Nothing was changed.",
+  saved: "The inputs changed after the run was saved. It is not used here.",
+  unconfirmed: unconfirmedCancel,
+};
+
+function newSearchId(): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+}
+
+/**
+ * Closing the search's request is not enough: a proxy can keep its own
+ * connection to the server open. This names the search to the server instead.
+ */
+async function cancelSearch(searchId: string): Promise<CancelOutcome> {
+  try {
+    const response = await sendStudioRequest(
+      "/api/studio/round-counter/runs/cancel",
+      JSON.stringify({ searchId }),
+      AbortSignal.timeout(10_000),
+      true,
+    );
+    const body: unknown = response.ok ? await response.json() : null;
+    if (
+      body &&
+      typeof body === "object" &&
+      "outcome" in body &&
+      (body.outcome === "stopped" || body.outcome === "saved")
+    ) {
+      return body.outcome;
+    }
+    return "unconfirmed";
+  } catch {
+    // The person is told that the cancellation is unconfirmed.
+    return "unconfirmed";
+  }
 }
 
 async function downloadRoundCounterPackage(
@@ -326,6 +385,45 @@ export function RoundCounterAnalysisPanel({
     [targetsPlanState.plan],
   );
 
+  const [cancelling, setCancelling] = useState(false);
+  // The unfinished search for the current inputs. Replies to any other search
+  // are ignored.
+  const search = useRef<Search | null>(null);
+  // Counts the actions that own the status line, so a late reply cannot.
+  const statusOwner = useRef(0);
+
+  const endSearch = useCallback(() => {
+    search.current = null;
+    setGeneratingRun(false);
+    setCancelling(false);
+  }, []);
+
+  useEffect(
+    () => () => {
+      const current = search.current;
+      if (!current) return;
+      endSearch();
+      current.controller.abort();
+      const owner = ++statusOwner.current;
+      setDownloadError(null);
+      setDownloadStatus("Cancelling generation…");
+      void (current.cancel ?? cancelSearch(current.id)).then((outcome) => {
+        if (statusOwner.current === owner)
+          setDownloadStatus(supersededNotes[outcome]);
+      });
+    },
+    [authoringJson, targetsPlanKey, minSeeds, endSearch],
+  );
+
+  // A reload or navigation away unmounts nothing.
+  useEffect(() => {
+    const leave = () => {
+      if (search.current) void cancelSearch(search.current.id);
+    };
+    window.addEventListener("pagehide", leave);
+    return () => window.removeEventListener("pagehide", leave);
+  }, []);
+
   useEffect(() => {
     if (!authoringJson || !draft.gridEffects?.roundCounter) {
       setReport(null);
@@ -437,12 +535,18 @@ export function RoundCounterAnalysisPanel({
       return;
     }
     setGeneratingRun(true);
+    statusOwner.current += 1;
     setDownloadError(null);
     setDownloadStatus(null);
-    const controller = new AbortController();
+    const current: Search = {
+      id: newSearchId(),
+      controller: new AbortController(),
+    };
+    search.current = current;
     try {
       const created = await createRoundCounterRun(
         {
+          searchId: current.id,
           draftJson: authoringJson,
           capMicros: configuredCap,
           minDistinctSeedsPerGroup: minSeeds,
@@ -452,22 +556,50 @@ export function RoundCounterAnalysisPanel({
           approvedRtp: report.stationaryRtp,
           approvedHitRate: report.stationaryHitRate,
         },
-        controller.signal,
+        current.controller.signal,
       );
+      if (search.current !== current) return;
+      endSearch();
       setApprovedRun(created);
+      const late = current.cancel ? "Too late to cancel. " : "";
       setDownloadStatus(
-        `Approved run ${created.runId} verified (${created.poolCount} retained rounds, digest ${created.resultDigest.slice(0, 12)}…). Ready to download.`,
+        `${late}Approved run ${created.runId} verified (${created.poolCount} retained rounds, digest ${created.resultDigest.slice(0, 12)}…). Ready to download.`,
       );
     } catch (err: unknown) {
-      setApprovedRun(null);
+      const outcome = await current.cancel;
+      if (search.current !== current) return;
+      endSearch();
+      setDownloadStatus(null);
       setDownloadError(
-        err instanceof Error
-          ? err.message
-          : "v10 pool generation and verification blocked.",
+        outcome === "saved"
+          ? "The run was saved, but Studio did not receive it. Generate again."
+          : err instanceof Error
+            ? err.message
+            : "v10 pool generation and verification blocked.",
       );
-    } finally {
-      setGeneratingRun(false);
     }
+  }
+
+  async function handleCancel() {
+    const current = search.current;
+    if (!current || current.cancel) return;
+    setCancelling(true);
+    setDownloadStatus("Cancelling generation…");
+    current.cancel = cancelSearch(current.id);
+    const outcome = await current.cancel;
+    if (search.current !== current) return;
+    if (outcome === "saved") {
+      // Its reply is on the way, and brings the run.
+      setDownloadStatus("Too late to cancel: the run was already saved.");
+      return;
+    }
+    endSearch();
+    current.controller.abort();
+    setDownloadStatus(
+      outcome === "stopped"
+        ? "Generation cancelled. Nothing was changed."
+        : unconfirmedCancel,
+    );
   }
 
   async function handleDownloadV10() {
@@ -481,6 +613,7 @@ export function RoundCounterAnalysisPanel({
       return;
     }
     setDownloading(true);
+    statusOwner.current += 1;
     setDownloadError(null);
     setDownloadStatus(null);
     const controller = new AbortController();
@@ -654,6 +787,16 @@ export function RoundCounterAnalysisPanel({
                       ? "Generating & verifying v10 pool…"
                       : "Generate & verify v10 pool"}
                   </Button>
+                  {generatingRun && (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      disabled={cancelling}
+                      onClick={() => void handleCancel()}
+                    >
+                      Cancel generation
+                    </Button>
+                  )}
                   <Button
                     type="button"
                     disabled={!downloadReady}

@@ -2,8 +2,11 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { BuiltScene as FrozenBuiltScene } from "../test-support/frozen-schema.js";
 import { frozenDrawScene } from "../test-support/frozen-drawing.js";
+import { PrePortraitRowsScene } from "../test-support/pre-portrait-rows-schema.js";
 import {
   BuiltScene,
+  clipCoverage,
+  coveragePicture,
   drawScene,
   gridCells,
   gridSprites,
@@ -21,6 +24,116 @@ const wholeGame = BuiltScene.parse(
 );
 
 const clone = <T>(v: T): T => structuredClone(v);
+
+describe("portrait row height", () => {
+  function withRowScale(rowScale: unknown) {
+    return {
+      ...wholeGame,
+      layouts: {
+        ...wholeGame.layouts,
+        portrait: { ...wholeGame.layouts.portrait, rowScale },
+      },
+    };
+  }
+
+  it("accepts the limits and writes rowScale last; the older reader refuses it", () => {
+    expect(PrePortraitRowsScene.safeParse(wholeGame).success).toBe(true);
+    for (const factor of [0.5, 1, 2]) {
+      const input = withRowScale(factor);
+      const parsed = BuiltScene.parse(input);
+      expect(Object.entries(parsed.layouts.portrait!).at(-1)).toEqual([
+        "rowScale",
+        factor,
+      ]);
+      expect(PrePortraitRowsScene.safeParse(input).success).toBe(false);
+    }
+  });
+
+  it.each([0, 0.49, 2.01, "1"])(
+    "rejects %j at layouts.portrait.rowScale",
+    (value) => {
+      const result = BuiltScene.safeParse(withRowScale(value));
+      expect(result.error?.issues[0]?.path).toEqual([
+        "layouts",
+        "portrait",
+        "rowScale",
+      ]);
+    },
+  );
+
+  it("draws scale 1 exactly like the original portrait, including its picture mask", () => {
+    const portrait = { layout: "portrait" } as const;
+    const before = drawScene(wholeGame, 0, portrait);
+    expect(
+      before.sprites.some(
+        (s) => s.clip?.imageId === wholeGame.grid.maskId && s.clip,
+      ),
+    ).toBe(true);
+    expect(drawScene(BuiltScene.parse(withRowScale(1)), 0, portrait)).toEqual(
+      before,
+    );
+  });
+
+  it("draws exact fractional cells, grows height-limited symbols and clips to the opening", () => {
+    const scene = BuiltScene.parse(withRowScale(1.25));
+    scene.grid.opening.height = 105;
+    const portrait = { layout: "portrait" } as const;
+    const baseline = clone(scene);
+    delete baseline.layouts.portrait!.rowScale;
+    expect(drawScene(scene)).toEqual(drawScene(baseline));
+    const original = drawScene(baseline, 0, portrait);
+    const scaled = drawScene(scene, 0, portrait);
+    expect(scaled.cells).toHaveLength(9);
+    const originalReels = original.sprites.filter(
+      (s) => s.kind === "reels" && !s.extra,
+    );
+    const portraitReels = scaled.sprites.filter(
+      (s) => s.kind === "reels" && !s.extra,
+    );
+    for (const [index, cell] of scaled.cells.entries()) {
+      const previous = original.cells[index]!;
+      expect(cell.size).toEqual({ width: 50, height: 43.75 });
+      expect(cell.transform.tx).toBeCloseTo(
+        previous.transform.tx + previous.transform.c * cell.row * 8.75,
+      );
+      expect(cell.transform.ty).toBeCloseTo(
+        previous.transform.ty + previous.transform.d * cell.row * 8.75,
+      );
+      const reel = portraitReels[index]!;
+      expect(reel.clip?.size).toEqual({ width: 150, height: 131.25 });
+      expect(reel.clip?.imageId).toBeUndefined();
+      expect(Math.hypot(reel.transform.a, reel.transform.b)).toBeCloseTo(
+        Math.hypot(reel.transform.c, reel.transform.d),
+      );
+      if (cell.symbol === "sym_tall") {
+        expect(Math.hypot(reel.transform.a, reel.transform.b)).toBeGreaterThan(
+          Math.hypot(
+            originalReels[index]!.transform.a,
+            originalReels[index]!.transform.b,
+          ),
+        );
+      }
+    }
+    delete scene.grid.maskId;
+    expect(drawScene(scene, 0, portrait)).toEqual(scaled);
+  });
+
+  it("clips inside a fractional pixel in both worker and editor coverage", () => {
+    const clip = {
+      size: { width: 1, height: 1.75 },
+      transform: { a: 1, b: 0, c: 0, d: 2, tx: 0, ty: 0 },
+    };
+    const images = new Map<string, Uint8Array>();
+    const coverage = clipCoverage(clip, images);
+    expect(coverage({ x: 0.5, y: 3.25 })).toBe(1);
+    expect(coverage({ x: 0.5, y: 3.5 })).toBe(0);
+    expect(
+      coveragePicture(clip, { width: 1, height: 4 }, images).filter(
+        (_, i) => i % 4 === 0,
+      ),
+    ).toEqual(Uint8Array.of(255, 255, 255, 0));
+  });
+});
 
 const place = (
   x: number,

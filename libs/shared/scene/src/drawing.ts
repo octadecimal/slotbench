@@ -1,7 +1,8 @@
 import { drawLight, sceneLight, sceneSun } from "./light.js";
 import { propContact } from "./contact.js";
 import {
-  Grid,
+  DrawingGrid,
+  type Grid,
   type CropTransform,
   type Dimensions,
   Point,
@@ -9,6 +10,7 @@ import {
 } from "./geometry.js";
 import {
   BuiltScene,
+  gridForLayout,
   isLamp,
   isSun,
   type Element,
@@ -109,8 +111,7 @@ function own<T>(
   return record && Object.hasOwn(record, key) ? record[key] : undefined;
 }
 
-/** The image pixel under a point, whole numbers from the image's top left. It can lie outside the image. */
-export function pixelAt(m: Matrix) {
+function pointInImage(m: Matrix) {
   const determinant = m.a * m.d - m.b * m.c;
   if (!determinant || !Number.isFinite(determinant)) {
     throw new RangeError("Invalid transform");
@@ -119,9 +120,18 @@ export function pixelAt(m: Matrix) {
     const dx = x - m.tx;
     const dy = y - m.ty;
     return {
-      u: Math.floor((m.d * dx - m.c * dy) / determinant),
-      v: Math.floor((m.a * dy - m.b * dx) / determinant),
+      u: (m.d * dx - m.c * dy) / determinant,
+      v: (m.a * dy - m.b * dx) / determinant,
     };
+  };
+}
+
+/** The image pixel under a point, whole numbers from the image's top left. It can lie outside the image. */
+export function pixelAt(m: Matrix) {
+  const locate = pointInImage(m);
+  return (point: Point) => {
+    const { u, v } = locate(point);
+    return { u: Math.floor(u), v: Math.floor(v) };
   };
 }
 
@@ -184,12 +194,12 @@ export function clipCoverage(
     transform,
     size: { width, height },
   } = clip;
-  const locate = pixelAt(transform);
+  const locate = pointInImage(transform);
   const mask = clipMask(clip, images)?.pixels;
   return (point: Point) => {
     const { u, v } = locate(point);
     if (u < 0 || v < 0 || u >= width || v >= height) return 0;
-    return mask ? mask[(v * width + u) * 4]! / 255 : 1;
+    return mask ? mask[(Math.floor(v) * width + Math.floor(u)) * 4]! / 255 : 1;
   };
 }
 
@@ -198,20 +208,15 @@ const white = 0xffffffff;
 
 /**
  * `clipCoverage` at every pixel center of a picture, as solid gray. The editor draws one at each
- * step of a drag, so this repeats the arithmetic of `pixelAt` without a call or an object per pixel.
+ * step of a drag, so this repeats the coordinate math without a call or an object per pixel.
  */
 export function coveragePicture(
   clip: Clip,
   { width, height }: Dimensions,
   images: ReadonlyMap<string, Uint8Array>,
 ) {
-  const { transform } = clip;
+  const { transform, size } = clip;
   const { a, b, c, d, tx, ty } = transform;
-  // `clipCoverage` compares whole pixels, so it shows all of a pixel that an opening's edge cuts.
-  const size = {
-    width: Math.ceil(clip.size.width),
-    height: Math.ceil(clip.size.height),
-  };
   const mask = clipMask(clip, images);
   const determinant = a * d - b * c;
   if (!determinant || !Number.isFinite(determinant)) {
@@ -278,7 +283,7 @@ function reelCells(
   checkSymbols = false,
   reach: { above: number; below: number } = { above: 0, below: 0 },
 ) {
-  const { opening, columns, rows, symbols } = Grid.parse(input);
+  const { opening, columns, rows, symbols } = DrawingGrid.parse(input);
   if (checkSymbols) {
     if (listedSymbols !== undefined) {
       const listedIds = new Set(listedSymbols.map((s) => s.id));
@@ -626,13 +631,14 @@ function drawValidatedScene(
   options?: DrawSceneOptions,
   positions?: ReadonlyMap<string, Point>,
 ) {
-  const { hierarchy, layouts, variants, grid, symbols, looks } = parsed;
+  const { hierarchy, layouts, variants, symbols, looks } = parsed;
   const layoutName = options?.layout ?? "landscape";
   if (layoutName === "portrait" && !layouts.portrait) {
     throw new RangeError("Scene has no portrait layout");
   }
   const savedLayout =
     layoutName === "portrait" ? layouts.portrait! : layouts.landscape;
+  const grid = gridForLayout(parsed, layoutName);
   const ground = options?.ground;
   if (
     ground &&

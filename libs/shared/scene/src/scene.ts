@@ -343,13 +343,35 @@ export const Layout = layoutBase
 export type Layout = z.infer<typeof Layout>;
 
 export const PortraitLayout = layoutBase
-  .extend({ pictures: Pictures.optional(), ground })
+  .extend({
+    pictures: Pictures.optional(),
+    ground,
+    rowScale: z.number().min(0.5).max(2).optional(),
+  })
   .refine(safeAreaFits, "Safe area exceeds layout")
   .refine(groundFits, {
     path: ["ground", "top"],
     message: "Ground top exceeds layout height",
   });
 export type PortraitLayout = z.infer<typeof PortraitLayout>;
+
+/** The reel opening in landscape coordinates, before the layout's placement. */
+export function gridForLayout(
+  scene: BuiltScene,
+  layout: "landscape" | "portrait",
+): Grid {
+  const { grid } = scene;
+  const rowScale =
+    layout === "portrait" ? (scene.layouts.portrait?.rowScale ?? 1) : 1;
+  if (rowScale === 1) return grid;
+
+  const scaled = {
+    ...grid,
+    opening: { ...grid.opening, height: grid.opening.height * rowScale },
+  };
+  delete scaled.maskId;
+  return scaled;
+}
 
 export const SceneSymbol = z.strictObject({
   id: SymbolId,

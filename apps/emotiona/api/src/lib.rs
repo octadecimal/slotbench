@@ -137,6 +137,7 @@ struct AppState {
     run_gate: Option<RunGate>,
     generation_stub: bool,
     generation_checkpoints: Arc<jobs::Checkpoints>,
+    searches: Arc<round_counter::Searches>,
 }
 
 impl FromRef<AppState> for Auth {
@@ -274,6 +275,7 @@ pub(crate) fn app_with_checkpoints(
         run_gate: config.run_gate,
         generation_stub: config.generation_stub,
         generation_checkpoints,
+        searches: Arc::default(),
     };
     let router = Router::new()
         .route(
