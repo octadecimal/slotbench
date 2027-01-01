@@ -1,5 +1,5 @@
 {
-  "commit": "25335d24083b1f278d369082bf063d8b1ee390e0",
+  "commit": "6dd757ba837ca3c8e6d3b539bee46d3d4c0753da",
   "firstJs": {
     "raw": 901239,
     "gzip": 277875,
@@ -10,7 +10,7 @@
         "gzip": 271758
       },
       {
-        "file": "index-DzRvOyKk.js",
+        "file": "index-D6G0q_uC.js",
         "raw": 9514,
         "gzip": 4038
       },
@@ -56,7 +56,7 @@
         "gzip": 1053
       },
       {
-        "file": "index-DzRvOyKk.js",
+        "file": "index-D6G0q_uC.js",
         "raw": 9514,
         "gzip": 4038
       },
@@ -124,8 +124,8 @@
     ]
   },
   "pageParts": {
-    "raw": 103521,
-    "gzip": 40339,
+    "raw": 103536,
+    "gzip": 40350,
     "files": [
       {
         "file": "page-borders-3PEbilgM.js",
@@ -138,9 +138,9 @@
         "gzip": 5522
       },
       {
-        "file": "page-controls-B9QlrfW0.js",
-        "raw": 19004,
-        "gzip": 8031
+        "file": "page-controls-BpyixBj4.js",
+        "raw": 19019,
+        "gzip": 8042
       },
       {
         "file": "page-controls-Dafe-rH1.css",
@@ -148,7 +148,7 @@
         "gzip": 3232
       },
       {
-        "file": "page-host-CnzZHyV6.js",
+        "file": "page-host-7ICCNQIl.js",
         "raw": 13760,
         "gzip": 5659
       },
@@ -175,7 +175,7 @@
     ]
   },
   "total": {
-    "raw": 1112795,
-    "gzip": 358001
+    "raw": 1112810,
+    "gzip": 358012
   }
 }
