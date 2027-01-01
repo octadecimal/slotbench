@@ -69,7 +69,7 @@ The direction is approved, but nothing is authorized for building. All slices wa
 - **Status:** proposed
 - **Merge:** on green
 - **Gates:** the ten games are done, and the owner has approved a mockup at desktop and phone widths
-- **Touches:** `libs/emotiona/contract/src/**`, `apps/emotiona/api/src/**`, `apps/emotiona/studio/src/analysis/**`, `apps/emotiona/studio/src/model/analyze-view.ts`, `apps/emotiona/studio/src/studio/production.ts`
+- **Touches:** `libs/emotiona/contract/src/**`, `apps/emotiona/api/src/**`, `apps/emotiona/studio/src/analysis/**`, `apps/emotiona/studio/src/model/analyze-view.ts`, `apps/emotiona/studio/src/studio/production.ts`, `apps/emotiona/studio/src/auth/service-transport.ts`
 
 **Outcome** Analyze has a Moments page under Results. For a saved game it plays up to 1,000 natural spins and shows how often anticipation comes, a feature starts, a spin ends one short and the game goes quiet. It works without a generation run and has no settings. When the exact rate of anticipation is above 1 in 10, the page says so (decision 8).
 
@@ -78,7 +78,7 @@ The direction is approved, but nothing is authorized for building. All slices wa
 The slice covers:
 
 - One Rust function that reads the game and a finished round and returns the round's moments. It takes both by shared reference and has no access to random numbers. The code that builds or weights the stored spins may not use it.
-- Games whose Free Spins or Hold & Spin start from a count of trigger symbols on the first grid, before any grid effect. With both features, each has its own row. For any other game, such as one with a round counter or a trigger counted after cascades, the page says that it cannot count these moments yet. It never shows zero instead.
+- Games whose Free Spins or Hold & Spin start from a count of trigger symbols on the first grid, before any grid effect. With both features, each has its own row. For any other game, such as one with a round counter, a trigger counted after cascades or a feature that a single symbol starts, the page says that it cannot count these moments yet. It never shows zero instead.
 - An endpoint that takes the draft, a session seed and a number of spins. It uses the seeds of the natural playtest and returns one short record per spin, with the existing limits on work and response size.
 - The exact rates on the reels, from each reel's stops. Games that draw each cell on its own show only the sample and say so.
 - Four numbers, the thousand spins on one line, and the sample beside the exact rates with the range that 19 of 20 samples fall in. A natural sample is always chance, so it gets no pass or fail mark. The mockup for this slice shows only what this slice delivers. The colors, marks and tables follow the Studio style guide.
@@ -90,6 +90,8 @@ The slice covers:
 - Hand-made rounds cover: anticipation that ends in the feature, anticipation that does not, a reel without trigger symbols that never gets it, two trigger symbols on one reel, a game with both features, and the last trigger symbol on the last reel.
 - Exact rates equal a full count of every stop on a small game, and independently calculated figures for one real five-reel game.
 - A browser test opens a saved game with no run, samples it and reads the page at 1440px and 390px.
+- A game with an exact anticipation rate above 1 in 10 shows the note of decision 8, and one at or below it does not.
+- A game with a round counter, and one whose feature starts from a single symbol, show the message and no zero.
 
 ### Slice 2: Honest anticipation in Playtest
 
@@ -113,6 +115,8 @@ The slice covers:
 
 - For the same two first reels, the steps shown before the deciding reel stops are equal for a winning and a losing spin.
 - A reel without trigger symbols is never outlined.
+- After anticipation that ends in nothing, no outline, no "1 short" note and no sound remains. The same holds for a spin that ends one short without anticipation.
+- A browser test selects a mark on the Moments page and sees that same spin replayed, with the same payout.
 - Existing playtest seeds give the same rounds and payouts as before.
 
 ### Slice 3: The finished set against its reels
@@ -137,7 +141,8 @@ The slice covers:
 **Verify**
 
 - A set made to hold too many one-short losses, with the same payouts, is flagged. A set drawn plainly from the reels is not.
-- One finished package of 9,991 spins gives the rates that were calculated independently for this plan and raises no warning. Its largest difference, +9.7% for a moment expected about 13 times, is well within chance.
+- For a generation run of a game with trigger symbols, kept as a test fixture, the rates equal figures calculated independently from its stored spins and weights.
+- A rate that lies more than 10% above the reels but within chance raises no warning.
 
 ### Slice 4: Trial: what does optimizing for moments cost?
 
@@ -185,7 +190,7 @@ The slice covers:
 - **Merge:** on green
 - **Depends on:** Slice 3, Slice 5
 - **Gates:** the owner has read the report of Slice 4 and wants this, and approved a mockup
-- **Touches:** `libs/emotiona/contract/src/optimization/**`, `apps/emotiona/api/src/jobs/**`, `apps/emotiona/studio/src/optimize/**`
+- **Touches:** `libs/emotiona/contract/src/optimization/**`, `apps/emotiona/api/src/jobs/**`, `apps/emotiona/studio/src/optimize/**`, `apps/emotiona/studio/src/fit/**`
 
 **Outcome** Optimize changes the reels to reach the goals, while return and hit rate stay within their targets.
 
