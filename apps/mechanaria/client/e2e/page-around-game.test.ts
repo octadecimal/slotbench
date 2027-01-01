@@ -2,7 +2,7 @@ import { copyFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import sharp from "sharp";
 import { createServer as vite, type ViteDevServer } from "vite";
 import type { openGame } from "../src/open-game.ts";
@@ -949,7 +949,7 @@ test.describe("page around a game", () => {
       };
     }
 
-    test("full screen gives Space back after a pointer, and keeps it after a key", async ({
+    test("full screen gives Space back after a click and after a tap", async ({
       page,
     }) => {
       const watcher = watchErrors(page);
@@ -1120,6 +1120,127 @@ test.describe("page around a game", () => {
         await page.keyboard.press("Space");
         await isOpen();
         await keys.noSpin("after a click without a pointer");
+        expect(watcher.problems).toEqual([]);
+      } finally {
+        watcher.stop();
+      }
+    });
+    test("a press that is dragged off a button leaves Space to the game", async ({
+      page,
+    }) => {
+      const watcher = watchErrors(page);
+      try {
+        const keys = await openForKeys(page);
+        const fs = page.locator("#ds-fs");
+        const dragOff = async (button: Locator) => {
+          await button.hover();
+          await page.mouse.down();
+          await page.mouse.move(40, 250);
+          await page.mouse.up();
+        };
+
+        await dragOff(fs);
+        await keys.spaceSpins("after a press left full screen's button");
+        await expect(fs).toHaveAttribute("aria-pressed", "false");
+        await dragOff(page.locator("#ds-info-btn"));
+        await keys.spaceSpins("after a press left the info button");
+        await expect(page.locator("#ds-info-pop")).toBeHidden();
+
+        expect(watcher.problems).toEqual([]);
+      } finally {
+        watcher.stop();
+      }
+    });
+
+    test("Tab still reaches the buttons, and a click after it gives the keys back", async ({
+      page,
+    }) => {
+      const watcher = watchErrors(page);
+      try {
+        const keys = await openForKeys(page);
+        const fs = page.locator("#ds-fs");
+        const info = page.locator("#ds-info-btn");
+        const full = (on: boolean) =>
+          expect(fs).toHaveAttribute("aria-pressed", String(on));
+        const tabTo = async (button: Locator) => {
+          for (let press = 0; press < 10; press += 1) {
+            if (await button.evaluate((el) => el === document.activeElement)) {
+              break;
+            }
+            await page.keyboard.press("Tab");
+          }
+          await expect(button).toBeFocused();
+        };
+
+        await tabTo(fs);
+        await page.keyboard.press("Enter");
+        await full(true);
+        await page.keyboard.press("Enter");
+        await full(false);
+        await fs.click();
+        await full(true);
+        await keys.spaceSpins("after a click on the focused button");
+        await fs.click();
+        await full(false);
+
+        await tabTo(info);
+        await fs.click();
+        await full(true);
+        await keys.spaceSpins(
+          "after a click on the button beside the focused one",
+        );
+
+        expect(watcher.problems).toEqual([]);
+      } finally {
+        watcher.stop();
+      }
+    });
+
+    test("a click with a count and no pointer counts as a key", async ({
+      page,
+    }) => {
+      const watcher = watchErrors(page);
+      try {
+        const keys = await openForKeys(page);
+        const fs = page.locator("#ds-fs");
+        const info = page.locator("#ds-info-btn");
+        const pop = page.locator("#ds-info-pop");
+        const full = (on: boolean) =>
+          expect(fs).toHaveAttribute("aria-pressed", String(on));
+        const press = (button: Locator) =>
+          button.evaluate((el) => {
+            el.dispatchEvent(
+              new PointerEvent("click", {
+                bubbles: true,
+                cancelable: true,
+                detail: 1,
+                pointerType: "",
+              }),
+            );
+          });
+
+        await fs.focus();
+        await press(fs);
+        await full(true);
+        await expect(fs).toBeFocused();
+        await press(fs);
+        await full(false);
+
+        await info.focus();
+        await press(info);
+        await expect(page.locator("#ds-info-pop.ds-open")).toBeVisible();
+        await press(page.locator(".ds-info-close"));
+        await expect(pop).toBeHidden();
+        await expect(info).toBeFocused();
+
+        // The info button closes it too, while the focus is inside.
+        await page.keyboard.press("Enter");
+        await expect(page.locator(".ds-info-close")).toBeFocused();
+        await info.evaluate((button: HTMLButtonElement) => button.click());
+        await expect(pop).toBeHidden();
+        await expect(info).toBeFocused();
+        await keys.noSpin("without a pointer");
+
         expect(watcher.problems).toEqual([]);
       } finally {
         watcher.stop();
