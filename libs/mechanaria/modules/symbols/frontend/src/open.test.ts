@@ -841,6 +841,29 @@ describe("how the old symbols leave under a clip", () => {
     expect(dive(1, 2)).toBeUndefined();
   });
 
+  // The game may say that they are gone before they begin to leave.
+  const gone = { leaveFrom: 200, leaveBy: 100, leaveRow: 0 };
+
+  it("never lets an old symbol go before its time to leave", async () => {
+    const { seen, advance } = await at(192, gone);
+    expect([0, 1, 2].map((row) => seen(1, row))).toEqual([1, 1, 1]);
+    await advance(16);
+    expect([0, 1, 2].map((row) => seen(1, row))).toEqual([0, 0, 0]);
+  });
+
+  it("never lets an old symbol go before the wave arrives", async () => {
+    const it = game({
+      references: ["cells", "tall", "tallUnder", "waveFrom"],
+      figure: { x: -100, y: 100, width: 100, height: 100 },
+      clips,
+      settings: { ...gone, waveMs: 1_000 },
+    });
+    void it.open();
+    await it.advance(16);
+    expect(it.tall(2)).toBeUndefined();
+    expect([0, 1, 2].map((row) => it.seen(2, row))).toEqual([1, 1, 1]);
+  });
+
   it("neither sinks nor has a waterline at first", async () => {
     const it = game({ clips });
     void it.open();

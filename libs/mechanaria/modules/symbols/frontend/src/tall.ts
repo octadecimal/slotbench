@@ -235,7 +235,8 @@ export function createTallReels({
   const underClip = (one: Opening, row: number, since: number) => {
     // A clip for one row draws what landed there from its first picture.
     const drawn = one.clips.picture?.name !== "opens" && row === one.row;
-    const gone = leave.by + (rows - 1 - row) * leave.row;
+    // None is gone before it begins to leave, whatever the game says.
+    const gone = Math.max(leave.from, leave.by + (rows - 1 - row) * leave.row);
     if ((drawn && since >= 0) || clock.now() >= endOf(one) || since >= gone) {
       return { opacity: 0 };
     }
