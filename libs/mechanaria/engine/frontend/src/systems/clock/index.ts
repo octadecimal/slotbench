@@ -31,6 +31,9 @@ export function createClock(options?: ClockOptions): PageClock {
       ? 1000 / options.maxFrameRate
       : undefined;
   const listeners = new Set<(now: number) => void>();
+  const restListeners = new Set<(now: number) => void>();
+  const restObservers = new Set<(restOnly: boolean, atMs: number) => void>();
+  let restOnly = false;
   const lateListeners = new Set<(now: number) => void>();
   const afters = new Set<(now: number) => void>();
   const frameObservers = new Set<(frame: ClockFrame) => void>();
@@ -57,6 +60,16 @@ export function createClock(options?: ClockOptions): PageClock {
   };
 
   const hasListeners = () => listeners.size + lateListeners.size > 0;
+  const checkRest = () => {
+    const next =
+      hasListeners() &&
+      lateListeners.size === 0 &&
+      listeners.size === restListeners.size;
+    if (next === restOnly) return;
+    restOnly = next;
+    const at = now();
+    for (const observer of [...restObservers]) observer(next, at);
+  };
   const cancelFrame = () => {
     if (asked !== undefined) cancelAnimationFrame(asked);
     if (afterAsked !== undefined) cancelAnimationFrame(afterAsked);
@@ -158,14 +171,19 @@ export function createClock(options?: ClockOptions): PageClock {
   const subscribeFrame = (
     set: Set<(now: number) => void>,
     run: (now: number) => void,
+    atRest = false,
   ) => {
     if (stopped) return () => {};
     const listener = (time: number) => run(time);
     set.add(listener);
+    if (atRest) restListeners.add(listener);
+    checkRest();
     setMoving(true);
     ask();
     return () => {
       set.delete(listener);
+      restListeners.delete(listener);
+      checkRest();
       if (!hasListeners()) {
         if (asked !== undefined) cancelFrame();
         if (!inFrame && afterAsked === undefined && finishAsked === undefined) {
@@ -196,7 +214,8 @@ export function createClock(options?: ClockOptions): PageClock {
           timers.delete(timer);
         };
       },
-      eachFrame: (run) => subscribeFrame(listeners, run),
+      eachFrame: (run, options) =>
+        subscribeFrame(listeners, run, options?.atRest),
       afterEachFrame: (run) => subscribeFrame(lateListeners, run),
       afterFrame(run) {
         if (stopped || !inFrame) return undefined;
@@ -207,6 +226,11 @@ export function createClock(options?: ClockOptions): PageClock {
         if (stopped) return () => {};
         frameObservers.add(run);
         return () => void frameObservers.delete(run);
+      },
+      observeRestOnly(run) {
+        if (stopped) return () => {};
+        restObservers.add(run);
+        return () => void restObservers.delete(run);
       },
       observeMoving(run) {
         if (stopped) return () => {};
@@ -225,10 +249,13 @@ export function createClock(options?: ClockOptions): PageClock {
       timers.clear();
       listeners.clear();
       lateListeners.clear();
+      restListeners.clear();
+      checkRest();
       setMoving(false);
       afters.clear();
       frameObservers.clear();
       movingObservers.clear();
+      restObservers.clear();
       cancelFrame();
     },
   };

@@ -238,6 +238,13 @@ async function openStage(
       }),
     );
   }
+  if (clock.observeRestOnly) {
+    taken.push(
+      clock.observeRestOnly((restOnly, atMs) => {
+        meter.onRestOnlyChange(restOnly, atMs);
+      }),
+    );
+  }
   if (clock.observeFrames) {
     taken.push(
       clock.observeFrames((frame) => {

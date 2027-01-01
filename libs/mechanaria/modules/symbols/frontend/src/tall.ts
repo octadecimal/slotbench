@@ -180,7 +180,7 @@ export function createTallReels({
   );
   const open = new Map<number, Opening>();
   let waiting: (() => void)[] = [];
-  let stopFrames: (() => void) | undefined;
+  let frames: { atRest: boolean; stop: () => void } | undefined;
   let replayed: Map<number, TallReel> | undefined;
 
   const opened = (
@@ -282,14 +282,25 @@ export function createTallReels({
     refade(column);
   };
 
+  const still = () => {
+    frames?.stop();
+    frames = undefined;
+  };
+  /** Asks for every frame, at rest once all that still moves are loops. */
+  const listen = (atRest: boolean) => {
+    if (frames?.atRest === atRest) return;
+    const old = frames;
+    frames = { atRest, stop: clock.eachFrame(frame, { atRest }) };
+    old?.stop();
+  };
+
   const settle = () => {
     const now = clock.now();
     const all = [...open.values()];
-    if (!all.some((one) => moves(one, now))) {
-      stopFrames?.();
-      stopFrames = undefined;
-    }
-    if (all.some((one) => now < endOf(one))) return;
+    const opening = all.some((one) => now < endOf(one));
+    if (all.some((one) => moves(one, now))) listen(!opening);
+    else still();
+    if (opening) return;
     for (const done of waiting.splice(0)) done();
   };
 
@@ -314,7 +325,6 @@ export function createTallReels({
         paint(reel.column);
       }
       const done = new Promise<void>((resolve) => void waiting.push(resolve));
-      stopFrames ??= clock.eachFrame(frame);
       settle();
       return done;
     },
@@ -382,8 +392,7 @@ export function createTallReels({
       for (const one of opening) replayed.set(one.column, one);
     },
     snap() {
-      stopFrames?.();
-      stopFrames = undefined;
+      still();
       waiting = [];
       open.clear();
       for (const [column, reel] of replayed ?? []) {
@@ -392,10 +401,7 @@ export function createTallReels({
       replayed = undefined;
       for (let column = 0; column < reels.length; column += 1) paint(column);
       // A loop goes on from there.
-      const now = clock.now();
-      if ([...open.values()].some((one) => moves(one, now))) {
-        stopFrames = clock.eachFrame(frame);
-      }
+      settle();
     },
   };
 }

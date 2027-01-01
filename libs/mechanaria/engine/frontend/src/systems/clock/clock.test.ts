@@ -296,3 +296,17 @@ it("stops moving when the last listener unsubscribes on a skipped frame", () => 
   expect(moving).toEqual([true, false]);
   stop();
 });
+
+it("says when all that still runs is movement that rests", () => {
+  const { system } = createClock();
+  const heard: boolean[] = [];
+  system.observeRestOnly!((only) => heard.push(only));
+  const stopLoop = system.eachFrame(() => {}, { atRest: true });
+  expect(heard).toEqual([true]);
+  const stopOther = system.eachFrame(() => {});
+  expect(heard).toEqual([true, false]);
+  stopOther();
+  expect(heard).toEqual([true, false, true]);
+  stopLoop();
+  expect(heard).toEqual([true, false, true, false]);
+});

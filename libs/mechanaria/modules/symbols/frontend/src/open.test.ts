@@ -696,6 +696,18 @@ describe("the loop of an open reel", () => {
     },
   );
 
+  it("rests in its loop, and not while a reel opens", async () => {
+    const { open, advance, time } = game({ clips });
+    void open();
+    await advance(160);
+    expect(time.resting()).toBe(0);
+    await advance(1_200);
+    expect([time.resting(), time.waiting()]).toEqual([1, 1]);
+    void open();
+    await advance(16);
+    expect([time.resting(), time.waiting()]).toEqual([0, 1]);
+  });
+
   it("asks for no more pictures once the reels have taken it away", async () => {
     const { open, advance, reel, time } = game({ clips });
     void open();

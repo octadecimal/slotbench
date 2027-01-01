@@ -21,8 +21,14 @@ export interface Clock {
   now(): number;
   /** Runs once, after the time has passed. Returns the function that calls it off. */
   after(ms: number, run: () => void): () => void;
-  /** Runs before each picture is drawn, until the returned function is called. */
-  eachFrame(run: (now: number) => void): () => void;
+  /**
+   * Runs before each picture is drawn, until the returned function is called. A movement
+   * that goes on until the player does something, such as an open reel's loop, is `atRest`.
+   */
+  eachFrame(
+    run: (now: number) => void,
+    options?: { readonly atRest?: boolean },
+  ): () => void;
   /** Runs once per frame after all `eachFrame` listeners and before drawing. */
   afterEachFrame?(run: (now: number) => void): () => void;
   /**
@@ -36,6 +42,8 @@ export interface Clock {
   observeFrames?(run: (frame: ClockFrame) => void): () => void;
   /** Observes transitions into and out of continuous movement (`eachFrame` listeners active). */
   observeMoving?(run: (moving: boolean, atMs: number) => void): () => void;
+  /** Observes whether all that still runs each frame is `atRest`. */
+  observeRestOnly?(run: (restOnly: boolean, atMs: number) => void): () => void;
 }
 
 export const clock: SystemContract<Clock> = {
@@ -60,6 +68,8 @@ export interface StandInClock extends RunningSystem<Clock> {
   advance(ms: number): void;
   /** How many waits and frame listeners are left. */
   waiting(): number;
+  /** How many of those listeners are `atRest`. */
+  resting(): number;
 }
 
 const frame = 16;
@@ -67,6 +77,7 @@ const frame = 16;
 export function createStandInClock(start = 0): StandInClock {
   let now = start;
   let made = 0;
+  const rest = new Set<object>();
   const waits = new Set<{
     due: number;
     phase: number;
@@ -80,17 +91,26 @@ export function createStandInClock(start = 0): StandInClock {
     return () => void waits.delete(wait);
   };
   const after = (ms: number, run: () => void) => schedule(ms, 0, run);
-  const loopFrame = (phase: number, run: (now: number) => void) => {
+  const loopFrame = (
+    phase: number,
+    run: (now: number) => void,
+    atRest = false,
+  ) => {
     let cancel = schedule(frame, phase, function next() {
       cancel = schedule(frame, phase, next);
       run(now);
     });
-    return () => cancel();
+    const listener = {};
+    if (atRest) rest.add(listener);
+    return () => {
+      rest.delete(listener);
+      cancel();
+    };
   };
   const system: Clock = {
     now: () => now,
     after,
-    eachFrame: (run) => loopFrame(0, run),
+    eachFrame: (run, options) => loopFrame(0, run, options?.atRest),
     afterEachFrame: (run) => loopFrame(1, run),
   };
 
@@ -117,5 +137,6 @@ export function createStandInClock(start = 0): StandInClock {
       now = end;
     },
     waiting: () => waits.size,
+    resting: () => rest.size,
   };
 }
