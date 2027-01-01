@@ -1152,6 +1152,64 @@ for (const by of ["Auto", "a spin by hand"] as const) {
   });
 }
 
+// The page follows frames only while the interface is busy. The time that it waits for
+// can pass between a paint and the question, and no frame would then turn Bet on again.
+test("stays busy while the controls are painted as waiting", async ({
+  page,
+}) => {
+  server = createServer(serverPort);
+  await alone(page);
+  const left = await page.evaluate(async () => {
+    const { mountControls } = await import("../src/page-controls-view.ts");
+    document.body.innerHTML = "<canvas></canvas>";
+    let time = 0;
+    let step = 0;
+    let roundId = 0;
+    const view = mountControls({
+      page: document,
+      canvas: document.querySelector("canvas")!,
+      title: "Harness",
+      rules: [],
+      read: () => ({
+        ready: true,
+        phase: "idle",
+        roundId,
+        balance: 100_000,
+        bet: 100,
+        bets: [100],
+        shownWin: 0,
+        word: undefined,
+        settled: { amount: 0, aboveBet: false },
+        disconnected: false,
+        autoAllowed: true,
+      }),
+      spin() {
+        roundId += 1;
+        return true;
+      },
+      skip() {},
+      chooseBet() {},
+      // With a step, the time moves on at every reading.
+      now: () => (time += step),
+    });
+    view.show();
+    const bets = document.querySelectorAll<HTMLButtonElement>(".sb-bet");
+    const bet = bets[bets.length - 1]!;
+    document.querySelectorAll<HTMLButtonElement>(".sb-play")[0]!.click();
+    // The round began at 0, so the wait ends at 2800: after the reading of the next
+    // paint, and before that of the question.
+    time = 2798;
+    step = 1;
+    view.sync();
+    const busy = view.isBusy();
+    // The page follows one frame more while the interface says that it is busy.
+    if (busy) view.sync();
+    return { paintedOff: bet.disabled, busy };
+  });
+  // Either Bet is on, or the interface is still busy and another frame paints it.
+  expect(left.paintedOff && !left.busy).toBe(false);
+});
+
 // The shortest time between two rounds has passed, and the round still runs.
 for (const by of ["the picture", "a held pointer", "Enter", "Space"] as const) {
   test(`starts no round by ${by} when a skip ends one at once`, async ({

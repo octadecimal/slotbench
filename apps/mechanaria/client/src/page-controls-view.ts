@@ -298,6 +298,8 @@ export function mountControls({
   /** The lowest balance that a bet of Auto may leave. Unset without a loss limit. */
   let lossFloor: number | undefined;
   let nextStart = 0;
+  /** Whether the last paint still held the controls for the time between two rounds. */
+  let waiting = false;
   /** A result stands in the live region, and the next round of Auto leaves it there. */
   let resultSpoken = false;
   let activeRound: number | undefined;
@@ -364,7 +366,8 @@ export function mountControls({
     now() >= nextStart;
 
   const paint = (state: ControlsState) => {
-    const working = state.phase !== "idle" || now() < nextStart;
+    waiting = now() < nextStart;
+    const working = state.phase !== "idle" || waiting;
     const playPhase =
       state.phase === "spinning" ? "spinning" : working ? "stopping" : "ready";
     const { disconnected, bet } = state;
@@ -904,7 +907,9 @@ export function mountControls({
 
   return {
     sync,
-    isBusy: () => remaining !== 0 || now() < nextStart,
+    // As painted, not as the clock stands now: else the page stops following frames
+    // while a control that only time turns on again is still off.
+    isBusy: () => remaining !== 0 || waiting,
     endAuto,
     roundFailed() {
       activeRound = undefined;
