@@ -2233,6 +2233,15 @@ async function writeGame(
             ...(list.wins?.quiet !== undefined && {
               "highlight.quiet": list.wins.quiet,
             }),
+            ...(list.wins?.dim !== undefined && {
+              "highlight.dim": list.wins.dim,
+            }),
+            ...(list.wins?.grow !== undefined && {
+              "highlight.grow": list.wins.grow,
+            }),
+            ...(list.wins?.easeMs !== undefined && {
+              "highlight.easeMs": list.wins.easeMs,
+            }),
             "highlight.kind": list.wins?.boxKind ?? winRules.boxKind,
             "highlight.color": list.wins?.boxColor ?? winRules.boxColor,
             "counter.countUpTime": winRules.lengths.small - winRules.boxTime,
