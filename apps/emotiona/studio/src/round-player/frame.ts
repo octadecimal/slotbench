@@ -254,6 +254,7 @@ export function eventTitle(payload: PlaybackPayload) {
       if (payload.operation === "symbol-leave")
         return `Value symbols leave · ×${payload.markerCount} ${payload.markerCount === 1 ? "collector" : "collectors"}`;
       if (payload.operation === "symbol-fall") return "Symbols fall";
+      if (payload.operation === "symbol-convert") return "Convert symbols";
       if (payload.reelMoves)
         return `Shift reels ${payload.reelMoves.map(([reel]) => reel + 1).join(", ")} down`;
       if (payload.markerCount !== undefined)

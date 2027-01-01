@@ -21,7 +21,9 @@ const REPO_ROOT = resolve(import.meta.dirname, "../../../../..").replaceAll(
 // Reel shift authoring and event validation bring it to 1,368,482 B.
 // Symbol drops authoring, board checks and playback bring it to 1,383,964 B.
 // Stricter symbol drop ledger checks bring it to 1,384,209 B.
-const STUDIO_JS_BUDGET = 1_385_000;
+// Symbol conversion authoring, sample and replay feedback and reporting bring
+// it to 1,394,308 B.
+const STUDIO_JS_BUDGET = 1_395_000;
 const STUDIO_CSS_BUDGET = 268_000;
 
 // Stages, the tour player and the account pages load on demand. The account

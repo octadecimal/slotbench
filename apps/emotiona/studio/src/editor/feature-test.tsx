@@ -3,6 +3,11 @@ import { useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import {
   composedEvaluatorVersion,
+  conversionSpins,
+  conversionStageMarkers,
+  conversionStages,
+  conversionStageSpins,
+  conversionTriggerMarkers,
   defaultDimensions,
   maxComposedSteps,
 } from "../round-contract/composed";
@@ -37,6 +42,8 @@ import { emitTourEvent } from "../stage-kit/signals";
 import { SymbolGlyph } from "../stage-kit/symbol-glyph";
 
 const maxSampleSpins = 12;
+/** Markers on each sample spin: uneven, and enough to cross all four stages. */
+const sampleConversionMarkers = [1, 2, 0, 3, 0, 1, 2, 3] as const;
 
 export interface SampleRuleBreakdown {
   readonly label: string;
@@ -53,6 +60,8 @@ export interface SampleFeatureFrame {
   readonly roundTotal: number;
   readonly spinsLeft: number;
   readonly retriggers: number;
+  /** Set only for a symbol conversion feature. */
+  readonly conversion?: { readonly progress: number; readonly stage: number };
   readonly breakdown: readonly SampleRuleBreakdown[];
   readonly summary: string;
 }
@@ -229,6 +238,108 @@ function evaluateSampleGrid(
   return { baseWin, breakdown };
 }
 
+/** Stage crossings replace the sample retrigger of other Free Spins. */
+function buildConversionFrames(
+  value: LinesDraft,
+  sources: readonly string[],
+  destinationId: string,
+  marker: LinesSymbol,
+  paidTriggerCount: number,
+): readonly SampleFeatureFrame[] {
+  const dimensions = draftDimensions(value);
+  const layout = value.winRules?.layout ?? fullLayoutFor(dimensions);
+  const activeCount = activeCells(layout).length;
+  const others = value.symbols.filter(
+    ({ enabled, id }) => enabled && id !== marker.id,
+  );
+  const destination = value.symbols.find(({ id }) => id === destinationId);
+  const name = (id: string) =>
+    value.symbols.find((symbol) => symbol.id === id)?.name ?? id;
+  const frames: SampleFeatureFrame[] = [];
+  let spinsLeft = 0;
+  let progress = 0;
+  let roundTotal = 0;
+
+  for (let k = 0; k === 0 || spinsLeft > 0; k++) {
+    const triggerCount = Math.min(
+      k === 0
+        ? paidTriggerCount
+        : sampleConversionMarkers[(k - 1) % sampleConversionMarkers.length]!,
+      activeCount,
+    );
+    const shown = buildSampleGrid(
+      k,
+      triggerCount,
+      marker,
+      others,
+      dimensions,
+      layout,
+    );
+    const notes: string[] = [];
+    let grid = shown;
+    let conversion: SampleFeatureFrame["conversion"];
+    if (k === 0) {
+      if (triggerCount >= conversionTriggerMarkers) {
+        spinsLeft = conversionSpins;
+        notes.push(`Awarded ${spinsLeft} free spins.`);
+      } else {
+        notes.push(
+          `Trigger needs ${conversionTriggerMarkers} ${pluralizeSymbol(marker.name, conversionTriggerMarkers)}.`,
+        );
+      }
+    } else {
+      spinsLeft -= 1;
+      const before = Math.floor(progress / conversionStageMarkers);
+      progress = Math.min(
+        progress + triggerCount,
+        conversionStages * conversionStageMarkers,
+      );
+      const stage = Math.floor(progress / conversionStageMarkers);
+      conversion = { progress, stage };
+      const added = (stage - before) * conversionStageSpins;
+      spinsLeft += added;
+      const unlocked = sources.slice(0, stage);
+      grid = shown.map((symbol) =>
+        symbol && unlocked.includes(symbol.id) ? destination : symbol,
+      );
+      notes.push(
+        `${progress} of ${conversionStages * conversionStageMarkers} markers.`,
+      );
+      if (added > 0) notes.push(`New stage added ${added} spins.`);
+      if (unlocked.length > 0)
+        notes.push(
+          `${unlocked.map(name).join(", ")} show as ${name(destinationId)}.`,
+        );
+      const next = sources[stage];
+      if (next !== undefined) notes.push(`Next: ${name(next)}.`);
+    }
+    if (spinsLeft === 0) notes.push("Round complete.");
+    const { baseWin, breakdown } = evaluateSampleGrid(
+      value,
+      grid,
+      marker,
+      dimensions,
+      layout,
+    );
+    roundTotal += baseWin;
+    frames.push({
+      index: k,
+      triggerCount,
+      grid,
+      baseWin,
+      multiplier: 1,
+      spinWin: baseWin,
+      roundTotal,
+      spinsLeft,
+      retriggers: 0,
+      ...(conversion && { conversion }),
+      breakdown,
+      summary: notes.join(" "),
+    });
+  }
+  return frames;
+}
+
 export function buildSampleFeatureFrames(
   value: LinesDraft,
   config: DraftFreeSpinsConfig,
@@ -244,6 +355,15 @@ export function buildSampleFeatureFrames(
     enabled[0] ??
     value.symbols[0];
   if (!trigger) return [];
+  if (config.conversion) {
+    return buildConversionFrames(
+      value,
+      config.conversion.sources,
+      config.conversion.destination,
+      trigger,
+      paidTriggerCount,
+    );
+  }
   const others = enabled.filter(({ id }) => id !== trigger.id);
   const frames: SampleFeatureFrame[] = [];
   let spinsLeft = 0;
@@ -547,7 +667,12 @@ export function FeatureTest({ value }: { value: LinesDraft }) {
         optionParts.push(
           `"forceEnterFeatures":[${JSON.stringify(config.modeId)}]`,
         );
-        optionParts.push(`"forceFinalSpinRetrigger":true`);
+        // A conversion never retriggers, so force a stage on that spin.
+        optionParts.push(
+          config.conversion
+            ? `"forceStageCrossing":true`
+            : `"forceFinalSpinRetrigger":true`,
+        );
       } else if (scenario === "forced-hold-spin" && isV8 && holdSpin) {
         optionParts.push(
           `"forceEnterFeatures":[${JSON.stringify(holdSpin.modeId)}]`,
@@ -648,8 +773,9 @@ export function FeatureTest({ value }: { value: LinesDraft }) {
     >
       {config && (
         <p className="studio-feature-notice">
-          Entry needs {config.entryThreshold} {fsSymbolName} symbols and a
-          retrigger needs {config.retriggerThreshold}.
+          {config.conversion
+            ? `Entry needs ${conversionTriggerMarkers} ${fsSymbolName} symbols, and every ${conversionStageMarkers} collected in Free Spins unlock a stage.`
+            : `Entry needs ${config.entryThreshold} ${fsSymbolName} symbols and a retrigger needs ${config.retriggerThreshold}.`}
         </p>
       )}
       {holdSpin && (
@@ -756,7 +882,9 @@ export function FeatureTest({ value }: { value: LinesDraft }) {
               value="forced-retrigger"
               disabled={pending}
             >
-              Force final-spin retrigger
+              {config?.conversion
+                ? "Force stage crossing"
+                : "Force final-spin retrigger"}
             </Button>
           )}
           {holdSpin && (
@@ -816,7 +944,9 @@ export function FeatureTest({ value }: { value: LinesDraft }) {
                 ? "Forced tests let you verify final-spin retriggers, forced starting grids, and composed cascades + Free Spins. Forced tests stay outside generation and the reusable library."
                 : hasGridEffects
                   ? "A forced grid fills the starting layout with the chosen symbol. Forced tests stay outside generation and the reusable library."
-                  : "Forced tests enter Free Spins and add one retrigger on the last starting spin, with other retriggers suppressed. They cannot be used for generation."}
+                  : config?.conversion
+                    ? "The forced test enters Free Spins and unlocks the next stage on the last starting spin. It cannot be used for generation."
+                    : "Forced tests enter Free Spins and add one retrigger on the last starting spin, with other retriggers suppressed. They cannot be used for generation."}
       </p>
       {pending && <p role="status">Running round…</p>}
       {error && <p role="alert">{error}</p>}

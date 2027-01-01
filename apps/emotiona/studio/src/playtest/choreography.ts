@@ -1,3 +1,4 @@
+import { conversionStageMarkers } from "../round-contract/composed";
 import { defaultDimensions } from "../round-contract/composed";
 import type { GridDimensions, WagerMode } from "../round-contract/composed";
 import { isActive } from "../round-contract/topology";
@@ -208,6 +209,33 @@ function displaySymbolName(
   symbols: ReadonlyMap<string, LinesSymbol>,
 ): string {
   return symbols.get(symbolId)?.name ?? symbolId;
+}
+
+/** Markers collected, the types unlocked and the type the next stage adds. */
+function conversionStatus(
+  sources: readonly string[],
+  progress: number,
+  symbols: ReadonlyMap<string, LinesSymbol>,
+): string {
+  const names = sources.map((id) => displaySymbolName(id, symbols));
+  const stage = Math.floor(progress / conversionStageMarkers);
+  const parts = [
+    `${progress} of ${sources.length * conversionStageMarkers} markers`,
+  ];
+  if (stage > 0) parts.push(`Unlocked ${names.slice(0, stage).join(", ")}`);
+  const next = names[stage];
+  if (next !== undefined) parts.push(`Next ${next}`);
+  return parts.join(" · ");
+}
+
+function addedSpinsText(spins: number, conversion: boolean): string {
+  const count = `+${spins} ${spins === 1 ? "spin" : "spins"}`;
+  return conversion ? `New stage · ${count}` : `Retrigger · ${count}`;
+}
+
+function addedSpinsNote(spins: number, conversion: boolean): string {
+  const count = `+${spins} ${spins === 1 ? "spin" : "spins"}`;
+  return conversion ? `New stage ${count}!` : `Retrigger ${count}!`;
 }
 
 function countTriggerPositions(
@@ -503,6 +531,8 @@ function featureOperationShort(
       return "Remove";
     case "refill":
       return "Refill";
+    case "symbol-convert":
+      return "Convert";
     default:
       return operation;
   }
@@ -533,6 +563,8 @@ function buildGridTransformStep(options: {
   readonly activeMultiplier: number;
   readonly multiplierBeforeStep: number;
   readonly retriggeredSpins?: number;
+  /** Set in a symbol conversion feature, where spins come from stages. */
+  readonly conversion?: string;
   readonly resetToSpins?: number;
   readonly bigWinThreshold?: bigint;
 }): ChoreographyStep {
@@ -558,6 +590,7 @@ function buildGridTransformStep(options: {
     activeMultiplier,
     multiplierBeforeStep,
     retriggeredSpins = 0,
+    conversion,
     resetToSpins = 0,
     bigWinThreshold = bigWinMicros,
   } = options;
@@ -691,9 +724,12 @@ function buildGridTransformStep(options: {
   }
   if (retriggeredSpins > 0) {
     stepChips.push({
-      text: `Retrigger · +${retriggeredSpins} ${retriggeredSpins === 1 ? "spin" : "spins"}`,
+      text: addedSpinsText(retriggeredSpins, conversion !== undefined),
       tone: "feature",
     });
+  }
+  if (conversion !== undefined) {
+    stepChips.push({ text: conversion, tone: "feature" });
   }
   if (
     transform.operation !== "lock" &&
@@ -760,9 +796,7 @@ function buildGridTransformStep(options: {
       notes.push(`Multiplier escalated to ${activeMultiplier}×`);
     }
     if (retriggeredSpins > 0) {
-      notes.push(
-        `Retrigger +${retriggeredSpins} ${retriggeredSpins === 1 ? "spin" : "spins"}!`,
-      );
+      notes.push(addedSpinsNote(retriggeredSpins, conversion !== undefined));
     }
     if (stepHardCap) {
       notes.push(`Hard cap reached at ${fmt(stepRunningTotal)}`);
@@ -790,7 +824,7 @@ function buildGridTransformStep(options: {
         : `★ Free Spins · ${opShort}`,
       hudText: isResetFeature
         ? `Respin #${subSpinNumber} · ${resetToSpins > 0 ? `Reset → ${displayRemaining}` : displayRemaining} ${displayRemaining === 1 ? "respin" : "respins"} left · ${lockedMap.size} locked${activeMultiplier > 1 ? ` · ${activeMultiplier}×` : ""}`
-        : `Free Spin ${subSpinNumber} of ${totalKnown} · ${activeMultiplier}× mult · ${remainingAfterConsume} left`,
+        : `Free Spin ${subSpinNumber} of ${totalKnown} · ${conversion ?? `${activeMultiplier}× mult`} · ${remainingAfterConsume} left`,
       hudMetaLabel: isResetFeature ? "Locked" : "Running",
       hudMetaValue: isResetFeature
         ? `${fmt(lockedSum)}`
@@ -802,7 +836,9 @@ function buildGridTransformStep(options: {
         stepChips.length > 0
           ? stepChips
           : [{ text: "No accepted wins", tone: "muted" }],
-      ...(retriggeredSpins > 0 ? { isRetrigger: true } : {}),
+      ...(retriggeredSpins > 0 && conversion === undefined
+        ? { isRetrigger: true }
+        : {}),
       ...(resetToSpins > 0 ? { isReset: true } : {}),
       ...(stepHardCap ? { isHardCap: true } : {}),
       isWin:
@@ -828,6 +864,7 @@ function buildGridTransformStep(options: {
       mystery: "revealed",
       "symbol-leave": "left",
       "symbol-fall": "changed",
+      "symbol-convert": "converted",
     }[transform.operation as string];
     detailParts.push(`${changedSet.size} ${verb ?? "refilled"}`);
   }
@@ -1163,6 +1200,7 @@ export function buildPlaytestChoreography(
       let remainingAfterConsume = 0;
       let nextMultiplier = 1;
       let subSpinNumber = 0;
+      let conversionProgress = 0;
       let featureExited = false;
       let currentLocked = new Map<string, bigint>();
       let featureBannerPending = true;
@@ -1191,6 +1229,9 @@ export function buildPlaytestChoreography(
       }
 
       const isResetFeature = counterMode === "reset";
+      const conversionSources = isResetFeature
+        ? undefined
+        : draft.freeSpins?.conversion?.sources;
       if (isResetFeature) hasHoldSpin = true;
       else hasFreeSpins = true;
 
@@ -1430,6 +1471,13 @@ export function buildPlaytestChoreography(
             }
             if (
               innerPayload.kind === "variable-set" &&
+              innerPayload.id === "conversion-progress" &&
+              innerPayload.value.type === "counter"
+            ) {
+              conversionProgress = innerPayload.value.value;
+            }
+            if (
+              innerPayload.kind === "variable-set" &&
               innerPayload.scope === "feature" &&
               innerPayload.id === "spins-remaining" &&
               innerPayload.value.type === "counter"
@@ -1509,6 +1557,9 @@ export function buildPlaytestChoreography(
             fmt,
           );
           const totalKnown = Math.max(totalAwardedSpins, subSpinNumber);
+          const conversion =
+            conversionSources &&
+            conversionStatus(conversionSources, conversionProgress, symbols);
           const notes: string[] = [];
           if (revealWins.totalAward > 0n) {
             notes.push(`Spin win +${fmt(revealWins.totalAward)}`);
@@ -1525,7 +1576,7 @@ export function buildPlaytestChoreography(
           }
           if (!hasInnerTransforms && retriggeredSpins > 0) {
             notes.push(
-              `Retrigger +${retriggeredSpins} ${retriggeredSpins === 1 ? "spin" : "spins"}!`,
+              addedSpinsNote(retriggeredSpins, conversion !== undefined),
             );
           }
           if (!hasInnerTransforms && resetToSpins > 0) {
@@ -1555,9 +1606,12 @@ export function buildPlaytestChoreography(
           }
           if (!hasInnerTransforms && retriggeredSpins > 0) {
             revealChips.push({
-              text: `Retrigger · +${retriggeredSpins} ${retriggeredSpins === 1 ? "spin" : "spins"}`,
+              text: addedSpinsText(retriggeredSpins, conversion !== undefined),
               tone: "feature",
             });
+          }
+          if (!hasInnerTransforms && conversion !== undefined) {
+            revealChips.push({ text: conversion, tone: "feature" });
           }
           if (!hasInnerTransforms && resetToSpins > 0) {
             revealChips.push({
@@ -1595,7 +1649,7 @@ export function buildPlaytestChoreography(
             hudBadge: isResetFeature ? "🔒 Hold & Spin" : "★ Free Spins",
             hudText: isResetFeature
               ? `Respin #${subSpinNumber} · ${revealRemaining} ${revealRemaining === 1 ? "respin" : "respins"} left · ${revealLocked.size} locked${activeMultiplier > 1 ? ` · ${activeMultiplier}×` : ""}`
-              : `Free Spin ${subSpinNumber} of ${totalKnown} · ${activeMultiplier}× mult`,
+              : `Free Spin ${subSpinNumber} of ${totalKnown} · ${conversion ?? `${activeMultiplier}× mult`}`,
             hudMetaLabel: isResetFeature ? "Locked" : "Running",
             hudMetaValue: isResetFeature
               ? fmt(sumLockedValues(revealLocked))
@@ -1605,7 +1659,9 @@ export function buildPlaytestChoreography(
             amountTone: "feature",
             outcomeSub: notes.join(" · "),
             chips: revealChips,
-            ...(!hasInnerTransforms && retriggeredSpins > 0
+            ...(!hasInnerTransforms &&
+            retriggeredSpins > 0 &&
+            conversion === undefined
               ? { isRetrigger: true }
               : {}),
             ...(!hasInnerTransforms && resetToSpins > 0
@@ -1682,6 +1738,7 @@ export function buildPlaytestChoreography(
               activeMultiplier: stepMult,
               multiplierBeforeStep: multBefore,
               retriggeredSpins: isLastInner ? retriggeredSpins : 0,
+              ...(conversion !== undefined && { conversion }),
               resetToSpins: isLastInner ? resetToSpins : 0,
               bigWinThreshold,
             });

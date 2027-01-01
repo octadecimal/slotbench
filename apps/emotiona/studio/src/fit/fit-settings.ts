@@ -641,7 +641,8 @@ export function geneticGeneSupport(draft: LinesDraft): GeneticGeneSupport {
       gridCoinWeights:
         resolved.overridden.gridEffects &&
         gridEffectsHasCoinActions(modeDraft.gridEffects, ["collect", "lock"]),
-      freeSpinsRules: draft.freeSpins?.modeId === modeId,
+      freeSpinsRules:
+        draft.freeSpins?.modeId === modeId && !draft.freeSpins.conversion,
       holdSpinRules: draft.holdSpin?.modeId === modeId,
     };
   }
@@ -654,7 +655,8 @@ export function geneticGeneSupport(draft: LinesDraft): GeneticGeneSupport {
   let gridRefillWeights = hasGridRefill;
   let gridCollectWeights = hasGridCollect;
   let featureWeights = hasFeatureWeights;
-  let freeSpinsRules = draft.freeSpins !== undefined;
+  let freeSpinsRules =
+    draft.freeSpins !== undefined && !draft.freeSpins.conversion;
 
   if (activeWager?.kind === "buy-bonus") {
     const buyResolved = resolveModeDraft(draft, activeWager.featureModeId);
