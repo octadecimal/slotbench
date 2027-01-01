@@ -313,6 +313,7 @@ void test('Row 4: schema field coverage — every field of BuiltScene is driven 
     'layouts.portrait.placements.*.visible': { kind: 'restored', mutate: t => { t.layouts.portrait!.placements.logo!.visible = false; } },
     'layouts.portrait.placements.*.opacity': { kind: 'restored', mutate: t => { t.layouts.portrait!.placements['frame-shadow']!.opacity = 0.5; } },
     'layouts.portrait.pictures': { kind: 'restored', mutate: t => { t.layouts.portrait!.pictures!.bg = 'bg-land-1'; } },
+    'layouts.portrait.rowScale': { kind: 'restored', mutate: t => { t.layouts.portrait!.rowScale = 1.25; } },
 
     grid: { kind: 'covered-by-parent' },
     'grid.columns': { kind: 'restored', mutate: t => {
@@ -486,6 +487,37 @@ void test('Row 4: schema field coverage — every field of BuiltScene is driven 
   }
 });
 
+void test('a revision differing only in portrait rowScale can be compared and restored in either direction', async t => {
+  const { db, scope, initial } = await seedWholeGameDb(t);
+  const features = { wholeGame: true };
+  const withRows = db.write(tx => editScene(tx, scope, {
+    commandId: 'portrait-rows', expectedRevision: initial.revisionId, target: 'bg',
+    edit: { type: 'SetPortraitLayout', layout: { ...initial.layouts.portrait!, rowScale: 1.25 } },
+  }, undefined, features));
+  assert.equal(withRows.scene.layouts.portrait?.rowScale, 1.25);
+  assert.ok(withRows.scene.grid.maskId);
+
+  const undone = db.write(tx => editScene(tx, scope, {
+    ...withRows.inverse!, commandId: 'undo-portrait-rows', expectedRevision: withRows.scene.revisionId,
+  }, undefined, features));
+  assert.equal(undone.scene.layouts.portrait?.rowScale, undefined);
+  const redone = db.write(tx => editScene(tx, scope, {
+    ...undone.inverse!, commandId: 'redo-portrait-rows', expectedRevision: undone.scene.revisionId,
+  }, undefined, features)).scene;
+  assert.equal(redone.layouts.portrait?.rowScale, 1.25);
+
+  const compared = db.read(tx => compareRevision(tx, scope, initial.revisionId, features));
+  assert.equal(compared.changes?.[0]?.edit.type, 'SetPortraitLayout');
+  const restored = db.write(tx => restore(tx, scope, {
+    commandId: 'restore-unscaled', expectedRevision: redone.revisionId, revisionId: initial.revisionId,
+  }, features)).scene;
+  assert.equal(restored.layouts.portrait?.rowScale, undefined);
+  const rerestored = db.write(tx => restore(tx, scope, {
+    commandId: 'restore-scaled', expectedRevision: restored.revisionId, revisionId: withRows.scene.revisionId,
+  }, features)).scene;
+  assert.deepEqual(rerestored, { ...withRows.scene, revisionId: rerestored.revisionId });
+});
+
 void test('Row 4: compare and restore refuse every new-part difference except animation, and keep current animation', async t => {
   const { db, scope, project, initial } = await seedWholeGameDb(t);
 
@@ -596,7 +628,9 @@ void test('Row 4: compare and restore refuse every new-part difference except an
 });
 
 void test('Row 5: backup and recovery preserve scenes with new parts and missing animation pictures', async t => {
-  const { db, dir, scope, project, initial } = await seedWholeGameDb(t);
+  const scene = wholeGameFixture();
+  scene.layouts.portrait!.rowScale = 1.25;
+  const { db, dir, scope, project, initial } = await seedWholeGameDb(t, scene);
 
   // Add a second revision via editScene
   const rev2 = db.write(tx => editScene(tx, scope, {

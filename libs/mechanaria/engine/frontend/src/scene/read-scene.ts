@@ -129,6 +129,8 @@ export interface Scene extends SceneLayout {
 /** Reads a scene document through `@slotbench/scene`. Throws when it cannot be drawn. */
 export function readScene(json: unknown): Scene {
   const document = mustPass("The scene", check(BuiltScene, json));
+  if (document.layouts.portrait?.rowScale !== undefined)
+    throw new RangeError("Mechanaria cannot draw layouts.portrait.rowScale");
   const lights = document.hierarchy.elements.filter((e) => e.kind === "light");
   if (lights.length)
     throw new RangeError(
