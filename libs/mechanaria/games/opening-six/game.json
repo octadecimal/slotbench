@@ -60,9 +60,9 @@
           "tensionSymbol": "top",
           "tensionCount": 3,
           "tallSymbol": "top",
-          "leaveFrom": 200,
-          "leaveBy": 500,
-          "leaveRow": 90,
+          "leaveFrom": 300,
+          "leaveBy": 600,
+          "leaveRow": 120,
           "leaveSink": 0.3,
           "waterline": 0.2
         },
