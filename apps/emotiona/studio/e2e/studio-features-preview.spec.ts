@@ -1126,6 +1126,10 @@ test("authors symbol conversion by keyboard and plays a forced stage crossing", 
   await click("Features");
   await expect(hash).toHaveText(converted ?? "");
   await expect(flow).toContainText("+2 spins each stage");
+  await page.getByRole("tab", { name: "Rules", exact: true }).click();
+  const rules = page.getByRole("list", { name: "Ordered feature rules" });
+  await expect(rules.getByRole("button").nth(3)).toContainText("Stages");
+  await expect(rules).not.toContainText("Retrigger");
 
   await page.getByRole("tab", { name: "Test", exact: true }).click();
   const sample = page.getByRole("region", { name: "Free Spins sample replay" });

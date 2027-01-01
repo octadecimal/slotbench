@@ -71,7 +71,7 @@ export function preserveFeatureTrigger(before: LinesDraft, after: LinesDraft) {
       );
     if (breaksTrigger(symbolId, modeId, retriggerThreshold))
       throw new Error(
-        `This reel change would make the Free Spins retrigger “${symbolId}” unreachable.`,
+        `This reel change would make the Free Spins ${conversion ? "stage marker" : "retrigger"} “${symbolId}” unreachable.`,
       );
   }
   if (before.holdSpin) {

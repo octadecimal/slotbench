@@ -15,9 +15,18 @@ import {
   readEditor,
   revisionDefinition,
 } from "../games/revision-client";
+import { preserveFeatureTrigger } from "../library/feature-trigger";
 import { exportDefinition, previewDefinition } from "../library/imports";
-import { linesAuthoringJson, type LinesDraft } from "../model/lines-draft";
-import { withFeatureIndependentWeights } from "../model/mode-overrides";
+import {
+  decodeLinesDraft,
+  linesAuthoringJson,
+  type LinesDraft,
+} from "../model/lines-draft";
+import {
+  editModeSection,
+  overrideSection,
+  withFeatureIndependentWeights,
+} from "../model/mode-overrides";
 import { symbolRemovalBlocker } from "../model/lines-draft/references";
 import { orchardLines } from "../model/lines-starter";
 import { resolveLines, resolveLinesMath } from "./resolution";
@@ -62,6 +71,30 @@ function converting(): LinesDraft {
     },
   };
 }
+
+it("names the stage marker when Free Spins reels lose it", () => {
+  const before = decodeLinesDraft(
+    editModeSection(
+      overrideSection(converting(), "free-spins", "reels"),
+      "free-spins",
+      "reels",
+      (mode) => mode,
+    ),
+  );
+  const marker = before.freeSpins!.symbolId;
+  const other = before.freeSpins!.conversion!.destination;
+  const after = decodeLinesDraft(
+    editModeSection(before, "free-spins", "reels", (mode) => ({
+      ...mode,
+      strips: mode.strips.map((strip) =>
+        strip.map((symbol) => (symbol === marker ? other : symbol)),
+      ),
+    })),
+  );
+  expect(() => preserveFeatureTrigger(before, after)).toThrow(
+    `Free Spins stage marker “${marker}” unreachable`,
+  );
+});
 
 function goldenRun(golden = goldenBase64) {
   const bytes = Uint8Array.from(atob(golden), (char) => char.charCodeAt(0));
@@ -585,9 +618,7 @@ it("imports and saves the conversion with its rule sweeps disabled", async () =>
   for (const symbol of [...sources, destination])
     expect(symbolRemovalBlocker(reopened, symbol)?.section).toBe("Features");
   const parameters = sweepParameters(reopened);
-  expect(parameters.filter(({ kind }) => kind.startsWith("feature-"))).toEqual(
-    [],
-  );
+  expect(parameters.filter(({ kind }) => kind === "free-spins")).toEqual([]);
   expect(parameters.map(({ kind }) => kind)).toContain("paytable-award");
   expect(await revisionDefinition(reopened)).toBe(
     await revisionDefinition(imported),

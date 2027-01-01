@@ -653,6 +653,9 @@ export function FeatureRulesList({
   onSelect: (part: FeaturePart) => void;
   heading?: string;
 }) {
+  const labels = config.conversion
+    ? { ...partLabels, retrigger: "Stages" }
+    : partLabels;
   return (
     <div className="studio-feature-rules-view studio-feature-rules-group">
       <p className="studio-feature-rules-intro">{heading}</p>
@@ -670,7 +673,7 @@ export function FeatureRulesList({
                 {String(index + 1).padStart(2, "0")}
               </span>
               <span>
-                <b>{partLabels[part]}</b>
+                <b>{labels[part]}</b>
                 <small>
                   {ruleDescription(
                     part,

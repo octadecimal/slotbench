@@ -35,6 +35,11 @@ it("offers symbol conversion under Free Spins, warns on a repeated symbol and sa
   expect(flow).toHaveTextContent("8 spins");
   expect(flow).toHaveTextContent("+2 spins each stage");
   expect(flow).not.toHaveTextContent("Retrigger");
+  await user.click(screen.getByRole("tab", { name: "Rules" }));
+  const rules = screen.getByRole("list", { name: "Ordered feature rules" });
+  expect(rules).toHaveTextContent("Stages");
+  expect(rules).not.toHaveTextContent("Retrigger");
+  await user.click(screen.getByRole("tab", { name: "Flow" }));
   await user.click(screen.getByText("Details"));
   const details = screen.getByText("Details").closest("details")!;
   expect(details).toHaveTextContent(
