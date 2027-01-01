@@ -581,6 +581,7 @@ export function buildScene(
     const portraitReelRests =
       portraitGrid === reelGrid ? landscapeReelRests : reelBoxes(portraitGrid);
     let activeReelGrid = reelGrid;
+    let activeReelScale = { x: 1, y: 1 };
     const container = new Container();
     for (const child of children
       .map((child, i) => build(child, portraitElement?.children[i], id))
@@ -1013,9 +1014,11 @@ export function buildScene(
           ),
         ];
         const closed = winners.filter((w) => !open.includes(w.reel));
+        const gap = gapIn(cells[0]?.[0] ?? opening, activeReelScale);
         const key = JSON.stringify([
           full,
           free,
+          gap,
           open,
           closed.map((w) => [w.reel, w.row, idOf(w)]),
         ]);
@@ -1054,8 +1057,6 @@ export function buildScene(
           return [{ reel, at, solid }];
         });
         const sizes = new Map<string, number>();
-        const first = cells[0]?.[0];
-        const gap = gapIn(first ?? opening);
         for (const { winner, at, solid } of placed) {
           // What cannot be measured keeps its size, and so does what stands beside it.
           let fits = at && solid ? full : 1;
@@ -1244,6 +1245,11 @@ export function buildScene(
         visible: current.placement.visible,
       };
       const reelRest = { x: 0, y: 0, opacity: 1, visible: true };
+      // How large one of the element's own units is drawn, in scene pixels.
+      const placed = {
+        x: Math.hypot(node.world.a, node.world.b),
+        y: Math.hypot(node.world.c, node.world.d),
+      };
       const selectedGrid = measured === landscape ? reelGrid : portraitGrid;
       const reelRests =
         measured === landscape ? landscapeReelRests : portraitReelRests;
@@ -1279,6 +1285,7 @@ export function buildScene(
             drawWinSheetRect(selectedGrid.opening);
           }
         }
+        if (kind === "reels") activeReelScale = placed;
         part.grid = kind === "reels" ? selectedGrid : grid;
         part.setTransform(
           local,

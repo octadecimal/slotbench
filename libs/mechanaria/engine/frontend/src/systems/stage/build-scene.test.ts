@@ -1316,9 +1316,10 @@ describe("buildScene", () => {
       const resting = drawnAt(1);
       return drawnAt(1.5) / resting;
     };
-    // Two winners above one another stay 1 pixel apart: (row - 1) / height of the dot.
+    // Two winners above one another stay 1 scene pixel apart: (row - gap) / height of the dot.
     const landscape = (36 - 1) / 30.6;
-    const portrait = (45 - 1) / 38.25;
+    // Portrait places the reels at 0.9, and the pixel is a scene pixel.
+    const portrait = (45 - 1 / 0.9) / 38.25;
 
     expect(growth()).toBeCloseTo(landscape, 3);
     table.turn(true);

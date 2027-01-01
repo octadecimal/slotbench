@@ -8,11 +8,20 @@ const solidAlpha = 0.3 * 255;
 // than one pixel of a phone in a large scene.
 const gapShare = 0.01;
 
-/** The scene pixels that stay between two solid parts in cells of this size. */
-export const gapIn = (cell: {
-  readonly width: number;
-  readonly height: number;
-}) => Math.max(1, gapShare * Math.min(cell.width, cell.height));
+/**
+ * What stays between two solid parts in cells of this size, each way in the cells' own
+ * units. `placed` is how large one of those units is drawn, in scene pixels.
+ */
+export const gapIn = (
+  cell: { readonly width: number; readonly height: number },
+  placed: Point,
+): Point => {
+  const share = gapShare * Math.min(cell.width, cell.height);
+  return {
+    x: Math.max(1 / placed.x, share),
+    y: Math.max(1 / placed.y, share),
+  };
+};
 
 /** The spans of one direction: line `i` covers `start + i * step` to one step further. */
 interface Lines {
@@ -118,7 +127,7 @@ function meet(
   otherSize: number,
   across: keyof Point,
   along: keyof Point,
-  gap: number,
+  gap: Point,
 ): boolean {
   const step = other.step * otherSize;
   const base = otherAt[across] + other.start * otherSize;
@@ -127,15 +136,15 @@ function meet(
     if (Number.isNaN(from)) continue;
     const to = oneAt[along] + one.to[i]! * oneSize;
     const low = oneAt[across] + (one.start + i * one.step) * oneSize;
-    const first = Math.max(0, Math.floor((low - gap - base) / step));
+    const first = Math.max(0, Math.floor((low - gap[across] - base) / step));
     const last = Math.min(
       other.from.length - 1,
-      Math.floor((low + one.step * oneSize + gap - base) / step),
+      Math.floor((low + one.step * oneSize + gap[across] - base) / step),
     );
     for (let j = first; j <= last; j++) {
       if (
-        otherAt[along] + other.from[j]! * otherSize < to + gap &&
-        otherAt[along] + other.to[j]! * otherSize > from - gap
+        otherAt[along] + other.from[j]! * otherSize < to + gap[along] &&
+        otherAt[along] + other.to[j]! * otherSize > from - gap[along]
       ) {
         return true;
       }
@@ -152,7 +161,7 @@ function touch(
   other: Solid,
   otherAt: Point,
   otherSize: number,
-  gap: number,
+  gap: Point,
 ): boolean {
   return (
     meet(
@@ -204,7 +213,7 @@ export function fitPair(
   other: Solid,
   otherAt: Point,
   full: number,
-  gap: number,
+  gap: Point,
   otherStays = false,
 ): number {
   return largest(

@@ -18,6 +18,9 @@ function picture(
   return { data: alpha, width, height };
 }
 
+/** A scene pixel each way, where a cell is drawn as large as it is. */
+const pixel = { x: 1, y: 1 };
+
 /** The picture with its middle on the middle of its cell, one pixel per scene pixel. */
 const centered = (source: ReturnType<typeof picture>): Solid =>
   solidOf(source, {
@@ -37,9 +40,9 @@ describe("the solid part of a picture", () => {
       picture(90, 90, (x) => (x >= 20 && x < 70 ? 255 : 76)),
     );
     // Beside its like at 100, the solid 50 pixels may double.
-    expect(fitPair(soft, { x: 0, y: 0 }, soft, { x: 100, y: 0 }, 1.2, 1)).toBe(
-      1.2,
-    );
+    expect(
+      fitPair(soft, { x: 0, y: 0 }, soft, { x: 100, y: 0 }, 1.2, pixel),
+    ).toBe(1.2);
   });
 
   it("lets a pair grow until they would touch, both by the same", () => {
@@ -50,12 +53,19 @@ describe("the solid part of a picture", () => {
       square(90),
       { x: 100, y: 0 },
       1.2,
-      1,
+      pixel,
     );
     expect(size).toBeGreaterThan(1.08);
     expect(size).toBeLessThanOrEqual(99 / 90);
     expect(
-      fitPair(square(90), { x: 0, y: 0 }, square(90), { x: 0, y: 100 }, 1.2, 1),
+      fitPair(
+        square(90),
+        { x: 0, y: 0 },
+        square(90),
+        { x: 0, y: 100 },
+        1.2,
+        pixel,
+      ),
     ).toBeCloseTo(size, 3);
     expect(
       fitPair(
@@ -64,35 +74,64 @@ describe("the solid part of a picture", () => {
         square(90),
         { x: 100, y: 100 },
         1.2,
-        1,
+        pixel,
       ),
     ).toBeCloseTo(size, 3);
   });
 
   it("keeps a pair that fills its cells, or touches already, at its size", () => {
     const full = square(100);
-    expect(fitPair(full, { x: 0, y: 0 }, full, { x: 100, y: 0 }, 1.2, 1)).toBe(
-      1,
-    );
+    expect(
+      fitPair(full, { x: 0, y: 0 }, full, { x: 100, y: 0 }, 1.2, pixel),
+    ).toBe(1);
   });
 
   it("keeps 1% of the smaller side of a cell between them, and at least a scene pixel", () => {
-    expect(gapIn({ width: 400, height: 380 })).toBeCloseTo(3.8);
-    expect(gapIn({ width: 60, height: 90 })).toBe(1);
+    expect(gapIn({ width: 400, height: 380 }, pixel).x).toBeCloseTo(3.8);
+    expect(gapIn({ width: 60, height: 90 }, pixel)).toEqual(pixel);
+    // The scene pixel is more of the cell's units where the cell is drawn smaller.
+    expect(gapIn({ width: 60, height: 90 }, { x: 0.75, y: 0.5 })).toEqual({
+      x: 1 / 0.75,
+      y: 2,
+    });
     const size = fitPair(
       square(90),
       { x: 0, y: 0 },
       square(90),
       { x: 100, y: 0 },
       1.2,
-      4,
+      { x: 4, y: 4 },
     );
     expect(size).toBeGreaterThan(1.06);
     expect(size).toBeLessThanOrEqual(96 / 90);
     // Nearer than the gap at rest, they keep their size and are not made smaller.
     expect(
-      fitPair(square(98), { x: 0, y: 0 }, square(98), { x: 100, y: 0 }, 1.2, 4),
+      fitPair(square(98), { x: 0, y: 0 }, square(98), { x: 100, y: 0 }, 1.2, {
+        x: 4,
+        y: 4,
+      }),
     ).toBe(1);
+  });
+
+  it("keeps each direction's own gap", () => {
+    const across = fitPair(
+      square(90),
+      { x: 0, y: 0 },
+      square(90),
+      { x: 100, y: 0 },
+      1.2,
+      { x: 4, y: 1 },
+    );
+    const down = fitPair(
+      square(90),
+      { x: 0, y: 0 },
+      square(90),
+      { x: 0, y: 100 },
+      1.2,
+      { x: 4, y: 1 },
+    );
+    expect(across).toBeCloseTo(96 / 90, 3);
+    expect(down).toBeCloseTo(99 / 90, 3);
   });
 
   it("goes by the shape row by row and column by column", () => {
@@ -101,7 +140,7 @@ describe("the solid part of a picture", () => {
     );
     // Discs at a corner are far apart, though their boxes would meet.
     expect(
-      fitPair(disc, { x: 0, y: 0 }, disc, { x: 100, y: 100 }, 1.2, 1),
+      fitPair(disc, { x: 0, y: 0 }, disc, { x: 100, y: 100 }, 1.2, pixel),
     ).toBe(1.2);
   });
 

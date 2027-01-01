@@ -21,13 +21,13 @@ interface Box {
   readonly bottom: number;
 }
 
-/** How far apart two boxes are, in the direction in which they are farther. */
-const apart = (one: Box, other: Box) =>
+/** The part of the gap between two boxes, in the direction in which they are farther. */
+const apart = (one: Box, other: Box, gap: { x: number; y: number }) =>
   Math.max(
-    other.left - one.right,
-    one.left - other.right,
-    other.top - one.bottom,
-    one.top - other.bottom,
+    (other.left - one.right) / gap.x,
+    (one.left - other.right) / gap.x,
+    (other.top - one.bottom) / gap.y,
+    (one.top - other.bottom) / gap.y,
   );
 
 it("keeps the solid parts of any two of the sample's winners apart at their largest", async () => {
@@ -55,6 +55,7 @@ it("keeps the solid parts of any two of the sample's winners apart at their larg
   }
 
   let cut = 0;
+  let compared = 0;
   let nearest = Infinity;
   // As the sample draws them, and large enough to nearly fill their cells.
   for (const scale of [0.84, 1.3]) {
@@ -69,7 +70,11 @@ it("keeps the solid parts of any two of the sample's winners apart at their larg
         // A symbol's transform is in the cell's own units, before the cell is placed.
         const cell = layout.cells[0]!;
         const { width, height } = cell.size;
-        const gap = gapIn({ width, height });
+        const { a, b, c, d } = cell.transform;
+        const gap = gapIn(
+          { width, height },
+          { x: Math.hypot(a, b), y: Math.hypot(c, d) },
+        );
         const parts = [...pictures].map(([id, picture]) => {
           const { symbol } = layout.symbols.get(id)!;
           const m = symbol.transform;
@@ -128,6 +133,7 @@ it("keeps the solid parts of any two of the sample's winners apart at their larg
               );
               // One that cannot grow is drawn as it is at rest.
               if (size === 1) continue;
+              compared++;
               if (size < full) cut++;
               const sized = (rim: readonly Box[], x: number, y: number) =>
                 rim.map((box) => ({
@@ -146,15 +152,13 @@ it("keeps the solid parts of any two of the sample's winners apart at their larg
                   right: Math.max(...to.map((box) => box.right)),
                   bottom: Math.max(...to.map((box) => box.bottom)),
                 };
-                return boxes.filter((box) => apart(box, all) < gap);
+                return boxes.filter((box) => apart(box, all, gap) < 1);
               };
               const candidates = near(second, first);
               for (const a of near(first, second)) {
                 for (const b of candidates) {
-                  const distance = apart(a, b);
-                  if (distance < gap) {
-                    nearest = Math.min(nearest, distance / gap);
-                  }
+                  const distance = apart(a, b, gap);
+                  if (distance < 1) nearest = Math.min(nearest, distance);
                 }
               }
             }
@@ -164,6 +168,8 @@ it("keeps the solid parts of any two of the sample's winners apart at their larg
     }
   }
   expect(cut, "some pairs must be held back").toBeGreaterThan(0);
+  // Every pair, each way, but for the one that touches at rest.
+  expect(compared).toBe(2 * 3 * 2 * 6 * 6 * 4 - 1);
   // Nothing nearer than the gap, but for the last step of the search.
   expect(nearest).toBeGreaterThan(0.99);
 });
