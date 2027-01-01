@@ -7,6 +7,7 @@ import {
 import { BufferImageSource, ImageSource, Texture } from "pixi.js";
 import type { Scene, SceneElement, SceneImage } from "../../scene/index.ts";
 import { identity } from "../../scene/matrix.ts";
+import { smear } from "./smear.ts";
 
 export { symbolGlowDimensions, symbolGlowPadRatio };
 
@@ -380,41 +381,19 @@ export function buildSymbolBlur(
   const rawH = shownH + smearRadius * 2;
   const ctx =
     typeof OffscreenCanvas !== "undefined"
-      ? new OffscreenCanvas(rawW, rawH).getContext("2d")
+      ? new OffscreenCanvas(rawW, rawH).getContext("2d", {
+          willReadFrequently: true,
+        })
       : (() => {
           const canvas = document.createElement("canvas");
           canvas.width = rawW;
           canvas.height = rawH;
-          return canvas.getContext("2d");
+          return canvas.getContext("2d", { willReadFrequently: true });
         })();
   if (!ctx) return undefined;
   ctx.clearRect(0, 0, rawW, rawH);
   ctx.drawImage(bitmap, 0, smearRadius, shownW, shownH);
   const src = ctx.getImageData(0, 0, rawW, rawH).data;
-
-  // Convolve vertically in premultiplied RGBA at 1-pixel steps (Safari-safe, no ctx.filter),
-  // preserving center brightness/opacity (weights sum to 1) and avoiding dark rims.
-  const halfSteps = Math.max(5, Math.ceil(smearRadius));
-  const sigma = Math.max(1, halfSteps * 0.45);
-  const weights = new Float32Array(halfSteps * 2 + 1);
-  let weightSum = 0;
-  for (let i = -halfSteps; i <= halfSteps; i += 1) {
-    const w = Math.exp(-(i * i) / (2 * sigma * sigma));
-    weights[i + halfSteps] = w;
-    weightSum += w;
-  }
-  for (let i = 0; i < weights.length; i += 1) {
-    weights[i]! /= weightSum;
-  }
-
-  const premul = new Float32Array(rawW * rawH * 4);
-  for (let i = 0; i < premul.length; i += 4) {
-    const a = src[i + 3]! / 255;
-    premul[i] = (src[i]! / 255) * a;
-    premul[i + 1] = (src[i + 1]! / 255) * a;
-    premul[i + 2] = (src[i + 2]! / 255) * a;
-    premul[i + 3] = a;
-  }
 
   let topOpaque = true;
   let bottomOpaque = true;
@@ -426,47 +405,24 @@ export function buildSymbolBlur(
     if (!topOpaque && !bottomOpaque) break;
   }
   const clampEdges = topOpaque && bottomOpaque;
-  const yStart = clampEdges ? topEdgeY : 0;
-  const yEnd = clampEdges ? bottomEdgeY : rawH - 1;
-
-  const out = new Uint8Array(rawW * rawH * 4);
+  // Blurred vertically in premultiplied RGBA, as ctx.filter would blur both ways, keeping
+  // the center's brightness and opacity (weights add up to 1) without dark rims.
+  const out = smear(src, rawW, rawH, Math.max(5, Math.ceil(smearRadius)), {
+    clamped: clampEdges,
+    top: topEdgeY,
+    bottom: bottomEdgeY,
+  });
   let minX = rawW;
   let minY = rawH;
   let maxX = -1;
   let maxY = -1;
-  for (let y = yStart; y <= yEnd; y += 1) {
+  for (let y = 0; y < rawH; y += 1) {
     for (let x = 0; x < rawW; x += 1) {
-      let r = 0;
-      let g = 0;
-      let b = 0;
-      let a = 0;
-      for (let s = -halfSteps; s <= halfSteps; s += 1) {
-        let sy = y + s;
-        if (clampEdges) {
-          if (sy < topEdgeY) sy = topEdgeY;
-          else if (sy > bottomEdgeY) sy = bottomEdgeY;
-        } else if (sy < 0 || sy >= rawH) {
-          continue;
-        }
-        const w = weights[s + halfSteps]!;
-        const idx = (sy * rawW + x) * 4;
-        r += w * premul[idx]!;
-        g += w * premul[idx + 1]!;
-        b += w * premul[idx + 2]!;
-        a += w * premul[idx + 3]!;
-      }
-      const aByte = Math.min(255, Math.round(a * 255));
-      if (aByte > 0) {
-        const outIdx = (y * rawW + x) * 4;
-        out[outIdx] = Math.min(aByte, Math.round(r * 255));
-        out[outIdx + 1] = Math.min(aByte, Math.round(g * 255));
-        out[outIdx + 2] = Math.min(aByte, Math.round(b * 255));
-        out[outIdx + 3] = aByte;
-        if (x < minX) minX = x;
-        if (x > maxX) maxX = x;
-        if (y < minY) minY = y;
-        if (y > maxY) maxY = y;
-      }
+      if (out[(y * rawW + x) * 4 + 3] === 0) continue;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
     }
   }
   if (maxX < minX || maxY < minY) return undefined;
@@ -515,12 +471,14 @@ function buildSymbolGlow(bitmap: ImageBitmap): SymbolGlow | undefined {
 
   const ctx =
     typeof OffscreenCanvas !== "undefined"
-      ? new OffscreenCanvas(width, height).getContext("2d")
+      ? new OffscreenCanvas(width, height).getContext("2d", {
+          willReadFrequently: true,
+        })
       : (() => {
           const canvas = document.createElement("canvas");
           canvas.width = width;
           canvas.height = height;
-          return canvas.getContext("2d");
+          return canvas.getContext("2d", { willReadFrequently: true });
         })();
   if (!ctx) return undefined;
   ctx.clearRect(0, 0, width, height);
@@ -647,7 +605,7 @@ function isEmptyBitmap(bitmap: ImageBitmap, bytes: Uint8Array): boolean {
     return false;
   }
   const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
-  const ctx = canvas.getContext("2d");
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
   if (!ctx) return false;
   ctx.drawImage(bitmap, 0, 0);
   const { data } = ctx.getImageData(0, 0, bitmap.width, bitmap.height);
@@ -692,7 +650,9 @@ async function decodeMask(
   try {
     const { width, height } = clip.size;
     checkSize(imageId, bitmap, clip.size);
-    const context = new OffscreenCanvas(width, height).getContext("2d");
+    const context = new OffscreenCanvas(width, height).getContext("2d", {
+      willReadFrequently: true,
+    });
     if (!context) throw new Error("There is no 2D canvas.");
     context.drawImage(bitmap, 0, 0);
     const { data } = context.getImageData(0, 0, width, height);
