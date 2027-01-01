@@ -357,6 +357,120 @@ describe("symbol drop packages", () => {
   });
 });
 
+describe("symbol conversion packages", () => {
+  interface Evidence {
+    payload: Record<string, unknown>;
+    sequence: number;
+  }
+  const fixture = () => loadRunFixture("run-v8-symbol-conversion.tar");
+
+  const alter = (change: (events: Evidence[]) => void): Uint8Array =>
+    repackWithRecomputedDigests(fixture(), (_manifest, parts) => {
+      const ledger = parts.find(({ path }) => path === "events.ndjson")!;
+      const rounds = parseNdjson(ledger.body);
+      change(rounds[0]!["events"] as Evidence[]);
+      ledger.body = encodeNdjson(rounds);
+    });
+
+  const find = (events: Evidence[], match: (e: Evidence) => boolean) => {
+    const event = events.find(match);
+    if (!event) throw new Error("fixture has no such event");
+    return event;
+  };
+  const remove = (events: Evidence[], match: (e: Evidence) => boolean) => {
+    events.splice(events.indexOf(find(events, match)), 1);
+    events.forEach((event, sequence) => (event.sequence = sequence));
+  };
+  const converts = ({ payload }: Evidence) =>
+    payload["operation"] === "symbol-convert";
+  const progresses = ({ payload }: Evidence) =>
+    payload["id"] === "conversion-progress" && payload["previous"] !== null;
+  const grants = ({ payload }: Evidence) => {
+    const previous = payload["previous"] as { value: number } | null;
+    const value = payload["value"] as { value: number } | undefined;
+    return (
+      payload["id"] === "spins-remaining" &&
+      previous !== null &&
+      value !== undefined &&
+      value.value > previous.value
+    );
+  };
+
+  it("verifies the golden run and plays its conversions", () => {
+    const verified = verifyArchive(fixture());
+    if (!verified.ok) throw new Error(verified.error.message);
+    const { archive } = verified;
+    if (archive.kind !== "run-package") throw new Error("expected run package");
+    expect(archive.math.requiredEventCapabilities).toEqual([
+      "feature-transitions",
+      "scoped-variables",
+      "grid-transformations",
+      "symbol-conversion",
+    ]);
+    expect(archive.math.symbolConversion).toEqual({
+      marker: "M",
+      sources: ["A", "B", "C", "D"],
+      destination: "S",
+    });
+    const frames = projectRoundTimeline(archive, archive.rounds[0]!);
+    const converted = frames.find(({ kind }) => kind === "grid-transformed");
+    expect(converted?.title).toBe("Convert symbols to S");
+  });
+
+  it.each([
+    [
+      "a cell left unconverted",
+      (events: Evidence[]) => {
+        const { payload } = find(events, converts);
+        payload["after"] = payload["before"];
+      },
+    ],
+    ["a missing conversion", (events: Evidence[]) => remove(events, converts)],
+    [
+      "a wrong marker count",
+      (events: Evidence[]) => {
+        const { payload } = find(events, progresses);
+        payload["value"] = { type: "counter", value: 12 };
+      },
+    ],
+    ["missing progress", (events: Evidence[]) => remove(events, progresses)],
+    ["missing added spins", (events: Evidence[]) => remove(events, grants)],
+  ])("rejects %s", (_name, change) => {
+    expect(verifyArchive(alter(change)).ok).toBe(false);
+  });
+
+  it("rejects a package without the conversion capability", () => {
+    const altered = repackWithRecomputedDigests(fixture(), (manifest) => {
+      manifest["requiredEventCapabilities"] = [
+        "feature-transitions",
+        "scoped-variables",
+        "grid-transformations",
+      ];
+    });
+    expect(verifyArchive(altered).ok).toBe(false);
+  });
+
+  it.each([
+    ['"sources":["A","B","C","D"]', '"sources":["A","B","C"]'],
+    ['"sources":["A","B","C","D"]', '"sources":["A","B","C","S"]'],
+    ['"sources":["A","B","C","D"]', '"sources":["A","B","C","M"]'],
+    ['"destination":"S"', '"destination":"Z"'],
+    ['"destination":"S"', '"destination":"S","initialSpins":8'],
+    ['"entryThreshold":3', '"entryThreshold":2'],
+    ['"timing":"initial"', '"timing":"any"'],
+  ])("rejects a definition with %s changed to %s", (from, to) => {
+    const definition = new TextDecoder().decode(
+      unpackTar(fixture()).find(({ path }) => path === "definition.json")!.body,
+    );
+    expect(definition).toContain(from);
+    expect(() =>
+      parseCanonicalRunMath(
+        new TextEncoder().encode(definition.replace(from, to)),
+      ),
+    ).toThrow();
+  });
+});
+
 interface TarPart {
   path: string;
   body: Uint8Array;

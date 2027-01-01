@@ -181,6 +181,12 @@ A reel shift game credits the revealed grid first. If a marker is one stop above
 
 The `reel-shift` capability requires `grid-transformations`. `archive.math.reelShift` retains the marker, eligible reel indices and frozen strips. The transformation gives `reelMoves` as ordered `[reel, originalStop, finalStop]` triples. All three indices are zero-based. The verifier checks the moves, windows and sequence of evaluations and credits against the frozen definition and recorded draws. Playback exposes the same triples, including when the visible symbols are identical.
 
+## Symbol conversion
+
+Free Spins collect markers from each revealed grid. Every three unlock the next of four symbol types and add two spins. All copies of the unlocked types show the destination symbol before that reveal is scored.
+
+The `symbol-conversion` capability requires `feature-transitions`, `scoped-variables` and `grid-transformations`. `archive.math.symbolConversion` retains the marker, the ordered sources and the destination. Each feature spin records `conversion-progress` when it changes, then `spins-remaining` when a stage is crossed, then one `symbol-convert` transformation when cells change. `verifyArchive` recounts the markers and rebuilds every converted grid from the reveals. It does not check the reveals against the strips; Rust seeded replay does.
+
 ## Symbol drops
 
 A symbol drop game pays its paylines, then removes every visible value symbol together. Each is worth its fixed value times the collectors visible on that board. The other symbols fall, and each reel fills from the stops above its previous top stop. This repeats until no symbol is due to leave. One draw per reel covers the whole round.

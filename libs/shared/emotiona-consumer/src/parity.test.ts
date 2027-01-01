@@ -202,6 +202,7 @@ describe("Rust <-> TypeScript golden fixture parity manifest", () => {
       "run-v8-reel-shift",
       "run-v8-symbol-drops",
       "run-v8-symbol-drops-collected",
+      "run-v8-symbol-conversion",
       "run-v9-visual-kit",
     ]);
   });

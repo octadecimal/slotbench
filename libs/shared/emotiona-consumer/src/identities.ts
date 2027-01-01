@@ -15,6 +15,7 @@ import {
 } from "./canonical-json.js";
 import { hasMarkerAction, parseMarkerGrid } from "./marker-collect.js";
 import { parseReelShift } from "./reel-shift.js";
+import { parseSymbolConversion } from "./symbol-conversion.js";
 import { parseSymbolDrops } from "./symbol-drops.js";
 import { isValidResolutionId, parseAmountU64 } from "./parse-helpers.js";
 import { MAX_WAGER_COST, WAGER_UNITS, gcd, type Share } from "./rational.js";
@@ -42,6 +43,7 @@ import type {
   PatternPins,
   RangeTarget,
   ReelShift,
+  SymbolConversion,
   SymbolDrops,
   RetentionPolicy,
   RoundCounterConfig,
@@ -861,6 +863,7 @@ function parseComposedMathInner(arr: JsonArray): {
   readonly markerGrid: MarkerGrid | undefined;
   readonly reelShift: ReelShift | undefined;
   readonly symbolDrops: SymbolDrops | undefined;
+  readonly symbolConversion: SymbolConversion | undefined;
   readonly requiredEventCapabilities: readonly EventCapability[];
 } {
   if (arr.length !== 8 && arr.length !== 9) {
@@ -950,6 +953,7 @@ function parseComposedMathInner(arr: JsonArray): {
   let featureHasTopology = false;
   let featureHasGridEffects = false;
   let featureHasUntilNoWin = false;
+  const overrideSymbols = new Map<string, readonly string[]>();
 
   let prevOverrideModeId: string | undefined;
   for (const item of featureOverrides) {
@@ -972,9 +976,12 @@ function parseComposedMathInner(arr: JsonArray): {
     modeIds.push(modeId);
     featureModeIds.push(modeId);
     if (Object.hasOwn(sparse, "symbols")) {
-      modeSymbols.push(
-        parseModeSymbols(sparse["symbols"], "featureOverride.symbols"),
+      const symbols = parseModeSymbols(
+        sparse["symbols"],
+        "featureOverride.symbols",
       );
+      modeSymbols.push(symbols);
+      overrideSymbols.set(modeId, symbols);
     }
 
     const featWinRulesTopology =
@@ -1024,6 +1031,7 @@ function parseComposedMathInner(arr: JsonArray): {
   const features = expectArray(arr[7], "composed.features");
   const hasFeatures = features.length > 0;
   let hasLockedCoins = false;
+  let symbolConversion: SymbolConversion | undefined;
   const featureConfigModeIds: string[] = [];
   for (const item of features) {
     const feat = expectObject(item, "feature");
@@ -1032,6 +1040,22 @@ function parseComposedMathInner(arr: JsonArray): {
     const kind = expectString(behavior["kind"], "feature.behavior.kind");
     if (kind === "reset") {
       hasLockedCoins = true;
+    } else if (kind === "symbol-conversion") {
+      if (
+        features.length !== 1 ||
+        baseHasGridEffects ||
+        featureHasGridEffects ||
+        arr.length === 9
+      ) {
+        throw new CanonicalJsonError(
+          "symbol conversion excludes other features, wagers and grid effects",
+        );
+      }
+      symbolConversion = parseSymbolConversion(
+        feat,
+        baseSymbols,
+        overrideSymbols.get(featureConfigModeIds[0]!) ?? baseSymbols,
+      );
     } else if (kind !== "additive") {
       throw new CanonicalJsonError("unsupported feature behavior kind");
     }
@@ -1111,7 +1135,7 @@ function parseComposedMathInner(arr: JsonArray): {
   if (hasTopology) {
     capabilities.push("topology-win-rules");
   }
-  if (hasGridEffects) {
+  if (hasGridEffects || symbolConversion !== undefined) {
     capabilities.push("grid-transformations");
   }
   if (hasLockedCoins) {
@@ -1128,6 +1152,7 @@ function parseComposedMathInner(arr: JsonArray): {
   }
   if (reelShift !== undefined) capabilities.push("reel-shift");
   if (symbolDrops !== undefined) capabilities.push("symbol-drops");
+  if (symbolConversion !== undefined) capabilities.push("symbol-conversion");
 
   return {
     evaluatorVersion: 8,
@@ -1146,6 +1171,7 @@ function parseComposedMathInner(arr: JsonArray): {
     markerGrid,
     reelShift,
     symbolDrops,
+    symbolConversion,
     requiredEventCapabilities: capabilities,
   };
 }
@@ -1210,6 +1236,9 @@ export function parseCanonicalRunMath(bytes: Uint8Array): ParsedMathSummary {
       markerGrid: parsed.markerGrid,
       ...(parsed.reelShift && { reelShift: parsed.reelShift }),
       ...(parsed.symbolDrops && { symbolDrops: parsed.symbolDrops }),
+      ...(parsed.symbolConversion && {
+        symbolConversion: parsed.symbolConversion,
+      }),
       requiredEventCapabilities: parsed.requiredEventCapabilities,
       mathHash,
     };
