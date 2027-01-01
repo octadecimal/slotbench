@@ -240,6 +240,7 @@ export function startPageControls({
       stopFrames?.();
       for (const end of unsubscribe) end();
       view.stop();
+      delete page.documentElement.dataset["fontLicence"];
     },
   };
 }

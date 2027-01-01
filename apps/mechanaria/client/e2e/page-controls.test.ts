@@ -211,9 +211,9 @@ const playUntil = (page: Page, asked: string[], count: number) =>
   });
 
 /** Lets time pass for longer than Auto waits, and says that nothing more was asked. */
-async function asksNoMore(page: Page, asked: string[]) {
+async function asksNoMore(page: Page, asked: string[], ms = 3_000) {
   const count = asked.length;
-  await page.waitForTimeout(3_000);
+  await page.waitForTimeout(ms);
   expect(asked.length).toBe(count);
   await expect(auto(page)).toHaveAttribute("aria-pressed", "false");
 }
@@ -432,7 +432,9 @@ for (const [name, press] of [
     await expect(said(page)).toContainText("demo credits.", {
       timeout: 10_000,
     });
-    await asksNoMore(page, asked);
+    // These tests play a whole big win, which takes most of their time. The shortest
+    // time between two rounds is over with it, so a next round would be asked at once.
+    await asksNoMore(page, asked, 1_500);
     expect(asked).toHaveLength(1);
   });
 }

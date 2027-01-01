@@ -685,8 +685,8 @@ export function mountControls({
             limit.value === UNLIMITED
               ? undefined
               : read().balance - Number(limit.value);
+          // Closing the panel syncs, and that asks for the first round.
           closePanel();
-          gesture.start(() => startRound());
           if (remaining !== 0) autoButton.focus({ preventScroll: true });
         },
         "",
