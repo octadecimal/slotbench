@@ -15,7 +15,8 @@ export type EventCapability =
   | "alternate-wager"
   | "round-counter"
   | "scaled-collect"
-  | "reel-shift";
+  | "reel-shift"
+  | "symbol-drops";
 
 export interface RoundCounterConfig {
   readonly markerSymbolId: string;
@@ -70,6 +71,17 @@ export interface ReelShift {
   readonly marker: string;
   readonly reels: readonly number[];
   readonly strips: readonly (readonly string[])[];
+}
+
+/** The symbol drop option with the frozen strips, paylines and line awards. */
+export interface SymbolDrops {
+  readonly collector: string;
+  readonly values: readonly (readonly [symbol: string, amount: bigint])[];
+  readonly onlyWhenCollected: boolean;
+  readonly strips: readonly (readonly string[])[];
+  readonly lines: readonly { readonly id: string; readonly row: number }[];
+  /** Line awards by symbol and then by run length. */
+  readonly awards: ReadonlyMap<string, ReadonlyMap<number, bigint>>;
 }
 
 export interface MaximumReturnPolicy {
@@ -241,6 +253,7 @@ export interface ParsedMathSummary {
   /** Every base grid action, kept only when one of them has a marker. */
   readonly markerGrid?: MarkerGrid | undefined;
   readonly reelShift?: ReelShift | undefined;
+  readonly symbolDrops?: SymbolDrops | undefined;
   readonly requiredEventCapabilities: readonly EventCapability[];
   readonly mathHash: string;
 }

@@ -181,6 +181,19 @@ A reel shift game credits the revealed grid first. If a marker is one stop above
 
 The `reel-shift` capability requires `grid-transformations`. `archive.math.reelShift` retains the marker, eligible reel indices and frozen strips. The transformation gives `reelMoves` as ordered `[reel, originalStop, finalStop]` triples. All three indices are zero-based. The verifier checks the moves, windows and sequence of evaluations and credits against the frozen definition and recorded draws. Playback exposes the same triples, including when the visible symbols are identical.
 
+## Symbol drops
+
+A symbol drop game pays its paylines, then removes every visible value symbol together. Each is worth its fixed value times the collectors visible on that board. The other symbols fall, and each reel fills from the stops above its previous top stop. This repeats until no symbol is due to leave. One draw per reel covers the whole round.
+
+A winning run is known by the strip stops of its first three tiles. Each such trio earns only its longest run in a spin: a longer run is credited the difference, while its candidate keeps the full award, and a shorter or equal run is credited nothing.
+
+The `symbol-drops` capability requires `grid-transformations`. `archive.math.symbolDrops` retains the collector, values, leave setting, strips, paylines and line awards. A drop records two `grid-transformed` operations, each named by `operation` and using that name as `action`, without draws or holds. `positions` lists only the cells whose symbol changed.
+
+- `symbol-leave` empties the value cells and carries `subtotal`, `markerCount` (possibly zero) and `collected`. Any collection is credited as `grid-<sequence>.collection` before the fall. These fields do not need `scaled-collect`.
+- `symbol-fall` collects nothing and carries `reelMoves` for moved reels only, as `[reel, previousTopStop, newTopStop]`. These do not need `reel-shift`.
+
+Choose checks, labels and motion by `operation`: an author's own action may have either name. The verifier rebuilds every board, winning run, trio balance, count and drop up to the end of the round or the hard cap, and rejects anything missing, extra or changed.
+
 ## Visual Kit (`v9`): themes and symbol artwork
 
 A `v9` archive adds `visual-kit.json` and its artwork in `assets/<sha256>.<png|webp|svg>`. A kit works with every kind of game, including alternate wagers, and never changes the math identity.

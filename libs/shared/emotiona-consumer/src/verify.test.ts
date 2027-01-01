@@ -93,6 +93,170 @@ describe("reel shift packages", () => {
   });
 });
 
+describe("symbol drop packages", () => {
+  interface Evidence {
+    payload: Record<string, unknown>;
+    sequence: number;
+  }
+
+  const alter = (
+    filename: string,
+    change: (events: Evidence[]) => boolean,
+  ): Uint8Array =>
+    repackWithRecomputedDigests(
+      loadRunFixture(filename),
+      (_manifest, parts) => {
+        const ledger = parts.find(({ path }) => path === "events.ndjson")!;
+        const rounds = parseNdjson(ledger.body);
+        let changed = false;
+        for (const round of rounds) {
+          changed = change(round["events"] as Evidence[]) || changed;
+        }
+        expect(changed).toBe(true);
+        ledger.body = encodeNdjson(rounds);
+      },
+    );
+
+  const first = (
+    operation: string,
+    change: (payload: Record<string, unknown>) => void,
+  ) => {
+    return (events: Evidence[]) => {
+      const event = events.find(
+        ({ payload }) => payload["operation"] === operation,
+      );
+      if (event) change(event.payload);
+      return event !== undefined;
+    };
+  };
+
+  it("replays three drops and highlights only lines that receive a credit", () => {
+    const verified = verifyArchive(loadRunFixture("run-v8-symbol-drops.tar"));
+    if (!verified.ok) throw new Error(verified.error.message);
+    const { archive } = verified;
+    if (archive.kind !== "run-package") throw new Error("expected run package");
+    expect(archive.odds.rtp).toEqual(makeShare(9n, 1n));
+    expect(archive.math.requiredEventCapabilities).toEqual([
+      "grid-transformations",
+      "symbol-drops",
+    ]);
+    const round = archive.rounds.find(
+      (round) => round["total"] === "14000000",
+    )!;
+    const frames = projectRoundTimeline(archive, round);
+    const changes = frames.filter(({ kind }) => kind === "grid-transformed");
+    expect(changes.map(({ title }) => title)).toEqual([
+      "Value symbols leave · ×1 collector",
+      "Symbols fall",
+      "Value symbols leave · ×2 collectors",
+      "Symbols fall",
+      "Value symbols leave · ×2 collectors",
+      "Symbols fall",
+    ]);
+    expect(changes[1]?.transformation?.reelMoves).toEqual([
+      [0, 3, 2],
+      [1, 1, 0],
+      [2, 1, 0],
+    ]);
+    const evaluations = frames.filter(
+      ({ kind }) => kind === "win-rules-evaluated",
+    );
+    expect(
+      evaluations.map(({ winningPositions }) => winningPositions.length),
+    ).toEqual([3, 4, 0, 0]);
+  });
+
+  it("verifies the setting that removes symbols only once collected", () => {
+    const verified = verifyArchive(
+      loadRunFixture("run-v8-symbol-drops-collected.tar"),
+    );
+    if (!verified.ok) throw new Error(verified.error.message);
+  });
+
+  it.each([
+    [
+      "a top stop",
+      first("symbol-fall", (payload) => {
+        (payload["reelMoves"] as number[][])[0]![2] = 1;
+      }),
+    ],
+    [
+      "an entering symbol",
+      first("symbol-fall", (payload) => {
+        (payload["after"] as string[][])[0]![0] = "C";
+      }),
+    ],
+    [
+      "a collector count",
+      first("symbol-leave", (payload) => {
+        payload["markerCount"] = 2;
+      }),
+    ],
+    [
+      "a missing drop",
+      (events: Evidence[]) => {
+        const falls = events.flatMap(({ payload }, index) =>
+          payload["operation"] === "symbol-fall" ? [index] : [],
+        );
+        const index = falls.at(-1) ?? -1;
+        if (index < 0) return false;
+        events.splice(index, 1);
+        events.forEach((event, sequence) => (event.sequence = sequence));
+        return true;
+      },
+    ],
+  ])("rejects %s that the frozen strips disprove", (_name, change) => {
+    expect(verifyArchive(alter("run-v8-symbol-drops.tar", change)).ok).toBe(
+      false,
+    );
+  });
+
+  it("rejects a removal without a collector when symbols leave once collected", () => {
+    const altered = alter("run-v8-symbol-drops-collected.tar", (events) => {
+      // The round that ends with value symbols and no collector on its board.
+      const end = events.length - 1;
+      const reveal = events.find(
+        ({ payload }) => payload["kind"] === "grid-revealed",
+      )!;
+      const grid = reveal.payload["columns"] as string[][];
+      const cells = grid.flat();
+      if (cells.includes("K") || !cells.some((cell) => "PQ".includes(cell))) {
+        return false;
+      }
+      events.splice(end, 0, {
+        ...events[end]!,
+        payload: {
+          kind: "grid-transformed",
+          operation: "symbol-leave",
+          action: "symbol-leave",
+          before: grid,
+          after: grid,
+          positions: [],
+          held: [],
+          drawSequences: [],
+          collected: "0",
+          subtotal: "0",
+          markerCount: 0,
+        },
+      });
+      events.forEach((event, sequence) => (event.sequence = sequence));
+      return true;
+    });
+    const result = verifyArchive(altered);
+    expect(result.ok).toBe(false);
+  });
+
+  it("rejects a package without the symbol drop capability", () => {
+    const altered = repackWithRecomputedDigests(
+      loadRunFixture("run-v8-symbol-drops.tar"),
+      (manifest) => {
+        manifest["requiredEventCapabilities"] = ["grid-transformations"];
+      },
+    );
+    expect(verifyArchive(altered).ok).toBe(false);
+  });
+});
+
 interface TarPart {
   path: string;
   body: Uint8Array;

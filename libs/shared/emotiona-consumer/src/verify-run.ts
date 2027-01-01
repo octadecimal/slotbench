@@ -52,6 +52,10 @@ import {
 import { MarkerRoundAudit } from "./marker-collect.js";
 import { verifyReelShiftRound } from "./reel-shift.js";
 import {
+  isSymbolDropOperation,
+  verifySymbolDropRound,
+} from "./symbol-drops.js";
+import {
   ONE_SHARE,
   ZERO_SHARE,
   addShare,
@@ -131,6 +135,7 @@ const VALID_CAPABILITIES = new Set<EventCapability>([
   "alternate-wager",
   "scaled-collect",
   "reel-shift",
+  "symbol-drops",
 ]);
 
 const VALID_FAMILIES = new Set<DiversityFamily>(FAMILY_DECLARATION_ORDER);
@@ -1668,7 +1673,19 @@ function validateRunRound(
         if (!capabilities.has("grid-transformations")) {
           throw new Error("event requires an undeclared capability");
         }
-        const guarded = markerAudit?.isGuarded(payload["action"]) === true;
+        // Checks follow the operation: an author's action may share a name.
+        const isDrop = isSymbolDropOperation(payload["operation"]);
+        if (
+          isDrop &&
+          (!math.symbolDrops || !capabilities.has("symbol-drops"))
+        ) {
+          throw new Error(
+            "event requires an undeclared symbol drop capability",
+          );
+        }
+        const leaves = payload["operation"] === "symbol-leave";
+        const guarded =
+          !isDrop && markerAudit?.isGuarded(payload["action"]) === true;
         const isReelShift = payload["operation"] === "reel-shift";
         if (
           isReelShift &&
@@ -1688,10 +1705,10 @@ function validateRunRound(
             "held",
             "drawSequences",
             "collected",
-            ...(guarded ? ["subtotal", "markerCount"] : []),
-            ...(isReelShift ? ["reelMoves"] : []),
+            ...(guarded || leaves ? ["subtotal", "markerCount"] : []),
+            ...(isReelShift || (isDrop && !leaves) ? ["reelMoves"] : []),
           ],
-          isReelShift ? [] : ["heldCells", "lockedValues"],
+          isReelShift || isDrop ? [] : ["heldCells", "lockedValues"],
           guarded ? "marker collect evidence" : "grid-transformed",
         );
         asString(payload["action"], "grid-transformed.action");
@@ -2058,6 +2075,9 @@ function validateRunRound(
       math.dimensions,
       math.layout,
     );
+  }
+  if (math.symbolDrops) {
+    verifySymbolDropRound(eventsArr, math.symbolDrops, math.dimensions);
   }
   if (
     roundMaxReturn !== undefined &&

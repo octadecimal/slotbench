@@ -15,6 +15,7 @@ import {
 } from "./canonical-json.js";
 import { hasMarkerAction, parseMarkerGrid } from "./marker-collect.js";
 import { parseReelShift } from "./reel-shift.js";
+import { parseSymbolDrops } from "./symbol-drops.js";
 import { isValidResolutionId, parseAmountU64 } from "./parse-helpers.js";
 import { MAX_WAGER_COST, WAGER_UNITS, gcd, type Share } from "./rational.js";
 import { sha256Hex } from "./sha256.js";
@@ -41,6 +42,7 @@ import type {
   PatternPins,
   RangeTarget,
   ReelShift,
+  SymbolDrops,
   RetentionPolicy,
   RoundCounterConfig,
   RunSupplements,
@@ -858,6 +860,7 @@ function parseComposedMathInner(arr: JsonArray): {
   readonly markerCollects: readonly MarkerCollect[] | undefined;
   readonly markerGrid: MarkerGrid | undefined;
   readonly reelShift: ReelShift | undefined;
+  readonly symbolDrops: SymbolDrops | undefined;
   readonly requiredEventCapabilities: readonly EventCapability[];
 } {
   if (arr.length !== 8 && arr.length !== 9) {
@@ -898,6 +901,22 @@ function parseComposedMathInner(arr: JsonArray): {
           baseGridEffects,
           baseTuple[2],
           baseSymbols,
+          dimensions,
+          layout,
+        )
+      : undefined;
+  const symbolDrops =
+    isJsonObject(baseGridEffects) &&
+    Object.hasOwn(baseGridEffects, "symbolDrops")
+      ? parseSymbolDrops(
+          {
+            symbols: baseSymbols,
+            source: baseTuple[2],
+            lines: baseTuple[3],
+            awards: baseTuple[4],
+            winRules: baseWinRules,
+            gridEffects: baseGridEffects,
+          },
           dimensions,
           layout,
         )
@@ -976,6 +995,11 @@ function parseComposedMathInner(arr: JsonArray): {
     if (isJsonObject(override) && Object.hasOwn(override, "reelShift")) {
       throw new CanonicalJsonError(
         "reel shift is allowed only in the base mode",
+      );
+    }
+    if (isJsonObject(override) && Object.hasOwn(override, "symbolDrops")) {
+      throw new CanonicalJsonError(
+        "symbol drops are allowed only in the base mode",
       );
     }
     if (hasMarkerAction(override)) {
@@ -1059,6 +1083,15 @@ function parseComposedMathInner(arr: JsonArray): {
     );
   }
 
+  if (
+    symbolDrops !== undefined &&
+    (hasFeatures || featureOverrides.length > 0 || wagerMode !== undefined)
+  ) {
+    throw new CanonicalJsonError(
+      "symbol drops exclude features and alternate wagers",
+    );
+  }
+
   const isBuyBonus = wagerMode?.kind === "buy-bonus";
   const hasTopology =
     layout !== undefined ||
@@ -1094,6 +1127,7 @@ function parseComposedMathInner(arr: JsonArray): {
     capabilities.push("scaled-collect");
   }
   if (reelShift !== undefined) capabilities.push("reel-shift");
+  if (symbolDrops !== undefined) capabilities.push("symbol-drops");
 
   return {
     evaluatorVersion: 8,
@@ -1111,6 +1145,7 @@ function parseComposedMathInner(arr: JsonArray): {
     markerCollects,
     markerGrid,
     reelShift,
+    symbolDrops,
     requiredEventCapabilities: capabilities,
   };
 }
@@ -1174,6 +1209,7 @@ export function parseCanonicalRunMath(bytes: Uint8Array): ParsedMathSummary {
       markerCollects: parsed.markerCollects,
       markerGrid: parsed.markerGrid,
       ...(parsed.reelShift && { reelShift: parsed.reelShift }),
+      ...(parsed.symbolDrops && { symbolDrops: parsed.symbolDrops }),
       requiredEventCapabilities: parsed.requiredEventCapabilities,
       mathHash,
     };
