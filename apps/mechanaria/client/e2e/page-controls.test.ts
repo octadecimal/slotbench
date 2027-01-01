@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -43,6 +43,24 @@ async function startDev(game: string, key: string) {
   }
 }
 
+/** Gives the sample an ambience and a music beside its effects. */
+async function withThreeKindsOfSound(game: string) {
+  const path = join(game, "game.json");
+  let json = await readFile(path, "utf8");
+  for (const [sound, kind] of [
+    ["button-click", "ambience"],
+    ["special-win", "music"],
+  ] as const) {
+    const before = json;
+    json = json.replace(
+      new RegExp(`("${sound}": \\{[^}]*?"kind": )"effect"`),
+      `$1"${kind}"`,
+    );
+    if (json === before) throw new Error(`The game has no sound ${sound}.`);
+  }
+  await writeFile(path, json);
+}
+
 test.beforeAll(async ({ browserName }, info) => {
   void browserName;
   temp = await mkdtemp(
@@ -51,6 +69,7 @@ test.beforeAll(async ({ browserName }, info) => {
   folder = await copyGame(temp, "opening-six");
   await shortStops(folder);
   await withSharedInterface(folder);
+  await withThreeKindsOfSound(folder);
   fallingFolder = await copyGame(temp, "falling-six");
   await shortStops(fallingFolder);
   await withSharedInterface(fallingFolder);
@@ -391,6 +410,80 @@ test("skips a win without paying for a next round", async ({ page }) => {
   await page.waitForTimeout(1_000);
   expect(asked).toHaveLength(1);
 });
+
+test("says Returned for a return of just the bet", async ({ page }) => {
+  await open(page, { rounds: "just-the-bet" });
+  await spin(page).click();
+  await expect(said(page)).toHaveText(
+    /^Returned 1\.00\. Balance [\d,.]+ demo credits\.$/,
+    { timeout: 10_000 },
+  );
+  await expect(page.locator(".sb-result small")).toHaveText("Returned");
+  await expect(win(page)).toHaveText("1.00");
+});
+
+test("keeps the volumes, also through a rotation and a reload", async ({
+  page,
+}) => {
+  const { problems } = await open(page);
+  await expect(button(page, "Enter full screen")).toBeHidden();
+  await button(page, "Game menu").click();
+  await page.getByRole("button", { name: /^Audio/ }).click();
+  const volumes = page.getByRole("slider");
+  await expect(volumes).toHaveCount(3);
+  for (const [index, value] of ["100", "20", "0"].entries()) {
+    await expect(volumes.nth(index)).toHaveValue(value);
+  }
+  await volumes.nth(1).press("ArrowRight");
+  await page.setViewportSize({ width: 360, height: 640 });
+  await expect(volumes.nth(1)).toHaveValue("21");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("dialog")).toBeHidden();
+  await button(page, "Mute sound").click();
+
+  await page.reload();
+  await expect(button(page, "Unmute sound")).toBeEnabled({ timeout: 30_000 });
+  await button(page, "Game menu").click();
+  await page.getByRole("button", { name: /^Audio/ }).click();
+  await expect(volumes.nth(1)).toHaveValue("21");
+  expect(problems).toEqual([]);
+});
+
+for (const [name, device, width, height] of [
+  ["a phone", "Linux; Android 14; Pixel 7", 390, 844],
+  ["an iPad held upright", "iPad; CPU OS 17_0 like Mac OS X", 768, 1024],
+  ["an iPad held across", "iPad; CPU OS 17_0 like Mac OS X", 1024, 768],
+] as const) {
+  test.describe(`on ${name}`, () => {
+    test.use({
+      hasTouch: true,
+      userAgent: `Mozilla/5.0 (${device}) AppleWebKit/605.1.15 (KHTML, like Gecko) Safari/604.1`,
+      viewport: { width, height },
+    });
+
+    test("takes the whole screen at the first tap only", async ({ page }) => {
+      await page.addInitScript(() => {
+        Element.prototype.requestFullscreen = function () {
+          const root = document.documentElement;
+          root.dataset["asked"] = `${root.dataset["asked"] ?? ""}x`;
+          return Promise.resolve();
+        };
+      });
+      await open(page);
+      await expect(button(page, "Enter full screen")).toBeVisible();
+      const root = page.locator("html");
+      await expect(root).not.toHaveAttribute("data-asked");
+      for (const balanceAfter of ["999.00", "998.00"]) {
+        await spin(page).tap();
+        await expect(balance(page)).toHaveText(balanceAfter);
+        await expect(spin(page)).toHaveAttribute("aria-label", "Spin", {
+          timeout: 10_000,
+        });
+      }
+      await expect(root).toHaveAttribute("data-asked", "x");
+    });
+  });
+}
 
 /** Starts Auto and waits for the pause after its first round. */
 async function inThePause(page: Page) {
