@@ -2,6 +2,8 @@ import { verifyArchive } from "@emotiona/consumer";
 import { expect, it } from "vitest";
 import draft from "../../../../../libs/emotiona/contract/tests/fixtures/symbol-conversion-v8.json";
 import goldenBase64 from "../../../../../libs/emotiona/export/tests/fixtures/run-v8-symbol-conversion.tar?base64";
+import baseCellsBase64 from "../../../../../libs/emotiona/export/tests/fixtures/run-v8-symbol-conversion-base-cells.tar?base64";
+import featureCellsBase64 from "../../../../../libs/emotiona/export/tests/fixtures/run-v8-symbol-conversion-feature-cells.tar?base64";
 import { sweepParameters } from "../analysis/sweep";
 import {
   geneticGeneSupport,
@@ -61,10 +63,8 @@ function converting(): LinesDraft {
   };
 }
 
-function goldenRun() {
-  const bytes = Uint8Array.from(atob(goldenBase64), (char) =>
-    char.charCodeAt(0),
-  );
+function goldenRun(golden = goldenBase64) {
+  const bytes = Uint8Array.from(atob(golden), (char) => char.charCodeAt(0));
   const verified = verifyArchive(bytes);
   if (!verified.ok) throw new Error(verified.error.message);
   const { archive } = verified;
@@ -134,6 +134,7 @@ function tampered(change: (events: Wire[]) => void) {
   };
   change(altered.events);
   altered.events.forEach((event, sequence) => (event.sequence = sequence));
+  altered.total = altered.events.at(-1)!.runningTotal;
   return altered;
 }
 
@@ -267,8 +268,145 @@ it("rejects a feature that exits with spins left", () => {
       }),
     );
   });
-  altered.total = altered.events.at(-1)!.runningTotal;
   expect(() => readSeededRound(altered)).toThrow(/exit/u);
+});
+
+const kind = (name: string) => (event: Wire) => event.payload["kind"] === name;
+
+function move(events: Wire[], event: Wire, after: Wire) {
+  events.splice(events.indexOf(event), 1);
+  events.splice(events.indexOf(after) + 1, 0, event);
+}
+
+/** The paid spin of the golden round, finished without a feature. */
+function baseOnly(events: Wire[]) {
+  const end = events.findIndex(kind("feature-entered"));
+  const completed = events.at(-1)!;
+  events.splice(end, events.length - end, {
+    ...completed,
+    modePath: events[0]!.modePath,
+    runningTotal: events[end - 1]!.runningTotal,
+    payload: { kind: "round-completed", reason: "finished" },
+  });
+}
+
+const mode = starts("counter-mode");
+const modeWrite = (scope: string): Wire["payload"] => ({
+  kind: "variable-set",
+  scope,
+  id: "counter-mode",
+  previous: null,
+  value: { type: "text", value: "symbol-conversion" },
+});
+const consume = writes("spins-remaining");
+const freeSpin = (events: Wire[]) =>
+  found(
+    events,
+    (event) => event.modePath.length > 1 && kind("spin-started")(event),
+  );
+
+const misplaced: (readonly [string, (events: Wire[]) => void])[] = [
+  [
+    "a round-scoped counter mode",
+    (events) => {
+      found(events, mode).payload["scope"] = "round";
+    },
+  ],
+  [
+    "the counter mode on the paid spin",
+    (events) => {
+      const write = found(events, mode);
+      write.modePath = events[0]!.modePath;
+      write.payload["scope"] = "round";
+      move(events, write, events[0]!);
+    },
+  ],
+  [
+    "the counter mode inside a Free Spin",
+    (events) => {
+      const write = found(events, mode);
+      write.payload["scope"] = "spin";
+      move(events, write, freeSpin(events));
+    },
+  ],
+  [
+    "the counter mode between later spins",
+    (events) => {
+      const evaluated = events.filter(kind("win-rules-evaluated"));
+      move(events, found(events, mode), evaluated[2]!);
+    },
+  ],
+  [
+    "no counter mode before the progress",
+    (events) => {
+      move(
+        events,
+        found(events, mode),
+        found(events, starts("conversion-progress")),
+      );
+    },
+  ],
+  [
+    "progress started after the first spin is used",
+    (events) => {
+      move(
+        events,
+        found(events, starts("conversion-progress")),
+        found(events, consume),
+      );
+    },
+  ],
+  [
+    "a counter mode on a round without the feature",
+    (events) => {
+      baseOnly(events);
+      events.splice(1, 0, {
+        ...events[0]!,
+        payload: modeWrite("round"),
+      });
+    },
+  ],
+  [
+    "a capped award with no evaluation",
+    (events) => {
+      const evaluated = events.filter(kind("win-rules-evaluated")).at(-1)!;
+      events.splice(events.indexOf(evaluated), 1);
+    },
+  ],
+  [
+    "a hard cap between two stages",
+    (events) => {
+      const crossing = found(
+        events,
+        (event) =>
+          writes("conversion-progress")(event) &&
+          counter(event.payload["value"]) >= 3,
+      );
+      const end = events.indexOf(crossing) + 1;
+      events.splice(end, events.length - end, ...events.slice(-2));
+    },
+  ],
+];
+
+it.each(misplaced)("rejects %s", (_name, change) => {
+  expect(() => readSeededRound(tampered(change))).toThrow(
+    /symbol conversion/iu,
+  );
+});
+
+it("rejects a repeated counter mode", () => {
+  const repeated = tampered((events) => {
+    const write = found(events, mode);
+    events.splice(events.indexOf(write), 0, structuredClone(write));
+  });
+  expect(() => readSeededRound(repeated)).toThrow();
+});
+
+it("accepts a base round, and capped rounds with independent cells", () => {
+  expect(() => readSeededRound(tampered(baseOnly))).not.toThrow();
+  for (const golden of [featureCellsBase64, baseCellsBase64])
+    for (const round of goldenRun(golden).rounds)
+      expect(() => readSeededRound(round)).not.toThrow();
 });
 
 it("rejects a conversion feature the evaluator cannot run", async () => {

@@ -447,6 +447,21 @@ describe("symbol conversion packages", () => {
     expect(verified.ok ? "" : verified.error.message).toBe("");
   });
 
+  it("rejects a feature mode override that no feature uses", () => {
+    const definition = new TextDecoder().decode(
+      unpackTar(fixture()).find(({ path }) => path === "definition.json")!.body,
+    );
+    const start = definition.indexOf('[["free",');
+    const end = definition.indexOf(']],[{"modeId":"free"') + 1;
+    const override = definition.slice(start + 1, end);
+    const extra = override.replace('["free",', '["spare",');
+    const altered = `${definition.slice(0, end)},${extra}${definition.slice(end)}`;
+    const parse = (text: string) => () =>
+      parseCanonicalRunMath(new TextEncoder().encode(text));
+    expect(parse(definition)).not.toThrow();
+    expect(parse(altered)).toThrow(/symbol conversion/u);
+  });
+
   it.each(["spin", "round"])("rejects progress in the %s scope", (scope) => {
     const altered = alter((events) => {
       const { payload } = events.filter(progresses).at(-1)!;

@@ -44,20 +44,21 @@ function checkConverted(
 
 type Payload = Events[number]["payload"];
 
+const isCounterMode = (payload: Payload) =>
+  payload.kind === "variable-set" &&
+  payload.id === "counter-mode" &&
+  payload.value.value === "symbol-conversion";
+
 /** Writes and operations that only the conversion feature may record. */
 const isConversionOnly = (payload: Payload) =>
+  isCounterMode(payload) ||
   (payload.kind === "grid-transformed" &&
     payload.operation === "symbol-convert") ||
   (payload.kind === "variable-set" && payload.id === "conversion-progress");
 
 /** Progress, added spins, event order and grid continuity of each spin. */
 export function verifySymbolConversion(events: Events) {
-  const converting = events.some(
-    ({ payload }) =>
-      payload.kind === "variable-set" &&
-      payload.id === "counter-mode" &&
-      payload.value.value === "symbol-conversion",
-  );
+  const converting = events.some(({ payload }) => isCounterMode(payload));
   if (!converting) {
     ensure(
       !events.some(({ payload }) => isConversionOnly(payload)),
@@ -69,6 +70,7 @@ export function verifySymbolConversion(events: Events) {
     "ready";
   let progress: number | undefined;
   let remaining: number | undefined;
+  let mode = false;
   let counted = false;
   let crossed = 0;
   let grid: Grid = [];
@@ -90,6 +92,22 @@ export function verifySymbolConversion(events: Events) {
     }
     switch (payload.kind) {
       case "variable-set": {
+        // The feature starts its spins, its mode and then its progress, once
+        // each, before it uses a spin.
+        if (payload.id === "counter-mode") {
+          ensure(
+            phase === "ready" &&
+              remaining !== undefined &&
+              !mode &&
+              progress === undefined &&
+              payload.scope === "feature" &&
+              payload.previous === null &&
+              isCounterMode(payload),
+            "Invalid symbol conversion mode.",
+          );
+          mode = true;
+          break;
+        }
         const spins = payload.id === "spins-remaining";
         if (!spins && payload.id !== "conversion-progress") break;
         ensure(
@@ -99,7 +117,10 @@ export function verifySymbolConversion(events: Events) {
         const value = Number(payload.value.value);
         if (payload.previous === null) {
           ensure(
-            value === (spins ? conversionSpins : 0),
+            phase === "ready" &&
+              (spins ? remaining === undefined : mode) &&
+              progress === undefined &&
+              value === (spins ? conversionSpins : 0),
             "Invalid symbol conversion start.",
           );
           if (spins) remaining = value;
@@ -122,7 +143,10 @@ export function verifySymbolConversion(events: Events) {
           break;
         }
         if (phase === "ready") {
-          ensure(value === previous - 1, "Invalid symbol conversion spins.");
+          ensure(
+            progress !== undefined && value === previous - 1,
+            "Invalid symbol conversion spins.",
+          );
           phase = "consumed";
         } else {
           ensure(
@@ -137,10 +161,7 @@ export function verifySymbolConversion(events: Events) {
         break;
       }
       case "spin-started":
-        ensure(
-          phase === "consumed" && progress !== undefined,
-          "Invalid symbol conversion order.",
-        );
+        ensure(phase === "consumed", "Invalid symbol conversion order.");
         phase = "spinning";
         break;
       case "grid-revealed":
@@ -185,4 +206,9 @@ export function verifySymbolConversion(events: Events) {
         break;
     }
   }
+  // A hard cap credits an evaluated spin, so it never ends between stages.
+  ensure(
+    phase === "ready" && crossed === 0,
+    "Incomplete symbol conversion spin.",
+  );
 }

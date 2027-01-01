@@ -45,7 +45,8 @@ export function parseSymbolConversion(
   const priority = feature["priority"];
   const from = asJsonArray(trigger["from"], "conversion trigger modes");
   if (
-    !definition.featureModeIds.includes(modeId) ||
+    definition.featureModeIds.length !== 1 ||
+    definition.featureModeIds[0] !== modeId ||
     typeof priority !== "number" ||
     !Number.isInteger(priority) ||
     priority < 0 ||
