@@ -40,6 +40,7 @@ import { BoxLayer } from "./draw-boxes.ts";
 import { createDigitText } from "./digit-text.ts";
 import { createSubmerged, type Submerged } from "./submerge.ts";
 import {
+  clipReach,
   createEdgeCut,
   createEdgeShade,
   edgeLine,
@@ -423,13 +424,9 @@ export class DrawnPart implements StagePart {
       this.#line,
     );
     const height = this.rest.height / rows;
-    // How far a clip's parts hang over is not known: half a row covers a winner's.
     // A tall picture fills its reel and hangs over nothing.
     const hangs = line.own && rig.slot !== "tall";
-    const kept = hangs ? (1 - line.depth / this.#zone) * (height / 2) : 0;
-    // A clip of an own row is left whole in the pull-back, the bounce and at rest.
-    const free = line.whole || (hangs && line.depth === 0);
-    const far = free ? this.rest.height * 10 : kept;
+    const far = clipReach(line, this.#zone, height, hangs, this.rest.height);
     shade.set(
       parent,
       this.rest.y - far,
@@ -1348,14 +1345,12 @@ export class DrawnReel extends DrawnPart implements ReelPart {
     const back = beneath && made(beneath);
     for (const node of front.nodes) this.addOutside(node, "front");
     for (const node of back?.nodes ?? []) this.addOutside(node, "behind");
-    // Made with the pictures and not when a reel first opens, in a round.
     const prepareEdges = () => {
       if (!this.softEdged) return;
       for (const { sprite } of back ? [front, back] : [front]) {
         if (!edges.has(sprite)) edges.set(sprite, createEdgeCut(sprite));
       }
     };
-    const unprepare = this.whenEdged(prepareEdges);
     let state: TallState | undefined;
     let lifted: LiftedTall | undefined;
     let above: RenderLayer | undefined;
@@ -1435,6 +1430,12 @@ export class DrawnReel extends DrawnPart implements ReelPart {
       if (back) place(back, rolled, 0, state.beneath, state.opacity);
     };
     const leave = this.redrawn(draw);
+    // A roll moves the reel without drawing its picture again, and the zone changes
+    // with it. The meshes are made here, not when a reel first opens, in a round.
+    const unedge = this.whenEdged(() => {
+      prepareEdges();
+      draw();
+    });
     this.#tall = {
       isOpen: () => state !== undefined,
       lift: (to) => {
@@ -1453,7 +1454,7 @@ export class DrawnReel extends DrawnPart implements ReelPart {
       state = undefined;
       leave();
       for (const one of [front, back]) one?.played?.drawing.destroy();
-      unprepare();
+      unedge();
       for (const edge of edges.values()) edge.destroy();
     };
     front.sprite.once("destroyed", release);

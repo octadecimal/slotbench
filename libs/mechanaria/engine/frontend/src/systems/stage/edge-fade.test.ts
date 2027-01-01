@@ -7,7 +7,12 @@ import {
   Texture,
 } from "pixi.js";
 import { describe, expect, it } from "vitest";
-import { createEdgeCut, edgeLine, heightInGroup } from "./edge-fade.ts";
+import {
+  clipReach,
+  createEdgeCut,
+  edgeLine,
+  heightInGroup,
+} from "./edge-fade.ts";
 
 /** Stands in for the shader, which needs a screen. */
 const plain = (texture: Texture) => ({
@@ -192,4 +197,26 @@ it("measures a height within the render group, which a filter leaves in place", 
   middle.position.set(0, 20);
   middle.scale.set(2);
   expect(heightInGroup(middle, 10)).toBe(40);
+});
+
+describe("the reach of a clip's edges", () => {
+  const line = { own: true, whole: false, depth: 0.1, moved: 0.1 };
+
+  it("reaches half a row past the reel, less as the zone grows", () => {
+    expect(clipReach(line, 0.4, 100, true, 300)).toBeCloseTo(37.5);
+    expect(clipReach({ ...line, depth: 0.4 }, 0.4, 100, true, 300)).toBe(0);
+  });
+
+  it("reaches nowhere for a picture that hangs over nothing", () => {
+    expect(clipReach(line, 0.4, 100, false, 300)).toBe(0);
+  });
+
+  it("leaves an own row whole in the pull-back, the bounce and at rest", () => {
+    for (const free of [
+      { ...line, whole: true },
+      { ...line, depth: 0 },
+    ]) {
+      expect(clipReach(free, 0.4, 100, true, 300)).toBe(3000);
+    }
+  });
 });

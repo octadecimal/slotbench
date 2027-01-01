@@ -60,6 +60,22 @@ export function edgeLine(
   return into;
 }
 
+/**
+ * How far past the reel a clip's edges lie. How far its parts hang over is not known:
+ * half a row covers a winner's, less as the zone grows. A clip of an own row is left
+ * whole in the pull-back, the bounce and at rest.
+ */
+export function clipReach(
+  line: EdgeLine,
+  zone: number,
+  row: number,
+  hangs: boolean,
+  reel: number,
+) {
+  if (line.whole || (hangs && line.depth === 0)) return reel * 10;
+  return hangs ? (1 - line.depth / zone) * (row / 2) : 0;
+}
+
 /** A mesh with a shader of its own. */
 type FadedMesh = Mesh<MeshGeometry, Shader>;
 
