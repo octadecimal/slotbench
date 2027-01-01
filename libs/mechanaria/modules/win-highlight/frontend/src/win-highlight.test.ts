@@ -2711,6 +2711,47 @@ describe("symbols win style with dim", () => {
     await second;
   });
 
+  it.each(["less movement asked for", "a strength of 0"])(
+    "dims and holds the glow steady, and moves nothing, with %s",
+    async (how) => {
+      const { clock, stage, state, winner, mark, running } = dimmed(
+        how === "a strength of 0" ? { strength: 0 } : {},
+      );
+      if (how !== "a strength of 0") stage.setReducedMotion(true);
+      const done = mark(...lines[0]!);
+      clock.advance(700);
+      await done;
+      await running.call("hold");
+      clock.advance(400);
+      expect(state()!.othersBrightness).toBeCloseTo(0.5, 4);
+      expect(state()!.nonWinnerScale).toBe(1);
+      for (const [reel, row] of lines[0]!) {
+        expect(winner(reel, row).brightness).toBe(1);
+        expect(winner(reel, row).scale ?? 1).toBe(1);
+      }
+      const held = state();
+      clock.advance(432);
+      expect(state()).toEqual(held);
+    },
+  );
+
+  it.each([
+    ["coming", 48],
+    ["holding", 700],
+    ["leaving", 848],
+  ])("is gone after a snap while it is %s", async (phase, at) => {
+    const { clock, state, mark, running } = dimmed();
+    void mark(...lines[0]!);
+    clock.advance(Math.min(at, 700));
+    if (phase === "leaving") {
+      await running.call("clear", { soft: true });
+      clock.advance(at - 700);
+    }
+    expect(state()!.othersBrightness).toBeLessThan(1);
+    running.snap();
+    expect(state()).toBeUndefined();
+  });
+
   it.each([100, 350])(
     "fades within 300 ms, by small steps, when the next spin starts %i ms after the win",
     async (after) => {
