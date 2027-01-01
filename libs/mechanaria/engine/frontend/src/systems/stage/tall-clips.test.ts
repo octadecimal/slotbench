@@ -38,7 +38,7 @@ function rigOf(element: string, variant: Rig["variant"]): Rig {
 const risen = (share: number) => 200 * share * share * (3 - 2 * share);
 
 /** It rises by 200 scene pixels, shows another picture from 500 ms, and loops. */
-const opens = (element: string, name = "opens"): Clip => ({
+const opens = (element: string, name = "opens", rise = 200): Clip => ({
   kind: "movement",
   id: `${element}-${name}`,
   name,
@@ -53,7 +53,7 @@ const opens = (element: string, name = "opens"): Clip => ({
       boneId: "root",
       keys: [
         { at: 0, pose: [0, 0, 0, 1, 1] },
-        { at: 1, pose: [0, -200, 0, 1, 1] },
+        { at: 1, pose: [0, -rise, 0, 1, 1] },
       ],
     },
   ],
@@ -214,21 +214,9 @@ describe("the clips of an open reel", () => {
 
   it("plays the clip for the row of the landing, where it has one", () => {
     // The second row's clip rises only half as far.
-    const lower = opens("host", "opens-2");
     const { attach, drawn, top } = table([
       opens("host"),
-      {
-        ...lower,
-        bones: [
-          {
-            boneId: "root",
-            keys: [
-              { at: 0, pose: [0, 0, 0, 1, 1] },
-              { at: 1, pose: [0, -100, 0, 1, 1] },
-            ],
-          },
-        ],
-      },
+      opens("host", "opens-2", 100),
     ]);
     const { node } = attach(0);
     expect(node.clips(1).picture?.name).toBe("opens-2");
