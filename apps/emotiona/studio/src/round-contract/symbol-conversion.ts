@@ -1,4 +1,5 @@
 import {
+  conversionSpins,
   conversionStageMarkers,
   conversionStages,
   conversionStageSpins,
@@ -41,6 +42,14 @@ function checkConverted(
   );
 }
 
+type Payload = Events[number]["payload"];
+
+/** Writes and operations that only the conversion feature may record. */
+const isConversionOnly = (payload: Payload) =>
+  (payload.kind === "grid-transformed" &&
+    payload.operation === "symbol-convert") ||
+  (payload.kind === "variable-set" && payload.id === "conversion-progress");
+
 /** Progress, added spins, event order and grid continuity of each spin. */
 export function verifySymbolConversion(events: Events) {
   const converting = events.some(
@@ -51,59 +60,94 @@ export function verifySymbolConversion(events: Events) {
   );
   if (!converting) {
     ensure(
-      !events.some(
-        ({ payload }) =>
-          payload.kind === "grid-transformed" &&
-          payload.operation === "symbol-convert",
-      ),
+      !events.some(({ payload }) => isConversionOnly(payload)),
       "Symbol conversion outside its feature.",
     );
     return;
   }
   let phase: "ready" | "consumed" | "spinning" | "revealed" | "converted" =
     "ready";
-  let progress = 0;
+  let progress: number | undefined;
+  let remaining: number | undefined;
+  let counted = false;
   let crossed = 0;
   let grid: Grid = [];
   for (const { payload, modePath } of events) {
-    if (modePath.length === 1) continue;
+    // The exit belongs to the feature path, whichever path records it.
+    if (payload.kind === "feature-exited") {
+      ensure(
+        phase === "ready" && crossed === 0 && remaining === 0,
+        "Invalid symbol conversion exit.",
+      );
+      continue;
+    }
+    if (modePath.length === 1) {
+      ensure(
+        !isConversionOnly(payload),
+        "Symbol conversion outside its feature.",
+      );
+      continue;
+    }
     switch (payload.kind) {
       case "variable-set": {
-        if (payload.previous === null) break;
-        const previous = Number(payload.previous.value);
+        const spins = payload.id === "spins-remaining";
+        if (!spins && payload.id !== "conversion-progress") break;
+        ensure(
+          payload.scope === "feature" && payload.value.type === "counter",
+          "Invalid symbol conversion variable.",
+        );
         const value = Number(payload.value.value);
-        if (payload.id === "conversion-progress") {
+        if (payload.previous === null) {
           ensure(
-            phase === "revealed" && value > previous && value <= maxProgress,
+            value === (spins ? conversionSpins : 0),
+            "Invalid symbol conversion start.",
+          );
+          if (spins) remaining = value;
+          else progress = value;
+          break;
+        }
+        const previous = Number(payload.previous.value);
+        if (!spins) {
+          ensure(
+            phase === "revealed" &&
+              !counted &&
+              previous === progress &&
+              value > previous &&
+              value <= maxProgress,
             "Invalid symbol conversion progress.",
           );
-          ensure(previous === progress, "Invalid symbol conversion progress.");
-          crossed = stageOf(value) - stageOf(progress);
+          counted = true;
+          crossed = stageOf(value) - stageOf(previous);
           progress = value;
-        } else if (payload.id === "spins-remaining") {
-          if (phase === "ready") {
-            ensure(value === previous - 1, "Invalid symbol conversion spins.");
-            phase = "consumed";
-          } else {
-            ensure(
-              phase === "revealed" &&
-                crossed > 0 &&
-                value === previous + crossed * conversionStageSpins,
-              "Invalid symbol conversion spins.",
-            );
-            crossed = 0;
-          }
+          break;
         }
+        if (phase === "ready") {
+          ensure(value === previous - 1, "Invalid symbol conversion spins.");
+          phase = "consumed";
+        } else {
+          ensure(
+            phase === "revealed" &&
+              crossed > 0 &&
+              value === previous + crossed * conversionStageSpins,
+            "Invalid symbol conversion spins.",
+          );
+          crossed = 0;
+        }
+        remaining = value;
         break;
       }
       case "spin-started":
-        ensure(phase === "consumed", "Invalid symbol conversion order.");
+        ensure(
+          phase === "consumed" && progress !== undefined,
+          "Invalid symbol conversion order.",
+        );
         phase = "spinning";
         break;
       case "grid-revealed":
       case "cells-revealed":
         ensure(phase === "spinning", "Invalid symbol conversion order.");
         grid = payload.columns;
+        counted = false;
         phase = "revealed";
         break;
       case "grid-transformed":
@@ -118,10 +162,15 @@ export function verifySymbolConversion(events: Events) {
           payload.operation === "symbol-convert" &&
             payload.action === "symbol-convert" &&
             crossed === 0 &&
-            stageOf(progress) > 0 &&
+            stageOf(progress ?? 0) > 0 &&
             payload.drawSequences.length === 0 &&
             payload.held.length === 0 &&
-            payload.collected === 0n,
+            payload.collected === 0n &&
+            payload.heldCells === undefined &&
+            payload.lockedValues === undefined &&
+            payload.reelMoves === undefined &&
+            payload.subtotal === undefined &&
+            payload.markerCount === undefined,
           "Invalid symbol conversion.",
         );
         checkConverted(payload.before, payload.after, payload.positions);

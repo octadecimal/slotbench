@@ -1,4 +1,7 @@
-import { conversionStageMarkers } from "../round-contract/composed";
+import {
+  conversionStageMarkers,
+  conversionTriggerMarkers,
+} from "../round-contract/composed";
 import { defaultDimensions } from "../round-contract/composed";
 import type { GridDimensions, WagerMode } from "../round-contract/composed";
 import { isActive } from "../round-contract/topology";
@@ -75,7 +78,7 @@ interface GridTransformMotion {
 export interface ChoreographyStep {
   readonly kind: "free-spin" | "hold-spin" | "grid-effect";
   readonly inFeature: boolean;
-  readonly featureKind?: "additive" | "reset";
+  readonly featureKind?: "additive" | "reset" | "symbol-conversion";
   readonly featureEntryBanner?: FeatureEntryBanner;
   readonly isReveal: boolean;
   readonly motion?: GridTransformMotion;
@@ -549,7 +552,7 @@ function buildGridTransformStep(options: {
   readonly symbols: ReadonlyMap<string, LinesSymbol>;
   readonly fmt: PayoutFormatter;
   readonly inFeature: boolean;
-  readonly featureKind?: "additive" | "reset";
+  readonly featureKind?: "additive" | "reset" | "symbol-conversion";
   readonly previousLockedValues?: ReadonlyMap<string, bigint>;
   readonly previousHeldCells: ReadonlySet<string>;
   readonly precedingEvents: readonly PlaybackEvent[];
@@ -913,6 +916,15 @@ function buildGridTransformStep(options: {
   };
 }
 
+/** Symbol conversion always starts on three markers. */
+function triggerThreshold(
+  freeSpins: NonNullable<LinesDraft["freeSpins"]>,
+): number {
+  return freeSpins.conversion
+    ? conversionTriggerMarkers
+    : freeSpins.entryThreshold;
+}
+
 export function buildPlaytestChoreography(
   round: PlaytestRound,
   draft: LinesDraft,
@@ -1047,13 +1059,14 @@ export function buildPlaytestChoreography(
       for (const [col, row] of positions) {
         baseWinCells.add(`${col},${row}`);
       }
-      const triggerCount = positions.length || draft.freeSpins.entryThreshold;
+      const triggerCount =
+        positions.length || triggerThreshold(draft.freeSpins);
       featureEntryTitle = `${triggerCount} ${pluralizeSymbol(triggerName, triggerCount)} · Entering bonus`;
       featureEntryChip = `${triggerCount}× ${triggerName} trigger · Playing sub-spins…`;
     } else if (
       !hasAnyFeature &&
-      draft.freeSpins.entryThreshold >= 3 &&
-      positions.length === draft.freeSpins.entryThreshold - 1
+      triggerThreshold(draft.freeSpins) >= 3 &&
+      positions.length === triggerThreshold(draft.freeSpins) - 1
     ) {
       nearMiss = true;
       nearMissCount = positions.length;
@@ -1193,7 +1206,7 @@ export function buildPlaytestChoreography(
 
       const entrySeq = entryEvent.sequence;
       const enteredModeId = entryEvent.modePath.at(-1) ?? "";
-      let counterMode: "additive" | "reset" =
+      let counterMode: "additive" | "reset" | "symbol-conversion" =
         enteredModeId === draft.holdSpin?.modeId ? "reset" : "additive";
       let initialSpins = 0;
       let totalAwardedSpins = 0;
@@ -1222,8 +1235,11 @@ export function buildPlaytestChoreography(
           pe.payload.id === "counter-mode" &&
           pe.payload.value.type === "text"
         ) {
+          const mode = pe.payload.value.value;
           counterMode =
-            pe.payload.value.value === "reset" ? "reset" : "additive";
+            mode === "reset" || mode === "symbol-conversion"
+              ? mode
+              : "additive";
           break;
         }
       }
@@ -1861,7 +1877,7 @@ export function buildPlaytestChoreography(
         : "Scatter";
       const triggerCount = draft.freeSpins
         ? countTriggerPositions(baseTriggerGrid, draft.freeSpins.symbolId)
-            .positions.length || draft.freeSpins.entryThreshold
+            .positions.length || triggerThreshold(draft.freeSpins)
         : 3;
       settledChips.push({
         text: `${triggerCount} ${pluralizeSymbol(triggerName, triggerCount)} · ${freeSpinCount} ${freeSpinCount === 1 ? "spin" : "spins"}`,

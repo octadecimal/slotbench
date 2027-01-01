@@ -35,6 +35,14 @@ it("offers symbol conversion under Free Spins, warns on a repeated symbol and sa
   expect(flow).toHaveTextContent("8 spins");
   expect(flow).toHaveTextContent("+2 spins each stage");
   expect(flow).not.toHaveTextContent("Retrigger");
+  await user.click(screen.getByText("Details"));
+  const details = screen.getByText("Details").closest("details")!;
+  expect(details).toHaveTextContent(
+    "Starts at 8 on entry and adds +2 for each new stage.",
+  );
+  expect(details).toHaveTextContent("Stays at 1×");
+  expect(details).toHaveTextContent("conversion-progress");
+  expect(details).not.toHaveTextContent("retrigger");
 
   // A repeated symbol is reported; no other field moves.
   const firstField = inspector.getByRole("combobox", { name: "First symbol" });
@@ -55,6 +63,11 @@ it("offers symbol conversion under Free Spins, warns on a repeated symbol and sa
   await user.click(step);
   expect(replay).toHaveTextContent("New stage added 2 spins");
   expect(replay).toHaveTextContent("3 of 12 markers");
+  expect(replay).toHaveTextContent(/\S+ shows as \S+\./u);
+  await user.click(step);
+  await user.click(step);
+  expect(replay).toHaveTextContent("6 of 12 markers");
+  expect(replay).toHaveTextContent(/\S+, \S+ show as \S+\./u);
   expect(replay).not.toHaveTextContent("Retrigger");
 
   await user.click(screen.getByRole("button", { name: "Edit trigger" }));

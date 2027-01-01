@@ -308,7 +308,7 @@ function buildConversionFrames(
       if (added > 0) notes.push(`New stage added ${added} spins.`);
       if (unlocked.length > 0)
         notes.push(
-          `${unlocked.map(name).join(", ")} show as ${name(destinationId)}.`,
+          `${unlocked.map(name).join(", ")} ${unlocked.length === 1 ? "shows" : "show"} as ${name(destinationId)}.`,
         );
       const next = sources[stage];
       if (next !== undefined) notes.push(`Next: ${name(next)}.`);

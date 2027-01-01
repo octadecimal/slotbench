@@ -23,7 +23,8 @@ const REPO_ROOT = resolve(import.meta.dirname, "../../../../..").replaceAll(
 // Stricter symbol drop ledger checks bring it to 1,384,209 B.
 // Symbol conversion authoring, sample and replay feedback and reporting bring
 // it to 1,394,308 B.
-const STUDIO_JS_BUDGET = 1_395_000;
+// Stricter conversion ledger checks and rule details bring it to 1,395,423 B.
+const STUDIO_JS_BUDGET = 1_397_000;
 const STUDIO_CSS_BUDGET = 268_000;
 
 // Stages, the tour player and the account pages load on demand. The account

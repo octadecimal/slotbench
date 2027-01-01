@@ -3,6 +3,10 @@ import { expect, it } from "vitest";
 import draft from "../../../../../libs/emotiona/contract/tests/fixtures/symbol-conversion-v8.json";
 import goldenBase64 from "../../../../../libs/emotiona/export/tests/fixtures/run-v8-symbol-conversion.tar?base64";
 import { sweepParameters } from "../analysis/sweep";
+import {
+  geneticGeneSupport,
+  geneticGeneSupportForResolved,
+} from "../fit/fit-settings";
 import { requiredEventCapabilitiesForDefinition } from "../export/client";
 import {
   encodeEditor,
@@ -10,10 +14,11 @@ import {
   revisionDefinition,
 } from "../games/revision-client";
 import { exportDefinition, previewDefinition } from "../library/imports";
-import type { LinesDraft } from "../model/lines-draft";
+import { linesAuthoringJson, type LinesDraft } from "../model/lines-draft";
+import { withFeatureIndependentWeights } from "../model/mode-overrides";
 import { symbolRemovalBlocker } from "../model/lines-draft/references";
 import { orchardLines } from "../model/lines-starter";
-import { resolveLines } from "./resolution";
+import { resolveLines, resolveLinesMath } from "./resolution";
 import { readSeededRound } from "./seeded";
 import { classicWinRules } from "./win-rules";
 
@@ -113,6 +118,159 @@ it("keeps Studio canonical math and converted-round evidence in sync with Rust",
   }, /progress|previous value/u);
 });
 
+interface Wire {
+  sequence: number;
+  modePath: string[];
+  delta: string;
+  runningTotal: string;
+  payload: Record<string, unknown>;
+}
+
+/** A golden round after an edit of its events, renumbered. */
+function tampered(change: (events: Wire[]) => void) {
+  const altered = JSON.parse(JSON.stringify(goldenRun().rounds[0]!)) as {
+    events: Wire[];
+    total: string;
+  };
+  change(altered.events);
+  altered.events.forEach((event, sequence) => (event.sequence = sequence));
+  return altered;
+}
+
+const writes = (id: string) => (event: Wire) =>
+  event.payload["id"] === id && event.payload["previous"] !== null;
+const starts = (id: string) => (event: Wire) =>
+  event.payload["id"] === id && event.payload["previous"] === null;
+const converts = (event: Wire) =>
+  event.payload["operation"] === "symbol-convert";
+const counter = (value: unknown) => (value as { value: number }).value;
+const found = (events: Wire[], match: (event: Wire) => boolean) => {
+  const event = events.find(match);
+  if (!event) throw new Error("fixture has no such event");
+  return event;
+};
+
+/** Move every spin count of the feature by the same amount. */
+function shiftSpins(events: Wire[], by: number) {
+  for (const { payload } of events) {
+    if (payload["id"] !== "spins-remaining") continue;
+    for (const key of ["previous", "value"]) {
+      const count = payload[key] as { value: number } | null;
+      if (count) count.value += by;
+    }
+  }
+}
+
+const tampers: (readonly [string, (events: Wire[]) => void])[] = [
+  [
+    "a conversion on the paid spin",
+    (events: Wire[]) => {
+      const paid = events.findIndex(
+        ({ payload }) => payload["kind"] === "grid-revealed",
+      );
+      const move = structuredClone(found(events, converts));
+      move.modePath = [...events[paid]!.modePath];
+      move.runningTotal = events[paid]!.runningTotal;
+      events.splice(paid + 1, 0, move);
+    },
+  ],
+  [
+    "two progress writes on one reveal",
+    (events: Wire[]) => {
+      const first = found(
+        events,
+        (event) =>
+          writes("conversion-progress")(event) &&
+          counter(event.payload["previous"]) % 3 !== 2 &&
+          counter(event.payload["value"]) -
+            counter(event.payload["previous"]) >=
+            2,
+      );
+      const second = structuredClone(first);
+      const middle = {
+        type: "counter",
+        value: counter(first.payload["previous"]) + 1,
+      };
+      first.payload["value"] = middle;
+      second.payload["previous"] = middle;
+      events.splice(events.indexOf(first) + 1, 0, second);
+    },
+  ],
+  ["other starting spins", (events: Wire[]) => shiftSpins(events, 91)],
+  [
+    "other starting progress",
+    (events: Wire[]) => {
+      found(events, starts("conversion-progress")).payload["value"] = {
+        type: "counter",
+        value: 1,
+      };
+      found(events, writes("conversion-progress")).payload["previous"] = {
+        type: "counter",
+        value: 1,
+      };
+    },
+  ],
+  [
+    "no starting progress",
+    (events: Wire[]) => {
+      events.splice(
+        events.indexOf(found(events, starts("conversion-progress"))),
+        1,
+      );
+      const next = found(events, writes("conversion-progress"));
+      next.payload["previous"] = null;
+    },
+  ],
+  ...["heldCells", "lockedValues", "reelMoves", "subtotal", "markerCount"].map(
+    (field): (typeof tampers)[number] => [
+      `${field} on a conversion`,
+      (events: Wire[]) => {
+        found(events, converts).payload[field] = {
+          heldCells: [{ position: [0, 0], scope: "feature" }],
+          lockedValues: [[[0, 0], "1000000"]],
+          reelMoves: [[0, 0, 1]],
+          subtotal: "1000000",
+          markerCount: 1,
+        }[field];
+      },
+    ],
+  ),
+];
+
+it.each(tampers)("rejects a ledger with %s", (_name, change) => {
+  expect(() => readSeededRound(tampered(change))).toThrow();
+});
+
+it("rejects a feature that exits with spins left", () => {
+  const altered = tampered((events) => {
+    const first = events.findIndex(
+      (event) =>
+        event.modePath.length > 1 &&
+        event.payload["kind"] === "win-rules-evaluated",
+    );
+    let end = first + 1;
+    while (events[end]!.payload["kind"] === "award-applied") end += 1;
+    const last = events[end - 1]!;
+    const closing = (modePath: string[], payload: Record<string, unknown>) => ({
+      ...last,
+      modePath,
+      delta: "0",
+      payload,
+    });
+    events.splice(
+      end,
+      events.length - end,
+      closing(last.modePath, { kind: "feature-exited" }),
+      closing([events[0]!.modePath[0]!], {
+        kind: "round-completed",
+        reason: "finished",
+      }),
+    );
+  });
+  altered.total = altered.events.at(-1)!.runningTotal;
+  expect(() => readSeededRound(altered)).toThrow(/exit/u);
+});
+
 it("rejects a conversion feature the evaluator cannot run", async () => {
   const feature = draft.features[0]!;
   const variant = (change: object) =>
@@ -141,6 +299,21 @@ it("rejects a conversion feature the evaluator cannot run", async () => {
   ]) {
     await expect(resolveLines(json)).rejects.toThrow();
   }
+});
+
+it("fits independent Free Spins weights as the evaluator does", () => {
+  const enabled = orchardLines.symbols.filter((symbol) => symbol.enabled);
+  const cells = withFeatureIndependentWeights(
+    converting(),
+    enabled.map(({ id }) => [id, 1] as const),
+  );
+  const support = geneticGeneSupportForResolved(
+    resolveLinesMath(linesAuthoringJson(cells)),
+  );
+  expect(geneticGeneSupport(cells).featureWeights).toBe(true);
+  expect(support.featureWeights).toBe(true);
+  expect(support.freeSpinsRules).toBe(false);
+  expect(support.modes["free-spins"]?.freeSpinsRules).toBe(false);
 });
 
 it("imports and saves the conversion with its rule sweeps disabled", async () => {
