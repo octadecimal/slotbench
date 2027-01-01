@@ -310,8 +310,8 @@
   ],
   "clips": [
     {
-      "kind": "effect",
       "id": "particles-small-back",
+      "kind": "effect",
       "name": "particles-small-back",
       "place": {
         "kind": "element",
@@ -353,8 +353,8 @@
       }
     },
     {
-      "kind": "effect",
       "id": "particles-small-front",
+      "kind": "effect",
       "name": "particles-small-front",
       "place": {
         "kind": "screen"
@@ -395,8 +395,8 @@
       }
     },
     {
-      "kind": "sequence",
       "id": "particles-small",
+      "kind": "sequence",
       "name": "particles-small",
       "length": 2700,
       "blocks": [
@@ -416,8 +416,8 @@
       "markers": []
     },
     {
-      "kind": "effect",
       "id": "particles-medium-back",
+      "kind": "effect",
       "name": "particles-medium-back",
       "place": {
         "kind": "element",
@@ -459,8 +459,8 @@
       }
     },
     {
-      "kind": "effect",
       "id": "particles-medium-front",
+      "kind": "effect",
       "name": "particles-medium-front",
       "place": {
         "kind": "screen"
@@ -501,8 +501,8 @@
       }
     },
     {
-      "kind": "sequence",
       "id": "particles-medium",
+      "kind": "sequence",
       "name": "particles-medium",
       "length": 3200,
       "blocks": [
@@ -522,8 +522,8 @@
       "markers": []
     },
     {
-      "kind": "effect",
       "id": "particles-big-back",
+      "kind": "effect",
       "name": "particles-big-back",
       "place": {
         "kind": "element",
@@ -565,8 +565,8 @@
       }
     },
     {
-      "kind": "effect",
       "id": "particles-big-front",
+      "kind": "effect",
       "name": "particles-big-front",
       "place": {
         "kind": "screen"
@@ -607,8 +607,8 @@
       }
     },
     {
-      "kind": "sequence",
       "id": "particles-big",
+      "kind": "sequence",
       "name": "particles-big",
       "length": 3700,
       "blocks": [
@@ -628,12 +628,12 @@
       "markers": []
     },
     {
+      "id": "piece-gardener-idle",
       "target": {
         "id": "piece-gardener",
         "kind": "element"
       },
       "kind": "movement",
-      "id": "piece-gardener-idle",
       "name": "idle",
       "length": 2800,
       "strength": 1,
@@ -664,12 +664,12 @@
       ]
     },
     {
+      "id": "piece-gardener-win-small",
       "target": {
         "id": "piece-gardener",
         "kind": "element"
       },
       "kind": "movement",
-      "id": "piece-gardener-win-small",
       "name": "win-small",
       "length": 420,
       "strength": 1,
@@ -712,12 +712,12 @@
       "keepPictures": true
     },
     {
+      "id": "piece-gardener-win-medium",
       "target": {
         "id": "piece-gardener",
         "kind": "element"
       },
       "kind": "movement",
-      "id": "piece-gardener-win-medium",
       "name": "win-medium",
       "length": 1660,
       "strength": 1,
@@ -993,12 +993,12 @@
       "keepPictures": true
     },
     {
+      "id": "piece-gardener-win-big",
       "target": {
         "id": "piece-gardener",
         "kind": "element"
       },
       "kind": "movement",
-      "id": "piece-gardener-win-big",
       "name": "win-big",
       "length": 2720,
       "strength": 1,
@@ -1580,12 +1580,12 @@
       "keepPictures": true
     },
     {
+      "id": "piece-gardener-way-back",
       "target": {
         "id": "piece-gardener",
         "kind": "element"
       },
       "kind": "movement",
-      "id": "piece-gardener-way-back",
       "name": "way-back",
       "length": 360,
       "strength": 1,
@@ -1628,12 +1628,12 @@
       "keepPictures": true
     },
     {
+      "id": "game-logo-win",
       "target": {
         "id": "game-logo",
         "kind": "element"
       },
       "kind": "movement",
-      "id": "game-logo-win",
       "name": "logo-win",
       "length": 700,
       "strength": 1,
@@ -1822,6 +1822,62 @@
               "pose": [0, 0, 0, 1, 1]
             }
           ]
+        }
+      ]
+    },
+    {
+      "kind": "movement",
+      "id": "piece-gardener-reach",
+      "name": "reach",
+      "target": {
+        "kind": "element",
+        "id": "piece-gardener"
+      },
+      "length": 600,
+      "strength": 1,
+      "hold": 0,
+      "easing": "soft",
+      "bones": [
+        {
+          "boneId": "feet",
+          "keys": [
+            {
+              "at": 0,
+              "pose": [0, 0, 0, 1, 1]
+            },
+            {
+              "at": 0.3,
+              "pose": [0, 0, -0.09, 0.98, 1.04]
+            },
+            {
+              "at": 0.55,
+              "pose": [0, 0, -0.07, 1.01, 0.99]
+            },
+            {
+              "at": 1,
+              "pose": [0, 0, 0, 1, 1]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "sequence",
+      "id": "piece-gardener-tap",
+      "name": "quick tap",
+      "length": 600,
+      "blocks": [
+        {
+          "id": "b1",
+          "clipId": "piece-gardener-reach",
+          "start": 0,
+          "length": 600
+        }
+      ],
+      "markers": [
+        {
+          "name": "touch",
+          "at": 180
         }
       ]
     }

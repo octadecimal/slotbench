@@ -1,4 +1,5 @@
-// Gives the tall picture of Opening Six, and the one beneath it, a short movement:
+// Gives the tall picture of Opening Six, and the one beneath it, a short movement, and its
+// figure the reach that starts an opening:
 //   node apps/mechanaria/client/make-game/tall-movements.ts libs/mechanaria/games/opening-six
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -90,6 +91,41 @@ function opens(id: string, bones: Record<string, ReturnType<typeof grow>>) {
   };
 }
 
+/** The figure leans to the reels, and the mark says when it is there. */
+const reach = [
+  {
+    kind: "movement",
+    id: "piece-gardener-reach",
+    name: "reach",
+    target: { kind: "element", id: "piece-gardener" },
+    length: 600,
+    strength: 1,
+    hold: 0,
+    easing: "soft",
+    bones: [
+      {
+        boneId: "feet",
+        keys: [
+          { at: 0, pose: still },
+          { at: 0.3, pose: [0, 0, -0.09, 0.98, 1.04] },
+          { at: 0.55, pose: [0, 0, -0.07, 1.01, 0.99] },
+          { at: 1, pose: still },
+        ],
+      },
+    ],
+  },
+  {
+    kind: "sequence",
+    id: "piece-gardener-tap",
+    name: "quick tap",
+    length: 600,
+    blocks: [
+      { id: "b1", clipId: "piece-gardener-reach", start: 0, length: 600 },
+    ],
+    markers: [{ name: "touch", at: 180 }],
+  },
+];
+
 const folder = argv[2];
 if (folder === undefined) throw new Error("Name the folder of the game.");
 const sceneFile = join(folder, "scene/scene.json");
@@ -101,13 +137,20 @@ const nameOf = (checksum: string) =>
   `scene/motion-${checksum.slice(0, 8)}.json`;
 const before = nameOf(scene.animation.motion);
 const target = z.looseObject({ id: z.string() });
-const entry = z.looseObject({ target: target.optional() });
+const entry = z.looseObject({
+  id: z.string().optional(),
+  target: target.optional(),
+});
 const motion = z
   .looseObject({ rigs: z.array(entry), clips: z.array(entry) })
   .parse(JSON.parse(await readFile(join(folder, before), "utf8")));
 const ours = ["tall-top", "tall-water"];
 const others = (list: z.infer<typeof entry>[]) =>
-  list.filter((one) => !ours.includes(one.target?.id ?? ""));
+  list.filter(
+    (one) =>
+      !ours.includes(one.target?.id ?? "") &&
+      !reach.some(({ id }) => id === one.id),
+  );
 const made = {
   ...motion,
   rigs: [
@@ -128,6 +171,7 @@ const made = {
       top: grow(300, 620, 0.015),
     }),
     opens("tall-water", { pool: grow(0, 500, 0) }),
+    ...reach,
   ],
 };
 const checksum = await motionChecksum(readMotion(made));
