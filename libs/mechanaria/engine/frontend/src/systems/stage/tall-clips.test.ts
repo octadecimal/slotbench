@@ -269,6 +269,33 @@ describe("the clips of an open reel", () => {
 });
 
 describe("an open reel whose layout changes", () => {
+  // With less movement an open reel is shown once, and never again with another state.
+  it("is drawn again after a rotation and a change of look, though it shows the same", () => {
+    const { built, attach, drawn, change } = table();
+    const { node } = attach(0);
+    const still = { ...standing, clip: { row: undefined } };
+    node.show(still);
+    const draws = drawn(0).map((mesh) => {
+      if (!(mesh.geometry instanceof MeshGeometry)) throw new Error("No mesh.");
+      return vi.spyOn(mesh.geometry.getBuffer("aPosition"), "update");
+    });
+    node.show(still);
+    expect(draws.map((spy) => spy.mock.calls.length)).toEqual([0, 0]);
+    const look = [...readScene(wholeGame).looks!.keys()][0]!;
+    for (const to of [
+      () => built.turn(true),
+      () => built.turn(false),
+      () => built.setLook(look),
+      () => built.setLook(undefined),
+    ]) {
+      for (const spy of draws) spy.mockClear();
+      change(to);
+      built.layoutChanged();
+      expect(drawn(0)).toHaveLength(2);
+      for (const spy of draws) expect(spy).toHaveBeenCalled();
+    }
+  });
+
   it("keeps its clip on the reel, and the player stays away", () => {
     const { built, attach, element, meshes, drawn, top, change } = table();
     const { node } = attach(0);

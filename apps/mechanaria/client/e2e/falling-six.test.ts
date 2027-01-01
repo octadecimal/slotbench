@@ -912,6 +912,70 @@ for (const { made, played } of openingSix)
       });
     }
 
+    test("still shows an open reel that stands still after lost graphics and a rotation", async ({
+      browser,
+    }) => {
+      const scene = readScene(
+        JSON.parse(
+          await readFile(join(openingSixDir, "scene/scene.json"), "utf8"),
+        ) as unknown,
+      );
+      const open = [false, true, true, true, false];
+      const under = async (page: Page) =>
+        reelsUnderTallPicture(
+          await page.screenshot({
+            clip: clipForElement(
+              scene,
+              page.viewportSize()!.width,
+              page.viewportSize()!.height,
+              "reel-cells",
+            ),
+          }),
+        );
+      const staticServer = await serveStatic(standaloneOut);
+      // With less movement nothing asks for the open reels to be drawn again.
+      const context = await browser.newContext({
+        viewport: landscape,
+        reducedMotion: "reduce",
+      });
+      const page = await context.newPage();
+      try {
+        const watched = watchContextLossErrors(page);
+        await installContextLossProbe(page);
+        await page.goto(staticServer.url);
+        const button = page.getByRole("button", { name: "3 open" });
+        await expect(button).toBeEnabled();
+        await expect(page.locator(".sl")).toHaveCount(0);
+        await button.click();
+        await expect(button).toBeDisabled();
+        await expect(button).toBeEnabled();
+        await expect.poll(() => under(page)).toEqual(open);
+        // The light of the win is still fading. Wait until nothing changes.
+        let last = await page.screenshot();
+        await expect
+          .poll(
+            async () => {
+              const now = await page.screenshot();
+              const same = now.equals(last);
+              last = now;
+              return same;
+            },
+            { intervals: [500] },
+          )
+          .toBe(true);
+        // It compares the picture before the loss with the one after.
+        await loseAndRestoreAtMoment(page);
+        for (const size of [portrait, landscape]) {
+          await page.setViewportSize(size);
+          await expect.poll(() => under(page)).toEqual(open);
+        }
+        expect(watched.problems).toEqual([]);
+      } finally {
+        await context.close();
+        await staticServer.stop();
+      }
+    });
+
     test("keeps its open reels through a rotation in mid-wave, a second opening and lost graphics", async ({
       browser,
     }) => {
