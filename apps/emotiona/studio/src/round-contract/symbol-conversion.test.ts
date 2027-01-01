@@ -484,6 +484,44 @@ it.each([2, 1] as const)(
   },
 );
 
+/**
+ * Pay an extra credit after one event. The capping credit pays that much less,
+ * so the totals, the cap and the sequence numbers still agree.
+ */
+function extraCredit(events: Wire[], after: Wire) {
+  const capping = found(events, credit);
+  const amount = 1_000_000n;
+  const plus = (value: string, by: bigint) => (BigInt(value) + by).toString();
+  const start = events.indexOf(after) + 1;
+  for (const event of events.slice(start, events.indexOf(capping)))
+    event.runningTotal = plus(event.runningTotal, amount);
+  capping.delta = plus(capping.delta, -amount);
+  events.splice(start, 0, {
+    ...after,
+    delta: amount.toString(),
+    runningTotal: plus(after.runningTotal, amount),
+    payload: {
+      kind: "award-applied",
+      id: "extra",
+      requested: amount.toString(),
+    },
+  });
+}
+
+it("rejects a credit between the feature entry and its first write", () => {
+  const altered = tampered((events) => {
+    extraCredit(events, found(events, kind("feature-entered")));
+  });
+  expect(() => readSeededRound(altered)).toThrow(/symbol conversion/iu);
+});
+
+it("accepts a credit on the paid spin before the feature entry", () => {
+  const altered = tampered((events) => {
+    extraCredit(events, found(events, kind("win-rules-evaluated")));
+  });
+  expect(() => readSeededRound(altered)).not.toThrow();
+});
+
 it("accepts a base round, and capped rounds with independent cells", () => {
   expect(() => readSeededRound(tampered(baseOnly))).not.toThrow();
   for (const golden of [featureCellsBase64, baseCellsBase64])

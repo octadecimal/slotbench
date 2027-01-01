@@ -70,6 +70,7 @@ export function verifySymbolConversion(events: Events) {
     "ready";
   let progress: number | undefined;
   let remaining: number | undefined;
+  let entered = false;
   let mode = false;
   let counted = false;
   let crossed = 0;
@@ -78,7 +79,7 @@ export function verifySymbolConversion(events: Events) {
   let owed: { readonly id: string; readonly amount: bigint }[] = [];
   for (const { payload, modePath } of events) {
     // Once the feature starts, every credit pays one of its wins, in order.
-    if (payload.kind === "award-applied" && remaining !== undefined) {
+    if (payload.kind === "award-applied" && entered) {
       const win = owed.shift();
       ensure(
         phase === "ready" &&
@@ -86,6 +87,11 @@ export function verifySymbolConversion(events: Events) {
           win.amount === payload.requested,
         "Invalid symbol conversion credit.",
       );
+      continue;
+    }
+    if (payload.kind === "feature-entered") {
+      ensure(!entered, "Invalid symbol conversion entry.");
+      entered = true;
       continue;
     }
     // The exit belongs to the feature path, whichever path records it.
