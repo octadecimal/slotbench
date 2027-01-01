@@ -2557,21 +2557,6 @@ async function writeGame(
   const stagedMath = join(folder, "math");
   await cp(join(mathSource, "math"), stagedMath, { recursive: true });
   const opened = await readGameFolder(folder);
-  // A falling round marks its winners in each step, so that a player sees what leaves.
-  // Reels that open change the grid too, so only the operation tells the two apart.
-  if (
-    list.wins?.quiet === "amount" &&
-    opened.math.rounds.some(({ events }) =>
-      events.some(
-        ({ payload }) =>
-          payload.kind === "grid-transformed" &&
-          payload.operation === "cascade",
-      ),
-    )
-  )
-    throw new Error(
-      `wins.quiet "amount" is only for games without falls, and symbols fall in the math "${list.math ?? "sample-six"}". Choose "box".`,
-    );
   const { errors } = checkFrontend(opened);
   if (errors.length)
     throw new Error(

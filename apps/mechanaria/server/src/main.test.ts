@@ -5,6 +5,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -115,6 +116,39 @@ it.each([
     expect.stringContaining(reason) as string,
   ]);
 });
+
+it(
+  "refuses a falling game that was told to show only the amount",
+  limit,
+  async () => {
+    const source = new URL(
+      "../../../../libs/mechanaria/games/falling-six/",
+      import.meta.url,
+    );
+    const copy = join(folder, "falls");
+    for (const part of ["game.json", "scene", "assets", "math"]) {
+      cpSync(new URL(part, source), join(copy, part), { recursive: true });
+    }
+    const file = join(copy, "game.json");
+    const game = readFileSync(file, "utf8");
+    const changed = game.replace(
+      '"highlight.maxTime"',
+      '"highlight.quiet": "amount", "highlight.maxTime"',
+    );
+    expect(changed).not.toBe(game);
+    writeFileSync(file, changed);
+
+    const { closed, said } = run("--data", "falls-data", "--game", copy);
+    const [code] = (await closed) as [number];
+    expect([code, said()]).toEqual([
+      1,
+      expect.stringContaining(
+        'wins.quiet "amount" is only for games without falls',
+      ) as string,
+    ]);
+    expect(existsSync(join(folder, "falls-data"))).toBe(false);
+  },
+);
 
 it(
   "opens a game relative to the command and refuses two bad files before making a journal",

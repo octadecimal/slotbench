@@ -533,7 +533,7 @@ export async function openPageGame(
         triggerSpin: input.triggerSpin,
         ...(activeChrome?.infoDialog && {
           infoDialog: activeChrome.infoDialog,
-          closeInfoDialog: () => activeChrome.closeInfo(true, true),
+          closeInfoDialog: (by) => activeChrome.closeInfo(true, true, by),
         }),
         disabled: wantsCheck || wantsProbe,
         blocked: Boolean(loader),

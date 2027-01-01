@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Browser, type Page } from "@playwright/test";
 import { settledOfRound } from "mechanaria-engine-core/engine";
 import { toMinorUnits } from "mechanaria-engine-core/wire";
 import {
@@ -1118,6 +1118,116 @@ test.describe("standalone page without a server", () => {
       await staticServer.stop();
     }
   });
+
+  async function onStandalone(
+    browser: Browser,
+    viewport: { width: number; height: number },
+    use: (page: Page) => Promise<void>,
+  ) {
+    const staticServer = await serveStatic(standaloneOut);
+    const ctx = await browser.newContext({ viewport });
+    const page = await ctx.newPage();
+    const watcher = watchErrors(page);
+    try {
+      await page.goto(staticServer.url);
+      await expect(page.getByRole("button", { name: "Spin" })).toBeEnabled({
+        timeout: 30_000,
+      });
+      await expect(page.locator(".sl")).toHaveCount(0);
+      await use(page);
+      expect(watcher.problems).toEqual([]);
+    } finally {
+      watcher.stop();
+      await ctx.close();
+      await staticServer.stop();
+    }
+  }
+
+  // So small that the round buttons stand in the info window.
+  const small = { width: 400, height: 240 };
+
+  test("a recorded round picked by pointer leaves Space to the game, also in a window opened by key", async ({
+    browser,
+  }) => {
+    await onStandalone(browser, small, async (page) => {
+      await page.locator("#ds-info-btn").focus();
+      await page.keyboard.press("Enter");
+      const round = page.locator("#ds-info-pop #ds-rounds button").first();
+      await round.click();
+      await expect(page.locator("#ds-info-pop")).toBeHidden();
+      await expect(round).toBeEnabled();
+      await page.keyboard.press("Space");
+      await expect(round).toBeDisabled();
+      await expect(page.locator("#ds-info-pop")).toBeHidden();
+    });
+  });
+
+  test("a recorded round picked by key returns the focus to the info button", async ({
+    browser,
+  }) => {
+    await onStandalone(browser, small, async (page) => {
+      const info = page.locator("#ds-info-btn");
+      await info.focus();
+      await page.keyboard.press("Enter");
+      await page.locator("#ds-info-pop #ds-rounds button").first().focus();
+      await page.keyboard.press("Enter");
+      await expect(page.locator("#ds-info-pop")).toBeHidden();
+      await expect(info).toBeFocused();
+    });
+  });
+
+  test("a press dragged off a round button leaves Space to the game", async ({
+    browser,
+  }) => {
+    await onStandalone(browser, { width: 640, height: 360 }, async (page) => {
+      const round = page.locator("#ds-rounds button").first();
+      await round.hover();
+      await page.mouse.down();
+      await page.mouse.move(320, 180);
+      await page.mouse.up();
+      await expect(round).toBeEnabled();
+      await page.keyboard.press("Space");
+      // Read once, as the spin starts: a played round would mark its button.
+      const during = await page.waitForFunction(() => {
+        const first =
+          document.querySelector<HTMLButtonElement>("#ds-rounds button");
+        return first?.disabled ? first.className : undefined;
+      });
+      expect(await during.jsonValue()).toBe("ds-round-btn");
+    });
+  });
+
+  for (const [what, selector] of [
+    ["info", "#ds-info-btn"],
+    ["full screen", "#ds-fs"],
+  ] as const) {
+    test(`a round button clicked while the ${what} button has the focus gives Space to the game`, async ({
+      browser,
+    }) => {
+      await onStandalone(browser, { width: 640, height: 360 }, async (page) => {
+        const button = page.locator(selector);
+        for (let press = 0; press < 10; press += 1) {
+          if (await button.evaluate((el) => el === document.activeElement)) {
+            break;
+          }
+          await page.keyboard.press("Tab");
+        }
+        await expect(button).toBeFocused();
+        const round = page.locator("#ds-rounds button").last();
+        await round.click();
+        await expect(round).toBeDisabled();
+        await expect(round).toBeEnabled({ timeout: 30_000 });
+
+        await page.keyboard.press("Space");
+        await expect(round).toBeDisabled();
+        await expect(page.locator("#ds-info-pop")).toBeHidden();
+        await expect(page.locator("#ds-fs")).toHaveAttribute(
+          "aria-pressed",
+          "false",
+        );
+      });
+    });
+  }
 
   test("recorded-round quiet loss button renders plain text, pays 0, and triggers no celebration on any frame", async ({
     browser,
