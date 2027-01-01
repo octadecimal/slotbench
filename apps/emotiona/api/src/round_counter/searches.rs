@@ -13,7 +13,7 @@ use std::{
 
 use serde::Serialize;
 
-/// Searches that are not running, kept per account for repeated and late cancels.
+/// Searches that are not running, kept per account for early and late cancels.
 const KEPT_PER_ACCOUNT: usize = 64;
 const KEPT_FOR: Duration = Duration::from_secs(600);
 
@@ -24,6 +24,8 @@ pub(super) enum Outcome {
     Stopped,
     /// The run was stored before the cancellation arrived.
     Saved,
+    /// No run is known by this ID, so one may have been stored and forgotten.
+    Unknown,
 }
 
 /// One search. Its lock orders cancellation against the run's one write.
@@ -65,17 +67,41 @@ impl Search {
     }
 }
 
+/// When a search stopped running, or was cancelled before it ran. `order`
+/// tells apart two that the clock cannot.
+#[derive(Clone, Copy)]
+struct Kept {
+    at: Instant,
+    order: u64,
+}
+
 #[derive(Clone, Copy)]
 enum Phase {
     /// Cancelled before its run arrived.
-    Early(Instant),
+    Early(Kept),
     Running,
-    Ended(Instant),
+    Ended(Kept),
 }
 
 type Key = (i64, String);
-type Entries = HashMap<Key, (Arc<Search>, Phase)>;
 
+#[derive(Default)]
+struct Entries {
+    searches: HashMap<Key, (Arc<Search>, Phase)>,
+    /// The order of the next search to be kept.
+    next: u64,
+}
+
+impl Entries {
+    fn kept(&mut self, at: Instant) -> Kept {
+        let order = self.next;
+        self.next += 1;
+        Kept { at, order }
+    }
+}
+
+/// History lives as long as the process and is bounded, so an ID that is not
+/// here may still belong to a run that was stored.
 #[derive(Default)]
 pub(crate) struct Searches(Mutex<Entries>);
 
@@ -89,10 +115,12 @@ impl Drop for Running {
     fn drop(&mut self) {
         if let Some((searches, key)) = self.registered.take() {
             let mut entries = searches.entries();
-            if let Some((_, phase)) = entries.get_mut(&key) {
-                *phase = Phase::Ended(Instant::now());
+            let now = Instant::now();
+            let ended = Phase::Ended(entries.kept(now));
+            if let Some((_, phase)) = entries.searches.get_mut(&key) {
+                *phase = ended;
             }
-            prune(&mut entries, key.0, Instant::now());
+            prune(&mut entries, key.0, now);
         }
     }
 }
@@ -114,12 +142,14 @@ impl Searches {
         let key = (account, id.to_owned());
         let mut entries = self.entries();
         prune(&mut entries, account, Instant::now());
-        let search = match entries.get(&key) {
+        let search = match entries.searches.get(&key) {
             None => Arc::default(),
             Some((search, Phase::Early(_))) => Arc::clone(search),
             Some(_) => return None,
         };
-        entries.insert(key.clone(), (Arc::clone(&search), Phase::Running));
+        entries
+            .searches
+            .insert(key.clone(), (Arc::clone(&search), Phase::Running));
         Some(Running {
             search,
             registered: Some((Arc::clone(self), key)),
@@ -127,41 +157,61 @@ impl Searches {
     }
 
     /// Cancels the account's search, or the run that arrives with this ID later.
-    /// Blocks while that search is writing its run.
+    /// Only a run that has arrived gets an answer about what it stored. Blocks
+    /// while that run is being written.
     pub(super) fn cancel(&self, account: i64, id: &str) -> Outcome {
+        self.cancel_at(account, id, Instant::now())
+    }
+
+    fn cancel_at(&self, account: i64, id: &str, now: Instant) -> Outcome {
+        let key = (account, id.to_owned());
         let search = {
             let mut entries = self.entries();
-            let (search, _) = entries
-                .entry((account, id.to_owned()))
-                .or_insert_with(|| (Arc::default(), Phase::Early(Instant::now())));
-            let search = Arc::clone(search);
-            prune(&mut entries, account, Instant::now());
-            search
+            prune(&mut entries, account, now);
+            match entries.searches.get(&key) {
+                Some((_, Phase::Early(_))) => return Outcome::Unknown,
+                Some((search, _)) => Arc::clone(search),
+                None => {
+                    // Stopped before the registry is unlocked, so the run that
+                    // takes this entry over sees it.
+                    let search = Arc::<Search>::default();
+                    search.stop.store(true, Ordering::Relaxed);
+                    let early = Phase::Early(entries.kept(now));
+                    entries.searches.insert(key, (search, early));
+                    prune(&mut entries, account, now);
+                    return Outcome::Unknown;
+                }
+            }
         };
         // The registry is unlocked, so a write holds up only its own cancel.
         search.cancel()
     }
 }
 
-/// Forgets what has been kept too long, then the account's oldest beyond its
-/// limit. Running searches stay: the run slots bound them.
+/// Forgets what has been kept too long, then what the account has beyond its
+/// limit: ended runs before early cancels, oldest first. Running searches stay,
+/// as the run slots bound them.
 fn prune(entries: &mut Entries, account: i64, now: Instant) {
-    let since = |phase: &Phase| match phase {
-        Phase::Early(at) | Phase::Ended(at) => Some(*at),
+    let kept = |phase: &Phase| match phase {
+        Phase::Early(kept) => Some((true, *kept)),
+        Phase::Ended(kept) => Some((false, *kept)),
         Phase::Running => None,
     };
-    entries.retain(|_, (_, phase)| {
-        since(phase).is_none_or(|at| now.saturating_duration_since(at) < KEPT_FOR)
+    entries.searches.retain(|_, (_, phase)| {
+        kept(phase).is_none_or(|(_, kept)| now.saturating_duration_since(kept.at) < KEPT_FOR)
     });
-    let mut kept: Vec<_> = entries
+    let mut excess: Vec<_> = entries
+        .searches
         .iter()
         .filter(|(key, _)| key.0 == account)
-        .filter_map(|(key, (_, phase))| since(phase).map(|at| (at, key.clone())))
+        .filter_map(|(key, (_, phase))| {
+            kept(phase).map(|(early, kept)| ((early, kept.order), key.clone()))
+        })
         .collect();
-    if kept.len() > KEPT_PER_ACCOUNT {
-        kept.sort();
-        for (_, key) in &kept[..kept.len() - KEPT_PER_ACCOUNT] {
-            entries.remove(key);
+    if excess.len() > KEPT_PER_ACCOUNT {
+        excess.sort();
+        for (_, key) in &excess[..excess.len() - KEPT_PER_ACCOUNT] {
+            entries.searches.remove(key);
         }
     }
 }
@@ -225,13 +275,64 @@ mod tests {
         for index in 0..KEPT_PER_ACCOUNT * 2 {
             searches.cancel(1, &index.to_string());
         }
-        assert_eq!(searches.entries().len(), KEPT_PER_ACCOUNT + 2);
+        assert_eq!(searches.entries().searches.len(), KEPT_PER_ACCOUNT + 2);
         assert!(searches.start(1, Some("running")).is_none());
         drop(running);
-        assert_eq!(searches.entries().len(), KEPT_PER_ACCOUNT + 1);
+        assert_eq!(searches.entries().searches.len(), KEPT_PER_ACCOUNT + 1);
 
         let mut entries = searches.entries();
         prune(&mut entries, 1, Instant::now() + KEPT_FOR);
-        assert!(entries.is_empty());
+        assert!(entries.searches.is_empty());
+    }
+
+    #[test]
+    fn a_cancel_with_no_run_to_go_by_is_never_confirmed() {
+        let searches = Arc::new(Searches::default());
+        // Never seen, then repeated while its run is still to come.
+        assert_eq!(searches.cancel(1, "early"), Outcome::Unknown);
+        assert_eq!(searches.cancel(1, "early"), Outcome::Unknown);
+        let running = searches.start(1, Some("early")).unwrap();
+        assert!(running.search.stopped());
+        assert_eq!(searches.cancel(1, "early"), Outcome::Stopped);
+
+        // A saved run that a restart or its age has forgotten.
+        let running = searches.start(1, Some("saved")).unwrap();
+        running.search.commit(|| (), || Ok(())).unwrap();
+        drop(running);
+        assert_eq!(searches.cancel(1, "saved"), Outcome::Saved);
+        assert_eq!(searches.cancel(2, "saved"), Outcome::Unknown);
+        assert_eq!(
+            Searches::default().cancel(1, "saved"),
+            Outcome::Unknown,
+            "after a restart"
+        );
+        assert_eq!(
+            searches.cancel_at(1, "saved", Instant::now() + KEPT_FOR),
+            Outcome::Unknown,
+            "after it expired"
+        );
+    }
+
+    #[test]
+    fn the_newest_early_cancel_outlasts_a_tie_in_time() {
+        let searches = Arc::new(Searches::default());
+        let now = Instant::now();
+        // The newest sorts first by name.
+        for index in (0..=KEPT_PER_ACCOUNT).rev() {
+            searches.cancel_at(1, &format!("{index:03}"), now);
+        }
+        let running = searches.start(1, Some("000")).unwrap();
+        assert!(running.search.stopped());
+    }
+
+    #[test]
+    fn ended_runs_are_forgotten_before_early_cancels() {
+        let searches = Arc::new(Searches::default());
+        searches.cancel(1, "early");
+        for index in 0..KEPT_PER_ACCOUNT * 2 {
+            drop(searches.start(1, Some(&index.to_string())).unwrap());
+        }
+        assert_eq!(searches.entries().searches.len(), KEPT_PER_ACCOUNT);
+        assert!(searches.start(1, Some("early")).unwrap().search.stopped());
     }
 }

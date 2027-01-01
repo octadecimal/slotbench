@@ -691,10 +691,13 @@ test("cancels a paid-round counter search, then downloads a package that verifie
   await generate.click();
   const cancelled = page.waitForResponse(/\/round-counter\/runs\/cancel$/u);
   await page.getByRole("button", { name: "Cancel generation" }).click();
-  expect(await (await cancelled).json()).toEqual({ outcome: "stopped" });
+  // The held request never reaches the server, which therefore confirms nothing.
+  expect(await (await cancelled).json()).toEqual({ outcome: "unknown" });
   await aborted;
   await expect(
-    page.getByText("Generation cancelled. Nothing was changed."),
+    page.getByText(
+      "Studio could not confirm the cancellation. A run may still be saved.",
+    ),
   ).toBeVisible();
   await expect(download).toBeDisabled();
 

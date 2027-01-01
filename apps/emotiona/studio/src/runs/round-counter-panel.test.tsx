@@ -808,10 +808,16 @@ describe("RoundCounterAnalysisPanel export cap gate", () => {
     await studio.download();
   });
 
-  it("does not claim nothing changed when the server cannot confirm", async () => {
+  it.each([
+    [
+      "the server has no record of the search",
+      () => Promise.resolve(json({ outcome: "unknown" })),
+    ],
+    ["the cancel fails", () => Promise.reject(new TypeError("offline"))],
+  ])("does not claim nothing changed when %s", async (_case, reply) => {
     const studio = await approvedRun();
     studio.nextRun(deferred<Response>().promise);
-    studio.nextCancel(Promise.reject(new TypeError("offline")));
+    studio.nextCancel(reply());
     await studio.generate();
     fireEvent.click(screen.getByRole("button", { name: "Cancel generation" }));
     await studio.says(

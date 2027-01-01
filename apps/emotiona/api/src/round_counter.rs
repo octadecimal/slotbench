@@ -537,10 +537,12 @@ async fn create_run(
     let cancel = CancelOnDrop(Arc::new(AtomicBool::new(false)));
     let gone = Arc::clone(&cancel.0);
     let searches = Arc::clone(&state.searches);
+    let run_gate = state.run_gate;
     crate::handle_with_limit(
         request,
         Some(state.run_limit),
-        state.run_gate,
+        // Entered below, once the run can be cancelled by name.
+        None,
         MAX_V8_REQUEST_BYTES,
         move |body| {
             let input: CreateRunInput<'_> = serde_json::from_str(json_body(body)?.get())
@@ -558,6 +560,7 @@ async fn create_run(
                     Some("searchId"),
                 )
             })?;
+            crate::enter_run(run_gate.as_ref());
             let cancelled = || gone.load(Ordering::Relaxed) || running.search.stopped();
             let check_cancelled = || {
                 if cancelled() {

@@ -1782,9 +1782,15 @@ async fn a_cancel_by_its_owner_stops_a_run_whose_connection_stays_open() {
     let other = sign_in(site.router(), "other", PASSWORD).await;
     let mut body = rare_line_run(&site, &cookie, 7).await;
 
-    for (id, canceller, status, expected) in [
-        ("search-a", &other, "200 OK", 1),
-        ("search-b", &cookie, "422 Unprocessable Entity", 1),
+    for (id, canceller, outcome, status, expected) in [
+        ("search-a", &other, "unknown", "200 OK", 1),
+        (
+            "search-b",
+            &cookie,
+            "stopped",
+            "422 Unprocessable Entity",
+            1,
+        ),
     ] {
         body["searchId"] = json!(id);
         let run = HeldRun::start(&site, &cookie, &body).await;
@@ -1797,7 +1803,8 @@ async fn a_cancel_by_its_owner_stops_a_run_whose_connection_stays_open() {
         )
         .await;
         let cancel = answer(cancel).await;
-        assert!(cancel.ends_with(r#"{"outcome":"stopped"}"#), "{cancel}");
+        let acknowledged = json!({ "outcome": outcome }).to_string();
+        assert!(cancel.ends_with(&acknowledged), "{cancel}");
         assert!(
             run.run_limit.try_acquire().is_err(),
             "the slot is still held"
@@ -1833,10 +1840,11 @@ async fn a_search_id_orders_early_late_and_repeated_cancels() {
     };
     let stopped = (StatusCode::OK, json!({ "outcome": "stopped" }));
     let saved = (StatusCode::OK, json!({ "outcome": "saved" }));
+    let unknown = (StatusCode::OK, json!({ "outcome": "unknown" }));
 
-    // Before its run arrives.
-    assert_eq!(cancel("early").await, stopped);
-    assert_eq!(cancel("early").await, stopped);
+    // Before its run arrives, no cancel can say what became of it.
+    assert_eq!(cancel("early").await, unknown);
+    assert_eq!(cancel("early").await, unknown);
     let (status, refused) = run("early", 100_000).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
     assert_eq!(
@@ -1844,6 +1852,8 @@ async fn a_search_id_orders_early_late_and_repeated_cancels() {
         "Generation was cancelled. Nothing was changed."
     );
     assert_eq!(stored_runs(&site), 0);
+    // The refused run is now known.
+    assert_eq!(cancel("early").await, stopped);
 
     // After a run that stored nothing.
     let (status, short) = run("short", 10).await;
@@ -1858,6 +1868,15 @@ async fn a_search_id_orders_early_late_and_repeated_cancels() {
     let (status, again) = run("late", 100_000).await;
     assert_eq!(status, StatusCode::CONFLICT, "{again}");
     assert_eq!(stored_runs(&site), 1);
+    // A restarted service has no history, so it claims nothing about the run.
+    let restarted = post_json(
+        site.router(),
+        CANCEL_PATH,
+        &cookie,
+        json!({ "searchId": "late" }),
+    )
+    .await;
+    assert_eq!(restarted, unknown);
 
     for invalid in ["", "two words", &"x".repeat(65)] {
         assert_eq!(cancel(invalid).await.0, StatusCode::UNPROCESSABLE_ENTITY);

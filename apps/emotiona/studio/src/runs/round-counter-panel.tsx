@@ -194,7 +194,10 @@ async function createRoundCounterRun(
   };
 }
 
-/** What the server says a cancel did, or that it did not say. */
+/**
+ * What the server says a cancel did. "unconfirmed" covers a server that has no
+ * record of the search, as well as one that did not answer.
+ */
 type CancelOutcome = "stopped" | "saved" | "unconfirmed";
 
 interface Search {
