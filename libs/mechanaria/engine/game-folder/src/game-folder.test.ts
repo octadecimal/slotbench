@@ -4,6 +4,7 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  readdir,
   rm,
   symlink,
   writeFile,
@@ -163,6 +164,63 @@ it("accepts the Sample Six folder copied by hand", async () => {
     "small-win",
     "tension-miss",
   ]);
+});
+
+/** A copy of a game whose list of wins was changed by hand. */
+async function withQuiet(name: string, quiet: "box" | "amount") {
+  const from = fileURLToPath(new URL(`${name}/`, games));
+  const made = join(temp, name);
+  await mkdir(made);
+  await Promise.all(
+    ["game.json", "scene", "assets", "math"].map((part) =>
+      cp(join(from, part), join(made, part), { recursive: true }),
+    ),
+  );
+  const file = join(made, "game.json");
+  const game = JSON.parse(await readFile(file, "utf8")) as {
+    frontend: {
+      children: { winPresentation: { settings: Record<string, unknown> } };
+    };
+  };
+  game.frontend.children.winPresentation.settings["highlight.quiet"] = quiet;
+  await writeFile(file, JSON.stringify(game));
+  return made;
+}
+
+it("refuses amount by name for a game whose symbols fall", async () => {
+  const made = await withQuiet("falling-six", "amount");
+  await expect(readGameFolder(made)).rejects.toThrow(
+    /game\.json: frontend\/children\/winPresentation\/settings\/highlight\.quiet: wins\.quiet "amount" is only for games without falls.*Choose "box"/,
+  );
+});
+
+it.each([
+  ["no sample rounds", []],
+  ["only a losing sample", ["loss.json"]],
+] as const)(
+  "refuses amount for falls in the math, with %s",
+  async (_what, kept) => {
+    const made = await withQuiet("falling-six", "amount");
+    const samples = join(made, "math/rounds");
+    const files = await readdir(samples);
+    await Promise.all(
+      files
+        .filter((file) => !(kept as readonly string[]).includes(file))
+        .map((file) => rm(join(samples, file))),
+    );
+    await expect(readGameFolder(made)).rejects.toThrow(
+      /wins\.quiet "amount" is only for games without falls/,
+    );
+  },
+);
+
+it.each([
+  ["opening-six", "amount"],
+  ["falling-six", "box"],
+] as const)("opens %s with %s", async (name, quiet) => {
+  await expect(
+    readGameFolder(await withQuiet(name, quiet)),
+  ).resolves.toBeDefined();
 });
 
 it("names facts from other math", async () => {

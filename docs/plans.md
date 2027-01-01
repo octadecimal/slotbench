@@ -81,6 +81,7 @@ Read the plan for the work and its explicit dependencies. Follow the repository'
 | [Studio redesign](plans/studio-redesign.md) | Changing Studio's shell, navigation, design tokens, style guide or the layout of any stage, Home, sign-in, Playtest, the offline verifier or the live tour |
 | [Studio desktop UX](plans/studio-desktop-ux.md) | Following the desktop critique from starting or reopening a game through editing, generation, analysis, export and Playtest, including shared controls and layout. Also runs made before the first save, unapplied edits, result status and expiry, sharing a game, and the live tour’s names and wording |
 | [Emotiona AI chat](plans/emotiona-ai-chat.md) | Adding or changing the Ask Studio chat, its model sources, the worker on the owner's PC, members' OpenRouter keys, the server's secrets file, or starting a game from a prompt |
+| [Emotiona moments](plans/emotiona-moments.md) | Counting, showing, setting goals for or optimizing what happens between the wins: anticipation, spins that end one symbol short and quiet stretches. Also when changing how Playtest shows anticipation, or when comparing a finished set of spins with its reels |
 
 ## Mechanaria
 

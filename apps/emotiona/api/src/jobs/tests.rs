@@ -6162,6 +6162,7 @@ fn job_playtest_overflow_of_successful_spins_is_not_a_ledger_failure() {
         run_gate: None,
         generation_stub: false,
         generation_checkpoints: Arc::default(),
+        searches: Default::default(),
     };
     for source in ["natural", "final"] {
         let play = |count: u32, budget: usize| {

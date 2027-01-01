@@ -22,6 +22,7 @@ export const openStudio: OpenStudio = async (parts) => {
     scenes,
     math,
     world,
+    rounds,
     file,
     game: checked.value,
   });

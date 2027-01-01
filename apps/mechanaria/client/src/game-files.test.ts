@@ -35,6 +35,30 @@ describe("gameFiles plugin HTML and build validation", () => {
     if (temp) await rm(temp, { recursive: true, force: true });
   });
 
+  it("builds no page without a server for falls that show only the amount", async () => {
+    const folder = join(temp, "falls");
+    const from = fileURLToPath(
+      new URL("../../../../libs/mechanaria/games/falling-six", import.meta.url),
+    );
+    await Promise.all(
+      ["game.json", "page.json", "assets", "scene", "math"].map((entry) =>
+        cp(join(from, entry), join(folder, entry), { recursive: true }),
+      ),
+    );
+    const file = join(folder, "game.json");
+    const game = await readFile(file, "utf8");
+    const changed = game.replace(
+      '"highlight.maxTime"',
+      '"highlight.quiet": "amount", "highlight.maxTime"',
+    );
+    expect(changed).not.toBe(game);
+    await writeFile(file, changed);
+
+    await expect(gameFiles({ folder, standalone: true })).rejects.toThrow(
+      /wins\.quiet "amount" is only for games without falls/,
+    );
+  });
+
   it("omits viewport-fit=cover and page/standalone tags for a game without page.json", async () => {
     const plugin = await gameFiles({
       folder: pocketLinesDir,

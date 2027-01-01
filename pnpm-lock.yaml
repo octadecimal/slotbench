@@ -1073,6 +1073,12 @@ importers:
       mechanaria-wallet-backend:
         specifier: workspace:*
         version: link:../../modules/wallet/backend
+      mechanaria-win-highlight-frontend:
+        specifier: workspace:*
+        version: link:../../modules/win-highlight/frontend
+      mechanaria-win-presentation-frontend:
+        specifier: workspace:*
+        version: link:../../groups/win-presentation/frontend
       sharp:
         specifier: 0.35.6
         version: 0.35.6(@types/node@24.19.5)
