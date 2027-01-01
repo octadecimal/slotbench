@@ -24,6 +24,12 @@ import {
   shortStops,
   withoutTallMovement,
 } from "./game-folder.ts";
+import {
+  installContextLossProbe,
+  loseAndRestoreAtMoment,
+  watchContextLossErrors,
+} from "./context-loss.ts";
+import { holdTime } from "./time.ts";
 import { createServer, freePort } from "./server.ts";
 
 declare global {
@@ -768,4 +774,92 @@ for (const { made, played } of openingSix)
         }
       });
     }
+
+    if (!made) return;
+    test("keeps its open reels through a rotation in mid-wave, a second opening and lost graphics", async ({
+      browser,
+    }) => {
+      const scene = readScene(
+        JSON.parse(
+          await readFile(join(openingSixDir, "scene/scene.json"), "utf8"),
+        ) as unknown,
+      );
+      const cells = clipForElement(
+        scene,
+        landscape.width,
+        landscape.height,
+        "reel-cells",
+      );
+      const open = [false, true, true, true, false];
+      const staticServer = await serveStatic(standaloneOut);
+      const context = await browser.newContext({ viewport: landscape });
+      const page = await context.newPage();
+      try {
+        const watched = watchContextLossErrors(page);
+        await installContextLossProbe(page);
+        await page.clock.install();
+        await page.goto(staticServer.url);
+        const button = page.getByRole("button", { name: "3 open" });
+        await expect(button).toBeEnabled();
+        await expect(page.locator(".sl")).toHaveCount(0);
+        await holdTime(page);
+        const reel = (column: number) =>
+          page.screenshot({
+            clip: {
+              ...cells,
+              x: cells.x + (cells.width / 5) * column,
+              width: cells.width / 5,
+            },
+          });
+        /** Lets held time pass, a step at a time, until something is so. */
+        const until = async (isSo: () => Promise<boolean>) => {
+          await expect
+            .poll(
+              async () => {
+                await page.clock.runFor(100);
+                return isSo();
+              },
+              { intervals: [0], timeout: 20_000 },
+            )
+            .toBe(true);
+        };
+        const ended = async () => {
+          await until(() => button.isEnabled());
+          expect(
+            await reelsUnderTallPicture(await page.screenshot({ clip: cells })),
+          ).toEqual(open);
+        };
+
+        await button.click();
+        await expect(button).toBeDisabled();
+        // The reels have landed when the last one shows the same picture twice.
+        let last = await reel(4);
+        let landed = false;
+        await until(async () => {
+          const now = await reel(4);
+          landed = now.equals(last);
+          last = now;
+          return landed;
+        });
+        const [first, third] = [await reel(1), await reel(3)];
+        // The wave has reached the first reel and not yet the third.
+        await until(async () => !(await reel(1)).equals(first));
+        expect((await reel(3)).equals(third)).toBe(true);
+        await page.setViewportSize(portrait);
+        await page.clock.runFor(100);
+        await page.setViewportSize(landscape);
+        await ended();
+
+        await expect(button).toBeEnabled();
+        await button.click();
+        await expect(button).toBeDisabled();
+        await ended();
+
+        await loseAndRestoreAtMoment(page);
+        expect(watched.problems).toEqual([]);
+      } finally {
+        await context.close();
+        await staticServer.stop();
+      }
+    });
   });
