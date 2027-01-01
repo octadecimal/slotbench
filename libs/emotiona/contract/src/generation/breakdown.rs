@@ -1,4 +1,5 @@
 use super::{Discovery, Error, Generation, Outcome, discovery::parse_composed_feature_award};
+use crate::composed::CONVERSION_PROGRESS;
 use crate::{
     Amount,
     feasibility::Share,
@@ -93,6 +94,28 @@ pub struct Feature {
     pub entries: Vec<EventRef>,
     pub retriggers: Vec<EventRef>,
     pub resets: Vec<EventRef>,
+    /// Stage reach of a symbol conversion feature, apart from retriggers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub conversion: Option<Conversion>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Conversion {
+    /// The chance a round unlocks at least stage one, two, three and four.
+    pub stage_probability: [Share; crate::composed::CONVERSION_STAGES as usize],
+    pub spins_granted_per_round: Share,
+    pub crossings: Vec<EventRef>,
+}
+
+impl Default for Conversion {
+    fn default() -> Self {
+        Self {
+            stage_probability: std::array::from_fn(|_| Share::zero()),
+            spins_granted_per_round: Share::zero(),
+            crossings: Vec::new(),
+        }
+    }
 }
 
 impl Default for Feature {
@@ -106,6 +129,7 @@ impl Default for Feature {
             entries: Vec::new(),
             retriggers: Vec::new(),
             resets: Vec::new(),
+            conversion: None,
         }
     }
 }
@@ -296,6 +320,7 @@ fn record_round(
     features: &mut BTreeMap<Vec<String>, Feature>,
 ) -> Result<usize, Error> {
     let mut entries = BTreeSet::new();
+    let mut reached_stages = BTreeSet::new();
     let mut credits = Vec::new();
     let mut classic = BTreeMap::new();
     let mut candidates: BTreeMap<&str, &Candidate> = BTreeMap::new();
@@ -400,6 +425,41 @@ fn record_round(
             } if id == "counter-mode" => {
                 if let Some(current) = counter_modes.last_mut() {
                     *current = Some(*mode);
+                }
+                if *mode == "symbol-conversion" {
+                    features
+                        .get_mut(&event.mode_path)
+                        .ok_or(Error::InvalidTrace)?
+                        .conversion
+                        .get_or_insert_default();
+                }
+            }
+            Payload::VariableSet {
+                scope: Scope::Feature,
+                id,
+                previous: Some(Variable::Counter(previous)),
+                value: Variable::Counter(next),
+            } if id == CONVERSION_PROGRESS => {
+                let conversion = features
+                    .get_mut(&event.mode_path)
+                    .and_then(|feature| feature.conversion.as_mut())
+                    .ok_or(Error::InvalidTrace)?;
+                let stage = |progress: u32| progress / crate::composed::CONVERSION_STAGE_MARKERS;
+                for unlocked in stage(*previous)..stage(*next) {
+                    if reached_stages.insert((&event.mode_path, unlocked)) {
+                        let reach = conversion
+                            .stage_probability
+                            .get_mut(unlocked as usize)
+                            .ok_or(Error::InvalidTrace)?;
+                        *reach = &*reach + weight;
+                    }
+                    for _ in 0..crate::composed::CONVERSION_STAGE_SPINS {
+                        conversion.spins_granted_per_round =
+                            &conversion.spins_granted_per_round + weight;
+                    }
+                }
+                if stage(*next) > stage(*previous) {
+                    example(&mut conversion.crossings, reference);
                 }
             }
             Payload::VariableSet {

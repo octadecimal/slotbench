@@ -16,7 +16,8 @@ export type EventCapability =
   | "round-counter"
   | "scaled-collect"
   | "reel-shift"
-  | "symbol-drops";
+  | "symbol-drops"
+  | "symbol-conversion";
 
 export interface RoundCounterConfig {
   readonly markerSymbolId: string;
@@ -71,6 +72,13 @@ export interface ReelShift {
   readonly marker: string;
   readonly reels: readonly number[];
   readonly strips: readonly (readonly string[])[];
+}
+
+/** Free Spins that unlock symbol types as markers are collected. */
+export interface SymbolConversion {
+  readonly marker: string;
+  readonly sources: readonly string[];
+  readonly destination: string;
 }
 
 /** The symbol drop option with the frozen strips, paylines and line awards. */
@@ -254,6 +262,7 @@ export interface ParsedMathSummary {
   readonly markerGrid?: MarkerGrid | undefined;
   readonly reelShift?: ReelShift | undefined;
   readonly symbolDrops?: SymbolDrops | undefined;
+  readonly symbolConversion?: SymbolConversion | undefined;
   readonly requiredEventCapabilities: readonly EventCapability[];
   readonly mathHash: string;
 }

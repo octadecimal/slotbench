@@ -17,6 +17,7 @@ import {
   roundCounterThreshold,
   verifyGridEffects,
 } from "./grid-effects";
+import { verifySymbolConversion } from "./symbol-conversion";
 import { verifySymbolDrops } from "./symbol-drops";
 
 export interface RoundCounterState {
@@ -477,6 +478,7 @@ export function readSeededEvents(
   }
   verifyReelShift(events, hasV8Dimensions, dimensions);
   verifySymbolDrops(events, hasV8Dimensions, dimensions);
+  verifySymbolConversion(events);
   return { events, total, completion: last.payload.reason };
 }
 

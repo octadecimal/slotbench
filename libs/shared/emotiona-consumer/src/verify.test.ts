@@ -24,10 +24,12 @@ import {
   type DiversityFits,
   type FrozenAllocation,
   type GenerationSettings,
+  type JsonArray,
   type JsonObject,
   type MaximumReturnPolicyKind,
   type PatternPins,
 } from "./index.js";
+import { verifySymbolConversionRound } from "./symbol-conversion.js";
 
 const REPO_ROOT = resolve(import.meta.dirname, "../../../..");
 const V1_FIXTURE = resolve(
@@ -354,6 +356,296 @@ describe("symbol drop packages", () => {
       },
     );
     expect(verifyArchive(altered).ok).toBe(false);
+  });
+});
+
+describe("symbol conversion packages", () => {
+  interface Evidence {
+    payload: Record<string, unknown>;
+    sequence: number;
+  }
+  const fixture = () => loadRunFixture("run-v8-symbol-conversion.tar");
+
+  // The manifest counts the events, so a removed one fails for what it removes.
+  const alter = (change: (events: Evidence[]) => void): Uint8Array =>
+    repackWithRecomputedDigests(fixture(), (manifest, parts) => {
+      const ledger = parts.find(({ path }) => path === "events.ndjson")!;
+      const rounds = parseNdjson(ledger.body);
+      const events = rounds[0]!["events"] as Evidence[];
+      change(events);
+      (manifest["odds"] as { eventCount: number }).eventCount = events.length;
+      ledger.body = encodeNdjson(rounds);
+    });
+
+  /** Repack under a changed definition, with every identity that names it. */
+  const redefine = (from: string, to: string): Uint8Array =>
+    repackWithRecomputedDigests(fixture(), (manifest, parts) => {
+      const part = (name: string) => parts.find(({ path }) => path === name)!;
+      const definition = part("definition.json");
+      const text = decodeUtf8Strict(definition.body);
+      expect(text).toContain(from);
+      definition.body = encodeUtf8(text.replace(from, to));
+      const mathHash = computeMathHash(definition.body.subarray(0, -1));
+      manifest["mathHash"] = mathHash;
+      manifest["requiredEventCapabilities"] = parseCanonicalRunMath(
+        definition.body,
+      ).requiredEventCapabilities;
+      const targets = JSON.parse(
+        decodeUtf8Strict(part("targets.json").body),
+      ) as {
+        allocation: { identity: { mathHash: string } };
+      };
+      targets.allocation.identity.mathHash = mathHash;
+      part("targets.json").body = encodeCanonicalJsonLine(targets);
+      const rounds = parseNdjson(part("events.ndjson").body);
+      for (const round of rounds) round["snapshotId"] = mathHash;
+      part("events.ndjson").body = encodeNdjson(rounds);
+      rebuildIdentities(manifest, parts);
+    });
+
+  const find = (events: Evidence[], match: (e: Evidence) => boolean) => {
+    const event = events.find(match);
+    if (!event) throw new Error("fixture has no such event");
+    return event;
+  };
+  const remove = (events: Evidence[], match: (e: Evidence) => boolean) => {
+    events.splice(events.indexOf(find(events, match)), 1);
+    events.forEach((event, sequence) => (event.sequence = sequence));
+  };
+  const converts = ({ payload }: Evidence) =>
+    payload["operation"] === "symbol-convert";
+  const progresses = ({ payload }: Evidence) =>
+    payload["id"] === "conversion-progress" && payload["previous"] !== null;
+  const grants = ({ payload }: Evidence) => {
+    const previous = payload["previous"] as { value: number } | null;
+    const value = payload["value"] as { value: number } | undefined;
+    return (
+      payload["id"] === "spins-remaining" &&
+      previous !== null &&
+      value !== undefined &&
+      value.value > previous.value
+    );
+  };
+
+  it("verifies the golden run and plays its conversions", () => {
+    const verified = verifyArchive(fixture());
+    if (!verified.ok) throw new Error(verified.error.message);
+    const { archive } = verified;
+    if (archive.kind !== "run-package") throw new Error("expected run package");
+    expect(archive.math.requiredEventCapabilities).toEqual([
+      "feature-transitions",
+      "scoped-variables",
+      "grid-transformations",
+      "symbol-conversion",
+    ]);
+    expect(archive.math.symbolConversion).toEqual({
+      marker: "M",
+      sources: ["A", "B", "C", "D"],
+      destination: "S",
+    });
+    const frames = projectRoundTimeline(archive, archive.rounds[0]!);
+    const converted = frames.find(({ kind }) => kind === "grid-transformed");
+    expect(converted?.title).toBe("Convert symbols to S");
+  });
+
+  it.each([
+    [
+      "a cell left unconverted",
+      (events: Evidence[]) => {
+        const { payload } = find(events, converts);
+        payload["after"] = payload["before"];
+      },
+    ],
+    ["a missing conversion", (events: Evidence[]) => remove(events, converts)],
+    [
+      "a wrong marker count",
+      (events: Evidence[]) => {
+        const { payload } = find(events, progresses);
+        payload["value"] = { type: "counter", value: 12 };
+      },
+    ],
+    ["missing progress", (events: Evidence[]) => remove(events, progresses)],
+    ["missing added spins", (events: Evidence[]) => remove(events, grants)],
+  ])("rejects %s", (_name, change) => {
+    expect(verifyArchive(alter(change)).ok).toBe(false);
+  });
+
+  const reveals = ({ payload }: Evidence) =>
+    payload["kind"] === "grid-revealed";
+  it.each([
+    [
+      "symbols on a cell the layout leaves out",
+      () =>
+        redefine(
+          '"rows":2},null,',
+          '"rows":2},{"heights":[2,2,2,2,2],"inactive":[[0,1]]},',
+        ),
+      /conversion reveal disagrees with the layout/u,
+    ],
+    [
+      "active cells left empty",
+      () =>
+        alter((events) => {
+          const move = find(events, converts);
+          const reveal = events
+            .slice(0, events.indexOf(move))
+            .filter(reveals)
+            .at(-1)!;
+          const columns = reveal.payload["columns"] as (string | null)[][];
+          const positions = move.payload["positions"] as [number, number][];
+          for (const [reel, row] of positions) columns[reel]![row] = null;
+          remove(events, converts);
+        }),
+      /conversion reveal disagrees with the layout/u,
+    ],
+    [
+      "held cells on a reveal",
+      () =>
+        alter((events) => {
+          find(events, reveals).payload["heldCells"] = [
+            { position: [0, 0], scope: "spin" },
+          ];
+        }),
+      /conversion reveal holds cells/u,
+    ],
+  ])("rejects %s", (_name, tamper, message) => {
+    const verified = verifyArchive(tamper());
+    expect(verified.ok ? "" : verified.error.message).toMatch(message);
+  });
+
+  it("accepts a round whose layout leaves cells out", () => {
+    const verified = verifyArchive(fixture());
+    if (!verified.ok) throw new Error(verified.error.message);
+    const { archive } = verified;
+    if (archive.kind !== "run-package") throw new Error("expected run package");
+    const { dimensions, symbolConversion } = archive.math;
+    // A third row that the layout leaves out is empty in every recorded grid.
+    const grids = ["columns", "before", "after"];
+    const events = JSON.parse(
+      JSON.stringify(archive.rounds[0]!["events"]),
+      (key, value: unknown) =>
+        grids.includes(key)
+          ? (value as (string | null)[][]).map((reel) => [...reel, null])
+          : value,
+    ) as JsonArray;
+    const taller = { reels: dimensions.reels, rows: dimensions.rows + 1 };
+    const layout = {
+      heights: Array.from({ length: dimensions.reels }, () => dimensions.rows),
+      inactive: [],
+    };
+    expect(() =>
+      verifySymbolConversionRound(events, symbolConversion!, taller, layout),
+    ).not.toThrow();
+  });
+
+  it.each([
+    "run-v8-symbol-conversion-feature-cells.tar",
+    "run-v8-symbol-conversion-base-cells.tar",
+  ])("verifies independent cells in %s", (filename) => {
+    const verified = verifyArchive(loadRunFixture(filename));
+    expect(verified.ok ? "" : verified.error.message).toBe("");
+  });
+
+  it("rejects a feature mode override that no feature uses", () => {
+    const definition = new TextDecoder().decode(
+      unpackTar(fixture()).find(({ path }) => path === "definition.json")!.body,
+    );
+    const start = definition.indexOf('[["free",');
+    const end = definition.indexOf(']],[{"modeId":"free"') + 1;
+    const override = definition.slice(start + 1, end);
+    const extra = override.replace('["free",', '["spare",');
+    const altered = `${definition.slice(0, end)},${extra}${definition.slice(end)}`;
+    const parse = (text: string) => () =>
+      parseCanonicalRunMath(new TextEncoder().encode(text));
+    expect(parse(definition)).not.toThrow();
+    expect(parse(altered)).toThrow(/symbol conversion/u);
+  });
+
+  it.each(["spin", "round"])("rejects progress in the %s scope", (scope) => {
+    const altered = alter((events) => {
+      const { payload } = events.filter(progresses).at(-1)!;
+      payload["scope"] = scope;
+      payload["previous"] = null;
+    });
+    expect(verifyArchive(altered).ok).toBe(false);
+  });
+
+  const setsMode = ({ payload }: Evidence) => payload["id"] === "counter-mode";
+  it.each([
+    [
+      "the conversion counter mode",
+      (events: Evidence[]) => {
+        find(events, setsMode).payload["value"] = {
+          type: "text",
+          value: "symbol-conversion",
+        };
+      },
+    ],
+    [
+      "conversion progress",
+      (events: Evidence[]) => {
+        const mode = find(events, setsMode);
+        const progress = structuredClone(mode);
+        progress.payload["id"] = "conversion-progress";
+        progress.payload["value"] = { type: "counter", value: 0 };
+        events.splice(events.indexOf(mode) + 1, 0, progress);
+        events.forEach((event, sequence) => (event.sequence = sequence));
+      },
+    ],
+  ])("rejects %s outside a conversion feature", (_name, change) => {
+    const altered = repackWithRecomputedDigests(
+      loadRunFixture("run-v8-composed-per-bucket.tar"),
+      (manifest, parts) => {
+        // Keep the core files: the optional reports restate the ledger.
+        parts.splice(5);
+        manifest["files"] = (manifest["files"] as unknown[]).slice(0, 4);
+        const ledger = parts.find(({ path }) => path === "events.ndjson")!;
+        const rounds = parseNdjson(ledger.body);
+        const round = rounds.find((entry) =>
+          (entry["events"] as Evidence[]).some(setsMode),
+        )!;
+        change(round["events"] as Evidence[]);
+        ledger.body = encodeNdjson(rounds);
+      },
+    );
+    const verified = verifyArchive(altered);
+    expect(verified.ok ? "" : verified.error.message).toMatch(/conversion/u);
+  });
+
+  it("rejects a package without the conversion capability", () => {
+    const altered = repackWithRecomputedDigests(fixture(), (manifest) => {
+      manifest["requiredEventCapabilities"] = [
+        "feature-transitions",
+        "scoped-variables",
+        "grid-transformations",
+      ];
+    });
+    expect(verifyArchive(altered).ok).toBe(false);
+  });
+
+  it.each([
+    ['"sources":["A","B","C","D"]', '"sources":["A","B","C"]'],
+    ['"sources":["A","B","C","D"]', '"sources":["A","B","C","S"]'],
+    ['"sources":["A","B","C","D"]', '"sources":["A","B","C","M"]'],
+    ['"destination":"S"', '"destination":"Z"'],
+    ['"destination":"S"', '"destination":"S","initialSpins":8'],
+    ['"entryThreshold":3', '"entryThreshold":2'],
+    ['"timing":"initial"', '"timing":"any"'],
+    ['"from":["base"]', '"from":["other"]'],
+    ['"from":["base"]', '"from":[]'],
+    ['"modeId":"free","priority"', '"modeId":"missing","priority"'],
+    ['"priority":10,"trigger"', '"priority":65536,"trigger"'],
+    ['"priority":10,"trigger"', '"priority":1.5,"trigger"'],
+  ])("rejects a definition with %s changed to %s", (from, to) => {
+    const definition = new TextDecoder().decode(
+      unpackTar(fixture()).find(({ path }) => path === "definition.json")!.body,
+    );
+    expect(definition).toContain(from);
+    expect(() =>
+      parseCanonicalRunMath(
+        new TextEncoder().encode(definition.replace(from, to)),
+      ),
+    ).toThrow();
   });
 });
 

@@ -1,5 +1,6 @@
 import {
   composedEvaluatorVersion,
+  conversionTriggerMarkers,
   sortFeatures,
 } from "../../round-contract/composed";
 import type { FeatureConfig, WagerMode } from "../../round-contract/composed";
@@ -36,6 +37,19 @@ export function freeSpinsFeatureConfig(
   fromModeId: string = linesMode.id,
   entryThresholdOverride?: number,
 ): FeatureConfig {
+  if (freeSpins.conversion) {
+    return {
+      modeId: freeSpins.modeId,
+      priority: freeSpins.priority ?? 0,
+      trigger: {
+        symbolId: freeSpins.symbolId,
+        from: [fromModeId],
+        entryThreshold: conversionTriggerMarkers,
+        timing: "initial",
+      },
+      behavior: { kind: "symbol-conversion", ...freeSpins.conversion },
+    };
+  }
   const stepOn = freeSpins.stepOn ?? "spin";
   const resetPerSpin =
     stepOn === "cascade" ? Boolean(freeSpins.resetPerSpin) : false;

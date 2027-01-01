@@ -693,8 +693,9 @@ export function sweepParameters(
 
   const maxThreshold = Math.min(15, activeCellCount(draft));
 
-  // 3. Free Spins parameters (game-level when draft.freeSpins is set)
-  if (draft.freeSpins) {
+  // 3. Free Spins parameters (game-level when draft.freeSpins is set).
+  // A symbol conversion fixes all of these rules.
+  if (draft.freeSpins && !draft.freeSpins.conversion) {
     const fs = draft.freeSpins;
     const maxMultInc = freeSpinsMaxMultiplierIncrement(draft);
     const fsSpecs: readonly {

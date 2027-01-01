@@ -515,6 +515,7 @@ export function reconstructGridEffectMotion(
   let cleared: ReadonlySet<CellKey> = EMPTY_KEYS;
   switch (operation) {
     case "mystery":
+    case "symbol-convert":
       animate = pulse("mystery");
       break;
     case "expand":

@@ -1,3 +1,8 @@
+import {
+  conversionSpins,
+  conversionStageSpins,
+  conversionTriggerMarkers,
+} from "../../round-contract/composed";
 import { formatAmount } from "../../round-player/frame";
 import { pluralizeSymbol } from "../../model/symbol-label";
 import type {
@@ -39,11 +44,20 @@ export function FeatureFlow({
   onSelect: (part: FeaturePart) => void;
 }) {
   const triggerName = triggerSymbol?.name ?? config.symbolId;
-  const triggerPlural = pluralizeSymbol(triggerName, config.entryThreshold);
-  const initialSpinWord = config.initialSpins === 1 ? "spin" : "spins";
+  const { conversion } = config;
+  const entryThreshold = conversion
+    ? conversionTriggerMarkers
+    : config.entryThreshold;
+  const initialSpins = conversion ? conversionSpins : config.initialSpins;
+  const triggerPlural = pluralizeSymbol(triggerName, entryThreshold);
+  const initialSpinWord = initialSpins === 1 ? "spin" : "spins";
+  const destinationName = value.symbols.find(
+    ({ id }) => id === conversion?.destination,
+  )?.name;
   const stepOn = config.stepOn ?? "spin";
-  const boostLabel =
-    config.multiplierIncrement > 0
+  const boostLabel = conversion
+    ? `Converts to ${destinationName ?? conversion.destination}`
+    : config.multiplierIncrement > 0
       ? stepOn === "cascade"
         ? `${config.initialMultiplier}× · +${config.multiplierIncrement}×/cascade`
         : config.initialMultiplier > 1
@@ -123,8 +137,8 @@ export function FeatureFlow({
         >
           <span className="studio-preview-sr-only">Entry trigger: </span>
           <span aria-hidden="true">★ &nbsp; </span>
-          {config.entryThreshold}+ {triggerPlural} &nbsp; → &nbsp;{" "}
-          {config.initialSpins} {initialSpinWord}
+          {entryThreshold}+ {triggerPlural} &nbsp; → &nbsp; {initialSpins}{" "}
+          {initialSpinWord}
         </button>
         <button
           type="button"
@@ -160,8 +174,10 @@ export function FeatureFlow({
           aria-pressed={selected === "retrigger"}
           onClick={() => onSelect("retrigger")}
         >
-          <span aria-hidden="true">↻ &nbsp; </span>Retrigger +
-          {config.retriggerSpins}
+          <span aria-hidden="true">↻ &nbsp; </span>
+          {conversion
+            ? `+${conversionStageSpins} spins each stage`
+            : `Retrigger +${config.retriggerSpins}`}
         </button>
         <span className="studio-feature-exit">No spins left</span>
         <button
@@ -175,7 +191,7 @@ export function FeatureFlow({
         </button>
       </div>
       <p className="studio-feature-hint">
-        Select a node or condition to edit it. Below {config.entryThreshold}{" "}
+        Select a node or condition to edit it. Below {entryThreshold}{" "}
         {triggerPlural}, the base game ends the round.
       </p>
     </>
@@ -637,6 +653,9 @@ export function FeatureRulesList({
   onSelect: (part: FeaturePart) => void;
   heading?: string;
 }) {
+  const labels = config.conversion
+    ? { ...partLabels, retrigger: "Stages" }
+    : partLabels;
   return (
     <div className="studio-feature-rules-view studio-feature-rules-group">
       <p className="studio-feature-rules-intro">{heading}</p>
@@ -654,7 +673,7 @@ export function FeatureRulesList({
                 {String(index + 1).padStart(2, "0")}
               </span>
               <span>
-                <b>{partLabels[part]}</b>
+                <b>{labels[part]}</b>
                 <small>
                   {ruleDescription(
                     part,

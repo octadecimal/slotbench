@@ -1,6 +1,12 @@
 import { Button } from "@slotbench/ui/button";
 import { Segmented as SegmentedRadioGroup } from "@slotbench/ui/segmented";
 import { useState } from "react";
+import {
+  conversionSpins,
+  conversionStageMarkers,
+  conversionStages,
+  conversionStageSpins,
+} from "../../round-contract/composed";
 import { freeSpinsFields } from "../../round-contract/free-spins";
 import { formatAmount } from "../../round-player/frame";
 import type {
@@ -214,19 +220,35 @@ export function FeatureDetails({
               Free Spins left <code>spins-remaining</code>
             </dt>
             <dd>
-              Starts at {config.initialSpins} on entry and adds +
-              {config.retriggerSpins} on retrigger.
+              {config.conversion
+                ? `Starts at ${conversionSpins} on entry and adds +${conversionStageSpins} for each new stage.`
+                : `Starts at ${config.initialSpins} on entry and adds +${config.retriggerSpins} on retrigger.`}
             </dd>
             <dt>
               Free Spins multiplier{" "}
               <code>next-multiplier / current-multiplier</code>
             </dt>
             <dd>
-              Starts at {config.initialMultiplier}× on entry
-              {stepOn === "cascade" && config.resetPerSpin
-                ? " and resets to starting multiplier each free spin."
-                : "."}
+              {config.conversion
+                ? "Stays at 1×."
+                : `Starts at ${config.initialMultiplier}× on entry${
+                    stepOn === "cascade" && config.resetPerSpin
+                      ? " and resets to starting multiplier each free spin."
+                      : "."
+                  }`}
             </dd>
+            {config.conversion && (
+              <>
+                <dt>
+                  Marker progress <code>conversion-progress</code>
+                </dt>
+                <dd>
+                  Starts at 0 on entry, counts up to{" "}
+                  {conversionStages * conversionStageMarkers} and clears when
+                  Free Spins end.
+                </dd>
+              </>
+            )}
           </>
         )}
         {holdSpin && (

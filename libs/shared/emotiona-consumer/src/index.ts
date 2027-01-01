@@ -222,6 +222,7 @@ export {
   type ReelMove,
   type ReelShift,
   type RetentionPolicy,
+  type SymbolConversion,
   type SymbolDrops,
   type RoundCounterConfig,
   type RoundCounterGroupSpec,

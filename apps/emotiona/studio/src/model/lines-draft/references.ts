@@ -141,6 +141,7 @@ export function symbolReferences(draft: LinesDraft, id: string) {
 
 export type SymbolRemovalCause =
   | "free-spins-trigger"
+  | "free-spins-conversion"
   | "hold-spin-trigger"
   | "grid-effects"
   | "win-rules"
@@ -169,6 +170,7 @@ export function symbolRemovalBlocker(
   const tail = "before you disable or delete it.";
   const texts: Record<SymbolRemovalCause, string> = {
     "free-spins-trigger": `${name} starts Free Spins. Choose another trigger symbol ${tail}`,
+    "free-spins-conversion": `${name} is part of the Free Spins symbol conversion. Choose another symbol ${tail}`,
     "hold-spin-trigger": `${name} starts Hold & Spin. Choose another trigger symbol ${tail}`,
     "grid-effects": `Grid effects uses ${name}. Remove it there ${tail}`,
     "win-rules": `A win rule uses ${name}. Remove it there ${tail}`,
@@ -180,6 +182,7 @@ export function symbolRemovalBlocker(
   const sections: Record<SymbolRemovalCause, SymbolRemovalBlocker["section"]> =
     {
       "free-spins-trigger": "Features",
+      "free-spins-conversion": "Features",
       "hold-spin-trigger": "Features",
       "grid-effects": "Features",
       "win-rules": "Win Rules",
@@ -211,6 +214,9 @@ export function symbolRemovalBlocker(
   const overrides = Object.entries(draft.modeOverrides ?? {});
 
   if (draft.freeSpins?.symbolId === id) return blocker("free-spins-trigger");
+  const conversion = draft.freeSpins?.conversion;
+  if (conversion?.destination === id || conversion?.sources.includes(id))
+    return blocker("free-spins-conversion");
   if (draft.holdSpin?.symbolId === id) return blocker("hold-spin-trigger");
   if (gridEffectsReferencesSymbol(draft.gridEffects, id))
     return blocker("grid-effects");

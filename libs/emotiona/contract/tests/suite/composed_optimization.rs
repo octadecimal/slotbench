@@ -498,6 +498,17 @@ fn empty_settings(seed_byte: u8, config: GeneticConfig) -> GeneticSettings {
 }
 
 #[test]
+fn v8_symbol_conversion_disables_free_spins_rule_genes_at_both_levels() {
+    let draft: Value =
+        serde_json::from_str(include_str!("../fixtures/symbol-conversion-v8.json")).unwrap();
+    let support = GeneSupport::for_snapshot(&resolve_lines(&draft.to_string()).unwrap());
+    assert!(!support.free_spins_rules);
+    assert!(support.awards && support.reel_counts);
+    let mode = &support.modes["free"];
+    assert!(!mode.free_spins_rules && !mode.hold_spin_rules);
+}
+
+#[test]
 fn v8_gene_support_matrix_and_repeat_none_omits_refill() {
     // 1. Orchard Free Spins v8
     let orchard = resolve_lines(&orchard_v8_json(None).to_string()).unwrap();

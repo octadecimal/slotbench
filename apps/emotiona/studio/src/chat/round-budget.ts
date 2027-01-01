@@ -108,8 +108,10 @@ export function tooLong(
     if (holdSpin.initialSpins > most)
       return `Hold & Spin with ${holdSpin.initialSpins} spins could run longer than a round allows. Ask for ${most} spins or fewer, or fewer paylines.`;
   }
+  // A symbol conversion never runs longer than sixteen spins.
   if (
     freeSpins &&
+    !freeSpins.conversion &&
     overrun(
       freeSpins.initialSpins,
       freeSpins.retriggerSpins,

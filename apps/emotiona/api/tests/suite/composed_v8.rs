@@ -1473,6 +1473,58 @@ async fn cascade_multipliers_pay_through_studio_endpoints_and_export() {
 }
 
 #[tokio::test]
+async fn symbol_conversion_seeded_and_forced_rounds_convert_through_studio_endpoints() {
+    let draft: Value = serde_json::from_str(include_str!(
+        "../../../../../libs/emotiona/contract/tests/fixtures/symbol-conversion-v8.json"
+    ))
+    .unwrap();
+    let site = site();
+    let owner = site.signed_in_router().await;
+    let scenario = |extra: Value| {
+        let mut body = json!({
+            "draft": draft,
+            "seed": vec![7_u8; 32],
+            "rules": { "stepLimit": MAX_STEPS_V8, "cap": "1000000000" }
+        });
+        body.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        body
+    };
+    let (status, forced) = json_reply(
+        call(
+            &owner,
+            "POST",
+            "/api/studio/feature-test",
+            scenario(json!({ "forceStageCrossing": true })),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{forced}");
+    let progress = forced["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|event| event["payload"]["id"] == "conversion-progress")
+        .filter_map(|event| event["payload"]["value"]["value"].as_u64())
+        .max();
+    assert!(progress >= Some(3), "{forced}");
+
+    let (status, rejected) = json_reply(
+        call(
+            &owner,
+            "POST",
+            "/api/studio/feature-test",
+            scenario(json!({ "forceFinalSpinRetrigger": true })),
+        )
+        .await,
+    )
+    .await;
+    assert_ne!(status, StatusCode::OK, "{rejected}");
+}
+
+#[tokio::test]
 async fn reel_shift_seeded_round_contains_both_paid_grids() {
     let draft: Value = serde_json::from_str(include_str!(
         "../../../../../libs/emotiona/contract/tests/fixtures/reel-shift-v8.json"

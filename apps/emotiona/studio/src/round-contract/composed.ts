@@ -182,6 +182,35 @@ export interface FeatureTrigger {
   readonly timing: TriggerTiming;
 }
 
+/** Fixed rules of a symbol conversion feature. */
+export const conversionSpins = 8;
+export const conversionStageMarkers = 3;
+export const conversionStages = 4;
+export const conversionStageSpins = 2;
+export const conversionTriggerMarkers = 3;
+
+const neutralMultiplier: MultiplierConfig = {
+  initial: 1,
+  increment: 0,
+  stepOn: "spin",
+  resetPerSpin: false,
+  multiplyCoins: false,
+};
+
+export function featureInitialSpins(behavior: FeatureBehavior): number {
+  return behavior.kind === "symbol-conversion"
+    ? conversionSpins
+    : behavior.initialSpins;
+}
+
+export function featureMultiplierConfig(
+  behavior: FeatureBehavior,
+): MultiplierConfig {
+  return behavior.kind === "symbol-conversion"
+    ? neutralMultiplier
+    : behavior.multiplier;
+}
+
 export type FeatureBehavior =
   | {
       readonly kind: "additive";
@@ -196,6 +225,12 @@ export type FeatureBehavior =
       readonly carryTriggerHolds: boolean;
       readonly fullGridBonus?: string;
       readonly multiplier: MultiplierConfig;
+    }
+  | {
+      readonly kind: "symbol-conversion";
+      /** Unlocked in this order, one for each stage. */
+      readonly sources: readonly string[];
+      readonly destination: string;
     };
 
 export interface FeatureConfig {
@@ -297,6 +332,13 @@ export function readFeatureConfig(input: unknown): FeatureConfig {
       ...(bonus !== undefined && { fullGridBonus: bonus.toString() }),
       multiplier: readMultiplierConfig(bw.multiplier),
     };
+  } else if (wire.behavior.kind === "symbol-conversion") {
+    const bw = object(wire.behavior, "kind sources destination");
+    behavior = {
+      kind: "symbol-conversion",
+      sources: array(bw.sources, id),
+      destination: id(bw.destination),
+    };
   } else {
     throw new Error("Unknown feature behavior kind");
   }
@@ -379,16 +421,31 @@ export function validateComposedFeatures(
     const cascadeLimit = mode.gridEffects
       ? gridCascadeLimit(mode.gridEffects)
       : 0;
-    const maxFeatMult = maxFeatureMultiplier(
-      feature.behavior.multiplier,
-      cascadeLimit,
-    );
-    const maxCoinMult = maxCoinMultiplier(
-      feature.behavior.multiplier,
-      cascadeLimit,
-    );
+    const multiplier = featureMultiplierConfig(feature.behavior);
+    const maxFeatMult = maxFeatureMultiplier(multiplier, cascadeLimit);
+    const maxCoinMult = maxCoinMultiplier(multiplier, cascadeLimit);
 
-    if (feature.behavior.kind === "additive") {
+    if (feature.behavior.kind === "symbol-conversion") {
+      ensure(
+        features.length === 1 &&
+          base.gridEffects === null &&
+          mode.gridEffects === null,
+        "Symbol conversion requires one feature and no Grid Effects.",
+      );
+      ensure(
+        feature.trigger.entryThreshold === conversionTriggerMarkers &&
+          feature.trigger.timing === "initial",
+        "Symbol conversion starts from three markers on the paid grid.",
+      );
+      const { sources, destination } = feature.behavior;
+      const chosen = [...sources, destination, feature.trigger.symbolId];
+      ensure(
+        sources.length === conversionStages &&
+          new Set(chosen).size === chosen.length &&
+          chosen.every((symbol) => mode.symbols.includes(symbol)),
+        "Symbol conversion needs four sources, a destination and a marker, all different and enabled in Free Spins.",
+      );
+    } else if (feature.behavior.kind === "additive") {
       ensure(
         feature.behavior.retriggerThreshold >= 1 &&
           feature.behavior.retriggerThreshold <= activeCount,

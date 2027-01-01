@@ -90,6 +90,8 @@ The deterministic replay checks the initial stops, the reels that moved, and the
 
 A v8 game with symbol drops declares `symbol-drops` alongside `grid-transformations`. Its `symbol-leave` and `symbol-fall` events need neither `scaled-collect` nor `reel-shift`. The deterministic replay rebuilds every board, credit and fall. See [symbol drops](../../shared/emotiona-consumer/README.md#symbol-drops).
 
+A v8 game whose Free Spins convert symbol types declares `symbol-conversion` alongside `feature-transitions`, `scoped-variables` and `grid-transformations`, even without Grid Effects. Deterministic replay checks marker progress, added spins and every converted grid. See [symbol conversion](../../shared/emotiona-consumer/README.md#symbol-conversion).
+
 Readers need v7 support and every declared capability before playing the
 rounds. The reader checks the exact list against the frozen evaluator,
 then verifies the complete ledger. It rejects unknown evaluator versions,
