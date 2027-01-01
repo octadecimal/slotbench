@@ -1,4 +1,5 @@
-import type { Game } from "mechanaria-engine-core/document";
+import { mustPass } from "mechanaria-engine-core/contract";
+import { checkGame, type Game } from "mechanaria-engine-core/document";
 import { expect, it } from "vitest";
 import { checkFrontend } from "./check-frontend.ts";
 import { facts, game, scene } from "./game.test-support.ts";
@@ -90,4 +91,53 @@ it("reports an unknown look at its call and includes the scene's drawing warning
     at: "scenes/pocket-table",
     message: "Missing upright bonus table.",
   });
+});
+
+it("refuses the shared interface for a game it cannot lie over", () => {
+  /** The game without the elements that the interface takes the place of. */
+  const bare = JSON.parse(JSON.stringify(game)) as {
+    frontend: { children: Record<string, { references?: object }> };
+    backend: { children: Record<string, { settings: object }> };
+  };
+  const { children } = bare.frontend;
+  delete children["hud"]!.references;
+  for (const name of ["balance", "bet", "win"]) delete children[name];
+  Reflect.deleteProperty(
+    children["winPresentation"]!.references!,
+    "counter.root",
+  );
+  const refusals = (change: (changed: typeof bare) => void) => {
+    const changed = structuredClone(bare);
+    change(changed);
+    return checkFrontend({
+      game: mustPass("The game", checkGame(changed)),
+      facts,
+      scene,
+      page: { schemaVersion: 1, controls: true },
+    })
+      .errors.map(({ message }) => message)
+      .filter((message) => message.startsWith('The page has "controls"'));
+  };
+
+  expect(refusals(() => {})).toEqual([]);
+  const own = refusals((changed) => {
+    changed.frontend = JSON.parse(
+      JSON.stringify(game.frontend),
+    ) as typeof changed.frontend;
+  }).join("\n");
+  expect(own).toContain('button or display "winPresentation.counter"');
+  expect(own).toContain('button or display "hud.balance"');
+  expect(own).toContain('button or display "hud.spinButton"');
+  expect(
+    refusals((changed) => {
+      delete changed.frontend.children["winPresentation"];
+    }),
+  ).toEqual([expect.stringContaining("from a counter")]);
+  expect(
+    refusals((changed) => {
+      Object.assign(Object.values(changed.backend.children)[0]!.settings, {
+        currency: "JPY",
+      });
+    }),
+  ).toEqual([expect.stringContaining("JPY does not")]);
 });

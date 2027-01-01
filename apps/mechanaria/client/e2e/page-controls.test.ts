@@ -432,6 +432,46 @@ test("says Returned for a return of just the bet", async ({ page }) => {
   await expect(win(page)).toHaveText("1.00");
 });
 
+test("writes nothing at rest", async ({ page }) => {
+  await open(page);
+  await spin(page).click();
+  await expect(said(page)).toContainText("demo credits.");
+  // The turn of the button is over.
+  await page.waitForTimeout(3_000);
+  const written = await page.evaluate(async () => {
+    let count = 0;
+    const observer = new MutationObserver((records) => {
+      count += records.length;
+    });
+    observer.observe(document.querySelector(".sb-overlay")!, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      characterData: true,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    observer.disconnect();
+    return count;
+  });
+  expect(written).toBe(0);
+});
+
+test("keeps the bet, Auto and the open panel through a rotation", async ({
+  page,
+}) => {
+  await open(page);
+  await button(page, "Bet 1.00 demo credits").click();
+  await button(page, "5.00").click();
+  await button(page, "Close").click();
+  await startAuto(page);
+  await expect(auto(page)).toHaveAttribute("aria-pressed", "true");
+  await button(page, "Game menu").click();
+  await page.setViewportSize({ width: 360, height: 640 });
+  await expect(page.locator("dialog")).toBeVisible();
+  await expect(auto(page)).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".sb-bet")).toContainText("5.00");
+});
+
 test("keeps the volumes, also through a rotation and a reload", async ({
   page,
 }) => {
