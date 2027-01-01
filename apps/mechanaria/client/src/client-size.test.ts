@@ -24,13 +24,16 @@ import { describe, expect, it } from "vitest";
  * mechanaria-play-a-game/12c (`wins.quiet`; 271,422 B against 271,386 B on main, both measured
  * in a fresh build) plus 2,116 B from Slice mechanaria-play-a-game/12b (a made movement of an open
  * reel: its clip, its loop, the way out with the reel and the drawing under water; 273,538 B
- * against 271,422 B on main, both measured in a fresh build) plus 280 B from Slice
- * mechanaria-play-a-game/13 (what the engine gives the shared interface over a game: a bet
- * chosen on the page, the amount a counter shows and a volume for each kind of sound;
- * 273,817 B against 273,537 B on main, both measured in a fresh build).
+ * against 271,422 B on main, both measured in a fresh build) plus 4,023 B that reached main
+ * with no new report here, from taller portrait rows, symbols that leave by falling and
+ * dimmed losing symbols (277,560 B on main at 52d4cc59c against 273,537 B before them, both
+ * measured in a fresh build) plus 315 B from Slice mechanaria-play-a-game/13 (what the engine
+ * gives the shared interface over a game: a bet chosen on the page, the amount a counter
+ * shows and a volume for each kind of sound; 277,875 B against 277,560 B on main, both
+ * measured in a fresh build).
  * Games without `page.json` may add at most 300 bytes gzip for the lazy hook into optional page parts.
  */
-const PRE_SLICE_FIRST_JS_GZIP = 273_577;
+const PRE_SLICE_FIRST_JS_GZIP = 277_635;
 const MAX_HOOK_GROWTH_GZIP = 300;
 
 interface SizeFileEntry {
