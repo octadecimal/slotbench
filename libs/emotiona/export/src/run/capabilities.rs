@@ -20,6 +20,7 @@ pub enum EventCapability {
     RoundCounter,
     ScaledCollect,
     ReelShift,
+    SymbolDrops,
 }
 
 /// Event capabilities a seeded archive must declare for this resolved snapshot.
@@ -55,6 +56,9 @@ pub fn required_event_capabilities(
         }
         if composed.reel_shift().is_some() {
             capabilities.push(ReelShift);
+        }
+        if composed.symbol_drops().is_some() {
+            capabilities.push(SymbolDrops);
         }
         return Ok(capabilities);
     }
@@ -95,13 +99,22 @@ pub(crate) fn check_events(capabilities: &[EventCapability], events: &[Event]) -
                     capabilities.contains(&GridTransformations),
                     "event requires an undeclared capability",
                 )?;
-                if change.subtotal.is_some() || change.marker_count.is_some() {
+                // Symbol drop operations carry counts and reel moves of their
+                // own, so they need their capability in place of the two below.
+                let drop = matches!(change.operation, "symbol-leave" | "symbol-fall");
+                if drop {
+                    require(
+                        capabilities.contains(&SymbolDrops),
+                        "event requires an undeclared capability",
+                    )?;
+                }
+                if !drop && (change.subtotal.is_some() || change.marker_count.is_some()) {
                     require(
                         capabilities.contains(&ScaledCollect),
                         "event requires an undeclared capability",
                     )?;
                 }
-                if change.operation == "reel-shift" || !change.reel_moves.is_empty() {
+                if !drop && (change.operation == "reel-shift" || !change.reel_moves.is_empty()) {
                     require(
                         capabilities.contains(&ReelShift),
                         "event requires an undeclared capability",

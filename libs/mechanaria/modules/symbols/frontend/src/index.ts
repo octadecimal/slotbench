@@ -7,6 +7,7 @@ import {
 import { clock } from "mechanaria-engine-core/systems/clock";
 import {
   parseReelPosition,
+  restingReelSymbol,
   stage,
   type StageElement,
   type SymbolNode,
@@ -291,6 +292,9 @@ function symbolsOn(area: StageElement, tall: () => TallReels | undefined) {
   const { opening, rows, cells, symbols, rest, stripPadding } = area.grid;
   const list = [...symbols];
   const listed = list.length > 0;
+  const scaledRows = area.layoutGrids?.some(
+    (grid) => grid.opening.height !== opening.height,
+  );
   const height = opening.height / rows;
   const gridCells: GridCellHandle[][] = [];
   const fades: (() => void)[] = [];
@@ -344,6 +348,18 @@ function symbolsOn(area: StageElement, tall: () => TallReels | undefined) {
         });
       }
       let shown: string | null | undefined;
+      let fallbackCell = cell;
+      if (scaledRows) {
+        part.onLayout(() => {
+          const next = area.grid;
+          const nextTop = next.cells[column]![0]!;
+          fallbackCell = next.cells[column]![gridRow] ?? {
+            ...nextTop,
+            y: nextTop.y + (gridRow * next.opening.height) / rows,
+          };
+          if (shown === null) drawing.draw([emptyShape(fallbackCell)]);
+        });
+      }
       return (id: string | null | undefined) => {
         if (id === shown) return;
         const hadPicture =
@@ -354,7 +370,11 @@ function symbolsOn(area: StageElement, tall: () => TallReels | undefined) {
           drawing.draw(
             id === undefined || hasPicture
               ? []
-              : [id === null ? emptyShape(cell) : symbolShape(id, cell)],
+              : [
+                  id === null
+                    ? emptyShape(fallbackCell)
+                    : symbolShape(id, fallbackCell),
+                ],
           );
           word.write(hasPicture ? "" : (id ?? ""));
         }
@@ -405,6 +425,10 @@ function symbolsOn(area: StageElement, tall: () => TallReels | undefined) {
     const atRest = () => {
       for (const [i, draw] of slots.entries()) {
         const row = i - above;
+        if (scaledRows && phase === undefined && !moved && current.length > 0) {
+          draw(restingReelSymbol(current, rows, list, row));
+          continue;
+        }
         draw(
           moved
             ? row >= -rows && row < rows
@@ -427,10 +451,9 @@ function symbolsOn(area: StageElement, tall: () => TallReels | undefined) {
       if (!frame || frame === "move" || frame.settled) {
         moved = frame === "move";
         shifted = false;
-        if (frame !== "move")
-          phase = frame
-            ? ((phase ?? 0) + frame.distance) % list.length
-            : undefined;
+        if (frame && frame !== "move")
+          phase = ((phase ?? 0) + frame.distance) % list.length;
+        else if (!frame && !scaledRows) phase = undefined;
         start = landing = undefined;
         atRest();
         fade();
@@ -465,6 +488,15 @@ function symbolsOn(area: StageElement, tall: () => TallReels | undefined) {
         if (resultGrid && result >= 0 && result < rows)
           draw(resultGrid[result] ?? null);
         else if (cell >= 0 && cell < rows) draw(start[cell] ?? null);
+        else if (
+          scaledRows &&
+          phase === undefined &&
+          start.length > 0 &&
+          cell >= -rollingAbove &&
+          cell < rows + below
+        )
+          // The first spin carries the visible edges of the shared resting drawing with it.
+          draw(restingReelSymbol(start, rows, list, cell));
         else draw(fromList(cell));
       }
       fade();

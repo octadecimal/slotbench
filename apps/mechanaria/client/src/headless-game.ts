@@ -136,6 +136,9 @@ export function openHeadlessGame({
               scene.portrait &&
               portraitBoxes && {
                 portrait: {
+                  ...(scene.portrait.grid.opening.height !== opening.height && {
+                    reelOpening: scene.portrait.grid.opening,
+                  }),
                   size: {
                     x: 0,
                     y: 0,

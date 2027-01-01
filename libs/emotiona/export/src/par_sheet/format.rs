@@ -216,6 +216,7 @@ pub(crate) fn event_capability_label(capability: EventCapability) -> &'static st
         EventCapability::RoundCounter => "round-counter",
         EventCapability::ScaledCollect => "scaled-collect",
         EventCapability::ReelShift => "reel-shift",
+        EventCapability::SymbolDrops => "symbol-drops",
     }
 }
 

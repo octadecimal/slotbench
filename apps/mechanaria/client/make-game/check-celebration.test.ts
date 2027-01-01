@@ -566,7 +566,13 @@ describe("celebration check across all games", async () => {
 
     // Custom test module that can inject each B.4 fault cleanly
     const makeFaultModule = (
-      mode: "fancy-box" | "extra-shape" | "lifted-symbol" | "other-cell-clip",
+      mode:
+        | "fancy-box"
+        | "extra-shape"
+        | "lifted-symbol"
+        | "other-cell-clip"
+        | "dimmed-symbol"
+        | "enlarged-symbol",
     ) =>
       defineModule(
         {
@@ -604,9 +610,31 @@ describe("celebration check across all games", async () => {
           };
           const timer = ctx.system(clock);
           void timer;
+          // The same in the quiet round and in the loss, so no difference gives it away.
+          const dimOrEnlarge = () => {
+            if (mode !== "dimmed-symbol" && mode !== "enlarged-symbol") return;
+            reelsEl?.setSymbolWin?.({
+              sheetOpacity: 0,
+              nonWinnerScale: 1,
+              ...(mode === "dimmed-symbol" && { othersBrightness: 0.5 }),
+              winners:
+                mode === "enlarged-symbol"
+                  ? [
+                      {
+                        reel: 0,
+                        row: 0,
+                        brightness: 1,
+                        glowOpacity: 0,
+                        scale: 1.1,
+                      },
+                    ]
+                  : [],
+            });
+          };
           return createRunning(desc, () => ({
             triggers: {
               onLoss() {
+                dimOrEnlarge();
                 if (mode === "extra-shape") {
                   drawing?.draw([baseShape]);
                 } else if (mode === "other-cell-clip" && reelsEl) {
@@ -616,6 +644,7 @@ describe("celebration check across all games", async () => {
                 }
               },
               onQuiet() {
+                dimOrEnlarge();
                 if (mode === "fancy-box") {
                   drawing?.draw([
                     {
@@ -671,6 +700,8 @@ describe("celebration check across all games", async () => {
       ["extra-shape", "table", /table/i],
       ["lifted-symbol", "table", /lifted|win/i],
       ["other-cell-clip", "table", /land/i],
+      ["dimmed-symbol", "table", /dimmed or enlarged/],
+      ["enlarged-symbol", "table", /dimmed or enlarged/],
     ] as const) {
       const mod = makeFaultModule(mode);
       const input = withGame(pocket, (g) => {

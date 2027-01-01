@@ -9,7 +9,10 @@ import {
   checkPage,
   type Page,
 } from "mechanaria-engine-core/document";
-import { quietFallProblems } from "mechanaria-engine-core/game-check";
+import {
+  portraitSymbolProblems,
+  quietFallProblems,
+} from "mechanaria-engine-core/game-check";
 import { checkMathFacts } from "mechanaria-engine-core/math";
 import { assetManifestSchema } from "mechanaria-engine-core/systems/frontend/assets";
 import {
@@ -403,7 +406,13 @@ export async function readGameFolder(folder: string) {
     }
   }
 
-  const targetGrid = math?.facts.grid ?? facts?.grid;
+  const targetFacts = math?.facts ?? facts;
+  const targetGrid = targetFacts?.grid;
+  if (scene && targetFacts) {
+    for (const message of portraitSymbolProblems(scene, targetFacts.symbols)) {
+      problem(sceneFile, message);
+    }
+  }
   if (scene && targetGrid) {
     const checkSceneLayout = (
       layoutName: string,

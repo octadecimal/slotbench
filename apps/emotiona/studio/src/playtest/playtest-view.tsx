@@ -1436,8 +1436,14 @@ export function PlaytestView({
                 view.motion?.reelShift && beat.frame.motionBeat !== "settle"
                   ? view.motion.reelShift
                   : undefined;
-              const amountText = shiftInMotion
-                ? fmt(shiftInMotion.runningTotal, { signed: true })
+              // The board's paid lines show before its collection is counted.
+              const leaving =
+                beat.frame.motionBeat === "highlight"
+                  ? view.motion?.symbolLeave
+                  : undefined;
+              const pending = shiftInMotion ?? leaving;
+              const amountText = pending
+                ? fmt(pending.runningTotal, { signed: true })
                 : cascade
                   ? fmt(cascade.runningTotal, { signed: true })
                   : view.amountText;
@@ -1464,13 +1470,13 @@ export function PlaytestView({
                       : `Cascade ${cascade.chainIndex} · Highlighting winning cells`,
                 hudMetaLabel: view.hudMetaLabel,
                 hudMetaValue:
-                  shiftInMotion || (cascade && view.hudMetaLabel !== "Locked")
+                  pending || (cascade && view.hudMetaLabel !== "Locked")
                     ? amountText
                     : view.hudMetaValue,
                 showSkipFeature: true,
                 amountText,
-                amountTone: shiftInMotion
-                  ? payoutTone(shiftInMotion.runningTotal, bigWinThreshold)
+                amountTone: pending
+                  ? payoutTone(pending.runningTotal, bigWinThreshold)
                   : cascade && cascade.runningTotal > 0n
                     ? cascade.chainIndex >= 3
                       ? "big"
@@ -1480,8 +1486,8 @@ export function PlaytestView({
                   beforeLanding && cascade.wins.totalAward > 0n
                     ? `Cascade win ${fmt(cascade.wins.totalAward, { signed: true })}`
                     : view.outcomeSub,
-                chips: shiftInMotion
-                  ? []
+                chips: pending
+                  ? (leaving?.wins.chips ?? [])
                   : cascade
                     ? [
                         ...cascade.wins.chips,

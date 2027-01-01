@@ -14,6 +14,29 @@ const places = (problems: readonly Problem[]) =>
 const check = (more: Partial<Parameters<typeof gameCheck>[0]> = {}) =>
   gameCheck({ game: demo, side: "frontend", world, math, scenes, ...more });
 
+it("requires pictures for the math's symbols when portrait rows change height", () => {
+  const scene = { ...scenes["pocket-table"]!, symbols: ["cherry"] };
+  const errorsFor = (
+    pictured: typeof scene & { portraitRowsScaled?: boolean },
+  ) => check({ scenes: { "pocket-table": pictured } }).errors;
+  expect(errorsFor(scene)).toEqual([]);
+  expect(errorsFor({ ...scene, portraitRowsScaled: true })).toEqual([
+    {
+      rule: "schema",
+      at: "scenes/pocket-table",
+      message:
+        'Mechanaria cannot draw layouts.portrait.rowScale because symbol "lemon" has no picture.',
+    },
+  ]);
+  expect(
+    errorsFor({
+      ...scene,
+      symbols: ["cherry", "lemon"],
+      portraitRowsScaled: true,
+    }),
+  ).toEqual([]);
+});
+
 /** The demo with other orchestrations in its top group. */
 const answering = (
   orchestrations: Game["frontend"]["orchestrations"],

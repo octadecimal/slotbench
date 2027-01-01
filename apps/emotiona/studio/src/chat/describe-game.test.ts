@@ -185,6 +185,38 @@ describe("building a request", () => {
     });
   });
 
+  it("describes symbol drops using only the v1 grid effects flag", () => {
+    const draft = decodeLinesDraft({
+      ...orchardLines,
+      lines: orchardLines.lines.slice(0, 3),
+      awards: orchardLines.awards.filter(({ symbolId }) => symbolId !== "bell"),
+      winRules: {
+        ...classicWinRules,
+        rules: classicWinRules.rules.map((rule) => ({ ...rule, minimum: 3 })),
+      },
+      gridEffects: {
+        repeat: "none",
+        limit: 0,
+        actions: [],
+        symbolDrops: {
+          collector: "cherry",
+          values: [["bell", "1000000"]],
+        },
+      },
+    });
+    const built = buildRequest(
+      message({ open: { draft, name: "Symbol drops" } }),
+    );
+    if (!built.ok) throw new Error("Expected a v1 chat request");
+    const read = readRequest(built.body);
+    if (!read.ok) throw new Error(read.detail);
+    expect(read.request.game?.features).toEqual({
+      freeSpins: null,
+      holdSpin: null,
+      gridEffects: true,
+    });
+  });
+
   it("builds one with no game open", () => {
     expect(buildRequest(message({ open: null }))).toMatchObject({
       ok: true,

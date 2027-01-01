@@ -90,7 +90,16 @@ describe("analysis breakdown for Evaluator 8", () => {
             },
           ],
         ],
-        tags: [],
+        tags: [
+          "First line pay",
+          "Longer-run difference",
+          "Symbol collection",
+          "Opening board",
+          "Later boards",
+        ].map((label) => [
+          label,
+          { rtp: { numerator: "1", denominator: "1" }, events: [] },
+        ]),
         features: [
           [
             ["base", "hold-spin"],

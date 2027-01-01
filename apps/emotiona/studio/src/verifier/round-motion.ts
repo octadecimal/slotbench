@@ -23,6 +23,8 @@ const EFFECT_LABELS: Readonly<Partial<Record<string, string>>> = {
   remove: "Remove",
   refill: "Refill",
   respin: "Respin",
+  "symbol-leave": "Value symbols leave",
+  "symbol-fall": "Symbols fall",
 };
 
 export interface MotionBeat {
@@ -179,7 +181,7 @@ export function frameMotion(
     changedKeys,
     lockedDiffKeys,
   }).cells;
-  if (transform.reelMoves) {
+  if (operation === "reel-shift" && transform.reelMoves) {
     return [
       {
         kind: "highlight",
@@ -206,7 +208,11 @@ export function frameMotion(
       kind: "effect",
       label: `Effect · ${EFFECT_LABELS[operation] ?? operation}`,
       frame:
-        operation === "collect" || operation === "remove" ? beforeFrame : frame,
+        operation === "collect" ||
+        operation === "remove" ||
+        operation === "symbol-leave"
+          ? beforeFrame
+          : frame,
       cells,
       waitMs: Math.max(effectStepWaitMs(speed), lastLanding(cells)),
     },

@@ -1,4 +1,5 @@
 import type { readSeededEvents } from "./seeded";
+import type { SymbolDropsConfig } from "./symbol-drops";
 import { amount, array, ensure, index, object } from "./wire";
 
 export const gridEffectsVersion = 7;
@@ -140,6 +141,48 @@ function coinValue(input: unknown) {
   const value = amount(input);
   ensure(value >= 1n && value <= 1_000_000_000_000n, "Invalid coin value.");
   return value.toString();
+}
+
+function readSymbolDrops(
+  input: unknown,
+  symbols: readonly string[],
+): SymbolDropsConfig {
+  const hasLeave =
+    typeof input === "object" && input !== null && "leave" in input;
+  const wire = object(input, `collector values${hasLeave ? " leave" : ""}`);
+  ensure(
+    !hasLeave || wire.leave === "collected",
+    "Value symbols leave always or only when collected.",
+  );
+  const collector = id(wire.collector);
+  ensure(
+    symbols.includes(collector),
+    "The symbol drop collector must be an enabled symbol.",
+  );
+  const values = array(wire.values, (entry): [string, string] => {
+    ensure(
+      Array.isArray(entry) && entry.length === 2,
+      "Expected a value symbol and its value.",
+    );
+    return [id(entry[0]), coinValue(entry[1])];
+  }).sort(([left], [right]) => lexical(left, right));
+  ensure(
+    values.length >= 1 &&
+      values.length <= 8 &&
+      new Set(values.map(([symbol]) => symbol)).size === values.length,
+    "Symbol drops needs one to eight distinct value symbols.",
+  );
+  ensure(
+    values.every(
+      ([symbol]) => symbols.includes(symbol) && symbol !== collector,
+    ),
+    "Each value symbol must be enabled and differ from the collector.",
+  );
+  return {
+    collector,
+    values,
+    ...(hasLeave && { leave: "collected" as const }),
+  };
 }
 
 function readAction(input: unknown) {
@@ -373,9 +416,14 @@ export function readGridEffectsV8(
     input !== null &&
     "reelShift" in input &&
     input.reelShift !== undefined;
+  const hasSymbolDrops =
+    typeof input === "object" &&
+    input !== null &&
+    "symbolDrops" in input &&
+    input.symbolDrops !== undefined;
   const wire = object(
     input,
-    `repeat limit${hasUntilNoWin ? " untilNoWin" : ""}${hasCascadeMultipliers ? " cascadeMultipliers" : ""}${hasRefill ? " refill" : ""} actions${hasRoundCounter ? " roundCounter" : ""}${hasReelShift ? " reelShift" : ""}`,
+    `repeat limit${hasUntilNoWin ? " untilNoWin" : ""}${hasCascadeMultipliers ? " cascadeMultipliers" : ""}${hasRefill ? " refill" : ""} actions${hasRoundCounter ? " roundCounter" : ""}${hasReelShift ? " reelShift" : ""}${hasSymbolDrops ? " symbolDrops" : ""}`,
   );
   const repeat = choice(wire.repeat, repeatsV8);
   const limit = index(wire.limit);
@@ -490,6 +538,17 @@ export function readGridEffectsV8(
     }
     reelShift = { marker, reels };
   }
+  let symbolDrops: SymbolDropsConfig | undefined;
+  if (hasSymbolDrops) {
+    ensure(
+      repeat === "none" &&
+        actions.length === 0 &&
+        roundCounter === undefined &&
+        reelShift === undefined,
+      "Symbol drops excludes repeats, grid actions, reel shifts and round counters.",
+    );
+    symbolDrops = readSymbolDrops(wire.symbolDrops, symbols);
+  }
   const needsRefill =
     repeat !== "none" ||
     actions.some((a) => a.kind === "mystery" || a.kind === "refill");
@@ -516,6 +575,7 @@ export function readGridEffectsV8(
     actions,
     ...(roundCounter !== undefined && { roundCounter }),
     ...(reelShift !== undefined && { reelShift }),
+    ...(symbolDrops !== undefined && { symbolDrops }),
   };
 }
 
@@ -617,14 +677,14 @@ export function readGridTransformation(
     input !== null &&
     (("subtotal" in input && input.subtotal !== undefined) ||
       ("markerCount" in input && input.markerCount !== undefined));
-  const isReelShift =
+  const hasReelMoves =
     typeof input === "object" &&
     input !== null &&
     "operation" in input &&
-    input.operation === "reel-shift";
+    (input.operation === "reel-shift" || input.operation === "symbol-fall");
   const wire = object(
     input,
-    `kind action operation before after positions held${hasHeldCells ? " heldCells" : ""}${hasLockedValues ? " lockedValues" : ""} drawSequences collected${hasScale ? " subtotal markerCount" : ""}${isReelShift ? " reelMoves" : ""}`,
+    `kind action operation before after positions held${hasHeldCells ? " heldCells" : ""}${hasLockedValues ? " lockedValues" : ""} drawSequences collected${hasScale ? " subtotal markerCount" : ""}${hasReelMoves ? " reelMoves" : ""}`,
   );
   const maxCells = dimensions.reels * dimensions.rows;
   const grid = (value: unknown) =>
@@ -687,6 +747,8 @@ export function readGridTransformation(
       "forced-grid",
       "carry-lock",
       "reel-shift",
+      "symbol-leave",
+      "symbol-fall",
     ] as const),
     before: grid(wire.before),
     after: grid(wire.after),
@@ -696,7 +758,7 @@ export function readGridTransformation(
     ...(lockedValues !== undefined && { lockedValues }),
     drawSequences: array(wire.drawSequences, index),
     collected: amount(wire.collected),
-    ...(isReelShift && {
+    ...(hasReelMoves && {
       reelMoves: array(wire.reelMoves, (move): [number, number, number] => {
         const parts = array(move, index, 3);
         return [parts[0]!, parts[1]!, parts[2]!];

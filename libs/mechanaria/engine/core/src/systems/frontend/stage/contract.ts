@@ -79,6 +79,16 @@ export interface SymbolWinState {
   readonly sheetOpacity: number;
   /** Scale factor around each non-winning symbol's cell center (`1` when still or with reduced motion). */
   readonly nonWinnerScale: number;
+  /**
+   * How bright each symbol that is not among the winners stays, `0..1`, by its own color.
+   * Without it they keep theirs, and the sheet darkens them.
+   */
+  readonly othersBrightness?: number;
+  /**
+   * The size that a winner goes up to. With it, the stage makes each winner only as large
+   * as fits beside the others and, where the reels are cut, inside their opening.
+   */
+  readonly fullScale?: number;
   /** Winning cells standing above the dark sheet. */
   readonly winners: readonly SymbolWinCell[];
   /** When true, winners track reel strip travel during a new spin until the sheet fades out. */
@@ -110,6 +120,8 @@ export interface StagePart {
   setSymbolWin?(state: SymbolWinState | undefined): void;
   /** Prebuilds and uploads symbol glow textures for `symbols` win presentation. */
   prepareSymbolGlows?(): void;
+  /** Measures the solid parts of the symbols, so that winners that grow never touch. */
+  prepareSymbolSolids?(): void;
   /** Of an element that is a reel area: the reels on which a tall picture stands. */
   openReels?(): readonly number[];
   /** In front of its art and of what was attached before. */

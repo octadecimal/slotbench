@@ -1,6 +1,8 @@
 use super::{
     ComposedModeDefinition, FeatureBehavior, GridDimensions, HoldScope, MAX_CELLS, MAX_FEATURES,
-    MAX_REELS, MAX_STEPS_V8, ModeSource, MultiplierConfig, Resolved, StepOn, TriggerTiming, play,
+    MAX_REELS, MAX_STEPS_V8, ModeSource, MultiplierConfig, Resolved, StepOn, TriggerTiming,
+    drops::{Cell, Leaving, Tiles, Trios},
+    play,
 };
 use crate::{
     Amount,
@@ -104,6 +106,15 @@ struct FastGridEffects {
     refill: Option<WeightedTable<u16>>,
     actions: Vec<FastAction>,
     reel_shift: Option<(u16, Vec<usize>)>,
+    symbol_drops: Option<FastSymbolDrops>,
+}
+
+#[derive(Debug)]
+struct FastSymbolDrops {
+    collector: u16,
+    /// Value of each value symbol by its global ID.
+    values: Vec<(u16, u64)>,
+    only_when_collected: bool,
 }
 
 #[derive(Debug)]
@@ -264,6 +275,15 @@ impl FastComposed {
                     reel_shift: cfg
                         .reel_shift()
                         .map(|shift| (sym_to_id[shift.marker.as_str()], shift.reels.clone())),
+                    symbol_drops: cfg.symbol_drops().map(|drops| FastSymbolDrops {
+                        collector: sym_to_id[drops.collector.as_str()],
+                        values: drops
+                            .values
+                            .iter()
+                            .map(|(symbol, amount)| (sym_to_id[symbol.as_str()], amount.0))
+                            .collect(),
+                        only_when_collected: drops.only_when_collected(),
+                    }),
                 }
             });
             FastMode {
@@ -1154,6 +1174,11 @@ fn run_spin(
     let mut winning_grids = 0_u32;
     let mut stops = [0_usize; MAX_REELS];
     let mut shifted = false;
+    let mut drops = mode
+        .grid_effects
+        .as_ref()
+        .and_then(|cfg| cfg.symbol_drops.as_ref())
+        .map(|settings| (settings, Tiles::empty(dims.rows), Trios::default()));
 
     // BeginSpin
     *steps += 1;
@@ -1170,6 +1195,9 @@ fn run_spin(
                 let stop = stops[reel];
                 let len = strip.len();
                 let col_base = reel * dims.rows;
+                if let Some((_, tiles, _)) = &mut drops {
+                    tiles.reveal(reel, stop as u32, len);
+                }
                 for row in 0..dims.rows {
                     let cell = col_base + row;
                     let bit = 1_u64 << cell;
@@ -1438,11 +1466,19 @@ fn run_spin(
             cascade_multiplier(cascade_multipliers, winning_grids)
         };
         for win in scratch_wins.iter() {
-            *steps += 1;
-            let amount = win
+            let mut amount = win
                 .amount
                 .checked_mul(u64::from(mult))
                 .ok_or(RoundError::Evaluation("composed award overflow"))?;
+            if let Some((_, tiles, trios)) = &mut drops {
+                // A left-to-right line starts on reel one, whose bit is its row.
+                let row = win.mask.trailing_zeros() as usize;
+                amount = trios.claim(tiles.trio(row), amount);
+                if amount == 0 {
+                    continue;
+                }
+            }
+            *steps += 1;
             if apply_credit(amount, raw, credited, cap_u128, stop_at_cap, apply_cap) {
                 return Ok(true);
             }
@@ -1474,6 +1510,46 @@ fn run_spin(
                         *steps += 1;
                         continue;
                     }
+                }
+                if let Some((settings, tiles, _)) = &mut drops
+                    && let FastSource::Cyclic { strips, .. } = &mode.source
+                    && let Some(leaving) =
+                        Leaving::find(dims, settings.only_when_collected, |reel, row| {
+                            let symbol = grid[reel * dims.rows + row];
+                            if symbol == settings.collector {
+                                Cell::Collector
+                            } else {
+                                settings
+                                    .values
+                                    .iter()
+                                    .find(|&&(id, _)| id == symbol)
+                                    .map_or(Cell::Staying, |&(_, value)| Cell::Value(value))
+                            }
+                        })
+                {
+                    // The leaving transformation.
+                    *steps += 1;
+                    let collected = leaving.collected();
+                    if collected > 0 {
+                        *steps += 1;
+                        if apply_credit(collected, raw, credited, cap_u128, stop_at_cap, apply_cap)
+                        {
+                            return Ok(true);
+                        }
+                    }
+                    for (reel, strip) in strips.iter().enumerate() {
+                        if tiles
+                            .fall(reel, leaving.removed[reel], strip.len())
+                            .is_some()
+                        {
+                            for row in 0..dims.rows {
+                                grid[reel * dims.rows + row] = strip[tiles.stop(reel, row)];
+                            }
+                        }
+                    }
+                    // The falling transformation.
+                    *steps += 1;
+                    continue;
                 }
                 return Ok(false);
             }

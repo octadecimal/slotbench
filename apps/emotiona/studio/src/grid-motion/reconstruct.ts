@@ -535,6 +535,7 @@ export function reconstructGridEffectMotion(
       }
       animate = pulse("lock");
       break;
+    case "symbol-leave":
     case "remove":
       targets = changedWhere((from, to) => from !== null && to === null);
       cleared = targets;
@@ -544,6 +545,13 @@ export function reconstructGridEffectMotion(
       targets = changedWhere((from, to) => from === null && to !== null);
       animate = gravity(true);
       break;
+    case "symbol-fall": {
+      const gaps = new Set<CellKey>();
+      forEachCell(before, after, (col, row) => {
+        if (cellAt(before, col, row) === null) gaps.add(cellKey(col, row));
+      });
+      return reconstructCascadeMotion({ ...input, clearedKeys: gaps });
+    }
     case "reel-shift":
       animate = () => ({
         kind: "fall",

@@ -2935,3 +2935,51 @@ fn marker_collect_stays_fixed_while_coin_weights_are_fitted() {
         assert_eq!(action.marker.as_deref(), Some("B"));
     }
 }
+
+#[test]
+fn symbol_drops_keep_strips_and_values_fixed_and_awards_adjustable() {
+    let snapshot = resolve_lines(include_str!("../fixtures/symbol-drops-v8.json")).unwrap();
+    let support = GeneSupport::for_snapshot(&snapshot);
+    assert!(!support.reel_counts);
+    assert!(!support.strip_arrangement);
+    assert!(support.awards);
+
+    // A four-match award that may only move between the locked three-match
+    // award and the locked five-match award.
+    let mut settings = empty_settings(31, small_ga_config());
+    settings.awards = vec![AwardBounds {
+        symbol_id: "A".into(),
+        count: 4,
+        min: Amount(2_000_000),
+        max: Amount(12_000_000),
+        increment: Amount(1_000_000),
+    }];
+    let search = GeneticSearch::new(&snapshot, &settings).expect("award-only search");
+    let mut checkpoint = search.initial_checkpoint();
+    assert!(search.step(&mut checkpoint));
+    let report = search.report(&checkpoint, None, false);
+    let original = &snapshot.composed().unwrap().base;
+    let mut changed = false;
+    for candidate in &report.ranked {
+        let (rebuilt, _) = search.snapshot_for(&candidate.genome).unwrap();
+        let base = &rebuilt.composed().unwrap().base;
+        assert_eq!(base.source, original.source);
+        assert_eq!(base.grid_effects, original.grid_effects);
+        assert!(
+            base.awards
+                .windows(2)
+                .all(|pair| pair[0].amount <= pair[1].amount)
+        );
+        changed |= base.awards != original.awards;
+    }
+    assert!(changed, "the search must evaluate an adjusted award");
+
+    settings.strip_arrangements = vec![StripArrangementBounds {
+        reel: 0,
+        min_length: 6,
+        max_length: 6,
+        limits: vec![],
+        fill_symbols: vec!["A".into(), "C".into()],
+    }];
+    assert!(GeneSpace::new(&snapshot, &settings).is_none());
+}

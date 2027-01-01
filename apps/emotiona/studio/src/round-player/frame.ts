@@ -137,9 +137,27 @@ export function projectFrame(playback: RoundPlayback, current: PlaybackEvent) {
     payload.kind === "award-applied" && "id" in payload
       ? playback.awards.get(payload.id)
       : undefined;
+  // Symbol drops pays a run once, so only lines that receive a credit light up.
+  const dropRound =
+    payload.kind === "win-rules-evaluated" &&
+    playback.events.some(
+      (event) =>
+        event.payload.kind === "grid-transformed" &&
+        event.payload.operation === "symbol-leave",
+    );
+  const isPaid = (id: string) =>
+    !dropRound ||
+    playback.events.some(
+      (event) =>
+        event.payload.kind === "award-applied" &&
+        "id" in event.payload &&
+        event.payload.id === id,
+    );
   const ruleWins =
     payload.kind === "win-rules-evaluated"
-      ? candidates.filter(({ disposition }) => disposition === "accepted")
+      ? candidates.filter(
+          ({ id, disposition }) => disposition === "accepted" && isPaid(id),
+        )
       : payload.kind === "award-applied" && "id" in payload
         ? candidates.filter(({ id }) => id === payload.id)
         : [];
@@ -233,6 +251,9 @@ export function eventTitle(payload: PlaybackPayload) {
     case "cells-revealed":
       return "Grid revealed";
     case "grid-transformed":
+      if (payload.operation === "symbol-leave")
+        return `Value symbols leave · ×${payload.markerCount} ${payload.markerCount === 1 ? "collector" : "collectors"}`;
+      if (payload.operation === "symbol-fall") return "Symbols fall";
       if (payload.reelMoves)
         return `Shift reels ${payload.reelMoves.map(([reel]) => reel + 1).join(", ")} down`;
       if (payload.markerCount !== undefined)

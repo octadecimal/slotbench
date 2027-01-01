@@ -109,13 +109,14 @@ function RebuildReelForm({
 function DrawSourceDisclosure({
   source,
   disabled,
-  reelShiftEnabled = false,
+  strictStopsOption,
   defaultOpen,
   onChangeSource,
 }: {
   source: "cyclic" | "independent";
   disabled: boolean;
-  reelShiftEnabled?: boolean;
+  /** The grid option that reads stops in order and so needs reel strips. */
+  strictStopsOption?: "Reel shift" | "Symbol drops" | undefined;
   defaultOpen?: boolean;
   onChangeSource: (source: string) => void;
 }) {
@@ -127,21 +128,24 @@ function DrawSourceDisclosure({
         Source
         <select
           aria-label="Draw source"
-          aria-describedby={reelShiftEnabled ? description : undefined}
+          aria-describedby={strictStopsOption ? description : undefined}
           value={source}
           disabled={disabled}
           onChange={(event) => onChangeSource(event.target.value)}
         >
           <option value="cyclic">Cyclic reel strips</option>
-          <option value="independent" disabled={reelShiftEnabled}>
+          <option
+            value="independent"
+            disabled={strictStopsOption !== undefined}
+          >
             Independent cells
           </option>
         </select>
       </label>
-      {reelShiftEnabled && (
+      {strictStopsOption && (
         <p className="studio-symbol-note" id={description}>
-          Reel shift requires cyclic reel strips. Turn off Reel shift to use
-          independent cells.
+          {strictStopsOption} requires cyclic reel strips. Turn off{" "}
+          {strictStopsOption} to use independent cells.
         </p>
       )}
     </details>
@@ -843,7 +847,13 @@ export function ReelsStageInspector(
         <DrawSourceDisclosure
           source={source}
           disabled={readOnly || pending}
-          reelShiftEnabled={value.gridEffects?.reelShift !== undefined}
+          strictStopsOption={
+            value.gridEffects?.reelShift
+              ? "Reel shift"
+              : value.gridEffects?.symbolDrops
+                ? "Symbol drops"
+                : undefined
+          }
           onChangeSource={onChangeSource}
         />
         <ReelLengthControls

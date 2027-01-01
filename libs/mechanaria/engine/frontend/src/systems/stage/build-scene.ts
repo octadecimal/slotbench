@@ -2,6 +2,7 @@ import type { Matrix } from "@slotbench/scene";
 import {
   reelBoxes,
   type SymbolClipHost,
+  type SymbolWinCell,
   type SymbolWinState,
 } from "mechanaria-engine-core/systems/frontend/stage";
 import {
@@ -16,6 +17,7 @@ import {
 import {
   reelStripPadding,
   restBoxes,
+  symbolSmearRadius,
   type Scene,
   type SceneLayout,
   type SceneElement,
@@ -32,11 +34,21 @@ import {
   type SymbolLook,
 } from "./drawn-part.ts";
 import { runSyncPreloadStep } from "./preload.ts";
-import type {
-  CroppedMask,
-  SymbolBlur,
-  SymbolBlurSpec,
-  SymbolGlow,
+import {
+  fitInside,
+  fitPair,
+  gapIn,
+  outlineOf,
+  placeSolid,
+  type Solid,
+} from "../../scene/solid.ts";
+import {
+  pixelsOf,
+  type CroppedMask,
+  type Pixels,
+  type SymbolBlur,
+  type SymbolBlurSpec,
+  type SymbolGlow,
 } from "./textures.ts";
 
 const pixiMatrix = ({ a, b, c, d, tx, ty }: Matrix) =>
@@ -77,6 +89,10 @@ export function lookFadeAlphas(progress: number): readonly [number, number] {
     u >= lookFadeSplit ? 1 : smoothstep(u / lookFadeSplit),
   ];
 }
+
+// A hidden group hides its parts, whatever each part says of itself.
+const isShown = (node: Container | undefined | null): boolean =>
+  !!node && node.visible && (!node.parent || isShown(node.parent));
 
 function invertible(m: Matrix) {
   const det = m.a * m.d - m.b * m.c;
@@ -159,6 +175,8 @@ export function buildScene(
   prepareSymbolBlurs?: (
     specs: Iterable<SymbolBlurSpec>,
   ) => ReadonlyMap<string, SymbolBlur>,
+  /** The pixels of a picture, for the solid parts of symbols that grow. */
+  readPixels: (texture: Texture) => Pixels | undefined = pixelsOf,
 ) {
   const maskTexture =
     reelMask === undefined
@@ -238,12 +256,14 @@ export function buildScene(
       if (!texture) throw new Error(`"${id}" was not decoded.`);
       return { texture, tint, matrix: pixiMatrix(transform) };
     };
-    return {
-      landscape: pictures(wide),
-      portrait: pictures(tall ?? wide),
-      symbolSpecs: wide.symbols,
+    const prepareSymbols = (layout: SceneLayout, resized: boolean) => ({
+      symbolSpecs: layout.symbols,
+      smearRadius: symbolSmearRadius(
+        layout.grid.opening.height / layout.grid.rows,
+      ),
+      resized,
       symbols: new Map<string, SymbolLook>(
-        [...wide.symbols].map(([id, { symbol, shadow }]) => [
+        [...layout.symbols].map(([id, { symbol, shadow }]) => [
           id,
           {
             symbol: image(symbol),
@@ -251,6 +271,16 @@ export function buildScene(
           },
         ]),
       ),
+    });
+    const landscapeSymbols = prepareSymbols(wide, false);
+    const portraitSymbols =
+      tall && tall.symbols !== wide.symbols
+        ? prepareSymbols(tall, true)
+        : landscapeSymbols;
+    return {
+      landscape: pictures(wide),
+      portrait: pictures(tall ?? wide),
+      symbolLooks: { landscape: landscapeSymbols, portrait: portraitSymbols },
     };
   }
   const glowLookOf = (
@@ -285,6 +315,11 @@ export function buildScene(
       prepareLook(landscape, portrait),
     ]),
   );
+  const allSymbolLooks = new Set(
+    [normal, ...looks.values()].flatMap(({ symbolLooks }) =>
+      Object.values(symbolLooks),
+    ),
+  );
   const cleanupCallbacks: (() => void)[] = [];
   let glowsAttempted = false;
   const ensureSymbolGlows = () => {
@@ -292,9 +327,8 @@ export function buildScene(
     glowsAttempted = true;
     if (!prepareSymbolGlows) return;
     runSyncPreloadStep("Symbol glow preload", () => {
-      const allLooks = [normal, ...looks.values()];
       const imageIds = new Set<string>();
-      for (const entry of allLooks) {
+      for (const entry of allSymbolLooks) {
         for (const { symbol } of entry.symbolSpecs.values()) {
           if (!emptyImages?.has(symbol.id)) imageIds.add(symbol.id);
         }
@@ -302,7 +336,7 @@ export function buildScene(
       if (imageIds.size === 0) return;
       const builtGlows = prepareSymbolGlows(imageIds);
       if (builtGlows.size === 0) return;
-      for (const entry of allLooks) {
+      for (const entry of allSymbolLooks) {
         for (const [symId, { symbol }] of entry.symbolSpecs) {
           const glow = glowLookOf(symbol, builtGlows);
           const existing = entry.symbols.get(symId);
@@ -321,16 +355,56 @@ export function buildScene(
       }
     });
   };
-  const { above, below, blurAbove, blurBelow, smearRadius } =
-    reelStripPadding(scene);
+  // A picture's pixels are read once and not kept: a win places what was measured.
+  const outlines = new Map<Texture, Solid | undefined>();
+  const outlineFor = (texture: Texture) => {
+    if (!outlines.has(texture)) {
+      const pixels = readPixels(texture);
+      outlines.set(texture, pixels && outlineOf(pixels));
+    }
+    return outlines.get(texture);
+  };
+  const solids = new Map<string, Solid>();
+  const solidFor = (texture: Texture, matrix: PixiMatrix) => {
+    const { a, d, tx, ty } = matrix;
+    const key = `${texture.uid}:${a},${d},${tx},${ty}`;
+    let solid = solids.get(key);
+    const outline = solid ? undefined : outlineFor(texture);
+    if (outline) {
+      solid = placeSolid(outline, matrix);
+      solids.set(key, solid);
+    }
+    return solid;
+  };
+  /** The elements that stand on open reels, whose pictures are read as the symbols'. */
+  const tallElements = new Set<DrawnElement>();
+  let solidsWanted = false;
+  const measureTall = (element: DrawnElement) => {
+    for (const texture of element.artTextures?.() ?? []) outlineFor(texture);
+  };
+  const ensureSymbolSolids = () => {
+    if (solidsWanted) return;
+    solidsWanted = true;
+    runSyncPreloadStep("Symbol solid preload", () => {
+      for (const entry of allSymbolLooks) {
+        for (const [symId, symLook] of entry.symbols) {
+          const { texture, matrix } = symLook.symbol;
+          const solid = solidFor(texture, matrix);
+          if (solid) entry.symbols.set(symId, { ...symLook, solid });
+        }
+      }
+      for (const element of tallElements) measureTall(element);
+    });
+  };
+  const { above, below, blurAbove, blurBelow } = reelStripPadding(scene);
   let blursBuilt = false;
   const ensureSymbolBlurs = () => {
     if (blursBuilt || !prepareSymbolBlurs) return;
     blursBuilt = true;
     runSyncPreloadStep("Symbol blur preload", () => {
-      const allLooks = [normal, ...looks.values()];
       const specs: SymbolBlurSpec[] = [];
-      for (const entry of allLooks) {
+      for (const entry of allSymbolLooks) {
+        const { smearRadius } = entry;
         for (const { symbol } of entry.symbolSpecs.values()) {
           if (emptyImages?.has(symbol.id)) continue;
           const shownBox = boxThrough(symbol.transform, {
@@ -350,7 +424,8 @@ export function buildScene(
       if (specs.length === 0) return;
       const builtBlurs = prepareSymbolBlurs(specs);
       if (builtBlurs.size === 0) return;
-      for (const entry of allLooks) {
+      for (const entry of allSymbolLooks) {
+        const { smearRadius } = entry;
         for (const [symId, { symbol }] of entry.symbolSpecs) {
           const shownBox = boxThrough(symbol.transform, {
             x: 0,
@@ -358,16 +433,31 @@ export function buildScene(
             width: symbol.width,
             height: symbol.height,
           });
-          const key = `${symbol.id}:${Math.max(1, Math.round(shownBox.width))}x${Math.max(1, Math.round(shownBox.height))}:${smearRadius}`;
+          const width = Math.max(1, Math.round(shownBox.width));
+          const height = Math.max(1, Math.round(shownBox.height));
+          const key = `${symbol.id}:${width}x${height}:${smearRadius}`;
           const blur = builtBlurs.get(key);
           const existing = entry.symbols.get(symId);
           if (blur && existing) {
+            // The baked texture is centered and has whole pixels. Line it up with
+            // the exact size and pivot of the sharp picture where the row changed.
+            const sx = entry.resized ? shownBox.width / width : 1;
+            const sy = entry.resized ? shownBox.height / height : 1;
+            const cx = entry.resized ? shownBox.x + shownBox.width / 2 : 0;
+            const cy = entry.resized ? shownBox.y + shownBox.height / 2 : 0;
             entry.symbols.set(symId, {
               ...existing,
               blur: {
                 texture: blur.texture,
                 tint: symbol.tint,
-                matrix: new PixiMatrix(1, 0, 0, 1, blur.offsetX, blur.offsetY),
+                matrix: new PixiMatrix(
+                  sx,
+                  0,
+                  0,
+                  sy,
+                  cx + blur.offsetX * sx,
+                  cy + blur.offsetY * sy,
+                ),
               },
             });
           }
@@ -415,7 +505,7 @@ export function buildScene(
     return scaleHexTint(str, shade);
   };
   const blendArt = new Map<string, Sprite>();
-  const symbolLooks = () => look.symbols;
+  const symbolLooks = () => look.symbolLooks[current ?? "landscape"].symbols;
   const elements = new Map<string, DrawnElement>();
   const symbolSlots = new Map<string, SymbolCellSlot>();
   const symbolSlotListeners = new Set<
@@ -465,20 +555,36 @@ export function buildScene(
   ensureSymbolBlurs();
 
   let reelsElement: DrawnElement | undefined;
+  /** The frames and overlays of the scene, which lie over the edge of the reels. */
+  const edgeElements: string[] = [];
   function build(
     element: SceneElement,
     portraitElement: SceneElement | undefined,
     parent: string | undefined,
   ): Container {
     const { id, kind, children } = element;
+    if (kind === "frame" || kind === "overlay") edgeElements.push(id);
     const first = landscape.place(id);
-    const reelGrid =
-      kind === "reels" && first.grid.symbols.size > 0
+    const portraitPlace = portrait && portraitElement && portrait.place(id);
+    const scaledRows =
+      kind === "reels" &&
+      scene.portrait &&
+      scene.portrait.grid.opening.height !== scene.grid.opening.height;
+    const withPadding = (grid: typeof first.grid) =>
+      kind === "reels" && grid.symbols.size > 0
         ? {
-            ...first.grid,
+            ...grid,
             stripPadding: { above, below, blurAbove, blurBelow },
           }
-        : first.grid;
+        : grid;
+    const reelGrid = withPadding(first.grid);
+    const portraitGrid =
+      scaledRows && portraitPlace ? withPadding(portraitPlace.grid) : reelGrid;
+    const landscapeReelRests = kind === "reels" ? reelBoxes(reelGrid) : [];
+    const portraitReelRests =
+      portraitGrid === reelGrid ? landscapeReelRests : reelBoxes(portraitGrid);
+    let activeReelGrid = reelGrid;
+    let activeReelScale = { x: 1, y: 1 };
     const container = new Container();
     for (const child of children
       .map((child, i) => build(child, portraitElement?.children[i], id))
@@ -535,7 +641,7 @@ export function buildScene(
       : undefined;
     const reels =
       kind === "reels"
-        ? reelBoxes(first.grid).map((rest, column) => {
+        ? landscapeReelRests.map((rest, column) => {
             const shadows = new Container();
             const cells = new Container();
             shadowLayer.addChild(shadows);
@@ -552,6 +658,10 @@ export function buildScene(
                 rows: first.grid.rows,
                 symbolHost,
                 ...(registerCell && { registerCell }),
+                onTall: (picture) => {
+                  tallElements.add(picture);
+                  if (solidsWanted) measureTall(picture);
+                },
               },
               sceneId,
               symbolHost,
@@ -583,6 +693,7 @@ export function buildScene(
       | {
           readonly setSymbolWin: (state: SymbolWinState | undefined) => void;
           readonly prepareSymbolGlows: () => void;
+          readonly prepareSymbolSolids: () => void;
           readonly onLookChanged: () => void;
         }
       | undefined;
@@ -606,7 +717,12 @@ export function buildScene(
       const winSymbolGroup = new Container();
       const winFallbackLayer = new RenderLayer();
       winWinnerLayer.addChild(winGlowGroup, winSymbolGroup, winFallbackLayer);
-      detachedDisposables.push(winSheetLayer, winWinnerLayer);
+      // Winners that reach past the opening, where nothing of the scene cuts them.
+      const freeGlowGroup = new Container();
+      const freeSymbolGroup = new Container();
+      const freeLayer = new Container({ visible: false });
+      freeLayer.addChild(freeGlowGroup, freeSymbolGroup);
+      detachedDisposables.push(winSheetLayer, winWinnerLayer, freeLayer);
       container.addChild(strips);
 
       const emptyHidden = new Set<number>();
@@ -634,10 +750,13 @@ export function buildScene(
         const state = activeSymbolWin;
         if (
           !state ||
-          (state.sheetOpacity <= 0.001 && state.winners.length === 0)
+          (state.sheetOpacity <= 0.001 &&
+            state.winners.length === 0 &&
+            (state.othersBrightness ?? 1) >= 0.999)
         ) {
           winSheetLayer!.visible = false;
           winWinnerLayer.visible = false;
+          freeLayer.removeFromParent();
           winSheetLayer!.removeFromParent();
           winWinnerLayer.removeFromParent();
           detachAllFallbacks();
@@ -668,8 +787,12 @@ export function buildScene(
             >(),
         );
         const nextFallbacks = new Set<Container>();
-        const opening = first.grid.opening;
-        const cellH = opening.height / Math.max(1, first.grid.rows);
+        // Without a sheet the winners' rows keep their own brightness on the strips too, for
+        // their shadows and their clips.
+        const { othersBrightness } = state;
+        const rowBrightness = reels.map(() => new Map<number, number>());
+        const { opening, rows, cells } = activeReelGrid;
+        const cellH = opening.height / Math.max(1, rows);
         const openingBottom = opening.y + opening.height;
         const looksMap = symbolLooks();
         let usedGlow = 0;
@@ -677,29 +800,51 @@ export function buildScene(
         // An open reel stands out as one picture, as bright as its brightest winner.
         const lifted = new Map<number, number>();
 
+        const full = state.fullScale ?? 1;
+        // A scene that cuts its reels itself, or frames them, keeps winners inside.
+        const free =
+          full > 1 &&
+          !(mask instanceof Sprite) &&
+          !edgeElements.some((id) => isShown(elements.get(id)?.container));
+        if (free && freeLayer.parent !== container) {
+          container.addChildAt(freeLayer, container.getChildIndex(strips!) + 1);
+        }
+        const idOf = (winner: SymbolWinCell) =>
+          winner.symbol ??
+          capturedSymbols.get(`${winner.reel}:${winner.row}`) ??
+          reels[winner.reel]?.shownAt(winner.row);
+        const sizes =
+          full > 1
+            ? fitting(state.winners, idOf, looksMap, full, free)
+            : undefined;
+        let usedFree = 0;
+
         for (const winner of state.winners) {
           if (reels[winner.reel]?.isOpen) {
             if (!(state.trackRoll && stoppedDuringFade[winner.reel])) {
+              // A won reel fills itself already, and stays as bright as it is.
               lifted.set(
                 winner.reel,
-                Math.max(winner.brightness, lifted.get(winner.reel) ?? 0),
+                othersBrightness === undefined
+                  ? Math.max(winner.brightness, lifted.get(winner.reel) ?? 0)
+                  : 1,
               );
             }
             continue;
           }
-          const cell = first.grid.cells[winner.reel]?.[winner.row];
+          const cell = cells[winner.reel]?.[winner.row];
           const live = reelLive[winner.reel];
           if (!cell || !live) continue;
           if (state.trackRoll && stoppedDuringFade[winner.reel]) continue;
 
           const whole = state.trackRoll ? live.whole : 0;
-          const cx =
-            cell.x + cell.width / 2 + (state.trackRoll ? live.offsetX : 0);
+          const pose = reels[winner.reel]!.pose;
+          const cx = cell.x + cell.width / 2 + (state.trackRoll ? pose.x : 0);
           const cy =
             cell.y +
             cell.height / 2 +
             whole * cellH +
-            (state.trackRoll ? live.offsetY : 0);
+            (state.trackRoll ? pose.y : 0);
           if (state.trackRoll && cy - cellH > openingBottom) continue;
 
           const key = `${winner.reel}:${winner.row}`;
@@ -720,7 +865,19 @@ export function buildScene(
               : undefined);
           const symLook =
             symbolId !== undefined ? looksMap.get(symbolId) : undefined;
-          const s = winner.scale ?? 1;
+          let s = winner.scale ?? 1;
+          if (s > 1 && sizes) {
+            const fits = sizes.get(`${winner.reel}:${winner.row}`) ?? 1;
+            s = 1 + ((s - 1) * (fits - 1)) / (full - 1);
+          }
+          const outside = free && !live.rolling;
+          if (outside) usedFree++;
+          if (othersBrightness !== undefined) {
+            rowBrightness[winner.reel]!.set(
+              winner.row + whole,
+              winner.brightness,
+            );
+          }
 
           if (!symLook) {
             const slotRow = winner.row + whole;
@@ -741,9 +898,10 @@ export function buildScene(
             let glowSprite = glowPool[usedGlow];
             if (!glowSprite) {
               glowSprite = new Sprite();
-              winGlowGroup.addChild(glowSprite);
               glowPool.push(glowSprite);
             }
+            const glowHome = outside ? freeGlowGroup : winGlowGroup;
+            if (glowSprite.parent !== glowHome) glowHome.addChild(glowSprite);
             const gm = symLook.glow.matrix;
             glowSprite.texture = symLook.glow.texture;
             glowSprite.tint = 0xffffff;
@@ -765,9 +923,10 @@ export function buildScene(
           let symSprite = symbolPool[usedSym];
           if (!symSprite) {
             symSprite = new Sprite();
-            winSymbolGroup.addChild(symSprite);
             symbolPool.push(symSprite);
           }
+          const home = outside ? freeSymbolGroup : winSymbolGroup;
+          if (symSprite.parent !== home) home.addChild(symSprite);
           const sm = symLook.symbol.matrix;
           symSprite.texture = symLook.symbol.texture;
           symSprite.tint = scaleHexTint(symLook.symbol.tint, winner.brightness);
@@ -804,15 +963,19 @@ export function buildScene(
             state.nonWinnerScale,
             hiddenByReel[col]!,
             promotedFallbacksByReel[col],
+            othersBrightness,
+            rowBrightness[col],
           );
         }
 
         for (const [column, reel] of reels.entries()) {
           const brightness = lifted.get(column);
           reel.liftTall(
-            brightness === undefined
-              ? undefined
-              : { layer: winFallbackLayer, brightness },
+            brightness !== undefined
+              ? { layer: winFallbackLayer, brightness }
+              : othersBrightness === undefined
+                ? undefined
+                : { brightness: othersBrightness },
           );
         }
 
@@ -827,7 +990,116 @@ export function buildScene(
           usedSym > 0 ||
           attachedFallbacks.size > 0 ||
           lifted.size > 0;
+        freeLayer.visible = usedFree > 0;
         changed();
+      };
+
+      /** The size that each winner may reach, worked out when the winners change. */
+      let fitted:
+        | {
+            key: string;
+            looks: unknown;
+            grid: unknown;
+            placed: unknown;
+            sizes: Map<string, number>;
+          }
+        | undefined;
+      const fitting = (
+        winners: readonly SymbolWinCell[],
+        idOf: (winner: SymbolWinCell) => string | undefined,
+        looksMap: ReadonlyMap<string, SymbolLook>,
+        full: number,
+        free: boolean,
+      ) => {
+        const { opening, cells } = activeReelGrid;
+        const open = [
+          ...new Set(
+            winners.map((w) => w.reel).filter((reel) => reels[reel]?.isOpen),
+          ),
+        ];
+        const closed = winners.filter((w) => !open.includes(w.reel));
+        const gap = gapIn(cells[0]?.[0] ?? opening, activeReelScale);
+        const key = JSON.stringify([
+          full,
+          free,
+          open,
+          closed.map((w) => [w.reel, w.row, idOf(w)]),
+        ]);
+        if (
+          fitted?.key === key &&
+          fitted.looks === looksMap &&
+          fitted.grid === activeReelGrid &&
+          // Each layout has its own, also where the rows are the same.
+          fitted.placed === activeReelScale
+        ) {
+          return fitted.sizes;
+        }
+        const placed = closed.map((winner) => {
+          const cell = cells[winner.reel]?.[winner.row];
+          const id = idOf(winner);
+          return {
+            winner,
+            at: cell && {
+              x: cell.x + cell.width / 2,
+              y: cell.y + cell.height / 2,
+            },
+            solid: id === undefined ? undefined : looksMap.get(id)?.solid,
+          };
+        });
+        const standing = open.flatMap((reel) => {
+          const picture = reels[reel]!.standingPicture();
+          const column = cells[reel];
+          if (!picture || !column?.length) return [];
+          const at = {
+            x: column[0]!.x + column[0]!.width / 2,
+            y: opening.y + opening.height / 2,
+          };
+          const { a, b, c, d, tx, ty } = picture.matrix;
+          const solid = solidFor(
+            picture.texture,
+            new PixiMatrix(a, b, c, d, tx - at.x, ty - at.y),
+          );
+          return [{ reel, at, solid }];
+        });
+        const sizes = new Map<string, number>();
+        for (const { winner, at, solid } of placed) {
+          // What cannot be measured keeps its size, and so does what stands beside it.
+          let fits = at && solid ? full : 1;
+          if (at && solid) {
+            for (const other of placed) {
+              const across = Math.abs(other.winner.reel - winner.reel);
+              const down = Math.abs(other.winner.row - winner.row);
+              if (other.winner === winner || across > 1 || down > 1) continue;
+              fits = Math.min(
+                fits,
+                other.at && other.solid
+                  ? fitPair(solid, at, other.solid, other.at, full, gap)
+                  : 1,
+              );
+            }
+            for (const tall of standing) {
+              if (Math.abs(tall.reel - winner.reel) !== 1) continue;
+              fits = Math.min(
+                fits,
+                tall.solid
+                  ? fitPair(solid, at, tall.solid, tall.at, full, gap, true)
+                  : 1,
+              );
+            }
+            if (!free) {
+              fits = Math.min(fits, fitInside(solid, at, opening, full));
+            }
+          }
+          sizes.set(`${winner.reel}:${winner.row}`, fits);
+        }
+        fitted = {
+          key,
+          looks: looksMap,
+          grid: activeReelGrid,
+          placed: activeReelScale,
+          sizes,
+        };
+        return sizes;
       };
 
       for (const [col, reel] of reels.entries()) {
@@ -878,6 +1150,9 @@ export function buildScene(
           activeSymbolWin = next;
           renderSymbolWin();
         },
+        prepareSymbolSolids() {
+          ensureSymbolSolids();
+        },
         prepareSymbolGlows() {
           ensureSymbolGlows();
           if (activeSymbolWin) renderSymbolWin();
@@ -901,9 +1176,11 @@ export function buildScene(
 
     const layoutGrids =
       kind === "reels"
-        ? [reelGrid]
-        : portrait && portraitElement
-          ? [first.grid, portrait.place(id).grid]
+        ? portraitGrid === reelGrid
+          ? [reelGrid]
+          : [reelGrid, portraitGrid]
+        : portraitPlace
+          ? [first.grid, portraitPlace.grid]
           : [first.grid];
     const part = new DrawnElement(
       sceneId,
@@ -928,6 +1205,15 @@ export function buildScene(
     );
     // An element has its own art, or a child of the kind `artwork` holds it.
     const artwork = children.find((child) => child.kind === "artwork")?.id;
+    part.artTextures = () =>
+      [normal, ...looks.values()].flatMap((one) =>
+        [one.landscape, one.portrait].flatMap((pictures) => {
+          const picture =
+            pictures.get(id) ??
+            (artwork === undefined ? undefined : pictures.get(artwork));
+          return picture ? [picture.texture] : [];
+        }),
+      );
     part.art = () => {
       const from = look[current!].has(id) ? id : artwork;
       const picture = from === undefined ? undefined : look[current!].get(from);
@@ -970,6 +1256,14 @@ export function buildScene(
         visible: current.placement.visible,
       };
       const reelRest = { x: 0, y: 0, opacity: 1, visible: true };
+      // How large one of the element's own units is drawn, in scene pixels.
+      const placed = {
+        x: Math.hypot(node.world.a, node.world.b),
+        y: Math.hypot(node.world.c, node.world.d),
+      };
+      const selectedGrid = measured === landscape ? reelGrid : portraitGrid;
+      const reelRests =
+        measured === landscape ? landscapeReelRests : portraitReelRests;
       return () => {
         container.scale.set(scaleX, scaleY);
         container.rotation = rotation;
@@ -994,14 +1288,28 @@ export function buildScene(
             drawWinSheetRect(bounds);
           }
         }
-        // The reels and their mask keep their own landscape coordinates.
-        part.grid = kind === "reels" ? reelGrid : grid;
+        if (activeReelGrid !== selectedGrid) {
+          activeReelGrid = selectedGrid;
+          const { x, y, width, height } = selectedGrid.opening;
+          if (mask instanceof Graphics) {
+            mask.clear().rect(x, y, width, height).fill("#ffffff");
+            drawWinSheetRect(selectedGrid.opening);
+          }
+        }
+        if (kind === "reels") activeReelScale = placed;
+        part.grid = kind === "reels" ? selectedGrid : grid;
         part.setTransform(
           local,
           parent === undefined ? undefined : elements.get(parent),
         );
-        part.setRest(kind === "reels" ? first.own : own, rest, sceneBox);
-        for (const reel of reels) reel.setRest(reel.rest, reelRest, sceneBox);
+        part.setRest(
+          kind === "reels" ? selectedGrid.opening : own,
+          rest,
+          sceneBox,
+        );
+        for (const [column, reel] of reels.entries()) {
+          reel.setRest(reelRests[column]!, reelRest, sceneBox);
+        }
       };
     };
     updates.landscape.push(prepare(landscape, element));
@@ -1209,6 +1517,8 @@ export function buildScene(
     current = next;
     for (const apply of updates[next]) apply();
     applyLook(next);
+    // An active win is drawn again for this layout's rows, placement and pictures.
+    reelsElement?.lookChanged();
     for (const [id, front] of fronts) syncFront(id, front);
     return true;
   };
@@ -1468,7 +1778,7 @@ export function buildScene(
       };
     },
     symbolLook(id: string): SymbolLook | undefined {
-      return look.symbols.get(id);
+      return symbolLooks().get(id);
     },
     get liftedLayer(): Container | undefined {
       return liftedLayer;

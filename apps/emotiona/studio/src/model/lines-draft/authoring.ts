@@ -163,6 +163,17 @@ export function linesAuthoringJson(
       "Reel shift requires ordinary-stake cyclic base play without features.",
     );
   }
+  if (
+    gridEffects?.symbolDrops &&
+    (independent ||
+      freeSpins ||
+      holdSpin ||
+      draft.wagerModes?.some(({ enabled }) => enabled))
+  ) {
+    throw new Error(
+      "Symbol drops requires ordinary-stake cyclic base play without features.",
+    );
+  }
   const enabledSymbolIds = draft.symbols
     .filter(({ enabled }) => enabled)
     .map(({ id }) => id);

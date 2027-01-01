@@ -35,6 +35,106 @@ vi.setConfig({ testTimeout: 90_000, hookTimeout: 90_000 });
 
 const gamesDir = join(import.meta.dirname, "../../../../libs/mechanaria/games");
 
+async function openingSixWithTallerPortraitRows() {
+  const dir = join(gamesDir, "opening-six");
+  const opened = await readGameFolder(dir);
+  const base = scenesOf(opened)["pocket-table"]!;
+  const document = structuredClone(base.document);
+  document.layouts.portrait!.rowScale = 1.25;
+  delete document.grid.maskId;
+  const scene = {
+    ...readScene(document),
+    ...(base.motion && { motion: base.motion }),
+    ...(base.clips && { clips: base.clips }),
+  };
+  return {
+    game: opened.game,
+    scene,
+    rounds: new Map([
+      ["loss", opened.rounds.get("loss")!],
+      ["big-win", opened.rounds.get("big-win")!],
+    ]),
+    imageInfo: await readGameImageInfo(dir, opened.manifest),
+  };
+}
+
+it("measures the portrait spin all the way down the taller opening in Opening Six", async () => {
+  const input = await openingSixWithTallerPortraitRows();
+  const result = await checkBudget(input);
+  expect(result.problems).toEqual([]);
+  const portraitRest = result.moments.find(
+    ({ layout, moment }) => layout === "portrait" && moment === "rest",
+  );
+  const restingSymbols = portraitRest!.layers.filter(({ name }) =>
+    name.startsWith("symbol:"),
+  );
+  expect(
+    Math.max(...restingSymbols.map(({ box }) => box.y + box.height)),
+  ).toBeCloseTo(492.44, 2);
+  const portrait = input.scene.portrait!;
+  const bottom = Math.max(
+    ...portrait.cells.map(
+      ({ transform, size }) => transform.ty + transform.d * size.height,
+    ),
+  );
+  const portraitSpin = result.moments.find(
+    ({ layout, moment }) => layout === "portrait" && moment === "spin",
+  );
+  const blurs = portraitSpin!.layers.filter(({ name }) =>
+    name.startsWith("symbol-blur:"),
+  );
+  expect(blurs.length).toBeGreaterThan(0);
+  expect(Math.max(...blurs.map(({ box }) => box.y + box.height))).toBeCloseTo(
+    bottom,
+  );
+
+  for (const name of ["landscape", "portrait"]) {
+    const reports = result.moments.filter(({ layout }) => layout === name);
+    expect(
+      reports
+        .flatMap(({ layers }) => layers)
+        .some(({ name }) => name.startsWith("reel-mask:")),
+    ).toBe(false);
+    expect(
+      reports.some(({ layers }) =>
+        layers.some(({ name }) => name.startsWith("symbol-blur:")),
+      ),
+      `${name} spin includes blurred symbols`,
+    ).toBe(true);
+    expect(
+      reports.some(({ layers }) =>
+        layers.some(({ name }) => name.startsWith("tall:")),
+      ),
+    ).toBe(true);
+  }
+});
+
+it("refuses a spin when only the taller portrait rows exceed the picture budget", async () => {
+  const input = await openingSixWithTallerPortraitRows();
+  const document = structuredClone(input.scene.document);
+  delete document.looks;
+  const rounds = new Map([["loss", input.rounds.get("loss")!]]);
+  // The existing portrait spin peaks at 2.37x, and the taller one at 2.46x.
+  const measure = (peakLimit: number) =>
+    checkBudget(
+      { ...input, scene: readScene(document), rounds },
+      { peakLimit },
+    );
+  expect((await measure(2.5)).problems).toEqual([]);
+  const result = await measure(2.41);
+  expect(result.problems).toContainEqual(
+    expect.stringMatching(
+      /^portrait\/normal\/spin: layer coverage .* exceeds 2\.41x limit/,
+    ),
+  );
+  expect(
+    result.problems.every((problem) => problem.startsWith("portrait/")),
+  ).toBe(true);
+
+  document.layouts.portrait!.rowScale = 1;
+  expect((await measure(2.41)).problems).toEqual([]);
+});
+
 function withInjectedModule(
   baseGame: Awaited<ReturnType<typeof readGameFolder>>["game"],
   libraryName: string,
@@ -1030,6 +1130,77 @@ describe("picture cost budget", () => {
     } finally {
       await rm(root, { recursive: true, force: true });
     }
+  });
+
+  it("counts the larger winners of a dimmed win of all 15 cells, and no sheet", async () => {
+    // The symbols style and dimming are settings of the game: its pictures are the same.
+    const folder = join(gamesDir, "sample-six");
+    const opened = await readGameFolder(folder);
+    const imageInfo = await readGameImageInfo(folder, opened.manifest);
+    const scene = scenesOf(opened)["pocket-table"]!;
+    const big = opened.rounds.get("big-win")!;
+    const all15 = [0, 1, 2, 3, 4].flatMap((col) =>
+      [0, 1, 2].map((row): [number, number] => [col, row]),
+    );
+    const rounds = new Map(opened.rounds).set("big-win", {
+      ...big,
+      events: big.events.map((e) =>
+        e.payload.kind === "win-rules-evaluated"
+          ? {
+              ...e,
+              payload: {
+                ...e.payload,
+                candidates: [
+                  {
+                    ...e.payload.candidates[0]!,
+                    disposition: "accepted" as const,
+                    positions: all15,
+                  },
+                ],
+              },
+            }
+          : e,
+      ),
+    });
+    /** The layers of the landscape big win, drawn with these settings as well. */
+    const winLayers = async (wins: Record<string, string | number>) => {
+      const game = structuredClone(opened.game);
+      const { winPresentation } = game.frontend.children;
+      if (!winPresentation || !("settings" in winPresentation)) {
+        throw new Error("No win settings.");
+      }
+      Object.assign(winPresentation.settings, wins);
+      const result = await checkBudget({
+        game,
+        scene,
+        rounds,
+        math: opened.math,
+        imageInfo,
+      });
+      expect(result.problems).toEqual([]);
+      return result.moments.find(
+        (m) => m.layout === "landscape" && m.moment === "big-win",
+      )!.layers;
+    };
+    const glowsIn = (layers: Awaited<ReturnType<typeof winLayers>>) =>
+      layers.filter((l) => l.name.startsWith("symbol-win-glow:"));
+    const sheetIn = (layers: Awaited<ReturnType<typeof winLayers>>) =>
+      layers.some((l) => l.name.startsWith("symbol-win-sheet:"));
+
+    const plain = await winLayers({ "highlight.style": "symbols" });
+    const dimmed = await winLayers({
+      "highlight.style": "symbols",
+      "highlight.dim": 0.5,
+      "highlight.grow": 0.14,
+    });
+
+    // With wins.dim there is no sheet to count, and the winners are drawn larger.
+    expect(sheetIn(plain)).toBe(true);
+    expect(sheetIn(dimmed)).toBe(false);
+    expect(glowsIn(dimmed)).toHaveLength(15);
+    expect(
+      Math.max(...glowsIn(dimmed).map((l) => l.box.width)),
+    ).toBeGreaterThan(Math.max(...glowsIn(plain).map((l) => l.box.width)));
   });
 
   it("matches stage-drawn width for every winner, glow, and outer-reel symbol in both layouts even when the winning symbol scale changes", async () => {

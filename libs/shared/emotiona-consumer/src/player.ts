@@ -8,6 +8,7 @@
 
 import {
   parseCompactJsonArrayLine,
+  type JsonArray,
   type JsonObject,
   type JsonValue,
 } from "./canonical-json.js";
@@ -684,6 +685,14 @@ function formatEventTitle(
         );
         return `Shift reels ${reels.join(", ")} down`;
       }
+      if (operation === "symbol-leave") {
+        const count = asU32(
+          payload["markerCount"],
+          "grid-transformed.markerCount",
+        );
+        return `Value symbols leave · ×${count} ${count === 1 ? "collector" : "collectors"}`;
+      }
+      if (operation === "symbol-fall") return "Symbols fall";
       if (Object.hasOwn(payload, "markerCount")) {
         const count = asU32(
           payload["markerCount"],
@@ -778,6 +787,24 @@ function buildHeldSnapshot(
  * Project a raw verified round object (`v1` or `v2`–`v8`) into an immutable
  * array of `RoundFrame` snapshots, one per event in the round ledger.
  */
+/** The awards a round credits, for rounds whose value symbols left. */
+function symbolDropCredits(events: JsonArray) {
+  const creditedIds = new Set<string>();
+  let hasDrops = false;
+  for (const event of events) {
+    const payload = asJsonObject(
+      asJsonObject(event, "round event")["payload"],
+      "round event payload",
+    );
+    if (payload["operation"] === "symbol-leave") hasDrops = true;
+    const id = payload["id"];
+    if (payload["kind"] === "award-applied" && typeof id === "string") {
+      creditedIds.add(id);
+    }
+  }
+  return { creditedIds, hasDrops };
+}
+
 export function projectRawRoundTimeline(
   round: JsonObject,
   options?: ProjectRoundOptions,
@@ -811,6 +838,7 @@ export function projectRawRoundTimeline(
   const layout = options?.layout;
   const classicDef = options?.classicDefinition;
   const cap = parseRoundCap(round);
+  const { creditedIds, hasDrops } = symbolDropCredits(eventsArr);
   const maximumReturn = parseRoundMaximumReturnField(round);
   const creditCap =
     maximumReturn === undefined ||
@@ -984,7 +1012,9 @@ export function projectRawRoundTimeline(
               )
                 .positions.slice()
                 .sort((a, b) => a[0] - b[0] || a[1] - b[1])
-            : [];
+            : operation === "symbol-leave"
+              ? positions
+              : [];
 
         currentGrid = after;
         gridRevealSequence = sequence;
@@ -1033,7 +1063,7 @@ export function projectRawRoundTimeline(
           heldCells,
           drawSequences,
           collected,
-          ...(operation === "reel-shift" && {
+          ...((operation === "reel-shift" || operation === "symbol-fall") && {
             reelMoves: readReelMoves(payload["reelMoves"]),
           }),
           ...(Object.hasOwn(payload, "markerCount") && {
@@ -1139,7 +1169,10 @@ export function projectRawRoundTimeline(
         }
       }
     } else if (kind === "win-rules-evaluated") {
-      for (const candidate of acceptedCandidates) {
+      // A line whose trio was already paid in full receives nothing again.
+      for (const candidate of acceptedCandidates.filter(
+        (win) => !hasDrops || creditedIds.has(win.id),
+      )) {
         for (const pos of candidate.positions) {
           rawHighlightPositions.push(pos);
         }

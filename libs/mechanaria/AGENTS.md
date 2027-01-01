@@ -78,12 +78,15 @@ A system has a folder in `engine/core/src/systems` with its contract and its sta
 - Every trigger names the event that means it finished. `createRunning` announces it when the trigger's function is done (25d).
 - The scene owns depth and rest positions. A module moves things relative to rest, and never sets depth (25e).
 - A tall picture is as high as its rows together, without the symbols' overhang, or it is drawn smaller than the landed symbol.
+- With portrait `rowScale`, give each tall reel picture a portrait variant one cell wide and as high as all the portrait rows together. A landscape picture used in portrait fits inside that reel and may leave a gap. If the tall picture plays a clip, give the portrait variant its own fitted rig.
+- A portrait `rowScale` other than `1` requires a picture for every symbol in the game's math, including symbols outside the resting grid, and an opening without a reel mask picture.
 - An effect placed at an element is drawn directly in front of that element, behind whatever the scene draws in front of it, and may reach past its rectangle. An effect on the screen is in front of everything.
 - The default orchestrations of a module are in its descriptor, and are copied when it is added (25f).
 - Backend groups are locked. Their settings are open (25g).
 - What crosses between the apps is plain JSON with a schema (25h).
 - Show nothing with a meaning in the game that the math did not record (25i).
 - Nothing is celebrated that is not won: read `settled.celebrates` before showing any celebration (win sounds, count-up, non-plain boxes, dark sheet, clips, pose, or special-win sign), so a round paying its bet or less is shown plainly.
+- With `wins.dim` the stage measures the solid part of each symbol's picture and grows a winner only as far as it has room. A winner that code draws has no picture to measure and keeps its size. The solid parts of two winners stay 1% of a cell's smaller side apart, and at least 1 scene pixel, so that they look apart on a phone too.
 - Timed look changes (`stage.setLook` with `ms`) count the new look from the start of the change, reuse loaded pictures without allocating or leaving a second picture behind, and snap silently to the target look on skip, jump, or reload. Soft post-round look and sign way-outs run without blocking and are not cut by the next spin, and rounds without a special win start no look change or sign fade. A figure of several parts, or with packed pictures, changes its look in one picture.
 - Wallet calls carry ids that are safe to repeat. Records are only added (25j).
 - Trying again belongs in the module that calls out. Its trigger finishes when there is an answer, so an orchestration needs no loop for it.

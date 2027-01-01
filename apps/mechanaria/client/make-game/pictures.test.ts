@@ -729,6 +729,44 @@ describe("checkPicturesList", () => {
     }
   });
 
+  it("accepts wins.dim, grow and easeMs beside symbols, and refuses them by name elsewhere", () => {
+    const refused = (wins: Record<string, unknown>) => {
+      const doc = pictureListExample();
+      doc["wins"] = wins;
+      const result = checkPicturesList(doc);
+      return result.ok ? [] : result.problems.map((p) => p.at);
+    };
+    const symbols = { style: "symbols", dim: 0.5 };
+    expect(refused(symbols)).toEqual([]);
+    expect(refused({ ...symbols, grow: 0, easeMs: 100 })).toEqual([]);
+    expect(refused({ ...symbols, dim: 0.2, grow: 0.2, easeMs: 400 })).toEqual(
+      [],
+    );
+
+    expect(refused({ style: "symbols", grow: 0.1 })).toEqual(["wins/grow"]);
+    expect(refused({ style: "symbols", easeMs: 200 })).toEqual(["wins/easeMs"]);
+    for (const style of [{ style: "boxes" }, {}]) {
+      expect(refused({ ...style, dim: 0.5, grow: 0.1, easeMs: 200 })).toEqual([
+        "wins/dim",
+        "wins/grow",
+        "wins/easeMs",
+      ]);
+    }
+    for (const [name, value] of [
+      ["dim", 0.19],
+      ["dim", 0.71],
+      ["grow", -0.01],
+      ["grow", 0.21],
+      ["easeMs", 99],
+      ["easeMs", 401],
+    ] as const) {
+      expect(
+        refused({ ...symbols, [name]: value }),
+        `${name} ${value}`,
+      ).toEqual([`wins/${name}`]);
+    }
+  });
+
   it("accepts wins.quiet box or amount, in both styles, and refuses another word by name", () => {
     for (const style of ["boxes", "symbols"]) {
       for (const quiet of ["box", "amount"]) {

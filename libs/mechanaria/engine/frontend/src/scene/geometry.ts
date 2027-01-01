@@ -99,7 +99,7 @@ export function symbolSmearRadius(cellHeight: number): number {
 }
 
 /**
- * Extra strip rows needed above and below the reel opening across the scene's looks:
+ * Extra strip rows needed above and below the reel opening across layouts and looks:
  * sharp `above`/`below` (matching non-blur reels) and blurred `blurAbove`/`blurBelow`
  * (including vertical smear overhang). Shared by the stage builder and picture budget.
  */
@@ -108,18 +108,22 @@ export function reelStripPadding(scene: Scene): {
   readonly below: number;
   readonly blurAbove: number;
   readonly blurBelow: number;
-  readonly smearRadius: number;
 } {
-  const cellHeight = scene.grid.opening.height / Math.max(1, scene.grid.rows);
-  const smearRadius = symbolSmearRadius(cellHeight);
   let above = 1;
   let below = 0;
   let blurAbove = 1;
   let blurBelow = 1;
   for (const layout of [
     scene,
-    ...[...(scene.looks?.values() ?? [])].map(({ landscape }) => landscape),
+    ...(scene.portrait ? [scene.portrait] : []),
+    ...[...(scene.looks?.values() ?? [])].flatMap(({ landscape, portrait }) =>
+      portrait ? [landscape, portrait] : [landscape],
+    ),
   ]) {
+    const cellHeight =
+      layout.grid.opening.height / Math.max(1, layout.grid.rows);
+    const smearRadius = symbolSmearRadius(cellHeight);
+    const resized = layout.grid.opening.height !== scene.grid.opening.height;
     for (const { symbol, shadow } of layout.symbols.values()) {
       for (const image of shadow ? [symbol, shadow] : [symbol]) {
         const box = boxThrough(image.transform, {
@@ -133,7 +137,11 @@ export function reelStripPadding(scene: Scene): {
           Math.ceil((box.y + box.height) / cellHeight + 0.5),
         );
         below = Math.max(below, Math.ceil(-box.y / cellHeight - 0.5));
-        const extra = image === symbol ? smearRadius : 0;
+        const extra =
+          image === symbol
+            ? smearRadius *
+              (resized ? box.height / Math.max(1, Math.round(box.height)) : 1)
+            : 0;
         blurAbove = Math.max(
           blurAbove,
           Math.ceil((box.y + box.height + extra) / cellHeight + 0.5),
@@ -150,6 +158,5 @@ export function reelStripPadding(scene: Scene): {
     below,
     blurAbove: Math.max(blurAbove, above),
     blurBelow: Math.max(blurBelow, below),
-    smearRadius,
   };
 }
