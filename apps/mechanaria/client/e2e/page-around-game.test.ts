@@ -977,6 +977,22 @@ test.describe("page around a game", () => {
         await full(false);
         await keys.spaceSpins("after full screen was left");
 
+        expect(watcher.problems).toEqual([]);
+      } finally {
+        watcher.stop();
+      }
+    });
+
+    test("full screen keeps Space after a key, and gives it back when refused", async ({
+      page,
+    }) => {
+      const watcher = watchErrors(page);
+      try {
+        const keys = await openForKeys(page);
+        const fs = page.locator("#ds-fs");
+        const full = (on: boolean) =>
+          expect(fs).toHaveAttribute("aria-pressed", String(on));
+
         await fs.focus();
         await page.keyboard.press("Space");
         await full(true);
@@ -1039,6 +1055,24 @@ test.describe("page around a game", () => {
         await page.touchscreen.tap(40, 250);
         await expect(pop).toBeHidden();
         await keys.spaceSpins("after a tap beside the text");
+
+        expect(watcher.problems).toEqual([]);
+      } finally {
+        watcher.stop();
+      }
+    });
+
+    test("the info window gives Space to one thing at a time, and keeps it without a pointer", async ({
+      page,
+    }) => {
+      const watcher = watchErrors(page);
+      try {
+        const keys = await openForKeys(page);
+        const info = page.locator("#ds-info-btn");
+        const pop = page.locator("#ds-info-pop");
+        const close = page.locator(".ds-info-close");
+        const isOpen = () =>
+          expect(page.locator("#ds-info-pop.ds-open")).toBeVisible();
 
         await info.click();
         await isOpen();
