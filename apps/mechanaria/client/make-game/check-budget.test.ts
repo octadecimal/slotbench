@@ -1080,43 +1080,6 @@ describe("picture cost budget", () => {
           .length,
       ).toBe(15);
 
-      // With wins.dim there is no sheet to count, and the winners are drawn larger.
-      await writeFile(
-        listPath,
-        JSON.stringify({
-          ...list,
-          wins: { style: "symbols", dim: 0.5, grow: 0.14 },
-        }),
-      );
-      const dimDir = join(root, "dim");
-      await makeGame(input, dimDir);
-      const dimmed = await readGameFolder(dimDir);
-      const dimResult = await checkBudget({
-        game: dimmed.game,
-        scene: scenesOf(dimmed)["pocket-table"]!,
-        rounds: roundsWith15,
-        math: dimmed.math,
-        imageInfo: await readGameImageInfo(dimDir, dimmed.manifest),
-      });
-      expect(dimResult.problems).toEqual([]);
-      const dimLayers = dimResult.moments.find(
-        (m) => m.layout === "landscape" && m.moment === "big-win",
-      )!.layers;
-      expect(
-        dimLayers.some((l) => l.name.startsWith("symbol-win-sheet:")),
-      ).toBe(false);
-      const dimGlows = dimLayers.filter((l) =>
-        l.name.startsWith("symbol-win-glow:"),
-      );
-      expect(dimGlows).toHaveLength(15);
-      expect(Math.max(...dimGlows.map((l) => l.box.width))).toBeGreaterThan(
-        Math.max(
-          ...bigMoment!.layers
-            .filter((l) => l.name.startsWith("symbol-win-glow:"))
-            .map((l) => l.box.width),
-        ),
-      );
-
       // Verify exact drawn widths in standard Sample Six symbols big-win:
       // scaled winners (> 77.0 vs resting 75.60), scaled non-winners (~71.82), and scaled
       // glows using symbolGlowDimensions (ratio 84/64 = 1.3125 -> > 101.0 vs unscaled 99.79).
@@ -1167,6 +1130,77 @@ describe("picture cost budget", () => {
     } finally {
       await rm(root, { recursive: true, force: true });
     }
+  });
+
+  it("counts the larger winners of a dimmed win of all 15 cells, and no sheet", async () => {
+    // The symbols style and dimming are settings of the game: its pictures are the same.
+    const folder = join(gamesDir, "sample-six");
+    const opened = await readGameFolder(folder);
+    const imageInfo = await readGameImageInfo(folder, opened.manifest);
+    const scene = scenesOf(opened)["pocket-table"]!;
+    const big = opened.rounds.get("big-win")!;
+    const all15 = [0, 1, 2, 3, 4].flatMap((col) =>
+      [0, 1, 2].map((row): [number, number] => [col, row]),
+    );
+    const rounds = new Map(opened.rounds).set("big-win", {
+      ...big,
+      events: big.events.map((e) =>
+        e.payload.kind === "win-rules-evaluated"
+          ? {
+              ...e,
+              payload: {
+                ...e.payload,
+                candidates: [
+                  {
+                    ...e.payload.candidates[0]!,
+                    disposition: "accepted" as const,
+                    positions: all15,
+                  },
+                ],
+              },
+            }
+          : e,
+      ),
+    });
+    /** The layers of the landscape big win, drawn with these settings as well. */
+    const winLayers = async (wins: Record<string, string | number>) => {
+      const game = structuredClone(opened.game);
+      const { winPresentation } = game.frontend.children;
+      if (!winPresentation || !("settings" in winPresentation)) {
+        throw new Error("No win settings.");
+      }
+      Object.assign(winPresentation.settings, wins);
+      const result = await checkBudget({
+        game,
+        scene,
+        rounds,
+        math: opened.math,
+        imageInfo,
+      });
+      expect(result.problems).toEqual([]);
+      return result.moments.find(
+        (m) => m.layout === "landscape" && m.moment === "big-win",
+      )!.layers;
+    };
+    const glowsIn = (layers: Awaited<ReturnType<typeof winLayers>>) =>
+      layers.filter((l) => l.name.startsWith("symbol-win-glow:"));
+    const sheetIn = (layers: Awaited<ReturnType<typeof winLayers>>) =>
+      layers.some((l) => l.name.startsWith("symbol-win-sheet:"));
+
+    const plain = await winLayers({ "highlight.style": "symbols" });
+    const dimmed = await winLayers({
+      "highlight.style": "symbols",
+      "highlight.dim": 0.5,
+      "highlight.grow": 0.14,
+    });
+
+    // With wins.dim there is no sheet to count, and the winners are drawn larger.
+    expect(sheetIn(plain)).toBe(true);
+    expect(sheetIn(dimmed)).toBe(false);
+    expect(glowsIn(dimmed)).toHaveLength(15);
+    expect(
+      Math.max(...glowsIn(dimmed).map((l) => l.box.width)),
+    ).toBeGreaterThan(Math.max(...glowsIn(plain).map((l) => l.box.width)));
   });
 
   it("matches stage-drawn width for every winner, glow, and outer-reel symbol in both layouts even when the winning symbol scale changes", async () => {
