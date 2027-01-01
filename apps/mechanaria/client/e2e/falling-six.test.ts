@@ -606,26 +606,47 @@ test.describe("standalone falling-six", () => {
   });
 });
 
-/**
- * For each reel, whether the dark blue of the tall picture shows where its rows meet, a
- * third and two thirds down. Separate symbols leave the reel area to be seen there.
- */
-async function reelsUnderTallPicture(png: Buffer): Promise<boolean[]> {
+/** The pixels of each of the five reels, side by side in the picture. */
+async function reelPixels(png: Buffer) {
   const { data, info } = await sharp(png)
     .removeAlpha()
     .raw()
     .toBuffer({ resolveWithObject: true });
-  const isItsBlue = (x: number, y: number) => {
-    const at = (Math.round(y) * info.width + Math.round(x)) * info.channels;
-    return [36, 66, 79].every(
-      (value, channel) => Math.abs(data[at + channel]! - value) <= 20,
+  const width = Math.floor(info.width / 5);
+  return Array.from({ length: 5 }, (_, reel) => {
+    const left = Math.round((reel * info.width) / 5);
+    const pixels: number[][] = [];
+    for (let y = 0; y < info.height; y++) {
+      // Without the edges, where a reel meets the next.
+      for (let x = 2; x < width - 2; x++) {
+        const at = (y * info.width + left + x) * info.channels;
+        pixels.push([data[at]!, data[at + 1]!, data[at + 2]!]);
+      }
+    }
+    return pixels;
+  });
+}
+
+/**
+ * For each reel, whether the dark blue of the tall picture fills much of it. It is about
+ * half of a reel that stands under one, at every moment of its loop, and next to nothing
+ * of a reel with separate symbols.
+ */
+async function reelsUnderTallPicture(png: Buffer): Promise<boolean[]> {
+  return (await reelPixels(png)).map((pixels) => {
+    const blue = pixels.filter((pixel) =>
+      [36, 66, 79].every((value, i) => Math.abs(pixel[i]! - value) <= 20),
     );
-  };
-  return Array.from({ length: 5 }, (_, reel) =>
-    [1, 2].every((row) =>
-      isItsBlue(((reel + 0.5) * info.width) / 5, (row * info.height) / 3),
-    ),
+    return blue.length > pixels.length / 4;
+  });
+}
+
+/** In which share of their pixels two reels differ clearly. */
+function apart(a: readonly number[][], b: readonly number[][]): number {
+  const differ = a.filter((pixel, at) =>
+    pixel.some((value, i) => Math.abs(value - b[at]![i]!) > 60),
   );
+  return differ.length / a.length;
 }
 
 /**
@@ -970,6 +991,59 @@ for (const { made, played } of openingSix)
           await expect.poll(() => under(page)).toEqual(open);
         }
         expect(watched.problems).toEqual([]);
+      } finally {
+        await context.close();
+        await staticServer.stop();
+      }
+    });
+
+    test("shows its three open reels alike through the whole loop after a reload", async ({
+      browser,
+    }) => {
+      const scene = readScene(
+        JSON.parse(
+          await readFile(join(openingSixDir, "scene/scene.json"), "utf8"),
+        ) as unknown,
+      );
+      const cells = clipForElement(
+        scene,
+        landscape.width,
+        landscape.height,
+        "reel-cells",
+      );
+      const staticServer = await serveStatic(standaloneOut);
+      const context = await browser.newContext({ viewport: landscape });
+      const page = await context.newPage();
+      try {
+        await page.clock.install();
+        await page.goto(staticServer.url);
+        const button = page.getByRole("button", { name: "3 open" });
+        await expect(button).toBeEnabled();
+        await button.click();
+        await expect(button).toBeDisabled();
+        // A press ends the round, so the test stays short.
+        await page.keyboard.press("Space");
+        await expect(button).toBeEnabled();
+        await page.reload();
+        await expect(button).toBeEnabled();
+        await expect(page.locator(".sl")).toHaveCount(0);
+        await holdTime(page);
+        // The loop takes 1,400 ms.
+        const wrong: string[] = [];
+        for (let picture = 0; picture < 30; picture++) {
+          const png = await page.screenshot({ clip: cells });
+          const under = (await reelsUnderTallPicture(png)).map(Number).join("");
+          const reels = await reelPixels(png);
+          const differ = Math.max(
+            apart(reels[1]!, reels[2]!),
+            apart(reels[1]!, reels[3]!),
+          );
+          if (under !== "01110" || differ > 0.05) {
+            wrong.push(`picture ${picture}: ${under}, apart ${differ}`);
+          }
+          await page.clock.runFor(50);
+        }
+        expect(wrong).toEqual([]);
       } finally {
         await context.close();
         await staticServer.stop();
