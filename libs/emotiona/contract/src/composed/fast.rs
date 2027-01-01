@@ -92,6 +92,7 @@ struct FastAction {
     select: FastSelection,
     values: Option<WeightedTable<u64>>,
     scope: HoldScope,
+    marker: Option<u16>,
 }
 
 #[derive(Debug)]
@@ -245,6 +246,10 @@ impl FastComposed {
                             select,
                             values,
                             scope: action.scope.unwrap_or(HoldScope::Spin),
+                            marker: action
+                                .marker
+                                .as_ref()
+                                .map(|marker| sym_to_id[marker.as_str()]),
                         }
                     })
                     .collect();
@@ -1222,7 +1227,16 @@ fn run_spin(
 
         // Grid actions (if any)
         if let Some(grid_cfg) = &mode.grid_effects {
+            // Guarded actions count the grid as it stood before any action.
+            // Marker conditions exclude repeats, so this runs once per grid.
+            let marker_grid = *grid;
             for action in &grid_cfg.actions {
+                let markers = action
+                    .marker
+                    .map(|marker| count_sym_fast(&marker_grid, fast.active_mask, marker));
+                if markers == Some(0) {
+                    continue;
+                }
                 let blocked = fast.inactive_mask | spin_held | *feature_held;
                 let mut pos_len = 0_usize;
                 let is_refill = action.kind == ActionKind::Refill;
@@ -1322,6 +1336,7 @@ fn run_spin(
                         };
                         let collected = base_sum
                             .checked_mul(u64::from(coin_mult))
+                            .and_then(|sum| sum.checked_mul(markers.unwrap_or(1) as u64))
                             .ok_or(RoundError::Evaluation("composed coin collection overflow"))?;
                         // draws + TransformGrid + CollectCredit
                         *steps += pos_len as u32 + 2;

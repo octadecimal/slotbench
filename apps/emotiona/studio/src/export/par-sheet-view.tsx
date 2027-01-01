@@ -1366,7 +1366,11 @@ function ModesReelsSection({
                     <tr key={action.id}>
                       <td>{action.id}</td>
                       <td>{action.kind}</td>
-                      <td>{formatSelection(action.select)}</td>
+                      <td>
+                        {formatSelection(action.select)}
+                        {action.marker !== undefined &&
+                          `, times visible ${action.marker} on the starting grid`}
+                      </td>
                       <td>{action.scope ?? PAR_SHEET_ABSENT}</td>
                       <td className="num">
                         {action.coinValues

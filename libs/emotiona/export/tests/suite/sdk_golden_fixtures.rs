@@ -6,14 +6,14 @@ use std::{
 
 use emotiona_contract::{
     Amount,
-    feasibility::{DiversityMinima, ExactTarget, PlanInput, Share},
+    feasibility::{DiversityMinima, ExactTarget, PlanInput, RangeTarget, Share},
     generation::{Family, FitPreferences, Generation, RetentionPolicy, Settings},
     resolution::{ResolvedSnapshot, resolve_lines},
 };
 use emotiona_export::{
-    EventCapability, Kind, Origin, Supplements, VISUAL_KIT_VERSION, encode_run_package,
-    encode_run_package_with_supplements, encode_run_package_with_visual_kit, read_package,
-    read_run_package,
+    EventCapability, Kind, Origin, ParSheet, ParSheetOptions, Supplements, VISUAL_KIT_VERSION,
+    encode_run_package, encode_run_package_with_supplements, encode_run_package_with_visual_kit,
+    read_package, read_run_package, render_csv, render_html, render_markdown,
     visual_kit::{
         AssetMimeType, SymbolArtworkFit, ThemePresetId, VISUAL_KIT_MANIFEST_VERSION,
         ValidatedAsset, VisualKitBundle, VisualKitManifest, VisualKitSymbol, VisualThemeKit,
@@ -987,6 +987,218 @@ fn cascade_multiplier_package(id: &str, cap: u64, winning_payout: u64) -> Vec<u8
     .unwrap()
 }
 
+/// P, Q and R pay 2x, 3x and 5x, times the markers showing on reels four and
+/// five: zero, ten or twenty times the wager.
+fn build_v8_marker_collect() -> Vec<u8> {
+    marker_collect_package("sdk-v8-marker-collect", 200_000_000, 20_000_000)
+}
+
+/// The same game under a 15x hard cap, which cuts the third doubled credit.
+fn build_v8_marker_collect_hard_cap() -> Vec<u8> {
+    marker_collect_package("sdk-v8-marker-collect-hard-cap", 15_000_000, 15_000_000)
+}
+
+fn marker_collect_package(id: &str, cap: u64, top_payout: u64) -> Vec<u8> {
+    let coin = |symbol: &str, amount: &str| {
+        json!({
+            "id": format!("coin-{}", symbol.to_lowercase()),
+            "kind": "collect",
+            "select": { "kind": "symbol", "id": symbol },
+            "values": [[amount, 1]],
+            "marker": "M"
+        })
+    };
+    let draft = json!({
+        "version": 1,
+        "evaluatorVersion": 8,
+        "streamVersion": 1,
+        "id": id,
+        "modeId": "base",
+        "dimensions": { "reels": 5, "rows": 1 },
+        "modes": [{
+            "id": "base",
+            "symbols": ["M", "P", "Q", "R", "X"],
+            "strips": [["P"], ["Q"], ["R"], ["M", "X"], ["M", "X"]],
+            "lines": [],
+            "awards": [],
+            "winRules": {
+                "between": "sum",
+                "stack": "highest",
+                "wilds": [],
+                "multipliers": [],
+                "rules": [{
+                    "id": "pay-x", "kind": "scatter", "direction": "left-to-right",
+                    "minimum": 3, "priority": 10, "exclusive": false, "overlap": true,
+                    "within": "highest", "symbols": ["X"],
+                    "awards": [{ "count": 3, "amount": "1000000" }]
+                }]
+            },
+            "gridEffects": {
+                "repeat": "none",
+                "limit": 0,
+                "actions": [coin("P", "2000000"), coin("Q", "3000000"), coin("R", "5000000")]
+            }
+        }]
+    });
+    let snapshot = resolve_lines(&draft.to_string()).unwrap();
+    let plan = PlanInput {
+        cap: Amount(cap),
+        hit_rate: None,
+        rtp: None,
+        exacts: [(0, 1), (10_000_000, 2), (top_payout, 1)]
+            .into_iter()
+            .map(|(payout, quarters)| ExactTarget {
+                payout: Amount(payout),
+                probability: share(quarters, 4),
+                minima: DiversityMinima::default(),
+            })
+            .collect(),
+        ranges: vec![],
+    };
+    let settings = Settings {
+        seed_prefix: [13; 24],
+        seed_budget: 64,
+        evidence_seeds: 32,
+        enumeration_limit: 0,
+        max_retained: 3,
+        retention_policy: RetentionPolicy::PerBucket,
+    };
+    let run = Generation::prepare(&snapshot, &plan, settings).unwrap();
+    let mut discovery = run.start();
+    run.scan(&mut discovery, 0..64).unwrap();
+    encode_run_package_with_supplements(
+        Kind::Verified,
+        origin(id, Some("rev-1")),
+        &run,
+        &snapshot,
+        &discovery,
+        Supplements {
+            math_report: true,
+            replay_evidence: true,
+            visual_kit: false,
+        },
+        MAX_FIXTURE_BYTES,
+    )
+    .unwrap()
+}
+
+/// One paid 3x2 grid with a masked cell, where unguarded actions change the
+/// grid around random and fixed guarded collections.
+fn build_v8_marker_collect_mixed() -> Vec<u8> {
+    let coins = json!([["1000000", 3], ["2000000", 1]]);
+    let draft = json!({
+        "version": 1,
+        "evaluatorVersion": 8,
+        "streamVersion": 1,
+        "id": "sdk-v8-marker-collect-mixed",
+        "modeId": "base",
+        "dimensions": { "reels": 3, "rows": 2 },
+        "layout": { "heights": [2, 2, 2], "inactive": [[2, 1]] },
+        "modes": [{
+            "id": "base",
+            "symbols": ["M", "P", "Q", "X"],
+            "strips": [["P", "Q"], ["Q", "M"], ["M", "X"]],
+            "lines": [],
+            "awards": [],
+            "winRules": {
+                "between": "sum",
+                "stack": "highest",
+                "wilds": [],
+                "multipliers": [],
+                "rules": [{
+                    "id": "pay-x", "kind": "scatter", "direction": "left-to-right",
+                    "minimum": 3, "priority": 10, "exclusive": false, "overlap": true,
+                    "within": "highest", "symbols": ["X"],
+                    "awards": [{ "count": 3, "amount": "1000000" }]
+                }]
+            },
+            "gridEffects": {
+                "repeat": "none",
+                "limit": 0,
+                "refill": [["M", 1], ["P", 1], ["Q", 2]],
+                "actions": [
+                    { "id": "clear", "kind": "remove",
+                      "select": { "kind": "position", "column": 2, "row": 0 } },
+                    { "id": "change", "kind": "mystery", "select": { "kind": "random" } },
+                    { "id": "keep", "kind": "hold",
+                      "select": { "kind": "position", "column": 0, "row": 0 } },
+                    { "id": "coin-random", "kind": "collect",
+                      "select": { "kind": "random" }, "values": coins, "marker": "M" },
+                    { "id": "spread", "kind": "expand",
+                      "select": { "kind": "symbol", "id": "Q" } },
+                    { "id": "coin-q", "kind": "collect",
+                      "select": { "kind": "symbol", "id": "Q" }, "values": coins,
+                      "marker": "M" },
+                    { "id": "coin-plain", "kind": "collect",
+                      "select": { "kind": "symbol", "id": "P" }, "values": coins },
+                    { "id": "fill", "kind": "refill", "select": { "kind": "all" } }
+                ]
+            }
+        }]
+    });
+    let snapshot = resolve_lines(&draft.to_string()).unwrap();
+    let cap = Amount(1_000_000_000);
+    let plan = PlanInput {
+        cap,
+        hit_rate: None,
+        rtp: None,
+        exacts: vec![],
+        ranges: vec![RangeTarget {
+            lower: Amount(1),
+            upper: cap,
+            probability: share(1, 1),
+            mean: None,
+            minima: DiversityMinima::default(),
+            range_minima: DiversityMinima::default(),
+        }],
+    };
+    let settings = Settings {
+        seed_prefix: [17; 24],
+        seed_budget: 4,
+        evidence_seeds: 4,
+        enumeration_limit: 0,
+        max_retained: 4,
+        retention_policy: RetentionPolicy::default(),
+    };
+    let run = Generation::prepare(&snapshot, &plan, settings).unwrap();
+    let mut discovery = run.start();
+    run.scan(&mut discovery, 0..4).unwrap();
+    encode_run_package_with_supplements(
+        Kind::Verified,
+        origin("sdk-v8-marker-collect-mixed", Some("rev-1")),
+        &run,
+        &snapshot,
+        &discovery,
+        Supplements {
+            math_report: false,
+            replay_evidence: false,
+            visual_kit: false,
+        },
+        // The allowance covers the worst case, so it exceeds the written size.
+        32 * MAX_FIXTURE_BYTES,
+    )
+    .unwrap()
+}
+
+#[test]
+fn marker_collect_par_sheet_names_the_marker_in_every_format() {
+    let package = build_v8_marker_collect();
+    let run = read_run_package(package.as_slice(), None).unwrap();
+    let sheet = ParSheet::from_run_package(&run, None, ParSheetOptions::default()).unwrap();
+    for rendered in [
+        render_markdown(&sheet),
+        render_csv(&sheet),
+        render_html(&sheet),
+    ] {
+        assert_eq!(
+            rendered
+                .matches("times visible M on the starting grid")
+                .count(),
+            3
+        );
+    }
+}
+
 struct GoldenSpec {
     filename: &'static str,
     expected_version: u32,
@@ -1094,6 +1306,34 @@ const SPECS: &[GoldenSpec] = &[
             EventCapability::GridTransformations,
         ],
         build: build_v8_cascade_multipliers_hard_cap,
+    },
+    GoldenSpec {
+        filename: "run-v8-marker-collect.tar",
+        expected_version: 8,
+        expected_capabilities: &[
+            EventCapability::GridTransformations,
+            EventCapability::ScaledCollect,
+        ],
+        build: build_v8_marker_collect,
+    },
+    GoldenSpec {
+        filename: "run-v8-marker-collect-hard-cap.tar",
+        expected_version: 8,
+        expected_capabilities: &[
+            EventCapability::GridTransformations,
+            EventCapability::ScaledCollect,
+        ],
+        build: build_v8_marker_collect_hard_cap,
+    },
+    GoldenSpec {
+        filename: "run-v8-marker-collect-mixed.tar",
+        expected_version: 7,
+        expected_capabilities: &[
+            EventCapability::TopologyWinRules,
+            EventCapability::GridTransformations,
+            EventCapability::ScaledCollect,
+        ],
+        build: build_v8_marker_collect_mixed,
     },
     GoldenSpec {
         filename: V9_FIXTURE,

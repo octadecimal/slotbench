@@ -99,7 +99,8 @@ function gridEffectsReferencesSymbol(
     gridEffects.roundCounter?.markerSymbolId === id ||
     gridEffects.roundCounter?.wildSymbolId === id ||
     gridEffects.actions.some(
-      ({ select }) => select.kind === "symbol" && select.id === id,
+      ({ select, marker }) =>
+        marker === id || (select.kind === "symbol" && select.id === id),
     )
   );
 }

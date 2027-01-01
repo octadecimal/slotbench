@@ -172,6 +172,9 @@ export interface GridTransformationFrame {
   readonly heldCells: readonly HeldCell[] | undefined;
   readonly drawSequences: readonly number[];
   readonly collected: bigint;
+  /** A marker collection's coin sum before the visible marker count. */
+  readonly subtotal?: bigint;
+  readonly markerCount?: number;
 }
 
 export type VariableValue =
@@ -317,40 +320,6 @@ export function getArchiveWager(archive: VerifiedArchive): bigint {
     return WAGER_UNITS;
   }
   return archive.wager;
-}
-
-/**
- * Test whether cell `(reel, row)` is active under an optional `GridLayout`.
- */
-export function isCellActive(
-  layout: GridLayout | undefined,
-  dimensions: GridDimensions,
-  reel: number,
-  row: number,
-): boolean {
-  if (
-    !Number.isInteger(reel) ||
-    !Number.isInteger(row) ||
-    reel < 0 ||
-    reel >= dimensions.reels ||
-    row < 0 ||
-    row >= dimensions.rows
-  ) {
-    return false;
-  }
-  if (layout === undefined) {
-    return true;
-  }
-  const height = layout.heights[reel] ?? 0;
-  if (row >= height) {
-    return false;
-  }
-  for (const [col, r] of layout.inactive) {
-    if (col === reel && r === row) {
-      return false;
-    }
-  }
-  return true;
 }
 
 function posKey(reel: number, row: number): string {
@@ -706,6 +675,13 @@ function formatEventTitle(
         payload["operation"],
         "grid-transformed.operation",
       );
+      if (Object.hasOwn(payload, "markerCount")) {
+        const count = asU32(
+          payload["markerCount"],
+          "grid-transformed.markerCount",
+        );
+        return `Collect ×${count} visible ${count === 1 ? "marker" : "markers"}`;
+      }
       return `Grid action · ${operation}${action === operation ? "" : ` · ${action}`}`;
     }
     case "drawn":
@@ -1048,6 +1024,16 @@ export function projectRawRoundTimeline(
           heldCells,
           drawSequences,
           collected,
+          ...(Object.hasOwn(payload, "markerCount") && {
+            subtotal: parseAmountU64(
+              payload["subtotal"],
+              "grid-transformed.subtotal",
+            ),
+            markerCount: asU32(
+              payload["markerCount"],
+              "grid-transformed.markerCount",
+            ),
+          }),
         };
         lastTransform = frameTransformation;
         frameCollected = collected;

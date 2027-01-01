@@ -18,6 +18,7 @@ pub enum EventCapability {
     LockedCoins,
     AlternateWager,
     RoundCounter,
+    ScaledCollect,
 }
 
 /// Event capabilities a seeded archive must declare for this resolved snapshot.
@@ -47,6 +48,9 @@ pub fn required_event_capabilities(
         }
         if composed.has_round_counter() {
             capabilities.push(RoundCounter);
+        }
+        if composed.has_marker_collect() {
+            capabilities.push(ScaledCollect);
         }
         return Ok(capabilities);
     }
@@ -87,6 +91,12 @@ pub(crate) fn check_events(capabilities: &[EventCapability], events: &[Event]) -
                     capabilities.contains(&GridTransformations),
                     "event requires an undeclared capability",
                 )?;
+                if change.subtotal.is_some() || change.marker_count.is_some() {
+                    require(
+                        capabilities.contains(&ScaledCollect),
+                        "event requires an undeclared capability",
+                    )?;
+                }
                 if !change.locked_values.is_empty()
                     || matches!(change.operation, "lock" | "carry-lock")
                 {

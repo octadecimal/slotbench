@@ -160,13 +160,13 @@ export {
   type TransactionalStoreSnapshot,
 } from "./sampler.js";
 
+export { isCellActive } from "./layout.js";
 export {
   RoundPlayerController,
   getArchiveDimensions,
   getArchiveLayout,
   getArchiveSymbols,
   getArchiveWager,
-  isCellActive,
   projectRawRoundTimeline,
   projectRoundFrame,
   projectRoundTimeline,

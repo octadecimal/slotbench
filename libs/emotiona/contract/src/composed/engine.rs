@@ -196,6 +196,7 @@ fn play_inner(
             base_initial_counts: vec![0; feature_count],
             base_accumulated_counts: vec![0; feature_count],
             base_initial_grid: None,
+            marker_grid: None,
             base_settled_grid: None,
             spins_remaining: 0,
             current_multiplier: 1,
@@ -244,6 +245,8 @@ struct EngineState<'a> {
     base_initial_counts: Vec<usize>,
     base_accumulated_counts: Vec<usize>,
     base_initial_grid: Option<Grid>,
+    /// The paid grid before its first action, for marker conditions.
+    marker_grid: Option<Grid>,
     base_settled_grid: Option<Grid>,
     spins_remaining: u32,
     current_multiplier: u32,
@@ -446,6 +449,15 @@ fn held_cells_list(dimensions: GridDimensions, spin_held: u64, feature_held: u64
 
 fn locked_values_list(locked: &BTreeMap<Position, Amount>) -> Vec<(Position, Amount)> {
     locked.iter().map(|(&pos, &amt)| (pos, amt)).collect()
+}
+
+/// Visible markers on the starting grid. Inactive cells hold no symbol.
+fn marker_count(state: &EngineState<'_>, dims: GridDimensions, marker: &str) -> u32 {
+    state.marker_grid.as_ref().map_or(0, |grid| {
+        dims.positions()
+            .filter(|&[col, row]| grid[col][row].as_deref() == Some(marker))
+            .count() as u32
+    })
 }
 
 fn set_counter(scope: Scope, id: &str, value: u32) -> Effect {
@@ -681,6 +693,8 @@ impl<'a> ComposedRound<'a> {
                         locked_values: Vec::new(),
                         draw_sequences: Vec::new(),
                         collected: Amount(0),
+                        subtotal: None,
+                        marker_count: None,
                     })));
                 }
                 Stage::SpinStart => {
@@ -896,6 +910,8 @@ impl<'a> ComposedRound<'a> {
                         locked_values: Vec::new(),
                         draw_sequences: Vec::new(),
                         collected: Amount(0),
+                        subtotal: None,
+                        marker_count: None,
                     })));
                 }
                 Stage::ForcedFeatureGrid { positions } => {
@@ -931,6 +947,8 @@ impl<'a> ComposedRound<'a> {
                         locked_values,
                         draw_sequences: Vec::new(),
                         collected: Amount(0),
+                        subtotal: None,
+                        marker_count: None,
                     })));
                 }
                 Stage::Action(index) => {
@@ -942,6 +960,17 @@ impl<'a> ComposedRound<'a> {
                         state.stage = Stage::Evaluate;
                         continue;
                     };
+                    // Guarded actions count the starting grid, so earlier
+                    // actions cannot change the count.
+                    if index == 0 && grid_cfg.has_marker_collect() {
+                        state.marker_grid = Some(state.grid.clone());
+                    }
+                    if let Some(marker) = &action.marker
+                        && marker_count(state, dims, marker) == 0
+                    {
+                        state.stage = Stage::Action(index + 1);
+                        continue;
+                    }
                     let positions: Vec<Position> = dims
                         .positions()
                         .filter(|&pos @ [col, row]| {
@@ -1018,6 +1047,7 @@ impl<'a> ComposedRound<'a> {
 
                     let mut after = state.grid.clone();
                     let mut collected = Amount(0);
+                    let mut scaled = None;
                     let (op_name, action_id): (&'static str, &str) = match work.operation {
                         Operation::Repeat(Repeat::None) => {
                             return Err("repeat none cannot schedule repeat work");
@@ -1102,6 +1132,16 @@ impl<'a> ComposedRound<'a> {
                                             .checked_mul(u64::from(coin_mult))
                                             .ok_or("composed coin collection overflow")?,
                                     );
+                                    if let Some(marker) = &action.marker {
+                                        let count = marker_count(state, dims, marker);
+                                        scaled = Some((collected, count));
+                                        collected = Amount(
+                                            collected
+                                                .0
+                                                .checked_mul(u64::from(count))
+                                                .ok_or("composed coin collection overflow")?,
+                                        );
+                                    }
                                     "collect"
                                 }
                                 ActionKind::Expand => {
@@ -1189,6 +1229,8 @@ impl<'a> ComposedRound<'a> {
                         locked_values,
                         draw_sequences: work.drawn,
                         collected,
+                        subtotal: scaled.map(|(subtotal, _)| subtotal),
+                        marker_count: scaled.map(|(_, count)| count),
                     })));
                 }
                 Stage::CollectCredit {
@@ -1798,6 +1840,8 @@ impl<'a> ComposedRound<'a> {
                         locked_values,
                         draw_sequences: drawn,
                         collected: Amount(0),
+                        subtotal: None,
+                        marker_count: None,
                     })));
                 }
             }

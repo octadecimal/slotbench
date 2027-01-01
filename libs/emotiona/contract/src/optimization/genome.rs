@@ -1255,6 +1255,13 @@ impl<'a> InnerPatcher<'a> {
                     }
                 }
             }
+            composed::validate_marker_collect(
+                &base,
+                &feature_modes,
+                &features,
+                wager_mode.as_ref(),
+            )
+            .map_err(|_| Rejection::InvalidSnapshot)?;
             composed::validate_round_counter(
                 &base,
                 &feature_modes,

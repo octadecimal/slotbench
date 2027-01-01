@@ -4,6 +4,7 @@ import {
   readGridEffects,
   readGridEffectsV8,
   withoutCascadeMultipliers,
+  hasMarkerCollect,
 } from "./grid-effects";
 import type { GridEffectsConfigV8 } from "./grid-effects";
 import {
@@ -554,6 +555,20 @@ function resolveComposedDraft(
     );
   }
   validateRoundCounter(base, features, wagerMode, dimensions, layout);
+  if (
+    [base, ...sortedFeatureModes].some(
+      (mode) => mode.gridEffects && hasMarkerCollect(mode.gridEffects),
+    )
+  ) {
+    requireValue(
+      features.length === 0,
+      "A collect marker cannot be used with features.",
+    );
+    requireValue(
+      wagerMode === undefined,
+      "A collect marker cannot be used with an Ante Bet or Buy Bonus.",
+    );
+  }
   const featureOverrides = sortedFeatureModes.map((fm) => {
     const sparse: Record<string, unknown> = {};
     if (JSON.stringify(fm.symbols) !== baseSymbolsJson)

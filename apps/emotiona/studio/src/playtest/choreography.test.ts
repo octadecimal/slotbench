@@ -1,6 +1,9 @@
+import { verifyArchive } from "@emotiona/consumer";
 import { describe, expect, it } from "vitest";
+import markerGoldenBase64 from "../../../../../libs/emotiona/export/tests/fixtures/run-v8-marker-collect.tar?base64";
 import { readPlayback } from "../round-player/source";
 import { decodeLinesDraft } from "../model/lines-draft";
+import { orchardLines } from "../model/lines-starter";
 import { orchardFreeSpins } from "../model/orchard-free-spins";
 import { buildPlaytestChoreography } from "./choreography";
 import type { PlaytestRound } from "./client";
@@ -651,5 +654,48 @@ describe("buildPlaytestChoreography cascade multipliers", () => {
     expect(choreo.steps[0]?.motion?.cascade?.wins.cascadeMultiplier).toBe(1);
     expect(choreo.steps[0]?.chips[0]?.text).toBe("Cascade multiplier ×2");
     expect(choreo.steps[0]?.chips[1]?.text).toContain("+20");
+  });
+});
+
+describe("marker collect playback", () => {
+  it("names each scaled collection of the Rust round with its marker count", () => {
+    const bytes = Uint8Array.from(atob(markerGoldenBase64), (c) =>
+      c.charCodeAt(0),
+    );
+    const result = verifyArchive(bytes);
+    if (!result.ok || result.archive.kind !== "run-package")
+      throw new Error("expected a verified package");
+    const source = result.archive.rounds.find(
+      (entry) => entry["total"] === "20000000",
+    );
+    const playback = readPlayback({
+      kind: "natural",
+      protocol: "seeded-v1",
+      round: source,
+    });
+    const choreography = buildPlaytestChoreography(
+      {
+        index: 0,
+        seedTag: SEED_TAG,
+        payout: 20_000_000n,
+        wagerMicros: 1_000_000n,
+        snapshotId: SNAPSHOT_ID,
+        seed: SEED_BYTES,
+        playback,
+        featureEntries: 0,
+      },
+      decodeLinesDraft(orchardLines),
+      (amount) => amount.toString(),
+    );
+    const chips = choreography.steps.flatMap((step) =>
+      step.chips.map((chip) => chip.text),
+    );
+    expect(chips).toEqual(
+      expect.arrayContaining([
+        "Collect ×2 markers · +4000000",
+        "Collect ×2 markers · +6000000",
+        "Collect ×2 markers · +10000000",
+      ]),
+    );
   });
 });

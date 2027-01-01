@@ -1471,3 +1471,215 @@ async fn cascade_multipliers_pay_through_studio_endpoints_and_export() {
     let _ = stop.send(());
     assert!(server.await.unwrap().unwrap());
 }
+
+#[tokio::test]
+async fn marker_collect_pays_through_studio_endpoints_and_export() {
+    let site = site();
+    let owner = site.signed_in_router().await;
+    let (stop, shutdown) = oneshot::channel();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let server = tokio::spawn(emotiona_api::serve(
+        listener,
+        site.config(),
+        async move {
+            let _ = shutdown.await;
+        },
+        Duration::from_secs(2),
+    ));
+
+    // Reels 4 and 5 each show the marker on half their stops, so the 2x, 3x and
+    // 5x coins pay 0, 10 or 20 with a quarter, half and quarter of the rounds.
+    let draft = json!({
+        "version": 1,
+        "evaluatorVersion": 8,
+        "streamVersion": 1,
+        "id": "marker-collect-api",
+        "modeId": "base",
+        "dimensions": { "reels": 5, "rows": 1 },
+        "modes": [{
+            "id": "base",
+            "symbols": ["M", "P", "Q", "R", "X"],
+            "strips": [["P"], ["Q"], ["R"], ["M", "X"], ["M", "X"]],
+            "lines": [],
+            "awards": [],
+            "winRules": {
+                "between": "sum",
+                "stack": "highest",
+                "wilds": [],
+                "multipliers": [],
+                "rules": [{
+                    "id": "pay-x", "kind": "scatter", "direction": "left-to-right",
+                    "minimum": 3, "priority": 10, "exclusive": false, "overlap": true,
+                    "within": "highest", "symbols": ["X"],
+                    "awards": [{ "count": 3, "amount": "1000000" }]
+                }]
+            },
+            "gridEffects": {
+                "repeat": "none",
+                "limit": 0,
+                "actions": [
+                    {
+                        "id": "coin-p", "kind": "collect",
+                        "select": { "kind": "symbol", "id": "P" },
+                        "values": [["2000000", 1]], "marker": "M"
+                    },
+                    {
+                        "id": "coin-q", "kind": "collect",
+                        "select": { "kind": "symbol", "id": "Q" },
+                        "values": [["3000000", 1]], "marker": "M"
+                    },
+                    {
+                        "id": "coin-r", "kind": "collect",
+                        "select": { "kind": "symbol", "id": "R" },
+                        "values": [["5000000", 1]], "marker": "M"
+                    }
+                ]
+            }
+        }]
+    });
+    let snapshot = resolve_lines(&draft.to_string()).unwrap();
+    let rules = snapshot.default_rules(Some(Amount(200_000_000)));
+    let winning_seed = (0..=255u8)
+        .map(|byte| [byte; 32])
+        .find(|&seed| {
+            play_resolved_round(&snapshot, seed, rules)
+                .is_ok_and(|round| round.allocation_payout() == Some(Amount(20_000_000)))
+        })
+        .expect("a seed that pays 20x");
+
+    let (status, seeded) = json_reply(
+        call(
+            &owner,
+            "POST",
+            "/api/studio/seeded-round",
+            json!({
+                "draft": draft,
+                "seed": winning_seed.to_vec(),
+                "rules": { "stepLimit": MAX_STEPS_V8, "cap": "200000000" }
+            }),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{seeded}");
+    let text = seeded.to_string();
+    assert_eq!(text.matches("\"markerCount\":2").count(), 3, "{seeded}");
+    assert!(text.contains("\"total\":\"20000000\""), "{seeded}");
+
+    let job_id = "00000000000000000000000000000812";
+    let (status, submitted) = json_reply(
+        call(
+            &owner,
+            "POST",
+            "/api/generation/jobs",
+            json!({
+                "version": 1,
+                "driver": "lines-generation-v1",
+                "id": job_id,
+                "owner": MEMBER,
+                "draft": draft,
+                "plan": {
+                    "cap": "200000000",
+                    "exacts": [
+                        { "payout": "0", "probability": { "numerator": "1", "denominator": "4" } },
+                        { "payout": "10000000", "probability": { "numerator": "1", "denominator": "2" } },
+                        { "payout": "20000000", "probability": { "numerator": "1", "denominator": "4" } }
+                    ],
+                    "ranges": []
+                },
+                "settings": {
+                    "seedPrefix": vec![13u8; 24],
+                    "seedBudget": 24,
+                    "evidenceSeeds": 24,
+                    "enumerationLimit": 0,
+                    "maxRetained": 24
+                }
+            }),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{submitted}");
+
+    let job_path = format!("/api/generation/jobs/{job_id}");
+    // The result is served while the search still runs, so wait for both buckets.
+    let result = tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            let response = call(&owner, "GET", &format!("{job_path}/result"), Value::Null).await;
+            if response.status() == StatusCode::OK {
+                let etag = response.headers()[ETAG].clone();
+                let (_, body) = json_reply(response).await;
+                let filled = body["pool"]["buckets"].as_array().is_some_and(|buckets| {
+                    buckets.iter().all(|bucket| bucket["outcomes"] != json!([]))
+                });
+                let (_, job) = json_reply(call(&owner, "GET", &job_path, Value::Null).await).await;
+                if filled && job["state"] == "succeeded" {
+                    break etag;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let input = call(&owner, "GET", &format!("{job_path}/input"), Value::Null).await;
+    let identity = json!({
+        "owner": MEMBER,
+        "inputDigest": input.headers()[ETAG].to_str().unwrap().trim_matches('"'),
+        "resultDigest": result.to_str().unwrap().trim_matches('"')
+    });
+
+    let (status, readiness) = json_reply(
+        call(
+            &owner,
+            "POST",
+            &format!("{job_path}/package-readiness"),
+            identity.clone(),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{readiness}");
+    assert_eq!(readiness["verifiedBlock"], Value::Null);
+    assert_eq!(
+        readiness["requiredEventCapabilities"],
+        json!(["grid-transformations", "scaled-collect"])
+    );
+
+    // Analyze attributes the credited amounts, marker count included, to each action.
+    let mut review = identity.clone();
+    review["payout"] = Value::Null;
+    let (status, breakdown) =
+        json_reply(call(&owner, "POST", &format!("{job_path}/breakdown"), review).await).await;
+    assert_eq!(status, StatusCode::OK, "{breakdown}");
+    let ten = json!({ "numerator": "10", "denominator": "1" });
+    assert_eq!(breakdown["breakdown"]["creditedRtp"], ten);
+    assert_eq!(
+        breakdown["breakdown"]["awards"].as_array().unwrap().len(),
+        3
+    );
+
+    let package_id = "20000000000000000000000000000812";
+    let mut request = identity;
+    request["id"] = json!(package_id);
+    request["kind"] = json!(Kind::Verified);
+    let (status, staged) =
+        json_reply(call(&owner, "POST", &format!("{job_path}/packages"), request).await).await;
+    assert_eq!(status, StatusCode::CREATED, "{staged}");
+    let download = call(
+        &owner,
+        "GET",
+        &format!("{job_path}/packages/{package_id}"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(download.status(), StatusCode::OK);
+    let tar = to_bytes(download.into_body(), 4 * 1024 * 1024)
+        .await
+        .unwrap();
+    let verified = read_run_package(tar.as_ref(), Some(0)).unwrap();
+    assert!(verified.round.is_some());
+
+    let _ = stop.send(());
+    assert!(server.await.unwrap().unwrap());
+}
