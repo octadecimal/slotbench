@@ -298,11 +298,11 @@ jobs:
     needs: hygiene
     if: fromJSON(needs.hygiene.outputs.route).jobs.mechanaria
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        part: [checks, studio, client pages, client server, client folder, client games, client wins, client boxes, client skips]
+        part: [checks, studio, client pages, client server, client folder, client games, client controls, client wins, client boxes, client skips]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
