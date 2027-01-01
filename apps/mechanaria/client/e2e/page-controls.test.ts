@@ -337,6 +337,65 @@ test("refuses by name, on the page, a game that has its own buttons", async ({
   }
 });
 
+// As the approved interface looks: a control that is off stays in its place, dimmed.
+for (const [layout, width, height] of [
+  ["landscape", 844, 390],
+  ["portrait", 390, 844],
+] as const) {
+  test(`keeps every control in sight during a round and Auto, in ${layout}`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await open(page, { rounds: "big-win", long: true });
+    const controls = [
+      ".sb-funds",
+      ".sb-result",
+      ".sb-bet",
+      ".sb-play",
+      ".sb-auto",
+      ".sb-menu",
+      ".sb-audio",
+    ];
+    const look = () =>
+      page.evaluate(
+        (all) =>
+          all.map((name) => {
+            const control = document.querySelector(name)!;
+            const { visibility, opacity } = getComputedStyle(control);
+            const { x, y, width, height } = control.getBoundingClientRect();
+            // A figure is as wide as its amount, so only its row is its place.
+            const across = control.matches("button") ? [x, width] : [];
+            return [name, visibility, opacity, y, height, ...across].join(" ");
+          }),
+        controls,
+      );
+    const rest = await look();
+    /** What is at rest, with the controls named here dimmed as they are. */
+    const dimmed = (opacities: Readonly<Record<string, string>>) =>
+      rest.map((line) => {
+        const [name, visibility, opacity, ...box] = line.split(" ");
+        return [name, visibility, opacities[name!] ?? opacity, ...box].join(
+          " ",
+        );
+      });
+    for (const line of rest) expect(line).toContain(" visible 1 ");
+
+    await spin(page).click();
+    await expect(spin(page)).toHaveAttribute("aria-disabled", "true");
+    await expect
+      .poll(look)
+      .toEqual(
+        dimmed({ ".sb-bet": "0.68", ".sb-auto": "0.68", ".sb-play": "0.86" }),
+      );
+    await page.locator("canvas").click({ position: { x: 5, y: height / 2 } });
+    await expect(said(page)).toContainText("demo credits.");
+
+    await startAuto(page);
+    await expect(auto(page)).toHaveAttribute("aria-pressed", "true");
+    await expect.poll(look).toEqual(dimmed({ ".sb-bet": "0.68" }));
+  });
+}
+
 test("changes the bet, and the next round pays it", async ({ page }) => {
   const { asked } = await open(page);
   await page.locator(".sb-bet").click();
