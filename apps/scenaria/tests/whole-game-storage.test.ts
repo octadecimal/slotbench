@@ -206,6 +206,7 @@ void test('Row 4: schema field coverage — every field of BuiltScene is driven 
   assert.ok(paths.size > 40, `Expected full schema walk, got ${paths.size} paths`);
 
   const base = wholeGameFixture();
+  base.layouts.portrait!.rowScale = 1.25;
   const clone = () => structuredClone(base);
   const swapOrder = (arr: string[]) => [arr[1]!, arr[0]!, ...arr.slice(2)];
 
@@ -313,7 +314,7 @@ void test('Row 4: schema field coverage — every field of BuiltScene is driven 
     'layouts.portrait.placements.*.visible': { kind: 'restored', mutate: t => { t.layouts.portrait!.placements.logo!.visible = false; } },
     'layouts.portrait.placements.*.opacity': { kind: 'restored', mutate: t => { t.layouts.portrait!.placements['frame-shadow']!.opacity = 0.5; } },
     'layouts.portrait.pictures': { kind: 'restored', mutate: t => { t.layouts.portrait!.pictures!.bg = 'bg-land-1'; } },
-    'layouts.portrait.rowScale': { kind: 'restored', mutate: t => { t.layouts.portrait!.rowScale = 1.25; } },
+    'layouts.portrait.rowScale': { kind: 'restored', mutate: t => { t.layouts.portrait!.rowScale = 0.8; } },
 
     grid: { kind: 'covered-by-parent' },
     'grid.columns': { kind: 'restored', mutate: t => {

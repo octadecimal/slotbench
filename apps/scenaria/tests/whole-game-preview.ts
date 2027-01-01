@@ -436,7 +436,7 @@ await seedWholeGameProject('Portrait only', scene => {
 
 const app = await createApi({
   db, origin, key: randomBytes(32), artworkRoot: join(dir, 'art'),
-  wholeGame: sceneLighting, sceneLighting,
+  wholeGame: sceneLighting || portraitRows, sceneLighting,
   buildEnabled: true,
   localComparison: true,
   localMaterialRouting: true,
