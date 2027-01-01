@@ -305,6 +305,7 @@ fn encode_round_counter_inner(
         snapshot.has_round_counter(),
         "v10 round-counter package requires a roundCounter snapshot",
     )?;
+    check_cancelled(cancelled)?;
     let analysis = enumerate_round_counter(snapshot).map_err(invalid)?;
     analysis.validate_cap(Some(settings.cap)).map_err(|_| {
         invalid("cap must be a whole wager multiple covering the largest combined award")

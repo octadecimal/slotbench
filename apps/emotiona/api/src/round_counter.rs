@@ -1,3 +1,5 @@
+mod searches;
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{
@@ -40,16 +42,19 @@ use serde_json::value::RawValue;
 use sha2::{Digest, Sha256};
 
 use crate::{
-    ApiError, AppState, AuthError, MAX_RESPONSE_BYTES, MAX_V8_REQUEST_BYTES,
+    ApiError, AppState, AuthError, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, MAX_V8_REQUEST_BYTES,
     auth::CurrentAccount,
     encode, encode_round_with_limit,
     playtest::{seed_tag, spin_seed},
     request::json_body,
 };
 
+pub(crate) use searches::Searches;
+
 const MAX_PACKAGE_BYTES: usize = 32 * 1024 * 1024;
 const DEFAULT_WALLET_BALANCE: i64 = 100_000_000;
 const MAX_ANALYSIS_CACHE_ENTRIES: usize = 64;
+const MAX_SEARCH_ID: usize = 64;
 
 fn cached_round_counter_analysis(
     snapshot: &emotiona_contract::resolution::ResolvedSnapshot,
@@ -143,6 +148,7 @@ pub(crate) fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/studio/round-counter/analysis", post(analysis))
         .route("/api/studio/round-counter/runs", post(create_run))
+        .route("/api/studio/round-counter/runs/cancel", post(cancel_run))
         .route("/api/studio/round-counter/package", post(package))
         .route("/api/studio/playtest/counter-state", post(counter_state))
         .route("/api/studio/playtest/counter-spin", post(counter_spin))
@@ -426,9 +432,11 @@ fn check_bucket_diversity(
 fn validate_pool_against_plan_minima(
     plan: &PlanInput,
     verified: &RoundCounterPackage,
+    check_cancelled: &dyn Fn() -> Result<(), ApiError>,
 ) -> Result<(), ApiError> {
     let excluded: BTreeSet<Amount> = plan.exacts.iter().map(|e| e.payout).collect();
     for exact in &plan.exacts {
+        check_cancelled()?;
         let positive = !exact.probability.is_zero();
         check_bucket_diversity(
             verified,
@@ -439,6 +447,7 @@ fn validate_pool_against_plan_minima(
         )?;
     }
     for range in &plan.ranges {
+        check_cancelled()?;
         check_bucket_diversity(
             verified,
             |p| !excluded.contains(&p) && p >= range.lower && p <= range.upper,
@@ -470,6 +479,9 @@ struct CreateRunInput<'a> {
     max_search_per_state: Option<u32>,
     #[serde(default)]
     revision_id: Option<String>,
+    /// Names the search so that `/runs/cancel` can stop it.
+    #[serde(default)]
+    search_id: Option<String>,
     plan: PlanInput,
     expected_math_hash: String,
     approved_rtp: Share,
@@ -523,16 +535,38 @@ async fn create_run(
     let auth = state.auth.clone();
     let account_id = account.account_id;
     let cancel = CancelOnDrop(Arc::new(AtomicBool::new(false)));
-    let flag = Arc::clone(&cancel.0);
+    let gone = Arc::clone(&cancel.0);
+    let searches = Arc::clone(&state.searches);
     crate::handle_with_limit(
         request,
         Some(state.run_limit),
         state.run_gate,
         MAX_V8_REQUEST_BYTES,
         move |body| {
-            let cancelled = || flag.load(Ordering::Relaxed);
             let input: CreateRunInput<'_> = serde_json::from_str(json_body(body)?.get())
                 .map_err(|_| ApiError::invalid_spec("roundCounterRun"))?;
+            let search_id = input.search_id.as_deref();
+            if search_id.is_some_and(|id| !valid_token(id, MAX_SEARCH_ID)) {
+                return Err(ApiError::invalid_spec("searchId"));
+            }
+            // Held until this blocking task ends, however it ends.
+            let running = searches.start(account_id, search_id).ok_or_else(|| {
+                ApiError::new(
+                    StatusCode::CONFLICT,
+                    "duplicate_search",
+                    "This search ID was already used. Start a new search.",
+                    Some("searchId"),
+                )
+            })?;
+            let cancelled = || gone.load(Ordering::Relaxed) || running.search.stopped();
+            let check_cancelled = || {
+                if cancelled() {
+                    Err(run_cancelled())
+                } else {
+                    Ok(())
+                }
+            };
+            check_cancelled()?;
             let snapshot =
                 resolve_lines(input.draft.get()).map_err(|_| ApiError::invalid_spec("draft"))?;
             if !snapshot.has_round_counter() {
@@ -578,6 +612,7 @@ async fn create_run(
                     Some("plan"),
                 ));
             }
+            check_cancelled()?;
             let evidence = inspect_support(
                 &snapshot,
                 input.plan.cap,
@@ -645,6 +680,7 @@ async fn create_run(
                 max_search_per_state: max_search,
             };
             let input_digest = format!("{:x}", Sha256::digest(input.draft.get().as_bytes()));
+            check_cancelled()?;
             let bytes = encode_round_counter_run(
                 Kind::Verified,
                 Origin {
@@ -669,6 +705,7 @@ async fn create_run(
                     Some("package"),
                 )
             })?;
+            check_cancelled()?;
             let verified = read_round_counter_package(bytes.as_slice(), None).map_err(|err| {
                 ApiError::new(
                     StatusCode::UNPROCESSABLE_ENTITY,
@@ -694,17 +731,15 @@ async fn create_run(
                 ));
             }
             // Enforce ALL mandatory Targets diversity minima against the actual retained pool!
-            validate_pool_against_plan_minima(&input.plan, &verified)?;
+            validate_pool_against_plan_minima(&input.plan, &verified, &check_cancelled)?;
 
-            // The one write. A client that has gone by now leaves no run behind.
-            if cancelled() {
-                return Err(run_cancelled());
-            }
             let now = auth.now_secs();
             let result_digest = verified.origin.result_digest.clone();
             let package_hash = verified.package_hash.clone();
             let pool_count = verified.pool.len();
-            {
+            // The one write. A search cancelled by now leaves no run behind.
+            running.search.commit(run_cancelled, || {
+                check_cancelled()?;
                 let db = auth.db();
                 db.execute(
                     "INSERT INTO round_counter_runs
@@ -726,7 +761,8 @@ async fn create_run(
                     ],
                 )
                 .map_err(|_| ApiError::internal())?;
-            }
+                Ok(())
+            })?;
             let out = CreateRunResponse {
                 run_id,
                 math_hash: snapshot.math_hash().to_owned(),
@@ -747,6 +783,41 @@ async fn create_run(
             Ok(response)
         },
     )
+    .await
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CancelRunInput {
+    search_id: String,
+}
+
+#[derive(Serialize)]
+struct CancelRunResponse {
+    outcome: searches::Outcome,
+}
+
+/// Takes no run slot, so it works while every slot is searching.
+async fn cancel_run(
+    State(state): State<AppState>,
+    Extension(account): Extension<CurrentAccount>,
+    request: Request,
+) -> Result<Response, ApiError> {
+    let searches = state.searches;
+    crate::handle_with_limit(request, None, None, MAX_REQUEST_BYTES, move |body| {
+        let input: CancelRunInput = serde_json::from_str(json_body(body)?.get())
+            .map_err(|_| ApiError::invalid_spec("searchId"))?;
+        if !valid_token(&input.search_id, MAX_SEARCH_ID) {
+            return Err(ApiError::invalid_spec("searchId"));
+        }
+        let mut response = encode(&CancelRunResponse {
+            outcome: searches.cancel(account.account_id, &input.search_id),
+        })?;
+        response
+            .headers_mut()
+            .insert(CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
+        Ok(response)
+    })
     .await
 }
 
@@ -868,7 +939,7 @@ async fn package(
                     Some("package"),
                 ));
             }
-            validate_pool_against_plan_minima(&input.plan, &verified)?;
+            validate_pool_against_plan_minima(&input.plan, &verified, &|| Ok(()))?;
 
             let mut response = Response::new(Body::from(bytes));
             response

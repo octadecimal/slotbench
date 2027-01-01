@@ -4,11 +4,12 @@ use emotiona_api::{Config, RunGate, serve};
 use num_bigint::BigUint;
 use num_rational::BigRational;
 use std::{
+    net::SocketAddr,
     sync::{Arc, Mutex, mpsc},
     time::Duration,
 };
 use tokio::{
-    io::AsyncWriteExt,
+    io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
     sync::Semaphore,
 };
@@ -1654,22 +1655,57 @@ async fn an_omitted_search_budget_covers_what_fifty_thousand_attempts_miss() {
     assert_eq!(status, StatusCode::OK, "{covered}");
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_run_whose_client_has_gone_stops_and_stores_nothing() {
-    let site = site();
-    let cookie = site.sign_in().await;
-    let body = rare_line_run(&site, &cookie, 7).await.to_string();
-    let stored = || {
-        rusqlite::Connection::open(site.root.path().join("data/accounts.sqlite3"))
-            .unwrap()
-            .query_row("SELECT COUNT(*) FROM round_counter_runs", [], |row| {
-                row.get::<_, u32>(0)
-            })
-            .unwrap()
-    };
+const CANCEL_PATH: &str = "/api/studio/round-counter/runs/cancel";
 
-    // The same request is stored when its client stays.
-    for (client_stays, expected) in [(true, 1), (false, 1)] {
+fn stored_runs(site: &common::TestSite) -> u32 {
+    rusqlite::Connection::open(site.root.path().join("data/accounts.sqlite3"))
+        .unwrap()
+        .query_row("SELECT COUNT(*) FROM round_counter_runs", [], |row| {
+            row.get(0)
+        })
+        .unwrap()
+}
+
+async fn send(address: SocketAddr, path: &str, cookie: &str, body: &str) -> TcpStream {
+    let mut client = TcpStream::connect(address).await.unwrap();
+    client
+        .write_all(
+            format!(
+                "POST {path} HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost\r\n\
+                 Cookie: {cookie}\r\nContent-Type: application/json\r\nConnection: close\r\n\
+                 Content-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+            .as_bytes(),
+        )
+        .await
+        .unwrap();
+    client
+}
+
+async fn answer(mut client: TcpStream) -> String {
+    let mut response = String::new();
+    tokio::time::timeout(
+        Duration::from_secs(30),
+        client.read_to_string(&mut response),
+    )
+    .await
+    .expect("no answer")
+    .unwrap();
+    response
+}
+
+/// A served site with one run slot, whose run is held once it has that slot.
+struct HeldRun {
+    address: SocketAddr,
+    run_limit: Arc<Semaphore>,
+    release: mpsc::Sender<()>,
+    server: tokio::task::JoinHandle<std::io::Result<bool>>,
+    client: TcpStream,
+}
+
+impl HeldRun {
+    async fn start(site: &common::TestSite, cookie: &str, body: &Value) -> Self {
         let (entered, entry) = mpsc::channel();
         let (release, released) = mpsc::channel::<()>();
         let released = Mutex::new(released);
@@ -1692,33 +1728,152 @@ async fn a_run_whose_client_has_gone_stops_and_stores_nothing() {
             std::future::pending(),
             Duration::ZERO,
         ));
-        let mut client = TcpStream::connect(address).await.unwrap();
-        client
-            .write_all(
-                format!(
-                    "POST {RUNS_PATH} HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost\r\n\
-                     Cookie: {cookie}\r\nContent-Type: application/json\r\n\
-                     Content-Length: {}\r\n\r\n{body}",
-                    body.len()
-                )
-                .as_bytes(),
-            )
-            .await
-            .unwrap();
+        let client = send(address, RUNS_PATH, cookie, &body.to_string()).await;
         tokio::task::spawn_blocking(move || entry.recv_timeout(Duration::from_secs(10)))
             .await
             .unwrap()
             .expect("the run never reached the gate");
-        let kept = client_stays.then_some(client);
+        Self {
+            address,
+            run_limit,
+            release,
+            server,
+            client,
+        }
+    }
+}
+
+async fn slot_returns(run_limit: &Semaphore) {
+    let _slot = tokio::time::timeout(Duration::from_secs(30), run_limit.acquire())
+        .await
+        .expect("the run never returned its slot")
+        .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_whose_client_has_gone_stops_and_stores_nothing() {
+    let site = site();
+    let cookie = site.sign_in().await;
+    let body = rare_line_run(&site, &cookie, 7).await;
+
+    // The same request is stored when its client stays.
+    for (client_stays, expected) in [(true, 1), (false, 1)] {
+        let run = HeldRun::start(&site, &cookie, &body).await;
+        let kept = client_stays.then_some(run.client);
         // The run is held at the gate while the server notices a closed socket.
         tokio::time::sleep(Duration::from_millis(500)).await;
-        release.send(()).unwrap();
-        let _slot = tokio::time::timeout(Duration::from_secs(30), run_limit.acquire())
-            .await
-            .expect("the run never returned its slot")
-            .unwrap();
-        assert_eq!(stored(), expected, "client stays: {client_stays}");
+        assert!(
+            run.run_limit.try_acquire().is_err(),
+            "the slot is still held"
+        );
+        run.release.send(()).unwrap();
+        slot_returns(&run.run_limit).await;
+        assert_eq!(stored_runs(&site), expected, "client stays: {client_stays}");
         drop(kept);
-        server.abort();
+        run.server.abort();
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancel_by_its_owner_stops_a_run_whose_connection_stays_open() {
+    let site = site();
+    let cookie = site.sign_in().await;
+    site.auth.create_member("other", PASSWORD).unwrap();
+    let other = sign_in(site.router(), "other", PASSWORD).await;
+    let mut body = rare_line_run(&site, &cookie, 7).await;
+
+    for (id, canceller, status, expected) in [
+        ("search-a", &other, "200 OK", 1),
+        ("search-b", &cookie, "422 Unprocessable Entity", 1),
+    ] {
+        body["searchId"] = json!(id);
+        let run = HeldRun::start(&site, &cookie, &body).await;
+        // The only run slot is taken, and cancelling needs none.
+        let cancel = send(
+            run.address,
+            CANCEL_PATH,
+            canceller,
+            &json!({ "searchId": id }).to_string(),
+        )
+        .await;
+        let cancel = answer(cancel).await;
+        assert!(cancel.ends_with(r#"{"outcome":"stopped"}"#), "{cancel}");
+        assert!(
+            run.run_limit.try_acquire().is_err(),
+            "the slot is still held"
+        );
+        run.release.send(()).unwrap();
+        slot_returns(&run.run_limit).await;
+        let response = answer(run.client).await;
+        assert!(response.contains(status), "{response}");
+        assert_eq!(stored_runs(&site), expected, "{id}");
+        run.server.abort();
+    }
+}
+
+#[tokio::test]
+async fn a_search_id_orders_early_late_and_repeated_cancels() {
+    let site = site();
+    let cookie = site.sign_in().await;
+    let router = site.router();
+    let mut body = rare_line_run(&site, &cookie, 7).await;
+    let cancel = async |id: &str| {
+        post_json(
+            router.clone(),
+            CANCEL_PATH,
+            &cookie,
+            json!({ "searchId": id }),
+        )
+        .await
+    };
+    let mut run = async |id: &str, budget: u32| {
+        body["searchId"] = json!(id);
+        body["maxSearchPerState"] = json!(budget);
+        post_json(router.clone(), RUNS_PATH, &cookie, body.clone()).await
+    };
+    let stopped = (StatusCode::OK, json!({ "outcome": "stopped" }));
+    let saved = (StatusCode::OK, json!({ "outcome": "saved" }));
+
+    // Before its run arrives.
+    assert_eq!(cancel("early").await, stopped);
+    assert_eq!(cancel("early").await, stopped);
+    let (status, refused) = run("early", 100_000).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+    assert_eq!(
+        refused["error"]["message"],
+        "Generation was cancelled. Nothing was changed."
+    );
+    assert_eq!(stored_runs(&site), 0);
+
+    // After a run that stored nothing.
+    let (status, short) = run("short", 10).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{short}");
+    assert_eq!(cancel("short").await, stopped);
+
+    // After a run that was stored.
+    let (status, made) = run("late", 100_000).await;
+    assert_eq!(status, StatusCode::OK, "{made}");
+    assert_eq!(cancel("late").await, saved);
+    assert_eq!(cancel("late").await, saved);
+    let (status, again) = run("late", 100_000).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{again}");
+    assert_eq!(stored_runs(&site), 1);
+
+    for invalid in ["", "two words", &"x".repeat(65)] {
+        assert_eq!(cancel(invalid).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(
+            run(invalid, 100_000).await.0,
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+    }
+    let unsigned = router
+        .clone()
+        .oneshot(
+            same_origin("POST", CANCEL_PATH)
+                .body(Body::from(r#"{"searchId":"late"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(unsigned.status(), StatusCode::UNAUTHORIZED);
 }

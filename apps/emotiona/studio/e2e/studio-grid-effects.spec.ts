@@ -689,7 +689,9 @@ test("cancels a paid-round counter search, then downloads a package that verifie
   await page.route(runs, () => undefined);
   const aborted = page.waitForEvent("requestfailed");
   await generate.click();
+  const cancelled = page.waitForResponse(/\/round-counter\/runs\/cancel$/u);
   await page.getByRole("button", { name: "Cancel generation" }).click();
+  expect(await (await cancelled).json()).toEqual({ outcome: "stopped" });
   await aborted;
   await expect(
     page.getByText("Generation cancelled. Nothing was changed."),
