@@ -1328,6 +1328,68 @@ describe("buildScene", () => {
     expect(growth()).toBeCloseTo(landscape, 3);
   });
 
+  it("reads every picture while loading and none after, also for an open reel in a win", () => {
+    const scene = readScene(wholeGame);
+    const bytes = new Uint8ClampedArray(400).fill(255);
+    let reads = 0;
+    const pixels = {
+      get data() {
+        reads++;
+        return bytes;
+      },
+      width: 10,
+      height: 10,
+    };
+    const table = buildScene(
+      scene,
+      sceneTextures(scene),
+      () => {},
+      undefined,
+      false,
+      scene.id,
+      () => undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      () => pixels,
+    );
+    const reelsEl = table.elements.get("reels")!;
+    const box = reelsEl.grid.cells[0]![0]!;
+    reelsEl
+      .reel(0)
+      .attachSymbol({ x: box.x + box.width / 2, y: box.y + box.height / 2 }, 0)
+      .show("sym.dot");
+    reelsEl.prepareSymbolSolids();
+    // The module that opens reels registers its picture after the win's prepared.
+    const tall = reelsEl
+      .reel(1)
+      .attachTall(table.elements.get("host")!, table.elements.get("spin"));
+    const loaded = reads;
+    expect(loaded).toBeGreaterThan(0);
+
+    tall.show({ rise: 1, opacity: 1, beneath: 1, rolled: 0 });
+    const win = () =>
+      reelsEl.setSymbolWin({
+        sheetOpacity: 0,
+        nonWinnerScale: 1,
+        othersBrightness: 0.5,
+        fullScale: 1.5,
+        winners: [0, 1].map((reel) => ({
+          reel,
+          row: 0,
+          brightness: 1,
+          glowOpacity: 0,
+          scale: 1.5,
+        })),
+      });
+    win();
+    table.turn(true);
+    win();
+
+    expect(reads).toBe(loaded);
+  });
+
   it.each([
     ["each hidden", ["frame", "overlay"]],
     ["in a hidden group", ["edges", "overlay"]],

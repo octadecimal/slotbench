@@ -38,7 +38,8 @@ import {
   fitInside,
   fitPair,
   gapIn,
-  solidOf,
+  outlineOf,
+  placeSolid,
   type Solid,
 } from "../../scene/solid.ts";
 import {
@@ -354,21 +355,23 @@ export function buildScene(
       }
     });
   };
-  const readMeasured = new Map<Texture, Pixels | undefined>();
-  const pixelsFor = (texture: Texture) => {
-    if (!readMeasured.has(texture)) {
-      readMeasured.set(texture, readPixels(texture));
+  // A picture's pixels are read once and not kept: a win places what was measured.
+  const outlines = new Map<Texture, Solid | undefined>();
+  const outlineFor = (texture: Texture) => {
+    if (!outlines.has(texture)) {
+      const pixels = readPixels(texture);
+      outlines.set(texture, pixels && outlineOf(pixels));
     }
-    return readMeasured.get(texture);
+    return outlines.get(texture);
   };
   const solids = new Map<string, Solid>();
   const solidFor = (texture: Texture, matrix: PixiMatrix) => {
     const { a, d, tx, ty } = matrix;
     const key = `${texture.uid}:${a},${d},${tx},${ty}`;
     let solid = solids.get(key);
-    const pixels = solid ? undefined : pixelsFor(texture);
-    if (pixels) {
-      solid = solidOf(pixels, matrix);
+    const outline = solid ? undefined : outlineFor(texture);
+    if (outline) {
+      solid = placeSolid(outline, matrix);
       solids.set(key, solid);
     }
     return solid;
@@ -377,7 +380,7 @@ export function buildScene(
   const tallElements = new Set<DrawnElement>();
   let solidsWanted = false;
   const measureTall = (element: DrawnElement) => {
-    for (const texture of element.artTextures?.() ?? []) pixelsFor(texture);
+    for (const texture of element.artTextures?.() ?? []) outlineFor(texture);
   };
   const ensureSymbolSolids = () => {
     if (solidsWanted) return;

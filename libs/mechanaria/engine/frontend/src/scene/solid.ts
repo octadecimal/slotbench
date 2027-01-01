@@ -56,14 +56,12 @@ export interface Placed {
   readonly ty: number;
 }
 
-export function solidOf(
-  picture: {
-    readonly data: Uint8ClampedArray;
-    readonly width: number;
-    readonly height: number;
-  },
-  { a, d, tx, ty }: Placed,
-): Solid {
+/** The solid part of a picture in its own pixels, which holds nothing of the picture. */
+export function outlineOf(picture: {
+  readonly data: Uint8ClampedArray;
+  readonly width: number;
+  readonly height: number;
+}): Solid {
   const { data, width, height } = picture;
   const solid = (x: number, y: number) =>
     data[(y * width + x) * 4 + 3]! > solidAlpha;
@@ -72,8 +70,6 @@ export function solidOf(
     across: number,
     along: number,
     at: (line: number, i: number) => boolean,
-    place: { start: number; step: number },
-    span: { start: number; step: number },
   ): Lines => {
     const from = new Float64Array(across).fill(NaN);
     const to = new Float64Array(across).fill(NaN);
@@ -83,39 +79,56 @@ export function solidOf(
       if (first === along) continue;
       let last = along - 1;
       while (!at(line, last)) last--;
-      const ends = [
-        span.start + first * span.step,
-        span.start + (last + 1) * span.step,
-      ];
-      // A mirrored picture runs the other way.
-      const index = place.step < 0 ? across - 1 - line : line;
-      from[index] = Math.min(...ends);
-      to[index] = Math.max(...ends);
+      from[line] = first;
+      to[line] = last + 1;
     }
-    return {
-      start: Math.min(place.start, place.start + across * place.step),
-      step: Math.abs(place.step),
-      from,
-      to,
-    };
+    return { start: 0, step: 1, from, to };
   };
   return {
-    rows: lines(
-      height,
-      width,
-      (y, x) => solid(x, y),
-      { start: ty, step: d },
-      { start: tx, step: a },
-    ),
-    columns: lines(
-      width,
-      height,
-      (x, y) => solid(x, y),
-      { start: tx, step: a },
-      { start: ty, step: d },
-    ),
+    rows: lines(height, width, (y, x) => solid(x, y)),
+    columns: lines(width, height, (x, y) => solid(x, y)),
   };
 }
+
+/** An outline where its picture lies. */
+export function placeSolid(outline: Solid, { a, d, tx, ty }: Placed): Solid {
+  const place = (
+    { from, to }: Lines,
+    across: { start: number; step: number },
+    along: { start: number; step: number },
+  ): Lines => {
+    const count = from.length;
+    const placed = {
+      start: Math.min(across.start, across.start + count * across.step),
+      step: Math.abs(across.step),
+      from: new Float64Array(count).fill(NaN),
+      to: new Float64Array(count).fill(NaN),
+    };
+    for (let line = 0; line < count; line++) {
+      if (Number.isNaN(from[line])) continue;
+      const ends = [
+        along.start + from[line]! * along.step,
+        along.start + to[line]! * along.step,
+      ];
+      // A mirrored picture runs the other way.
+      const index = across.step < 0 ? count - 1 - line : line;
+      placed.from[index] = Math.min(...ends);
+      placed.to[index] = Math.max(...ends);
+    }
+    return placed;
+  };
+  const x = { start: tx, step: a };
+  const y = { start: ty, step: d };
+  return {
+    rows: place(outline.rows, y, x),
+    columns: place(outline.columns, x, y),
+  };
+}
+
+export const solidOf = (
+  picture: Parameters<typeof outlineOf>[0],
+  placed: Placed,
+): Solid => placeSolid(outlineOf(picture), placed);
 
 /** Whether any line of the one meets a line of the other. */
 function meet(
