@@ -506,6 +506,34 @@
       ]
     },
     {
+      "id": "run-v8-symbol-conversion",
+      "path": "libs/emotiona/export/tests/fixtures/run-v8-symbol-conversion.tar",
+      "version": 8,
+      "kind": "verified",
+      "mathHash": "f79ccc22b300207b8b4963ccfd5742dcf308bc40ac449fd36824c74f3b16bfc7",
+      "planHash": "5be2fc1abf86703fc51d5ebab28ad28c1fa0daa6e46df85c289d2fa78c07e9c8",
+      "runHash": "f087d15bfb5e4a02dee7da59608435aea2c1114b0d6f4e8192f323ccd2960f53",
+      "distributionHash": null,
+      "checkpointSha256": null,
+      "wager": "1000000",
+      "hitRate": {
+        "numerator": "1",
+        "denominator": "1"
+      },
+      "rtp": {
+        "numerator": "10",
+        "denominator": "1"
+      },
+      "roundCount": 1,
+      "eventCount": 126,
+      "requiredEventCapabilities": [
+        "feature-transitions",
+        "scoped-variables",
+        "grid-transformations",
+        "symbol-conversion"
+      ]
+    },
+    {
       "id": "run-v9-visual-kit",
       "path": "libs/emotiona/export/tests/fixtures/run-v9-visual-kit.tar",
       "version": 9,

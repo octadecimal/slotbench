@@ -21,6 +21,7 @@ pub enum EventCapability {
     ScaledCollect,
     ReelShift,
     SymbolDrops,
+    SymbolConversion,
 }
 
 /// Event capabilities a seeded archive must declare for this resolved snapshot.
@@ -39,7 +40,7 @@ pub fn required_event_capabilities(
         if composed.has_topology() {
             capabilities.push(TopologyWinRules);
         }
-        if composed.has_grid_effects() {
+        if composed.has_grid_effects() || composed.has_symbol_conversion() {
             capabilities.push(GridTransformations);
         }
         if composed.has_locked_coins() {
@@ -59,6 +60,9 @@ pub fn required_event_capabilities(
         }
         if composed.symbol_drops().is_some() {
             capabilities.push(SymbolDrops);
+        }
+        if composed.has_symbol_conversion() {
+            capabilities.push(SymbolConversion);
         }
         return Ok(capabilities);
     }
@@ -101,6 +105,12 @@ pub(crate) fn check_events(capabilities: &[EventCapability], events: &[Event]) -
                 )?;
                 // Symbol drop operations carry counts and reel moves of their
                 // own, so they need their capability in place of the two below.
+                if change.operation == "symbol-convert" {
+                    require(
+                        capabilities.contains(&SymbolConversion),
+                        "event requires an undeclared capability",
+                    )?;
+                }
                 let drop = matches!(change.operation, "symbol-leave" | "symbol-fall");
                 if drop {
                     require(

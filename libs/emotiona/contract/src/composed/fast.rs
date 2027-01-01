@@ -1,4 +1,5 @@
 use super::{
+    CONVERSION_MAX_PROGRESS, CONVERSION_STAGE_MARKERS, CONVERSION_STAGE_SPINS, CONVERSION_STAGES,
     ComposedModeDefinition, FeatureBehavior, GridDimensions, HoldScope, MAX_CELLS, MAX_FEATURES,
     MAX_REELS, MAX_STEPS_V8, ModeSource, MultiplierConfig, Resolved, StepOn, TriggerTiming,
     drops::{Cell, Leaving, Tiles, Trios},
@@ -135,6 +136,18 @@ enum FastFeatureBehavior {
         full_grid_bonus: Option<u64>,
         lock_action_index: usize,
     },
+    SymbolConversion {
+        sources: [u16; CONVERSION_STAGES as usize],
+        destination: u16,
+    },
+}
+
+/// Collected markers of one conversion feature and the spins its latest stages
+/// added.
+#[derive(Clone, Copy, Debug, Default)]
+struct FastConversion {
+    progress: u32,
+    added_spins: u32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -314,25 +327,28 @@ impl FastComposed {
                 .expect("validated feature mode");
             feature_mode_indices.push(mode_idx);
             let compiled_mode = compile_mode(&resolved.feature_modes[mode_idx]);
-            let (initial_spins, multiplier, behavior) = match feat.behavior {
+            let initial_spins = feat.behavior.initial_spins();
+            let multiplier = feat.behavior.multiplier();
+            let behavior = match &feat.behavior {
                 FeatureBehavior::Additive {
-                    initial_spins,
                     retrigger_threshold,
                     retrigger_spins,
-                    multiplier,
-                } => (
-                    initial_spins,
-                    multiplier,
-                    FastFeatureBehavior::Additive {
-                        retrigger_threshold,
-                        retrigger_spins,
-                    },
-                ),
+                    ..
+                } => FastFeatureBehavior::Additive {
+                    retrigger_threshold: *retrigger_threshold,
+                    retrigger_spins: *retrigger_spins,
+                },
+                FeatureBehavior::SymbolConversion {
+                    sources,
+                    destination,
+                } => FastFeatureBehavior::SymbolConversion {
+                    sources: std::array::from_fn(|stage| sym_to_id[sources[stage].as_str()]),
+                    destination: sym_to_id[destination.as_str()],
+                },
                 FeatureBehavior::Reset {
-                    initial_spins,
                     carry_trigger_holds,
                     full_grid_bonus,
-                    multiplier,
+                    ..
                 } => {
                     let lock_action_index = compiled_mode
                         .grid_effects
@@ -343,15 +359,11 @@ impl FastComposed {
                                 .position(|action| action.kind == ActionKind::Lock)
                         })
                         .expect("validated Reset feature has unique lock action");
-                    (
-                        initial_spins,
-                        multiplier,
-                        FastFeatureBehavior::Reset {
-                            carry_trigger_holds,
-                            full_grid_bonus: full_grid_bonus.map(|amt| amt.0),
-                            lock_action_index,
-                        },
-                    )
+                    FastFeatureBehavior::Reset {
+                        carry_trigger_holds: *carry_trigger_holds,
+                        full_grid_bonus: full_grid_bonus.map(|amt| amt.0),
+                        lock_action_index,
+                    }
                 }
             };
             feature_modes.push(compiled_mode);
@@ -647,6 +659,7 @@ fn run_base_spin_fast(
         &mut 0,
         &mut 1,
         &mut 1,
+        &mut FastConversion::default(),
         scratch_wins,
     )?;
 
@@ -738,6 +751,11 @@ fn run_triggered_features_fast(
 
         // EnterFeature + 4 FeatureInit SetVariable effects.
         steps += 5;
+        let mut conversion = FastConversion::default();
+        if matches!(feat.behavior, FastFeatureBehavior::SymbolConversion { .. }) {
+            // SetVariable(conversion-progress, 0)
+            steps += 1;
+        }
 
         if let FastFeatureBehavior::Reset {
             carry_trigger_holds: true,
@@ -883,8 +901,12 @@ fn run_triggered_features_fast(
                 &mut feat_accumulated_count,
                 &mut current_mult,
                 &mut next_mult,
+                &mut conversion,
                 scratch_wins,
             )?;
+            remaining = remaining
+                .checked_add(std::mem::take(&mut conversion.added_spins))
+                .ok_or(RoundError::Evaluation("composed feature spins overflow"))?;
 
             if hit_cap {
                 if steps > MAX_STEPS_V8 - FALLBACK_STEP_MARGIN {
@@ -909,6 +931,7 @@ fn run_triggered_features_fast(
             }
 
             match feat.behavior {
+                FastFeatureBehavior::SymbolConversion { .. } => {}
                 FastFeatureBehavior::Additive {
                     retrigger_threshold,
                     retrigger_spins,
@@ -1165,6 +1188,7 @@ fn run_spin(
     feat_accumulated_count: &mut usize,
     current_mult: &mut u32,
     next_mult: &mut u32,
+    conversion: &mut FastConversion,
     scratch_wins: &mut Vec<FastWin>,
 ) -> Result<bool, RoundError> {
     let dims = fast.dimensions;
@@ -1247,6 +1271,44 @@ fn run_spin(
             let cnt = count_sym_fast(grid, fast.active_mask, feat.trigger_sym);
             base_initial_counts[idx] = cnt;
             base_accumulated_counts[idx] = cnt;
+        }
+    }
+
+    if let Some(feat_idx) = active_feature
+        && let FastFeatureBehavior::SymbolConversion {
+            sources,
+            destination,
+        } = fast.features[feat_idx].behavior
+    {
+        let visible = count_sym_fast(grid, fast.active_mask, fast.features[feat_idx].trigger_sym);
+        let before = conversion.progress;
+        let after = (before + visible as u32).min(CONVERSION_MAX_PROGRESS);
+        if after != before {
+            conversion.progress = after;
+            // SetVariable(conversion-progress)
+            *steps += 1;
+            let added = CONVERSION_STAGE_SPINS
+                * (after / CONVERSION_STAGE_MARKERS - before / CONVERSION_STAGE_MARKERS);
+            if added > 0 {
+                conversion.added_spins += added;
+                // SetVariable(spins-remaining)
+                *steps += 1;
+            }
+        }
+        let unlocked = &sources[..(conversion.progress / CONVERSION_STAGE_MARKERS) as usize];
+        let mut changed = false;
+        let mut active = fast.active_mask;
+        while active != 0 {
+            let cell = active.trailing_zeros() as usize;
+            active &= active - 1;
+            if unlocked.contains(&grid[cell]) {
+                grid[cell] = destination;
+                changed = true;
+            }
+        }
+        if changed {
+            // TransformGrid("symbol-convert")
+            *steps += 1;
         }
     }
 
@@ -1939,5 +2001,22 @@ mod tests {
             ]
         });
         assert_forced_matches_natural_conditional_mean(siblings, "simultaneous-fs-plus-hold-spin");
+    }
+
+    #[test]
+    fn forced_symbol_conversion_starts_at_zero_progress() {
+        let mut doc: serde_json::Value = serde_json::from_str(include_str!(
+            "../../tests/fixtures/symbol-conversion-v8.json"
+        ))
+        .expect("fixture JSON");
+        // Markers arrive in bursts, so stages differ between features.
+        doc["modes"][1]["strips"] = json!([
+            ["M", "M", "A", "B", "X", "X", "S", "C"],
+            ["M", "X", "B", "D", "X", "M", "A", "S"],
+            ["M", "C", "X", "S", "X", "A", "B", "X"],
+            ["D", "M", "X", "A", "C", "X", "S", "M"],
+            ["X", "B", "M", "D", "X", "S", "X", "A"]
+        ]);
+        assert_forced_matches_natural_conditional_mean(doc, "symbol-conversion");
     }
 }

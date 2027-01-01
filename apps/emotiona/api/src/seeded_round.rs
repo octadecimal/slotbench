@@ -47,6 +47,8 @@ struct Input<'a> {
     force_final_spin_reset: bool,
     #[serde(default, rename = "forceHoldSpinFullGrid")]
     force_hold_spin_full_grid: bool,
+    #[serde(default, rename = "forceStageCrossing")]
+    force_stage_crossing: bool,
     #[serde(default, rename = "entryCounter")]
     entry_counter: Option<u32>,
 }
@@ -104,7 +106,8 @@ fn calculate_round(body: &[u8], forced: bool) -> Result<Response, ApiError> {
     let has_v8_forced_options = !input.force_enter_features.is_empty()
         || input.force_final_spin_retrigger
         || input.force_final_spin_reset
-        || input.force_hold_spin_full_grid;
+        || input.force_hold_spin_full_grid
+        || input.force_stage_crossing;
     let snapshot = resolve_lines(input.draft.get()).map_err(|_| ApiError::invalid_spec("draft"))?;
     let encode_scenario = |kind, trace: &ForcedRound| {
         let maximum_return = trace.maximum_return();
@@ -136,6 +139,7 @@ fn calculate_round(body: &[u8], forced: bool) -> Result<Response, ApiError> {
                 force_final_spin_retrigger: input.force_final_spin_retrigger,
                 force_final_spin_reset: input.force_final_spin_reset,
                 force_hold_spin_full_grid: input.force_hold_spin_full_grid,
+                force_stage_crossing: input.force_stage_crossing,
                 entry_counter: input.entry_counter,
             };
             let trace = forced_composed_round(

@@ -22,7 +22,7 @@ use crate::{Kind, SeedShortfall, check_run_eligibility, required_event_capabilit
 
 use super::{
     ParSheetError,
-    modes::FeatureSpec,
+    modes::{FeatureBehaviorSpec, FeatureSpec},
     stats::{
         DistributionSummary, WeightedOutcome, format_wager_multiple, inverse_share, ratio,
         summarize_distribution_for_wager,
@@ -77,6 +77,16 @@ pub struct FeaturePerformance {
     pub rtp: Share,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub avg_win_per_entry: Option<Share>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub conversion: Option<ConversionPerformance>,
+}
+
+/// Stage reach and added spins of a symbol conversion feature.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConversionPerformance {
+    pub stage_probability: Vec<Share>,
+    pub spins_granted_per_round: Share,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -414,6 +424,15 @@ pub(crate) fn summarize_breakdown(
                 resets_per_round: Share::zero(),
                 rtp: Share::zero(),
                 avg_win_per_entry: None,
+                conversion: matches!(feat.behavior, FeatureBehaviorSpec::SymbolConversion { .. })
+                    .then(|| ConversionPerformance {
+                        stage_probability: vec![
+                            Share::zero();
+                            emotiona_contract::composed::CONVERSION_STAGES
+                                as usize
+                        ],
+                        spins_granted_per_round: Share::zero(),
+                    }),
             },
         );
     }
@@ -431,6 +450,13 @@ pub(crate) fn summarize_breakdown(
                 resets_per_round: feature.resets_per_round.clone(),
                 rtp: feature.rtp.clone(),
                 avg_win_per_entry,
+                conversion: feature
+                    .conversion
+                    .as_ref()
+                    .map(|conversion| ConversionPerformance {
+                        stage_probability: conversion.stage_probability.to_vec(),
+                        spins_granted_per_round: conversion.spins_granted_per_round.clone(),
+                    }),
             },
         );
     }

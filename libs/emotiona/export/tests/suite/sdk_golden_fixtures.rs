@@ -1379,6 +1379,144 @@ fn build_v8_symbol_drops_collected() -> Vec<u8> {
     )
 }
 
+fn symbol_conversion_doc() -> Value {
+    let mut draft: Value = serde_json::from_str(include_str!(
+        "../../../contract/tests/fixtures/symbol-conversion-v8.json"
+    ))
+    .unwrap();
+    // Markers arrive in bursts, so retained rounds unlock several types.
+    draft["modes"][1]["strips"] = json!([
+        ["M", "M", "A", "B", "X", "X", "S", "C"],
+        ["M", "X", "B", "D", "X", "M", "A", "S"],
+        ["M", "C", "X", "S", "X", "A", "B", "X"],
+        ["D", "M", "X", "A", "C", "X", "S", "M"],
+        ["X", "B", "M", "D", "X", "S", "X", "A"]
+    ]);
+    draft
+}
+
+/// Free Spins that convert symbol types, with rounds that cross several stages.
+fn build_v8_symbol_conversion() -> Vec<u8> {
+    let snapshot = resolve_lines(&symbol_conversion_doc().to_string()).unwrap();
+    // The cap ends a round at its first converted line, which keeps records small.
+    let plan = PlanInput {
+        cap: Amount(10_000_000),
+        hit_rate: None,
+        rtp: None,
+        exacts: vec![ExactTarget {
+            payout: Amount(10_000_000),
+            probability: share(1, 1),
+            minima: DiversityMinima::default(),
+        }],
+        ranges: vec![],
+    };
+    let run = Generation::prepare(
+        &snapshot,
+        &plan,
+        Settings {
+            seed_prefix: [17; 24],
+            seed_budget: 4_096,
+            evidence_seeds: 4,
+            enumeration_limit: 0,
+            max_retained: 1,
+            retention_policy: RetentionPolicy::PerBucket,
+        },
+    )
+    .unwrap();
+    let mut discovery = run.start();
+    run.scan(&mut discovery, 0..4_096).unwrap();
+    encode_run_package(
+        Kind::Verified,
+        origin("sdk-v8-symbol-conversion", Some("rev-1")),
+        &run,
+        &snapshot,
+        &discovery,
+        MAX_FIXTURE_BYTES,
+    )
+    .unwrap()
+}
+
+#[test]
+fn symbol_conversion_replay_and_par_report_stages() {
+    let bytes = build_v8_symbol_conversion();
+    let run = read_run_package(bytes.as_slice(), None).unwrap();
+    let sheet = ParSheet::from_run_package(&run, None, ParSheetOptions::default()).unwrap();
+    let breakdown = sheet.breakdown.as_ref().unwrap();
+    let conversion = breakdown
+        .feature_performance
+        .iter()
+        .find_map(|feature| feature.conversion.as_ref())
+        .unwrap();
+    assert_eq!(conversion.stage_probability.len(), 4);
+    assert_ne!(conversion.spins_granted_per_round, share(0, 1));
+    assert_eq!(
+        breakdown.feature_performance[0].retriggers_per_round,
+        share(0, 1)
+    );
+    for rendered in [
+        render_markdown(&sheet),
+        render_csv(&sheet),
+        render_html(&sheet),
+    ] {
+        assert!(rendered.contains("symbol-conversion"));
+        assert!(rendered.to_lowercase().contains("conversion"));
+    }
+
+    let edit = |change: &dyn Fn(&mut Vec<Value>) -> bool| {
+        repack_with_recomputed_digests(&bytes, |_, parts| {
+            let (_, ledger) = parts
+                .iter_mut()
+                .find(|(path, _)| path == "events.ndjson")
+                .unwrap();
+            let mut changed = false;
+            *ledger = ledger
+                .split(|byte| *byte == b'\n')
+                .filter(|line| !line.is_empty())
+                .flat_map(|line| {
+                    let mut round: Value = serde_json::from_slice(line).unwrap();
+                    changed |= change(round["events"].as_array_mut().unwrap());
+                    canonical_line(&round)
+                })
+                .collect();
+            assert!(changed);
+        })
+    };
+    let progress = |events: &mut Vec<Value>| {
+        events
+            .iter_mut()
+            .filter(|event| event["payload"]["id"] == "conversion-progress")
+            .last()
+            .map(|event| event["payload"]["value"]["value"] = json!(11))
+            .is_some()
+    };
+    let after = |events: &mut Vec<Value>| {
+        events
+            .iter_mut()
+            .find(|event| event["payload"]["operation"] == "symbol-convert")
+            .map(|event| event["payload"]["after"][0][0] = json!("X"))
+            .is_some()
+    };
+    let missing = |events: &mut Vec<Value>| {
+        events
+            .iter()
+            .position(|event| event["payload"]["operation"] == "symbol-convert")
+            .map(|index| events.remove(index))
+            .is_some()
+    };
+    let changes: [&Edit; 3] = [&progress, &after, &missing];
+    for change in changes {
+        assert!(read_run_package(edit(change).as_slice(), None).is_err());
+    }
+    let undeclared = repack_with_recomputed_digests(&bytes, |manifest, _| {
+        manifest["requiredEventCapabilities"] = json!([
+            "feature-transitions",
+            "scoped-variables",
+            "grid-transformations"
+        ]);
+    });
+    assert!(read_run_package(undeclared.as_slice(), None).is_err());
+}
+
 #[test]
 fn symbol_drops_par_reconciles_every_part_of_the_return() {
     let bytes = build_v8_symbol_drops();
@@ -1753,6 +1891,17 @@ const SPECS: &[GoldenSpec] = &[
             EventCapability::SymbolDrops,
         ],
         build: build_v8_symbol_drops_collected,
+    },
+    GoldenSpec {
+        filename: "run-v8-symbol-conversion.tar",
+        expected_version: 8,
+        expected_capabilities: &[
+            EventCapability::FeatureTransitions,
+            EventCapability::ScopedVariables,
+            EventCapability::GridTransformations,
+            EventCapability::SymbolConversion,
+        ],
+        build: build_v8_symbol_conversion,
     },
     GoldenSpec {
         filename: V9_FIXTURE,
