@@ -1,5 +1,6 @@
 import type { PageInfo } from "mechanaria-engine-core/document";
 import type { PageStage } from "mechanaria-engine-frontend/systems/stage";
+import { fromPointer, giveKeysBack } from "./page-keys.ts";
 import type { ElementRef } from "./page-rounds.ts";
 
 const SLOTBENCH_HREF = "https://slotbench.com/";
@@ -34,6 +35,8 @@ export const CHROME_CSS = [
   "#ds-info-btn.ds-slot-1{right:calc(var(--ds-right) + 46px)}",
   "#ds-info-pop{position:fixed;top:calc(var(--ds-top) + 44px);right:var(--ds-right);z-index:30;width:min(340px,calc(100vw - var(--ds-left) - var(--ds-right) - 4px));max-height:calc(100dvh - var(--ds-top) - 52px - var(--ds-safe-bottom));box-sizing:border-box;padding:18px 20px;border-radius:16px;background:rgba(27,27,34,0.96);color:#fff4e6;border:1px solid rgb(255 244 230 / 0.13);box-shadow:0 12px 36px rgba(0,0,0,0.55);font-family:system-ui,-apple-system,sans-serif;font-size:14.5px;line-height:1.45;opacity:0;transform:translateY(6px);pointer-events:none;transition:opacity 180ms ease,transform 180ms ease;overflow:hidden auto;overscroll-behavior:contain;scrollbar-width:thin}",
   "#ds-info-pop.ds-open{opacity:1;transform:translateY(0);pointer-events:auto}",
+  "#ds-info-pop:focus:not(:focus-visible){outline:none}",
+  "#ds-info-pop:focus-visible{outline:2px solid #ffd76a;outline-offset:1px}",
   "@media (prefers-reduced-motion:reduce){#ds-info-pop,.ds-corner-btn,.sb-credit{transition:none;transform:none}}",
   ".ds-info-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin:0 0 8px}",
   ".ds-info-title{margin:0;font-size:17px;font-weight:600;line-height:1.3;color:#fff4e6}",
@@ -60,6 +63,16 @@ interface Box {
   readonly bottom: number;
 }
 
+/**
+ * A pressed button takes the focus, and one dragged off gets no click to give it back.
+ * Keys still reach it.
+ */
+function keepFocusOnPress(button: HTMLElement, signal: AbortSignal) {
+  button.addEventListener("mousedown", (press) => press.preventDefault(), {
+    signal,
+  });
+}
+
 export interface PageChromeOptions {
   readonly page: Document;
   readonly fullscreen: boolean;
@@ -79,7 +92,12 @@ export interface PageChromeOptions {
 export interface PageChrome {
   readonly show: () => void;
   readonly infoDialog: HTMLDivElement | undefined;
-  readonly closeInfo: (restoreFocus: boolean, immediate?: boolean) => void;
+  /** `by` is the click or press that closes it, where there is one. */
+  readonly closeInfo: (
+    restoreFocus: boolean,
+    immediate?: boolean,
+    by?: MouseEvent,
+  ) => void;
   readonly layout: () => void;
   readonly onStageDraw: () => void;
   readonly stop: () => void;
@@ -190,6 +208,7 @@ export function startPageChrome({
   let pop: HTMLDivElement | undefined;
   let creditLink: HTMLAnchorElement | undefined;
   let popOpen = false;
+  let openedByPointer = false;
   let fadeTimer: ReturnType<typeof setTimeout> | undefined;
   let hideTimer: ReturnType<typeof setTimeout> | undefined;
   let resizeRafId = 0;
@@ -232,11 +251,19 @@ export function startPageChrome({
     cornerElements.push(fsBtn);
     fadeButtons.push(fsBtn);
     slot += 1;
+    keepFocusOnPress(fsBtn, signal);
 
     fsBtn.addEventListener(
       "click",
       (event) => {
         event.stopPropagation();
+        // A button that has the focus would take the next Space, and not the game. A key
+        // or a screen reader stays on its button. Behind the open info window nothing
+        // may spin.
+        if (fromPointer(event) && fsBtn) {
+          if (pop?.contains(fsBtn)) pop.focus();
+          else giveKeysBack(page);
+        }
         if (page.fullscreenElement) {
           void page.exitFullscreen().catch((failure: unknown) => {
             console.warn("Could not exit full screen:", failure);
@@ -273,7 +300,11 @@ export function startPageChrome({
     syncFS();
   }
 
-  const closeInfo = (restoreFocus: boolean, immediate = false) => {
+  const closeInfo = (
+    restoreFocus: boolean,
+    immediate = false,
+    by?: MouseEvent,
+  ) => {
     if (!popOpen || !pop) return;
     popOpen = false;
     pop.classList.remove("ds-open");
@@ -290,7 +321,18 @@ export function startPageChrome({
         if (!stopped && !popOpen && pop) pop.setAttribute("hidden", "");
       }, 190);
     }
-    if (restoreFocus) infoBtn?.focus();
+    if (openedByPointer || (by && fromPointer(by))) {
+      // Space goes to the game again.
+      const focused = page.activeElement;
+      if (
+        focused instanceof HTMLElement &&
+        (focused === infoBtn || focused === fsBtn || pop.contains(focused))
+      ) {
+        focused.blur();
+      }
+    } else if (restoreFocus) {
+      infoBtn?.focus();
+    }
     scheduleFade();
   };
 
@@ -318,12 +360,15 @@ export function startPageChrome({
     created.push(infoBtn);
     cornerElements.push(infoBtn);
     fadeButtons.push(infoBtn);
+    keepFocusOnPress(infoBtn, signal);
 
     pop = page.createElement("div");
     pop.id = "ds-info-pop";
     pop.setAttribute("role", "dialog");
     pop.setAttribute("aria-modal", "false");
     pop.setAttribute("aria-labelledby", "ds-info-title");
+    // So that a click on its text leaves the focus in it, and Space does not spin behind it.
+    pop.tabIndex = -1;
     pop.setAttribute("hidden", "");
 
     const head = page.createElement("div");
@@ -370,8 +415,9 @@ export function startPageChrome({
     }
     created.push(pop);
 
-    const openPop = () => {
+    const openPop = (byPointer: boolean) => {
       if (popOpen || !pop || !infoBtn) return;
+      openedByPointer = byPointer;
       if (hideTimer !== undefined) {
         clearTimeout(hideTimer);
         hideTimer = undefined;
@@ -389,8 +435,8 @@ export function startPageChrome({
       "click",
       (event) => {
         event.stopPropagation();
-        if (popOpen) closeInfo(false);
-        else openPop();
+        if (popOpen) closeInfo(true, false, event);
+        else openPop(fromPointer(event));
       },
       { signal },
     );
@@ -399,7 +445,7 @@ export function startPageChrome({
       "click",
       (event) => {
         event.stopPropagation();
-        closeInfo(true);
+        closeInfo(true, false, event);
       },
       { signal },
     );
@@ -415,7 +461,7 @@ export function startPageChrome({
         ) {
           return;
         }
-        closeInfo(false);
+        closeInfo(false, false, event);
       },
       { signal },
     );

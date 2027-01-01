@@ -4,6 +4,7 @@
  * computes no money and keeps no timer of the game.
  */
 import { createSpinGesture } from "./page-controls-gesture.ts";
+import { fromPointer, giveKeysBack } from "./page-keys.ts";
 
 /** A payout as the words describe it, in whole hundredths. */
 export interface Payout {
@@ -168,6 +169,8 @@ export function mountControls({
     const element = make("button", className);
     element.type = "button";
     if (label) element.setAttribute("aria-label", label);
+    // A pressed button takes the focus, and one dragged off gets no click to give it back.
+    element.addEventListener("mousedown", (press) => press.preventDefault());
     return element;
   };
   const svg = (name: string) =>
@@ -294,6 +297,9 @@ export function mountControls({
   let stopped = false;
   let shownToPlayer = false;
   let opener: HTMLElement | undefined;
+  /** Whether the last click was a pointer's, and whether one opened the panel. */
+  let clickedByPointer = false;
+  let openedByPointer = false;
   /** The rounds that Auto has left, the one under way among them. 0 is Auto off. */
   let remaining: number | typeof UNLIMITED = 0;
   /** The lowest balance that a bet of Auto may leave. Unset without a loss limit. */
@@ -527,9 +533,15 @@ export function mountControls({
   const closePanel = () => {
     if (!dialog.open) return;
     dialog.close();
-    const target =
-      opener?.isConnected && !opener.matches(":disabled") ? opener : menuButton;
-    target.focus({ preventScroll: true });
+    if (openedByPointer) {
+      giveKeysBack(page);
+    } else {
+      const target =
+        opener?.isConnected && !opener.matches(":disabled")
+          ? opener
+          : menuButton;
+      target.focus({ preventScroll: true });
+    }
     opener = undefined;
     sync();
   };
@@ -547,6 +559,7 @@ export function mountControls({
     const state = read();
     gesture.invalidate();
     if (!dialog.open) {
+      openedByPointer = clickedByPointer;
       opener =
         page.activeElement instanceof window.HTMLElement
           ? page.activeElement
@@ -770,6 +783,22 @@ export function mountControls({
   const on = (target: EventTarget, type: string, listener: () => void) =>
     target.addEventListener(type, listener, { signal });
 
+  // After a pointer's click Space goes to the game again, and not to the button that has
+  // the focus. A key or a screen reader stays where it is, and so does the open panel.
+  overlay.addEventListener(
+    "click",
+    (event) => {
+      clickedByPointer = fromPointer(event);
+    },
+    { capture: true, signal },
+  );
+  overlay.addEventListener(
+    "click",
+    () => {
+      if (clickedByPointer && !dialog.open) giveKeysBack(page);
+    },
+    { signal },
+  );
   on(menuButton, "click", () => openPanel("menu"));
   on(audioButton, "click", () => {
     mixer?.toggle();
