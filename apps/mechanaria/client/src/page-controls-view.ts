@@ -79,6 +79,14 @@ const AUTO_DELAY_MS = 2500;
 const TURN_DURATION_MS = 2800;
 const AUTO_ROUNDS = [3, 5, 10, 20];
 const LOSS_LIMITS = [1, 2, 3, 5, 10];
+/** A choice of its own for both lists of Auto, never a large number. */
+const UNLIMITED = "unlimited";
+const AUTO_WORDS = {
+  unlimited: "Unlimited",
+  endUnlimited: "End auto, unlimited rounds",
+  noLimit: "No net loss limit. Auto stops if you can’t cover the next bet.",
+  limit: "Stops before the next bet could take you past the limit.",
+};
 
 const currency = new Intl.NumberFormat("en-US", {
   minimumFractionDigits: 2,
@@ -286,9 +294,10 @@ export function mountControls({
   let stopped = false;
   let shownToPlayer = false;
   let opener: HTMLElement | undefined;
-  /** The rounds that Auto has left, the one under way among them. */
-  let remaining = 0;
-  let lossFloor = 0;
+  /** The rounds that Auto has left, the one under way among them. 0 is Auto off. */
+  let remaining: number | typeof UNLIMITED = 0;
+  /** The lowest balance that a bet of Auto may leave. Unset without a loss limit. */
+  let lossFloor: number | undefined;
   let nextStart = 0;
   let activeRound: number | undefined;
   let turning: Animation | undefined;
@@ -379,36 +388,49 @@ export function mountControls({
     setAttribute(
       playButton,
       "aria-label",
-      remaining > 0 ? "Stop auto play" : working ? "Round in progress" : "Spin",
+      remaining !== 0
+        ? "Stop auto play"
+        : working
+          ? "Round in progress"
+          : "Spin",
     );
 
-    const mode = remaining > 0 ? "end" : low ? "low" : "open";
+    const mode = remaining !== 0 ? "end" : low ? "low" : "open";
     setHidden(autoButton, !state.autoAllowed);
     setDisabled(
       autoButton,
       !state.ready || disconnected || (remaining === 0 && (working || low)),
     );
-    setAttribute(autoButton, "aria-pressed", String(remaining > 0));
+    setAttribute(autoButton, "aria-pressed", String(remaining !== 0));
     setAttribute(
       autoButton,
       "aria-label",
-      remaining > 0
-        ? `End auto, ${remaining} ${remaining === 1 ? "round" : "rounds"} left`
-        : low
-          ? "Low balance"
-          : "Auto play",
+      remaining === UNLIMITED
+        ? AUTO_WORDS.endUnlimited
+        : remaining !== 0
+          ? `End auto, ${remaining} ${remaining === 1 ? "round" : "rounds"} left`
+          : low
+            ? "Low balance"
+            : "Auto play",
     );
     setAttribute(autoButton, "data-mode", mode);
     setText(
       autoLabel,
-      remaining > 0 ? "End auto" : low ? "Low balance" : "Auto",
+      remaining !== 0 ? "End auto" : low ? "Low balance" : "Auto",
     );
-    setText(autoCount, remaining > 0 ? `${remaining} left` : "");
+    setText(
+      autoCount,
+      remaining === UNLIMITED
+        ? AUTO_WORDS.unlimited
+        : remaining !== 0
+          ? `${remaining} left`
+          : "",
+    );
     setHidden(autoCount, remaining === 0);
 
     setDisabled(
       betButton,
-      disconnected || !state.ready || working || remaining > 0,
+      disconnected || !state.ready || working || remaining !== 0,
     );
     setDisabled(menuButton, !state.ready);
     setDisabled(fullscreenButton, !state.ready);
@@ -472,11 +494,11 @@ export function mountControls({
     const settledNow = activeRound !== undefined && state.phase === "idle";
     if (settledNow) {
       activeRound = undefined;
-      if (remaining > 0) {
-        remaining -= 1;
+      if (remaining !== 0) {
+        if (remaining !== UNLIMITED) remaining -= 1;
         if (
           state.balance < state.bet ||
-          state.balance - state.bet < lossFloor
+          (lossFloor !== undefined && state.balance - state.bet < lossFloor)
         ) {
           remaining = 0;
         }
@@ -489,7 +511,7 @@ export function mountControls({
     }
     // The settlement stays in the live region when Auto starts at once.
     if (
-      remaining > 0 &&
+      remaining !== 0 &&
       activeRound === undefined &&
       gesture.start(() => startRound(settledNow))
     ) {
@@ -529,7 +551,11 @@ export function mountControls({
     section.replaceChildren();
     heading.textContent = HEADINGS[panel];
 
-    const copy = (text: string) => section.append(make("p", "", text));
+    const copy = (text: string) => {
+      const paragraph = make("p", "", text);
+      section.append(paragraph);
+      return paragraph;
+    };
     const row = (
       label: string,
       onClick: () => void,
@@ -602,6 +628,7 @@ export function mountControls({
       copy(
         `Each round costs ${money(state.bet)} demo credits. End auto at any time. The current round always finishes.`,
       );
+      // Unlimited is first, so chosen each time the sheet opens.
       const field = (
         label: string,
         values: readonly number[],
@@ -609,6 +636,7 @@ export function mountControls({
       ) => {
         const line = make("label", "", label);
         const select = make("select");
+        select.add(new window.Option(AUTO_WORDS.unlimited, UNLIMITED));
         for (const value of values) {
           select.add(new window.Option(format(value), String(value)));
         }
@@ -622,16 +650,25 @@ export function mountControls({
         LOSS_LIMITS.map((times) => times * state.bet),
         money,
       );
-      limit.value = String(3 * state.bet);
-      copy("Stops before the next bet could take you past the limit.");
+      const limitRule = copy("");
+      const showLimitRule = () => {
+        limitRule.textContent =
+          limit.value === UNLIMITED ? AUTO_WORDS.noLimit : AUTO_WORDS.limit;
+      };
+      showLimitRule();
+      limit.addEventListener("change", showLimitRule);
       row(
         "Start auto play",
         () => {
-          remaining = Number(count.value);
-          lossFloor = read().balance - Number(limit.value);
+          remaining =
+            count.value === UNLIMITED ? UNLIMITED : Number(count.value);
+          lossFloor =
+            limit.value === UNLIMITED
+              ? undefined
+              : read().balance - Number(limit.value);
           closePanel();
           gesture.start(() => startRound());
-          if (remaining > 0) autoButton.focus({ preventScroll: true });
+          if (remaining !== 0) autoButton.focus({ preventScroll: true });
         },
         "",
       ).classList.add("primary");
@@ -644,7 +681,7 @@ export function mountControls({
     } else {
       copy(`Demo credits · ${money(state.balance)}`);
       row("Rules & pays", () => openPanel("info"));
-      if (remaining > 0) {
+      if (remaining !== 0) {
         row("End auto after this round", () => {
           endAuto();
           closePanel();
@@ -705,7 +742,7 @@ export function mountControls({
     button: playButton,
     eligible: () => canStart(read()),
     round: () => read().roundId,
-    isAutoActive: () => remaining > 0,
+    isAutoActive: () => remaining !== 0,
     stopAuto: endAuto,
     isSkippable: () =>
       remaining === 0 && !dialog.open && read().phase !== "idle",
@@ -816,7 +853,7 @@ export function mountControls({
 
   return {
     sync,
-    isBusy: () => remaining > 0 || now() < nextStart,
+    isBusy: () => remaining !== 0 || now() < nextStart,
     endAuto,
     roundFailed() {
       activeRound = undefined;
