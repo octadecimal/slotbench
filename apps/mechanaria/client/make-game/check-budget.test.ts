@@ -1023,6 +1023,43 @@ describe("picture cost budget", () => {
           .length,
       ).toBe(15);
 
+      // With wins.dim there is no sheet to count, and the winners are drawn larger.
+      await writeFile(
+        listPath,
+        JSON.stringify({
+          ...list,
+          wins: { style: "symbols", dim: 0.5, grow: 0.14 },
+        }),
+      );
+      const dimDir = join(root, "dim");
+      await makeGame(input, dimDir);
+      const dimmed = await readGameFolder(dimDir);
+      const dimResult = await checkBudget({
+        game: dimmed.game,
+        scene: scenesOf(dimmed)["pocket-table"]!,
+        rounds: roundsWith15,
+        math: dimmed.math,
+        imageInfo: await readGameImageInfo(dimDir, dimmed.manifest),
+      });
+      expect(dimResult.problems).toEqual([]);
+      const dimLayers = dimResult.moments.find(
+        (m) => m.layout === "landscape" && m.moment === "big-win",
+      )!.layers;
+      expect(
+        dimLayers.some((l) => l.name.startsWith("symbol-win-sheet:")),
+      ).toBe(false);
+      const dimGlows = dimLayers.filter((l) =>
+        l.name.startsWith("symbol-win-glow:"),
+      );
+      expect(dimGlows).toHaveLength(15);
+      expect(Math.max(...dimGlows.map((l) => l.box.width))).toBeGreaterThan(
+        Math.max(
+          ...bigMoment!.layers
+            .filter((l) => l.name.startsWith("symbol-win-glow:"))
+            .map((l) => l.box.width),
+        ),
+      );
+
       // Verify exact drawn widths in standard Sample Six symbols big-win:
       // scaled winners (> 77.0 vs resting 75.60), scaled non-winners (~71.82), and scaled
       // glows using symbolGlowDimensions (ratio 84/64 = 1.3125 -> > 101.0 vs unscaled 99.79).
