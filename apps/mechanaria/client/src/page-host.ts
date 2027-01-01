@@ -10,6 +10,7 @@ import type { PageGame } from "./game-files.ts";
 import type { HostHelpers } from "./open-game.ts";
 import type { PageBorders } from "./page-borders.ts";
 import type { PageChrome } from "./page-chrome.ts";
+import type { PageControls } from "./page-controls.ts";
 import type { PageLoader } from "./page-loading.ts";
 import type { ElementRef, PageRounds } from "./page-rounds.ts";
 import type { StandaloneResponder, TabStorage } from "./standalone-network.ts";
@@ -227,6 +228,7 @@ export async function openPageGame(
 
     let borders: PageBorders | undefined;
     let chrome: PageChrome | undefined;
+    let controls: PageControls | undefined;
     let roundsUi: PageRounds | undefined;
     let standaloneResponder: StandaloneResponder | undefined;
     const standaloneHref = page.querySelector<HTMLMetaElement>(
@@ -343,6 +345,7 @@ export async function openPageGame(
             features.fullscreen ||
             features.credit ||
             features.info ||
+            features.controls ||
             hasStandaloneRounds) && {
             afterDraw: onAfterDraw,
           }),
@@ -399,11 +402,13 @@ export async function openPageGame(
       syncBorderLook();
     }
     const { backgroundRef, protectedRefs } = collectProtectedRefs(files);
+    // The shared interface has its own credit, full screen and rules.
     if (
-      features.fullscreen ||
-      features.credit ||
-      features.info ||
-      hasStandaloneRounds
+      !features.controls &&
+      (features.fullscreen ||
+        features.credit ||
+        features.info ||
+        hasStandaloneRounds)
     ) {
       const { startPageChrome } = await import("./page-chrome.ts");
       const effectiveInfo =
@@ -514,6 +519,29 @@ export async function openPageGame(
       },
     });
 
+    if (features.controls) {
+      const { startPageControls } = await import("./page-controls.ts");
+      if (!canvas) throw new Error("The page has no canvas.");
+      controls = startPageControls({
+        page,
+        canvas,
+        title: game.title,
+        ...(features.info && { info: features.info }),
+        ...(hasStandaloneRounds && { note: CHOSEN_ROUND_NOTE }),
+        model,
+        input,
+        network: network.running,
+        targets: graph.scope.targets,
+        audio,
+        sounds: game.sounds,
+        clock: clock.system,
+        storage: createGuardedStorage(() => localStorage),
+        locked: wantsCheck || wantsProbe,
+      });
+      cleanups.push(() => controls?.stop());
+      if (!loader) controls.show();
+    }
+
     if (hasStandaloneRounds) {
       const { startPageRounds } = await import("./page-rounds.ts");
       const activeChrome = chrome;
@@ -534,6 +562,10 @@ export async function openPageGame(
         ...(activeChrome?.infoDialog && {
           infoDialog: activeChrome.infoDialog,
           closeInfoDialog: () => activeChrome.closeInfo(true, true),
+        }),
+        ...(controls && {
+          infoDialog: controls.extras,
+          closeInfoDialog: controls.closePanel,
         }),
         disabled: wantsCheck || wantsProbe,
         blocked: Boolean(loader),
@@ -609,6 +641,7 @@ export async function openPageGame(
             const completed = await activeLoader.finish(() => {
               if (!stopped) {
                 chrome?.show();
+                controls?.show();
                 roundsUi?.show();
               }
             }, isStageReady);
@@ -624,6 +657,7 @@ export async function openPageGame(
             }
             loaderClosed = true;
             chrome?.show();
+            controls?.show();
             roundsUi?.show();
             if (!wantsCheck) {
               input.setUserInputBlocked(false);

@@ -366,6 +366,7 @@ export async function gameFiles({ folder, preview, standalone = false }) {
           features.fullscreen ||
           features.credit ||
           features.info ||
+          features.controls ||
           (standalone && features.recordedRounds?.length),
         );
         const nextHtml = hasPagePart

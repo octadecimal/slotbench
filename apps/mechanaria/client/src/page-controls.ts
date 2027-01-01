@@ -1,0 +1,262 @@
+/**
+ * Puts the shared interface over a game whose page asks for `controls`. It reads the
+ * model, and asks for a spin or a bet as the game's own buttons would.
+ */
+import type { ModelReader, Running } from "mechanaria-engine-core/contract";
+import type { PageInfo } from "mechanaria-engine-core/document";
+import type { Clock } from "mechanaria-engine-core/systems/clock";
+import type { SoundBank } from "mechanaria-engine-core/systems/frontend/audio";
+import type { PageAudio } from "mechanaria-engine-frontend/systems/audio";
+import type { PageInput } from "mechanaria-engine-frontend/systems/input";
+import {
+  mountControls,
+  type Channel,
+  type Controls,
+  type Mixer,
+  type Payout,
+} from "./page-controls-view.ts";
+import "./page-controls.css";
+import fontLicence from "./page-controls-outfit-licence.txt?url&no-inline";
+
+const SOUND_KEY = "mechanaria-sound";
+const CHANNELS: readonly Channel[] = ["effect", "ambience", "music"];
+
+type Levels = ReturnType<Mixer["read"]>;
+const startLevels: Levels = {
+  sound: true,
+  effect: 100,
+  ambience: 20,
+  music: 0,
+};
+
+interface Storage {
+  readonly getItem: (key: string) => string | null;
+  readonly setItem: (key: string, value: string) => void;
+}
+
+function readLevels(storage: Storage): Levels {
+  const kept = storage.getItem(SOUND_KEY);
+  if (kept === null) return startLevels;
+  let json: unknown;
+  try {
+    json = JSON.parse(kept);
+  } catch (error) {
+    console.warn("The kept sound settings are not JSON:", error);
+    return startLevels;
+  }
+  if (typeof json !== "object" || json === null) return startLevels;
+  const level = (channel: Channel) => {
+    const value: unknown = Reflect.get(json, channel);
+    return typeof value === "number" && value >= 0 && value <= 100
+      ? value
+      : startLevels[channel];
+  };
+  return {
+    sound: Reflect.get(json, "sound") !== false,
+    effect: level("effect"),
+    ambience: level("ambience"),
+    music: level("music"),
+  };
+}
+
+/** The sound of the page. Absent for a game without sounds. */
+function createMixer(
+  bank: SoundBank,
+  audio: Pick<PageAudio, "level">,
+  storage: Storage,
+): Mixer | undefined {
+  const kinds = new Set(Object.values(bank).map(({ kind }) => kind));
+  const channels = CHANNELS.filter((channel) => kinds.has(channel));
+  if (channels.length === 0) return undefined;
+  let levels = readLevels(storage);
+  const apply = () => {
+    const { sound, effect, ambience, music } = levels;
+    const share = sound ? 1 / 100 : 0;
+    audio.level({
+      effect: effect * share,
+      ambience: ambience * share,
+      music: music * share,
+    });
+  };
+  const keep = (next: Levels) => {
+    levels = next;
+    apply();
+    storage.setItem(SOUND_KEY, JSON.stringify(levels));
+  };
+  apply();
+  return {
+    channels,
+    read: () => levels,
+    toggle: () => keep({ ...levels, sound: !levels.sound }),
+    set: (channel, percent) => keep({ ...levels, [channel]: percent }),
+  };
+}
+
+export interface PageControlsOptions {
+  readonly page: Document;
+  readonly canvas: HTMLCanvasElement;
+  readonly title: string;
+  /** The menu's rules come from it. */
+  readonly info?: PageInfo;
+  readonly note?: string;
+  readonly model: ModelReader;
+  readonly input: Pick<PageInput, "triggerSpin" | "chooseBet">;
+  readonly network: Running;
+  /** Everything the game's orchestrations reach, among it the counter. */
+  readonly targets: Readonly<
+    Record<
+      string,
+      { readonly offer: { readonly reads: object }; readonly running: Running }
+    >
+  >;
+  readonly audio: Pick<PageAudio, "level">;
+  readonly sounds: SoundBank;
+  readonly clock: Clock;
+  readonly storage: Storage;
+  /** Shown, and nothing can be pressed: a check plays the rounds. */
+  readonly locked?: boolean;
+}
+
+export type PageControls = Pick<
+  Controls,
+  "show" | "closePanel" | "extras" | "stop"
+>;
+
+export function startPageControls({
+  page,
+  canvas,
+  title,
+  info,
+  note,
+  model,
+  input,
+  network,
+  targets,
+  audio,
+  sounds,
+  clock,
+  storage,
+  locked = false,
+}: PageControlsOptions): PageControls {
+  const counter = Object.values(targets).find(({ offer }) =>
+    Object.hasOwn(offer.reads, "shownAmount"),
+  )?.running;
+  if (!counter) throw new Error("The game has no counter.");
+  page.documentElement.dataset["fontLicence"] = fontLicence;
+
+  const text = (field: string) => model.read(field) as string;
+  const amount = (field: string) => Number(text(field));
+  const levels = () => model.read("rules.betLevels") as readonly string[];
+  const lifecycle = () => text("lifecycle");
+
+  let roundId = 0;
+  let disconnected = false;
+  let shown: Payout | undefined;
+
+  const read = () => {
+    const now = lifecycle();
+    const shownWin = Number(counter.read("shownAmount"));
+    const settled = {
+      amount: amount("settled.win"),
+      bet: amount("shown.bet"),
+    };
+    // The words stay those of the amount, also while it leaves for the next round.
+    if (shownWin === 0) shown = undefined;
+    else if (counter.read("isLeaving") !== true) shown = settled;
+    const phase =
+      now === "waiting"
+        ? ("spinning" as const)
+        : now === "presenting"
+          ? shownWin > 0
+            ? ("win" as const)
+            : ("spinning" as const)
+          : ("idle" as const);
+    return {
+      ready: now !== "loading" && !locked,
+      phase,
+      roundId,
+      balance: amount("shown.balance"),
+      bet: amount("chosen.bet"),
+      bets: levels().map(Number),
+      shownWin,
+      shown,
+      settled,
+      disconnected,
+      autoAllowed: model.read("rules.autoplay") === true,
+    };
+  };
+
+  const mixer = createMixer(sounds, audio, storage);
+  const view = mountControls({
+    page,
+    canvas,
+    title: info?.title ?? title,
+    rules: [
+      ...(info?.summary ? [info.summary] : []),
+      ...(info?.points ?? []),
+      ...(note ? [note] : []),
+    ],
+    read,
+    spin() {
+      input.triggerSpin();
+      return lifecycle() !== "idle";
+    },
+    // The same ask, which the game takes for a skip while it shows a round.
+    skip: input.triggerSpin,
+    chooseBet(bet) {
+      const level = levels().find((one) => Number(one) === bet);
+      if (level !== undefined && lifecycle() === "idle") input.chooseBet(level);
+    },
+    ...(mixer && { mixer }),
+    now: () => clock.now(),
+  });
+
+  // A frame is followed only while something moves. At rest, changes say so themselves.
+  let stopFrames: (() => void) | undefined;
+  const follow = () => {
+    view.sync();
+    const moves = lifecycle() !== "idle" || view.isBusy();
+    if (moves) {
+      stopFrames ??= clock.eachFrame(follow);
+    } else {
+      stopFrames?.();
+      stopFrames = undefined;
+    }
+  };
+
+  let before = lifecycle();
+  const unsubscribe = [
+    model.subscribe(["lifecycle"], () => {
+      const now = lifecycle();
+      if (now === "waiting") roundId += 1;
+      // Refused, voided or given up: no round was shown.
+      if (before === "waiting" && now === "idle") view.roundFailed();
+      before = now;
+      follow();
+    }),
+    model.subscribe(
+      ["shown.balance", "chosen.bet", "rules.betLevels", "rules.autoplay"],
+      follow,
+    ),
+    network.listen((event) => {
+      if (event === "disconnected") disconnected = true;
+      else if (event === "reconnected") disconnected = false;
+      else if (event === "refused" || event === "voided") view.endAuto();
+      follow();
+    }),
+  ];
+
+  return {
+    show() {
+      view.show();
+      follow();
+    },
+    closePanel: view.closePanel,
+    extras: view.extras,
+    stop() {
+      stopFrames?.();
+      for (const end of unsubscribe) end();
+      view.stop();
+    },
+  };
+}

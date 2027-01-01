@@ -270,9 +270,11 @@ export function startPageRounds({
         });
       }
     }
-    for (const sel of ["#ds-fs", "#ds-info-btn", ".sb-credit"]) {
-      const el = page.querySelector<HTMLElement>(sel);
-      if (!el || el.hidden || el.closest("#ds-info-pop")) continue;
+    // The page's own corner elements, or those of the shared interface.
+    for (const el of page.querySelectorAll<HTMLElement>(
+      "#ds-fs, #ds-info-btn, .sb-credit, .sb-actions button, .sb-controls > *",
+    )) {
+      if (el.hidden || el.closest("#ds-info-pop")) continue;
       const r = el.getBoundingClientRect();
       if (r.width > 0 && r.height > 0) {
         boxes.push({

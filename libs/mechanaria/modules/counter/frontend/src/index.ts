@@ -379,7 +379,11 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
           show(0n);
         },
       },
-      reads: { isCounting: () => counting !== undefined },
+      reads: {
+        isCounting: () => counting !== undefined,
+        shownAmount: () => String(fadingAmount ?? shown),
+        isLeaving: () => fading !== undefined,
+      },
       snap() {
         countSeq += 1;
         stopFade(false);
