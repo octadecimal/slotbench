@@ -78,6 +78,8 @@ A system has a folder in `engine/core/src/systems` with its contract and its sta
 - Every trigger names the event that means it finished. `createRunning` announces it when the trigger's function is done (25d).
 - The scene owns depth and rest positions. A module moves things relative to rest, and never sets depth (25e).
 - A tall picture is as high as its rows together, without the symbols' overhang, or it is drawn smaller than the landed symbol.
+- With portrait `rowScale`, give each tall reel picture a portrait variant one cell wide and as high as all the portrait rows together. A landscape picture used in portrait fits inside that reel and may leave a gap. If the tall picture plays a clip, give the portrait variant its own fitted rig.
+- A portrait `rowScale` other than `1` requires a picture for every symbol in the game's math, including symbols outside the resting grid, and an opening without a reel mask picture.
 - An effect placed at an element is drawn directly in front of that element, behind whatever the scene draws in front of it, and may reach past its rectangle. An effect on the screen is in front of everything.
 - The default orchestrations of a module are in its descriptor, and are copied when it is added (25f).
 - Backend groups are locked. Their settings are open (25g).

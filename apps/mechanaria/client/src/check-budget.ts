@@ -8,6 +8,7 @@ import { audio } from "mechanaria-engine-core/systems/frontend/audio";
 import { input } from "mechanaria-engine-core/systems/frontend/input";
 import { network } from "mechanaria-engine-core/systems/frontend/network";
 import {
+  restingReelSymbol,
   stage,
   symbolGlowDimensions,
   type Box,
@@ -20,6 +21,7 @@ import { fitFrameBox, momentAt } from "mechanaria-engine-frontend/motion";
 import {
   reelStripPadding,
   restBoxes,
+  symbolSmearRadius,
   type Scene,
   type SceneLayout,
   type SceneElement,
@@ -403,6 +405,9 @@ export function measureMomentLayers(args: {
     }
   };
   const layout = layoutFor(scene, layoutName, lookId);
+  const scaledRows =
+    scene.portrait !== undefined &&
+    scene.portrait.grid.opening.height !== scene.grid.opening.height;
   const { width: canvasW, height: canvasH } = layout.size;
   const parentMap = buildParentMap(layout.elements);
   const layers: LayerEntry[] = [];
@@ -614,7 +619,8 @@ export function measureMomentLayers(args: {
           );
         }
       }
-      const firstGrid = restBoxes(scene).get(el.id)?.grid;
+      const localGrid = restBoxes(scaledRows ? layout : scene).get(el.id)?.grid;
+      const strip = scaledRows ? [...layout.symbols.keys()] : [];
       const clipToOpening = (rawBox: Box): Box => ({
         x: Math.max(rawBox.x, openingWorld.x),
         y: Math.max(rawBox.y, openingWorld.y),
@@ -735,7 +741,15 @@ export function measureMomentLayers(args: {
         }
         return {
           hasLiveSnap: false,
-          symbol: layout.grid.rest[col]?.[row],
+          symbol:
+            strip.length > 0
+              ? (restingReelSymbol(
+                  layout.grid.rest[col] ?? [],
+                  layout.grid.rows,
+                  strip,
+                  row,
+                ) ?? undefined)
+              : layout.grid.rest[col]?.[row],
           shapes: [],
           texts: [],
         };
@@ -746,7 +760,7 @@ export function measureMomentLayers(args: {
       };
       const cellCount = layout.grid.columns * layout.grid.rows;
       const hasLiveGrid =
-        firstGrid !== undefined && reelsNode !== undefined && cellCount > 0;
+        localGrid !== undefined && reelsNode !== undefined && cellCount > 0;
       if (hasLiveGrid) {
         const shadowJobs: {
           readonly imageId: string;
@@ -756,10 +770,12 @@ export function measureMomentLayers(args: {
         }[] = [];
         const stripPadding = reelStripPadding(scene);
         const cellHeightLocal =
-          firstGrid.opening.height / Math.max(1, layout.grid.rows);
+          localGrid.opening.height / Math.max(1, layout.grid.rows);
         const smearRadius =
-          stripPadding.smearRadius *
-          Math.hypot(reelsNode.world.b, reelsNode.world.d);
+          symbolSmearRadius(
+            layout.grid.opening.height / Math.max(1, layout.grid.rows),
+          ) * Math.hypot(reelsNode.world.b, reelsNode.world.d);
+        const resized = scaledRows && layoutName === "portrait";
         const reelMetrics = Array.from(
           { length: layout.grid.columns },
           (_, col) => {
@@ -767,7 +783,7 @@ export function measureMomentLayers(args: {
             const localOffsetY =
               snapReel && snapReel.rest.height > 0
                 ? (snapReel.pose.y / snapReel.rest.height) *
-                  firstGrid.opening.height
+                  localGrid.opening.height
                 : 0;
             const blur = snapReel?.blur ?? 0;
             return {
@@ -778,13 +794,17 @@ export function measureMomentLayers(args: {
                   ? stripPadding.blurAbove
                   : localOffsetY > 1e-3
                     ? stripPadding.above
-                    : 0,
+                    : scaledRows
+                      ? stripPadding.above - 1
+                      : 0,
               maxBelow:
                 blur > 0
                   ? stripPadding.blurBelow
                   : localOffsetY < -1e-3
                     ? stripPadding.below
-                    : 0,
+                    : scaledRows
+                      ? stripPadding.below
+                      : 0,
             };
           },
         );
@@ -809,9 +829,9 @@ export function measureMomentLayers(args: {
               continue;
             const idx = row * layout.grid.columns + col;
             const winner = inGrid ? winnerByIdx.get(idx) : undefined;
-            const topCell = firstGrid.cells[col]?.[0];
+            const topCell = localGrid.cells[col]?.[0];
             const baseCell = inGrid
-              ? firstGrid.cells[col]?.[row]
+              ? localGrid.cells[col]?.[row]
               : topCell
                 ? { ...topCell, y: topCell.y + row * cellHeightLocal }
                 : undefined;
@@ -861,11 +881,17 @@ export function measureMomentLayers(args: {
                 }
               }
               if (blur > 0) {
+                const symbolHeight = symLook.symbol.height * sm.d;
+                const smear = resized
+                  ? smearRadius *
+                    symbolScale *
+                    (symbolHeight / Math.max(1, Math.round(symbolHeight)))
+                  : smearRadius;
                 const clippedBlur = clipToOpening({
                   x: rawBox.x,
-                  y: rawBox.y - smearRadius,
+                  y: rawBox.y - smear,
                   width: rawBox.width,
-                  height: rawBox.height + smearRadius * 2,
+                  height: rawBox.height + smear * 2,
                 });
                 if (clippedBlur.width > 0 && clippedBlur.height > 0) {
                   pushLayer(
@@ -1182,7 +1208,7 @@ export function measureMomentLayers(args: {
         }
         for (const winner of sw.winners) {
           if (winner.glowOpacity <= 0.001) continue;
-          const cellLocal = firstGrid?.cells[winner.reel]?.[winner.row];
+          const cellLocal = localGrid?.cells[winner.reel]?.[winner.row];
           const live = liveCellAt(winner.reel, winner.row, cellLocal);
           const symbolId = winner.symbol ?? live.symbol;
           const symLook =
@@ -1913,7 +1939,20 @@ export async function checkBudget(
   }
 
   // 2. Simulate each representative round headlessly and measure worst frame per moment.
-  for (const { label, round } of selectedRounds) {
+  const portraitGrid = inputData.scene.portrait?.grid;
+  const scaledRows =
+    portraitGrid &&
+    portraitGrid.opening.height !== inputData.scene.grid.opening.height;
+  const runs = selectedRounds.flatMap((record) =>
+    scaledRows
+      ? layouts.map((layout) => ({
+          ...record,
+          measureIn: [layout],
+          portrait: layout === "portrait",
+        }))
+      : [{ ...record, measureIn: layouts, portrait: false }],
+  );
+  for (const { label, round, measureIn, portrait } of runs) {
     const betLevels = ["100", "200", "500", "1000"];
     let balance = 100_000n;
     const { network, engine, input, stage, clock, read } = openHeadlessGame({
@@ -1951,6 +1990,7 @@ export async function checkBudget(
       },
     });
 
+    if (portrait) stage.turn(true);
     network.start(engine);
     for (let i = 0; i < 60; i++) {
       await settleMicrotasks(20);
@@ -2100,7 +2140,7 @@ export async function checkBudget(
       ) {
         extraMoments.push("tension-end");
       }
-      for (const layoutName of layouts) {
+      for (const layoutName of measureIn) {
         const stepProblems = new Set<string>();
         const report = measureMomentLayers({
           scene: inputData.scene,

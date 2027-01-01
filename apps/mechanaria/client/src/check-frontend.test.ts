@@ -1,6 +1,7 @@
 import type { Game } from "mechanaria-engine-core/document";
+import { readScene } from "mechanaria-engine-frontend/scene";
 import { expect, it } from "vitest";
-import { checkFrontend } from "./check-frontend.ts";
+import { checkFrontend, checkFrontendErrors } from "./check-frontend.ts";
 import { facts, game, scene } from "./game.test-support.ts";
 import { statusWords } from "./status-line.ts";
 
@@ -14,6 +15,34 @@ it("passes the finished game, with only the two known warnings", () => {
   expect(errors).toEqual([]);
   // The words and the outlines, which Scenaria cannot draw yet.
   expect(warnings.map(({ rule }) => rule)).toEqual([54, 54]);
+});
+
+it("refuses an unpictured math symbol outside the resting grid when opening the scaled game", () => {
+  const document = structuredClone(scene.document);
+  const lemon = document.symbols!.find(({ id }) => id === "lemon")!;
+  document.grid.symbols = document.grid.symbols.map(() => "cherry");
+  document.symbols = document.symbols!.filter(({ id }) => id !== "lemon");
+  document.variants = document.variants.filter(
+    ({ assetId }) =>
+      assetId !== lemon.assetId && assetId !== lemon.shadow?.assetId,
+  );
+  delete document.animation;
+  const portrait = document.layouts.portrait!;
+  portrait.rowScale = 1;
+  expect(
+    checkFrontendErrors({ game, facts, scene: readScene(document) }),
+  ).toEqual([]);
+  portrait.rowScale = 1.25;
+  expect(
+    checkFrontendErrors({ game, facts, scene: readScene(document) }),
+  ).toEqual([
+    {
+      rule: "schema",
+      at: "scenes/pocket-table",
+      message:
+        'Mechanaria cannot draw layouts.portrait.rowScale because symbol "lemon" has no picture.',
+    },
+  ]);
 });
 
 it("refuses the game with other math, another scene or an event without an answer", () => {

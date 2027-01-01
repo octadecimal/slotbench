@@ -2,6 +2,7 @@ import type { MotionDocument } from "@slotbench/motion";
 import {
   BuiltScene,
   drawScene,
+  gridForLayout,
   gridSprites,
   sceneWarnings,
   type Clip,
@@ -116,6 +117,7 @@ export interface SceneMotion {
 export interface Scene extends SceneLayout {
   readonly document: BuiltScene;
   readonly portrait?: SceneLayout;
+  readonly portraitRowsScaled?: boolean;
   readonly looks?: ReadonlyMap<
     string,
     { readonly landscape: SceneLayout; readonly portrait?: SceneLayout }
@@ -128,8 +130,22 @@ export interface Scene extends SceneLayout {
 /** Reads a scene document through `@slotbench/scene`. Throws when it cannot be drawn. */
 export function readScene(json: unknown): Scene {
   const document = mustPass("The scene", check(BuiltScene, json));
-  if (document.layouts.portrait?.rowScale !== undefined)
-    throw new RangeError("Mechanaria cannot draw layouts.portrait.rowScale");
+  const portraitRowsScaled = (document.layouts.portrait?.rowScale ?? 1) !== 1;
+  if (portraitRowsScaled) {
+    const { maskId, symbols } = document.grid;
+    if (maskId !== undefined) {
+      throw new RangeError(
+        `Mechanaria cannot draw layouts.portrait.rowScale with reel mask "${maskId}"`,
+      );
+    }
+    const pictured = new Set(document.symbols?.map(({ id }) => id));
+    const missing = symbols.find((id) => !pictured.has(id));
+    if (missing !== undefined) {
+      throw new RangeError(
+        `Mechanaria cannot draw layouts.portrait.rowScale because symbol "${missing}" has no picture`,
+      );
+    }
+  }
   const lights = document.hierarchy.elements.filter((e) => e.kind === "light");
   if (lights.length)
     throw new RangeError(
@@ -138,12 +154,21 @@ export function readScene(json: unknown): Scene {
   if (document.night !== undefined)
     throw new RangeError("Mechanaria cannot draw scene night");
   const { landscape: wide, portrait: upright } = document.layouts;
+  const portraitGrid = gridForLayout(document, "portrait");
   const forLook = (look?: Look) => {
-    const symbols = readSymbols(document, look);
+    const symbols = readSymbols(document, document.grid, look);
     return {
       landscape: readLayout(document, "landscape", wide, symbols, look),
       ...(upright && {
-        portrait: readLayout(document, "portrait", upright, symbols, look),
+        portrait: readLayout(
+          document,
+          "portrait",
+          upright,
+          portraitGrid === document.grid
+            ? symbols
+            : readSymbols(document, portraitGrid, look),
+          look,
+        ),
       }),
     };
   };
@@ -153,6 +178,7 @@ export function readScene(json: unknown): Scene {
     ...landscape,
     document,
     ...(portrait && { portrait }),
+    ...(portraitRowsScaled && { portraitRowsScaled }),
     ...(document.looks?.length && {
       looks: new Map(document.looks.map((look) => [look.id, forLook(look)])),
     }),
@@ -162,9 +188,10 @@ export function readScene(json: unknown): Scene {
 
 function readSymbols(
   document: BuiltScene,
+  grid: BuiltScene["grid"],
   look?: Look,
 ): ReadonlyMap<string, SceneSymbolLook> {
-  const { hierarchy, layouts, grid, variants, symbols } = document;
+  const { hierarchy, layouts, variants, symbols } = document;
   if (!symbols || symbols.length === 0) return new Map();
   const reelsElement = hierarchy.elements.find((e) => e.kind === "reels");
   if (!reelsElement) return new Map();
@@ -218,7 +245,8 @@ function readLayout(
   symbols: ReadonlyMap<string, SceneSymbolLook>,
   look?: Look,
 ): SceneLayout {
-  const { hierarchy, layouts, grid } = document;
+  const { hierarchy, layouts } = document;
+  const grid = gridForLayout(document, name);
   const { size, safeArea, placements } = layout;
   const options = { layout: name, ...(look && { look: look.id }) };
   const drawn = drawScene(document, 0, options);

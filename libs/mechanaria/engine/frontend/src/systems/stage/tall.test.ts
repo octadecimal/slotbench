@@ -10,8 +10,8 @@ import { describe, expect, it } from "vitest";
 import { readScene } from "../../scene/index.ts";
 import { buildScene } from "./build-scene.ts";
 
-function table() {
-  const scene = readScene(wholeGame);
+function table(source: unknown = wholeGame) {
+  const scene = readScene(source);
   const textures = new Map<string, Texture>();
   const layouts = [
     scene,
@@ -77,8 +77,8 @@ const matrix = (sprite: Sprite) => {
 const standing = { rise: 1, opacity: 1, beneath: 1, rolled: 0 };
 
 describe("the tall picture of a reel", () => {
-  const made = () => {
-    const it = table();
+  const made = (source?: unknown) => {
+    const it = table(source);
     const picture = it.built.elements.get("host")!;
     const under = it.built.elements.get("spin")!;
     const before = new Set(it.sprites(it.reel.container));
@@ -152,6 +152,53 @@ describe("the tall picture of a reel", () => {
     expect(matrix(beneath!)).toEqual(
       fitted(reel.rest, under.rest, art("spin"), cell),
     );
+  });
+
+  it("uses the taller portrait picture and preserves its opening progress on rotation", () => {
+    const source = structuredClone(wholeGame);
+    const host = source.variants.find(({ id }) => id === "host-1")!;
+    const size = { width: 50, height: 135 };
+    const { built, reel, added, node, picture, art } = made({
+      ...source,
+      grid: { ...source.grid, maskId: undefined },
+      variants: [
+        ...source.variants,
+        {
+          ...host,
+          id: "host-portrait",
+          sourceId: "host-portrait-source",
+          crop: {
+            source: size,
+            region: { x: 0, y: 0, ...size },
+            output: size,
+          },
+        },
+      ],
+      layouts: {
+        ...source.layouts,
+        portrait: {
+          ...source.layouts.portrait,
+          rowScale: 1.25,
+          pictures: {
+            ...source.layouts.portrait.pictures,
+            host: "host-portrait",
+          },
+        },
+      },
+    });
+    const tall = added[1]!;
+    node.show({ ...standing, rise: 0.4, opacity: 0.75 });
+    const landscapeTexture = tall.texture;
+    built.turn(true);
+    built.layoutChanged();
+    expect(reel.rest.height).toBeCloseTo(135);
+    expect(tall.texture).toBe(art("host").texture);
+    expect(tall.texture).not.toBe(landscapeTexture);
+    expect(tall.alpha).toBe(0.75);
+    expect(matrix(tall)).toEqual(
+      fitted(reel.rest, picture.rest, art("host"), reel.rest.height * 0.6),
+    );
+    built.dispose();
   });
 
   it("tells which reels it stands on", () => {
