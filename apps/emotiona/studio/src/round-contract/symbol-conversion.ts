@@ -74,11 +74,27 @@ export function verifySymbolConversion(events: Events) {
   let counted = false;
   let crossed = 0;
   let grid: Grid = [];
+  // The accepted wins of the latest Free Spin that still wait for their credit.
+  let owed: { readonly id: string; readonly amount: bigint }[] = [];
   for (const { payload, modePath } of events) {
+    // Once the feature starts, every credit pays one of its wins, in order.
+    if (payload.kind === "award-applied" && remaining !== undefined) {
+      const win = owed.shift();
+      ensure(
+        phase === "ready" &&
+          win?.id === payload.id &&
+          win.amount === payload.requested,
+        "Invalid symbol conversion credit.",
+      );
+      continue;
+    }
     // The exit belongs to the feature path, whichever path records it.
     if (payload.kind === "feature-exited") {
       ensure(
-        phase === "ready" && crossed === 0 && remaining === 0,
+        phase === "ready" &&
+          crossed === 0 &&
+          remaining === 0 &&
+          owed.length === 0,
         "Invalid symbol conversion exit.",
       );
       continue;
@@ -147,6 +163,7 @@ export function verifySymbolConversion(events: Events) {
             progress !== undefined && value === previous - 1,
             "Invalid symbol conversion spins.",
           );
+          ensure(owed.length === 0, "Missing symbol conversion credit.");
           phase = "consumed";
         } else {
           ensure(
@@ -202,13 +219,24 @@ export function verifySymbolConversion(events: Events) {
           (phase === "revealed" || phase === "converted") && crossed === 0,
           "Invalid symbol conversion order.",
         );
+        owed = payload.candidates.filter(
+          ({ disposition }) => disposition === "accepted",
+        );
         phase = "ready";
         break;
     }
   }
-  // A hard cap credits an evaluated spin, so it never ends between stages.
+  // A hard cap follows a real credit, so it never ends a spin or a start early.
+  // Only it may leave later wins of that spin without their credit.
+  const completion = events.at(-1)?.payload;
+  const capped =
+    completion?.kind === "round-completed" && completion.reason === "hard-cap";
   ensure(
-    phase === "ready" && crossed === 0,
+    progress !== undefined && phase === "ready" && crossed === 0,
     "Incomplete symbol conversion spin.",
+  );
+  ensure(
+    capped ? events.at(-2)?.payload.kind === "award-applied" : !owed.length,
+    "Missing symbol conversion credit.",
   );
 }

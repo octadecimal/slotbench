@@ -388,6 +388,52 @@ const misplaced: (readonly [string, (events: Wire[]) => void])[] = [
   ],
 ];
 
+/** Keep the feature only up to one event, then the capping credit. */
+function capAfter(events: Wire[], event: Wire) {
+  const end = events.indexOf(event) + 1;
+  events.splice(end, events.length - end, ...events.slice(-2));
+}
+
+const credit = kind("award-applied");
+const winning = (events: Wire[]) =>
+  events.filter(kind("win-rules-evaluated")).at(-1)!;
+
+misplaced.push(
+  [
+    "a hard cap before progress starts",
+    (events) => capAfter(events, found(events, mode)),
+  ],
+  [
+    "a hard cap before any Free Spin",
+    (events) => capAfter(events, found(events, starts("conversion-progress"))),
+  ],
+  [
+    "a credit for a win the grid did not have",
+    (events) => {
+      found(events, credit).payload["id"] = "stale";
+    },
+  ],
+  [
+    "a credit for another amount",
+    (events) => {
+      found(events, credit).payload["requested"] = "999000000";
+    },
+  ],
+  [
+    "a winning spin with no credit",
+    (events) => {
+      const first = found(
+        events,
+        (event) =>
+          event.modePath.length > 1 && kind("win-rules-evaluated")(event),
+      );
+      first.payload["candidates"] = structuredClone(
+        winning(events).payload["candidates"],
+      );
+    },
+  ],
+);
+
 it.each(misplaced)("rejects %s", (_name, change) => {
   expect(() => readSeededRound(tampered(change))).toThrow(
     /symbol conversion/iu,
@@ -401,6 +447,42 @@ it("rejects a repeated counter mode", () => {
   });
   expect(() => readSeededRound(repeated)).toThrow();
 });
+
+/**
+ * Two wins on the capping spin: two halves that are both credited, or two full
+ * wins where the first reaches the cap.
+ */
+function twoWins(credited: 1 | 2) {
+  return (events: Wire[]) => {
+    const candidates = winning(events).payload["candidates"] as Record<
+      string,
+      string
+    >[];
+    const award = found(events, credit);
+    const first = candidates.find((win) => win["id"] === award.payload["id"])!;
+    const each = BigInt(first["amount"]!) / BigInt(credited);
+    first["amount"] = each.toString();
+    first["base"] = each.toString();
+    const second = { ...first, id: `${first["id"]!}-again` };
+    candidates.splice(candidates.indexOf(first) + 1, 0, second);
+    const before = BigInt(award.runningTotal) - BigInt(award.delta);
+    const credits = [first, second].slice(0, credited).map((win, index) => ({
+      ...award,
+      delta: each.toString(),
+      runningTotal: (before + each * BigInt(index + 1)).toString(),
+      payload: { ...award.payload, id: win["id"], requested: each.toString() },
+    }));
+    events.splice(events.indexOf(award), 1, ...credits);
+    events.at(-1)!.runningTotal = credits.at(-1)!.runningTotal;
+  };
+}
+
+it.each([2, 1] as const)(
+  "accepts %s credits of two wins before a hard cap",
+  (credited) => {
+    expect(() => readSeededRound(tampered(twoWins(credited)))).not.toThrow();
+  },
+);
 
 it("accepts a base round, and capped rounds with independent cells", () => {
   expect(() => readSeededRound(tampered(baseOnly))).not.toThrow();
