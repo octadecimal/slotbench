@@ -1219,51 +1219,68 @@ for (const rowScale of [undefined, 1.25, 0.8]) {
         await until(async () => (await under()).join() === open.join());
         await ended();
 
-        if (rowScale === undefined) {
-          // The same reels open again.
-          const opened = await reel(1);
-          await button.click();
-          await expect(button).toBeDisabled();
-          await until(async () => !(await reel(1)).equals(opened));
-          await ended();
-          await loseAndRestoreAtMoment(page);
-        } else {
-          const one = page.getByRole("button", { name: "1 open" });
-          const round = await readRoundFile(openingSixDir, "one-open");
-          const expected = lastGridOf(round).map((reel) =>
-            reel.every((id) => id === "top"),
-          );
-          expect(expected.filter(Boolean)).toHaveLength(1);
-          const portraitCells = clipForElement(
-            scene,
-            portrait.width,
-            portrait.height,
-            "reel-cells",
-          );
-          const underPortrait = async () =>
-            reelsUnderTallPicture(
-              await page.screenshot({ clip: portraitCells }),
-            );
-          await one.click();
-          await expect(one).toBeDisabled();
-          await expect(one).not.toBeFocused();
+        // The same reels open again.
+        const opened = await reel(1);
+        await button.click();
+        await expect(button).toBeDisabled();
+        await until(async () => !(await reel(1)).equals(opened));
+        await ended();
+        if (rowScale !== undefined) {
           await page.setViewportSize(portrait);
-          await page.clock.runFor(200);
-          await page.keyboard.press("Space");
-          await until(
-            async () => (await underPortrait()).join() === expected.join(),
-          );
-          await loseAndRestoreAtMoment(page);
-          await page.clock.resume();
-          await page.reload();
-          await expect(page.locator(".sl")).toHaveCount(0);
-          expect(await underPortrait()).toEqual(expected);
+          await page.clock.runFor(100);
         }
+        await loseAndRestoreAtMoment(page);
         expect(watched.problems).toEqual([]);
       } finally {
         await context.close();
         await staticServer.stop();
       }
     });
+
+    if (rowScale !== undefined) {
+      test("presses to settle a single open reel after a turn and restores it on portrait reload", async ({
+        browser,
+      }) => {
+        const round = await readRoundFile(openingSixDir, "one-open");
+        const expected = lastGridOf(round).map((reel) =>
+          reel.every((id) => id === "top"),
+        );
+        expect(expected.filter(Boolean)).toHaveLength(1);
+        const cells = clipForElement(
+          scene,
+          portrait.width,
+          portrait.height,
+          "reel-cells",
+        );
+        const staticServer = await serveStatic(standaloneOut);
+        const context = await browser.newContext({ viewport: landscape });
+        const page = await context.newPage();
+        const under = async () =>
+          reelsUnderTallPicture(await page.screenshot({ clip: cells }));
+        try {
+          await page.clock.install();
+          await page.goto(staticServer.url);
+          await expect(page.locator(".sl")).toHaveCount(0);
+          await holdTime(page);
+          const one = page.getByRole("button", { name: "1 open" });
+          await one.click();
+          await expect(one).toBeDisabled();
+          await expect(one).not.toBeFocused();
+          await page.setViewportSize(portrait);
+          await page.clock.runFor(320);
+          await page.keyboard.press("Space");
+          await page.clock.runFor(500);
+          expect(await under()).toEqual(expected);
+
+          await page.clock.resume();
+          await page.reload();
+          await expect(page.locator(".sl")).toHaveCount(0);
+          expect(await under()).toEqual(expected);
+        } finally {
+          await context.close();
+          await staticServer.stop();
+        }
+      });
+    }
   });
 }
