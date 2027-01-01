@@ -680,7 +680,7 @@ Turning in the middle of a round is there since [Slice 5a of the format plan](sh
 
 ### Slice 12e: Losing symbols are dimmed, and not the scene
 
-- **Status:** authorized on Jan 1, 2027
+- **Status:** merged in #1005
 - **Merge:** on green
 - **Depends on:** Slice 12c, shared-scene-format/12a
 - **Touches:** `libs/mechanaria/engine/**`, `libs/mechanaria/modules/win-highlight/**`, `libs/mechanaria/groups/**`, `libs/mechanaria/AGENTS.md`, `apps/mechanaria/**`, `docs/plans/mechanaria-play-a-game.md`
