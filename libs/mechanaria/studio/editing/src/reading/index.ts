@@ -17,7 +17,11 @@ import {
   type Game,
   type World,
 } from "mechanaria-engine-core/document";
-import { drawnLooks, gameCheck } from "mechanaria-engine-core/game-check";
+import {
+  drawnLooks,
+  gameCheck,
+  quietFallProblems,
+} from "mechanaria-engine-core/game-check";
 import {
   resolveGraph,
   type ResolvedGroup,
@@ -31,6 +35,7 @@ import type {
   ReferenceRow,
   SettingRow,
 } from "../document/index.ts";
+import type { SampleRound } from "../rounds/index.ts";
 import type { StudioScene } from "../scenes/index.ts";
 
 export interface ReadParts {
@@ -38,6 +43,7 @@ export interface ReadParts {
   readonly world: World;
   readonly math: MathFacts;
   readonly scenes: Readonly<Record<string, StudioScene>>;
+  readonly rounds: readonly SampleRound[];
 }
 
 type Resolved = ResolvedModule | ResolvedGroup;
@@ -53,7 +59,13 @@ interface Views {
   readonly linked: Resolved | undefined;
 }
 
-export function read({ game, world, math, scenes }: ReadParts): Reading {
+export function read({
+  game,
+  world,
+  math,
+  scenes,
+  rounds,
+}: ReadParts): Reading {
   const { top, fields } = resolveGraph(game, "frontend", world, scenes);
   const { errors, warnings } = gameCheck({
     game,
@@ -77,7 +89,13 @@ export function read({ game, world, math, scenes }: ReadParts): Reading {
     world,
     math,
     scenes,
-    errors,
+    errors: [
+      ...errors,
+      ...quietFallProblems(
+        game,
+        rounds.map(({ answer }) => answer.round),
+      ),
+    ],
     warnings,
   };
 }

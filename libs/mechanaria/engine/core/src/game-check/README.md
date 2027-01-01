@@ -11,3 +11,4 @@
 - A condition names a symbol when it compares a fixed text with `symbolId` or with a cell of `columns` in a recorded event. A symbol anywhere else cannot be told from other text, so it is not checked.
 - A look that several modules draw is one warning.
 - The math facts do not say which events occur in which mode, so every mode has all of them.
+- `quietFallProblems` is apart, because it needs the recorded rounds: a game whose symbols fall cannot ask for `amount`. The folder reader asks it for the server and for a page without a server, and the studio for its own rounds.

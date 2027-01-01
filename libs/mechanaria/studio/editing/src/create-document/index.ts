@@ -28,6 +28,7 @@ export interface DocumentParts {
   readonly scenes: Studio["scenes"];
   readonly math: MathFacts;
   readonly world: World;
+  readonly rounds: Studio["rounds"];
   /** The file as it was opened, and what `checkGame` read from it. */
   readonly file: Awaited<ReturnType<Storage["open"]>>;
   readonly game: Game;
@@ -52,11 +53,12 @@ export function createDocument({
   scenes,
   math,
   world,
+  rounds,
   file,
   game,
 }: DocumentParts): StudioDocument {
   const readingOf = (of: Game) =>
-    read({ game: of, world, math, scenes: scenes.read() });
+    read({ game: of, world, math, rounds, scenes: scenes.read() });
   const currentOf = (json: Json, of: Game): Current => ({
     json,
     text: JSON.stringify(json),

@@ -165,6 +165,43 @@ it("accepts the Sample Six folder copied by hand", async () => {
   ]);
 });
 
+/** A copy of a game whose list of wins was changed by hand. */
+async function withQuiet(name: string, quiet: "box" | "amount") {
+  const from = fileURLToPath(new URL(`${name}/`, games));
+  const made = join(temp, name);
+  await mkdir(made);
+  await Promise.all(
+    ["game.json", "scene", "assets", "math"].map((part) =>
+      cp(join(from, part), join(made, part), { recursive: true }),
+    ),
+  );
+  const file = join(made, "game.json");
+  const game = JSON.parse(await readFile(file, "utf8")) as {
+    frontend: {
+      children: { winPresentation: { settings: Record<string, unknown> } };
+    };
+  };
+  game.frontend.children.winPresentation.settings["highlight.quiet"] = quiet;
+  await writeFile(file, JSON.stringify(game));
+  return made;
+}
+
+it("refuses amount by name for a game whose symbols fall", async () => {
+  const made = await withQuiet("falling-six", "amount");
+  await expect(readGameFolder(made)).rejects.toThrow(
+    /game\.json: frontend\/children\/winPresentation\/settings\/highlight\.quiet: wins\.quiet "amount" is only for games without falls.*Choose "box"/,
+  );
+});
+
+it.each([
+  ["opening-six", "amount", "reels that open"],
+  ["falling-six", "box", "falls with boxes"],
+] as const)("opens %s with %s: %s", async (name, quiet) => {
+  await expect(
+    readGameFolder(await withQuiet(name, quiet)),
+  ).resolves.toBeDefined();
+});
+
 it("names facts from other math", async () => {
   await cp(join(sample, "math/facts.json"), join(folder, "math/facts.json"));
   await expect(readGameFolder(folder)).rejects.toThrow(

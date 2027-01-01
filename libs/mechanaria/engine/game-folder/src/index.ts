@@ -9,6 +9,7 @@ import {
   checkPage,
   type Page,
 } from "mechanaria-engine-core/document";
+import { quietFallProblems } from "mechanaria-engine-core/game-check";
 import { checkMathFacts } from "mechanaria-engine-core/math";
 import { assetManifestSchema } from "mechanaria-engine-core/systems/frontend/assets";
 import {
@@ -483,6 +484,12 @@ export async function readGameFolder(folder: string) {
           `recordedRounds/${index}/round: Unknown recorded round "${entry.round}".`,
         );
       }
+    }
+  }
+
+  if (game) {
+    for (const { at, message } of quietFallProblems(game, rounds.values())) {
+      problem(gameFile, `${at}: ${message}`);
     }
   }
 
