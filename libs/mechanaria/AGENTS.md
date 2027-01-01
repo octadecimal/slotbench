@@ -77,6 +77,7 @@ A system has a folder in `engine/core/src/systems` with its contract and its sta
 - `snap()` draws from the model at once and cuts every running trigger short. It works at any moment (25c). For stage clips, a snap is silent: no `clipEnded` or `clipStopped` fires, `playing` clears at once, and idle clips restart. Whoever listens never snaps or jumps inside the announcement, only after it.
 - Every trigger names the event that means it finished. `createRunning` announces it when the trigger's function is done (25d).
 - The scene owns depth and rest positions. A module moves things relative to rest, and never sets depth (25e).
+- A tall picture is as high as its rows together, without the symbols' overhang, or it is drawn smaller than the landed symbol.
 - An effect placed at an element is drawn directly in front of that element, behind whatever the scene draws in front of it, and may reach past its rectangle. An effect on the screen is in front of everything.
 - The default orchestrations of a module are in its descriptor, and are copied when it is added (25f).
 - Backend groups are locked. Their settings are open (25g).
