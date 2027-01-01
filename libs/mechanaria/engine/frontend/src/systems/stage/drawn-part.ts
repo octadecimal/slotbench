@@ -148,9 +148,6 @@ function isSameTall(a: TallState | undefined, b: TallState | undefined) {
 
 /** How soft the edge of a waterline is, in parts of a cell. */
 const waterlineSoft = 0.24;
-/** In how many strips a soft edge fades a picture. The blurred one needs fewer. */
-const edgeSteps = 12;
-const blurEdgeSteps = 6;
 
 /** A tall picture drawn above the dark sheet of a win. */
 export interface LiftedTall {
@@ -210,10 +207,21 @@ export interface DrawnPartGpuHooks {
   readonly registerText?: (read: () => string) => () => void;
 }
 
-/** How what lies in `element` by `matrix` fits into a reel that fills `reel`. */
 /** Reused to place a picture, which happens in every frame of a roll. */
 const placing = new Matrix();
 
+/** Where the height `y` of `node` lies on the screen, without a new object. */
+function heightOnScreen(node: Container, y: number) {
+  let x = 0;
+  for (let at: Container | null = node; at; at = at.parent) {
+    at.updateLocalTransform();
+    const { a, b, c, d, tx, ty } = at.localTransform;
+    [x, y] = [a * x + c * y + tx, b * x + d * y + ty];
+  }
+  return y;
+}
+
+/** How what lies in `element` by `matrix` fits into a reel that fills `reel`. */
 function fitIntoReel(
   reel: Box,
   element: Box,
@@ -338,7 +346,7 @@ export class DrawnPart implements StagePart {
   /** How deep the soft edges of a reel are, in rows. 0 cuts nothing. */
   #zone = 0;
   readonly #edged = new Set<() => void>();
-  /** The clips of this part, whose meshes take a shader in place of strips. */
+  /** The clips of this part, whose meshes take the same shader. */
   readonly #rigs = new Set<Container>();
   #edgeShade: EdgeShade | undefined;
   /** Fades what passes the top and the bottom of this part, over `zone` rows. */
@@ -352,12 +360,12 @@ export class DrawnPart implements StagePart {
   }
   #cutEdges(rows: number) {
     for (const refresh of this.#edged) refresh();
-    this.#edgeShade ??= createEdgeShade();
     const parent = this.container.parent;
     if (parent) {
+      this.#edgeShade ??= createEdgeShade();
       const { y, height } = this.rest;
-      const top = parent.toGlobal({ x: 0, y }).y;
-      const bottom = parent.toGlobal({ x: 0, y: y + height }).y;
+      const top = heightOnScreen(parent, y);
+      const bottom = heightOnScreen(parent, y + height);
       this.#edgeShade.set(
         top,
         bottom,
@@ -879,14 +887,10 @@ export class DrawnPart implements StagePart {
       for (const one of edges ?? []) one.cut.whole();
       if (this.#zone === 0 || row === undefined) return;
       if (this.#rowDive.has(row)) return;
-      edges ??= [
-        { sprite: symbolSprite, steps: edgeSteps },
-        { sprite: shadowSprite, steps: edgeSteps },
-        ...(blurSprite ? [{ sprite: blurSprite, steps: blurEdgeSteps }] : []),
-      ].map(({ sprite, steps }) => ({
-        sprite,
-        cut: createEdgeCut(sprite, steps),
-      }));
+      const shade = (this.#edgeShade ??= createEdgeShade());
+      edges ??= sprites
+        .concat(blurSprite ?? [])
+        .map((sprite) => ({ sprite, cut: createEdgeCut(sprite, shade) }));
       // The opening in this part's own coordinates, which move with the reel.
       const top = this.rest.y - this.pose.y;
       const depth = (this.#zone * this.rest.height) / reelOptions!.rows;
