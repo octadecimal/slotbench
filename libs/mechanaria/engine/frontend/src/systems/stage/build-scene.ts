@@ -34,7 +34,13 @@ import {
   type SymbolLook,
 } from "./drawn-part.ts";
 import { runSyncPreloadStep } from "./preload.ts";
-import { fitInside, fitPair, gapIn, solidOf, type Solid } from "./solid.ts";
+import {
+  fitInside,
+  fitPair,
+  gapIn,
+  solidOf,
+  type Solid,
+} from "../../scene/solid.ts";
 import {
   pixelsOf,
   type CroppedMask,

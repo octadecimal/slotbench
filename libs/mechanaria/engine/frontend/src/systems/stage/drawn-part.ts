@@ -35,7 +35,7 @@ import {
   multiply,
   relative,
 } from "../../scene/matrix.ts";
-import type { Solid } from "./solid.ts";
+import type { Solid } from "../../scene/solid.ts";
 import { BoxLayer } from "./draw-boxes.ts";
 import { createDigitText } from "./digit-text.ts";
 import { createSubmerged, type Submerged } from "./submerge.ts";
