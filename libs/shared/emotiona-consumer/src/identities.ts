@@ -454,6 +454,15 @@ function parseLayout(
   return { heights, inactive };
 }
 
+function activeCellCount(
+  { reels, rows }: GridDimensions,
+  layout: GridLayout | undefined,
+): number {
+  if (!layout) return reels * rows;
+  const cells = layout.heights.reduce((sum, height) => sum + height, 0);
+  return cells - layout.inactive.length;
+}
+
 function winRulesHasTopology(winRules: JsonObject): boolean {
   const rules = expectArray(winRules["rules"], "winRules.rules");
   for (const item of rules) {
@@ -1051,11 +1060,13 @@ function parseComposedMathInner(arr: JsonArray): {
           "symbol conversion excludes other features, wagers and grid effects",
         );
       }
-      symbolConversion = parseSymbolConversion(
-        feat,
+      symbolConversion = parseSymbolConversion(feat, {
+        baseModeId,
         baseSymbols,
-        overrideSymbols.get(featureConfigModeIds[0]!) ?? baseSymbols,
-      );
+        featureModeIds,
+        modeSymbols: overrideSymbols,
+        activeCells: activeCellCount(dimensions, layout),
+      });
     } else if (kind !== "additive") {
       throw new CanonicalJsonError("unsupported feature behavior kind");
     }

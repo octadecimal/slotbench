@@ -8,6 +8,8 @@ import {
 import type { SymbolConversion } from "./types.js";
 
 export const CONVERSION_OPERATION = "symbol-convert";
+const PROGRESS = "conversion-progress";
+const COUNTER_MODE = "symbol-conversion";
 const TRIGGER_MARKERS = 3;
 const SPINS = 8;
 const STAGE_MARKERS = 3;
@@ -17,9 +19,15 @@ const STAGE_SPINS = 2;
 /** Read the one Free Spins feature of a symbol conversion definition. */
 export function parseSymbolConversion(
   feature: JsonObject,
-  baseSymbols: readonly string[],
-  featureSymbols: readonly string[],
+  definition: {
+    readonly baseModeId: string;
+    readonly baseSymbols: readonly string[];
+    readonly featureModeIds: readonly string[];
+    readonly modeSymbols: ReadonlyMap<string, readonly string[]>;
+    readonly activeCells: number;
+  },
 ): SymbolConversion {
+  const { baseModeId, baseSymbols } = definition;
   assertExactKeys(feature, ["modeId", "priority", "trigger", "behavior"]);
   const behavior = asJsonObject(feature["behavior"], "feature behavior");
   assertExactKeys(behavior, ["kind", "sources", "destination"]);
@@ -33,6 +41,22 @@ export function parseSymbolConversion(
       "symbol conversion requires three markers on the paid grid",
     );
   }
+  const modeId = asString(feature["modeId"], "conversion mode");
+  const priority = feature["priority"];
+  const from = asJsonArray(trigger["from"], "conversion trigger modes");
+  if (
+    !definition.featureModeIds.includes(modeId) ||
+    typeof priority !== "number" ||
+    !Number.isInteger(priority) ||
+    priority < 0 ||
+    priority > 0xffff ||
+    from.length !== 1 ||
+    from[0] !== baseModeId ||
+    definition.activeCells < TRIGGER_MARKERS
+  ) {
+    throw new Error("invalid symbol conversion feature");
+  }
+  const featureSymbols = definition.modeSymbols.get(modeId) ?? baseSymbols;
   const marker = asString(trigger["symbolId"], "conversion marker");
   const sources = asJsonArray(behavior["sources"], "conversion sources").map(
     (source) => asString(source, "conversion source"),
@@ -51,6 +75,11 @@ export function parseSymbolConversion(
     throw new Error("invalid symbol conversion symbols");
   }
   return { marker, sources, destination };
+}
+
+/** Whether a variable write belongs to symbol conversion alone. */
+export function isConversionVariable(id: string, value: JsonValue | undefined) {
+  return id === PROGRESS || (id === "counter-mode" && value === COUNTER_MODE);
 }
 
 /** Recount markers and rebuild every converted grid from the reveals. */
@@ -80,14 +109,20 @@ export function verifySymbolConversionRound(
   const set = (id: string, value: number | string) => {
     const payload = next("variable-set");
     const written = asJsonObject(payload["value"], "variable-set.value");
-    if (payload["id"] !== id || written["value"] !== value) {
+    if (
+      payload["scope"] !== "feature" ||
+      payload["id"] !== id ||
+      written["type"] !== (typeof value === "string" ? "text" : "counter") ||
+      written["value"] !== value
+    ) {
       throw new Error(`symbol conversion disagrees on ${id}`);
     }
   };
   const reveal = (): (string | null)[][] => {
     next("spin-started");
     while (payloads[cursor]?.["kind"] === "drawn") cursor += 1;
-    const payload = next("grid-revealed");
+    const dealt = payloads[cursor]?.["kind"] === "cells-revealed";
+    const payload = next(dealt ? "cells-revealed" : "grid-revealed");
     return asJsonArray(payload["columns"], "revealed columns").map((reel) =>
       asJsonArray(reel, "revealed reel").map((cell) =>
         cell === null ? null : asString(cell, "revealed symbol"),
@@ -116,10 +151,10 @@ export function verifySymbolConversionRound(
   if (!capped() && markers(paid) >= TRIGGER_MARKERS) {
     next("feature-entered");
     set("spins-remaining", SPINS);
-    set("counter-mode", "symbol-conversion");
+    set("counter-mode", COUNTER_MODE);
     set("next-multiplier", 1);
     set("current-multiplier", 1);
-    set("conversion-progress", 0);
+    set(PROGRESS, 0);
     let remaining = SPINS;
     let progress = 0;
     while (remaining > 0 && !capped()) {
@@ -130,7 +165,7 @@ export function verifySymbolConversionRound(
       const crossed =
         Math.floor(count / STAGE_MARKERS) -
         Math.floor(progress / STAGE_MARKERS);
-      if (count !== progress) set("conversion-progress", count);
+      if (count !== progress) set(PROGRESS, count);
       progress = count;
       if (crossed > 0) {
         remaining += crossed * STAGE_SPINS;

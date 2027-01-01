@@ -6,6 +6,7 @@ use emotiona_contract::{
     Amount,
     composed::{ForcedComposedOptions, fast_outcome_with_draws, forced_composed_round},
     maximum_return::FastRoundOutcome,
+    optimization::{GeneSpace, GeneSupport, GeneticSettings, Search, Settings},
     resolution::{ResolvedSnapshot, read_canonical_lines, resolve_lines},
     round::{Completion, GeneratedRound, Payload, RoundError, Variable, play_resolved_round},
     stream::Seed,
@@ -438,4 +439,53 @@ fn forced_retriggers_are_rejected_and_forced_crossings_unlock_a_stage() {
         progress.last().is_some_and(|value| *value >= 3),
         "{progress:?}"
     );
+}
+
+/// Free Spins deal independent cells while the paid spin keeps its strips.
+fn independent_feature() -> Value {
+    let mut draft = doc();
+    draft["modes"][1] = json!({
+        "id": "free",
+        "parent": "base",
+        "independentWeights": [["A", 2], ["B", 1], ["C", 1], ["D", 1], ["M", 1], ["X", 2]]
+    });
+    draft
+}
+
+#[test]
+fn optimizers_fit_independent_feature_weights_but_not_free_spins_rules() {
+    let snapshot = resolve(&independent_feature());
+    let support = GeneSupport::for_snapshot(&snapshot);
+    assert!(support.feature_weights);
+    assert!(!support.free_spins_rules);
+
+    let genetic: GeneticSettings = serde_json::from_value(json!({
+        "sampleSeed": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+                       1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+        "cap": "1000000000",
+        "targetRtp": "960000",
+        "featureWeights": {
+            "baseline": [["A", 2], ["B", 1], ["C", 1], ["D", 1], ["M", 1], ["X", 2]],
+            "bounds": [{"symbolId": "M", "min": 1, "max": 4}]
+        }
+    }))
+    .unwrap();
+    assert!(GeneSpace::new(&snapshot, &genetic).is_some());
+
+    let variants: Settings = serde_json::from_value(json!({
+        "iterations": 2,
+        "samples": 16,
+        "sampleSeed": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+                       1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+        "cap": "1000000000",
+        "targetRtp": "960000",
+        "variants": {
+            "kind": "weights", "feature": true, "symbolId": "M",
+            "weights": [["A", 2], ["B", 1], ["C", 1], ["D", 1], ["M", 1], ["X", 2]],
+            "min": 1, "max": 4, "values": [2]
+        }
+    }))
+    .unwrap();
+    let search = Search::new(&snapshot, &variants).expect("feature weight variants");
+    assert!(search.evaluate(1).is_some());
 }

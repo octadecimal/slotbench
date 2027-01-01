@@ -53,6 +53,7 @@ import { MarkerRoundAudit } from "./marker-collect.js";
 import { verifyReelShiftRound } from "./reel-shift.js";
 import {
   CONVERSION_OPERATION,
+  isConversionVariable,
   verifySymbolConversionRound,
 } from "./symbol-conversion.js";
 import {
@@ -1953,6 +1954,14 @@ function validateRunRound(
           throw new Error("variable-set on inactive scope");
         }
         const nextVar = parseVariable(payload["value"], "variable-set.value");
+        if (
+          isConversionVariable(varId, nextVar.canonicalValue) &&
+          (!math.symbolConversion || !capabilities.has("symbol-conversion"))
+        ) {
+          throw new Error(
+            "event requires an undeclared symbol conversion capability",
+          );
+        }
         const prevRaw = payload["previous"];
         const existing = targetScope.get(varId);
         if (prevRaw === null) {

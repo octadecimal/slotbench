@@ -439,6 +439,65 @@ describe("symbol conversion packages", () => {
     expect(verifyArchive(alter(change)).ok).toBe(false);
   });
 
+  it.each([
+    "run-v8-symbol-conversion-feature-cells.tar",
+    "run-v8-symbol-conversion-base-cells.tar",
+  ])("verifies independent cells in %s", (filename) => {
+    const verified = verifyArchive(loadRunFixture(filename));
+    expect(verified.ok ? "" : verified.error.message).toBe("");
+  });
+
+  it.each(["spin", "round"])("rejects progress in the %s scope", (scope) => {
+    const altered = alter((events) => {
+      const { payload } = events.filter(progresses).at(-1)!;
+      payload["scope"] = scope;
+      payload["previous"] = null;
+    });
+    expect(verifyArchive(altered).ok).toBe(false);
+  });
+
+  const setsMode = ({ payload }: Evidence) => payload["id"] === "counter-mode";
+  it.each([
+    [
+      "the conversion counter mode",
+      (events: Evidence[]) => {
+        find(events, setsMode).payload["value"] = {
+          type: "text",
+          value: "symbol-conversion",
+        };
+      },
+    ],
+    [
+      "conversion progress",
+      (events: Evidence[]) => {
+        const mode = find(events, setsMode);
+        const progress = structuredClone(mode);
+        progress.payload["id"] = "conversion-progress";
+        progress.payload["value"] = { type: "counter", value: 0 };
+        events.splice(events.indexOf(mode) + 1, 0, progress);
+        events.forEach((event, sequence) => (event.sequence = sequence));
+      },
+    ],
+  ])("rejects %s outside a conversion feature", (_name, change) => {
+    const altered = repackWithRecomputedDigests(
+      loadRunFixture("run-v8-composed-per-bucket.tar"),
+      (manifest, parts) => {
+        // Keep the core files: the optional reports restate the ledger.
+        parts.splice(5);
+        manifest["files"] = (manifest["files"] as unknown[]).slice(0, 4);
+        const ledger = parts.find(({ path }) => path === "events.ndjson")!;
+        const rounds = parseNdjson(ledger.body);
+        const round = rounds.find((entry) =>
+          (entry["events"] as Evidence[]).some(setsMode),
+        )!;
+        change(round["events"] as Evidence[]);
+        ledger.body = encodeNdjson(rounds);
+      },
+    );
+    const verified = verifyArchive(altered);
+    expect(verified.ok ? "" : verified.error.message).toMatch(/conversion/u);
+  });
+
   it("rejects a package without the conversion capability", () => {
     const altered = repackWithRecomputedDigests(fixture(), (manifest) => {
       manifest["requiredEventCapabilities"] = [
@@ -458,6 +517,11 @@ describe("symbol conversion packages", () => {
     ['"destination":"S"', '"destination":"S","initialSpins":8'],
     ['"entryThreshold":3', '"entryThreshold":2'],
     ['"timing":"initial"', '"timing":"any"'],
+    ['"from":["base"]', '"from":["other"]'],
+    ['"from":["base"]', '"from":[]'],
+    ['"modeId":"free","priority"', '"modeId":"missing","priority"'],
+    ['"priority":10,"trigger"', '"priority":65536,"trigger"'],
+    ['"priority":10,"trigger"', '"priority":1.5,"trigger"'],
   ])("rejects a definition with %s changed to %s", (from, to) => {
     const definition = new TextDecoder().decode(
       unpackTar(fixture()).find(({ path }) => path === "definition.json")!.body,

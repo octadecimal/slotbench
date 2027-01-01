@@ -1397,7 +1397,39 @@ fn symbol_conversion_doc() -> Value {
 
 /// Free Spins that convert symbol types, with rounds that cross several stages.
 fn build_v8_symbol_conversion() -> Vec<u8> {
-    let snapshot = resolve_lines(&symbol_conversion_doc().to_string()).unwrap();
+    symbol_conversion_package(&symbol_conversion_doc(), "sdk-v8-symbol-conversion")
+}
+
+/// Replaces one mode's strips with independent cell weights. Three converted
+/// cells reach the cap, which ends a round early and keeps the record small.
+fn conversion_cells(mode: usize) -> Value {
+    let mut draft = symbol_conversion_doc();
+    draft["modes"][0]["awards"] =
+        json!([{ "symbolId": "S", "count": 3, "amount": ["10"], "quantize": "exact" }]);
+    let cells = draft["modes"][mode].as_object_mut().unwrap();
+    cells.remove("strips");
+    let mut weights = vec![("A", 2), ("B", 2), ("C", 2), ("D", 2), ("M", 3), ("X", 1)];
+    // Without the destination, the paid spin of a cell base game cannot win.
+    if mode == 1 {
+        weights.push(("S", 1));
+        weights.sort_unstable();
+    }
+    cells.insert("independentWeights".into(), json!(weights));
+    draft
+}
+
+/// Base strips pay the first spin, then Free Spins deal independent cells.
+fn build_v8_symbol_conversion_feature_cells() -> Vec<u8> {
+    symbol_conversion_package(&conversion_cells(1), "sdk-v8-conversion-feature-cells")
+}
+
+/// Independent base cells lead into Free Spins on strips.
+fn build_v8_symbol_conversion_base_cells() -> Vec<u8> {
+    symbol_conversion_package(&conversion_cells(0), "sdk-v8-conversion-base-cells")
+}
+
+fn symbol_conversion_package(draft: &Value, id: &str) -> Vec<u8> {
+    let snapshot = resolve_lines(&draft.to_string()).unwrap();
     // The cap ends a round at its first converted line, which keeps records small.
     let plan = PlanInput {
         cap: Amount(10_000_000),
@@ -1427,7 +1459,7 @@ fn build_v8_symbol_conversion() -> Vec<u8> {
     run.scan(&mut discovery, 0..4_096).unwrap();
     encode_run_package(
         Kind::Verified,
-        origin("sdk-v8-symbol-conversion", Some("rev-1")),
+        origin(id, Some("rev-1")),
         &run,
         &snapshot,
         &discovery,
@@ -1902,6 +1934,28 @@ const SPECS: &[GoldenSpec] = &[
             EventCapability::SymbolConversion,
         ],
         build: build_v8_symbol_conversion,
+    },
+    GoldenSpec {
+        filename: "run-v8-symbol-conversion-feature-cells.tar",
+        expected_version: 8,
+        expected_capabilities: &[
+            EventCapability::FeatureTransitions,
+            EventCapability::ScopedVariables,
+            EventCapability::GridTransformations,
+            EventCapability::SymbolConversion,
+        ],
+        build: build_v8_symbol_conversion_feature_cells,
+    },
+    GoldenSpec {
+        filename: "run-v8-symbol-conversion-base-cells.tar",
+        expected_version: 8,
+        expected_capabilities: &[
+            EventCapability::FeatureTransitions,
+            EventCapability::ScopedVariables,
+            EventCapability::GridTransformations,
+            EventCapability::SymbolConversion,
+        ],
+        build: build_v8_symbol_conversion_base_cells,
     },
     GoldenSpec {
         filename: V9_FIXTURE,
