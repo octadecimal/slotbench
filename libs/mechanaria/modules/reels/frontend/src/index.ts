@@ -71,7 +71,7 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
   const liftCells = numberSetting("pullDistance", 0.065);
   const liftMs = numberSetting("pullMs", 160);
   const knockSize = numberSetting("bounce", 0.051);
-  const knockMs = numberSetting("springMs", 320);
+  const knockMs = numberSetting("springMs", 170);
   const shapeSetting = textSetting("knock", "light");
   const knockShape: KnockShape =
     knockShapes.find((shape) => shape === shapeSetting) ?? "light";
@@ -88,6 +88,11 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
   const tensionNextMs = numberSetting("tensionNextMs", 1200);
   const tensionDarken = numberSetting("tensionDarken", 0.42);
   const darkenFadeMs = 320;
+  // The shade is gone when the last reel is at rest, which is when a result starts.
+  const lightenMs =
+    knockMs > 0 ? Math.min(darkenFadeMs, knockMs) : darkenFadeMs;
+  const fadeMs = (target: number): number =>
+    target === 0 ? lightenMs : darkenFadeMs;
   const gridField = "shown.grid";
   const listed = (cells?.grid.symbols.size ?? 0) > 0;
   const padding = cells?.grid.stripPadding;
@@ -151,7 +156,7 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
       stopDarkenFrames ??= clock.eachFrame((now) => {
         const share = Math.min(
           1,
-          Math.max(0, (now - darkenSince) / darkenFadeMs),
+          Math.max(0, (now - darkenSince) / fadeMs(darkenTarget)),
         );
         const eased = share * share * (3 - 2 * share);
         applyDarken(darkenFrom + (darkenTarget - darkenFrom) * eased);
@@ -376,7 +381,7 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
         !mine.tensionActive &&
         darkenTarget === 0 &&
         stopDarkenFrames !== undefined &&
-        now - darkenSince >= darkenFadeMs
+        now - darkenSince >= lightenMs
       ) {
         stopDarkenFrames();
         stopDarkenFrames = undefined;

@@ -1079,11 +1079,11 @@ describe("symbol clips in reel-set", () => {
 
     expect(testedRunningRefusal).toBe(true);
     expect(refused).toEqual([4]);
-    // Every reel's land clip started at its exact reelLanded time (~320 ms before reelStopped).
+    // Every reel's land clip started at its exact reelLanded time (a knock's time before reelStopped).
     for (let col = 0; col < 5; col += 1) {
       expect(clipStartTimes.get(col)).toBe(landTimes.get(col));
       expect(stopTimes.get(col)! - landTimes.get(col)!).toBeGreaterThanOrEqual(
-        300,
+        160,
       );
     }
     expect(reported).toEqual([]);

@@ -33,10 +33,10 @@ describe("the way of a reel", () => {
 });
 
 describe("the knock", () => {
-  const knock = (shape: KnockShape, size: number): Knock => ({
+  const knock = (shape: KnockShape, size: number, restMs = 170): Knock => ({
     shape,
     size,
-    restMs: 320,
+    restMs,
   });
   const samples = (one: Knock) =>
     Array.from({ length: 3201 }, (_, i) => ({
@@ -49,7 +49,7 @@ describe("the knock", () => {
     ["hanging", 0.058, 55],
     ["heavy", 0.084, 62],
     ["ringing", 0.032, 52.4],
-    ["spring", 0.12, 160],
+    ["spring", 0.12, 85],
   ] as const)("%s goes %f cells down after %f ms", (shape, size, when) => {
     const highest = samples(knock(shape, size)).reduce((a, b) =>
       b.at > a.at ? b : a,
@@ -59,7 +59,8 @@ describe("the knock", () => {
   });
 
   it("rings a little above its place after that", () => {
-    const lowest = samples(knock("ringing", 0.032)).reduce((a, b) =>
+    // A longer knock than the default one, which is at rest before the ring is back up.
+    const lowest = samples(knock("ringing", 0.032, 320)).reduce((a, b) =>
       b.at < a.at ? b : a,
     );
     expect(lowest.at).toBeCloseTo(-0.0139, 3);
@@ -67,19 +68,30 @@ describe("the knock", () => {
     expect(lowest.ms).toBeLessThan(185);
   });
 
-  it.each(["light", "hanging", "heavy", "ringing"] as const)(
-    "%s is its curve until 170 ms and eases from there to rest, without a jump or a kink",
-    (shape) => {
+  it.each(
+    (["light", "hanging", "heavy", "ringing"] as const).flatMap((shape) =>
+      (
+        [
+          [170, 100],
+          [320, 250],
+          [100, 50],
+        ] as const
+      ).map(([restMs, from]) => [shape, restMs, from] as const),
+    ),
+  )(
+    "%s at rest after %i ms is its curve until %i ms and eases from there, without a jump or a kink",
+    (shape, restMs, from) => {
       const size = 0.08;
-      const whole = { shape, size, restMs: 100_000 };
-      const eased = knock(shape, size);
-      expect(knockAt(eased, 170)).toBe(knockAt({ ...whole }, 170));
+      const whole = knock(shape, size, 100_000);
+      const eased = knock(shape, size, restMs);
+      expect(knockAt(eased, from)).toBe(knockAt(whole, from));
+      expect(knockAt(eased, from + 10)).not.toBe(knockAt(whole, from + 10));
       const slope = (ms: number) =>
         (knockAt(eased, ms + 0.001) - knockAt(eased, ms - 0.001)) / 0.002;
-      expect(slope(169.99)).toBeCloseTo(slope(170.01), 5);
+      expect(slope(from - 0.01)).toBeCloseTo(slope(from + 0.01), 5);
       // Rest is reached with no speed left.
-      expect(slope(319.99)).toBeCloseTo(0, 5);
-      expect(knockAt(eased, 320)).toBe(0);
+      expect(slope(restMs - 0.01)).toBeCloseTo(0, 5);
+      expect(knockAt(eased, restMs)).toBe(0);
     },
   );
 

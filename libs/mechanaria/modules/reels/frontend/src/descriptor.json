@@ -82,11 +82,11 @@
     "springMs": {
       "type": "number",
       "title": "Knock time",
-      "default": 320,
+      "default": 170,
       "unit": "ms",
       "min": 0,
       "max": 2000,
-      "about": "From the stop until the reel is at rest. 0 for no knock."
+      "about": "From the stop until the reel is at rest and a result starts. A longer time gives a longer knock, and results start later. 0 for no knock."
     },
     "edgeFade": {
       "type": "number",

@@ -69,8 +69,8 @@ const ring = (ms: number) => Math.exp(-ms / 150) * Math.sin(ms / 40);
 /** The first and highest place of `ring`, which the size is measured by. */
 const ringPeak = ring(40 * Math.atan(150 / 40));
 
-/** From here on, a short shape is eased to nothing. */
-const easeFromMs = 170;
+/** This long before rest, a short shape begins to be eased to nothing. */
+const easeForMs = 70;
 
 /** How far below its place a symbol is, `ms` after its reel stopped. */
 export function knockAt({ shape, size, restMs }: Knock, ms: number): number {
@@ -80,8 +80,8 @@ export function knockAt({ shape, size, restMs }: Knock, ms: number): number {
     shape === "ringing"
       ? ring(ms) / ringPeak
       : (ms / peakMs[shape]) * Math.exp(1 - ms / peakMs[shape]);
-  // A knock that is shorter than that is eased through its second half.
-  const from = restMs > easeFromMs ? easeFromMs : restMs / 2;
+  // A knock of less than twice that is eased through its second half.
+  const from = restMs - Math.min(easeForMs, restMs / 2);
   const share = Math.max(0, (ms - from) / (restMs - from));
   // Fading the curve, and not drawing a new one to rest, keeps it without a kink and on
   // its own side of the place.

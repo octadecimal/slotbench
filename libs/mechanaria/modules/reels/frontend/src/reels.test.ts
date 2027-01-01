@@ -1388,10 +1388,10 @@ describe("a spin at one speed", () => {
       // At rest a knock's time after the hard stop.
       expect(
         game.heardAt.get("reelStopped 0")! - game.heardAt.get("reelLanded 0")!,
-      ).toBeGreaterThanOrEqual(319);
+      ).toBeGreaterThanOrEqual(169);
       expect(
         game.heardAt.get("reelStopped 0")! - game.heardAt.get("reelLanded 0")!,
-      ).toBeLessThanOrEqual(321);
+      ).toBeLessThanOrEqual(171);
     },
   );
 
