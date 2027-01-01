@@ -81,7 +81,9 @@ const reads = (page: Page) =>
 
 interface Interruption {
   readonly name: string;
-  readonly act: (page: Page) => Promise<void>;
+  readonly act: (page: Page, moment: Moment) => Promise<void>;
+  /** At this moment the interruption starts the next round. */
+  readonly restarts?: Moment;
   /** Looks at the reels as the interruption left them, and then takes it back. */
   readonly back?: (page: Page) => Promise<void>;
   /** The page loads again, and so reads its pictures again. */
@@ -103,8 +105,14 @@ const jumpTo = (kind: string) => (page: Page) =>
 const interruptions: readonly Interruption[] = [
   {
     name: "a press",
-    act: (page) => page.keyboard.press("Space"),
-    // Pressed while the win leaves, it starts the next round, whose win has to pass too.
+    // While the win leaves, the round is over, and the press starts the next one, whose
+    // answer it waits for.
+    act: async (page, moment) => {
+      if (moment === "leaving") await startRound(page);
+      else await page.keyboard.press("Space");
+    },
+    restarts: "leaving",
+    // The round that the last press starts has a win, which has to pass too.
     over: 6000,
     ends: ["rest", "rest", "rest"],
   },
@@ -134,6 +142,10 @@ const interruptions: readonly Interruption[] = [
       const ready = session(page);
       await page.reload();
       await ready;
+      // Until then the page still loads, in real time.
+      await expect(
+        page.getByRole("button", { name: "Spin", exact: true }),
+      ).toBeEnabled();
     },
     ends: ["rest", "rest", "rest"],
   },
@@ -150,6 +162,27 @@ const moments = [
   ["holding", 2600, 700],
   ["leaving", 4100, 1000],
 ] as const;
+
+type Moment = (typeof moments)[number][0];
+
+/**
+ * When the first three reels of a new round stand and its win has not begun: reels stand
+ * from 750 ms after the server's answer, and the win begins at 1000 ms.
+ */
+const standing = 850;
+
+/** The first three of the five reels, which hold both lines of `twoLines`. */
+async function firstReels(picture: Buffer) {
+  const { width, height } = await sharp(picture).metadata();
+  return sharp(picture)
+    .extract({
+      left: 0,
+      top: 0,
+      width: Math.floor((width * 3) / 5) - 2,
+      height,
+    })
+    .toBuffer();
+}
 
 /** How many pixels of a cell are not its ground: larger for a larger symbol. */
 async function sizeOf(picture: Buffer, reel: number, row: number) {
@@ -193,7 +226,8 @@ async function expectHeld(picture: Buffer, rest: Buffer, label: string) {
 }
 
 // A test for each interruption, so that none of them runs near its time limit in CI.
-for (const { name, act, back, loads, over = 3000, ends } of interruptions) {
+for (const interruption of interruptions) {
+  const { name, act, restarts, back, loads, over = 3000, ends } = interruption;
   test(`${name} ends in the held win or at rest`, async ({ page }) => {
     const folder = await winGame(temp, true, true);
     await stillScene(folder);
@@ -250,8 +284,9 @@ for (const { name, act, back, loads, over = 3000, ends } of interruptions) {
         await page.clock.runFor(at);
         // Without a win on the reels, the case would say nothing.
         expect(await changed(rest, await picture()), label).toBeGreaterThan(0);
-        await act(page);
-        await page.clock.runFor(then);
+        await act(page, moment);
+        const restarted = moment === restarts;
+        await page.clock.runFor(restarted ? standing : then);
         const look = async (still: Buffer, where: string) => {
           const after = await picture();
           if (ends[i] === "held") await expectHeld(after, still, where);
@@ -263,7 +298,13 @@ for (const { name, act, back, loads, over = 3000, ends } of interruptions) {
           await back(page);
           clip = reelsLandscape;
         }
-        await look(rest, label);
+        // A new round's other reels may still move: nothing of the old win is on these.
+        if (restarted) {
+          const [before, after] = await Promise.all(
+            [rest, await picture()].map(firstReels),
+          );
+          expect(await changed(before!, after!), label).toBe(0);
+        } else await look(rest, label);
         if (!loads) {
           expect(await reads(page), `${label}: pictures read`).toBe(loaded);
         }
