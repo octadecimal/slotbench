@@ -1,15 +1,22 @@
 /**
- * How a press of Spin counts.
+ * Who a press belongs to. One press does one thing, decided when it begins.
  *
- * At most one press is pending. It must begin while a spin can be asked for, and it pays
- * only on its own valid release. A newer press replaces it, because a browser may never
- * deliver that release. Spin, Space on the page and the rounds of Auto all start through
- * one function, which claims busy before any callback.
+ * Paying waits for the release of the press. At most one such press is pending: it must
+ * begin while a spin can be asked for, and a newer press replaces it, because a browser may
+ * never deliver that release. Ending Auto and skipping happen at the start of the press,
+ * so that a button held across the start of the next round lets no bet through. Such a
+ * press is spent: whatever else it still delivers, its repeats, its release and its click,
+ * is swallowed here, wherever it ends and whatever is pressed meanwhile.
+ *
+ * Spin, Space on the page and the rounds of Auto all start through one function, which
+ * claims busy before any callback.
  */
 export interface SpinGestureOptions {
   readonly page: Document;
   /** The Spin button. Space on the page counts as a press of it. */
   readonly button: HTMLButtonElement;
+  /** The button that shows "End auto" while Auto is active. */
+  readonly autoButton: HTMLButtonElement;
   readonly eligible: () => boolean;
   /** A new number for each round. A press ends with the round it began in. */
   readonly round: () => number;
@@ -62,6 +69,7 @@ type Held =
 export function createSpinGesture({
   page,
   button,
+  autoButton,
   eligible,
   round,
   spin,
@@ -80,6 +88,9 @@ export function createSpinGesture({
   // own click after it is not read as an activation by a screen reader.
   let latched = false;
   let latchTimer: number | undefined;
+  /** The keys and pointers that are down, or just let go, and have done what they do. */
+  const spentKeys = new Set<string>();
+  const spentPointers = new Set<number>();
 
   const drop = () => {
     pending = undefined;
@@ -137,6 +148,11 @@ export function createSpinGesture({
     return true;
   };
 
+  const isOnAutoButton = (target: EventTarget | null) =>
+    target instanceof window.Node && autoButton.contains(target);
+  const endsAutoHere = (target: EventTarget | null) =>
+    isOnAutoButton(target) && isAutoActive() && !autoButton.disabled;
+
   /** What a fresh press and an activation by a screen reader share. */
   const taken = (event: Event) => {
     if (used.has(event) || skipped(event)) return true;
@@ -165,18 +181,42 @@ export function createSpinGesture({
   const onKeyDown = (e: KeyboardEvent) => {
     flushDisabled();
     const activation = activationOf(e.key);
+    // Some browsers give no `code`.
     const token = e.code || activation;
-    // A new press of the pending key proves that its release was lost.
-    if (!e.repeat && pending && "key" in pending && pending.key === token) {
-      drop();
+    // A new press of a held key proves that its release was lost.
+    if (token && !e.repeat) {
+      spentKeys.delete(token);
+      if (pending && "key" in pending && pending.key === token) drop();
     }
-    if (!isSpinKey(e) || e.defaultPrevented) return;
+    // A repeat does nothing, also where the focus has moved to since the press began.
+    if (
+      (e.repeat && activation && !shortcut(e)) ||
+      (token && spentKeys.has(token))
+    ) {
+      e.preventDefault();
+      return;
+    }
+    const onAuto = isOnAutoButton(e.target);
+    if (!(onAuto || isSpinKey(e)) || e.defaultPrevented) return;
     if (activation || composing(e)) latch();
     if (!activation || shortcut(e) || composing(e)) return;
+    if (onAuto) {
+      // Otherwise the key is the button's own, and opens the sheet of Auto.
+      if (endsAutoHere(e.target) && token) {
+        e.preventDefault();
+        spentKeys.add(token);
+        // With Shift the key does nothing, as on Spin.
+        if (!e.shiftKey) stopAuto();
+      }
+      return;
+    }
     // Also keeps the game's own input from spinning for the same key.
     e.preventDefault();
-    if (e.shiftKey || e.repeat || !token) return;
-    if (taken(e)) return;
+    if (e.shiftKey || !token) return;
+    if (taken(e)) {
+      spentKeys.add(token);
+      return;
+    }
     drop();
     if (button.disabled || !eligible()) return;
     if (activation === "Enter") {
@@ -190,14 +230,20 @@ export function createSpinGesture({
   const onKeyUp = (e: KeyboardEvent) => {
     flushDisabled();
     const activation = activationOf(e.key);
+    const token = e.code || activation;
+    if (token && spentKeys.delete(token)) {
+      // Space would click the button under it on release.
+      e.preventDefault();
+      latch();
+      return;
+    }
     const onSpin = isSpinKey(e);
     if (onSpin && (activation || composing(e))) {
       latch();
       if (activation && !shortcut(e) && !composing(e)) e.preventDefault();
     }
     const held = pending;
-    if (!held || !("key" in held) || held.key !== (e.code || activation))
-      return;
+    if (!held || !("key" in held) || held.key !== token) return;
     drop();
     if (activation === "Space" && onSpin && !modified(e) && !composing(e)) {
       release(e, held);
@@ -206,6 +252,7 @@ export function createSpinGesture({
 
   const onPointerDown = (e: PointerEvent) => {
     flushDisabled();
+    spentPointers.delete(e.pointerId);
     // Any new contact drops a mouse or pen press, and a new primary one also drops an
     // older press of its own type.
     if (
@@ -216,9 +263,17 @@ export function createSpinGesture({
     ) {
       drop();
     }
-    if (!isOnButton(e.target) || !isInside(e)) return;
     if (!e.isPrimary || e.button !== 0 || modified(e)) return;
-    if (taken(e)) return;
+    if (endsAutoHere(e.target)) {
+      spentPointers.add(e.pointerId);
+      stopAuto();
+      return;
+    }
+    if (!isOnButton(e.target) || !isInside(e)) return;
+    if (taken(e)) {
+      spentPointers.add(e.pointerId);
+      return;
+    }
     drop();
     if (button.disabled || !eligible()) return;
     used.add(e);
@@ -227,6 +282,12 @@ export function createSpinGesture({
 
   const onPointerUp = (e: PointerEvent) => {
     flushDisabled();
+    if (spentPointers.has(e.pointerId)) {
+      latch();
+      // The click of this press follows at once, and is the last of it.
+      window.setTimeout(() => spentPointers.delete(e.pointerId));
+      return;
+    }
     if (isOnButton(e.target)) latch();
     const held = pending;
     if (!held || !("pointer" in held) || held.pointer !== e.pointerId) return;
@@ -237,6 +298,7 @@ export function createSpinGesture({
   };
 
   const onPointerCancel = (e: PointerEvent) => {
+    spentPointers.delete(e.pointerId);
     if (pending && "pointer" in pending && pending.pointer === e.pointerId) {
       drop();
     }
@@ -255,6 +317,18 @@ export function createSpinGesture({
 
   /** From a screen reader or `click()`, which make no press and no key. */
   const onClick = (e: MouseEvent) => {
+    // A click with a count is a pointer's. One of a spent press does nothing, wherever
+    // it lands.
+    if (
+      e.detail !== 0 &&
+      "pointerId" in e &&
+      typeof e.pointerId === "number" &&
+      spentPointers.has(e.pointerId)
+    ) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
     if (!isOnButton(e.target) || e.detail !== 0 || modified(e) || latched) {
       return;
     }
@@ -263,6 +337,8 @@ export function createSpinGesture({
   };
 
   const onBlur = (e: Event) => {
+    // The release of a held key is then never heard.
+    if (e.target === window) spentKeys.clear();
     if (
       e.target === window ||
       (pending && "key" in pending && isOnButton(e.target))

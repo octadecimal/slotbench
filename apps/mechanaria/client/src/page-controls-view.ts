@@ -347,6 +347,10 @@ export function mountControls({
     fullscreenSupported() &&
     !menuButton.disabled;
 
+  /** Whether the next bet of Auto fits the balance and the loss limit. */
+  const withinLimits = ({ balance, bet }: ControlsState) =>
+    balance >= bet && (lossFloor === undefined || balance - bet >= lossFloor);
+
   const canStart = (state: ControlsState) =>
     !stopped &&
     shownToPlayer &&
@@ -496,18 +500,18 @@ export function mountControls({
       activeRound = undefined;
       if (remaining !== 0) {
         if (remaining !== UNLIMITED) remaining -= 1;
-        if (
-          state.balance < state.bet ||
-          (lossFloor !== undefined && state.balance - state.bet < lossFloor)
-        ) {
-          remaining = 0;
-        }
+        if (!withinLimits(state)) remaining = 0;
       }
       announce(
         `${resultWord(state.settled)} ${money(state.settled.amount)}. Balance ${money(state.balance)} demo credits.`,
       );
     } else if (state.phase !== "idle") {
       activeRound ??= state.roundId;
+    }
+    // Checked again right before a bet: the balance or the bet may have changed since.
+    if (remaining !== 0 && activeRound === undefined && !withinLimits(state)) {
+      endAuto();
+      return;
     }
     // The settlement stays in the live region when Auto starts at once.
     if (
@@ -740,6 +744,7 @@ export function mountControls({
   const gesture = createSpinGesture({
     page,
     button: playButton,
+    autoButton,
     eligible: () => canStart(read()),
     round: () => read().roundId,
     isAutoActive: () => remaining !== 0,

@@ -19,6 +19,7 @@ const folderTests = ["**/folder-play.test.ts"];
 const gameTests = [
   "**/falling-six.test.ts",
   "**/game-rotate.test.ts",
+  "**/page-controls.test.ts",
   "**/page-around-game.test.ts",
   "**/standalone-page.test.ts",
 ];
