@@ -4,11 +4,14 @@
  */
 import { gameCheck, type GameCheck } from "mechanaria-engine-core/game-check";
 import { frontendWorld, revisionErrors } from "./check-frontend.ts";
-import { scenesOf } from "./game-parts.ts";
+import { scenesOf, type GameFiles } from "./game-parts.ts";
 import { controlsErrors, type CheckedFiles } from "./page-controls-check.ts";
+import { soundErrors } from "./sound-check.ts";
 
 /** Says what is wrong with the frontend of a game, before anything of it runs. */
-export function checkFrontend(files: CheckedFiles): GameCheck {
+export function checkFrontend(
+  files: CheckedFiles & Partial<Pick<GameFiles, "manifest">>,
+): GameCheck {
   const { game, facts, scene } = files;
   const scenes = scenesOf({ scene });
   const { errors, warnings } = gameCheck({
@@ -24,6 +27,7 @@ export function checkFrontend(files: CheckedFiles): GameCheck {
       ...errors,
       ...revisionErrors(game, scenes),
       ...controlsErrors(files, frontendWorld, scenes),
+      ...soundErrors(files, frontendWorld, scenes),
     ],
   };
 }

@@ -5,7 +5,10 @@ import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import { check, mustPass } from "mechanaria-engine-core/contract";
 import { checkPage, pageFeatures } from "mechanaria-engine-core/document";
-import { assetManifestSchema } from "mechanaria-engine-core/systems/frontend/assets";
+import {
+  assetManifestSchema,
+  soundFiles,
+} from "mechanaria-engine-core/systems/frontend/assets";
 import { checkStandaloneData } from "mechanaria-engine-core/wire";
 import { prepareStandaloneData, readGameFolder } from "mechanaria-game-folder";
 import sharp from "sharp";
@@ -244,8 +247,8 @@ async function builtFiles(out) {
       if (!animationOnlyIds.has(id)) requiredPaths.add(name);
     }
   }
-  for (const { levels } of Object.values(manifest.sounds)) {
-    for (const { file } of levels) {
+  for (const sound of Object.values(manifest.sounds)) {
+    for (const file of soundFiles(sound).flat()) {
       const name = `assets/${file}`;
       paths.add(name);
       requiredPaths.add(name);

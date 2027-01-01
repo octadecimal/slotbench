@@ -347,6 +347,7 @@ export async function openPageGame(
       await Promise.allSettled([
         startSystems(page, files, {
           bank: game.sounds,
+          limiter: game.limiter,
           onStage: game.stage,
           plays: game.scenes,
           handleFailure: false,
@@ -547,6 +548,9 @@ export async function openPageGame(
         targets: graph.scope.targets,
         audio,
         sounds: game.sounds,
+        ...(files.page?.spinSound !== undefined && {
+          spinSound: files.page.spinSound,
+        }),
         clock: clock.system,
         storage: createGuardedStorage(() => localStorage),
         locked: wantsCheck || wantsProbe,
