@@ -3,6 +3,7 @@ import { expect, test } from "@playwright/test";
 import { exportDefinition } from "../src/library/imports";
 import { decodeLinesDraft, type LinesDraft } from "../src/model/lines-draft";
 import { orchardLines } from "../src/model/lines-starter";
+import { classicWinRules } from "../src/round-contract/win-rules";
 import {
   expectRaisedSelection,
   isPhoneViewport,
@@ -530,4 +531,120 @@ test("authors rising cascade multipliers by keyboard, undo/redo, save/reopen and
   await playtestTrigger(page).click();
   await page.getByRole("button", { name: /^Spin/u }).click();
   await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
+test("authors a collect marker by keyboard, undo/redo, save/reopen/import and a forced collection", async ({
+  page,
+}) => {
+  await page.goto("/?studio-preview=game");
+  const click = (name: string) =>
+    page.getByRole("button", { name, exact: true }).click();
+  const hash = page.getByLabel("Math hash");
+
+  await click("Start 5×3 Lines");
+  await click("Features");
+  await click("Enable Grid effects");
+  await click("Rules");
+  await click("Remove action 1");
+  await page.getByLabel("Repeat behavior").selectOption("none");
+  await click("Apply repeat and weights");
+  await click("Add action");
+  const action = page.getByRole("group", { name: /^1\./u });
+  await action
+    .getByRole("combobox", { name: "Action", exact: true })
+    .selectOption("collect");
+  await action
+    .getByRole("combobox", { name: "Select cells", exact: true })
+    .selectOption("symbol");
+  await action
+    .getByRole("combobox", { name: "Matching symbol", exact: true })
+    .selectOption("cherry");
+  await action.getByRole("button", { name: "Apply action" }).click();
+  await expect(hash).toHaveText(/^[0-9a-f]{64}$/);
+  const unconditional = await hash.textContent();
+
+  // Choose the marker and apply it with the keyboard.
+  const marker = page.getByRole("combobox", { name: "Collect marker" });
+  await marker.focus();
+  await page.keyboard.type("Lemon");
+  await expect(marker).toHaveValue("lemon");
+  if (isPhoneViewport(page)) {
+    for (const control of [
+      marker,
+      action.getByRole("button", { name: "Apply action" }),
+    ]) {
+      expect((await control.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+    }
+  }
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(page.viewportSize()?.width ?? 0);
+  await action.getByRole("button", { name: "Apply action" }).press("Enter");
+  await expect(hash).not.toHaveText(unconditional ?? "");
+  await expect(hash).toHaveText(/^[0-9a-f]{64}$/);
+  const guarded = await hash.textContent();
+
+  await undoDraft(page);
+  await expect(hash).toHaveText(unconditional ?? "");
+  await expect(marker).toHaveValue("");
+  await redoDraft(page);
+  await expect(hash).toHaveText(guarded ?? "");
+
+  await saveDraft(page, "Collect marker fixture");
+  await page.reload();
+  await click("Features");
+  await expect(hash).toHaveText(guarded ?? "");
+  await click("Rules");
+  await expect(marker).toHaveValue("lemon");
+
+  // A forced grid of coins that are also markers scales all fifteen cells.
+  await action
+    .getByRole("combobox", { name: "Matching symbol", exact: true })
+    .selectOption("lemon");
+  await action.getByRole("button", { name: "Apply action" }).click();
+  await expect(hash).not.toHaveText(guarded ?? "");
+  await click("Test");
+  await page.getByLabel("Forced grid symbol").selectOption("lemon");
+  await click("Run forced grid");
+  const scenario = page.getByRole("region", { name: "Test scenario" });
+  await expect(
+    scenario
+      .getByRole("option", { name: /Collect ×15 visible markers/u })
+      .first(),
+  ).toBeAttached();
+
+  await playtestTrigger(page).click();
+  await page.getByRole("button", { name: /^Spin/u }).click();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+
+  // The definition imports with its marker.
+  const imported = exportDefinition({
+    ...decodeLinesDraft({ ...orchardLines, winRules: classicWinRules }),
+    gridEffects: {
+      repeat: "none",
+      limit: 0,
+      actions: [
+        {
+          id: "coins",
+          kind: "collect",
+          select: { kind: "symbol", id: "cherry" },
+          values: [["1000000", 1]],
+          marker: "lemon",
+        },
+      ],
+    },
+  });
+  await page.goto("/");
+  const library = page.getByRole("region", { name: "Library controls" });
+  await page.getByText("Personal library", { exact: true }).click();
+  await page.getByText("Import definition or table", { exact: true }).click();
+  await library.getByLabel("Import text").fill(imported);
+  await library.getByRole("button", { name: "Preview import" }).click();
+  await library
+    .getByLabel("New draft name")
+    .fill(isPhoneViewport(page) ? "Marker phone" : "Marker desktop");
+  await library.getByRole("button", { name: "Create imported draft" }).click();
+  await click("Features");
+  await click("Rules");
+  await expect(marker).toHaveValue("lemon");
 });

@@ -49,6 +49,7 @@ import {
   parseSeed32,
   parseSeedPrefix24,
 } from "./parse-helpers.js";
+import { MarkerRoundAudit } from "./marker-collect.js";
 import {
   ONE_SHARE,
   ZERO_SHARE,
@@ -127,6 +128,7 @@ const VALID_CAPABILITIES = new Set<EventCapability>([
   "grid-transformations",
   "locked-coins",
   "alternate-wager",
+  "scaled-collect",
 ]);
 
 const VALID_FAMILIES = new Set<DiversityFamily>(FAMILY_DECLARATION_ORDER);
@@ -1406,6 +1408,11 @@ function validateRunRound(
   let pendingCredits: { readonly id: string; readonly requested: bigint }[] =
     [];
 
+  // Marker games check each recorded action against its frozen settings.
+  const markerAudit =
+    math.markerGrid &&
+    new MarkerRoundAudit(math.markerGrid, math.dimensions, math.layout);
+
   for (let seq = 0; seq < eventsArr.length; seq += 1) {
     const evObj = asJsonObject(eventsArr[seq], `events[${seq}]`);
     assertExactKeys(
@@ -1469,6 +1476,7 @@ function validateRunRound(
     ) {
       throw new Error("a cascade multiplier credit is missing");
     }
+    markerAudit?.event(kind, mustCompleteHardCap);
     if (kind !== "award-applied" && delta !== 0n) {
       throw new Error("nonzero delta on non-award event");
     }
@@ -1572,6 +1580,7 @@ function validateRunRound(
           throw new Error("invalid drawn event");
         }
         drawnSequences.add(seq);
+        markerAudit?.draw(seq, drawId, bound, value);
         break;
       }
       case "grid-revealed": {
@@ -1596,6 +1605,7 @@ function validateRunRound(
           math.dimensions.rows,
           "grid-revealed.columns",
         );
+        markerAudit?.reveal(payload);
         if (Object.hasOwn(payload, "heldCells")) {
           validateHeldCells(
             payload["heldCells"],
@@ -1630,6 +1640,7 @@ function validateRunRound(
           math.dimensions.rows,
           "cells-revealed.columns",
         );
+        markerAudit?.reveal(payload);
         if (Object.hasOwn(payload, "heldCells")) {
           validateHeldCells(
             payload["heldCells"],
@@ -1655,6 +1666,7 @@ function validateRunRound(
         if (!capabilities.has("grid-transformations")) {
           throw new Error("event requires an undeclared capability");
         }
+        const guarded = markerAudit?.isGuarded(payload["action"]) === true;
         assertExactKeys(
           payload,
           [
@@ -1667,9 +1679,10 @@ function validateRunRound(
             "held",
             "drawSequences",
             "collected",
+            ...(guarded ? ["subtotal", "markerCount"] : []),
           ],
           ["heldCells", "lockedValues"],
-          "grid-transformed",
+          guarded ? "marker collect evidence" : "grid-transformed",
         );
         asString(payload["action"], "grid-transformed.action");
         const operation = asString(
@@ -1723,6 +1736,7 @@ function validateRunRound(
           }
         }
         parseAmountU64(payload["collected"], "grid-transformed.collected");
+        markerAudit?.transform(seq, payload);
         if (Object.hasOwn(payload, "heldCells")) {
           validateHeldCells(
             payload["heldCells"],
@@ -1975,6 +1989,7 @@ function validateRunRound(
         if (delta !== expectedDelta) {
           throw new Error("award-applied delta disagrees with cap settlement");
         }
+        markerAudit?.award(awardId, requested);
         const credit = pendingCredits.shift();
         if (
           credit !== undefined &&

@@ -20,6 +20,29 @@ import {
 } from "./imports";
 
 describe("Studio library imports", () => {
+  it("keeps a collect marker through export and import", () => {
+    const draft = decodeLinesDraft({
+      ...orchardLines,
+      winRules: classicWinRules,
+      gridEffects: {
+        repeat: "none",
+        limit: 0,
+        actions: [
+          {
+            id: "coins",
+            kind: "collect",
+            select: { kind: "symbol", id: "cherry" },
+            values: [["1000000", 1]],
+            marker: "lemon",
+          },
+        ],
+      },
+    });
+    expect(
+      previewDefinition(exportDefinition(draft)).gridEffects?.actions,
+    ).toEqual([expect.objectContaining({ marker: "lemon" })]);
+  });
+
   const source = decodeLinesDraft({
     ...orchardLines,
     strips: [["cherry"], ["lemon", "cherry"], ["bell"], ["star"], ["seven"]],

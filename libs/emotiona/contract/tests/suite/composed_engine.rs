@@ -3382,3 +3382,234 @@ fn cascade_multipliers_reject_invalid_lists_and_places() {
     wager["wagerMode"] = json!({ "kind": "ante-bet", "id": "base", "cost": "1250000" });
     reject(&wager);
 }
+
+/// One row, one symbol per strip, so the starting grid is `cells`. P, Q and R
+/// each have a Collect action worth 2x, 3x and 5x, guarded by the marker M.
+fn marker_collect_doc(cells: &[&str]) -> Value {
+    let coin = |symbol: &str, units: u64| {
+        json!({
+            "id": format!("coin-{}", symbol.to_lowercase()),
+            "kind": "collect",
+            "select": { "kind": "symbol", "id": symbol },
+            "values": [[(units * 1_000_000).to_string(), 1]],
+            "marker": "M"
+        })
+    };
+    json!({
+        "version": 1,
+        "evaluatorVersion": COMPOSED_VERSION,
+        "streamVersion": 1,
+        "id": "marker-collect",
+        "modeId": "base",
+        "dimensions": { "reels": cells.len(), "rows": 1 },
+        "modes": [{
+            "id": "base",
+            "symbols": ["M", "P", "Q", "R", "X", "Z"],
+            "strips": cells.iter().map(|cell| vec![*cell]).collect::<Vec<_>>(),
+            "lines": [],
+            "awards": [],
+            "winRules": {
+                "between": "sum",
+                "stack": "highest",
+                "wilds": [],
+                "multipliers": [],
+                "rules": [{
+                    "id": "pay-z", "kind": "scatter", "direction": "left-to-right",
+                    "minimum": 3, "priority": 10, "exclusive": false, "overlap": true,
+                    "within": "highest", "symbols": ["Z"],
+                    "awards": [{ "count": 3, "amount": "1000000" }]
+                }]
+            },
+            "gridEffects": {
+                "repeat": "none",
+                "limit": 0,
+                "actions": [coin("P", 2), coin("Q", 3), coin("R", 5)]
+            }
+        }]
+    })
+}
+
+/// Plays the doc on both engines and returns the round.
+fn play_marker_collect(doc: &Value, cap: u64) -> GeneratedRound {
+    let snapshot = resolve_lines(&doc.to_string()).expect("valid marker collect draft");
+    let cap = Amount(cap);
+    let seed = seed_from_u64(0);
+    assert_fast_matches_play(&snapshot, seed, cap);
+    play_resolved_round(&snapshot, seed, snapshot.default_rules(Some(cap))).unwrap()
+}
+
+/// (action, subtotal, marker count, collected) of every transformation.
+fn marker_transforms(round: &GeneratedRound) -> Vec<(String, Option<u64>, Option<u32>, u64)> {
+    round
+        .events()
+        .iter()
+        .filter_map(|event| match &event.payload {
+            Payload::GridTransformed(change) => Some((
+                change.action.clone(),
+                change.subtotal.map(|amount| amount.0),
+                change.marker_count,
+                change.collected.0,
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+fn draw_count(round: &GeneratedRound) -> usize {
+    round
+        .events()
+        .iter()
+        .filter(|event| matches!(event.payload, Payload::Drawn { .. }))
+        .count()
+}
+
+#[test]
+fn marker_collect_multiplies_by_the_starting_marker_count() {
+    // 2x + 3x + 5x pays 0x, 10x and 20x with no, one and two markers.
+    for (cells, markers, total) in [
+        (["P", "Q", "R", "X", "X"], 0_u64, 0_u128),
+        (["P", "Q", "R", "M", "X"], 1, 10_000_000),
+        (["P", "Q", "R", "M", "M"], 2, 20_000_000),
+    ] {
+        let round = play_marker_collect(&marker_collect_doc(&cells), 1_000_000_000);
+        assert_eq!(round.total().0, total);
+        // Five reel draws, plus one coin draw per action only with a marker.
+        assert_eq!(draw_count(&round), 5 + if markers > 0 { 3 } else { 0 });
+        let expected: Vec<_> = [("coin-p", 2), ("coin-q", 3), ("coin-r", 5)]
+            .into_iter()
+            .filter(|_| markers > 0)
+            .map(|(action, units)| {
+                (
+                    action.to_owned(),
+                    Some(units * 1_000_000),
+                    Some(markers as u32),
+                    units * 1_000_000 * markers,
+                )
+            })
+            .collect();
+        assert_eq!(marker_transforms(&round), expected);
+        assert_eq!(
+            requested_credits(&round),
+            expected
+                .iter()
+                .map(|row| (row.3, row.3))
+                .collect::<Vec<_>>()
+        );
+    }
+}
+
+#[test]
+fn marker_collect_counts_the_starting_grid_once_over_active_cells() {
+    // Removing a marker first still counts both.
+    let mut removed = marker_collect_doc(&["P", "Q", "R", "M", "M"]);
+    removed["modes"][0]["gridEffects"]["actions"]
+        .as_array_mut()
+        .unwrap()
+        .insert(
+            0,
+            json!({
+                "id": "clear", "kind": "remove",
+                "select": { "kind": "symbol", "id": "M" }
+            }),
+        );
+    assert_eq!(
+        play_marker_collect(&removed, 1_000_000_000).total().0,
+        20_000_000
+    );
+
+    // Markers on inactive cells do not count: two of the four marker cells show.
+    let mut masked = marker_collect_doc(&["P", "Q", "R", "M", "M"]);
+    masked["dimensions"]["rows"] = json!(2);
+    masked["modes"][0]["strips"] = json!([["P"], ["Q"], ["R"], ["M"], ["M"]]);
+    masked["layout"] =
+        json!({ "heights": [2, 2, 2, 2, 2], "inactive": [[0, 1], [1, 1], [2, 1], [3, 0], [4, 1]] });
+    let round = play_marker_collect(&masked, 1_000_000_000);
+    assert_eq!(
+        marker_transforms(&round)
+            .iter()
+            .map(|row| row.2)
+            .collect::<HashSet<_>>(),
+        HashSet::from([Some(2)])
+    );
+}
+
+#[test]
+fn marker_collect_skips_selection_and_draws_but_keeps_unguarded_actions() {
+    // Without a marker the guarded random selection draws nothing, the later
+    // Mystery still draws, and an unguarded Collect keeps its plain evidence.
+    let mut doc = marker_collect_doc(&["P", "Q", "R", "X", "X"]);
+    let actions = &mut doc["modes"][0]["gridEffects"]["actions"];
+    actions[0]["select"] = json!({ "kind": "random" });
+    actions[1].as_object_mut().unwrap().remove("marker");
+    actions[2] = json!({ "id": "swap", "kind": "mystery", "select": { "kind": "position", "column": 3, "row": 0 } });
+    doc["modes"][0]["gridEffects"]["refill"] = json!([["Z", 1]]);
+    let round = play_marker_collect(&doc, 1_000_000_000);
+    assert_eq!(round.total().0, 3_000_000);
+    assert_eq!(draw_count(&round), 5 + 1 + 1);
+    assert_eq!(
+        marker_transforms(&round),
+        vec![
+            ("coin-q".to_owned(), None, None, 3_000_000),
+            ("swap".to_owned(), None, None, 0),
+        ]
+    );
+
+    // A marker but no eligible coin also draws nothing.
+    let round = play_marker_collect(
+        &marker_collect_doc(&["X", "X", "X", "M", "M"]),
+        1_000_000_000,
+    );
+    assert_eq!((round.total().0, draw_count(&round)), (0, 5));
+}
+
+#[test]
+fn marker_collect_scales_weighted_coins_and_stops_at_the_cap() {
+    let mut weighted = marker_collect_doc(&["P", "P", "P", "M", "M"]);
+    weighted["modes"][0]["gridEffects"]["actions"] = json!([{
+        "id": "coin-p", "kind": "collect",
+        "select": { "kind": "symbol", "id": "P" },
+        "values": [["2000000", 1], ["7000000", 3]],
+        "marker": "M"
+    }]);
+    let snapshot = resolve_lines(&weighted.to_string()).unwrap();
+    let cap = Amount(1_000_000_000);
+    let mut seen = HashSet::new();
+    for n in 0..2_000 {
+        let seed = seed_from_u64(n);
+        assert_fast_matches_play(&snapshot, seed, cap);
+        assert_fast_matches_play(&snapshot, seed, Amount(25_000_000));
+        let round =
+            play_resolved_round(&snapshot, seed, snapshot.default_rules(Some(cap))).unwrap();
+        let [(_, Some(subtotal), Some(2), collected)] = &marker_transforms(&round)[..] else {
+            panic!("expected one scaled collection");
+        };
+        assert_eq!(*collected, subtotal * 2);
+        assert_eq!(round.total().0, u128::from(*collected));
+        seen.insert(*subtotal);
+    }
+    assert_eq!(
+        seen,
+        HashSet::from([6_000_000, 11_000_000, 16_000_000, 21_000_000])
+    );
+
+    // The hard cap truncates the second credit and omits the third.
+    let cap_doc = marker_collect_doc(&["P", "Q", "R", "M", "M"]);
+    for policy in [
+        None,
+        Some("capped-continuation"),
+        Some("natural-limit"),
+        Some("pool-exclusion"),
+    ] {
+        let mut doc = cap_doc.clone();
+        if let Some(kind) = policy {
+            doc["maximumReturnPolicy"] = json!({ "version": 1, "kind": kind });
+        }
+        let round = play_marker_collect(&doc, 7_000_000);
+        if policy.is_none() {
+            assert_eq!(
+                requested_credits(&round),
+                vec![(4_000_000, 4_000_000), (6_000_000, 3_000_000)]
+            );
+        }
+    }
+}

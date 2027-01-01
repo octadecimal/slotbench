@@ -169,6 +169,12 @@ A base game can pay more with each winning grid of a cascade. `archive.math.casc
 
 Each winning grid records a `variable-set` event with scope `spin` and id `cascade-multiplier` before its credits. Every `award-applied` amount already includes the step, so never multiply it again. Candidate amounts and coin credits are not multiplied. `verifyArchive` checks the steps and the credits against the list.
 
+## Marker collect
+
+A Collect action can name a marker. It runs only when the marker shows on the starting grid, and multiplies the coins it collects by the number of active marker cells on that grid. With no marker it selects and draws nothing, and the coins stay on the grid. Marker collect games have one paid grid, without features, repeats or alternate wagers.
+
+Such a game declares the `scaled-collect` capability. `archive.math.markerCollects` holds each guarded action with its marker and coin table. Its `grid-transformed` event carries `subtotal`, the coin sum, and `markerCount`, so `collected` is their product. The following credit already includes the count, so never multiply it again. `verifyArchive` recomputes the count from the starting grid and the sum from the recorded draws, and checks the credit. In a marker game it also checks every recorded grid action, guarded or not, against its frozen settings and draws: order, selected cells, grid changes, held cells and amount. It also rejects a package that leaves out an action the grid, held cells and starting markers required, unless the hard cap ended the round first. It does not rerun the seed; Rust seeded replay checks the drawn values.
+
 ## Visual Kit (`v9`): themes and symbol artwork
 
 A `v9` archive adds `visual-kit.json` and its artwork in `assets/<sha256>.<png|webp|svg>`. A kit works with every kind of game, including alternate wagers, and never changes the math identity.

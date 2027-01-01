@@ -2642,3 +2642,325 @@ describe("Cascade multipliers", () => {
     expect(payloadOf(events.at(-1)!)["reason"]).toBe("hard-cap");
   });
 });
+
+describe("Marker collect", () => {
+  const tar = loadRunFixture("run-v8-marker-collect.tar");
+  type Row = Record<string, unknown>;
+  const payloadOf = (event: Row) => event["payload"] as Row;
+  const collects = (events: Row[]) =>
+    events.filter((event) => payloadOf(event)["kind"] === "grid-transformed");
+
+  function tamperRound(
+    archive: Uint8Array,
+    pick: (round: Row) => boolean,
+    change: (events: Row[]) => void,
+  ): Uint8Array {
+    return repackWithRecomputedDigests(archive, (_manifest, parts) => {
+      const events = parts.find((part) => part.path === "events.ndjson")!;
+      const rounds = parseNdjson(events.body);
+      change(rounds.find(pick)!["events"] as Row[]);
+      events.body = encodeNdjson(rounds);
+      const replay = parts.find((part) => part.path === "replay-evidence.json");
+      if (replay !== undefined) {
+        const evidence = JSON.parse(decodeUtf8Strict(replay.body)) as Row;
+        evidence["eventsSha256"] = sha256Hex(events.body);
+        replay.body = encodeCanonicalJsonLine(evidence as JsonObject);
+      }
+    });
+  }
+  const tamper = (change: (events: Row[]) => void) =>
+    tamperRound(tar, (round) => round["total"] === "20000000", change);
+
+  it("verifies the scaled collections and their capability offline", () => {
+    const result = verifyArchive(tar);
+    expect(
+      result.ok,
+      result.ok ? "" : `${result.error.stage}: ${result.error.message}`,
+    ).toBe(true);
+    if (!result.ok || result.archive.kind !== "run-package") {
+      throw new Error("expected a verified run package");
+    }
+    expect(result.archive.math.requiredEventCapabilities).toEqual([
+      "grid-transformations",
+      "scaled-collect",
+    ]);
+    const round = result.archive.rounds.find(
+      (candidate) => candidate["total"] === "20000000",
+    );
+    const events = round!["events"] as Row[];
+    expect(
+      collects(events).map((event) => [
+        payloadOf(event)["subtotal"],
+        payloadOf(event)["markerCount"],
+        payloadOf(event)["collected"],
+      ]),
+    ).toEqual([
+      ["2000000", 2, "4000000"],
+      ["3000000", 2, "6000000"],
+      ["5000000", 2, "10000000"],
+    ]);
+    const frames = projectRoundTimeline(result.archive, round!);
+    expect(frames.map((frame) => frame.title)).toContain(
+      "Collect ×2 visible markers",
+    );
+  });
+
+  it.each([
+    [
+      "a different marker count",
+      (events: Row[]) => {
+        const change = payloadOf(collects(events)[0]!);
+        change["markerCount"] = 1;
+        change["subtotal"] = "4000000";
+      },
+    ],
+    [
+      "a subtotal the coin table did not draw",
+      (events: Row[]) => {
+        payloadOf(collects(events)[0]!)["subtotal"] = "1000000";
+      },
+    ],
+    [
+      "a missing marker count",
+      (events: Row[]) => {
+        delete payloadOf(collects(events)[0]!)["markerCount"];
+      },
+    ],
+    [
+      "dropped scaling evidence",
+      (events: Row[]) => {
+        delete payloadOf(collects(events)[0]!)["markerCount"];
+        delete payloadOf(collects(events)[0]!)["subtotal"];
+      },
+    ],
+    [
+      "a draw outside the coin table",
+      (events: Row[]) => {
+        const drawn = events.filter(
+          (event) => payloadOf(event)["kind"] === "drawn",
+        );
+        payloadOf(drawn.at(-1)!)["bound"] = 2;
+      },
+    ],
+  ])("rejects %s", (_name, change) => {
+    const failure = verifyFailure(tamper(change));
+    expect(failure.error.stage).toBe("eventLedger");
+    expect(failure.error.message).toMatch(/marker collect/i);
+  });
+
+  it.each([
+    [
+      "a draw borrowed from an earlier collection",
+      (events: Row[]) => {
+        payloadOf(collects(events)[1]!)["drawSequences"] = [8];
+      },
+    ],
+    [
+      "an extra selection draw",
+      (events: Row[]) => {
+        payloadOf(collects(events)[1]!)["drawSequences"] = [11, 11];
+      },
+    ],
+    [
+      "another collection's position",
+      (events: Row[]) => {
+        payloadOf(collects(events)[1]!)["positions"] = [[0, 0]];
+      },
+    ],
+    [
+      "coins that stay on the grid",
+      (events: Row[]) => {
+        const change = payloadOf(collects(events)[1]!);
+        change["after"] = change["before"];
+      },
+    ],
+    [
+      "an unknown action without scaling evidence",
+      (events: Row[]) => {
+        const change = payloadOf(collects(events)[1]!);
+        change["action"] = "coin-z";
+        delete change["markerCount"];
+        delete change["subtotal"];
+      },
+    ],
+    [
+      "another action's label",
+      (events: Row[]) => {
+        payloadOf(collects(events)[1]!)["action"] = "coin-r";
+      },
+    ],
+  ])("rejects %s", (_name, change) => {
+    const failure = verifyFailure(tamper(change));
+    expect(failure.error.stage).toBe("eventLedger");
+    expect(failure.error.message).toMatch(/marker collect/i);
+  });
+
+  it("rejects a marker round that leaves its collections out", () => {
+    const failure = verifyFailure(
+      tamperRound(
+        tar,
+        (round) => round["total"] === "0",
+        (events) => {
+          const reveal = events
+            .map(payloadOf)
+            .find((payload) => payload["kind"] === "grid-revealed")!;
+          (reveal["columns"] as string[][])[3] = ["M"];
+        },
+      ),
+    );
+    expect(failure.error.stage).toBe("eventLedger");
+    expect(failure.error.message).toMatch(/marker collect.*left out/i);
+  });
+
+  it.each([
+    ['"limit":0', '"limit":1'],
+    ['"id":"coin-p"', '"id":"cascade"'],
+    ['"id":"coin-p"', '"id":"coin p"'],
+  ])("rejects frozen settings %s written as %s", (from, to) => {
+    const { body } = unpackTar(tar).find(
+      (file) => file.path === "definition.json",
+    )!;
+    const text = decodeUtf8Strict(body);
+    expect(text).toContain(from);
+    expect(() =>
+      parseCanonicalRunMath(new TextEncoder().encode(text.replace(from, to))),
+    ).toThrow(/marker collect/i);
+  });
+
+  const mixed = loadRunFixture("run-v8-marker-collect-mixed.tar");
+
+  it("verifies random picks, earlier changes and unguarded actions on a masked grid", () => {
+    const result = verifyArchive(mixed);
+    expect(
+      result.ok,
+      result.ok ? "" : `${result.error.stage}: ${result.error.message}`,
+    ).toBe(true);
+  });
+
+  const change = (events: Row[], action: string) =>
+    collects(events)
+      .map(payloadOf)
+      .find((payload) => payload["action"] === action)!;
+
+  const reveal = (events: Row[]) =>
+    events
+      .map(payloadOf)
+      .find((payload) => payload["kind"] === "grid-revealed")!;
+
+  it.each([
+    [
+      "held cells left out",
+      (events: Row[]) => {
+        delete change(events, "keep")["heldCells"];
+      },
+    ],
+    [
+      "another held cell for playback",
+      (events: Row[]) => {
+        change(events, "keep")["heldCells"] = [
+          { position: [0, 1], scope: "spin" },
+        ];
+      },
+    ],
+    [
+      "a held cell kept for the feature",
+      (events: Row[]) => {
+        change(events, "keep")["heldCells"] = [
+          { position: [0, 0], scope: "feature" },
+        ];
+      },
+    ],
+    [
+      "held cells before any hold",
+      (events: Row[]) => {
+        change(events, "clear")["heldCells"] = [
+          { position: [0, 0], scope: "spin" },
+        ];
+      },
+    ],
+    [
+      "held cells on the reveal",
+      (events: Row[]) => {
+        reveal(events)["heldCells"] = [{ position: [0, 0], scope: "spin" }];
+      },
+    ],
+  ])("rejects %s", (_name, tampering) => {
+    const failure = verifyFailure(tamperRound(mixed, () => true, tampering));
+    expect(failure.error.stage).toBe("eventLedger");
+    expect(failure.error.message).toMatch(/marker collect/i);
+  });
+
+  it.each([
+    [
+      "a mystery symbol its draw did not pick",
+      (events: Row[]) => {
+        const grid = change(events, "change")["after"] as (string | null)[][];
+        grid[1]![0] = "M";
+      },
+    ],
+    [
+      "a random cell its draw did not pick",
+      (events: Row[]) => {
+        change(events, "coin-random")["positions"] = [[0, 1]];
+      },
+    ],
+    [
+      "a hold that keeps another cell",
+      (events: Row[]) => {
+        change(events, "keep")["held"] = [[0, 1]];
+      },
+    ],
+    [
+      "a payment on an action that collects nothing",
+      (events: Row[]) => {
+        change(events, "clear")["collected"] = "1000000";
+      },
+    ],
+    [
+      "a grid that does not follow the previous action",
+      (events: Row[]) => {
+        const grid = change(events, "keep")["before"] as (string | null)[][];
+        grid[0]![1] = "M";
+      },
+    ],
+  ])("rejects %s", (_name, tampering) => {
+    const failure = verifyFailure(tamperRound(mixed, () => true, tampering));
+    expect(failure.error.stage).toBe("eventLedger");
+    expect(failure.error.message).toMatch(/marker collect/i);
+  });
+
+  it.each([
+    ['["2000000",1]', '["1000000000001",1]'],
+    ['["2000000",1]', '["2000000",10001]'],
+    ['["2000000",1]', '["2000000",1],["2000000",1]'],
+    ['"values":[["2000000",1]]', '"values":[]'],
+  ])("rejects frozen coin values %s written as %s", (from, to) => {
+    const { body } = unpackTar(tar).find(
+      (file) => file.path === "definition.json",
+    )!;
+    const text = decodeUtf8Strict(body);
+    expect(text).toContain(from);
+    expect(() =>
+      parseCanonicalRunMath(new TextEncoder().encode(text.replace(from, to))),
+    ).toThrow(/marker collect/i);
+  });
+
+  it("rejects a package that does not declare scaled collect", () => {
+    const failure = verifyFailure(
+      repackWithRecomputedDigests(tar, (manifest) => {
+        manifest["requiredEventCapabilities"] = ["grid-transformations"];
+      }),
+    );
+    expect(failure.error.stage).toBe("identities");
+  });
+
+  it("verifies a hard cap that cuts a doubled credit", () => {
+    const result = verifyArchive(
+      loadRunFixture("run-v8-marker-collect-hard-cap.tar"),
+    );
+    expect(
+      result.ok,
+      result.ok ? "" : `${result.error.stage}: ${result.error.message}`,
+    ).toBe(true);
+  });
+});

@@ -82,6 +82,7 @@ const VALID_CAPABILITIES = new Set<EventCapability>([
   "locked-coins",
   "alternate-wager",
   "round-counter",
+  "scaled-collect",
 ]);
 
 function fail(stage: VerificationStageName, message: string): never {

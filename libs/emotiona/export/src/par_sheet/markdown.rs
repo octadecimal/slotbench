@@ -17,7 +17,7 @@ use super::{
         retention_policy_label, rule_kind_label, scope_code, scope_label, selection_label,
         stack_label, symbol_role_label, trigger_timing_label, with_base_unit, within_label,
     },
-    modes::cascade_multiplier_steps,
+    modes::{cascade_multiplier_steps, marker_condition},
 };
 
 use crate::visual_kit::ParSheetVisuals;
@@ -1598,7 +1598,11 @@ fn write_single_mode(mode: &ModeSpec, writer: &mut impl Write) -> io::Result<()>
                     vec![
                         escape_markdown(&a.id),
                         action_kind_label(a.kind).to_owned(),
-                        escape_markdown(&selection_label(&a.select)),
+                        escape_markdown(&format!(
+                            "{}{}",
+                            selection_label(&a.select),
+                            marker_condition(a.marker.as_deref())
+                        )),
                         a.scope
                             .map(|s| hold_scope_label(s).to_owned())
                             .unwrap_or_else(|| ABSENT.to_owned()),

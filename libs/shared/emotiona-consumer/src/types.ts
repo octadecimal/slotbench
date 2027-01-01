@@ -13,7 +13,8 @@ export type EventCapability =
   | "grid-transformations"
   | "locked-coins"
   | "alternate-wager"
-  | "round-counter";
+  | "round-counter"
+  | "scaled-collect";
 
 export interface RoundCounterConfig {
   readonly markerSymbolId: string;
@@ -223,8 +224,48 @@ export interface ParsedMathSummary {
   readonly roundCounter?: RoundCounterConfig | undefined;
   /** Base-spin factor for each winning grid in turn; the last one holds. */
   readonly cascadeMultipliers?: readonly number[] | undefined;
+  readonly markerCollects?: readonly MarkerCollect[] | undefined;
+  /** Every base grid action, kept only when one of them has a marker. */
+  readonly markerGrid?: MarkerGrid | undefined;
   readonly requiredEventCapabilities: readonly EventCapability[];
   readonly mathHash: string;
+}
+
+export type WeightedCoin = readonly [amount: bigint, weight: number];
+
+export type MarkerGridSelection =
+  | { readonly kind: "all" | "random" }
+  | { readonly kind: "symbol"; readonly id: string }
+  | {
+      readonly kind: "position";
+      readonly column: number;
+      readonly row: number;
+    };
+
+export interface MarkerGridAction {
+  readonly id: string;
+  readonly kind:
+    "mystery" | "expand" | "hold" | "collect" | "remove" | "refill";
+  readonly select: MarkerGridSelection;
+  readonly values: readonly WeightedCoin[] | undefined;
+  readonly marker: string | undefined;
+}
+
+/** The frozen actions and refill weights of a marker game's one paid grid. */
+export interface MarkerGrid {
+  readonly actions: readonly MarkerGridAction[];
+  readonly refill: readonly (readonly [symbol: string, weight: number])[];
+}
+
+/**
+ * A Collect action that runs only with its marker on the starting grid and
+ * multiplies its coin sum by the visible marker count.
+ */
+export interface MarkerCollect {
+  readonly action: string;
+  readonly marker: string;
+  /** Normalized coin values and weights in the definition's order. */
+  readonly values: readonly WeightedCoin[];
 }
 
 export interface V1Provenance {

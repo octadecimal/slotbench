@@ -121,6 +121,9 @@ export function summarizeGridEffects(
       config.cascadeMultipliers.map((step) => `×${String(step)}`).join(" "),
     );
   }
+  if (config.actions.some((action) => action.marker !== undefined)) {
+    parts.push("Marker collect");
+  }
   if (lockCount > 0) {
     parts.push("Lock coins");
   } else if (stickyCount > 0) {

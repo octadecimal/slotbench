@@ -114,6 +114,14 @@ function roundCounterCombinations(
   return strips.reduce((acc, strip) => acc * BigInt(strip.length), 1n);
 }
 
+/** Whether an Ante Bet or Buy Bonus is in use beside the ordinary wager. */
+export function hasAlternateWager(draft: LinesDraft): boolean {
+  return (
+    draft.wagerModes?.some((mode) => mode.enabled) === true ||
+    draft.activeWagerModeId !== undefined
+  );
+}
+
 /**
  * Non-destructive compatibility check for enabling a paid-round counter.
  * Returns actionable guidance strings without mutating any authored game data.
@@ -127,10 +135,7 @@ export function roundCounterEligibilityIssues(
       "Disable Free Spins and Hold & Spin before enabling a paid-round counter.",
     );
   }
-  if (
-    draft.wagerModes?.some((m) => m.enabled) ||
-    draft.activeWagerModeId !== undefined
-  ) {
+  if (hasAlternateWager(draft)) {
     issues.push(
       "Disable Ante Bet and Buy Bonus wager modes before enabling a paid-round counter.",
     );
@@ -908,6 +913,7 @@ function ActionForm({
   allowFeatureScope,
   allowLock = false,
   defaultLockSymbolId,
+  collectMarker,
   save,
 }: {
   action: GridEffectActionV8;
@@ -916,8 +922,11 @@ function ActionForm({
   allowFeatureScope: boolean;
   allowLock?: boolean;
   defaultLockSymbolId?: string;
+  /** Present where a collect marker may be chosen. */
+  collectMarker?: { readonly singleGrid: boolean };
   save: (action: GridEffectActionV8) => void;
 }) {
+  const [marker, setMarker] = useState(action.marker ?? "");
   const availableKinds: readonly GridEffectActionV8["kind"][] = allowLock
     ? gridActionsV8
     : gridActions;
@@ -975,6 +984,7 @@ function ActionForm({
           kind,
           select: selection,
           ...((kind === "collect" || kind === "lock") && { values: coins }),
+          ...(kind === "collect" && marker !== "" && { marker }),
           ...(kind === "lock" && { scope: "feature" as const }),
           ...(kind === "hold" &&
             allowFeatureScope &&
@@ -1110,6 +1120,38 @@ function ActionForm({
               ? "Each matching unheld coin locks for the duration of Hold & Spin, resets the respin counter, and settles on exit. Enter values in millionths of the paid wager (1,000,000 = 1×)."
               : "Each selected coin is removed and credits one weighted value. Enter values in millionths of the paid wager (1,000,000 = 1×)."}
           </p>
+          {kind === "collect" &&
+            (collectMarker !== undefined || marker !== "") && (
+              <>
+                <div className="studio-feature-fields">
+                  <label>
+                    Collect marker
+                    <select
+                      name="marker"
+                      value={marker}
+                      disabled={
+                        collectMarker?.singleGrid !== true && marker === ""
+                      }
+                      onChange={(event) => setMarker(event.currentTarget.value)}
+                    >
+                      <option value="">None, always collect</option>
+                      {symbols.map(({ id, name }) => (
+                        <option key={id} value={id}>
+                          {name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+                <p className="studio-feature-notice">
+                  {marker !== ""
+                    ? "The collected value is multiplied by the number of markers visible on the starting grid. With no marker, nothing is selected or drawn."
+                    : collectMarker?.singleGrid === true
+                      ? "Choose a marker to collect only when it shows, multiplied by how many show."
+                      : "Set Repeat behavior to None to choose a marker."}
+                </p>
+              </>
+            )}
           {coins.map(([value, weight], index) => (
             <div className="studio-feature-fields" key={index}>
               <label>
@@ -1183,6 +1225,7 @@ export function GridEffectsConfigForm({
   dimensions = defaultDimensions,
   allowFeatureScope,
   allowCascadeMultipliers = false,
+  allowCollectMarker = false,
   allowLock = false,
   requiredLockSymbolId,
   onRestoreDefaultLock,
@@ -1193,6 +1236,8 @@ export function GridEffectsConfigForm({
   dimensions?: GridDimensions;
   allowFeatureScope: boolean;
   allowCascadeMultipliers?: boolean;
+  /** Only the paid grid of a game without features can have a marker. */
+  allowCollectMarker?: boolean;
   allowLock?: boolean;
   requiredLockSymbolId?: string;
   onRestoreDefaultLock?: () => void;
@@ -1284,6 +1329,8 @@ export function GridEffectsConfigForm({
                       ? " (Sticky across Hold & Spin)"
                       : " (Sticky across Free Spins)"
                     : ""}
+                {action.marker !== undefined &&
+                  ` (times visible ${symbols.find(({ id }) => id === action.marker)?.name ?? action.marker})`}
               </legend>
               <ActionForm
                 key={JSON.stringify([
@@ -1292,6 +1339,7 @@ export function GridEffectsConfigForm({
                   dimensions.rows,
                   allowFeatureScope,
                   allowLock,
+                  config.repeat,
                 ])}
                 action={action}
                 symbols={symbols}
@@ -1300,6 +1348,9 @@ export function GridEffectsConfigForm({
                 allowLock={allowLock}
                 {...(requiredLockSymbolId !== undefined && {
                   defaultLockSymbolId: requiredLockSymbolId,
+                })}
+                {...(allowCollectMarker && {
+                  collectMarker: { singleGrid: config.repeat === "none" },
                 })}
                 save={(next) =>
                   commit("Edit grid action", {
@@ -1736,6 +1787,7 @@ export function GridEffectsEditor({
               dimensions={draftDimensions(value)}
               allowFeatureScope={false}
               allowCascadeMultipliers
+              allowCollectMarker={!hasAlternateWager(value)}
               onSave={change}
             />
           )}
