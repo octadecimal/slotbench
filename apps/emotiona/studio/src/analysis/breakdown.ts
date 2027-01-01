@@ -157,6 +157,8 @@ export function readBreakdown(
     "Wild substitution",
     "Shared wild",
     "Truncated award",
+    "Original reel grid",
+    "Shifted reel grid",
   ]);
   const tags = array(wire.tags, allowedTags.size).map((value) => {
     const [key, row] = array(value, 2);

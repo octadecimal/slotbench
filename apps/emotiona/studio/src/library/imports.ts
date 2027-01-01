@@ -419,7 +419,8 @@ function readAuthoringDefinition(text: string) {
       comp.featureModes.length > 0 ||
       comp.base.independentWeights !== undefined ||
       comp.base.strips === undefined ||
-      comp.base.gridEffects !== null
+      (comp.base.gridEffects !== null &&
+        comp.base.gridEffects.reelShift === undefined)
     ) {
       throw new Error(
         "Use a Studio editor definition to preserve modes, features or independent reels.",
@@ -446,6 +447,10 @@ function readAuthoringDefinition(text: string) {
         multiplier: multiplier(BigInt(amount)),
       })),
       winRules: composedWinRules,
+      ...(comp.base.gridEffects && {
+        gridEffects: comp.base.gridEffects,
+        targets: orchardLines.targets,
+      }),
       maximumReturnPolicy,
     });
   }

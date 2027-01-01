@@ -17,7 +17,7 @@ use super::{
         retention_policy_label, rule_kind_label, scope_code, scope_label, selection_label,
         stack_label, symbol_role_label, trigger_timing_label, with_base_unit, within_label,
     },
-    modes::{cascade_multiplier_steps, marker_condition},
+    modes::{cascade_multiplier_steps, marker_condition, reel_shift_description},
 };
 
 use crate::visual_kit::ParSheetVisuals;
@@ -1543,6 +1543,13 @@ fn write_single_mode(mode: &ModeSpec, writer: &mut impl Write) -> io::Result<()>
                 writer,
                 "**Cascade multipliers:** {} for each winning grid in turn. The last holds, and the next spin starts again.\n",
                 cascade_multiplier_steps(&ge.cascade_multipliers)
+            )?;
+        }
+        if let Some(shift) = &ge.reel_shift {
+            writeln!(
+                writer,
+                "{}\n",
+                escape_markdown(&reel_shift_description(shift))
             )?;
         }
         if let Some(rc) = &ge.round_counter {

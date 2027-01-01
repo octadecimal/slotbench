@@ -1473,6 +1473,81 @@ async fn cascade_multipliers_pay_through_studio_endpoints_and_export() {
 }
 
 #[tokio::test]
+async fn reel_shift_seeded_round_contains_both_paid_grids() {
+    let draft: Value = serde_json::from_str(include_str!(
+        "../../../../../libs/emotiona/contract/tests/fixtures/reel-shift-v8.json"
+    ))
+    .unwrap();
+    let snapshot = resolve_lines(&draft.to_string()).unwrap();
+    let cap = Amount(100_000_000);
+    let seed = (0..=255u8)
+        .map(|byte| [byte; 32])
+        .find(|&seed| {
+            play_resolved_round(&snapshot, seed, snapshot.default_rules(Some(cap)))
+                .is_ok_and(|round| round.total().0 == 8_000_000)
+        })
+        .unwrap();
+    let site = site();
+    let owner = site.signed_in_router().await;
+    let (status, seeded) = json_reply(
+        call(
+            &owner,
+            "POST",
+            "/api/studio/seeded-round",
+            json!({
+                "draft": draft,
+                "seed": seed,
+                "rules": { "stepLimit": MAX_STEPS_V8, "cap": "100000000" }
+            }),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{seeded}");
+    assert_eq!(seeded["total"], "8000000");
+    let events = seeded["events"].as_array().unwrap();
+    let kinds: Vec<_> = events
+        .iter()
+        .filter_map(|event| event["payload"]["kind"].as_str())
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            "round-started",
+            "spin-started",
+            "drawn",
+            "drawn",
+            "drawn",
+            "grid-revealed",
+            "win-rules-evaluated",
+            "award-applied",
+            "grid-transformed",
+            "win-rules-evaluated",
+            "award-applied",
+            "round-completed",
+        ]
+    );
+    assert_eq!(events[8]["payload"]["reelMoves"], json!([[1, 1, 0]]));
+
+    let (status, painted) = json_reply(
+        call(
+            &owner,
+            "POST",
+            "/api/studio/lines-scenario",
+            json!({
+                "draft": draft,
+                "modeId": "base",
+                "columns": [["A"], ["A"], ["A"]]
+            }),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{painted}");
+    assert_eq!(painted["total"], "4000000");
+}
+
+#[tokio::test]
 async fn marker_collect_pays_through_studio_endpoints_and_export() {
     let site = site();
     let owner = site.signed_in_router().await;

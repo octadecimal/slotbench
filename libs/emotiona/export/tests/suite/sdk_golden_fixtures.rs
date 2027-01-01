@@ -1199,6 +1199,111 @@ fn marker_collect_par_sheet_names_the_marker_in_every_format() {
     }
 }
 
+fn build_v8_reel_shift() -> Vec<u8> {
+    let snapshot = resolve_lines(include_str!(
+        "../../../contract/tests/fixtures/reel-shift-v8.json"
+    ))
+    .unwrap();
+    let plan = PlanInput {
+        cap: Amount(100_000_000),
+        hit_rate: None,
+        rtp: None,
+        exacts: [(4_000_000, 2), (8_000_000, 1)]
+            .into_iter()
+            .map(|(payout, thirds)| ExactTarget {
+                payout: Amount(payout),
+                probability: share(thirds, 3),
+                minima: DiversityMinima::default(),
+            })
+            .collect(),
+        ranges: vec![],
+    };
+    let run = Generation::prepare(
+        &snapshot,
+        &plan,
+        Settings {
+            seed_prefix: [13; 24],
+            seed_budget: 64,
+            evidence_seeds: 32,
+            enumeration_limit: 0,
+            max_retained: 2,
+            retention_policy: RetentionPolicy::PerBucket,
+        },
+    )
+    .unwrap();
+    let mut discovery = run.start();
+    run.scan(&mut discovery, 0..64).unwrap();
+    encode_run_package(
+        Kind::Verified,
+        origin("sdk-v8-reel-shift", Some("rev-1")),
+        &run,
+        &snapshot,
+        &discovery,
+        MAX_FIXTURE_BYTES,
+    )
+    .unwrap()
+}
+
+#[test]
+fn reel_shift_par_reconciles_both_grid_contributions() {
+    let bytes = build_v8_reel_shift();
+    let run = read_run_package(bytes.as_slice(), None).unwrap();
+    assert_eq!(run.rtp, share(16, 3));
+    let sheet = ParSheet::from_run_package(&run, None, ParSheetOptions::default()).unwrap();
+    let breakdown = sheet.breakdown.as_ref().unwrap();
+    assert_eq!(breakdown.credited_rtp, share(16, 3));
+    for (tag, rtp) in [
+        ("Original reel grid", share(4, 1)),
+        ("Shifted reel grid", share(4, 3)),
+    ] {
+        assert!(
+            breakdown
+                .tags
+                .iter()
+                .any(|entry| entry.tag == tag && entry.rtp == rtp)
+        );
+    }
+    for rendered in [
+        render_markdown(&sheet),
+        render_csv(&sheet),
+        render_html(&sheet),
+    ] {
+        assert!(rendered.contains("Reel shift with marker M on reels 2"));
+        assert!(rendered.contains("Original reel grid"));
+        assert!(rendered.contains("Shifted reel grid"));
+    }
+}
+
+#[test]
+fn reel_shift_replay_rejects_changed_stop_evidence() {
+    let bytes = build_v8_reel_shift();
+    let altered = repack_with_recomputed_digests(&bytes, |_, parts| {
+        let (_, ledger) = parts
+            .iter_mut()
+            .find(|(path, _)| path == "events.ndjson")
+            .unwrap();
+        let mut changed = false;
+        *ledger = ledger
+            .split(|byte| *byte == b'\n')
+            .filter(|line| !line.is_empty())
+            .flat_map(|line| {
+                let mut round: Value = serde_json::from_slice(line).unwrap();
+                for event in round["events"].as_array_mut().unwrap() {
+                    let payload = &mut event["payload"];
+                    if payload["operation"] == "reel-shift" {
+                        payload["reelMoves"][0][2] = json!(2);
+                        changed = true;
+                    }
+                }
+                canonical_line(&round)
+            })
+            .collect();
+        assert!(changed);
+    });
+    let error = read_run_package(altered.as_slice(), None).err().unwrap();
+    assert!(error.to_string().contains("deterministic replay"));
+}
+
 struct GoldenSpec {
     filename: &'static str,
     expected_version: u32,
@@ -1334,6 +1439,15 @@ const SPECS: &[GoldenSpec] = &[
             EventCapability::ScaledCollect,
         ],
         build: build_v8_marker_collect_mixed,
+    },
+    GoldenSpec {
+        filename: "run-v8-reel-shift.tar",
+        expected_version: 8,
+        expected_capabilities: &[
+            EventCapability::GridTransformations,
+            EventCapability::ReelShift,
+        ],
+        build: build_v8_reel_shift,
     },
     GoldenSpec {
         filename: V9_FIXTURE,

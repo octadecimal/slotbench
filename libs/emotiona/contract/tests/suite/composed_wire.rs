@@ -1892,6 +1892,52 @@ fn marker_collect_wire_doc() -> Value {
 }
 
 #[test]
+fn reel_shift_wire_is_optional_and_rejects_unsupported_configs() {
+    let draft: Value =
+        serde_json::from_str(include_str!("../fixtures/reel-shift-v8.json")).unwrap();
+    let snapshot = resolve_lines(&draft.to_string()).unwrap();
+    assert_eq!(
+        read_canonical_lines(snapshot.canonical_math())
+            .unwrap()
+            .math_hash(),
+        snapshot.math_hash(),
+    );
+    let mut plain = draft.clone();
+    plain["modes"][0]["gridEffects"]
+        .as_object_mut()
+        .unwrap()
+        .remove("reelShift");
+    assert_ne!(
+        resolve_lines(&plain.to_string()).unwrap().math_hash(),
+        snapshot.math_hash()
+    );
+    for shift in [
+        Value::Null,
+        json!({"marker": "missing", "reels": [1]}),
+        json!({"marker": "M", "reels": []}),
+        json!({"marker": "M", "reels": [1, 1]}),
+        json!({"marker": "M", "reels": [2, 1]}),
+        json!({"marker": "M", "reels": [3]}),
+        json!({"marker": "M", "reels": [1], "threshold": 1}),
+    ] {
+        let mut invalid = draft.clone();
+        invalid["modes"][0]["gridEffects"]["reelShift"] = shift;
+        assert!(resolve_lines(&invalid.to_string()).is_err(), "{invalid}");
+    }
+    let mut independent = draft.clone();
+    independent["modes"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("strips");
+    independent["modes"][0]["independentWeights"] = json!([["A", 1], ["M", 1]]);
+    assert!(resolve_lines(&independent.to_string()).is_err());
+    let mut masked = draft;
+    masked["dimensions"]["rows"] = json!(3);
+    masked["layout"] = json!({ "heights": [3, 3, 3], "inactive": [[1, 1]] });
+    assert!(resolve_lines(&masked.to_string()).is_err_and(|error| error.contains("contiguous")));
+}
+
+#[test]
 fn marker_collect_is_canonical_and_changes_the_math_identity() {
     let doc = marker_collect_wire_doc();
     let guarded = resolve_lines(&doc.to_string()).expect("valid marker draft");

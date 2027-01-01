@@ -233,6 +233,8 @@ export function eventTitle(payload: PlaybackPayload) {
     case "cells-revealed":
       return "Grid revealed";
     case "grid-transformed":
+      if (payload.reelMoves)
+        return `Shift reels ${payload.reelMoves.map(([reel]) => reel + 1).join(", ")} down`;
       if (payload.markerCount !== undefined)
         return `Collect ×${payload.markerCount} visible ${payload.markerCount === 1 ? "marker" : "markers"}`;
       return `Grid action · ${payload.operation}${payload.action === payload.operation ? "" : ` · ${payload.action}`}`;

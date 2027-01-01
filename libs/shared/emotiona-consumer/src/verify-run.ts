@@ -50,6 +50,7 @@ import {
   parseSeedPrefix24,
 } from "./parse-helpers.js";
 import { MarkerRoundAudit } from "./marker-collect.js";
+import { verifyReelShiftRound } from "./reel-shift.js";
 import {
   ONE_SHARE,
   ZERO_SHARE,
@@ -129,6 +130,7 @@ const VALID_CAPABILITIES = new Set<EventCapability>([
   "locked-coins",
   "alternate-wager",
   "scaled-collect",
+  "reel-shift",
 ]);
 
 const VALID_FAMILIES = new Set<DiversityFamily>(FAMILY_DECLARATION_ORDER);
@@ -1667,6 +1669,13 @@ function validateRunRound(
           throw new Error("event requires an undeclared capability");
         }
         const guarded = markerAudit?.isGuarded(payload["action"]) === true;
+        const isReelShift = payload["operation"] === "reel-shift";
+        if (
+          isReelShift &&
+          (!math.reelShift || !capabilities.has("reel-shift"))
+        ) {
+          throw new Error("event requires an undeclared reel shift capability");
+        }
         assertExactKeys(
           payload,
           [
@@ -1680,8 +1689,9 @@ function validateRunRound(
             "drawSequences",
             "collected",
             ...(guarded ? ["subtotal", "markerCount"] : []),
+            ...(isReelShift ? ["reelMoves"] : []),
           ],
-          ["heldCells", "lockedValues"],
+          isReelShift ? [] : ["heldCells", "lockedValues"],
           guarded ? "marker collect evidence" : "grid-transformed",
         );
         asString(payload["action"], "grid-transformed.action");
@@ -2040,6 +2050,14 @@ function validateRunRound(
 
   if (runningTotal !== total) {
     throw new Error("final runningTotal disagrees with round total");
+  }
+  if (math.reelShift) {
+    verifyReelShiftRound(
+      eventsArr,
+      math.reelShift,
+      math.dimensions,
+      math.layout,
+    );
   }
   if (
     roundMaxReturn !== undefined &&

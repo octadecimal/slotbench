@@ -48,6 +48,7 @@ export type ParSheetEventCapability =
   | "grid-transformations"
   | "locked-coins"
   | "alternate-wager"
+  | "reel-shift"
   | "scaled-collect";
 
 export type ParSheetPolicyKind =
@@ -244,6 +245,10 @@ export interface ParSheetGridEffectsSpec {
   readonly limit: number;
   readonly untilNoWin?: boolean;
   readonly cascadeMultipliers?: readonly number[];
+  readonly reelShift?: {
+    readonly marker: string;
+    readonly reels: readonly number[];
+  };
   readonly refillTotalWeight: number;
   readonly refill: readonly ParSheetRefillWeightEntry[];
   readonly actions: readonly ParSheetGridActionSpec[];
@@ -602,6 +607,7 @@ const eventCapabilityValues = [
   "locked-coins",
   "alternate-wager",
   "scaled-collect",
+  "reel-shift",
 ] as const;
 const policyKindValues = [
   "capped-continuation",
@@ -1142,10 +1148,22 @@ function readGridEffects(
   label: string,
 ): ParSheetGridEffectsSpec {
   const rec = asRecord(value, label);
+  const shift =
+    rec.reelShift === undefined
+      ? undefined
+      : asRecord(rec.reelShift, `${label}.reelShift`);
   return {
     repeat: asEnum(rec.repeat, repeatValues, `${label}.repeat`),
     limit: asCount(rec.limit, `${label}.limit`),
     ...(rec.untilNoWin === true ? { untilNoWin: true } : {}),
+    ...(shift && {
+      reelShift: {
+        marker: asString(shift.marker, `${label}.reelShift.marker`),
+        reels: asArray(shift.reels, `${label}.reelShift.reels`).map((reel) =>
+          asCount(reel, `${label}.reelShift.reel`),
+        ),
+      },
+    }),
     ...(rec.cascadeMultipliers !== undefined
       ? {
           cascadeMultipliers: asArray(

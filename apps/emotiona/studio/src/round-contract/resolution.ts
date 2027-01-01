@@ -21,6 +21,7 @@ import {
   sortFeatures,
   validateComposedFeatures,
   validateRoundCounter,
+  validateReelShift,
   validateWagerMode,
 } from "./composed";
 import type { FeatureConfig, GridDimensions, WagerMode } from "./composed";
@@ -555,6 +556,7 @@ function resolveComposedDraft(
     );
   }
   validateRoundCounter(base, features, wagerMode, dimensions, layout);
+  validateReelShift(base, sortedFeatureModes, wagerMode);
   if (
     [base, ...sortedFeatureModes].some(
       (mode) => mode.gridEffects && hasMarkerCollect(mode.gridEffects),

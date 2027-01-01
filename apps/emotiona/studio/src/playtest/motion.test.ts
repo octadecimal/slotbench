@@ -54,3 +54,34 @@ describe("collect and remove beats", () => {
     expect(beats("mystery")).toEqual(["effect"]);
   });
 });
+
+it("cues exactly the moved reels before shifting them together and settling", () => {
+  const grid = [["M"], ["M"], ["M"], ["M"]];
+  const shifted: ChoreographyStep = {
+    ...step("reel-shift"),
+    grid,
+    motion: {
+      operation: "reel-shift",
+      beforeGrid: grid,
+      newlyLockedCells: new Set(),
+      reelShift: { reels: [1, 3], runningTotal: 4_000_000n },
+    },
+    changedCells: new Set(["1,0", "3,0"]),
+  };
+  const motion = stepMotion(shifted, cells, undefined, 1, undefined);
+  expect(motion.map(({ frame }) => frame.motionBeat)).toEqual([
+    "highlight",
+    "drop",
+    "settle",
+  ]);
+  expect(motion[0]?.frame.changedCells).toEqual(new Set(["1,0", "3,0"]));
+  expect(motion[0]?.frame.grid).toBe(grid);
+  const moving = motion[1]?.frame.cellMotions;
+  expect(moving?.get("0,0")?.durationMs).toBe(0);
+  expect(moving?.get("1,0")).toMatchObject({
+    kind: "fall",
+    delayMs: 0,
+    dropRows: 1,
+  });
+  expect(moving?.get("3,0")).toEqual(moving?.get("1,0"));
+});

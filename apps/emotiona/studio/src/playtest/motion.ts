@@ -167,6 +167,44 @@ export function stepMotion(
   const { operation, beforeGrid: before, cascade } = motion;
   const after = step.grid;
   const options = motionOptions(after, layout, step, speed);
+  if (motion.reelShift) {
+    const { reels } = motion.reelShift;
+    const headline = `Shift reels ${reels.map((reel) => reel + 1).join(", ")} down`;
+    const shifted = reconstructGridEffectMotion({
+      ...options,
+      operation,
+      before,
+      after,
+      changedKeys: step.changedCells,
+    });
+    return [
+      {
+        frame: {
+          grid: before,
+          ...NO_WINS,
+          changedCells: new Set(reels.map((reel) => cellKey(reel, 0))),
+          motionBeat: "highlight",
+          motionLabel: headline,
+        },
+        waitMs: scaledMotionMs(260, 1, speed),
+        cue: silent,
+      },
+      {
+        frame: {
+          ...NO_WINS,
+          cellMotions: shifted.cells,
+          motionBeat: "drop",
+          motionLabel: headline,
+        },
+        waitMs: lastLanding(shifted),
+        cue: (signal) => playPlaytestLandTicksCue(reels.length, 0, signal),
+      },
+      {
+        frame: { motionBeat: "settle", motionLabel: "Score shifted grid" },
+        waitMs: scaledMotionMs(620, 1, speed),
+      },
+    ];
+  }
   if (cascade) {
     const { chainIndex, clearedCells, wins } = cascade;
     const timing = computeCascadeTiming(

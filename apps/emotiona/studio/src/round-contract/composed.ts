@@ -555,6 +555,27 @@ export function activePositions(
   return out;
 }
 
+export function validateReelShift(
+  base: {
+    readonly gridEffects: GridEffectsConfigV8 | null;
+    readonly strips: readonly (readonly string[])[] | undefined;
+  },
+  featureModes: readonly ComposedModeSummary[],
+  wagerMode: WagerMode | undefined,
+) {
+  if (
+    base.gridEffects?.reelShift ||
+    featureModes.some((mode) => mode.gridEffects?.reelShift)
+  ) {
+    ensure(
+      base.strips !== undefined &&
+        featureModes.length === 0 &&
+        wagerMode === undefined,
+      "Reel shift requires ordinary-stake cyclic base play without features.",
+    );
+  }
+}
+
 export function validateRoundCounter(
   base: {
     readonly symbols: readonly string[];

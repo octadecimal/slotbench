@@ -540,7 +540,10 @@ export const LiveMathCabinet = memo(function LiveMathCabinet({
         />
 
         <div className="pt-outcome-strip" aria-live="polite">
-          <span className="pt-outcome-amount ui-figure">
+          <span
+            className="pt-outcome-amount ui-figure"
+            data-tone={frame.amountTone}
+          >
             {frame.amountText}
           </span>
           <div className="pt-result">

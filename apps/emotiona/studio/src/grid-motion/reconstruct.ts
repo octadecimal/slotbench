@@ -544,6 +544,15 @@ export function reconstructGridEffectMotion(
       targets = changedWhere((from, to) => from === null && to !== null);
       animate = gravity(true);
       break;
+    case "reel-shift":
+      animate = () => ({
+        kind: "fall",
+        dropRows: 1,
+        startOpacity: 1,
+        durationMs: cellDropDurationMs(1, 1, speed),
+        delayMs: 0,
+      });
+      break;
     case "respin": {
       const unblocked = new Set<CellKey>();
       forEachCell(before, after, (col, row) => {

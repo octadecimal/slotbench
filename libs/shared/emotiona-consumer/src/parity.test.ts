@@ -180,7 +180,7 @@ const parityManifest = JSON.parse(
 ) as ParityManifest;
 
 describe("Rust <-> TypeScript golden fixture parity manifest", () => {
-  it("covers all 15 canonical v1 through v9 archive shapes", () => {
+  it("covers the canonical v1 through v9 archive fixtures", () => {
     expect(parityManifest.fixtures.map((f) => f.id)).toEqual([
       "lines-v1",
       "run-v2-core",
@@ -199,6 +199,7 @@ describe("Rust <-> TypeScript golden fixture parity manifest", () => {
       "run-v8-marker-collect",
       "run-v8-marker-collect-hard-cap",
       "run-v8-marker-collect-mixed",
+      "run-v8-reel-shift",
       "run-v9-visual-kit",
     ]);
   });

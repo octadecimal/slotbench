@@ -1428,4 +1428,35 @@ describe("PAR sheet panels and grouped downloads", () => {
       ),
     ).toBeVisible();
   });
+
+  it("describes the eligible reels and scoring for a reel shift", async () => {
+    const baseSheet = makeMultiModeSheet();
+    const { user } = await renderPanels(() => ({
+      ...baseSheet,
+      modes: [
+        {
+          ...baseSheet.modes[0]!,
+          gridEffects: {
+            repeat: "none",
+            limit: 0,
+            refillTotalWeight: 0,
+            refill: [],
+            actions: [],
+            reelShift: { marker: "cherry", reels: [0, 2, 4] },
+          },
+        },
+        ...baseSheet.modes.slice(1),
+      ],
+    }));
+
+    await user.click(screen.getByRole("button", { name: "Modes & Reels" }));
+    expect(
+      screen.getByRole("heading", { name: "Grid effects · Reel shift" }),
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        "Marker cherry can shift reels 1, 3, 5 down when it is just above the grid. Score the initial grid and score again only if a reel moves.",
+      ),
+    ).toBeVisible();
+  });
 });
