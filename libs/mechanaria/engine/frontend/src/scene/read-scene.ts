@@ -129,7 +129,7 @@ export interface Scene extends SceneLayout {
 /** Reads a scene document through `@slotbench/scene`. Throws when it cannot be drawn. */
 export function readScene(json: unknown): Scene {
   const document = mustPass("The scene", check(BuiltScene, json));
-  if (document.layouts.portrait?.rowScale !== undefined) {
+  if ((document.layouts.portrait?.rowScale ?? 1) !== 1) {
     const { maskId, symbols } = document.grid;
     if (maskId !== undefined) {
       throw new RangeError(

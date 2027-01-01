@@ -725,6 +725,33 @@ it("warns and omits animation without failing when an animation-only picture is 
   ).toBe(true);
 });
 
+it("requires pictures for math symbols outside the resting grid only when portrait rows change height", async () => {
+  const opened = await readGameFolder(folder);
+  const document = structuredClone(opened.scene.document);
+  const lemon = document.symbols!.find(({ id }) => id === "lemon")!;
+  document.grid.symbols = document.grid.symbols.map(() => "cherry");
+  document.symbols = document.symbols?.filter(({ id }) => id !== "lemon") ?? [];
+  document.variants = document.variants.filter(
+    ({ assetId }) =>
+      assetId !== lemon.assetId && assetId !== lemon.shadow?.assetId,
+  );
+  delete document.animation;
+  const portrait = document.layouts.portrait!;
+  const scenePath = join(folder, "scene/scene.json");
+  await writeFile(scenePath, JSON.stringify(document));
+  expect((await readGameFolder(folder)).facts.symbols).toContain("lemon");
+
+  portrait.rowScale = 1.25;
+  await writeFile(scenePath, JSON.stringify(document));
+  await expect(readGameFolder(folder).then(() => undefined)).rejects.toThrow(
+    'scene/scene.json: Mechanaria cannot draw layouts.portrait.rowScale because symbol "lemon" has no picture',
+  );
+
+  portrait.rowScale = 1;
+  await writeFile(scenePath, JSON.stringify(document));
+  expect((await readGameFolder(folder)).facts.symbols).toContain("lemon");
+});
+
 it("refuses mismatched grid sizes across scene, facts, and recorded rounds naming both sizes and whose they are", async () => {
   // 1. Scene 5 by 2 with math 5 by 3 (using sample-six or pocket-lines).
   const scenePath = join(folder, "scene/scene.json");

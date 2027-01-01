@@ -403,7 +403,18 @@ export async function readGameFolder(folder: string) {
     }
   }
 
-  const targetGrid = math?.facts.grid ?? facts?.grid;
+  const targetFacts = math?.facts ?? facts;
+  const targetGrid = targetFacts?.grid;
+  if (scene && (scene.document.layouts.portrait?.rowScale ?? 1) !== 1) {
+    for (const id of targetFacts?.symbols ?? []) {
+      if (!scene.symbols.has(id)) {
+        problem(
+          sceneFile,
+          `Mechanaria cannot draw layouts.portrait.rowScale because symbol "${id}" has no picture.`,
+        );
+      }
+    }
+  }
   if (scene && targetGrid) {
     const checkSceneLayout = (
       layoutName: string,

@@ -35,7 +35,7 @@ vi.setConfig({ testTimeout: 90_000, hookTimeout: 90_000 });
 
 const gamesDir = join(import.meta.dirname, "../../../../libs/mechanaria/games");
 
-it("keeps Opening Six with taller portrait rows within the picture budget", async () => {
+async function openingSixWithTallerPortraitRows() {
   const dir = join(gamesDir, "opening-six");
   const opened = await readGameFolder(dir);
   const base = scenesOf(opened)["pocket-table"]!;
@@ -47,7 +47,7 @@ it("keeps Opening Six with taller portrait rows within the picture budget", asyn
     ...(base.motion && { motion: base.motion }),
     ...(base.clips && { clips: base.clips }),
   };
-  const result = await checkBudget({
+  return {
     game: opened.game,
     scene,
     rounds: new Map([
@@ -55,8 +55,30 @@ it("keeps Opening Six with taller portrait rows within the picture budget", asyn
       ["big-win", opened.rounds.get("big-win")!],
     ]),
     imageInfo: await readGameImageInfo(dir, opened.manifest),
-  });
+  };
+}
+
+it("measures the portrait spin all the way down the taller opening in Opening Six", async () => {
+  const input = await openingSixWithTallerPortraitRows();
+  const result = await checkBudget(input);
   expect(result.problems).toEqual([]);
+  const portrait = input.scene.portrait!;
+  const bottom = Math.max(
+    ...portrait.cells.map(
+      ({ transform, size }) => transform.ty + transform.d * size.height,
+    ),
+  );
+  const portraitSpin = result.moments.find(
+    ({ layout, moment }) => layout === "portrait" && moment === "spin",
+  );
+  const blurs = portraitSpin!.layers.filter(({ name }) =>
+    name.startsWith("symbol-blur:"),
+  );
+  expect(blurs.length).toBeGreaterThan(0);
+  expect(Math.max(...blurs.map(({ box }) => box.y + box.height))).toBeCloseTo(
+    bottom,
+  );
+
   for (const name of ["landscape", "portrait"]) {
     const reports = result.moments.filter(({ layout }) => layout === name);
     expect(
@@ -76,6 +98,31 @@ it("keeps Opening Six with taller portrait rows within the picture budget", asyn
       ),
     ).toBe(true);
   }
+});
+
+it("refuses a spin when only the taller portrait rows exceed the picture budget", async () => {
+  const input = await openingSixWithTallerPortraitRows();
+  const document = structuredClone(input.scene.document);
+  delete document.looks;
+  const rounds = new Map([["loss", input.rounds.get("loss")!]]);
+  // The existing portrait spin peaks at 2.37x, and the taller one at 2.46x.
+  const measure = () =>
+    checkBudget(
+      { ...input, scene: readScene(document), rounds },
+      { peakLimit: 2.41 },
+    );
+  const result = await measure();
+  expect(result.problems).toContainEqual(
+    expect.stringMatching(
+      /^portrait\/normal\/spin: layer coverage .* exceeds 2\.41x limit/,
+    ),
+  );
+  expect(
+    result.problems.every((problem) => problem.startsWith("portrait/")),
+  ).toBe(true);
+
+  document.layouts.portrait!.rowScale = 1;
+  expect((await measure()).problems).toEqual([]);
 });
 
 function withInjectedModule(

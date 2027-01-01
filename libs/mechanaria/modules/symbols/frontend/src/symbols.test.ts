@@ -35,6 +35,7 @@ function show(
     readonly lifecycle?: string;
     readonly clips?: readonly ClipFact[];
     readonly columns?: number;
+    readonly portraitRowScale?: number;
   },
 ) {
   const columns = options?.columns ?? 2;
@@ -43,6 +44,15 @@ function show(
   const stage = createStandInStage(clock.system, {
     table: {
       elements: { reels: areaOpening },
+      ...(options?.portraitRowScale !== undefined && {
+        portrait: {
+          elements: { reels: areaOpening },
+          reelOpening: {
+            ...areaOpening,
+            height: areaOpening.height * options.portraitRowScale,
+          },
+        },
+      }),
       reels: {
         element: "reels",
         opening: areaOpening,
@@ -776,6 +786,37 @@ it("shows a symbol below the last row from the very first spin on, including dur
     .reel(0)
     .roll(0.86 * 80, { distance: -0.14 });
   expect(pictures(0).at(-1)?.symbol).toBeDefined();
+});
+
+it("keeps the initial edge pictures when a reel with scaled rows starts its first spin", () => {
+  const { stage, pictures } = show(grid, undefined, {
+    symbols: ["cherry", "lemon", "bell", "star"],
+    portraitRowScale: 1.25,
+  });
+  const reel = stage.system.element(area).reel(0);
+  const edges = () => [pictures(0).at(-5)?.symbol, pictures(0).at(-1)?.symbol];
+  const initial = edges();
+  expect(initial).toEqual(["cherry", "lemon"]);
+  reel.roll(0, { distance: 0 });
+  expect(edges()).toEqual(initial);
+});
+
+it("keeps the edge pictures through landing and into the next spin with scaled rows", () => {
+  const { model, stage, pictures } = show(grid, undefined, {
+    symbols: ["cherry", "lemon", "bell", "star"],
+    portraitRowScale: 1.25,
+  });
+  const reel = stage.system.element(area).reel(0);
+  const edges = () => [pictures(0).at(-5)?.symbol, pictures(0).at(-1)?.symbol];
+  reel.roll(0, { distance: 0 });
+  model.write("shown.grid", [["star", "star", "bell"], grid[1]!]);
+  reel.roll(0, { distance: 12, landsAt: 12 });
+  const landed = edges();
+  expect(landed).toEqual(["cherry", "cherry"]);
+  reel.roll(0, { distance: 12, landsAt: 12, settled: true });
+  expect(edges()).toEqual(landed);
+  reel.roll(0, { distance: 0 });
+  expect(edges()).toEqual(landed);
 });
 
 it("attaches every strip slot with its signed grid row so row -1 can be hidden during pull-back", () => {

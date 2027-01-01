@@ -72,7 +72,15 @@ it("reads each layout's pictures when only the landscape layout hides one", () =
   ).toBe("logo-1");
 });
 
-it.each([1, 1.25])(
+it("draws a portrait reel mask the same way with rowScale 1 as without it", () => {
+  const portrait = { ...wholeGame.layouts.portrait, rowScale: 1 };
+  expect(
+    readScene({ ...wholeGame, layouts: { ...wholeGame.layouts, portrait } })
+      .portrait,
+  ).toEqual(readScene(wholeGame).portrait);
+});
+
+it.each([0.8, 1.25])(
   "refuses portrait rowScale %s with a reel mask",
   (rowScale) => {
     const portrait = { ...wholeGame.layouts.portrait, rowScale };

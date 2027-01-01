@@ -1212,8 +1212,27 @@ for (const rowScale of [undefined, 1.25, 0.8]) {
         const [far, near] = [await reel(1), await reel(3)];
         await until(async () => !(await reel(3)).equals(near));
         expect((await reel(1)).equals(far)).toBe(true);
+        if (rowScale !== undefined) {
+          await until(async () => (await under())[3] === true);
+          expect((await under())[1]).toBe(false);
+        }
         await page.setViewportSize(portrait);
         await page.clock.runFor(100);
+        if (rowScale !== undefined) {
+          const uprightCells = clipForElement(
+            scene,
+            portrait.width,
+            portrait.height,
+            "reel-cells",
+          );
+          const upright = await reelsUnderTallPicture(
+            await page.screenshot({ clip: uprightCells }),
+          );
+          expect(upright[3], "the near reel stays open in portrait").toBe(true);
+          expect(upright[1], "the wave has yet to reach the far reel").toBe(
+            false,
+          );
+        }
         await page.setViewportSize(landscape);
         // The wave goes on to the other reels.
         await until(async () => (await under()).join() === open.join());
@@ -1257,25 +1276,52 @@ for (const rowScale of [undefined, 1.25, 0.8]) {
         const page = await context.newPage();
         const under = async () =>
           reelsUnderTallPicture(await page.screenshot({ clip: cells }));
+        const one = page.getByRole("button", { name: "1 open" });
         try {
-          await page.clock.install();
-          await page.goto(staticServer.url);
-          await expect(page.locator(".sl")).toHaveCount(0);
-          await holdTime(page);
-          const one = page.getByRole("button", { name: "1 open" });
-          await one.click();
-          await expect(one).toBeDisabled();
-          await expect(one).not.toBeFocused();
-          await page.setViewportSize(portrait);
-          await page.clock.runFor(320);
-          await page.keyboard.press("Space");
-          await page.clock.runFor(500);
-          expect(await under()).toEqual(expected);
-
-          await page.clock.resume();
-          await page.reload();
-          await expect(page.locator(".sl")).toHaveCount(0);
-          expect(await under()).toEqual(expected);
+          await test.step(
+            "Load the landscape game and hold its clock",
+            async () => {
+              await page.clock.install();
+              await page.goto(staticServer.url);
+              await expect(one).toBeEnabled();
+              await expect(page.locator(".sl")).toHaveCount(0);
+              await holdTime(page);
+            },
+            { timeout: 8_000 },
+          );
+          await test.step(
+            "Start the single-open round in landscape",
+            async () => {
+              await one.click();
+              await expect(one).toBeDisabled();
+              await expect(one).not.toBeFocused();
+            },
+            { timeout: 5_000 },
+          );
+          await test.step(
+            "Turn to portrait and settle with Space",
+            async () => {
+              await page.setViewportSize(portrait);
+              await page.clock.runFor(320);
+              await page.keyboard.press("Space");
+              await page.clock.runFor(500);
+              expect(await under()).toEqual(expected);
+            },
+            { timeout: 6_000 },
+          );
+          await test.step(
+            "Reload in portrait and check the open reel",
+            async () => {
+              await page.clock.resume();
+              await page.reload();
+              await expect(
+                page.getByRole("button", { name: "Spin" }),
+              ).toBeEnabled();
+              await expect(page.locator(".sl")).toHaveCount(0);
+              expect(await under()).toEqual(expected);
+            },
+            { timeout: 8_000 },
+          );
         } finally {
           await context.close();
           await staticServer.stop();
