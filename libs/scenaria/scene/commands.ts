@@ -618,6 +618,10 @@ export function applyEdit(current: BuiltScene, input: EditCommand, authority: Co
     }
   } else if (edit.type === 'SetPortraitLayout' || edit.type === 'RemovePortraitLayout') {
     const afterPortrait = result.data.layouts.portrait;
+    if ((beforePortrait?.rowScale ?? 1) !== (afterPortrait?.rowScale ?? 1)) {
+      const reels = [...elements.values()].find(e => e.kind === 'reels');
+      if (reels) addBlocked(reels.id, 'layout', allDescendants);
+    }
     const safeAreaChanged = JSON.stringify(beforePortrait?.safeArea) !== JSON.stringify(afterPortrait?.safeArea);
     for (const id of elements.keys()) {
       const a = beforePortrait?.placements[id], b = afterPortrait?.placements[id];
