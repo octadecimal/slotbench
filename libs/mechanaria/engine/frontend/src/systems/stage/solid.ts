@@ -4,8 +4,15 @@
 /** How much of a pixel must be there for it to be solid. */
 const solidAlpha = 0.3 * 255;
 
-/** The scene pixels that stay between two solid parts. */
-const gap = 1;
+// What stays between two solid parts is a share of a cell, because a scene pixel is less
+// than one pixel of a phone in a large scene.
+const gapShare = 0.01;
+
+/** The scene pixels that stay between two solid parts in cells of this size. */
+export const gapIn = (cell: {
+  readonly width: number;
+  readonly height: number;
+}) => Math.max(1, gapShare * Math.min(cell.width, cell.height));
 
 /** The spans of one direction: line `i` covers `start + i * step` to one step further. */
 interface Lines {
@@ -111,6 +118,7 @@ function meet(
   otherSize: number,
   across: keyof Point,
   along: keyof Point,
+  gap: number,
 ): boolean {
   const step = other.step * otherSize;
   const base = otherAt[across] + other.start * otherSize;
@@ -144,9 +152,20 @@ function touch(
   other: Solid,
   otherAt: Point,
   otherSize: number,
+  gap: number,
 ): boolean {
   return (
-    meet(one.rows, oneAt, oneSize, other.rows, otherAt, otherSize, "y", "x") &&
+    meet(
+      one.rows,
+      oneAt,
+      oneSize,
+      other.rows,
+      otherAt,
+      otherSize,
+      "y",
+      "x",
+      gap,
+    ) &&
     meet(
       one.columns,
       oneAt,
@@ -156,6 +175,7 @@ function touch(
       otherSize,
       "x",
       "y",
+      gap,
     )
   );
 }
@@ -176,7 +196,7 @@ function largest(full: number, passes: (size: number) => boolean): number {
 
 /**
  * How large both of a pair may become, each around the middle of its cell, before they
- * touch. With `otherStays`, only the first grows.
+ * are nearer than `gap`. With `otherStays`, only the first grows.
  */
 export function fitPair(
   one: Solid,
@@ -184,11 +204,13 @@ export function fitPair(
   other: Solid,
   otherAt: Point,
   full: number,
+  gap: number,
   otherStays = false,
 ): number {
   return largest(
     full,
-    (size) => !touch(one, oneAt, size, other, otherAt, otherStays ? 1 : size),
+    (size) =>
+      !touch(one, oneAt, size, other, otherAt, otherStays ? 1 : size, gap),
   );
 }
 

@@ -34,7 +34,7 @@ import {
   type SymbolLook,
 } from "./drawn-part.ts";
 import { runSyncPreloadStep } from "./preload.ts";
-import { fitInside, fitPair, solidOf, type Solid } from "./solid.ts";
+import { fitInside, fitPair, gapIn, solidOf, type Solid } from "./solid.ts";
 import {
   pixelsOf,
   type CroppedMask,
@@ -1044,6 +1044,8 @@ export function buildScene(
           return [{ reel, at, solid }];
         });
         const sizes = new Map<string, number>();
+        const first = cells[0]?.[0];
+        const gap = gapIn(first ?? opening);
         for (const { winner, at, solid } of placed) {
           // What cannot be measured keeps its size, and so does what stands beside it.
           let fits = at && solid ? full : 1;
@@ -1055,7 +1057,7 @@ export function buildScene(
               fits = Math.min(
                 fits,
                 other.at && other.solid
-                  ? fitPair(solid, at, other.solid, other.at, full)
+                  ? fitPair(solid, at, other.solid, other.at, full, gap)
                   : 1,
               );
             }
@@ -1064,7 +1066,7 @@ export function buildScene(
               fits = Math.min(
                 fits,
                 tall.solid
-                  ? fitPair(solid, at, tall.solid, tall.at, full, true)
+                  ? fitPair(solid, at, tall.solid, tall.at, full, gap, true)
                   : 1,
               );
             }
