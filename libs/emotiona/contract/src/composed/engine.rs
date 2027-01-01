@@ -1,6 +1,7 @@
 use super::{
     ComposedModeDefinition, EVALUATOR_VERSION, FeatureBehavior, GridDimensions, HeldCell,
-    HoldScope, ModeSource, Resolved, StepOn, TriggerTiming,
+    HoldScope, MAX_REELS, ModeSource, Resolved, StepOn, TriggerTiming,
+    drops::{Cell, Leaving, Tiles, Trios},
 };
 use crate::{
     Amount,
@@ -141,6 +142,11 @@ fn play_inner(
                 "reel shifts require natural reel stops",
             ));
         }
+        if opts.forced_base_symbol.is_some() && composed.symbol_drops().is_some() {
+            return Err(RoundError::Evaluation(
+                "symbol drops require natural reel stops",
+            ));
+        }
         if let Some(symbol) = &opts.forced_base_symbol
             && !composed.base.symbols.contains(symbol)
         {
@@ -190,6 +196,7 @@ fn play_inner(
             active_mask,
             grid: empty_grid,
             shift_stops: None,
+            drops: None,
             spin_held: 0,
             feature_held: 0,
             spin_start_feature_held: 0,
@@ -239,6 +246,8 @@ struct EngineState<'a> {
     active_mask: u64,
     grid: Grid,
     shift_stops: Option<Vec<u32>>,
+    /// Tiles and paid trios of a spin with symbol drops.
+    drops: Option<(Tiles, Trios)>,
     spin_held: u64,
     feature_held: u64,
     spin_start_feature_held: u64,
@@ -329,6 +338,16 @@ enum Stage<'a> {
     Credit {
         trace: usize,
         next: usize,
+    },
+    SymbolLeave,
+    SymbolCollect {
+        transform_seq: usize,
+        amount: Amount,
+        removed: [u8; MAX_REELS],
+    },
+    SymbolFall {
+        /// The rows each reel lost.
+        removed: [u8; MAX_REELS],
     },
     SpinSettled,
     FeatureRetriggerCheck,
@@ -844,6 +863,17 @@ impl<'a> ComposedRound<'a> {
                         {
                             state.shift_stops = Some(stops.clone());
                         }
+                        if mode
+                            .grid_effects
+                            .as_ref()
+                            .is_some_and(|cfg| cfg.symbol_drops().is_some())
+                        {
+                            let mut tiles = Tiles::empty(dims.rows);
+                            for (reel, strip) in strips.iter().enumerate() {
+                                tiles.reveal(reel, stops[reel], strip.len());
+                            }
+                            state.drops = Some((tiles, Trios::default()));
+                        }
                         self.record_initial_counts(state);
                         let held_cells = held_cells_list(dims, state.spin_held, state.feature_held);
                         let locked_values = locked_values_list(&state.locked_values);
@@ -1346,11 +1376,11 @@ impl<'a> ComposedRound<'a> {
                     else {
                         return Err("missing composed win trace");
                     };
-                    if let Some((index, candidate)) = candidates
+                    for (index, candidate) in candidates
                         .iter()
                         .enumerate()
                         .skip(next)
-                        .find(|(_, win)| win.accepted())
+                        .filter(|(_, win)| win.accepted())
                     {
                         // Feature modes never carry cascade multipliers.
                         let mult = if state.active_feature.is_some() {
@@ -1360,11 +1390,17 @@ impl<'a> ComposedRound<'a> {
                                 .as_ref()
                                 .map_or(1, |cfg| cfg.cascade_multiplier(state.winning_grids))
                         };
-                        let amount = candidate
+                        let mut amount = candidate
                             .amount
                             .0
                             .checked_mul(u64::from(mult))
                             .ok_or("composed award overflow")?;
+                        if let Some((tiles, trios)) = &mut state.drops {
+                            amount = trios.claim(tiles.trio(candidate.positions[0][1]), amount);
+                            if amount == 0 {
+                                continue;
+                            }
+                        }
                         state.stage = Stage::Credit {
                             trace,
                             next: index + 1,
@@ -1374,11 +1410,14 @@ impl<'a> ComposedRound<'a> {
                             amount: Amount(amount),
                         });
                     }
-
                     if let Some(grid_cfg) = &mode.grid_effects {
                         match grid_cfg.repeat {
                             Repeat::None => {
-                                state.stage = Stage::SpinSettled;
+                                state.stage = if state.drops.is_some() {
+                                    Stage::SymbolLeave
+                                } else {
+                                    Stage::SpinSettled
+                                };
                                 if let (Some(shift), Some(stops), ModeSource::Cyclic(strips)) = (
                                     grid_cfg.reel_shift(),
                                     state.shift_stops.take(),
@@ -1500,6 +1539,108 @@ impl<'a> ComposedRound<'a> {
                     } else {
                         state.stage = Stage::SpinSettled;
                     }
+                }
+                Stage::SymbolLeave => {
+                    let drops = mode
+                        .grid_effects
+                        .as_ref()
+                        .and_then(|cfg| cfg.symbol_drops())
+                        .ok_or("missing symbol drop settings")?;
+                    let Some(leaving) =
+                        Leaving::find(dims, drops.only_when_collected(), |reel, row| {
+                            match state.grid[reel][row].as_deref() {
+                                Some(symbol) if symbol == drops.collector => Cell::Collector,
+                                symbol => symbol
+                                    .and_then(|symbol| drops.value(symbol))
+                                    .map_or(Cell::Staying, |value| Cell::Value(value.0)),
+                            }
+                        })
+                    else {
+                        state.stage = Stage::SpinSettled;
+                        continue;
+                    };
+                    let before = state.grid.clone();
+                    let positions: Vec<Position> = dims
+                        .positions()
+                        .filter(|&[reel, row]| leaving.removed[reel] & (1 << row) != 0)
+                        .collect();
+                    for &[reel, row] in &positions {
+                        state.grid[reel][row] = None;
+                    }
+                    let amount = Amount(leaving.collected());
+                    let removed = leaving.removed;
+                    state.stage = if amount.0 > 0 {
+                        Stage::SymbolCollect {
+                            transform_seq: sequence,
+                            amount,
+                            removed,
+                        }
+                    } else {
+                        Stage::SymbolFall { removed }
+                    };
+                    return Ok(Effect::TransformGrid(Box::new(Transformation {
+                        action: "symbol-leave".to_owned(),
+                        operation: "symbol-leave",
+                        before,
+                        after: state.grid.clone(),
+                        positions,
+                        held: Vec::new(),
+                        held_cells: Vec::new(),
+                        locked_values: Vec::new(),
+                        draw_sequences: Vec::new(),
+                        collected: amount,
+                        subtotal: Some(Amount(leaving.subtotal)),
+                        marker_count: Some(leaving.collectors),
+                        reel_moves: Vec::new(),
+                    })));
+                }
+                Stage::SymbolCollect {
+                    transform_seq,
+                    amount,
+                    removed,
+                } => {
+                    state.stage = Stage::SymbolFall { removed };
+                    return Ok(Effect::Credit {
+                        id: format!("grid-{transform_seq}.collection"),
+                        amount,
+                    });
+                }
+                Stage::SymbolFall { removed } => {
+                    let ModeSource::Cyclic(strips) = &mode.source else {
+                        return Err("symbol drops require cyclic strips");
+                    };
+                    let (tiles, _) = state.drops.as_mut().ok_or("missing symbol drop tiles")?;
+                    let before = state.grid.clone();
+                    let mut reel_moves = Vec::new();
+                    for (reel, strip) in strips.iter().enumerate() {
+                        if let Some([previous, top]) = tiles.fall(reel, removed[reel], strip.len())
+                        {
+                            reel_moves.push([reel, previous, top]);
+                            for (row, cell) in state.grid[reel].iter_mut().enumerate() {
+                                *cell = Some(strip[tiles.stop(reel, row)].clone());
+                            }
+                        }
+                    }
+                    let positions: Vec<Position> = dims
+                        .positions()
+                        .filter(|&[reel, row]| before[reel][row] != state.grid[reel][row])
+                        .collect();
+                    state.stage = Stage::Evaluate;
+                    return Ok(Effect::TransformGrid(Box::new(Transformation {
+                        action: "symbol-fall".to_owned(),
+                        operation: "symbol-fall",
+                        before,
+                        after: state.grid.clone(),
+                        positions,
+                        held: Vec::new(),
+                        held_cells: Vec::new(),
+                        locked_values: Vec::new(),
+                        draw_sequences: Vec::new(),
+                        collected: Amount(0),
+                        subtotal: None,
+                        marker_count: None,
+                        reel_moves,
+                    })));
                 }
                 Stage::SpinSettled => {
                     if let Some(feat_idx) = state.active_feature {

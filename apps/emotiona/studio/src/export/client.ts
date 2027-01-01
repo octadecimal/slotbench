@@ -326,6 +326,13 @@ export function requiredEventCapabilitiesForDefinition(
     ) {
       capabilities.push("reel-shift");
     }
+    if (
+      typeof baseGridEffects === "object" &&
+      baseGridEffects !== null &&
+      "symbolDrops" in baseGridEffects
+    ) {
+      capabilities.push("symbol-drops");
+    }
     const actions =
       typeof baseGridEffects === "object" &&
       baseGridEffects !== null &&

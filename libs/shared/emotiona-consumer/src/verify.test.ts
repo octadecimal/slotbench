@@ -93,6 +93,270 @@ describe("reel shift packages", () => {
   });
 });
 
+describe("symbol drop packages", () => {
+  interface Evidence {
+    payload: Record<string, unknown>;
+    sequence: number;
+  }
+
+  const alter = (
+    filename: string,
+    change: (events: Evidence[]) => boolean,
+  ): Uint8Array =>
+    repackWithRecomputedDigests(
+      loadRunFixture(filename),
+      (_manifest, parts) => {
+        const ledger = parts.find(({ path }) => path === "events.ndjson")!;
+        const rounds = parseNdjson(ledger.body);
+        let changed = false;
+        for (const round of rounds) {
+          changed = change(round["events"] as Evidence[]) || changed;
+        }
+        expect(changed).toBe(true);
+        ledger.body = encodeNdjson(rounds);
+      },
+    );
+
+  const first = (
+    operation: string,
+    change: (payload: Record<string, unknown>) => void,
+  ) => {
+    return (events: Evidence[]) => {
+      const event = events.find(
+        ({ payload }) => payload["operation"] === operation,
+      );
+      if (event) change(event.payload);
+      return event !== undefined;
+    };
+  };
+
+  it("replays three drops and highlights only lines that receive a credit", () => {
+    const verified = verifyArchive(loadRunFixture("run-v8-symbol-drops.tar"));
+    if (!verified.ok) throw new Error(verified.error.message);
+    const { archive } = verified;
+    if (archive.kind !== "run-package") throw new Error("expected run package");
+    expect(archive.odds.rtp).toEqual(makeShare(9n, 1n));
+    expect(archive.math.requiredEventCapabilities).toEqual([
+      "grid-transformations",
+      "symbol-drops",
+    ]);
+    const round = archive.rounds.find(
+      (round) => round["total"] === "14000000",
+    )!;
+    const frames = projectRoundTimeline(archive, round);
+    const changes = frames.filter(({ kind }) => kind === "grid-transformed");
+    expect(changes.map(({ title }) => title)).toEqual([
+      "Value symbols leave · ×1 collector",
+      "Symbols fall",
+      "Value symbols leave · ×2 collectors",
+      "Symbols fall",
+      "Value symbols leave · ×2 collectors",
+      "Symbols fall",
+    ]);
+    expect(changes[1]?.transformation?.reelMoves).toEqual([
+      [0, 3, 2],
+      [1, 1, 0],
+      [2, 1, 0],
+    ]);
+    const evaluations = frames.filter(
+      ({ kind }) => kind === "win-rules-evaluated",
+    );
+    expect(
+      evaluations.map(({ winningPositions }) => winningPositions.length),
+    ).toEqual([3, 4, 0, 0]);
+  });
+
+  it("verifies the setting that removes symbols only once collected", () => {
+    const verified = verifyArchive(
+      loadRunFixture("run-v8-symbol-drops-collected.tar"),
+    );
+    if (!verified.ok) throw new Error(verified.error.message);
+  });
+
+  it.each([
+    [
+      "a top stop",
+      first("symbol-fall", (payload) => {
+        (payload["reelMoves"] as number[][])[0]![2] = 1;
+      }),
+    ],
+    [
+      "an entering symbol",
+      first("symbol-fall", (payload) => {
+        (payload["after"] as string[][])[0]![0] = "C";
+      }),
+    ],
+    [
+      "a collector count",
+      first("symbol-leave", (payload) => {
+        payload["markerCount"] = 2;
+      }),
+    ],
+    [
+      "a missing drop",
+      (events: Evidence[]) => {
+        const falls = events.flatMap(({ payload }, index) =>
+          payload["operation"] === "symbol-fall" ? [index] : [],
+        );
+        const index = falls.at(-1) ?? -1;
+        if (index < 0) return false;
+        events.splice(index, 1);
+        events.forEach((event, sequence) => (event.sequence = sequence));
+        return true;
+      },
+    ],
+  ])("rejects %s that the frozen strips disprove", (_name, change) => {
+    expect(verifyArchive(alter("run-v8-symbol-drops.tar", change)).ok).toBe(
+      false,
+    );
+  });
+
+  it("rejects a removal without a collector when symbols leave once collected", () => {
+    const altered = repackWithRecomputedDigests(
+      loadRunFixture("run-v8-symbol-drops-collected.tar"),
+      (_manifest, parts) => {
+        const ledger = parts.find(({ path }) => path === "events.ndjson")!;
+        const rounds = parseNdjson(ledger.body);
+        const round = rounds.find(({ total }) => total === "2000000")!;
+        const events = round["events"] as Evidence[];
+        const reveal = events.find(
+          ({ payload }) => payload["kind"] === "grid-revealed",
+        )!;
+        const grid = reveal.payload["columns"] as string[][];
+        // Three P show on the bottom row, with no collector on the board.
+        const positions = [
+          [0, 2],
+          [1, 2],
+          [2, 2],
+        ];
+        expect([grid[0]![2], grid[1]![2], grid[2]![2]]).toEqual([
+          "P",
+          "P",
+          "P",
+        ]);
+        const emptied: (string | null)[][] = grid.map((reel, index) =>
+          reel.map((symbol, row) => (index < 3 && row === 2 ? null : symbol)),
+        );
+        expect(
+          emptied.flat().filter((cell) => ["K", "P", "Q"].includes(cell ?? "")),
+        ).toEqual([]);
+        const end = events.length - 1;
+        events.splice(end, 0, {
+          ...events[end]!,
+          payload: {
+            kind: "grid-transformed",
+            operation: "symbol-leave",
+            action: "symbol-leave",
+            before: grid,
+            after: emptied,
+            positions,
+            held: [],
+            drawSequences: [],
+            collected: "0",
+            subtotal: "3000000",
+            markerCount: 0,
+          },
+        });
+        events.forEach((event, sequence) => (event.sequence = sequence));
+        ledger.body = encodeNdjson(rounds);
+      },
+    );
+    const result = verifyArchive(altered);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.message).toBe(
+      "expected round-completed in symbol drop ledger",
+    );
+  });
+
+  it("rejects a line credit that pays a trio again", () => {
+    const micro = 1_000_000n;
+    const plus = (amount: unknown, extra: bigint) =>
+      (BigInt(String(amount)) + extra).toString();
+    // Board two is due 3× on a trio that already got 2×. Crediting the full 5×
+    // turns the 14× round into 16×, and every total moves with it.
+    const bytes = loadRunFixture("run-v8-symbol-drops.tar");
+    const original = verifyArchive(bytes);
+    if (!original.ok) throw new Error(original.error.message);
+    const { archive } = original;
+    if (archive.kind !== "run-package") throw new Error("expected run package");
+    const planHash = computePlanHash({
+      ...archive.allocation,
+      rtp: makeShare(10n, 1n),
+      exacts: archive.allocation.exacts.map((exact) =>
+        exact.payout === 14n * micro
+          ? { ...exact, payout: 16n * micro }
+          : exact,
+      ),
+    });
+    const runHash = computeRunHash(planHash, archive.settings);
+    const altered = repackWithRecomputedDigests(bytes, (manifest, parts) => {
+      const part = (name: string) => parts.find(({ path }) => path === name)!;
+      const rounds = parseNdjson(part("events.ndjson").body);
+      const round = rounds.find(({ total }) => total === "14000000")!;
+      const events = round["events"] as (Evidence & {
+        delta: string;
+        runningTotal: string;
+      })[];
+      const credit = events.findIndex(
+        ({ payload }) =>
+          payload["kind"] === "award-applied" &&
+          !String(payload["id"]).endsWith(".collection") &&
+          payload["requested"] === String(3n * micro),
+      );
+      expect(credit).toBeGreaterThan(-1);
+      events[credit]!.payload["requested"] = String(5n * micro);
+      events[credit]!.delta = String(5n * micro);
+      for (const event of events.slice(credit)) {
+        event.runningTotal = plus(event.runningTotal, 2n * micro);
+      }
+      round["total"] = String(16n * micro);
+      part("events.ndjson").body = encodeNdjson(rounds);
+
+      const pool = parseNdjson(part("pool.ndjson").body);
+      pool.find(({ payout }) => payout === "14000000")!["payout"] = String(
+        16n * micro,
+      );
+      part("pool.ndjson").body = encodeNdjson(pool);
+
+      const targets = JSON.parse(
+        new TextDecoder().decode(part("targets.json").body),
+      ) as JsonObject & {
+        checkpoint: { runHash: string };
+        allocation: {
+          exacts: { payout: string }[];
+          rtp: { numerator: string };
+        };
+      };
+      targets.allocation.exacts.find(
+        ({ payout }) => payout === "14000000",
+      )!.payout = String(16n * micro);
+      targets.allocation.rtp.numerator = "10";
+      targets.checkpoint.runHash = runHash;
+      part("targets.json").body = encodeCanonicalJsonLine(targets);
+      (manifest["odds"] as { rtp: { numerator: string } }).rtp.numerator = "10";
+      manifest["planHash"] = planHash;
+      manifest["runHash"] = runHash;
+    });
+    const result = verifyArchive(altered);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.message).toBe(
+      "symbol drop credit disagrees with the rebuilt board",
+    );
+  });
+
+  it("rejects a package without the symbol drop capability", () => {
+    const altered = repackWithRecomputedDigests(
+      loadRunFixture("run-v8-symbol-drops.tar"),
+      (manifest) => {
+        manifest["requiredEventCapabilities"] = ["grid-transformations"];
+      },
+    );
+    expect(verifyArchive(altered).ok).toBe(false);
+  });
+});
+
 interface TarPart {
   path: string;
   body: Uint8Array;

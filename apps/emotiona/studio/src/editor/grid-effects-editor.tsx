@@ -1,3 +1,4 @@
+import { SymbolDropsFields, type SymbolDropsView } from "./symbol-drops-fields";
 import { segmentedClassName } from "@slotbench/ui/segmented";
 import { Button } from "@slotbench/ui/button";
 import { FeatureActions } from "./feature-editor/controls";
@@ -73,6 +74,14 @@ export function normalizeGridEffectsForSave(
   config: GridEffectsConfigV8,
   symbols: readonly LinesSymbol[],
 ): GridEffectsConfigV8 {
+  if (config.symbolDrops !== undefined) {
+    return {
+      repeat: "none",
+      limit: 0,
+      actions: [],
+      symbolDrops: config.symbolDrops,
+    };
+  }
   if (config.reelShift !== undefined) {
     return {
       repeat: "none",
@@ -159,7 +168,8 @@ export function roundCounterEligibilityIssues(
     (draft.gridEffects.repeat !== "none" ||
       draft.gridEffects.limit !== 0 ||
       draft.gridEffects.actions.length > 0 ||
-      draft.gridEffects.reelShift !== undefined)
+      draft.gridEffects.reelShift !== undefined ||
+      draft.gridEffects.symbolDrops !== undefined)
   ) {
     issues.push(
       "Set Repeat behavior to No repeat and remove ordered grid actions before enabling a paid-round counter.",
@@ -1445,7 +1455,9 @@ export function GridEffectsEditor({
   revisionId,
   onEnableFreeSpins,
   onEnableHoldSpin,
+  onOpenGameView,
 }: {
+  onOpenGameView?: (view: SymbolDropsView) => void;
   value: LinesDraft;
   config: GridEffectsConfigV8;
   edit: Edit;
@@ -1457,6 +1469,7 @@ export function GridEffectsEditor({
   const symbols = value.symbols.filter(({ enabled }) => enabled);
   const roundCounter = config.roundCounter;
   const reelShift = config.reelShift;
+  const symbolDrops = config.symbolDrops;
   const dimensions = draftDimensions(value);
   const layout = value.winRules?.layout;
   const shiftBlocker =
@@ -1465,7 +1478,10 @@ export function GridEffectsEditor({
     value.holdSpin ||
     hasAlternateWager(value)
       ? "Reel shift requires cyclic reels on an ordinary paid spin without features."
-      : config.repeat !== "none" || config.actions.length > 0 || roundCounter
+      : config.repeat !== "none" ||
+          config.actions.length > 0 ||
+          roundCounter ||
+          symbolDrops
         ? "Set Repeat behavior to No repeat and remove other grid actions first."
         : layout &&
             layout.inactive.some(([reel, row]) =>
@@ -1494,7 +1510,9 @@ export function GridEffectsEditor({
               ? "Paid-round counter carries 0–6 markers across paid spins, converts at 7 via Mystery, and resets to 0."
               : reelShift
                 ? "Score the starting grid and score again if any selected reel shifts."
-                : "Actions run in order before Win Rules, including after each refill or respin."}
+                : symbolDrops
+                  ? "Score each board, collect, then drop until no value symbol is due to leave."
+                  : "Actions run in order before Win Rules, including after each refill or respin."}
           </p>
           <div className="studio-preview-line">
             <div className="studio-feature-row">
@@ -1602,13 +1620,15 @@ export function GridEffectsEditor({
             <li>
               {reelShift
                 ? `Shift eligible reels with ${reelShift.marker} just above the window, then evaluate and credit again`
-                : config.repeat === "cascade"
-                  ? config.untilNoWin
-                    ? `Remove accepted wins, drop and refill until no win · safety bound ${config.limit}`
-                    : `Remove accepted wins, drop and refill · up to ${config.limit}`
-                  : config.repeat === "respin"
-                    ? `Respin unheld cells · up to ${config.limit}`
-                    : "No repeat · settle spin"}
+                : symbolDrops
+                  ? `Collect, remove value symbols ${symbolDrops.leave ? "once collected" : "always"}, drop the next stops and evaluate again`
+                  : config.repeat === "cascade"
+                    ? config.untilNoWin
+                      ? `Remove accepted wins, drop and refill until no win · safety bound ${config.limit}`
+                      : `Remove accepted wins, drop and refill · up to ${config.limit}`
+                    : config.repeat === "respin"
+                      ? `Respin unheld cells · up to ${config.limit}`
+                      : "No repeat · settle spin"}
             </li>
             <li>Settle round</li>
           </ol>
@@ -1725,7 +1745,15 @@ export function GridEffectsEditor({
           )}
         </fieldset>
       )}
-      {view === "Rules" && !reelShift && (
+      {view === "Rules" && (
+        <SymbolDropsFields
+          value={value}
+          config={config}
+          change={change}
+          onOpenView={onOpenGameView}
+        />
+      )}
+      {view === "Rules" && !reelShift && !symbolDrops && (
         <>
           <fieldset
             className="studio-feature-card"
@@ -1927,7 +1955,9 @@ export function GridEffectsEditor({
       )}
       {view === "Test" && <FeatureTest key={revisionId} value={value} />}
       <FeatureActions
-        canEnable={symbols.length > 0 && !roundCounter && !reelShift}
+        canEnable={
+          symbols.length > 0 && !roundCounter && !reelShift && !symbolDrops
+        }
         onEnableFreeSpins={onEnableFreeSpins}
         onEnableHoldSpin={onEnableHoldSpin}
         disable={[

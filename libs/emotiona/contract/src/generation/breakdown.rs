@@ -123,6 +123,9 @@ struct Credit<'a> {
     positions: Vec<[usize; 2]>,
     grid_sequence: usize,
     substitutes: Vec<[usize; 2]>,
+    /// Which part of a symbol drop return this credit is.
+    drop_part: Option<&'static str>,
+    later_board: bool,
 }
 
 struct InspectionBudget {
@@ -303,6 +306,12 @@ fn record_round(
     let mut grid: Vec<Vec<Option<String>>> = Vec::new();
     let mut grid_sequence = 0;
     let mut shifted_grid = None;
+    // Boards after the first fall of a game with symbol drops.
+    let mut later_board = false;
+    let symbol_drops = generation
+        .snapshot
+        .composed()
+        .is_some_and(|game| game.symbol_drops().is_some());
     let mut first_grid = None;
     let wager = generation.snapshot.wager();
     let is_classic =
@@ -339,8 +348,10 @@ fn record_round(
                 }
                 candidates.clear();
                 collection = None;
+                later_board = false;
             }
             Payload::GridTransformed(change) => {
+                later_board |= change.operation == "symbol-fall";
                 if change.operation == "reel-shift" {
                     shifted_grid = Some(event.sequence);
                 }
@@ -417,6 +428,15 @@ fn record_round(
                 }
             }
             Payload::AwardApplied { id, requested } => {
+                let drop_part = symbol_drops.then(|| {
+                    // A difference requests less than the run's full award, and
+                    // a capped credit does not change what was requested.
+                    match candidates.get(id.as_str()) {
+                        Some(win) if *requested < win.amount => "Longer-run difference",
+                        Some(_) => "First line pay",
+                        None => "Symbol collection",
+                    }
+                });
                 let (rule, line, symbol, positions) = if let Some(win) = candidates.get(id.as_str())
                 {
                     (
@@ -475,6 +495,8 @@ fn record_round(
                     positions,
                     grid_sequence,
                     substitutes,
+                    drop_part,
+                    later_board,
                 });
                 if let Some(feature) = features.get_mut(&event.mode_path) {
                     feature.rtp =
@@ -497,6 +519,8 @@ fn record_round(
             requested,
             grid_sequence,
             substitutes,
+            drop_part,
+            later_board,
             ..
         } = credit;
         let reference = EventRef {
@@ -525,7 +549,12 @@ fn record_round(
                 "Original reel grid",
             ),
             (shifted_grid == Some(grid_sequence), "Shifted reel grid"),
-        ] {
+            (symbol_drops && !later_board, "Opening board"),
+            (symbol_drops && later_board, "Later boards"),
+        ]
+        .into_iter()
+        .chain(drop_part.map(|part| (true, part)))
+        {
             if applies {
                 tags.entry(tag)
                     .or_default()

@@ -114,6 +114,13 @@ export async function readTargetRound(
   const spins: string[] = [];
   const tags = new Set<string>();
   let shiftedGrid = false;
+  const dropRound = events.some(
+    ({ payload }) =>
+      payload.kind === "grid-transformed" &&
+      payload.operation === "symbol-leave",
+  );
+  let laterBoard = false;
+  const dropBoard = () => (laterBoard ? "Later boards" : "Opening board");
   for (const { sequence, payload, modePath, delta } of events) {
     switch (payload.kind) {
       case "feature-entered":
@@ -135,6 +142,7 @@ export async function readTargetRound(
       case "grid-transformed":
         grid = payload.after;
         if (payload.operation === "reel-shift") shiftedGrid = true;
+        if (payload.operation === "symbol-fall") laterBoard = true;
         if (payload.lockedValues) {
           for (const [[col, row]] of payload.lockedValues) {
             const key = `${col},${row}`;
@@ -185,7 +193,9 @@ export async function readTargetRound(
             : "Free Spins"
           : shiftedGrid
             ? "Shifted reel grid"
-            : "Base";
+            : dropRound
+              ? dropBoard()
+              : "Base";
         const win = candidates.find(({ id }) => id === payload.id);
         if (win) {
           tags.add("Symbol · " + win.symbolId);
@@ -193,15 +203,26 @@ export async function readTargetRound(
           const positions = win.positions
             .map(([reel, row]) => `${reel + 1}.${row + 1}`)
             .join(" ");
+          let part = "";
+          if (dropRound) {
+            const difference = payload.requested < win.amount;
+            tags.add(dropBoard());
+            tags.add(difference ? "Longer-run difference" : "First line pay");
+            if (difference) part = " · longer-run difference";
+          }
           const waysSuffix =
             win.ways !== undefined ? ` ×${win.ways.toString()}` : "";
           wins.push(
-            `${scopeLabel} · ${win.ruleId} · ${win.symbolId}${waysSuffix} (${positions})`,
+            `${scopeLabel} · ${win.ruleId} · ${win.symbolId}${waysSuffix} (${positions})${part}`,
           );
           break;
         }
         if (collection && collection.id === payload.id) {
           tags.add("Rule · " + collection.action);
+          if (dropRound) {
+            tags.add(dropBoard());
+            tags.add("Symbol collection");
+          }
           const positions = collection.positions
             .map(([reel, row]) => `${reel + 1}.${row + 1}`)
             .join(" ");

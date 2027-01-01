@@ -434,6 +434,7 @@ pub(super) fn resolve_draft_v8(draft: Draft) -> Result<ResolvedSnapshot, String>
     let wager_mode = draft.wager_mode.map(|Object(mode)| mode);
     composed::validate_wager_mode(wager_mode.as_ref(), &base, &feature_modes, &features)?;
     composed::validate_base_grid_options(&base, &feature_modes, &features, wager_mode.as_ref())?;
+    composed::validate_symbol_drops(&base, dimensions, layout.as_ref())?;
     composed::validate_round_counter(
         &base,
         &feature_modes,
@@ -826,6 +827,7 @@ pub(super) fn read_canonical_composed(bytes: &[u8]) -> Result<ResolvedSnapshot, 
     let wager_mode = wager_mode_opt.map(|Object(mode)| mode);
     composed::validate_wager_mode(wager_mode.as_ref(), &base, &feature_modes, &features)?;
     composed::validate_base_grid_options(&base, &feature_modes, &features, wager_mode.as_ref())?;
+    composed::validate_symbol_drops(&base, dimensions, layout.as_ref())?;
     composed::validate_round_counter(
         &base,
         &feature_modes,

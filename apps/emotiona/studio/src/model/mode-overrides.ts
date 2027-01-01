@@ -245,10 +245,15 @@ function baseWinRulesSnapshot(draft: LinesDraft): ModeWinRules {
   return stripWinRulesLayout(draft.winRules ?? classicWinRules);
 }
 
+/** Settings that only base play can use are never copied into a feature. */
+function isInheritableGridEffects(settings: GridEffectsConfigV8) {
+  return !settings.reelShift && !settings.symbolDrops;
+}
+
 function baseGridEffectsSnapshot(
   draft: LinesDraft,
 ): GridEffectsConfigV8 | null {
-  return draft.gridEffects && !draft.gridEffects.reelShift
+  return draft.gridEffects && isInheritableGridEffects(draft.gridEffects)
     ? structuredClone(withoutCascadeMultipliers(draft.gridEffects))
     : null;
 }
@@ -327,7 +332,7 @@ export function resolveModeDraft(
   const resolvedGridEffects: GridEffectsConfigV8 | undefined =
     gridEffectsOverridden
       ? (override.gridEffects ?? undefined)
-      : draft.gridEffects && !draft.gridEffects.reelShift
+      : draft.gridEffects && isInheritableGridEffects(draft.gridEffects)
         ? withoutCascadeMultipliers(draft.gridEffects)
         : undefined;
 
@@ -480,6 +485,9 @@ export function setModeGridEffects(
   }
   if (next?.reelShift) {
     throw new Error("Reel shift is allowed only in the base mode.");
+  }
+  if (next?.symbolDrops) {
+    throw new Error("Symbol drops is allowed only in the base mode.");
   }
   const existing = draft.modeOverrides?.[modeId] ?? {};
   return setModeOverride(draft, modeId, {

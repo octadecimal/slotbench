@@ -58,6 +58,11 @@ interface GridTransformMotion {
     readonly reels: readonly number[];
     readonly runningTotal: bigint;
   };
+  /** The wins of a board, shown before its value symbols leave. */
+  readonly symbolLeave?: {
+    readonly wins: ExtractedWins;
+    readonly runningTotal: bigint;
+  };
   readonly cascade?: {
     readonly chainIndex: number;
     readonly wins: ExtractedWins;
@@ -353,6 +358,9 @@ function extractWinsFromEvents(
     for (const candidate of event.payload.candidates) {
       if (candidate.disposition !== "accepted") continue;
       consumedIds.add(candidate.id);
+      // Symbol drops pays a run once, so only lines that receive a credit light up.
+      if (draft.gridEffects?.symbolDrops && !creditedById.has(candidate.id))
+        continue;
       for (const [reel, row] of candidate.positions) {
         winCells.add(`${reel},${row}`);
       }
@@ -447,6 +455,10 @@ function operationLabel(operation: string, stepIndex: number): string {
       return `⚡ Grid Effects · Cascade ${stepIndex}`;
     case "reel-shift":
       return "Reel shift";
+    case "symbol-leave":
+      return "Value symbols leave";
+    case "symbol-fall":
+      return "Symbols fall";
     case "respin":
       return `⚡ Grid Effects · Respin ${stepIndex}`;
     case "mystery":
@@ -584,12 +596,25 @@ function buildGridTransformStep(options: {
   const motion: GridTransformMotion = {
     operation: transform.operation,
     beforeGrid: transform.before,
-    ...(transform.reelMoves && {
-      reelShift: {
-        reels: transform.reelMoves.map(([reel]) => reel),
+    ...(transform.operation === "symbol-leave" && {
+      symbolLeave: {
+        wins: extractWinsFromEvents(
+          precedingEvents,
+          transform.before,
+          draft,
+          symbols,
+          fmt,
+        ),
         runningTotal: transformEvent.runningTotal,
       },
     }),
+    ...(transform.operation === "reel-shift" &&
+      transform.reelMoves && {
+        reelShift: {
+          reels: transform.reelMoves.map(([reel]) => reel),
+          runningTotal: transformEvent.runningTotal,
+        },
+      }),
     newlyLockedCells: new Set([
       ...newlyLockedKeys,
       ...[...heldSet].filter((key) => !previousHeldCells.has(key)),
@@ -633,10 +658,12 @@ function buildGridTransformStep(options: {
     ? collectionCreditEvent.delta
     : transform.collected;
 
+  const markerNoun =
+    transform.operation === "symbol-leave" ? "collector" : "marker";
   const markerText =
     transform.markerCount === undefined
       ? ""
-      : ` ×${transform.markerCount} ${transform.markerCount === 1 ? "marker" : "markers"}`;
+      : ` ×${transform.markerCount} ${markerNoun}${transform.markerCount === 1 ? "" : "s"}`;
   const stepChips: OutcomeChip[] = [...stepWins.chips];
   if (collectedDisplay > 0n) {
     stepChips.push({
@@ -685,7 +712,9 @@ function buildGridTransformStep(options: {
       counts.push(`${spinOnlyHeld} held`);
     }
     if (changedSet.size > 0) {
-      counts.push(`${changedSet.size} dropped`);
+      counts.push(
+        `${changedSet.size} ${transform.operation === "symbol-leave" ? "left" : "dropped"}`,
+      );
     }
     stepChips.push({
       text: counts.join(" · "),
@@ -795,9 +824,12 @@ function buildGridTransformStep(options: {
       `Reels ${motion.reelShift.reels.map((reel) => reel + 1).join(", ")} shifted down`,
     );
   } else if (changedSet.size > 0) {
-    detailParts.push(
-      `${changedSet.size} ${transform.operation === "mystery" ? "revealed" : "refilled"}`,
-    );
+    const verb = {
+      mystery: "revealed",
+      "symbol-leave": "left",
+      "symbol-fall": "changed",
+    }[transform.operation as string];
+    detailParts.push(`${changedSet.size} ${verb ?? "refilled"}`);
   }
   if (collectedDisplay > 0n) {
     detailParts.push(`+${fmt(collectedDisplay)} collected${markerText}`);
@@ -809,11 +841,14 @@ function buildGridTransformStep(options: {
   const stepLabel =
     transform.operation === "reel-shift"
       ? "Shifted grid"
-      : transform.operation === "cascade"
-        ? `Cascade step ${stepIndex}${stepOf}`
-        : transform.operation === "respin"
-          ? `Respin step ${stepIndex}${stepOf}`
-          : `${transform.operation[0]?.toUpperCase() ?? ""}${transform.operation.slice(1)} step ${stepIndex}${stepOf}`;
+      : transform.operation === "symbol-leave" ||
+          transform.operation === "symbol-fall"
+        ? operationLabel(transform.operation, stepIndex)
+        : transform.operation === "cascade"
+          ? `Cascade step ${stepIndex}${stepOf}`
+          : transform.operation === "respin"
+            ? `Respin step ${stepIndex}${stepOf}`
+            : `${transform.operation[0]?.toUpperCase() ?? ""}${transform.operation.slice(1)} step ${stepIndex}${stepOf}`;
 
   return {
     kind: "grid-effect",

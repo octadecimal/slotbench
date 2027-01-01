@@ -1,3 +1,5 @@
+import dropsDefinition from "../../../../../libs/emotiona/contract/tests/fixtures/symbol-drops-v8.json";
+import { previewDefinition } from "../library/imports";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
@@ -310,6 +312,21 @@ it.each([false, true])(
     }
   },
 );
+
+it("lists the stops that can enter next with symbol drops", async () => {
+  const initial = previewDefinition(JSON.stringify(dropsDefinition));
+  await renderReelsInShell(initial);
+  expect(
+    screen.getByText(/^Reel 1 can refill from above: stop/u),
+  ).toHaveTextContent(/stop 6 · P, then stop 5 · B, then stop 4 · A/u);
+  const inspector = within(
+    screen.getByRole("complementary", { name: "Inspector" }),
+  );
+  fireEvent.click(inspector.getByText("Draw source"));
+  expect(inspector.getByLabelText("Draw source")).toHaveAccessibleDescription(
+    "Symbol drops requires cyclic reel strips. Turn off Symbol drops to use independent cells.",
+  );
+});
 
 it("enables Fit this reel and Fit arrangement on Free Spins with CappedContinuation and pre-selects genetic scopes", async () => {
   const user = userEvent.setup();

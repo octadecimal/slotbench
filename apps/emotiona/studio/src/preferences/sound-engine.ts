@@ -373,8 +373,12 @@ export function playPlaytestGridEffectCue(
   operation: string,
   signal?: AbortSignal,
 ): void {
-  if (!Object.hasOwn(gridEffectCues, operation)) return;
-  playCue("playtest", gridEffectCues[operation] ?? [], signal);
+  // Symbol drops sounds like removing cells and refilling them.
+  const cue =
+    { "symbol-leave": "remove", "symbol-fall": "refill" }[operation] ??
+    operation;
+  if (!Object.hasOwn(gridEffectCues, cue)) return;
+  playCue("playtest", gridEffectCues[cue] ?? [], signal);
 }
 
 export function playGenerationBucketCue(

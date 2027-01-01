@@ -65,6 +65,8 @@ const effectLabels: Readonly<Partial<Record<string, string>>> = {
   remove: "Remove",
   refill: "Refill",
   respin: "Respin",
+  "symbol-leave": "Value symbols leave",
+  "symbol-fall": "Symbols fall",
 };
 
 export function cabinetGeometry(grid: CabinetGrid, layout: Layout | undefined) {
@@ -277,7 +279,10 @@ export function stepMotion(
     ];
   }
 
-  const animateBefore = operation === "collect" || operation === "remove";
+  const animateBefore =
+    operation === "collect" ||
+    operation === "remove" ||
+    operation === "symbol-leave";
   const effect = reconstructGridEffectMotion({
     ...(animateBefore
       ? motionOptions(before, layout, previous, speed)
@@ -306,9 +311,32 @@ export function stepMotion(
     waitMs: Math.max(effectStepWaitMs(speed), lastLanding(effect)),
     cue: (signal) => playPlaytestGridEffectCue(operation, signal),
   };
+  const paid = motion.symbolLeave?.wins;
+  if (paid && paid.winCells.size > 0) {
+    return [
+      {
+        frame: {
+          grid: before,
+          winCells: paid.winCells,
+          winLines: paid.winLines,
+          changedCells: NO_CELLS,
+          motionBeat: "highlight",
+          motionLabel: "Highlight paid lines",
+        },
+        waitMs: scaledMotionMs(620, 1, speed),
+        cue: silent,
+      },
+      effectBeat,
+    ];
+  }
   // `collect` and `remove` animate the grid they clear, so they settle on the
   // result and its wins. A cascade or refill shows that grid itself.
-  if (!animateBefore || followedByCascade || nextOperation === "refill")
+  if (
+    !animateBefore ||
+    followedByCascade ||
+    nextOperation === "refill" ||
+    nextOperation === "symbol-fall"
+  )
     return [effectBeat];
   return [
     effectBeat,

@@ -1,7 +1,9 @@
 //! Unified composable Evaluator 8 (`emotiona-composed-math`) domain types and validation.
+mod drops;
 mod engine;
 mod fast;
 
+pub(crate) use drops::validate_symbol_drops;
 pub use engine::{ForcedComposedOptions, forced_composed_round};
 pub(crate) use engine::{play, play_with_counter};
 pub(crate) use fast::{FastBaseSpin, fast_base_spin, fast_forced_features};
@@ -420,6 +422,13 @@ impl Resolved {
             .and_then(grid_effects::Config::reel_shift)
     }
 
+    pub fn symbol_drops(&self) -> Option<&grid_effects::SymbolDrops> {
+        self.base
+            .grid_effects
+            .as_ref()
+            .and_then(grid_effects::Config::symbol_drops)
+    }
+
     pub fn has_locked_coins(&self) -> bool {
         self.features
             .iter()
@@ -446,6 +455,21 @@ pub(crate) fn validate_base_grid_options(
                 && wager_mode.is_none()
                 && matches!(base.source, ModeSource::Cyclic(_)),
             "reelShift requires ordinary-stake cyclic base play without features",
+        )?;
+    }
+    let drops = |mode: &ComposedModeDefinition| {
+        mode.grid_effects
+            .as_ref()
+            .and_then(grid_effects::Config::symbol_drops)
+            .is_some()
+    };
+    if drops(base) || feature_modes.iter().any(drops) {
+        require(
+            features.is_empty()
+                && feature_modes.is_empty()
+                && wager_mode.is_none()
+                && matches!(base.source, ModeSource::Cyclic(_)),
+            "symbolDrops requires ordinary-stake cyclic base play without features",
         )?;
     }
     let guarded = |mode: &ComposedModeDefinition| {

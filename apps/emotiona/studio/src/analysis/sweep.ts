@@ -305,6 +305,39 @@ function defaultPaytableBounds(
   return { lower: multiplier(low), upper: multiplier(high) };
 }
 
+/**
+ * Symbol drops pays a longer run the difference, so an award may not leave the
+ * range set by the same symbol's next shorter and longer runs.
+ */
+function boundedByRuns(
+  draft: LinesDraft,
+  cell: { readonly symbolId: string; readonly count: number },
+  rule:
+    | { readonly min?: string | undefined; readonly max?: string | undefined }
+    | undefined,
+): { readonly min?: string; readonly max?: string } {
+  const units = (value: string) => BigInt(awardUnits([value], "exact"));
+  const runs = draft.awards
+    .filter(({ symbolId }) => symbolId === cell.symbolId)
+    .sort((a, b) => a.count - b.count)
+    .flatMap(({ symbolId, count }) => {
+      const { amount } = readPayCell(draft, { symbolId, count });
+      return amount ? [{ count, amount }] : [];
+    });
+  const shorter = runs.filter(({ count }) => count < cell.count).at(-1);
+  const longer = runs.find(({ count }) => count > cell.count);
+  const min = [rule?.min, shorter?.amount]
+    .filter((value) => value !== undefined)
+    .sort((a, b) => (units(a) < units(b) ? 1 : -1))[0];
+  const max = [rule?.max, longer?.amount]
+    .filter((value) => value !== undefined)
+    .sort((a, b) => (units(a) > units(b) ? 1 : -1))[0];
+  return {
+    ...(min !== undefined && { min }),
+    ...(max !== undefined && { max }),
+  };
+}
+
 function defaultDecimalAwardBounds(current: bigint): {
   readonly lower: string;
   readonly upper: string;
@@ -499,12 +532,10 @@ export function sweepParameters(
     if (!symbol || !pay.amount || pay.policy === "Locked") continue;
     const currentUnits = BigInt(awardUnits([pay.amount], "exact"));
     const stepUnits = BigInt(awardUnits([pay.increment], "exact"));
-    const defaults = defaultPaytableBounds(
-      currentUnits,
-      stepUnits,
-      pay.rule?.min,
-      pay.rule?.max,
-    );
+    const { min, max } = resolvedDraft.gridEffects?.symbolDrops
+      ? boundedByRuns(resolvedDraft, cell, pay.rule)
+      : (pay.rule ?? {});
+    const defaults = defaultPaytableBounds(currentUnits, stepUnits, min, max);
     result.push({
       kind: "paytable-award",
       family: "awards",
@@ -526,8 +557,8 @@ export function sweepParameters(
       currentLabel: `${pay.amount}×`,
       defaultLower: defaults.lower,
       defaultUpper: defaults.upper,
-      ...(pay.rule?.min !== undefined ? { min: pay.rule.min } : {}),
-      ...(pay.rule?.max !== undefined ? { max: pay.rule.max } : {}),
+      ...(min !== undefined ? { min } : {}),
+      ...(max !== undefined ? { max } : {}),
     });
   }
 
@@ -607,7 +638,10 @@ export function sweepParameters(
         increment: "1",
       });
     }
-  } else if (!resolvedDraft.gridEffects?.reelShift) {
+  } else if (
+    !resolvedDraft.gridEffects?.reelShift &&
+    !resolvedDraft.gridEffects?.symbolDrops
+  ) {
     // 2b. Cyclic per-reel symbol stop counts (active mode when source === "cyclic")
     for (let reel = 0; reel < resolvedDraft.strips.length; reel++) {
       const strip = resolvedDraft.strips[reel];

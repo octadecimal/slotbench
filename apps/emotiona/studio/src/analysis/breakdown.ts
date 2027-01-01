@@ -159,6 +159,11 @@ export function readBreakdown(
     "Truncated award",
     "Original reel grid",
     "Shifted reel grid",
+    "First line pay",
+    "Longer-run difference",
+    "Symbol collection",
+    "Opening board",
+    "Later boards",
   ]);
   const tags = array(wire.tags, allowedTags.size).map((value) => {
     const [key, row] = array(value, 2);

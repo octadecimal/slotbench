@@ -6,6 +6,8 @@ import {
   maxRoundEvidenceSteps,
   readTargetRound,
 } from "./round-evidence";
+import { verifyArchive } from "@emotiona/consumer";
+import goldenBase64 from "../../../../../libs/emotiona/export/tests/fixtures/run-v8-symbol-drops.tar?base64";
 
 const digest = "b".repeat(64);
 const seed = Array.from({ length: 32 }, (_, index) => index);
@@ -415,4 +417,30 @@ describe("Targets round evidence for cascade multipliers", () => {
     expect(round.bonus).toBe(0n);
     expect(round.tags).toContain("Rule · pay-a");
   });
+});
+
+it("labels symbol drop awards by part and board", async () => {
+  const bytes = Uint8Array.from(atob(goldenBase64), (char) =>
+    char.charCodeAt(0),
+  );
+  const verified = verifyArchive(bytes);
+  if (!verified.ok || verified.archive.kind !== "run-package")
+    throw new Error("expected a run package");
+  const golden = verified.archive.rounds.find(
+    (round) => round["total"] === "14000000",
+  );
+  const { round } = await readTargetRound(golden);
+  expect(round.tags).toEqual(
+    expect.arrayContaining([
+      "First line pay",
+      "Longer-run difference",
+      "Symbol collection",
+      "Opening board",
+      "Later boards",
+    ]),
+  );
+  expect(round.patternLabel).toMatch(
+    /^Opening board .*Later boards .*longer-run difference/u,
+  );
+  expect(round.base).toBe(14_000_000n);
 });

@@ -487,7 +487,10 @@ export function FeatureTest({ value }: { value: LinesDraft }) {
   const hasGridEffects = Boolean(
     value.gridEffects || featureGridEffects || holdSpinGridEffects,
   );
-  const canForceGrid = hasGridEffects && !value.gridEffects?.reelShift;
+  const canForceGrid =
+    hasGridEffects &&
+    !value.gridEffects?.reelShift &&
+    !value.gridEffects?.symbolDrops;
   const fsSymbolName = value.symbols.find(
     ({ id }) => id === config?.symbolId,
   )?.name;
@@ -805,13 +808,15 @@ export function FeatureTest({ value }: { value: LinesDraft }) {
       <p className="studio-feature-notice">
         {value.gridEffects?.reelShift
           ? "Run a seeded round to test the preceding stops on the eligible reels."
-          : holdSpin
-            ? "Forced tests verify Hold & Spin carry-lock, respin counter resets, full-grid bonuses, and sibling feature execution order. Forced tests stay outside generation and the reusable library."
-            : config && hasGridEffects
-              ? "Forced tests let you verify final-spin retriggers, forced starting grids, and composed cascades + Free Spins. Forced tests stay outside generation and the reusable library."
-              : hasGridEffects
-                ? "A forced grid fills the starting layout with the chosen symbol. Forced tests stay outside generation and the reusable library."
-                : "Forced tests enter Free Spins and add one retrigger on the last starting spin, with other retriggers suppressed. They cannot be used for generation."}
+          : value.gridEffects?.symbolDrops
+            ? "Run a seeded round and step through every board. A forced grid has no stops to drop from."
+            : holdSpin
+              ? "Forced tests verify Hold & Spin carry-lock, respin counter resets, full-grid bonuses, and sibling feature execution order. Forced tests stay outside generation and the reusable library."
+              : config && hasGridEffects
+                ? "Forced tests let you verify final-spin retriggers, forced starting grids, and composed cascades + Free Spins. Forced tests stay outside generation and the reusable library."
+                : hasGridEffects
+                  ? "A forced grid fills the starting layout with the chosen symbol. Forced tests stay outside generation and the reusable library."
+                  : "Forced tests enter Free Spins and add one retrigger on the last starting spin, with other retriggers suppressed. They cannot be used for generation."}
       </p>
       {pending && <p role="status">Running round…</p>}
       {error && <p role="alert">{error}</p>}

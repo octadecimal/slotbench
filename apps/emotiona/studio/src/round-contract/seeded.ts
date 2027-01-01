@@ -17,6 +17,7 @@ import {
   roundCounterThreshold,
   verifyGridEffects,
 } from "./grid-effects";
+import { verifySymbolDrops } from "./symbol-drops";
 
 export interface RoundCounterState {
   readonly entry: number;
@@ -475,6 +476,7 @@ export function readSeededEvents(
     total = runningTotal;
   }
   verifyReelShift(events, hasV8Dimensions, dimensions);
+  verifySymbolDrops(events, hasV8Dimensions, dimensions);
   return { events, total, completion: last.payload.reason };
 }
 
@@ -670,7 +672,8 @@ function verifyMarkerCollects(
   for (const [at, { payload, sequence }] of events.entries()) {
     if (
       payload.kind !== "grid-transformed" ||
-      payload.markerCount === undefined
+      payload.markerCount === undefined ||
+      payload.operation === "symbol-leave"
     )
       continue;
     const subtotal = payload.subtotal ?? 0n;
