@@ -198,6 +198,10 @@ export interface GameDescription {
       readonly ownPaytable: boolean;
     } | null;
     readonly gridEffects: boolean;
+    readonly reelShift?: {
+      readonly markerRef: string;
+      readonly reels: readonly number[];
+    };
   };
   readonly targets: {
     readonly rtp: string;

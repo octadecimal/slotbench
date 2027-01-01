@@ -18,7 +18,8 @@ const REPO_ROOT = resolve(import.meta.dirname, "../../../../..").replaceAll(
 // Pay-once Ways and until-no-win cascades on top of it measured 1,355,754 B.
 // The rising cascade multiplier list and its controls bring it to 1,359,004 B.
 // The collect marker checks and control bring it to 1,361,506 B.
-const STUDIO_JS_BUDGET = 1_362_000;
+// Reel shift authoring and event validation bring it to 1,368,482 B.
+const STUDIO_JS_BUDGET = 1_369_000;
 const STUDIO_CSS_BUDGET = 268_000;
 
 // Stages, the tour player and the account pages load on demand. The account

@@ -47,6 +47,28 @@ fn present_round_counter<'de, D: serde::Deserializer<'de>>(
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
+pub struct ReelShift {
+    pub marker: String,
+    pub reels: Vec<usize>,
+}
+
+fn present_reel_shift<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> Result<Option<ReelShift>, D::Error> {
+    ReelShift::deserialize(input).map(Some)
+}
+
+pub(crate) fn matching_preceding_stop<T: PartialEq>(
+    strip: &[T],
+    stop: usize,
+    marker: &T,
+) -> Option<usize> {
+    let preceding = if stop == 0 { strip.len() - 1 } else { stop - 1 };
+    (&strip[preceding] == marker).then_some(preceding)
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct Config {
     pub(crate) repeat: Repeat,
     pub(crate) limit: u8,
@@ -75,6 +97,13 @@ pub struct Config {
         skip_serializing_if = "Option::is_none"
     )]
     pub(crate) round_counter: Option<RoundCounterConfig>,
+    #[serde(
+        default,
+        rename = "reelShift",
+        deserialize_with = "present_reel_shift",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) reel_shift: Option<ReelShift>,
 }
 
 fn present_bool<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<bool>, D::Error> {
@@ -214,6 +243,10 @@ impl Config {
 
     pub fn round_counter(&self) -> Option<&RoundCounterConfig> {
         self.round_counter.as_ref()
+    }
+
+    pub fn reel_shift(&self) -> Option<&ReelShift> {
+        self.reel_shift.as_ref()
     }
 
     pub(crate) fn uses_refill(&self) -> bool {
@@ -412,6 +445,10 @@ impl Config {
             "Evaluator 7 does not support round counters",
         )?;
         require(
+            self.reel_shift.is_none(),
+            "Evaluator 7 does not support reel shifts",
+        )?;
+        require(
             (1..=MAX_REPEATS).contains(&self.limit),
             "invalid grid repeat limit",
         )?;
@@ -537,6 +574,34 @@ impl Config {
             )?;
         }
         self.check_cascade_multipliers()?;
+        if let Some(shift) = &self.reel_shift {
+            require(
+                self.repeat == Repeat::None
+                    && self.actions.is_empty()
+                    && self.round_counter.is_none(),
+                "reelShift excludes repeats and other grid actions",
+            )?;
+            require(
+                symbols.contains(&shift.marker),
+                "the reel shift marker must be an enabled symbol",
+            )?;
+            require(
+                !shift.reels.is_empty()
+                    && shift.reels.iter().all(|&reel| reel < dimensions.reels)
+                    && shift.reels.windows(2).all(|pair| pair[0] < pair[1]),
+                "reelShift requires sorted distinct in-range reels",
+            )?;
+            require(
+                layout.is_none_or(|layout| {
+                    (0..dimensions.reels).all(|reel| {
+                        (1..dimensions.rows).all(|row| {
+                            !layout.is_active([reel, row]) || layout.is_active([reel, row - 1])
+                        })
+                    })
+                }),
+                "reelShift requires contiguous active rows from the top",
+            )?;
+        }
         require(self.actions.len() <= MAX_ACTIONS, "too many grid actions")?;
         let needs_refill = self.repeat != Repeat::None
             || self
@@ -706,6 +771,9 @@ pub struct Transformation {
     pub subtotal: Option<Amount>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub marker_count: Option<u32>,
+    /// Ordered triples of reel index, original stop and final stop.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reel_moves: Vec<[usize; 3]>,
 }
 
 pub(crate) fn play(
@@ -1009,6 +1077,7 @@ impl<'a> GridRound<'a> {
                         collected,
                         subtotal: None,
                         marker_count: None,
+                        reel_moves: Vec::new(),
                     })));
                 }
                 Stage::CollectCredit {

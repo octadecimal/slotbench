@@ -252,6 +252,18 @@ function migrateGridEffectsConfig(
     ...(gridEffects.roundCounter !== undefined && {
       roundCounter: structuredClone(gridEffects.roundCounter),
     }),
+    ...(gridEffects.reelShift !== undefined && {
+      reelShift: {
+        marker: gridEffects.reelShift.marker,
+        reels: [
+          ...new Set(
+            gridEffects.reelShift.reels.map((reel) =>
+              Math.min(reel, dimensions.reels - 1),
+            ),
+          ),
+        ],
+      },
+    }),
   };
 }
 

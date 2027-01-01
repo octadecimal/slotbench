@@ -6,6 +6,7 @@ use crate::{
     Amount,
     grid_effects::{
         Action, ActionKind, ROUND_COUNTER_ACTION_ID, Repeat, Selection, Transformation,
+        matching_preceding_stop,
     },
     resolution::ResolvedSnapshot,
     round::{
@@ -135,6 +136,11 @@ fn play_inner(
         return Err(RoundError::InvalidState);
     }
     if let Some(opts) = &forced {
+        if opts.forced_base_symbol.is_some() && composed.reel_shift().is_some() {
+            return Err(RoundError::Evaluation(
+                "reel shifts require natural reel stops",
+            ));
+        }
         if let Some(symbol) = &opts.forced_base_symbol
             && !composed.base.symbols.contains(symbol)
         {
@@ -183,6 +189,7 @@ fn play_inner(
             inactive,
             active_mask,
             grid: empty_grid,
+            shift_stops: None,
             spin_held: 0,
             feature_held: 0,
             spin_start_feature_held: 0,
@@ -231,6 +238,7 @@ struct EngineState<'a> {
     inactive: u64,
     active_mask: u64,
     grid: Grid,
+    shift_stops: Option<Vec<u32>>,
     spin_held: u64,
     feature_held: u64,
     spin_start_feature_held: u64,
@@ -695,6 +703,7 @@ impl<'a> ComposedRound<'a> {
                         collected: Amount(0),
                         subtotal: None,
                         marker_count: None,
+                        reel_moves: Vec::new(),
                     })));
                 }
                 Stage::SpinStart => {
@@ -828,6 +837,13 @@ impl<'a> ComposedRound<'a> {
                             }
                         }
                         state.grid = new_grid;
+                        if mode
+                            .grid_effects
+                            .as_ref()
+                            .is_some_and(|cfg| cfg.reel_shift().is_some())
+                        {
+                            state.shift_stops = Some(stops.clone());
+                        }
                         self.record_initial_counts(state);
                         let held_cells = held_cells_list(dims, state.spin_held, state.feature_held);
                         let locked_values = locked_values_list(&state.locked_values);
@@ -912,6 +928,7 @@ impl<'a> ComposedRound<'a> {
                         collected: Amount(0),
                         subtotal: None,
                         marker_count: None,
+                        reel_moves: Vec::new(),
                     })));
                 }
                 Stage::ForcedFeatureGrid { positions } => {
@@ -949,6 +966,7 @@ impl<'a> ComposedRound<'a> {
                         collected: Amount(0),
                         subtotal: None,
                         marker_count: None,
+                        reel_moves: Vec::new(),
                     })));
                 }
                 Stage::Action(index) => {
@@ -1231,6 +1249,7 @@ impl<'a> ComposedRound<'a> {
                         collected,
                         subtotal: scaled.map(|(subtotal, _)| subtotal),
                         marker_count: scaled.map(|(_, count)| count),
+                        reel_moves: Vec::new(),
                     })));
                 }
                 Stage::CollectCredit {
@@ -1360,6 +1379,61 @@ impl<'a> ComposedRound<'a> {
                         match grid_cfg.repeat {
                             Repeat::None => {
                                 state.stage = Stage::SpinSettled;
+                                if let (Some(shift), Some(stops), ModeSource::Cyclic(strips)) = (
+                                    grid_cfg.reel_shift(),
+                                    state.shift_stops.take(),
+                                    &mode.source,
+                                ) {
+                                    let reel_moves: Vec<_> = shift
+                                        .reels
+                                        .iter()
+                                        .filter_map(|&reel| {
+                                            let stop = stops[reel] as usize;
+                                            matching_preceding_stop(
+                                                &strips[reel],
+                                                stop,
+                                                &shift.marker,
+                                            )
+                                            .map(|final_stop| [reel, stop, final_stop])
+                                        })
+                                        .collect();
+                                    if !reel_moves.is_empty() {
+                                        let before = state.grid.clone();
+                                        let mut positions = Vec::new();
+                                        for &[reel, _, final_stop] in &reel_moves {
+                                            let strip = &strips[reel];
+                                            for (row, cell) in
+                                                state.grid[reel].iter_mut().enumerate()
+                                            {
+                                                if state.inactive & dims.bit([reel, row]) == 0 {
+                                                    *cell = Some(
+                                                        strip[(final_stop + row) % strip.len()]
+                                                            .clone(),
+                                                    );
+                                                    positions.push([reel, row]);
+                                                }
+                                            }
+                                        }
+                                        state.stage = Stage::Evaluate;
+                                        return Ok(Effect::TransformGrid(Box::new(
+                                            Transformation {
+                                                action: "reel-shift".to_owned(),
+                                                operation: "reel-shift",
+                                                before,
+                                                after: state.grid.clone(),
+                                                positions,
+                                                held: Vec::new(),
+                                                held_cells: Vec::new(),
+                                                locked_values: Vec::new(),
+                                                draw_sequences: Vec::new(),
+                                                collected: Amount(0),
+                                                subtotal: None,
+                                                marker_count: None,
+                                                reel_moves,
+                                            },
+                                        )));
+                                    }
+                                }
                             }
                             Repeat::Cascade => {
                                 let mut remove_mask = 0_u64;
@@ -1842,6 +1916,7 @@ impl<'a> ComposedRound<'a> {
                         collected: Amount(0),
                         subtotal: None,
                         marker_count: None,
+                        reel_moves: Vec::new(),
                     })));
                 }
             }

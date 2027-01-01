@@ -47,6 +47,10 @@ interface GridTransformMotion {
   readonly operation: string;
   readonly beforeGrid: CabinetGrid;
   readonly newlyLockedCells: ReadonlySet<string>;
+  readonly reelShift?: {
+    readonly reels: readonly number[];
+    readonly runningTotal: bigint;
+  };
   readonly cascade?: {
     readonly chainIndex: number;
     readonly wins: ExtractedWins;
@@ -434,6 +438,8 @@ function operationLabel(operation: string, stepIndex: number): string {
   switch (operation) {
     case "cascade":
       return `⚡ Grid Effects · Cascade ${stepIndex}`;
+    case "reel-shift":
+      return "Reel shift";
     case "respin":
       return `⚡ Grid Effects · Respin ${stepIndex}`;
     case "mystery":
@@ -571,6 +577,12 @@ function buildGridTransformStep(options: {
   const motion: GridTransformMotion = {
     operation: transform.operation,
     beforeGrid: transform.before,
+    ...(transform.reelMoves && {
+      reelShift: {
+        reels: transform.reelMoves.map(([reel]) => reel),
+        runningTotal: transformEvent.runningTotal,
+      },
+    }),
     newlyLockedCells: new Set([
       ...newlyLockedKeys,
       ...[...heldSet].filter((key) => !previousHeldCells.has(key)),
@@ -771,7 +783,11 @@ function buildGridTransformStep(options: {
       `${heldSet.size} held ${heldSet.size === 1 ? "cell stays" : "cells stay"} fixed`,
     );
   }
-  if (changedSet.size > 0) {
+  if (motion.reelShift) {
+    detailParts.push(
+      `Reels ${motion.reelShift.reels.map((reel) => reel + 1).join(", ")} shifted down`,
+    );
+  } else if (changedSet.size > 0) {
     detailParts.push(
       `${changedSet.size} ${transform.operation === "mystery" ? "revealed" : "refilled"}`,
     );
@@ -784,11 +800,13 @@ function buildGridTransformStep(options: {
 
   const stepOf = totalBaseSteps ? ` of ${totalBaseSteps}` : "";
   const stepLabel =
-    transform.operation === "cascade"
-      ? `Cascade step ${stepIndex}${stepOf}`
-      : transform.operation === "respin"
-        ? `Respin step ${stepIndex}${stepOf}`
-        : `${transform.operation[0]?.toUpperCase() ?? ""}${transform.operation.slice(1)} step ${stepIndex}${stepOf}`;
+    transform.operation === "reel-shift"
+      ? "Shifted grid"
+      : transform.operation === "cascade"
+        ? `Cascade step ${stepIndex}${stepOf}`
+        : transform.operation === "respin"
+          ? `Respin step ${stepIndex}${stepOf}`
+          : `${transform.operation[0]?.toUpperCase() ?? ""}${transform.operation.slice(1)} step ${stepIndex}${stepOf}`;
 
   return {
     kind: "grid-effect",

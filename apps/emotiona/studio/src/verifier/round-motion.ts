@@ -7,6 +7,7 @@ import {
   reconstructCascadeMotion,
   reconstructGridEffectMotion,
   reconstructInitialDropMotion,
+  scaledMotionMs,
   type CellMotion,
 } from "../grid-motion";
 
@@ -178,6 +179,28 @@ export function frameMotion(
     changedKeys,
     lockedDiffKeys,
   }).cells;
+  if (transform.reelMoves) {
+    return [
+      {
+        kind: "highlight",
+        label: frame.title,
+        frame: {
+          ...beforeFrame,
+          winningCellKeys: new Set(
+            transform.reelMoves.map(([reel]) => cellKey(reel, 0)),
+          ),
+        },
+        waitMs: scaledMotionMs(260, 1, speed),
+      },
+      {
+        kind: "drop",
+        label: frame.title,
+        frame,
+        cells,
+        waitMs: lastLanding(cells),
+      },
+    ];
+  }
   return [
     {
       kind: "effect",

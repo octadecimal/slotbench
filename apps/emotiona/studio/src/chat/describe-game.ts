@@ -118,6 +118,10 @@ export function describeGame(
     ref: `s${index + 1}`,
     symbol,
   }));
+  const shift = draft.gridEffects?.reelShift;
+  const markerRef = symbols.find(
+    ({ symbol }) => symbol.id === shift?.marker,
+  )?.ref;
   const game: GameDescription = {
     name: name === null ? null : { untrusted: name },
     reels,
@@ -154,6 +158,10 @@ export function describeGame(
           }
         : null,
       gridEffects: draft.gridEffects !== undefined,
+      ...(shift &&
+        markerRef && {
+          reelShift: { markerRef, reels: shift.reels.map((reel) => reel + 1) },
+        }),
     },
     targets: targets(draft),
     figures: figures(draft),

@@ -2829,6 +2829,15 @@ fn cascade_multipliers_stay_fixed_through_optimization_and_forced_training() {
 }
 
 #[test]
+fn reel_shift_keeps_strips_fixed_and_awards_adjustable() {
+    let snapshot = resolve_lines(include_str!("../fixtures/reel-shift-v8.json")).unwrap();
+    let support = GeneSupport::for_snapshot(&snapshot);
+    assert!(!support.reel_counts);
+    assert!(!support.strip_arrangement);
+    assert!(support.awards);
+}
+
+#[test]
 fn marker_collect_stays_fixed_while_coin_weights_are_fitted() {
     let mut doc = grid_effects_v8_json("none", false, None);
     doc["gridEffects"]["actions"] = json!([{

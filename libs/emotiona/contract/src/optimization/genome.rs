@@ -142,6 +142,7 @@ impl GeneSupport {
     pub fn for_snapshot(source: &ResolvedSnapshot) -> Self {
         if let Some(comp) = source.composed() {
             let base_is_independent = matches!(comp.base.source, ModeSource::Independent(_));
+            let base_strips_adjustable = !base_is_independent && comp.reel_shift().is_none();
             let first_additive = first_additive_feature(comp);
             let feature_has_independent = first_additive
                 .is_some_and(|(_, _, mode)| matches!(mode.source, ModeSource::Independent(_)));
@@ -185,10 +186,10 @@ impl GeneSupport {
             }
             return Self {
                 awards: !comp.base.awards.is_empty() && comp.base.win_rules.has_line_rule(),
-                reel_counts: !base_is_independent,
+                reel_counts: base_strips_adjustable,
                 base_weights: base_is_independent,
                 feature_weights: feature_has_independent,
-                strip_arrangement: !base_is_independent,
+                strip_arrangement: base_strips_adjustable,
                 rule_awards,
                 grid_refill_weights,
                 grid_collect_weights,
@@ -1255,7 +1256,7 @@ impl<'a> InnerPatcher<'a> {
                     }
                 }
             }
-            composed::validate_marker_collect(
+            composed::validate_base_grid_options(
                 &base,
                 &feature_modes,
                 &features,
