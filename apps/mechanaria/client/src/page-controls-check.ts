@@ -62,7 +62,7 @@ export function controlsErrors(
       const shows = isCounter
         ? references["value"] || references["root"]
         : kind === "mechanaria-button-frontend"
-          ? references["root"]
+          ? references["root"] || references["face"]
           : kind === "mechanaria-label-frontend" &&
             settings["format"] !== "none" &&
             (references["root"] || references["value"] || references["word"]);

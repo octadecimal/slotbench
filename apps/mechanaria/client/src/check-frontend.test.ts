@@ -160,6 +160,27 @@ function bareGame() {
   return bare;
 }
 
+it.each(["root", "face"])("refuses a button of its own by its %s", (part) => {
+  const bare = bareGame();
+  bare.frontend.children["extra"] = {
+    ...{ library: "mechanaria-button-frontend", version: "0.1.0" },
+    settings: {},
+    references: {
+      [part]: { scene: "pocket-table", element: "balance-readout" },
+    },
+  };
+  expect(
+    checkFrontend({
+      game: mustPass("The game", checkGame(bare)),
+      facts,
+      scene,
+      page: { schemaVersion: 1, controls: true },
+    })
+      .errors.map(({ message }) => message)
+      .join("\n"),
+  ).toContain('button or display "extra"');
+});
+
 /** The test game with one label, as it is changed here, and what is refused of it. */
 function labelRefusals(references: string, format: string) {
   const bare = bareGame();
