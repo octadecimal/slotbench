@@ -304,6 +304,12 @@ test('ci.yml runs, names and requires every part of the Animatica job', () => {
   assert.deepEqual(animaticaParts, ['checks', ...browser.map((_, index) => `browser ${index + 1}`)]);
   assert.ok(job.startsWith('    name: animatica (${{ matrix.part }})\n'));
   assert.match(job, new RegExp(`^        part: \\[${animaticaParts.join(', ')}\\]$`, 'm'));
+  const buildIdx = job.indexOf('      - name: Build Animatica browser test prerequisites\n');
+  const assignIdx = job.indexOf('      - name: Assign Animatica browser files to shards\n');
+  const testIdx = job.indexOf('      - name: Test Animatica in a browser\n');
+  assert.ok(buildIdx !== -1 && assignIdx !== -1 && testIdx !== -1);
+  assert.ok(buildIdx < assignIdx && assignIdx < testIdx);
+  assert.ok(job.includes('        run: corepack pnpm exec nx run-many --projects=animatica,emotiona-consumer --targets=build\n'));
   assert.ok(job.includes('        run: |\n          corepack pnpm exec playwright test --list --reporter=json > "$RUNNER_TEMP/animatica-inventory.json"\n          node "$GITHUB_WORKSPACE/scripts/ci/animatica-browser-parts.mjs" "$RUNNER_TEMP/animatica-inventory.json" "$RUNNER_TEMP"\n'));
   assert.ok(job.includes('        run: corepack pnpm exec nx run animatica:e2e -- --test-list="$RUNNER_TEMP/animatica-part-${PART#browser }.txt"\n'));
   const steps = job.split(/^      - name: /m);
@@ -808,5 +814,15 @@ test('animaticaBrowserParts rejects malformed, error, or insufficient inventorie
         2,
       ),
     /files cannot fill/,
+  );
+  assert.throws(
+    () =>
+      animaticaBrowserParts(
+        {
+          suites: [{ file: 'a.test.ts', specs: [{ file: 'helper.ts', tests: [{}] }] }],
+        },
+        1,
+      ),
+    /does not match suite file/,
   );
 });

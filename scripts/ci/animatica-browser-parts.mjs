@@ -8,7 +8,7 @@ import timings from './animatica-browser-times.json' with { type: 'json' };
 const FALLBACK_SECONDS_PER_TEST = 6;
 const defaultShardCount = animaticaParts.filter((part) => part.startsWith('browser ')).length;
 
-function countSuiteTests(suite, fileCounts, parentFile = undefined) {
+function countSuiteTests(suite, fileCounts, parentFile = undefined, topLevelFile = suite?.file) {
   if (!suite || typeof suite !== 'object') return;
   const suiteFile = suite.file ?? parentFile;
   for (const spec of suite.specs ?? []) {
@@ -18,11 +18,14 @@ function countSuiteTests(suite, fileCounts, parentFile = undefined) {
       if (!file || typeof file !== 'string' || /[\r\n]/u.test(file)) {
         throw new Error('Invalid Animatica browser inventory entry');
       }
+      if (topLevelFile && file !== topLevelFile) {
+        throw new Error(`Animatica spec file ${file} does not match suite file ${topLevelFile}`);
+      }
       fileCounts.set(file, (fileCounts.get(file) ?? 0) + tests);
     }
   }
   for (const child of suite.suites ?? []) {
-    countSuiteTests(child, fileCounts, suiteFile);
+    countSuiteTests(child, fileCounts, suiteFile, topLevelFile);
   }
 }
 

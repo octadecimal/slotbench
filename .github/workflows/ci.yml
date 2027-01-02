@@ -690,6 +690,12 @@ jobs:
         working-directory: apps/animatica
         timeout-minutes: 4
         run: bash "$GITHUB_WORKSPACE/scripts/ci/install-playwright.sh" --only-shell chromium
+      - name: Build Animatica browser test prerequisites
+        if: >-
+          startsWith(matrix.part, 'browser ') && (
+          contains(format(',{0},', fromJSON(needs.hygiene.outputs.route).projects.animatica), ',animatica,') ||
+          fromJSON(needs.hygiene.outputs.route).projects.animatica == 'tag:product:animatica')
+        run: corepack pnpm exec nx run-many --projects=animatica,emotiona-consumer --targets=build
       - name: Assign Animatica browser files to shards
         if: >-
           startsWith(matrix.part, 'browser ') && (
