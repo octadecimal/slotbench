@@ -1,10 +1,6 @@
 import type { Problem } from "mechanaria-engine-core/contract";
 import { engineFields } from "mechanaria-engine-core/engine";
-import {
-  gameCheck,
-  gameCheckErrors,
-  type GameCheck,
-} from "mechanaria-engine-core/game-check";
+import { gameCheckErrors } from "mechanaria-engine-core/game-check";
 import { assets } from "mechanaria-engine-core/systems/frontend/assets";
 import { audio } from "mechanaria-engine-core/systems/frontend/audio";
 import { clock } from "mechanaria-engine-core/systems/clock";
@@ -13,9 +9,8 @@ import { network } from "mechanaria-engine-core/systems/frontend/network";
 import { stage } from "mechanaria-engine-core/systems/frontend/stage";
 import { scenesOf, type GameFiles } from "./game-parts.ts";
 import { registry } from "./registry.ts";
-import { soundErrors } from "./sound-check.ts";
 
-const frontendWorld = {
+export const frontendWorld = {
   libraries: registry,
   systems: [stage, assets, audio, input, network, clock].map(
     ({ descriptor }) => descriptor,
@@ -23,7 +18,7 @@ const frontendWorld = {
   engineFields,
 };
 
-function revisionErrors(
+export function revisionErrors(
   game: GameFiles["game"],
   scenes: ReturnType<typeof scenesOf>,
 ): Problem[] {
@@ -59,37 +54,4 @@ export function checkFrontendErrors({
     }),
     ...revisionErrors(game, scenes),
   ];
-}
-
-/** Says what is wrong with the frontend of a game, before anything of it runs. */
-export function checkFrontend({
-  game,
-  facts,
-  scene,
-  manifest,
-}: Pick<GameFiles, "game" | "facts" | "scene"> &
-  Partial<Pick<GameFiles, "manifest">>): GameCheck {
-  const scenes = scenesOf({ scene });
-  const { errors, warnings } = gameCheck({
-    game,
-    side: "frontend",
-    world: frontendWorld,
-    math: facts,
-    scenes,
-  });
-  return {
-    warnings,
-    errors: [
-      ...errors,
-      ...revisionErrors(game, scenes),
-      // The sounds are looked for in a graph, which only a game without errors has.
-      ...(errors.length
-        ? []
-        : soundErrors(
-            { game, ...(manifest && { manifest }) },
-            frontendWorld,
-            scenes,
-          )),
-    ],
-  };
 }

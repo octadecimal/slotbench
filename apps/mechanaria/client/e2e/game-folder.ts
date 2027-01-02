@@ -107,3 +107,47 @@ export function session(page: Page) {
       new URL(response.url()).pathname === "/api/session" && response.ok(),
   );
 }
+
+interface OwnControls {
+  readonly frontend: {
+    readonly children: Record<
+      string,
+      { references?: Record<string, unknown> } | undefined
+    >;
+  };
+  readonly backend: {
+    readonly children: {
+      readonly operator: { readonly settings: Record<string, unknown> };
+    };
+  };
+}
+
+/**
+ * Turns a test's own copy of Opening Six into a game for the shared interface: its buttons
+ * and displays are gone, its page asks for the interface, and its rules allow Auto.
+ */
+export async function withSharedInterface(
+  folder: string,
+  operator: Readonly<Record<string, string>> = {},
+) {
+  const path = join(folder, "game.json");
+  const game = JSON.parse(await readFile(path, "utf8")) as OwnControls;
+  const { children } = game.frontend;
+  // The group of the HUD stays, with its bet and its orchestrations, but no element.
+  delete children["hud"]?.references;
+  for (const name of ["balance", "bet", "win"]) delete children[name];
+  delete children["winPresentation"]?.references?.["counter.root"];
+  Object.assign(game.backend.children.operator.settings, {
+    autoplay: true,
+    ...operator,
+  });
+  await writeFile(path, JSON.stringify(game, null, 2));
+  await writeFile(
+    join(folder, "page.json"),
+    JSON.stringify({
+      schemaVersion: 1,
+      controls: true,
+      info: { title: "Opening Six", points: ["An open reel stands for all."] },
+    }),
+  );
+}

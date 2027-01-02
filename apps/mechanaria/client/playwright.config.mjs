@@ -24,6 +24,9 @@ const gameTests = [
   "**/page-around-game.test.ts",
   "**/standalone-page.test.ts",
 ];
+// The tests of the shared interface take as long as the rest of the games, so CI gives them
+// a runner of their own.
+const controlsTests = ["**/page-controls.test.ts"];
 const winTests = ["**/win-sizes.test.ts"];
 const boxTests = [
   "**/win-boxes.test.ts",
@@ -61,6 +64,7 @@ export default defineConfig({
         ...withServer,
         ...folderTests,
         ...gameTests,
+        ...controlsTests,
         ...winTests,
         ...boxTests,
       ],
@@ -77,6 +81,13 @@ export default defineConfig({
       testMatch: gameTests,
       workers: 2,
       // The check of rotating plays each round more than once.
+      timeout: 180_000,
+    },
+    {
+      name: "controls",
+      testMatch: controlsTests,
+      workers: 2,
+      // Auto plays many rounds in one test.
       timeout: 180_000,
     },
     { name: "wins", testMatch: winTests, workers: 1, timeout: 180_000 },

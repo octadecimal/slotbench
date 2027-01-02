@@ -175,6 +175,19 @@
         }
       ]
     },
+    "betFromPage": {
+      "title": "Take a bet that was chosen on the page",
+      "on": {
+        "target": "input",
+        "event": "betChosen"
+      },
+      "do": [
+        {
+          "block": "run",
+          "orchestration": "takeBet"
+        }
+      ]
+    },
     "takeBet": {
       "title": "Take this bet",
       "do": [

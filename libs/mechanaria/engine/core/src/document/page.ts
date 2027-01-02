@@ -88,6 +88,12 @@ export const pageSchema = z
       })
       .optional()
       .describe("Optional info button and small text window."),
+    controls: z
+      .boolean()
+      .optional()
+      .describe(
+        "Lay the shared interface over the game: balance, bet, win, Spin, Auto, sound, full screen and the menu. The game then has none of its own, and `fullscreen` and `credit` are part of the interface.",
+      ),
     recordedRounds: z
       .array(recordedRoundButtonSchema)
       .min(1)
@@ -115,6 +121,7 @@ export interface PageFeatures {
   readonly fullscreen: boolean;
   readonly credit: boolean;
   readonly info: PageInfo | undefined;
+  readonly controls: boolean;
   readonly recordedRounds: readonly RecordedRoundButton[] | undefined;
   readonly noIndex: boolean;
 }
@@ -133,6 +140,7 @@ export function pageFeatures(page: Page | undefined): PageFeatures {
     fullscreen: page?.fullscreen === true,
     credit: page?.credit === true,
     info: page?.info,
+    controls: page?.controls === true,
     recordedRounds: page?.recordedRounds,
     noIndex: page?.noIndex ?? true,
   };

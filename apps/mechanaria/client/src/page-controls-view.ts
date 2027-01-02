@@ -1,0 +1,938 @@
+/**
+ * The shared interface over a game: balance, bet, win, Spin, Auto, sound, full screen and
+ * the menu. It shows what its host reads to it and asks its host for a spin or a bet. It
+ * computes no money and keeps no timer of the game.
+ */
+import { createSpinGesture } from "./page-controls-gesture.ts";
+import { fromPointer, giveKeysBack } from "./page-keys.ts";
+import {
+  money,
+  resultText,
+  resultWord,
+  type Payout,
+  type Word,
+} from "./page-readout.ts";
+
+/** A payout as the words describe it, in whole hundredths. */
+export interface ControlsState {
+  readonly ready: boolean;
+  /** `win` covers the count-up. */
+  readonly phase: "idle" | "spinning" | "win";
+  /** A new number for each round. */
+  readonly roundId: number;
+  /** All money is in whole hundredths. */
+  readonly balance: number;
+  readonly bet: number;
+  readonly bets: readonly number[];
+  /** What the player sees now. */
+  readonly shownWin: number;
+  /** The word beside the amount that is shown, also while it fades away. */
+  readonly word: Word;
+  /** The payout of the last round, for its announcement. */
+  readonly settled: Payout;
+  readonly disconnected: boolean;
+  /** Whether the rules allow Auto. */
+  readonly autoAllowed: boolean;
+}
+
+export type Channel = "effect" | "ambience" | "music";
+
+export interface Mixer {
+  /** The kinds of sound that the game has. */
+  readonly channels: readonly Channel[];
+  readonly read: () => { readonly sound: boolean } & Readonly<
+    Record<Channel, number>
+  >;
+  readonly toggle: () => void;
+  readonly set: (channel: Channel, percent: number) => void;
+}
+
+export interface ControlsOptions {
+  readonly page: Document;
+  readonly canvas: HTMLCanvasElement;
+  readonly title: string;
+  readonly rules: readonly string[];
+  readonly read: () => ControlsState;
+  /** Asks for a round. True when one is on its way, which `read` then shows. */
+  readonly spin: () => boolean;
+  /** Ends the round on screen now. */
+  readonly skip: () => void;
+  readonly chooseBet: (bet: number) => void;
+  readonly mixer?: Mixer;
+  readonly now: () => number;
+}
+
+export interface Controls {
+  /** Draws what changed, and starts the round of Auto that is due. */
+  readonly sync: () => void;
+  /** Whether something goes on that `sync` has to follow without being told. */
+  readonly isBusy: () => boolean;
+  /** Ends Auto. A round under way finishes. */
+  readonly endAuto: () => void;
+  /** No round came: Auto ends, and no result is announced. */
+  readonly roundFailed: () => void;
+  readonly show: () => void;
+  readonly closePanel: () => void;
+  /** What the menu shows below its own rows. */
+  readonly extras: HTMLDivElement;
+  readonly stop: () => void;
+}
+
+const AUTO_DELAY_MS = 2500;
+const TURN_DURATION_MS = 2800;
+const AUTO_ROUNDS = [3, 5, 10, 20];
+const LOSS_LIMITS = [1, 2, 3, 5, 10];
+/** A choice of its own for both lists of Auto, never a large number. */
+const UNLIMITED = "unlimited";
+const AUTO_WORDS = {
+  unlimited: "Unlimited",
+  endUnlimited: "End auto, unlimited rounds",
+  noLimit: "No net loss limit. Auto stops if you can’t cover the next bet.",
+  limit: "Stops before the next bet could take you past the limit.",
+};
+
+const VOLUME_PATH =
+  "M11 5 6 9H3v6h3l5 4zM15 9a4 4 0 0 1 0 6m3-9a8 8 0 0 1 0 12";
+const SILENCE_PATH = "M11 5 6 9H3v6h3l5 4zM16 10l4 4m0-4-4 4";
+const ENTER_FS_PATH =
+  "M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3M3 16v3a2 2 0 0 0 2 2h3m13-5v3a2 2 0 0 1-2 2h-3";
+const EXIT_FS_PATH =
+  "M8 3v3a2 2 0 0 1-2 2H3m13-5v3a2 2 0 0 0 2 2h3M3 16h3a2 2 0 0 1 2 2v3m13-5h-3a2 2 0 0 0-2 2v3";
+const CHANNEL_NAMES: Record<Channel, string> = {
+  effect: "Sound effects",
+  ambience: "Ambience",
+  music: "Music",
+};
+
+/** Each of these writes only what changed. */
+const setText = (element: HTMLElement, text: string) => {
+  if (element.textContent !== text) element.textContent = text;
+};
+const setAttribute = (element: Element, name: string, value: string) => {
+  if (element.getAttribute(name) !== value) element.setAttribute(name, value);
+};
+const setDisabled = (element: HTMLButtonElement, disabled: boolean) => {
+  if (element.disabled !== disabled) element.disabled = disabled;
+};
+const setHidden = (element: HTMLElement, hidden: boolean) => {
+  if (element.hidden !== hidden) element.hidden = hidden;
+};
+
+/** iPadOS calls itself a Mac. */
+function isMobile(window: Window): boolean {
+  const { userAgent, maxTouchPoints } = window.navigator;
+  return (
+    /Android|iPhone|iPad|iPod/i.test(userAgent) ||
+    (/Macintosh/i.test(userAgent) && maxTouchPoints > 1)
+  );
+}
+
+export function mountControls({
+  page,
+  canvas,
+  title,
+  rules,
+  read,
+  spin: askForRound,
+  skip,
+  chooseBet,
+  mixer,
+  now,
+}: ControlsOptions): Controls {
+  const window = page.defaultView;
+  if (!window) throw new Error("The page is in no window.");
+  const root = page.documentElement;
+  const listening = new AbortController();
+  const { signal } = listening;
+  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)");
+  const touch = window.matchMedia("(any-pointer: coarse)");
+  const mobile = isMobile(window);
+
+  const make = <Tag extends keyof HTMLElementTagNameMap>(
+    tag: Tag,
+    className = "",
+    text = "",
+  ): HTMLElementTagNameMap[Tag] => {
+    const element = page.createElement(tag);
+    if (className) element.className = className;
+    if (text) element.textContent = text;
+    return element;
+  };
+  const button = (className: string, label?: string) => {
+    const element = make("button", className);
+    element.type = "button";
+    if (label) element.setAttribute("aria-label", label);
+    // A pressed button takes the focus, and one dragged off gets no click to give it back.
+    element.addEventListener("mousedown", (press) => press.preventDefault());
+    return element;
+  };
+  const svg = (name: string) =>
+    page.createElementNS("http://www.w3.org/2000/svg", name);
+  const path = (d: string) => {
+    const element = svg("path");
+    element.setAttribute("d", d);
+    return element;
+  };
+  const icon = (d: string, viewBox = "0 0 24 24") => {
+    const element = svg("svg");
+    element.setAttribute("viewBox", viewBox);
+    element.setAttribute("aria-hidden", "true");
+    element.append(path(d));
+    return element;
+  };
+  const spinIcon = () => {
+    const drawing = svg("svg");
+    drawing.setAttribute("viewBox", "0 0 64 64");
+    drawing.setAttribute("aria-hidden", "true");
+    drawing.setAttribute("class", "double");
+    for (const turn of ["", "rotate(180 32 32)"]) {
+      const half = svg("g");
+      if (turn) half.setAttribute("transform", turn);
+      const arc = path("M13 29a19.3 19.3 0 0 1 33.6-9.8");
+      arc.setAttribute("fill", "none");
+      arc.setAttribute("stroke", "currentColor");
+      arc.setAttribute("stroke-linecap", "round");
+      arc.setAttribute("stroke-width", "6.1");
+      const head = path(
+        "M51.5 10.8Q53 10 53 11.8L52.7 26.2Q52.6 27.7 51 27.4L37.1 23.7Q35.4 23.3 36.7 22.1Z",
+      );
+      head.setAttribute("fill", "currentColor");
+      half.append(arc, head);
+      drawing.append(half);
+    }
+    return drawing;
+  };
+
+  const layer = make("div", "sb-page");
+  const overlay = make("div", "sb-overlay");
+  overlay.style.visibility = "hidden";
+  Object.assign(overlay.dataset, {
+    design: "split",
+    icon: "double",
+    finish: "gold",
+    layout: "portrait",
+  });
+
+  const header = make("header");
+  const credit = make(
+    "span",
+    "sb-credit",
+    "Built with Slotbench · © 2026 Dylan Heyes",
+  );
+  const actions = make("div", "sb-actions");
+  const audioButton = button("sb-audio", "Sound");
+  audioButton.hidden = !mixer;
+  const audioIcon = icon(VOLUME_PATH);
+  audioButton.append(audioIcon);
+  const fullscreenButton = button("sb-fullscreen");
+  const fullscreenIcon = icon(ENTER_FS_PATH);
+  fullscreenButton.append(fullscreenIcon);
+  const menuButton = button("sb-menu", "Game menu");
+  menuButton.append(icon("M4 8h16M4 15h16"));
+  actions.append(audioButton, fullscreenButton, menuButton);
+  header.append(credit, actions);
+
+  const controls = make("div", "sb-controls");
+  controls.setAttribute("role", "group");
+  controls.setAttribute("aria-label", "Game controls");
+  const funds = make("div", "figure sb-funds");
+  const balanceView = make("strong");
+  funds.append(make("small", "", "Balance"), balanceView);
+  const result = make("div", "figure sb-result");
+  const resultLabel = make("small", "", "Win");
+  const winView = make("strong");
+  result.append(resultLabel, winView);
+  const betButton = button("figure sb-bet");
+  const betLabel = make("small");
+  betLabel.append("Bet ", icon("m2 6 4-4 4 4", "0 0 12 8"));
+  const betView = make("strong");
+  betButton.append(betLabel, betView);
+  const playButton = button("sb-play", "Spin");
+  const disc = make("span", "sb-disc");
+  disc.setAttribute("aria-hidden", "true");
+  const turn = make("span", "sb-turn");
+  turn.append(spinIcon());
+  disc.append(turn);
+  playButton.append(disc);
+  const autoButton = button("sb-auto", "Auto play");
+  const autoIcon = icon("M19 7a9 9 0 1 0 1.6 9M19 2v5h-5");
+  autoIcon.append(path("m8.5 15 3.5-8 3.5 8m-5.7-2h4.5"));
+  const autoLabel = make("span", "", "Auto");
+  const autoCount = make("small", "sb-auto-count");
+  autoCount.hidden = true;
+  autoButton.append(autoIcon, autoLabel, autoCount);
+  const notice = make("div", "sb-notice");
+  notice.hidden = true;
+  notice.append(make("span", "", "Connection lost."));
+  controls.append(funds, result, betButton, playButton, autoButton, notice);
+
+  const reader = make("div", "sr");
+  reader.setAttribute("role", "status");
+
+  const dialog = make("dialog");
+  const inner = make("div", "sb-inner");
+  const head = make("div", "sb-head");
+  const heading = make("h2");
+  heading.id = "sb-heading";
+  dialog.setAttribute("aria-labelledby", heading.id);
+  const closeButton = button("sb-close", "Close");
+  closeButton.append(icon("m6 6 12 12M6 18 18 6"));
+  head.append(heading, closeButton);
+  const section = make("section");
+  inner.append(head, section);
+  dialog.append(inner);
+  const extras = make("div");
+
+  overlay.append(header, controls, reader, dialog);
+  layer.append(overlay);
+  page.body.append(layer);
+
+  let stopped = false;
+  let shownToPlayer = false;
+  let opener: HTMLElement | undefined;
+  /** Whether the last click was a pointer's, and whether one opened the panel. */
+  let clickedByPointer = false;
+  let openedByPointer = false;
+  /** The rounds that Auto has left, the one under way among them. 0 is Auto off. */
+  let remaining: number | typeof UNLIMITED = 0;
+  /** The lowest balance that a bet of Auto may leave. Unset without a loss limit. */
+  let lossFloor: number | undefined;
+  let nextStart = 0;
+  /** Whether the last paint still held the controls for the time between two rounds. */
+  let waiting = false;
+  /** A result stands in the live region, and the next round of Auto leaves it there. */
+  let resultSpoken = false;
+  let activeRound: number | undefined;
+  let turning: Animation | undefined;
+  let painted = "";
+  let fullscreenAttempted = Boolean(page.fullscreenElement);
+  let skippedByTap = false;
+
+  const announce = (message: string) => {
+    reader.textContent = message;
+  };
+
+  const fullscreenSupported = () =>
+    page.fullscreenEnabled && typeof root.requestFullscreen === "function";
+  const syncFullscreenButton = () => {
+    const full = page.fullscreenElement === root;
+    fullscreenButton.hidden = !touch.matches || !fullscreenSupported();
+    fullscreenButton.setAttribute(
+      "aria-label",
+      full ? "Exit full screen" : "Enter full screen",
+    );
+    fullscreenButton.setAttribute("aria-pressed", String(full));
+    fullscreenIcon.firstElementChild?.setAttribute(
+      "d",
+      full ? EXIT_FS_PATH : ENTER_FS_PATH,
+    );
+  };
+  const refused = (failure: unknown) => {
+    console.warn("Full screen is unavailable:", failure);
+    announce("Full screen is unavailable.");
+  };
+  const enterFullscreen = () => {
+    fullscreenAttempted = true;
+    root.requestFullscreen({ navigationUI: "hide" }).catch(refused);
+  };
+  const toggleFullscreen = () => {
+    if (!fullscreenSupported()) return;
+    if (page.fullscreenElement) {
+      fullscreenAttempted = true;
+      page.exitFullscreen().catch(refused);
+    } else enterFullscreen();
+  };
+  /** The first tap on a phone or tablet asks for full screen, once. */
+  const mayTakeScreen = () =>
+    mobile &&
+    !fullscreenAttempted &&
+    !page.fullscreenElement &&
+    fullscreenSupported() &&
+    !menuButton.disabled;
+
+  /** Whether the next bet of Auto fits the balance and the loss limit. */
+  const withinLimits = ({ balance, bet }: ControlsState) =>
+    balance >= bet && (lossFloor === undefined || balance - bet >= lossFloor);
+
+  const canStart = (state: ControlsState) =>
+    !stopped &&
+    shownToPlayer &&
+    !dialog.open &&
+    !page.hidden &&
+    state.ready &&
+    state.phase === "idle" &&
+    !state.disconnected &&
+    state.balance >= state.bet &&
+    now() >= nextStart;
+
+  const paint = (state: ControlsState) => {
+    waiting = now() < nextStart;
+    const working = state.phase !== "idle" || waiting;
+    const playPhase =
+      state.phase === "spinning" ? "spinning" : working ? "stopping" : "ready";
+    const { disconnected, bet } = state;
+    const soundOn = mixer?.read().sound ?? false;
+    const low = state.balance < bet && state.phase === "idle";
+    const signature = JSON.stringify([state, remaining, soundOn, playPhase]);
+    if (painted === signature) return;
+    painted = signature;
+
+    setText(balanceView, money(state.balance));
+    setText(betView, money(bet));
+    const result = resultText(state.shownWin, state.word);
+    setText(winView, result.amount);
+    setText(resultLabel, result.word);
+    setAttribute(betButton, "aria-label", `Bet ${money(bet)} demo credits`);
+
+    setAttribute(playButton, "data-phase", playPhase);
+    setDisabled(
+      playButton,
+      disconnected || !state.ready || (low && remaining === 0),
+    );
+    setAttribute(
+      playButton,
+      "aria-disabled",
+      String(playButton.disabled || (working && remaining === 0)),
+    );
+    setAttribute(
+      playButton,
+      "aria-label",
+      remaining !== 0
+        ? "Stop auto play"
+        : working
+          ? "Round in progress"
+          : "Spin",
+    );
+
+    const mode = remaining !== 0 ? "end" : low ? "low" : "open";
+    // Not `hidden`: its row keeps its height, so that no other control moves.
+    setAttribute(autoButton, "data-absent", String(!state.autoAllowed));
+    const autoHadFocus = page.activeElement === autoButton;
+    const playHadFocus = page.activeElement === playButton;
+    setDisabled(
+      autoButton,
+      !state.ready || disconnected || (remaining === 0 && (working || low)),
+    );
+    setAttribute(autoButton, "aria-pressed", String(remaining !== 0));
+    setAttribute(
+      autoButton,
+      "aria-label",
+      remaining === UNLIMITED
+        ? AUTO_WORDS.endUnlimited
+        : remaining !== 0
+          ? `End auto, ${remaining} ${remaining === 1 ? "round" : "rounds"} left`
+          : low
+            ? "Low balance"
+            : "Auto play",
+    );
+    setAttribute(autoButton, "data-mode", mode);
+    setText(
+      autoLabel,
+      remaining !== 0 ? "End auto" : low ? "Low balance" : "Auto",
+    );
+    setText(
+      autoCount,
+      remaining === UNLIMITED
+        ? AUTO_WORDS.unlimited
+        : remaining !== 0
+          ? `${remaining} left`
+          : "",
+    );
+    setHidden(autoCount, remaining === 0);
+
+    setDisabled(
+      betButton,
+      disconnected || !state.ready || working || remaining !== 0,
+    );
+    setDisabled(menuButton, !state.ready);
+    // A button that is turned off loses the focus of a keyboard. It goes to Spin, with
+    // a balance below the bet to Bet, and else to the menu.
+    if (
+      (autoHadFocus && autoButton.disabled) ||
+      (playHadFocus && low && playButton.disabled)
+    ) {
+      const next = !playButton.disabled
+        ? playButton
+        : low && !betButton.disabled
+          ? betButton
+          : menuButton;
+      next.focus({ preventScroll: true });
+    }
+    setDisabled(fullscreenButton, !state.ready);
+    if (mixer) {
+      setDisabled(audioButton, !state.ready);
+      setAttribute(audioButton, "aria-pressed", String(soundOn));
+      setAttribute(
+        audioButton,
+        "aria-label",
+        soundOn ? "Mute sound" : "Unmute sound",
+      );
+      const drawing = audioIcon.firstElementChild;
+      if (drawing) {
+        setAttribute(drawing, "d", soundOn ? VOLUME_PATH : SILENCE_PATH);
+      }
+    }
+    setHidden(notice, !disconnected);
+  };
+
+  const endAuto = () => {
+    if (remaining === 0) return;
+    gesture.invalidate();
+    remaining = 0;
+    announce("Auto play off. Any current round will finish.");
+    paint(read());
+  };
+
+  const startRound = (quietly = false): boolean => {
+    const state = read();
+    if (!canStart(state)) return false;
+    // Before the call, which may sync in the middle.
+    const started = now();
+    nextStart =
+      started + Math.max(AUTO_DELAY_MS, reduce.matches ? 0 : TURN_DURATION_MS);
+    if (!askForRound()) {
+      nextStart = 0;
+      endAuto();
+      return false;
+    }
+    activeRound = read().roundId;
+    if (!reduce.matches) {
+      turning?.cancel();
+      turning = turn.animate(
+        [{ transform: "rotate(0deg)" }, { transform: "rotate(360deg)" }],
+        {
+          duration: TURN_DURATION_MS,
+          easing: "cubic-bezier(.333333,0,.666667,1)",
+        },
+      );
+    }
+    resultSpoken = false;
+    if (!quietly) announce("Spinning");
+    paint(read());
+    return true;
+  };
+
+  const sync = () => {
+    if (stopped) return;
+    const state = read();
+    if (state.disconnected) endAuto();
+    gesture.check();
+    const settledNow = activeRound !== undefined && state.phase === "idle";
+    if (settledNow) {
+      activeRound = undefined;
+      resultSpoken = true;
+      if (remaining !== 0) {
+        if (remaining !== UNLIMITED) remaining -= 1;
+        if (!withinLimits(state)) remaining = 0;
+      }
+      announce(
+        `${resultWord(state.settled)} ${money(state.settled.amount)}. Balance ${money(state.balance)} demo credits.`,
+      );
+    } else if (state.phase !== "idle") {
+      activeRound ??= state.roundId;
+    }
+    // Checked again right before a bet: the balance or the bet may have changed since.
+    if (remaining !== 0 && activeRound === undefined && !withinLimits(state)) {
+      endAuto();
+      return;
+    }
+    // Auto asks at a later frame than the one that ends a round: the engine may still be
+    // ending it in this call, and would not hear the ask. The result stays spoken.
+    if (
+      remaining !== 0 &&
+      activeRound === undefined &&
+      !settledNow &&
+      gesture.start(() => startRound(resultSpoken))
+    ) {
+      return;
+    }
+    paint(state);
+  };
+
+  const closePanel = () => {
+    if (!dialog.open) return;
+    dialog.close();
+    if (openedByPointer) {
+      giveKeysBack(page);
+    } else {
+      const target =
+        opener?.isConnected && !opener.matches(":disabled")
+          ? opener
+          : menuButton;
+      target.focus({ preventScroll: true });
+    }
+    opener = undefined;
+    sync();
+  };
+
+  type Panel = "menu" | "info" | "auto" | "bet" | "audio";
+  const HEADINGS: Record<Panel, string> = {
+    menu: title,
+    info: "Rules & pays",
+    auto: "Auto play",
+    bet: "Bet per round",
+    audio: "Audio",
+  };
+
+  const openPanel = (panel: Panel) => {
+    const state = read();
+    gesture.invalidate();
+    if (!dialog.open) {
+      openedByPointer = clickedByPointer;
+      opener =
+        page.activeElement instanceof window.HTMLElement
+          ? page.activeElement
+          : undefined;
+    }
+    section.replaceChildren();
+    heading.textContent = HEADINGS[panel];
+
+    const copy = (text: string) => {
+      const paragraph = make("p", "", text);
+      section.append(paragraph);
+      return paragraph;
+    };
+    const row = (
+      label: string,
+      onClick: () => void,
+      value = "›",
+      disabled = false,
+    ) => {
+      const element = button("row");
+      element.textContent = label;
+      element.disabled = disabled;
+      if (value) element.append(make("b", "", value));
+      element.addEventListener("click", onClick);
+      section.append(element);
+      return element;
+    };
+
+    if (panel === "audio" && mixer) {
+      for (const channel of mixer.channels) {
+        const line = make("div", "mix-level");
+        const label = make("label", "", CHANNEL_NAMES[channel]);
+        const range = make("input");
+        range.type = "range";
+        range.min = "0";
+        range.max = "100";
+        range.step = "1";
+        range.value = String(mixer.read()[channel]);
+        range.id = `sb-mix-${channel}`;
+        label.htmlFor = range.id;
+        const level = make("output");
+        level.setAttribute("for", range.id);
+        const showLevel = () => {
+          level.value = `${range.value}%`;
+          range.setAttribute("aria-valuetext", level.value);
+        };
+        showLevel();
+        range.addEventListener("input", () => {
+          mixer.set(channel, range.valueAsNumber);
+          showLevel();
+        });
+        line.append(label, level, range);
+        section.append(line);
+      }
+    } else if (panel === "bet") {
+      if (state.bets.length <= 1) {
+        copy(`Fixed bet · ${money(state.bet)} demo credits per round.`);
+      } else {
+        copy("Choose bet per round:");
+        const grid = make("div", "choices");
+        const choices = state.bets.map((bet) => {
+          const choice = button("");
+          choice.textContent = money(bet);
+          choice.setAttribute("aria-pressed", String(bet === state.bet));
+          choice.addEventListener("click", () => {
+            chooseBet(bet);
+            const chosen = read().bet;
+            for (const [index, other] of choices.entries()) {
+              other.setAttribute(
+                "aria-pressed",
+                String(state.bets[index] === chosen),
+              );
+            }
+            paint(read());
+            announce(`Bet ${money(chosen)} demo credits.`);
+          });
+          return choice;
+        });
+        grid.append(...choices);
+        section.append(grid);
+      }
+    } else if (panel === "auto") {
+      copy(
+        `Each round costs ${money(state.bet)} demo credits. End auto at any time. The current round always finishes.`,
+      );
+      // Unlimited is first, so chosen each time the sheet opens.
+      const field = (
+        label: string,
+        values: readonly number[],
+        format: (value: number) => string,
+      ) => {
+        const line = make("label", "", label);
+        const select = make("select");
+        select.add(new window.Option(AUTO_WORDS.unlimited, UNLIMITED));
+        for (const value of values) {
+          select.add(new window.Option(format(value), String(value)));
+        }
+        line.append(select);
+        section.append(line);
+        return select;
+      };
+      const count = field("Rounds", AUTO_ROUNDS, String);
+      const limit = field(
+        "Net loss limit",
+        LOSS_LIMITS.map((times) => times * state.bet),
+        money,
+      );
+      const limitRule = copy("");
+      const showLimitRule = () => {
+        limitRule.textContent =
+          limit.value === UNLIMITED ? AUTO_WORDS.noLimit : AUTO_WORDS.limit;
+      };
+      showLimitRule();
+      limit.addEventListener("change", showLimitRule);
+      row(
+        "Start auto play",
+        () => {
+          remaining =
+            count.value === UNLIMITED ? UNLIMITED : Number(count.value);
+          lossFloor =
+            limit.value === UNLIMITED
+              ? undefined
+              : read().balance - Number(limit.value);
+          // Closing the panel syncs, and that asks for the first round.
+          closePanel();
+          if (remaining !== 0) autoButton.focus({ preventScroll: true });
+        },
+        "",
+      ).classList.add("primary");
+    } else if (panel === "info") {
+      for (const rule of rules) copy(rule);
+      copy("Demo credits have no cash value.");
+      copy(
+        "Amounts include any returned stake. Only a return above the bet counts as a win.",
+      );
+    } else {
+      copy(`Demo credits · ${money(state.balance)}`);
+      row("Rules & pays", () => openPanel("info"));
+      if (remaining !== 0) {
+        row("End auto after this round", () => {
+          endAuto();
+          closePanel();
+        });
+      } else if (state.autoAllowed) {
+        row(
+          "Auto play",
+          () => openPanel("auto"),
+          "›",
+          autoButton.disabled || state.balance < state.bet,
+        );
+      }
+      if (mixer) {
+        const sound = row(
+          "Sound",
+          () => {
+            mixer.toggle();
+            const on = mixer.read().sound;
+            sound.setAttribute("aria-checked", String(on));
+            if (sound.lastElementChild) {
+              sound.lastElementChild.textContent = on ? "On" : "Off";
+            }
+            paint(read());
+          },
+          mixer.read().sound ? "On" : "Off",
+        );
+        sound.setAttribute("role", "switch");
+        sound.setAttribute("aria-checked", String(mixer.read().sound));
+        row("Audio", () => openPanel("audio"));
+      }
+      if (fullscreenSupported() && !touch.matches) {
+        row(page.fullscreenElement ? "Exit full screen" : "Full screen", () => {
+          closePanel();
+          toggleFullscreen();
+        });
+      }
+      section.append(extras);
+    }
+
+    if (!dialog.open) {
+      dialog.showModal();
+      if (!reduce.matches) {
+        dialog.animate(
+          [
+            { opacity: 0, transform: "translateY(8px)" },
+            { opacity: 1, transform: "none" },
+          ],
+          { duration: 190, easing: "ease-in-out" },
+        );
+      }
+    }
+    dialog.scrollTop = 0;
+    closeButton.focus({ preventScroll: true });
+  };
+
+  const gesture = createSpinGesture({
+    page,
+    button: playButton,
+    autoButton,
+    eligible: () => canStart(read()),
+    round: () => read().roundId,
+    isAutoActive: () => remaining !== 0,
+    stopAuto: endAuto,
+    isSkippable: () =>
+      remaining === 0 && !dialog.open && read().phase !== "idle",
+    skip,
+    spin(event) {
+      // A touch takes the screen in the same release that pays.
+      if (
+        event instanceof window.PointerEvent &&
+        event.isTrusted &&
+        event.type === "pointerup" &&
+        event.pointerType === "touch" &&
+        mayTakeScreen()
+      ) {
+        enterFullscreen();
+      }
+      startRound();
+    },
+  });
+
+  const on = (target: EventTarget, type: string, listener: () => void) =>
+    target.addEventListener(type, listener, { signal });
+
+  // After a pointer's click Space goes to the game again, and not to the button that has
+  // the focus. A key or a screen reader stays where it is, and so does the open panel.
+  overlay.addEventListener(
+    "click",
+    (event) => {
+      clickedByPointer = fromPointer(event);
+    },
+    { capture: true, signal },
+  );
+  overlay.addEventListener(
+    "click",
+    () => {
+      if (clickedByPointer && !dialog.open) giveKeysBack(page);
+    },
+    { signal },
+  );
+  on(menuButton, "click", () => openPanel("menu"));
+  on(audioButton, "click", () => {
+    mixer?.toggle();
+    paint(read());
+  });
+  on(fullscreenButton, "click", toggleFullscreen);
+  on(autoButton, "click", () => {
+    if (remaining === 0) {
+      openPanel("auto");
+      return;
+    }
+    endAuto();
+  });
+  on(betButton, "click", () => openPanel("bet"));
+  on(closeButton, "click", closePanel);
+  dialog.addEventListener(
+    "click",
+    (event) => {
+      if (event.target === dialog) closePanel();
+    },
+    { signal },
+  );
+  dialog.addEventListener(
+    "cancel",
+    (event) => {
+      event.preventDefault();
+      closePanel();
+    },
+    { signal },
+  );
+  canvas.addEventListener(
+    "pointerdown",
+    (event) => {
+      skippedByTap =
+        event.isPrimary &&
+        event.button === 0 &&
+        !dialog.open &&
+        read().phase !== "idle";
+      if (skippedByTap) skip();
+    },
+    { signal },
+  );
+  canvas.addEventListener(
+    "click",
+    (event) => {
+      if (
+        !skippedByTap &&
+        event.isTrusted &&
+        "pointerType" in event &&
+        event.pointerType === "touch" &&
+        mayTakeScreen()
+      ) {
+        enterFullscreen();
+      }
+    },
+    { signal },
+  );
+  canvas.addEventListener("webglcontextlost", endAuto, { signal });
+  on(page, "visibilitychange", () => {
+    if (page.hidden) endAuto();
+    else sync();
+  });
+  on(page, "fullscreenchange", () => {
+    fullscreenAttempted = true;
+    syncFullscreenButton();
+  });
+  on(touch, "change", syncFullscreenButton);
+
+  const fit = () => {
+    const { clientWidth: width, clientHeight: height } = layer;
+    const landscape = width >= height;
+    overlay.dataset["layout"] = landscape ? "landscape" : "portrait";
+    const mark = (name: string, is: boolean) => {
+      if (is) overlay.dataset[name] = "true";
+      else delete overlay.dataset[name];
+    };
+    mark("compact", landscape && height <= 390);
+    mark("narrow", !landscape && width <= 375);
+  };
+  const resizes = new window.ResizeObserver(fit);
+  resizes.observe(layer);
+  // Also at the resize itself: what avoids the controls measures them then.
+  window.addEventListener("resize", fit, { signal });
+  fit();
+  syncFullscreenButton();
+  paint(read());
+
+  return {
+    sync,
+    // As painted, not as the clock stands now: else the page stops following frames
+    // while a control that only time turns on again is still off.
+    isBusy: () => remaining !== 0 || waiting,
+    endAuto,
+    roundFailed() {
+      activeRound = undefined;
+      nextStart = 0;
+      turning?.cancel();
+      endAuto();
+    },
+    show() {
+      shownToPlayer = true;
+      overlay.style.visibility = "";
+      sync();
+    },
+    closePanel,
+    extras,
+    stop() {
+      if (stopped) return;
+      stopped = true;
+      turning?.cancel();
+      if (dialog.open) dialog.close();
+      resizes.disconnect();
+      gesture.stop();
+      listening.abort();
+      layer.remove();
+    },
+  };
+}
