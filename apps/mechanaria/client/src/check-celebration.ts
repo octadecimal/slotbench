@@ -237,6 +237,8 @@ function inspectResolved(
   game: Game,
   scenes: Readonly<Record<string, Scene>>,
   libraries: readonly Library[],
+  /** Whether symbols fall in the game's math, where a highlight's `auto` shows boxes. */
+  falls: boolean,
 ) {
   const systems = [stage, assets, audio, input, network, clock].map(
     (s) => s.descriptor,
@@ -278,7 +280,10 @@ function inspectResolved(
       } else if (lib === "mechanaria-win-highlight-frontend") {
         add(highlightElements, ref["cells"] ?? ref["root"]);
         add(
-          child.settings["quiet"] === "amount" ? amountElements : boxElements,
+          child.settings["quiet"] === "amount" ||
+            ((child.settings["quiet"] ?? "auto") === "auto" && !falls)
+            ? amountElements
+            : boxElements,
           ref["cells"] ?? ref["root"],
         );
       } else if (lib === "mechanaria-counter-frontend") {
@@ -1655,7 +1660,12 @@ export async function checkCelebration({
   const problems: string[] = [];
   const scenes = scenesOf({ scene });
   const libraries = [...registry, ...extraLibraries];
-  const parts = inspectResolved(game, scenes, libraries);
+  const parts = inspectResolved(
+    game,
+    scenes,
+    libraries,
+    [...rounds.values(), ...(math?.rounds ?? [])].some(hasFall),
+  );
   for (const key of parts.contradictions) {
     problems.push(
       `${key} has a highlight with wins.quiet "box" and one with "amount". Give them the same word.`,

@@ -878,9 +878,18 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     // A falling round is not celebrated before its end, and may be above its bet.
     const paid = celebrates() || model.read("settled.aboveBet") === true;
     const parts = paid && wins.length > 1 ? [...wins] : [];
+    const leaveTime =
+      dims && effectiveStyle() === "symbols" ? easeMs : boxLeaveMs;
+    // The plain boxes of a round that may celebrate nothing stand for 600 ms, or for twice
+    // that where there are several, and leave only when the round is over.
     const from = Math.max(
       now,
-      (winStart ?? now) + (parts.length > 0 ? togetherMs : oneMs - easeMs),
+      (winStart ?? now) +
+        (!paid
+          ? time * Math.min(wins.length, 2)
+          : parts.length > 0
+            ? togetherMs
+            : oneMs - leaveTime),
     );
     const slot = parts.length > 0 ? Math.min(time, maxTime / parts.length) : 0;
     const end = from + slot * parts.length;
@@ -890,7 +899,12 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
       const stopFrames = timer.eachFrame((at) => {
         if (at >= end) {
           stop();
-          startLeaving(undefined, resolve, true);
+          if (!paid) {
+            showHeld(false, true);
+            resolve();
+          } else {
+            startLeaving(undefined, resolve, true);
+          }
           return;
         }
         const index =

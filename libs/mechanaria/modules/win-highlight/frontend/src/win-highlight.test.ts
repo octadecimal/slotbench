@@ -1758,10 +1758,10 @@ describe("gilded and corners boxes", () => {
       return finishedAt!;
     };
 
-    // Quiet: all at once for the time of one, and the boxes' 700 ms leave.
+    // Quiet: all at once, for as long as several quiet wins ever took.
     const quietMs = await runFiveLines(false);
-    expect(quietMs).toBeGreaterThanOrEqual(1070 + 700);
-    expect(quietMs).toBeLessThanOrEqual(1070 + 700 + 2000 / 60 + 0.01);
+    expect(quietMs).toBeGreaterThanOrEqual(1200);
+    expect(quietMs).toBeLessThanOrEqual(1200 + 1000 / 60 + 0.01);
     // Celebrated: together, then five lines that share 1,200 ms.
     const celebratedMs = await runFiveLines(true);
     expect(celebratedMs).toBeGreaterThanOrEqual(900 + 1200 + 700);

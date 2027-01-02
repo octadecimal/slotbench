@@ -91,10 +91,11 @@
         },
         "settings": {
           "timeForEachWin": 600,
-          "highlight.maxTime": 1200,
+          "highlight.maxTime": 3000,
           "highlight.mediumLimit": 3,
           "highlight.bigLimit": 8,
           "highlight.strength": 1,
+          "highlight.dimColor": "#123a45",
           "highlight.kind": "gilded",
           "highlight.color": "#ffc64a",
           "counter.countUpTime": 700,
