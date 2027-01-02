@@ -1,4 +1,5 @@
 import { isLamp, isSun } from '@slotbench/scene';
+import { buildSceneSymbolsAndGrid } from '../studio/symbols/types.ts';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -408,6 +409,7 @@ void test('Row 4: schema field coverage — every field of BuiltScene is driven 
       sh.variantId = 'other-sh-v';
     } },
     'symbols[].scale': { kind: 'restored', mutate: t => { t.symbols![0]!.scale = 0.5; } },
+    'symbols[].material': { kind: 'restored', mutate: t => { t.symbols![0]!.material = 'heavy'; } },
 
     looks: { kind: 'restored', mutate: t => { delete t.looks; } },
     'looks[].id': { kind: 'restored', mutate: t => { t.looks![0]!.id = 'other-look'; } },
@@ -486,6 +488,34 @@ void test('Row 4: schema field coverage — every field of BuiltScene is driven 
       assert.equal(scene.hierarchy.elements[0]!.lock, from.hierarchy.elements[0]!.lock, `${path}: lock preserved`);
     }
   }
+});
+
+void test('a symbol that gets another material, or loses it, is seen as different and restored', () => {
+  const heavy = wholeGameFixture();
+  heavy.symbols![0]!.material = 'heavy';
+  const ringing = structuredClone(heavy);
+  ringing.symbols![0]!.material = 'ringing';
+  const none = structuredClone(heavy);
+  delete none.symbols![0]!.material;
+
+  for (const [from, to] of [[heavy, ringing], [ringing, heavy], [heavy, none], [none, heavy]] as const) {
+    const { scene, changes } = restoreScene(from, to, sameJson, 'r', randomUUID);
+    assert.ok(changes.length > 0);
+    assert.equal(scene.symbols![0]!.material, to.symbols![0]!.material);
+  }
+});
+
+void test('a new picture for a symbol keeps what it is made of', () => {
+  const scene = wholeGameFixture();
+  const [first] = scene.symbols!;
+  first!.material = 'ringing';
+  const picked = {
+    symbolId: first!.id, name: first!.name, jobId: 'job', variantId: 'try', pieceIndex: 0,
+    finishedId: 'new-art', shadowId: 'new-shadow', dimensions: { width: 10, height: 10 },
+  };
+  const built = buildSceneSymbolsAndGrid(scene, [first!.id], new Map([[first!.id, picked]]));
+  assert.equal(built.symbols[0]!.variantId, 'new-art');
+  assert.equal(built.symbols[0]!.material, 'ringing');
 });
 
 void test('a revision differing only in portrait rowScale can be compared and restored in either direction', async t => {

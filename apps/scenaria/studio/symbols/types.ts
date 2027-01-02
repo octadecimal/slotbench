@@ -233,7 +233,10 @@ export function buildSceneSymbolsAndGrid(
   for (const id of orderedIds) {
     const picked = picks.get(id);
     if (picked) {
+      // The material is about what the symbol shows, which a new picture of it keeps.
+      const material = existingById.get(id)?.material;
       symbols.push({
+        ...(material && { material }),
         id: picked.symbolId,
         name: picked.name,
         assetId: picked.finishedId,
