@@ -69,6 +69,11 @@ export interface SymbolWinCell {
   readonly glowOpacity: number;
   /** Scale factor around this cell's center (`1` when still or with reduced motion). */
   readonly scale?: number;
+  /**
+   * How much of the symbol's picture is added to itself as light, `0..1`. None is added
+   * to a symbol that a clip draws, or to one that code draws.
+   */
+  readonly light?: number;
   /** Symbol id captured when leaving across a new spin so it travels with its strip. */
   readonly symbol?: string;
 }
@@ -84,6 +89,11 @@ export interface SymbolWinState {
    * Without it they keep theirs, and the sheet darkens them.
    */
   readonly othersBrightness?: number;
+  /**
+   * The color that a symbol goes toward as it loses brightness, as `#rrggbb`. Black
+   * without one.
+   */
+  readonly dimColor?: string;
   /**
    * The size that a winner goes up to. With it, the stage makes each winner only as large
    * as fits beside the others and, where the reels are cut, inside their opening.
@@ -181,6 +191,9 @@ export interface StageElement extends StagePart {
   }): void;
 }
 
+/** How far above its symbol the faint copy of a rolling reel lies, in rows. */
+export const trailRise = 0.187;
+
 export interface ReelFrame {
   /** Distance from the start of this spin, in cells, without wrapping. */
   readonly distance: number;
@@ -195,6 +208,10 @@ export interface ReelFrame {
   readonly settled?: true;
   /** Motion blur strength in `0..1` for this frame (0 = sharp, 1 = full blur). */
   readonly blur?: number;
+  /** How opaque the faint copy above each symbol is in this frame. None without it. */
+  readonly trail?: number;
+  /** A color as `0xrrggbb` that the symbols are multiplied by. None is their own. */
+  readonly tint?: number;
 }
 
 export interface ReelPart extends StagePart {
@@ -207,6 +224,8 @@ export interface ReelPart extends StagePart {
   fadeEdges?(zone: number): void;
   /** Makes the blurred pictures of the symbols, for a reel that blurs. */
   prepareBlur?(): void;
+  /** Makes what the faint copies are drawn with, for a reel whose frames have them. */
+  prepareTrail?(): void;
   /** A frame, an ordinary pixel move, or a return to rest. */
   onRoll(listener: (frame: ReelFrame | "move" | undefined) => void): () => void;
   /**

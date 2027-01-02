@@ -8,7 +8,11 @@ import { resolveGraph, type ResolvedGroup } from "mechanaria-engine-core/graph";
 import { hasTwoDecimals } from "mechanaria-engine-core/money";
 import type { GameFiles } from "./game-parts.ts";
 
-export type CheckedFiles = Pick<GameFiles, "game" | "facts" | "scene" | "page">;
+export type CheckedFiles = Pick<
+  GameFiles,
+  "game" | "facts" | "scene" | "page"
+> &
+  Partial<Pick<GameFiles, "manifest">>;
 type Backend = NonNullable<Game["backend"]>;
 
 /** Every currency that the game's backend is set to. */

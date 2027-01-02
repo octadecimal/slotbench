@@ -12,13 +12,6 @@
   },
   "stage": ["pocket-table"],
   "sounds": {
-    "reel-spin": {
-      "title": "Reel spin",
-      "kind": "effect",
-      "loops": true,
-      "volume": 0.6,
-      "placeholder": true
-    },
     "reel-stop": {
       "title": "Reel stop",
       "kind": "effect",
@@ -77,9 +70,6 @@
             "scene": "pocket-table",
             "element": "table"
           },
-          "reels.spinLoop": {
-            "sound": "reel-spin"
-          },
           "reels.stopSound": {
             "sound": "reel-stop"
           }
@@ -112,6 +102,10 @@
           "counter.tick": {
             "sound": "count-up-tick"
           }
+        },
+        "settings": {
+          "highlight.style": "boxes",
+          "highlight.quiet": "box"
         }
       },
       "hud": {
@@ -274,9 +268,8 @@
       "winFlourish": {
         "title": "Play the win flourish",
         "on": {
-          "round": "award-applied"
+          "round": "round-completed"
         },
-        "phase": "after",
         "do": [
           {
             "block": "if",

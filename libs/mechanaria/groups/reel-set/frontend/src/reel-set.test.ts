@@ -390,7 +390,6 @@ it("passes the game check, but for the look that code draws", () => {
   expect(found.errors).toEqual([]);
   // A sound is the game's to set, and this one has none.
   expect(found.warnings.map(({ rule, at }) => [rule, at])).toEqual([
-    [30, "frontend/children/reelSet/references/reels.spinLoop"],
     [30, "frontend/children/reelSet/references/reels.stopSound"],
     [54, "frontend/children/reelSet"],
     [54, "frontend/children/reelSet"],
@@ -2056,6 +2055,7 @@ describe("stopped reels keep their landed symbols until the next spin", () => {
                 bounce: 0,
                 springMs: 0,
                 blurSpeed: 14,
+                trail: 0,
                 stagger: 280,
                 tensionSymbol: "cherry",
                 tensionCount: 3,

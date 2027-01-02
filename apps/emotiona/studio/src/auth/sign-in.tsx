@@ -227,7 +227,7 @@ export function SignIn() {
           </div>
           <SignInCarousel />
         </div>
-        <footer className="ui-label sign-in-footer">© 2026 Dylan Heyes</footer>
+        <footer className="ui-label sign-in-footer">© 2027 Dylan Heyes</footer>
       </main>
     </div>
   );

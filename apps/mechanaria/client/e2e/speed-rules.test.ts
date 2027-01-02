@@ -960,9 +960,17 @@ async function clearlyDifferent(a: Buffer, b: Buffer): Promise<number> {
 }
 
 for (const gameCase of [
-  { name: "Pocket Lines", folder: () => copyGame(temp), round: "largest-win" },
+  // The moment of the win that is compared. Pocket Lines shows all its wins at once, so its fast
+  // sparkles are still flying at 2.72 s, where a picture 1.4 ms off already differs too much.
+  {
+    name: "Pocket Lines",
+    folder: () => copyGame(temp),
+    round: "largest-win",
+    atMs: 3000,
+  },
   {
     name: "Sample Six",
+    atMs: 2720,
     folder: () => Promise.resolve(sampleSixSource),
     round: "big-win",
   },
@@ -1007,8 +1015,15 @@ for (const gameCase of [
     }) => {
       const { at60, atOther } = await capturePair(
         browser,
-        [2720],
-        [2680, 2704, 2708, 2712, 2716, 2720],
+        [gameCase.atMs],
+        [
+          gameCase.atMs - 40,
+          gameCase.atMs - 16,
+          gameCase.atMs - 12,
+          gameCase.atMs - 8,
+          gameCase.atMs - 4,
+          gameCase.atMs,
+        ],
       );
       const reference = at60[0] ?? Buffer.alloc(0);
       const [early = 0, ...near] = await Promise.all(

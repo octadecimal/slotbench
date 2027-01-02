@@ -28,6 +28,7 @@ import {
   type TextLook,
   type TextNode,
   type TextRoom,
+  trailRise,
 } from "mechanaria-engine-core/systems/frontend/stage";
 import {
   boxThrough,
@@ -59,7 +60,7 @@ import {
   Graphics,
   Matrix,
   Sprite,
-  type RenderLayer,
+  RenderLayer,
   Text,
   type Texture,
 } from "pixi.js";
@@ -116,6 +117,24 @@ export function scaleHexTint(tint: string | number, factor: number): number {
   return (r << 16) | (g << 8) | b;
 }
 
+/** A tint that has gone toward `color` as far as its brightness is short of 1. */
+export function dimTint(
+  tint: string | number,
+  brightness: number,
+  color?: string,
+): number {
+  if (color === undefined) return scaleHexTint(tint, brightness);
+  const kept = Math.min(1, Math.max(0, brightness));
+  const own = scaleHexTint(tint, 1);
+  const toward = scaleHexTint(color, 1);
+  const channel = (shift: number) => {
+    const from = (own >> shift) & 255;
+    const to = (toward >> shift) & 255;
+    return Math.round(from * kept + to * (1 - kept)) << shift;
+  };
+  return channel(16) | channel(8) | channel(0);
+}
+
 /** The clips that an element plays on an open reel. */
 export interface TallClips {
   /** The clip for a landing in this row. */
@@ -161,6 +180,8 @@ export interface LiftedTall {
   /** Without it the picture stays in its reel, and only its brightness changes. */
   readonly layer?: RenderLayer;
   readonly brightness: number;
+  /** What it goes toward as it loses brightness. Black without one. */
+  readonly color?: string | undefined;
 }
 
 /** An element's art in its own coordinates, in the current layout and look. */
@@ -252,6 +273,22 @@ function fitIntoReel(
   );
 }
 
+const white = 0xffffff;
+
+/** One color multiplied by another, channel by channel. */
+const multiplied = (color: number, by: number) =>
+  by === white
+    ? color
+    : [16, 8, 0].reduce(
+        (product, shift) =>
+          product |
+          (Math.round(
+            (((color >> shift) & 255) * ((by >> shift) & 255)) / 255,
+          ) <<
+            shift),
+        0,
+      );
+
 /** An element or a reel that is drawn by a Pixi container. */
 export class DrawnPart implements StagePart {
   readonly container: Container;
@@ -265,6 +302,7 @@ export class DrawnPart implements StagePart {
   #symbolScale = 1;
   /** How bright the symbols of this part are, and the rows that have their own. */
   #brightness = 1;
+  #dimColor: string | undefined;
   #rowBrightness: ReadonlyMap<number, number> = new Map();
   #hiddenRows = new Set<number>();
   readonly #liftedSync = new Set<() => void>();
@@ -344,6 +382,30 @@ export class DrawnPart implements StagePart {
     const clamped = Math.min(1, Math.max(0, blur));
     if (clamped === this.#blur) return;
     this.#blur = clamped;
+    for (const refresh of this.#symbolNodes) refresh();
+    this.#changed();
+  }
+  /** How opaque the faint copy above each rolling symbol is, and their color. */
+  #trail = 0;
+  #rollTint = white;
+  /** Draws the faint copies under every symbol of this part. */
+  #copies: RenderLayer | undefined;
+  /** Makes what the faint copies are drawn through, first among what is attached. */
+  protected prepareCopies() {
+    if (this.#copies || !this.#shadowContainer) return;
+    this.#copies = new RenderLayer();
+    this.#attached.addChildAt(this.#copies, 0);
+  }
+  protected get rollTint() {
+    return this.#rollTint;
+  }
+  protected setRollLook(trail: number, tint: number) {
+    const recolored = tint !== this.#rollTint;
+    // A copy is placed in every frame, as a clip may take its symbol's picture.
+    if (!recolored && trail === 0 && this.#trail === 0) return;
+    this.#trail = trail;
+    this.#rollTint = tint;
+    // The tall pictures are among them, and take the color too.
     for (const refresh of this.#symbolNodes) refresh();
     this.#changed();
   }
@@ -527,14 +589,17 @@ export class DrawnPart implements StagePart {
     >,
     brightness = 1,
     rowBrightness: ReadonlyMap<number, number> = new Map(),
+    dimColor?: string,
   ) {
     const relit =
       brightness !== this.#brightness ||
+      dimColor !== this.#dimColor ||
       rowBrightness.size !== this.#rowBrightness.size ||
       [...rowBrightness].some(
         ([row, own]) => this.#rowBrightness.get(row) !== own,
       );
     this.#brightness = brightness;
+    this.#dimColor = dimColor;
     this.#rowBrightness = rowBrightness;
     let fallbacksChanged = false;
     for (const [row, container] of this.#fallbackSlots) {
@@ -543,7 +608,7 @@ export class DrawnPart implements StagePart {
       const nextScale = promoted ? promoted.scale : scale;
       const nextTint = promoted
         ? promoted.tint
-        : scaleHexTint(0xffffff, this.#brightnessOf(row));
+        : dimTint(0xffffff, this.#brightnessOf(row), this.#dimColor);
       if (
         container.scale.x !== nextScale ||
         container.scale.y !== nextScale ||
@@ -620,7 +685,11 @@ export class DrawnPart implements StagePart {
       container.position.set(slot.center.x, slot.center.y);
       container.pivot.set(slot.center.x, slot.center.y);
       container.scale.set(this.#symbolScale);
-      container.tint = scaleHexTint(0xffffff, this.#brightnessOf(slot.row));
+      container.tint = dimTint(
+        0xffffff,
+        this.#brightnessOf(slot.row),
+        this.#dimColor,
+      );
       container.alpha = this.#rowOpacity.get(slot.row) ?? 1;
       this.#attached.addChild(container);
       this.#fallbackSlots.set(slot.row, container);
@@ -976,7 +1045,9 @@ export class DrawnPart implements StagePart {
       const s = this.#symbolScale;
       sprite.texture = look.texture;
       sprite.tint =
-        brightness < 1 ? scaleHexTint(look.tint, brightness) : look.tint;
+        brightness < 1
+          ? dimTint(look.tint, brightness, this.#dimColor)
+          : look.tint;
       sprite.setFromMatrix(
         placing.set(
           look.matrix.a * s,
@@ -991,6 +1062,8 @@ export class DrawnPart implements StagePart {
     };
     const sprites = [symbolSprite, shadowSprite];
     let wasOut = false;
+    /** Whether the blurred picture's place shows the faint copy. */
+    let isCopy = false;
     /** The parts of the pictures for a soft edge. */
     let edges: { sprite: Sprite; cut: EdgeCut }[] | undefined;
     const fade = () => {
@@ -1008,21 +1081,26 @@ export class DrawnPart implements StagePart {
         this.#line,
       );
       const reel = this.container.parent;
-      if (line.whole || !reel) return;
+      if (!reel) return;
       // The opening in the reels' coordinates, which a lifted cell shares.
       const top = heightInGroup(reel, this.rest.y);
       const tall = heightInGroup(reel, this.rest.y + this.rest.height) - top;
       const height = tall / reelOptions.rows;
       for (const { sprite, cut } of edges) {
+        // The copy is no more visible than its symbol, part for part. It is not there
+        // at rest, so nothing of it hangs over an edge, also where the symbol is left
+        // whole. It sits higher, so its lower edge is that much higher too.
+        const copy = isCopy && sprite === blurSprite;
+        if (line.whole && !copy) continue;
         const shift = heightInGroup(sprite.parent!, 0);
         const scale = heightInGroup(sprite.parent!, 1) - shift;
         this.#atRestOfCut.moved = (line.moved * height) / scale;
         this.#atRestOfCut.keep = 1 - line.depth / this.#zone;
         cut.cut(
           (top - shift) / scale,
-          (top + tall - shift) / scale,
+          (top + tall - (copy ? trailRise * height : 0) - shift) / scale,
           (line.depth * height) / scale,
-          line.own ? this.#atRestOfCut : undefined,
+          line.own && !copy ? this.#atRestOfCut : undefined,
         );
       }
     };
@@ -1062,8 +1140,14 @@ export class DrawnPart implements StagePart {
       // a clip's, or else by its own color.
       const lit = this.#brightnessOf(row);
       const own = cellContainer ? 1 : lit;
-      if (cellContainer) cellContainer.tint = scaleHexTint(0xffffff, lit);
+      if (cellContainer) {
+        cellContainer.tint = multiplied(
+          dimTint(0xffffff, lit, this.#dimColor),
+          this.#rollTint,
+        );
+      }
       const seen = row === undefined ? 1 : (this.#rowOpacity.get(row) ?? 1);
+      isCopy = false;
       if (shown === undefined || seen === 0) {
         symbolSprite.visible = false;
         if (blurSprite) blurSprite.visible = false;
@@ -1086,20 +1170,41 @@ export class DrawnPart implements StagePart {
         }
         if (sharpAlpha > 0) {
           place(symbolSprite, look.symbol, own);
+          if (!cellContainer) {
+            symbolSprite.tint = multiplied(symbolSprite.tint, this.#rollTint);
+          }
           symbolSprite.alpha = sharpAlpha * seen;
-          // With a soft edge this runs in every frame of a roll, and a clip may have
-          // hidden the picture: only a change of the row's own state is written.
+          // This runs in every frame of a roll with a soft edge or a faint copy, and a
+          // clip may have hidden the picture: it is shown only when its row comes back.
           const out = row !== undefined && this.#hiddenRows.has(row);
-          if (this.#zone === 0 || out !== wasOut)
-            symbolSprite.renderable = !out;
+          if (out || out !== wasOut) symbolSprite.renderable = !out;
           wasOut = out;
         } else {
           symbolSprite.visible = false;
         }
         if (blurSprite) {
-          if (hasBlur && blurAlpha > 0 && look.blur) {
+          // The faint copy is the symbol's own picture, in the blurred one's place.
+          const copied =
+            this.#trail > 0 &&
+            reelOptions !== undefined &&
+            row !== undefined &&
+            !this.#rowDive.has(row) &&
+            symbolSprite.visible &&
+            symbolSprite.renderable &&
+            (cellContainer?.scale.x ?? 1) === 1;
+          isCopy = copied;
+          if (copied) {
+            place(blurSprite, look.symbol, own);
+            if (!cellContainer) blurSprite.tint = symbolSprite.tint;
+            blurSprite.y -= (trailRise * this.rest.height) / reelOptions.rows;
+            blurSprite.alpha = this.#trail * seen;
+            blurSprite.renderable = true;
+          } else if (hasBlur && blurAlpha > 0 && look.blur) {
             place(blurSprite, look.blur, own);
             blurSprite.alpha = blurAlpha * seen;
+            if (!cellContainer) {
+              blurSprite.tint = multiplied(blurSprite.tint, this.#rollTint);
+            }
             blurSprite.renderable =
               row === undefined || !this.#hiddenRows.has(row);
           } else {
@@ -1109,6 +1214,17 @@ export class DrawnPart implements StagePart {
       }
       sink();
       fade();
+      if (this.#trail > 0 && blurSprite) under(blurSprite);
+    };
+    /** Keeps the copy, and what draws it at a soft edge, under every symbol. */
+    const under = (copy: Sprite) => {
+      const mesh = edges?.find(({ sprite }) => sprite === copy)?.cut.mesh;
+      for (const node of [copy, mesh]) {
+        // Leaving a parent takes a node out of the layer, so it is asked each time.
+        if (node?.parent && node.parentRenderLayer !== this.#copies) {
+          this.#copies?.attach(node);
+        }
+      }
     };
     const readShown = () => shown;
     if (
@@ -1325,15 +1441,21 @@ export class DrawnReel extends DrawnPart implements ReelPart {
   }
   override move(x: number, y: number) {
     this.setBlur(0);
+    this.setRollLook(0, white);
     this.#travel.move(x, y);
   }
   prepareBlur() {
     this.#reelOptions?.onBlur?.();
   }
+  prepareTrail() {
+    this.prepareCopies();
+  }
   roll(y: number, frame?: ReelFrame) {
     this.takeFrame(frame);
     this.#travel.roll(y, frame);
-    this.setBlur(frame && !frame.settled ? (frame.blur ?? 0) : 0);
+    const rolling = frame && !frame.settled ? frame : undefined;
+    this.setBlur(rolling?.blur ?? 0);
+    this.setRollLook(rolling?.trail ?? 0, rolling?.tint ?? white);
     this.cutEdges(this.#rows);
   }
   fadeEdges(zone: number) {
@@ -1438,9 +1560,12 @@ export class DrawnReel extends DrawnPart implements ReelPart {
     };
     this.#reelOptions?.onTall?.(front.element);
     const tinted = (node: Container, tint: string | number) =>
-      lifted && front.nodes.some((one) => one === node)
-        ? scaleHexTint(tint, lifted.brightness)
-        : tint;
+      multiplied(
+        lifted && front.nodes.some((one) => one === node)
+          ? dimTint(tint, lifted.brightness, lifted.color)
+          : scaleHexTint(tint, 1),
+        this.rollTint,
+      );
     /** `rise` moves only a picture without a clip. */
     const place = (
       { element, sprite, played }: ReturnType<typeof made>,
@@ -1499,7 +1624,9 @@ export class DrawnReel extends DrawnPart implements ReelPart {
       lift: (to) => {
         // A win asks with every picture, mostly for what is already so.
         const same =
-          to?.layer === lifted?.layer && to?.brightness === lifted?.brightness;
+          to?.layer === lifted?.layer &&
+          to?.brightness === lifted?.brightness &&
+          to?.color === lifted?.color;
         lifted = to;
         if (!same) draw();
       },

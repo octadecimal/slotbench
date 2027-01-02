@@ -824,6 +824,7 @@ test('with the version rule on, only a counted push releases, and documents keep
     ...push,
     NEEDS: JSON.stringify({
       hygiene: { result: 'success', outputs: { route: JSON.stringify({ ...reported, ...changes }) } },
+      routing_tests: { result: reported.documentsOnly ? 'skipped' : 'success' },
       ...Object.fromEntries(jobNames.map((job) => [job, { result: reported.jobs[job] ? 'success' : 'skipped' }])),
     }),
   });

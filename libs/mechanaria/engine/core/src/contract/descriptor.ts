@@ -115,7 +115,15 @@ export const referenceSchema = z
         .optional()
         .describe("Whether the module can do without this element."),
     }),
-    z.strictObject({ kind: z.literal("sound"), title, about }),
+    z.strictObject({
+      kind: z.literal("sound"),
+      title,
+      about,
+      optional: z
+        .boolean()
+        .optional()
+        .describe("Whether most games leave it unset, which is then not said."),
+    }),
   ])
   .meta({ id: "Reference" });
 export type Reference = z.infer<typeof referenceSchema>;

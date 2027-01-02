@@ -44,6 +44,8 @@ describe("a group's face", () => {
       "leaveBy",
       "leaveRow",
       "leaveSink",
+      "trail",
+      "rollTint",
       "edgeFade",
       "waterline",
     ]);

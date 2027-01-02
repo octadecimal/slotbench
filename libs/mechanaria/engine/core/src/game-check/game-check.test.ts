@@ -72,6 +72,65 @@ it("refuses a soft edge at reels it cannot be drawn with, by name", () => {
     refused('because symbol "lemon" has no picture'),
   ]);
   expect(errorsFor(0, { ...table, reelClip: {} })).toEqual([]);
+
+  // The module moves what "cells" names, so a game without a root for it is seen too.
+  const { "reels.root": root, ...others } = reelSet.references ?? {};
+  expect(root).toBeDefined();
+  const rootless = check({
+    game: {
+      ...demo,
+      frontend: {
+        ...demo.frontend,
+        children: {
+          ...demo.frontend.children,
+          reelSet: {
+            ...reelSet,
+            references: {
+              ...others,
+              "reels.cells": { scene: "pocket-table", element: "cells" },
+            },
+            settings: { ...reelSet.settings, edgeFade: 0.3 },
+          },
+        },
+      },
+    },
+    scenes: { "pocket-table": { ...table, reelClip: {} } },
+  });
+  expect(rootless.errors.map(({ message }) => message)).toEqual([
+    refused("with a mask picture at the reels"),
+  ]);
+});
+
+it("refuses a faint copy together with the blur, and a color it cannot read", () => {
+  const reelSet = demo.frontend.children["reelSet"]!;
+  if (!("settings" in reelSet)) throw new Error("The reel set has settings.");
+  const errorsFor = (settings: Record<string, number | string>) =>
+    check({
+      game: {
+        ...demo,
+        frontend: {
+          ...demo.frontend,
+          children: {
+            ...demo.frontend.children,
+            reelSet: {
+              ...reelSet,
+              settings: { ...reelSet.settings, ...settings },
+            },
+          },
+        },
+      },
+    }).errors.map(({ message }) => message);
+  const both =
+    "Mechanaria cannot draw both the faint copy (trail) and the blur (blurSpeed): set trail to 0 for a game that blurs.";
+
+  expect(errorsFor({})).toEqual([]);
+  // The copy is on unless a game turns it off.
+  expect(errorsFor({ blurSpeed: 14 })).toEqual([both]);
+  expect(errorsFor({ blurSpeed: 14, trail: 0 })).toEqual([]);
+  expect(errorsFor({ rollTint: "#C0c8D8" })).toEqual([]);
+  expect(errorsFor({ rollTint: "gray" })).toEqual([
+    'Mechanaria cannot read the rollTint "gray": give a color as #rrggbb.',
+  ]);
 });
 
 it("refuses anticipation at reels whose stops lie too close together", () => {
@@ -146,7 +205,9 @@ it("refuses anticipation at reels whose stops lie too close together", () => {
     reelPadding: { above: 1, below: 0, blurAbove: 3, blurBelow: 1 },
   };
   expect(errorsFor(214, smeared)).toEqual([]);
-  expect(errorsFor(214, smeared, { blurSpeed: 14 })).toEqual([refused(3, 5)]);
+  expect(errorsFor(214, smeared, { blurSpeed: 14, trail: 0 })).toEqual([
+    refused(3, 5),
+  ]);
   expect(errorsFor(214, table, { edgeFade: 0.3 })).toEqual([refused(3, 4)]);
 });
 
@@ -417,12 +478,15 @@ describe("the mode map", () => {
       [
         "award-applied",
         "answered",
-        ["after: Play the win flourish", "main: Count the award up"],
+        ["main: Count the award up", "after: Show each win by itself"],
       ],
       [
         "round-completed",
         "answered",
-        ["after: Clear the marks when the round ends"],
+        [
+          "main: Play the win flourish",
+          "after: Clear the marks when the round ends",
+        ],
       ],
     ]);
     expect(modes[0]?.events[3]?.by[0]?.at).toBe(

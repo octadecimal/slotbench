@@ -303,11 +303,12 @@ export function createEngine({
       before: graph.fieldsSetByRound.map((field) => [field, read(field)]),
       restoreDisplay: graph.rememberDisplay(),
     };
+    // At once, so that nobody hears of the new round's result beside the old events.
     writeMany({
+      "round.events": events,
       ...presentation.initial,
       "settled.balance": balance,
     });
-    write("round.events", events);
     write("shown.bet", bet);
     pass(0);
     enter("presenting");

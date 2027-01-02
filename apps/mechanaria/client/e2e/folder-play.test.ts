@@ -17,7 +17,7 @@ import { mustPass } from "mechanaria-engine-core/contract";
 import { checkRecordedRound } from "mechanaria-engine-core/wire";
 import sharp from "sharp";
 import { createServer as vite, preview } from "vite";
-import { copyGame, session, shortStops } from "./game-folder.ts";
+import { boxesLook, copyGame, session, shortStops } from "./game-folder.ts";
 import {
   compareRestPicture,
   cutPicture,
@@ -1278,6 +1278,7 @@ test("Sample Six keeps all winning gold boxes through count, turn, and jump unti
   test.setTimeout(180_000);
   const folder = await copy("sample-six");
   await shortStops(folder);
+  await boxesLook(folder);
   const checked = verifyArchive(
     await readFile(join(folder, "math", "sample-six.tar")),
   );
@@ -1373,8 +1374,13 @@ test("Sample Six keeps all winning gold boxes through count, turn, and jump unti
         if (ticks > countTicksBefore) break;
         await page.clock.runFor(100);
       }
-      // Allow the 160 ms cell-dim ease to settle when hold begins.
-      await page.clock.runFor(200);
+      // With one line its box has stood before the count starts, and a 160 ms ease is left to
+      // settle. With several the count starts with their boxes: a box takes 560 ms to arrive,
+      // and each reel starts 110 ms after the one before it.
+      const severalLines =
+        ev.payload.candidates.filter((c) => c.disposition === "accepted")
+          .length > 1;
+      await page.clock.runFor(severalLines ? 1000 : 200);
       expect(
         await markedCellsIn(page, scene, { width: 640, height: 360 }),
         `${name} landscape count`,
@@ -1472,8 +1478,8 @@ test("Pocket Lines keeps all winning gold boxes through count until round-comple
       if (ticks > ticksBefore) break;
       await page.clock.runFor(100);
     }
-    // The boxes of all wins arrive together as the count starts.
-    await page.clock.runFor(200);
+    // The boxes of all wins arrive together as the count starts, and are fully there 560 ms on.
+    await page.clock.runFor(600);
     expect(
       await markedCellsIn(page, pocketScene, { width: 640, height: 360 }),
       "pocket-lines landscape count",
@@ -1545,7 +1551,7 @@ test.describe("Pocket Lines animations and lazy motion loading", () => {
       await listenToSpeakers(page);
       await page.setViewportSize({ width: 800, height: 450 });
       await page.clock.install();
-      await server.start({ game: folder, rounds: "win" });
+      await server.start({ game: folder, rounds: "win,win" });
       const ready = session(page);
       await page.goto(address);
       await ready;
@@ -1571,6 +1577,26 @@ test.describe("Pocket Lines animations and lazy motion loading", () => {
       const sounds = await soundsInOrder(page);
       expect(sounds.filter((id) => id === "button-click")).toHaveLength(1);
       expect(server.closed()).toHaveLength(1);
+
+      // A reload while the next round's flourish plays, before its chime, does not bring it back.
+      await startRound(page);
+      for (let i = 0; i < 400 && !(await up.isEnabled()); i += 1) {
+        await page.clock.runFor(40);
+      }
+      await expect(up).toBeEnabled();
+      const heard = (await soundsInOrder(page)).filter(
+        (id) => id === "button-click",
+      ).length;
+      expect(heard, "the chime has not sounded yet").toBe(1);
+      const reloaded = session(page);
+      await page.reload();
+      await reloaded;
+      await expect(up).toBeEnabled();
+      await holdTime(page);
+      await page.clock.runFor(1500);
+      expect(
+        (await soundsInOrder(page)).filter((id) => id === "button-click"),
+      ).toHaveLength(0);
     } finally {
       await dev.close();
     }
@@ -2039,8 +2065,11 @@ test.describe("quiet rounds in the browser", () => {
     gameName: "pocket-lines" | "sample-six",
     layoutName: "landscape" | "portrait",
     viewport: { readonly width: number; readonly height: number },
+    asDelivered = false,
   ) {
     const folder = await copy(gameName);
+    // These rounds are about the plain box, which Sample Six no longer shows by itself.
+    if (gameName === "sample-six" && !asDelivered) await boxesLook(folder);
     const manifest = JSON.parse(
       await readFile(join(folder, "assets/manifest.json"), "utf8"),
     ) as { sounds: Record<string, { seconds: number }> };
@@ -2229,6 +2258,25 @@ test.describe("quiet rounds in the browser", () => {
         ),
       });
     });
+    // Counts the reels that have landed, for a test that waits for them.
+    await page.route(
+      /\/reels\/frontend\/src\/index\.ts(?:\?|$)/,
+      async (route) => {
+        const response = await route.fetch();
+        const source = await response.text();
+        const anchor = 'announce("reelLanded"';
+        expect(source).toContain(anchor);
+        await route.fulfill({
+          response,
+          body: source.replace(
+            anchor,
+            "(window.landed = (window.landed ?? 0) + 1), " + anchor,
+          ),
+        });
+      },
+    );
+    const landed = () =>
+      page.evaluate(() => Number(Reflect.get(window, "landed") ?? 0));
     const readModel = (field: string) =>
       page.evaluate(
         (f) => (Reflect.get(window, "readModel") as (k: string) => unknown)(f),
@@ -2243,6 +2291,7 @@ test.describe("quiet rounds in the browser", () => {
     await holdTime(page);
     return {
       dev,
+      landed,
       readModel,
       alignBreathing: align,
       up,
@@ -2437,7 +2486,7 @@ test.describe("quiet rounds in the browser", () => {
         screenBoxFromSprites(layout, fit, "balance-value", 16),
       ];
 
-      const { dev, readModel, alignBreathing, up, canvas } =
+      const { dev, landed, readModel, alignBreathing, up, canvas } =
         await openQuietPage(
           page,
           folder,
@@ -2449,11 +2498,17 @@ test.describe("quiet rounds in the browser", () => {
         /** Pictures from when the reels rest, before the reel opens, until 2 s after. */
         const play = async () => {
           await alignBreathing();
+          const before = await landed();
           await startRound(page);
           const pictures: Buffer[] = [];
           const free: boolean[] = [];
-          let at = 0;
-          for (const next of [900, 1000, 1100, 1250, 1450, 2000, 3400]) {
+          await page.clock.runFor(800);
+          let at = 800;
+          for (; (await landed()) < before + 5 && at < 960; at += 16) {
+            await page.clock.runFor(16);
+          }
+          expect((await landed()) - before, "every reel has landed").toBe(5);
+          for (const next of [at + 16, 1000, 1100, 1250, 1450, 2000, 3400]) {
             await page.clock.runFor(next - at);
             at = next;
             free.push(await up.isEnabled());
@@ -2490,6 +2545,54 @@ test.describe("quiet rounds in the browser", () => {
       }
     });
   }
+
+  test("sample-six shows the amount of a quiet return with the result and keeps it until the next spin", async ({
+    page,
+  }) => {
+    const viewport = { width: 640, height: 360 };
+    const setup = await prepareQuietCase(
+      "sample-six",
+      "landscape",
+      viewport,
+      true,
+    );
+    const { dev, readModel, up } = await openQuietPage(
+      page,
+      setup.folder,
+      `${setup.quietRoundName},loss`,
+      viewport,
+      true,
+    );
+    try {
+      const stops = async () =>
+        (await soundsInOrder(page, setup.manifest.sounds)).filter(
+          (id) => id === "reel-stop",
+        ).length;
+      await startRound(page);
+      let lastStop: number | undefined;
+      let shown: number | undefined;
+      for (let at = 10; at <= 8000 && shown === undefined; at += 10) {
+        await page.clock.runFor(10);
+        if (lastStop === undefined && (await stops()) >= 5) lastStop = at;
+        if ((await readModel("shown.win")) !== "0") shown = at;
+      }
+      if (lastStop === undefined || shown === undefined) {
+        throw new Error("The round did not come to its amount.");
+      }
+      // The result comes 170 ms after the last reel stops, once the reel has knocked and stands.
+      expect(shown - lastStop).toBeGreaterThanOrEqual(160);
+      expect(shown - lastStop).toBeLessThanOrEqual(200);
+      expect(await readModel("shown.win")).toBe("100");
+      await expect(up).toBeEnabled();
+      await page.clock.runFor(5000);
+      expect(await readModel("shown.win")).toBe("100");
+      await startRound(page);
+      await page.clock.runFor(32);
+      expect(await readModel("shown.win")).toBe("0");
+    } finally {
+      await dev.close();
+    }
+  });
 
   for (const [gameName, layoutName, viewport] of [
     ["pocket-lines", "landscape", { width: 640, height: 360 }],
@@ -2604,6 +2707,8 @@ test.describe("quiet rounds in the browser", () => {
         expect(quietSounds).not.toContain("line-win");
         expect(quietSounds).not.toContain("count-up-tick");
         expect(quietSounds).not.toContain("special-win");
+        // Pocket Lines' flourish chimes with the button's click, and answers no quiet round.
+        expect(quietSounds).not.toContain("button-click");
 
         await page.clock.runFor(800);
         await alignBreathing();

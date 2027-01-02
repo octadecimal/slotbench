@@ -108,11 +108,16 @@ async function client(folder: string) {
 /** Ends the server, so that a test can open a second game. */
 export const stopServer = () => server.kill();
 
-export async function openGame(page: Page, folder: string, roundName: string) {
+export async function openGame(
+  page: Page,
+  folder: string,
+  roundName: string,
+  query = "",
+) {
   await server.start({ game: folder, rounds: roundName });
   const dev = await client(folder);
   const ready = session(page);
-  await page.goto(dev.resolvedUrls!.local[0]!);
+  await page.goto(dev.resolvedUrls!.local[0]! + query);
   await ready;
   await expect(
     page.getByRole("button", { name: "Spin", exact: true }),
@@ -223,8 +228,11 @@ export async function winGame(root: string, dimmed: boolean, bare: boolean) {
   };
   Object.assign(game.frontend.children.winPresentation.settings, {
     "highlight.style": "symbols",
+    // No dimming leaves the sheet. Black, so that a share of the brightness can be read.
+    "highlight.dim": 0,
     ...(dimmed && {
       "highlight.dim": 0.5,
+      "highlight.dimColor": "#000000",
       "highlight.grow": 0.14,
       "highlight.easeMs": 200,
     }),

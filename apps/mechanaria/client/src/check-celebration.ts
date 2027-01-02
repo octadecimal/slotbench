@@ -65,13 +65,15 @@ export interface CelebrationCheckInput {
   readonly extraLibraries?: readonly Library[];
 }
 
-/** Whether any symbol is darker than its picture, or not its own size. */
+/** Whether any symbol is darker or lighter than its picture, or not its own size. */
 const dimsOrEnlarges = (state: ElementSnapshot["symbolWin"]) =>
   state !== undefined &&
   (state.sheetOpacity > 0 ||
     (state.othersBrightness ?? 1) < 1 ||
     state.nonWinnerScale !== 1 ||
-    state.winners.some((w) => w.brightness < 1 || (w.scale ?? 1) !== 1));
+    state.winners.some(
+      (w) => w.brightness < 1 || (w.light ?? 0) > 0 || (w.scale ?? 1) !== 1,
+    ));
 
 const elementAt = (snapshot: StageSnapshot, key: string) => {
   const [scene, el] = key.split(".");
@@ -241,6 +243,8 @@ function inspectResolved(
   game: Game,
   scenes: Readonly<Record<string, Scene>>,
   libraries: readonly Library[],
+  /** Whether symbols fall in the game's math, where a highlight's `auto` shows boxes. */
+  falls: boolean,
 ) {
   const systems = [stage, assets, audio, input, network, clock].map(
     (s) => s.descriptor,
@@ -260,6 +264,11 @@ function inspectResolved(
   const balanceReadoutElements = new Set<string>();
   const buttonElements = new Set<string>();
   const extraRules = new Set<string>();
+  /** The sounds that the game gives a win. */
+  const winSounds = new Set<string>();
+  const addSound = (ref: ReferenceTarget | undefined) => {
+    if (ref && "sound" in ref) winSounds.add(ref.sound);
+  };
   let spinButton: { scene: string; element: string } | undefined;
   let fallbackButton: { scene: string; element: string } | undefined;
 
@@ -281,12 +290,18 @@ function inspectResolved(
         }
       } else if (lib === "mechanaria-win-highlight-frontend") {
         add(highlightElements, ref["cells"] ?? ref["root"]);
+        addSound(ref["sound"]);
         add(
-          child.settings["quiet"] === "amount" ? amountElements : boxElements,
+          child.settings["quiet"] === "amount" ||
+            ((child.settings["quiet"] ?? "auto") === "auto" && !falls)
+            ? amountElements
+            : boxElements,
           ref["cells"] ?? ref["root"],
         );
       } else if (lib === "mechanaria-counter-frontend") {
         add(winReadoutElements, ref["value"] ?? ref["root"]);
+        addSound(ref["winSound"]);
+        addSound(ref["bigWinSound"]);
       } else if (
         lib === "mechanaria-label-frontend" &&
         child.settings["format"] !== "none" &&
@@ -339,6 +354,7 @@ function inspectResolved(
     // Absent for a game with no button, as with the shared interface.
     spinButton: spinButton ?? fallbackButton,
     extraRules: [...extraRules],
+    winSounds,
   };
 }
 
@@ -575,6 +591,22 @@ async function runSingleRound(
 
   let skippedWhilePresenting = false;
   if (prelude) {
+    // Where the portrait rows have another height, a strip keeps how far it went, as
+    // in the symbols module. An early skip adds nothing to that, so the reference first
+    // plays a loss out. Its strips then go as far as those of the round after a win.
+    const stripsKeepPlace = [...parts.reelsCellsByScene].some(
+      ([scene, element]) => {
+        const area = stage.system.element({ scene, element });
+        return area.layoutGrids?.some(
+          (grid) => grid.opening.height !== area.grid.opening.height,
+        );
+      },
+    );
+    if (prelude.mode === "early-loss" && stripsKeepPlace) {
+      queue.unshift(prelude.round);
+      await spinAndStart();
+      await stepUntil(500, () => read("lifecycle") === "idle");
+    }
     const idx = (k: string) =>
       prelude.round.events.findIndex((e) => e.payload.kind === k);
     const preWinEval = idx("win-rules-evaluated");
@@ -1552,6 +1584,14 @@ function compareCase(
       reportDiff(fail, "Clip", q.clips, l.clips);
       reportDiff(fail, "Sound", q.sounds, l.sounds);
       reportDiff(fail, "Playing sound", q.playingSounds, l.playingSounds);
+      // Alike in both runs, a win's sound would differ nowhere.
+      for (const step of [q, l]) {
+        for (const id of [...step.sounds, ...step.playingSounds]) {
+          if (parts.winSounds.has(id)) {
+            fail(`The win sound "${id}" played with nothing to celebrate`);
+          }
+        }
+      }
       const { playing: qPlay, scenes: qScenes, ...qRest } = q.snapshot;
       const { playing: lPlay, scenes: lScenes, ...lRest } = l.snapshot;
       if (!sameValue(qRest, lRest)) {
@@ -1800,7 +1840,12 @@ export async function checkCelebration({
   const problems: string[] = [];
   const scenes = scenesOf({ scene });
   const libraries = [...registry, ...extraLibraries];
-  const resolved = inspectResolved(game, scenes, libraries);
+  const resolved = inspectResolved(
+    game,
+    scenes,
+    libraries,
+    [...rounds.values(), ...(math?.rounds ?? [])].some(hasFall),
+  );
   const hasNoReadout = resolved.winReadoutElements.size === 0;
   const parts: ResolvedParts = {
     ...resolved,

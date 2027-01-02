@@ -27,6 +27,7 @@ import { boxThrough, identity, relative } from "../../scene/matrix.ts";
 import {
   DrawnElement,
   DrawnReel,
+  dimTint,
   scaleHexTint,
   type DrawnPartGpuHooks,
   type SymbolCellSlot,
@@ -766,25 +767,45 @@ export function buildScene(
       const winGlowGroup = new Container();
       const winSymbolGroup = new Container();
       const winFallbackLayer = new RenderLayer();
-      winWinnerLayer.addChild(winGlowGroup, winSymbolGroup, winFallbackLayer);
+      // The light that is added to a winner lies over all of them, so that it is drawn
+      // in one go. Winners never overlap.
+      const winLightGroup = new Container();
+      winWinnerLayer.addChild(
+        winGlowGroup,
+        winSymbolGroup,
+        winLightGroup,
+        winFallbackLayer,
+      );
       // Winners that reach past the opening, where nothing of the scene cuts them.
       const freeGlowGroup = new Container();
       const freeSymbolGroup = new Container();
+      const freeLightGroup = new Container();
       const freeLayer = new Container({ visible: false });
-      freeLayer.addChild(freeGlowGroup, freeSymbolGroup);
+      freeLayer.addChild(freeGlowGroup, freeSymbolGroup, freeLightGroup);
       detachedDisposables.push(winSheetLayer, winWinnerLayer, freeLayer);
       container.addChild(strips);
 
       const emptyHidden = new Set<number>();
       const glowPool: Sprite[] = [];
       const symbolPool: Sprite[] = [];
+      const lightPool: Sprite[] = [];
+      const lightSprite = () => {
+        const sprite = new Sprite({ visible: false });
+        sprite.blendMode = "add";
+        return sprite;
+      };
       const attachedFallbacks = new Set<Container>();
       /** What cuts a winner's pictures at the soft edge, as its reel leaves. */
       const winEdges = new Map<Sprite, EdgeCut>();
+      const cutOf = (sprite: Sprite) => {
+        const edge = createEdgeCut(sprite);
+        edge.mesh.blendMode = sprite.blendMode;
+        return edge;
+      };
       const fadeWinner = (sprite: Sprite, reel: number, slot: number) => {
         if (!reels[reel]!.fadesEdges) return;
         let edge = winEdges.get(sprite);
-        if (!edge) winEdges.set(sprite, (edge = createEdgeCut(sprite)));
+        if (!edge) winEdges.set(sprite, (edge = cutOf(sprite)));
         reels[reel]!.cutAtEdges(edge, slot);
       };
       cleanupCallbacks.push(() => {
@@ -792,15 +813,16 @@ export function buildScene(
       });
       prepareWinnerEdges = () => {
         const most = reels.length * activeReelGrid.rows;
-        for (const [pool, group] of [
-          [glowPool, winGlowGroup],
-          [symbolPool, winSymbolGroup],
+        for (const [pool, group, make] of [
+          [glowPool, winGlowGroup, () => new Sprite({ visible: false })],
+          [symbolPool, winSymbolGroup, () => new Sprite({ visible: false })],
+          [lightPool, winLightGroup, lightSprite],
         ] as const) {
           while (pool.length < most) {
-            const sprite = new Sprite({ visible: false });
+            const sprite = make();
             pool.push(sprite);
             group.addChild(sprite);
-            winEdges.set(sprite, createEdgeCut(sprite));
+            winEdges.set(sprite, cutOf(sprite));
           }
         }
       };
@@ -821,6 +843,9 @@ export function buildScene(
       const capturedSymbols = new Map<string, string>();
       let activeSymbolWin: SymbolWinState | undefined;
 
+      /** The winners that a clip has drawn: they keep their own size until the win is over. */
+      const clipped = new Set<string>();
+
       const renderSymbolWin = () => {
         const state = activeSymbolWin;
         if (
@@ -836,10 +861,12 @@ export function buildScene(
           winWinnerLayer.removeFromParent();
           detachAllFallbacks();
           capturedSymbols.clear();
+          clipped.clear();
           stoppedDuringFade.fill(false);
           for (const edge of winEdges.values()) edge.whole();
           for (const sp of glowPool) sp.visible = false;
           for (const sp of symbolPool) sp.visible = false;
+          for (const sp of lightPool) sp.visible = false;
           for (const reel of reels) {
             reel.setSymbolPresentation(1, emptyHidden);
             reel.liftTall(undefined);
@@ -865,7 +892,7 @@ export function buildScene(
         const nextFallbacks = new Set<Container>();
         // Without a sheet the winners' rows keep their own brightness on the strips too, for
         // their shadows and their clips.
-        const { othersBrightness } = state;
+        const { othersBrightness, dimColor } = state;
         const rowBrightness = reels.map(() => new Map<number, number>());
         const { opening, rows, cells } = activeReelGrid;
         const cellH = opening.height / Math.max(1, rows);
@@ -873,6 +900,7 @@ export function buildScene(
         const looksMap = symbolLooks();
         let usedGlow = 0;
         let usedSym = 0;
+        let usedLight = 0;
         // An open reel stands out as one picture, as bright as its brightest winner.
         const lifted = new Map<number, number>();
 
@@ -942,7 +970,17 @@ export function buildScene(
               : undefined);
           const symLook =
             symbolId !== undefined ? looksMap.get(symbolId) : undefined;
-          let s = winner.scale ?? 1;
+          // A clip that draws the symbol has its cell lifted out of the reel, and no still
+          // picture is drawn beneath or over it. A clip moves beyond its picture, which the
+          // room for growth is measured on, so such a winner keeps its own size.
+          const slot = symbolSlots.get(
+            slotKey(winner.reel, winner.row + whole),
+          );
+          const drawnByClip =
+            liftedLayer !== undefined && slot?.cell.parent === liftedLayer;
+          // Marked before the size is taken, so that the glow has it from the first picture.
+          if (drawnByClip && symLook) clipped.add(key);
+          let s = clipped.has(key) ? 1 : (winner.scale ?? 1);
           if (s > 1 && sizes) {
             const fits = sizes.get(`${winner.reel}:${winner.row}`) ?? 1;
             s = 1 + ((s - 1) * (fits - 1)) / (full - 1);
@@ -963,13 +1001,20 @@ export function buildScene(
               nextFallbacks.add(fallbackSlot);
               promotedFallbacksByReel[winner.reel]!.set(slotRow, {
                 scale: s,
-                tint: scaleHexTint("#ffffff", winner.brightness),
+                tint: dimTint("#ffffff", winner.brightness, dimColor),
               });
             }
             continue;
           }
 
-          hiddenByReel[winner.reel]?.add(winner.row + whole);
+          if (drawnByClip) {
+            rowBrightness[winner.reel]!.set(
+              winner.row + whole,
+              winner.brightness,
+            );
+          } else {
+            hiddenByReel[winner.reel]?.add(winner.row + whole);
+          }
 
           if (symLook.glow && winner.glowOpacity > 0.001) {
             let glowSprite = glowPool[usedGlow];
@@ -1000,6 +1045,8 @@ export function buildScene(
             usedGlow++;
           }
 
+          if (drawnByClip) continue;
+
           let symSprite = symbolPool[usedSym];
           if (!symSprite) {
             symSprite = new Sprite();
@@ -1009,7 +1056,11 @@ export function buildScene(
           if (symSprite.parent !== home) home.addChild(symSprite);
           const sm = symLook.symbol.matrix;
           symSprite.texture = symLook.symbol.texture;
-          symSprite.tint = scaleHexTint(symLook.symbol.tint, winner.brightness);
+          symSprite.tint = dimTint(
+            symLook.symbol.tint,
+            winner.brightness,
+            dimColor,
+          );
           symSprite.alpha = 1;
           symSprite.setFromMatrix(
             new PixiMatrix(
@@ -1026,6 +1077,32 @@ export function buildScene(
             fadeWinner(symSprite, winner.reel, winner.row + whole);
           }
           usedSym++;
+
+          const light = clipped.has(key) ? 0 : (winner.light ?? 0);
+          if (light > 0.001) {
+            let lit = lightPool[usedLight];
+            if (!lit) lightPool.push((lit = lightSprite()));
+            const litHome = outside ? freeLightGroup : winLightGroup;
+            if (lit.parent !== litHome) litHome.addChild(lit);
+            lit.texture = symSprite.texture;
+            lit.tint = symLook.symbol.tint;
+            lit.alpha = light;
+            lit.setFromMatrix(
+              new PixiMatrix(
+                sm.a * s,
+                sm.b * s,
+                sm.c * s,
+                sm.d * s,
+                cx + sm.tx * s,
+                cy + sm.ty * s,
+              ),
+            );
+            lit.visible = true;
+            if (state.trackRoll && live.rolling) {
+              fadeWinner(lit, winner.reel, winner.row + whole);
+            }
+            usedLight++;
+          }
         }
 
         for (const slot of attachedFallbacks) {
@@ -1048,6 +1125,7 @@ export function buildScene(
             promotedFallbacksByReel[col],
             othersBrightness,
             rowBrightness[col],
+            dimColor,
           );
         }
 
@@ -1055,10 +1133,10 @@ export function buildScene(
           const brightness = lifted.get(column);
           reel.liftTall(
             brightness !== undefined
-              ? { layer: winFallbackLayer, brightness }
+              ? { layer: winFallbackLayer, brightness, color: dimColor }
               : othersBrightness === undefined
                 ? undefined
-                : { brightness: othersBrightness },
+                : { brightness: othersBrightness, color: dimColor },
           );
         }
 
@@ -1067,6 +1145,9 @@ export function buildScene(
         }
         for (let i = usedSym; i < symbolPool.length; i++) {
           symbolPool[i]!.visible = false;
+        }
+        for (let i = usedLight; i < lightPool.length; i++) {
+          lightPool[i]!.visible = false;
         }
         winWinnerLayer.visible =
           usedGlow > 0 ||

@@ -154,17 +154,22 @@ test("at the narrowest width the detail shortens and no link is cut off", async 
   const links = page.locator(".round-step .ui-orchestration-button");
   for (const [step, count] of [
     [9, 2],
-    [12, 2],
+    [12, 3],
   ] as const) {
     await page
       .getByRole("button", { name: new RegExp(`^Step ${step},`) })
       .click();
-    // Only the dock is scrolled, as far as it goes. A clipped box would stay clipped.
-    await page.getByRole("tabpanel", { name: "Round" }).evaluate((panel) => {
-      panel.scrollLeft = panel.scrollWidth;
-    });
-    await expect(links).toHaveCount(count);
+    await expect(links, `step ${step}`).toHaveCount(count);
     for (const link of await links.all()) {
+      // Only the dock is scrolled, to where the link begins: three are wider than the
+      // dock together. A clipped box would stay clipped.
+      await link.evaluate((button) => {
+        const panel = button.closest('[role="tabpanel"]');
+        if (!panel) throw new Error("The link is in no dock.");
+        panel.scrollLeft +=
+          button.getBoundingClientRect().left -
+          panel.getBoundingClientRect().left;
+      });
       await expect(link).toBeInViewport({ ratio: 0.99 });
       expect(
         await link
