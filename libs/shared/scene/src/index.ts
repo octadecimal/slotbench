@@ -53,6 +53,7 @@ export {
   SceneDocument,
   SceneIdentity,
   SceneSymbol,
+  SymbolMaterial,
   Sha256,
   UnbuiltScene,
   VariantRef,

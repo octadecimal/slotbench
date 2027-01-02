@@ -19,6 +19,11 @@ export function restBoxes(scene: SceneLayout): ReadonlyMap<string, RestBox> {
   const measured = new Map<string, { own: Box; toScene: Matrix }>();
   const { columns, rows, rest } = scene.grid;
   const symbols = new Set(scene.symbols.keys());
+  const materials = new Map(
+    [...scene.symbols].flatMap(([id, { material }]) =>
+      material ? [[id, material] as const] : [],
+    ),
+  );
 
   let reelsToScene: Matrix | undefined;
   let reels: ReelGrid | undefined;
@@ -45,6 +50,7 @@ export function restBoxes(scene: SceneLayout): ReadonlyMap<string, RestBox> {
       rows,
       cells,
       symbols,
+      ...(materials.size > 0 && { materials }),
       rest,
     };
   };

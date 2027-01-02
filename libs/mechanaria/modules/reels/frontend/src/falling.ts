@@ -5,8 +5,15 @@ import type { Clock } from "mechanaria-engine-core/systems/clock";
 import type { Sound } from "mechanaria-engine-core/systems/frontend/audio";
 import type { StageElement } from "mechanaria-engine-core/systems/frontend/stage";
 import type { RecordedRound } from "mechanaria-engine-core/wire";
-import { aboveAt, fallMoves, fallPlan, letGoMs, type Kind } from "./fall.ts";
-import { knockAt, type Knock } from "./motion.ts";
+import {
+  aboveAt,
+  fallMoves,
+  fallPlan,
+  letGoMs,
+  type Kind,
+  type Move,
+} from "./fall.ts";
+import { knockAt, materialKnock, type Knock } from "./motion.ts";
 
 /** In which the winners fade out, and with less movement the new symbols fade in. */
 const fadeMs = 180;
@@ -66,8 +73,23 @@ export function startFall(
 ): { cancel: () => void } {
   const before = gridOf(data["before"]);
   const after = gridOf(data["after"]);
-  const kind: Kind = knock.shape === "spring" ? "light" : knock.shape;
-  const moves = fallMoves(before, after, removed, () => kind);
+  const { materials } = area.grid;
+  const gameKind: Kind = knock.shape === "spring" ? "light" : knock.shape;
+  const materialOf = (symbol: string | null) =>
+    symbol === null ? undefined : materials?.get(symbol);
+  const moves = fallMoves(
+    before,
+    after,
+    removed,
+    (symbol) => materialOf(symbol) ?? gameKind,
+  );
+  /** A symbol that names its material knocks as that, each other one as the game says. */
+  const knockOf = ({ reel, row }: Move) => {
+    const material = materialOf(after[reel]![row]!);
+    return material
+      ? materialKnock(material, knock.restMs, knock.size > 0 ? 1 : 0)
+      : knock;
+  };
   const reels = [...new Set(moves.map(({ reel }) => reel))];
   /** How many new symbols each reel gets, in its highest rows. */
   const fresh = new Map(
@@ -133,7 +155,7 @@ export function startFall(
     for (const move of plan) {
       const { reel, row, cells, hit } = move;
       const down =
-        falling < hit ? -aboveAt(move, falling) : knockAt(knock, falling - hit);
+        falling < hit ? -aboveAt(move, falling) : knockAt(knockOf(move), falling - hit);
       area.reel(reel).moveSlot(row, down, row < cells);
     }
     const next = toSound[0];

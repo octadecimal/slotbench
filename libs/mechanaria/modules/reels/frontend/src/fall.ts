@@ -2,9 +2,9 @@
 // every symbol is fastest as it lands. Reels start one after another, and in a reel the
 // lowest symbol goes first. Times are in ms and distances in cells.
 import { fallSources } from "mechanaria-engine-core/falls";
+import type { SymbolMaterial } from "mechanaria-engine-core/systems/frontend/stage";
 
-/** What a symbol is made of, as far as its fall and its knock go. */
-export type Kind = "light" | "hanging" | "heavy" | "ringing";
+export type Kind = SymbolMaterial;
 
 /** In cells per ms². */
 export const gravity: Readonly<Record<Kind, number>> = {

@@ -18,6 +18,7 @@ import {
   type ReelFrame,
   createStandInStage,
   type ReelGrid,
+  type SymbolMaterial,
 } from "mechanaria-engine-core/systems/frontend/stage";
 import { describe, expect, it } from "vitest";
 import descriptor from "./descriptor.json" with { type: "json" };
@@ -45,6 +46,7 @@ function play(
     readonly stripPadding?: ReelGrid["stripPadding"];
     readonly columns?: number;
     readonly rows?: number;
+    readonly materials?: Readonly<Record<string, SymbolMaterial>>;
     readonly reducedMotion?: boolean;
     /** The test draws the frames itself, with `draw`. */
     readonly byHand?: boolean;
@@ -68,6 +70,7 @@ function play(
         columns: options?.columns ?? 3,
         rows: options?.rows ?? 3,
         ...(options?.symbols && { symbols: options.symbols }),
+        ...(options?.materials && { materials: options.materials }),
         ...(options?.stripPadding && { stripPadding: options.stripPadding }),
       },
     },
@@ -1673,6 +1676,69 @@ describe("anticipation", () => {
     for (const frames of game.shown) {
       expect(Number.isInteger(frames.at(-1)!.distance)).toBe(true);
     }
+  });
+});
+
+describe("a knock by material", () => {
+  const grid = [
+    ["a", "b", "c"],
+    ["d", "a", "a"],
+    ["a", "a", "a"],
+  ];
+  const materials = { b: "heavy", c: "ringing", d: "hanging" } as const;
+
+  /** Spins, and gives how far each symbol went below its place at most. */
+  async function knocked(options: { readonly reducedMotion?: boolean } = {}) {
+    const played = play(
+      { bounce: 0.051, springMs: 170, knock: "light" },
+      undefined,
+      { grid, symbols: ["a", "b", "c", "d"], materials, ...options },
+    );
+    const reel = (column: number) =>
+      played.stage.system.element(area).reel(column);
+    const rows = () =>
+      [0, 1, 2].map((column) =>
+        [0, 1, 2].map(
+          (row) => played.stage.slotMove(reel(column), row).down,
+        ),
+      );
+    const most = rows().map((column) => column.map(() => 0));
+    played.call("spin");
+    await played.advance(480);
+    played.call("stop");
+    for (let ms = 0; ms < 3000; ms += 1) {
+      await played.settle();
+      played.clock.advance(1);
+      for (const [column, downs] of rows().entries()) {
+        for (const [row, down] of downs.entries()) {
+          most[column]![row] = Math.max(most[column]![row]!, down);
+        }
+      }
+    }
+    return { most, rows };
+  }
+
+  it("moves each symbol of a reel by its own curve", async () => {
+    const { most, rows } = await knocked();
+    // Light as the game says, then stone, a ring and cloth.
+    const [light, heavy, ringing, hanging] = [0.051, 0.084, 0.032, 0.058];
+    const expected = [
+      [light, heavy, ringing],
+      [hanging, light, light],
+    ];
+    for (const [column, reach] of expected.entries()) {
+      for (const [row, down] of reach.entries()) {
+        expect(most[column]![row]).toBeCloseTo(down, 3);
+      }
+    }
+    // A reel without a named material knocks as a whole.
+    expect(most[2]).toEqual([0, 0, 0]);
+    expect(rows().flat()).toEqual(Array.from({ length: 9 }, () => 0));
+  });
+
+  it("goes a third as far with less movement", async () => {
+    const { most } = await knocked({ reducedMotion: true });
+    expect(most[0]![1]).toBeCloseTo(0.084 * 0.3, 3);
   });
 });
 

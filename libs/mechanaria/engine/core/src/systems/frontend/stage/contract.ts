@@ -295,6 +295,9 @@ export interface TallNode {
   remove(): void;
 }
 
+/** What a symbol is made of, as far as its fall and its knock go. */
+export type SymbolMaterial = "light" | "hanging" | "heavy" | "ringing";
+
 export interface ReelGrid {
   readonly opening: Box;
   readonly columns: number;
@@ -303,6 +306,8 @@ export interface ReelGrid {
   readonly cells: readonly (readonly Box[])[];
   /** Which symbol ids the scene has a picture for. */
   readonly symbols: ReadonlySet<string>;
+  /** The symbols that name what they are made of. */
+  readonly materials?: ReadonlyMap<string, SymbolMaterial>;
   /** The scene's grid at rest: a list for each reel, from the top. */
   readonly rest: readonly (readonly string[])[];
   /** Extra strip rows needed above and below the opening for pictures and shadows (and blur when used). */

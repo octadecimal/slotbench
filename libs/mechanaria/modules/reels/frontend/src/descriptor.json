@@ -37,12 +37,12 @@
       "unit": "cells",
       "min": 0,
       "max": 1,
-      "about": "How far the symbols go below their place when a reel stops. 0 for none."
+      "about": "How far the symbols go below their place when a reel stops. 0 for none. A symbol that names its material goes as far as that does."
     },
     "knock": {
       "type": "choice",
       "title": "Knock",
-      "about": "The shape of the knock: spring is one slow bounce, the others are short.",
+      "about": "The shape of the knock: spring is one slow bounce, the others are short. A symbol that names its material knocks as that.",
       "options": ["spring", "light", "hanging", "heavy", "ringing"],
       "default": "light"
     },
@@ -86,7 +86,7 @@
       "unit": "ms",
       "min": 0,
       "max": 2000,
-      "about": "From the stop until the reel is at rest and a result starts. A longer time gives a longer knock, and results start later. 0 for no knock."
+      "about": "From the stop until the reel is at rest and a result starts. A longer time gives a longer knock, and results start later. 0 for no knock. A ringing symbol is still ringing after 170 ms; a game that wants all of it sets a longer time."
     },
     "edgeFade": {
       "type": "number",

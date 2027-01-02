@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   arrivesAfter,
   knockAt,
+  materialKnock,
   speedAt,
   wayAt,
   type Knock,
@@ -117,5 +118,40 @@ describe("the knock", () => {
   it("is nothing without a size or a time", () => {
     expect(knockAt({ shape: "light", size: 0, restMs: 320 }, 42)).toBe(0);
     expect(knockAt({ shape: "light", size: 0.05, restMs: 0 }, 42)).toBe(0);
+  });
+});
+
+describe("the knock of a material", () => {
+  const hump = (ms: number, peak: number, at: number) =>
+    peak * (ms / at) * Math.exp(1 - ms / at);
+  const written = {
+    light: (ms: number) => hump(ms, 0.051, 42),
+    hanging: (ms: number) => hump(ms, 0.058, 55),
+    heavy: (ms: number) => hump(ms, 0.084, 62),
+    ringing: (ms: number) => 0.047 * Math.exp(-ms / 150) * Math.sin(ms / 40),
+  };
+
+  it.each(["light", "hanging", "heavy", "ringing"] as const)(
+    "is the written curve until it is eased, with no jump to rest: %s",
+    (material) => {
+      const restMs = 170;
+      const knock = materialKnock(material, restMs);
+      let last = 0;
+      for (let ms = 1; ms <= restMs; ms += 1) {
+        const down = knockAt(knock, ms);
+        // Below two times the easing, a knock is eased through its second half.
+        if (ms <= restMs - 70) {
+          expect(down).toBeCloseTo(written[material](ms), 10);
+        }
+        expect(Math.abs(down - last)).toBeLessThan(0.006);
+        last = down;
+      }
+      expect(knockAt(knock, restMs)).toBe(0);
+    },
+  );
+
+  it("is nothing without a time until rest, and smaller by a share", () => {
+    expect(materialKnock("heavy", 0).size).toBe(0);
+    expect(materialKnock("heavy", 170, 0.3).size).toBeCloseTo(0.084 * 0.3);
   });
 });

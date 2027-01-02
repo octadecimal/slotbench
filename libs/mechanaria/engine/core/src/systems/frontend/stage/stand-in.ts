@@ -20,6 +20,7 @@ import type {
   SymbolWinState,
   TextLook,
   TextNode,
+  SymbolMaterial,
 } from "./contract.ts";
 import { tallClip } from "./contract.ts";
 import { placeReelSlot, reelBoxes, reelGrid, reelTravel } from "./grid.ts";
@@ -46,6 +47,7 @@ export interface StandInScene {
     readonly columns: number;
     readonly rows: number;
     readonly symbols?: readonly string[];
+    readonly materials?: Readonly<Record<string, SymbolMaterial>>;
     readonly rest?: readonly (readonly string[])[];
     readonly stripPadding?: ReelGrid["stripPadding"];
   };
@@ -997,6 +999,9 @@ function measure(
         rest,
       ),
       ...(reels?.stripPadding && { stripPadding: reels.stripPadding }),
+      ...(reels?.materials && {
+        materials: new Map(Object.entries(reels.materials)),
+      }),
     },
   };
 }
