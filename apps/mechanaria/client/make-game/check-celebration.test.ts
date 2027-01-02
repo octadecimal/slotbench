@@ -2779,7 +2779,8 @@ describe("celebration check across all games", async () => {
             }
           }
           for (const s of fresh) {
-            if (s === "reel-spin" || s === "reel-stop") {
+            // Symbols that land sound as a stopping reel does, and no reel spins.
+            if (s === "reel-spin") {
               reelSoundsFromFalls.push(s);
             }
           }

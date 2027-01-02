@@ -781,6 +781,17 @@ function gridAtCursor(
   return grid;
 }
 
+/**
+ * The grid before the fall that is on screen at this cursor. Until it is over, a cell
+ * shows what it held or what it gets.
+ */
+function fallingFrom(round: RecordedRound, cursor: number) {
+  const payload = round.events[cursor]?.payload;
+  return payload?.kind === "grid-transformed" && payload.operation === "cascade"
+    ? payload.before
+    : undefined;
+}
+
 function compareCase(
   { label, round, isLoss, prelude, quietUntilCursor = Infinity }: RepCase,
   quiet: RunResult,
@@ -821,6 +832,11 @@ function compareCase(
 
   const isPartialQuiet = Number.isFinite(quietUntilCursor);
   const hasCascade = hasFall(round);
+  const firstFall = round.events.findIndex(
+    (e) =>
+      e.payload.kind === "grid-transformed" &&
+      e.payload.operation === "cascade",
+  );
   const preludeHasCascade = prelude !== undefined && hasFall(prelude.round);
   const waves = buildWaves(round, quiet.bet);
   const quietWaves = waves.filter((w) => w.evalIdx < quietUntilCursor);
@@ -1023,9 +1039,9 @@ function compareCase(
     }
 
     const wave = waveIdx >= 0 ? quietWaves[waveIdx] : undefined;
+    // In a fall the plain boxes of the count before it leave, as at the end of a round.
     const inFall = wave?.fallIdx !== undefined && q.cursor >= wave.fallIdx;
-    const activeWave = inFall ? undefined : wave;
-    const expected = expectedBoxesFor(activeWave).get(key) ?? [];
+    const expected = expectedBoxesFor(wave).get(key) ?? [];
 
     // Take valid plain boxes out of qShapes first; the remaining drawing list must equal lShapes in order.
     const seen = new Set<string>();
@@ -1070,7 +1086,7 @@ function compareCase(
         track = {
           firstAtMs: q.atMs,
           lastOpacity: box.opacity,
-          phase: q.lifecycle === "idle" ? "leaving" : "rising",
+          phase: q.lifecycle === "idle" || inFall ? "leaving" : "rising",
           reachedFull: false,
           left: false,
         };
@@ -1083,17 +1099,14 @@ function compareCase(
         track,
         box.opacity,
         q.atMs,
-        q.lifecycle === "idle",
+        q.lifecycle === "idle" || inFall,
       );
       if (fault) fail(`${fault} on ${key}`);
     }
     for (const [cellKey, track] of tracks) {
       if (seen.has(cellKey)) continue;
-      if (q.lifecycle === "idle") {
+      if (q.lifecycle === "idle" || inFall) {
         track.left = true;
-      } else if (inFall && boxes.length === 0) {
-        tracks.clear();
-        break;
       } else {
         fail(
           `Box ${cellKey} disappeared before leaving on ${key} at ${q.atMs} ms`,
@@ -1263,6 +1276,8 @@ function compareCase(
       }
       const colBoxes = reelInfo?.cells[col];
       const colExpected = expectedGrid?.[col];
+      const colBefore =
+        q.phase === "win" ? fallingFrom(round, q.cursor)?.[col] : undefined;
       const rowForCenter = (center: {
         readonly x: number;
         readonly y: number;
@@ -1316,7 +1331,10 @@ function compareCase(
           if (row >= 0 && colExpected && reelInfo?.listed) {
             matchedRows.add(row);
             const expectedSymbol = colExpected[row] ?? undefined;
-            if (qa.symbol !== expectedSymbol) {
+            if (
+              qa.symbol !== expectedSymbol &&
+              qa.symbol !== (colBefore?.[row] ?? expectedSymbol)
+            ) {
               fail(
                 `Reel ${col} row ${row} showed ${JSON.stringify(qa.symbol)} instead of recorded ${JSON.stringify(expectedSymbol)} at cursor ${q.cursor}: ${key}`,
               );
@@ -1451,8 +1469,17 @@ function compareCase(
         }
       }
       reportDiff(fail, "Clip", q.clips, l.clips);
-      reportDiff(fail, "Sound", q.sounds, l.sounds);
-      reportDiff(fail, "Playing sound", q.playingSounds, l.playingSounds);
+      // Symbols that fall stop as reels do, and sound like them. A loss has no fall.
+      const falls = q.phase === "win" && firstFall >= 0 && q.cursor >= firstFall;
+      const heard = (sounds: readonly string[]) =>
+        falls ? sounds.filter((id) => id !== "reel-stop") : sounds;
+      reportDiff(fail, "Sound", heard(q.sounds), heard(l.sounds));
+      reportDiff(
+        fail,
+        "Playing sound",
+        heard(q.playingSounds),
+        heard(l.playingSounds),
+      );
       // Alike in both runs, a win's sound would differ nowhere.
       for (const step of [q, l]) {
         for (const id of [...step.sounds, ...step.playingSounds]) {
