@@ -103,7 +103,7 @@ test.beforeAll(async ({ browserName }, info) => {
   await mkdir(rollingParent);
   rollingFolder = await copyGame(rollingParent, "opening-six");
   await withLongRolls(rollingFolder);
-  await withSharedInterface(rollingFolder);
+  await withSharedInterface(rollingFolder, { quickStop: true });
   fallingFolder = await copyGame(temp, "falling-six");
   await shortStops(fallingFolder);
   await withSharedInterface(fallingFolder);
