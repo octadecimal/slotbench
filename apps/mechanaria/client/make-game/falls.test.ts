@@ -64,9 +64,10 @@ async function open(round: RecordedRound) {
   game.network.start(game.engine);
   await game.until(() => game.read("lifecycle") === "idle");
   const area = game.stage.system.element(table);
-  const { cells, rows, opening } = area.grid;
   /** What each row of each reel shows, how much of it, and how far it is moved. */
   const look = () => {
+    // Where the cells are depends on the layout, which a turn changes.
+    const { cells, rows, opening } = area.grid;
     const drawn =
       game.stage.snapshot().scenes[table.scene]!.elements[table.element]!.reels;
     return cells.map((column, reel) =>
@@ -95,17 +96,38 @@ type Look = ReturnType<Awaited<ReturnType<typeof open>>["look"]>;
 const symbols = (look: Look) =>
   look.map((reel) => reel.map(({ symbol }) => symbol));
 
+/** Lets a fall run until its symbols are this far into it. */
+async function into(
+  game: Awaited<ReturnType<typeof open>>,
+  index: number,
+  ms: number,
+) {
+  await game.until(() => Number(game.read("round.cursor")) === index);
+  for (let passed = 0; passed < ms; passed += 16) {
+    game.clock.advance(16);
+    await settleMicrotasks();
+  }
+}
+
 const atRest = (look: Look) =>
   look.every((reel) =>
     reel.every(({ down, opacity }) => down === 0 && opacity === 1),
   );
 
 describe("a fall of a recorded round", () => {
-  it.each(["one-win", "two-wins", "just-the-bet", "feature", "big-win"])(
-    "ends in the recorded grid, with one symbol in each place: %s",
-    async (name) => {
+  it.each(
+    ["one-win", "two-wins", "just-the-bet", "feature", "big-win"].flatMap(
+      (name) => [
+        { name, layout: "landscape" },
+        { name, layout: "portrait" },
+      ],
+    ),
+  )(
+    "ends in the recorded grid, with one symbol in each place: $name in $layout",
+    async ({ name, layout }) => {
       const round = folder.rounds.get(name)!;
       const game = await open(round);
+      game.stage.turn(layout === "portrait");
       game.spin();
       await game.until(() => game.read("lifecycle") === "presenting");
       const cursor = () => Number(game.read("round.cursor"));
@@ -154,14 +176,7 @@ describe("a fall of a recorded round", () => {
       const round = folder.rounds.get("big-win")!;
       const game = await open(round);
       game.spin();
-      const [first] = falls(round);
-      await game.until(
-        () => Number(game.read("round.cursor")) === first!.index,
-      );
-      for (let passed = 0; passed < ms; passed += 16) {
-        game.clock.advance(16);
-        await settleMicrotasks();
-      }
+      await into(game, falls(round)[0]!.index, ms);
       game.engine.skip();
       await game.until(() => game.read("lifecycle") === "idle");
       const grids = falls(round);
@@ -170,4 +185,37 @@ describe("a fall of a recorded round", () => {
       expect(game.failures).toEqual([]);
     },
   );
+
+  it("can be turned while it falls", async () => {
+    const round = folder.rounds.get("two-wins")!;
+    const game = await open(round);
+    game.spin();
+    const grids = falls(round);
+    await into(game, grids[0]!.index, 320);
+    expect(atRest(game.look())).toBe(false);
+    game.stage.turn(true);
+    await game.until(() => game.read("lifecycle") === "idle");
+    expect(atRest(game.look())).toBe(true);
+    expect(symbols(game.look())).toEqual(grids.at(-1)!.after);
+    expect(game.failures).toEqual([]);
+  });
+
+  it("is left by a jump back into it, and plays again from there", async () => {
+    const round = folder.rounds.get("two-wins")!;
+    const game = await open(round);
+    game.spin();
+    const grids = falls(round);
+    const [first] = grids;
+    await into(game, first!.index, 320);
+    expect(atRest(game.look())).toBe(false);
+    game.engine.jumpTo(first!.index);
+    await settleMicrotasks();
+    expect(atRest(game.look())).toBe(true);
+    expect(symbols(game.look())).toEqual(first!.before);
+    game.engine.walkOn();
+    await game.until(() => game.read("lifecycle") === "idle");
+    expect(atRest(game.look())).toBe(true);
+    expect(symbols(game.look())).toEqual(grids.at(-1)!.after);
+    expect(game.failures).toEqual([]);
+  });
 });

@@ -17,6 +17,8 @@ export interface PageInput extends RunningSystem<Input> {
   readonly setUserInputBlocked: (blocked: boolean) => void;
   /** Triggers a spin directly without synthesizing a human keyboard event. */
   readonly triggerSpin: () => void;
+  /** Passes on a bet that the player chose on the page. */
+  readonly chooseBet: (choice: string) => void;
 }
 
 /** Controls of the page that keep their own Space; only the game surface spins with it. */
@@ -119,7 +121,10 @@ export function createInput({
     );
   }
 
-  let announce: (event: string) => void = () => {};
+  let announce: (
+    event: string,
+    data?: Readonly<Record<string, string>>,
+  ) => void = () => {};
   const running = createRunning(input.descriptor, (say) => {
     announce = say;
     return { triggers: { skip() {} } };
@@ -178,6 +183,9 @@ export function createInput({
     },
     triggerSpin() {
       announce("spinPressed");
+    },
+    chooseBet(choice: string) {
+      announce("betChosen", { choice });
     },
     stop() {
       end(false);

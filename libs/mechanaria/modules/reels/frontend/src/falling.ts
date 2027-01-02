@@ -15,11 +15,11 @@ import {
 } from "./fall.ts";
 import { knockAt, materialKnock, type Knock } from "./motion.ts";
 
-/** In which the winners fade out, and with less movement the new symbols fade in. */
+/** In which the winners fade out. With less movement, every cell that changes. */
 const fadeMs = 180;
 /** A symbol that lands is softer than a reel that stops. */
 const landingLevel = 0.6;
-/** Two reels' sounds are never closer than this. */
+/** A reel that lands this soon after another that sounded stays silent. */
 const soundGapMs = 55;
 
 type Cell = readonly [reel: number, row: number];
@@ -91,16 +91,12 @@ export function startFall(
       : knock;
   };
   const reels = [...new Set(moves.map(({ reel }) => reel))];
-  /** How many new symbols each reel gets, in its highest rows. */
-  const fresh = new Map(
-    reels.map((reel) => [
-      reel,
-      new Set(removed.filter(([of]) => of === reel).map(([, row]) => row)).size,
-    ]),
-  );
   const plan = reducedMotion ? [] : fallPlan(moves);
   const lastHit = Math.max(0, ...plan.map(({ hit }) => hit));
-  /** Each reel's first hit, the earliest first, until it has sounded. */
+  /**
+   * Each reel's first hit, the earliest first. A sound belongs to its hit, so it is
+   * never played later: a reel whose turn comes too soon stays silent.
+   */
   const toSound = reels
     .map((reel) => ({
       reel,
@@ -109,32 +105,30 @@ export function startFall(
       ),
     }))
     .sort((a, b) => a.hit - b.hit);
-  let soundAt = -Infinity;
+  let soundedAt = -Infinity;
   /** When the rows take what the fall brings. */
   const dropAt = reducedMotion ? fadeMs : fadeMs + letGoMs;
   const since = clock.now();
   let dropped = false;
 
-  const fadeRemoved = (opacity: number) => {
-    for (const [reel, row] of removed) area.reel(reel).fadeSlot(row, opacity);
-  };
-  const fadeFresh = (opacity: number) => {
-    for (const [reel, count] of fresh) {
-      for (let row = 0; row < count; row += 1) {
-        area.reel(reel).fadeSlot(row, opacity);
-      }
-    }
+  /**
+   * The winners leave. With less movement nothing moves, so every cell that changes
+   * leaves with them and comes back with what it now holds.
+   */
+  const leaving: readonly Cell[] = reducedMotion
+    ? moves.map(({ reel, row }) => [reel, row])
+    : removed;
+  const fade = (opacity: number) => {
+    for (const [reel, row] of leaving) area.reel(reel).fadeSlot(row, opacity);
   };
   const drop = () => {
     dropped = true;
     for (const reel of reels) area.reel(reel).drop(after[reel]!);
-    fadeRemoved(1);
-    if (reducedMotion) fadeFresh(0);
+    if (!reducedMotion) fade(1);
   };
   const rest = () => {
     for (const { reel, row } of moves) area.reel(reel).moveSlot(row, 0);
-    fadeRemoved(1);
-    fadeFresh(1);
+    fade(1);
   };
 
   // A winner's clip eases back as it leaves.
@@ -142,12 +136,12 @@ export function startFall(
   const stop = clock.eachFrame((now) => {
     const ms = now - since;
     if (ms < dropAt) {
-      fadeRemoved(1 - smooth(ms / fadeMs));
+      fade(1 - smooth(ms / fadeMs));
       return;
     }
     if (!dropped) drop();
     if (reducedMotion) {
-      fadeFresh(smooth((ms - dropAt) / fadeMs));
+      fade(smooth((ms - dropAt) / fadeMs));
       if (ms >= dropAt + fadeMs) finish();
       return;
     }
@@ -158,13 +152,17 @@ export function startFall(
         falling < hit
           ? -aboveAt(move, falling)
           : knockAt(knockOf(move), falling - hit);
-      area.reel(reel).moveSlot(row, down, row < cells);
+      // Only on its way in. Its knock keeps what hangs over the opening, as at rest.
+      area.reel(reel).moveSlot(row, down, falling < hit && row < cells);
     }
-    const next = toSound[0];
-    if (next && falling >= next.hit && now - soundAt >= soundGapMs) {
-      toSound.shift();
-      soundAt = now;
-      sound?.play(next.reel, landingLevel);
+    while (toSound[0] && falling >= toSound[0].hit) {
+      const { reel, hit } = toSound.shift()!;
+      // A hit that no picture showed in time, as in a hidden page, is not heard either.
+      // The gap is between sounds as they play, which a late picture moves.
+      if (falling - hit < soundGapMs && falling - soundedAt >= soundGapMs) {
+        soundedAt = falling;
+        sound?.play(reel, landingLevel);
+      }
     }
     if (falling >= lastHit + knock.restMs) finish();
   });

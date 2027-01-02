@@ -1181,6 +1181,20 @@ describe("buildScene", () => {
     const copies = (strips.children.at(-1)!.children[1] as Container).children;
     expect(copies[0]!.tint).toBe(untouched[0]);
 
+    // A winner whose cell fades goes with it, with no new word from the win display.
+    const drawn = () =>
+      (strips.children.at(-1) as Container).children.flatMap((group) =>
+        group.children.filter((child) => child.visible && child.renderable),
+      );
+    const full = drawn().map((child) => child.alpha);
+    reelsEl.reel(0).fadeSlot(0, 0.25);
+    expect(drawn().map((child) => child.alpha)).toEqual(
+      full.map((alpha) => alpha * 0.25),
+    );
+    reelsEl.reel(0).fadeSlot(0, 0);
+    reelsEl.reel(0).fadeSlot(0, 1);
+    expect(drawn().map((child) => child.alpha)).toEqual(full);
+
     reelsEl.setSymbolWin(undefined);
     expect(sprites.map((sprite) => sprite.tint)).toEqual(untouched);
   });

@@ -1894,18 +1894,23 @@ describe("a fall", () => {
     ],
   });
   /** The reels, and what a fall does to their cells. */
-  const falling = (
-    options: {
-      reducedMotion?: boolean;
-      materials?: Readonly<Record<string, SymbolMaterial>>;
-    } = {},
-  ) => {
-    const played = play({}, undefined, {
+  const falling = ({
+    removed = [
+      [0, 2],
+      [1, 2],
+    ],
+    settings = {},
+    ...options
+  }: {
+    reducedMotion?: boolean;
+    byHand?: boolean;
+    materials?: Readonly<Record<string, SymbolMaterial>>;
+    settings?: Parameters<typeof play>[0];
+    removed?: readonly (readonly [number, number])[];
+  } = {}) => {
+    const played = play(settings, undefined, {
       symbols: ["a", "b", "c", "x", "y"],
-      round: round([
-        [0, 2],
-        [1, 2],
-      ]),
+      round: round(removed),
       ...options,
     });
     const reel = (column: number) =>
@@ -1945,9 +1950,10 @@ describe("a fall", () => {
     expect(stopSounds()).toBe(0);
     // Reel 1 lands its three cells last, 310 ms after they were let go.
     await advance(320);
-    expect(stopSounds()).toBe(2);
-    // Each names its reel, and both are softer than a stop of the spin.
-    expect(takes().map(({ place }) => place)).toEqual([0, 1]);
+    // Reel 1 lands 26 ms after reel 0, which is too soon for a second sound.
+    expect(stopSounds()).toBe(1);
+    // It names its reel, and is softer than a stop of the spin.
+    expect(takes().map(({ place }) => place)).toEqual([0]);
     for (const { volume } of takes()) expect(volume).toBeCloseTo(0.6);
     expect(fall.settled).toBe(false);
     await advance(192);
@@ -1956,10 +1962,30 @@ describe("a fall", () => {
       [0, 0, 0],
       [0, 0, 0],
     ]);
-    expect(stopSounds()).toBe(2);
+    expect(stopSounds()).toBe(1);
     // Once the sounds are over, it asks for nothing more.
     await advance(1100);
     expect(clock.waiting()).toBe(0);
+  });
+
+  it("says that a symbol comes from above only until its hit", async () => {
+    const played = falling({ settings: { knock: "ringing", bounce: 0.12 } });
+    const { call, advance } = played;
+    const top = played.stage.system.element(area).reel(0);
+    call("fall", { before, after });
+    let landed = false;
+    let above = 0;
+    await advance(800, () => {
+      const { down, entering } = played.stage.slotMove(top, 0);
+      if (down > 0) landed = true;
+      if (!landed && down < 0) expect(entering).toBe(true);
+      // Its knock lifts it again, which is not a way in.
+      if (landed && down < 0) {
+        above += 1;
+        expect(entering).toBe(false);
+      }
+    });
+    expect(above).toBeGreaterThan(0);
   });
 
   it("knocks each symbol from its own hit", async () => {
@@ -1991,17 +2017,79 @@ describe("a fall", () => {
     expect(most[1]).toBeCloseTo(0.084, 3);
   });
 
-  it("sounds two reels never within 55 ms", async () => {
-    const { call, clock, settle, stopSounds } = falling();
-    call("fall", { before, after });
+  it("sounds a reel at its own first hit, or not at all", async () => {
+    // The first hits are 192, 359 and 244 ms after the symbols are let go.
+    const { call, clock, settle, takes } = falling({
+      removed: [
+        [0, 2],
+        [1, 0],
+        [1, 1],
+        [1, 2],
+        [2, 2],
+      ],
+    });
+    call("fall", {
+      before,
+      after: [after[0]!, ["x", "y", "a"], ["y", "a", "b"]],
+    });
     const at: number[] = [];
     for (let ms = 0; ms < 1000; ms += 1) {
       await settle();
       clock.advance(1);
-      if (stopSounds() > at.length) at.push(ms);
+      if (takes().length > at.length) at.push(ms);
     }
-    expect(at).toHaveLength(2);
-    expect(at[1]! - at[0]!).toBeGreaterThanOrEqual(55);
+    // Reel 2 lands 52 ms after reel 0, which is too soon. It is not played later.
+    expect(takes().map(({ place }) => place)).toEqual([0, 1]);
+    // 167 ms apart, as far as pictures 16 ms apart show it.
+    expect(at[1]! - at[0]!).toBeGreaterThanOrEqual(150);
+    expect(at[1]! - at[0]!).toBeLessThanOrEqual(184);
+  });
+
+  it("keeps 55 ms between sounds as they really play, also after a hitch", async () => {
+    // The first hits are 272 and 359 ms after the symbols are let go.
+    const { call, draw, hide, settle, takes } = falling({
+      byHand: true,
+      removed: [
+        [0, 1],
+        [0, 2],
+        [1, 0],
+        [1, 1],
+        [1, 2],
+      ],
+    });
+    call("fall", {
+      before,
+      after: [["x", "y", "a"], ["x", "y", "x"], after[2]!],
+    });
+    draw();
+    // The first sound plays 40 ms late, and the second on time, 48 ms after it.
+    for (const ms of [245 + 272 + 40, 48]) {
+      await settle();
+      hide(ms);
+      draw();
+    }
+    await settle();
+    expect(takes().map(({ place }) => place)).toEqual([0]);
+  });
+
+  it("is over after a hidden page, without the sounds that it did not show", async () => {
+    const { call, draw, hide, settle, takes, moved, seen, dropped } = falling({
+      byHand: true,
+    });
+    const fall = call("fall", { before, after });
+    draw();
+    await settle();
+    // A hidden page draws nothing, and its next picture comes long after.
+    hide(900);
+    draw();
+    await settle();
+    expect(takes()).toEqual([]);
+    expect(dropped).toEqual([after[0], after[1]]);
+    expect([moved(0), seen(0)]).toEqual([
+      [0, 0, 0],
+      [1, 1, 1],
+    ]);
+    expect(fall.settled).toBe(true);
   });
 
   it("leaves nothing over after a snap in it", async () => {
@@ -2019,15 +2107,27 @@ describe("a fall", () => {
     await advance(400, still);
   });
 
-  it("only fades with less movement", async () => {
+  it("only fades with less movement, every cell that changes", async () => {
+    // Reel 0 won in the middle: its top symbol goes down a row and its bottom one stays.
     const { call, moved, seen, dropped, advance } = falling({
       reducedMotion: true,
+      removed: [
+        [0, 1],
+        [1, 2],
+      ],
     });
-    const fall = call("fall", { before, after });
-    await advance(224, () => expect(moved(0)).toEqual([0, 0, 0]));
-    expect(dropped).toEqual([after[0], after[1]]);
+    const next = [["x", "a", "c"], after[1]!, after[2]!];
+    const fall = call("fall", { before, after: next });
+    await advance(96);
     expect(seen(0)[0]).toBeGreaterThan(0);
     expect(seen(0)[0]).toBeLessThan(1);
+    expect(seen(0)).toEqual([seen(0)[1], seen(0)[1], 1]);
+    expect(dropped).toEqual([]);
+    await advance(128, () => expect(moved(0)).toEqual([0, 0, 0]));
+    expect(dropped).toEqual([next[0], next[1]]);
+    expect(seen(0)[0]).toBeGreaterThan(0);
+    expect(seen(0)[0]).toBeLessThan(1);
+    expect(seen(0)).toEqual([seen(0)[1], seen(0)[1], 1]);
     await advance(200, () => expect(moved(0)).toEqual([0, 0, 0]));
     expect(seen(0)).toEqual([1, 1, 1]);
     expect(fall.settled).toBe(true);

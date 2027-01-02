@@ -793,10 +793,10 @@ With the former values (speed 28, first stop 1,200 ms, `stagger` 280, `startStag
 - **The winners leave in 180 ms** while their look from the win eases back. They do not break into pieces; that stays in [Slice 10](#slice-10-winning-symbols-break-and-new-ones-fall).
 - **Then the fall, by gravity.** It begins 65 ms after the cells are empty, a reel 26 ms after the one before it, and in a reel each symbol 46 ms after the one below it. A symbol never comes closer than 30 ms of falling to the one below it. It knocks with the game's `knock` and `bounce`.
 - **A new symbol comes from above the opening** with the picture that it lands with, and nothing of it shows outside.
-- **Each reel sounds once,** with its own stop sound, softer than at a stop of the spin, and never within 55 ms of another reel.
+- **A reel sounds at its first landing or not at all,** with its own stop sound, softer than at a stop of the spin. A reel that lands within 55 ms after another that sounded stays silent, and no sound is played later than its landing.
 - **The next win is looked at 170 ms after the last symbol landed.**
 - **The stage moves the symbol of one cell on its own,** with its shadow. It has no faint copy while it moves, and a round makes no texture, buffer or program for it.
-- **The recorded grid takes its place in the model when the fall is over,** so a press, a jump, a reload and lost graphics end in it. With less movement the winners fade out and the new symbols fade in.
+- **The recorded grid takes its place in the model when the fall is over,** so a press, a jump, a reload and lost graphics end in it. With less movement nothing moves: every cell that changes fades out with the winners and fades in with what it now holds.
 
 **Verify** The fall plan against written numbers for one cell, a full column and all fifteen. In every recorded round of Falling Six and in every frame, the grid after each fall is the recorded one, no place is empty, no symbol is there twice, and none changes its picture as it lands. A press at any moment ends in the last grid with nothing left over. A round at or below the bet passes the check of Slice 5c. The pull request has no film; the films of a round with two wins go to the review.
 
@@ -817,6 +817,25 @@ With the former values (speed 28, first stop 1,200 ms, `stagger` 280, `startStag
 - **The amount of such a return is shown with its result,** 170 ms after the last reel stops, and is cleared when the next spin starts. Until then it can be read for as long as the player likes.
 
 **Verify** Size, darkness and light follow the named numbers in steps of 10 ms for one, three and ten lines, and go back from where they are within 180 ms whenever they are taken away. No two winners overlap in any frame with fifteen winners, a corner cell, both layouts, portrait rows of another height and one and three open reels. Returns of zero, half the bet, exactly the bet and a hundredth above it. In a started game, the amount of a quiet return appears 170 ms after the last reel stops, at most two pictures later, and stays until the next spin starts. A press, a spin 100 ms and 350 ms after a win, a rotation, a reload and lost graphics in the coming, the holding and the leaving. A round makes and uploads no texture, and the draws with fifteen winners are named before and after.
+
+### Slice 13: The shared interface over a game
+
+- **Status:** merged in #996
+- **Merge:** on green
+- **Depends on:** Slice 5c
+- **Touches:** `apps/mechanaria/**`, `libs/mechanaria/engine/**`, `libs/mechanaria/modules/counter/**`, `libs/mechanaria/groups/**`, `docs/plans/mechanaria-play-a-game.md`
+
+A game whose `page.json` says `"controls": true` is played with one shared interface over its scene: balance, bet, win, Spin with Stop and Skip, Auto, sound with its volumes, full screen on touch screens, and a menu with the rules. The game then has no buttons or displays of its own. A page without the line is unchanged and loads nothing of the interface.
+
+Rules:
+
+- The interface reads the model and the counter, and asks for a spin or a bet as a game's own buttons would. It computes no money, and shows nothing of a result before the counter does.
+- "Win" or "Returned" changes only with the amount shown. A return up to the bet is "Returned" and stays quiet.
+- One press does one thing, decided when it begins, and the rest of it is swallowed, its repeats, release and click among them.
+- Auto exists only where the session allows `autoplay`. Each of its rounds is an ordinary spin. It checks the balance and the loss limit right before each bet, and ends at a press that stops it, a hidden page, a lost connection, lost graphics or a refused round.
+- The scene makes room for the interface: every reel and open tall picture stays clear of each control at every size. The interface never moves for a scene.
+- A game that asks for the interface and has its own buttons or displays, has no counter, or uses a currency without two decimals, is refused by name.
+- The celebration check reads the amount and the word on the page when the scene shows no amount, and fails when neither shows one.
 
 ### Slice 13a: Sounds with several files
 

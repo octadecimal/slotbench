@@ -275,6 +275,14 @@ function fitIntoReel(
 
 const white = 0xffffff;
 
+/** The highest point of a picture, in the coordinates of what holds it. */
+function highest(sprite: Sprite) {
+  sprite.updateLocalTransform();
+  const { b, d, ty } = sprite.localTransform;
+  const { minX, minY, maxX, maxY } = sprite.bounds;
+  return Math.min(b * minX, b * maxX) + Math.min(d * minY, d * maxY) + ty;
+}
+
 /** One color multiplied by another, channel by channel. */
 const multiplied = (color: number, by: number) =>
   by === white
@@ -566,7 +574,14 @@ export class DrawnPart implements StagePart {
     const drawn = this.#fallbackSlots.get(row);
     if (drawn && !drawn.destroyed) drawn.alpha = opacity;
     for (const refresh of this.#rowRefresh.get(row) ?? []) refresh();
+    for (const listener of this.#fades) listener(row);
     this.#changed();
+  }
+  readonly #fades = new Set<(row: number) => void>();
+  /** Told of each row whose opacity `fadeSlot` has changed. */
+  onFade(listener: (row: number) => void) {
+    this.#fades.add(listener);
+    return () => void this.#fades.delete(listener);
   }
   readonly #rowMove = new Map<number, { down: number; entering: boolean }>();
   moveSlot(row: number, down: number, entering = false) {
@@ -1126,10 +1141,19 @@ export class DrawnPart implements StagePart {
         if (move?.entering && move.down < 0) {
           const shift = heightInGroup(sprite.parent!, 0);
           const scale = heightInGroup(sprite.parent!, 1) - shift;
+          // What hangs over the opening at rest comes in with the end of the way, so
+          // that it is not given back in one picture.
+          const lifted = (move.down * this.rest.height) / reelOptions.rows;
+          const resting = heightInGroup(
+            sprite.parent!,
+            highest(sprite) - lifted,
+          );
+          const over = Math.max(0, top - resting);
+          const way = Math.min(1, -move.down / this.#zone);
           cut.cut(
-            (top - shift) / scale,
+            (top - over * (1 - way) - shift) / scale,
             (top + 2 * tall - shift) / scale,
-            (Math.min(this.#zone, -move.down) * height) / scale,
+            (way * this.#zone * height) / scale,
           );
           continue;
         }

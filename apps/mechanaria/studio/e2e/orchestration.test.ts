@@ -26,6 +26,7 @@ const listed = {
     "Lower the bet",
     "Raise the bet",
     "Take a bet that the session allows",
+    "Take a bet that was chosen on the page",
     "Take this bet",
   ],
 };

@@ -35,7 +35,10 @@ const clockStop = vi.fn();
 vi.mock("./fps-overlay.ts", () => ({ startFpsOverlay }));
 vi.mock("./check-overlay.ts", () => ({ startCheckOverlay }));
 vi.mock("./speed-probe.ts", () => ({ attachSpeedProbe }));
-vi.mock("./check-frontend.ts", () => ({ checkFrontendErrors: () => [] }));
+vi.mock("./check-frontend.ts", () => ({
+  checkFrontendErrors: () => [],
+  frontendWorld: {},
+}));
 vi.mock("./game-parts.ts", () => ({ scenesOf: () => ({}) }));
 vi.mock("./status-line.ts", () => ({ showStatus: vi.fn() }));
 vi.mock("./start-systems.ts", () => ({

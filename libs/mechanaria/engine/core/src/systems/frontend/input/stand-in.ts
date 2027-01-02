@@ -16,11 +16,16 @@ export interface StandInInput extends RunningSystem<Input> {
   readonly release: (counts: boolean) => void;
   readonly press: (element: ReferenceTarget) => void;
   readonly pressSpace: () => void;
+  /** Says that a bet was chosen on the page. */
+  readonly chooseBet: (choice: string) => void;
 }
 
 export function createStandInInput(): StandInInput {
   const presses = createPresses();
-  let announce: (event: string) => void = () => {};
+  let announce: (
+    event: string,
+    data?: Readonly<Record<string, string>>,
+  ) => void = () => {};
   const running = createRunning(input.descriptor, (say) => {
     announce = say;
     return { triggers: { skip() {} } };
@@ -41,5 +46,6 @@ export function createStandInInput(): StandInInput {
       if (hold(element).started) presses.release(true);
     },
     pressSpace: () => announce("spinPressed"),
+    chooseBet: (choice) => announce("betChosen", { choice }),
   };
 }

@@ -85,6 +85,12 @@ export interface PartSnapshot {
   readonly blur?: number;
   readonly trail?: number;
   readonly shade?: number;
+  /** The cells of a reel that are faint or away from their place. At rest none is. */
+  readonly cells?: readonly {
+    readonly row: number;
+    readonly opacity: number;
+    readonly down: number;
+  }[];
 }
 
 /** Snapshot of one scene element, including its reels when it is a reel area. */
@@ -766,8 +772,17 @@ class RecordedReel extends RecordedPart implements ReelPart {
     attachedOf: (part: RecordedPart) => readonly Attached[],
   ): PartSnapshot {
     const base = super.partSnapshot(attachedOf);
+    const cells = [...new Set([...this.#slots.keys(), ...this.#moves.keys()])]
+      .sort((a, b) => a - b)
+      .map((row) => ({
+        row,
+        opacity: this.slotOpacity(row),
+        down: this.slotMove(row).down,
+      }))
+      .filter(({ opacity, down }) => opacity !== 1 || down !== 0);
     return {
       ...base,
+      ...(cells.length > 0 && { cells }),
       ...(this.#blur > 0 && { blur: this.#blur }),
       ...(this.#trail > 0 && { trail: this.#trail }),
     };
