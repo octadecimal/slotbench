@@ -730,16 +730,19 @@ Rules:
 - **Status:** authorized on Jan 1, 2027
 - **Merge:** on green
 - **Depends on:** Slice 13
-- **Touches:** `apps/mechanaria/**`, `libs/mechanaria/engine/**`, `libs/mechanaria/modules/counter/**`, `libs/mechanaria/modules/reels/**`, `libs/mechanaria/studio/preview/**`, `docs/plans/mechanaria-play-a-game.md`
+- **Touches:** `apps/mechanaria/**`, `libs/mechanaria/engine/**`, `libs/mechanaria/modules/counter/**`, `libs/mechanaria/modules/reels/**`, `libs/mechanaria/groups/reel-set/**`, `libs/mechanaria/games/**`, `libs/mechanaria/tools/**`, `libs/mechanaria/studio/preview/**`, `docs/plans/mechanaria-play-a-game.md`
 
-A sound of the bank can have several files and stays one sound with one name for the rest of the engine. One is taken by chance, never the one just played, with small differences in pitch and level. A variant can have one file for each reel, and a reel's stop names its reel. A game may set a limiter, `page.json` may name a sound for Spin, and the counter may name a sound for a win and one for a big win. A game with none of this sounds as before. The [sound of the place](mechanaria-full-screen-demo.md#slice-3d-the-sound-of-the-place) needs no second way for sounds with several versions.
+A sound of the bank can have several files and stays one sound with one name for the rest of the engine. One is taken by chance, never the one just played, with small differences in pitch and level. A variant can have one file for each reel, and a reel's stop names its reel. A game may set a limiter, `page.json` may name a sound for Spin, and the counter may name a sound for a win and one for a big win. A game with none of this sounds as before.
+
+New games and the sample games play no sound while the reels roll. The reels' template brings no sound for `spinLoop`, which is optional and which a game may still set. A game that has one plays it as before. The [sound of the place](mechanaria-full-screen-demo.md#slice-3d-the-sound-of-the-place) needs no second way for sounds with several versions.
 
 Rules:
 
 - The chance belongs to the sound alone. It touches no round, no picture and no film.
-- A win's sound plays once at most in a round, with the first amount that is celebrated, also when the round is skipped, and ends when the next round is asked for. A round that pays its bet or less starts none. The counter plays it, and no orchestration, because a skip runs none.
+- A win's sound plays once at most in a round, with the first amount that is celebrated, also when the round is skipped, and ends when the next round is asked for. A round that pays its bet or less starts none, and the amount of the round before starts none. The counter plays it, and no orchestration, because a skip runs none.
 - A skip plays no reel stop and ends those that play, so stops never pile up. The win's sound is the only one that a skip brings.
-- Spin's sound plays once for each spin that the interface asks for, each round of Auto among them, and not for a press that skips or is refused.
+- Spin's sound plays once for each spin that the interface asks for, each round of Auto among them, and not for a press that skips or is refused. The first press of a page is heard too, whichever of the page's listeners hears it first.
+- The celebration check refuses a win's sound in every loss and every return up to the bet, also when both play it.
 - The limiter is the browser's compressor, after the player's volumes and last before the speakers. Below its threshold it scales every quiet sound by the same constant factor and compresses nothing. In a fresh audio context the first sound comes out a little softer than the ones after it, which is left so.
 - A sound with fewer files for a variant than the reels it names, and a sound for Spin that the game lacks, are refused by name.
 - Real Safari is untested.

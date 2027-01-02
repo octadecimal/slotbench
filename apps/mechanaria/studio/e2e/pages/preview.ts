@@ -65,13 +65,52 @@ window.openPreview = (editScene) => {
     libraries: registry,
     scenes: documents,
     motions,
-    manifest,
+    // The sample's reels roll in silence. This loop is the test's own, which serves its file.
+    manifest: {
+      ...manifest,
+      sounds: {
+        ...manifest.sounds,
+        "test-loop": {
+          levels: [{ file: "sounds/test-loop.wav" }],
+          seconds: 0.06,
+        },
+      },
+    },
     // Vite serves the game's assets folder at the root.
     assetsAt: new URL("/", location.href).href,
   });
 };
 window.preview = window.openPreview();
-window.game = mustPass("The game", checkGame(pocketLines));
+const reels = pocketLines.frontend.children.reelSet;
+window.game = mustPass(
+  "The game",
+  checkGame({
+    ...pocketLines,
+    sounds: {
+      ...pocketLines.sounds,
+      "test-loop": {
+        title: "Test reel loop",
+        kind: "effect",
+        loops: true,
+        volume: 0.6,
+        placeholder: true,
+      },
+    },
+    frontend: {
+      ...pocketLines.frontend,
+      children: {
+        ...pocketLines.frontend.children,
+        reelSet: {
+          ...reels,
+          references: {
+            ...reels.references,
+            "reels.spinLoop": { sound: "test-loop" },
+          },
+        },
+      },
+    },
+  }),
+);
 window.bareGame = {
   ...window.game,
   frontend: {

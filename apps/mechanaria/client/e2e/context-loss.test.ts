@@ -1705,7 +1705,6 @@ test.describe("graphics context loss recovery", () => {
       const played = await soundsInOrder(page, s6Sounds);
       const allowedNonCelebratory = new Set([
         "button-click",
-        "reel-spin",
         "reel-stop",
       ]);
       expect(
