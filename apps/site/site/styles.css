@@ -269,10 +269,11 @@ h2 { font-size: clamp(28px, 4vw, 44px); line-height: 1.08; letter-spacing: -.03e
 footer { padding: 24px 0 28px; font-size: 14.5px; color: var(--faint); border-top: 1px solid var(--line); }
 [data-product] footer { background: var(--near); }
 footer .wrap { display: flex; flex-wrap: wrap; gap: 14px 28px; align-items: center; justify-content: space-between; }
+footer .meta { display: flex; flex-wrap: wrap; gap: 6px 20px; align-items: center; }
 footer .links { display: flex; gap: 8px 22px; flex-wrap: wrap; }
 footer a:hover { color: var(--cream); }
 @media (max-width: 699.98px) {
-  footer .copyright { flex-basis: 100%; text-align: center; }
+  footer .meta { flex-basis: 100%; justify-content: center; text-align: center; }
 }
 @media (max-width: 539.98px) {
   html:not([data-product]) footer .links {

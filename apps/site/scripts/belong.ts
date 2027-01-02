@@ -247,8 +247,8 @@ export function belong(scenariaCard: string) {
 
   <h2>Symbols that fit your game</h2>
   <p>That’s what we’re building into Scenaria. Bring a cartoon, and get cartoon symbols. Bring a moody painting, and get symbols that grew up in it. You choose the look, and everything on the reels follows.</p>
-  <p>Scenaria is in private early access, and this part is on its way. Request an invite to follow along.</p>
-  <p class="ask"><a class="btn go" href="/scenaria#access">Request an invite</a></p>
+  <p>Scenaria is in development, and this part is on its way. Leave your email to follow along.</p>
+  <p class="ask"><a class="btn go" href="/scenaria#access">Tell me when it opens</a></p>
   ${scenariaCard}
   <figure class="finale">${image("home", "The underwater post office with stars, letters, seashells, crabs and mail sacks on its reels", 1152, 672, 640, "(max-width: 1192px) calc(100vw - 40px), 1152px")}<figcaption>The star got home safely.</figcaption></figure>
   <p class="about">Scenaria is a hobby project in early development, and not everything shown here is in it yet. The pictures were made with image models.</p>

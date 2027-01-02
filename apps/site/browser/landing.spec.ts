@@ -7,6 +7,7 @@ const SUCCESS = "Thanks. You’re on the list.";
 const INVALID = "Enter a valid email address.";
 const RETRY = "That didn’t go through. Please try again.";
 const AUTHOR_URL = "https://www.octadecimal.com";
+const INQUIRIES_URL = "mailto:info@slotbench.com";
 const TEASER_URL = "https://www.youtube.com/watch?v=-6zRWLNsdxs";
 const TEASER_EMBED = "https://www.youtube-nocookie.com/embed/-6zRWLNsdxs?autoplay=1&playsinline=1&rel=0";
 
@@ -52,13 +53,21 @@ for (const width of [320, 390]) {
   });
 }
 
-test("home heading and author link are correct", async ({ page }) => {
+test("home heading, eyebrow, cards and footer links are correct", async ({ page }) => {
   await page.goto("/");
+  await expect(page.locator(".hero .eyebrow")).toHaveText("Invite-only early access begins Q1 2027");
   await expect(page.getByRole("heading", { name: "Four applications. One engine. One game." })).toBeVisible();
+  await expect(page.locator('.card[data-product="emotiona"] .pill')).toHaveText("Private early access");
+  for (const id of ["scenaria", "animatica", "mechanaria"]) {
+    await expect(page.locator(`.card[data-product="${id}"] .pill`)).toHaveText("In development");
+  }
   const footer = page.locator("footer");
   const author = footer.getByRole("link", { name: "Dylan Heyes" });
   await expect(author).toHaveAttribute("href", AUTHOR_URL);
   await expect(footer.locator(`a[href="${AUTHOR_URL}"]`)).toHaveCount(1);
+  await expect(footer).toContainText("Inquiries: info@slotbench.com");
+  await expect(footer.getByRole("link", { name: "info@slotbench.com" })).toHaveAttribute("href", INQUIRIES_URL);
+  await expect(footer.locator(`a[href="${INQUIRIES_URL}"]`)).toHaveCount(1);
 });
 
 for (const [name, formIndex] of [
@@ -243,7 +252,7 @@ test("old anchors, metadata, product statuses and link targets", async ({ page }
     await expect(page.locator('meta[property="og:description"]')).toHaveAttribute("content", description!);
     await expect(page.locator('meta[name="robots"]')).toHaveCount(0);
     const links = await page.locator("a").evaluateAll((anchors) => anchors.map((a) => a.getAttribute("href")));
-    const allowed = [...paths, ...external, AUTHOR_URL, "#suite", "#access", ...(path === "/" ? [TEASER_URL] : [])];
+    const allowed = [...paths, ...external, AUTHOR_URL, INQUIRIES_URL, "#suite", "#access", ...(path === "/" ? [TEASER_URL] : [])];
     for (const link of links) {
       expect(allowed).toContain(link);
     }
@@ -260,6 +269,8 @@ test("old anchors, metadata, product statuses and link targets", async ({ page }
         expect(link.target, link.href ?? "missing href").toBeNull();
       }
     }
+    await expect(page.locator(`footer a[href="${INQUIRIES_URL}"]`)).toHaveCount(1);
+    await expect(page.locator("footer")).toContainText("Inquiries: info@slotbench.com");
     await page.locator(".signin summary").click();
     await expect(page.locator(".signin a")).toHaveCount(2);
     await expect(page.locator(".signin .shut small")).toHaveText(["Not open yet", "Not open yet"]);
@@ -267,9 +278,11 @@ test("old anchors, metadata, product statuses and link targets", async ({ page }
     await expect(page.locator(".signin")).not.toHaveAttribute("open");
     if (!index) continue;
     const intro = page.locator(".intro");
-    await expect(intro.locator(".pill")).toHaveText(index < 3 ? "Private early access" : "In development");
+    await expect(intro.locator(".pill")).toHaveText(index === 1 ? "Private early access" : "In development");
+    await expect(intro.locator(".btn.go")).toHaveText(index === 1 ? "Ask for a place" : "Tell me when it opens");
     if (index < 3) {
       await expect(intro.locator(".quiet")).toHaveAttribute("href", external[index - 1]!);
+      await expect(page.locator(`footer a[href="${external[index - 1]!}"]`)).toHaveCount(1);
     } else {
       await expect(intro.getByRole("link")).toHaveText("Tell me when it opens");
       await expect(intro.locator(".quiet")).toHaveCount(0);

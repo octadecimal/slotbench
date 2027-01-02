@@ -111,8 +111,8 @@ export function gold(scenariaCard: string) {
   <p>Still haven’t found the right mask? In Scenaria, open it in the set you’ve mixed, describe its shape and press <strong>Try this one again</strong>. The other five stay put.</p>
 
   <p>That’s the freedom we want you to have with Scenaria. You might have one sentence in mind for the whole game. Or you might know exactly how the light should fall on a single pearl.</p>
-  <p>Scenaria is in private early access. Request an invite to try it.</p>
-  <p class="ask"><a class="btn go" href="/scenaria#access">Request an invite</a></p>
+  <p>Scenaria is in development. Leave your email to hear when it opens.</p>
+  <p class="ask"><a class="btn go" href="/scenaria#access">Tell me when it opens</a></p>
   ${scenariaCard}
   <p class="about">Scenaria is a hobby project in early development. The symbols are from our tests. We built the interactive preview on this page with artwork from Scenaria.</p>
 </article>
