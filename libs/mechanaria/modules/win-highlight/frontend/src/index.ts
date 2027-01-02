@@ -116,6 +116,8 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
   const dimColor = (settings["dimColor"] as string | undefined) ?? "#000000";
   const grow = (settings["grow"] as number | undefined) ?? 0.13;
   const easeMs = (settings["easeMs"] as number | undefined) ?? 180;
+  /** Only what grows breathes, so that no winner gets smaller than it is at rest. */
+  const breath = Math.min(winnerBreath, grow);
   if (dim > 0 && (dim < 0.2 || dim > 0.7)) {
     throw new Error(`The setting dim must be from 0.2 to 0.7, and is ${dim}.`);
   }
@@ -618,7 +620,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
           since < easeMs
             ? grow * overshooting(since / easeMs)
             : grow +
-              winnerBreath *
+              breath *
                 Math.sin(((since - easeMs) / winnerBreathMs) * Math.PI * 2);
         const scale =
           activeStrength === 0
@@ -652,8 +654,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
             activeStrength > 0 && {
               fullScale:
                 1 +
-                activeStrength *
-                  Math.max(grow * overshootPeak, grow + winnerBreath),
+                activeStrength * Math.max(grow * overshootPeak, grow + breath),
             }),
           nonWinnerScale,
           winners,
@@ -974,7 +975,11 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     marking?.end();
     const now = timer.now();
     shiftPause(now);
-    if (waited) return Promise.resolve();
+    // After a replay `mark` has not waited here, and such a round still shows no line.
+    if (waited || !celebrates()) return Promise.resolve();
+    // A replay left a listener that draws its still picture. Every frame draws from here on.
+    leaveLayout?.();
+    leaveLayout = undefined;
     const parts = wins.length > 1 ? [...wins] : [];
     const leaveTime =
       dims && effectiveStyle() === "symbols" ? easeMs : boxLeaveMs;
@@ -1304,7 +1309,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
         replayed = true;
         // Where the lines were shown, the symbols' marks have left since. Boxes stay until the
         // round is over, so for them this changes nothing.
-        const left = trigger === "lines" && style !== "boxes";
+        const left = trigger === "lines" && effectiveStyle() !== "boxes";
         if (trigger === "clear" || left || marksNothing()) {
           pausedAt = undefined;
           kept = [];

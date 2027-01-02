@@ -772,6 +772,22 @@ function openRealStage(
     false,
     scene.id,
     () => symbolHost,
+    undefined,
+    undefined,
+    // A glow as large as its picture, so that it has the size of its symbol.
+    (imageIds) =>
+      new Map(
+        [...imageIds].map((id) => [
+          id,
+          {
+            texture: Texture.WHITE,
+            coreWidth: 1,
+            coreHeight: 1,
+            padX: 0,
+            padY: 0,
+          },
+        ]),
+      ),
   );
   const builtMap = new Map([[scene.id, { built }]]);
   const stageMotion: StageMotion = createStageMotion(
@@ -3455,7 +3471,7 @@ describe("symbol clips on real Pixi stage", () => {
             reel: 0,
             row,
             brightness: 1,
-            glowOpacity: 0,
+            glowOpacity: 0.5,
             light: 0.22,
             scale: 1.1,
           })),
@@ -3472,8 +3488,14 @@ describe("symbol clips on real Pixi stage", () => {
         const winners = winnersLayer();
         return winners.children[2]?.children.filter((child) => child.visible);
       };
+      /** The glows of winners: the first group of the winners' layer. */
+      const glows = () =>
+        winnersLayer().children[0]?.children.filter((child) => child.visible);
+      area.prepareSymbolGlows?.();
       win();
       draw();
+      const grownGlows = glows()?.map((glow) => glow.scale.x) ?? [];
+      expect(grownGlows).toHaveLength(2);
       expect(lights()?.map((light) => light.alpha)).toEqual([0.22, 0.22]);
       expect(lights()?.map((light) => light.blendMode)).toEqual(["add", "add"]);
 
@@ -3495,6 +3517,11 @@ describe("symbol clips on real Pixi stage", () => {
       const lifted = built.liftedLayer;
       if (!clipped || !lifted) throw new Error("The clip's cell is missing.");
       expect(clipped.cell.parent).toBe(lifted);
+      // Its glow is at its own size from this first picture on.
+      expect(glows()?.map((glow) => glow.scale.x)).toEqual([
+        grownGlows[0],
+        expect.closeTo((grownGlows[1] ?? 0) / 1.1, 6),
+      ]);
       expect(lights()).toHaveLength(1);
       expect(stills()).toHaveLength(1);
       expect(clipped.sprite.renderable).toBe(own);

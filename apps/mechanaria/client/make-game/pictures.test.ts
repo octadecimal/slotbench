@@ -746,6 +746,11 @@ describe("checkPicturesList", () => {
     // The symbols are dimmed by default, so neither needs dim beside it.
     expect(refused({ style: "symbols", grow: 0.1 })).toEqual([]);
     expect(refused({ easeMs: 200 })).toEqual([]);
+    // Left out, the style is symbols, which has no boxes to set.
+    expect(refused({ boxKind: "plain", boxColor: "#112233" })).toEqual([
+      "wins/boxKind",
+      "wins/boxColor",
+    ]);
     expect(
       refused({ style: "boxes", dim: 0.5, grow: 0.1, easeMs: 200 }),
     ).toEqual(["wins/dim", "wins/grow", "wins/easeMs"]);

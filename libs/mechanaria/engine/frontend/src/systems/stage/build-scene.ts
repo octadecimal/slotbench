@@ -970,6 +970,16 @@ export function buildScene(
               : undefined);
           const symLook =
             symbolId !== undefined ? looksMap.get(symbolId) : undefined;
+          // A clip that draws the symbol has its cell lifted out of the reel, and no still
+          // picture is drawn beneath or over it. A clip moves beyond its picture, which the
+          // room for growth is measured on, so such a winner keeps its own size.
+          const slot = symbolSlots.get(
+            slotKey(winner.reel, winner.row + whole),
+          );
+          const drawnByClip =
+            liftedLayer !== undefined && slot?.cell.parent === liftedLayer;
+          // Marked before the size is taken, so that the glow has it from the first picture.
+          if (drawnByClip && symLook) clipped.add(key);
           let s = clipped.has(key) ? 1 : (winner.scale ?? 1);
           if (s > 1 && sizes) {
             const fits = sizes.get(`${winner.reel}:${winner.row}`) ?? 1;
@@ -997,20 +1007,11 @@ export function buildScene(
             continue;
           }
 
-          // A clip that draws the symbol has its cell lifted out of the reel, and no still
-          // picture is drawn beneath or over it. A clip moves beyond its picture, which the
-          // room for growth is measured on, so such a winner keeps its own size.
-          const slot = symbolSlots.get(
-            slotKey(winner.reel, winner.row + whole),
-          );
-          const drawnByClip =
-            liftedLayer !== undefined && slot?.cell.parent === liftedLayer;
           if (drawnByClip) {
             rowBrightness[winner.reel]!.set(
               winner.row + whole,
               winner.brightness,
             );
-            clipped.add(key);
           } else {
             hiddenByReel[winner.reel]?.add(winner.row + whole);
           }

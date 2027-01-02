@@ -48,7 +48,7 @@ function open({
   bigLimit?: number;
   strength?: number;
   style?: "boxes" | "symbols";
-  quiet?: "box" | "amount";
+  quiet?: "auto" | "box" | "amount";
   togetherMs?: number;
   oneMs?: number;
   kind?: "gilded" | "corners" | "plain";
@@ -402,6 +402,122 @@ describe("hold and replay", () => {
     running.replay!.apply("hold", {});
     running.replay!.apply("lines", {});
     expect(marked()).toEqual([[0, 0]]);
+  });
+
+  // Where nothing is celebrated the boxes are plain, whatever the style says, and stay.
+  it.each([
+    ["a quiet falling round", "auto", true],
+    ["a quiet return with plain boxes", "box", false],
+  ] as const)(
+    "shows the same boxes live and in a replay past the lines, in %s",
+    async (_name, quiet, falls) => {
+      const quietGame = () => {
+        const game = open({ style: "symbols", dim: 0.45, quiet });
+        game.model.write("settled.celebrates", false);
+        game.model.write("round.events", [
+          {
+            payload: {
+              kind: "win-rules-evaluated",
+              candidates: [
+                {
+                  disposition: "accepted",
+                  positions: [
+                    [0, 0],
+                    [1, 0],
+                  ],
+                },
+              ],
+            },
+          },
+          ...(falls
+            ? [
+                {
+                  payload: { kind: "grid-transformed", operation: "cascade" },
+                },
+              ]
+            : []),
+        ]);
+        return game;
+      };
+      /** Lets the time of the lines pass. */
+      const pass = async ({ clock }: ReturnType<typeof quietGame>) => {
+        for (let i = 0; i < 20; i += 1) {
+          clock.advance(160);
+          await settle();
+        }
+      };
+
+      const live = quietGame();
+      void live.mark([0, 0], [1, 0]);
+      await pass(live);
+      void live.running.call("lines");
+      await pass(live);
+      expect(live.marked()).toEqual([
+        [0, 0],
+        [1, 0],
+      ]);
+
+      const positions = [
+        [0, 0],
+        [1, 0],
+      ];
+      const jumped = quietGame();
+      jumped.running.replay!.apply("mark", { positions });
+      jumped.running.replay!.apply("hold", {});
+      jumped.running.replay!.apply("lines", {});
+      expect(jumped.shapes()).toEqual(live.shapes());
+
+      // A replay that stops before the lines, which the round then plays.
+      const resumed = quietGame();
+      resumed.running.replay!.apply("mark", { positions });
+      resumed.running.replay!.apply("hold", {});
+      void resumed.running.call("lines");
+      await pass(resumed);
+      expect(resumed.shapes()).toEqual(live.shapes());
+    },
+  );
+
+  it("draws the win of this moment after a turn during the lines that follow a replay", () => {
+    const { running, stage, clock, turn } = open({
+      style: "symbols",
+      dim: 0.45,
+      references: {
+        root: { scene: "table", element: "reels" },
+        cells,
+        sound: chime,
+      },
+    });
+    const shown = () =>
+      stage.snapshot().scenes["table"]?.elements["reels"]?.symbolWin;
+    running.replay!.apply("mark", { positions: [[0, 0]] });
+    running.replay!.apply("hold", {});
+    void running.call("lines");
+    clock.advance(496);
+    const now = shown();
+    turn(true);
+    expect(shown()).toEqual(now);
+  });
+
+  it("leaves the winners at their size, without a breath, where they do not grow", () => {
+    const { mark, stage, clock } = open({
+      style: "symbols",
+      dim: 0.45,
+      grow: 0,
+      references: {
+        root: { scene: "table", element: "reels" },
+        cells,
+        sound: chime,
+      },
+    });
+    const shown = () =>
+      stage.snapshot().scenes["table"]?.elements["reels"]?.symbolWin;
+    void mark([0, 0]);
+    for (let i = 0; i < 100; i += 1) {
+      clock.advance(16);
+      expect(shown()?.winners.map(({ scale }) => scale ?? 1) ?? [1]).toEqual([
+        1,
+      ]);
+    }
   });
 
   // Played, the symbols have left by the time the walk is past the lines, so a jump or a reload

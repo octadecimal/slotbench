@@ -461,8 +461,8 @@ describe("made-game soft special win", () => {
       await cp(join(sampleDir, "pictures"), picturesDir, { recursive: true });
       const list = JSON.parse(
         await readFile(join(picturesDir, "pictures.json"), "utf8"),
-      ) as { wins?: { boxColor?: string } };
-      list.wins = { ...list.wins, boxColor: "#44cc88" };
+      ) as { wins?: { style?: string; boxColor?: string } };
+      list.wins = { style: "boxes", boxColor: "#44cc88" };
       await writeFile(join(picturesDir, "pictures.json"), JSON.stringify(list));
       await makeGame(picturesDir, outDir);
       const made = JSON.parse(

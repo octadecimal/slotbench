@@ -103,7 +103,7 @@ Its own style makes a game. So these are choices of each game and not of the eng
 | Choice | In the list | Default | Others |
 | --- | --- | --- | --- |
 | How symbols land | `landing` | `same`: each symbol is squashed and springs back with its reel | `material`: each as what it is made of. `reel`: the whole reel springs, and its symbols stay still ([Slice 7](#slice-7-symbols-that-move-in-their-own-way)) |
-| What shows a win | `wins.style` | `boxes`, in one of three kinds and a color | `symbols`: no box, the winners light up and the rest steps back ([Slice 5e](#slice-5e-boxes-that-never-touch-and-wins-without-boxes)), under a dark sheet or, with `wins.dim`, each symbol by itself ([Slice 12e](#slice-12e-losing-symbols-are-dimmed-and-not-the-scene)) |
+| What shows a win | `wins.style` | `symbols`: no box, the winners grow and the rest are dimmed ([Slice 12j](#slice-12j-wins-grow-and-dim-by-default)) | `boxes`, in one of three kinds and a color ([Slice 5e](#slice-5e-boxes-that-never-touch-and-wins-without-boxes)) |
 | The light of the scene | `hours` | none: one look, and a second one at a special win | several hours that pass by themselves, in a fixed order. A special win then only changes how bright things are ([the full screen plan](mechanaria-full-screen-demo.md#the-hours-of-a-day)) |
 | The look of the symbols | their pictures, by their part in the math | none | another set is six other files and one run of the command |
 
@@ -697,11 +697,11 @@ The dark sheet of the style `symbols` covered the whole opening of the reels, wh
 
 | Field | What it says | Allowed | Without it |
 | --- | --- | --- | --- |
-| `wins.dim` | how much of its brightness a losing symbol loses | 0.2 to 0.7 | the dark sheet, as before |
+| `wins.dim` | how much of its brightness a losing symbol loses | 0.2 to 0.7 | 0.45 ([Slice 12j](#slice-12j-wins-grow-and-dim-by-default)) |
 | `wins.grow` | how much larger a winner becomes | 0 to 0.2 | 0.13 ([Slice 12j](#slice-12j-wins-grow-and-dim-by-default)) |
 | `wins.easeMs` | the time in which both come, and in which they pass from one line to the next | 100 to 400 | 180 |
 
-- **The other two without it, or any of them beside another style, are refused by name.** A game without `wins.dim` looks as before and its folder stays the same. The games in the repository stay as they are, and the tests use copies of them. The first game with [reels that open](#reels-that-open) begins with 0.45, 0.15 and 180.
+- **Any of them beside another style is refused by name.** Until [Slice 12j](#slice-12j-wins-grow-and-dim-by-default), a game had to name `wins.dim` for this look, and the other two were refused without it. Since then it is the default, and a game's `game.json` can still ask for the dark sheet with `dim` 0. The tests of this slice use copies of the games. The first game with [reels that open](#reels-that-open) begins with 0.45, 0.15 and 180.
 - **No sheet and no other shade.** Each losing symbol is darkened itself, with its own light, shadow and clip, and keeps its size. The sheen of a clip and the particles are not dimmed. While one line is shown, only its symbols are enlarged, and those of the other lines are dimmed as any losing symbol. An open reel that did not win is dimmed as a whole, and one that won keeps its size. The picture beneath it is never dimmed.
 - **What gives way when the growth does not fit is the growth.** The stage measures the solid part of each picture once while the game loads. The solid parts of two winners, and of a winner and an open reel, stay 1% of the smaller side of a cell apart, and at least 1 scene pixel. A winner that code draws has no picture to measure and keeps its size.
 - **At the edge of the window** a winner is drawn past the opening only in a scene without a mask picture for the reels, a frame and an overlay. In every other scene its solid part stays inside the opening.

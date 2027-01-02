@@ -189,7 +189,7 @@ function picturesRules(doc: PicturesList): Problem[] {
         fail(`wins/${name}`, `${name} is only for wins.style "symbols".`);
       }
     }
-    if (doc.wins.style === "symbols") {
+    if (doc.wins.style !== "boxes") {
       if (doc.wins.boxKind !== undefined) {
         fail(
           "wins/boxKind",
