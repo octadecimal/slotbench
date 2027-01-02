@@ -476,6 +476,12 @@ test("offers unlimited rounds and loss first, each time", async ({ page }) => {
   await expect(summary).toHaveText(
     "3 rounds. Stops before the next bet could take you more than 3.00 below your balance now.",
   );
+  // Under a mouse it stays as light as it is, so its dark words can be read.
+  await button(page, "Start auto play").hover();
+  await expect(button(page, "Start auto play")).toHaveCSS(
+    "background-color",
+    "rgb(255, 244, 230)",
+  );
   await button(page, "Start auto play").click();
   await expect(auto(page)).toHaveAttribute(
     "aria-label",

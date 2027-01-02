@@ -927,6 +927,11 @@
   text-align: center;
 }
 
+/* Also under a mouse, where a row would lighten and take the fill away. */
+.sb-overlay section .row.primary:enabled {
+  background: #fff4e6;
+}
+
 .sb-overlay[data-layout="landscape"][data-compact="true"] section .primary {
   margin-top: 4px;
 }
