@@ -3429,6 +3429,71 @@ describe("symbol clips on real Pixi stage", () => {
     }
   });
 
+  it("adds no light to a winner while a clip draws it, and gives it back after", async () => {
+    const { scene, textures } = await buildSymbolFixture();
+    const { clock, stage, built, draw, dispose } = openRealStage(
+      scene,
+      textures,
+    );
+    try {
+      const area = stage.system.element({
+        scene: "sym-arena",
+        element: "reels",
+      });
+      const reel = area.reel(0);
+      const nodes = [80, 180, 280].map((y, row) => {
+        const node = reel.attachSymbol({ x: 120, y }, row);
+        node.show("cherry");
+        return node;
+      });
+      const win = () =>
+        area.setSymbolWin!({
+          sheetOpacity: 0,
+          nonWinnerScale: 1,
+          othersBrightness: 0.55,
+          winners: [0, 1].map((row) => ({
+            reel: 0,
+            row,
+            brightness: 1,
+            glowOpacity: 0,
+            light: 0.22,
+          })),
+        });
+      /** The added light that is drawn: the third group of the winners' layer. */
+      const lights = () => {
+        const winners = built.elements
+          .get("reels")!
+          .container.children[0]!.children.at(-1)!;
+        return winners.children[2]!.children.filter((child) => child.visible);
+      };
+      win();
+      draw();
+      expect(lights().map((light) => light.alpha)).toEqual([0.22, 0.22]);
+      expect(lights().map((light) => light.blendMode)).toEqual(["add", "add"]);
+
+      const done = nodes[1]!.playClip("win");
+      clock.advance(100);
+      win();
+      draw();
+      expect(lights()).toHaveLength(1);
+
+      clock.advance(1000);
+      await done;
+      win();
+      draw();
+      expect(lights()).toHaveLength(2);
+
+      const layer = built.elements
+        .get("reels")!
+        .container.children[0]!.children.at(-1)!;
+      area.setSymbolWin!(undefined);
+      draw();
+      expect(layer.visible).toBe(false);
+    } finally {
+      dispose();
+    }
+  });
+
   it("lifts the whole cell out of the mask behind overlay and frame, keeps shadow inside mask, preserves order, and puts it back", async () => {
     const { scene, textures } = await buildSymbolFixture();
     const { clock, stage, built, draw, dispose } = openRealStage(
