@@ -84,7 +84,7 @@ const connectedIn = async (page: Page, limited: boolean) => {
   await page.locator("body").press("Shift");
   await expect
     .poll(() => page.evaluate(() => window.connections.length))
-    .toBeGreaterThan(2);
+    .toBeGreaterThan(1);
   const connections = await page.evaluate(() => [
     ...new Set(window.connections),
   ]);
@@ -92,26 +92,26 @@ const connectedIn = async (page: Page, limited: boolean) => {
   return connections.sort();
 };
 
-// A voice's volume, then the volume of its kind, which is the other gain.
-const voice = ["AudioBufferSourceNode > GainNode", "GainNode > GainNode"];
+// A sound into its own volume.
+const voice = "AudioBufferSourceNode > GainNode";
 
-test("a page with a limiter has it after the volumes, last before the speakers", async ({
+test("a page with a limiter has it last before the speakers", async ({
   page,
 }) => {
   expect(await connectedIn(page, true)).toEqual(
     [
-      ...voice,
+      voice,
       "GainNode > DynamicsCompressorNode",
       "DynamicsCompressorNode > AudioDestinationNode",
     ].sort(),
   );
 });
 
-test("a page without a limiter goes from the volumes to the speakers", async ({
+test("a page without a limiter goes from each volume to the speakers", async ({
   page,
 }) => {
   expect(await connectedIn(page, false)).toEqual(
-    [...voice, "GainNode > AudioDestinationNode"].sort(),
+    [voice, "GainNode > AudioDestinationNode"].sort(),
   );
 });
 

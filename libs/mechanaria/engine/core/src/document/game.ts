@@ -66,7 +66,7 @@ export const gameSchema = z
       })
       .optional()
       .describe(
-        "Holds loud sounds down, last before the speakers, after the player's volumes. It is the browser's compressor: below the threshold it scales every quiet sound by the same constant factor and compresses nothing.",
+        "Holds loud sounds down, last before the speakers. It is the browser's compressor: below the threshold it scales every quiet sound by the same constant factor and compresses nothing.",
       ),
     text: z
       .record(
