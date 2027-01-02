@@ -251,7 +251,13 @@ async function lostGraphics(page: Page) {
 async function openingGame(name: string, edgeFade: number, sheet = false) {
   const folder = await copyGame(await folderFor(name), "opening-six");
   await bare(folder);
-  await setReels(folder, { edgeFade, stagger: 0, minSpinMs: 0 });
+  // These reels stop together, so none can be held back.
+  await setReels(folder, {
+    edgeFade,
+    stagger: 0,
+    minSpinMs: 0,
+    tensionCount: 0,
+  });
   await editGame(folder, (game) => {
     const { orchestrations, children } = game.frontend;
     for (const id of Object.keys(orchestrations)) {
@@ -298,7 +304,7 @@ const shoot = async (page: Page, at?: Around) =>
   page.screenshot({ clip: (at ?? (await around(page))).clip });
 
 /** The moments of a spin that show its rules: the pull-back, the run and the landing. */
-const moments = { early: 150, running: [600, 800], late: [1350, 1600] };
+const moments = { early: 100, running: [600, 800], late: [1230, 1600] };
 
 /** One round from rest to rest, pictured at those moments. */
 async function spin(page: Page) {
@@ -503,7 +509,10 @@ test("symbol clips upload only their geometry at a soft edge, once each", async 
     let living: number[][] = [];
     await clearCount(page);
     for (let i = 0; i < names.length; i++) {
-      await startRound(page);
+      // Steps shorter than a knock, so that every reel is drawn while it knocks, with
+      // the clips of what has landed. A longer step could pass a whole knock by.
+      await ask(page);
+      await pass(page, 2600, 100);
       await toRest(page);
       const total = await count(page);
       const alive = (kind: "Buffer" | "VertexArray") =>
