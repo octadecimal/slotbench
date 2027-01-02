@@ -32,12 +32,13 @@ import { describe, expect, it } from "vitest";
  * themselves and the quiet amount by default; 284,856 B against 283,890 B on main, measured in a
  * fresh build) plus 332 B from Slice mechanaria-play-a-game/13 (what the engine gives the shared
  * interface over a game: a bet chosen on the page, the amount a counter shows and a volume for
- * each kind of sound; 285,188 B against 284,856 B on main, measured in a fresh build) plus 520 B from Slice mechanaria-play-a-game/13b
- * (what lets Spin stop the reels: how long they still roll, the trigger that brings them in and
- * the rule that allows it; 285,708 B against 285,188 B on main, measured in a fresh build).
+ * each kind of sound; 285,188 B against 284,856 B on main, measured in a fresh build) plus
+ * 1,724 B from Slice mechanaria-play-a-game/12i (new symbols that fall into the cells that a win
+ * left, and a stage that moves one cell on its own; 286,912 B against 285,188 B on main,
+ * measured in a fresh build).
  * Games without `page.json` may add at most 300 bytes gzip for the lazy hook into optional page parts.
  */
-const PRE_SLICE_FIRST_JS_GZIP = 285_708;
+const PRE_SLICE_FIRST_JS_GZIP = 286_912;
 const MAX_HOOK_GROWTH_GZIP = 300;
 
 interface SizeFileEntry {

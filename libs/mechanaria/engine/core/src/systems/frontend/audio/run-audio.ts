@@ -109,7 +109,7 @@ export function runAudio({
 
   /** The variant that each sound played last. */
   const taken = new Map<string, number>();
-  const take = (id: string, place: number): Take => {
+  const take = (id: string, place: number, level: number): Take => {
     const { loops, volume, vary } = inBank(id);
     const count = variants(id);
     const last = taken.get(id);
@@ -125,11 +125,12 @@ export function runAudio({
       variant,
       place,
       rate: vary ? 1 + chance(vary.pitch) : 1,
-      volume: vary ? volume * 10 ** (chance(vary.decibels) / 20) : volume,
+      volume:
+        level * (vary ? volume * 10 ** (chance(vary.decibels) / 20) : volume),
     };
   };
 
-  const begin = (id: string, by: Starter, place = 0): Going => {
+  const begin = (id: string, by: Starter, place = 0, level = 1): Going => {
     const { loops } = inBank(id);
     let voice: Voice | undefined;
     let end = () => {};
@@ -145,7 +146,7 @@ export function runAudio({
       ended,
       isHeard: () => allowed && voice !== undefined,
       start() {
-        voice ??= play(id, take(id, place), end);
+        voice ??= play(id, take(id, place, level), end);
         if (!voice) end();
       },
       stop(ms) {
@@ -163,10 +164,10 @@ export function runAudio({
 
   const startedBy = (by: Starter, id: string) =>
     [...going].filter((one) => one.by === by && one.id === id);
-  const playFor = (by: Starter, id: string, place?: number) => {
+  const playFor = (by: Starter, id: string, place?: number, level?: number) => {
     if (!allowed && !stopped) wanted?.();
     const [already] = startedBy(by, id);
-    return already && inBank(id).loops ? already : begin(id, by, place);
+    return already && inBank(id).loops ? already : begin(id, by, place, level);
   };
 
   // With those that have ended, so that a change on the stage does not start them again.
@@ -199,7 +200,7 @@ export function runAudio({
     const id = reference.sound;
     inBank(id);
     const holder: Sound = {
-      play: (place) => void playFor(holder, id, place),
+      play: (place, level) => void playFor(holder, id, place, level),
       stop() {
         for (const one of startedBy(holder, id)) one.stop(atOnce);
       },

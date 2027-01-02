@@ -275,6 +275,14 @@ function fitIntoReel(
 
 const white = 0xffffff;
 
+/** The highest point of a picture, in the coordinates of what holds it. */
+function highest(sprite: Sprite) {
+  sprite.updateLocalTransform();
+  const { b, d, ty } = sprite.localTransform;
+  const { minX, minY, maxX, maxY } = sprite.bounds;
+  return Math.min(b * minX, b * maxX) + Math.min(d * minY, d * maxY) + ty;
+}
+
 /** One color multiplied by another, channel by channel. */
 const multiplied = (color: number, by: number) =>
   by === white
@@ -566,7 +574,46 @@ export class DrawnPart implements StagePart {
     const drawn = this.#fallbackSlots.get(row);
     if (drawn && !drawn.destroyed) drawn.alpha = opacity;
     for (const refresh of this.#rowRefresh.get(row) ?? []) refresh();
+    for (const listener of this.#fades) listener(row);
     this.#changed();
+  }
+  readonly #fades = new Set<(row: number) => void>();
+  /** Told of each row whose opacity `fadeSlot` has changed. */
+  onFade(listener: (row: number) => void) {
+    this.#fades.add(listener);
+    return () => void this.#fades.delete(listener);
+  }
+  readonly #rowMove = new Map<number, { down: number; entering: boolean }>();
+  moveSlot(row: number, down: number, entering = false) {
+    const move = this.#rowMove.get(row);
+    const into = down !== 0 && entering;
+    if ((move?.down ?? 0) === down && (move?.entering ?? false) === into)
+      return;
+    // One record for each row, made at its first move.
+    if (move) {
+      move.down = down;
+      move.entering = into;
+    } else this.#rowMove.set(row, { down, entering: into });
+    const drawn = this.#fallbackSlots.get(row);
+    if (drawn && !drawn.destroyed) {
+      drawn.position.y =
+        drawn.pivot.y +
+        (down * this.rest.height) / (this.#reelOptions?.rows ?? 1);
+    }
+    for (const refresh of this.#rowRefresh.get(row) ?? []) refresh();
+    this.#changed();
+  }
+  readonly #drops = new Set<(column: readonly (string | null)[]) => void>();
+  drop(column: readonly (string | null)[]) {
+    for (const listener of this.#drops) listener(column);
+  }
+  onDrop(listener: (column: readonly (string | null)[]) => void) {
+    this.#drops.add(listener);
+    return () => void this.#drops.delete(listener);
+  }
+  /** How much of what is attached for a row can be seen, as `fadeSlot` left it. */
+  slotOpacity(row: number) {
+    return this.#rowOpacity.get(row) ?? 1;
   }
   shownAt(row: number): string | undefined {
     return this.#shownByRow.get(row)?.();
@@ -1070,6 +1117,10 @@ export class DrawnPart implements StagePart {
       for (const one of edges ?? []) one.cut.whole();
       if (this.#zone === 0 || row === undefined || !reelOptions) return;
       if (this.#rowDive.has(row)) return;
+      const move = this.#rowMove.get(row);
+      // A symbol that moves on its own keeps what hangs over at rest. One that comes
+      // from above is cut at the top, by a zone no deeper than its way.
+      if (move && move.down !== 0 && !(move.entering && move.down < 0)) return;
       edges ??= sprites
         .concat(blurSprite ?? [])
         .map((sprite) => ({ sprite, cut: createEdgeCut(sprite) }));
@@ -1087,6 +1138,25 @@ export class DrawnPart implements StagePart {
       const tall = heightInGroup(reel, this.rest.y + this.rest.height) - top;
       const height = tall / reelOptions.rows;
       for (const { sprite, cut } of edges) {
+        if (move?.entering && move.down < 0) {
+          const shift = heightInGroup(sprite.parent!, 0);
+          const scale = heightInGroup(sprite.parent!, 1) - shift;
+          // What hangs over the opening at rest comes in with the end of the way, so
+          // that it is not given back in one picture.
+          const lifted = (move.down * this.rest.height) / reelOptions.rows;
+          const resting = heightInGroup(
+            sprite.parent!,
+            highest(sprite) - lifted,
+          );
+          const over = Math.max(0, top - resting);
+          const way = Math.min(1, -move.down / this.#zone);
+          cut.cut(
+            (top - over * (1 - way) - shift) / scale,
+            (top + 2 * tall - shift) / scale,
+            (way * this.#zone * height) / scale,
+          );
+          continue;
+        }
         // The copy is no more visible than its symbol, part for part. It is not there
         // at rest, so nothing of it hangs over an edge, also where the symbol is left
         // whole. It sits higher, so its lower edge is that much higher too.
@@ -1124,6 +1194,19 @@ export class DrawnPart implements StagePart {
         if (sprite.visible) submerged[i]!.cut(at, soft, line.ramp);
       }
     };
+    /** Moves what this slot shows as far as its row is moved on its own. */
+    const shift = () => {
+      if (row === undefined || !reelOptions) return;
+      const down = this.#rowMove.get(row)?.down ?? 0;
+      const y = (down * this.rest.height) / reelOptions.rows;
+      // A clip is drawn inside this, wherever the cell has been lifted to.
+      if (rigParent) rigParent.position.y = y;
+      if (down === 0) return;
+      symbolSprite.y += y;
+      shadowSprite.y += y;
+      const drawn = this.#fallbackSlots.get(row);
+      if (drawn && !drawn.destroyed) drawn.position.y = center.y + y;
+    };
     const refresh = () => {
       if (row !== undefined && reelOptions && lastRest !== this.rest) {
         Object.assign(
@@ -1147,6 +1230,8 @@ export class DrawnPart implements StagePart {
         );
       }
       const seen = row === undefined ? 1 : (this.#rowOpacity.get(row) ?? 1);
+      // A clip fades with its cell too.
+      if (rigParent) rigParent.alpha = seen;
       isCopy = false;
       if (shown === undefined || seen === 0) {
         symbolSprite.visible = false;
@@ -1187,6 +1272,7 @@ export class DrawnPart implements StagePart {
           const copied =
             this.#trail > 0 &&
             reelOptions !== undefined &&
+            (this.#rowMove.get(row ?? 0)?.down ?? 0) === 0 &&
             row !== undefined &&
             !this.#rowDive.has(row) &&
             symbolSprite.visible &&
@@ -1213,6 +1299,7 @@ export class DrawnPart implements StagePart {
         }
       }
       sink();
+      shift();
       fade();
       if (this.#trail > 0 && blurSprite) under(blurSprite);
     };

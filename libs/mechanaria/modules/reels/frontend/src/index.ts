@@ -1,4 +1,8 @@
-import { createRunning, defineModule } from "mechanaria-engine-core/contract";
+import {
+  createRunning,
+  defineModule,
+  type Data,
+} from "mechanaria-engine-core/contract";
 import { clock as clockSystem } from "mechanaria-engine-core/systems/clock";
 import { audio as audioSystem } from "mechanaria-engine-core/systems/frontend/audio";
 import {
@@ -17,6 +21,7 @@ import {
   type KnockShape,
   type SpinMotion,
 } from "./motion.ts";
+import { startFall, wonCells } from "./falling.ts";
 
 interface ReelPlan {
   /** Where it stops, in whole cells from where it was at rest. */
@@ -163,6 +168,7 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
   return createRunning(descriptor, (announce) => {
     let spin: Spin | undefined;
     let snaps = 0;
+    let falls: ReturnType<typeof startFall> | undefined;
     let darkenCurrent = 0;
     let darkenFrom = 0;
     let darkenTarget = 0;
@@ -582,6 +588,37 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
         stopAtOnce() {
           putAtRest();
         },
+        fall(data: Data) {
+          falls?.cancel();
+          // Reels that repeat their grid have no cells that could move alone.
+          if (!cells || !listed) return;
+          const removed = wonCells(
+            context.model.read("round.events"),
+            Number(context.model.read("round.cursor")),
+          );
+          if (removed.length === 0) return;
+          const reduced = stageSystem.reducedMotion;
+          return new Promise<void>((resolve) => {
+            let over = false;
+            const look = {
+              clock,
+              area: cells,
+              sound: stopSound,
+              knock: {
+                shape: knockShape,
+                size: knockMs > 0 ? knockSize : 0,
+                restMs: knockMs,
+              },
+              reducedMotion: reduced,
+            };
+            const started = startFall(look, data, removed, () => {
+              over = true;
+              falls = undefined;
+              resolve();
+            });
+            if (!over) falls = started;
+          });
+        },
       },
       reads: {
         isSpinning: () => parts.some((part) => !part.isAtRest()),
@@ -591,6 +628,7 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
       },
       snap() {
         snaps += 1;
+        falls?.cancel();
         const ended = end();
         resetDarken();
         stopSound?.stop();

@@ -238,6 +238,19 @@ export interface ReelPart extends StagePart {
    * symbol of it has sunk.
    */
   fadeSlot(row: number, opacity: number, dive?: Dive): void;
+  /**
+   * Moves what is attached for a row of this reel on its own, by `down` rows below its
+   * place: its picture, shadow, clip and drawing. 0 puts it back. It has no faint copy
+   * while it is moved. With `entering` it comes from above the opening, and the top
+   * edge cuts it by where it is.
+   */
+  moveSlot(row: number, down: number, entering?: boolean): void;
+  /**
+   * Says which symbols the reel's rows hold while they fall, from the top, before the
+   * grid that is shown says so.
+   */
+  drop(column: readonly (string | null)[]): void;
+  onDrop(listener: (column: readonly (string | null)[]) => void): () => void;
 }
 
 /** A symbol that sinks in its cell. Both measures are in parts of the cell's height. */

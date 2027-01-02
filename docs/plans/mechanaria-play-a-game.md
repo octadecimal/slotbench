@@ -549,14 +549,14 @@ The first play showed two faults: the sign for a special win covers the middle r
 
 - **The spin and its landing stay as they are.** Only then, for each `grid-transformed` of the round:
 
-| Step                                                                                                       | Time                                                                                                         |
-| ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| The winners light up                                                                                       | 210 ms, or 250 ms once the total is above the bet                                                            |
-| They break, and 65 ms later the fall begins                                                                | the pieces fly, fall and fade within 560 ms                                                                  |
-| Symbols fall, a reel 26 ms after the one before it, and in a reel each symbol 46 ms after the one below it | about 4.4 to 5.8 thousandths of a pixel per ms² in the trial's page, by material, and measured in cells here |
-| The next win is looked at                                                                                  | 170 ms after the last one landed                                                                             |
+| Step                                        | Time                                                                                |
+| ------------------------------------------- | ----------------------------------------------------------------------------------- |
+| The winners light up                        | 210 ms, or 250 ms once the total is above the bet                                   |
+| They break, and 65 ms later the fall begins | the pieces fly, fall and fade within 560 ms                                         |
+| Symbols fall                                | as [Slice 12i](#slice-12i-new-symbols-fall-into-the-cells-that-a-win-left) built it |
+| The next win is looked at                   | 170 ms after the last one landed                                                    |
 
-- **The stage learns two things for it:** to move the symbol of one cell on its own, because a reel only rolls as a whole, and to show a symbol's pieces. The recorded grid takes its place in the model when the fall is over, so a skip and a jump land in it.
+- **The stage learns one more thing for it:** to show a symbol's pieces. [Slice 12i](#slice-12i-new-symbols-fall-into-the-cells-that-a-win-left) already moves the symbol of one cell on its own. The recorded grid takes its place in the model when the fall is over, so a skip and a jump land in it.
 - **A symbol breaks into five to eight pieces of its own picture.** Which ones break comes from the accepted wins. The stage makes their shapes while the game loads and makes nothing new in a round. The list can give each symbol its `material`, with the words of [Slice 7](#slice-7-symbols-that-move-in-their-own-way), whichever of the two slices comes first. It decides the shape of the pieces and the fall. Without it a symbol breaks like `stone`.
 - **Quiet until it is a win.** While the round's total so far is not above the bet, the winners are shown as plainly as Slice 5c shows a round that is no win: no glow, no sheet, no win sound, and the pieces have no sparks. So nothing is celebrated that is not won ([A win](#a-win)), and nothing hints at what follows. The amount changes with each step, at its normal size, without counting and without a sound.
 - **The celebration comes once,** after the last symbols have landed and nothing more wins, before the round ends: figure, particles, logo and the large amount that counts up, by the size of the whole round. In a round without a fall all of it starts as today. The lights of the winners belong to the steps, and there they play no clip `win`, because they break before it could end.
@@ -780,6 +780,26 @@ With the former values (speed 28, first stop 1,200 ms, `stagger` 280, `startStag
 
 **Verify** Tests walk the opacity and the color through a spin, with a late answer, Anticipation and a press. In a browser, at 3.5 screen pixels for each point and in both layouts, no solid pixel of a rolling symbol changes, the copy shows only above a symbol, a landed symbol and the ground keep their color, the pictures at rest are the same with and without either, and a round makes no texture, buffer or program.
 
+### Slice 12i: New symbols fall into the cells that a win left
+
+- **Status:** authorized on Jan 1, 2027
+- **Merge:** on green
+- **Depends on:** Slice 12g, Slice 12h, Slice 12j
+- **Touches:** `libs/mechanaria/engine/**`, `libs/mechanaria/modules/reels/**`, `libs/mechanaria/modules/symbols/**`, `libs/mechanaria/groups/**`, `apps/mechanaria/client/**`, `docs/plans/mechanaria-play-a-game.md`
+
+**Outcome** In a game whose symbols fall, the winners fade out, the symbols above them drop by gravity and new ones drop in from above, and each knocks as it lands. **Changes for members** None in the demo, whose math has no such rounds.
+
+- **This slice is the fall alone.** Symbols that knock by what they are made of follow as a slice of their own, 12k, which also adds the word to the scene format.
+- **The winners leave in 180 ms** while their look from the win eases back. They do not break into pieces; that stays in [Slice 10](#slice-10-winning-symbols-break-and-new-ones-fall).
+- **Then the fall, by gravity.** It begins 65 ms after the cells are empty, a reel 26 ms after the one before it, and in a reel each symbol 46 ms after the one below it. A symbol never comes closer than 30 ms of falling to the one below it. It knocks with the game's `knock` and `bounce`.
+- **A new symbol comes from above the opening** with the picture that it lands with, and nothing of it shows outside.
+- **A reel sounds at its first landing or not at all,** with its own stop sound, softer than at a stop of the spin. A reel that lands within 55 ms after another that sounded stays silent, and no sound is played later than its landing.
+- **The next win is looked at 170 ms after the last symbol landed.**
+- **The stage moves the symbol of one cell on its own,** with its shadow. It has no faint copy while it moves, and a round makes no texture, buffer or program for it.
+- **The recorded grid takes its place in the model when the fall is over,** so a press, a jump, a reload and lost graphics end in it. With less movement nothing moves: every cell that changes fades out with the winners and fades in with what it now holds.
+
+**Verify** The fall plan against written numbers for one cell, a full column and all fifteen. In every recorded round of Falling Six and in every frame, the grid after each fall is the recorded one, no place is empty, no symbol is there twice, and none changes its picture as it lands. A press at any moment ends in the last grid with nothing left over. A round at or below the bet passes the check of Slice 5c. The pull request has no film; the films of a round with two wins go to the review.
+
 ### Slice 12j: Wins grow and dim by default
 
 - **Status:** authorized on Jan 1, 2027
@@ -787,7 +807,7 @@ With the former values (speed 28, first stop 1,200 ms, `stagger` 280, `startStag
 - **Depends on:** Slices 12e, 12f
 - **Touches:** `libs/mechanaria/engine/**`, `libs/mechanaria/modules/win-highlight/**`, `libs/mechanaria/groups/**`, `libs/mechanaria/games/**`, `apps/mechanaria/client/**`, `docs/plans/mechanaria-play-a-game.md`
 
-**Outcome** Every game shows a win well without setting anything: winners grow by 13% in 180 ms with a small overshoot and breathe, every other symbol keeps its size and goes 45% of the way to the scene's own dim color, and a return at or below the bet changes only the amount. **Changes for members** None in the demo, which keeps its boxes. 12i: in preparation.
+**Outcome** Every game shows a win well without setting anything: winners grow by 13% in 180 ms with a small overshoot and breathe, every other symbol keeps its size and goes 45% of the way to the scene's own dim color, and a return at or below the bet changes only the amount. **Changes for members** None in the demo, which keeps its boxes.
 
 - **`symbols` is the default style,** with `dim` 0.45, `grow` 0.13 and `easeMs` 180. A new setting `dimColor` is black unless a game names its own. `dim` 0 still gives the dark sheet.
 - **A winner also gets its own picture once more, added as light,** 0.22 of it. A symbol that a clip draws, or that code draws, gets none. The light travels and fades with its reel.

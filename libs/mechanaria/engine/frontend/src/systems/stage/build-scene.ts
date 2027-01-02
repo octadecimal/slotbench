@@ -795,6 +795,35 @@ export function buildScene(
         return sprite;
       };
       const attachedFallbacks = new Set<Container>();
+      /** The cell that each winner's picture stands for, and its own strength. */
+      const cellOf = new Map<
+        Sprite,
+        { reel: number; slot: number; own: number }
+      >();
+      /** Draws a winner's picture as strong as its cell lets it be seen. */
+      const strength = (
+        sprite: Sprite,
+        reel: number,
+        slot: number,
+        own: number,
+      ) => {
+        // One record for each picture of the pool, made at its first use.
+        const cell = cellOf.get(sprite);
+        if (cell) Object.assign(cell, { reel, slot, own });
+        else cellOf.set(sprite, { reel, slot, own });
+        sprite.alpha = own * reels[reel]!.slotOpacity(slot);
+      };
+      for (const [index, reel] of reels.entries()) {
+        cleanupCallbacks.push(
+          reel.onFade((slot) => {
+            for (const [sprite, cell] of cellOf) {
+              if (cell.reel === index && cell.slot === slot) {
+                sprite.alpha = cell.own * reel.slotOpacity(slot);
+              }
+            }
+          }),
+        );
+      }
       /** What cuts a winner's pictures at the soft edge, as its reel leaves. */
       const winEdges = new Map<Sprite, EdgeCut>();
       const cutOf = (sprite: Sprite) => {
@@ -1027,7 +1056,12 @@ export function buildScene(
             const gm = symLook.glow.matrix;
             glowSprite.texture = symLook.glow.texture;
             glowSprite.tint = 0xffffff;
-            glowSprite.alpha = winner.glowOpacity;
+            strength(
+              glowSprite,
+              winner.reel,
+              winner.row + whole,
+              winner.glowOpacity,
+            );
             glowSprite.setFromMatrix(
               new PixiMatrix(
                 gm.a * s,
@@ -1061,7 +1095,7 @@ export function buildScene(
             winner.brightness,
             dimColor,
           );
-          symSprite.alpha = 1;
+          strength(symSprite, winner.reel, winner.row + whole, 1);
           symSprite.setFromMatrix(
             new PixiMatrix(
               sm.a * s,
@@ -1086,7 +1120,7 @@ export function buildScene(
             if (lit.parent !== litHome) litHome.addChild(lit);
             lit.texture = symSprite.texture;
             lit.tint = symLook.symbol.tint;
-            lit.alpha = light;
+            strength(lit, winner.reel, winner.row + whole, light);
             lit.setFromMatrix(
               new PixiMatrix(
                 sm.a * s,
