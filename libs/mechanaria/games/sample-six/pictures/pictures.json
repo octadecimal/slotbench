@@ -3,12 +3,12 @@
   "title": "Sample Six",
   "wins": { "dimColor": "#123a45" },
   "symbols": {
-    "low-1": { "picture": "low-1.png" },
+    "low-1": { "picture": "low-1.png", "material": "ringing" },
     "low-2": { "picture": "low-2.png" },
     "low-3": { "picture": "low-3.png" },
-    "high-1": { "picture": "high-1.png" },
-    "high-2": { "picture": "high-2.png" },
-    "top": { "picture": "top.png" }
+    "high-1": { "picture": "high-1.png", "material": "light" },
+    "high-2": { "picture": "high-2.png", "material": "hanging" },
+    "top": { "picture": "top.png", "material": "heavy" }
   },
   "landscape": {
     "size": { "width": 1200, "height": 675 },

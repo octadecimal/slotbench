@@ -373,6 +373,13 @@ export function gridForLayout(
   return scaled;
 }
 
+/** What a symbol can be made of, which a game may use to move it. */
+export const SymbolMaterial = z.enum(["light", "hanging", "heavy", "ringing"], {
+  error: ({ input }) =>
+    `Unknown material ${JSON.stringify(input)}. Choose "light", "hanging", "heavy" or "ringing".`,
+});
+export type SymbolMaterial = z.infer<typeof SymbolMaterial>;
+
 export const SceneSymbol = z.strictObject({
   id: SymbolId,
   name: z.string().trim().min(1),
@@ -380,6 +387,7 @@ export const SceneSymbol = z.strictObject({
   variantId: Id,
   shadow: z.strictObject({ assetId: Id, variantId: Id }).optional(),
   scale: z.number().positive().optional(),
+  material: SymbolMaterial.optional(),
 });
 export type SceneSymbol = z.infer<typeof SceneSymbol>;
 

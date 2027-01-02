@@ -682,6 +682,27 @@ describe("shared scene format and rest drawing", () => {
     expect(BuiltScene.safeParse(good).success).toBe(true);
   });
 
+  it("takes what a symbol is made of, and refuses another word by name", () => {
+    const scene = minimalScene();
+    addVariant(scene, "sym-1", "sym");
+    const symbol = {
+      id: "cherry",
+      name: "Cherry",
+      assetId: "sym",
+      variantId: "sym-1",
+    };
+    scene.symbols = [{ ...symbol, material: "ringing" }];
+    expect(BuiltScene.safeParse(scene).success).toBe(true);
+    const text = JSON.stringify({
+      ...scene,
+      symbols: [{ ...symbol, material: "wood" }],
+    });
+    const refused = BuiltScene.safeParse(JSON.parse(text));
+    expect(refused.error?.issues.map(({ message }) => message)).toContain(
+      'Unknown material "wood". Choose "light", "hanging", "heavy" or "ringing".',
+    );
+  });
+
   it("refuses a symbol entry in looks with both a picture and a tint", () => {
     const base = minimalScene();
     addVariant(base, "sym-1", "sym");

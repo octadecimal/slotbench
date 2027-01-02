@@ -15,6 +15,7 @@ import {
   arrivesAfter,
   knockAt,
   knockShapes,
+  materialKnock,
   speedAt,
   wayAt,
   type Knock,
@@ -27,6 +28,11 @@ interface ReelPlan {
   /** Where it stops, in whole cells from where it was at rest. */
   landsAt: number;
   landed: boolean;
+  /**
+   * The knock of each row, where a symbol that lands here names its material. The strip
+   * then stands still from the stop, and its symbols knock one by one.
+   */
+  byRow?: readonly Knock[] | undefined;
 }
 
 /** One spin, from its start until every reel is at rest. */
@@ -299,6 +305,26 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
       return next;
     };
 
+    /** Undefined where the reel knocks as a whole. */
+    const byRowOf = (reel: number, { shape, size, restMs }: Knock) => {
+      const materials = cells?.grid.materials;
+      if (!materials || !listed || cells.openReels().includes(reel))
+        return undefined;
+      const grid = context.model.read(gridField);
+      const column: unknown = Array.isArray(grid) ? grid[reel] : undefined;
+      if (!Array.isArray(column)) return undefined;
+      const named = column.map((id: unknown) =>
+        typeof id === "string" ? materials.get(id) : undefined,
+      );
+      if (named.every((material) => material === undefined)) return undefined;
+      const share = size > 0 ? (stageSystem.reducedMotion ? 0.3 : 1) : 0;
+      return named.map((material) =>
+        material
+          ? materialKnock(material, restMs, share)
+          : { shape, size, restMs },
+      );
+    };
+
     const onFrame = (now: number) => {
       const mine = spin;
       if (!mine) return;
@@ -344,13 +370,17 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
         // Since the hard stop.
         const since = ms - arrivesAfter(motion, plan.landsAt);
         const arrived = since >= 0;
+        if (arrived && !plan.landed) plan.byRow = byRowOf(reel, knock);
+        const { byRow } = plan;
         const distance = arrived
-          ? plan.landsAt + knockAt(knock, since)
+          ? plan.landsAt + (byRow ? 0 : knockAt(knock, since))
           : Math.min(plan.landsAt, wayAt(motion, ms));
         // Without a knock a reel is at rest at once, unless its color has yet to go.
         const atRest =
           arrived &&
-          (since >= knock.restMs || (knock.size === 0 && rollTint === white));
+          (since >= knock.restMs ||
+            (rollTint === white &&
+              (byRow ?? [knock]).every(({ size }) => size === 0)));
         const blur = stepBlur(
           mine,
           reel,
@@ -372,7 +402,12 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
               ? { ...frame, distance: plan.landsAt, settled: true }
               : undefined,
           );
-        } else if (listed) part.place(0, frame);
+        } else if (listed) {
+          part.place(0, frame);
+          if (byRow && arrived) {
+            part.knock(byRow.map((own) => knockAt(own, since)));
+          }
+        }
         // A reel that repeats its grid stops where it starts over.
         else part.place(onGrid(distance));
 
@@ -598,11 +633,21 @@ function reelsOf(area: StageElement) {
     const part = area.reel(column);
     let atRest = true;
     let distance = 0;
+    /** Whether a symbol is away from its place on its own. */
+    let knocking = false;
+    const knock = (downs: readonly number[] | undefined) => {
+      if (!downs && !knocking) return;
+      knocking = downs !== undefined;
+      for (let row = 0; row < rows; row += 1) {
+        part.moveSlot(row, downs?.[row] ?? 0);
+      }
+    };
     /** Where it has stopped, while it still knocks. */
     let landedAt: number | undefined;
     const place = (cells: number | undefined, frame?: ReelFrame) => {
       const height = area.grid.opening.height / rows;
       atRest = cells === undefined;
+      if (atRest) knock(undefined);
       landedAt = !atRest && frame?.landed ? frame.landsAt : undefined;
       if (symbols.size === 0) part.move(0, (cells ?? 0) * height);
       else if (atRest) {
@@ -618,6 +663,8 @@ function reelsOf(area: StageElement) {
       isAtRest: () => atRest,
       /** Undefined puts it at rest. */
       place,
+      /** Moves each symbol on its own, by cells below its place. */
+      knock,
       prepareBlur: () => part.prepareBlur?.(),
       prepareTrail: () => part.prepareTrail?.(),
       // A knock may be above its place, where the whole cell below it is another.

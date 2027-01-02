@@ -809,8 +809,11 @@ export function buildScene(
       ) => {
         // One record for each picture of the pool, made at its first use.
         const cell = cellOf.get(sprite);
-        if (cell) Object.assign(cell, { reel, slot, own });
-        else cellOf.set(sprite, { reel, slot, own });
+        if (cell) {
+          cell.reel = reel;
+          cell.slot = slot;
+          cell.own = own;
+        } else cellOf.set(sprite, { reel, slot, own });
         sprite.alpha = own * reels[reel]!.slotOpacity(slot);
       };
       for (const [index, reel] of reels.entries()) {

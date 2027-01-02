@@ -127,15 +127,16 @@ export async function samplePictures(folder: string) {
     '<path d="M23 68 16 28 34 43 48 18 62 43 80 28 73 68Z" fill="#ffe59a"/><path d="M24 77h48" stroke="#263e49" stroke-width="6"/>',
   ];
   const symbols: PicturesList["symbols"] = {
-    "low-1": { picture: "" },
+    "low-1": { picture: "", material: "ringing" },
     "low-2": { picture: "" },
     "low-3": { picture: "" },
-    "high-1": { picture: "" },
-    "high-2": { picture: "" },
-    top: { picture: "" },
+    "high-1": { picture: "", material: "light" },
+    "high-2": { picture: "", material: "hanging" },
+    top: { picture: "", material: "heavy" },
   };
   for (const [i, id] of symbolIds.entries()) {
     symbols[id] = {
+      ...symbols[id],
       picture: await image(
         id,
         96,

@@ -1631,6 +1631,7 @@ async function writeGame(
       variantId: v.id,
       scale: effectiveScale / fitted,
       shadow: { assetId: sid, variantId: sid },
+      ...(spec.material && { material: spec.material }),
     });
   }
 

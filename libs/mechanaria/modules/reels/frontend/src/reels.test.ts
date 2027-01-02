@@ -18,6 +18,7 @@ import {
   type ReelFrame,
   createStandInStage,
   type ReelGrid,
+  type SymbolMaterial,
 } from "mechanaria-engine-core/systems/frontend/stage";
 import { describe, expect, it } from "vitest";
 import descriptor from "./descriptor.json" with { type: "json" };
@@ -45,6 +46,7 @@ function play(
     readonly stripPadding?: ReelGrid["stripPadding"];
     readonly columns?: number;
     readonly rows?: number;
+    readonly materials?: Readonly<Record<string, SymbolMaterial>>;
     readonly reducedMotion?: boolean;
     /** The test draws the frames itself, with `draw`. */
     readonly byHand?: boolean;
@@ -68,6 +70,7 @@ function play(
         columns: options?.columns ?? 3,
         rows: options?.rows ?? 3,
         ...(options?.symbols && { symbols: options.symbols }),
+        ...(options?.materials && { materials: options.materials }),
         ...(options?.stripPadding && { stripPadding: options.stripPadding }),
       },
     },
@@ -1676,6 +1679,67 @@ describe("anticipation", () => {
   });
 });
 
+describe("a knock by material", () => {
+  const grid = [
+    ["a", "b", "c"],
+    ["d", "a", "a"],
+    ["a", "a", "a"],
+  ];
+  const materials = { b: "heavy", c: "ringing", d: "hanging" } as const;
+
+  /** Spins, and gives how far each symbol went below its place at most. */
+  async function knocked(options: { readonly reducedMotion?: boolean } = {}) {
+    const played = play(
+      { bounce: 0.051, springMs: 170, knock: "light" },
+      undefined,
+      { grid, symbols: ["a", "b", "c", "d"], materials, ...options },
+    );
+    const reel = (column: number) =>
+      played.stage.system.element(area).reel(column);
+    const rows = () =>
+      [0, 1, 2].map((column) =>
+        [0, 1, 2].map((row) => played.stage.slotMove(reel(column), row).down),
+      );
+    const most = rows().map((column) => column.map(() => 0));
+    played.call("spin");
+    await played.advance(480);
+    played.call("stop");
+    for (let ms = 0; ms < 3000; ms += 1) {
+      await played.settle();
+      played.clock.advance(1);
+      for (const [column, downs] of rows().entries()) {
+        for (const [row, down] of downs.entries()) {
+          most[column]![row] = Math.max(most[column]![row]!, down);
+        }
+      }
+    }
+    return { most, rows };
+  }
+
+  it("moves each symbol of a reel by its own curve", async () => {
+    const { most, rows } = await knocked();
+    // Light as the game says, then stone, a ring and cloth.
+    const [light, heavy, ringing, hanging] = [0.051, 0.084, 0.032, 0.058];
+    const expected = [
+      [light, heavy, ringing],
+      [hanging, light, light],
+    ];
+    for (const [column, reach] of expected.entries()) {
+      for (const [row, down] of reach.entries()) {
+        expect(most[column]![row]).toBeCloseTo(down, 3);
+      }
+    }
+    // A reel without a named material knocks as a whole.
+    expect(most[2]).toEqual([0, 0, 0]);
+    expect(rows().flat()).toEqual(Array.from({ length: 9 }, () => 0));
+  });
+
+  it("goes a third as far with less movement", async () => {
+    const { most } = await knocked({ reducedMotion: true });
+    expect(most[0]![1]).toBeCloseTo(0.084 * 0.3, 3);
+  });
+});
+
 describe("the faint copy and the color of a roll", () => {
   const tinted = { rollTint: "#808080" };
   const grey = (frame: Shown) => (frame.tint ?? 0xffffff) & 255;
@@ -1840,6 +1904,7 @@ describe("a fall", () => {
   }: {
     reducedMotion?: boolean;
     byHand?: boolean;
+    materials?: Readonly<Record<string, SymbolMaterial>>;
     settings?: Parameters<typeof play>[0];
     removed?: readonly (readonly [number, number])[];
   } = {}) => {
@@ -1932,6 +1997,26 @@ describe("a fall", () => {
     expect(moved(0)[0]).toBeLessThan(0);
   });
 
+  it("lets each symbol fall and knock as its own material", async () => {
+    // "y" is new at the top of reel 1 and stone, "x" at the top of reel 0 names nothing.
+    const { call, moved, advance, clock, settle } = falling({
+      materials: { y: "heavy" },
+    });
+    call("fall", { before, after });
+    const most = [0, 0];
+    await advance(240);
+    for (let ms = 0; ms < 900; ms += 1) {
+      await settle();
+      clock.advance(1);
+      for (const column of [0, 1]) {
+        most[column] = Math.max(most[column]!, moved(column)[0]!);
+      }
+    }
+    // The game's spring of 0.12, and the stone's own 0.084.
+    expect(most[0]).toBeCloseTo(0.12, 3);
+    expect(most[1]).toBeCloseTo(0.084, 3);
+  });
+
   it("sounds a reel at its own first hit, or not at all", async () => {
     // The first hits are 192, 359 and 244 ms after the symbols are let go.
     const { call, clock, settle, takes } = falling({
@@ -1958,6 +2043,33 @@ describe("a fall", () => {
     // 167 ms apart, as far as pictures 16 ms apart show it.
     expect(at[1]! - at[0]!).toBeGreaterThanOrEqual(150);
     expect(at[1]! - at[0]!).toBeLessThanOrEqual(184);
+  });
+
+  it("keeps 55 ms between sounds as they really play, also after a hitch", async () => {
+    // The first hits are 272 and 359 ms after the symbols are let go.
+    const { call, draw, hide, settle, takes } = falling({
+      byHand: true,
+      removed: [
+        [0, 1],
+        [0, 2],
+        [1, 0],
+        [1, 1],
+        [1, 2],
+      ],
+    });
+    call("fall", {
+      before,
+      after: [["x", "y", "a"], ["x", "y", "x"], after[2]!],
+    });
+    draw();
+    // The first sound plays 40 ms late, and the second on time, 48 ms after it.
+    for (const ms of [245 + 272 + 40, 48]) {
+      await settle();
+      hide(ms);
+      draw();
+    }
+    await settle();
+    expect(takes().map(({ place }) => place)).toEqual([0]);
   });
 
   it("is over after a hidden page, without the sounds that it did not show", async () => {

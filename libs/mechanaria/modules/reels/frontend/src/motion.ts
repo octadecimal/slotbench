@@ -79,6 +79,29 @@ const ring = (ms: number) => Math.exp(-ms / 150) * Math.sin(ms / 40);
 /** The first and highest place of `ring`, which the size is measured by. */
 const ringPeak = ring(40 * Math.atan(150 / 40));
 
+/** How far each material goes below its place, in cells. */
+const materialSizes = {
+  light: 0.051,
+  hanging: 0.058,
+  heavy: 0.084,
+  // A ring of this strength, which dies as it swings, so it reaches less far.
+  ringing: 0.047 * ringPeak,
+} as const;
+
+/**
+ * The knock of a symbol that names what it is made of: its own shape and size, and the
+ * game's time until rest. `share` is what is left of it, as with less movement.
+ */
+export const materialKnock = (
+  material: keyof typeof materialSizes,
+  restMs: number,
+  share = 1,
+): Knock => ({
+  shape: material,
+  size: restMs > 0 ? materialSizes[material] * share : 0,
+  restMs,
+});
+
 /** This long before rest, a short shape begins to be eased to nothing. */
 const easeForMs = 70;
 

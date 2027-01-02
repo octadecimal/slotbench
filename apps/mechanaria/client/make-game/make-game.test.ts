@@ -859,6 +859,8 @@ it("keeps the earlier background-only scene and assets byte for byte", async () 
       delete layout.reels.frame.secondPicture;
       for (const piece of layout.pieces) delete piece.secondPicture;
     }
+    // A list from before symbols could name what they are made of.
+    for (const symbol of Object.values(list.symbols)) delete symbol.material;
     await writeFile(path, JSON.stringify(list));
     const game = join(root, "game");
     await makeGame(input, game);

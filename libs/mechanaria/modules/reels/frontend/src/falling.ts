@@ -5,8 +5,15 @@ import type { Clock } from "mechanaria-engine-core/systems/clock";
 import type { Sound } from "mechanaria-engine-core/systems/frontend/audio";
 import type { StageElement } from "mechanaria-engine-core/systems/frontend/stage";
 import type { RecordedRound } from "mechanaria-engine-core/wire";
-import { aboveAt, fallMoves, fallPlan, letGoMs, type Kind } from "./fall.ts";
-import { knockAt, type Knock } from "./motion.ts";
+import {
+  aboveAt,
+  fallMoves,
+  fallPlan,
+  letGoMs,
+  type Kind,
+  type Move,
+} from "./fall.ts";
+import { knockAt, materialKnock, type Knock } from "./motion.ts";
 
 /** In which the winners fade out. With less movement, every cell that changes. */
 const fadeMs = 180;
@@ -66,27 +73,39 @@ export function startFall(
 ): { cancel: () => void } {
   const before = gridOf(data["before"]);
   const after = gridOf(data["after"]);
-  const kind: Kind = knock.shape === "spring" ? "light" : knock.shape;
-  const moves = fallMoves(before, after, removed, () => kind);
+  const { materials } = area.grid;
+  const gameKind: Kind = knock.shape === "spring" ? "light" : knock.shape;
+  const materialOf = (symbol: string | null) =>
+    symbol === null ? undefined : materials?.get(symbol);
+  const moves = fallMoves(
+    before,
+    after,
+    removed,
+    (symbol) => materialOf(symbol) ?? gameKind,
+  );
+  /** A symbol that names its material knocks as that, each other one as the game says. */
+  const knockOf = ({ reel, row }: Move) => {
+    const material = materialOf(after[reel]![row]!);
+    return material
+      ? materialKnock(material, knock.restMs, knock.size > 0 ? 1 : 0)
+      : knock;
+  };
   const reels = [...new Set(moves.map(({ reel }) => reel))];
   const plan = reducedMotion ? [] : fallPlan(moves);
   const lastHit = Math.max(0, ...plan.map(({ hit }) => hit));
   /**
-   * The first hit of each reel that sounds, the earliest first. A sound belongs to its
-   * hit, so it is never played later: a reel whose turn comes too soon stays silent.
+   * Each reel's first hit, the earliest first. A sound belongs to its hit, so it is
+   * never played later: a reel whose turn comes too soon stays silent.
    */
-  const toSound: { readonly reel: number; readonly hit: number }[] = [];
-  for (const next of reels
+  const toSound = reels
     .map((reel) => ({
       reel,
       hit: Math.min(
         ...plan.filter((move) => move.reel === reel).map(({ hit }) => hit),
       ),
     }))
-    .sort((a, b) => a.hit - b.hit)) {
-    const last = toSound.at(-1)?.hit ?? -Infinity;
-    if (next.hit - last >= soundGapMs) toSound.push(next);
-  }
+    .sort((a, b) => a.hit - b.hit);
+  let soundedAt = -Infinity;
   /** When the rows take what the fall brings. */
   const dropAt = reducedMotion ? fadeMs : fadeMs + letGoMs;
   const since = clock.now();
@@ -130,14 +149,20 @@ export function startFall(
     for (const move of plan) {
       const { reel, row, cells, hit } = move;
       const down =
-        falling < hit ? -aboveAt(move, falling) : knockAt(knock, falling - hit);
+        falling < hit
+          ? -aboveAt(move, falling)
+          : knockAt(knockOf(move), falling - hit);
       // Only on its way in. Its knock keeps what hangs over the opening, as at rest.
       area.reel(reel).moveSlot(row, down, falling < hit && row < cells);
     }
     while (toSound[0] && falling >= toSound[0].hit) {
       const { reel, hit } = toSound.shift()!;
       // A hit that no picture showed in time, as in a hidden page, is not heard either.
-      if (falling - hit < soundGapMs) sound?.play(reel, landingLevel);
+      // The gap is between sounds as they play, which a late picture moves.
+      if (falling - hit < soundGapMs && falling - soundedAt >= soundGapMs) {
+        soundedAt = falling;
+        sound?.play(reel, landingLevel);
+      }
     }
     if (falling >= lastHit + knock.restMs) finish();
   });

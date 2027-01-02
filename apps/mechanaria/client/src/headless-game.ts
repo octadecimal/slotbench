@@ -169,6 +169,11 @@ export function openHeadlessGame({
               columns,
               rows,
               symbols: [...scene.symbols.keys()],
+              materials: Object.fromEntries(
+                [...scene.symbols].flatMap(([id, { material }]) =>
+                  material ? [[id, material]] : [],
+                ),
+              ),
               stripPadding: { above, below, blurAbove, blurBelow },
             },
             parts: collectParts(scene.elements),

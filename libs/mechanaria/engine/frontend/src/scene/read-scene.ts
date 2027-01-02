@@ -18,6 +18,7 @@ import { check, mustPass } from "mechanaria-engine-core/contract";
 import type {
   Box,
   ClipFact,
+  SymbolMaterial,
 } from "mechanaria-engine-core/systems/frontend/stage";
 import { boxThrough, relative } from "./matrix.ts";
 import { reelStripPadding } from "./geometry.ts";
@@ -49,6 +50,7 @@ export interface SceneSymbolLook {
   readonly id: string;
   readonly symbol: SceneSymbolImage;
   readonly shadow?: SceneSymbolImage;
+  readonly material?: SymbolMaterial;
 }
 
 export interface SceneElement {
@@ -237,6 +239,7 @@ function readSymbols(
       id: sym.id,
       symbol: fromCenter(symbolSprite),
       ...(shadowSprite && { shadow: fromCenter(shadowSprite) }),
+      ...(sym.material && { material: sym.material }),
     });
   }
   return result;

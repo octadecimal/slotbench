@@ -866,6 +866,8 @@ function fallingFrom(round: RecordedRound, cursor: number) {
 function checkCellsAtRest(
   fail: (message: string) => void,
   snapshot: StageSnapshot,
+  /** While the reels spin and land, a landing symbol may knock. */
+  spinning: boolean,
 ) {
   for (const scene of Object.values(snapshot.scenes)) {
     for (const element of Object.values(scene.elements)) {
@@ -876,7 +878,7 @@ function checkCellsAtRest(
           if (opacity !== 1) {
             fail(`Reel ${reel} row ${row} is left faint where no fall is.`);
           }
-          if (down !== 0) {
+          if (down !== 0 && !spinning) {
             fail(`Reel ${reel} row ${row} is left moved where no fall is.`);
           }
         }
@@ -1654,7 +1656,9 @@ function compareCase(
         [q, falling],
         [l, false],
       ] as const) {
-        if (!fall) checkCellsAtRest(fail, step.snapshot);
+        if (!fall) {
+          checkCellsAtRest(fail, step.snapshot, q.phase === "spin");
+        }
       }
       // Alike in both runs, a win's sound would differ nowhere.
       for (const step of [q, l]) {

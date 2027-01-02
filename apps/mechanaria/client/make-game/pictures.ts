@@ -1,4 +1,4 @@
-import { Id } from "@slotbench/scene";
+import { Id, SymbolMaterial } from "@slotbench/scene";
 import {
   check,
   type Checked,
@@ -70,6 +70,7 @@ const winPoseSchema = pictureBoxSchema.extend({
 const symbolSchema = z.strictObject({
   picture: pngPathSchema,
   scale: z.number().min(0.5).max(1.5).optional(),
+  material: SymbolMaterial.optional(),
 });
 
 const layoutSchema = z.strictObject({
