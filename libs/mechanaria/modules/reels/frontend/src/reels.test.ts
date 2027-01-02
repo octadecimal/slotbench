@@ -206,7 +206,6 @@ function play(
     playing: audio.playing,
     started: audio.started,
     takes: audio.takes,
-    takes: audio.takes,
     places,
     isAtRest,
     advance,
