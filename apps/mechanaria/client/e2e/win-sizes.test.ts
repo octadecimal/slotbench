@@ -769,12 +769,12 @@ test.describe("wins in three sizes", () => {
     await holdTime(page);
     await startVerifiedSpin(page, srv);
     await page.clock.runFor(2000);
-    // Advance until line 1 starts, then advance 544 ms so the 350 ms sheet has fully arrived
-    // and we are just before line 2 starts (~600 ms).
-    for (let i = 0; i < 55 && (await lineWinCount()) < 1; i++) {
+    // Both lines chime and show together first. Advance until line 1 shows by itself, then
+    // 544 ms, so that it has fully arrived and we are just before line 2 starts (~600 ms).
+    for (let i = 0; i < 200 && (await lineWinCount()) < 2; i++) {
       await page.clock.runFor(16);
     }
-    expect(await lineWinCount()).toBe(1);
+    expect(await lineWinCount()).toBe(2);
     await page.clock.runFor(544);
     const beforeLine2 = await grabRaw(page);
     const startNew = pixelAt(beforeLine2, newPt.x, newPt.y);
@@ -788,7 +788,7 @@ test.describe("wins in three sizes", () => {
     let sawLine2 = false;
     for (let t = 0; t < 272; t += 16) {
       await page.clock.runFor(16);
-      if (!sawLine2 && (await lineWinCount()) >= 2) sawLine2 = true;
+      if (!sawLine2 && (await lineWinCount()) >= 3) sawLine2 = true;
       const frame = await grabRaw(page);
       frames.push(frame);
       const curNew = pixelAt(frame, newPt.x, newPt.y);
@@ -2570,19 +2570,21 @@ stage.running.call = (action, data) => {
       const landB = await grabRaw(page, col0Clip);
       const landDiff = countDiffPixels(landA, landB, 0);
 
-      // Advance until line-win starts, then into `cherry-win` peak (+1560 ms) and +200 ms later.
+      // Advance until line-win starts. All wins show together from then, and their `cherry-win`
+      // clips peak at +360 ms. At +500 ms the boxes have arrived and the symbols are still
+      // swollen. Compare +200 ms later.
       for (let i = 0; i < 60 && (await countSounds("line-win")) === 0; i++) {
         await page.clock.runFor(50);
       }
       expect(await countSounds("line-win")).toBeGreaterThan(0);
-      await page.clock.runFor(1560);
+      await page.clock.runFor(500);
       const reelsA = await grabRaw(page, reelsClip);
       await page.clock.runFor(200);
       const reelsB = await grabRaw(page, reelsClip);
       const reelsDiff = countDiffPixels(reelsA, reelsB, 0);
 
       // Advance until count finishes (2800 ms) and win-flourish starts while count stands still.
-      await page.clock.runFor(1100);
+      await page.clock.runFor(2160);
       for (let i = 0; i < 8 && !(await up.isEnabled()); i++) {
         await page.clock.runFor(50);
       }
@@ -2693,7 +2695,7 @@ stage.running.call = (action, data) => {
       countDiffPixels(normal.landA, noLand.landA, 0),
       countDiffPixels(normal.landB, noLand.landB, 0),
     );
-    // Compare normal vs reduced at the exact same +1560 ms frame (`cherry-win` peak: scale 1.38, dy -28).
+    // Compare normal vs reduced at the exact same +500 ms frame (`cherry-win` near its peak of scale 1.38, dy -28).
     // Yellow/orange `win-sparkle` stars (#FFF6D0..#FF9900, R/G <= 1.67) over dark teal can never
     // produce deep crimson cherry pixels (R > 130, R > 2.2 * G, B < 80), isolating symbol `win` from stars.
     let winSymbolNewRed = 0;
@@ -2910,9 +2912,9 @@ stage.running.call = (action, data) => {
           });
         }
 
-        // Advance into the combined win celebration + `cherry-win` / `win-sparkle` peak
-        // (after both 600 ms per-line boxes finish) so reduced motion stays pixel-still.
-        await page.clock.runFor(toggleAt === "win" ? 1400 : 1560);
+        // 500 ms after the win starts, its boxes have arrived and the `cherry-win` clips, which
+        // start with them, are still near their peak.
+        await page.clock.runFor(toggleAt === "win" ? 340 : 500);
         const reelsA = await grabRaw(page, reelsClip);
         await page.clock.runFor(200);
         const reelsB = await grabRaw(page, reelsClip);
