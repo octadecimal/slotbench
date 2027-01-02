@@ -1,19 +1,24 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { motionChecksum, readMotion } from "mechanaria-engine-frontend/motion";
 import sharp from "sharp";
-import {
-  openGame,
-  reelsOf,
-  stillScene,
-  stopServer,
-  temp,
-  useDimGames,
-  watch,
-  winGame,
-} from "./dim-game.ts";
+import { reelsOf, stillScene, useDimGames, winGame } from "./dim-game.ts";
 import { copyGame } from "./game-folder.ts";
+import {
+  editGame,
+  setReels,
+  folderFor,
+  making,
+  counted,
+  clearCount,
+  opened,
+  lostGraphics,
+  pass,
+  ask,
+  toRest,
+  count,
+} from "./roll.test-support.ts";
 import { startRound } from "./time.ts";
 
 useDimGames();
@@ -22,31 +27,6 @@ const zone = 0.4;
 // Small windows at a scale of 1: CI draws every picture without a graphics card.
 const landscape = { width: 480, height: 270 };
 const portrait = { width: 270, height: 480 };
-
-type Settings = Record<string, unknown>;
-
-interface Document {
-  frontend: {
-    children: {
-      reelSet: { settings?: Settings };
-      winPresentation: { settings: Settings };
-    };
-    orchestrations: Record<string, unknown>;
-  };
-}
-
-async function editGame(folder: string, edit: (game: Document) => void) {
-  const path = join(folder, "game.json");
-  const game = JSON.parse(await readFile(path, "utf8")) as Document;
-  edit(game);
-  await writeFile(path, JSON.stringify(game));
-}
-
-const setReels = (folder: string, settings: Settings) =>
-  editGame(folder, (game) => {
-    const { reelSet } = game.frontend.children;
-    reelSet.settings = { ...reelSet.settings, ...settings };
-  });
 
 /** Takes the mask picture and what frames the reels, and whatever sways over them. */
 async function bare(folder: string) {
@@ -71,13 +51,6 @@ async function bare(folder: string) {
     }
   }
   await writeFile(path, JSON.stringify(scene));
-}
-
-/** A folder of its own for a game of one test. */
-async function folderFor(name: string) {
-  const root = join(temp, name);
-  await mkdir(root);
-  return root;
 }
 
 /**
@@ -162,91 +135,6 @@ async function alike(one: Buffer, other: Buffer) {
   );
 }
 
-/** What the graphics are asked to make, by name, since the count was cleared. */
-declare global {
-  interface Window {
-    __made?: Record<string, number>;
-  }
-}
-
-const making = [
-  "createProgram",
-  "createTexture",
-  "createBuffer",
-  "createVertexArray",
-] as const;
-
-/** What it is asked to make, and what it is asked to let go of again. */
-const counted = [...making, "deleteBuffer", "deleteVertexArray"] as const;
-
-function countWhatIsMade(names: typeof counted) {
-  const made: Record<string, number> = (window.__made = {});
-  // Pixi lets go of some things more than once: each counts once.
-  const alive = new Set<unknown>();
-  for (const name of names) {
-    const real = Reflect.get(WebGL2RenderingContext.prototype, name) as (
-      ...args: unknown[]
-    ) => unknown;
-    Reflect.set(
-      WebGL2RenderingContext.prototype,
-      name,
-      function (this: WebGL2RenderingContext, ...args: unknown[]) {
-        const result = real.apply(this, args);
-        const making = name.startsWith("create");
-        if (making) alive.add(result);
-        if (making || alive.delete(args[0])) made[name] = (made[name] ?? 0) + 1;
-        return result;
-      },
-    );
-  }
-}
-
-const clearCount = (page: Page) =>
-  page.evaluate(() => {
-    for (const name of Object.keys(window.__made!)) delete window.__made![name];
-  });
-
-const count = (page: Page) => page.evaluate(() => ({ ...window.__made }));
-
-/** Opens a game on a page of its own, at the same moment in every game. */
-async function opened(
-  browser: Browser,
-  viewport: { width: number; height: number },
-  folder: string,
-  round: string,
-) {
-  const context = await browser.newContext({ viewport });
-  const page = await context.newPage();
-  watch(page);
-  await page.clock.install({ time: 0 });
-  await page.addInitScript(countWhatIsMade, counted);
-  const dev = await openGame(page, folder, round);
-  await page.clock.pauseAt(120_000);
-  const close = async () => {
-    await context.close();
-    await dev.close();
-    await stopServer();
-  };
-  return { page, close };
-}
-
-async function lostGraphics(page: Page) {
-  const lost = await page
-    .locator("canvas")
-    .first()
-    .evaluateHandle((canvas: HTMLCanvasElement) => {
-      const extension = canvas
-        .getContext("webgl2")
-        ?.getExtension("WEBGL_lose_context");
-      if (!extension) throw new Error("No graphics to lose.");
-      return extension;
-    });
-  await lost.evaluate((extension) => extension.loseContext());
-  await page.clock.runFor(200);
-  await lost.evaluate((extension) => extension.restoreContext());
-  await page.clock.runFor(200);
-}
-
 /** A copy of Opening Six without a frame, whose reels open with clips. */
 async function openingGame(name: string, edgeFade: number, sheet = false) {
   const folder = await copyGame(await folderFor(name), "opening-six");
@@ -268,36 +156,6 @@ async function openingGame(name: string, edgeFade: number, sheet = false) {
     if (sheet) children.winPresentation.settings["highlight.style"] = "symbols";
   });
   return folder;
-}
-
-/**
- * Lets time pass in jumps. The page draws one picture for each jump and not every one
- * in between, and where things stand goes by the time alone.
- */
-async function pass(page: Page, ms: number, step = 150) {
-  for (let left = ms; left > 0; left -= step) {
-    await page.clock.fastForward(Math.min(step, left));
-  }
-}
-
-/**
- * Asks for a round. Its reels move from the first picture after the answer, so that one
- * is drawn before any jump.
- */
-async function ask(page: Page) {
-  await startRound(page);
-  await page.clock.runFor(32);
-}
-
-/** Plays a round that was asked for to its end, and lets what moves come to rest. */
-async function toRest(page: Page) {
-  // Spin is on while a round can still be skipped. The bet is on when it is over.
-  const bet = page.getByRole("button", { name: "Raise the bet", exact: true });
-  for (let i = 0; i < 30 && !(await bet.isEnabled()); i++) {
-    await pass(page, 500, 250);
-  }
-  await expect(bet).toBeEnabled();
-  await pass(page, 2000, 500);
 }
 
 const shoot = async (page: Page, at?: Around) =>
