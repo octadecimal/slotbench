@@ -2828,9 +2828,10 @@ test.describe("page around a game", () => {
           }
           await expect(raise).toBeEnabled();
           await page.clock.runFor(800);
-          const calmAfterWinOpenLuma = await meanLuma(
-            await page.screenshot({ clip: openingClip }),
-          );
+          const calmAfterWinOpening = await page.screenshot({
+            clip: openingClip,
+          });
+          const calmAfterWinOpenLuma = await meanLuma(calmAfterWinOpening);
           expect(
             calmAfterWinOpenLuma - duringWinOpenLuma,
             `${layout.name} symbols-style win must dim the reel opening noticeably`,
@@ -2839,11 +2840,33 @@ test.describe("page around a game", () => {
           // 2. Big win interrupted by early spin -> starts the following loss cleanly.
           await startRound(page);
           await page.clock.runFor(1500);
-          const duringBigWinOpenLuma = await meanLuma(
-            await page.screenshot({ clip: openingClip }),
-          );
+          const duringBigWinOpening = await page.screenshot({
+            clip: openingClip,
+          });
+          // The big win's grid is lighter than the small win's, so only the same symbols can be
+          // compared: both grids have the same first reel, and its top and bottom symbol lose here.
+          const losersLuma = async (opening: Buffer) => {
+            const { width = 0, height = 0 } = await sharp(opening).metadata();
+            const cells = await Promise.all(
+              [0, 2].map(async (row) =>
+                meanLuma(
+                  await sharp(opening)
+                    .extract({
+                      left: 0,
+                      top: Math.floor((row * height) / 3),
+                      width: Math.floor(width / 5),
+                      height: Math.floor(height / 3),
+                    })
+                    .png()
+                    .toBuffer(),
+                ),
+              ),
+            );
+            return (cells[0]! + cells[1]!) / 2;
+          };
           expect(
-            calmAfterWinOpenLuma - duringBigWinOpenLuma,
+            (await losersLuma(calmAfterWinOpening)) -
+              (await losersLuma(duringBigWinOpening)),
             `${layout.name} big-win must dim the reel opening before early spin`,
           ).toBeGreaterThan(look.darkens);
           // Skip count-up, then start early spin (loss) while the win is still leaving.
