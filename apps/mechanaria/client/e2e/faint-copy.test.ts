@@ -280,3 +280,68 @@ test("a rolling symbol has the color of the roll, and a landed one and the groun
     );
   }
 });
+
+/** The reels' opening with the row above and below it, as one round goes. */
+async function outside(
+  browser: Browser,
+  viewport: { width: number; height: number },
+  folder: string,
+) {
+  const { page, close } = await opened(browser, viewport, folder, "loss", {
+    deviceScaleFactor: sharpness,
+    query: "?speed-probe",
+  });
+  await holdSharpness(page);
+  const reels = await reelsOf(page);
+  const row = Math.min(Math.floor(reels.height / 3), reels.y);
+  const clip = { ...reels, y: reels.y - row, height: reels.height + 2 * row };
+  const shots: Buffer[] = [];
+  await ask(page);
+  // Every picture from the lift to after the stop.
+  for (let i = 0; i < 100; i++) {
+    shots.push(
+      await sharp(await page.screenshot({ clip }))
+        .raw()
+        .toBuffer(),
+    );
+    await page.clock.runFor(16);
+  }
+  await close();
+  return { shots, share: row / clip.height };
+}
+
+for (const [layout, viewport] of Object.entries(layouts)) {
+  test(`at a soft edge nothing of the copy shows outside the opening, in ${layout}`, async ({
+    browser,
+  }) => {
+    test.setTimeout(180_000);
+    const soft = async (name: string, trail: number) => {
+      const folder = await game(name, trail, "#ffffff");
+      await setReels(folder, {
+        edgeFade: 0.4,
+        pullDistance: 0.3,
+        pullMs: 300,
+        stagger: 0,
+      });
+      return outside(browser, viewport, folder);
+    };
+    const plain = await soft("plain", 0);
+    const copy = await soft("copy", 0.32);
+    let inside = 0;
+    for (const [i, one] of plain.shots.entries()) {
+      const other = copy.shots[i]!;
+      const band = Math.floor(one.length * plain.share * 0.97);
+      expect(
+        one.subarray(0, band).equals(other.subarray(0, band)),
+        `above, picture ${i}`,
+      ).toBe(true);
+      expect(
+        one.subarray(-band).equals(other.subarray(-band)),
+        `below, picture ${i}`,
+      ).toBe(true);
+      if (!one.equals(other)) inside++;
+    }
+    // The copy is there to be seen between the two.
+    expect(inside).toBeGreaterThan(20);
+  });
+}

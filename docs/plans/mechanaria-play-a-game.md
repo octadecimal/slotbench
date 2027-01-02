@@ -772,7 +772,7 @@ With the former values (speed 28, first stop 1,200 ms, `stagger` 280, `startStag
 
 - **The copy** is the symbol's own picture, with its size, rotation and color, 0.187 of a row higher. It lies behind every symbol and in front of the shadows. Its opacity grows evenly to 0.32 in the first 200 ms of a spin and then stays. It is gone in the picture of the hard stop.
 - **`trail`** sets its opacity, from 0 to 0.6, 0.32 by default, and 0 turns it off. A game that blurs has to set it to 0; `trail` and `blurSpeed` together are refused by name.
-- **No copy** where a clip takes the picture's place, for a tall picture or a symbol that leaves through its waterline, for a winner that is still larger, or with less movement. It dims and fades at a soft edge like its symbol.
+- **No copy** where a clip takes the picture's place, for a tall picture or a symbol that leaves through its waterline, for a winner that is still larger, or with less movement. It dims like its symbol, and no part of it is more visible than the same part of that symbol: nothing of it shows outside the opening, and at a soft edge it is gone above the lower edge as much sooner as it sits higher.
 - **`rollTint`** is a color, `#rrggbb`, that a rolling reel's symbols, copies, clips and tall pictures are multiplied by. The default `#ffffff` changes nothing. It comes in with the first 200 ms and goes in the 170 ms after that reel's hard stop. A press, a skip and a snap end in full color at once. It stays with less movement.
 - **Nothing new** is made or uploaded in a round: the copy uses the place that a blurred picture would have.
 - **Not covered:** reels that repeat their grid, in a scene that lists no symbols, have neither.

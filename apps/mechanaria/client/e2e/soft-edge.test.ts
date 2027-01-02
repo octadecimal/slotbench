@@ -117,10 +117,14 @@ const sameOutside = async (one: Buffer, other: Buffer, at: Around) =>
   (await same(one, other, at, 0, at.row - 1)) &&
   (await same(one, other, at, at.clip.height - at.row + 1));
 
-/** Nothing between the two zones differs. */
+/**
+ * Nothing between the two zones differs. The faint copy of a rolling symbol is gone
+ * that much before the lower edge as it sits above its symbol, so its zone starts there.
+ */
 const sameBetween = (one: Buffer, other: Buffer, at: Around) => {
   const band = Math.ceil(zone * at.row) + 2;
-  return same(one, other, at, at.row + band, at.clip.height - at.row - band);
+  const lower = band + Math.ceil(0.187 * at.row);
+  return same(one, other, at, at.row + band, at.clip.height - at.row - lower);
 };
 
 /**
