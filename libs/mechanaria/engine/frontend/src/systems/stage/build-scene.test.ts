@@ -2016,6 +2016,46 @@ describe("buildScene", () => {
     expect(slot00.parentRenderLayer).toBeNull();
   });
 
+  it("gives a blurred picture the color of the roll, until the color ends", () => {
+    const scene = readScene(wholeGame);
+    const blur = new Texture();
+    const table = buildScene(
+      scene,
+      sceneTextures(scene),
+      () => {},
+      new Texture(),
+      false,
+      "table",
+      () => undefined,
+      { registerRestore: () => () => {}, uploadTextures: () => true },
+      undefined,
+      undefined,
+      (specs) =>
+        new Map(
+          [...specs].map((s) => [
+            `${s.imageId}:${s.width}x${s.height}:${s.smearRadius}`,
+            { texture: blur, offsetX: 0, offsetY: 0, width: 8, height: 8 },
+          ]),
+        ),
+    );
+    const reel = table.elements.get("reels")!.reel(0);
+    reel.prepareBlur?.();
+    const attached = reel.container.children.at(-1)!;
+    reel.attachSymbol({ x: 150, y: 150 }, 1).show([...scene.symbols.keys()][0]);
+    const [symbol, smeared] = attached.children.slice(-2) as [Sprite, Sprite];
+    const own = smeared.tint;
+
+    reel.roll(10, { distance: 0.1, blur: 0.75, tint: 0x808080 });
+    expect(smeared.visible).toBe(true);
+    expect(smeared.texture).toBe(blur);
+    expect(smeared.tint).not.toBe(own);
+    expect(smeared.tint).toBe(symbol.tint);
+    reel.roll(12, { distance: 0.12, blur: 0.75 });
+    expect(smeared.tint).toBe(own);
+
+    table.dispose();
+  });
+
   it("cross-fades sharp and pre-baked smeared symbol sprites by blur and clears on rest", () => {
     const scene = readScene(wholeGame);
     const textures = sceneTextures(scene);
@@ -2119,6 +2159,76 @@ describe("buildScene", () => {
     const beforeRestore = uploaded.length;
     for (const cb of restoreCallbacks) cb();
     expect(uploaded.length).toBeGreaterThan(beforeRestore);
+
+    table.dispose();
+  });
+
+  it("draws a faint copy above a rolling symbol, under every symbol, in its color", () => {
+    const scene = readScene(wholeGame);
+    const table = buildScene(
+      scene,
+      sceneTextures(scene),
+      () => {},
+      new Texture(),
+      false,
+      "table",
+      () => undefined,
+    );
+    const symbolId = [...scene.symbols.keys()][0]!;
+    const element = table.elements.get("reels")!;
+    const reel = element.reel(0);
+    const attached = reel.container.children.at(-1)!;
+    const before = attached.children.length;
+    reel.prepareTrail?.();
+    reel.prepareTrail?.();
+    // One layer, made once, first among what is attached.
+    expect(attached.children.length).toBe(before + 1);
+    const layer = attached.children[0] as RenderLayer;
+    reel.attachSymbol({ x: 150, y: 150 }, 1).show(symbolId);
+    const [symbol, copy] = attached.children.slice(-2) as [Sprite, Sprite];
+    const row = reel.rest.height / element.grid.rows;
+    const own = symbol.tint;
+    expect(copy.visible).toBe(false);
+
+    reel.roll(10, { distance: 0.1, trail: 0.2, tint: 0x808080 });
+    expect(copy.visible).toBe(true);
+    expect(copy.texture).toBe(symbol.texture);
+    expect(copy.alpha).toBeCloseTo(0.2, 5);
+    expect(copy.x).toBeCloseTo(symbol.x, 5);
+    expect(copy.y).toBeCloseTo(symbol.y - 0.187 * row, 5);
+    expect([copy.scale.x, copy.rotation]).toEqual([
+      symbol.scale.x,
+      symbol.rotation,
+    ]);
+    expect(symbol.alpha).toBe(1);
+    expect(symbol.tint).not.toBe(own);
+    expect(copy.tint).toBe(symbol.tint);
+    expect(copy.parentRenderLayer).toBe(layer);
+
+    // A clip that takes the picture's place leaves no copy of it.
+    symbol.renderable = false;
+    reel.roll(11, { distance: 0.11, trail: 0.2 });
+    expect(copy.visible).toBe(false);
+    expect(symbol.tint).toBe(own);
+    symbol.renderable = true;
+    reel.roll(12, { distance: 0.12, trail: 0.2 });
+    expect(copy.visible).toBe(true);
+
+    // At the stop the copy goes, and the color stays while the frames say so.
+    reel.roll(13, { distance: 3, landsAt: 3, landed: true, tint: 0x808080 });
+    expect(copy.visible).toBe(false);
+    expect(symbol.tint).not.toBe(own);
+
+    reel.roll(14, { distance: 0.2, trail: 0.2, tint: 0x808080 });
+    reel.roll(0, { distance: 3, landsAt: 3, settled: true });
+    expect(copy.visible).toBe(false);
+    expect(symbol.tint).toBe(own);
+
+    // A pixel move, as of a fall, ends both too.
+    reel.roll(15, { distance: 0.3, trail: 0.2, tint: 0x808080 });
+    reel.move(0, 4);
+    expect(copy.visible).toBe(false);
+    expect(symbol.tint).toBe(own);
 
     table.dispose();
   });

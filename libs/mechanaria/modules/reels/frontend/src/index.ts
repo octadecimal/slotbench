@@ -29,6 +29,8 @@ interface Spin {
   readonly since: number;
   readonly motion: SpinMotion;
   readonly knock: Knock;
+  /** How strong the faint copy becomes in this spin. 0 with less movement. */
+  readonly trail: number;
   /** Whether a frame has shown full speed on every reel. */
   isFull: boolean;
   /** The `spin` triggers that wait for full speed. */
@@ -80,6 +82,36 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
   if (edgeFade > 0) for (const part of parts) part.fadeEdges(edgeFade);
   if (blurSpeed > 0) for (const part of parts) part.prepareBlur();
   const blurFadeMs = 120;
+  const trail = numberSetting("trail", 0.32);
+  if (trail > 0) for (const part of parts) part.prepareTrail();
+  const white = 0xffffff;
+  const color = /^#[0-9a-f]{6}$/i.exec(textSetting("rollTint", "#ffffff"));
+  const rollTint = color ? Number.parseInt(color[0].slice(1), 16) : white;
+  /** The time in which the copy and the color come in, from a reel's start. */
+  const comeMs = 200;
+  /** The color at a share of its strength: white at 0. */
+  const mixed = (share: number) =>
+    [16, 8, 0].reduce(
+      (color, shift) =>
+        color |
+        (Math.round(255 + (((rollTint >> shift) & 255) - 255) * share) <<
+          shift),
+      0,
+    );
+  /**
+   * What a rolling reel looks like `ms` after its start and `since` ms after its hard
+   * stop, which is below 0 before it. The copy is gone at the stop, and the color goes
+   * while the symbols knock.
+   */
+  const rollingLook = (copy: number, ms: number, since = -1) => {
+    const come = Math.min(1, Math.max(0, (ms - Math.max(0, since)) / comeMs));
+    const stays = since < 0 ? 1 : knockMs > 0 ? 1 - since / knockMs : 0;
+    const share = rollTint === white ? 0 : come * Math.max(0, stays);
+    return {
+      ...(since < 0 && copy * come > 0 && { trail: copy * come }),
+      ...(share > 0 && { tint: mixed(share) }),
+    };
+  };
   const blurOf = (velocity: number) =>
     blurSpeed > 0 ? Math.min(1, Math.max(0, velocity / blurSpeed)) : 0;
   const tensionSymbol = textSetting("tensionSymbol", "");
@@ -272,7 +304,13 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
           const blur = stepBlur(mine, reel, now, blurOf(speedAt(motion, ms)));
           part.place(
             listed ? distance : onGrid(distance),
-            listed ? { distance, ...(blurSpeed > 0 && { blur }) } : undefined,
+            listed
+              ? {
+                  distance,
+                  ...(blurSpeed > 0 && { blur }),
+                  ...rollingLook(mine.trail, ms),
+                }
+              : undefined,
           );
         }
         if (now - mine.since < fullMs) return;
@@ -303,7 +341,10 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
         const distance = arrived
           ? plan.landsAt + knockAt(knock, since)
           : Math.min(plan.landsAt, wayAt(motion, ms));
-        const atRest = arrived && (knock.size === 0 || since >= knock.restMs);
+        // Without a knock a reel is at rest at once, unless its color has yet to go.
+        const atRest =
+          arrived &&
+          (since >= knock.restMs || (knock.size === 0 && rollTint === white));
         const blur = stepBlur(
           mine,
           reel,
@@ -315,6 +356,7 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
           landsAt: plan.landsAt,
           ...(blurSpeed > 0 && { blur }),
           ...(arrived && ({ landed: true } as const)),
+          ...rollingLook(mine.trail, ms, since),
         };
         if (atRest && blur <= 1e-4) {
           mine.blur[reel] = 0;
@@ -462,6 +504,7 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
                 size: knockMs > 0 ? knockSize * (reduced ? 0.3 : 1) : 0,
                 restMs: knockMs,
               },
+              trail: reduced ? 0 : trail,
               isFull: false,
               spins: [],
               stops: [],
@@ -538,6 +581,7 @@ function reelsOf(area: StageElement) {
       /** Undefined puts it at rest. */
       place,
       prepareBlur: () => part.prepareBlur?.(),
+      prepareTrail: () => part.prepareTrail?.(),
       // A knock may be above its place, where the whole cell below it is another.
       stop: () =>
         place(undefined, {
