@@ -116,6 +116,24 @@ export function scaleHexTint(tint: string | number, factor: number): number {
   return (r << 16) | (g << 8) | b;
 }
 
+/** A tint that has gone toward `color` as far as its brightness is short of 1. */
+export function dimTint(
+  tint: string | number,
+  brightness: number,
+  color?: string,
+): number {
+  if (color === undefined) return scaleHexTint(tint, brightness);
+  const kept = Math.min(1, Math.max(0, brightness));
+  const own = scaleHexTint(tint, 1);
+  const toward = scaleHexTint(color, 1);
+  const channel = (shift: number) => {
+    const from = (own >> shift) & 255;
+    const to = (toward >> shift) & 255;
+    return Math.round(from * kept + to * (1 - kept)) << shift;
+  };
+  return channel(16) | channel(8) | channel(0);
+}
+
 /** The clips that an element plays on an open reel. */
 export interface TallClips {
   /** The clip for a landing in this row. */
@@ -161,6 +179,8 @@ export interface LiftedTall {
   /** Without it the picture stays in its reel, and only its brightness changes. */
   readonly layer?: RenderLayer;
   readonly brightness: number;
+  /** What it goes toward as it loses brightness. Black without one. */
+  readonly color?: string | undefined;
 }
 
 /** An element's art in its own coordinates, in the current layout and look. */
@@ -263,6 +283,7 @@ export class DrawnPart implements StagePart {
   #symbolScale = 1;
   /** How bright the symbols of this part are, and the rows that have their own. */
   #brightness = 1;
+  #dimColor: string | undefined;
   #rowBrightness: ReadonlyMap<number, number> = new Map();
   #hiddenRows = new Set<number>();
   readonly #liftedSync = new Set<() => void>();
@@ -525,14 +546,17 @@ export class DrawnPart implements StagePart {
     >,
     brightness = 1,
     rowBrightness: ReadonlyMap<number, number> = new Map(),
+    dimColor?: string,
   ) {
     const relit =
       brightness !== this.#brightness ||
+      dimColor !== this.#dimColor ||
       rowBrightness.size !== this.#rowBrightness.size ||
       [...rowBrightness].some(
         ([row, own]) => this.#rowBrightness.get(row) !== own,
       );
     this.#brightness = brightness;
+    this.#dimColor = dimColor;
     this.#rowBrightness = rowBrightness;
     let fallbacksChanged = false;
     for (const [row, container] of this.#fallbackSlots) {
@@ -541,7 +565,7 @@ export class DrawnPart implements StagePart {
       const nextScale = promoted ? promoted.scale : scale;
       const nextTint = promoted
         ? promoted.tint
-        : scaleHexTint(0xffffff, this.#brightnessOf(row));
+        : dimTint(0xffffff, this.#brightnessOf(row), this.#dimColor);
       if (
         container.scale.x !== nextScale ||
         container.scale.y !== nextScale ||
@@ -618,7 +642,11 @@ export class DrawnPart implements StagePart {
       container.position.set(slot.center.x, slot.center.y);
       container.pivot.set(slot.center.x, slot.center.y);
       container.scale.set(this.#symbolScale);
-      container.tint = scaleHexTint(0xffffff, this.#brightnessOf(slot.row));
+      container.tint = dimTint(
+        0xffffff,
+        this.#brightnessOf(slot.row),
+        this.#dimColor,
+      );
       container.alpha = this.#rowOpacity.get(slot.row) ?? 1;
       this.#attached.addChild(container);
       this.#fallbackSlots.set(slot.row, container);
@@ -974,7 +1002,9 @@ export class DrawnPart implements StagePart {
       const s = this.#symbolScale;
       sprite.texture = look.texture;
       sprite.tint =
-        brightness < 1 ? scaleHexTint(look.tint, brightness) : look.tint;
+        brightness < 1
+          ? dimTint(look.tint, brightness, this.#dimColor)
+          : look.tint;
       sprite.setFromMatrix(
         placing.set(
           look.matrix.a * s,
@@ -1060,7 +1090,8 @@ export class DrawnPart implements StagePart {
       // a clip's, or else by its own color.
       const lit = this.#brightnessOf(row);
       const own = cellContainer ? 1 : lit;
-      if (cellContainer) cellContainer.tint = scaleHexTint(0xffffff, lit);
+      if (cellContainer)
+        cellContainer.tint = dimTint(0xffffff, lit, this.#dimColor);
       const seen = row === undefined ? 1 : (this.#rowOpacity.get(row) ?? 1);
       if (shown === undefined || seen === 0) {
         symbolSprite.visible = false;
@@ -1434,7 +1465,7 @@ export class DrawnReel extends DrawnPart implements ReelPart {
     this.#reelOptions?.onTall?.(front.element);
     const tinted = (node: Container, tint: string | number) =>
       lifted && front.nodes.some((one) => one === node)
-        ? scaleHexTint(tint, lifted.brightness)
+        ? dimTint(tint, lifted.brightness, lifted.color)
         : tint;
     /** `rise` moves only a picture without a clip. */
     const place = (
@@ -1494,7 +1525,9 @@ export class DrawnReel extends DrawnPart implements ReelPart {
       lift: (to) => {
         // A win asks with every picture, mostly for what is already so.
         const same =
-          to?.layer === lifted?.layer && to?.brightness === lifted?.brightness;
+          to?.layer === lifted?.layer &&
+          to?.brightness === lifted?.brightness &&
+          to?.color === lifted?.color;
         lifted = to;
         if (!same) draw();
       },

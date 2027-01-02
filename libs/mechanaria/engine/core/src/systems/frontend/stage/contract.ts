@@ -69,6 +69,11 @@ export interface SymbolWinCell {
   readonly glowOpacity: number;
   /** Scale factor around this cell's center (`1` when still or with reduced motion). */
   readonly scale?: number;
+  /**
+   * How much of the symbol's picture is added to itself as light, `0..1`. None is added
+   * to a symbol that a clip draws, or to one that code draws.
+   */
+  readonly light?: number;
   /** Symbol id captured when leaving across a new spin so it travels with its strip. */
   readonly symbol?: string;
 }
@@ -84,6 +89,11 @@ export interface SymbolWinState {
    * Without it they keep theirs, and the sheet darkens them.
    */
   readonly othersBrightness?: number;
+  /**
+   * The color that a symbol goes toward as it loses brightness, as `#rrggbb`. Black
+   * without one.
+   */
+  readonly dimColor?: string;
   /**
    * The size that a winner goes up to. With it, the stage makes each winner only as large
    * as fits beside the others and, where the reels are cut, inside their opening.

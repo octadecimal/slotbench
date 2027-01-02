@@ -97,6 +97,10 @@ const game = mustPass(
           version: winPresentation.group.version,
           settings: {
             timeForEachWin: 60,
+            "highlight.togetherMs": 90,
+            "highlight.oneMs": 240,
+            "highlight.style": "boxes",
+            "highlight.quiet": "box",
             "highlight.kind": "plain",
             "counter.countUpTime": 80,
             "counter.mediumTime": 80,
@@ -143,7 +147,6 @@ const box = { x: 0, y: 0, width: 500, height: 300 };
 
 /** The game over stand-ins, from a session with a balance of 5000. */
 function open(
-  cheer = false,
   timeForEachWin = 60,
   quiet?: "box" | "amount",
   style: "boxes" | "symbols" = "boxes",
@@ -155,50 +158,29 @@ function open(
           "The changed game",
           checkGame(
             JSON.parse(
-              JSON.stringify(game).replace(
-                '"timeForEachWin":60',
-                `"timeForEachWin":${timeForEachWin},"highlight.style":"${style}"${quiet ? `,"highlight.quiet":"${quiet}"` : ""}`,
-              ),
+              JSON.stringify(game)
+                .replace(
+                  '"timeForEachWin":60',
+                  `"timeForEachWin":${timeForEachWin}`,
+                )
+                // A slower game shows its wins for as long as one does by default.
+                .replace(
+                  '"highlight.togetherMs":90,"highlight.oneMs":240,',
+                  timeForEachWin === 60
+                    ? '"highlight.togetherMs":90,"highlight.oneMs":240,'
+                    : "",
+                )
+                .replace(
+                  '"highlight.style":"boxes"',
+                  `"highlight.style":"${style}"`,
+                )
+                .replace(
+                  '"highlight.quiet":"box"',
+                  `"highlight.quiet":"${quiet ?? "box"}"`,
+                ),
             ),
           ),
         );
-  const activeGame = cheer
-    ? mustPass(
-        "The cheer game",
-        checkGame({
-          ...game,
-          frontend: {
-            ...game.frontend,
-            children: {
-              ...game.frontend.children,
-              cheer: {
-                library: winHighlight.descriptor.name,
-                version: winHighlight.descriptor.version,
-                settings: { time: 100 },
-                references: { cells: at("outlines") },
-              },
-            },
-            orchestrations: {
-              ...game.frontend.orchestrations,
-              roundCompleted: {
-                title: "cheer",
-                on: { round: "round-completed" },
-                phase: "before",
-                do: [
-                  {
-                    block: "call",
-                    target: "cheer",
-                    trigger: "mark",
-                    wait: true,
-                    with: { positions: { value: [] } },
-                  },
-                ],
-              },
-            },
-          },
-        }),
-      )
-    : timed;
   const clock = createStandInClock();
   const stage = createStandInStage(clock.system, {
     [table]: {
@@ -244,13 +226,13 @@ function open(
     }
     return found;
   }) as typeof stage.system.element;
-  const audio = createStandInAudio(clock.system, activeGame.sounds);
+  const audio = createStandInAudio(clock.system, timed.sounds);
   const reported: unknown[] = [];
   const report = (failure: unknown) => reported.push(failure);
   const graph = mustPass(
     "The graph",
     buildGraph({
-      game: activeGame,
+      game: timed,
       side: "frontend",
       libraries,
       systems: [clock, stage, audio],
@@ -389,22 +371,24 @@ it("passes the game check, with only the two looks that code draws", () => {
 });
 
 describe("a round", () => {
-  it("marks two wins on two lines in turn, and counts once to the total", async () => {
+  it("shows two wins together while it counts once to the total, then each line", async () => {
     const { present, pass, seen, screen, read, started, reported, clock } =
       open();
     present(rounds.win);
     await pass();
-    // Boxes stay once they came; soft clear runs after round-completed without blocking.
-    expect(seen.marked).toEqual([
-      "",
-      "0,0 1,0 2,0 3,0",
-      "0,0 1,0 2,0 3,0 0,1 1,1 2,1",
-    ]);
+    // Both come at once, and have left when the round ends.
+    expect(seen.marked).toEqual(["", "0,0 1,0 2,0 3,0 0,1 1,1 2,1", ""]);
     expect(seen.amount[0]).toBe("");
     const amounts = seen.amount.slice(1).map((text) => Number(text.slice(1)));
     expect(amounts).toEqual([...amounts].sort((a, b) => a - b));
     expect(amounts.at(-1)).toBe(6);
-    expect(started()).toEqual(["line-win", "line-win", "count-up-tick"]);
+    // Once for all together, and once for each line after the count.
+    expect(started()).toEqual([
+      "line-win",
+      "count-up-tick",
+      "line-win",
+      "line-win",
+    ]);
     expect(read("shown.win")).toBe(read("settled.win"));
     expect(read("settled.win")).toBe("600");
     await pass(720);
@@ -435,8 +419,6 @@ describe("a round", () => {
       ]),
     );
     await pass();
-    expect(seen.marked).toEqual(["", "0,0 1,0 2,0 3,0"]);
-    await pass(720);
     expect(seen.marked).toEqual(["", "0,0 1,0 2,0 3,0", ""]);
     expect(seen.amount.at(-1)).toBe("$4.00");
     expect(read("shown.win")).toBe("400");
@@ -489,16 +471,15 @@ describe("a round", () => {
     expect(clock.waiting()).toBe(0);
   });
 
-  it("goes on with the next win when it is told to clear in the middle", async () => {
+  it("takes every win away when it is told to clear in the middle, and counts on", async () => {
     const { present, pass, graph, screen } = open();
     present(rounds.win);
     await pass(20);
-    expect(screen().marked).toBe("0,0 1,0 2,0 3,0");
+    expect(screen().marked).toBe("0,0 1,0 2,0 3,0 0,1 1,1 2,1");
     await graph.scope.targets["wins"]?.running.call("clear");
     await pass(16);
-    expect(screen().marked).toBe("0,1 1,1 2,1");
+    expect(screen().marked).toBe("");
     await pass();
-    await pass(720);
     expect(screen()).toMatchObject({ amount: "$6.00", marked: "" });
   });
 });
@@ -549,8 +530,10 @@ describe("the end of a round comes at once", () => {
         const completed = events.some(
           (e) => e.payload.kind === "round-completed",
         );
+        // The lines of a paid win have been shown, and have left.
+        const paid = events.some((e) => e.payload.kind === "award-applied");
         const expectedMarked =
-          name !== "loss" && awarded && !secondSpin && !completed
+          name !== "loss" && awarded && !paid && !secondSpin && !completed
             ? "0,0 1,0 2,0 3,0 0,1 1,1 2,1"
             : "";
         const there = {
@@ -573,21 +556,14 @@ describe("the end of a round comes at once", () => {
   );
 });
 
-it("stop in the marks, in the count, and after the last count leaves nothing and no layout listener, even on a turn", async () => {
-  for (const [ms, cheer] of [
-    [20, false],
-    [140, false],
-    [320, true],
-  ] as const) {
+it("stop in the marks, in the count, and in the lines leaves nothing and no layout listener, even on a turn", async () => {
+  for (const ms of [20, 60, 320]) {
     const { present, pass, engine, screen, turn, read, layoutListeners } =
-      open(cheer);
+      open();
     present(rounds.win);
     await pass(ms);
     expect(read("lifecycle")).not.toBe("idle");
-    if (cheer) {
-      expect(read("shown.win")).toBe("600");
-      expect(screen().marked).toBe("0,0 1,0 2,0 3,0 0,1 1,1 2,1");
-    }
+    expect(screen().marked).toBe("0,0 1,0 2,0 3,0 0,1 1,1 2,1");
     engine.stop();
     expect(screen().marked).toBe("");
     expect(layoutListeners()).toBe(0);
@@ -633,7 +609,7 @@ it("counts each paying spin to its own running total instead of jumping to the r
   present(twoPayingSpins);
   // Follow every 16 ms step of spin 1's marks and count: amount must never exceed $6.00 during spin 1.
   const spin1Amounts: string[] = [];
-  for (let ms = 0; ms < 208; ms += 16) {
+  for (let ms = 0; ms < 896; ms += 16) {
     await pass(16);
     spin1Amounts.push(screen().amount);
   }
@@ -644,7 +620,7 @@ it("counts each paying spin to its own running total instead of jumping to the r
 
   // Spin 2 rises from $6.00 to $12.00 without exceeding $12.00.
   const spin2Amounts: string[] = [];
-  for (let ms = 0; ms < 304; ms += 16) {
+  for (let ms = 0; ms < 1200; ms += 16) {
     await pass(16);
     spin2Amounts.push(screen().amount);
   }
@@ -664,7 +640,7 @@ it("preserves the grown amount size when jumping to an award-applied step", asyn
   expect(scale()).toBeGreaterThan(1.05);
 });
 
-it("fades a finished win's marks and amount within 300 ms when a new spin starts while leaving", async () => {
+it("has taken the marks away when a round ends, and fades the amount within 300 ms at a new spin", async () => {
   const spinTimer = defineModule(
     {
       name: "test-spin-timer",
@@ -771,22 +747,19 @@ it("fades a finished win's marks and amount within 300 ms when a new spin starts
       round: recorded,
     });
 
-  // Finish a winning round completely so soft leave (700 ms) starts.
+  // A winning round is not over before its marks have left.
   presentRound(rounds.win);
   for (let i = 0; i < 200 && read("lifecycle") !== "idle"; i++) {
     await step(16);
   }
   expect(read("lifecycle")).toBe("idle");
 
-  // Wait 96 ms into the 700 ms leave, then start a new (losing) spin.
+  // A moment later, start a new (losing) spin.
   await step(96);
   const readLevels = () => {
     const outlines = stage.attached(stage.system.element(at("outlines")))[0];
     const amount = stage.attached(stage.system.element(at("amount")))[0];
-    const boxOpacity =
-      outlines && "shapes" in outlines
-        ? Math.max(0, ...outlines.shapes.map((s) => s.opacity ?? 1))
-        : 0;
+    const boxes = outlines && "shapes" in outlines ? outlines.shapes : [];
     const amountText = amount && "text" in amount ? amount.text : "";
     const amountOpacity =
       amount && "text" in amount
@@ -794,19 +767,18 @@ it("fades a finished win's marks and amount within 300 ms when a new spin starts
           ? 0
           : (amount.opacity ?? 1)
         : 0;
-    return { boxOpacity, amountText, amountOpacity };
+    return { boxes: boxes.length, amountText, amountOpacity };
   };
 
   const beforeSpin = readLevels();
-  expect(beforeSpin.boxOpacity).toBeGreaterThan(0.5);
+  expect(beforeSpin.boxes).toBe(0);
   expect(beforeSpin.amountText).toBe("$6.00");
   expect(beforeSpin.amountOpacity).toBe(1);
 
   presentRound(rounds.loss);
   await new Promise((r) => setImmediate(r));
   const atSpinStart = readLevels();
-  // Neither boxes nor amount vanish in one frame.
-  expect(atSpinStart.boxOpacity).toBeCloseTo(beforeSpin.boxOpacity, 4);
+  // The amount does not vanish in one frame.
   expect(atSpinStart.amountText).toBe("$6.00");
   expect(atSpinStart.amountOpacity).toBe(1);
 
@@ -814,17 +786,13 @@ it("fades a finished win's marks and amount within 300 ms when a new spin starts
   for (let t = 16; t <= 320; t += 16) {
     await step(16);
     const now = readLevels();
-    expect(now.boxOpacity).toBeLessThanOrEqual(prev.boxOpacity + 1e-6);
+    expect(now.boxes).toBe(0);
     expect(now.amountOpacity).toBeLessThanOrEqual(prev.amountOpacity + 1e-6);
-    expect(prev.boxOpacity - now.boxOpacity).toBeLessThanOrEqual(
-      beforeSpin.boxOpacity / 6 + 1e-4,
-    );
     expect(prev.amountOpacity - now.amountOpacity).toBeLessThanOrEqual(
       1 / 6 + 1e-4,
     );
     prev = now;
   }
-  expect(prev.boxOpacity).toBe(0);
   expect(prev.amountOpacity).toBe(0);
   expect(prev.amountText).toBe("");
 
@@ -834,7 +802,7 @@ it("fades a finished win's marks and amount within 300 ms when a new spin starts
   }
   expect(read("lifecycle")).toBe("idle");
   expect(readLevels()).toEqual({
-    boxOpacity: 0,
+    boxes: 0,
     amountText: "",
     amountOpacity: 0,
   });
@@ -947,7 +915,8 @@ it("clears the last win marks immediately before grid-transformed", () => {
     },
     gtIndex,
   );
-  expect(screen().marked).not.toBe("");
+  // The lines of the win have left before its symbols fall.
+  expect(screen().marked).toBe("");
 
   engine.jumpTo(gtIndex + 1);
   expect(screen().marked).toBe("");
@@ -1029,11 +998,11 @@ describe("the boxes of a win that may celebrate nothing", () => {
   )(
     "with amount mark no cell for %s with %s on %i line(s), and end as soon as a loss does",
     async (_, style, count, total, text) => {
-      const loss = open(false, 600, "amount", style);
+      const loss = open(600, "amount", style);
       loss.present(rounds.loss);
       const lossTook = await loss.pass();
 
-      const game = open(false, 600, "amount", style);
+      const game = open(600, "amount", style);
       game.present(paying(total, count));
       expect(await game.pass()).toBe(lossTook);
       await game.pass(2000);
@@ -1058,7 +1027,7 @@ describe("the boxes of a win that may celebrate nothing", () => {
     async (style, count) => {
       const seen = [];
       for (const quiet of ["box", "amount"] as const) {
-        const game = open(false, 600, quiet, style);
+        const game = open(600, quiet, style);
         game.present(paying(1_010_000, count));
         const steps = [];
         for (let at = 0; at <= 4000; at += 4) {
@@ -1100,7 +1069,6 @@ describe("the boxes of a win that may celebrate nothing", () => {
     ];
     for (const { how, step } of interrupted) {
       const { present, pass, engine, turn, boxes, clock, reported } = open(
-        false,
         600,
         "amount",
       );
@@ -1156,13 +1124,13 @@ describe("the boxes of a win that may celebrate nothing", () => {
   const cells = ["0,0", "0,1", "1,0", "1,1", "2,0"];
 
   /** A game whose marks take as long as they do by default, so that a dimmed box gets all the way down. */
-  const slow = () => open(false, 600);
+  const slow = () => open(600);
   /** Every box at every step of the clock, until the round is over and no box is left. */
   const watch = async (recorded: RecordedRound) => {
     const game = slow();
     game.present(recorded);
     const steps: Readonly<Record<string, number>>[] = [];
-    for (let at = 0; at <= 3000; at += 4) {
+    for (let at = 0; at <= 5000; at += 4) {
       await new Promise((resolve) => setImmediate(resolve));
       steps.push(game.boxes());
       game.clock.advance(4);
@@ -1251,8 +1219,8 @@ describe("the boxes of a win that may celebrate nothing", () => {
 
   it("stay steady after a rotation at any moment", async () => {
     const whole = (await watch(shared(1))).map(Object.values);
-    // The last of the three marks ends after 1,200 ms.
-    for (let moment = 0; moment <= 1200; moment += 100) {
+    // The three wins come at once, and begin to leave after 1,070 ms.
+    for (let moment = 0; moment <= 1000; moment += 100) {
       const { present, pass, turn, boxes, clock, reported } = slow();
       present(shared(1));
       await pass(moment);

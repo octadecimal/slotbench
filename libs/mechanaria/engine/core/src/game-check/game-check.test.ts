@@ -341,7 +341,11 @@ describe("the mode map", () => {
       [
         "award-applied",
         "answered",
-        ["after: Play the win flourish", "main: Count the award up"],
+        [
+          "after: Play the win flourish",
+          "main: Count the award up",
+          "after: Show each win by itself",
+        ],
       ],
       [
         "round-completed",

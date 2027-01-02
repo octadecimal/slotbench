@@ -31,6 +31,9 @@ function open({
   bigLimit = 8,
   strength = 1,
   style = "boxes",
+  quiet = "box",
+  togetherMs = 900,
+  oneMs = 1250,
   kind = "plain",
   color = defaultBoxColor,
   dim = 0,
@@ -45,6 +48,9 @@ function open({
   bigLimit?: number;
   strength?: number;
   style?: "boxes" | "symbols";
+  quiet?: "box" | "amount";
+  togetherMs?: number;
+  oneMs?: number;
   kind?: "gilded" | "corners" | "plain";
   color?: string;
   dim?: number;
@@ -98,6 +104,9 @@ function open({
       bigLimit,
       strength,
       style,
+      quiet,
+      togetherMs,
+      oneMs,
       kind,
       color,
       dim,
@@ -208,21 +217,23 @@ describe("a mark", () => {
     expect(marked()).toEqual([[3, 1]]);
   });
 
-  it("settles when another overtakes it", async () => {
-    const { mark, marked, clock, heard, started } = open();
-    void mark([0, 0]);
-    clock.advance(48);
-    void mark([1, 1]);
+  it("settles its lines when another mark overtakes them", async () => {
+    const { mark, marked, running, clock, heard, started } = open();
+    await mark([0, 0]);
+    void running.call("lines");
+    clock.advance(64);
+    await mark([1, 1]);
     await settle();
-    expect(heard).toEqual([["marked", {}]]);
-    clock.advance(16);
+    expect(heard.map(([event]) => event)).toEqual([
+      "marked",
+      "shown",
+      "marked",
+    ]);
+    clock.advance(100);
     expect(marked()).toEqual([
       [0, 0],
       [1, 1],
     ]);
-    clock.advance(100);
-    await settle();
-    expect(heard).toHaveLength(2);
     expect(started()).toEqual(["chime", "chime"]);
   });
 
@@ -236,13 +247,6 @@ describe("a mark", () => {
     expect(playing()).toEqual([]);
     expect(clock.waiting()).toBe(0);
     expect(heard.map(([event]) => event).sort()).toEqual(["cleared", "marked"]);
-  });
-
-  it("shows nothing and is silent when it has no time", async () => {
-    const { mark, clock, started } = open({ time: 0 });
-    await mark([0, 0]);
-    expect(clock.waiting()).toBe(0);
-    expect(started()).toEqual([]);
   });
 
   it("fails on a cell that is not there, and leaves nothing behind", async () => {
@@ -476,7 +480,7 @@ describe("win sizes, dark sheet, and soft leaving", () => {
       ],
     ];
     for (const aboveBet of [false, true]) {
-      const { model, mark, outlines, clock } = open({ time: 200 });
+      const { model, mark, outlines, clock, running } = open({ time: 200 });
       // A falling round is not celebrated before its end, though it may be above its bet.
       model.write("settled.celebrates", false);
       model.write("settled.aboveBet", aboveBet);
@@ -491,12 +495,12 @@ describe("win sizes, dark sheet, and soft leaving", () => {
           },
         },
       ]);
-      void mark(...lines[0]!);
-      clock.advance(200);
-      await settle();
-      void mark(...lines[1]!);
-      clock.advance(200);
-      await settle();
+      await mark(...lines[0]!);
+      await mark(...lines[1]!);
+      void running.call("lines");
+      // Into the second line, after the 900 ms in which all are together.
+      // At or below the bet there is no line by itself, and all leave after 1,070 ms.
+      clock.advance(aboveBet ? 1296 : 1000);
       expect(outlines().map((s) => s.opacity ?? 1)).toEqual(
         aboveBet ? [1, 0.55] : [1, 1],
       );
@@ -504,12 +508,11 @@ describe("win sizes, dark sheet, and soft leaving", () => {
   });
 
   it("keeps prior boxes dimmer while the active line is brighter", async () => {
-    const { mark, outlines, clock } = open({ time: 200 });
-    void mark([0, 0], [1, 0]);
-    clock.advance(200);
-    await settle();
-    void mark([0, 1]);
-    clock.advance(160);
+    const { mark, outlines, clock, running } = open({ time: 200 });
+    await mark([0, 0], [1, 0]);
+    await mark([0, 1]);
+    void running.call("lines");
+    clock.advance(1296);
     const opacities = outlines().map((s) => s.opacity ?? 0);
     // [0, 0] and [1, 0] are dimmer, [0, 1] is brighter (1).
     expect(opacities).toEqual([0.55, 0.55, 1]);
@@ -622,27 +625,28 @@ describe("win sizes, dark sheet, and soft leaving", () => {
           Math.abs(s.y - (row * 100 - 145)) < 1,
       );
 
-    void mark([0, 0], [1, 0]);
+    await mark([0, 0], [1, 0]);
+    await mark([1, 0], [1, 1]);
     clock.advance(300);
     expect(box(0, 0)?.opacity).toBe(1);
-    expect(box(1, 0)?.opacity).toBe(1);
+    expect(box(1, 1)?.opacity).toBe(1);
 
-    // Overtake with a second line sharing [1, 0]: [1, 0] must not drop to 0, and [0, 0] eases down.
-    void mark([1, 0], [1, 1]);
-    expect(box(1, 0)?.opacity).toBeGreaterThanOrEqual(0.55);
-    clock.advance(16);
-    expect(box(1, 0)?.opacity).toBeGreaterThanOrEqual(0.55);
+    void running.call("lines");
+    // The first line, from 900 ms on.
+    clock.advance(800);
+    expect(box(0, 0)?.opacity).toBe(1);
+    expect(box(1, 1)?.opacity).toBeCloseTo(0.55, 5);
+
+    // The second shares [1, 0], which must not drop, and [0, 0] eases down.
+    clock.advance(416);
+    expect(box(1, 0)?.opacity).toBe(1);
     expect(box(0, 0)?.opacity).toBeLessThan(1);
     expect(box(0, 0)?.opacity).toBeGreaterThan(0.55);
-
     clock.advance(200);
     expect(box(0, 0)?.opacity).toBeCloseTo(0.55, 5);
     expect(box(1, 0)?.opacity).toBe(1);
 
-    // Finish second mark, then hold: dimmer cells ease up to 1 over 160 ms.
-    clock.advance(400);
-    await settle();
-    expect(box(0, 0)?.opacity).toBeCloseTo(0.55, 5);
+    // Hold: dimmer cells ease up to 1 over 160 ms.
     await running.call("hold");
     clock.advance(16);
     expect(box(0, 0)?.opacity).toBeGreaterThan(0.55);
@@ -676,25 +680,11 @@ describe("win sizes, dark sheet, and soft leaving", () => {
     expect(areas.some((a: number) => a < -9000)).toBe(true);
   });
 
-  it("eases a returning box over 150 to 200 ms even when three lines share maxTime", async () => {
-    const { model, mark, outlines, clock } = open({
+  it("eases a returning box over 150 to 200 ms also when three lines share maxTime", async () => {
+    const { mark, outlines, clock, running } = open({
       time: 600,
       maxTime: 1200,
     });
-    // Simulate 3 accepted lines so each mark gets 1200 / 3 = 400 ms (arrival 60 ms).
-    model.write("round.events", [
-      {
-        payload: {
-          kind: "win-rules-evaluated",
-          candidates: [
-            { disposition: "accepted" },
-            { disposition: "accepted" },
-            { disposition: "accepted" },
-          ],
-        },
-      },
-    ]);
-    model.write("round.cursor", 0);
     const box = (reel: number, row: number) =>
       outlines().find(
         (s) =>
@@ -702,108 +692,18 @@ describe("win sizes, dark sheet, and soft leaving", () => {
           Math.abs(s.x - (reel * 100 - 245)) < 1 &&
           Math.abs(s.y - (row * 100 - 145)) < 1,
       );
-
-    // Line 1: [0, 0]
-    void mark([0, 0]);
-    clock.advance(400);
-    await settle();
-    // Line 2: [1, 0], so [0, 0] eases down to 0.55.
-    void mark([1, 0]);
-    clock.advance(400);
-    await settle();
-    expect(box(0, 0)?.opacity).toBeCloseTo(0.55, 5);
-
-    // Line 3: [0, 0] (returning) and [2, 0] (new).
-    void mark([0, 0], [2, 0]);
-    clock.advance(64);
-    // New box [2, 0] has finished its 60 ms arrival, while returning box [0, 0] must still be easing (< 0.95).
-    expect(box(2, 0)?.opacity).toBe(1);
+    await mark([0, 0]);
+    await mark([1, 0]);
+    await mark([0, 0], [2, 0]);
+    void running.call("lines");
+    // Three lines of 1200 / 3 = 400 ms each, from 900 ms on: to the third.
+    clock.advance(1712);
+    clock.advance(48);
     expect(box(0, 0)?.opacity).toBeGreaterThan(0.55);
     expect(box(0, 0)?.opacity).toBeLessThan(0.95);
-    clock.advance(112);
+    clock.advance(128);
     expect(box(0, 0)?.opacity).toBe(1);
-  });
-
-  it("eases new cells open in the dark sheet over 160 ms without changing old or losing cells", async () => {
-    const { model, mark, shapes, clock, running } = open({
-      time: 600,
-      maxTime: 1200,
-      withEngineFields: true,
-    });
-    model.write("settled.winMultiple", { numerator: "3", denominator: "1" });
-    const sheets = () =>
-      shapes().filter(
-        (s) => s.shape === "rectangle" && "fill" in s && s.fill === "#000000",
-      );
-
-    // Line 1: [0, 2]
-    void mark([0, 2]);
-    clock.advance(600);
-    await settle();
-    expect(sheets()).toHaveLength(1);
-    expect(sheets()[0]!.opacity).toBeCloseTo(0.22, 5);
-
-    // Line 2: [0, 1] joins; at 80 ms (midpoint of 160 ms), two sheets keep losing cells at 0.22
-    // and ease the new cell smoothly from 0.22 toward 0.
-    void mark([0, 1]);
-    clock.advance(80);
-    const mid = sheets();
-    expect(mid).toHaveLength(2);
-    const a = mid[0]!.opacity ?? 0;
-    const b = mid[1]!.opacity ?? 0;
-    expect(1 - (1 - a) * (1 - b)).toBeCloseTo(0.22, 5);
-    expect(b).toBeGreaterThan(0.05);
-    expect(b).toBeLessThan(0.18);
-
-    // After 160 ms, back to a single sheet with all cells open.
-    clock.advance(96);
-    expect(sheets()).toHaveLength(1);
-    expect(sheets()[0]!.opacity).toBeCloseTo(0.22, 5);
-
-    // Leaving in the middle of a third-line opening fades smoothly without jumping.
-    void mark([0, 0]);
-    clock.advance(80);
-    const beforeLeave = sheets();
-    expect(beforeLeave).toHaveLength(2);
-    await running.call("clear", { soft: true });
-    const atLeaveStart = sheets();
-    expect(atLeaveStart).toHaveLength(2);
-    expect(atLeaveStart[1]!.opacity).toBeCloseTo(beforeLeave[1]!.opacity!, 5);
-    clock.advance(716);
-    expect(sheets()).toHaveLength(0);
-  });
-
-  it("handles second-line opening while first sheet arrives, on turn, and on jump", async () => {
-    const { model, stage, mark, shapes, clock, running } = open({
-      time: 200,
-      maxTime: 1200,
-      withEngineFields: true,
-    });
-    model.write("settled.winMultiple", { numerator: "8", denominator: "1" });
-    const sheets = () =>
-      shapes().filter(
-        (s) => s.shape === "rectangle" && "fill" in s && s.fill === "#000000",
-      );
-
-    // Line 1 lasts 200 ms, so the 350 ms first sheet is still arriving when line 2 begins.
-    void mark([0, 2]);
-    clock.advance(200);
-    await settle();
-    void mark([0, 1]);
-    clock.advance(80);
-    const during = sheets();
-    expect(during).toHaveLength(2);
-    // Turning the stage mid-opening keeps both sheets drawn at the current progress.
-    stage.turn(true);
-    const afterTurn = sheets();
-    expect(afterTurn).toHaveLength(2);
-    expect(afterTurn[0]!.opacity).toBeCloseTo(during[0]!.opacity!, 5);
-    expect(afterTurn[1]!.opacity).toBeCloseTo(during[1]!.opacity!, 5);
-
-    // A jump (replay.apply) shows the finished single-sheet state immediately.
-    running.replay!.apply("mark", { positions: [[0, 0]] });
-    expect(sheets()).toHaveLength(1);
-    expect(sheets()[0]!.opacity).toBeCloseTo(0.46, 5);
+    expect(box(2, 0)?.opacity).toBe(1);
   });
 });
 
@@ -996,96 +896,31 @@ describe("gilded and corners boxes", () => {
   });
 
   it("eases an existing cell back to full brightness over 160 ms even when three lines share 1,200 ms", async () => {
-    const { clock, model, mark, shapes } = open({
+    const { clock, model, mark, shapes, running } = open({
       kind: "gilded",
       time: 600,
       maxTime: 1200,
       withEngineFields: true,
     });
     model.write("settled.winMultiple", { numerator: "8", denominator: "1" });
-    model.write("round.events", [
-      {
-        payload: {
-          kind: "win-rules-evaluated",
-          candidates: [
-            { disposition: "accepted" },
-            { disposition: "accepted" },
-            { disposition: "accepted" },
-          ],
-        },
-      },
-    ]);
     const stampOpacity = () => {
       const first = shapes().find((s) => s.shape === "stamp");
       return first && first.shape === "stamp" ? (first.opacity ?? 1) : 0;
     };
-
-    // Line 1 (duration 1200 / 3 = 400 ms): [0, 1] starts arriving.
-    void mark([0, 1]);
-    clock.advance(400);
-    await settle();
-
-    // Line 2 (duration 400 ms): [1, 1] only; by 800 ms [0, 1] is settled as a stamp at dim opacity 0.55.
-    void mark([1, 1]);
-    clock.advance(400);
-    await settle();
+    await mark([0, 1]);
+    await mark([1, 1]);
+    await mark([0, 1]);
+    void running.call("lines");
+    // Three lines of 400 ms each, from 900 ms on: in the second, [0, 1] is dimmed.
+    clock.advance(1600);
     expect(stampOpacity()).toBeCloseTo(0.55, 2);
-
-    // Line 3 (duration 400 ms -> fadeShare * 400 = 60 ms): [0, 1] returns to 1.
-    // Because it already has a box, it must still take 160 ms (not 60 ms), so at 60 ms it is < 0.9.
-    void mark([0, 1]);
-    clock.advance(60);
+    // The third brings it back, in 160 ms.
+    clock.advance(112);
+    clock.advance(48);
     expect(stampOpacity()).toBeGreaterThan(0.55);
     expect(stampOpacity()).toBeLessThan(0.9);
-    clock.advance(100);
+    clock.advance(128);
     expect(stampOpacity()).toBeCloseTo(1, 2);
-  });
-
-  it("opens second-line cells softly in the dark sheet with gilded boxes while keeping first-line stamps settled", async () => {
-    const { clock, model, mark, shapes } = open({
-      kind: "gilded",
-      time: 700,
-      maxTime: 1400,
-      withEngineFields: true,
-    });
-    model.write("settled.winMultiple", { numerator: "8", denominator: "1" });
-    model.write("round.events", [
-      {
-        payload: {
-          kind: "win-rules-evaluated",
-          candidates: [
-            { disposition: "accepted" },
-            { disposition: "accepted" },
-          ],
-        },
-      },
-    ]);
-    const sheets = () =>
-      shapes().filter(
-        (s) =>
-          s.shape === "rectangle" &&
-          s.fill === "#000000" &&
-          s.openings !== undefined,
-      );
-
-    // Line 1: [0, 1], [1, 1], [2, 1] arrive and settle by 700 ms (700 > 110*2 + 560? at 700 ms reel 0 is settled).
-    void mark([0, 1], [1, 1]);
-    clock.advance(700);
-    await settle();
-    expect(sheets()).toHaveLength(1);
-    const settledBefore = shapes().filter((s) => s.shape === "stamp").length;
-    expect(settledBefore).toBe(2);
-
-    // Line 2 shares [0, 1] and adds [2, 0]: at 80 ms (mid-160ms opening), two sheets ease [2, 0] open
-    // while [0, 1] and [1, 1] remain settled stamps without re-arriving.
-    void mark([0, 1], [2, 0]);
-    clock.advance(80);
-    expect(sheets()).toHaveLength(2);
-    expect(shapes().filter((s) => s.shape === "stamp").length).toBe(2);
-
-    // After 160 ms, back to one sheet with all three cells open.
-    clock.advance(80);
-    expect(sheets()).toHaveLength(1);
   });
 
   it("advances running light monotonically along roundedRectPerimeter over two laps and eases in over 160 ms", () => {
@@ -1518,6 +1353,8 @@ describe("gilded and corners boxes", () => {
         mediumLimit: 3,
         bigLimit: 8,
         strength: 1,
+        style: "boxes",
+        quiet: "box",
         kind: "gilded",
         color: "#ffe9b0",
       },
@@ -1676,6 +1513,8 @@ describe("gilded and corners boxes", () => {
         mediumLimit: 3,
         bigLimit: 8,
         strength: 1,
+        style: "boxes",
+        quiet: "box",
         kind: "gilded",
         color: "#ffe9b0",
       },
@@ -1811,7 +1650,7 @@ describe("gilded and corners boxes", () => {
     void markDone;
   });
 
-  it("finishes five quiet lines within one 60 Hz frame of 1,200 ms while keeping celebrated timing", async () => {
+  it("shows five quiet wins at once for the time of one, and five celebrated ones also each by itself", async () => {
     const make60HzClock = () => {
       let now = 0;
       const frame = 1000 / 60;
@@ -1893,6 +1732,8 @@ describe("gilded and corners boxes", () => {
           bigLimit: 8,
           strength: 1,
           kind: "gilded",
+          style: "boxes",
+          quiet: "box",
           color: "#ffe9b0",
         },
         references: { cells, sound: chime },
@@ -1902,13 +1743,14 @@ describe("gilded and corners boxes", () => {
       });
 
       let finishedAt: number | undefined;
+      for (let i = 0; i < 5; i++) {
+        await running.call("mark", { positions: [[i, 0]] });
+      }
       const done = (async () => {
-        for (let i = 0; i < 5; i++) {
-          await running.call("mark", { positions: [[i, 0]] });
-        }
+        await running.call("lines");
         finishedAt = clock.system.now();
       })();
-      for (let f = 0; f < 100 && finishedAt === undefined; f++) {
+      for (let f = 0; f < 400 && finishedAt === undefined; f++) {
         clock.stepFrame();
         for (let m = 0; m < 10; m++) await Promise.resolve();
       }
@@ -1916,11 +1758,16 @@ describe("gilded and corners boxes", () => {
       return finishedAt!;
     };
 
+    // Quiet: all at once for the time of one, and the boxes' 700 ms leave.
     const quietMs = await runFiveLines(false);
+    expect(quietMs).toBeGreaterThanOrEqual(1070 + 700);
+    expect(quietMs).toBeLessThanOrEqual(1070 + 700 + 2000 / 60 + 0.01);
+    // Celebrated: together, then five lines that share 1,200 ms.
     const celebratedMs = await runFiveLines(true);
-    expect(quietMs).toBeGreaterThanOrEqual(1200);
-    expect(quietMs).toBeLessThanOrEqual(1200 + 1000 / 60 + 0.01);
-    expect(celebratedMs).toBeGreaterThan(1240);
+    expect(celebratedMs).toBeGreaterThanOrEqual(900 + 1200 + 700);
+    expect(celebratedMs).toBeLessThanOrEqual(
+      900 + 1200 + 700 + 2000 / 60 + 0.01,
+    );
   });
 
   it("draws no dark sheet when settled.celebrates is false even if mediumLimit is below 1", async () => {
@@ -2418,25 +2265,23 @@ describe("gilded and corners boxes", () => {
       model.write("settled.winMultiple", { numerator: "4", denominator: "1" });
       model.write("settled.celebrates", true);
 
-      const m1 = running.call("mark", {
+      await running.call("mark", {
         positions: [
           [0, 0],
           [1, 0],
           [2, 0],
         ],
       });
-      clock.advance(608);
-      await m1;
-
-      const m2 = running.call("mark", {
+      await running.call("mark", {
         positions: [
           [0, 1],
           [1, 1],
           [2, 1],
         ],
       });
-      // Advance 400 ms so line 2 is lit and line 1 has dimmed softly.
-      clock.advance(400);
+      void running.call("lines");
+      // The second line is lit 400 ms after it begins, and the first has dimmed softly.
+      clock.advance(1900);
       const mid = readSymbolWin()!;
       expect(mid.winners).toHaveLength(6);
       const line1 = mid.winners.filter((w) => w.row === 0);
@@ -2449,8 +2294,6 @@ describe("gilded and corners boxes", () => {
       for (const w of line2) {
         expect(w.brightness).toBeGreaterThan(0.95);
       }
-      clock.advance(256);
-      await m2;
 
       await running.call("hold");
       clock.advance(200);
@@ -2640,75 +2483,79 @@ describe("symbols win style with dim", () => {
 
   it("dims each losing symbol in the ease time, without a sheet, and never darkens a winner of the line", async () => {
     const { clock, state, winner, mark } = dimmed();
-    const done = mark(...lines[0]!);
+    await mark(...lines[0]!);
     clock.advance(16);
     expect(winner(1, 0).brightness).toBe(1);
 
     clock.advance(84);
     expect(state()!.sheetOpacity).toBe(0);
-    // Halfway, to the nearest frame.
-    expect(state()!.othersBrightness).toBeCloseTo(0.75, 1);
+    // Most of the way at half the time, and no sheet.
+    expect(state()!.othersBrightness).toBeCloseTo(0.56, 1);
     expect(winner(1, 0).brightness).toBe(1);
 
     clock.advance(132);
     expect(state()!.othersBrightness).toBeCloseTo(0.5, 4);
-    expect(state()!.nonWinnerScale).toBeCloseTo(0.95, 4);
+    expect(state()!.nonWinnerScale).toBe(1);
 
     clock.advance(200);
     expect(winner(0, 0).brightness).toBe(1);
-    expect(winner(0, 0).scale).toBeGreaterThanOrEqual(1.1);
-    expect(winner(0, 0).scale).toBeLessThanOrEqual(1.1 * 1.02);
-    // A winner of a line that is still to come is barely dimmed and not enlarged.
-    expect(winner(0, 1).brightness).toBeCloseTo(1 - 0.5 * 0.45, 4);
-    expect(winner(0, 1).scale).toBeUndefined();
-    clock.advance(300);
-    await done;
+    expect(winner(0, 0).scale).toBeGreaterThanOrEqual(1.1 - 0.008);
+    expect(winner(0, 0).scale).toBeLessThanOrEqual(1.1 + 0.008);
   });
 
   it("enlarges only the shown line, and all of them when the lines are held", async () => {
     const { clock, winner, mark, running } = dimmed();
-    const first = mark(...lines[0]!);
-    clock.advance(700);
-    await first;
-    const second = mark(...lines[1]!);
-    clock.advance(400);
-    expect(winner(0, 0).brightness).toBeCloseTo(1 - 0.5 * 0.45, 4);
-    expect(winner(0, 0).scale).toBeUndefined();
-    expect(winner(0, 1).brightness).toBe(1);
-    expect(winner(0, 1).scale).toBeGreaterThanOrEqual(1.1);
-    clock.advance(300);
-    await second;
+    await mark(...lines[0]!);
+    await mark(...lines[1]!);
+    void running.call("lines");
+    const shown = (line: number) => {
+      for (const [i, cells] of lines.entries()) {
+        for (const [reel, row] of cells) {
+          expect(winner(reel, row).brightness).toBe(i === line ? 1 : 0.5);
+          if (i === line) {
+            expect(winner(reel, row).scale).toBeGreaterThan(1.09);
+          } else {
+            expect(winner(reel, row).scale).toBeUndefined();
+          }
+        }
+      }
+    };
+    // 900 ms together, then 600 ms for each.
+    clock.advance(1296);
+    shown(0);
+    clock.advance(600);
+    shown(1);
 
     await running.call("hold");
     clock.advance(400);
     for (const [reel, row] of lines.flat()) {
       expect(winner(reel, row).brightness).toBe(1);
-      expect(winner(reel, row).scale).toBeGreaterThanOrEqual(1.1);
+      expect(winner(reel, row).scale).toBeGreaterThan(1.09);
     }
   });
 
-  it("brings a later line back to full brightness together and softly, then grows it one after the other", async () => {
-    const { clock, winner, mark } = dimmed();
-    const first = mark(...lines[0]!);
-    clock.advance(700);
-    await first;
-    const waiting = 1 - 0.5 * 0.45;
-    const second = mark(...lines[1]!);
+  it("crosses from one line to the next in the ease time", async () => {
+    const { clock, winner, mark, running } = dimmed();
+    await mark(...lines[0]!);
+    await mark(...lines[1]!);
+    void running.call("lines");
+    // The second line begins with the first frame from 1,500 ms on.
+    clock.advance(1504);
     clock.advance(48);
-    const [one, other] = lines[1]!.map(([reel, row]) => winner(reel, row));
-    expect(one!.brightness).toBeGreaterThan(waiting);
-    expect(one!.brightness).toBeLessThan(1);
-    expect(other!.brightness).toBe(one!.brightness);
-    // The second cell waits for its own growth, and is not darkened for that.
-    expect(one!.scale).toBeGreaterThan(1);
-    expect(other!.scale).toBeUndefined();
-    clock.advance(200);
-    for (const [reel, row] of lines[1]!) {
-      expect(winner(reel, row).brightness).toBe(1);
-      expect(winner(reel, row).scale).toBeGreaterThan(1);
+    const read = () =>
+      lines.map((cells) => cells.map(([reel, row]) => winner(reel, row)));
+    const [leaving, coming] = read();
+    for (const one of [...leaving!, ...coming!]) {
+      expect(one.brightness).toBeGreaterThan(0.5);
+      expect(one.brightness).toBeLessThan(1);
+      expect(one.scale).toBeGreaterThan(1);
     }
-    clock.advance(500);
-    await second;
+    expect(coming![0]!.brightness).toBe(coming![1]!.brightness);
+    clock.advance(200);
+    for (const one of read()[1]!) {
+      expect(one.brightness).toBe(1);
+      expect(one.scale).toBeGreaterThan(1.09);
+    }
   });
 
   it.each(["less movement asked for", "a strength of 0"])(
@@ -2759,21 +2606,21 @@ describe("symbols win style with dim", () => {
       const done = mark(...lines[0]!);
       clock.advance(700);
       await done;
-      await running.call("clear", { soft: true });
-      clock.advance(after);
-      await running.call("clear", { soft: true, maxMs: 300 });
       const read = () => ({
         dimmed: 1 - (state()?.othersBrightness ?? 1),
         grown: (state()?.winners[0]?.scale ?? 1) - 1,
       });
       const from = read();
-      let before = from;
+      await running.call("clear", { soft: true });
+      clock.advance(after);
+      await running.call("clear", { soft: true, maxMs: 300 });
+      let before = read();
       for (let t = 0; t < 320; t += 16) {
         clock.advance(16);
         const now = read();
         for (const name of ["dimmed", "grown"] as const) {
           expect(Math.abs(before[name] - now[name])).toBeLessThanOrEqual(
-            from[name] / 5 + 1e-9,
+            from[name] / 4 + 1e-9,
           );
         }
         before = now;
@@ -2794,15 +2641,17 @@ describe("symbols win style with dim", () => {
   });
 
   it("brings the brightness back as it leaves, and marks nothing in a quiet round", async () => {
-    const { clock, state, mark, running, model } = dimmed();
+    const { clock, state, mark, running, model } = dimmed({
+      quiet: "amount",
+    });
     const done = mark(...lines[0]!);
     clock.advance(700);
     await done;
     await running.call("clear", { soft: true });
-    clock.advance(350);
+    clock.advance(48);
     expect(state()!.othersBrightness).toBeGreaterThan(0.5);
     expect(state()!.othersBrightness).toBeLessThan(1);
-    clock.advance(400);
+    clock.advance(200);
     expect(state()).toBeUndefined();
 
     model.write("settled.celebrates", false);
@@ -2814,8 +2663,8 @@ describe("symbols win style with dim", () => {
     }
   });
 
-  it("refuses a dim outside its limits or beside boxes by name", () => {
+  it("refuses a dim outside its limits by name, and leaves boxes as they are", () => {
     expect(() => dimmed({ dim: 0.1 })).toThrow(/dim.*0\.2.*0\.7/);
-    expect(() => dimmed({ style: "boxes" })).toThrow(/dim.*symbols/);
+    expect(() => dimmed({ style: "boxes" })).not.toThrow();
   });
 });

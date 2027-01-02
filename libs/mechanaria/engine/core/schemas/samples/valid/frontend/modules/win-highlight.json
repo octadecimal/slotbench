@@ -6,15 +6,32 @@
   "settings": {
     "time": {
       "type": "number",
-      "title": "Time for each win",
+      "title": "Time for each line",
+      "about": "With several wins, how long each is shown by itself after all of them together.",
       "default": 600,
       "unit": "ms",
       "min": 0
     },
     "maxTime": {
       "type": "number",
-      "title": "Longest time for all wins",
-      "default": 1200,
+      "title": "Longest time for all lines",
+      "default": 3000,
+      "unit": "ms",
+      "min": 0
+    },
+    "togetherMs": {
+      "type": "number",
+      "title": "All wins together",
+      "about": "With several wins, how long all of them are shown before the first line. A longer count of the amount makes it longer.",
+      "default": 900,
+      "unit": "ms",
+      "min": 0
+    },
+    "oneMs": {
+      "type": "number",
+      "title": "One win",
+      "about": "How long a single win is shown, with its coming and leaving.",
+      "default": 1250,
       "unit": "ms",
       "min": 0
     },
@@ -42,21 +59,27 @@
       "type": "choice",
       "title": "Win style",
       "options": ["boxes", "symbols"],
-      "default": "boxes"
+      "default": "symbols"
     },
     "dim": {
       "type": "number",
       "title": "Dim losing symbols",
-      "about": "With the style symbols, how much of its brightness a losing symbol loses, from 0.2 to 0.7. It takes the place of the dark sheet. At 0 the sheet stays.",
-      "default": 0,
+      "about": "With the style symbols, how far a losing symbol goes toward the dim color, from 0.2 to 0.7. It takes the place of the dark sheet. At 0 the sheet stays.",
+      "default": 0.45,
       "min": 0,
       "max": 0.7
+    },
+    "dimColor": {
+      "type": "text",
+      "title": "Dim color",
+      "about": "With dim, the color that a losing symbol goes toward, as #rrggbb. A color of the scene looks better than black.",
+      "default": "#000000"
     },
     "grow": {
       "type": "number",
       "title": "Winners grow",
       "about": "With dim, how much larger a winner becomes.",
-      "default": 0.12,
+      "default": 0.13,
       "min": 0,
       "max": 0.2
     },
@@ -72,8 +95,9 @@
     "quiet": {
       "type": "choice",
       "title": "Return up to the bet",
-      "options": ["box", "amount"],
-      "default": "box"
+      "about": "box shows a plain box on the winning cells, and amount the amount alone. auto is amount, and box in a round whose symbols fall, where a player has to see what leaves.",
+      "options": ["auto", "box", "amount"],
+      "default": "auto"
     },
     "kind": {
       "type": "choice",
@@ -89,7 +113,7 @@
   },
   "triggers": {
     "mark": {
-      "about": "Marks these cells for a time and remembers them.",
+      "about": "Remembers these cells as one win, and shows them with the others and with its sound.",
       "with": {
         "positions": {
           "type": "data",
@@ -101,6 +125,10 @@
     "hold": {
       "about": "Holds all remembered cells in view until cleared.",
       "finishes": "held"
+    },
+    "lines": {
+      "about": "Waits until all wins were shown long enough, shows each by itself where there are several, and takes the marks away.",
+      "finishes": "shown"
     },
     "clear": {
       "about": "Ends any active or held mark.",
@@ -122,6 +150,7 @@
   "events": {
     "marked": {},
     "held": {},
+    "shown": {},
     "cleared": {}
   },
   "references": {

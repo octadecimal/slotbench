@@ -36,7 +36,7 @@ interface Active {
 const fadeShare = 0.15;
 const cellFadeMs = 160;
 const sheetFadeMs = 350;
-const leaveMs = boxRules.leaveMs;
+const boxLeaveMs = boxRules.leaveMs;
 const dimOpacity = 0.55;
 const mediumSheet = 0.22;
 const bigSheet = 0.46;
@@ -52,13 +52,28 @@ const symbolWinnerGrow = 0.025;
 const symbolGlowMax = 0.9;
 const symbolPulsePeriodMs = 1100;
 const symbolPulseGain = 0.14;
-/** With `dim`, how far a winner goes past the size that it holds, as it breathes. */
-const winnerBreath = 0.02;
+/** With `dim`, how far a winner breathes around the size that it holds. */
+const winnerBreath = 0.008;
+const winnerBreathMs = 900;
+/** With `dim`, how much of its own picture is added to a winner as light. */
+const winnerLight = 0.22;
+/** How far past its size a winner comes before it settles there. */
+const overshoot = 1.7;
+/** The most of its growth that a winner reaches on the way. */
+const overshootPeak = 1.1;
+/** Two sounds never start closer than this. */
+const soundGapMs = 55;
 
 const easeInOut = (u: number) =>
   u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2;
 const easeOut = (u: number) => 1 - (1 - u) * (1 - u);
 const smooth = (u: number) => u * u * (3 - 2 * u);
+const within = (u: number) => Math.min(1, Math.max(0, u));
+const settling = (u: number) => 1 - Math.pow(1 - within(u), 3);
+const overshooting = (u: number) => {
+  const past = within(u) - 1;
+  return 1 + (overshoot + 1) * past ** 3 + overshoot * past ** 2;
+};
 
 function parseMultiple(
   multiple: unknown,
@@ -85,25 +100,31 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
   const { model, references, settings } = context;
   const time = settings["time"] as number;
   const maxTime = settings["maxTime"] as number;
+  const togetherMs = (settings["togetherMs"] as number | undefined) ?? 900;
+  const oneMs = (settings["oneMs"] as number | undefined) ?? 1250;
   const mediumLimit = settings["mediumLimit"] as number;
   const bigLimit = settings["bigLimit"] as number;
   const configuredStrength = settings["strength"] as number;
-  const style = (settings["style"] as WinStyle | undefined) ?? "boxes";
+  const style = (settings["style"] as WinStyle | undefined) ?? "symbols";
   const kind = (settings["kind"] as BoxKind | undefined) ?? "gilded";
   const color = (settings["color"] as string | undefined) ?? defaultBoxColor;
-  const quiet = (settings["quiet"] as "box" | "amount" | undefined) ?? "box";
+  const quiet =
+    (settings["quiet"] as "auto" | "box" | "amount" | undefined) ?? "auto";
 
-  const dim = (settings["dim"] as number | undefined) ?? 0;
-  const grow = (settings["grow"] as number | undefined) ?? 0.12;
+  const dim = (settings["dim"] as number | undefined) ?? 0.45;
+  const dimColor = (settings["dimColor"] as string | undefined) ?? "#000000";
+  const grow = (settings["grow"] as number | undefined) ?? 0.13;
   const easeMs = (settings["easeMs"] as number | undefined) ?? 180;
   if (dim > 0 && (dim < 0.2 || dim > 0.7)) {
     throw new Error(`The setting dim must be from 0.2 to 0.7, and is ${dim}.`);
   }
-  if (dim > 0 && style !== "symbols") {
-    throw new Error('The setting dim is only for the style "symbols".');
+  if (!/^#[0-9a-f]{6}$/i.test(dimColor)) {
+    throw new Error(
+      `The setting dimColor must be a color as #rrggbb, and is "${dimColor}".`,
+    );
   }
   /** Whether losing symbols are darkened themselves, in place of a sheet over the reels. */
-  const dims = dim > 0;
+  const dims = style === "symbols" && dim > 0;
   const sheetTargetOfSymbols = dims ? dim : symbolSheetTarget;
   const sheetMsOfSymbols = dims ? easeMs : symbolSheetFadeMs;
   const lightMs = dims ? easeMs : symbolLightUpMs;
@@ -227,8 +248,13 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     | {
         readonly stop: () => void;
         readonly shorten: (maxMs: number, at: number) => void;
+        /** Hears that it is over, however it ended. */
+        readonly done: (() => void) | undefined;
       }
     | undefined;
+  /** Each win that is marked, for the lines that follow all of them together. */
+  let wins: (readonly Position[])[] = [];
+  let soundAt = -Infinity;
   let kept: KeptCell[] = [];
   let held = false;
   let replayed = false;
@@ -239,31 +265,8 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
   let winStart: number | undefined;
   let pausedAt: number | undefined;
   let sheetTarget = 0;
-  let quietMarkIndex = 0;
-  /** With `dim`, every cell that wins in the round, also of lines not yet shown. */
-  let roundCells: readonly Position[] = [];
-  type SheetOpening = {
-    readonly previous: readonly Position[];
-    readonly start: number;
-    readonly duration: number;
-  };
-  // Marks run sequentially and each lasts at least as long as its opening, so a new mark never interrupts an active sheetOpening.
-  let sheetOpening: SheetOpening | undefined;
   type CellFade = { from: number; to: number; start: number; duration: number };
   const cellFades = new Map<string, CellFade>();
-
-  const openingStateAt = (at: number) => {
-    if (!sheetOpening || sheetOpening.duration <= 0) return undefined;
-    const share = Math.min(
-      1,
-      Math.max(0, (at - sheetOpening.start) / sheetOpening.duration),
-    );
-    if (share >= 1) return undefined;
-    return {
-      previous: sheetOpening.previous,
-      progress: easeInOut(share),
-    };
-  };
 
   /** What a kept cell fades with: its whole reel when that is open, else itself. */
   const fadeKey = ({ reel, row, open }: Omit<KeptCell, "startedAt">) =>
@@ -274,7 +277,8 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     if (!fade) return 0;
     if (fade.duration <= 0) return fade.to;
     const share = Math.min(1, Math.max(0, (at - fade.start) / fade.duration));
-    return fade.from + (fade.to - fade.from) * easeOut(share);
+    const eased = dims ? settling(share) : easeOut(share);
+    return fade.from + (fade.to - fade.from) * eased;
   };
 
   const setCellTargets = (
@@ -292,8 +296,6 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
         )
         .map(fadeKey),
     );
-    // Before the first line of a round nothing has faded yet.
-    const later = cellFades.size > 0;
     for (const entry of kept) {
       const key = fadeKey(entry);
       const isActive = activeSet.has(key);
@@ -303,14 +305,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
       // Only a brand-new box uses the arrival time; an existing box always eases over cellFadeMs.
       // In symbols style, a brand-new cell's 260 ms light-up is driven by startedAt, not cellFades.
       if (!existing && isActive && effectiveStyle() === "symbols") {
-        // With `dim`, a cell of a later line stood there as one whose turn is not now.
-        const from =
-          dims &&
-          later &&
-          roundCells.some(([r, c]) => r === entry.reel && c === entry.row)
-            ? dimOpacity
-            : to;
-        cellFades.set(key, { from, to, start: at, duration: passMs });
+        cellFades.set(key, { from: to, to, start: at, duration: passMs });
         continue;
       }
       const duration = isActive
@@ -339,7 +334,6 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
   };
 
   const anyCellFading = (at: number): boolean => {
-    if (openingStateAt(at) !== undefined) return true;
     for (const fade of cellFades.values()) {
       if (fade.duration > 0 && at - fade.start < fade.duration) return true;
     }
@@ -353,28 +347,53 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
 
   const celebrates = () => model.read("settled.celebrates") === true;
 
-  /**
-   * How strong the boxes of earlier lines stay. A round that may celebrate nothing dims none:
-   * each box stays at full strength until all of them leave together.
-   */
-  const earlierOpacity = (): number =>
-    celebrates() || model.read("settled.aboveBet") === true ? dimOpacity : 1;
-
   const isZeroMultiple = () => {
     const parsed = parseMultiple(model.read("settled.winMultiple"));
     return parsed !== undefined && parsed.numerator <= 0n;
   };
 
+  const symbolsFall = (): boolean => {
+    const events = model.read("round.events") as
+      | readonly {
+          readonly payload?: { readonly operation?: string };
+        }[]
+      | undefined;
+    return (
+      events?.some((event) => event.payload?.operation === "cascade") ?? false
+    );
+  };
+
   /**
-   * A round that pays nothing marks no cell, and with `amount` none that pays at most its bet.
-   * Such a round is played as a loss is, so nothing has to be waited for or taken away.
+   * A round that pays nothing marks no cell, and one that shows only the amount none that
+   * pays at most its bet. Such a round is played as a loss is, so nothing has to be waited
+   * for or taken away.
    */
   const marksNothing = () =>
-    isZeroMultiple() || (quiet === "amount" && !celebrates());
+    isZeroMultiple() ||
+    (!celebrates() &&
+      (quiet === "amount" || (quiet === "auto" && !symbolsFall())));
 
   const effectiveStyle = (): WinStyle =>
     style === "symbols" && celebrates() ? "symbols" : "boxes";
   const effectiveKind = (): BoxKind => (celebrates() ? kind : "plain");
+
+  /**
+   * How strong the winners of the other lines stay while one is shown. With `dim` they are
+   * as any losing symbol. A round that may celebrate nothing dims none.
+   */
+  const earlierOpacity = (): number => {
+    if (dims && effectiveStyle() === "symbols") return 0;
+    return celebrates() || model.read("settled.aboveBet") === true
+      ? dimOpacity
+      : 1;
+  };
+
+  const chime = () => {
+    const now = timer.now();
+    if (now - soundAt < soundGapMs) return;
+    soundAt = now;
+    sound?.play();
+  };
 
   model.subscribe(["round.cursor"], () => {
     if (
@@ -408,40 +427,6 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     return smallBoxFactor;
   };
 
-  /** The wins that the next count records, from the round's place on. */
-  const nextWins = (): readonly { positions?: readonly Position[] }[] => {
-    const events = model.read("round.events");
-    if (!Array.isArray(events)) return [];
-    const cursor = Number(model.read("round.cursor") ?? 0);
-    for (let i = Math.max(0, cursor); i < events.length; i++) {
-      const entry = events[i] as
-        | {
-            payload?: {
-              kind?: string;
-              candidates?: {
-                disposition?: string;
-                positions?: readonly Position[];
-              }[];
-            };
-          }
-        | undefined;
-      if (entry?.payload?.kind === "win-rules-evaluated") {
-        return (entry.payload.candidates ?? []).filter(
-          (c) => c.disposition === "accepted",
-        );
-      }
-    }
-    return [];
-  };
-  const acceptedLinesInRound = (): number => Math.max(1, nextWins().length);
-  const readRoundCells = (): readonly Position[] => [
-    ...new Map(
-      nextWins()
-        .flatMap((win) => win.positions ?? [])
-        .map((cell) => [`${cell[0]},${cell[1]}`, cell] as const),
-    ).values(),
-  ];
-
   const currentSheetOpacity = (
     at: number,
     activeStyle: WinStyle = effectiveStyle(),
@@ -451,7 +436,9 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     const fadeDuration =
       activeStyle === "symbols" ? sheetMsOfSymbols : sheetFadeMs;
     const share = Math.min(1, Math.max(0, (at - sheetStart) / fadeDuration));
-    return sheetTarget * easeInOut(share);
+    const eased =
+      dims && activeStyle === "symbols" ? settling(share) : easeInOut(share);
+    return sheetTarget * eased;
   };
 
   type SheetCache = {
@@ -459,12 +446,6 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     readonly grid: readonly (readonly Box[])[];
     readonly positions: readonly Position[];
     readonly alpha: number;
-    readonly opening:
-      | {
-          readonly previous: readonly Position[];
-          readonly progress: number;
-        }
-      | undefined;
     readonly shapes: readonly Shape[];
   };
   let cachedSheet: SheetCache | undefined;
@@ -485,16 +466,6 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
           col.length === b[r]!.length &&
           col.every((cell, c) => sameBox(cell, b[r]![c]!)),
       ));
-  const sameOpening = (
-    a: SheetCache["opening"],
-    b: SheetCache["opening"],
-  ): boolean =>
-    a === b ||
-    (a !== undefined &&
-      b !== undefined &&
-      a.progress === b.progress &&
-      samePositions(a.previous, b.previous));
-
   const drawFrom = (
     positions: readonly KeptCell[],
     sheetAlpha: number,
@@ -503,20 +474,19 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     sizeFactor = sizeFactorForRound(),
     roundWinStart = winStart ?? at,
     opacityFor = (key: string) => cellOpacityAt(key, at),
-    openingState = openingStateAt(at),
     activeKind: BoxKind = effectiveKind(),
     activeStrength = strength(),
     activeStyle: WinStyle = effectiveStyle(),
     trackRoll = false,
     openReels: readonly number[] = reelArea?.openReels?.() ?? [],
-    ahead: readonly Position[] = roundCells,
   ) => {
     if (activeStyle === "symbols") {
       drawing?.draw([]);
       glowDrawing?.draw([]);
       const sheetProgress = Math.min(1, sheetAlpha / sheetTargetOfSymbols);
-      const nonWinnerScale =
-        1 - symbolNonWinnerShrink * activeStrength * sheetProgress;
+      const nonWinnerScale = dims
+        ? 1
+        : 1 - symbolNonWinnerShrink * activeStrength * sheetProgress;
       const pulse =
         activeStrength === 0
           ? 0
@@ -527,60 +497,50 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
       for (const entry of positions) {
         const { reel, row, startedAt } = entry;
         const lineDim = opacityFor(fadeKey(entry));
-        const lightRaw =
-          startedAt === -Infinity
-            ? 1
-            : Math.min(1, Math.max(0, (at - startedAt) / lightMs));
-        const lightProgress = easeOut(lightRaw);
+        // With `dim` all winners come as one, from when they are first shown. One that
+        // is drawn without its coming has arrived already.
+        const since =
+          at - roundWinStart + (startedAt === -Infinity ? easeMs : 0);
+        const lightProgress = dims
+          ? settling(since / easeMs)
+          : easeOut(
+              startedAt === -Infinity ? 1 : within((at - startedAt) / lightMs),
+            );
         const level = lightProgress * lineDim;
         // With `dim` a winner is never darkened because its light has not come yet.
         const brightness = 1 - sheetAlpha * (1 - (dims ? lineDim : level));
-        const glowOpacity = Math.min(
-          1,
-          Math.max(
-            0,
-            symbolGlowMax *
-              level *
-              out *
-              (1 + symbolPulseGain * activeStrength * pulse),
-          ),
+        const glowOpacity = within(
+          symbolGlowMax *
+            level *
+            out *
+            (1 + symbolPulseGain * activeStrength * pulse),
         );
-        // With `dim` only the shown line is larger, and it breathes above what it holds.
-        const shown = Math.max(0, (lineDim - dimOpacity) / (1 - dimOpacity));
+        const size =
+          since < easeMs
+            ? grow * overshooting(since / easeMs)
+            : grow +
+              winnerBreath *
+                Math.sin(((since - easeMs) / winnerBreathMs) * Math.PI * 2);
         const scale =
           activeStrength === 0
             ? 1
             : dims
-              ? 1 +
-                activeStrength *
-                  lightProgress *
-                  shown *
-                  out *
-                  (grow + (1 + grow) * winnerBreath * ((1 + pulse) / 2))
+              ? 1 + activeStrength * size * lineDim * out
               : 1 +
                 symbolWinnerGrow *
                   activeStrength *
                   level *
                   out *
                   (1 + 0.25 * pulse);
+        const light = dims ? winnerLight * level * out : 0;
         winners.push({
           reel,
           row,
           brightness,
           glowOpacity,
           ...(scale !== 1 && { scale }),
+          ...(light > 0 && { light }),
         });
-      }
-      if (dims) {
-        for (const [reel, row] of ahead) {
-          if (positions.some((e) => e.reel === reel && e.row === row)) continue;
-          winners.push({
-            reel,
-            row,
-            brightness: 1 - sheetAlpha * (1 - dimOpacity),
-            glowOpacity: 0,
-          });
-        }
       }
       if (sheetAlpha <= 0.001 && winners.every((w) => w.glowOpacity <= 0.001)) {
         reelArea?.setSymbolWin?.(undefined);
@@ -588,10 +548,13 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
         reelArea?.setSymbolWin?.({
           sheetOpacity: dims ? 0 : sheetAlpha,
           ...(dims && { othersBrightness: 1 - sheetAlpha }),
+          ...(dims && dimColor !== "#000000" && { dimColor }),
           ...(dims &&
             activeStrength > 0 && {
               fullScale:
-                1 + activeStrength * (grow + (1 + grow) * winnerBreath),
+                1 +
+                activeStrength *
+                  Math.max(grow * overshootPeak, grow + winnerBreath),
             }),
           nonWinnerScale,
           winners,
@@ -622,16 +585,11 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
       const posList = undimmed(
         positions.map(({ reel, row }) => [reel, row] as const),
       );
-      const before = openingState && {
-        ...openingState,
-        previous: undimmed(openingState.previous),
-      };
       if (
         !cachedSheet ||
         cachedSheet.alpha !== sheetAlpha ||
         !sameBox(cachedSheet.scene, scene) ||
         !samePositions(cachedSheet.positions, posList) ||
-        !sameOpening(cachedSheet.opening, before) ||
         !sameGrid(cachedSheet.grid, grid)
       ) {
         const snapshotScene: Box = {
@@ -653,14 +611,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
           grid: snapshotGrid,
           positions: posList,
           alpha: sheetAlpha,
-          opening: before,
-          shapes: sheetShapes(
-            snapshotScene,
-            snapshotGrid,
-            posList,
-            sheetAlpha,
-            before,
-          ),
+          shapes: sheetShapes(snapshotScene, snapshotGrid, posList, sheetAlpha),
         };
       }
       shapes.push(...cachedSheet.shapes);
@@ -765,8 +716,10 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
   };
 
   const stopLeaving = () => {
-    leaving?.stop();
+    const was = leaving;
     leaving = undefined;
+    was?.stop();
+    was?.done?.();
   };
 
   const startSheetFade = () => {
@@ -791,9 +744,6 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     if (delta === 0) return;
     if (winStart !== undefined) winStart += delta;
     if (sheetStart !== undefined) sheetStart += delta;
-    if (sheetOpening) {
-      sheetOpening = { ...sheetOpening, start: sheetOpening.start + delta };
-    }
     kept = kept.map((entry) =>
       Number.isFinite(entry.startedAt)
         ? { ...entry, startedAt: entry.startedAt + delta }
@@ -822,9 +772,11 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
         );
       }
       return (
-        activeKind !== "plain" &&
-        strength() === 0 &&
-        ((sheetStart !== undefined && at - sheetStart < sheetFadeMs) ||
+        (sheetTarget > 0 &&
+          sheetStart !== undefined &&
+          at - sheetStart < sheetFadeMs) ||
+        (activeKind !== "plain" &&
+          strength() === 0 &&
           kept.some(
             (e) =>
               e.startedAt !== -Infinity &&
@@ -877,7 +829,16 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     const freezeAt = animate ? now : (pausedAt ?? now);
     if (!animate) pausedAt = freezeAt;
     if (immediate) snapCellTargets(1);
-    else setCellTargets([], 0, 1, now);
+    else {
+      // A box that is new comes softly, and so does one that was dimmed.
+      setCellTargets(
+        kept.map(({ reel, row }) => [reel, row] as const),
+        1,
+        1,
+        now,
+        dims ? passMs : Math.min(cellFadeMs, time * fadeShare),
+      );
+    }
     const drawNow = () => {
       const at = animate ? timer.now() : freezeAt;
       drawFrom(kept, currentSheetOpacity(at), at);
@@ -905,85 +866,60 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     if (animate && !immediate && !holdTimer) startSheetFade();
   };
 
-  const mark = (
-    positions: readonly Position[],
-    duration: number,
-    quietIndex?: number,
-  ) =>
-    new Promise<void>((resolve) => {
+  /**
+   * Keeps all wins in view until they were shown long enough, then each by itself, and
+   * takes them away. A round that may celebrate nothing shows no line by itself.
+   */
+  const lines = (): Promise<void> => {
+    if (marksNothing() || kept.length === 0) return Promise.resolve();
+    marking?.end();
+    const now = timer.now();
+    shiftPause(now);
+    // A falling round is not celebrated before its end, and may be above its bet.
+    const paid = celebrates() || model.read("settled.aboveBet") === true;
+    const parts = paid && wins.length > 1 ? [...wins] : [];
+    const from = Math.max(
+      now,
+      (winStart ?? now) + (parts.length > 0 ? togetherMs : oneMs - easeMs),
+    );
+    const slot = parts.length > 0 ? Math.min(time, maxTime / parts.length) : 0;
+    const end = from + slot * parts.length;
+    return new Promise<void>((resolve) => {
       stopHoldTimer();
-      const start = timer.now();
-      const activeStyle = effectiveStyle();
-      const activeKind = effectiveKind();
-      const activeStrength = strength();
-      setCellTargets(
-        positions,
-        1,
-        earlierOpacity(),
-        start,
-        dims ? passMs : Math.min(cellFadeMs, duration * fadeShare),
-        passMs,
-      );
-      const drawNow = (at: number) =>
-        drawFrom(kept, currentSheetOpacity(at), at);
-      drawNow(start);
-      const leave = cells?.onLayout(() => drawNow(timer.now()));
-      const endAt =
-        quietIndex !== undefined && winStart !== undefined
-          ? winStart + quietIndex * duration
-          : start + duration;
-      let cancelWait: (() => void) | undefined;
-      const stop = () => {
-        leave?.();
-        cancelWait?.();
-        cancelWait = undefined;
-        marking = undefined;
-      };
-      const end = () => {
-        stop();
-        showHeld(false, true);
-        if (!holdTimer) startSheetFade();
-        resolve();
-      };
-      const sheetDuration =
-        activeStyle === "symbols" ? sheetMsOfSymbols : sheetFadeMs;
-      const stillChanging = (at: number) =>
-        anyCellFading(at) ||
-        (sheetTarget > 0 &&
-          sheetStart !== undefined &&
-          at - sheetStart < sheetDuration) ||
-        (activeStyle === "symbols" &&
-          (activeStrength > 0 ||
-            kept.some(
-              (e) => e.startedAt !== -Infinity && at - e.startedAt < lightMs,
-            ))) ||
-        (activeStyle === "boxes" &&
-          activeKind !== "plain" &&
-          activeStrength === 0 &&
-          kept.some(
-            (e) =>
-              e.startedAt !== -Infinity &&
-              at - e.startedAt < boxRules.stillFadeMs,
-          )) ||
-        (activeStyle === "boxes" &&
-          activeKind !== "plain" &&
-          activeStrength > 0);
-      let settled = !stillChanging(start);
+      let shown = -1;
       const stopFrames = timer.eachFrame((at) => {
-        if (at >= endAt) {
-          end();
+        if (at >= end) {
+          stop();
+          startLeaving(undefined, resolve, true);
           return;
         }
-        if (settled) return;
-        drawNow(at);
-        if (!stillChanging(at)) settled = true;
+        const index =
+          at >= from && slot > 0 ? Math.floor((at - from) / slot) : -1;
+        const line = parts[index];
+        if (line && index !== shown) {
+          shown = index;
+          setCellTargets(line, 1, earlierOpacity(), at);
+          if (celebrates()) chime();
+        }
+        drawFrom(kept, currentSheetOpacity(at), at);
       });
-      cancelWait = stopFrames;
-      marking = { stop, end };
-      if (celebrates()) sound?.play();
+      const stop = () => {
+        stopFrames();
+        marking = undefined;
+      };
+      marking = {
+        stop,
+        end: () => {
+          stop();
+          showHeld(false, true);
+          resolve();
+        },
+      };
     });
+  };
 
-  const startLeaving = (maxMs?: number) => {
+  /** `ending` is the end of a win's own time, as against something that takes it away. */
+  const startLeaving = (maxMs?: number, done?: () => void, ending = false) => {
     if (leaving) {
       if (maxMs !== undefined) leaving.shorten(maxMs, timer.now());
       return;
@@ -1001,11 +937,8 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     const leavingKind = effectiveKind();
     const leavingStrength = strength();
     const startSheetAlpha = currentSheetOpacity(start, leavingStyle);
-    const leavingOpening = openingStateAt(start);
     // A fast reel may have left before the sheet has faded, which keeps its shape.
     const leavingOpen = [...(reelArea?.openReels?.() ?? [])];
-    const leavingAhead = roundCells;
-    roundCells = [];
     const startOpacities = new Map(
       leavingCells.map((entry) => {
         const key = fadeKey(entry);
@@ -1013,13 +946,14 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
       }),
     );
     kept = [];
+    wins = [];
     held = false;
     sheetTarget = 0;
     sheetStart = undefined;
     winStart = undefined;
-    quietMarkIndex = 0;
-    sheetOpening = undefined;
     cellFades.clear();
+    const eased = dims && leavingStyle === "symbols";
+    const leaveMs = eased ? easeMs : boxLeaveMs;
     let leaveStart = start;
     let duration =
       maxMs !== undefined ? Math.min(leaveMs, Math.max(0, maxMs)) : leaveMs;
@@ -1029,12 +963,17 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
       drawing?.draw([]);
       glowDrawing?.draw([]);
       reelArea?.setSymbolWin?.(undefined);
+      done?.();
       return;
     }
     const outAt = (at: number) => {
       const share = Math.min(1, Math.max(0, (at - leaveStart) / duration));
-      const curve =
-        (leavingStyle === "boxes" && leavingKind === "plain") || shortened
+      const curve = eased
+        ? ending && !shortened
+          ? // A win whose time is up holds on and then goes, as it came.
+            1 - share ** 3
+          : 1 - settling(share)
+        : (leavingStyle === "boxes" && leavingKind === "plain") || shortened
           ? 1 - easeOut(share)
           : 1 - smooth(share);
       return fromOut * curve;
@@ -1052,18 +991,18 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
       drawFrom(
         leavingCells,
         startSheetAlpha * out,
-        at,
+        // With `dim` what is taken away goes back from where it was, and breathes no
+        // further.
+        eased && !ending ? start : at,
         out,
         leavingSizeFactor,
         leavingWinStart,
         (key) => startOpacities.get(key) ?? 0,
-        leavingOpening,
         leavingKind,
         leavingStrength,
         leavingStyle,
         true,
         leavingOpen,
-        leavingAhead,
       );
     };
     leaveLayout = cells?.onLayout(() => drawFading(timer.now()));
@@ -1075,6 +1014,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
       }
     });
     leaving = {
+      done,
       stop: stopFrames,
       shorten: (cap, at) => {
         const remaining = leaveStart + duration - at;
@@ -1100,6 +1040,8 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
         drawFading(at);
       },
     };
+    // Shown as it is now, until the next frame.
+    drawFading(start);
   };
 
   const clearNow = () => {
@@ -1113,13 +1055,11 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     replayed = false;
     pausedAt = undefined;
     kept = [];
+    wins = [];
     held = false;
     sheetTarget = 0;
     sheetStart = undefined;
     winStart = undefined;
-    quietMarkIndex = 0;
-    roundCells = [];
-    sheetOpening = undefined;
     cellFades.clear();
     drawing?.draw([]);
     glowDrawing?.draw([]);
@@ -1129,7 +1069,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
   return {
     ...createRunning(descriptor, () => ({
       triggers: {
-        async mark({ positions }) {
+        mark({ positions }) {
           stopLeaving();
           marking?.end();
           replayed = false;
@@ -1155,42 +1095,16 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
           const now = timer.now();
           shiftPause(now);
           if (sheetStart === undefined) {
-            roundCells = dims ? readRoundCells() : [];
             sheetStart = now;
             winStart = now;
             sheetTarget = targetSheetForRound();
           }
-          const previousKept: readonly Position[] = kept.map(
-            ({ reel, row }) => [reel, row] as const,
-          );
-          const hasNewCell =
-            previousKept.length > 0 &&
-            list.some(
-              ([reel, row]) =>
-                !previousKept.some(([r, c]) => r === reel && c === row),
-            );
           addKept(list, now);
-          const lineCount = acceptedLinesInRound();
-          const duration = Math.min(time, maxTime / lineCount);
-          sheetOpening =
-            effectiveStyle() === "boxes" && hasNewCell && duration > 0
-              ? {
-                  previous: previousKept,
-                  start: timer.now(),
-                  duration: Math.min(cellFadeMs, duration),
-                }
-              : undefined;
-          quietMarkIndex += 1;
-          if (duration > 0) {
-            await mark(
-              list,
-              duration,
-              celebrates() ? undefined : quietMarkIndex,
-            );
-          } else {
-            snapCellTargets(earlierOpacity());
-            drawFrom(kept, currentSheetOpacity(timer.now()), timer.now());
-          }
+          wins.push(list);
+          held = true;
+          showHeld(false, true);
+          // Wins that are marked together sound once.
+          if (celebrates()) chime();
         },
         hold() {
           stopLeaving();
@@ -1204,6 +1118,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
           shiftPause(timer.now());
           showHeld(false, true);
         },
+        lines,
         clear({ soft, maxMs } = {}) {
           if (soft) {
             marking?.end();
@@ -1222,7 +1137,6 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
         stopHoldTimer();
         marking?.stop();
         sound?.stop();
-        sheetOpening = undefined;
         if (replayed) {
           replayed = false;
           showHeld(true, false);
@@ -1243,12 +1157,11 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     replay: {
       remember() {
         const previousKept = kept.map((entry) => ({ ...entry }));
+        const previousWins = [...wins];
         const previousHeld = held;
         const previousSheet = sheetTarget;
         const previousSheetStart = sheetStart;
         const previousWinStart = winStart;
-        const previousQuietMarks = quietMarkIndex;
-        const previousRoundCells = roundCells;
         const previousCellFades = new Map(
           [...cellFades].map(([k, v]) => [k, { ...v }] as const),
         );
@@ -1260,13 +1173,11 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
           replayed = true;
           pausedAt = undefined;
           kept = previousKept.map((entry) => ({ ...entry }));
+          wins = [...previousWins];
           held = previousHeld;
           sheetTarget = previousSheet;
           sheetStart = previousSheetStart;
           winStart = previousWinStart;
-          quietMarkIndex = previousQuietMarks;
-          roundCells = previousRoundCells;
-          sheetOpening = undefined;
           cellFades.clear();
           for (const [k, v] of previousCellFades) {
             cellFades.set(k, { ...v });
@@ -1276,16 +1187,15 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
       },
       apply(trigger, data) {
         replayed = true;
-        sheetOpening = undefined;
-        if (trigger === "clear" || marksNothing()) {
+        // Where the lines were shown, the marks have left since.
+        if (trigger === "clear" || trigger === "lines" || marksNothing()) {
           pausedAt = undefined;
           kept = [];
+          wins = [];
           held = false;
           sheetTarget = 0;
           sheetStart = undefined;
           winStart = undefined;
-          quietMarkIndex = 0;
-          roundCells = [];
           cellFades.clear();
           showHeld(true, false);
         } else if (trigger === "mark") {
@@ -1295,9 +1205,9 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
           const at = winStart ?? timer.now();
           winStart = at;
           pausedAt = at;
-          quietMarkIndex += 1;
-          if (dims && roundCells.length === 0) roundCells = readRoundCells();
-          addKept(data["positions"] as readonly Position[], -Infinity);
+          const list = data["positions"] as readonly Position[];
+          addKept(list, -Infinity);
+          wins.push(list);
           showHeld(true, false);
         } else if (trigger === "hold") {
           held = true;
@@ -1313,57 +1223,25 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
   };
 });
 
-/**
- * Builds dark sheet shapes over `scene`, easing newly opened cells from full
- * darkness to open with two seam-free sheets while `opening` progresses.
- */
+/** A dark sheet over `scene`, open where the winners are. */
 function sheetShapes(
   scene: Box,
   grid: readonly (readonly Box[])[],
   positions: readonly Position[],
   sheetAlpha: number,
-  opening?: {
-    readonly previous: readonly Position[];
-    readonly progress: number;
-  },
 ): Shape[] {
   if (sheetAlpha <= 0) return [];
   const firstCell = grid[0]?.[0];
   const corner = firstCell
     ? 2 * Math.min(firstCell.width, firstCell.height) * 0.05
     : 0;
-  if (!opening || opening.progress >= 1 || opening.previous.length === 0) {
-    return [
-      {
-        shape: "rectangle",
-        ...scene,
-        fill: "#000000",
-        opacity: sheetAlpha,
-        openings: mergedOpenings(grid, positions, corner),
-      },
-    ];
-  }
-  const p = Math.max(0, opening.progress);
-  const b = sheetAlpha * (1 - p);
-  const a = b >= 1 ? 0 : 1 - (1 - sheetAlpha) / (1 - b);
-  const result: Shape[] = [];
-  if (a > 0) {
-    result.push({
+  return [
+    {
       shape: "rectangle",
       ...scene,
       fill: "#000000",
-      opacity: a,
+      opacity: sheetAlpha,
       openings: mergedOpenings(grid, positions, corner),
-    });
-  }
-  if (b > 0) {
-    result.push({
-      shape: "rectangle",
-      ...scene,
-      fill: "#000000",
-      opacity: b,
-      openings: mergedOpenings(grid, opening.previous, corner),
-    });
-  }
-  return result;
+    },
+  ];
 }

@@ -1877,13 +1877,13 @@ describe("buildScene", () => {
       if (
         !(winnerLayer instanceof Container) ||
         !winnerLayer.visible ||
-        !(winnerLayer.children[2] instanceof RenderLayer)
+        !(winnerLayer.children[3] instanceof RenderLayer)
       ) {
         return undefined;
       }
       const glowGroup = winnerLayer.children[0] as Container;
       const symGroup = winnerLayer.children[1] as Container;
-      const fallbackLayer = winnerLayer.children[2];
+      const fallbackLayer = winnerLayer.children[3];
       return { winnerLayer, glowGroup, symGroup, fallbackLayer };
     };
 

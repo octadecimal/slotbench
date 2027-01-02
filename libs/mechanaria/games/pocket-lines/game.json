@@ -112,6 +112,10 @@
           "counter.tick": {
             "sound": "count-up-tick"
           }
+        },
+        "settings": {
+          "highlight.style": "boxes",
+          "highlight.quiet": "box"
         }
       },
       "hud": {

@@ -695,11 +695,11 @@ The dark sheet of the style `symbols` covered the whole opening of the reels, wh
 | Field | What it says | Allowed | Without it |
 | --- | --- | --- | --- |
 | `wins.dim` | how much of its brightness a losing symbol loses | 0.2 to 0.7 | the dark sheet, as before |
-| `wins.grow` | how much larger a winner becomes | 0 to 0.2 | 0.12 |
+| `wins.grow` | how much larger a winner becomes | 0 to 0.2 | 0.13 ([Slice 12j](#slice-12j-wins-grow-and-dim-by-default)) |
 | `wins.easeMs` | the time in which both come, and in which they pass from one line to the next | 100 to 400 | 180 |
 
 - **The other two without it, or any of them beside another style, are refused by name.** A game without `wins.dim` looks as before and its folder stays the same. The games in the repository stay as they are, and the tests use copies of them. The first game with [reels that open](#reels-that-open) begins with 0.45, 0.15 and 180.
-- **No sheet and no other shade.** Each losing symbol is darkened itself, with its own light, shadow and clip, and steps back to 95% of its size. The sheen of a clip and the particles are not dimmed. While one line is shown, only its symbols are enlarged, and those of the other lines have a little less than half of the dimming. An open reel that did not win is dimmed as a whole, and one that won keeps its size. The picture beneath it is never dimmed.
+- **No sheet and no other shade.** Each losing symbol is darkened itself, with its own light, shadow and clip, and keeps its size. The sheen of a clip and the particles are not dimmed. While one line is shown, only its symbols are enlarged, and those of the other lines are dimmed as any losing symbol. An open reel that did not win is dimmed as a whole, and one that won keeps its size. The picture beneath it is never dimmed.
 - **What gives way when the growth does not fit is the growth.** The stage measures the solid part of each picture once while the game loads. The solid parts of two winners, and of a winner and an open reel, stay 1% of the smaller side of a cell apart, and at least 1 scene pixel. A winner that code draws has no picture to measure and keeps its size.
 - **At the edge of the window** a winner is drawn past the opening only in a scene without a mask picture for the reels, a frame and an overlay. In every other scene its solid part stays inside the opening.
 - **A round that pays its bet or less is not touched,** and the check of Slice 5c fails on a dimmed or enlarged symbol in it. With less movement or a strength of 0 the losing symbols are dimmed and nothing grows or breathes.
@@ -728,6 +728,23 @@ In a game without a frame, the rolling symbols were cut in a hard straight line 
 - **Not covered:** symbols that fall (Slice 10).
 
 **Verify** With a zone of 0 every game in the repository gives the same folder and the same pictures as before. With a zone, copies of Sample Six without a frame play the same rounds beside copies without it, in both layouts and with portrait rows of another height: at rest the pictures are equal, a running reel shows nothing outside the opening and differs only within the zones, and the pull-back and the bounce go past it. A press at the start, at the landing and during Anticipation, a rotation, a reload and lost graphics end with whole symbols. A symbol's clip that hangs over no edge at rest fades at the same heights as its still picture, and is whole in the pull-back. A symbol's shadow fades with it, and a dimmed symbol that travels keeps its brightness. One and three open reels that scroll away fade in both layouts, with a clip and the picture beneath. After lost graphics the clips' geometry is uploaded before the next round and not in it. A round makes no program and no more textures than without the setting. A symbol's clip adds only its geometry, at most one vertex array and three buffers for each of its meshes when it is first drawn moving, and nothing when it is drawn again. A dimmed win looks the same with and without it. The pull request has the speed check's numbers, with the processor named. On [the owner's phone](mechanaria-full-screen-demo.md#on-the-owners-phone) no half second shows fewer than 60 pictures a second.
+
+### Slice 12j: Wins grow and dim by default
+
+- **Status:** authorized on Jan 1, 2027
+- **Merge:** on green
+- **Depends on:** Slices 12e, 12f
+- **Touches:** `libs/mechanaria/engine/**`, `libs/mechanaria/modules/win-highlight/**`, `libs/mechanaria/groups/**`, `libs/mechanaria/games/**`, `apps/mechanaria/client/**`, `docs/plans/mechanaria-play-a-game.md`
+
+**Outcome** Every game shows a win well without setting anything: winners grow by 13% in 180 ms with a small overshoot and breathe, every other symbol keeps its size and goes 45% of the way to the scene's own dim color, and a return at or below the bet changes only the amount. **Changes for members** None in the demo, which keeps its boxes. 12h and 12i: in preparation.
+
+- **`symbols` is the default style,** with `dim` 0.45, `grow` 0.13 and `easeMs` 180. A new setting `dimColor` is black unless a game names its own. `dim` 0 still gives the dark sheet.
+- **A winner also gets its own picture once more, added as light,** 0.22 of it. A symbol that a clip draws, or that code draws, gets none. The light travels and fades with its reel.
+- **All winners together first, then each line.** One win is shown for 1,250 ms with its coming and leaving. Several stand together for 900 ms, or as long as the amount counts, and then each line has 600 ms, or 3,000 ms divided by their number if that is shorter. A press ends all of it at once. The same order holds with the style `boxes`.
+- **`time` is now the time of each line and `maxTime` that of all lines.** `togetherMs` and `oneMs` are new. A game that sets `maxTime` keeps its number, and its lines share that.
+- **A return at or below the bet shows only the amount,** by the new default `auto` of `quiet`. In a round whose symbols fall, `auto` shows the plain box, because a player has to see what leaves. Pocket Lines names `box` and `boxes` itself.
+
+**Verify** Size, darkness and light follow the named numbers in steps of 10 ms for one, three and ten lines, and go back from where they are within 180 ms whenever they are taken away. No two winners overlap in any frame with fifteen winners, a corner cell, both layouts, portrait rows of another height and one and three open reels. Returns of zero, half the bet, exactly the bet and a hundredth above it. A press, a spin 100 ms and 350 ms after a win, a rotation, a reload and lost graphics in the coming, the holding and the leaving. A round makes and uploads no texture, and the draws with fifteen winners are named before and after.
 
 ## Later
 
