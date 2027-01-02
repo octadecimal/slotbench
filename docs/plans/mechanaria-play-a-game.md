@@ -152,6 +152,7 @@ Symbols, figures and particles move only as clips of the [motion format](animati
 ## What can start together
 
 - **After Slice 12e:** [Slice 12f](#slice-12f-symbols-come-and-go-softly-at-the-edge-of-the-reels). It changes the same stage, so whatever else changes it rebases.
+- **After Slice 12f:** [Slice 12g](#slice-12g-reels-spin-at-one-speed-and-stop-hard). It changes the same reels.
 - **Before all other open work:** Slices 9 and 11, then Slice 12 as soon as Slice 9 is merged, with Slice 12a beside it if there is a place free for it, then Slices 12b and 12c. Slice 12e can be built as soon as [Slice 12a of the format plan](shared-scene-format.md#slice-12a-mechanaria-plays-rows-of-their-own-height) is in review, and is merged after it, because both change how the stage draws a winner. Slices 10, 7 and 7a wait until they are called for again. Slice 8 is finished first only if that delays none of the others. Whatever else changes the same files rebases.
 - **A full screen demo on this engine** has [a plan of its own](mechanaria-full-screen-demo.md). It adds a page around a game, a second kind of figure and the speed check, which Slices 6 to 8 here have to pass. It was approved on Dec 29, 2026. The order is Slice 5c here, that plan's Slice 1, Slice 5d here, that plan's Slice 1a, and then Slices 5b and 5e here.
 - **At once:** Slice 1. **After [Slice 11a of Animatica's foundation](animatica-foundation.md#slice-11a-give-pocket-lines-a-scene-of-its-own) and Slice 5a of the format plan:** Slice 2. The first gives Pocket Lines its scene in its own folder, and the second changes the same client.
@@ -505,6 +506,8 @@ The first play showed two faults: the sign for a special win covers the middle r
 - **Depends on:** Slice 5b
 - **Touches:** `libs/mechanaria/modules/reels/**`, `libs/mechanaria/modules/symbols/**`, `libs/mechanaria/groups/reel-set/**`, `libs/mechanaria/engine/**`, `apps/mechanaria/**`, `libs/mechanaria/games/**`
 
+[Slice 12g](#slice-12g-reels-spin-at-one-speed-and-stop-hard) replaces the spin that is described here.
+
 **Outcome** A spin has weight: the reels pull back, blur, stop one after another with a spring, and slow down when a special win is near. **Changes for members** The demo's reels move this way too, but never slow down for a special win, because it has none.
 
 - **The start:** each reel pulls back by 0.14 of a cell in 150 ms and then runs, 80 ms after the one before it. The strip has a symbol below the last row from the first spin on, so that pulling back and springing never show a gap or jump by a row.
@@ -728,6 +731,35 @@ In a game without a frame, the rolling symbols were cut in a hard straight line 
 - **Not covered:** symbols that fall (Slice 10).
 
 **Verify** With a zone of 0 every game in the repository gives the same folder and the same pictures as before. With a zone, copies of Sample Six without a frame play the same rounds beside copies without it, in both layouts and with portrait rows of another height: at rest the pictures are equal, a running reel shows nothing outside the opening and differs only within the zones, and the pull-back and the bounce go past it. A press at the start, at the landing and during Anticipation, a rotation, a reload and lost graphics end with whole symbols. A symbol's clip that hangs over no edge at rest fades at the same heights as its still picture, and is whole in the pull-back. A symbol's shadow fades with it, and a dimmed symbol that travels keeps its brightness. One and three open reels that scroll away fade in both layouts, with a clip and the picture beneath. After lost graphics the clips' geometry is uploaded before the next round and not in it. A round makes no program and no more textures than without the setting. A symbol's clip adds only its geometry, at most one vertex array and three buffers for each of its meshes when it is first drawn moving, and nothing when it is drawn again. A dimmed win looks the same with and without it. The pull request has the speed check's numbers, with the processor named. On [the owner's phone](mechanaria-full-screen-demo.md#on-the-owners-phone) no half second shows fewer than 60 pictures a second.
+
+### Slice 12g: Reels spin at one speed and stop hard
+
+- **Status:** authorized on Jan 1, 2027
+- **Merge:** on green
+- **Depends on:** Slice 12f
+- **Touches:** `libs/mechanaria/engine/**`, `libs/mechanaria/modules/reels/**`, `libs/mechanaria/modules/symbols/**`, `libs/mechanaria/groups/**`, `apps/mechanaria/**`, `docs/plans/mechanaria-play-a-game.md`
+
+**Outcome** A reel spins at one constant speed, stops hard on its cell and gives a short knock. It no longer brakes into a stop. **Changes for members** The demo's reels move this way too.
+
+This replaces the spin of [Slice 8](#slice-8-reels-with-weight). Today's spin is not kept as a second way.
+
+- **The start:** all reels start together, lift by 0.065 of a cell in 160 ms and are at their speed of 14 cells a second within a fraction of a second, `speedUpMs` 120.
+- **The stops come evenly.** The first reel stops after 13 cells, about 1.05 s, and each next one 4 cells later, about 0.29 s. The gap in cells is `stagger − startStagger` at that speed, rounded, so all gaps are equal and each lies within half a cell of `stagger`. A result that comes late moves all stops back together. A reel that Anticipation holds back runs further at the same speed.
+- **The knock:** from the hard stop, a symbol goes a little below its place and comes back. Its shape is the setting `knock`, which is `spring`, `light` (the default), `hanging`, `heavy` or `ringing`, and its size `bounce`, 0.051 of a cell. The last 70 ms before rest ease it to nothing.
+- **A result starts 170 ms after the last stop,** when every reel is at rest, which is `springMs`. A game may set a longer knock, and its results then start later. The shade of Anticipation is gone by then.
+- **Blur is off** unless a game sets `blurSpeed`, and the stage then builds no blurred pictures. The blur is full only if `blurSpeed` is clearly below `speed`. A value near `speed` draws both pictures of a symbol all through the spin.
+- **Anticipation** holds the next reel back when one lands, so that reel must then still be far enough from its stop that its result is not in view. A game whose `stagger`, `speed` and `startStagger` leave it fewer cells is refused by name.
+- **Less movement asked for:** no lift, and 30% of the knock.
+- **Not covered:** a trace under a symbol that landed; a game can add one at `reelLanded`. And not covered: the faint copy: 12h.
+
+With the former values (speed 28, first stop 1,200 ms, `stagger` 280, `startStagger` 80), the reels of a five-reel game land at these times, in ms:
+
+| Reel | 1 | 2 | 3 | 4 | 5 |
+| --- | --- | --- | --- | --- | --- |
+| Before | 1,200 | 1,480 | 1,760 | 2,040 | 2,320 |
+| Now | 1,191 | 1,486 | 1,780 | 2,074 | 2,369 |
+
+**Verify** A walk of the spin in steps of 1 ms shows no way back, no braking before a stop and no jump. Each shape of knock has its peak where it says, is nothing at `springMs`, and has no jump or kink where the easing begins. In a started game, the first picture of a win and of a quiet return, with boxes and with symbols, and the reach for a reel that opens come 170 ms after the last stop, at most two pictures later. Money, results, Stop, Skip, the minimum round length, falls and the way open reels leave are as before. A game without blur builds no blurred picture. The pull request has a film of a losing and of a winning spin in both layouts. On [the owner's phone](mechanaria-full-screen-demo.md#on-the-owners-phone) no half second shows fewer than 60 pictures a second.
 
 ### Slice 13: The shared interface over a game
 

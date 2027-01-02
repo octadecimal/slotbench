@@ -35,6 +35,21 @@ vi.setConfig({ testTimeout: 90_000, hookTimeout: 90_000 });
 
 const gamesDir = join(import.meta.dirname, "../../../../libs/mechanaria/games");
 
+/**
+ * The game with blurred reels, which is a setting and not the default. The blur is full from
+ * half of the spin's speed: a reel only comes close to its full speed, and short of full blur
+ * both pictures of a symbol are drawn.
+ */
+function withBlur(
+  game: Awaited<ReturnType<typeof readGameFolder>>["game"],
+): Awaited<ReturnType<typeof readGameFolder>>["game"] {
+  const blurred = structuredClone(game);
+  const reelSet = blurred.frontend.children["reelSet"]!;
+  if (!("settings" in reelSet)) throw new Error("the reel set has no settings");
+  reelSet.settings = { ...reelSet.settings, blurSpeed: 7 };
+  return blurred;
+}
+
 async function openingSixWithTallerPortraitRows() {
   const dir = join(gamesDir, "opening-six");
   const opened = await readGameFolder(dir);
@@ -48,7 +63,7 @@ async function openingSixWithTallerPortraitRows() {
     ...(base.clips && { clips: base.clips }),
   };
   return {
-    game: opened.game,
+    game: withBlur(opened.game),
     scene,
     rounds: new Map([
       ["loss", opened.rounds.get("loss")!],
@@ -1538,7 +1553,7 @@ describe("picture cost budget", () => {
   it("counts the 4th visible symbol and taller smeared height during spin, tension-start, and tension-end", async () => {
     const scene = scenesOf(sampleSix)["pocket-table"]!;
     const result = await checkBudget({
-      game: sampleSix.game,
+      game: withBlur(sampleSix.game),
       scene,
       rounds: sampleSix.rounds,
       math: sampleSix.math,
@@ -1628,7 +1643,7 @@ describe("picture cost budget", () => {
     const scene = scenesOf(sampleSix)["pocket-table"]!;
     const expectedPadding = reelStripPadding(scene);
     const headless = openHeadlessGame({
-      game: sampleSix.game,
+      game: withBlur(sampleSix.game),
       scenes: { [scene.id]: scene },
       post: () => Promise.resolve({ status: 200, body: {} }),
     });
@@ -1660,7 +1675,7 @@ describe("picture cost budget", () => {
     headless.engine.stop();
 
     const result = await checkBudget({
-      game: sampleSix.game,
+      game: withBlur(sampleSix.game),
       scene,
       rounds: sampleSix.rounds,
       math: sampleSix.math,
@@ -1674,10 +1689,15 @@ describe("picture cost budget", () => {
       const blurLayers = spin.layers.filter((l) =>
         l.name.startsWith("symbol-blur:"),
       );
+      // Three rows and a symbol on its way in are four. A fifth on one reel is row -2.
+      const onOneReel = blurLayers.reduce(
+        (counts, { box }) => counts.set(box.x, (counts.get(box.x) ?? 0) + 1),
+        new Map<number, number>(),
+      );
       expect(
-        blurLayers.length,
-        `${layoutName} spin peak through headless game counts row -2 blurred layers (24 vs 22 without row -2)`,
-      ).toBeGreaterThanOrEqual(24);
+        Math.max(...onOneReel.values()),
+        `${layoutName} spin peak through headless game counts row -2 blurred layers`,
+      ).toBeGreaterThanOrEqual(5);
     }
   });
 });

@@ -7,40 +7,57 @@
     "speed": {
       "type": "number",
       "title": "Spin speed",
-      "default": 28,
+      "default": 14,
       "unit": "cells/s",
       "min": 1,
       "max": 100
     },
+    "speedUpMs": {
+      "type": "number",
+      "title": "Time to full speed",
+      "about": "The time constant of the start. After three times as long, a reel has 95% of its speed.",
+      "default": 120,
+      "unit": "ms",
+      "min": 0,
+      "max": 1000
+    },
     "stagger": {
       "type": "number",
       "title": "Time between stops",
-      "default": 280,
+      "default": 286,
       "unit": "ms",
       "min": 0,
-      "about": "0 stops all reels together.",
+      "about": "0 stops all reels together. Taken as whole cells.",
       "max": 2000
     },
     "bounce": {
       "type": "number",
-      "title": "Stop bounce",
-      "default": 0.12,
+      "title": "Knock size",
+      "default": 0.051,
       "unit": "cells",
       "min": 0,
-      "max": 1
+      "max": 1,
+      "about": "How far the symbols go below their place when a reel stops. 0 for none."
+    },
+    "knock": {
+      "type": "choice",
+      "title": "Knock",
+      "about": "The shape of the knock: spring is one slow bounce, the others are short.",
+      "options": ["spring", "light", "hanging", "heavy", "ringing"],
+      "default": "light"
     },
     "pullDistance": {
       "type": "number",
-      "title": "Pull back",
-      "default": 0.14,
+      "title": "Lift",
+      "default": 0.065,
       "unit": "cells",
       "min": 0,
       "max": 1
     },
     "pullMs": {
       "type": "number",
-      "title": "Pull back time",
-      "default": 150,
+      "title": "Lift time",
+      "default": 160,
       "unit": "ms",
       "min": 0,
       "max": 1000
@@ -48,26 +65,28 @@
     "startStagger": {
       "type": "number",
       "title": "Time between starts",
-      "default": 80,
+      "default": 0,
       "unit": "ms",
       "min": 0,
       "max": 1000
     },
     "minSpinMs": {
       "type": "number",
-      "title": "Shortest spin time",
-      "default": 1200,
+      "title": "First stop",
+      "default": 1049,
       "unit": "ms",
       "min": 0,
-      "max": 10000
+      "max": 10000,
+      "about": "The shortest time until the first reel stops, taken as whole cells."
     },
     "springMs": {
       "type": "number",
-      "title": "Spring time",
-      "default": 320,
+      "title": "Knock time",
+      "default": 170,
       "unit": "ms",
       "min": 0,
-      "max": 2000
+      "max": 2000,
+      "about": "From the stop until the reel is at rest and a result starts. A longer time gives a longer knock, and results start later. 0 for no knock."
     },
     "edgeFade": {
       "type": "number",
@@ -81,10 +100,11 @@
     "blurSpeed": {
       "type": "number",
       "title": "Full blur speed",
-      "default": 14,
+      "default": 0,
       "unit": "cells/s",
       "min": 0,
-      "max": 100
+      "max": 100,
+      "about": "The speed at which the blur is full, 0 for no blur. A reel only comes close to its speed, so the blur is full only if this is clearly below the speed. Near the speed, both pictures are drawn all through the spin."
     },
     "tensionSymbol": {
       "type": "text",
@@ -177,7 +197,7 @@
       }
     },
     "tensionStarted": {
-      "about": "Enough special symbols have landed that remaining reels slow down."
+      "about": "Enough special symbols have landed that the remaining reels roll longer."
     },
     "tensionEnded": {
       "about": "Tension ended when the target symbol landed or all reels stopped."

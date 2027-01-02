@@ -63,6 +63,10 @@
         "child": "reels",
         "setting": "speed"
       },
+      "speedUpMs": {
+        "child": "reels",
+        "setting": "speedUpMs"
+      },
       "stagger": {
         "child": "reels",
         "setting": "stagger"
@@ -70,6 +74,10 @@
       "bounce": {
         "child": "reels",
         "setting": "bounce"
+      },
+      "knock": {
+        "child": "reels",
+        "setting": "knock"
       },
       "pullDistance": {
         "child": "reels",

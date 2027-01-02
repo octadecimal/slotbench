@@ -188,12 +188,18 @@ function play(
                 },
                 settings: {
                   ...tall,
+                  // A short start and one slow bounce, so that a test can say where
+                  // a reel is.
+                  speed: 28,
+                  speedUpMs: 80,
+                  knock: "spring",
+                  bounce: 0.12,
                   stagger: 120,
                   pullDistance: 0,
                   pullMs: 0,
                   startStagger: 0,
                   minSpinMs: 0,
-                  springMs: 0,
+                  springMs: 180,
                   blurSpeed: 0,
                 },
               },
@@ -345,6 +351,18 @@ function playRound(
     untilIdle: () => until(() => read("lifecycle") === "idle"),
   };
 }
+
+/** Where the reels of these tests are `at` ms into a spin, if nothing stops them. */
+const way = (at: number) => 0.028 * (at - 80 * (1 - Math.exp(-at / 80)));
+/** When they have come `cells` far. */
+const arrival = (cells: number) => {
+  // No closed form: the time behind full speed is put into itself until it holds.
+  let at = cells / 0.028 + 80;
+  for (let step = 0; step < 8; step += 1) {
+    at = cells / 0.028 + 80 * (1 - Math.exp(-at / 80));
+  }
+  return at;
+};
 
 const empty = Array.from({ length: 5 }, () => ["", "", ""]);
 
@@ -527,8 +545,8 @@ it("ordinary pixel moves carry one repeated grid above a pictured reel", () => {
 });
 
 it.each([
-  [0, 9],
-  [18, 11],
+  [0, 10],
+  [18, 12],
 ] as const)(
   "keeps the padded strip after landing (stop requested after %i frames)",
   async (stopAfter, target) => {
@@ -557,9 +575,9 @@ it.each([
         .filter(({ row }) => row < 0 || row > 3)
         .map(({ symbol }) => symbol);
     const outside =
-      target === 9
-        ? ["art-11", "art-10", "art-9", "art-5", "art-4"]
-        : ["art-1", "art-0", "art-11", "art-7", "art-6"];
+      target === 10
+        ? ["art-0", "art-11", "art-10", "art-6", "art-5"]
+        : ["art-2", "art-1", "art-0", "art-8", "art-7"];
     expect(edge()).toEqual(outside);
     await until(() => heard.includes("stopped"));
     void running.call("spin");
@@ -573,10 +591,10 @@ it.each([
 );
 
 it.each([
-  // At full speed the first reel has come 3 to 4 cells. It needs 3 more for the grid.
-  [{ above: 1, below: 0 }, 7],
-  [{ above: 1, below: 2 }, 9],
-  [{ above: 4, below: 1 }, 10],
+  // At speed the first reel has come 4 to 5 cells. It needs 3 more for the grid.
+  [{ above: 1, below: 0 }, 8],
+  [{ above: 1, below: 2 }, 10],
+  [{ above: 4, below: 1 }, 11],
 ] as const)(
   "lands far enough for the rows around the grid: %o",
   async (padding, target) => {
@@ -672,9 +690,7 @@ describe.each([false, true])("listed reels (upright: %s)", (upright) => {
       for (let step = 1; step <= 60; step++) {
         await frame();
         const now = visible();
-        const distance = (ms: number) =>
-          ms < 250 ? (0.028 * ms * ms) / 500 : 0.028 * (ms - 125);
-        const down = distance(step * 16) - distance((step - 1) * 16);
+        const down = way(step * 16) - way((step - 1) * 16);
         for (const [column, reel] of now.entries()) {
           expect(reel.length).toBeGreaterThanOrEqual(3);
           for (const { symbol, row } of reel) {
@@ -719,10 +735,16 @@ it.each([0, 1, 2, 6, 12])(
       upright = false,
       turnAt?: number,
     ) => {
-      const { graph, running, visible, frame, heard, reported, turn } = play(
-        ids,
-        upright,
-      );
+      const { graph, running, visible, frame, heard, reported, turn, parts } =
+        play(ids, upright);
+      const aimedAt: number[] = [];
+      for (const [column, part] of parts.entries()) {
+        part.onRoll((motion) => {
+          if (motion && motion !== "move" && motion.landsAt !== undefined) {
+            aimedAt[column] = motion.landsAt;
+          }
+        });
+      }
       const times: [string, number][] = [];
       let time = 0;
       const tick = async () => {
@@ -764,27 +786,24 @@ it.each([0, 1, 2, 6, 12])(
             .some(({ symbol }) => symbol.startsWith("art-")),
         ).toBe(true);
       const grid = gridOf(name);
-      const landingDistance = (elapsed: number, column: number) => {
-        const landsIn = 3 / 0.028 + column * 120;
-        const target = [7, 10, 13, 17, 20][column]!;
-        if (elapsed < landsIn)
-          return 3.668 + ((target - 3.668) * elapsed) / landsIn;
-        if (elapsed < landsIn + 180)
-          return (
-            target + 0.12 * Math.sin((Math.PI * (elapsed - landsIn)) / 180)
-          );
-        return target;
+      /** Where the reel is `at` ms into the spin. */
+      const landingDistance = (at: number, column: number) => {
+        const target = aimedAt[column]!;
+        const since = at - arrival(target);
+        if (since < 0) return Math.min(target, way(at));
+        return since < 180
+          ? target + 0.12 * Math.sin((Math.PI * since) / 180)
+          : target;
       };
       const bounced = new Set<number>();
       while (!heard.includes("stopped") && time < 1500) {
         const previous = visible();
         await tick();
         if (!ids.length) continue;
-        const elapsed = time - 256;
         for (const [column, reel] of visible().entries()) {
-          const landsIn = 3 / 0.028 + column * 120;
-          const distance = landingDistance(elapsed, column);
-          const down = distance - landingDistance(elapsed - 16, column);
+          const since = time - arrival(aimedAt[column]!);
+          const down =
+            landingDistance(time, column) - landingDistance(time - 16, column);
           expect(reel.length).toBeGreaterThanOrEqual(3);
           for (const { symbol, row } of reel) {
             if (row - down > -0.4 + 1e-9)
@@ -793,7 +812,7 @@ it.each([0, 1, 2, 6, 12])(
                   (one) => Math.abs(one.row - (row - down)) < 1e-9,
                 )?.symbol,
               ).toBe(symbol);
-            if (elapsed >= landsIn && elapsed < landsIn + 180 && row < 0) {
+            if (since >= 0 && since < 180 && row < 0) {
               expect(ids).toContain(symbol);
               bounced.add(column);
             }
@@ -817,15 +836,17 @@ it.each([0, 1, 2, 6, 12])(
         );
       }
     }
-    expect(win.times).toEqual((await collect("win", [])).times);
+    // Reels that repeat their grid stop on a multiple of its rows, so a little later.
+    const [one, two, three, four, five] =
+      count === 0 ? [592, 704, 800, 912, 1024] : [560, 656, 768, 880, 976];
     expect(win.times).toEqual([
-      ["spinning", 256],
-      ["reelStopped", 544],
-      ["reelStopped", 672],
-      ["reelStopped", 784],
-      ["reelStopped", 912],
-      ["reelStopped", 1024],
-      ["stopped", 1024],
+      ["spinning", 240],
+      ["reelStopped", one],
+      ["reelStopped", two],
+      ["reelStopped", three],
+      ["reelStopped", four],
+      ["reelStopped", five],
+      ["stopped", five],
     ]);
   },
 );
@@ -925,13 +946,13 @@ describe("symbol clips in reel-set", () => {
     }
     unlisten();
     expect(playedWhileLastSpinning).toBe(true);
-    // Reel 0's landing clip started at 544 ms while reel 4 did not stop until 1024 ms.
-    expect(stopTimes).toEqual([544, 672, 784, 912, 1024]);
+    // Reel 0's landing clip started at 560 ms while reel 4 did not stop until 976 ms.
+    expect(stopTimes).toEqual([560, 656, 768, 880, 976]);
     expect(clipStarted.filter((c) => c.column === 0).map((c) => c.at)).toEqual([
-      544, 544, 544,
+      560, 560, 560,
     ]);
     expect(clipStarted.filter((c) => c.column === 4).map((c) => c.at)).toEqual([
-      1024, 1024, 1024,
+      976, 976, 976,
     ]);
     expect(reported).toEqual([]);
     // Let all landing clips finish cleanly.
@@ -1065,11 +1086,11 @@ describe("symbol clips in reel-set", () => {
 
     expect(testedRunningRefusal).toBe(true);
     expect(refused).toEqual([4]);
-    // Every reel's land clip started at its exact reelLanded time (~320 ms before reelStopped).
+    // Every reel's land clip started at its exact reelLanded time (a knock's time before reelStopped).
     for (let col = 0; col < 5; col += 1) {
       expect(clipStartTimes.get(col)).toBe(landTimes.get(col));
       expect(stopTimes.get(col)! - landTimes.get(col)!).toBeGreaterThanOrEqual(
-        300,
+        160,
       );
     }
     expect(reported).toEqual([]);

@@ -222,8 +222,8 @@ async function testCellArrival(
     await holdTime(page);
     await startRound(page);
 
-    // Reels have landed by ~880 ms with shortStops; reel 4 starts arriving at ~880 + 4 * 110 = ~1320 ms.
-    await page.clock.runFor(896);
+    // The last reel has landed by ~912 ms with shortStops; reel 4 starts arriving at ~912 + 4 * 110 = ~1352 ms.
+    await page.clock.runFor(944);
     const baseShot = await page.screenshot({ clip: cell4Row1 });
     const baseParsed = await sharp(baseShot)
       .raw()
@@ -1432,11 +1432,11 @@ test("corners 15-cell win and reducedMotion have no single-frame white flash acr
 // graphics card. So each late one is a test of its own.
 const skipDelays: readonly (readonly number[])[] = [
   [320, 100, 600, 1500],
-  [2720, 3000],
-  [3350],
-  [3950],
-  [4650],
-  [5200],
+  [2440, 2720],
+  [3070],
+  [3670],
+  [4370],
+  [4920],
 ];
 
 for (const [kind, delays] of (["corners", "gilded"] as const).flatMap((kind) =>
@@ -2063,9 +2063,8 @@ for (const style of ["boxes", "symbols"] as const) {
     const folder = await copyGame(sub, "sample-six");
     await setWinStyle(folder, style, 1);
     if (style === "symbols") {
-      // Align all 5 reels' start (startStagger: 0) while keeping pull-back (0.14 in 150 ms)
-      // and blur so every one of the 5 promoted winners pulls back and travels downward
-      // within the 300 ms early-spin leaving fade.
+      // Align all 5 reels' start (startStagger: 0), so every one of the 5 promoted winners
+      // lifts and travels downward within the 300 ms early-spin leaving fade.
       const gamePath = join(folder, "game.json");
       const doc = JSON.parse(await readFile(gamePath, "utf8")) as {
         frontend: {
@@ -2077,6 +2076,8 @@ for (const style of ["boxes", "symbols"] as const) {
         minSpinMs: 0,
         stagger: 80,
         springMs: 0,
+        // Reels that stop this close together cannot be held back.
+        tensionCount: 0,
       });
       await writeFile(gamePath, JSON.stringify(doc, null, 2));
     }
@@ -2291,7 +2292,7 @@ for (const style of ["boxes", "symbols"] as const) {
         await startRound(page);
         const readoutSteps: number[] = [await meanLuma(winReadoutClip)];
         let reelMovedAt64 = false;
-        let at96OpeningRaw:
+        let at112OpeningRaw:
           | {
               readonly data: Buffer;
               readonly info: {
@@ -2322,8 +2323,8 @@ for (const style of ["boxes", "symbols"] as const) {
             const d = await compare(page, beforeReel, at64, zeroRect);
             reelMovedAt64 = d.different > 200;
           }
-          if (t === 256 && style === "symbols" && openingBox) {
-            at96OpeningRaw = await sharp(
+          if (t === 112 && style === "symbols" && openingBox) {
+            at112OpeningRaw = await sharp(
               await page.screenshot({
                 clip: {
                   x: openingBox.x,
@@ -2344,12 +2345,12 @@ for (const style of ["boxes", "symbols"] as const) {
         ).toBe(true);
 
         // In symbols style, every big-win winner (middle row 1 across all 5 reels) must travel
-        // downward with its reel (~0.52 cells at 96 ms) rather than standing still at dy = 0.
+        // downward with its reel (~0.5 cells at 112 ms) rather than standing still at dy = 0.
         if (
           style === "symbols" &&
           openingBox &&
           beforeOpeningRaw &&
-          at96OpeningRaw
+          at112OpeningRaw
         ) {
           const { width: ow, height: oh } = beforeOpeningRaw.info;
           const colBounds = [0, 1, 2, 3, 4, 5].map(
@@ -2368,7 +2369,7 @@ for (const style of ["boxes", "symbols"] as const) {
           for (let col = 0; col < 5; col++) {
             const match = bestVerticalShift(
               beforeOpeningRaw.data,
-              at96OpeningRaw.data,
+              at112OpeningRaw.data,
               ow,
               oh,
               colBounds,

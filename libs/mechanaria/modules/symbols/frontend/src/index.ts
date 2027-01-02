@@ -462,11 +462,11 @@ function symbolsOn(area: StageElement, tall: () => TallReels | undefined) {
       moved = false;
       start ??= current;
       const { distance, landsAt } = frame;
+      // A reel that does not blur shows no more above the opening than at rest.
+      const shownAbove =
+        frame.blur === undefined ? (stripPadding?.above ?? 1) : rollingAbove;
       // Keep the landing grid once its first picture can reach the opening.
-      if (
-        landsAt !== undefined &&
-        distance + rows + rollingAbove - 1 > landsAt
-      ) {
+      if (landsAt !== undefined && distance + rows + shownAbove - 1 > landsAt) {
         landing ??= current;
       }
       whole = Math.floor(distance);
@@ -479,7 +479,7 @@ function symbolsOn(area: StageElement, tall: () => TallReels | undefined) {
       const resultGrid =
         landsAt === undefined ? undefined : (landing ?? current);
       for (const [i, draw] of slots.entries()) {
-        if (i < above - rollingAbove) {
+        if (i < above - shownAbove) {
           draw(undefined);
           continue;
         }
@@ -492,7 +492,7 @@ function symbolsOn(area: StageElement, tall: () => TallReels | undefined) {
           scaledRows &&
           phase === undefined &&
           start.length > 0 &&
-          cell >= -rollingAbove &&
+          cell >= -shownAbove &&
           cell < rows + below
         )
           // The first spin carries the visible edges of the shared resting drawing with it.
