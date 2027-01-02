@@ -415,6 +415,9 @@ test("F1 + F2: ?check runs twice on a --check preview (portrait and landscape) w
         }
       });
       await page.clock.install();
+      // Only the steps below move the page's clock. Left running, it would also run while
+      // a slow answer is on its way, and the page would ask for the round again.
+      await page.clock.pauseAt(Date.now() + 1_000);
       await drawLess(page);
       await page.goto(`${url}?check`);
       const result = page.locator("#mechanaria-check-result");
