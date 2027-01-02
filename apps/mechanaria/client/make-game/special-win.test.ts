@@ -200,8 +200,9 @@ describe("made-game soft special win", () => {
       expect(sawSignVisible, `${name} must never show special-win`).toBe(false);
       expect(sawSecondLook, `${name} must never change look`).toBe(false);
       if (name === "loss") {
-        expect(duration).toBeGreaterThanOrEqual(2550);
-        expect(duration).toBeLessThanOrEqual(2750);
+        // The first stop, four gaps of four cells and the knock: 2,363 ms.
+        expect(duration).toBeGreaterThanOrEqual(2360);
+        expect(duration).toBeLessThanOrEqual(2420);
       }
       // Wait past reel-stop sound tails (1040 ms) to verify no background special-win fade or look transition runs.
       for (let t = 0; t < 1040; t += 16) {

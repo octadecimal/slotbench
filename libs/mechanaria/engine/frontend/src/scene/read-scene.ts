@@ -20,6 +20,7 @@ import type {
   ClipFact,
 } from "mechanaria-engine-core/systems/frontend/stage";
 import { boxThrough, relative } from "./matrix.ts";
+import { reelStripPadding } from "./geometry.ts";
 
 /** Where an element is at rest, from its parent. */
 export type { Placement };
@@ -125,6 +126,8 @@ export interface Scene extends SceneLayout {
   readonly clips?: readonly ClipFact[];
   readonly motion?: SceneMotion;
   readonly warnings?: readonly SceneWarning[];
+  /** The rows beyond the reel opening that the pictures of the symbols need. */
+  readonly reelPadding?: ReturnType<typeof reelStripPadding>;
 }
 
 /** Reads a scene document through `@slotbench/scene`. Throws when it cannot be drawn. */
@@ -174,7 +177,7 @@ export function readScene(json: unknown): Scene {
   };
   const { landscape, portrait } = forLook();
   const warnings = sceneWarnings(document);
-  return {
+  const scene: Scene = {
     ...landscape,
     document,
     ...(portrait && { portrait }),
@@ -184,6 +187,7 @@ export function readScene(json: unknown): Scene {
     }),
     ...(warnings.length && { warnings }),
   };
+  return { ...scene, reelPadding: reelStripPadding(scene) };
 }
 
 function readSymbols(

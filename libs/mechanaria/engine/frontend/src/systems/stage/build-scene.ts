@@ -553,8 +553,6 @@ export function buildScene(
     portrait: [] as (() => void)[],
   };
 
-  ensureSymbolBlurs();
-
   let reelsElement: DrawnElement | undefined;
   /** Set where soft edges widen what cuts the reels. */
   let redrawOpening: (() => void) | undefined;
@@ -661,6 +659,7 @@ export function buildScene(
                 rows: first.grid.rows,
                 symbolHost,
                 ...(registerCell && { registerCell }),
+                onBlur: ensureSymbolBlurs,
                 onEdges: () => {
                   // Once for the scene, and only for a game that asks for soft edges.
                   if (!softEdges) {

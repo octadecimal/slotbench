@@ -74,6 +74,82 @@ it("refuses a soft edge at reels it cannot be drawn with, by name", () => {
   expect(errorsFor(0, { ...table, reelClip: {} })).toEqual([]);
 });
 
+it("refuses anticipation at reels whose stops lie too close together", () => {
+  const reelSet = demo.frontend.children["reelSet"]!;
+  if (!("settings" in reelSet)) throw new Error("The reel set has settings.");
+  const table = { ...scenes["pocket-table"]!, symbols: ["cherry", "lemon"] };
+  const errorsFor = (
+    stagger: number,
+    scene: typeof table = table,
+    more: Record<string, number> = {},
+    references: Extract<
+      typeof reelSet,
+      { settings: object }
+    >["references"] = reelSet.references,
+  ) =>
+    check({
+      game: {
+        ...demo,
+        frontend: {
+          ...demo.frontend,
+          children: {
+            ...demo.frontend.children,
+            reelSet: {
+              ...reelSet,
+              references,
+              settings: {
+                ...reelSet.settings,
+                tensionSymbol: "cherry",
+                tensionCount: 3,
+                stagger,
+                ...more,
+              },
+            },
+          },
+        },
+      },
+      scenes: { "pocket-table": scene },
+    }).errors.map(({ message }) => message);
+  const refused = (left: number, needed: number) =>
+    `Mechanaria cannot hold back a reel for the tensionSymbol "cherry": with this stagger, speed and startStagger, the next reel is ${left} cells from its stop when one lands, and ${needed} are needed, in scene "pocket-table".`;
+
+  // 286 ms at 14 cells a second are four cells, for three rows.
+  expect(errorsFor(286)).toEqual([]);
+  expect(errorsFor(140)).toEqual([refused(2, 3)]);
+  // The module moves what "cells" names, so a game without a root for it is seen too.
+  const { "reels.root": root, ...others } = reelSet.references ?? {};
+  expect(root).toBeDefined();
+  expect(
+    errorsFor(
+      140,
+      table,
+      {},
+      {
+        ...others,
+        "reels.cells": { scene: "pocket-table", element: "cells" },
+      },
+    ),
+  ).toEqual([refused(2, 3)]);
+  // A reel that starts later has further to roll when the one before it lands.
+  expect(errorsFor(286, table, { startStagger: 143 })).toEqual([]);
+  expect(errorsFor(143, table, { startStagger: 71 })).toEqual([
+    refused(1.9, 3),
+  ]);
+  const tall = {
+    ...table,
+    reelPadding: { above: 3, below: 0, blurAbove: 4, blurBelow: 1 },
+  };
+  expect(errorsFor(286, tall)).toEqual([refused(4, 5)]);
+  // The blurred pictures count only for a reel that blurs.
+  const smeared = {
+    ...table,
+    reelPadding: { above: 1, below: 0, blurAbove: 3, blurBelow: 1 },
+  };
+  expect(errorsFor(214, smeared)).toEqual([]);
+  expect(errorsFor(214, smeared, { blurSpeed: 14 })).toEqual([refused(3, 5)]);
+  expect(errorsFor(214, table, { edgeFade: 0.3 })).toEqual([refused(3, 4)]);
+});
+
 /** The demo with other orchestrations in its top group. */
 const answering = (
   orchestrations: Game["frontend"]["orchestrations"],

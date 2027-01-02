@@ -1,111 +1,121 @@
 import { describe, expect, it } from "vitest";
 import {
-  landingAt,
-  spinDistance,
-  spinning,
-  spinVelocity,
-  stopping,
+  arrivesAfter,
+  knockAt,
+  speedAt,
+  wayAt,
+  type Knock,
+  type KnockShape,
 } from "./motion.ts";
 
-describe("motion", () => {
-  it("matches main's exact spinning and stopping numbers when new settings are 0", () => {
-    const strip = { length: 3, speed: 0.028 };
-    const zeroMotion = { pullDistance: 0, pullMs: 0, startStagger: 0 };
+const motion = { speed: 0.014, speedUpMs: 120, liftCells: 0.065, liftMs: 160 };
 
-    // Taken from main before Slice 8 changes.
-    const mainSpinning: readonly (readonly [number, number])[] = [
-      [0, 0],
-      [50, 0.14],
-      [125, 0.875],
-      [250, 0.5],
-      [500, 1.5],
-    ];
-    for (const [ms, expected] of mainSpinning) {
-      expect(spinning(strip, ms, zeroMotion, 0)).toBeCloseTo(expected, 10);
-      expect(spinning(strip, ms, zeroMotion, 2)).toBeCloseTo(expected, 10);
-    }
-
-    const landsIn = 3 / 0.028 + 120;
-    const stopParams = { from: 1.5, landsIn, bounce: 0.12, bounceMs: 0 };
-    const mainStopping: readonly (readonly [number, number | undefined])[] = [
-      [0, 1.5],
-      [100, (1.5 + (7.5 * 100) / landsIn) % 3],
-      [landsIn, 0],
-      [landsIn + 90, 0.12],
-      [landsIn + 181, undefined],
-    ];
-    for (const [ms, expected] of mainStopping) {
-      const actual = stopping(strip, stopParams, ms);
-      if (expected === undefined) expect(actual).toBeUndefined();
-      else expect(actual).toBeCloseTo(expected, 10);
-    }
-  });
-
-  it("pulls back smoothly, starts reels one after another, and has no step in place or speed", () => {
-    const speed = 0.028;
-    const motion = { pullDistance: 0.14, pullMs: 150, startStagger: 80 };
-
-    // Reel 1 stays at 0 until 80 ms.
-    expect(spinDistance(speed, 0, motion, 1)).toBe(0);
-    expect(spinDistance(speed, 80, motion, 1)).toBe(0);
-
-    // Reel 0 pulls back to -0.14 at 150 ms, with < 1 cell moved at 120 ms.
-    expect(Math.abs(spinDistance(speed, 120, motion, 0))).toBeLessThan(1);
-    expect(spinDistance(speed, 75, motion, 0)).toBeCloseTo(-0.07, 10);
-    expect(spinDistance(speed, 150, motion, 0)).toBeCloseTo(-0.14, 10);
-    expect(spinVelocity(speed, 150, motion, 0)).toBeCloseTo(0, 10);
-
-    // Continuous position and velocity across pull -> speedUp -> full speed.
-    for (let ms = 1; ms <= 600; ms += 1) {
-      const prevD = spinDistance(speed, ms - 1, motion, 0);
-      const currD = spinDistance(speed, ms, motion, 0);
-      const currV = spinVelocity(speed, ms, motion, 0);
-      expect(Math.abs(currD - prevD)).toBeLessThanOrEqual(speed + 1e-6);
-      const prevV = spinVelocity(speed, ms - 1, motion, 0);
-      expect(Math.abs(currV - prevV)).toBeLessThan(0.003);
-    }
-  });
-
-  it("lands at landsAt and springs past and back over 320 ms without reversing", () => {
-    const startVelocity = 0.028;
-    const fromDistance = 20;
-    const landsIn = 1200;
-    const landsAt = Math.round(
-      fromDistance + 0.5 * (startVelocity + 0.008) * landsIn,
-    );
-    const params = {
-      fromDistance,
-      landsAt,
-      landsIn,
-      startVelocity,
-      bounce: 0.12,
-      bounceMs: 320,
-    };
-
-    // Decelerates monotonically to landsAt without reversing.
-    let prev = fromDistance;
-    for (let ms = 1; ms < landsIn; ms += 10) {
-      const { distance, velocity } = landingAt(params, ms);
-      expect(distance).toBeGreaterThan(prev);
-      expect(velocity).toBeGreaterThan(0);
-      prev = distance!;
-    }
-    expect(landingAt(params, landsIn).distance).toBeCloseTo(landsAt, 10);
-    expect(landingAt(params, landsIn + 160).distance).toBeCloseTo(
-      landsAt + 0.12,
+describe("the way of a reel", () => {
+  it("lifts, drops into its speed and never changes it again", () => {
+    expect(wayAt(motion, 0)).toBe(0);
+    expect(wayAt(motion, 20)).toBeLessThan(0);
+    expect(wayAt(motion, 360)).toBeCloseTo(
+      0.014 * (360 - 120 * (1 - Math.exp(-3))),
       10,
     );
-    expect(landingAt(params, landsIn + 320).distance).toBeUndefined();
+    expect(speedAt(motion, 360)).toBeGreaterThan(0.014 * 0.95);
+    for (let ms = 1; ms <= 3000; ms += 1) {
+      expect(Math.abs(wayAt(motion, ms) - wayAt(motion, ms - 1))).toBeLessThan(
+        0.0142,
+      );
+    }
+    expect(wayAt(motion, 2000) - wayAt(motion, 1000)).toBeCloseTo(14, 2);
   });
 
-  it("treats pullMs 0 with a non-zero pullDistance as no pull (never jumps negatively)", () => {
-    const speed = 0.028;
-    const motion = { pullDistance: 0.14, pullMs: 0, startStagger: 0 };
-    expect(spinDistance(speed, 0, motion, 0)).toBe(0);
-    expect(spinDistance(speed, 1, motion, 0)).toBeGreaterThanOrEqual(0);
-    expect(spinDistance(speed, 100, motion, 0)).toBeCloseTo(
-      spinDistance(speed, 100, { pullDistance: 0, pullMs: 0 }, 0),
-      10,
+  it.each([
+    [13, 120],
+    [17, 120],
+    [29, 120],
+    [18, 500],
+    [32, 1000],
+    [1, 1000],
+  ])(
+    "is %i cells on when it arrives there, with %i ms to speed up",
+    (cells, speedUpMs) => {
+      const slow = { ...motion, speedUpMs };
+      const when = arrivesAfter(slow, cells);
+      expect(wayAt(slow, when)).toBeCloseTo(cells, 8);
+      // Not there before, or the reel would stand still until it knocks.
+      expect(wayAt(slow, when - 1)).toBeLessThan(cells);
+    },
+  );
+
+  it("is there at once when it has no way to go, and on time without a ramp", () => {
+    expect(arrivesAfter(motion, 0)).toBeCloseTo(0, 3);
+    expect(arrivesAfter({ ...motion, speedUpMs: 0 }, 14)).toBe(1000);
+  });
+});
+
+describe("the knock", () => {
+  const knock = (shape: KnockShape, size: number, restMs = 170): Knock => ({
+    shape,
+    size,
+    restMs,
+  });
+  const samples = (one: Knock) =>
+    Array.from({ length: 3201 }, (_, i) => ({
+      ms: i / 10,
+      at: knockAt(one, i / 10),
+    }));
+
+  it.each([
+    ["light", 0.051, 42],
+    ["hanging", 0.058, 55],
+    ["heavy", 0.084, 62],
+    ["ringing", 0.032, 52.4],
+    ["spring", 0.12, 85],
+  ] as const)("%s goes %f cells down after %f ms", (shape, size, when) => {
+    const highest = samples(knock(shape, size)).reduce((a, b) =>
+      b.at > a.at ? b : a,
     );
+    expect(highest.at).toBeCloseTo(size, 5);
+    expect(highest.ms).toBeCloseTo(when, 0);
+  });
+
+  it("rings a little above its place after that", () => {
+    // A longer knock than the default one, which is at rest before the ring is back up.
+    const lowest = samples(knock("ringing", 0.032, 320)).reduce((a, b) =>
+      b.at < a.at ? b : a,
+    );
+    expect(lowest.at).toBeCloseTo(-0.0139, 3);
+    expect(lowest.ms).toBeGreaterThan(160);
+    expect(lowest.ms).toBeLessThan(185);
+  });
+
+  it.each(
+    (["light", "hanging", "heavy", "ringing"] as const).flatMap((shape) =>
+      (
+        [
+          [170, 100],
+          [320, 250],
+          [100, 50],
+        ] as const
+      ).map(([restMs, from]) => [shape, restMs, from] as const),
+    ),
+  )(
+    "%s at rest after %i ms is its curve until %i ms and eases from there, without a jump or a kink",
+    (shape, restMs, from) => {
+      const size = 0.08;
+      const whole = knock(shape, size, 100_000);
+      const eased = knock(shape, size, restMs);
+      expect(knockAt(eased, from)).toBe(knockAt(whole, from));
+      expect(knockAt(eased, from + 10)).not.toBe(knockAt(whole, from + 10));
+      const slope = (ms: number) =>
+        (knockAt(eased, ms + 0.001) - knockAt(eased, ms - 0.001)) / 0.002;
+      expect(slope(from - 0.01)).toBeCloseTo(slope(from + 0.01), 5);
+      // Rest is reached with no speed left.
+      expect(slope(restMs - 0.01)).toBeCloseTo(0, 5);
+      expect(knockAt(eased, restMs)).toBe(0);
+    },
+  );
+
+  it("is nothing without a size or a time", () => {
+    expect(knockAt({ shape: "light", size: 0, restMs: 320 }, 42)).toBe(0);
+    expect(knockAt({ shape: "light", size: 0.05, restMs: 0 }, 42)).toBe(0);
   });
 });

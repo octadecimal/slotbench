@@ -51,7 +51,8 @@ const configFile = fileURLToPath(
   new URL("../vite.config.mjs", import.meta.url),
 );
 
-const spinEndMs = 2640;
+/** When the last reel of Sample Six is at rest: its first stop, four gaps and the knock. */
+const spinEndMs = 1049 + 4 * 286 + 170;
 const compact = { width: 800, height: 450 } as const;
 const figureView = { width: 480, height: 270 } as const;
 const figureShirt = { x: 385, y: 147 } as const;
@@ -2764,20 +2765,12 @@ stage.running.call = (action, data) => {
     for (let i = 0; i < reduced.ends.length; i++) {
       const clip = reduced.ends[i]!.clip;
       const shift = normal.ends[i]!.at - reduced.ends[i]!.at;
-      if (clip === "land") {
-        // `land` starts on `reelLanded` in both modes, so it ends at the same time.
-        expect(
-          Math.abs(shift),
-          `land clip #${i} end shift`,
-        ).toBeLessThanOrEqual(50);
-      } else {
-        // Post-spin clips wait for rest: normal has a 320 ms spring while reduced motion
-        // skips the spring and finishes the 120 ms blur fade (~200 ms earlier).
-        expect(shift, `${clip} clip #${i} end shift`).toBeGreaterThanOrEqual(
-          150,
-        );
-        expect(shift, `${clip} clip #${i} end shift`).toBeLessThanOrEqual(250);
-      }
+      // `land` starts at the hard stop in both modes, and the clips after the spin when the
+      // reels are at rest, which is as late with less movement, where the knock is smaller.
+      expect(
+        Math.abs(shift),
+        `${clip} clip #${i} end shift`,
+      ).toBeLessThanOrEqual(50);
     }
   });
 
@@ -2877,12 +2870,12 @@ stage.running.call = (action, data) => {
           });
         }
 
-        // Wait until reel 2 lands (3rd reel-stop), then advance 144 ms past landing so
-        // the 120 ms blur fade has finished while the 300 ms `land` clip is still mid-flight.
+        // Wait until reel 2 lands (3rd reel-stop), then advance 176 ms past landing so the
+        // knock is over while the 300 ms `land` clip is still mid-flight.
         while ((await countSounds("reel-stop")) - stopsBefore < 3) {
           await page.clock.runFor(16);
         }
-        await page.clock.runFor(144);
+        await page.clock.runFor(176);
         const playingCol2Land = await page.evaluate(() => {
           const playing = window.__plGame?.stage.read("playing");
           return Array.isArray(playing)
@@ -2897,7 +2890,7 @@ stage.running.call = (action, data) => {
         });
         expect(
           playingCol2Land,
-          `land clip must be active on column 2 after blur fade (${label})`,
+          `land clip must be active on column 2 after the knock (${label})`,
         ).toBe(3);
         const col2A = await grabRaw(page, col2Clip);
         await page.clock.runFor(96);

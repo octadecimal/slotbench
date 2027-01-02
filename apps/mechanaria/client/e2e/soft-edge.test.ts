@@ -80,8 +80,11 @@ async function folderFor(name: string) {
   return root;
 }
 
-/** A still copy of Sample Six without a frame, with settings of its own for the roll. */
-async function softGame(name: string, edgeFade: number) {
+/**
+ * A still copy of Sample Six without a frame, with settings of its own for the roll. The
+ * reels stop together, unless a round is to show Anticipation.
+ */
+async function softGame(name: string, edgeFade: number, anticipates: boolean) {
   const folder = await winGame(await folderFor(name), false, true);
   await stillScene(folder, 1.2);
   const scenePath = join(folder, "scene/scene.json");
@@ -92,13 +95,15 @@ async function softGame(name: string, edgeFade: number) {
   await writeFile(scenePath, JSON.stringify(scene));
   await setReels(folder, {
     edgeFade,
-    pullDistance: 0.3,
+    // A lift that still shows above the opening while the reel gets to its speed.
+    pullDistance: 1,
     pullMs: 300,
     bounce: 0.3,
     springMs: 300,
     minSpinMs: 1200,
-    stagger: 0,
-    tensionCount: 3,
+    // Four cells between two stops, which a reel that is held back needs.
+    stagger: anticipates ? 286 : 0,
+    tensionCount: anticipates ? 3 : 0,
   });
   return folder;
 }
@@ -246,7 +251,13 @@ async function lostGraphics(page: Page) {
 async function openingGame(name: string, edgeFade: number, sheet = false) {
   const folder = await copyGame(await folderFor(name), "opening-six");
   await bare(folder);
-  await setReels(folder, { edgeFade, stagger: 0, minSpinMs: 0 });
+  // These reels stop together, so none can be held back.
+  await setReels(folder, {
+    edgeFade,
+    stagger: 0,
+    minSpinMs: 0,
+    tensionCount: 0,
+  });
   await editGame(folder, (game) => {
     const { orchestrations, children } = game.frontend;
     for (const id of Object.keys(orchestrations)) {
@@ -293,7 +304,7 @@ const shoot = async (page: Page, at?: Around) =>
   page.screenshot({ clip: (at ?? (await around(page))).clip });
 
 /** The moments of a spin that show its rules: the pull-back, the run and the landing. */
-const moments = { early: 150, running: [600, 800], late: [1350, 1600] };
+const moments = { early: 100, running: [600, 800], late: [1230, 1600] };
 
 /** One round from rest to rest, pictured at those moments. */
 async function spin(page: Page) {
@@ -340,9 +351,12 @@ async function expectSoftEdge(soft: Spin, hard: Spin) {
 }
 
 /** The same in a game without the soft edge, and then in one with it. */
-async function both<T>(run: (folder: string, soft: boolean) => Promise<T>) {
-  const hard = await run(await softGame("hard", 0), false);
-  const soft = await run(await softGame("soft", zone), true);
+async function both<T>(
+  run: (folder: string, soft: boolean) => Promise<T>,
+  anticipates = false,
+) {
+  const hard = await run(await softGame("hard", 0, anticipates), false);
+  const soft = await run(await softGame("soft", zone, anticipates), true);
   return { hard, soft };
 }
 
@@ -428,7 +442,7 @@ test("after an interruption, every symbol at rest is whole", async ({
     const at = await around(page);
     await close();
     return { at, rests };
-  });
+  }, true);
   for (const [i, [name]] of rounds.entries()) {
     expect(await same(soft.rests[i]!, hard.rests[i]!, soft.at), name).toBe(
       true,
@@ -495,7 +509,10 @@ test("symbol clips upload only their geometry at a soft edge, once each", async 
     let living: number[][] = [];
     await clearCount(page);
     for (let i = 0; i < names.length; i++) {
-      await startRound(page);
+      // Steps shorter than a knock, so that every reel is drawn while it knocks, with
+      // the clips of what has landed. A longer step could pass a whole knock by.
+      await ask(page);
+      await pass(page, 2600, 100);
       await toRest(page);
       const total = await count(page);
       const alive = (kind: "Buffer" | "VertexArray") =>
