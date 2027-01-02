@@ -181,6 +181,9 @@ export interface StageElement extends StagePart {
   }): void;
 }
 
+/** How far above its symbol the faint copy of a rolling reel lies, in rows. */
+export const trailRise = 0.187;
+
 export interface ReelFrame {
   /** Distance from the start of this spin, in cells, without wrapping. */
   readonly distance: number;

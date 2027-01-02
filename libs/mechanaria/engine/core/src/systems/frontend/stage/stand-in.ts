@@ -81,6 +81,7 @@ export interface PartSnapshot {
   readonly pose: Pose;
   readonly attached: readonly Attached[];
   readonly blur?: number;
+  readonly trail?: number;
   readonly shade?: number;
 }
 
@@ -668,6 +669,7 @@ class RecordedReel extends RecordedPart implements ReelPart {
     if (height !== rest.height) this.#travel.relayout();
   }
   #blur = 0;
+  #trail = 0;
   readonly #slots = new Map<number, number>();
   #tall: (() => TallState | undefined) | undefined;
   /** The clips of the scene, which the elements of an open reel may have. */
@@ -720,10 +722,12 @@ class RecordedReel extends RecordedPart implements ReelPart {
   }
   override move(x: number, y: number) {
     this.#blur = 0;
+    this.#trail = 0;
     this.#travel.move(x, y);
   }
   roll(y: number, frame?: ReelFrame) {
     this.#blur = frame && !frame.settled ? (frame.blur ?? 0) : 0;
+    this.#trail = frame && !frame.settled ? (frame.trail ?? 0) : 0;
     this.#travel.roll(y, frame);
   }
   readonly onRoll = this.#travel.onRoll;
@@ -731,7 +735,11 @@ class RecordedReel extends RecordedPart implements ReelPart {
     attachedOf: (part: RecordedPart) => readonly Attached[],
   ): PartSnapshot {
     const base = super.partSnapshot(attachedOf);
-    return this.#blur > 0 ? { ...base, blur: this.#blur } : base;
+    return {
+      ...base,
+      ...(this.#blur > 0 && { blur: this.#blur }),
+      ...(this.#trail > 0 && { trail: this.#trail }),
+    };
   }
 }
 

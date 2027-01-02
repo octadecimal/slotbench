@@ -28,6 +28,7 @@ import {
   type TextLook,
   type TextNode,
   type TextRoom,
+  trailRise,
 } from "mechanaria-engine-core/systems/frontend/stage";
 import {
   boxThrough,
@@ -255,7 +256,6 @@ function fitIntoReel(
 const white = 0xffffff;
 
 /** How far above its symbol the faint copy is, in parts of a row. */
-const copyAbove = 0.187;
 
 /** One color multiplied by another, channel by channel. */
 const multiplied = (color: number, by: number) =>
@@ -1167,7 +1167,7 @@ export class DrawnPart implements StagePart {
           if (copied) {
             place(blurSprite, look.symbol, own);
             if (!cellContainer) blurSprite.tint = symbolSprite.tint;
-            blurSprite.y -= (copyAbove * this.rest.height) / reelOptions.rows;
+            blurSprite.y -= (trailRise * this.rest.height) / reelOptions.rows;
             blurSprite.alpha = this.#trail * seen;
             blurSprite.renderable = true;
           } else if (hasBlur && blurAlpha > 0 && look.blur) {

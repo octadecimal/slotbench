@@ -1550,6 +1550,29 @@ describe("picture cost budget", () => {
     }
   });
 
+  it("counts the faint copy above each rolling symbol, and none at rest", async () => {
+    const result = await checkBudget({
+      game: sampleSix.game,
+      scene: scenesOf(sampleSix)["pocket-table"]!,
+      rounds: sampleSix.rounds,
+      math: sampleSix.math,
+      imageInfo: sampleSixInfo,
+    });
+    expect(result.problems).toEqual([]);
+    for (const layoutName of ["landscape", "portrait"] as const) {
+      const [rest, spin] = (["rest", "spin"] as const).map((moment) =>
+        result.moments.find(
+          (m) => m.layout === layoutName && m.moment === moment,
+        )!,
+      );
+      const copies = (layers: typeof spin.layers) =>
+        layers.filter(({ name }) => name.startsWith("symbol-trail:"));
+      expect(copies(rest!.layers)).toEqual([]);
+      // Three rows and one coming or going, on five reels.
+      expect(copies(spin!.layers).length).toBeGreaterThanOrEqual(15);
+    }
+  });
+
   it("counts the 4th visible symbol and taller smeared height during spin, tension-start, and tension-end", async () => {
     const scene = scenesOf(sampleSix)["pocket-table"]!;
     const result = await checkBudget({
