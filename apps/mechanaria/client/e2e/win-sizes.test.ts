@@ -10,7 +10,7 @@ import { mustPass } from "mechanaria-engine-core/contract";
 import { checkRecordedRound } from "mechanaria-engine-core/wire";
 import sharp from "sharp";
 import { createServer as vite, type ViteDevServer } from "vite";
-import { copyGame, session } from "./game-folder.ts";
+import { boxesLook, copyGame, session } from "./game-folder.ts";
 import { compare } from "./pictures.ts";
 import { createServer, freePort } from "./server.ts";
 import { listenToSpeakers, soundsInOrder } from "./speakers.ts";
@@ -541,6 +541,8 @@ test.beforeAll(async () => {
     copyGame(s6ArRoot, "sample-six"),
     copyGame(plRoot, "pocket-lines"),
   ]);
+  // These tests time and look at the gold boxes and their sheet.
+  await Promise.all([boxesLook(s6Folder), boxesLook(s6ArFolder)]);
   await Promise.all([
     prepareSampleSixRounds(s6Folder),
     preparePocketLinesRounds(plFolder),
