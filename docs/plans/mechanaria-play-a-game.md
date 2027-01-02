@@ -860,6 +860,23 @@ Rules:
 - The bet leaves the balance that is shown as soon as it is accepted.
 - For the later regulatory pass: what stands in Auto's place in a game that does not allow Auto. Until then the place stays empty.
 
+### Slice 13e: The reels start with the press
+
+- **Status:** authorized on Jan 2, 2027
+- **Merge:** on green
+- **Depends on:** Slice 13b
+- **Touches:** `apps/mechanaria/**`, `libs/mechanaria/engine/**`, `libs/mechanaria/modules/reels/**`, `docs/plans/mechanaria-play-a-game.md`
+
+**Outcome** A press on Spin that the page accepts starts the reels in the same picture, whatever the connection does. When the answer comes, they land on it. When the spin is refused, they come to rest on the grid that was there, and nothing is lost. **Changes for members** On a slow connection the demo no longer stands still after a press.
+
+- **The engine answers `spin-started` at the press.** That event is the second of every round and carries nothing, so its answers run before the round is there. Those to `round-started` may read the round, so they run when it comes, and the walk then takes the running spin on without starting it again.
+- **The last win leaves at the press too:** its amount, its highlight and what opened on the reels. Nothing waits for that.
+- **A late answer costs only what it must.** The shortest spin time and the pause between bets count from the press. Reels that already rolled long enough land as soon as they can, with their usual distances, knock and Anticipation.
+- **Refused, or the connection lost:** the reels land on the grid that was shown, without Anticipation, and no result, amount or celebration follows. A refused spin gives the balance back at once. While the connection is lost the round stays awaited, and one that comes after all plays from its start.
+- **Only a press does this.** A reload, a jump, the studio and a recorded round are as before.
+
+**Verify** Tests walk answers after 0, 1, 200, 1,500 and 5,000 ms, refusals after each of these and a lost and found connection. With an answer at once, every picture and sound is as before. A browser shows that the first picture after the press moves, in both layouts, and measures press to answer to landing. The check of [Slice 5c](#slice-5c-nothing-is-celebrated-that-is-not-won) plays a late answer and a refused spin after a big win.
+
 ### Slice 13c: The sample games use the shared interface
 
 - **Status:** proposed
