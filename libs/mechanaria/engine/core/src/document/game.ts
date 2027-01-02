@@ -56,6 +56,18 @@ export const gameSchema = z
       )
       .default({})
       .describe("The sound bank. The asset manifest has each file."),
+    limiter: z
+      .strictObject({
+        threshold: z.number().min(-100).max(0).describe("In decibels."),
+        knee: z.number().min(0).max(40).describe("In decibels."),
+        ratio: z.number().min(1).max(20),
+        attack: z.number().min(0).max(1).describe("In seconds."),
+        release: z.number().min(0).max(1).describe("In seconds."),
+      })
+      .optional()
+      .describe(
+        "Holds loud sounds down, last before the speakers. It is the browser's compressor: below the threshold it scales every quiet sound by the same constant factor and compresses nothing.",
+      ),
     text: z
       .record(
         z.string().regex(/^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/),

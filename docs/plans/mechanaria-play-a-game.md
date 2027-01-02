@@ -15,12 +15,12 @@ Proposed on Dec 28, 2026. Its slices are released with the merge of this plan (D
 
 A trial made finished pictures for more than ten games. They move only in demo pages, where nothing is won or lost. The format plan teaches Mechanaria to show such pictures. Four things are missing beside it:
 
-| Missing today | Slice |
-| --- | --- |
-| The demo game's math has the right grid, 5 by 3, but only two symbols | 1 |
-| The page and the server know one game, Pocket Lines, by name | 2 |
+| Missing today                                                                                                                 | Slice    |
+| ----------------------------------------------------------------------------------------------------------------------------- | -------- |
+| The demo game's math has the right grid, 5 by 3, but only two symbols                                                         | 1        |
+| The page and the server know one game, Pocket Lines, by name                                                                  | 2        |
 | Nothing turns a folder of finished pictures into a scene that Mechanaria reads. Scenaria's export reads only its own projects | 3 and 3a |
-| Those pictures have no spin button, no bet and no display for a win | 3 |
+| Those pictures have no spin button, no bet and no display for a win                                                           | 3        |
 
 ## Decisions
 
@@ -82,12 +82,12 @@ A win has a size, and the size decides everything else. It is the win that the r
 - **The whole round counts,** what it pays in the end against what was bet on it. So a special win that pays up to the bet gets no sign, sound or second look either. No special win of the first game does, because the smallest pays four times the bet.
 - **One field of the engine says it,** `settled.celebrates`. The parts that show a win ask only for that. In a round with [falling symbols](#falling-symbols) each step before the end asks whether the total so far is above the bet.
 
-| Size | Win ÷ bet | Share of this math's rounds that pay | Length with one line | Figure | Particles |
-| --- | --- | --- | --- | --- | --- |
-| None, only a return | up to 1 | 34% | 0.6 s | stays as it is | none |
-| Small | above 1, under 3 | 26% | 1.3 s | changes its pose in a short squash, no jump | 16 |
-| Medium | from 3 | 31% | 2.2 s | one jump | 44 |
-| Big | from 8 | 9%, one round in 33 | 2.7 s | three jumps, each lower | 96 |
+| Size                | Win ÷ bet        | Share of this math's rounds that pay | Length with one line | Figure                                      | Particles |
+| ------------------- | ---------------- | ------------------------------------ | -------------------- | ------------------------------------------- | --------- |
+| None, only a return | up to 1          | 34%                                  | 0.6 s                | stays as it is                              | none      |
+| Small               | above 1, under 3 | 26%                                  | 1.3 s                | changes its pose in a short squash, no jump | 16        |
+| Medium              | from 3           | 31%                                  | 2.2 s                | one jump                                    | 44        |
+| Big                 | from 8           | 9%, one round in 33                  | 2.7 s                | three jumps, each lower                     | 96        |
 
 - **The length of a win** counts from the moment when all reels rest until the next spin is free. The boxes come first, 600 ms for each line, and the count takes the rest. With several lines the boxes share at most 1,200 ms, and the time beyond 600 ms is added to the length. So no win is longer than 3.3 s, unless its sign for a special win asks for more. Today one line takes 1.8 s, two take 3.6 s and more lines take longer still, because each line has a count of its own. That sign still stays for at least 2.5 s after the boxes. From Slice 5d on, a special win is 0.6 s longer, because the scene passes into its second look before the first box. A game with [a throw](mechanaria-full-screen-demo.md#the-throw) has times of its own for that.
 - **The count is one movement,** also over several lines. It slows down at its end, reaches the amount after three quarters of its time, and then stands still.
@@ -100,12 +100,12 @@ A win has a size, and the size decides everything else. It is the win that the r
 
 Its own style makes a game. So these are choices of each game and not of the engine. The list names them, the command writes them into the game's own files, and each has a default that suits every game.
 
-| Choice | In the list | Default | Others |
-| --- | --- | --- | --- |
-| How symbols land | `landing` | `same`: each symbol is squashed and springs back with its reel | `material`: each as what it is made of. `reel`: the whole reel springs, and its symbols stay still ([Slice 7](#slice-7-symbols-that-move-in-their-own-way)) |
-| What shows a win | `wins.style` | `symbols`: no box, the winners grow and the rest are dimmed ([Slice 12j](#slice-12j-wins-grow-and-dim-by-default)) | `boxes`, in one of three kinds and a color ([Slice 5e](#slice-5e-boxes-that-never-touch-and-wins-without-boxes)) |
-| The light of the scene | `hours` | none: one look, and a second one at a special win | several hours that pass by themselves, in a fixed order. A special win then only changes how bright things are ([the full screen plan](mechanaria-full-screen-demo.md#the-hours-of-a-day)) |
-| The look of the symbols | their pictures, by their part in the math | none | another set is six other files and one run of the command |
+| Choice                  | In the list                               | Default                                                                                                            | Others                                                                                                                                                                                     |
+| ----------------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| How symbols land        | `landing`                                 | `same`: each symbol is squashed and springs back with its reel                                                     | `material`: each as what it is made of. `reel`: the whole reel springs, and its symbols stay still ([Slice 7](#slice-7-symbols-that-move-in-their-own-way))                                |
+| What shows a win        | `wins.style`                              | `symbols`: no box, the winners grow and the rest are dimmed ([Slice 12j](#slice-12j-wins-grow-and-dim-by-default)) | `boxes`, in one of three kinds and a color ([Slice 5e](#slice-5e-boxes-that-never-touch-and-wins-without-boxes))                                                                           |
+| The light of the scene  | `hours`                                   | none: one look, and a second one at a special win                                                                  | several hours that pass by themselves, in a fixed order. A special win then only changes how bright things are ([the full screen plan](mechanaria-full-screen-demo.md#the-hours-of-a-day)) |
+| The look of the symbols | their pictures, by their part in the math | none                                                                                                               | another set is six other files and one run of the command                                                                                                                                  |
 
 - **Two more ways to show a win were tried:** a line of light through the winners, which the first game with [reels that open](#reels-that-open) uses ([Slice 12d](#slice-12d-a-line-of-light-runs-through-the-winners)), and a figure that causes it, which no game asks for yet. `wins.style` has room for them, and an unknown word is refused by name.
 - **The first real game keeps its boxes.** About it the owner said on Dec 29, 2026: "I mean the win boxes look good, but it overall feels a bit lackluster." Other games come first, so nothing is planned for it here. Slices 6, 7 and 8 use the values of this plan and wait for nothing of that game.
@@ -385,10 +385,10 @@ The first play showed two faults: the sign for a special win covers the middle r
 - **Everything of a box stays inside its own cell,** at every moment: its frame, corner pieces, line, dark edge and running light. At least 1% of the cell stays free on each side. A box now arrives from 93% of its size and settles from below, and no longer widens as it leaves. Its shadow and the glow of its running light are drawn tighter or end at the edge of the cell, so that the crisp box keeps nearly its present size. The soft glow under the symbols is no part of the box and may reach further, as today.
 - **The list gets `wins.style`,** and the command writes it into the game's settings:
 
-| `wins.style` | What shows a win |
-| --- | --- |
-| `boxes`, also without the field | the boxes of `wins.boxKind`, as today |
-| `symbols` | no box. A dark sheet of 56% lies over the whole opening of the reels, at every size of win, and comes within 320 ms. The winning symbols stand above it, so no bright cell is left around them. Each lights up within 260 ms, 85 ms after the one before it, by a soft glow behind it |
+| `wins.style`                    | What shows a win                                                                                                                                                                                                                                                                      |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `boxes`, also without the field | the boxes of `wins.boxKind`, as today                                                                                                                                                                                                                                                 |
+| `symbols`                       | no box. A dark sheet of 56% lies over the whole opening of the reels, at every size of win, and comes within 320 ms. The winning symbols stand above it, so no bright cell is left around them. Each lights up within 260 ms, 85 ms after the one before it, by a soft glow behind it |
 
 - **The glow is a picture that the stage makes once** from each symbol while the game loads. With several lines, the symbols of all lines stay above the sheet, and those of the line that is shown are the brightest.
 - **The others step back** to 95% of their size as the sheet comes, and return as it goes. They stay the still pictures of the reels, inside the opening. At a strength of 0 or with less movement the sheet and a steady glow show, nothing pulses and nothing changes its size.
@@ -409,11 +409,11 @@ The first play showed two faults: the sign for a special win covers the middle r
 
 - **A jump has three parts** and starts with the first box:
 
-| Part | Share of its time | What the figure does |
-| --- | --- | --- |
-| Wind-up | 30% | goes down to 83% of its height and 10% wider, then pushes off |
-| In the air | 56% | flies on the path of a thrown thing, at first 9% taller and narrower |
-| Landing | 14% | down to 87%, 7% wider, and back |
+| Part       | Share of its time | What the figure does                                                 |
+| ---------- | ----------------- | -------------------------------------------------------------------- |
+| Wind-up    | 30%               | goes down to 83% of its height and 10% wider, then pushes off        |
+| In the air | 56%               | flies on the path of a thrown thing, at first 9% taller and narrower |
+| Landing    | 14%               | down to 87%, 7% wider, and back                                      |
 
 - **A medium win has one jump** of 860 ms and 21% of the figure's height. **A big one has three** of 640 ms each: 24%, then 0.62 and 0.34 of that. Then the figure sways until the win ends.
 - **The change of pose is hidden in the movement.** The command puts both pictures on one canvas, with the feet at the same point, and makes the cheering one [another picture of the same part](animatica-foundation.md#slice-11c-show-another-picture-of-a-part). So a win is one movement of one figure. The first picture winds up, and at the push-off, where the figure is fastest, the movement shows the cheering one in the same place and with the same stretch. For a small win this happens at the lowest point of one squash, and so it does on the way back. No frame can show both pictures or neither. The shadow of the first picture stays for both. A movement that changes no picture works as well, so a later one from Animatica can do without it. **The motion format gets one optional mark for this:** a movement with it shows its pictures also at a strength of 0, where today a part always shows its own. So with less movement the pose still changes, and nothing else does.
@@ -440,12 +440,12 @@ The first play showed two faults: the sign for a special win covers the middle r
 
 - **The list gives each symbol one of four moves,** in an optional field `move`:
 
-| Move | What it does | Fixed at |
-| --- | --- | --- |
-| `bend` | bends along a row of joints, most at the free end | the right side, or another one that the list names |
-| `turn` | turns once around its portrait axis in 650 ms, with the same picture on its back | the middle |
-| `swing` | swings by up to 0.22 radians to each side | the middle of its top |
-| `swell` | grows by up to 10% and comes back | the middle of its foot |
+| Move    | What it does                                                                     | Fixed at                                           |
+| ------- | -------------------------------------------------------------------------------- | -------------------------------------------------- |
+| `bend`  | bends along a row of joints, most at the free end                                | the right side, or another one that the list names |
+| `turn`  | turns once around its portrait axis in 650 ms, with the same picture on its back | the middle                                         |
+| `swing` | swings by up to 0.22 radians to each side                                        | the middle of its top                              |
+| `swell` | grows by up to 10% and comes back                                                | the middle of its foot                             |
 
 - **Without the field a symbol swells,** which suits every picture. In the style `symbols` it only holds its growth, as below. Whoever makes the list chooses the move from what the picture shows. A person can change it.
 - **Winning symbols start one after the other,** 130 ms from reel to reel. Each first pops by up to 20% within 260 ms and then makes its move. **In the last 200 ms of the win it eases back,** so it is at rest when the next spin is free. A symbol that plays a clip lies outside the reels' mask, so it must not still move when its reel starts. The command makes the pop and the move of each symbol only as large as fits: it stays inside 99% of its strip. A symbol in several lines moves once and does not start again for each of them.
@@ -455,12 +455,12 @@ The first play showed two faults: the sign for a special win covers the middle r
   - `reel`: the whole reel goes past its place and springs back, as in [Slice 8](#slice-8-reels-with-weight), and no symbol moves alone.
   - `material`: each symbol settles as what it is made of. The reel itself then stops without its spring. The list gives each symbol its `material`, and one without it lands as in `same`:
 
-| `material` | How it lands, in shares of a cell's height | Dust |
-| --- | --- | --- |
-| `stone` | sinks by 8.4%, lowest after 62 ms, and comes back once | two soft puffs at its foot |
-| `metal` | sinks by 4.7%, lowest after 40 ms, short and dense | the same, 0.6 times as large |
-| `flame` | sinks by 5.6%, lowest after 55 ms | none |
-| `crystal` | trembles by up to 3.2%, one swing in 250 ms, and dies away within 600 ms (4.7% at first, falling with a time constant of 150 ms) | none |
+| `material` | How it lands, in shares of a cell's height                                                                                       | Dust                         |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- |
+| `stone`    | sinks by 8.4%, lowest after 62 ms, and comes back once                                                                           | two soft puffs at its foot   |
+| `metal`    | sinks by 4.7%, lowest after 40 ms, short and dense                                                                               | the same, 0.6 times as large |
+| `flame`    | sinks by 5.6%, lowest after 55 ms                                                                                                | none                         |
+| `crystal`  | trembles by up to 3.2%, one swing in 250 ms, and dies away within 600 ms (4.7% at first, falling with a time constant of 150 ms) | none                         |
 
 - **The dust** starts 40 ms after the reel stopped, spreads for 460 ms and is gone. It is one small picture for each game that the command draws, in a color that the list can name. **It belongs to the symbol's clip `land`.** Today a symbol can play only a movement. This slice lets its clip be a sequence of a movement and particles in the same cell. So nothing else has to know which material landed where, and Animatica can make such a clip too.
 - Symbols on a moving reel stay still pictures, and at rest none moves. A landing is no celebration, so it is the same in a round without a win. Fifteen moving symbols would cost a phone too much.
@@ -483,12 +483,12 @@ The first play showed two faults: the sign for a special win covers the middle r
 - **On the reels nothing is added.** The command puts the dimmed picture and half the light together into one picture, and the scene uses that at rest, in a spin and in the blur. Only a clip shows the two apart. It starts and ends with the light at half its strength, so the change cannot be seen. The light goes back in the last 200 ms of the win, together with the movement.
 - **At rest the light has half its strength,** and all of it in a win. How it gets there:
 
-| `wakes` | What happens, within 620 ms where nothing else is said | First used for |
-| --- | --- | --- |
-| `from the middle` | it fills a circle that grows from its point | a spiral |
-| `from below` | it fills from the lower edge up | a peak |
-| `swell` | as the first one, and then it swells by up to 5% | a sun |
-| `flame` | it grows by 22% in height and 6% in width from its foot within 260 ms, and flickers. On landing it leans to one side and swings out, within about 700 ms | a lantern |
+| `wakes`           | What happens, within 620 ms where nothing else is said                                                                                                   | First used for |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------- |
+| `from the middle` | it fills a circle that grows from its point                                                                                                              | a spiral       |
+| `from below`      | it fills from the lower edge up                                                                                                                          | a peak         |
+| `swell`           | as the first one, and then it swells by up to 5%                                                                                                         | a sun          |
+| `flame`           | it grows by 22% in height and 6% in width from its foot within 260 ms, and flickers. On landing it leans to one side and swings out, within about 700 ms | a lantern      |
 
 - **In any look that darkens the reels,** such as a night, the light of a symbol at rest is darkened with it. As it wakes, it passes to its own full color, and back again at the end. So a winner shines in the dark, and the change from the still picture cannot be seen. The glint keeps its color too.
 - **The motion format gets one thing for the filling:** a light can be brighter inside a circle or up to a line that grows. Outside it keeps its strength at rest. It is a plain shape and no picture.
@@ -549,12 +549,12 @@ The first play showed two faults: the sign for a special win covers the middle r
 
 - **The spin and its landing stay as they are.** Only then, for each `grid-transformed` of the round:
 
-| Step | Time |
-| --- | --- |
-| The winners light up | 210 ms, or 250 ms once the total is above the bet |
-| They break, and 65 ms later the fall begins | the pieces fly, fall and fade within 560 ms |
+| Step                                                                                                       | Time                                                                                                         |
+| ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| The winners light up                                                                                       | 210 ms, or 250 ms once the total is above the bet                                                            |
+| They break, and 65 ms later the fall begins                                                                | the pieces fly, fall and fade within 560 ms                                                                  |
 | Symbols fall, a reel 26 ms after the one before it, and in a reel each symbol 46 ms after the one below it | about 4.4 to 5.8 thousandths of a pixel per ms² in the trial's page, by material, and measured in cells here |
-| The next win is looked at | 170 ms after the last one landed |
+| The next win is looked at                                                                                  | 170 ms after the last one landed                                                                             |
 
 - **The stage learns two things for it:** to move the symbol of one cell on its own, because a reel only rolls as a whole, and to show a symbol's pieces. The recorded grid takes its place in the model when the fall is over, so a skip and a jump land in it.
 - **A symbol breaks into five to eight pieces of its own picture.** Which ones break comes from the accepted wins. The stage makes their shapes while the game loads and makes nothing new in a round. The list can give each symbol its `material`, with the words of [Slice 7](#slice-7-symbols-that-move-in-their-own-way), whichever of the two slices comes first. It decides the shape of the pieces and the fall. Without it a symbol breaks like `stone`.
@@ -618,7 +618,7 @@ Turning in the middle of a round is there since [Slice 5a of the format plan](sh
 
 - **The picture is an element of the game's scene** that the scene itself does not show, with its own picture in each layout if they differ. The symbols module gets one more reference, `tall`, to it. So the shared scene format does not change, and one game has one such picture. Without the reference an open reel shows its symbols as before.
 - **The symbols module learns `open`,** with the grids before and after the opening and a time, 500 ms at first. It announces `opened` when the last one stands. Several reels open together, unless a wave opens them (below). One setting names the symbol that has the picture. **Every reel that the grid after it fills with that symbol gets it,** also one that landed full already. The module finds these reels itself. Only `open` brings the picture and never the grid that is shown, so a reel that landed full shows its symbols until the opening comes. A jump and a reload play `open` again without its movement, as the win boxes do, so they show the picture from the opening on and not before it. The `reel-set` group calls `open` for an `expand`, and sets the recorded grid when it is over. **What happens before it is up to the game:** its own step can come between the landing and the opening, for example a figure that taps and a ring that reaches the reel.
-- **A wave can open the reels one after another.** The symbols module gets one more optional reference for it, `waveFrom`, the element of the scene that the wave starts from, and a setting for the time it needs to the farthest of the reels that open, 500 ms for the first such game. The game's own step then ends when the figure touches that element, and `open` begins. Each reel opens when the wave reaches the middle of the cell in which its symbol landed, the nearest of them if there are several. So a single reel opens at the end of that time, and with several the nearest opens first and the farthest at its end. The wave slows as it goes: after a part *p* of its time it has gone *p* to the power of 0.78 of its way. It can run on flat ground, seen at an angle: one number, 1 at first, says how many times shorter a way up or down looks than one to the side. An opening may begin a little before the wave is there, by one more setting, 0 at first, for a movement that starts with a sign of what comes. It never begins before `open` itself. The stage works out the moments when `open` begins, because it knows where the element and the cells are in each layout, and they stay the same through a turn of the screen. Without the reference all reels open at once. With less movement asked for there is no wave, and all of them fade in together at once. The lines wait for the last reel in every case. The wave itself is not drawn here: a clip of the scene can show it.
+- **A wave can open the reels one after another.** The symbols module gets one more optional reference for it, `waveFrom`, the element of the scene that the wave starts from, and a setting for the time it needs to the farthest of the reels that open, 500 ms for the first such game. The game's own step then ends when the figure touches that element, and `open` begins. Each reel opens when the wave reaches the middle of the cell in which its symbol landed, the nearest of them if there are several. So a single reel opens at the end of that time, and with several the nearest opens first and the farthest at its end. The wave slows as it goes: after a part _p_ of its time it has gone _p_ to the power of 0.78 of its way. It can run on flat ground, seen at an angle: one number, 1 at first, says how many times shorter a way up or down looks than one to the side. An opening may begin a little before the wave is there, by one more setting, 0 at first, for a movement that starts with a sign of what comes. It never begins before `open` itself. The stage works out the moments when `open` begins, because it knows where the element and the cells are in each layout, and they stay the same through a turn of the screen. Without the reference all reels open at once. With less movement asked for there is no wave, and all of them fade in together at once. The lines wait for the last reel in every case. The wave itself is not drawn here: a clip of the scene can show it.
 - **A second picture may lie beneath it,** the reference `tallUnder`, for what belongs to the ground: a ripple, a reflection, a shadow. It is another element of the scene, at the same place and of the same size, always under the tall picture and over the reel's ground. It fades in while the other climbs, and does not climb itself. A win never lights it and never lifts it. Either picture can be exchanged later without the other.
 - **It climbs from below,** within the opening of its reel, and slows down at its end. The symbols that stood there fade out within 120 ms as its upper edge reaches each of them. The picture may be clear in places, so nothing of them may show through afterwards. It fits the width of the reel and the height of its rows, and keeps its proportions.
 - **It is part of its reel.** What stands in front of the reels stands in front of it. With the next spin it leaves together with the reel's symbols, also when the reel pulls back first ([Slice 8](#slice-8-reels-with-weight)), and it needs no smeared copy. At rest it stays until then, also after a round that paid nothing.
@@ -695,11 +695,11 @@ The dark sheet of the style `symbols` covered the whole opening of the reels, wh
 
 - **`wins.dim` turns it on,** beside `wins.style` `symbols`:
 
-| Field | What it says | Allowed | Without it |
-| --- | --- | --- | --- |
-| `wins.dim` | how much of its brightness a losing symbol loses | 0.2 to 0.7 | 0.45 ([Slice 12j](#slice-12j-wins-grow-and-dim-by-default)) |
-| `wins.grow` | how much larger a winner becomes | 0 to 0.2 | 0.13 ([Slice 12j](#slice-12j-wins-grow-and-dim-by-default)) |
-| `wins.easeMs` | the time in which both come, and in which they pass from one line to the next | 100 to 400 | 180 |
+| Field         | What it says                                                                  | Allowed    | Without it                                                  |
+| ------------- | ----------------------------------------------------------------------------- | ---------- | ----------------------------------------------------------- |
+| `wins.dim`    | how much of its brightness a losing symbol loses                              | 0.2 to 0.7 | 0.45 ([Slice 12j](#slice-12j-wins-grow-and-dim-by-default)) |
+| `wins.grow`   | how much larger a winner becomes                                              | 0 to 0.2   | 0.13 ([Slice 12j](#slice-12j-wins-grow-and-dim-by-default)) |
+| `wins.easeMs` | the time in which both come, and in which they pass from one line to the next | 100 to 400 | 180                                                         |
 
 - **Any of them beside another style is refused by name.** Until [Slice 12j](#slice-12j-wins-grow-and-dim-by-default), a game had to name `wins.dim` for this look, and the other two were refused without it. Since then it is the default, and a game's `game.json` can still ask for the dark sheet with `dim` 0. The tests of this slice use copies of the games. The first game with [reels that open](#reels-that-open) begins with 0.45, 0.15 and 180.
 - **No sheet and no other shade.** Each losing symbol is darkened itself, with its own light, shadow and clip, and keeps its size. The sheen of a clip and the particles are not dimmed. While one line is shown, only its symbols are enlarged, and those of the other lines are dimmed as any losing symbol. An open reel that did not win is dimmed as a whole, and one that won keeps its size. The picture beneath it is never dimmed.
@@ -754,10 +754,10 @@ This replaces the spin of [Slice 8](#slice-8-reels-with-weight). Today's spin is
 
 With the former values (speed 28, first stop 1,200 ms, `stagger` 280, `startStagger` 80), the reels of a five-reel game land at these times, in ms:
 
-| Reel | 1 | 2 | 3 | 4 | 5 |
-| --- | --- | --- | --- | --- | --- |
+| Reel   | 1     | 2     | 3     | 4     | 5     |
+| ------ | ----- | ----- | ----- | ----- | ----- |
 | Before | 1,200 | 1,480 | 1,760 | 2,040 | 2,320 |
-| Now | 1,191 | 1,486 | 1,780 | 2,074 | 2,369 |
+| Now    | 1,191 | 1,486 | 1,780 | 2,074 | 2,369 |
 
 **Verify** A walk of the spin in steps of 1 ms shows no way back, no braking before a stop and no jump. Each shape of knock has its peak where it says, is nothing at `springMs`, and has no jump or kink where the easing begins. In a started game, the first picture of a win and of a quiet return, with boxes and with symbols, and the reach for a reel that opens come 170 ms after the last stop, at most two pictures later. Money, results, Stop, Skip, the minimum round length, falls and the way open reels leave are as before. A game without blur builds no blurred picture. The pull request has a film of a losing and of a winning spin in both layouts. On [the owner's phone](mechanaria-full-screen-demo.md#on-the-owners-phone) no half second shows fewer than 60 pictures a second.
 
@@ -798,6 +798,27 @@ With the former values (speed 28, first stop 1,200 ms, `stagger` 280, `startStag
 
 **Verify** Size, darkness and light follow the named numbers in steps of 10 ms for one, three and ten lines, and go back from where they are within 180 ms whenever they are taken away. No two winners overlap in any frame with fifteen winners, a corner cell, both layouts, portrait rows of another height and one and three open reels. Returns of zero, half the bet, exactly the bet and a hundredth above it. In a started game, the amount of a quiet return appears 170 ms after the last reel stops, at most two pictures later, and stays until the next spin starts. A press, a spin 100 ms and 350 ms after a win, a rotation, a reload and lost graphics in the coming, the holding and the leaving. A round makes and uploads no texture, and the draws with fifteen winners are named before and after.
 
+### Slice 13a: Sounds with several files
+
+- **Status:** authorized on Jan 1, 2027
+- **Merge:** on green
+- **Depends on:** Slice 12g
+- **Touches:** `apps/mechanaria/**`, `libs/mechanaria/engine/**`, `libs/mechanaria/modules/counter/**`, `libs/mechanaria/modules/reels/**`, `libs/mechanaria/groups/reel-set/**`, `libs/mechanaria/games/**`, `libs/mechanaria/tools/**`, `libs/mechanaria/studio/preview/**`, `docs/plans/mechanaria-play-a-game.md`
+
+A sound of the bank can have several files and stays one sound with one name for the rest of the engine. One is taken by chance, never the one just played, with small differences in pitch and level. A variant can have one file for each reel, and a reel's stop names its reel. A game may set a limiter, and the counter may name a sound for a win and one for a big win. A game with none of this sounds as before. A sound of its own for the Spin button follows with the shared interface.
+
+New games and the sample games play no sound while the reels roll. The reels' template brings no sound for `spinLoop`, which is optional and which a game may still set. A game that has one plays it as before. The [sound of the place](mechanaria-full-screen-demo.md#slice-3d-the-sound-of-the-place) needs no second way for sounds with several versions.
+
+Rules:
+
+- The chance belongs to the sound alone. It touches no round, no picture and no film.
+- A win's sound plays once at most in a round, with the first amount that is celebrated, also when the round is skipped, and ends when the next round is asked for. A jump to before the win, or another round that is resumed, lets it be heard again. A round that pays its bet or less starts none, and the amount of the round before starts none. The counter plays it, and no orchestration, because a skip runs none.
+- A skip plays no reel stop and ends those that play, so stops never pile up. The win's sound is the only one that a skip brings.
+- The first press of a page is heard too, whichever of the page's listeners hears it first.
+- The celebration check refuses a win's sound in every loss and every return up to the bet, also when both play it.
+- The limiter is the browser's compressor, last before the speakers. Below its threshold it scales every quiet sound by the same constant factor and compresses nothing. In a fresh audio context the first sound comes out a little softer than the ones after it, which is left so.
+- A sound with fewer files for a variant than the reels it names is refused by name.
+- Real Safari is untested.
 
 ## Later
 

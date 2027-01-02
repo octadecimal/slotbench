@@ -1711,11 +1711,7 @@ test.describe("graphics context loss recovery", () => {
       // Use Sample Six's own manifest sound table so special-win (620 ms) and any other
       // non-spin/button sound are recognized and rejected.
       const played = await soundsInOrder(page, s6Sounds);
-      const allowedNonCelebratory = new Set([
-        "button-click",
-        "reel-spin",
-        "reel-stop",
-      ]);
+      const allowedNonCelebratory = new Set(["button-click", "reel-stop"]);
       expect(
         played.filter((s) => !allowedNonCelebratory.has(s)),
         `no celebratory sound may play on a loss or <= bet return (played: ${played.join(", ")})`,

@@ -260,6 +260,11 @@ function inspectResolved(
   const balanceReadoutElements = new Set<string>();
   const buttonElements = new Set<string>();
   const extraRules = new Set<string>();
+  /** The sounds that the game gives a win. */
+  const winSounds = new Set<string>();
+  const addSound = (ref: ReferenceTarget | undefined) => {
+    if (ref && "sound" in ref) winSounds.add(ref.sound);
+  };
   let spinButton: { scene: string; element: string } | undefined;
   let fallbackButton: { scene: string; element: string } | undefined;
 
@@ -281,6 +286,7 @@ function inspectResolved(
         }
       } else if (lib === "mechanaria-win-highlight-frontend") {
         add(highlightElements, ref["cells"] ?? ref["root"]);
+        addSound(ref["sound"]);
         add(
           child.settings["quiet"] === "amount" ||
             ((child.settings["quiet"] ?? "auto") === "auto" && !falls)
@@ -290,6 +296,8 @@ function inspectResolved(
         );
       } else if (lib === "mechanaria-counter-frontend") {
         add(winReadoutElements, ref["value"] ?? ref["root"]);
+        addSound(ref["winSound"]);
+        addSound(ref["bigWinSound"]);
       } else if (
         lib === "mechanaria-label-frontend" &&
         child.settings["format"] !== "none" &&
@@ -343,6 +351,7 @@ function inspectResolved(
     spinButton: spinButton ??
       fallbackButton ?? { scene: firstScene, element: "spin-button" },
     extraRules: [...extraRules],
+    winSounds,
   };
 }
 
@@ -542,6 +551,22 @@ async function runSingleRound(
 
   let skippedWhilePresenting = false;
   if (prelude) {
+    // Where the portrait rows have another height, a strip keeps how far it went, as
+    // in the symbols module. An early skip adds nothing to that, so the reference first
+    // plays a loss out. Its strips then go as far as those of the round after a win.
+    const stripsKeepPlace = [...parts.reelsCellsByScene].some(
+      ([scene, element]) => {
+        const area = stage.system.element({ scene, element });
+        return area.layoutGrids?.some(
+          (grid) => grid.opening.height !== area.grid.opening.height,
+        );
+      },
+    );
+    if (prelude.mode === "early-loss" && stripsKeepPlace) {
+      queue.unshift(prelude.round);
+      await spinAndStart();
+      await stepUntil(500, () => read("lifecycle") === "idle");
+    }
     const idx = (k: string) =>
       prelude.round.events.findIndex((e) => e.payload.kind === k);
     const preWinEval = idx("win-rules-evaluated");
@@ -1428,6 +1453,14 @@ function compareCase(
       reportDiff(fail, "Clip", q.clips, l.clips);
       reportDiff(fail, "Sound", q.sounds, l.sounds);
       reportDiff(fail, "Playing sound", q.playingSounds, l.playingSounds);
+      // Alike in both runs, a win's sound would differ nowhere.
+      for (const step of [q, l]) {
+        for (const id of [...step.sounds, ...step.playingSounds]) {
+          if (parts.winSounds.has(id)) {
+            fail(`The win sound "${id}" played with nothing to celebrate`);
+          }
+        }
+      }
       const { playing: qPlay, scenes: qScenes, ...qRest } = q.snapshot;
       const { playing: lPlay, scenes: lScenes, ...lRest } = l.snapshot;
       if (!sameValue(qRest, lRest)) {

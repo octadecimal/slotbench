@@ -40,34 +40,64 @@
         "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
       },
       "additionalProperties": {
-        "type": "object",
-        "properties": {
-          "levels": {
-            "minItems": 1,
-            "maxItems": 1,
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "file": {
-                  "type": "string",
-                  "pattern": "^[A-Za-z0-9_-][A-Za-z0-9._-]*(\\/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$",
-                  "description": "A path beside the manifest, as in `images/table.png`."
-                }
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "levels": {
+                "minItems": 1,
+                "maxItems": 1,
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "file": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_-][A-Za-z0-9._-]*(\\/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$",
+                      "description": "A path beside the manifest, as in `images/table.png`."
+                    }
+                  },
+                  "required": ["file"],
+                  "additionalProperties": false
+                },
+                "description": "The same content at each level of quality, best first."
               },
-              "required": ["file"],
-              "additionalProperties": false
+              "seconds": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "description": "How long it plays. With several files, how long the longest does."
+              }
             },
-            "description": "The same content at each level of quality, best first."
+            "required": ["levels", "seconds"],
+            "additionalProperties": false
           },
-          "seconds": {
-            "type": "number",
-            "exclusiveMinimum": 0,
-            "description": "How long it plays."
+          {
+            "type": "object",
+            "properties": {
+              "variants": {
+                "minItems": 1,
+                "type": "array",
+                "items": {
+                  "minItems": 1,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-][A-Za-z0-9._-]*(\\/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$",
+                    "description": "A path beside the manifest, as in `images/table.png`."
+                  }
+                },
+                "description": "One is taken by chance at each playing. Each is one file, or one file for each place, such as each reel."
+              },
+              "seconds": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "description": "How long it plays. With several files, how long the longest does."
+              }
+            },
+            "required": ["variants", "seconds"],
+            "additionalProperties": false
           }
-        },
-        "required": ["levels", "seconds"],
-        "additionalProperties": false
+        ]
       },
       "description": "By the id in the sound bank."
     }

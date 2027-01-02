@@ -14,7 +14,10 @@ import {
   quietFallProblems,
 } from "mechanaria-engine-core/game-check";
 import { checkMathFacts } from "mechanaria-engine-core/math";
-import { assetManifestSchema } from "mechanaria-engine-core/systems/frontend/assets";
+import {
+  assetManifestSchema,
+  soundFiles,
+} from "mechanaria-engine-core/systems/frontend/assets";
 import {
   checkRecordedRound,
   type RecordedRound,
@@ -273,9 +276,11 @@ export async function readGameFolder(folder: string) {
       [
         ...Object.entries(manifest.images)
           .filter(([id]) => !animationOnlyIds.has(id))
-          .map(([, entry]) => entry),
-        ...Object.values(manifest.sounds),
-      ].flatMap(({ levels }) => levels.map(({ file }) => `assets/${file}`)),
+          .flatMap(([, { levels }]) => levels.map(({ file }) => file)),
+        ...Object.values(manifest.sounds).flatMap((sound) =>
+          soundFiles(sound).flat(),
+        ),
+      ].map((file) => `assets/${file}`),
     );
     for (const name of requiredNames) await read(name, true);
     for (const [id] of dimensions) {

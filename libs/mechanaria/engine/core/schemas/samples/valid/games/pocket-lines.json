@@ -12,13 +12,6 @@
   },
   "stage": ["pocket-table"],
   "sounds": {
-    "reel-spin": {
-      "title": "Reel spin",
-      "kind": "effect",
-      "loops": true,
-      "volume": 0.6,
-      "placeholder": true
-    },
     "reel-stop": {
       "title": "Reel stop",
       "kind": "effect",
@@ -76,9 +69,6 @@
           "reels.background": {
             "scene": "pocket-table",
             "element": "table"
-          },
-          "reels.spinLoop": {
-            "sound": "reel-spin"
           },
           "reels.stopSound": {
             "sound": "reel-stop"

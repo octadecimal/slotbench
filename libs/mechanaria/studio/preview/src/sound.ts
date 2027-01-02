@@ -5,6 +5,7 @@ import type {
 import {
   createAudio,
   decodeSound,
+  type DecodedSound,
 } from "mechanaria-engine-frontend/systems/audio";
 import type { PageStage } from "mechanaria-engine-frontend/systems/stage";
 import { own, type Game } from "mechanaria-studio-editing/core";
@@ -16,7 +17,7 @@ export function previewSound(
   manifest: AssetManifest["sounds"],
   load: () => Promise<Assets>,
 ) {
-  const sounds = new Map<string, AudioBuffer>();
+  const sounds = new Map<string, DecodedSound>();
   const decoding = new Map<string, Promise<void>>();
   const report = (failure: unknown) => console.error(failure);
   let stopped = false;
@@ -97,7 +98,8 @@ export function previewSound(
     const sound = latest && Object.hasOwn(latest, id) ? latest[id] : undefined;
     try {
       await decode(id, await load());
-      const buffer = sounds.get(id);
+      // The bank plays a sound's first file.
+      const buffer = sounds.get(id)?.[0]?.[0];
       if (!buffer || wanted !== request) return;
       const source = new AudioBufferSourceNode(context, {
         buffer,

@@ -5,6 +5,7 @@ import {
 import {
   assets,
   type AssetManifest,
+  soundFiles,
   type Assets,
 } from "mechanaria-engine-core/systems/frontend/assets";
 
@@ -36,20 +37,33 @@ export function createAssets(
       .filter(([id]) => !optional?.has(id))
       .flatMap(([, { levels }]) => levels.map(({ file }) => file)),
   );
-  const sounds = Object.values(manifest.sounds).flatMap(({ levels }) =>
-    levels.map(({ file }) => file),
+  const sounds = Object.values(manifest.sounds).flatMap((sound) =>
+    soundFiles(sound).flat(),
   );
   const wanted = new Set([...needed, ...sounds]);
   let done = 0;
   let announce: (event: string, data?: { file: string }) => void;
 
-  const find = (records: AssetManifest["images"], id: string) => {
-    const file = Object.hasOwn(records, id)
-      ? records[id]?.levels[0]?.file
-      : undefined;
+  const loaded = (id: string, file: string | undefined) => {
     const bytes = file === undefined ? undefined : files.get(file);
     if (!bytes) throw new Error(`"${id}" is not loaded.`);
     return bytes;
+  };
+  const image = (id: string) =>
+    loaded(
+      id,
+      Object.hasOwn(manifest.images, id)
+        ? manifest.images[id]?.levels[0]?.file
+        : undefined,
+    );
+  const sound = (id: string) => {
+    const found = Object.hasOwn(manifest.sounds, id)
+      ? manifest.sounds[id]
+      : undefined;
+    if (!found) throw new Error(`"${id}" is not loaded.`);
+    return soundFiles(found).map((places) =>
+      places.map((file) => loaded(id, file)),
+    );
   };
   const fetchBytes = async (file: string) => {
     const response = await fetch(new URL(file, base));
@@ -73,8 +87,8 @@ export function createAssets(
   return {
     contract: assets,
     system: {
-      image: (id) => find(manifest.images, id),
-      sound: (id) => find(manifest.sounds, id),
+      image,
+      sound,
     },
     running: createRunning(assets.descriptor, (tell) => {
       announce = tell;
