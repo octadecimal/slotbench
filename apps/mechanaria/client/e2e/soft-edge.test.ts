@@ -171,8 +171,13 @@ const making = [
   "createVertexArray",
 ] as const;
 
-function countWhatIsMade(names: typeof making) {
+/** What it is asked to make, and what it is asked to let go of again. */
+const counted = [...making, "deleteBuffer", "deleteVertexArray"] as const;
+
+function countWhatIsMade(names: typeof counted) {
   const made: Record<string, number> = (window.__made = {});
+  // Pixi lets go of some things more than once: each counts once.
+  const alive = new Set<unknown>();
   for (const name of names) {
     const real = Reflect.get(WebGL2RenderingContext.prototype, name) as (
       ...args: unknown[]
@@ -181,8 +186,11 @@ function countWhatIsMade(names: typeof making) {
       WebGL2RenderingContext.prototype,
       name,
       function (this: WebGL2RenderingContext, ...args: unknown[]) {
-        made[name] = (made[name] ?? 0) + 1;
-        return real.apply(this, args);
+        const result = real.apply(this, args);
+        const making = name.startsWith("create");
+        if (making) alive.add(result);
+        if (making || alive.delete(args[0])) made[name] = (made[name] ?? 0) + 1;
+        return result;
       },
     );
   }
@@ -206,7 +214,7 @@ async function opened(
   const page = await context.newPage();
   watch(page);
   await page.clock.install({ time: 0 });
-  await page.addInitScript(countWhatIsMade, making);
+  await page.addInitScript(countWhatIsMade, counted);
   const dev = await openGame(page, folder, round);
   await page.clock.pauseAt(120_000);
   const close = async () => {
@@ -470,33 +478,62 @@ test("open reels make nothing for the soft edge, and a fit moves the edges with 
   }
 });
 
-// A symbol's clip is drawn first at its first play, with a zone and without: a zone
-// adds nothing to that.
-test("a win's symbol clips make nothing more with a soft edge", async ({
+// A symbol's clip uploads its geometry when it is first drawn moving, and keeps it.
+test("symbol clips upload only their geometry at a soft edge, once each", async ({
   browser,
 }) => {
-  const run = async (name: string, edgeFade: number) => {
+  // Each landing plays a clip in every cell, and the symbols in the cells change.
+  const cycle = ["win", "loss", "largest-win", "loss"];
+  const run = async (name: string, edgeFade: number, cycles: number) => {
     const folder = await copyGame(await folderFor(name), "pocket-lines");
     await bare(folder);
     await setReels(folder, { edgeFade });
-    const round = "win,loss";
+    const names = Array.from({ length: cycles }, () => cycle).flat();
+    const round = names.join();
     const { page, close } = await opened(browser, landscape, folder, round);
+    const rounds: Record<string, number>[] = [];
+    let living: number[][] = [];
     await clearCount(page);
-    // The winners play their clips, and the next spin starts them off.
-    for (let i = 0; i < 2; i++) {
+    for (let i = 0; i < names.length; i++) {
       await startRound(page);
       await toRest(page);
+      const total = await count(page);
+      const alive = (kind: "Buffer" | "VertexArray") =>
+        (total[`create${kind}`] ?? 0) - (total[`delete${kind}`] ?? 0);
+      living = [...living, [alive("Buffer"), alive("VertexArray")]];
+      rounds.push(total);
     }
-    const counted = await count(page);
     await expect(page.getByText("did not count")).toHaveCount(0);
     await close();
-    return counted;
+    // What each round made, from the totals after each.
+    const made = rounds.map((total, i) =>
+      making.map((kind) => (total[kind] ?? 0) - (rounds[i - 1]?.[kind] ?? 0)),
+    );
+    return { made, living };
   };
-  const hard = await run("hard", 0);
-  const soft = await run("soft", zone);
-  for (const name of making) {
-    expect(soft[name] ?? 0, name).toBeLessThanOrEqual(hard[name] ?? 0);
+  const hard = await run("hard", 0, 1);
+  const soft = await run("soft", zone, 5);
+  // The cells of five reels and three rows that show a symbol they have not shown.
+  const drawn = [15, 8, 2];
+  for (const [i, made] of soft.made.entries()) {
+    const without = hard.made[i] ?? making.map(() => 0);
+    const meshes = drawn[i] ?? 0;
+    // One vertex array and three buffers for each, and nothing more: no program and
+    // no texture, and nothing at all once every cell has shown its symbols.
+    const more = { createBuffer: 3 * meshes, createVertexArray: meshes };
+    const expected = making.map(
+      (kind, k) =>
+        (without[k] ?? 0) +
+        (kind === "createBuffer" || kind === "createVertexArray"
+          ? more[kind]
+          : 0),
+    );
+    expect(made, `round ${i}`).toEqual(expected);
   }
+  // Nothing piles up.
+  expect(soft.living.slice(drawn.length)).toEqual(
+    soft.living.slice(drawn.length).map(() => soft.living[drawn.length - 1]),
+  );
 });
 
 /** Takes the open reels' clips away, so that their still pictures stand there. */
