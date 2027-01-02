@@ -1,5 +1,5 @@
 const SLOTBENCH_HREF = "https://slotbench.com/";
-const CREDIT_AUTHOR = "\u00A9 2026 Dylan Heyes";
+const CREDIT_AUTHOR = "\u00A9 2027 Dylan Heyes";
 
 const REEL_PATH =
   '<path d="M-16 -106.8A108 108 0 0 0 -16 106.8Z" fill="#fff4e6" stroke="#fff4e6" stroke-width="32" stroke-linejoin="round"/>';

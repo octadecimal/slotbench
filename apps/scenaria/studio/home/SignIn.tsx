@@ -134,7 +134,7 @@ export function SignIn({ session, signal, updateSession, phase, setPhase }: {
         </div>
         <Suspense fallback={<div className="sign-in-carousel-loading" />}><SignInCarousel /></Suspense>
       </main>
-      <footer className="sign-in-footer">© 2026 Dylan Heyes</footer>
+      <footer className="sign-in-footer">© 2027 Dylan Heyes</footer>
     </div>
   </div>;
 }

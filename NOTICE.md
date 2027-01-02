@@ -1,6 +1,6 @@
 # Notice
 
-Copyright © 2026 Dylan Heyes.
+Copyright © 2027 Dylan Heyes.
 
 The code in this repository, including the Slotbench landing page, is licensed
 under the [PolyForm Noncommercial License 1.0.0](LICENSE).
