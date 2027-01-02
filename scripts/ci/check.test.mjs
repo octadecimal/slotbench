@@ -5,6 +5,7 @@ import clientTests from '../../apps/mechanaria/client/playwright.config.mjs';
 import { animaticaParts, browserShards, checkBrowser, checkJobs, checkPartJobs, mechanariaParts, partJobs, readRoute, checkScenariaBrowser, scenariaBrowserShards, skipExceptions } from './check.mjs';
 import { browserParts } from './scenaria-browser-parts.mjs';
 import { studioBrowserParts } from './studio-browser-parts.mjs';
+import { animaticaBrowserParts } from './animatica-browser-parts.mjs';
 import { emotiona, jobNames, jobPurposes, otherProjectsJob, productJobs, scenariaCompanionJobs, workspaceParts, workspaceTasks } from './route-table.mjs';
 
 const workflow = readFileSync(new URL('../../.github/workflows/ci.yml', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
@@ -303,7 +304,8 @@ test('ci.yml runs, names and requires every part of the Animatica job', () => {
   assert.deepEqual(animaticaParts, ['checks', ...browser.map((_, index) => `browser ${index + 1}`)]);
   assert.ok(job.startsWith('    name: animatica (${{ matrix.part }})\n'));
   assert.match(job, new RegExp(`^        part: \\[${animaticaParts.join(', ')}\\]$`, 'm'));
-  assert.ok(job.includes(`        run: corepack pnpm exec nx run animatica:e2e -- --shard="\${PART#browser }/${browser.length}"\n`));
+  assert.ok(job.includes('        run: |\n          corepack pnpm exec playwright test --list --reporter=json > "$RUNNER_TEMP/animatica-inventory.json"\n          node "$GITHUB_WORKSPACE/scripts/ci/animatica-browser-parts.mjs" "$RUNNER_TEMP/animatica-inventory.json" "$RUNNER_TEMP"\n'));
+  assert.ok(job.includes('        run: corepack pnpm exec nx run animatica:e2e -- --test-list="$RUNNER_TEMP/animatica-part-${PART#browser }.txt"\n'));
   const steps = job.split(/^      - name: /m);
   for (const name of ['Check and build the affected projects', 'Build Mechanaria reader prerequisites for Animatica integration', 'Verify Mechanaria reads Animatica saves']) {
     const step = steps.find((candidate) => candidate.startsWith(`${name}\n`));
@@ -753,6 +755,56 @@ test('Studio browserParts rejects malformed, duplicate, or insufficient inventor
           { id: '2', project: 'desktop', file: 'a.spec.ts' },
           { id: '3', project: 'narrow-phone', file: 'a.spec.ts' },
         ],
+        2,
+      ),
+    /files cannot fill/,
+  );
+});
+
+test('animaticaBrowserParts assigns every file once with nested suites, deterministic ties, and 6s fallback', () => {
+  const report = {
+    errors: [],
+    suites: [
+      {
+        file: 'heavy.test.ts',
+        specs: [{ tests: [{}] }, { tests: [{}] }],
+        suites: [{ specs: [{ tests: [{}] }] }],
+      },
+      {
+        file: 'tie-b.test.ts',
+        specs: [{ tests: [{}] }],
+      },
+      {
+        file: 'tie-a.test.ts',
+        specs: [{ tests: [{}] }],
+      },
+      {
+        file: 'unmeasured.test.ts',
+        specs: [{ tests: [{}] }, { tests: [{}] }],
+      },
+    ],
+  };
+  const timings = { 'heavy.test.ts': 10, 'tie-a.test.ts': 5, 'tie-b.test.ts': 5 };
+  const parts = animaticaBrowserParts(report, 3, timings);
+  assert.deepEqual(parts, [
+    ['heavy.test.ts'],
+    ['unmeasured.test.ts'],
+    ['tie-a.test.ts', 'tie-b.test.ts'],
+  ]);
+  const assigned = parts.flat();
+  assert.equal(assigned.length, 4);
+  assert.equal(new Set(assigned).size, 4);
+});
+
+test('animaticaBrowserParts rejects malformed, error, or insufficient inventories', () => {
+  assert.throws(() => animaticaBrowserParts(null, 2), /Invalid Animatica/);
+  assert.throws(() => animaticaBrowserParts({ suites: [], errors: [{ message: 'boom' }] }, 2), /Invalid Animatica/);
+  assert.throws(
+    () =>
+      animaticaBrowserParts(
+        {
+          suites: [{ file: 'a.test.ts', specs: [{ tests: [{}] }] }],
+        },
         2,
       ),
     /files cannot fill/,

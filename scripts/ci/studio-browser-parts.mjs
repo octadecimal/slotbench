@@ -1,6 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { browserShards } from './check.mjs';
+import { packWeightedFiles } from './weighted-browser-parts.mjs';
 // Per-file means from Studio CI runs 53121483707, 53123201307 and 53205891569, combined by median.
 import timings from './studio-browser-times.json' with { type: 'json' };
 
@@ -42,20 +43,7 @@ export function studioBrowserParts(inventory, count = browserShards, fileTimings
     throw new Error('Studio browser files cannot fill the shards');
   }
 
-  const weightedFiles = [...fileCounts.entries()]
-    .map(([file, testCount]) => {
-      const measured = Object.hasOwn(fileTimings, file) ? fileTimings[file] : undefined;
-      const perTest = Number.isFinite(measured) && measured > 0 ? measured : FALLBACK_SECONDS_PER_TEST;
-      return { file, seconds: perTest * testCount };
-    })
-    .sort((a, b) => b.seconds - a.seconds || (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
-
-  const parts = Array.from({ length: count }, () => ({ files: [], seconds: 0 }));
-  for (const entry of weightedFiles) {
-    const lightest = parts.reduce((a, b) => (a.seconds <= b.seconds ? a : b));
-    lightest.files.push(entry.file);
-    lightest.seconds += entry.seconds;
-  }
+  const parts = packWeightedFiles(fileCounts, count, fileTimings, FALLBACK_SECONDS_PER_TEST);
 
   if (parts.some((part) => !part.files.length)) {
     throw new Error('Empty Studio browser shard');

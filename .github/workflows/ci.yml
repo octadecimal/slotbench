@@ -690,6 +690,15 @@ jobs:
         working-directory: apps/animatica
         timeout-minutes: 4
         run: bash "$GITHUB_WORKSPACE/scripts/ci/install-playwright.sh" --only-shell chromium
+      - name: Assign Animatica browser files to shards
+        if: >-
+          startsWith(matrix.part, 'browser ') && (
+          contains(format(',{0},', fromJSON(needs.hygiene.outputs.route).projects.animatica), ',animatica,') ||
+          fromJSON(needs.hygiene.outputs.route).projects.animatica == 'tag:product:animatica')
+        working-directory: apps/animatica
+        run: |
+          corepack pnpm exec playwright test --list --reporter=json > "$RUNNER_TEMP/animatica-inventory.json"
+          node "$GITHUB_WORKSPACE/scripts/ci/animatica-browser-parts.mjs" "$RUNNER_TEMP/animatica-inventory.json" "$RUNNER_TEMP"
       - name: Test Animatica in a browser
         if: >-
           startsWith(matrix.part, 'browser ') && (
@@ -697,7 +706,7 @@ jobs:
           fromJSON(needs.hygiene.outputs.route).projects.animatica == 'tag:product:animatica')
         env:
           PART: ${{ matrix.part }}
-        run: corepack pnpm exec nx run animatica:e2e -- --shard="${PART#browser }/5"
+        run: corepack pnpm exec nx run animatica:e2e -- --test-list="$RUNNER_TEMP/animatica-part-${PART#browser }.txt"
       - name: Build Mechanaria reader prerequisites for Animatica integration
         if: >-
           matrix.part == 'checks' && (
