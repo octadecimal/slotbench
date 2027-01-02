@@ -3,6 +3,7 @@
 
 mod chat;
 mod chat_new_games;
+mod composed_conversion;
 mod composed_drops;
 mod composed_engine;
 mod composed_hold_spin;

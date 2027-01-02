@@ -641,7 +641,8 @@ export function geneticGeneSupport(draft: LinesDraft): GeneticGeneSupport {
       gridCoinWeights:
         resolved.overridden.gridEffects &&
         gridEffectsHasCoinActions(modeDraft.gridEffects, ["collect", "lock"]),
-      freeSpinsRules: draft.freeSpins?.modeId === modeId,
+      freeSpinsRules:
+        draft.freeSpins?.modeId === modeId && !draft.freeSpins.conversion,
       holdSpinRules: draft.holdSpin?.modeId === modeId,
     };
   }
@@ -654,7 +655,8 @@ export function geneticGeneSupport(draft: LinesDraft): GeneticGeneSupport {
   let gridRefillWeights = hasGridRefill;
   let gridCollectWeights = hasGridCollect;
   let featureWeights = hasFeatureWeights;
-  let freeSpinsRules = draft.freeSpins !== undefined;
+  let freeSpinsRules =
+    draft.freeSpins !== undefined && !draft.freeSpins.conversion;
 
   if (activeWager?.kind === "buy-bonus") {
     const buyResolved = resolveModeDraft(draft, activeWager.featureModeId);
@@ -723,12 +725,11 @@ export function geneticGeneSupportForResolved(
   if (resolved.composed) {
     const { base, featureModes, features } = resolved.composed;
     const isIndependent = base.independentWeights !== undefined;
-    const firstAdditive = features.find(
-      (feat) => feat.behavior.kind === "additive",
+    // Feature weights are fitted for any Free Spins. Rule genes need additive.
+    const freeFeature = features.find((feat) => feat.behavior.kind !== "reset");
+    const freeMode = featureModes.find(
+      (mode) => mode.modeId === freeFeature?.modeId,
     );
-    const firstAdditiveMode = firstAdditive
-      ? featureModes.find((mode) => mode.modeId === firstAdditive.modeId)
-      : undefined;
     const hasLineRule = base.winRules.rules.some(
       (rule) => rule.kind === "line",
     );
@@ -765,12 +766,12 @@ export function geneticGeneSupportForResolved(
       awards: base.awards.length > 0 && hasLineRule,
       reelCounts: !isIndependent && !hasFixedStrips(base.gridEffects),
       baseWeights: isIndependent,
-      featureWeights: firstAdditiveMode?.independentWeights !== undefined,
+      featureWeights: freeMode?.independentWeights !== undefined,
       stripArrangement: !isIndependent && !hasFixedStrips(base.gridEffects),
       ruleAwards: hasRuleAwards,
       gridRefillWeights: hasGridRefill,
       gridCollectWeights: hasGridCollect,
-      freeSpinsRules: firstAdditive !== undefined,
+      freeSpinsRules: freeFeature?.behavior.kind === "additive",
       ...(resolved.composed.wagerMode !== undefined && { wagerCost: true }),
       modes,
       winRulesNonLineDisclosure: false,

@@ -69,6 +69,15 @@
       "min": 0,
       "max": 2000
     },
+    "edgeFade": {
+      "type": "number",
+      "title": "Soft edge",
+      "about": "How deep the zone may become in which symbols fade at the top and the bottom of a moving reel, in parts of a row. 0 cuts them in a line, as without it.",
+      "default": 0,
+      "unit": "rows",
+      "min": 0,
+      "max": 0.5
+    },
     "blurSpeed": {
       "type": "number",
       "title": "Full blur speed",

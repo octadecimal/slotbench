@@ -288,6 +288,27 @@ pub enum FeatureBehaviorSpec {
         full_grid_bonus_multiple: Option<String>,
         multiplier: MultiplierConfig,
     },
+    SymbolConversion {
+        initial_spins: u32,
+        stage_markers: u32,
+        stage_spins: u32,
+        sources: Vec<String>,
+        destination: String,
+    },
+}
+
+/// The conversion rules as the reports print them.
+pub(crate) fn conversion_description(
+    stage_markers: u32,
+    stage_spins: u32,
+    sources: &[String],
+    destination: &str,
+) -> String {
+    format!(
+        "every {stage_markers} markers unlock the next of {} as {destination} and add \
+         {stage_spins} spins",
+        sources.join(", ")
+    )
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -609,6 +630,16 @@ fn extract_feature(config: &FeatureConfig) -> FeatureSpec {
             full_grid_bonus_multiple: full_grid_bonus
                 .map(|bonus| format_wager_multiple(u128::from(bonus.0))),
             multiplier: *multiplier,
+        },
+        FeatureBehavior::SymbolConversion {
+            sources,
+            destination,
+        } => FeatureBehaviorSpec::SymbolConversion {
+            initial_spins: config.behavior.initial_spins(),
+            stage_markers: emotiona_contract::composed::CONVERSION_STAGE_MARKERS,
+            stage_spins: emotiona_contract::composed::CONVERSION_STAGE_SPINS,
+            sources: sources.clone(),
+            destination: destination.clone(),
         },
     };
     FeatureSpec {

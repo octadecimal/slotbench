@@ -131,7 +131,7 @@ impl Variants {
                 } else if *feature && version == composed::EVALUATOR_VERSION {
                     source
                         .composed()
-                        .and_then(first_additive_mode)
+                        .and_then(first_free_spins_mode)
                         .map(|(_, mode)| {
                             (
                                 mode.symbols.as_slice(),
@@ -247,7 +247,7 @@ impl Variants {
                     let mut feature_modes = comp.feature_modes.clone();
                     let mut features = comp.features.clone();
                     if *feature {
-                        let (mode_id, _) = first_additive_mode(comp).ok_or(invalid)?;
+                        let (mode_id, _) = first_free_spins_mode(comp).ok_or(invalid)?;
                         feature_modes
                             .iter_mut()
                             .find(|mode| mode.mode_id == mode_id)
@@ -431,11 +431,11 @@ pub(super) fn measure(
     ))
 }
 
-fn first_additive_mode(
+fn first_free_spins_mode(
     comp: &composed::Resolved,
 ) -> Option<(&str, &composed::ComposedModeDefinition)> {
     comp.features.iter().find_map(|feat| {
-        matches!(feat.behavior, FeatureBehavior::Additive { .. }).then(|| {
+        (!matches!(feat.behavior, FeatureBehavior::Reset { .. })).then(|| {
             let mode = comp
                 .mode(&feat.mode_id)
                 .expect("validated composed feature mode");

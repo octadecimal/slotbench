@@ -179,6 +179,7 @@ pub fn write_csv(sheet: &ParSheet, writer: &mut impl Write) -> io::Result<()> {
     write_breakdown_sections(sheet, writer, &mut first_section)?;
     write_verification_sections(sheet, writer, &mut first_section)?;
     write_features_section(sheet, writer, &mut first_section)?;
+    write_conversion_section(sheet, writer, &mut first_section)?;
     write_modes_sections(sheet, writer, &mut first_section)?;
     write_payout_ledger_section(sheet, writer, &mut first_section)?;
     write_ordered_reel_strips_section(sheet, writer, &mut first_section)?;
@@ -962,6 +963,43 @@ fn write_breakdown_sections(
         }
     }
 
+    if bd
+        .feature_performance
+        .iter()
+        .any(|fp| fp.conversion.is_some())
+    {
+        write_section_header(
+            writer,
+            first_section,
+            "[BREAKDOWN_CONVERSION]",
+            &[
+                "mode_path",
+                "stage_1_pct",
+                "stage_2_pct",
+                "stage_3_pct",
+                "stage_4_pct",
+                "spins_granted_per_round",
+            ],
+        )?;
+        for fp in &bd.feature_performance {
+            let Some(conversion) = &fp.conversion else {
+                continue;
+            };
+            let mut row = vec![Cell::OwnedText(format_mode_path(&fp.mode_path))];
+            row.extend(
+                conversion
+                    .stage_probability
+                    .iter()
+                    .map(|reach| Cell::Numeric(format_percent_number(reach))),
+            );
+            row.push(Cell::Numeric(format_decimal_share(
+                &conversion.spins_granted_per_round,
+                6,
+            )));
+            write_row(writer, &row)?;
+        }
+    }
+
     if !bd.symbol_rtp.is_empty() {
         write_section_header(
             writer,
@@ -1402,6 +1440,26 @@ fn write_features_section(
                     ],
                 )?;
             }
+            FeatureBehaviorSpec::SymbolConversion { initial_spins, .. } => {
+                write_row(
+                    writer,
+                    &[
+                        Cell::Text(&f.mode_id),
+                        Cell::Numeric(f.priority.to_string()),
+                        Cell::Text(&f.trigger.symbol_id),
+                        Cell::OwnedText(from_joined),
+                        Cell::Numeric(f.trigger.entry_threshold.to_string()),
+                        Cell::Label(trigger_timing_label(f.trigger.timing)),
+                        Cell::Label("symbol-conversion"),
+                        Cell::Numeric(initial_spins.to_string()),
+                        Cell::Empty,
+                        Cell::Empty,
+                        Cell::Empty,
+                        Cell::Empty,
+                        Cell::Empty,
+                    ],
+                )?;
+            }
             FeatureBehaviorSpec::Reset {
                 initial_spins,
                 carry_trigger_holds,
@@ -1436,6 +1494,55 @@ fn write_features_section(
                 )?;
             }
         }
+    }
+    Ok(())
+}
+
+fn write_conversion_section(
+    sheet: &ParSheet,
+    writer: &mut impl Write,
+    first_section: &mut bool,
+) -> io::Result<()> {
+    let conversions: Vec<_> = sheet
+        .features
+        .iter()
+        .filter_map(|f| match &f.behavior {
+            FeatureBehaviorSpec::SymbolConversion {
+                stage_markers,
+                stage_spins,
+                sources,
+                destination,
+                ..
+            } => Some((f, stage_markers, stage_spins, sources, destination)),
+            FeatureBehaviorSpec::Additive { .. } | FeatureBehaviorSpec::Reset { .. } => None,
+        })
+        .collect();
+    if conversions.is_empty() {
+        return Ok(());
+    }
+    write_section_header(
+        writer,
+        first_section,
+        "[SYMBOL_CONVERSION]",
+        &[
+            "mode_id",
+            "stage_markers",
+            "stage_spins",
+            "sources_in_order",
+            "destination",
+        ],
+    )?;
+    for (f, stage_markers, stage_spins, sources, destination) in conversions {
+        write_row(
+            writer,
+            &[
+                Cell::Text(&f.mode_id),
+                Cell::Numeric(stage_markers.to_string()),
+                Cell::Numeric(stage_spins.to_string()),
+                Cell::OwnedText(sources.join(";")),
+                Cell::Text(destination),
+            ],
+        )?;
     }
     Ok(())
 }

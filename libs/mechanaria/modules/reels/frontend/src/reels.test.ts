@@ -14,6 +14,7 @@ import {
   createStandInAudio,
 } from "mechanaria-engine-core/systems/frontend/audio";
 import {
+  type ReelFrame,
   createStandInStage,
   type ReelGrid,
 } from "mechanaria-engine-core/systems/frontend/stage";
@@ -298,6 +299,63 @@ describe("a stop", () => {
     expect(Math.max(...bounce)).toBeLessThanOrEqual(0.5);
     expect(Math.max(...bounce)).toBeGreaterThan(0.4);
     expect(seen.at(-1)).toBe(0);
+  });
+
+  it("marks every frame from a reel's arrival on as landed, through its bounce", async () => {
+    const { stage, call, advance } = play(
+      { stagger: 0, bounce: 0.5 },
+      undefined,
+      { symbols: ["top", "a", "b", "c"] },
+    );
+    const frames: ReelFrame[] = [];
+    stage.system
+      .element(area)
+      .reel(0)
+      .onRoll((frame) => {
+        if (frame && frame !== "move" && frame.landsAt !== undefined) {
+          frames.push(frame);
+        }
+      });
+    call("spin");
+    await advance(600);
+    call("stop");
+    await advance(2500);
+    const arrived = frames.findIndex((frame) => frame.landed);
+    expect(arrived).toBeGreaterThan(0);
+    for (const frame of frames.slice(0, arrived)) {
+      expect(frame.distance).toBeLessThan(frame.landsAt!);
+    }
+    const swinging = frames.slice(arrived).filter((frame) => !frame.settled);
+    expect(swinging.every((frame) => frame.landed)).toBe(true);
+    expect(swinging.some((frame) => frame.distance > frame.landsAt!)).toBe(
+      true,
+    );
+  });
+
+  it("marks a landing without a bounce as landed while its blur fades", async () => {
+    const { stage, call, advance } = play(
+      // The other reels still run when the first one lands.
+      { stagger: 2000, bounce: 0, blurSpeed: 14 },
+      undefined,
+      { symbols: ["top", "a", "b", "c"] },
+    );
+    const standing: ReelFrame[] = [];
+    stage.system
+      .element(area)
+      .reel(0)
+      .onRoll((frame) => {
+        if (!frame || frame === "move" || frame.settled) return;
+        if (frame.distance === frame.landsAt) standing.push(frame);
+      });
+    call("spin");
+    await advance(600);
+    call("stop");
+    for (let ms = 0; ms < 3000 && standing.length === 0; ms += 16) {
+      await advance(16);
+    }
+    await advance(48);
+    expect(standing.length).toBeGreaterThan(0);
+    expect(standing.every((frame) => frame.landed)).toBe(true);
   });
 
   it("does nothing without a spin, but says that all is at rest", async () => {

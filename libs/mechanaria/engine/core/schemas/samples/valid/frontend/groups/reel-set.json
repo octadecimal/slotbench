@@ -147,6 +147,10 @@
         "child": "symbols",
         "setting": "leaveSink"
       },
+      "edgeFade": {
+        "child": "reels",
+        "setting": "edgeFade"
+      },
       "waterline": {
         "child": "symbols",
         "setting": "waterline"

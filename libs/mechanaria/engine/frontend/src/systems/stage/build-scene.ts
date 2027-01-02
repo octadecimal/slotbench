@@ -33,6 +33,7 @@ import {
   type SymbolImageLook,
   type SymbolLook,
 } from "./drawn-part.ts";
+import { createEdgeCut, createEdgeWarmup, type EdgeCut } from "./edge-fade.ts";
 import { runSyncPreloadStep } from "./preload.ts";
 import {
   fitInside,
@@ -555,6 +556,8 @@ export function buildScene(
   ensureSymbolBlurs();
 
   let reelsElement: DrawnElement | undefined;
+  /** Set where soft edges widen what cuts the reels. */
+  let redrawOpening: (() => void) | undefined;
   /** The frames and overlays of the scene, which lie over the edge of the reels. */
   const edgeElements: string[] = [];
   function build(
@@ -658,6 +661,32 @@ export function buildScene(
                 rows: first.grid.rows,
                 symbolHost,
                 ...(registerCell && { registerCell }),
+                onEdges: () => {
+                  // Once for the scene, and only for a game that asks for soft edges.
+                  if (!softEdges) {
+                    // The shader measures in the render group: the reels' own
+                    // coordinates, which no fit and no rotation changes.
+                    container.enableRenderGroup();
+                    const warm = () => gpuHooks?.warm?.(createEdgeWarmup());
+                    warm();
+                    const leave = gpuHooks?.registerRestore?.(() => {
+                      warm();
+                      for (const reel of reels) {
+                        reel.rewarmEdges(first.grid.rows);
+                      }
+                    });
+                    if (leave) cleanupCallbacks.push(leave);
+                    prepareWinnerEdges?.();
+                  }
+                  softEdges = true;
+                  redrawOpening = () => {
+                    drawOpening(activeReelGrid);
+                    drawWinSheetRect(activeReelGrid.opening);
+                  };
+                  redrawOpening();
+                  changed();
+                },
+                warm: gpuHooks?.warm,
                 onTall: (picture) => {
                   tallElements.add(picture);
                   if (solidsWanted) measureTall(picture);
@@ -670,6 +699,9 @@ export function buildScene(
             );
           })
         : [];
+    let softEdges = false;
+    /** Makes what cuts a winner's pictures at the soft edge, while the game loads. */
+    let prepareWinnerEdges: (() => void) | undefined;
     const mask =
       reels.length === 0
         ? undefined
@@ -687,6 +719,22 @@ export function buildScene(
       mask instanceof Sprite && maskTexture
         ? maskContentBox(maskTexture)
         : undefined;
+    /**
+     * The rectangle that cuts the reels. Soft edges cut their own pictures, and let the
+     * reel's own rows a little past it. A frame or an overlay keeps it as it is.
+     */
+    const drawOpening = (grid: typeof first.grid) => {
+      if (!(mask instanceof Graphics)) return;
+      const { x, y, width, height } = grid.opening;
+      const framed = edgeElements.some((id) =>
+        isShown(elements.get(id)?.container),
+      );
+      const past = softEdges && !framed ? height / grid.rows : 0;
+      mask
+        .clear()
+        .rect(x, y - past, width, height + past * 2)
+        .fill("#ffffff");
+    };
     let strips: Container | undefined;
     let winSheetLayer: Graphics | undefined;
     let symbolWinHooks:
@@ -699,9 +747,12 @@ export function buildScene(
       | undefined;
     const drawWinSheetRect = (rect: LocalBox) => {
       if (!winSheetLayer) return;
+      // The opening's rectangle trims what reaches past it. With soft edges it is wider
+      // above and below, so the sheet ends at the opening there by itself.
+      const past = softEdges ? 0 : 2;
       winSheetLayer
         .clear()
-        .rect(rect.x - 2, rect.y - 2, rect.width + 4, rect.height + 4)
+        .rect(rect.x - 2, rect.y - past, rect.width + 4, rect.height + past * 2)
         .fill("#000000");
     };
     if (mask) {
@@ -729,6 +780,31 @@ export function buildScene(
       const glowPool: Sprite[] = [];
       const symbolPool: Sprite[] = [];
       const attachedFallbacks = new Set<Container>();
+      /** What cuts a winner's pictures at the soft edge, as its reel leaves. */
+      const winEdges = new Map<Sprite, EdgeCut>();
+      const fadeWinner = (sprite: Sprite, reel: number, slot: number) => {
+        if (!reels[reel]!.fadesEdges) return;
+        let edge = winEdges.get(sprite);
+        if (!edge) winEdges.set(sprite, (edge = createEdgeCut(sprite)));
+        reels[reel]!.cutAtEdges(edge, slot);
+      };
+      cleanupCallbacks.push(() => {
+        for (const edge of winEdges.values()) edge.destroy();
+      });
+      prepareWinnerEdges = () => {
+        const most = reels.length * activeReelGrid.rows;
+        for (const [pool, group] of [
+          [glowPool, winGlowGroup],
+          [symbolPool, winSymbolGroup],
+        ] as const) {
+          while (pool.length < most) {
+            const sprite = new Sprite({ visible: false });
+            pool.push(sprite);
+            group.addChild(sprite);
+            winEdges.set(sprite, createEdgeCut(sprite));
+          }
+        }
+      };
       const detachAllFallbacks = () => {
         for (const slot of attachedFallbacks) {
           if (!slot.destroyed) winFallbackLayer.detach(slot);
@@ -762,6 +838,7 @@ export function buildScene(
           detachAllFallbacks();
           capturedSymbols.clear();
           stoppedDuringFade.fill(false);
+          for (const edge of winEdges.values()) edge.whole();
           for (const sp of glowPool) sp.visible = false;
           for (const sp of symbolPool) sp.visible = false;
           for (const reel of reels) {
@@ -818,6 +895,7 @@ export function buildScene(
             ? fitting(state.winners, idOf, looksMap, full, free)
             : undefined;
         let usedFree = 0;
+        for (const edge of winEdges.values()) edge.whole();
 
         for (const winner of state.winners) {
           if (reels[winner.reel]?.isOpen) {
@@ -917,6 +995,9 @@ export function buildScene(
               ),
             );
             glowSprite.visible = true;
+            if (state.trackRoll && live.rolling) {
+              fadeWinner(glowSprite, winner.reel, winner.row + whole);
+            }
             usedGlow++;
           }
 
@@ -942,6 +1023,9 @@ export function buildScene(
             ),
           );
           symSprite.visible = true;
+          if (state.trackRoll && live.rolling) {
+            fadeWinner(symSprite, winner.reel, winner.row + whole);
+          }
           usedSym++;
         }
 
@@ -1290,9 +1374,8 @@ export function buildScene(
         }
         if (activeReelGrid !== selectedGrid) {
           activeReelGrid = selectedGrid;
-          const { x, y, width, height } = selectedGrid.opening;
           if (mask instanceof Graphics) {
-            mask.clear().rect(x, y, width, height).fill("#ffffff");
+            drawOpening(selectedGrid);
             drawWinSheetRect(selectedGrid.opening);
           }
         }
@@ -1516,6 +1599,8 @@ export function buildScene(
     if (current === next) return false;
     current = next;
     for (const apply of updates[next]) apply();
+    // After all of them, for a frame that only one layout shows.
+    redrawOpening?.();
     applyLook(next);
     // An active win is drawn again for this layout's rows, placement and pictures.
     reelsElement?.lookChanged();

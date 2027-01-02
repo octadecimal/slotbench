@@ -1,6 +1,7 @@
 use super::{
-    ComposedModeDefinition, EVALUATOR_VERSION, FeatureBehavior, GridDimensions, HeldCell,
-    HoldScope, MAX_REELS, ModeSource, Resolved, StepOn, TriggerTiming,
+    CONVERSION_ACTION_ID, CONVERSION_MAX_PROGRESS, CONVERSION_STAGE_MARKERS,
+    CONVERSION_STAGE_SPINS, ComposedModeDefinition, EVALUATOR_VERSION, FeatureBehavior,
+    GridDimensions, HeldCell, HoldScope, MAX_REELS, ModeSource, Resolved, StepOn, TriggerTiming,
     drops::{Cell, Leaving, Tiles, Trios},
 };
 use crate::{
@@ -28,6 +29,7 @@ pub(crate) const CURRENT_MULTIPLIER: &str = "current-multiplier";
 pub(crate) const CASCADE_MULTIPLIER: &str = "cascade-multiplier";
 pub(crate) const NEXT_MULTIPLIER: &str = "next-multiplier";
 pub(crate) const ROUND_COUNTER_VAR: &str = "round-counter";
+pub(crate) const CONVERSION_PROGRESS: &str = "conversion-progress";
 
 type Position = [usize; 2];
 type Grid = Vec<Vec<Option<String>>>;
@@ -53,6 +55,10 @@ pub struct ForcedComposedOptions {
     /// active cells with the feature's trigger symbol on its first spin via a
     /// `forced-grid` transformation so `lock` completes a full grid.
     pub force_hold_spin_full_grid: bool,
+    /// For a symbol conversion feature entered, add enough markers to the last
+    /// originally awarded spin to cross the next stage via a `forced-grid`
+    /// transformation.
+    pub force_stage_crossing: bool,
     /// Required explicit entry counter (`0..threshold`) for round-counter snapshots.
     pub entry_counter: Option<u32>,
 }
@@ -147,6 +153,11 @@ fn play_inner(
                 "symbol drops require natural reel stops",
             ));
         }
+        if opts.force_final_spin_retrigger && composed.has_symbol_conversion() {
+            return Err(RoundError::Evaluation(
+                "symbol conversion features never retrigger",
+            ));
+        }
         if let Some(symbol) = &opts.forced_base_symbol
             && !composed.base.symbols.contains(symbol)
         {
@@ -219,6 +230,8 @@ fn play_inner(
             feature_accumulated_count: 0,
             forced_retriggered: false,
             forced_hold_spin_filled: false,
+            forced_stage_crossed: false,
+            conversion_progress: 0,
             round_counter_state: None,
             stage,
         }),
@@ -272,6 +285,9 @@ struct EngineState<'a> {
     feature_accumulated_count: usize,
     forced_retriggered: bool,
     forced_hold_spin_filled: bool,
+    forced_stage_crossed: bool,
+    /// Markers collected by a symbol conversion feature, at most twelve.
+    conversion_progress: u32,
     round_counter_state: Option<RoundCounterState>,
     stage: Stage<'a>,
 }
@@ -298,6 +314,8 @@ impl EngineState<'_> {
         self.locked_this_spin = false;
         self.forced_retriggered = false;
         self.forced_hold_spin_filled = false;
+        self.forced_stage_crossed = false;
+        self.conversion_progress = 0;
     }
 }
 
@@ -307,6 +325,12 @@ enum Stage<'a> {
     SpinStart,
     RoundCounterInit,
     RoundCounterUpdate,
+    ConversionInit,
+    ConversionProgress,
+    ConversionSpins {
+        added: u32,
+    },
+    ConversionConvert,
     RoundCounterConvert,
     FeatureSpinMultiplier,
     RevealDraw {
@@ -613,6 +637,36 @@ impl<'a> ComposedRound<'a> {
                 }
             }
         }
+        if let Some(feat_idx) = state.active_feature
+            && let FeatureBehavior::SymbolConversion { .. } =
+                self.composed.features[feat_idx].behavior
+        {
+            let marker = &self.composed.features[feat_idx].trigger.symbol_id;
+            if self
+                .forced
+                .as_ref()
+                .is_some_and(|opts| opts.force_stage_crossing)
+                && state.spins_remaining == 0
+                && !state.forced_stage_crossed
+                && state.conversion_progress < CONVERSION_MAX_PROGRESS
+            {
+                state.forced_stage_crossed = true;
+                let visible = count_symbol(&state.grid, dims, state.inactive, 0, marker) as u32;
+                let needed =
+                    CONVERSION_STAGE_MARKERS - state.conversion_progress % CONVERSION_STAGE_MARKERS;
+                let positions: Vec<Position> = dims
+                    .positions()
+                    .filter(|&pos @ [col, row]| {
+                        !state.blocked(dims, pos) && state.grid[col][row].as_ref() != Some(marker)
+                    })
+                    .take(needed.saturating_sub(visible) as usize)
+                    .collect();
+                if !positions.is_empty() {
+                    return Stage::ForcedFeatureGrid { positions };
+                }
+            }
+            return Stage::ConversionProgress;
+        }
         let mode = self.current_mode(state.active_feature);
         if state.active_feature.is_none() && self.composed.has_round_counter() {
             return Stage::RoundCounterUpdate;
@@ -712,6 +766,89 @@ impl<'a> ComposedRound<'a> {
                     return Ok(Effect::TransformGrid(Box::new(Transformation {
                         action: ROUND_COUNTER_ACTION_ID.to_owned(),
                         operation: "mystery",
+                        before,
+                        after: state.grid.clone(),
+                        positions: changed,
+                        held: Vec::new(),
+                        held_cells: Vec::new(),
+                        locked_values: Vec::new(),
+                        draw_sequences: Vec::new(),
+                        collected: Amount(0),
+                        subtotal: None,
+                        marker_count: None,
+                        reel_moves: Vec::new(),
+                    })));
+                }
+                Stage::ConversionInit => {
+                    state.stage = Stage::FeatureConsume;
+                    return Ok(set_counter(Scope::Feature, CONVERSION_PROGRESS, 0));
+                }
+                Stage::ConversionProgress => {
+                    let feat_idx = state
+                        .active_feature
+                        .ok_or("missing active feature for conversion progress")?;
+                    let marker = &self.composed.features[feat_idx].trigger.symbol_id;
+                    let visible = count_symbol(&state.grid, dims, state.inactive, 0, marker) as u32;
+                    let before = state.conversion_progress;
+                    let after = (before + visible).min(CONVERSION_MAX_PROGRESS);
+                    if after == before {
+                        state.stage = Stage::ConversionConvert;
+                        continue;
+                    }
+                    state.conversion_progress = after;
+                    let added = CONVERSION_STAGE_SPINS
+                        * (after / CONVERSION_STAGE_MARKERS - before / CONVERSION_STAGE_MARKERS);
+                    state.stage = if added > 0 {
+                        Stage::ConversionSpins { added }
+                    } else {
+                        Stage::ConversionConvert
+                    };
+                    return Ok(set_counter(Scope::Feature, CONVERSION_PROGRESS, after));
+                }
+                Stage::ConversionSpins { added } => {
+                    state.spins_remaining = state
+                        .spins_remaining
+                        .checked_add(added)
+                        .ok_or("composed feature spins overflow")?;
+                    state.stage = Stage::ConversionConvert;
+                    return Ok(set_counter(
+                        Scope::Feature,
+                        REMAINING,
+                        state.spins_remaining,
+                    ));
+                }
+                Stage::ConversionConvert => {
+                    let feat_idx = state
+                        .active_feature
+                        .ok_or("missing active feature for conversion")?;
+                    let FeatureBehavior::SymbolConversion {
+                        sources,
+                        destination,
+                    } = &self.composed.features[feat_idx].behavior
+                    else {
+                        return Err("unexpected conversion for another feature");
+                    };
+                    let unlocked =
+                        &sources[..(state.conversion_progress / CONVERSION_STAGE_MARKERS) as usize];
+                    let before = state.grid.clone();
+                    let mut changed = Vec::new();
+                    for pos @ [col, row] in dims.positions() {
+                        if state.inactive & dims.bit(pos) == 0
+                            && state.grid[col][row]
+                                .as_ref()
+                                .is_some_and(|symbol| unlocked.contains(symbol))
+                        {
+                            state.grid[col][row] = Some(destination.clone());
+                            changed.push(pos);
+                        }
+                    }
+                    state.stage = Stage::Evaluate;
+                    if changed.is_empty() {
+                        continue;
+                    }
+                    return Ok(Effect::TransformGrid(Box::new(Transformation {
+                        action: CONVERSION_ACTION_ID.to_owned(),
+                        operation: CONVERSION_ACTION_ID,
                         before,
                         after: state.grid.clone(),
                         positions: changed,
@@ -978,7 +1115,12 @@ impl<'a> ComposedRound<'a> {
                     let held = held_positions(dims, state.spin_held, state.feature_held);
                     let held_cells = held_cells_list(dims, state.spin_held, state.feature_held);
                     let locked_values = locked_values_list(&state.locked_values);
-                    state.stage = if mode.grid_effects.is_some() {
+                    state.stage = if self.composed.features[feat_idx]
+                        .behavior
+                        .is_symbol_conversion()
+                    {
+                        Stage::ConversionProgress
+                    } else if mode.grid_effects.is_some() {
                         Stage::Action(0)
                     } else {
                         Stage::Evaluate
@@ -1690,6 +1832,9 @@ impl<'a> ComposedRound<'a> {
                         .ok_or("missing active feature for retrigger check")?;
                     let feature = &self.composed.features[feat_idx];
                     match feature.behavior {
+                        FeatureBehavior::SymbolConversion { .. } => {
+                            state.stage = Stage::FeatureConsume;
+                        }
                         FeatureBehavior::Additive {
                             retrigger_threshold,
                             retrigger_spins,
@@ -1842,18 +1987,8 @@ impl<'a> ComposedRound<'a> {
                 Stage::NextFeature => {
                     if let Some(feat_idx) = state.pending_features.pop_front() {
                         let feature = &self.composed.features[feat_idx];
-                        let (initial_spins, multiplier) = match feature.behavior {
-                            FeatureBehavior::Additive {
-                                initial_spins,
-                                multiplier,
-                                ..
-                            }
-                            | FeatureBehavior::Reset {
-                                initial_spins,
-                                multiplier,
-                                ..
-                            } => (initial_spins, multiplier),
-                        };
+                        let initial_spins = feature.behavior.initial_spins();
+                        let multiplier = feature.behavior.multiplier();
                         state.clear_feature_state();
                         state.active_feature = Some(feat_idx);
                         state.feature_entry_seq = sequence;
@@ -1884,10 +2019,10 @@ impl<'a> ComposedRound<'a> {
                         }
                         1 => {
                             state.stage = Stage::FeatureInit(2);
-                            let mode_label = if feature.behavior.is_reset() {
-                                "reset"
-                            } else {
-                                "additive"
+                            let mode_label = match feature.behavior {
+                                FeatureBehavior::Additive { .. } => "additive",
+                                FeatureBehavior::Reset { .. } => "reset",
+                                FeatureBehavior::SymbolConversion { .. } => "symbol-conversion",
                             };
                             return Ok(set_text(Scope::Feature, COUNTER_MODE, mode_label));
                         }
@@ -1955,6 +2090,7 @@ impl<'a> ComposedRound<'a> {
                                         }
                                     }
                                 }
+                                FeatureBehavior::SymbolConversion { .. } => Stage::ConversionInit,
                                 _ => Stage::FeatureConsume,
                             };
                             return Ok(set_counter(

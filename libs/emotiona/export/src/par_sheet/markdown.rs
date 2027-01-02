@@ -18,7 +18,7 @@ use super::{
         stack_label, symbol_role_label, trigger_timing_label, with_base_unit, within_label,
     },
     modes::{
-        cascade_multiplier_steps, marker_condition, reel_shift_description,
+        cascade_multiplier_steps, conversion_description, marker_condition, reel_shift_description,
         symbol_drops_description,
     },
 };
@@ -792,6 +792,41 @@ fn write_breakdown_section(sheet: &ParSheet, writer: &mut impl Write) -> io::Res
         )?;
     }
 
+    let conversion_rows: Vec<Vec<String>> = bd
+        .feature_performance
+        .iter()
+        .filter_map(|fp| {
+            let conversion = fp.conversion.as_ref()?;
+            let mut row = vec![escape_mode_path(&fp.mode_path)];
+            row.extend(conversion.stage_probability.iter().map(format_percent));
+            row.push(format_decimal_share(&conversion.spins_granted_per_round, 4));
+            Some(row)
+        })
+        .collect();
+    if !conversion_rows.is_empty() {
+        writeln!(writer, "### Symbol Conversion\n")?;
+        write_aligned_table(
+            writer,
+            &[
+                "Feature Path".into(),
+                "Stage 1".into(),
+                "Stage 2".into(),
+                "Stage 3".into(),
+                "Stage 4".into(),
+                "Spins Granted/Round".into(),
+            ],
+            &[
+                Align::Left,
+                Align::Right,
+                Align::Right,
+                Align::Right,
+                Align::Right,
+                Align::Right,
+            ],
+            &conversion_rows,
+        )?;
+    }
+
     if !bd.symbol_rtp.is_empty() {
         writeln!(writer, "### Symbol RTP Attribution\n")?;
         let rows: Vec<Vec<String>> = bd
@@ -1158,6 +1193,23 @@ fn write_features_section(sheet: &ParSheet, writer: &mut impl Write) -> io::Resu
                         format_multiplier_config(multiplier),
                     )
                 }
+                FeatureBehaviorSpec::SymbolConversion {
+                    initial_spins,
+                    stage_markers,
+                    stage_spins,
+                    sources,
+                    destination,
+                } => (
+                    "symbol-conversion",
+                    initial_spins.to_string(),
+                    escape_markdown(&conversion_description(
+                        *stage_markers,
+                        *stage_spins,
+                        sources,
+                        destination,
+                    )),
+                    ABSENT.to_string(),
+                ),
             };
             vec![
                 escape_markdown(&f.mode_id),

@@ -1,6 +1,8 @@
 import {
   baseWager,
   maxComposedSteps,
+  conversionStages,
+  featureMultiplierConfig,
   maxFeatureMultiplier,
   maxWagerCost,
   stepOns,
@@ -73,6 +75,7 @@ import {
 import type {
   DraftFreeSpinsConfig,
   DraftHoldSpinConfig,
+  DraftSymbolConversion,
   LinesDraft,
   LinesSymbol,
 } from "./types";
@@ -115,6 +118,21 @@ export function withModeSectionError<T>(
       { cause: error },
     );
   }
+}
+
+function decodeConversion(input: unknown): DraftSymbolConversion {
+  const wire = record(input);
+  if (
+    Object.keys(wire).some((key) => key !== "sources" && key !== "destination")
+  )
+    throw new Error("Unsupported symbol conversion setting.");
+  const { sources } = wire;
+  if (!Array.isArray(sources) || sources.length !== conversionStages)
+    throw new Error("Choose four symbols to convert.");
+  return {
+    sources: sources.map((source: unknown) => text(source, 64)),
+    destination: text(wire.destination, 64),
+  };
 }
 
 export function decodeDraftFreeSpins(
@@ -174,7 +192,12 @@ export function decodeDraftFreeSpins(
     },
     0,
   );
+  const conversion =
+    wire.conversion === undefined
+      ? undefined
+      : decodeConversion(wire.conversion);
   return {
+    ...(conversion && { conversion }),
     modeId,
     symbolId,
     entryThreshold,
@@ -619,12 +642,16 @@ export function validateResolvedChildModes(
       const maxMult =
         isFreeSpins && draft.freeSpins
           ? maxFeatureMultiplier(
-              freeSpinsFeatureConfig(draft.freeSpins).behavior.multiplier,
+              featureMultiplierConfig(
+                freeSpinsFeatureConfig(draft.freeSpins).behavior,
+              ),
               cascadeLimit,
             )
           : isHoldSpin && draft.holdSpin
             ? maxFeatureMultiplier(
-                holdSpinFeatureConfig(draft.holdSpin).behavior.multiplier,
+                featureMultiplierConfig(
+                  holdSpinFeatureConfig(draft.holdSpin).behavior,
+                ),
                 cascadeLimit,
               )
             : 1;

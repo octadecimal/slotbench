@@ -530,7 +530,7 @@ impl Config {
                 valid_id(&action.id)
                     && !matches!(
                         action.id.as_str(),
-                        "cascade" | "respin" | "forced-grid" | "carry-lock"
+                        "cascade" | "respin" | "forced-grid" | "carry-lock" | "symbol-convert"
                     )
                     && ids.insert(action.id.as_str()),
                 "invalid or duplicate grid action ID",
@@ -716,7 +716,7 @@ impl Config {
                 valid_id(&action.id)
                     && !matches!(
                         action.id.as_str(),
-                        "cascade" | "respin" | "forced-grid" | "carry-lock"
+                        "cascade" | "respin" | "forced-grid" | "carry-lock" | "symbol-convert"
                     )
                     && ids.insert(action.id.as_str()),
                 "invalid or duplicate grid action ID",

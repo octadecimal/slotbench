@@ -64,7 +64,15 @@ export const maxDraftLines = 2 * possibleLines;
 
 export const holdSpinModeId = "hold-spin";
 
+/** Free Spins that turn whole symbol types into one destination symbol. */
+export interface DraftSymbolConversion {
+  readonly sources: readonly string[];
+  readonly destination: string;
+}
+
 export interface DraftFreeSpinsConfig extends FreeSpinsConfig {
+  /** Replaces the spin counts, retrigger and multiplier rules when set. */
+  readonly conversion?: DraftSymbolConversion;
   readonly priority?: number;
   readonly timing?: TriggerTiming;
   readonly stepOn?: StepOn;
@@ -133,6 +141,7 @@ export const weightRange = { min: 1, max: 60 };
 export const clusteringRange = { min: 0, max: 100 };
 
 export const allowedDraftFreeSpinsKeys = new Set([
+  "conversion",
   "modeId",
   "priority",
   "symbolId",

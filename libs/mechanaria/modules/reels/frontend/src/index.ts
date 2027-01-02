@@ -77,6 +77,8 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
   const minSpinMs = numberSetting("minSpinMs", 1200);
   const springMs = numberSetting("springMs", 320);
   const blurSpeed = numberSetting("blurSpeed", 14) / 1000;
+  const edgeFade = numberSetting("edgeFade", 0);
+  if (edgeFade > 0) for (const part of parts) part.fadeEdges(edgeFade);
   const blurFadeMs = 120;
   const blurOf = (velocity: number) =>
     blurSpeed > 0 ? Math.min(1, Math.max(0, velocity / blurSpeed)) : 0;
@@ -356,12 +358,14 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
           );
           const targetBlur = ms < plan.landsIn ? blurOf(velocity) : 0;
           const blur = stepBlur(mine, reel, now, targetBlur);
+          const landed = ms < plan.landsIn ? {} : ({ landed: true } as const);
           if (distance === undefined) {
             if (blur > 1e-4) {
               part.place(0, {
                 distance: plan.landsAt,
                 landsAt: plan.landsAt,
                 blur,
+                ...landed,
               });
             } else {
               mine.blur[reel] = 0;
@@ -377,6 +381,7 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
               distance,
               landsAt: plan.landsAt,
               blur,
+              ...landed,
             });
           }
         } else {
@@ -620,6 +625,7 @@ function reelsOf(area: StageElement) {
       }
     };
     return {
+      fadeEdges: (zone: number) => part.fadeEdges?.(zone),
       isAtRest: () => atRest,
       /** Undefined puts it at rest. */
       place,

@@ -1,3 +1,9 @@
+import {
+  conversionSpins,
+  conversionStageMarkers,
+  conversionStageSpins,
+  conversionTriggerMarkers,
+} from "../round-contract/composed";
 import { resolveActiveTargets } from "../model/active-targets";
 import { buildAllocationLedger } from "../model/lines-allocation";
 import { activeLines, draftDimensions } from "../model/lines-draft";
@@ -139,10 +145,20 @@ export function describeGame(
     features: {
       freeSpins: freeSpins
         ? {
-            trigger: freeSpins.entryThreshold,
-            spins: freeSpins.initialSpins,
-            retrigger: freeSpins.retriggerThreshold,
-            retriggerSpins: freeSpins.retriggerSpins,
+            // A conversion adds spins at every stage of collected markers.
+            ...(freeSpins.conversion
+              ? {
+                  trigger: conversionTriggerMarkers,
+                  spins: conversionSpins,
+                  retrigger: conversionStageMarkers,
+                  retriggerSpins: conversionStageSpins,
+                }
+              : {
+                  trigger: freeSpins.entryThreshold,
+                  spins: freeSpins.initialSpins,
+                  retrigger: freeSpins.retriggerThreshold,
+                  retriggerSpins: freeSpins.retriggerSpins,
+                }),
             ownPaytable: ownPaytable(freeSpins.modeId),
           }
         : null,

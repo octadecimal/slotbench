@@ -1,6 +1,11 @@
 import { Button, buttonClassName } from "@slotbench/ui/button";
 import { Segmented as SegmentedRadioGroup } from "@slotbench/ui/segmented";
 import { useMemo } from "react";
+import {
+  conversionSpins,
+  conversionStages,
+  conversionTriggerMarkers,
+} from "../../round-contract/composed";
 import type { StepOn, TriggerTiming } from "../../round-contract/composed";
 import { canGridRemoveTriggerSymbol } from "../../round-contract/grid-effects";
 import { pluralizeSymbol } from "../../model/symbol-label";
@@ -29,6 +34,7 @@ import {
 } from "./presets";
 import type { FeaturePart, Edit } from "./presets";
 import { OptionPills, CustomValuesDisclosure } from "./controls";
+import { ConversionInspector, ConversionToggle } from "./conversion";
 import { FeatureDistribution } from "./summary";
 
 export function FeaturePartInspector({
@@ -95,11 +101,26 @@ export function FeaturePartInspector({
     .filter(([key]) => fsResolved.overridden[key])
     .map(([, label]) => label);
 
+  if (config.conversion && selected !== "feature" && selected !== "base") {
+    return (
+      <div className="studio-feature-inspector" data-tour="features-inspector">
+        <ConversionInspector
+          value={value}
+          config={config}
+          symbols={symbols}
+          selected={selected}
+          edit={edit}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="studio-feature-inspector" data-tour="features-inspector">
       <h2>{partLabels[selected]}</h2>
       {selected === "entry" && (
         <>
+          <ConversionToggle value={value} config={config} edit={edit} />
           <p>After evaluating the paid grid</p>
           <div className="studio-feature-inline">
             {triggerSymbol && <SymbolGlyph symbol={triggerSymbol} />}
@@ -240,11 +261,11 @@ export function FeaturePartInspector({
           <div className="studio-preview-line">
             <div className="studio-feature-row">
               <span>Starting spins</span>
-              <b>{config.initialSpins}</b>
+              <b>{config.conversion ? conversionSpins : config.initialSpins}</b>
             </div>
             <div className="studio-feature-row">
               <span>Multiplier</span>
-              <b>{config.initialMultiplier}×</b>
+              <b>{config.conversion ? 1 : config.initialMultiplier}×</b>
             </div>
             <div className="studio-feature-row">
               <span>Grid effects</span>
@@ -258,9 +279,9 @@ export function FeaturePartInspector({
             type="button"
             wrap
             className="studio-preview-full"
-            onClick={() => onSelectPart("credit")}
+            onClick={() => onSelectPart(config.conversion ? "entry" : "credit")}
           >
-            Edit multiplier
+            {config.conversion ? "Edit conversion" : "Edit multiplier"}
           </Button>
         </>
       )}
@@ -551,22 +572,22 @@ export function FeatureTestInspector({
 }) {
   const triggerName = triggerSymbol?.name ?? config.symbolId;
   const triggerPlural = pluralizeSymbol(triggerName, 2);
-  const triggerEntryPlural = pluralizeSymbol(
-    triggerName,
-    config.entryThreshold,
-  );
+  const entryThreshold = config.conversion
+    ? conversionTriggerMarkers
+    : config.entryThreshold;
+  const triggerEntryPlural = pluralizeSymbol(triggerName, entryThreshold);
   const maxTriggers = draftActiveCellCount(value);
   const triggerCounts = useMemo(() => {
     const base = [2, 3, 4, 5].filter((n) => n <= maxTriggers);
     if (
-      config.entryThreshold >= 1 &&
-      config.entryThreshold <= maxTriggers &&
-      !base.includes(config.entryThreshold)
+      entryThreshold >= 1 &&
+      entryThreshold <= maxTriggers &&
+      !base.includes(entryThreshold)
     ) {
-      return [...base, config.entryThreshold].sort((a, b) => a - b);
+      return [...base, entryThreshold].sort((a, b) => a - b);
     }
     return base.length > 0 ? base : [Math.max(1, maxTriggers)];
-  }, [config.entryThreshold, maxTriggers]);
+  }, [entryThreshold, maxTriggers]);
 
   return (
     <div className="studio-feature-inspector" data-tour="features-inspector">
@@ -581,12 +602,16 @@ export function FeatureTestInspector({
         <div className="studio-feature-row">
           <span>Trigger</span>
           <b>
-            {config.entryThreshold}+ {triggerEntryPlural}
+            {entryThreshold}+ {triggerEntryPlural}
           </b>
         </div>
         <div className="studio-feature-row">
-          <span>Retriggers</span>
-          <b>{frame?.retriggers ?? 0}</b>
+          <span>{config.conversion ? "Stages" : "Retriggers"}</span>
+          <b>
+            {config.conversion
+              ? `${frame?.conversion?.stage ?? 0} of ${conversionStages}`
+              : (frame?.retriggers ?? 0)}
+          </b>
         </div>
       </div>
       <div className="studio-preview-line">

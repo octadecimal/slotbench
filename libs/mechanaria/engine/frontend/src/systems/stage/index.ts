@@ -452,6 +452,23 @@ async function openStage(
     },
     uploadTextures,
     maxTextureSize,
+    warm(node) {
+      runSyncPreloadStep("Shader preload", () => {
+        if (renderer.context.isLost) return;
+        const scratch = RenderTexture.create({
+          width: 64,
+          height: 64,
+          resolution: 1,
+        });
+        const holder = new Container({ children: [node] });
+        try {
+          renderer.render({ container: holder, target: scratch });
+        } finally {
+          holder.destroy({ children: true });
+          scratch.destroy(true);
+        }
+      });
+    },
     tallClips: (sceneId, elementId) => stageMotion?.tall(sceneId, elementId),
     registerText(read) {
       textReaders.add(read);

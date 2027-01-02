@@ -1535,13 +1535,11 @@ function PaytableRulesSection({
                       {feature.trigger.entryThreshold}+{" "}
                       {feature.trigger.symbolId} ({feature.trigger.timing})
                     </td>
+                    <td>{featureBehaviorText(feature.behavior)}</td>
                     <td>
-                      {feature.behavior.kind === "additive"
-                        ? `${feature.behavior.initialSpins} spins (+${feature.behavior.retriggerSpins} on ${feature.behavior.retriggerThreshold}+)`
-                        : `${feature.behavior.initialSpins} respins (reset${feature.behavior.fullGridBonusMultiple ? `, full grid ${feature.behavior.fullGridBonusMultiple}` : ""})`}
-                    </td>
-                    <td>
-                      {formatMultiplierConfig(feature.behavior.multiplier)}
+                      {feature.behavior.kind === "symbol-conversion"
+                        ? "None"
+                        : formatMultiplierConfig(feature.behavior.multiplier)}
                     </td>
                   </tr>
                 ))}
@@ -1580,6 +1578,16 @@ function PaytableRulesSection({
       )}
     </div>
   );
+}
+
+function featureBehaviorText(
+  behavior: ParSheet["features"][number]["behavior"],
+) {
+  if (behavior.kind === "symbol-conversion")
+    return `${behavior.initialSpins} spins; every ${behavior.stageMarkers} markers turn ${behavior.sources.join(", then ")} into ${behavior.destination} and add ${behavior.stageSpins} spins`;
+  if (behavior.kind === "additive")
+    return `${behavior.initialSpins} spins (+${behavior.retriggerSpins} on ${behavior.retriggerThreshold}+)`;
+  return `${behavior.initialSpins} respins (reset${behavior.fullGridBonusMultiple ? `, full grid ${behavior.fullGridBonusMultiple}` : ""})`;
 }
 
 function featureMetrics(
@@ -1764,6 +1772,41 @@ function ContributionsTailSection({ sheet }: { readonly sheet: ParSheet }) {
                 </div>
               )}
             </section>
+          )}
+
+          {sheet.breakdown.featurePerformance.map(
+            ({ modePath, conversion }) =>
+              conversion && (
+                <section
+                  key={modePath.join("/")}
+                  className="studio-par-subcard"
+                  aria-label="Symbol conversion"
+                >
+                  <h4>Symbol conversion</h4>
+                  <ul className="studio-par-feature-list">
+                    <li>
+                      <strong>{formatModePath(modePath)}</strong>
+                      <dl>
+                        {conversion.stageProbability.map((share, stage) => (
+                          <div key={stage}>
+                            <dt>Reaches stage {stage + 1}</dt>
+                            <dd>{formatParPercent(share, 3)}</dd>
+                          </div>
+                        ))}
+                        <div>
+                          <dt>Added spins / rnd</dt>
+                          <dd>
+                            {formatParShareDecimal(
+                              conversion.spinsGrantedPerRound,
+                              4,
+                            )}
+                          </dd>
+                        </div>
+                      </dl>
+                    </li>
+                  </ul>
+                </section>
+              ),
           )}
 
           {sheet.breakdown.symbolRtp.length > 0 && (

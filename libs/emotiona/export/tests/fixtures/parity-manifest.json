@@ -506,6 +506,90 @@
       ]
     },
     {
+      "id": "run-v8-symbol-conversion",
+      "path": "libs/emotiona/export/tests/fixtures/run-v8-symbol-conversion.tar",
+      "version": 8,
+      "kind": "verified",
+      "mathHash": "f79ccc22b300207b8b4963ccfd5742dcf308bc40ac449fd36824c74f3b16bfc7",
+      "planHash": "5be2fc1abf86703fc51d5ebab28ad28c1fa0daa6e46df85c289d2fa78c07e9c8",
+      "runHash": "f087d15bfb5e4a02dee7da59608435aea2c1114b0d6f4e8192f323ccd2960f53",
+      "distributionHash": null,
+      "checkpointSha256": null,
+      "wager": "1000000",
+      "hitRate": {
+        "numerator": "1",
+        "denominator": "1"
+      },
+      "rtp": {
+        "numerator": "10",
+        "denominator": "1"
+      },
+      "roundCount": 1,
+      "eventCount": 126,
+      "requiredEventCapabilities": [
+        "feature-transitions",
+        "scoped-variables",
+        "grid-transformations",
+        "symbol-conversion"
+      ]
+    },
+    {
+      "id": "run-v8-symbol-conversion-feature-cells",
+      "path": "libs/emotiona/export/tests/fixtures/run-v8-symbol-conversion-feature-cells.tar",
+      "version": 8,
+      "kind": "verified",
+      "mathHash": "c06f2acacebb975ade10c3f656fa8b99f520c52f555f2b735e2bc56750650227",
+      "planHash": "6c60120037f3e3cdee4f4d723f99d111a4d2000221553c6b8144485937f49383",
+      "runHash": "ec035114593dd8ad2aa8e6e5c7f2571e7c1fdd4c40cd4b8e30c26efa45b00b78",
+      "distributionHash": null,
+      "checkpointSha256": null,
+      "wager": "1000000",
+      "hitRate": {
+        "numerator": "1",
+        "denominator": "1"
+      },
+      "rtp": {
+        "numerator": "10",
+        "denominator": "1"
+      },
+      "roundCount": 1,
+      "eventCount": 98,
+      "requiredEventCapabilities": [
+        "feature-transitions",
+        "scoped-variables",
+        "grid-transformations",
+        "symbol-conversion"
+      ]
+    },
+    {
+      "id": "run-v8-symbol-conversion-base-cells",
+      "path": "libs/emotiona/export/tests/fixtures/run-v8-symbol-conversion-base-cells.tar",
+      "version": 8,
+      "kind": "verified",
+      "mathHash": "ea5d3e6ba1c2a3755be431833b20967f300ee6cdabd31f62a0e05a8f26bb6824",
+      "planHash": "ae87dc25003d608f4cc58c9412f2bd3d571a0f4cb52f386df4cec56012c9acf8",
+      "runHash": "11cb4e9f93ba26433371b56f37be7e6e7f5fccafccc095b1b54b1fa278d560a2",
+      "distributionHash": null,
+      "checkpointSha256": null,
+      "wager": "1000000",
+      "hitRate": {
+        "numerator": "1",
+        "denominator": "1"
+      },
+      "rtp": {
+        "numerator": "10",
+        "denominator": "1"
+      },
+      "roundCount": 1,
+      "eventCount": 109,
+      "requiredEventCapabilities": [
+        "feature-transitions",
+        "scoped-variables",
+        "grid-transformations",
+        "symbol-conversion"
+      ]
+    },
+    {
       "id": "run-v9-visual-kit",
       "path": "libs/emotiona/export/tests/fixtures/run-v9-visual-kit.tar",
       "version": 9,

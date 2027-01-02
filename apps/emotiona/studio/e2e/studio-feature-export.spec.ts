@@ -77,7 +77,7 @@ const downloadAction = (page: Page) => button(page, "Verify and download");
 async function retain(
   page: Page,
   owner: string,
-  draft: typeof study | typeof gridStudy | typeof advancedGridStudy,
+  draft: object,
   payout: string,
   cap: string,
 ) {
@@ -729,7 +729,7 @@ test("exports and replays a verified v8 Hold & Spin archive with carry-lock, loc
   const holdSpinId = await retain(
     page,
     owner,
-    holdSpinStudy as unknown as typeof study,
+    holdSpinStudy,
     "20000000",
     "20000000",
   );
@@ -754,4 +754,144 @@ test("exports and replays a verified v8 Hold & Spin archive with carry-lock, loc
   );
   expect(awardIds.some((id) => /-full-grid$/u.test(id))).toBe(true);
   expect(awardIds.filter((id) => /-lock-\d+-\d+$/u.test(id))).toHaveLength(15);
+});
+
+// Single-stop strips fix every spin. The trigger shows M M M X X, and each Free
+// Spin shows A B C D M on both rows, so two markers arrive every time.
+const conversionStudy = {
+  version: 1,
+  evaluatorVersion: 8,
+  streamVersion: 1,
+  id: "symbol-conversion-export-study",
+  modeId: "base",
+  dimensions: { reels: 5, rows: 2 },
+  modes: [
+    {
+      id: "base",
+      symbols: ["A", "B", "C", "D", "M", "S", "X"],
+      strips: [["M"], ["M"], ["M"], ["X"], ["X"]],
+      lines: [{ id: "top", rows: [0, 0, 0, 0, 0] }],
+      awards: [
+        { symbolId: "S", count: 3, amount: ["1"], quantize: "exact" },
+        { symbolId: "S", count: 4, amount: ["2"], quantize: "exact" },
+      ],
+      winRules: {
+        between: "sum",
+        stack: "highest",
+        wilds: [],
+        multipliers: [],
+        rules: [
+          {
+            id: "paylines",
+            kind: "line",
+            direction: "left-to-right",
+            minimum: 3,
+            priority: 10,
+            exclusive: false,
+            overlap: true,
+            within: "highest-per-path",
+            symbols: [],
+            awards: [],
+          },
+        ],
+      },
+    },
+    { id: "free", parent: "base", strips: [["A"], ["B"], ["C"], ["D"], ["M"]] },
+  ],
+  features: [
+    {
+      modeId: "free",
+      priority: 10,
+      trigger: {
+        symbolId: "M",
+        from: ["base"],
+        entryThreshold: 3,
+        timing: "initial",
+      },
+      behavior: {
+        kind: "symbol-conversion",
+        sources: ["A", "B", "C", "D"],
+        destination: "S",
+      },
+    },
+  ],
+};
+
+test("exports and replays a verified symbol conversion archive offline", async ({
+  page,
+}, info) => {
+  test.setTimeout(90_000);
+  await page.goto("/");
+  const owner =
+    info.project.name === "desktop"
+      ? "feature-export-desktop"
+      : "feature-export-phone";
+  await page.getByLabel("Username").fill(owner);
+  await page.getByLabel("Password").fill("test");
+  await button(page, "Sign in").click();
+  await expect(
+    page.getByRole("heading", { name: "Your games", exact: true }),
+  ).toBeVisible();
+
+  // Spin 5 pays 1x on three converted cells; spins 6 to 16 pay 2x on four.
+  const id = await retain(
+    page,
+    owner,
+    conversionStudy,
+    "23000000",
+    "100000000",
+  );
+  await button(page, "Start Pocket Lines").click();
+  await saveDraft(page);
+  await selectRun(page, id);
+
+  await button(page, "Package").click();
+  await page
+    .getByRole("group", { name: "Package files" })
+    .getByRole("button", { name: /manifest\.json/u })
+    .click();
+  const summary = page.locator(".studio-export-code");
+  await expect(summary).toContainText('"symbol-conversion"');
+  await expect(summary).toContainText('"grid-transformations"');
+  await closePhonePanelSheet(page);
+
+  await button(page, "Round replay").click();
+  await event(page, /Grid transformed · symbol-convert/u);
+  await closePhonePanelSheet(page);
+  await expect(
+    page
+      .getByRole("table", { name: "Revealed grid" })
+      .getByRole("cell", { name: "S", exact: true }),
+  ).toHaveCount(2);
+
+  await button(page, "Readiness").click();
+  const round = await download(page, info, id, 23, true);
+  const converted = round.events.flatMap(({ payload }) =>
+    payload.kind === "grid-transformed" ? [payload] : [],
+  );
+  expect(converted).toHaveLength(15);
+  expect(converted.at(-1)?.positions).toHaveLength(8);
+  expect(
+    round.events.flatMap(({ payload }) =>
+      payload.kind === "variable-set" && payload.id === "conversion-progress"
+        ? [payload.value.value]
+        : [],
+    ),
+  ).toEqual([0, 2, 4, 6, 8, 10, 12]);
+
+  const rawEvents = round.raw.events;
+  const progress = round.events.find(
+    ({ payload }) =>
+      payload.kind === "variable-set" &&
+      payload.id === "conversion-progress" &&
+      payload.value.value === 2,
+  );
+  if (!progress || !Array.isArray(rawEvents))
+    throw new Error("Expected marker progress in the verified download");
+  const withoutProgress = rawEvents
+    .filter((_, index) => index !== progress.sequence)
+    .map((value, sequence) => ({ ...generationRecord(value), sequence }));
+  expect(() =>
+    readSeededRound({ ...round.raw, events: withoutProgress }),
+  ).toThrow();
 });

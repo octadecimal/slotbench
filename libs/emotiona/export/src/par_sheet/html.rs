@@ -22,7 +22,7 @@ use super::{
         stack_label, symbol_role_label, trigger_timing_label, with_base_unit, within_label,
     },
     modes::{
-        cascade_multiplier_steps, marker_condition, reel_shift_description,
+        cascade_multiplier_steps, conversion_description, marker_condition, reel_shift_description,
         symbol_drops_description,
     },
 };
@@ -1179,6 +1179,31 @@ fn write_breakdown_section(sheet: &ParSheet, writer: &mut impl Write) -> io::Res
             writer.write_all(b"</td></tr>\n")?;
         }
         writer.write_all(b"</tbody>\n</table></div>\n")?;
+        if bd
+            .feature_performance
+            .iter()
+            .any(|fp| fp.conversion.is_some())
+        {
+            writer.write_all(b"<h3>Symbol Conversion</h3>\n<div class=\"table-wrap\"><table>\n<thead><tr><th>Feature Path</th><th class=\"num\">Stage 1</th><th class=\"num\">Stage 2</th><th class=\"num\">Stage 3</th><th class=\"num\">Stage 4</th><th class=\"num\">Spins Granted/Round</th></tr></thead>\n<tbody>\n")?;
+            for fp in &bd.feature_performance {
+                let Some(conversion) = &fp.conversion else {
+                    continue;
+                };
+                writer.write_all(b"<tr><td class=\"mono\">")?;
+                write_html_text(writer, &format_mode_path(&fp.mode_path))?;
+                for reach in &conversion.stage_probability {
+                    writer.write_all(b"</td><td class=\"num\">")?;
+                    write_html_text(writer, &format_percent(reach))?;
+                }
+                writer.write_all(b"</td><td class=\"num\">")?;
+                write_html_text(
+                    writer,
+                    &format_decimal_share(&conversion.spins_granted_per_round, 4),
+                )?;
+                writer.write_all(b"</td></tr>\n")?;
+            }
+            writer.write_all(b"</tbody>\n</table></div>\n")?;
+        }
     }
 
     if !bd.symbol_rtp.is_empty() {
@@ -1431,6 +1456,18 @@ fn write_features_section(sheet: &ParSheet, writer: &mut impl Write) -> io::Resu
                 *initial_spins,
                 format!("retrigger: {retrigger_threshold}+ adds +{retrigger_spins} spins"),
                 format_multiplier_config(multiplier),
+            ),
+            FeatureBehaviorSpec::SymbolConversion {
+                initial_spins,
+                stage_markers,
+                stage_spins,
+                sources,
+                destination,
+            } => (
+                "symbol-conversion",
+                *initial_spins,
+                conversion_description(*stage_markers, *stage_spins, sources, destination),
+                ABSENT.to_string(),
             ),
             FeatureBehaviorSpec::Reset {
                 initial_spins,

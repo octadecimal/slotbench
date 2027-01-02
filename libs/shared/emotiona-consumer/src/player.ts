@@ -660,6 +660,15 @@ function deduplicatePositions(positions: readonly GridPosition[]): {
   return { positions: unique, keys };
 }
 
+/** Every changed cell of a conversion holds the one destination symbol. */
+function convertTitle(payload: JsonObject): string {
+  const [position] = asJsonArray(payload["positions"], "positions");
+  const [reel, row] = asJsonArray(position, "position");
+  const column = asJsonArray(payload["after"], "after")[asU32(reel, "reel")];
+  const symbol = asJsonArray(column, "after reel")[asU32(row, "row")];
+  return `Convert symbols to ${asString(symbol, "converted symbol")}`;
+}
+
 function formatEventTitle(
   kind: RoundEventKind,
   payload: JsonObject,
@@ -693,6 +702,7 @@ function formatEventTitle(
         return `Value symbols leave · ×${count} ${count === 1 ? "collector" : "collectors"}`;
       }
       if (operation === "symbol-fall") return "Symbols fall";
+      if (operation === "symbol-convert") return convertTitle(payload);
       if (Object.hasOwn(payload, "markerCount")) {
         const count = asU32(
           payload["markerCount"],

@@ -1,5 +1,6 @@
 import { verifyArchive } from "@emotiona/consumer";
 import { describe, expect, it } from "vitest";
+import conversionGoldenBase64 from "../../../../../libs/emotiona/export/tests/fixtures/run-v8-symbol-conversion.tar?base64";
 import markerGoldenBase64 from "../../../../../libs/emotiona/export/tests/fixtures/run-v8-marker-collect.tar?base64";
 import { readPlayback } from "../round-player/source";
 import { decodeLinesDraft } from "../model/lines-draft";
@@ -697,5 +698,88 @@ describe("marker collect playback", () => {
         "Collect ×2 markers · +10000000",
       ]),
     );
+  });
+});
+
+describe("symbol conversion playback", () => {
+  const draft = decodeLinesDraft({
+    ...orchardFreeSpins,
+    freeSpins: {
+      ...orchardFreeSpins.freeSpins!,
+      entryThreshold: 5,
+      conversion: {
+        sources: orchardFreeSpins.symbols
+          .filter(({ id }) => id !== orchardFreeSpins.freeSpins!.symbolId)
+          .slice(0, 4)
+          .map(({ id }) => id),
+        destination: orchardFreeSpins.symbols
+          .filter(({ id }) => id !== orchardFreeSpins.freeSpins!.symbolId)
+          .at(4)!.id,
+      },
+    },
+  });
+
+  function goldenRound(): PlaytestRound {
+    const bytes = Uint8Array.from(atob(conversionGoldenBase64), (c) =>
+      c.charCodeAt(0),
+    );
+    const result = verifyArchive(bytes);
+    if (!result.ok || result.archive.kind !== "run-package")
+      throw new Error("expected a verified package");
+    const playback = readPlayback({
+      kind: "natural",
+      protocol: "seeded-v1",
+      round: result.archive.rounds[0],
+    });
+    return {
+      index: 0,
+      seedTag: SEED_TAG,
+      payout: 10_000_000n,
+      wagerMicros: 1_000_000n,
+      snapshotId: SNAPSHOT_ID,
+      seed: SEED_BYTES,
+      playback,
+      featureEntries: 1,
+    };
+  }
+
+  it("keeps the conversion kind on its Free Spins", () => {
+    const { steps } = buildPlaytestChoreography(goldenRound(), draft);
+    expect(steps.map(({ featureKind }) => featureKind)).toContain(
+      "symbol-conversion",
+    );
+  });
+
+  it("calls two markers a near miss whatever the additive threshold was", () => {
+    const marker = draft.freeSpins!.symbolId;
+    const other = draft.freeSpins!.conversion!.destination;
+    const columns = [marker, marker, other, other, other].map((symbol) => [
+      symbol,
+      other,
+      other,
+    ]);
+    const event = (sequence: number, payload: Record<string, unknown>) => ({
+      sequence,
+      modePath: ["base"],
+      delta: "0",
+      runningTotal: "0",
+      payload,
+    });
+    const round = makeComposedRound(
+      1_000_000n,
+      0n,
+      [
+        event(0, {
+          kind: "round-started",
+          dimensions: { reels: 5, rows: 3 },
+        }),
+        event(1, { kind: "spin-started" }),
+        event(2, { kind: "grid-revealed", stops: [0, 0, 0, 0, 0], columns }),
+        event(3, { kind: "round-completed", reason: "finished" }),
+      ],
+      0,
+    );
+    const choreography = buildPlaytestChoreography(round, draft);
+    expect(choreography.nearMiss).toBe(true);
   });
 });

@@ -4,8 +4,8 @@ mod engine;
 mod fast;
 
 pub(crate) use drops::validate_symbol_drops;
+pub(crate) use engine::{CONVERSION_PROGRESS, play, play_with_counter};
 pub use engine::{ForcedComposedOptions, forced_composed_round};
-pub(crate) use engine::{play, play_with_counter};
 pub(crate) use fast::{FastBaseSpin, fast_base_spin, fast_forced_features};
 pub use fast::{fast_outcome, fast_outcome_with_draws};
 
@@ -31,6 +31,28 @@ pub const MAX_FEATURES: usize = 8;
 pub const MAX_LINES_V8: usize = 1024;
 pub const MAX_AWARDS_V8: usize = 128 * MAX_REELS;
 pub const COMPOSED_MATH_TAG: &str = "emotiona-composed-math";
+
+/// Symbol conversion Free Spins start with this many spins.
+pub const CONVERSION_SPINS: u32 = 8;
+/// Collected markers that unlock the next symbol type.
+pub const CONVERSION_STAGE_MARKERS: u32 = 3;
+/// Symbol types a conversion feature unlocks, in order.
+pub const CONVERSION_STAGES: u32 = 4;
+/// Spins each newly unlocked stage adds.
+pub const CONVERSION_STAGE_SPINS: u32 = 2;
+/// Progress is clamped here: later markers add nothing.
+pub const CONVERSION_MAX_PROGRESS: u32 = CONVERSION_STAGE_MARKERS * CONVERSION_STAGES;
+/// The built-in action and operation of a conversion transformation.
+pub const CONVERSION_ACTION_ID: &str = "symbol-convert";
+
+/// The multiplier of a behavior that has none of its own.
+const NEUTRAL_MULTIPLIER: MultiplierConfig = MultiplierConfig {
+    initial: 1,
+    increment: 0,
+    step_on: StepOn::Spin,
+    reset_per_spin: false,
+    multiply_coins: false,
+};
 pub const BASE_WAGER: Amount = Amount(1_000_000);
 pub const MAX_WAGER_COST: Amount = Amount(10_000_000_000);
 
@@ -225,17 +247,37 @@ pub enum FeatureBehavior {
         full_grid_bonus: Option<Amount>,
         multiplier: MultiplierConfig,
     },
+    /// Markers collected during the feature unlock `sources` in order. Every
+    /// copy of an unlocked type shows `destination`.
+    SymbolConversion {
+        sources: Vec<String>,
+        destination: String,
+    },
 }
 
 impl FeatureBehavior {
     pub fn multiplier(&self) -> MultiplierConfig {
         match self {
             Self::Additive { multiplier, .. } | Self::Reset { multiplier, .. } => *multiplier,
+            Self::SymbolConversion { .. } => NEUTRAL_MULTIPLIER,
+        }
+    }
+
+    pub fn initial_spins(&self) -> u32 {
+        match self {
+            Self::Additive { initial_spins, .. } | Self::Reset { initial_spins, .. } => {
+                *initial_spins
+            }
+            Self::SymbolConversion { .. } => CONVERSION_SPINS,
         }
     }
 
     pub fn is_reset(&self) -> bool {
         matches!(self, Self::Reset { .. })
+    }
+
+    pub fn is_symbol_conversion(&self) -> bool {
+        matches!(self, Self::SymbolConversion { .. })
     }
 }
 
@@ -429,6 +471,12 @@ impl Resolved {
             .and_then(grid_effects::Config::symbol_drops)
     }
 
+    pub fn has_symbol_conversion(&self) -> bool {
+        self.features
+            .iter()
+            .any(|feature| feature.behavior.is_symbol_conversion())
+    }
+
     pub fn has_locked_coins(&self) -> bool {
         self.features
             .iter()
@@ -470,6 +518,20 @@ pub(crate) fn validate_base_grid_options(
                 && wager_mode.is_none()
                 && matches!(base.source, ModeSource::Cyclic(_)),
             "symbolDrops requires ordinary-stake cyclic base play without features",
+        )?;
+    }
+    if features
+        .iter()
+        .any(|feature| feature.behavior.is_symbol_conversion())
+    {
+        require(
+            features.len() == 1 && wager_mode.is_none(),
+            "symbol conversion requires a single feature and the ordinary wager",
+        )?;
+        require(
+            base.grid_effects.is_none()
+                && feature_modes.iter().all(|mode| mode.grid_effects.is_none()),
+            "symbol conversion excludes grid actions and repeats in both modes",
         )?;
     }
     let guarded = |mode: &ComposedModeDefinition| {
@@ -767,6 +829,32 @@ pub(crate) fn normalize_features(
             .max_coin_multiplier(cascade_limit)?;
 
         match &feature.behavior {
+            FeatureBehavior::SymbolConversion {
+                sources,
+                destination,
+            } => {
+                require(
+                    feature.trigger.entry_threshold == CONVERSION_STAGE_MARKERS as usize
+                        && feature.trigger.timing == TriggerTiming::Initial,
+                    "symbol conversion enters on three markers on the initial grid",
+                )?;
+                require(
+                    sources.len() == CONVERSION_STAGES as usize,
+                    "symbol conversion needs four source symbols",
+                )?;
+                let chosen: Vec<&String> = sources
+                    .iter()
+                    .chain([destination, &feature.trigger.symbol_id])
+                    .collect();
+                require(
+                    chosen.iter().collect::<BTreeSet<_>>().len() == chosen.len(),
+                    "the marker, source and destination symbols must be six different symbols",
+                )?;
+                require(
+                    chosen.iter().all(|symbol| mode.symbols.contains(symbol)),
+                    "symbol conversion symbols must be enabled in the feature mode",
+                )?;
+            }
             FeatureBehavior::Additive {
                 initial_spins,
                 retrigger_threshold,
