@@ -843,26 +843,11 @@ export function buildScene(
       const capturedSymbols = new Map<string, string>();
       let activeSymbolWin: SymbolWinState | undefined;
 
-      /** The cells of winners that a clip draws, grown about their own middle. */
-      const grownCells = new Set<Container>();
-      const grow = (slot: SymbolCellSlot, size: number) => {
-        const share = 1 - 1 / size;
-        slot.cell.scale.set(size);
-        slot.cell.pivot.set(slot.center.x * share, slot.center.y * share);
-        grownCells.add(slot.cell);
-      };
-      const shrinkCells = () => {
-        for (const cell of grownCells) {
-          if (cell.destroyed) continue;
-          cell.scale.set(1);
-          cell.pivot.set(0, 0);
-        }
-        grownCells.clear();
-      };
+      /** The winners that a clip has drawn: they keep their own size until the win is over. */
+      const clipped = new Set<string>();
 
       const renderSymbolWin = () => {
         const state = activeSymbolWin;
-        shrinkCells();
         if (
           !state ||
           (state.sheetOpacity <= 0.001 &&
@@ -876,6 +861,7 @@ export function buildScene(
           winWinnerLayer.removeFromParent();
           detachAllFallbacks();
           capturedSymbols.clear();
+          clipped.clear();
           stoppedDuringFade.fill(false);
           for (const edge of winEdges.values()) edge.whole();
           for (const sp of glowPool) sp.visible = false;
@@ -984,7 +970,7 @@ export function buildScene(
               : undefined);
           const symLook =
             symbolId !== undefined ? looksMap.get(symbolId) : undefined;
-          let s = winner.scale ?? 1;
+          let s = clipped.has(key) ? 1 : (winner.scale ?? 1);
           if (s > 1 && sizes) {
             const fits = sizes.get(`${winner.reel}:${winner.row}`) ?? 1;
             s = 1 + ((s - 1) * (fits - 1)) / (full - 1);
@@ -1011,8 +997,9 @@ export function buildScene(
             continue;
           }
 
-          // A clip that draws the symbol has its cell lifted out of the reel: the cell
-          // takes the winner's size, and no still picture is drawn beneath or over it.
+          // A clip that draws the symbol has its cell lifted out of the reel, and no still
+          // picture is drawn beneath or over it. A clip moves beyond its picture, which the
+          // room for growth is measured on, so such a winner keeps its own size.
           const slot = symbolSlots.get(
             slotKey(winner.reel, winner.row + whole),
           );
@@ -1023,7 +1010,7 @@ export function buildScene(
               winner.row + whole,
               winner.brightness,
             );
-            grow(slot, s);
+            clipped.add(key);
           } else {
             hiddenByReel[winner.reel]?.add(winner.row + whole);
           }
@@ -1090,7 +1077,7 @@ export function buildScene(
           }
           usedSym++;
 
-          const light = winner.light ?? 0;
+          const light = clipped.has(key) ? 0 : (winner.light ?? 0);
           if (light > 0.001) {
             let lit = lightPool[usedLight];
             if (!lit) lightPool.push((lit = lightSprite()));
