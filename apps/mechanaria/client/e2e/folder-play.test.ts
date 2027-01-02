@@ -2229,6 +2229,25 @@ test.describe("quiet rounds in the browser", () => {
         ),
       });
     });
+    // Counts the reels that have landed, for a test that waits for them.
+    await page.route(
+      /\/reels\/frontend\/src\/index\.ts(?:\?|$)/,
+      async (route) => {
+        const response = await route.fetch();
+        const source = await response.text();
+        const anchor = 'announce("reelLanded"';
+        expect(source).toContain(anchor);
+        await route.fulfill({
+          response,
+          body: source.replace(
+            anchor,
+            "(window.landed = (window.landed ?? 0) + 1), " + anchor,
+          ),
+        });
+      },
+    );
+    const landed = () =>
+      page.evaluate(() => Number(Reflect.get(window, "landed") ?? 0));
     const readModel = (field: string) =>
       page.evaluate(
         (f) => (Reflect.get(window, "readModel") as (k: string) => unknown)(f),
@@ -2243,6 +2262,7 @@ test.describe("quiet rounds in the browser", () => {
     await holdTime(page);
     return {
       dev,
+      landed,
       readModel,
       alignBreathing: align,
       up,
@@ -2437,7 +2457,7 @@ test.describe("quiet rounds in the browser", () => {
         screenBoxFromSprites(layout, fit, "balance-value", 16),
       ];
 
-      const { dev, readModel, alignBreathing, up, canvas } =
+      const { dev, landed, readModel, alignBreathing, up, canvas } =
         await openQuietPage(
           page,
           folder,
@@ -2449,11 +2469,17 @@ test.describe("quiet rounds in the browser", () => {
         /** Pictures from when the reels rest, before the reel opens, until 2 s after. */
         const play = async () => {
           await alignBreathing();
+          const before = await landed();
           await startRound(page);
           const pictures: Buffer[] = [];
           const free: boolean[] = [];
-          let at = 0;
-          for (const next of [900, 1000, 1100, 1250, 1450, 2000, 3400]) {
+          await page.clock.runFor(800);
+          let at = 800;
+          for (; (await landed()) < before + 5 && at < 960; at += 16) {
+            await page.clock.runFor(16);
+          }
+          expect((await landed()) - before, "every reel has landed").toBe(5);
+          for (const next of [at + 16, 1000, 1100, 1250, 1450, 2000, 3400]) {
             await page.clock.runFor(next - at);
             at = next;
             free.push(await up.isEnabled());
