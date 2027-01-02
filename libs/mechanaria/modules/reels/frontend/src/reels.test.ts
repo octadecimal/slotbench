@@ -1964,15 +1964,27 @@ describe("a fall", () => {
     await advance(400, still);
   });
 
-  it("only fades with less movement", async () => {
+  it("only fades with less movement, every cell that changes", async () => {
+    // Reel 0 won in the middle: its top symbol goes down a row and its bottom one stays.
     const { call, moved, seen, dropped, advance } = falling({
       reducedMotion: true,
+      removed: [
+        [0, 1],
+        [1, 2],
+      ],
     });
-    const fall = call("fall", { before, after });
-    await advance(224, () => expect(moved(0)).toEqual([0, 0, 0]));
-    expect(dropped).toEqual([after[0], after[1]]);
+    const next = [["x", "a", "c"], after[1]!, after[2]!];
+    const fall = call("fall", { before, after: next });
+    await advance(96);
     expect(seen(0)[0]).toBeGreaterThan(0);
     expect(seen(0)[0]).toBeLessThan(1);
+    expect(seen(0)).toEqual([seen(0)[1], seen(0)[1], 1]);
+    expect(dropped).toEqual([]);
+    await advance(128, () => expect(moved(0)).toEqual([0, 0, 0]));
+    expect(dropped).toEqual([next[0], next[1]]);
+    expect(seen(0)[0]).toBeGreaterThan(0);
+    expect(seen(0)[0]).toBeLessThan(1);
+    expect(seen(0)).toEqual([seen(0)[1], seen(0)[1], 1]);
     await advance(200, () => expect(moved(0)).toEqual([0, 0, 0]));
     expect(seen(0)).toEqual([1, 1, 1]);
     expect(fall.settled).toBe(true);

@@ -796,7 +796,7 @@ With the former values (speed 28, first stop 1,200 ms, `stagger` 280, `startStag
 - **A reel sounds at its first landing or not at all,** with its own stop sound, softer than at a stop of the spin. A reel that lands within 55 ms after another that sounded stays silent, and no sound is played later than its landing.
 - **The next win is looked at 170 ms after the last symbol landed.**
 - **The stage moves the symbol of one cell on its own,** with its shadow. It has no faint copy while it moves, and a round makes no texture, buffer or program for it.
-- **The recorded grid takes its place in the model when the fall is over,** so a press, a jump, a reload and lost graphics end in it. With less movement the winners fade out and the new symbols fade in.
+- **The recorded grid takes its place in the model when the fall is over,** so a press, a jump, a reload and lost graphics end in it. With less movement nothing moves: every cell that changes fades out with the winners and fades in with what it now holds.
 
 **Verify** The fall plan against written numbers for one cell, a full column and all fifteen. In every recorded round of Falling Six and in every frame, the grid after each fall is the recorded one, no place is empty, no symbol is there twice, and none changes its picture as it lands. A press at any moment ends in the last grid with nothing left over. A round at or below the bet passes the check of Slice 5c. The pull request has no film; the films of a round with two wins go to the review.
 
