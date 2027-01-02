@@ -3447,7 +3447,7 @@ describe("symbol clips on real Pixi stage", () => {
         return node;
       });
       const win = () =>
-        area.setSymbolWin!({
+        area.setSymbolWin?.({
           sheetOpacity: 0,
           nonWinnerScale: 1,
           othersBrightness: 0.55,
@@ -3457,36 +3457,65 @@ describe("symbol clips on real Pixi stage", () => {
             brightness: 1,
             glowOpacity: 0,
             light: 0.22,
+            scale: 1.1,
           })),
         });
+      const winnersLayer = () => {
+        const layer = built.elements
+          .get("reels")
+          ?.container.children[0]?.children.at(-1);
+        if (!layer) throw new Error("The winners' layer is missing.");
+        return layer;
+      };
       /** The added light that is drawn: the third group of the winners' layer. */
       const lights = () => {
-        const winners = built.elements
-          .get("reels")!
-          .container.children[0]!.children.at(-1)!;
-        return winners.children[2]!.children.filter((child) => child.visible);
+        const winners = winnersLayer();
+        return winners.children[2]?.children.filter((child) => child.visible);
       };
       win();
       draw();
-      expect(lights().map((light) => light.alpha)).toEqual([0.22, 0.22]);
-      expect(lights().map((light) => light.blendMode)).toEqual(["add", "add"]);
+      expect(lights()?.map((light) => light.alpha)).toEqual([0.22, 0.22]);
+      expect(lights()?.map((light) => light.blendMode)).toEqual(["add", "add"]);
 
-      const done = nodes[1]!.playClip("win");
+      /** The still pictures of winners: the second group of the winners' layer. */
+      const stills = () => {
+        const winners = winnersLayer();
+        return winners.children[1]?.children.filter((child) => child.visible);
+      };
+      const done = nodes[1]?.playClip("win");
       clock.advance(100);
+      // Whether the resting picture shows is the clip's choice, and the win leaves it so.
+      const own = built.symbolSlot(0, 1)?.sprite.renderable;
       win();
       draw();
+      // The clip draws the second winner: no still picture lies behind or over it, and its
+      // own cell takes the size, about its own middle.
+      const clipped = built.symbolSlot(0, 1);
+      const lifted = built.liftedLayer;
+      if (!clipped || !lifted) throw new Error("The clip's cell is missing.");
+      expect(clipped.cell.parent).toBe(lifted);
       expect(lights()).toHaveLength(1);
+      expect(stills()).toHaveLength(1);
+      expect(clipped.sprite.renderable).toBe(own);
+      expect(clipped.cell.scale.x).toBe(1.1);
+      const middle = clipped.cell.toGlobal(clipped.center);
+      const home = lifted.toGlobal({
+        x: clipped.cell.position.x + clipped.center.x,
+        y: clipped.cell.position.y + clipped.center.y,
+      });
+      expect(middle.x).toBeCloseTo(home.x, 6);
+      expect(middle.y).toBeCloseTo(home.y, 6);
 
       clock.advance(1000);
       await done;
       win();
       draw();
       expect(lights()).toHaveLength(2);
+      expect(stills()).toHaveLength(2);
+      expect(clipped.cell.scale.x).toBe(1);
 
-      const layer = built.elements
-        .get("reels")!
-        .container.children[0]!.children.at(-1)!;
-      area.setSymbolWin!(undefined);
+      const layer = winnersLayer();
+      area.setSymbolWin?.(undefined);
       draw();
       expect(layer.visible).toBe(false);
     } finally {
