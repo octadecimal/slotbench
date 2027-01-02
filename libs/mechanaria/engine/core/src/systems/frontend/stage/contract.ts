@@ -195,6 +195,10 @@ export interface ReelFrame {
   readonly settled?: true;
   /** Motion blur strength in `0..1` for this frame (0 = sharp, 1 = full blur). */
   readonly blur?: number;
+  /** How opaque the faint copy above each symbol is in this frame. None without it. */
+  readonly trail?: number;
+  /** A color as `0xrrggbb` that the symbols are multiplied by. None is their own. */
+  readonly tint?: number;
 }
 
 export interface ReelPart extends StagePart {
@@ -207,6 +211,8 @@ export interface ReelPart extends StagePart {
   fadeEdges?(zone: number): void;
   /** Makes the blurred pictures of the symbols, for a reel that blurs. */
   prepareBlur?(): void;
+  /** Makes what the faint copies are drawn with, for a reel whose frames have them. */
+  prepareTrail?(): void;
   /** A frame, an ordinary pixel move, or a return to rest. */
   onRoll(listener: (frame: ReelFrame | "move" | undefined) => void): () => void;
   /**

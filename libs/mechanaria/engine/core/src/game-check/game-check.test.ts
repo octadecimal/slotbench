@@ -146,7 +146,9 @@ it("refuses anticipation at reels whose stops lie too close together", () => {
     reelPadding: { above: 1, below: 0, blurAbove: 3, blurBelow: 1 },
   };
   expect(errorsFor(214, smeared)).toEqual([]);
-  expect(errorsFor(214, smeared, { blurSpeed: 14 })).toEqual([refused(3, 5)]);
+  expect(errorsFor(214, smeared, { blurSpeed: 14, trail: 0 })).toEqual([
+    refused(3, 5),
+  ]);
   expect(errorsFor(214, table, { edgeFade: 0.3 })).toEqual([refused(3, 4)]);
 });
 

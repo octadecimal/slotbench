@@ -46,7 +46,7 @@ function withBlur(
   const blurred = structuredClone(game);
   const reelSet = blurred.frontend.children["reelSet"]!;
   if (!("settings" in reelSet)) throw new Error("the reel set has no settings");
-  reelSet.settings = { ...reelSet.settings, blurSpeed: 7 };
+  reelSet.settings = { ...reelSet.settings, blurSpeed: 7, trail: 0 };
   return blurred;
 }
 
