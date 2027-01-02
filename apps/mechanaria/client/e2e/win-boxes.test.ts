@@ -2292,7 +2292,7 @@ for (const style of ["boxes", "symbols"] as const) {
         await startRound(page);
         const readoutSteps: number[] = [await meanLuma(winReadoutClip)];
         let reelMovedAt64 = false;
-        let at96OpeningRaw:
+        let at112OpeningRaw:
           | {
               readonly data: Buffer;
               readonly info: {
@@ -2323,8 +2323,8 @@ for (const style of ["boxes", "symbols"] as const) {
             const d = await compare(page, beforeReel, at64, zeroRect);
             reelMovedAt64 = d.different > 200;
           }
-          if (t === 256 && style === "symbols" && openingBox) {
-            at96OpeningRaw = await sharp(
+          if (t === 112 && style === "symbols" && openingBox) {
+            at112OpeningRaw = await sharp(
               await page.screenshot({
                 clip: {
                   x: openingBox.x,
@@ -2345,12 +2345,12 @@ for (const style of ["boxes", "symbols"] as const) {
         ).toBe(true);
 
         // In symbols style, every big-win winner (middle row 1 across all 5 reels) must travel
-        // downward with its reel (~0.52 cells at 96 ms) rather than standing still at dy = 0.
+        // downward with its reel (~0.5 cells at 112 ms) rather than standing still at dy = 0.
         if (
           style === "symbols" &&
           openingBox &&
           beforeOpeningRaw &&
-          at96OpeningRaw
+          at112OpeningRaw
         ) {
           const { width: ow, height: oh } = beforeOpeningRaw.info;
           const colBounds = [0, 1, 2, 3, 4, 5].map(
@@ -2369,7 +2369,7 @@ for (const style of ["boxes", "symbols"] as const) {
           for (let col = 0; col < 5; col++) {
             const match = bestVerticalShift(
               beforeOpeningRaw.data,
-              at96OpeningRaw.data,
+              at112OpeningRaw.data,
               ow,
               oh,
               colBounds,
