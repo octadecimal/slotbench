@@ -566,7 +566,14 @@ export class DrawnPart implements StagePart {
     const drawn = this.#fallbackSlots.get(row);
     if (drawn && !drawn.destroyed) drawn.alpha = opacity;
     for (const refresh of this.#rowRefresh.get(row) ?? []) refresh();
+    for (const listener of this.#fades) listener(row);
     this.#changed();
+  }
+  readonly #fades = new Set<(row: number) => void>();
+  /** Told of each row whose opacity `fadeSlot` has changed. */
+  onFade(listener: (row: number) => void) {
+    this.#fades.add(listener);
+    return () => void this.#fades.delete(listener);
   }
   readonly #rowMove = new Map<number, { down: number; entering: boolean }>();
   moveSlot(row: number, down: number, entering = false) {

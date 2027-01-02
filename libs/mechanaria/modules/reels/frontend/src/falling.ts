@@ -12,7 +12,7 @@ import { knockAt, type Knock } from "./motion.ts";
 const fadeMs = 180;
 /** A symbol that lands is softer than a reel that stops. */
 const landingLevel = 0.6;
-/** Two reels' sounds are never closer than this. */
+/** A reel that lands this soon after another that sounded stays silent. */
 const soundGapMs = 55;
 
 type Cell = readonly [reel: number, row: number];
@@ -78,16 +78,22 @@ export function startFall(
   );
   const plan = reducedMotion ? [] : fallPlan(moves);
   const lastHit = Math.max(0, ...plan.map(({ hit }) => hit));
-  /** Each reel's first hit, the earliest first, until it has sounded. */
-  const toSound = reels
+  /**
+   * The first hit of each reel that sounds, the earliest first. A sound belongs to its
+   * hit, so it is never played later: a reel whose turn comes too soon stays silent.
+   */
+  const toSound: { readonly reel: number; readonly hit: number }[] = [];
+  for (const next of reels
     .map((reel) => ({
       reel,
       hit: Math.min(
         ...plan.filter((move) => move.reel === reel).map(({ hit }) => hit),
       ),
     }))
-    .sort((a, b) => a.hit - b.hit);
-  let soundAt = -Infinity;
+    .sort((a, b) => a.hit - b.hit)) {
+    const last = toSound.at(-1)?.hit ?? -Infinity;
+    if (next.hit - last >= soundGapMs) toSound.push(next);
+  }
   /** When the rows take what the fall brings. */
   const dropAt = reducedMotion ? fadeMs : fadeMs + letGoMs;
   const since = clock.now();
@@ -136,11 +142,10 @@ export function startFall(
         falling < hit ? -aboveAt(move, falling) : knockAt(knock, falling - hit);
       area.reel(reel).moveSlot(row, down, row < cells);
     }
-    const next = toSound[0];
-    if (next && falling >= next.hit && now - soundAt >= soundGapMs) {
-      toSound.shift();
-      soundAt = now;
-      sound?.play(next.reel, landingLevel);
+    while (toSound[0] && falling >= toSound[0].hit) {
+      const { reel, hit } = toSound.shift()!;
+      // A hit that no picture showed in time, as in a hidden page, is not heard either.
+      if (falling - hit < soundGapMs) sound?.play(reel, landingLevel);
     }
     if (falling >= lastHit + knock.restMs) finish();
   });

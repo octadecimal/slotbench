@@ -793,7 +793,7 @@ With the former values (speed 28, first stop 1,200 ms, `stagger` 280, `startStag
 - **The winners leave in 180 ms** while their look from the win eases back. They do not break into pieces; that stays in [Slice 10](#slice-10-winning-symbols-break-and-new-ones-fall).
 - **Then the fall, by gravity.** It begins 65 ms after the cells are empty, a reel 26 ms after the one before it, and in a reel each symbol 46 ms after the one below it. A symbol never comes closer than 30 ms of falling to the one below it. It knocks with the game's `knock` and `bounce`.
 - **A new symbol comes from above the opening** with the picture that it lands with, and nothing of it shows outside.
-- **Each reel sounds once,** with its own stop sound, softer than at a stop of the spin, and never within 55 ms of another reel.
+- **A reel sounds at its first landing or not at all,** with its own stop sound, softer than at a stop of the spin. A reel that lands within 55 ms after another that sounded stays silent, and no sound is played later than its landing.
 - **The next win is looked at 170 ms after the last symbol landed.**
 - **The stage moves the symbol of one cell on its own,** with its shadow. It has no faint copy while it moves, and a round makes no texture, buffer or program for it.
 - **The recorded grid takes its place in the model when the fall is over,** so a press, a jump, a reload and lost graphics end in it. With less movement the winners fade out and the new symbols fade in.

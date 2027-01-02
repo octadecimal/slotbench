@@ -1830,13 +1830,20 @@ describe("a fall", () => {
     ],
   });
   /** The reels, and what a fall does to their cells. */
-  const falling = (options: { reducedMotion?: boolean } = {}) => {
+  const falling = ({
+    removed = [
+      [0, 2],
+      [1, 2],
+    ],
+    ...options
+  }: {
+    reducedMotion?: boolean;
+    byHand?: boolean;
+    removed?: readonly (readonly [number, number])[];
+  } = {}) => {
     const played = play({}, undefined, {
       symbols: ["a", "b", "c", "x", "y"],
-      round: round([
-        [0, 2],
-        [1, 2],
-      ]),
+      round: round(removed),
       ...options,
     });
     const reel = (column: number) =>
@@ -1876,9 +1883,10 @@ describe("a fall", () => {
     expect(stopSounds()).toBe(0);
     // Reel 1 lands its three cells last, 310 ms after they were let go.
     await advance(320);
-    expect(stopSounds()).toBe(2);
-    // Each names its reel, and both are softer than a stop of the spin.
-    expect(takes().map(({ place }) => place)).toEqual([0, 1]);
+    // Reel 1 lands 26 ms after reel 0, which is too soon for a second sound.
+    expect(stopSounds()).toBe(1);
+    // It names its reel, and is softer than a stop of the spin.
+    expect(takes().map(({ place }) => place)).toEqual([0]);
     for (const { volume } of takes()) expect(volume).toBeCloseTo(0.6);
     expect(fall.settled).toBe(false);
     await advance(192);
@@ -1887,7 +1895,7 @@ describe("a fall", () => {
       [0, 0, 0],
       [0, 0, 0],
     ]);
-    expect(stopSounds()).toBe(2);
+    expect(stopSounds()).toBe(1);
     // Once the sounds are over, it asks for nothing more.
     await advance(1100);
     expect(clock.waiting()).toBe(0);
@@ -1902,17 +1910,43 @@ describe("a fall", () => {
     expect(moved(0)[0]).toBeLessThan(0);
   });
 
-  it("sounds two reels never within 55 ms", async () => {
-    const { call, clock, settle, stopSounds } = falling();
-    call("fall", { before, after });
+  it("sounds a reel at its own first hit, or not at all", async () => {
+    // The first hits are 192, 359 and 244 ms after the symbols are let go.
+    const { call, clock, settle, takes } = falling({
+      removed: [
+        [0, 2],
+        [1, 0],
+        [1, 1],
+        [1, 2],
+        [2, 2],
+      ],
+    });
+    call("fall", {
+      before,
+      after: [after[0]!, ["x", "y", "a"], ["y", "a", "b"]],
+    });
     const at: number[] = [];
     for (let ms = 0; ms < 1000; ms += 1) {
       await settle();
       clock.advance(1);
-      if (stopSounds() > at.length) at.push(ms);
+      if (takes().length > at.length) at.push(ms);
     }
-    expect(at).toHaveLength(2);
-    expect(at[1]! - at[0]!).toBeGreaterThanOrEqual(55);
+    // Reel 2 lands 52 ms after reel 0, which is too soon. It is not played later.
+    expect(takes().map(({ place }) => place)).toEqual([0, 1]);
+    // 167 ms apart, as far as pictures 16 ms apart show it.
+    expect(at[1]! - at[0]!).toBeGreaterThanOrEqual(150);
+    expect(at[1]! - at[0]!).toBeLessThanOrEqual(184);
+  });
+
+  it("leaves out the sounds of hits that a hidden page did not show", async () => {
+    const { call, draw, hide, settle, takes } = falling({ byHand: true });
+    call("fall", { before, after });
+    draw();
+    await settle();
+    hide(900);
+    draw();
+    await settle();
+    expect(takes()).toEqual([]);
   });
 
   it("leaves nothing over after a snap in it", async () => {
