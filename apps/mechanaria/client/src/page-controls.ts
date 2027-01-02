@@ -103,8 +103,10 @@ export interface PageControlsOptions {
   readonly input: Pick<PageInput, "triggerSpin" | "chooseBet">;
   readonly network: Running;
   readonly targets: Targets;
-  readonly audio: Pick<PageAudio, "level">;
+  readonly audio: Pick<PageAudio, "level" | "system">;
   readonly sounds: SoundBank;
+  /** The sound that Spin plays, once for each spin that it asks for. */
+  readonly spinSound?: string;
   readonly clock: Clock;
   readonly storage: Storage;
   /** Shown, and nothing can be pressed: a check plays the rounds. */
@@ -128,6 +130,7 @@ export function startPageControls({
   targets,
   audio,
   sounds,
+  spinSound,
   clock,
   storage,
   locked = false,
@@ -140,8 +143,15 @@ export function startPageControls({
   const levels = () => model.read("rules.betLevels") as readonly string[];
   const lifecycle = () => text("lifecycle");
 
+  // The reels of the game, or none: then Spin only dims.
+  const reels = Object.values(targets).filter(({ offer }) =>
+    Object.hasOwn(offer.reads, "canStopSoon"),
+  );
+
   let roundId = 0;
   let disconnected = false;
+  /** The balance as it is while the answer for a bet of this page is still to come. */
+  let bet: { readonly roundId: number; readonly balance: number } | undefined;
 
   const read = () => {
     const now = lifecycle();
@@ -158,18 +168,36 @@ export function startPageControls({
       ready: now !== "loading" && !locked,
       phase,
       roundId,
-      balance: amount("shown.balance"),
+      // The bet leaves the balance as soon as it is accepted. While the connection is
+      // lost, nothing says that it was.
+      balance:
+        now === "waiting" && !disconnected && bet?.roundId === roundId
+          ? bet.balance
+          : amount("shown.balance"),
       bet: amount("chosen.bet"),
       bets: levels().map(Number),
       shownWin,
       word,
       settled,
       disconnected,
+      awaiting: now === "waiting",
+      quickStop: model.read("rules.quickStop") === true,
+      canStopSoon: reels.some(
+        ({ running }) => running.read("canStopSoon") === true,
+      ),
+      landsIn: Math.max(
+        -1,
+        ...reels.map(({ running }) => Number(running.read("landsIn"))),
+      ),
       autoAllowed: model.read("rules.autoplay") === true,
     };
   };
 
   const mixer = createMixer(sounds, audio, storage);
+  const press =
+    spinSound === undefined
+      ? undefined
+      : audio.system.sound({ sound: spinSound });
   const view = mountControls({
     page,
     canvas,
@@ -181,11 +209,19 @@ export function startPageControls({
     ],
     read,
     spin() {
+      const balance = amount("shown.balance") - amount("chosen.bet");
+      const wasIdle = lifecycle() === "idle";
       input.triggerSpin();
-      return lifecycle() !== "idle";
+      if (lifecycle() === "idle") return false;
+      if (wasIdle) press?.play();
+      bet = { roundId, balance };
+      return true;
     },
     // The same ask, which the game takes for a skip while it shows a round.
     skip: input.triggerSpin,
+    stopReels() {
+      for (const { running } of reels) void running.call("stopSoon");
+    },
     chooseBet(bet) {
       const level = levels().find((one) => Number(one) === bet);
       if (level !== undefined && lifecycle() === "idle") input.chooseBet(level);
@@ -218,7 +254,13 @@ export function startPageControls({
       follow();
     }),
     model.subscribe(
-      ["shown.balance", "chosen.bet", "rules.betLevels", "rules.autoplay"],
+      [
+        "shown.balance",
+        "chosen.bet",
+        "rules.betLevels",
+        "rules.autoplay",
+        "rules.quickStop",
+      ],
       follow,
     ),
     network.listen((event) => {

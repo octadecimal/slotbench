@@ -68,6 +68,8 @@ function overAPage() {
     stopAuto: () => {
       autoActive = false;
     },
+    isStoppable: () => false,
+    stopReels: () => {},
     isSkippable: () => false,
     skip: () => {},
   });
@@ -84,26 +86,32 @@ function overAPage() {
 /** As a screen reader or `click()` activates Spin, with no press before it. */
 const readerClick = () => ({ ...click, detail: 0 });
 
-/** A gesture over a round that a press can skip, and what it pays. */
-function overASkippableRound() {
+/** A gesture over a round whose reels a press can stop, and what it pays. */
+function overASpinToStop() {
   const { page, spinButton, auto, send } = fakePage();
-  let skippable = true;
+  let stoppable = true;
   const spin = vi.fn();
+  const stopReels = vi.fn(() => {
+    stoppable = false;
+  });
   const gesture = createSpinGesture({
     page: page as Document,
     button: spinButton as HTMLButtonElement,
     autoButton: auto as HTMLButtonElement,
-    eligible: () => !skippable,
+    eligible: () => !stoppable,
     round: () => 1,
     spin,
     isAutoActive: () => false,
     stopAuto: () => {},
-    isSkippable: () => skippable,
-    skip: () => {
-      skippable = false;
-    },
+    isStoppable: () => stoppable,
+    stopReels,
+    isSkippable: () => false,
+    skip: () => {},
   });
-  return { gesture, send, spin };
+  const land = () => {
+    stoppable = false;
+  };
+  return { gesture, send, spin, stopReels, land };
 }
 
 const pointer = {
@@ -123,8 +131,8 @@ it.each([
   ["without a pointer's id", { detail: 1 }],
   ["without an id or a count", { detail: 0 }],
   ["late, with its id", { detail: 1, pointerId: 7 }],
-])("pays nothing for a click of a skip %s", (_name, fields) => {
-  const { send, spin } = overASkippableRound();
+])("pays nothing for a click of a stop %s", (_name, fields) => {
+  const { send, spin } = overASpinToStop();
   send("pointerdown", pointer);
   send("pointerup", pointer);
   // Late, but within the time that a press waits for its click.
@@ -134,7 +142,7 @@ it.each([
 });
 
 it("pays for a click of its own after the next press", () => {
-  const { send, spin } = overASkippableRound();
+  const { send, spin } = overASpinToStop();
   send("pointerdown", pointer);
   send("pointerup", pointer);
   vi.runAllTimers();
@@ -144,8 +152,26 @@ it("pays for a click of its own after the next press", () => {
   expect(spin).toHaveBeenCalledTimes(1);
 });
 
-it("keeps a held key that skipped from becoming a click", () => {
-  const { send } = overASkippableRound();
+it("stops on the release of a press, not at its start", () => {
+  const { send, spin, stopReels } = overASpinToStop();
+  send("pointerdown", pointer);
+  expect(stopReels).not.toHaveBeenCalled();
+  send("pointerup", pointer);
+  expect(stopReels).toHaveBeenCalledTimes(1);
+  expect(spin).not.toHaveBeenCalled();
+});
+
+it("pays nothing for a press that began on Stop", () => {
+  const { send, spin, stopReels, land } = overASpinToStop();
+  send("pointerdown", pointer);
+  land();
+  send("pointerup", pointer);
+  expect(stopReels).not.toHaveBeenCalled();
+  expect(spin).not.toHaveBeenCalled();
+});
+
+it("keeps a held key that stopped the reels from becoming a click", () => {
+  const { send } = overASpinToStop();
   const enter = { key: "Enter", code: "Enter", ...click, metaKey: false };
   send("keydown", { ...enter, repeat: false });
   expect(send("keydown", { ...enter, repeat: true, ctrlKey: true })).toBe(

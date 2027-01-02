@@ -23,9 +23,23 @@
         "child": "reels",
         "trigger": "stop"
       },
+      "stopSoon": {
+        "child": "reels",
+        "trigger": "stopSoon"
+      },
       "playClip": {
         "child": "symbols",
         "trigger": "playClip"
+      }
+    },
+    "reads": {
+      "canStopSoon": {
+        "child": "reels",
+        "read": "canStopSoon"
+      },
+      "landsIn": {
+        "child": "reels",
+        "read": "landsIn"
       }
     },
     "events": {

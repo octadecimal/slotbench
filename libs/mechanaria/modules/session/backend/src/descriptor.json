@@ -35,6 +35,11 @@
       "title": "Autoplay is allowed",
       "default": false
     },
+    "quickStop": {
+      "type": "boolean",
+      "title": "The player may stop the reels",
+      "default": false
+    },
     "turbo": {
       "type": "boolean",
       "title": "Turbo is allowed",
@@ -122,7 +127,7 @@
   },
   "reads": {
     "rules": {
-      "about": "The bet levels, the least time for a spin, and whether autoplay and turbo are allowed.",
+      "about": "The bet levels, the least time for a spin, and whether autoplay, stopping the reels and turbo are allowed.",
       "gives": "data"
     }
   }

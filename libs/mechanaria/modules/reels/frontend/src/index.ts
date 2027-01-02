@@ -21,7 +21,7 @@ import {
   type KnockShape,
   type SpinMotion,
 } from "./motion.ts";
-import { startFall, wonCells } from "./falling.ts";
+import { soundGapMs, startFall, wonCells } from "./falling.ts";
 
 interface ReelPlan {
   /** Where it stops, in whole cells from where it was at rest. */
@@ -44,6 +44,10 @@ interface Spin {
   readonly stops: (() => void)[];
   /** Where each reel stops, once stopping begins. */
   landing?: ReelPlan[];
+  /** The player asked for the reels to stop as soon as they can. */
+  isHurried: boolean;
+  /** When the stop of a reel was last heard. */
+  soundedAt?: number;
   tensionHits: number;
   tensionActive: boolean;
   tensionFinished: boolean;
@@ -250,6 +254,42 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
           wayAt(mine.motion, reelMs(mine, reel, now)) + rows + overhang,
         ),
       );
+    /** Whether a reel that still rolls could stop sooner than it is going to. */
+    const canStopSoon = (mine: Spin, now: number) =>
+      !mine.isHurried &&
+      (mine.landing ?? []).some(
+        (plan, reel) => !plan.landed && soonest(mine, reel, now) < plan.landsAt,
+      );
+    /** Where the reels are to stop when the stop is planned now. */
+    const planAt = (mine: Spin, now: number) => {
+      const planned = parts.map((_, reel) => firstCells + reel * gapCells);
+      // An answer that comes late moves all stops alike, so the gaps stay.
+      const late = Math.max(
+        0,
+        ...planned.map((cells, reel) => soonest(mine, reel, now) - cells),
+      );
+      return planned.map((cells) => stopAt(cells + late));
+    };
+    /**
+     * How long until the last reel lands, as planned now. Before the stop is planned, as
+     * for an answer that comes now. -1 without a spin.
+     */
+    const landsIn = () => {
+      const mine = spin;
+      if (!mine) return -1;
+      const now = clock.now();
+      const plans =
+        mine.landing ??
+        planAt(mine, now).map((landsAt) => ({ landsAt, landed: false }));
+      return Math.max(
+        0,
+        ...plans.map(({ landsAt, landed }, reel) =>
+          landed
+            ? 0
+            : arrivesAfter(mine.motion, landsAt) - reelMs(mine, reel, now),
+        ),
+      );
+    };
     /** Reels that have not stopped roll on, as long again as anticipation takes. */
     const holdAfter = (mine: Spin, after: number) => {
       let extraMs = 0;
@@ -323,14 +363,8 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
         mine.isFull = true;
         settle(mine.spins);
         if (spin !== mine || mine.stops.length === 0) return;
-        const planned = parts.map((_, reel) => firstCells + reel * gapCells);
-        // An answer that comes late moves all stops alike, so the gaps stay.
-        const late = Math.max(
-          0,
-          ...planned.map((cells, reel) => soonest(mine, reel, now) - cells),
-        );
-        mine.landing = planned.map((cells) => ({
-          landsAt: stopAt(cells + late),
+        mine.landing = planAt(mine, now).map((landsAt) => ({
+          landsAt,
           landed: false,
         }));
         return;
@@ -378,7 +412,15 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
 
         if (!plan.landed && arrived) {
           plan.landed = true;
-          stopSound?.play(reel);
+          // Reels that were brought in together are heard as one, also a few ms apart.
+          const together =
+            mine.isHurried &&
+            mine.soundedAt !== undefined &&
+            now - mine.soundedAt < soundGapMs;
+          if (!together) {
+            mine.soundedAt = now;
+            stopSound?.play(reel);
+          }
           if (moving[reel]) {
             moving[reel] = false;
             publishMoving();
@@ -387,7 +429,9 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
           if (tensionSymbol !== "" && tensionCount >= 2) {
             mine.tensionHits += countSymbolOnReel(reel, tensionSymbol);
             const hasRemaining = landing.some((p, i) => i > reel && !p.landed);
+            // Holding the reels back would undo a stop that was asked for.
             if (
+              !mine.isHurried &&
               !mine.tensionActive &&
               !mine.tensionFinished &&
               mine.tensionHits >= tensionCount - 1 &&
@@ -512,6 +556,7 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
               },
               trail: reduced ? 0 : trail,
               isFull: false,
+              isHurried: false,
               spins: [],
               stops: [],
               tensionHits: 0,
@@ -533,6 +578,16 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
           const stops = spin?.stops;
           if (!stops) return;
           return new Promise<void>((resolve) => void stops.push(resolve));
+        },
+        stopSoon() {
+          const mine = spin;
+          const now = clock.now();
+          if (!mine || !canStopSoon(mine, now)) return;
+          for (const [reel, plan] of (mine.landing ?? []).entries()) {
+            if (plan.landed) continue;
+            plan.landsAt = Math.min(plan.landsAt, soonest(mine, reel, now));
+          }
+          mine.isHurried = true;
         },
         stopAtOnce() {
           putAtRest();
@@ -572,6 +627,8 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
       reads: {
         isSpinning: () => parts.some((part) => !part.isAtRest()),
         movingReels: () => [...moving],
+        canStopSoon: () => spin !== undefined && canStopSoon(spin, clock.now()),
+        landsIn,
       },
       snap() {
         snaps += 1;

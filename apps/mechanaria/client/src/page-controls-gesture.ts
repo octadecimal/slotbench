@@ -1,12 +1,17 @@
 /**
  * Who a press belongs to. One press does one thing, decided when it begins.
  *
- * Paying waits for the release of the press. At most one such press is pending: it must
- * begin while a spin can be asked for, and a newer press replaces it, because a browser may
- * never deliver that release. Ending Auto and skipping happen at the start of the press,
- * so that a button held across the start of the next round lets no bet through. Such a
- * press is spent: whatever else it still delivers, its repeats, its release and its click,
- * is swallowed here, wherever it ends and whatever is pressed meanwhile.
+ * Paying and stopping the reels wait for the release of the press. At most one such press
+ * is pending: it must begin while it can do what it is for, and a newer press replaces it,
+ * because a browser may never deliver that release. A press that began to stop never pays,
+ * and one that began to pay never stops. Ending Auto happens at the start of the press, so
+ * that a button held across the start of the next round lets no bet through. A press that
+ * ended Auto or stopped the reels is spent: whatever else it still delivers, its repeats,
+ * its release and its click, is swallowed here, wherever it ends and whatever is pressed
+ * meanwhile.
+ *
+ * A keyboard skips a win with a new press of Space or Enter, as a tap on the scene does,
+ * unless the key is that of a control in use. Such a press is spent as well.
  *
  * Spin, Space on the page and the rounds of Auto all start through one function, which
  * claims busy before any callback.
@@ -24,7 +29,10 @@ export interface SpinGestureOptions {
   readonly spin: (event: Event) => void;
   readonly isAutoActive: () => boolean;
   readonly stopAuto: () => void;
-  /** Whether a press would skip now, and the skip. */
+  /** Whether a press of Spin stops the reels now, and the stop. */
+  readonly isStoppable: () => boolean;
+  readonly stopReels: () => void;
+  /** Whether a tap on the scene would skip now, and that skip. */
   readonly isSkippable: () => boolean;
   readonly skip: () => void;
 }
@@ -61,13 +69,13 @@ const composing = (e: KeyboardEvent) => e.isComposing || e.keyCode === 229;
 const mouseLike = (type: string | undefined) =>
   type === "mouse" || type === "pen";
 
-type Held =
-  | { readonly key: string; readonly round: number }
-  | {
-      readonly pointer: number;
-      readonly type: string;
-      readonly round: number;
-    };
+type Held = {
+  readonly round: number;
+  /** Whether the press began on Stop. */
+  readonly stops: boolean;
+} & (
+  { readonly key: string } | { readonly pointer: number; readonly type: string }
+);
 
 export function createSpinGesture({
   page,
@@ -78,6 +86,8 @@ export function createSpinGesture({
   spin,
   isAutoActive,
   stopAuto,
+  isStoppable,
+  stopReels,
   isSkippable,
   skip,
 }: SpinGestureOptions): SpinGesture {
@@ -107,6 +117,14 @@ export function createSpinGesture({
     forget(pointer);
     spentPointers.set(pointer, { released: false });
   };
+  /** Notes the release of a spent press, whose click may still come. */
+  const letGo = (pointer: number) => {
+    const press = spentPointers.get(pointer);
+    if (!press) return;
+    press.released = true;
+    // A drag-off may bring no click, and a button turned off brings none either.
+    press.end = window.setTimeout(() => forget(pointer), CLICK_WAIT_MS);
+  };
   const latch = () => {
     latched = true;
     window.clearTimeout(latchTimer);
@@ -121,6 +139,11 @@ export function createSpinGesture({
     isOnButton(e.target) ||
     (activationOf(e.key) === "Space" &&
       !(e.target instanceof window.Element && e.target.closest(pageControl)));
+  /** Whether the target is a control that can be used, whose own the key then is. */
+  const isInUse = (target: EventTarget | null) =>
+    target instanceof window.Element &&
+    target.closest(pageControl) !== null &&
+    target.closest(":disabled") === null;
   const isInside = (e: PointerEvent) => {
     const r = button.getBoundingClientRect();
     return (
@@ -151,13 +174,11 @@ export function createSpinGesture({
     });
   };
 
-  /** Skips when a press means skip now. True when this press did, and may do no more. */
-  const skipped = (event: Event) => {
-    if (used.has(event) || !isSkippable()) return false;
+  const stop = (event: Event) => {
+    if (used.has(event)) return;
     used.add(event);
     drop();
-    skip();
-    return true;
+    stopReels();
   };
 
   const isOnAutoButton = (target: EventTarget | null) =>
@@ -167,7 +188,7 @@ export function createSpinGesture({
 
   /** What a fresh press and an activation by a screen reader share. */
   const taken = (event: Event) => {
-    if (used.has(event) || skipped(event)) return true;
+    if (used.has(event)) return true;
     if (!isAutoActive()) return false;
     used.add(event);
     drop();
@@ -177,7 +198,9 @@ export function createSpinGesture({
 
   const release = (event: Event, held: Held) => {
     if (isAutoActive() || button.disabled || round() !== held.round) return;
-    pay(event);
+    if (held.stops !== isStoppable()) return;
+    if (held.stops) stop(event);
+    else pay(event);
   };
 
   // A button that is disabled and enabled again between two events still loses its press.
@@ -208,6 +231,26 @@ export function createSpinGesture({
       e.preventDefault();
       return;
     }
+    // While Auto runs, a key of Spin ends it, and that press skips nothing.
+    if (
+      activation &&
+      token &&
+      !e.repeat &&
+      !e.defaultPrevented &&
+      !composing(e) &&
+      !modified(e) &&
+      !isInUse(e.target) &&
+      !(isAutoActive() && isSpinKey(e)) &&
+      isSkippable()
+    ) {
+      // Also keeps the game's own input from doing anything for the same key.
+      e.preventDefault();
+      drop();
+      spentKeys.add(token);
+      latch();
+      skip();
+      return;
+    }
     const onAuto = isOnAutoButton(e.target);
     if (!(onAuto || isSpinKey(e)) || e.defaultPrevented) return;
     if (activation || composing(e)) latch();
@@ -233,13 +276,17 @@ export function createSpinGesture({
       return;
     }
     drop();
-    if (button.disabled || !eligible()) return;
+    const stops = isStoppable();
+    if (button.disabled || (!stops && !eligible())) return;
     if (activation === "Enter") {
-      pay(e);
+      if (stops) {
+        spentKeys.add(token);
+        stop(e);
+      } else pay(e);
       return;
     }
     used.add(e);
-    pending = { key: token, round: round() };
+    pending = { key: token, round: round(), stops };
   };
 
   const onKeyUp = (e: KeyboardEvent) => {
@@ -296,9 +343,15 @@ export function createSpinGesture({
       return;
     }
     drop();
-    if (button.disabled || !eligible()) return;
+    const stops = isStoppable();
+    if (button.disabled || (!stops && !eligible())) return;
     used.add(e);
-    pending = { pointer: e.pointerId, type: e.pointerType, round: round() };
+    pending = {
+      pointer: e.pointerId,
+      type: e.pointerType,
+      round: round(),
+      stops,
+    };
   };
 
   const onPointerUp = (e: PointerEvent) => {
@@ -306,15 +359,18 @@ export function createSpinGesture({
     const spent = spentPointers.get(e.pointerId);
     if (spent && !spent.released) {
       latch();
-      spent.released = true;
-      // A drag-off may bring no click, and a button turned off brings none either.
-      spent.end = window.setTimeout(() => forget(e.pointerId), CLICK_WAIT_MS);
+      letGo(e.pointerId);
       return;
     }
     if (isOnButton(e.target)) latch();
     const held = pending;
     if (!held || !("pointer" in held) || held.pointer !== e.pointerId) return;
     drop();
+    // Its click may do nothing more, however late it comes.
+    if (held.stops) {
+      spend(e.pointerId);
+      letGo(e.pointerId);
+    }
     if (e.isPrimary && e.button === 0 && !modified(e) && isInside(e)) {
       release(e, held);
     }
@@ -369,7 +425,9 @@ export function createSpinGesture({
       return;
     }
     if ("pointerType" in e && e.pointerType !== "") return;
-    if (!taken(e) && !button.disabled) pay(e);
+    if (taken(e) || button.disabled) return;
+    if (isStoppable()) stop(e);
+    else pay(e);
   };
 
   const onBlur = (e: Event) => {
@@ -419,7 +477,9 @@ export function createSpinGesture({
       flushDisabled();
       if (
         pending &&
-        (!eligible() || button.disabled || round() !== pending.round)
+        (!(pending.stops ? isStoppable() : eligible()) ||
+          button.disabled ||
+          round() !== pending.round)
       ) {
         drop();
       }
@@ -427,6 +487,7 @@ export function createSpinGesture({
     stop() {
       drop();
       window.clearTimeout(latchTimer);
+      for (const pointer of spentPointers.keys()) forget(pointer);
       disabledWatch.disconnect();
       listening.abort();
     },

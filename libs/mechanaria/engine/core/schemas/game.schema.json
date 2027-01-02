@@ -283,6 +283,26 @@
                 "additionalProperties": false
               }
             },
+            "reads": {
+              "default": {},
+              "type": "object",
+              "propertyNames": {
+                "type": "string",
+                "pattern": "^[a-z][A-Za-z0-9]*$"
+              },
+              "additionalProperties": {
+                "type": "object",
+                "properties": {
+                  "child": {
+                    "type": "string",
+                    "pattern": "^[a-z][A-Za-z0-9]*$"
+                  },
+                  "read": { "type": "string", "pattern": "^[a-z][A-Za-z0-9]*$" }
+                },
+                "required": ["child", "read"],
+                "additionalProperties": false
+              }
+            },
             "settings": {
               "default": {},
               "type": "object",

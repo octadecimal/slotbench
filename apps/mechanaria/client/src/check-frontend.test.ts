@@ -284,11 +284,15 @@ it("refuses a soft edge at reels that repeat their grid, as the scene is read", 
 });
 
 /** What is refused of the sounds, with the reel stops' sound in this many files. */
-function soundRefusals(files: number) {
+function soundRefusals(
+  page: { controls?: boolean; spinSound?: string },
+  files = 5,
+) {
   const { errors } = checkFrontend({
-    game,
+    game: mustPass("The game", checkGame(bareGame())),
     facts,
     scene,
+    page: { schemaVersion: 1, ...page },
     manifest: {
       images: {},
       sounds: {
@@ -299,16 +303,33 @@ function soundRefusals(files: number) {
       },
     },
   });
-  return errors.map(({ message }) => message);
+  return errors
+    .map(({ message }) => message)
+    .filter((message) => /sound/i.test(message));
 }
 
 it("takes a file for each reel, and one file for all of them", () => {
-  expect(soundRefusals(5)).toEqual([]);
-  expect(soundRefusals(1)).toEqual([]);
+  expect(soundRefusals({}, 5)).toEqual([]);
+  expect(soundRefusals({}, 1)).toEqual([]);
 });
 
 it("refuses by name a sound that has no file for a reel", () => {
-  expect(soundRefusals(4)).toEqual([
+  expect(soundRefusals({}, 4)).toEqual([
     'The sound "reel-stop" has 4 files for the 5 reels of "reelSet.reels". Give it one file, or one for each reel.',
+  ]);
+});
+
+it("refuses a sound for Spin that the game does not have", () => {
+  expect(soundRefusals({ controls: true, spinSound: "no-such" })).toEqual([
+    'The page names the sound "no-such" for Spin, and the game has none.',
+  ]);
+  expect(soundRefusals({ controls: true, spinSound: "button-click" })).toEqual(
+    [],
+  );
+});
+
+it("refuses a sound for Spin without the interface that has the button", () => {
+  expect(soundRefusals({ spinSound: "button-click" })).toEqual([
+    'The page names a sound for Spin, which only the interface of "controls" has.',
   ]);
 });

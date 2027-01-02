@@ -1141,6 +1141,7 @@ describe("real Pixi stage motion behavior", () => {
                 fields: {},
                 triggers: {},
                 exposes: {
+                  reads: {},
                   settings: {},
                   triggers: {},
                   events: {},
@@ -1194,6 +1195,7 @@ describe("real Pixi stage motion behavior", () => {
                 fields: {},
                 triggers: {},
                 exposes: {
+                  reads: {},
                   settings: {},
                   triggers: {},
                   events: {},

@@ -87,6 +87,12 @@ export const groupSchema = z
             z.strictObject({ child: nameSchema, event: nameSchema }),
           )
           .default({}),
+        reads: z
+          .record(
+            nameSchema,
+            z.strictObject({ child: nameSchema, read: nameSchema }),
+          )
+          .default({}),
         settings: z
           .record(
             nameSchema,

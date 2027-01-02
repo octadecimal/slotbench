@@ -69,7 +69,15 @@ export function runGroup({
   let announce: (event: string, data?: Data) => void = () => {};
   const outside = createRunning(offer, (say) => {
     announce = say;
-    return { triggers: {} };
+    return {
+      triggers: {},
+      reads: Object.fromEntries(
+        Object.entries(exposes.reads).map(([name, exposure]) => {
+          const { running } = child(exposure.child);
+          return [name, () => running.read(exposure.read)];
+        }),
+      ),
+    };
   });
   const stops = Object.entries(events).map(([name, { target, name: inside }]) =>
     target.running.listen((event, data) => {

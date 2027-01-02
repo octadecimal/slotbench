@@ -30,7 +30,13 @@ export const roundNamed = (id: string): SampleRound => ({
     balance: "0",
     currency: "USD",
     language: "en",
-    rules: { betLevels: [], minimumSpinMs: 0, autoplay: false, turbo: false },
+    rules: {
+      betLevels: [],
+      minimumSpinMs: 0,
+      autoplay: false,
+      quickStop: false,
+      turbo: false,
+    },
   },
   answer: {
     outcome: "settled",

@@ -334,6 +334,7 @@ function playRound(
       betLevels: ["200"],
       minimumSpinMs: 0,
       autoplay: false,
+      quickStop: false,
       turbo: false,
     },
   });
@@ -1946,6 +1947,7 @@ describe("stopped reels keep their landed symbols until the next spin", () => {
           betLevels: ["200"],
           minimumSpinMs: 0,
           autoplay: false,
+          quickStop: false,
           turbo: false,
         },
       });
@@ -2392,6 +2394,7 @@ describe("stopped reels keep their landed symbols until the next spin", () => {
         betLevels: ["100"],
         minimumSpinMs: 0,
         autoplay: false,
+        quickStop: false,
         turbo: false,
       },
     });
@@ -2446,4 +2449,18 @@ describe("stopped reels keep their landed symbols until the next spin", () => {
     expect(reelLandedDuringFall).toBe(0);
     engine.stop();
   });
+});
+
+it("shows when its reels can stop soon, and stops them so", async () => {
+  const { running, heard, until, clock, engine, answer, untilIdle } =
+    playRound("win");
+  expect(running.read("canStopSoon")).toBe(false);
+  engine.present(answer);
+  await until(() => running.read("canStopSoon") === true);
+  const from = clock.system.now();
+  await running.call("stopSoon");
+  expect(running.read("canStopSoon")).toBe(false);
+  await until(() => heard.includes("stopped"));
+  expect(clock.system.now() - from).toBeLessThan(900);
+  await untilIdle();
 });

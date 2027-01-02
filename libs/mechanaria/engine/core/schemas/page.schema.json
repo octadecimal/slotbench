@@ -87,6 +87,11 @@
       "description": "Lay the shared interface over the game: balance, bet, win, Spin, Auto, sound, full screen and the menu. The game then has none of its own, and `fullscreen` and `credit` are part of the interface.",
       "type": "boolean"
     },
+    "spinSound": {
+      "description": "With `controls`: the sound of the game's bank that Spin plays, once for each spin that it asks for.",
+      "type": "string",
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+    },
     "recordedRounds": {
       "description": "Optional buttons shown only on a standalone page to play named recorded rounds.",
       "minItems": 1,

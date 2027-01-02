@@ -23,6 +23,7 @@
           "maximum": 9007199254740991
         },
         "autoplay": { "type": "boolean" },
+        "quickStop": { "default": false, "type": "boolean" },
         "turbo": { "type": "boolean" }
       },
       "required": ["betLevels", "minimumSpinMs", "autoplay", "turbo"],

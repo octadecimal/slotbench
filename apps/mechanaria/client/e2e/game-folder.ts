@@ -128,7 +128,7 @@ interface OwnControls {
  */
 export async function withSharedInterface(
   folder: string,
-  operator: Readonly<Record<string, string>> = {},
+  operator: Readonly<Record<string, string | boolean>> = {},
 ) {
   const path = join(folder, "game.json");
   const game = JSON.parse(await readFile(path, "utf8")) as OwnControls;
@@ -139,6 +139,7 @@ export async function withSharedInterface(
   delete children["winPresentation"]?.references?.["counter.root"];
   Object.assign(game.backend.children.operator.settings, {
     autoplay: true,
+    quickStop: false,
     ...operator,
   });
   await writeFile(path, JSON.stringify(game, null, 2));

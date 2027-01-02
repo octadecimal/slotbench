@@ -21,6 +21,7 @@ async function playing(name = "two-wins") {
       betLevels: ["100"],
       minimumSpinMs: 0,
       autoplay: false,
+      quickStop: false,
       turbo: false,
     },
   };

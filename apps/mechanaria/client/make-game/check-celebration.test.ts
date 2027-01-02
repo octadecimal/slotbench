@@ -146,6 +146,7 @@ describe("celebration check across all games", async () => {
                     betLevels: ["100"],
                     minimumSpinMs: 0,
                     autoplay: false,
+                    quickStop: false,
                     turbo: false,
                   },
                 });
@@ -2667,6 +2668,7 @@ describe("celebration check across all games", async () => {
                   betLevels: ["100", "200", "500", "1000"],
                   minimumSpinMs: 0,
                   autoplay: false,
+                  quickStop: false,
                   turbo: false,
                 },
               });
@@ -2842,6 +2844,7 @@ describe("celebration check across all games", async () => {
                   betLevels: ["100", "200", "500", "1000"],
                   minimumSpinMs: 0,
                   autoplay: false,
+                  quickStop: false,
                   turbo: false,
                 },
               });
@@ -2955,6 +2958,7 @@ describe("celebration check across all games", async () => {
                   betLevels: ["100", "200", "500", "1000"],
                   minimumSpinMs: 0,
                   autoplay: false,
+                  quickStop: false,
                   turbo: false,
                 },
               });

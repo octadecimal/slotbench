@@ -1802,6 +1802,172 @@ describe("the faint copy and the color of a roll", () => {
   );
 });
 
+describe("a stop that comes soon", () => {
+  /** A round whose answer is there, beside the same round that is left as planned. */
+  function pair(options: Parameters<typeof spinStrip>[0] = {}) {
+    const games = [spinStrip(options), spinStrip(options)] as const;
+    for (const game of games) {
+      game.call("spin");
+      game.call("stop");
+    }
+    const [hurried, planned] = games;
+    /** Plays both to the same moment, then asks the first to stop soon. */
+    const stopSoonAt = async (at: number) => {
+      await hurried.run(at);
+      hurried.call("stopSoon");
+    };
+    const finish = async () => {
+      await hurried.run(12_000);
+      await planned.run(12_000);
+    };
+    return { hurried, planned, stopSoonAt, finish };
+  }
+
+  const canStop = (game: ReturnType<typeof spinStrip>) =>
+    game.running.read("canStopSoon");
+
+  it("says how long the reels still roll", async () => {
+    const game = spinStrip();
+    const left = () => Number(game.running.read("landsIn"));
+    expect(left()).toBe(-1);
+    game.call("spin");
+    // Before the answer, as for one that comes now.
+    const first = left();
+    expect(Math.abs(first - (stops.at(-1) ?? NaN))).toBeLessThan(75);
+    game.call("stop");
+    await game.run(1000);
+    expect(Math.abs(left() + 1000 - (stops.at(-1) ?? NaN))).toBeLessThan(2);
+    game.call("stopSoon");
+    expect(left()).toBeLessThan(400);
+    await game.run(3000);
+    expect(left()).toBe(-1);
+  });
+
+  it("is not possible before the reels are at full speed and stop", async () => {
+    const game = spinStrip();
+    expect(canStop(game)).toBe(false);
+    game.call("spin");
+    await game.run(100);
+    expect(canStop(game)).toBe(false);
+    game.call("stopSoon");
+    await game.run(600);
+    // No answer yet.
+    expect(canStop(game)).toBe(false);
+    game.call("stopSoon");
+    game.call("stop");
+    await game.run(3000);
+    // Nothing was kept for later.
+    expectTimes(game.landings(), stops, 1);
+  });
+
+  it.each([
+    ["right after the plan", 400, 0],
+    ["in the middle", 700, 0],
+    ["with two reels landed", 1400, 2],
+  ])(
+    "lands the reels that roll together, %s, on whole cells and no later",
+    async (_name, at, landed) => {
+      const { hurried, planned, stopSoonAt, finish } = pair();
+      await stopSoonAt(at);
+      expect(canStop(hurried)).toBe(false);
+      await finish();
+      const times = hurried.landings();
+      expect(times.slice(0, landed)).toEqual(
+        planned.landings().slice(0, landed),
+      );
+      const together = new Set(times.slice(landed));
+      expect(together.size).toBe(1);
+      const [time = NaN] = together;
+      // Three rows at 14 cells a second, and the rest of a cell.
+      expect(time - at).toBeGreaterThan(210);
+      expect(time - at).toBeLessThan(360);
+      expect(time).toBeLessThanOrEqual(planned.landings()[landed]!);
+      expect(time).toBeLessThan(planned.landings()[4]!);
+      for (const frames of hurried.shown) {
+        expectSteady(frames);
+        const end = frames.find((frame) => frame.landed)!;
+        expect(Number.isInteger(end.landsAt)).toBe(true);
+      }
+      // One sound for the reels that land together.
+      expect(hurried.started().filter((id) => id === "reel-stop")).toHaveLength(
+        landed + 1,
+      );
+      for (let reel = 0; reel < 5; reel += 1) {
+        expect(hurried.heardAt.has(`reelLanded ${reel}`)).toBe(true);
+        expect(hurried.heardAt.has(`reelStopped ${reel}`)).toBe(true);
+      }
+      expect(
+        hurried.allEvents.filter((event) => event === "stopped"),
+      ).toHaveLength(1);
+    },
+  );
+
+  it("changes nothing just before the last stop, and nothing when asked again", async () => {
+    const late = pair();
+    await late.stopSoonAt(stops[4]! - 1);
+    await late.finish();
+    expect(late.hurried.landings()).toEqual(late.planned.landings());
+
+    const twice = pair();
+    await twice.stopSoonAt(700);
+    await twice.stopSoonAt(800);
+    await twice.finish();
+    const once = pair();
+    await once.stopSoonAt(700);
+    await once.finish();
+    expect(twice.hurried.landings()).toEqual(once.hurried.landings());
+  });
+
+  it("ends anticipation once, with the last reel, and starts none", async () => {
+    const grid = [
+      ["x", "a", "a"],
+      ["x", "a", "a"],
+      ["a", "a", "a"],
+      ["a", "a", "a"],
+      ["a", "a", "a"],
+    ];
+    const settings = { tensionSymbol: "x", tensionCount: 3 };
+    const during = pair({ settings, grid });
+    await during.stopSoonAt(1500);
+    expect(during.hurried.allEvents).toContain("tensionStarted");
+    await during.finish();
+    expect(new Set(during.hurried.landings().slice(2)).size).toBe(1);
+    expect(
+      during.hurried.allEvents.filter((event) => event === "tensionEnded"),
+    ).toHaveLength(1);
+    expect(during.hurried.heardAt.get("tensionEnded")).toBe(
+      during.hurried.landings()[4],
+    );
+
+    const before = pair({ settings, grid });
+    await before.stopSoonAt(700);
+    await before.finish();
+    expect(new Set(before.hurried.landings()).size).toBe(1);
+    expect(before.hurried.allEvents).not.toContain("tensionStarted");
+  });
+
+  it("sounds as one for reels that land a few ms apart", async () => {
+    const { hurried, stopSoonAt, finish } = pair({
+      settings: { startStagger: 2 },
+    });
+    await stopSoonAt(700);
+    await finish();
+    const landings = hurried.landings();
+    expect(new Set(landings).size).toBeGreaterThan(1);
+    expect(Math.max(...landings) - Math.min(...landings)).toBeLessThan(55);
+    expect(hurried.started().filter((id) => id === "reel-stop")).toHaveLength(
+      1,
+    );
+  });
+
+  it("is the same with less movement", async () => {
+    const { hurried, stopSoonAt, finish } = pair({ reducedMotion: true });
+    await stopSoonAt(700);
+    await finish();
+    expect(new Set(hurried.landings()).size).toBe(1);
+  });
+});
+
 describe("a fall", () => {
   /** Reel 0 won with its lowest cell, and reel 1 with its lowest one too. */
   const before = [
@@ -1863,6 +2029,23 @@ describe("a fall", () => {
       played.started().filter((id) => id === "reel-stop").length;
     return { ...played, moved, seen, dropped, clock, stopSounds };
   };
+
+  it("goes on unchanged when a stop is asked for in the middle of it", async () => {
+    const { call, running, moved, seen, dropped, advance, stopSounds } =
+      falling();
+    const fall = call("fall", { before, after });
+    await advance(96);
+    expect(running.read("canStopSoon")).toBe(false);
+    expect(running.read("landsIn")).toBe(-1);
+    const part = { moved: moved(0), seen: seen(0) };
+    call("stopSoon");
+    expect({ moved: moved(0), seen: seen(0) }).toEqual(part);
+    expect(fall.settled).toBe(false);
+    await advance(2_000);
+    expect(fall.settled).toBe(true);
+    expect(dropped).toHaveLength(2);
+    expect(stopSounds()).toBeGreaterThan(0);
+  });
 
   it("fades the winners, lets go after them and ends at rest", async () => {
     const { call, moved, seen, dropped, advance, clock, stopSounds, takes } =

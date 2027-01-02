@@ -23,12 +23,7 @@
   --bot: max(16px, var(--env-bot));
   --l: max(10px, var(--env-l));
   --r: max(10px, var(--env-r));
-  --ground: #111016eb;
-  --glint: #fff5d3;
   --high: #ffdb84;
-  --tone: #ad591c;
-  --low: #542009;
-  --key: #261006;
 }
 
 .sb-overlay *,
@@ -37,35 +32,17 @@
   box-sizing: border-box;
 }
 
-.sb-overlay::before {
+/* A short, light footing under the controls, in portrait only. */
+.sb-overlay[data-layout="portrait"]::before {
   content: "";
   position: absolute;
-  inset: 0;
+  inset: auto 0 0;
+  height: 96px;
   pointer-events: none;
-  background: linear-gradient(
-    to top,
-    #09080eed 0%,
-    #09080ebf 7%,
-    #09080e00 21%
-  );
+  background: linear-gradient(to top, #09080e8c, #09080e00);
 }
 
-.sb-overlay[data-layout="landscape"]::before {
-  background: linear-gradient(270deg, #08080dc9, transparent 26%);
-}
-
-.sb-overlay .sb-inset-probe {
-  position: absolute;
-  inset: 0;
-  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
-    env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
-  visibility: hidden;
-  pointer-events: none;
-  z-index: -1;
-}
-
-.sb-overlay button,
-.sb-overlay select {
+.sb-overlay button {
   pointer-events: auto;
   font: inherit;
   color: inherit;
@@ -89,13 +66,16 @@
   scale: 0.96;
 }
 
+.sb-overlay header button:disabled {
+  opacity: 0.5;
+}
+
 .sb-overlay button:is(:disabled, [aria-disabled="true"]) {
   cursor: default;
   filter: none;
 }
 
 .sb-overlay button:focus-visible,
-.sb-overlay select:focus-visible,
 .sb-overlay input:focus-visible {
   outline: 3px solid #fff;
   outline-offset: 2px;
@@ -106,7 +86,7 @@
   display: none !important;
 }
 
-.sb-overlay svg:not(.double) {
+.sb-overlay svg:not(.double, .sb-ring) {
   display: block;
   width: 19px;
   fill: none;
@@ -172,14 +152,25 @@
   isolation: isolate;
 }
 
+/* The three signs have no plates. A soft round shade keeps them readable. */
 .sb-overlay header button::before {
   content: "";
   position: absolute;
-  inset: 5px;
+  inset: 1px;
   border-radius: 50%;
-  background: #100f15cd;
-  box-shadow: inset 0 0 0 1px #fff3;
+  background: radial-gradient(
+    closest-side,
+    #0b0a1099,
+    #0b0a1066 55%,
+    #0b0a1000
+  );
   z-index: -1;
+}
+
+.sb-overlay header button svg {
+  width: 21px;
+  stroke-width: 2;
+  filter: drop-shadow(0 1px 1px #000c);
 }
 
 .sb-overlay .sb-audio[aria-pressed="false"] svg {
@@ -223,13 +214,19 @@
   scale: 1;
 }
 
-.sb-overlay .sb-play[aria-disabled="true"] {
-  opacity: 0.86;
-  cursor: default;
+.sb-overlay .sb-play {
+  transition:
+    opacity 0.18s ease-in-out,
+    scale 0.11s ease-in-out;
 }
 
 .sb-overlay .sb-play:disabled {
-  opacity: 0.58;
+  cursor: default;
+}
+
+/* Dimmed, but not yet while the arrows answer the press. */
+.sb-overlay .sb-play:disabled[data-turning="false"] {
+  opacity: 0.54;
 }
 
 .sb-overlay .sb-disc {
@@ -244,10 +241,91 @@
   transition: transform 0.17s ease-in-out;
 }
 
-.sb-overlay .sb-play:disabled .sb-disc {
-  background: #79767b;
-  box-shadow: 0 3px 0 #37343d;
-  color: #211f26;
+.sb-overlay .sb-disc {
+  position: relative;
+}
+
+.sb-overlay .sb-disc > span {
+  transition: opacity 0.14s var(--ease);
+}
+
+/* The square of Stop takes the arrows' place. In Auto it shows the rounds left. */
+.sb-overlay .sb-stop {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 5px;
+  opacity: 0;
+}
+
+.sb-overlay .sb-stop i {
+  display: block;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  background: currentColor;
+}
+
+.sb-overlay .sb-stop:has(b:not(:empty)) i {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+}
+
+.sb-overlay .sb-stop b {
+  font:
+    700 13px/1 system-ui,
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+
+.sb-overlay .sb-stop b:empty {
+  display: none;
+}
+
+.sb-overlay .sb-play:is([data-action="stop"], [data-action="auto"]) .sb-turn {
+  opacity: 0;
+}
+
+.sb-overlay .sb-play:is([data-action="stop"], [data-action="auto"]) .sb-stop {
+  opacity: 1;
+}
+
+.sb-overlay .sb-ring {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 100%;
+  aspect-ratio: 1;
+  translate: -50% -50%;
+  rotate: -90deg;
+  opacity: 0;
+  transition: opacity 0.3s var(--ease);
+  pointer-events: none;
+  overflow: visible;
+}
+
+.sb-overlay .sb-ring circle {
+  fill: none;
+}
+
+.sb-overlay .sb-ring .track {
+  stroke: #150f08bb;
+  stroke-width: 5;
+}
+
+.sb-overlay .sb-ring .run {
+  stroke: #fff0c5;
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  stroke-dasharray: 295.3;
+}
+
+.sb-overlay .sb-play[data-action="auto"] .sb-ring {
+  opacity: 1;
 }
 
 .sb-overlay .sb-turn {
@@ -269,7 +347,10 @@
   gap: 2px;
   text-align: center;
   line-height: 1.1;
-  text-shadow: 0 1px 3px #000;
+  text-shadow:
+    0 1px 2px #000,
+    0 0 6px #000c;
+  position: relative;
   min-width: 0;
 }
 
@@ -294,6 +375,97 @@
 
 .sb-overlay .sb-result {
   grid-area: w;
+  transition:
+    opacity 0.32s var(--ease),
+    transform 0.32s var(--ease);
+}
+
+.sb-overlay .sb-result[data-kind="none"] {
+  opacity: 0;
+  transform: translateY(6px);
+}
+
+/* Money stands on the centre line, between the reels and the thumb. */
+.sb-overlay[data-layout="portrait"] .sb-controls {
+  grid-template-areas: ". b ." "e s a";
+  grid-template-rows: 18px 84px;
+  row-gap: 6px;
+}
+
+.sb-overlay[data-layout="portrait"] .sb-funds {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  white-space: nowrap;
+  width: max-content;
+}
+
+.sb-overlay[data-layout="portrait"] .sb-play {
+  height: 87px;
+  align-self: start;
+}
+
+.sb-overlay[data-layout="portrait"] .sb-play .sb-disc {
+  align-self: start;
+}
+
+.sb-overlay[data-layout="portrait"] .sb-ring {
+  top: 42px;
+}
+
+.sb-overlay[data-layout="portrait"] .sb-result {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 12px);
+  translate: -50% 0;
+  width: max-content;
+  gap: 1px;
+}
+
+.sb-overlay[data-layout="portrait"] .sb-result:not([data-kind="win"]) {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+/* Words get their own soft shade in place of a band across the scene. */
+.sb-overlay[data-layout="portrait"] :is(.sb-funds, .sb-result)::before {
+  content: "";
+  position: absolute;
+  inset: -9px -22px;
+  z-index: -1;
+  border-radius: 50%;
+  background: radial-gradient(
+    closest-side,
+    #09080ec7,
+    #09080e8f 58%,
+    #09080e00
+  );
+  pointer-events: none;
+}
+
+.sb-overlay[data-layout="portrait"] .sb-result[data-kind="win"]::before {
+  inset: -12px -34px;
+}
+
+.sb-overlay[data-layout="portrait"] .sb-result[data-kind="win"] small {
+  font-size: 12px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--high);
+}
+
+.sb-overlay[data-layout="portrait"] .sb-result[data-kind="win"] strong {
+  font-size: 30px;
+  letter-spacing: -0.03em;
+  color: #fff6dc;
+  text-shadow:
+    0 2px 3px #000,
+    0 0 12px #000;
+}
+
+.sb-overlay[data-layout="landscape"] .sb-result[data-kind="win"] strong {
+  color: var(--high);
 }
 
 .sb-overlay .sb-bet {
@@ -350,8 +522,7 @@
   width: 20px;
 }
 
-.sb-overlay .sb-auto[aria-pressed="true"],
-.sb-overlay .sb-auto[data-mode="feature"] {
+.sb-overlay .sb-auto[aria-pressed="true"] {
   box-shadow: inset 0 0 0 1px var(--high);
 }
 
@@ -362,10 +533,6 @@
 
 .sb-overlay .sb-auto:not([data-mode="open"]) svg {
   display: none;
-}
-
-.sb-overlay .sb-auto[data-mode="feature"]:disabled {
-  opacity: 0.92;
 }
 
 .sb-overlay .sb-auto-count {
@@ -394,7 +561,7 @@
   gap: 10px;
   align-items: center;
   border-radius: 24px;
-  padding: 3px 4px 3px 16px;
+  padding: 8px 16px;
   background: #0e0e16f5;
   border: 1px solid #fff3;
   font-size: 14px;
@@ -404,21 +571,6 @@
 
 .sb-overlay .sb-notice span {
   overflow-wrap: anywhere;
-}
-
-.sb-overlay .sb-notice span:only-child,
-.sb-overlay .sb-notice:has(button[hidden]) {
-  padding: 8px 16px;
-}
-
-.sb-overlay .sb-action {
-  padding: 0 14px;
-  border-radius: 25px;
-  background: #fff4e6;
-  color: #18151a;
-  white-space: normal;
-  flex-shrink: 0;
-  max-width: 55%;
 }
 
 /* Landscape: safe-area right-edge anchor */
@@ -491,15 +643,7 @@
   border-radius: 17px;
   font-size: 13px;
   gap: 5px;
-  padding: 7px 4px 4px;
-}
-
-.sb-overlay[data-layout="landscape"]
-  .sb-controls:has(.sb-notice:not([hidden]))
-  .sb-action {
-  max-width: none;
-  width: 100%;
-  padding: 0 5px;
+  padding: 7px 4px;
 }
 
 /* Compact landscape (height <= 390px, e.g. 640x360 with 59 side / 21 bottom) */
@@ -527,6 +671,20 @@
 
 .sb-overlay[data-layout="landscape"][data-compact="true"] .sb-play .sb-disc {
   width: 64px;
+}
+
+.sb-overlay[data-layout="landscape"][data-compact="true"] .sb-stop {
+  gap: 3px;
+}
+
+.sb-overlay[data-layout="landscape"][data-compact="true"] .sb-stop i {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+}
+
+.sb-overlay[data-layout="landscape"][data-compact="true"] .sb-stop b {
+  font-size: 12px;
 }
 
 .sb-overlay[data-layout="portrait"][data-narrow="true"] header {
@@ -564,17 +722,17 @@
 }
 
 .sb-overlay .sb-inner {
-  padding: 10px 18px 20px;
+  container-type: inline-size;
+  padding: 10px 18px 18px;
 }
 
 .sb-overlay[data-layout="landscape"][data-compact="true"] .sb-inner {
-  padding: 8px 14px 10px;
+  padding: 6px 14px 10px;
 }
 
 .sb-overlay .sb-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
   position: sticky;
   top: 0;
@@ -590,19 +748,42 @@
 .sb-overlay h2 {
   font-size: 21px;
   font-weight: 500;
-  margin: 0;
+  margin: 0 auto 0 0;
 }
 
-.sb-overlay .sb-close {
+.sb-overlay :is(.sb-close, .sb-back) {
   display: grid;
   place-items: center;
   border-radius: 24px;
   background: #ffffff0e;
 }
 
-.sb-overlay section button,
-.sb-overlay section select {
+.sb-overlay .sb-back {
+  margin-left: -6px;
+  background: none;
+}
+
+.sb-overlay section p {
+  margin: 7px 0;
+  color: #e2dce1;
+  font:
+    14px/1.45 system-ui,
+    sans-serif;
+}
+
+.sb-overlay[data-layout="landscape"][data-compact="true"] section p {
+  margin: 3px 0;
+  font-size: 13px;
+  line-height: 1.3;
+}
+
+.sb-overlay section .row {
   width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  text-align: left;
   background: #ffffff0e;
   border-radius: 13px;
   padding: 10px 12px;
@@ -610,73 +791,107 @@
   margin-top: 6px;
 }
 
-.sb-overlay[data-layout="landscape"][data-compact="true"] section button {
+.sb-overlay section .row:hover {
+  background: #fff2;
+}
+
+.sb-overlay section .row b {
+  font-weight: 500;
+  color: var(--high);
+}
+
+.sb-overlay section .row:disabled {
+  color: #b5afb7;
+  background: #25242a;
+}
+
+.sb-overlay[data-layout="landscape"][data-compact="true"] section .row {
   min-height: 44px;
   margin-top: 4px;
   padding: 6px 12px;
 }
 
-.sb-overlay section button:hover {
+.sb-overlay section .sb-lab {
+  display: block;
+  margin: 9px 0 5px;
+  font-size: 13px;
+  letter-spacing: 0.02em;
+  color: #e2dce1;
+}
+
+.sb-overlay[data-layout="landscape"][data-compact="true"] section .sb-lab {
+  margin: 5px 0 3px;
+  font-size: 12px;
+}
+
+.sb-overlay section .chips {
+  display: grid;
+  gap: 6px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.sb-overlay section .chips.rounds {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+
+.sb-overlay section .chips.rounds button:first-child {
+  grid-column: span 2;
+}
+
+/* Six loss choices share one row wherever each keeps a 44px target. */
+@container (min-width: 326px) {
+  .sb-overlay section .chips.losses {
+    grid-template-columns: 1.5fr repeat(5, minmax(44px, 1fr));
+  }
+
+  .sb-overlay section .chips.losses button {
+    font-size: 13px;
+    letter-spacing: -0.01em;
+  }
+}
+
+.sb-overlay section .chips button {
+  min-height: 44px;
+  min-width: 0;
+  border-radius: 13px;
+  background: #ffffff0e;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sb-overlay section .chips button:hover {
   background: #fff2;
 }
 
-.sb-overlay section .row,
-.sb-overlay section label {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  text-align: left;
-}
-
-.sb-overlay section b {
-  font-weight: 500;
-  color: var(--high);
-}
-
-.sb-overlay section label {
-  margin: 9px 0;
-}
-
-.sb-overlay section select {
-  width: 45%;
-  min-width: 0;
-  margin: 0;
-  background: #292931;
-}
-
-.sb-overlay section p {
-  margin: 9px 0;
-  color: #e2dce1;
-  font:
-    14px/1.5 system-ui,
-    sans-serif;
-}
-
-.sb-overlay[data-layout="landscape"][data-compact="true"] section p {
-  margin: 4px 0;
-  line-height: 1.3;
-}
-
-.sb-overlay section .choices {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 6px;
-}
-
-.sb-overlay section button[aria-pressed="true"],
-.sb-overlay section .primary {
+.sb-overlay section .chips button[aria-pressed="true"] {
   background: #fff4e6;
   color: #121116;
 }
 
-.sb-overlay section .primary {
-  margin-top: 14px;
+.sb-overlay section .sb-sum {
+  min-height: 2.9em;
 }
 
-.sb-overlay section button:disabled {
-  color: #b5afb7;
-  background: #25242a;
+.sb-overlay[data-layout="landscape"] section .sb-sum {
+  min-height: 0;
+}
+
+.sb-overlay section .primary {
+  display: block;
+  margin-top: 8px;
+  background: #fff4e6;
+  color: #121116;
+  font-weight: 600;
+  text-align: center;
+}
+
+/* Also under a mouse, where a row would lighten and take the fill away. */
+.sb-overlay section .row.primary:enabled {
+  background: #fff4e6;
+}
+
+.sb-overlay[data-layout="landscape"][data-compact="true"] section .primary {
+  margin-top: 4px;
 }
 
 .sb-overlay section .mix-level {
@@ -708,6 +923,11 @@
   pointer-events: auto;
 }
 
+.sb-overlay[data-layout="landscape"][data-compact="true"] section .mix-level {
+  margin: 4px 0;
+  padding-top: 3px;
+}
+
 .sb-overlay section .mix-level input:focus-visible {
   outline: 3px solid #fff;
   outline-offset: 2px;
@@ -715,30 +935,11 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .sb-overlay * {
+  .sb-overlay *,
+  .sb-overlay *::before,
+  .sb-overlay *::after {
     transition: none !important;
     animation: none !important;
-  }
-
-  .sb-overlay
-    .sb-play:is([data-phase="spinning"], [data-phase="stopping"])::after {
-    content: "Spinning";
-    position: absolute;
-    border-radius: 22px;
-    padding: 7px 9px;
-    background: #101017;
-    color: #fff4e6;
-    font-size: 13px;
-  }
-
-  .sb-overlay .sb-play[data-phase="stopping"]::after {
-    content: "Settling";
-  }
-
-  .sb-overlay
-    .sb-play:is([data-phase="spinning"], [data-phase="stopping"])
-    .sb-turn {
-    visibility: hidden;
   }
 }
 

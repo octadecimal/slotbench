@@ -8,7 +8,7 @@ import { createNetwork } from "mechanaria-engine-frontend/systems/network";
 import type { PageStage } from "mechanaria-engine-frontend/systems/stage";
 import type { PageGame } from "./game-files.ts";
 import type { HostHelpers } from "./open-game.ts";
-import { controlsErrors } from "./page-controls-check.ts";
+import { controlsErrors, ROUND_MS } from "./page-controls-check.ts";
 import type { PageBorders } from "./page-borders.ts";
 import type { PageChrome } from "./page-chrome.ts";
 import type { PageControls } from "./page-controls.ts";
@@ -547,6 +547,9 @@ export async function openPageGame(
         targets: graph.scope.targets,
         audio,
         sounds: game.sounds,
+        ...(files.page?.spinSound !== undefined && {
+          spinSound: files.page.spinSound,
+        }),
         clock: clock.system,
         storage: createGuardedStorage(() => localStorage),
         locked: wantsCheck || wantsProbe,
@@ -587,7 +590,23 @@ export async function openPageGame(
       cleanups.push(() => roundsUi?.stop());
     }
 
-    network.start(engine);
+    // With the shared interface no round is over before the next bet may be placed, also
+    // when something else than its button asks for the spin.
+    network.start(
+      features.controls
+        ? {
+            ...engine,
+            start: ({ rules, ...session }) =>
+              engine.start({
+                ...session,
+                rules: {
+                  ...rules,
+                  minimumSpinMs: Math.max(rules.minimumSpinMs, ROUND_MS),
+                },
+              }),
+          }
+        : engine,
+    );
 
     const startLate = <Module>(
       load: Promise<Module>,

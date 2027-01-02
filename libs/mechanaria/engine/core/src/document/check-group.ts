@@ -421,6 +421,10 @@ function exposureProblems(
       show(path, outside, `${child}.${found.finishes}`);
     }
   }
+  for (const [name, { child, read }] of Object.entries(exposes.reads)) {
+    const found = own(own(inside, child)?.reads, read);
+    need(`reads/${name}`, child, `value "${read}"`, found);
+  }
   for (const [name, { child, setting }] of Object.entries(exposes.settings)) {
     const found = own(own(inside, child)?.settings, setting);
     need(`settings/${name}`, child, `setting "${setting}"`, found);

@@ -509,7 +509,13 @@ async function runSingleRound(
     balance: "100000",
     currency: "EUR",
     language: "en",
-    rules: { betLevels, minimumSpinMs: 0, autoplay: false, turbo: false },
+    rules: {
+      betLevels,
+      minimumSpinMs: 0,
+      autoplay: false,
+      quickStop: false,
+      turbo: false,
+    },
   };
   const queue = prelude ? [prelude.round, round] : [round];
   let queueIndex = 0;
@@ -1781,7 +1787,13 @@ async function checkMonotonicAmounts(
       balance: "100000",
       currency: "EUR",
       language: "en",
-      rules: { betLevels, minimumSpinMs: 0, autoplay: false, turbo: false },
+      rules: {
+        betLevels,
+        minimumSpinMs: 0,
+        autoplay: false,
+        quickStop: false,
+        turbo: false,
+      },
     };
     const fmt = { currency: session.currency, language: session.language };
     let runningBalance = BigInt(session.balance);

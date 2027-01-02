@@ -2045,6 +2045,7 @@ export async function checkBudget(
               betLevels,
               minimumSpinMs: 0,
               autoplay: false,
+              quickStop: false,
               turbo: false,
             },
           });

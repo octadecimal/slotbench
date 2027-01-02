@@ -63,6 +63,7 @@ const session: Pick<Session, "balance" | "currency" | "language" | "rules"> = {
     betLevels: ["100", "200", "500", "1000"],
     minimumSpinMs: 0,
     autoplay: false,
+    quickStop: false,
     turbo: false,
   },
 };

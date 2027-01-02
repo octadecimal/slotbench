@@ -165,6 +165,10 @@
       "about": "Stops the reels one after the other, once they are at full speed.",
       "finishes": "stopped"
     },
+    "stopSoon": {
+      "about": "Brings every reel that still rolls to rest at the same moment, as soon as nothing would be seen to change. It does nothing before the reels are stopping.",
+      "finishes": "hurried"
+    },
     "stopAtOnce": {
       "about": "Puts every reel at rest, at any moment.",
       "finishes": "stopped"
@@ -215,6 +219,9 @@
     "stopped": {
       "about": "Every reel is at rest."
     },
+    "hurried": {
+      "about": "stopSoon was asked, whether or not it brought a reel in sooner."
+    },
     "fell": {
       "about": "Every symbol of a fall is at rest."
     },
@@ -238,6 +245,14 @@
     "isSpinning": {
       "about": "Whether any reel is not at rest.",
       "gives": "boolean"
+    },
+    "canStopSoon": {
+      "about": "Whether stopSoon would bring a reel in sooner.",
+      "gives": "boolean"
+    },
+    "landsIn": {
+      "about": "Milliseconds until the last reel lands, as planned now. -1 without a spin.",
+      "gives": "number"
     },
     "movingReels": {
       "about": "Whether each reel is moving, from the spin trigger until that reel stops.",

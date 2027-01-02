@@ -44,6 +44,7 @@ async function openSample(wins: Record<string, string> = {}) {
       minimumSpinMs: 0,
       betLevels: [bet],
       autoplay: false,
+      quickStop: false,
       turbo: false,
     },
   });
