@@ -2065,10 +2065,11 @@ test.describe("quiet rounds in the browser", () => {
     gameName: "pocket-lines" | "sample-six",
     layoutName: "landscape" | "portrait",
     viewport: { readonly width: number; readonly height: number },
+    asDelivered = false,
   ) {
     const folder = await copy(gameName);
     // These rounds are about the plain box, which Sample Six no longer shows by itself.
-    if (gameName === "sample-six") await boxesLook(folder);
+    if (gameName === "sample-six" && !asDelivered) await boxesLook(folder);
     const manifest = JSON.parse(
       await readFile(join(folder, "assets/manifest.json"), "utf8"),
     ) as { sounds: Record<string, { seconds: number }> };
@@ -2518,6 +2519,54 @@ test.describe("quiet rounds in the browser", () => {
       }
     });
   }
+
+  test("sample-six shows the amount of a quiet return with the result and keeps it until the next spin", async ({
+    page,
+  }) => {
+    const viewport = { width: 640, height: 360 };
+    const setup = await prepareQuietCase(
+      "sample-six",
+      "landscape",
+      viewport,
+      true,
+    );
+    const { dev, readModel, up } = await openQuietPage(
+      page,
+      setup.folder,
+      `${setup.quietRoundName},loss`,
+      viewport,
+      true,
+    );
+    try {
+      const stops = async () =>
+        (await soundsInOrder(page, setup.manifest.sounds)).filter(
+          (id) => id === "reel-stop",
+        ).length;
+      await startRound(page);
+      let lastStop: number | undefined;
+      let shown: number | undefined;
+      for (let at = 10; at <= 8000 && shown === undefined; at += 10) {
+        await page.clock.runFor(10);
+        if (lastStop === undefined && (await stops()) >= 5) lastStop = at;
+        if ((await readModel("shown.win")) !== "0") shown = at;
+      }
+      if (lastStop === undefined || shown === undefined) {
+        throw new Error("The round did not come to its amount.");
+      }
+      // The result comes 170 ms after the last reel stops, once the reel has knocked and stands.
+      expect(shown - lastStop).toBeGreaterThanOrEqual(160);
+      expect(shown - lastStop).toBeLessThanOrEqual(200);
+      expect(await readModel("shown.win")).toBe("100");
+      await expect(up).toBeEnabled();
+      await page.clock.runFor(5000);
+      expect(await readModel("shown.win")).toBe("100");
+      await startRound(page);
+      await page.clock.runFor(32);
+      expect(await readModel("shown.win")).toBe("0");
+    } finally {
+      await dev.close();
+    }
+  });
 
   for (const [gameName, layoutName, viewport] of [
     ["pocket-lines", "landscape", { width: 640, height: 360 }],
