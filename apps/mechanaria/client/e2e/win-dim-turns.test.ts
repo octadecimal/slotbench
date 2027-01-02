@@ -84,8 +84,6 @@ const reads = (page: Page) =>
 interface Interruption {
   readonly name: string;
   readonly act: (page: Page, moment: Moment) => Promise<void>;
-  /** At this moment the interruption starts the next round. */
-  readonly restarts?: Moment;
   /** Looks at the reels as the interruption left them, and then takes it back. */
   readonly back?: (page: Page) => Promise<void>;
   /** The page loads again, and so reads its pictures again. */
@@ -102,20 +100,19 @@ const jumpTo = (kind: string) => (page: Page) =>
     jump(wanted);
   }, kind);
 
+// After its round starts, a win begins at 1000 ms, shows both its lines together and then each by
+// itself, and leaves. Here it stays together long enough for an interruption to find it so.
+const togetherMs = 2500;
+const lineMs = 600;
+const leavingAt = 1000 + togetherMs + 2 * lineMs + 80;
+
 // A win behaves the same here with the sheet: a press, a jump to the end and a reload
 // show the reels without it.
 const interruptions: readonly Interruption[] = [
   {
     name: "a press",
-    // While the win leaves, the round is over, and the press starts the next one, whose
-    // answer it waits for.
-    act: async (page, moment) => {
-      if (moment === "leaving") await startRound(page);
-      else await page.keyboard.press("Space");
-    },
-    restarts: "leaving",
-    // The round that the last press starts has a win, which has to pass too.
-    over: 6000,
+    // The round runs until the last line has left, so a press ends the win at every moment.
+    act: (page) => page.keyboard.press("Space"),
     ends: ["rest", "rest", "rest"],
   },
   {
@@ -130,6 +127,8 @@ const interruptions: readonly Interruption[] = [
   {
     name: "a jump to the count",
     act: jumpTo("award-applied"),
+    // The count comes again, and each line by itself after it.
+    over: togetherMs + 2 * lineMs + 2000,
     ends: ["held", "held", "held"],
   },
   {
@@ -156,15 +155,9 @@ const interruptions: readonly Interruption[] = [
 
 /**
  * When a win of two lines comes on, stands and goes, in ms after the spin, and how long
- * after an interruption then the reels are looked at. All lines are held from about 2200 to
- * 3900 ms, so a look that expects them falls well inside that.
+ * after an interruption then the reels are looked at. All wins are held from about 1200 to
+ * 3500 ms, so a look that expects them falls well inside that.
  */
-// After its round starts, a win begins at 1000 ms, shows both its lines together and then each by
-// itself, and leaves. Here it stays together long enough for an interruption to find it so.
-const togetherMs = 2500;
-const lineMs = 600;
-const leavingAt = 1000 + togetherMs + 2 * lineMs + 80;
-
 const moments = [
   ["coming", 1100, 1500],
   ["holding", 2600, 700],
@@ -173,13 +166,7 @@ const moments = [
 
 type Moment = (typeof moments)[number][0];
 
-/**
- * When the first three reels of a new round stand and its win has not begun: reels stand
- * from 750 ms after the server's answer, and the win begins at 1000 ms.
- */
-const standing = 850;
-
-/** Sets the times of a win in a copy of a game. */
+/** Sets settings of the win in a copy of a game. */
 async function setTimes(folder: string, times: Record<string, number>) {
   const path = join(folder, "game.json");
   const game = JSON.parse(await readFile(path, "utf8")) as {
@@ -191,19 +178,6 @@ async function setTimes(folder: string, times: Record<string, number>) {
     game.frontend.children.winPresentation.settings[name] = ms;
   }
   await writeFile(path, JSON.stringify(game, null, 2));
-}
-
-/** The first three of the five reels, which hold both lines of `twoLines`. */
-async function firstReels(picture: Buffer) {
-  const { width, height } = await sharp(picture).metadata();
-  return sharp(picture)
-    .extract({
-      left: 0,
-      top: 0,
-      width: Math.floor((width * 3) / 5) - 2,
-      height,
-    })
-    .toBuffer();
 }
 
 /** How many pixels of a cell are not its ground: larger for a larger symbol. */
@@ -249,7 +223,7 @@ async function expectHeld(picture: Buffer, rest: Buffer, label: string) {
 
 // A test for each interruption, so that none of them runs near its time limit in CI.
 for (const interruption of interruptions) {
-  const { name, act, restarts, back, loads, over = 3000, ends } = interruption;
+  const { name, act, back, loads, over = 3000, ends } = interruption;
   test(`${name} ends in the held win or at rest`, async ({ page }) => {
     const folder = await winGame(temp, true, true);
     await stillScene(folder);
@@ -276,8 +250,8 @@ for (const interruption of interruptions) {
         ),
       });
     });
-    // More than one round a case, as a press may start one: a spin with none left is refused.
-    const rounds = 2 * moments.length;
+    // One round to take the resting picture from, and one for each moment.
+    const rounds = moments.length + 1;
     const dev = await openGame(
       page,
       folder,
@@ -312,8 +286,7 @@ for (const interruption of interruptions) {
         // Without a win on the reels, the case would say nothing.
         expect(await changed(rest, await picture()), label).toBeGreaterThan(0);
         await act(page, moment);
-        const restarted = moment === restarts;
-        await page.clock.runFor(restarted ? standing : then);
+        await page.clock.runFor(then);
         const look = async (still: Buffer, where: string) => {
           const after = await picture();
           if (ends[i] === "held") await expectHeld(after, still, where);
@@ -325,13 +298,7 @@ for (const interruption of interruptions) {
           await back(page);
           clip = reelsLandscape;
         }
-        // A new round's other reels may still move: nothing of the old win is on these.
-        if (restarted) {
-          const [before, after] = await Promise.all(
-            [rest, await picture()].map(firstReels),
-          );
-          expect(await changed(before!, after!), label).toBe(0);
-        } else await look(rest, label);
+        await look(rest, label);
         if (!loads) {
           expect(await reads(page), `${label}: pictures read`).toBe(loaded);
         }
