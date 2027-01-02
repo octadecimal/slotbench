@@ -105,8 +105,6 @@ const UNLIMITED = "unlimited";
 const AUTO_WORDS = {
   unlimited: "Unlimited",
   endUnlimited: "End auto, unlimited rounds",
-  noLimit: "No net loss limit. Auto stops if you can’t cover the next bet.",
-  limit: "Stops before the next bet could take you past the limit.",
 };
 
 const VOLUME_PATH =
@@ -315,7 +313,9 @@ export function mountControls({
   dialog.setAttribute("aria-labelledby", heading.id);
   const closeButton = button("sb-close", "Close");
   closeButton.append(icon("m6 6 12 12M6 18 18 6"));
-  head.append(heading, closeButton);
+  const backButton = button("sb-back", "Back to menu");
+  backButton.append(icon("m14 6-6 6 6 6"));
+  head.append(backButton, heading, closeButton);
   const section = make("section");
   inner.append(head, section);
   dialog.append(inner);
@@ -747,7 +747,7 @@ export function mountControls({
     audio: "Audio",
   };
 
-  const openPanel = (panel: Panel) => {
+  const openPanel = (panel: Panel, fromMenu = false) => {
     const state = read();
     gesture.invalidate();
     if (!dialog.open) {
@@ -760,6 +760,7 @@ export function mountControls({
     section.replaceChildren();
     autoStart = undefined;
     heading.textContent = HEADINGS[panel];
+    backButton.hidden = !fromMenu;
 
     const copy = (text: string) => {
       const paragraph = make("p", "", text);
@@ -779,6 +780,34 @@ export function mountControls({
       element.addEventListener("click", onClick);
       section.append(element);
       return element;
+    };
+    /** A labelled group of choices, one of which is pressed. */
+    const chips = <Value>(
+      className: string,
+      label: string,
+      items: readonly (readonly [Value, string])[],
+      selected: Value,
+      pick: (value: Value) => void,
+    ) => {
+      const name = make("span", "sb-lab", label);
+      name.id = `sb-lab-${className}`;
+      const group = make("div", `chips ${className}`);
+      group.setAttribute("role", "group");
+      group.setAttribute("aria-labelledby", name.id);
+      const choices = items.map(([value, text]) => {
+        const choice = button("");
+        choice.textContent = text;
+        choice.setAttribute("aria-pressed", String(value === selected));
+        choice.addEventListener("click", () => {
+          for (const other of choices) {
+            other.setAttribute("aria-pressed", String(other === choice));
+          }
+          pick(value);
+        });
+        return choice;
+      });
+      group.append(...choices);
+      section.append(name, group);
     };
 
     if (panel === "audio" && mixer) {
@@ -811,62 +840,77 @@ export function mountControls({
       if (state.bets.length <= 1) {
         copy(`Fixed bet · ${money(state.bet)} demo credits per round.`);
       } else {
-        copy("Choose bet per round:");
-        const grid = make("div", "choices");
-        const choices = state.bets.map((bet) => {
-          const choice = button("");
-          choice.textContent = money(bet);
-          choice.setAttribute("aria-pressed", String(bet === state.bet));
-          choice.addEventListener("click", () => {
+        // One tap chooses and closes, once the choice can be seen.
+        chips(
+          "bets",
+          "Demo credits per round",
+          state.bets.map((bet) => [bet, money(bet)] as const),
+          state.bet,
+          (bet) => {
             chooseBet(bet);
             const chosen = read().bet;
-            for (const [index, other] of choices.entries()) {
-              other.setAttribute(
-                "aria-pressed",
-                String(state.bets[index] === chosen),
-              );
-            }
             paint(read());
             announce(`Bet ${money(chosen)} demo credits.`);
-          });
-          return choice;
-        });
-        grid.append(...choices);
-        section.append(grid);
+            window.setTimeout(
+              () => {
+                if (!signal.aborted && heading.textContent === HEADINGS.bet) {
+                  closePanel();
+                }
+              },
+              reduce.matches ? 0 : 150,
+            );
+          },
+        );
       }
     } else if (panel === "auto") {
       copy(
-        `Each round costs ${money(state.bet)} demo credits. End auto at any time. The current round always finishes.`,
+        `${money(state.bet)} demo credits a round. End auto at any time. The current round always finishes.`,
       );
-      // Unlimited is first, so chosen each time the sheet opens.
-      const field = (
-        label: string,
+      // Unlimited is first, and chosen each time the sheet opens.
+      let rounds: number | undefined;
+      let loss: number | undefined;
+      const choices = (
         values: readonly number[],
         format: (value: number) => string,
-      ) => {
-        const line = make("label", "", label);
-        const select = make("select");
-        select.add(new window.Option(AUTO_WORDS.unlimited, UNLIMITED));
-        for (const value of values) {
-          select.add(new window.Option(format(value), String(value)));
-        }
-        line.append(select);
-        section.append(line);
-        return select;
-      };
-      const count = field("Rounds", AUTO_ROUNDS, String);
-      const limit = field(
-        "Net loss limit",
-        LOSS_LIMITS.map((times) => times * state.bet),
-        money,
+      ) => [
+        [undefined, AUTO_WORDS.unlimited] as const,
+        ...values.map((value) => [value, format(value)] as const),
+      ];
+      chips(
+        "rounds",
+        "Rounds",
+        choices(AUTO_ROUNDS, String),
+        rounds,
+        (value) => {
+          rounds = value;
+          summarise();
+        },
       );
-      const limitRule = copy("");
-      const showLimitRule = () => {
-        limitRule.textContent =
-          limit.value === UNLIMITED ? AUTO_WORDS.noLimit : AUTO_WORDS.limit;
+      chips(
+        "losses",
+        "Net loss limit",
+        choices(
+          LOSS_LIMITS.map((times) => times * state.bet),
+          money,
+        ),
+        loss,
+        (value) => {
+          loss = value;
+          summarise();
+        },
+      );
+      const summary = copy("");
+      summary.className = "sb-sum";
+      summary.setAttribute("aria-live", "polite");
+      const summarise = () => {
+        const many =
+          rounds === undefined ? "Unlimited rounds" : `${rounds} rounds`;
+        summary.textContent =
+          loss === undefined
+            ? `${many}, no net loss limit. Auto stops if you can’t cover the next bet.`
+            : `${many}. Stops before the next bet could take you more than ${money(loss)} below your balance now.`;
       };
-      showLimitRule();
-      limit.addEventListener("change", showLimitRule);
+      summarise();
       // It acts on the release of a press that began while it could be used.
       let pressed = false;
       const start = row("Start auto play", () => {}, "", !mayStartAuto(state));
@@ -880,11 +924,8 @@ export function mountControls({
       start.addEventListener("click", (event) => {
         if (fromPointer(event) && !pressed) return;
         if (!mayStartAuto(read())) return;
-        remaining = count.value === UNLIMITED ? UNLIMITED : Number(count.value);
-        lossFloor =
-          limit.value === UNLIMITED
-            ? undefined
-            : read().balance - Number(limit.value);
+        remaining = rounds ?? UNLIMITED;
+        lossFloor = loss === undefined ? undefined : read().balance - loss;
         // Closing the panel syncs, and that asks for the first round.
         closePanel();
         if (remaining !== 0) autoButton.focus({ preventScroll: true });
@@ -898,7 +939,7 @@ export function mountControls({
       );
     } else {
       copy(`Demo credits · ${money(state.balance)}`);
-      row("Rules & pays", () => openPanel("info"));
+      row("Rules & pays", () => openPanel("info", true));
       if (remaining !== 0) {
         row("End auto after this round", () => {
           endAuto();
@@ -907,7 +948,7 @@ export function mountControls({
       } else if (state.autoAllowed) {
         row(
           "Auto play",
-          () => openPanel("auto"),
+          () => openPanel("auto", true),
           "›",
           autoButton.disabled || state.balance < state.bet,
         );
@@ -928,7 +969,7 @@ export function mountControls({
         );
         sound.setAttribute("role", "switch");
         sound.setAttribute("aria-checked", String(mixer.read().sound));
-        row("Audio", () => openPanel("audio"));
+        row("Audio", () => openPanel("audio", true));
       }
       if (fullscreenSupported() && !touch.matches) {
         row(page.fullscreenElement ? "Exit full screen" : "Full screen", () => {
@@ -1022,6 +1063,7 @@ export function mountControls({
   });
   on(betButton, "click", () => openPanel("bet"));
   on(closeButton, "click", closePanel);
+  on(backButton, "click", () => openPanel("menu"));
   dialog.addEventListener(
     "click",
     (event) => {

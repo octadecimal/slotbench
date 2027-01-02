@@ -57,8 +57,7 @@
   z-index: -1;
 }
 
-.sb-overlay button,
-.sb-overlay select {
+.sb-overlay button {
   pointer-events: auto;
   font: inherit;
   color: inherit;
@@ -88,7 +87,6 @@
 }
 
 .sb-overlay button:focus-visible,
-.sb-overlay select:focus-visible,
 .sb-overlay input:focus-visible {
   outline: 3px solid #fff;
   outline-offset: 2px;
@@ -766,17 +764,17 @@
 }
 
 .sb-overlay .sb-inner {
-  padding: 10px 18px 20px;
+  container-type: inline-size;
+  padding: 10px 18px 18px;
 }
 
 .sb-overlay[data-layout="landscape"][data-compact="true"] .sb-inner {
-  padding: 8px 14px 10px;
+  padding: 6px 14px 10px;
 }
 
 .sb-overlay .sb-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
   position: sticky;
   top: 0;
@@ -792,19 +790,42 @@
 .sb-overlay h2 {
   font-size: 21px;
   font-weight: 500;
-  margin: 0;
+  margin: 0 auto 0 0;
 }
 
-.sb-overlay .sb-close {
+.sb-overlay :is(.sb-close, .sb-back) {
   display: grid;
   place-items: center;
   border-radius: 24px;
   background: #ffffff0e;
 }
 
-.sb-overlay section button,
-.sb-overlay section select {
+.sb-overlay .sb-back {
+  margin-left: -6px;
+  background: none;
+}
+
+.sb-overlay section p {
+  margin: 7px 0;
+  color: #e2dce1;
+  font:
+    14px/1.45 system-ui,
+    sans-serif;
+}
+
+.sb-overlay[data-layout="landscape"][data-compact="true"] section p {
+  margin: 3px 0;
+  font-size: 13px;
+  line-height: 1.3;
+}
+
+.sb-overlay section .row {
   width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  text-align: left;
   background: #ffffff0e;
   border-radius: 13px;
   padding: 10px 12px;
@@ -812,73 +833,102 @@
   margin-top: 6px;
 }
 
-.sb-overlay[data-layout="landscape"][data-compact="true"] section button {
+.sb-overlay section .row:hover {
+  background: #fff2;
+}
+
+.sb-overlay section .row b {
+  font-weight: 500;
+  color: var(--high);
+}
+
+.sb-overlay section .row:disabled {
+  color: #b5afb7;
+  background: #25242a;
+}
+
+.sb-overlay[data-layout="landscape"][data-compact="true"] section .row {
   min-height: 44px;
   margin-top: 4px;
   padding: 6px 12px;
 }
 
-.sb-overlay section button:hover {
+.sb-overlay section .sb-lab {
+  display: block;
+  margin: 9px 0 5px;
+  font-size: 13px;
+  letter-spacing: 0.02em;
+  color: #e2dce1;
+}
+
+.sb-overlay[data-layout="landscape"][data-compact="true"] section .sb-lab {
+  margin: 5px 0 3px;
+  font-size: 12px;
+}
+
+.sb-overlay section .chips {
+  display: grid;
+  gap: 6px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.sb-overlay section .chips.rounds {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+
+.sb-overlay section .chips.rounds button:first-child {
+  grid-column: span 2;
+}
+
+/* Six loss choices share one row wherever each keeps a 44px target. */
+@container (min-width: 326px) {
+  .sb-overlay section .chips.losses {
+    grid-template-columns: 1.5fr repeat(5, minmax(44px, 1fr));
+  }
+
+  .sb-overlay section .chips.losses button {
+    font-size: 13px;
+    letter-spacing: -0.01em;
+  }
+}
+
+.sb-overlay section .chips button {
+  min-height: 44px;
+  min-width: 0;
+  border-radius: 13px;
+  background: #ffffff0e;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sb-overlay section .chips button:hover {
   background: #fff2;
 }
 
-.sb-overlay section .row,
-.sb-overlay section label {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  text-align: left;
-}
-
-.sb-overlay section b {
-  font-weight: 500;
-  color: var(--high);
-}
-
-.sb-overlay section label {
-  margin: 9px 0;
-}
-
-.sb-overlay section select {
-  width: 45%;
-  min-width: 0;
-  margin: 0;
-  background: #292931;
-}
-
-.sb-overlay section p {
-  margin: 9px 0;
-  color: #e2dce1;
-  font:
-    14px/1.5 system-ui,
-    sans-serif;
-}
-
-.sb-overlay[data-layout="landscape"][data-compact="true"] section p {
-  margin: 4px 0;
-  line-height: 1.3;
-}
-
-.sb-overlay section .choices {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 6px;
-}
-
-.sb-overlay section button[aria-pressed="true"],
-.sb-overlay section .primary {
+.sb-overlay section .chips button[aria-pressed="true"] {
   background: #fff4e6;
   color: #121116;
 }
 
-.sb-overlay section .primary {
-  margin-top: 14px;
+.sb-overlay section .sb-sum {
+  min-height: 2.9em;
 }
 
-.sb-overlay section button:disabled {
-  color: #b5afb7;
-  background: #25242a;
+.sb-overlay[data-layout="landscape"] section .sb-sum {
+  min-height: 0;
+}
+
+.sb-overlay section .primary {
+  display: block;
+  margin-top: 8px;
+  background: #fff4e6;
+  color: #121116;
+  font-weight: 600;
+  text-align: center;
+}
+
+.sb-overlay[data-layout="landscape"][data-compact="true"] section .primary {
+  margin-top: 4px;
 }
 
 .sb-overlay section .mix-level {

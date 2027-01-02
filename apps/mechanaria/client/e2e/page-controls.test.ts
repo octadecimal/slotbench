@@ -219,14 +219,19 @@ async function open(
   return { asked, problems };
 }
 
+const choice = (page: Page, group: string, name: string) =>
+  page
+    .getByRole("group", { name: group })
+    .getByRole("button", { name, exact: true });
+
 async function startAuto(
   page: Page,
   rounds = "Unlimited",
   limit = "Unlimited",
 ) {
   await auto(page).click();
-  await page.getByLabel("Rounds").selectOption({ label: rounds });
-  await page.getByLabel("Net loss limit").selectOption({ label: limit });
+  await choice(page, "Rounds", rounds).click();
+  await choice(page, "Net loss limit", limit).click();
   await button(page, "Start auto play").click();
 }
 
@@ -455,20 +460,22 @@ test("changes the bet, and the next round pays it", async ({ page }) => {
 
 test("offers unlimited rounds and loss first, each time", async ({ page }) => {
   await open(page);
-  const rounds = page.getByLabel("Rounds");
-  const limit = page.getByLabel("Net loss limit");
-  const rule = page.locator("dialog p").last();
+  const unlimited = ["Rounds", "Net loss limit"].map((group) =>
+    choice(page, group, "Unlimited"),
+  );
+  const summary = page.locator("dialog .sb-sum");
   await auto(page).click();
-  await expect(rounds).toHaveValue("unlimited");
-  await expect(limit).toHaveValue("unlimited");
-  await expect(rule).toHaveText(
-    "No net loss limit. Auto stops if you can’t cover the next bet.",
+  for (const first of unlimited) {
+    await expect(first).toHaveAttribute("aria-pressed", "true");
+  }
+  await expect(summary).toHaveText(
+    "Unlimited rounds, no net loss limit. Auto stops if you can’t cover the next bet.",
   );
-  await limit.selectOption({ label: "3.00" });
-  await expect(rule).toHaveText(
-    "Stops before the next bet could take you past the limit.",
+  await choice(page, "Net loss limit", "3.00").click();
+  await choice(page, "Rounds", "3").click();
+  await expect(summary).toHaveText(
+    "3 rounds. Stops before the next bet could take you more than 3.00 below your balance now.",
   );
-  await rounds.selectOption({ label: "3" });
   await button(page, "Start auto play").click();
   await expect(auto(page)).toHaveAttribute(
     "aria-label",
@@ -477,8 +484,29 @@ test("offers unlimited rounds and loss first, each time", async ({ page }) => {
   await auto(page).click();
   await expect(auto(page)).toBeEnabled({ timeout: 10_000 });
   await auto(page).click();
-  await expect(rounds).toHaveValue("unlimited");
-  await expect(limit).toHaveValue("unlimited");
+  for (const first of unlimited) {
+    await expect(first).toHaveAttribute("aria-pressed", "true");
+  }
+});
+
+test("chooses a bet with one tap and closes, and leads back to the menu", async ({
+  page,
+}) => {
+  await open(page);
+  await page.locator(".sb-bet").click();
+  await choice(page, "Demo credits per round", "2.00").click();
+  await expect(page.locator("dialog")).toBeHidden();
+  await expect(page.locator(".sb-bet strong")).toHaveText("2.00");
+
+  const back = button(page, "Back to menu");
+  await button(page, "Game menu").click();
+  await expect(back).toBeHidden();
+  await page.getByRole("button", { name: /^Rules & pays/ }).click();
+  await back.click();
+  await expect(
+    page.getByRole("button", { name: /^Rules & pays/ }),
+  ).toBeVisible();
+  await expect(back).toBeHidden();
 });
 
 test("goes on past twenty rounds without a limit, and shows no number", async ({
@@ -971,12 +999,12 @@ test("keeps Returned on the page when the bet is changed", async ({ page }) => {
   await open(page, { rounds: "just-the-bet" });
   await button(page, "Bet 1.00 demo credits").click();
   await button(page, "2.00").click();
-  await button(page, "Close").click();
+  await expect(page.locator("dialog")).toBeHidden();
   await spin(page).click();
   await expect(said(page)).toContainText("Returned 2.00.", { timeout: 10_000 });
   await button(page, "Bet 2.00 demo credits").click();
   await button(page, "1.00").click();
-  await button(page, "Close").click();
+  await expect(page.locator("dialog")).toBeHidden();
   await expect(page.locator(".sb-bet")).toContainText("1.00");
   await expect(win(page)).toHaveText("2.00");
   await expect(page.locator(".sb-result small")).toHaveText("Returned");
@@ -1109,7 +1137,7 @@ test("keeps the bet, Auto and the open panel through a rotation", async ({
   await open(page);
   await button(page, "Bet 1.00 demo credits").click();
   await button(page, "5.00").click();
-  await button(page, "Close").click();
+  await expect(page.locator("dialog")).toBeHidden();
   await startAuto(page);
   await button(page, "Game menu").click();
   // The first round is still running.
