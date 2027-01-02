@@ -44,7 +44,10 @@ export function soundErrors(
       const stop = references["stopSound"];
       const area = references["cells"];
       if (!stop || !("sound" in stop) || !area || "sound" in area) continue;
-      const sound = manifest?.sounds[stop.sound];
+      const sound =
+        manifest && Object.hasOwn(manifest.sounds, stop.sound)
+          ? manifest.sounds[stop.sound]
+          : undefined;
       const reels = scenes[area.scene]?.document.grid.columns;
       if (!sound || reels === undefined) continue;
       for (const places of soundFiles(sound)) {
