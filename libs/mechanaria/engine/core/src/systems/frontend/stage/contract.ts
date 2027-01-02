@@ -186,6 +186,11 @@ export interface ReelFrame {
   readonly distance: number;
   /** The distance at which the result is aligned with the grid. */
   readonly landsAt?: number;
+  /**
+   * The reel has arrived and only swings about its place, above or below it: its
+   * distance no longer tells whether it still runs.
+   */
+  readonly landed?: true;
   /** The reel finished landing at this distance. */
   readonly settled?: true;
   /** Motion blur strength in `0..1` for this frame (0 = sharp, 1 = full blur). */
@@ -195,6 +200,11 @@ export interface ReelFrame {
 export interface ReelPart extends StagePart {
   /** A reel's pixel offset and strip position for one frame. Omit the frame at rest. */
   roll(y: number, frame?: ReelFrame): void;
+  /**
+   * Fades what passes the top and the bottom of the reel, over `zone` parts of a row of
+   * the layout that is drawn. 0 cuts nothing. Absent where a stage has no soft edge.
+   */
+  fadeEdges?(zone: number): void;
   /** A frame, an ordinary pixel move, or a return to rest. */
   onRoll(listener: (frame: ReelFrame | "move" | undefined) => void): () => void;
   /**

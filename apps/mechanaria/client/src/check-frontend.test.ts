@@ -120,3 +120,39 @@ it("reports an unknown look at its call and includes the scene's drawing warning
     message: "Missing upright bonus table.",
   });
 });
+
+it("refuses a soft edge at reels that repeat their grid, as the scene is read", () => {
+  const reelSet = game.frontend.children["reelSet"]!;
+  if (!("settings" in reelSet)) throw new Error("The reel set has settings.");
+  const soft: Game["frontend"] = {
+    ...game.frontend,
+    children: {
+      ...game.frontend.children,
+      reelSet: {
+        ...reelSet,
+        settings: { ...reelSet.settings, edgeFade: 0.3 },
+      },
+    },
+  };
+  // A scene that lists no symbol keeps its grid's provisional ones on its reels.
+  const document = structuredClone(scene.document);
+  const pictures = new Set(
+    document.symbols!.flatMap(({ assetId, shadow }) =>
+      shadow ? [assetId, shadow.assetId] : [assetId],
+    ),
+  );
+  delete document.symbols;
+  delete document.animation;
+  document.grid.symbols = document.grid.symbols.map(() => "sun");
+  document.variants = document.variants.filter(
+    ({ assetId }) => !pictures.has(assetId),
+  );
+
+  expect(
+    checkFrontendErrors({
+      game: { ...game, frontend: soft },
+      facts,
+      scene: readScene(document),
+    }).map(({ message }) => message),
+  ).toContainEqual(expect.stringContaining("on reels that repeat their grid"));
+});
