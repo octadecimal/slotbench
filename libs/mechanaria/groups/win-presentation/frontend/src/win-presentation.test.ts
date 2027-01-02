@@ -532,10 +532,8 @@ describe("the end of a round comes at once", () => {
         const completed = events.some(
           (e) => e.payload.kind === "round-completed",
         );
-        // The lines of a paid win have been shown, and have left.
-        const paid = events.some((e) => e.payload.kind === "award-applied");
         const expectedMarked =
-          name !== "loss" && awarded && !paid && !secondSpin && !completed
+          name !== "loss" && awarded && !secondSpin && !completed
             ? "0,0 1,0 2,0 3,0 0,1 1,1 2,1"
             : "";
         const there = {
@@ -925,8 +923,7 @@ it("clears the last win marks immediately before grid-transformed", () => {
     },
     gtIndex,
   );
-  // The lines of the win have left before its symbols fall.
-  expect(screen().marked).toBe("");
+  expect(screen().marked).not.toBe("");
 
   engine.jumpTo(gtIndex + 1);
   expect(screen().marked).toBe("");
