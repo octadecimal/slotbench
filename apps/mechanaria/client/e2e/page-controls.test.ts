@@ -22,6 +22,8 @@ const configFile = fileURLToPath(
 let temp: string;
 let serverPort: string;
 let folder: string;
+let rollingFolder: string;
+let rollingDev: typeof slow;
 let dev: ViteDevServer;
 let falling: ViteDevServer | undefined;
 let fallingFolder: string;
@@ -97,6 +99,11 @@ test.beforeAll(async ({ browserName }, info) => {
   await shortStops(slowFolder);
   await withSharedInterface(slowFolder);
   await withLongCounts(slowFolder);
+  const rollingParent = join(temp, "rolling");
+  await mkdir(rollingParent);
+  rollingFolder = await copyGame(rollingParent, "opening-six");
+  await withLongRolls(rollingFolder);
+  await withSharedInterface(rollingFolder);
   fallingFolder = await copyGame(temp, "falling-six");
   await shortStops(fallingFolder);
   await withSharedInterface(fallingFolder);
@@ -115,6 +122,7 @@ test.afterAll(async () => {
   await dev.close();
   await falling?.close();
   await slow?.close();
+  await rollingDev?.close();
   await rm(temp, { recursive: true, force: true });
 });
 
@@ -135,6 +143,21 @@ interface Options {
   readonly falls?: boolean;
   /** Opening Six with wins that count for eight seconds. */
   readonly long?: boolean;
+  /** Opening Six whose reels roll for four seconds. */
+  readonly rolling?: boolean;
+}
+
+/** Reels that roll long after the answer, so that there is time to stop them. */
+async function withLongRolls(folder: string) {
+  const path = join(folder, "game.json");
+  const doc = JSON.parse(await readFile(path, "utf8")) as {
+    frontend: {
+      children: { reelSet: { settings?: Record<string, unknown> } };
+    };
+  };
+  const { reelSet } = doc.frontend.children;
+  reelSet.settings = { ...reelSet.settings, minSpinMs: 4_000 };
+  await writeFile(path, JSON.stringify(doc));
 }
 
 /** Starts a big win, and waits past the shortest time between two rounds, into its count. */
@@ -148,12 +171,18 @@ async function intoALongCount(page: Page) {
 /** The page of the game, ready, with a count of the spins that it asks for. */
 async function open(
   page: Page,
-  { rounds = "loss", held, falls, long }: Options = {},
+  { rounds = "loss", held, falls, long, rolling }: Options = {},
 ) {
   server = createServer(serverPort);
   // The server plays each listed round once.
   await server.start({
-    game: falls ? fallingFolder : long ? slowFolder : folder,
+    game: falls
+      ? fallingFolder
+      : long
+        ? slowFolder
+        : rolling
+          ? rollingFolder
+          : folder,
     rounds: Array(30).fill(rounds).join(),
   });
   // One entry for each round that is asked for. An ask again for the same round adds none.
@@ -177,7 +206,8 @@ async function open(
   if (held) await page.clock.install();
   if (falls) falling ??= await startDev(fallingFolder, "falling");
   if (long) slow ??= await startDev(slowFolder, "slow");
-  const served = falls ? falling! : long ? slow! : dev;
+  if (rolling) rollingDev ??= await startDev(rollingFolder, "rolling");
+  const served = falls ? falling! : long ? slow! : rolling ? rollingDev! : dev;
   await page.goto(served.resolvedUrls!.local[0]!);
   await expect(spin(page)).toBeEnabled({ timeout: 30_000 });
   await expect(page.locator(".sl")).toHaveCount(0);
@@ -663,6 +693,135 @@ test.describe("a press of Spin while a win counts", () => {
       expect(asked).toHaveLength(1);
     });
   }
+});
+
+test.describe("Stop", () => {
+  test.use({ hasTouch: true });
+
+  const label = (page: Page, name: string) =>
+    expect(spin(page)).toHaveAttribute("aria-label", name);
+  const over = (page: Page) =>
+    expect(said(page)).toContainText("demo credits.", { timeout: 10_000 });
+
+  test("takes the bet at once, lands the reels early and bets no more", async ({
+    page,
+  }) => {
+    const { asked, problems } = await open(page, { rolling: true });
+    const before = await balance(page).textContent();
+    await spin(page).click();
+    await expect(balance(page)).not.toHaveText(before!);
+    const after = await balance(page).textContent();
+    await label(page, "Stop reels");
+    const stopped = Date.now();
+    await spin(page).click();
+    await expect(spin(page)).toBeDisabled();
+    await over(page);
+    // The reels would have rolled for some three seconds more.
+    expect(Date.now() - stopped).toBeLessThan(2_000);
+    await expect(balance(page)).toHaveText(after!);
+    await expect(spin(page)).toBeEnabled();
+    await label(page, "Spin");
+    expect(asked).toHaveLength(1);
+    expect(problems).toEqual([]);
+  });
+
+  for (const by of ["a finger", "the mouse"] as const) {
+    test(`bets once for a double tap with ${by}`, async ({ page }) => {
+      const { asked } = await open(page, { rolling: true });
+      if (by === "a finger") {
+        await spin(page).tap();
+        await spin(page).tap({ force: true });
+      } else await spin(page).dblclick();
+      await over(page);
+      await page.waitForTimeout(1_000);
+      expect(asked).toHaveLength(1);
+    });
+  }
+
+  test("bets once and stops once for a Space that is held", async ({
+    page,
+  }) => {
+    const { asked } = await open(page, { rolling: true });
+    await page.keyboard.down("Space");
+    await page.waitForTimeout(500);
+    expect(asked).toHaveLength(0);
+    await page.keyboard.up("Space");
+    await label(page, "Stop reels");
+    await page.keyboard.down("Space");
+    await page.keyboard.down("Space");
+    await label(page, "Stop reels");
+    await page.keyboard.up("Space");
+    await over(page);
+    await expect(spin(page)).toBeEnabled();
+    await page.waitForTimeout(500);
+    expect(asked).toHaveLength(1);
+  });
+
+  test("keeps a keyboard's focus, and a press right after it bets nothing", async ({
+    page,
+  }) => {
+    const { asked } = await open(page, { rolling: true });
+    await spin(page).focus();
+    await page.keyboard.press("Enter");
+    await label(page, "Stop reels");
+    await spin(page).focus();
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Space");
+    await over(page);
+    await expect(spin(page)).toBeFocused();
+    expect(asked).toHaveLength(1);
+  });
+
+  test("waits for a late answer before it is there", async ({ page }) => {
+    const { asked } = await open(page, { rolling: true });
+    await page.route("**/api/spin", async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 1_500));
+      await route.continue();
+    });
+    await spin(page).click();
+    await label(page, "Waiting for spin response");
+    await expect(spin(page)).toBeDisabled();
+    await spin(page).click({ force: true });
+    await label(page, "Stop reels");
+    expect(asked).toHaveLength(1);
+  });
+
+  test("is not offered where the rules do not allow it", async ({ page }) => {
+    await page.route("**/api/session", async (route) => {
+      const response = await route.fetch();
+      const session = (await response.json()) as {
+        rules: Record<string, unknown>;
+      };
+      session.rules["quickStop"] = false;
+      await route.fulfill({ response, json: session });
+    });
+    await open(page, { rolling: true });
+    await spin(page).click();
+    // Past the half-turn and the answer, while the reels roll.
+    await page.waitForTimeout(1_500);
+    await label(page, "Round in progress");
+    await expect(spin(page)).toBeDisabled();
+    await expect(spin(page)).toHaveAttribute("data-action", "wait");
+    await over(page);
+  });
+
+  test("is not what Spin becomes after Auto is ended in mid-roll", async ({
+    page,
+  }) => {
+    const { asked } = await open(page, { rolling: true });
+    await startAuto(page);
+    await expect(spin(page)).toHaveAttribute("data-action", "auto");
+    await page.waitForTimeout(1_000);
+    await spin(page).click();
+    await expect(auto(page)).toHaveAttribute("aria-pressed", "false");
+    await expect(spin(page)).toBeDisabled();
+    await expect(spin(page)).toHaveAttribute("data-action", "wait");
+    await spin(page).click({ force: true });
+    await over(page);
+    await page.waitForTimeout(500);
+    expect(asked).toHaveLength(1);
+  });
 });
 
 test("says Returned for a return of just the bet", async ({ page }) => {
