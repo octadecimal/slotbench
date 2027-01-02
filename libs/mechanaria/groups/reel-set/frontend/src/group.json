@@ -247,13 +247,6 @@
           ]
         },
         {
-          "block": "set",
-          "field": "shown.grid",
-          "to": {
-            "from": "event.payload.after"
-          }
-        },
-        {
           "block": "if",
           "condition": {
             "left": { "from": "event.payload.operation" },
@@ -262,10 +255,22 @@
           },
           "then": [
             {
-              "block": "wait-for-time",
-              "ms": 250
+              "block": "call",
+              "target": "reels",
+              "trigger": "fall",
+              "with": {
+                "before": { "from": "event.payload.before" },
+                "after": { "from": "event.payload.after" }
+              }
             }
           ]
+        },
+        {
+          "block": "set",
+          "field": "shown.grid",
+          "to": {
+            "from": "event.payload.after"
+          }
         }
       ]
     },

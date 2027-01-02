@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import clientTests from '../../apps/mechanaria/client/playwright.config.mjs';
 import { animaticaParts, browserShards, checkBrowser, checkJobs, checkPartJobs, mechanariaParts, partJobs, readRoute, checkScenariaBrowser, scenariaBrowserShards, skipExceptions } from './check.mjs';
 import { browserParts } from './scenaria-browser-parts.mjs';
+import { studioBrowserParts } from './studio-browser-parts.mjs';
 import { emotiona, jobNames, jobPurposes, otherProjectsJob, productJobs, scenariaCompanionJobs, workspaceParts, workspaceTasks } from './route-table.mjs';
 
 const workflow = readFileSync(new URL('../../.github/workflows/ci.yml', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
@@ -448,7 +449,8 @@ test('ci.yml runs, names and verifies exactly the browser shards that the guard 
     assert.equal(only(job, /^        shard: \[(.*)\]$/gm), shards.join(', '));
     assert.ok(jobBlock(job).includes(`    name: ${job} (\${{ matrix.shard }}/${count})\n`));
     if (job === 'browser') {
-      assert.equal(only(job, / --shard="\$SHARD\/(.*?)"/g), String(count));
+      assert.match(jobBlock(job), /node "\$GITHUB_WORKSPACE\/scripts\/ci\/studio-browser-parts\.mjs"/);
+      assert.match(jobBlock(job), /--test-list="\$RUNNER_TEMP\/studio-part-\$SHARD\.txt"/);
     } else {
       assert.match(jobBlock(job), /--fail-on-flaky-tests --test-list="\$RUNNER_TEMP\/scenaria-parts\/scenaria-part-\$SHARD\.txt"/);
       assert.match(jobBlock('scenaria_build'), /node scripts\/ci\/scenaria-browser-parts.mjs/);
@@ -678,4 +680,81 @@ test('only a stored hosted release on an enabled green main push reaches the dep
   assert.match(steps[decided - 1], /fetch-depth: 0/);
   for (const step of steps.slice(decided + 1)) assert.match(step, /^        if: steps.current.outputs.deploy == 'true'$/m);
   assert.match(steps.at(-1), /deploy\.sh/);
+});
+
+test('Studio browserParts assigns every file once with setup on every shard, deterministic ties, and 6s fallback', () => {
+  const inventory = [
+    { id: 'setup-1', project: 'setup', file: 'auth.setup.ts' },
+    { id: 'a-1', project: 'desktop', file: 'b.spec.ts' },
+    { id: 'a-2', project: 'narrow-phone', file: 'b.spec.ts' },
+    { id: 'b-1', project: 'desktop', file: 'a.spec.ts' },
+    { id: 'b-2', project: 'narrow-phone', file: 'a.spec.ts' },
+    { id: 'c-1', project: 'desktop', file: 'unmeasured.spec.ts' },
+    { id: 'd-1', project: 'desktop', file: 'heavy.spec.ts' },
+  ];
+  const timings = { 'a.spec.ts': 5, 'b.spec.ts': 5, 'heavy.spec.ts': 20, 'unmeasured.spec.ts': -1 };
+  const parts = studioBrowserParts(inventory, 3, timings);
+  assert.equal(parts.length, 3);
+  for (const part of parts) {
+    assert.equal(part[0], 'auth.setup.ts');
+    assert.ok(part.length >= 2);
+  }
+  const assignedFiles = parts.flatMap((part) => part.slice(1));
+  assert.deepEqual(assignedFiles.toSorted(), ['a.spec.ts', 'b.spec.ts', 'heavy.spec.ts', 'unmeasured.spec.ts']);
+  // heavy.spec.ts (20s) -> shard 0; a.spec.ts (10s) and b.spec.ts (10s) tie -> a.spec.ts first to shard 1, b.spec.ts to shard 2; unmeasured.spec.ts (6s fallback) -> shard 1 or 2.
+  assert.deepEqual(parts[0], ['auth.setup.ts', 'heavy.spec.ts']);
+  assert.deepEqual(parts[1], ['auth.setup.ts', 'a.spec.ts', 'unmeasured.spec.ts']);
+  assert.deepEqual(parts[2], ['auth.setup.ts', 'b.spec.ts']);
+});
+
+test('Studio browserParts rejects malformed, duplicate, or insufficient inventories', () => {
+  assert.throws(() => studioBrowserParts(null, 2), /cannot fill/);
+  assert.throws(() => studioBrowserParts([{ id: '1', project: 'setup', file: 'auth.setup.ts' }], 2), /cannot fill/);
+  assert.throws(
+    () =>
+      studioBrowserParts(
+        [
+          { id: '1', project: 'setup', file: 'auth.setup.ts' },
+          { id: '1', project: 'desktop', file: 'a.spec.ts' },
+          { id: '2', project: 'desktop', file: 'b.spec.ts' },
+        ],
+        2,
+      ),
+    /Invalid or duplicate/,
+  );
+  assert.throws(
+    () =>
+      studioBrowserParts(
+        [
+          { id: '1', project: 'setup', file: 'auth.setup.ts' },
+          { id: '2', project: 'desktop', file: 'a\nspec.ts' },
+          { id: '3', project: 'desktop', file: 'b.spec.ts' },
+        ],
+        2,
+      ),
+    /Invalid or duplicate/,
+  );
+  assert.throws(
+    () =>
+      studioBrowserParts(
+        [
+          { id: '1', project: 'desktop', file: 'a.spec.ts' },
+          { id: '2', project: 'desktop', file: 'b.spec.ts' },
+        ],
+        2,
+      ),
+    /no setup file/,
+  );
+  assert.throws(
+    () =>
+      studioBrowserParts(
+        [
+          { id: '1', project: 'setup', file: 'auth.setup.ts' },
+          { id: '2', project: 'desktop', file: 'a.spec.ts' },
+          { id: '3', project: 'narrow-phone', file: 'a.spec.ts' },
+        ],
+        2,
+      ),
+    /files cannot fill/,
+  );
 });

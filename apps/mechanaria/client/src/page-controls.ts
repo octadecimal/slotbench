@@ -255,7 +255,13 @@ export function startPageControls({
       follow();
     }),
     model.subscribe(
-      ["shown.balance", "chosen.bet", "rules.betLevels", "rules.autoplay"],
+      [
+        "shown.balance",
+        "chosen.bet",
+        "rules.betLevels",
+        "rules.autoplay",
+        "rules.quickStop",
+      ],
       follow,
     ),
     network.listen((event) => {

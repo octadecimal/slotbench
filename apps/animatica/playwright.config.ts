@@ -10,6 +10,7 @@ const url = `http://127.0.0.1:${port.toString()}`;
 export default defineConfig({
   testDir: "./e2e",
   forbidOnly: Boolean(process.env.CI),
+  ...(process.env.CI ? { reporter: "list" } : {}),
   // CI divides the tests among several runners, one by one instead of file by file.
   fullyParallel: Boolean(process.env.CI),
   // GitHub draws in software and its machines differ by a factor of two. The limit only ends a test that hangs.

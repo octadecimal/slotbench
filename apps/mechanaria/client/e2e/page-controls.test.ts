@@ -440,6 +440,80 @@ test.describe("money", () => {
   }
 });
 
+test("shows nothing after a round without a win", async ({ page }) => {
+  await open(page);
+  await spin(page).click();
+  await expect(said(page)).toContainText("demo credits.");
+  await expect(page.locator(".sb-result")).toHaveAttribute("data-kind", "none");
+});
+
+test("shades each figure alone, and dims a header button that is off", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page);
+  const funds = page.locator(".sb-funds");
+  const shade = await funds.evaluate((one) => {
+    const before = getComputedStyle(one, "::before");
+    return {
+      width: Math.round(parseFloat(before.width) - one.clientWidth),
+      height: Math.round(parseFloat(before.height) - one.clientHeight),
+    };
+  });
+  // Its own insets, and no more: 22 at each side, 9 above and below.
+  expect(shade).toEqual({ width: 44, height: 18 });
+  const menu = button(page, "Game menu");
+  await expect(menu).toHaveCSS("opacity", "1");
+  await menu.evaluate((one) => one.setAttribute("disabled", ""));
+  await expect(menu).toHaveCSS("opacity", "0.5");
+});
+
+test("lets a sheet leave as it came", async ({ page }) => {
+  await open(page);
+  await page.locator(".sb-bet").click();
+  const sheet = page.locator("dialog");
+  await expect(sheet).toHaveCSS("opacity", "1");
+  /** How opaque the sheet is in every picture until it is gone. */
+  const leaving = sheet.evaluate(
+    (dialog: HTMLDialogElement) =>
+      new Promise<number[]>((resolve) => {
+        const seen: number[] = [];
+        const look = () => {
+          if (!dialog.open) return resolve(seen);
+          seen.push(Number(getComputedStyle(dialog).opacity));
+          requestAnimationFrame(look);
+        };
+        requestAnimationFrame(look);
+      }),
+  );
+  await button(page, "Close").click();
+  const seen = await leaving;
+  expect(seen.filter((opacity) => opacity < 0.9).length).toBeGreaterThan(0);
+});
+
+test("keeps Spin bright from its press until it is Stop", async ({ page }) => {
+  await open(page, { rolling: true });
+  const faintest = spin(page).evaluate(
+    (play) =>
+      new Promise<number>((resolve) => {
+        let least = 1;
+        const look = () => {
+          if (play.getAttribute("data-action") === "stop")
+            return resolve(least);
+          least = Math.min(least, Number(getComputedStyle(play).opacity));
+          requestAnimationFrame(look);
+        };
+        // Not the click: a button that is off by then gets none.
+        play.addEventListener("pointerup", () => requestAnimationFrame(look), {
+          once: true,
+        });
+      }),
+  );
+  await spin(page).click();
+  // The dimmed look comes over 0.18 s, so any of it is a blink.
+  expect(await faintest).toBeGreaterThan(0.99);
+});
+
 test("pays once for a press, and only on release", async ({ page }) => {
   const { asked } = await open(page);
   const box = (await spin(page).boundingBox())!;
@@ -674,8 +748,10 @@ test("chooses a bet with one tap and closes, and leads back to the menu", async 
 });
 
 test("fills the ring as the reels roll, and not at once", async ({ page }) => {
-  await open(page, { rolling: true });
+  const { asked } = await open(page, { rolling: true });
   await startAuto(page, "3");
+  // The first round starts when the sheet has left.
+  await expect.poll(() => asked.length).toBe(1);
   /** How much of the ring's circle is still open. */
   const left = () =>
     page
@@ -1602,7 +1678,8 @@ for (const [name, falls, round] of [
       await page.clock.runFor(500);
       expect(await auto(page).getAttribute("aria-pressed")).toBe("false");
     }).toPass({ intervals: [1] });
-    await expect(said(page)).toContainText("Win ");
+    // The last round is a loss, which says the balance alone.
+    await expect(said(page)).toContainText("Balance ");
     expect(asked).toHaveLength(3);
     await expect(page.locator("html")).toHaveAttribute("data-heard", "xxx");
   });

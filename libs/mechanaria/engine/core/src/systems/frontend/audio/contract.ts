@@ -12,8 +12,10 @@ export interface Sound {
    *
    * A sound with variants takes one by chance, never the one that it has just played.
    * Where a variant has a file for each place, such as each reel, `place` names it.
+   *
+   * `level` makes this one playing softer than the bank's volume. It is from 0 to 1.
    */
-  play(place?: number): void;
+  play(place?: number, level?: number): void;
   /** Ends all that this one started, and nothing that another did. */
   stop(): void;
 }
