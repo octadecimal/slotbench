@@ -463,6 +463,36 @@ describe("celebration check across all games", async () => {
     expect(problems.some((p) => p.includes("line-win"))).toBe(true);
   });
 
+  it("catches a win's sound that a loss and the quiet return both play", async () => {
+    const pocket = await readGameFolder(join(gamesRoot, "pocket-lines"));
+    const problems = await checkCelebration(
+      withGame(pocket, (g) => {
+        const fe = g["frontend"] as {
+          children: { winPresentation: { settings: Record<string, unknown> } };
+          orchestrations: Record<string, unknown>;
+        };
+        fe.children.winPresentation.settings["highlight.quiet"] = "amount";
+        fe.orchestrations["everySound"] = {
+          title: "A win sound in every round",
+          on: { round: "round-completed" },
+          phase: "after",
+          do: [
+            {
+              block: "call",
+              target: "audio",
+              trigger: "play",
+              wait: false,
+              with: { sound: { value: "line-win" } },
+            },
+          ],
+        };
+      }),
+    );
+    expect(problems).toContainEqual(
+      expect.stringContaining('The win sound "line-win" played'),
+    );
+  });
+
   it("catches a special sound on low-1 in Sample Six (B.3)", async () => {
     const sample = await readGameFolder(join(gamesRoot, "sample-six"));
     const problems = await checkCelebration(
