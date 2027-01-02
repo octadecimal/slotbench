@@ -395,10 +395,6 @@
   transform: translateY(6px);
 }
 
-.sb-overlay .sb-result[data-kind="nothing"] {
-  opacity: 0.78;
-}
-
 /* Money stands on the centre line, between the reels and the thumb. */
 .sb-overlay[data-layout="portrait"] .sb-controls {
   grid-template-areas: ". b ." "e s a";

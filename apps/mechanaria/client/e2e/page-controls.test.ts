@@ -165,7 +165,7 @@ async function withLongRolls(folder: string) {
 async function intoALongCount(page: Page) {
   await spin(page).click();
   await page.waitForTimeout(3_000);
-  await expect(win(page)).not.toHaveText("0.00", { timeout: 10_000 });
+  await expect(win(page)).not.toHaveText("$0.00", { timeout: 10_000 });
   await expect(said(page)).not.toContainText("demo credits.");
 }
 
@@ -270,16 +270,174 @@ test("lies over a game without buttons of its own, and spins", async ({
   page,
 }) => {
   const { asked, problems } = await open(page);
-  await expect(balance(page)).toHaveText("1,000.00");
-  await expect(win(page)).toHaveText("0.00");
+  await expect(balance(page)).toHaveText("$1,000.00");
+  await expect(win(page)).toHaveText("$0.00");
   await expect(page.locator(".sb-credit")).toHaveCount(1);
   await expect(page.locator("#ds-info-btn, #ds-fs")).toHaveCount(0);
 
   await spin(page).click();
-  await expect(balance(page)).toHaveText("999.00");
-  await expect(said(page)).toHaveText("Win 0.00. Balance 999.00 demo credits.");
+  await expect(balance(page)).toHaveText("$999.00");
+  await expect(said(page)).toHaveText("Balance $999.00 demo credits.");
   expect(asked).toHaveLength(1);
   expect(problems).toEqual([]);
+});
+
+/** The balance is said when a round is over, and no sooner. */
+const roundEnds = (page: Page) =>
+  expect(said(page)).toContainText("demo credits.", { timeout: 40_000 });
+
+/** Every state that the place for the win goes through, and when, from now on. */
+async function watchResult(page: Page) {
+  await page.locator(".sb-result").evaluate((result) => {
+    const seen: [string, number][] = [];
+    const note = () => {
+      const now = `${result.getAttribute("data-kind")} ${result.textContent}`;
+      if (seen.at(-1)?.[0] !== now) seen.push([now, performance.now()]);
+    };
+    note();
+    new MutationObserver(note).observe(result, {
+      attributes: true,
+      childList: true,
+      characterData: true,
+      subtree: true,
+    });
+    Object.assign(result, { seen });
+  });
+  return () =>
+    page
+      .locator(".sb-result")
+      .evaluate((result) => Reflect.get(result, "seen") as [string, number][]);
+}
+
+test.describe("the last win", () => {
+  test("stands until the last reel has landed, and then leaves", async ({
+    page,
+  }) => {
+    await open(page, { rounds: "big-win,loss", rolling: true });
+    await spin(page).click();
+    await roundEnds(page);
+    await expect(page.locator(".sb-result")).toHaveAttribute(
+      "data-kind",
+      "win",
+    );
+    const states = await watchResult(page);
+    await spin(page).click();
+    await expect(page.locator(".sb-result")).toHaveAttribute(
+      "data-kind",
+      "none",
+      { timeout: 15_000 },
+    );
+    const seen = await states();
+    const [stood, gone] = seen;
+    expect(seen).toHaveLength(2);
+    expect(gone![0]).toBe(stood![0].replace("win ", "none "));
+    // The reels of this copy roll for four seconds.
+    expect(gone![1] - stood![1]).toBeGreaterThan(3_500);
+  });
+
+  test("makes way for the next one, with no empty place between", async ({
+    page,
+  }) => {
+    await open(page, { rounds: "big-win", rolling: true });
+    await spin(page).click();
+    await roundEnds(page);
+    const states = await watchResult(page);
+    const first = (await win(page).textContent())!;
+    await spin(page).click();
+    await expect(spin(page)).toHaveAttribute("data-action", "stop");
+    await expect(win(page)).toHaveText(first);
+    await roundEnds(page);
+    await expect(win(page)).toHaveText(first);
+    expect((await states()).filter(([now]) => now.startsWith("none"))).toEqual(
+      [],
+    );
+  });
+});
+
+test.describe("money", () => {
+  test("reads like $1,023.00 wherever it stands", async ({ page }) => {
+    await open(page, { rounds: "big-win" });
+    await spin(page).click();
+    await expect(said(page)).toContainText("Win $", { timeout: 30_000 });
+    const amounts = async () => {
+      const text = await page.locator(".sb-overlay").innerText();
+      const names = await page
+        .locator(".sb-overlay [aria-label]")
+        .evaluateAll((all) =>
+          all.map((one) => one.getAttribute("aria-label")).join(" "),
+        );
+      const spoken = await said(page).textContent();
+      return `${text} ${names} ${spoken}`.match(/\$?\d[\d,]*\.\d+/g) ?? [];
+    };
+    const check = async () => {
+      const found = await amounts();
+      expect(found.length).toBeGreaterThan(0);
+      for (const one of found) {
+        expect(one).toMatch(/^\$\d{1,3}(,\d{3})*\.\d{2}$/);
+      }
+    };
+    await check();
+    await page.locator(".sb-bet").click();
+    await check();
+    await button(page, "Close").click();
+    await auto(page).click();
+    await choice(page, "Net loss limit", "$3.00").click();
+    await check();
+    await button(page, "Close").click();
+    await button(page, "Game menu").click();
+    await check();
+    await page.getByRole("button", { name: /Rules & pays/ }).click();
+    await check();
+  });
+
+  for (const [width, height] of [
+    [360, 640],
+    [360, 780],
+    [390, 844],
+    [844, 390],
+    [1280, 720],
+  ] as const) {
+    test(`fits $12,345.67 at ${width} x ${height}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await open(page, { rounds: "big-win" });
+      await spin(page).click();
+      await expect(said(page)).toContainText("Win $", { timeout: 30_000 });
+      const places = () =>
+        page.locator(".sb-overlay :is(button, .figure)").evaluateAll((all) =>
+          all
+            .filter((one) => one.getClientRects().length > 0)
+            .map((one) => {
+              const box = one.getBoundingClientRect();
+              const text = one.querySelector("strong");
+              const within = (text ?? one).getBoundingClientRect();
+              return {
+                name: one.className,
+                middle: Math.round(box.x + box.width / 2),
+                top: Math.round(box.y),
+                inside:
+                  within.left >= 0 &&
+                  within.right <= window.innerWidth &&
+                  (text ?? one).scrollWidth <= (text ?? one).clientWidth + 1,
+              };
+            }),
+        );
+      const before = await places();
+      await page.evaluate(() => {
+        for (const [selector, amount] of [
+          [".sb-funds strong", "$12,345.67"],
+          [".sb-result strong", "$12,345.67"],
+          [".sb-bet strong", "$1,000.00"],
+        ] as const) {
+          document.querySelector(selector)!.textContent = amount;
+        }
+      });
+      const after = await places();
+      expect(after.filter((one) => !one.inside)).toEqual([]);
+      expect(after.map(({ name, top }) => ({ name, top }))).toEqual(
+        before.map(({ name, top }) => ({ name, top })),
+      );
+    });
+  }
 });
 
 test("pays once for a press, and only on release", async ({ page }) => {
@@ -311,12 +469,12 @@ test("pays once for a press, and only on release", async ({ page }) => {
   await page.waitForTimeout(300);
   expect(asked).toHaveLength(0);
   await page.keyboard.up("Space");
-  await expect(balance(page)).toHaveText("999.00");
+  await expect(balance(page)).toHaveText("$999.00");
   await expect(spin(page)).toHaveAttribute("aria-label", "Spin");
   expect(asked).toHaveLength(1);
 
   await page.keyboard.press("Enter");
-  await expect(balance(page)).toHaveText("998.00");
+  await expect(balance(page)).toHaveText("$998.00");
   expect(asked).toHaveLength(2);
 });
 
@@ -450,11 +608,11 @@ for (const [layout, width, height] of [
 test("changes the bet, and the next round pays it", async ({ page }) => {
   const { asked } = await open(page);
   await page.locator(".sb-bet").click();
-  await page.locator("dialog").getByRole("button", { name: "2.00" }).click();
+  await page.locator("dialog").getByRole("button", { name: "$2.00" }).click();
   await page.keyboard.press("Escape");
-  await expect(page.locator(".sb-bet strong")).toHaveText("2.00");
+  await expect(page.locator(".sb-bet strong")).toHaveText("$2.00");
   await spin(page).click();
-  await expect(balance(page)).toHaveText("998.00");
+  await expect(balance(page)).toHaveText("$998.00");
   expect(asked).toHaveLength(1);
 });
 
@@ -471,10 +629,10 @@ test("offers unlimited rounds and loss first, each time", async ({ page }) => {
   await expect(summary).toHaveText(
     "Unlimited rounds, no net loss limit. Auto stops if you can’t cover the next bet.",
   );
-  await choice(page, "Net loss limit", "3.00").click();
+  await choice(page, "Net loss limit", "$3.00").click();
   await choice(page, "Rounds", "3").click();
   await expect(summary).toHaveText(
-    "3 rounds. Stops before the next bet could take you more than 3.00 below your balance now.",
+    "3 rounds. Stops before the next bet could take you more than $3.00 below your balance now.",
   );
   // Under a mouse it stays as light as it is, so its dark words can be read.
   await button(page, "Start auto play").hover();
@@ -500,9 +658,9 @@ test("chooses a bet with one tap and closes, and leads back to the menu", async 
 }) => {
   await open(page);
   await page.locator(".sb-bet").click();
-  await choice(page, "Demo credits per round", "2.00").click();
+  await choice(page, "Demo credits per round", "$2.00").click();
   await expect(page.locator("dialog")).toBeHidden();
-  await expect(page.locator(".sb-bet strong")).toHaveText("2.00");
+  await expect(page.locator(".sb-bet strong")).toHaveText("$2.00");
 
   const back = button(page, "Back to menu");
   await button(page, "Game menu").click();
@@ -559,8 +717,8 @@ test("goes on past twenty rounds without a limit, and shows no number", async ({
 
 for (const [rounds, limit, count, name] of [
   ["3", "Unlimited", 3, "the chosen number of rounds"],
-  ["Unlimited", "2.00", 2, "the loss limit"],
-  ["5", "3.00", 3, "the loss limit before the number"],
+  ["Unlimited", "$2.00", 2, "the loss limit"],
+  ["5", "$3.00", 3, "the loss limit before the number"],
 ] as const) {
   test(`stops at ${name}`, async ({ page }) => {
     const { asked } = await open(page, { held: true });
@@ -585,7 +743,7 @@ for (const [name, press] of [
   test(`ends at once by ${name} while a win counts`, async ({ page }) => {
     const { asked } = await open(page, { rounds: "big-win" });
     await startAuto(page);
-    await expect(win(page)).not.toHaveText("0.00", { timeout: 10_000 });
+    await expect(win(page)).not.toHaveText("$0.00", { timeout: 10_000 });
     await press(page);
     await expect(auto(page)).toHaveAttribute("aria-pressed", "false");
     // The win finishes.
@@ -616,7 +774,7 @@ test("ends while it waits for the server, and shows that round", async ({
   await spin(page).click();
   await expect(auto(page)).toHaveAttribute("aria-pressed", "false");
   answer();
-  await expect(balance(page)).toHaveText("999.00");
+  await expect(balance(page)).toHaveText("$999.00");
   await asksNoMore(page, asked);
 });
 
@@ -651,7 +809,7 @@ for (const [name, happen] of ends) {
   test(`ends on ${name}`, async ({ page }) => {
     const { asked } = await open(page);
     await startAuto(page);
-    await expect(balance(page)).toHaveText("999.00");
+    await expect(balance(page)).toHaveText("$999.00");
     await happen(page);
     await expect(auto(page)).toHaveAttribute("aria-pressed", "false", {
       timeout: 10_000,
@@ -665,7 +823,7 @@ for (const [name, happen] of ends) {
 test("is off after a reload", async ({ page }) => {
   const { asked } = await open(page);
   await startAuto(page);
-  await expect(balance(page)).toHaveText("999.00");
+  await expect(balance(page)).toHaveText("$999.00");
   await page.reload();
   await expect(spin(page)).toBeEnabled({ timeout: 30_000 });
   await asksNoMore(page, asked);
@@ -709,7 +867,7 @@ test("Spin sounds once for each spin that it asks for, and not for a stop or a s
   // Neither a stop nor a skip asks for a spin.
   await expect(spin(page)).toHaveAttribute("data-action", "stop");
   await spin(page).click();
-  await expect(win(page)).not.toHaveText("0.00", { timeout: 15_000 });
+  await expect(win(page)).not.toHaveText("$0.00", { timeout: 15_000 });
   await page.locator("canvas").click({ position: { x: 20, y: 300 } });
   await expect(said(page)).toContainText("demo credits.");
   await expect(spin(page)).toBeEnabled({ timeout: 10_000 });
@@ -924,12 +1082,12 @@ test.describe("Stop", () => {
       });
     });
     await open(page, { rolling: true });
-    await expect(balance(page)).toHaveText("1,000.00");
+    await expect(balance(page)).toHaveText("$1,000.00");
     await spin(page).click();
-    await expect(balance(page)).toHaveText("999.00");
+    await expect(balance(page)).toHaveText("$999.00");
     await expect.poll(() => refuse).toBeDefined();
     refuse!();
-    await expect(balance(page)).toHaveText("1,000.00");
+    await expect(balance(page)).toHaveText("$1,000.00");
   });
 
   test("shows the old balance again when the spin is lost", async ({
@@ -939,7 +1097,7 @@ test.describe("Stop", () => {
     await server!.kill();
     await spin(page).click();
     await label(page, "Connection lost");
-    await expect(balance(page)).toHaveText("1,000.00");
+    await expect(balance(page)).toHaveText("$1,000.00");
   });
 
   for (const key of ["Space", "Enter"] as const) {
@@ -950,7 +1108,7 @@ test.describe("Stop", () => {
       // Enter pressed on nothing is no press of Spin, so the mouse places that bet.
       if (key === "Space") await page.keyboard.press(key);
       else await spin(page).click();
-      await expect(win(page)).not.toHaveText("0.00", { timeout: 15_000 });
+      await expect(win(page)).not.toHaveText("$0.00", { timeout: 15_000 });
       await expect(said(page)).not.toContainText("demo credits.");
       await page.keyboard.down(key);
       // Long before the count of eight seconds would be over.
@@ -1014,21 +1172,23 @@ test("says Returned for a return of just the bet", async ({ page }) => {
     { timeout: 10_000 },
   );
   await expect(page.locator(".sb-result small")).toHaveText("Returned");
-  await expect(win(page)).toHaveText("1.00");
+  await expect(win(page)).toHaveText("$1.00");
 });
 
 test("keeps Returned on the page when the bet is changed", async ({ page }) => {
   await open(page, { rounds: "just-the-bet" });
-  await button(page, "Bet 1.00 demo credits").click();
-  await button(page, "2.00").click();
+  await button(page, "Bet $1.00 demo credits").click();
+  await button(page, "$2.00").click();
   await expect(page.locator("dialog")).toBeHidden();
   await spin(page).click();
-  await expect(said(page)).toContainText("Returned 2.00.", { timeout: 10_000 });
-  await button(page, "Bet 2.00 demo credits").click();
-  await button(page, "1.00").click();
+  await expect(said(page)).toContainText("Returned $2.00.", {
+    timeout: 10_000,
+  });
+  await button(page, "Bet $2.00 demo credits").click();
+  await button(page, "$1.00").click();
   await expect(page.locator("dialog")).toBeHidden();
-  await expect(page.locator(".sb-bet")).toContainText("1.00");
-  await expect(win(page)).toHaveText("2.00");
+  await expect(page.locator(".sb-bet")).toContainText("$1.00");
+  await expect(win(page)).toHaveText("$2.00");
   await expect(page.locator(".sb-result small")).toHaveText("Returned");
 });
 
@@ -1038,7 +1198,7 @@ const recordWords = (page: Page) =>
     new MutationObserver(() => {
       const result = document.querySelector(".sb-result");
       const amount = result?.querySelector("strong")?.textContent;
-      if (amount === undefined || amount === "0.00") return;
+      if (amount === undefined || amount === "$0.00") return;
       const word = result!.querySelector("small")!.textContent;
       const root = document.documentElement;
       root.dataset["words"] =
@@ -1055,7 +1215,7 @@ const wordsOf = async (page: Page) =>
     .split(";")
     .filter(Boolean);
 
-// The first step of the round pays 0.50, and the second takes it to 5.50.
+// The first step of the round pays $0.50, and the second takes it to $5.50.
 for (const how of [
   "as it counts",
   "that is skipped",
@@ -1075,34 +1235,36 @@ for (const how of [
     if (how === "that is skipped" || how === "that is reloaded") {
       await expect
         .poll(() => wordsOf(page), { intervals: [50] })
-        .toContain("Returned 0.50");
+        .toContain("Returned $0.50");
     }
     if (how === "that is skipped") await spin(page).click();
     if (how === "that is reloaded") {
       before.push(...(await wordsOf(page)));
       await page.reload();
     }
-    await expect(win(page)).toHaveText("5.50", { timeout: 15_000 });
+    await expect(win(page)).toHaveText("$5.50", { timeout: 15_000 });
     await expect(page.locator(".sb-result small")).toHaveText("Win");
     const seen = [...before, ...(await wordsOf(page))];
     expect(
-      seen.filter((one) => /^Win [01]\.\d\d$/.test(one) && one <= "Win 1.00"),
+      seen.filter(
+        (one) => /^Win \$[01]\.\d\d$/.test(one) && one <= "Win $1.00",
+      ),
     ).toEqual([]);
     // One change of the word at most, and never back.
     const order = seen
       .map((one) => one.split(" ")[0])
       .filter((word, at, all) => word !== all[at - 1]);
     if (how === "as it counts" || how === "with less movement") {
-      expect(seen).toContain("Returned 0.50");
+      expect(seen).toContain("Returned $0.50");
       expect(order).toEqual(["Returned", "Win"]);
     }
   });
 }
 
-// Both pay up to the bet of 1.00, and the server answers while the last amount still leaves.
+// Both pay up to the bet of $1.00, and the server answers while the last amount still leaves.
 for (const [round, amount] of [
-  ["one-win", "0.50"],
-  ["just-the-bet", "1.00"],
+  ["one-win", "$0.50"],
+  ["just-the-bet", "$1.00"],
 ] as const) {
   for (const by of ["by hand", "by Auto"] as const) {
     test(`says no "Win" as ${amount} leaves for a next round ${by}`, async ({
@@ -1157,8 +1319,8 @@ test("keeps the bet, Auto and the open panel through a rotation", async ({
   page,
 }) => {
   await open(page);
-  await button(page, "Bet 1.00 demo credits").click();
-  await button(page, "5.00").click();
+  await button(page, "Bet $1.00 demo credits").click();
+  await button(page, "$5.00").click();
   await expect(page.locator("dialog")).toBeHidden();
   await startAuto(page);
   await button(page, "Game menu").click();
@@ -1167,12 +1329,12 @@ test("keeps the bet, Auto and the open panel through a rotation", async ({
   await page.setViewportSize({ width: 360, height: 640 });
   const overlay = page.locator(".sb-overlay");
   await expect(overlay).toHaveAttribute("data-layout", "portrait");
-  await expect(said(page)).toContainText("Balance 995.00 demo credits.", {
+  await expect(said(page)).toContainText("Balance $995.00 demo credits.", {
     timeout: 10_000,
   });
   await expect(page.locator("dialog")).toBeVisible();
   await expect(auto(page)).toHaveAttribute("aria-pressed", "true");
-  await expect(page.locator(".sb-bet")).toContainText("5.00");
+  await expect(page.locator(".sb-bet")).toContainText("$5.00");
 });
 
 test("keeps the volumes, also through a rotation and a reload", async ({
@@ -1261,7 +1423,7 @@ for (const [name, device, width, height] of [
       await expect(button(page, "Enter full screen")).toBeVisible();
       const root = page.locator("html");
       await expect(root).not.toHaveAttribute("data-asked");
-      for (const balanceAfter of ["999.00", "998.00"]) {
+      for (const balanceAfter of ["$999.00", "$998.00"]) {
         await spin(page).tap();
         await expect(balance(page)).toHaveText(balanceAfter);
         await expect(spin(page)).toHaveAttribute("aria-label", "Spin", {
@@ -1277,7 +1439,7 @@ for (const [name, device, width, height] of [
 async function inThePause(page: Page) {
   const opened = await open(page);
   await startAuto(page);
-  await expect(balance(page)).toHaveText("999.00");
+  await expect(balance(page)).toHaveText("$999.00");
   return opened;
 }
 
@@ -1405,7 +1567,7 @@ for (const [name, drag] of [
     // Into the count of the first win, and no further.
     await expect(async () => {
       await page.clock.runFor(100);
-      expect(await win(page).textContent()).not.toBe("0.00");
+      expect(await win(page).textContent()).not.toBe("$0.00");
     }).toPass({ intervals: [1] });
     await drag(page);
     await expect(auto(page)).toHaveAttribute("aria-pressed", "false");
@@ -1502,6 +1664,7 @@ async function alone(page: Page, roundMs = 100) {
       skip: () => (phase = "idle"),
       stopReels() {},
       chooseBet() {},
+      money: (hundredths) => "$" + (hundredths / 100).toFixed(2),
       now: () => performance.now(),
     });
     view.show();
@@ -1518,7 +1681,7 @@ for (const [name, change] of [
   test(`asks for no round of Auto with ${name}`, async ({ page }) => {
     server = createServer(serverPort);
     await alone(page);
-    await startAuto(page, "Unlimited", "2.00");
+    await startAuto(page, "Unlimited", "$2.00");
     const root = page.locator("html");
     await expect(root).toHaveAttribute("data-rounds", "1");
     // The first round is over, and the next is not yet due.
@@ -1545,7 +1708,7 @@ for (const [change, next] of [
   }) => {
     server = createServer(serverPort);
     await alone(page);
-    await startAuto(page, "Unlimited", "2.00");
+    await startAuto(page, "Unlimited", "$2.00");
     await expect(page.locator("html")).toHaveAttribute("data-rounds", "1");
     await auto(page).focus();
     await page.waitForTimeout(500);
@@ -1623,6 +1786,7 @@ test("stays busy while the controls are painted as waiting", async ({
       skip() {},
       stopReels() {},
       chooseBet() {},
+      money: (hundredths) => "$" + (hundredths / 100).toFixed(2),
       // With a step, the time moves on at every reading.
       now: () => (time += step),
     });
@@ -1730,7 +1894,7 @@ test.describe("standalone page", () => {
       }).toPass();
     }
     await even.click();
-    await expect(said(page)).toContainText("Returned 1.00.", {
+    await expect(said(page)).toContainText("Returned $1.00.", {
       timeout: 10_000,
     });
   });

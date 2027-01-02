@@ -8,7 +8,7 @@
       "type": "text",
       "title": "Currency",
       "about": "For new sessions. A session keeps the one that it started with.",
-      "default": "EUR"
+      "default": "USD"
     },
     "language": { "type": "text", "title": "Language", "default": "en" },
     "startBalance": {

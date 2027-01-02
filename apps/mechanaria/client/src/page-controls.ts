@@ -16,7 +16,7 @@ import {
 } from "./page-controls-view.ts";
 import "./page-controls.css";
 import fontLicence from "./page-controls-outfit-licence.txt?url&no-inline";
-import { createPageResult, type Targets } from "./page-readout.ts";
+import { createPageResult, pageMoney, type Targets } from "./page-readout.ts";
 
 const SOUND_KEY = "mechanaria-sound";
 const CHANNELS: readonly Channel[] = ["effect", "ambience", "music"];
@@ -226,6 +226,7 @@ export function startPageControls({
       const level = levels().find((one) => Number(one) === bet);
       if (level !== undefined && lifecycle() === "idle") input.chooseBet(level);
     },
+    money: pageMoney(model),
     ...(mixer && { mixer }),
     now: () => clock.now(),
   });

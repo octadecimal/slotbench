@@ -87,9 +87,9 @@ const betLevels = "100 200 500 1000";
 const amounts = {
   bet: formatMoney(betLevels.split(" ").at(-1)!, {
     language: "en",
-    currency: "EUR",
+    currency: "USD",
   }),
-  win: "€100.00",
+  win: "$100.00",
 };
 const readJson = async (path: string): Promise<unknown> =>
   JSON.parse(await readFile(path, "utf8"));

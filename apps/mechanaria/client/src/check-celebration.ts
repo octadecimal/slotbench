@@ -51,7 +51,7 @@ import { toMinorUnits, type RecordedRound } from "mechanaria-engine-core/wire";
 import type { Scene } from "mechanaria-engine-frontend/scene";
 import { scenesOf } from "./game-parts.ts";
 import { openHeadlessGame, settleMicrotasks } from "./headless-game.ts";
-import { createPageResult, money, resultText } from "./page-readout.ts";
+import { createPageResult, pageMoney } from "./page-readout.ts";
 import { registry } from "./registry.ts";
 import { makeLossFrom, scaleRound } from "./scale-round.ts";
 
@@ -476,15 +476,38 @@ function pressSpin(
   else input.pressSpace();
 }
 
+/** What the interface's place for the win shows. */
+interface PageAmount {
+  readonly word: string;
+  readonly amount: string;
+  readonly counting: boolean;
+}
+
+/**
+ * Whether the place still shows the last round as it may: that round's exact words,
+ * standing still, until the last reel of the next one has landed. A round that wins may
+ * leave them until it has an amount of its own.
+ */
+export const standsFromLastRound = (
+  shown: PageAmount,
+  last: PageAmount,
+  { landed, mayWait }: { landed: boolean; mayWait: boolean },
+) =>
+  !shown.counting &&
+  shown.word === last.word &&
+  shown.amount === last.amount &&
+  (!landed || mayWait);
+
 /** What the interface shows of the result, for a scene that has no display for it. */
 function pageReader(
   model: Pick<ModelReader, "read">,
   targets: Parameters<typeof createPageResult>[1],
 ) {
   const result = createPageResult(model, targets);
+  const money = pageMoney(model);
   return () => {
     const { shownWin, word, counting } = result();
-    return { ...resultText(shownWin, word), counting };
+    return { word, amount: money(shownWin), counting, isEmpty: shownWin === 0 };
   };
 }
 
@@ -635,7 +658,7 @@ async function runSingleRound(
         if (prelude.mode === "mid-boxes")
           return clock.system.now() - boxesAt >= 300;
         const snap = stage.snapshot();
-        const onPage = page !== undefined && page().amount !== money(0);
+        const onPage = page !== undefined && !page().isEmpty;
         const inScene = [...parts.winReadoutElements].some((k) =>
           elementAt(snap, k)?.attached.some(
             (a) => "text" in a && a.text !== "",
@@ -660,6 +683,15 @@ async function runSingleRound(
   const baseBalance = runningBalance - BigInt(defaultBet);
   const bal = (delta: bigint) => formatMoney(String(baseBalance + delta), fmt);
 
+  // What the page shows of the last round, which may stand while this one's reels roll.
+  const before = page?.();
+  const lastShown = before && !before.isEmpty ? before : undefined;
+  const reels = Object.values(graph.scope.targets).filter(({ offer }) =>
+    Object.hasOwn(offer.reads, "isSpinning"),
+  );
+  let rolled = false;
+  let landed = false;
+
   // Set markers and roundStartMs BEFORE pressing spin so nothing at spin or last-reel-stop is missed.
   const roundStartMs = clock.system.now();
   let lastClip = stage.playedClips.length;
@@ -672,6 +704,11 @@ async function runSingleRound(
   const clipOf = (play: StageMotionPlay) =>
     canonicalJson({ ...play, start: play.start - roundStartMs });
   const makeStep = (phase: "spin" | "win", atMs: number) => {
+    const rolling = reels.some(
+      ({ running }) => running.read("isSpinning") === true,
+    );
+    rolled ||= rolling;
+    landed ||= rolled && !rolling;
     const step = {
       phase,
       atMs,
@@ -682,6 +719,7 @@ async function runSingleRound(
       sounds: audio.started().slice(lastSound),
       playingSounds: [...audio.playing()],
       page: page?.(),
+      landed,
     };
     lastClip = stage.playedClips.length;
     lastSound = audio.started().length;
@@ -716,6 +754,7 @@ async function runSingleRound(
   }
 
   const result = {
+    lastShown,
     restSnapshot,
     spinSteps,
     winSteps,
@@ -733,7 +772,7 @@ async function runSingleRound(
     prePayBalance: bal(0n),
     postPayBalance: bal(BigInt(winMinor)),
     formattedWin: parts.readsPage
-      ? money(Number(winMinor))
+      ? formatMoney(winMinor, fmt)
       : winMinor === "0"
         ? ""
         : formatMoney(winMinor, fmt),
@@ -745,12 +784,12 @@ async function runSingleRound(
   // The next round, whose answer is here while the amount of this one still leaves.
   let changedOnLeaving: string | undefined;
   const stood = page?.();
-  if (stood && stood.amount !== money(0)) {
+  if (stood && !stood.isEmpty) {
     pressSpin(input, parts);
     for (let i = 0; i < 100; i++) {
       await settleMicrotasks(24);
       const left = page!();
-      if (left.amount === money(0)) break;
+      if (left.isEmpty || left.amount !== stood.amount) break;
       if (left.word !== stood.word) {
         changedOnLeaving = `The word beside ${left.amount} turned from "${stood.word}" to "${left.word}" as the amount left for the next round.`;
       }
@@ -899,7 +938,7 @@ function compareCase(
   const winningQuietWaves = quietWaves.filter((w) => w.accepted.length > 0);
   const formatWin = (minor: string) =>
     parts.readsPage
-      ? money(Number(minor))
+      ? formatMoney(minor, quiet.fmt)
       : minor === "0"
         ? ""
         : formatMoney(minor, quiet.fmt);
@@ -1206,6 +1245,16 @@ function compareCase(
       ["loss", l],
     ] as const) {
       if (!step.page) continue;
+      const { lastShown } = side === "quiet" ? quiet : loss;
+      if (
+        lastShown &&
+        standsFromLastRound(step.page, lastShown, {
+          landed: step.landed,
+          mayWait: side === "quiet" && !isLoss,
+        })
+      ) {
+        continue;
+      }
       const { amount, word, counting } = step.page;
       const quietly = side === "loss" || isLoss || step.phase === "spin";
       const prevWin = formatWin(quietly ? "0" : (wave?.prevTotalMinor ?? "0"));
@@ -1792,7 +1841,7 @@ async function checkMonotonicAmounts(
         toMinorUnits(round.total, defaultBet, round.wager) ?? "0",
       );
       const expectedFormatted = parts.readsPage
-        ? money(Number(expectedMinor))
+        ? formatMoney(String(expectedMinor), fmt)
         : expectedMinor === 0n
           ? ""
           : formatMoney(String(expectedMinor), fmt);
