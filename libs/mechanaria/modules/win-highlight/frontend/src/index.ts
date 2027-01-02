@@ -34,6 +34,7 @@ interface Active {
 }
 
 const fadeShare = 0.15;
+const quietMaxMs = 1200;
 const cellFadeMs = 160;
 const sheetFadeMs = 350;
 const boxLeaveMs = boxRules.leaveMs;
@@ -254,6 +255,8 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     | undefined;
   /** Each win that is marked, for the lines that follow all of them together. */
   let wins: (readonly Position[])[] = [];
+  /** That `mark` has held these marks for their time already, as boxes do. */
+  let waited = false;
   let soundAt = -Infinity;
   let kept: KeptCell[] = [];
   let held = false;
@@ -346,6 +349,102 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
   model.read("settled.aboveBet");
 
   const celebrates = () => model.read("settled.celebrates") === true;
+  /** The winning lines that the next count records, from the round's place on; 0 outside one. */
+  const linesOfStep = (): number => {
+    const events = model.read("round.events");
+    if (!Array.isArray(events)) return 0;
+    const cursor = Number(model.read("round.cursor") ?? 0);
+    for (let i = Math.max(0, cursor); i < events.length; i++) {
+      const { payload } = events[i] as {
+        readonly payload?: {
+          readonly kind?: string;
+          readonly candidates?: readonly { readonly disposition?: string }[];
+        };
+      };
+      if (payload?.kind === "win-rules-evaluated") {
+        const accepted = payload.candidates?.filter(
+          (candidate) => candidate.disposition === "accepted",
+        );
+        return Math.max(1, accepted?.length ?? 0);
+      }
+    }
+    return 0;
+  };
+
+  /**
+   * The one place where `mark` waits, before the amount, line by line, and `lines` then does
+   * nothing: plain boxes, where nothing is celebrated, and a single line of boxes. Both keep
+   * the times they had before the lines got an order of their own. Every other win returns at
+   * once: the amount counts while it is shown.
+   */
+  const marksWait = (lineCount: number) =>
+    lineCount > 0 && (!celebrates() || (style === "boxes" && lineCount === 1));
+
+  /** Brings one line's boxes and holds them for its share of the time. */
+  const markAndWait = (
+    positions: readonly Position[],
+    lineCount: number,
+  ): Promise<void> | undefined => {
+    waited = true;
+    // The plain lines never take more than 1,200 ms together.
+    const most = celebrates() ? maxTime : Math.min(maxTime, quietMaxMs);
+    const duration = Math.min(time, most / lineCount);
+    stopHoldTimer();
+    const start = timer.now();
+    setCellTargets(
+      positions,
+      1,
+      earlierOpacity(),
+      start,
+      Math.min(cellFadeMs, duration * fadeShare),
+      passMs,
+    );
+    const drawNow = () => {
+      const at = timer.now();
+      drawFrom(kept, currentSheetOpacity(at), at);
+    };
+    drawNow();
+    // Where nothing is celebrated, the lines are counted from the first, not from each call.
+    const end =
+      !celebrates() && winStart !== undefined
+        ? winStart + wins.length * duration
+        : start + duration;
+    if (duration <= 0) {
+      showHeld(false, true);
+      return undefined;
+    }
+    const leave = cells?.onLayout(drawNow);
+    return new Promise<void>((resolve) => {
+      const stop = () => {
+        leave?.();
+        stopFrames();
+        marking = undefined;
+      };
+      const finish = () => {
+        stop();
+        showHeld(false, true);
+        resolve();
+      };
+      // Only while something changes, as a plain box comes and then stands.
+      const changing = (at: number) =>
+        anyCellFading(at) ||
+        effectiveKind() !== "plain" ||
+        (sheetTarget > 0 &&
+          sheetStart !== undefined &&
+          at - sheetStart < sheetFadeMs);
+      let settled = !changing(start);
+      const stopFrames = timer.eachFrame((at) => {
+        if (at >= end) {
+          finish();
+          return;
+        }
+        if (settled) return;
+        drawNow();
+        settled = !changing(at);
+      });
+      marking = { stop, end: finish };
+    });
+  };
 
   const isZeroMultiple = () => {
     const parsed = parseMultiple(model.read("settled.winMultiple"));
@@ -875,21 +974,15 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     marking?.end();
     const now = timer.now();
     shiftPause(now);
-    // A falling round is not celebrated before its end, and may be above its bet.
-    const paid = celebrates() || model.read("settled.aboveBet") === true;
-    const parts = paid && wins.length > 1 ? [...wins] : [];
+    if (waited) return Promise.resolve();
+    const parts = wins.length > 1 ? [...wins] : [];
     const leaveTime =
       dims && effectiveStyle() === "symbols" ? easeMs : boxLeaveMs;
     // The plain boxes of a round that may celebrate nothing stand for 600 ms, or for twice
     // that where there are several, and leave only when the round is over.
     const from = Math.max(
       now,
-      (winStart ?? now) +
-        (!paid
-          ? time * Math.min(wins.length, 2)
-          : parts.length > 0
-            ? togetherMs
-            : oneMs - leaveTime),
+      (winStart ?? now) + (parts.length > 0 ? togetherMs : oneMs - leaveTime),
     );
     const slot = parts.length > 0 ? Math.min(time, maxTime / parts.length) : 0;
     const end = from + slot * parts.length;
@@ -899,7 +992,8 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
       const stopFrames = timer.eachFrame((at) => {
         if (at >= end) {
           stop();
-          if (!paid) {
+          // Boxes leave when the round is over.
+          if (style === "boxes") {
             showHeld(false, true);
             resolve();
           } else {
@@ -961,6 +1055,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     );
     kept = [];
     wins = [];
+    waited = false;
     held = false;
     sheetTarget = 0;
     sheetStart = undefined;
@@ -1054,8 +1149,8 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
         drawFading(at);
       },
     };
-    // Shown as it is now, until the next frame.
-    drawFading(start);
+    // Dimmed symbols are shown as they are now, until the next frame. Boxes wait for it.
+    if (dims && effectiveStyle() === "symbols") drawFading(start);
   };
 
   const clearNow = () => {
@@ -1070,6 +1165,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     pausedAt = undefined;
     kept = [];
     wins = [];
+    waited = false;
     held = false;
     sheetTarget = 0;
     sheetStart = undefined;
@@ -1116,9 +1212,12 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
           addKept(list, now);
           wins.push(list);
           held = true;
-          showHeld(false, true);
           // Wins that are marked together sound once.
           if (celebrates()) chime();
+          const lineCount = linesOfStep();
+          if (marksWait(lineCount)) return markAndWait(list, lineCount);
+          showHeld(false, true);
+          return undefined;
         },
         hold() {
           stopLeaving();
@@ -1172,6 +1271,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
       remember() {
         const previousKept = kept.map((entry) => ({ ...entry }));
         const previousWins = [...wins];
+        const previousWaited = waited;
         const previousHeld = held;
         const previousSheet = sheetTarget;
         const previousSheetStart = sheetStart;
@@ -1188,6 +1288,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
           pausedAt = undefined;
           kept = previousKept.map((entry) => ({ ...entry }));
           wins = [...previousWins];
+          waited = previousWaited;
           held = previousHeld;
           sheetTarget = previousSheet;
           sheetStart = previousSheetStart;
@@ -1206,6 +1307,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
           pausedAt = undefined;
           kept = [];
           wins = [];
+          waited = false;
           held = false;
           sheetTarget = 0;
           sheetStart = undefined;

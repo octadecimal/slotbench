@@ -61,13 +61,15 @@ export interface CelebrationCheckInput {
   readonly extraLibraries?: readonly Library[];
 }
 
-/** Whether any symbol is darker than its picture, or not its own size. */
+/** Whether any symbol is darker or lighter than its picture, or not its own size. */
 const dimsOrEnlarges = (state: ElementSnapshot["symbolWin"]) =>
   state !== undefined &&
   (state.sheetOpacity > 0 ||
     (state.othersBrightness ?? 1) < 1 ||
     state.nonWinnerScale !== 1 ||
-    state.winners.some((w) => w.brightness < 1 || (w.scale ?? 1) !== 1));
+    state.winners.some(
+      (w) => w.brightness < 1 || (w.light ?? 0) > 0 || (w.scale ?? 1) !== 1,
+    ));
 
 const elementAt = (snapshot: StageSnapshot, key: string) => {
   const [scene, el] = key.split(".");

@@ -572,7 +572,8 @@ describe("celebration check across all games", async () => {
         | "lifted-symbol"
         | "other-cell-clip"
         | "dimmed-symbol"
-        | "enlarged-symbol",
+        | "enlarged-symbol"
+        | "lit-symbol",
     ) =>
       defineModule(
         {
@@ -612,23 +613,31 @@ describe("celebration check across all games", async () => {
           void timer;
           // The same in the quiet round and in the loss, so no difference gives it away.
           const dimOrEnlarge = () => {
-            if (mode !== "dimmed-symbol" && mode !== "enlarged-symbol") return;
+            if (
+              mode !== "dimmed-symbol" &&
+              mode !== "enlarged-symbol" &&
+              mode !== "lit-symbol"
+            ) {
+              return;
+            }
             reelsEl?.setSymbolWin?.({
               sheetOpacity: 0,
               nonWinnerScale: 1,
               ...(mode === "dimmed-symbol" && { othersBrightness: 0.5 }),
               winners:
-                mode === "enlarged-symbol"
-                  ? [
+                mode === "dimmed-symbol"
+                  ? []
+                  : [
                       {
                         reel: 0,
                         row: 0,
                         brightness: 1,
                         glowOpacity: 0,
-                        scale: 1.1,
+                        ...(mode === "enlarged-symbol"
+                          ? { scale: 1.1 }
+                          : { light: 0.22 }),
                       },
-                    ]
-                  : [],
+                    ],
             });
           };
           return createRunning(desc, () => ({
@@ -701,6 +710,7 @@ describe("celebration check across all games", async () => {
       ["lifted-symbol", "table", /lifted|win/i],
       ["other-cell-clip", "table", /land/i],
       ["dimmed-symbol", "table", /dimmed or enlarged/],
+      ["lit-symbol", "table", /dimmed or enlarged/],
       ["enlarged-symbol", "table", /dimmed or enlarged/],
     ] as const) {
       const mod = makeFaultModule(mode);
@@ -1453,6 +1463,7 @@ describe("celebration check across all games", async () => {
         settings: {
           time: 600,
           maxTime: 1200,
+          quiet: "box",
           mediumLimit: 3,
           bigLimit: 5,
           strength: 1,
@@ -2004,6 +2015,7 @@ describe("celebration check across all games", async () => {
           settings: {
             time: 600,
             maxTime: 1200,
+            quiet: "box",
             mediumLimit: 3,
             bigLimit: 5,
             strength: 1,

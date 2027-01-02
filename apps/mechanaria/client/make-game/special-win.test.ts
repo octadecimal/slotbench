@@ -22,11 +22,17 @@ const sampleDir = join(
 const sceneId = "pocket-table";
 const bet = "1000000";
 
-async function openSample() {
+async function openSample(wins: Record<string, string> = {}) {
   const folder = await readGameFolder(sampleDir);
   const scenes = scenesOf(folder);
+  const game = structuredClone(folder.game);
+  const { winPresentation } = game.frontend.children;
+  if (!winPresentation || !("settings" in winPresentation)) {
+    throw new Error("Sample Six has no win settings.");
+  }
+  Object.assign(winPresentation.settings, wins);
   const app = openHeadlessGame({
-    game: folder.game,
+    game,
     scenes,
     post: () => Promise.resolve({ ok: true, status: 200, body: {} }),
   });
@@ -92,7 +98,7 @@ async function advance(app: ReturnType<typeof openHeadlessGame>, ms: number) {
 
 describe("made-game soft special win", () => {
   it("fades the sign over 300 ms, eases the look in 600 ms before the first box, and eases out after idle", async () => {
-    const { app, folder } = await openSample();
+    const { app, folder } = await openSample({ "highlight.style": "boxes" });
     const round = featureRound(folder.rounds);
 
     app.engine.wait();
@@ -336,7 +342,7 @@ describe("made-game soft special win", () => {
   });
 
   it("keeps the same sign fade and look lengths when reduced motion is active", async () => {
-    const { app, folder } = await openSample();
+    const { app, folder } = await openSample({ "highlight.style": "boxes" });
     app.stage.setReducedMotion(true);
     const feature = featureRound(folder.rounds);
 

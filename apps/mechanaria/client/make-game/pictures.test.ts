@@ -743,15 +743,12 @@ describe("checkPicturesList", () => {
       [],
     );
 
-    expect(refused({ style: "symbols", grow: 0.1 })).toEqual(["wins/grow"]);
-    expect(refused({ style: "symbols", easeMs: 200 })).toEqual(["wins/easeMs"]);
-    for (const style of [{ style: "boxes" }, {}]) {
-      expect(refused({ ...style, dim: 0.5, grow: 0.1, easeMs: 200 })).toEqual([
-        "wins/dim",
-        "wins/grow",
-        "wins/easeMs",
-      ]);
-    }
+    // The symbols are dimmed by default, so neither needs dim beside it.
+    expect(refused({ style: "symbols", grow: 0.1 })).toEqual([]);
+    expect(refused({ easeMs: 200 })).toEqual([]);
+    expect(
+      refused({ style: "boxes", dim: 0.5, grow: 0.1, easeMs: 200 }),
+    ).toEqual(["wins/dim", "wins/grow", "wins/easeMs"]);
     for (const [name, value] of [
       ["dim", 0.19],
       ["dim", 0.71],

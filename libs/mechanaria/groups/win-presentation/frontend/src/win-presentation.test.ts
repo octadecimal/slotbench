@@ -376,8 +376,8 @@ describe("a round", () => {
       open();
     present(rounds.win);
     await pass();
-    // Both come at once, and have left when the round ends.
-    expect(seen.marked).toEqual(["", "0,0 1,0 2,0 3,0 0,1 1,1 2,1", ""]);
+    // Both come at once, and boxes stay until the round is over, then leave.
+    expect(seen.marked).toEqual(["", "0,0 1,0 2,0 3,0 0,1 1,1 2,1"]);
     expect(seen.amount[0]).toBe("");
     const amounts = seen.amount.slice(1).map((text) => Number(text.slice(1)));
     expect(amounts).toEqual([...amounts].sort((a, b) => a - b));
@@ -419,6 +419,8 @@ describe("a round", () => {
       ]),
     );
     await pass();
+    expect(seen.marked).toEqual(["", "0,0 1,0 2,0 3,0"]);
+    await pass(720);
     expect(seen.marked).toEqual(["", "0,0 1,0 2,0 3,0", ""]);
     expect(seen.amount.at(-1)).toBe("$4.00");
     expect(read("shown.win")).toBe("400");
@@ -557,7 +559,7 @@ describe("the end of a round comes at once", () => {
 });
 
 it("stop in the marks, in the count, and in the lines leaves nothing and no layout listener, even on a turn", async () => {
-  for (const ms of [20, 60, 320]) {
+  for (const ms of [20, 60, 150]) {
     const { present, pass, engine, screen, turn, read, layoutListeners } =
       open();
     present(rounds.win);
@@ -609,7 +611,7 @@ it("counts each paying spin to its own running total instead of jumping to the r
   present(twoPayingSpins);
   // Follow every 16 ms step of spin 1's marks and count: amount must never exceed $6.00 during spin 1.
   const spin1Amounts: string[] = [];
-  for (let ms = 0; ms < 896; ms += 16) {
+  for (let ms = 0; ms < 208; ms += 16) {
     await pass(16);
     spin1Amounts.push(screen().amount);
   }
@@ -620,7 +622,7 @@ it("counts each paying spin to its own running total instead of jumping to the r
 
   // Spin 2 rises from $6.00 to $12.00 without exceeding $12.00.
   const spin2Amounts: string[] = [];
-  for (let ms = 0; ms < 1200; ms += 16) {
+  for (let ms = 0; ms < 304; ms += 16) {
     await pass(16);
     spin2Amounts.push(screen().amount);
   }
@@ -640,7 +642,7 @@ it("preserves the grown amount size when jumping to an award-applied step", asyn
   expect(scale()).toBeGreaterThan(1.05);
 });
 
-it("has taken the marks away when a round ends, and fades the amount within 300 ms at a new spin", async () => {
+it("fades a finished win's marks and amount within 300 ms when a new spin starts while leaving", async () => {
   const spinTimer = defineModule(
     {
       name: "test-spin-timer",
@@ -747,19 +749,22 @@ it("has taken the marks away when a round ends, and fades the amount within 300 
       round: recorded,
     });
 
-  // A winning round is not over before its marks have left.
+  // Finish a winning round completely so soft leave (700 ms) starts.
   presentRound(rounds.win);
   for (let i = 0; i < 200 && read("lifecycle") !== "idle"; i++) {
     await step(16);
   }
   expect(read("lifecycle")).toBe("idle");
 
-  // A moment later, start a new (losing) spin.
+  // Wait 96 ms into the 700 ms leave, then start a new (losing) spin.
   await step(96);
   const readLevels = () => {
     const outlines = stage.attached(stage.system.element(at("outlines")))[0];
     const amount = stage.attached(stage.system.element(at("amount")))[0];
-    const boxes = outlines && "shapes" in outlines ? outlines.shapes : [];
+    const boxOpacity =
+      outlines && "shapes" in outlines
+        ? Math.max(0, ...outlines.shapes.map((s) => s.opacity ?? 1))
+        : 0;
     const amountText = amount && "text" in amount ? amount.text : "";
     const amountOpacity =
       amount && "text" in amount
@@ -767,18 +772,19 @@ it("has taken the marks away when a round ends, and fades the amount within 300 
           ? 0
           : (amount.opacity ?? 1)
         : 0;
-    return { boxes: boxes.length, amountText, amountOpacity };
+    return { boxOpacity, amountText, amountOpacity };
   };
 
   const beforeSpin = readLevels();
-  expect(beforeSpin.boxes).toBe(0);
+  expect(beforeSpin.boxOpacity).toBeGreaterThan(0.5);
   expect(beforeSpin.amountText).toBe("$6.00");
   expect(beforeSpin.amountOpacity).toBe(1);
 
   presentRound(rounds.loss);
   await new Promise((r) => setImmediate(r));
   const atSpinStart = readLevels();
-  // The amount does not vanish in one frame.
+  // Neither boxes nor amount vanish in one frame.
+  expect(atSpinStart.boxOpacity).toBeCloseTo(beforeSpin.boxOpacity, 4);
   expect(atSpinStart.amountText).toBe("$6.00");
   expect(atSpinStart.amountOpacity).toBe(1);
 
@@ -786,13 +792,17 @@ it("has taken the marks away when a round ends, and fades the amount within 300 
   for (let t = 16; t <= 320; t += 16) {
     await step(16);
     const now = readLevels();
-    expect(now.boxes).toBe(0);
+    expect(now.boxOpacity).toBeLessThanOrEqual(prev.boxOpacity + 1e-6);
     expect(now.amountOpacity).toBeLessThanOrEqual(prev.amountOpacity + 1e-6);
+    expect(prev.boxOpacity - now.boxOpacity).toBeLessThanOrEqual(
+      beforeSpin.boxOpacity / 6 + 1e-4,
+    );
     expect(prev.amountOpacity - now.amountOpacity).toBeLessThanOrEqual(
       1 / 6 + 1e-4,
     );
     prev = now;
   }
+  expect(prev.boxOpacity).toBe(0);
   expect(prev.amountOpacity).toBe(0);
   expect(prev.amountText).toBe("");
 
@@ -802,7 +812,7 @@ it("has taken the marks away when a round ends, and fades the amount within 300 
   }
   expect(read("lifecycle")).toBe("idle");
   expect(readLevels()).toEqual({
-    boxes: 0,
+    boxOpacity: 0,
     amountText: "",
     amountOpacity: 0,
   });
@@ -1130,7 +1140,7 @@ describe("the boxes of a win that may celebrate nothing", () => {
     const game = slow();
     game.present(recorded);
     const steps: Readonly<Record<string, number>>[] = [];
-    for (let at = 0; at <= 5000; at += 4) {
+    for (let at = 0; at <= 3000; at += 4) {
       await new Promise((resolve) => setImmediate(resolve));
       steps.push(game.boxes());
       game.clock.advance(4);
@@ -1219,8 +1229,8 @@ describe("the boxes of a win that may celebrate nothing", () => {
 
   it("stay steady after a rotation at any moment", async () => {
     const whole = (await watch(shared(1))).map(Object.values);
-    // The three wins come at once, and begin to leave after 1,070 ms.
-    for (let moment = 0; moment <= 1000; moment += 100) {
+    // The last of the three marks ends after 1,200 ms.
+    for (let moment = 0; moment <= 1200; moment += 100) {
       const { present, pass, turn, boxes, clock, reported } = slow();
       present(shared(1));
       await pass(moment);

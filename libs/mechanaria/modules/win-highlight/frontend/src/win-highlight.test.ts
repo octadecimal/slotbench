@@ -480,7 +480,7 @@ describe("win sizes, dark sheet, and soft leaving", () => {
       ],
     ];
     for (const aboveBet of [false, true]) {
-      const { model, mark, outlines, clock, running } = open({ time: 200 });
+      const { model, mark, outlines, clock } = open({ time: 200 });
       // A falling round is not celebrated before its end, though it may be above its bet.
       model.write("settled.celebrates", false);
       model.write("settled.aboveBet", aboveBet);
@@ -495,12 +495,12 @@ describe("win sizes, dark sheet, and soft leaving", () => {
           },
         },
       ]);
-      await mark(...lines[0]!);
-      await mark(...lines[1]!);
-      void running.call("lines");
-      // Into the second line, after the 900 ms in which all are together.
-      // At or below the bet there is no line by itself, and all leave after 1,070 ms.
-      clock.advance(aboveBet ? 1296 : 1000);
+      void mark(...lines[0]!);
+      clock.advance(200);
+      await settle();
+      void mark(...lines[1]!);
+      clock.advance(200);
+      await settle();
       expect(outlines().map((s) => s.opacity ?? 1)).toEqual(
         aboveBet ? [1, 0.55] : [1, 1],
       );
@@ -1743,10 +1743,11 @@ describe("gilded and corners boxes", () => {
       });
 
       let finishedAt: number | undefined;
-      for (let i = 0; i < 5; i++) {
-        await running.call("mark", { positions: [[i, 0]] });
-      }
       const done = (async () => {
+        // Quiet marks wait for their share of the time; celebrated ones come at once.
+        for (let i = 0; i < 5; i++) {
+          await running.call("mark", { positions: [[i, 0]] });
+        }
         await running.call("lines");
         finishedAt = clock.system.now();
       })();
@@ -1764,10 +1765,8 @@ describe("gilded and corners boxes", () => {
     expect(quietMs).toBeLessThanOrEqual(1200 + 1000 / 60 + 0.01);
     // Celebrated: together, then five lines that share 1,200 ms.
     const celebratedMs = await runFiveLines(true);
-    expect(celebratedMs).toBeGreaterThanOrEqual(900 + 1200 + 700);
-    expect(celebratedMs).toBeLessThanOrEqual(
-      900 + 1200 + 700 + 2000 / 60 + 0.01,
-    );
+    expect(celebratedMs).toBeGreaterThanOrEqual(900 + 1200);
+    expect(celebratedMs).toBeLessThanOrEqual(900 + 1200 + 2000 / 60 + 0.01);
   });
 
   it("draws no dark sheet when settled.celebrates is false even if mediumLimit is below 1", async () => {
