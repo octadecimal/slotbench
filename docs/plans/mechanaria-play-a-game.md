@@ -787,7 +787,7 @@ With the former values (speed 28, first stop 1,200 ms, `stagger` 280, `startStag
 - **Depends on:** Slice 5c
 - **Touches:** `apps/mechanaria/**`, `libs/mechanaria/engine/**`, `libs/mechanaria/modules/counter/**`, `libs/mechanaria/groups/**`, `docs/plans/mechanaria-play-a-game.md`
 
-A game whose `page.json` says `"controls": true` is played with one shared interface over its scene: balance, bet, win, Spin with Stop and Skip, Auto, sound with its volumes, full screen on touch screens, and a menu with the rules. The game then has no buttons or displays of its own. A page without the line is unchanged and loads nothing of the interface.
+A game whose `page.json` says `"controls": true` is played with one shared interface over its scene: balance, bet, win, Spin that stops the reels, Auto, sound with its volumes, full screen on touch screens, and a menu with the rules. The game then has no buttons or displays of its own. A page without the line is unchanged and loads nothing of the interface.
 
 Rules:
 
@@ -798,6 +798,31 @@ Rules:
 - The scene makes room for the interface: every reel and open tall picture stays clear of each control at every size. The interface never moves for a scene.
 - A game that asks for the interface and has its own buttons or displays, has no counter, or uses a currency without two decimals, is refused by name.
 - The celebration check reads the amount and the word on the page when the scene shows no amount, and fails when neither shows one.
+
+### Slice 13b: A Spin button that stops the reels
+
+- **Status:** merged in #1013
+- **Merge:** on green
+- **Depends on:** Slice 13, Slice 12g, Slice 12h
+- **Touches:** `apps/mechanaria/client/**`, `libs/mechanaria/engine/**`, `libs/mechanaria/modules/**`, `libs/mechanaria/groups/**`, `libs/mechanaria/studio/**`, `apps/mechanaria/studio/**`, `docs/plans/mechanaria-play-a-game.md`
+
+The shared interface has its approved look. Spin answers a press with a short half-turn. Once the round's answer is there it is Stop, and Stop lets the reels land at once. A win stands in the middle, above the controls.
+
+Rules:
+
+- A stop only shortens the way of the reels that still roll. They keep their speed, land together and stop hard. The symbols, amounts, balance, events and the round's record are as without it.
+- The session's rule `quickStop` allows it. Without the rule, Spin is dimmed and disabled until the next bet.
+- A round has one stop at most, by a new press after the half-turn. A press that began to pay never stops, and one that began to stop never pays.
+- A stop starts no round, skips no win and ends no Auto. While Auto runs, the button ends Auto and stops no reels.
+- Spin is disabled while a win is shown. A tap on the scene skips it. While the reels roll, a tap does nothing.
+- From one bet to the next are 2.5 seconds at least, held by the engine, and 2.8 seconds in Auto. A longer `minimumSpinMs` of the session holds instead.
+- The bet leaves the balance that is shown as soon as it is accepted.
+- For the later regulatory pass: what stands in Auto's place in a game that does not allow Auto. Until then the place stays empty.
+
+### Slice 13c: The sample games use the shared interface
+
+- **Status:** proposed
+- **Depends on:** Slice 13b
 
 ## Later
 
