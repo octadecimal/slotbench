@@ -17,7 +17,7 @@ import { mustPass } from "mechanaria-engine-core/contract";
 import { checkRecordedRound } from "mechanaria-engine-core/wire";
 import sharp from "sharp";
 import { createServer as vite, preview } from "vite";
-import { copyGame, session, shortStops } from "./game-folder.ts";
+import { boxesLook, copyGame, session, shortStops } from "./game-folder.ts";
 import {
   compareRestPicture,
   cutPicture,
@@ -1278,6 +1278,7 @@ test("Sample Six keeps all winning gold boxes through count, turn, and jump unti
   test.setTimeout(180_000);
   const folder = await copy("sample-six");
   await shortStops(folder);
+  await boxesLook(folder);
   const checked = verifyArchive(
     await readFile(join(folder, "math", "sample-six.tar")),
   );
