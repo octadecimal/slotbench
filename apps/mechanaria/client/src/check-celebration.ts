@@ -496,6 +496,12 @@ async function runSingleRound(
   round: RecordedRound,
   minWinSteps?: number,
   prelude?: Prelude,
+  answer?: {
+    /** How long after the press the answer to the round comes. */
+    readonly ms?: number;
+    /** The spin is refused, and there is no round. */
+    readonly refused?: boolean;
+  },
 ) {
   const betLevels = betLevelsOf(game);
   const defaultBet = betLevels[0] ?? "100";
@@ -537,14 +543,27 @@ async function runSingleRound(
       const req = message as Readonly<Record<string, unknown>>;
       const bet = typeof req["bet"] === "string" ? req["bet"] : defaultBet;
       const served = queue[Math.min(queueIndex++, queue.length - 1)]!;
+      const requestId =
+        typeof req["requestId"] === "string" ? req["requestId"] : "";
+      // The rounds before it are answered at once.
+      const isLast = queueIndex >= queue.length;
+      const refused = isLast && answer?.refused === true;
       const win = toMinorUnits(served.total, bet, served.wager) ?? "0";
-      runningBalance = runningBalance - BigInt(bet) + BigInt(win);
-      return Promise.resolve({
-        outcome: "settled",
-        requestId: typeof req["requestId"] === "string" ? req["requestId"] : "",
+      if (!refused) {
+        runningBalance = runningBalance - BigInt(bet) + BigInt(win);
+      }
+      const given = {
+        requestId,
         bet,
         balance: String(runningBalance),
-        round: served,
+        ...(refused
+          ? { outcome: "refused" }
+          : { outcome: "settled", round: served }),
+      };
+      const ms = isLast ? (answer?.ms ?? 0) : 0;
+      if (ms === 0) return Promise.resolve(given);
+      return new Promise((resolve) => {
+        clock.system.after(ms, () => resolve(given));
       });
     },
   });
@@ -664,6 +683,30 @@ async function runSingleRound(
   const roundStartMs = clock.system.now();
   let lastClip = stage.playedClips.length;
   let lastSound = audio.started().length;
+  if (answer?.refused) {
+    // No round comes, so all there is to see is looked at from the press on.
+    const snapshots: StageSnapshot[] = [];
+    pressSpin(input, parts);
+    for (let elapsed = 0; elapsed <= 5_000; elapsed += 16) {
+      await settleMicrotasks(24);
+      snapshots.push(stage.snapshot());
+      clock.advance(16);
+    }
+    return {
+      refused: {
+        clips: stage.playedClips.slice(lastClip).map(({ clip }) => clip),
+        sounds: audio.started().slice(lastSound),
+        last: snapshots.at(-1)!,
+        before: snapshots.at(-2)!,
+        lifted: game.stage.flatMap((id) => stage.lifted(id)),
+        page: page?.(),
+        lifecycle: read("lifecycle"),
+        shownBalance: read("shown.balance"),
+        balance: String(runningBalance),
+        failures,
+      },
+    };
+  }
   await spinAndStart();
 
   const winEvalIndex = round.events.findIndex(
@@ -758,10 +801,12 @@ async function runSingleRound(
     }
   }
 
-  return { ...result, changedOnLeaving };
+  return { ...result, changedOnLeaving, refused: undefined };
 }
 
-type RunResult = Awaited<ReturnType<typeof runSingleRound>>;
+type Run = Awaited<ReturnType<typeof runSingleRound>>;
+type RunResult = Extract<Run, { readonly refused: undefined }>;
+type Refused = NonNullable<Run["refused"]>;
 type RecordedStep = RunResult["winSteps"][number];
 
 interface RepCase {
@@ -770,6 +815,7 @@ interface RepCase {
   readonly isLoss: boolean;
   readonly prelude?: Prelude;
   readonly quietUntilCursor?: number;
+  readonly answerMs?: number;
 }
 
 interface EvalWave {
@@ -1841,6 +1887,76 @@ async function checkMonotonicAmounts(
   return problems;
 }
 
+/**
+ * A spin that is refused wins nothing, so it may show and sound only what a losing
+ * round does.
+ */
+function checkRefused(
+  label: string,
+  refused: Refused,
+  loss: RunResult,
+  parts: ResolvedParts,
+): string[] {
+  const problems: string[] = [];
+  const fail = (msg: string) => problems.push(`[${label}] ${msg}`);
+  const steps = [...loss.spinSteps, ...loss.winSteps];
+  const sounds = new Set(steps.flatMap((step) => step.sounds));
+  for (const sound of new Set(refused.sounds)) {
+    if (!sounds.has(sound)) fail(`The sound ${sound} plays.`);
+  }
+  const clips = new Set(
+    loss.winSteps
+      .concat(loss.spinSteps)
+      .flatMap((step) => step.clips)
+      .map((clip) => (JSON.parse(clip) as { readonly clip: string }).clip),
+  );
+  for (const clip of new Set(refused.clips)) {
+    if (!clips.has(clip)) fail(`The clip ${clip} plays.`);
+  }
+  const rest = steps.at(-1)!.snapshot;
+  for (const key of parts.highlightElements) {
+    const now = elementAt(refused.last, key);
+    if (
+      !sameValue(now?.attached, elementAt(rest, key)?.attached) ||
+      dimsOrEnlarges(now?.symbolWin)
+    ) {
+      fail(`${key} still marks a win.`);
+    }
+  }
+  for (const key of parts.winReadoutElements) {
+    if (
+      elementAt(refused.last, key)?.attached.some(
+        (a) => "text" in a && a.text !== "",
+      )
+    ) {
+      fail(`${key} still shows an amount.`);
+    }
+  }
+  for (const [scene, element] of parts.reelsCellsByScene) {
+    const key = `${scene}.${element}`;
+    if (
+      !sameValue(
+        elementAt(refused.before, key)?.reels,
+        elementAt(refused.last, key)?.reels,
+      )
+    ) {
+      fail(`The reels at ${key} never come to rest.`);
+    }
+  }
+  if (refused.page && refused.page.amount !== money(0)) {
+    fail(`The page still shows ${refused.page.amount}.`);
+  }
+  if (refused.lifted.length > 0) fail("A symbol is still lifted.");
+  if (refused.lifecycle !== "idle") fail("The spin never ended.");
+  if (refused.shownBalance !== refused.balance) {
+    fail("The balance is not back.");
+  }
+  if (refused.failures.length > 0) {
+    fail(`It failed: ${refused.failures.map(String).join("; ")}`);
+  }
+  return problems;
+}
+
 export async function checkCelebration({
   game,
   scene,
@@ -1896,8 +2012,33 @@ export async function checkCelebration({
     round: makeLossFrom(bigWin),
     mode: "early-loss",
   };
-  const run = (r: RecordedRound, minWinSteps?: number, prelude?: Prelude) =>
-    runSingleRound(game, scenes, parts, libraries, r, minWinSteps, prelude);
+  const play = (
+    r: RecordedRound,
+    minWinSteps?: number,
+    prelude?: Prelude,
+    answer?: Parameters<typeof runSingleRound>[7],
+  ) =>
+    runSingleRound(
+      game,
+      scenes,
+      parts,
+      libraries,
+      r,
+      minWinSteps,
+      prelude,
+      answer,
+    );
+  /** A round that comes, which only a refused spin does not. */
+  const run = async (
+    r: RecordedRound,
+    minWinSteps?: number,
+    prelude?: Prelude,
+    answerMs = 0,
+  ): Promise<RunResult> => {
+    const played = await play(r, minWinSteps, prelude, { ms: answerMs });
+    if (played.refused) throw new Error("A settled round was not played.");
+    return played;
+  };
 
   for (const [repIndex, rep] of reps.entries()) {
     const wager = BigInt(rep.round.wager);
@@ -1928,6 +2069,25 @@ export async function checkCelebration({
           isLoss: true,
           prelude: celebratePrelude,
         },
+        {
+          label: `${rep.label} late answer after a big win`,
+          round: exactRound,
+          isLoss: false,
+          prelude: celebratePrelude,
+          answerMs: 1_500,
+        },
+      );
+      const { refused } = await play(exactRound, undefined, celebratePrelude, {
+        ms: 1_500,
+        refused: true,
+      });
+      problems.push(
+        ...checkRefused(
+          `${rep.label} refused spin after a big win`,
+          refused!,
+          await run(lossRound, undefined, celebratePrelude, 1_500),
+          parts,
+        ),
       );
     }
 
@@ -1935,10 +2095,11 @@ export async function checkCelebration({
     let maxWin = 0;
     let maxPre = 0;
     for (const entry of repCases) {
-      const first = await run(entry.round, undefined, entry.prelude);
+      const { round, prelude, answerMs } = entry;
+      const first = await run(round, undefined, prelude, answerMs);
       const result =
-        entry.prelude && !first.skippedWhilePresenting
-          ? await run(entry.round, undefined, midBoxesPrelude)
+        prelude && !first.skippedWhilePresenting
+          ? await run(round, undefined, midBoxesPrelude, answerMs)
           : first;
       if (entry.prelude) maxPre = Math.max(maxPre, result.winSteps.length);
       else maxWin = Math.max(maxWin, result.winSteps.length);
@@ -1949,7 +2110,13 @@ export async function checkCelebration({
     const preLoss =
       maxPre > 0 ? await run(lossRound, maxPre, earlyLossPrelude) : undefined;
     for (const { entry, result } of runs) {
-      const refLoss = entry.prelude && preLoss ? preLoss : lossRun;
+      // Reels that waited for their answer stand elsewhere, so that loss waits too.
+      const refLoss =
+        entry.answerMs !== undefined && preLoss
+          ? await run(lossRound, maxPre, earlyLossPrelude, entry.answerMs)
+          : entry.prelude && preLoss
+            ? preLoss
+            : lossRun;
       problems.push(...compareCase(entry, result, refLoss, parts, scenes));
     }
   }
