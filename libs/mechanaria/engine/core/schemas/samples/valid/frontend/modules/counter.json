@@ -87,6 +87,14 @@
   "reads": {
     "isCounting": {
       "gives": "boolean"
+    },
+    "shownAmount": {
+      "about": "The amount that the player sees now, also while it counts or fades away. It is there without an element too, for a page that shows it itself.",
+      "gives": "money"
+    },
+    "isLeaving": {
+      "about": "Whether the amount shown is that of the round before, on its way out.",
+      "gives": "boolean"
     }
   },
   "references": {

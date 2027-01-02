@@ -19,9 +19,10 @@
 import type {
   Json,
   Library,
+  ModelReader,
   ReferenceTarget,
 } from "mechanaria-engine-core/contract";
-import type { Game } from "mechanaria-engine-core/document";
+import type { Game, Page } from "mechanaria-engine-core/document";
 import { engineFields } from "mechanaria-engine-core/engine";
 import {
   blocksOf,
@@ -50,6 +51,7 @@ import { toMinorUnits, type RecordedRound } from "mechanaria-engine-core/wire";
 import type { Scene } from "mechanaria-engine-frontend/scene";
 import { scenesOf } from "./game-parts.ts";
 import { openHeadlessGame, settleMicrotasks } from "./headless-game.ts";
+import { createPageResult, money, resultText } from "./page-readout.ts";
 import { registry } from "./registry.ts";
 import { makeLossFrom, scaleRound } from "./scale-round.ts";
 
@@ -58,6 +60,8 @@ export interface CelebrationCheckInput {
   readonly scene: Scene;
   readonly rounds: ReadonlyMap<string, RecordedRound>;
   readonly math?: { readonly rounds: readonly RecordedRound[] };
+  /** A game with the shared interface may show the won amount on its page alone. */
+  readonly page?: Pick<Page, "controls"> | undefined;
   readonly extraLibraries?: readonly Library[];
 }
 
@@ -339,7 +343,6 @@ function inspectResolved(
     boxElements.has(key),
   );
   for (const key of contradictions) amountElements.delete(key);
-  const firstScene = game.stage[0] ?? Object.keys(scenes)[0] ?? "";
   return {
     reelsCellsByScene,
     highlightElements,
@@ -348,14 +351,17 @@ function inspectResolved(
     winReadoutElements,
     balanceReadoutElements,
     buttonElements,
-    spinButton: spinButton ??
-      fallbackButton ?? { scene: firstScene, element: "spin-button" },
+    // Absent for a game with no button, as with the shared interface.
+    spinButton: spinButton ?? fallbackButton,
     extraRules: [...extraRules],
     winSounds,
   };
 }
 
-type ResolvedParts = ReturnType<typeof inspectResolved>;
+type ResolvedParts = ReturnType<typeof inspectResolved> & {
+  /** The scene has no display for the won amount, so the check reads the page's. */
+  readonly readsPage: boolean;
+};
 
 function selectRepresentativeRounds(
   pool: readonly RecordedRound[],
@@ -461,6 +467,27 @@ type Prelude = {
   readonly mode: "celebrate" | "mid-boxes" | "early-loss";
 };
 
+/** Asks for a round, or skips the one that is shown. */
+function pressSpin(
+  input: ReturnType<typeof openHeadlessGame>["input"],
+  { spinButton }: ResolvedParts,
+) {
+  if (spinButton) input.press(spinButton);
+  else input.pressSpace();
+}
+
+/** What the interface shows of the result, for a scene that has no display for it. */
+function pageReader(
+  model: Pick<ModelReader, "read">,
+  targets: Parameters<typeof createPageResult>[1],
+) {
+  const result = createPageResult(model, targets);
+  return () => {
+    const { shownWin, word, counting } = result();
+    return { ...resultText(shownWin, word), counting };
+  };
+}
+
 async function runSingleRound(
   game: Game,
   scenes: Readonly<Record<string, Scene>>,
@@ -483,29 +510,42 @@ async function runSingleRound(
   let queueIndex = 0;
   let runningBalance = 100_000n;
 
-  const { network, engine, input, audio, stage, clock, failures, read } =
-    openHeadlessGame({
-      game,
-      scenes,
-      libraries,
-      reelsCellsByScene: parts.reelsCellsByScene,
-      post: (path, message) => {
-        if (path === "/api/session") return Promise.resolve(session);
-        const req = message as Readonly<Record<string, unknown>>;
-        const bet = typeof req["bet"] === "string" ? req["bet"] : defaultBet;
-        const served = queue[Math.min(queueIndex++, queue.length - 1)]!;
-        const win = toMinorUnits(served.total, bet, served.wager) ?? "0";
-        runningBalance = runningBalance - BigInt(bet) + BigInt(win);
-        return Promise.resolve({
-          outcome: "settled",
-          requestId:
-            typeof req["requestId"] === "string" ? req["requestId"] : "",
-          bet,
-          balance: String(runningBalance),
-          round: served,
-        });
-      },
-    });
+  const {
+    network,
+    engine,
+    input,
+    audio,
+    stage,
+    clock,
+    failures,
+    model,
+    read,
+    graph,
+  } = openHeadlessGame({
+    game,
+    scenes,
+    libraries,
+    reelsCellsByScene: parts.reelsCellsByScene,
+    post: (path, message) => {
+      if (path === "/api/session") return Promise.resolve(session);
+      const req = message as Readonly<Record<string, unknown>>;
+      const bet = typeof req["bet"] === "string" ? req["bet"] : defaultBet;
+      const served = queue[Math.min(queueIndex++, queue.length - 1)]!;
+      const win = toMinorUnits(served.total, bet, served.wager) ?? "0";
+      runningBalance = runningBalance - BigInt(bet) + BigInt(win);
+      return Promise.resolve({
+        outcome: "settled",
+        requestId: typeof req["requestId"] === "string" ? req["requestId"] : "",
+        bet,
+        balance: String(runningBalance),
+        round: served,
+      });
+    },
+  });
+
+  const page = parts.readsPage
+    ? pageReader(model, graph.scope.targets)
+    : undefined;
 
   const stepUntil = async (max: number, stop: () => boolean) => {
     for (let i = 0; i < max; i++) {
@@ -515,7 +555,7 @@ async function runSingleRound(
     }
   };
   const spinAndStart = async () => {
-    input.press(parts.spinButton);
+    pressSpin(input, parts);
     await stepUntil(200, () => read("lifecycle") === "presenting");
   };
 
@@ -589,7 +629,8 @@ async function runSingleRound(
         if (prelude.mode === "mid-boxes")
           return clock.system.now() - boxesAt >= 300;
         const snap = stage.snapshot();
-        const winText = [...parts.winReadoutElements].some((k) =>
+        const onPage = page !== undefined && page().amount !== money(0);
+        const inScene = [...parts.winReadoutElements].some((k) =>
           elementAt(snap, k)?.attached.some(
             (a) => "text" in a && a.text !== "",
           ),
@@ -598,12 +639,13 @@ async function runSingleRound(
           (read("round.cursor") as number) >= preTarget &&
           (game.stage.some((id) => stage.lifted(id).length > 0) ||
             stage.playedClips.length > clipsAt ||
-            winText)
+            onPage ||
+            inScene)
         );
       });
     }
     skippedWhilePresenting = read("lifecycle") === "presenting";
-    if (skippedWhilePresenting) input.press(parts.spinButton);
+    if (skippedWhilePresenting) pressSpin(input, parts);
     await stepUntil(500, () => read("lifecycle") === "idle");
   }
 
@@ -633,6 +675,7 @@ async function runSingleRound(
       clips: stage.playedClips.slice(lastClip).map(clipOf),
       sounds: audio.started().slice(lastSound),
       playingSounds: [...audio.playing()],
+      page: page?.(),
     };
     lastClip = stage.playedClips.length;
     lastSound = audio.started().length;
@@ -666,7 +709,7 @@ async function runSingleRound(
     clock.advance(16);
   }
 
-  return {
+  const result = {
     restSnapshot,
     spinSteps,
     winSteps,
@@ -683,11 +726,33 @@ async function runSingleRound(
     shownBalance: read("shown.balance"),
     prePayBalance: bal(0n),
     postPayBalance: bal(BigInt(winMinor)),
-    formattedWin: winMinor === "0" ? "" : formatMoney(winMinor, fmt),
+    formattedWin: parts.readsPage
+      ? money(Number(winMinor))
+      : winMinor === "0"
+        ? ""
+        : formatMoney(winMinor, fmt),
     highlightGrids,
     reelGrids,
     skippedWhilePresenting,
   };
+
+  // The next round, whose answer is here while the amount of this one still leaves.
+  let changedOnLeaving: string | undefined;
+  const stood = page?.();
+  if (stood && stood.amount !== money(0)) {
+    pressSpin(input, parts);
+    for (let i = 0; i < 100; i++) {
+      await settleMicrotasks(24);
+      const left = page!();
+      if (left.amount === money(0)) break;
+      if (left.word !== stood.word) {
+        changedOnLeaving = `The word beside ${left.amount} turned from "${stood.word}" to "${left.word}" as the amount left for the next round.`;
+      }
+      clock.advance(16);
+    }
+  }
+
+  return { ...result, changedOnLeaving };
 }
 
 type RunResult = Awaited<ReturnType<typeof runSingleRound>>;
@@ -805,6 +870,7 @@ function compareCase(
     ["Quiet", quiet],
     ["Losing", loss],
   ] as const) {
+    if (run.changedOnLeaving) fail(run.changedOnLeaving);
     if (run.failures.length > 0) {
       fail(`${tag} round failed: ${run.failures.map(String).join("; ")}`);
     }
@@ -842,7 +908,11 @@ function compareCase(
   const quietWaves = waves.filter((w) => w.evalIdx < quietUntilCursor);
   const winningQuietWaves = quietWaves.filter((w) => w.accepted.length > 0);
   const formatWin = (minor: string) =>
-    minor === "0" ? "" : formatMoney(minor, quiet.fmt);
+    parts.readsPage
+      ? money(Number(minor))
+      : minor === "0"
+        ? ""
+        : formatMoney(minor, quiet.fmt);
   const formatBal = (minor: string) =>
     formatMoney(String(quiet.baseBalance + BigInt(minor)), quiet.fmt);
 
@@ -1115,6 +1185,75 @@ function compareCase(
     }
   };
 
+  /** Where a step of the winning run stands to the award of its evaluation. */
+  const awardTime = (step: RecordedStep, wave: EvalWave | undefined) => {
+    if (
+      step.lifecycle === "idle" ||
+      wave?.firstAwardIdx === undefined ||
+      wave.lastAwardIdx === undefined
+    ) {
+      return "after";
+    }
+    if (step.cursor < wave.firstAwardIdx) return "before";
+    return step.cursor <= wave.lastAwardIdx ? "during" : "after";
+  };
+
+  /** The word that the page showed last beside an amount, of each run. */
+  const words = new Map<string, string>();
+
+  /** The rules of a win readout, for what the page shows, and the word beside it. */
+  const checkPageResult = (
+    q: RecordedStep,
+    l: RecordedStep,
+    waveIdx: number,
+  ) => {
+    const wave = waveIdx >= 0 ? quietWaves[waveIdx] : undefined;
+    for (const [side, step] of [
+      ["quiet", q],
+      ["loss", l],
+    ] as const) {
+      if (!step.page) continue;
+      const { amount, word, counting } = step.page;
+      const quietly = side === "loss" || isLoss || step.phase === "spin";
+      const prevWin = formatWin(quietly ? "0" : (wave?.prevTotalMinor ?? "0"));
+      const afterWin = formatWin(
+        quietly ? "0" : (wave?.afterTotalMinor ?? "0"),
+      );
+      const when = quietly ? "after" : awardTime(step, wave);
+      const allowed =
+        when === "before"
+          ? [prevWin]
+          : when === "during"
+            ? [prevWin, afterWin]
+            : [afterWin];
+      if (!allowed.includes(amount)) {
+        fail(
+          `Unexpected win amount "${amount}" on the page (expected "${allowed.join('" or "')}", ${side}, cursor=${step.cursor})`,
+        );
+      } else if (!quietly && step.lifecycle === "idle") {
+        sawWinAmount ||= amount === quiet.formattedWin;
+      }
+      // An amount up to the bet is a "Win" only while it counts to one above the
+      // bet, and never once it has been "Returned".
+      const shown = parseDisplayedMinor(amount) ?? 0n;
+      const bet = BigInt(quiet.bet);
+      const upToBet = shown > 0n && shown <= bet;
+      const toAboveBet = BigInt(wave?.afterTotalMinor ?? "0") > bet;
+      const expectedWord = !upToBet
+        ? "Win"
+        : counting && toAboveBet
+          ? (words.get(side) ?? "Win")
+          : "Returned";
+      if (shown > 0n) words.set(side, word);
+      else words.delete(side);
+      if (word !== expectedWord) {
+        fail(
+          `The page shows "${word}" beside ${amount} (expected "${expectedWord}", ${side}, cursor=${step.cursor})`,
+        );
+      }
+    }
+  };
+
   const checkReadout = (
     key: string,
     kind: "win" | "balance",
@@ -1172,18 +1311,9 @@ function compareCase(
         const afterWin = formatWin(afterMinor);
         const prevBal = formatBal(prevMinor);
         const afterBal = formatBal(afterMinor);
-        const beforeAward =
-          step.lifecycle !== "idle" &&
-          wave !== undefined &&
-          wave.firstAwardIdx !== undefined &&
-          step.cursor < wave.firstAwardIdx;
-        const duringAward =
-          step.lifecycle !== "idle" &&
-          wave !== undefined &&
-          wave.firstAwardIdx !== undefined &&
-          wave.lastAwardIdx !== undefined &&
-          step.cursor >= wave.firstAwardIdx &&
-          step.cursor <= wave.lastAwardIdx;
+        const when = awardTime(step, wave);
+        const beforeAward = when === "before";
+        const duringAward = when === "during";
 
         if (kind === "balance") {
           const ok = beforeAward
@@ -1468,6 +1598,7 @@ function compareCase(
           }
         }
       }
+      checkPageResult(q, l, waveIdx);
       reportDiff(fail, "Clip", q.clips, l.clips);
       // Symbols that fall stop as reels do, and sound like them. A loss has no fall.
       const falls =
@@ -1583,7 +1714,12 @@ async function checkMonotonicAmounts(
   libraries: readonly Library[],
   sources: readonly { readonly label: string; readonly round: RecordedRound }[],
 ): Promise<string[]> {
-  if (sources.length === 0 || parts.winReadoutElements.size === 0) return [];
+  if (
+    sources.length === 0 ||
+    (parts.winReadoutElements.size === 0 && !parts.readsPage)
+  ) {
+    return [];
+  }
   const problems: string[] = [];
   const betLevels = betLevelsOf(game);
   const defaultBet = betLevels[0] ?? "100";
@@ -1605,34 +1741,35 @@ async function checkMonotonicAmounts(
     };
     const fmt = { currency: session.currency, language: session.language };
     let runningBalance = BigInt(session.balance);
-    const { engine, network, input, stage, clock, read } = openHeadlessGame({
-      game,
-      scenes,
-      libraries,
-      reelsCellsByScene: parts.reelsCellsByScene,
-      post: (path, message) => {
-        if (path === "/api/session") {
-          return Promise.resolve({
-            ...session,
-            balance: String(runningBalance),
-          });
-        }
-        if (path === "/api/spin") {
-          const req = message as { requestId: string; bet: string };
-          const r = nextRound!;
-          const win = toMinorUnits(r.total, req.bet, r.wager) ?? "0";
-          runningBalance = runningBalance - BigInt(req.bet) + BigInt(win);
-          return Promise.resolve({
-            outcome: "settled",
-            requestId: req.requestId,
-            bet: req.bet,
-            balance: String(runningBalance),
-            round: r,
-          });
-        }
-        return Promise.reject(new Error(`Unexpected ${path}`));
-      },
-    });
+    const { engine, network, input, stage, clock, model, graph, read } =
+      openHeadlessGame({
+        game,
+        scenes,
+        libraries,
+        reelsCellsByScene: parts.reelsCellsByScene,
+        post: (path, message) => {
+          if (path === "/api/session") {
+            return Promise.resolve({
+              ...session,
+              balance: String(runningBalance),
+            });
+          }
+          if (path === "/api/spin") {
+            const req = message as { requestId: string; bet: string };
+            const r = nextRound!;
+            const win = toMinorUnits(r.total, req.bet, r.wager) ?? "0";
+            runningBalance = runningBalance - BigInt(req.bet) + BigInt(win);
+            return Promise.resolve({
+              outcome: "settled",
+              requestId: req.requestId,
+              bet: req.bet,
+              balance: String(runningBalance),
+              round: r,
+            });
+          }
+          return Promise.reject(new Error(`Unexpected ${path}`));
+        },
+      });
 
     if (layout === "portrait") stage.turn(true);
     network.start(engine);
@@ -1642,7 +1779,11 @@ async function checkMonotonicAmounts(
       clock.advance(16);
     }
 
+    const page = parts.readsPage
+      ? pageReader(model, graph.scope.targets)
+      : undefined;
     const readWinText = (): string => {
+      if (page) return page().amount;
       const snap = stage.snapshot();
       for (const key of parts.winReadoutElements) {
         const el = elementAt(snap, key);
@@ -1666,10 +1807,13 @@ async function checkMonotonicAmounts(
       const expectedMinor = BigInt(
         toMinorUnits(round.total, defaultBet, round.wager) ?? "0",
       );
-      const expectedFormatted =
-        expectedMinor === 0n ? "" : formatMoney(String(expectedMinor), fmt);
+      const expectedFormatted = parts.readsPage
+        ? money(Number(expectedMinor))
+        : expectedMinor === 0n
+          ? ""
+          : formatMoney(String(expectedMinor), fmt);
       const spinStart = clock.system.now();
-      input.press(parts.spinButton);
+      pressSpin(input, parts);
       for (let i = 0; i < 100; i += 1) {
         await settleMicrotasks(12);
         if (read("lifecycle") === "presenting") break;
@@ -1718,17 +1862,28 @@ export async function checkCelebration({
   scene,
   rounds,
   math,
+  page,
   extraLibraries = [],
 }: CelebrationCheckInput): Promise<string[]> {
   const problems: string[] = [];
   const scenes = scenesOf({ scene });
   const libraries = [...registry, ...extraLibraries];
-  const parts = inspectResolved(
+  const resolved = inspectResolved(
     game,
     scenes,
     libraries,
     [...rounds.values(), ...(math?.rounds ?? [])].some(hasFall),
   );
+  const hasNoReadout = resolved.winReadoutElements.size === 0;
+  const parts: ResolvedParts = {
+    ...resolved,
+    readsPage: hasNoReadout && page?.controls === true,
+  };
+  if (hasNoReadout && !parts.readsPage) {
+    problems.push(
+      "The amount that is won is shown nowhere: the scene has no display for it, and the page has no interface.",
+    );
+  }
   for (const key of parts.contradictions) {
     problems.push(
       `${key} has a highlight with wins.quiet "box" and one with "amount". Give them the same word.`,

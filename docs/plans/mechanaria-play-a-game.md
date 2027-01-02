@@ -818,6 +818,25 @@ With the former values (speed 28, first stop 1,200 ms, `stagger` 280, `startStag
 
 **Verify** Size, darkness and light follow the named numbers in steps of 10 ms for one, three and ten lines, and go back from where they are within 180 ms whenever they are taken away. No two winners overlap in any frame with fifteen winners, a corner cell, both layouts, portrait rows of another height and one and three open reels. Returns of zero, half the bet, exactly the bet and a hundredth above it. In a started game, the amount of a quiet return appears 170 ms after the last reel stops, at most two pictures later, and stays until the next spin starts. A press, a spin 100 ms and 350 ms after a win, a rotation, a reload and lost graphics in the coming, the holding and the leaving. A round makes and uploads no texture, and the draws with fifteen winners are named before and after.
 
+### Slice 13: The shared interface over a game
+
+- **Status:** merged in #996
+- **Merge:** on green
+- **Depends on:** Slice 5c
+- **Touches:** `apps/mechanaria/**`, `libs/mechanaria/engine/**`, `libs/mechanaria/modules/counter/**`, `libs/mechanaria/groups/**`, `docs/plans/mechanaria-play-a-game.md`
+
+A game whose `page.json` says `"controls": true` is played with one shared interface over its scene: balance, bet, win, Spin with Stop and Skip, Auto, sound with its volumes, full screen on touch screens, and a menu with the rules. The game then has no buttons or displays of its own. A page without the line is unchanged and loads nothing of the interface.
+
+Rules:
+
+- The interface reads the model and the counter, and asks for a spin or a bet as a game's own buttons would. It computes no money, and shows nothing of a result before the counter does.
+- "Win" or "Returned" changes only with the amount shown. A return up to the bet is "Returned" and stays quiet.
+- One press does one thing, decided when it begins, and the rest of it is swallowed, its repeats, release and click among them.
+- Auto exists only where the session allows `autoplay`. Each of its rounds is an ordinary spin. It checks the balance and the loss limit right before each bet, and ends at a press that stops it, a hidden page, a lost connection, lost graphics or a refused round.
+- The scene makes room for the interface: every reel and open tall picture stays clear of each control at every size. The interface never moves for a scene.
+- A game that asks for the interface and has its own buttons or displays, has no counter, or uses a currency without two decimals, is refused by name.
+- The celebration check reads the amount and the word on the page when the scene shows no amount, and fails when neither shows one.
+
 ### Slice 13a: Sounds with several files
 
 - **Status:** authorized on Jan 1, 2027

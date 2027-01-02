@@ -1,7 +1,9 @@
-import type { Game } from "mechanaria-engine-core/document";
+import { mustPass } from "mechanaria-engine-core/contract";
+import { checkGame, type Game } from "mechanaria-engine-core/document";
 import { readScene } from "mechanaria-engine-frontend/scene";
 import { expect, it } from "vitest";
-import { checkFrontend, checkFrontendErrors } from "./check-frontend.ts";
+import { checkFrontendErrors } from "./check-frontend.ts";
+import { checkFrontend } from "./check-made-game.ts";
 import { facts, game, scene } from "./game.test-support.ts";
 import { statusWords } from "./status-line.ts";
 
@@ -120,6 +122,130 @@ it("reports an unknown look at its call and includes the scene's drawing warning
     message: "Missing upright bonus table.",
   });
 });
+
+it("refuses the shared interface for a game it cannot lie over", () => {
+  /** The game without the elements that the interface takes the place of. */
+  const bare = JSON.parse(JSON.stringify(game)) as {
+    frontend: { children: Record<string, { references?: object }> };
+    backend: { children: Record<string, { settings: object }> };
+  };
+  const { children } = bare.frontend;
+  delete children["hud"]!.references;
+  for (const name of ["balance", "bet", "win"]) delete children[name];
+  Reflect.deleteProperty(
+    children["winPresentation"]!.references!,
+    "counter.root",
+  );
+  const refusals = (change: (changed: typeof bare) => void) => {
+    const changed = structuredClone(bare);
+    change(changed);
+    return checkFrontend({
+      game: mustPass("The game", checkGame(changed)),
+      facts,
+      scene,
+      page: { schemaVersion: 1, controls: true },
+    })
+      .errors.map(({ message }) => message)
+      .filter((message) => message.startsWith('The page has "controls"'));
+  };
+
+  expect(refusals(() => {})).toEqual([]);
+  const own = refusals((changed) => {
+    changed.frontend = JSON.parse(
+      JSON.stringify(game.frontend),
+    ) as typeof changed.frontend;
+  }).join("\n");
+  expect(own).toContain('button or display "winPresentation.counter"');
+  expect(own).toContain('button or display "hud.balance"');
+  expect(own).toContain('button or display "hud.spinButton"');
+  expect(
+    refusals((changed) => {
+      delete changed.frontend.children["winPresentation"];
+    }),
+  ).toEqual([expect.stringContaining("from a counter")]);
+  expect(
+    refusals((changed) => {
+      Object.assign(Object.values(changed.backend.children)[0]!.settings, {
+        currency: "JPY",
+      });
+    }),
+  ).toEqual([expect.stringContaining("JPY does not")]);
+});
+
+/** The test game as a page with the interface takes it: no buttons and no displays. */
+function bareGame() {
+  const bare = JSON.parse(JSON.stringify(game)) as {
+    frontend: {
+      children: Record<string, { references?: object; settings?: object }>;
+    };
+    backend: { children: Record<string, { settings: object }> };
+  };
+  const { children } = bare.frontend;
+  delete children["hud"]!.references;
+  for (const name of ["balance", "bet", "win"]) delete children[name];
+  Reflect.deleteProperty(
+    children["winPresentation"]!.references!,
+    "counter.root",
+  );
+  return bare;
+}
+
+it.each(["root", "face"])("refuses a button of its own by its %s", (part) => {
+  const bare = bareGame();
+  bare.frontend.children["extra"] = {
+    ...{ library: "mechanaria-button-frontend", version: "0.1.0" },
+    settings: {},
+    references: {
+      [part]: { scene: "pocket-table", element: "balance-readout" },
+    },
+  };
+  expect(
+    checkFrontend({
+      game: mustPass("The game", checkGame(bare)),
+      facts,
+      scene,
+      page: { schemaVersion: 1, controls: true },
+    })
+      .errors.map(({ message }) => message)
+      .join("\n"),
+  ).toContain('button or display "extra"');
+});
+
+/** The test game with one label, as it is changed here, and what is refused of it. */
+function labelRefusals(references: string, format: string) {
+  const bare = bareGame();
+  bare.frontend.children["sign"] = {
+    ...{ library: "mechanaria-label-frontend", version: "0.1.0" },
+    settings: { word: "balance", format },
+    references: {
+      [references]: { scene: "pocket-table", element: "balance-readout" },
+    },
+  };
+  return checkFrontend({
+    game: mustPass("The game", checkGame(bare)),
+    facts,
+    scene,
+    page: { schemaVersion: 1, controls: true },
+  })
+    .errors.map(({ message }) => message)
+    .filter((message) => message.startsWith('The page has "controls"'));
+}
+
+it.each(["root", "value", "word"])(
+  "refuses a label that shows an amount by its %s",
+  (reference) => {
+    expect(labelRefusals(reference, "money")).toEqual([
+      expect.stringContaining('button or display "sign"'),
+    ]);
+  },
+);
+
+it.each(["root", "value", "word"])(
+  "allows a plain sign, set by its %s",
+  (reference) => {
+    expect(labelRefusals(reference, "none")).toEqual([]);
+  },
+);
 
 it("refuses a soft edge at reels that repeat their grid, as the scene is read", () => {
   const reelSet = game.frontend.children["reelSet"]!;

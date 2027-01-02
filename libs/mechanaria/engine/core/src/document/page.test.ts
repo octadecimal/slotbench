@@ -59,6 +59,7 @@ describe("page.json", () => {
       fullscreen: false,
       credit: false,
       info: undefined,
+      controls: false,
       recordedRounds: undefined,
       noIndex: true,
     });

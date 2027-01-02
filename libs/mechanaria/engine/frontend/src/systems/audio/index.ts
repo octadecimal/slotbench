@@ -33,10 +33,15 @@ export interface AudioOptions {
   };
 }
 
+/** How loud each kind of sound is, from 0 to 1. */
+export type AudioLevels = Readonly<Record<SoundBank[string]["kind"], number>>;
+
 /** A sound's decoded files, variant by variant. */
 export type DecodedSound = readonly (readonly AudioBuffer[])[];
 
 export interface PageAudio extends RunningSystem<Audio> {
+  /** Turns each kind of sound up or down, also what plays now. All are 1 at first. */
+  readonly level: (levels: AudioLevels) => void;
   /** Cuts voices immediately, including those fading out. */
   readonly cut: (which?: "sustained") => void;
   /** Ends every sound, and lets go of the page and the speakers, for good. */
@@ -80,6 +85,23 @@ export async function createAudio({
     end.connect(speakers.destination);
     return end;
   };
+  let levels: AudioLevels = { effect: 1, ambience: 1, music: 1 };
+  /** One node for each kind of sound, once there are speakers. */
+  const mixes = new Map<keyof AudioLevels, GainNode>();
+  const mixOf = (kind: keyof AudioLevels) => {
+    if (!context) return undefined;
+    let mix = mixes.get(kind);
+    if (!mix) {
+      mix = new GainNode(context, { gain: levels[kind] });
+      mix.connect(endOf(context));
+      mixes.set(kind, mix);
+    }
+    return mix;
+  };
+  const level: PageAudio["level"] = (next) => {
+    levels = next;
+    for (const [kind, mix] of mixes) mix.gain.value = next[kind];
+  };
   const { allow, stop, contract, system, running } = runAudio({
     bank,
     scenes,
@@ -95,7 +117,8 @@ export async function createAudio({
       if (places && !sound) {
         throw new Error(`"${id}" has no file for place ${take.place}.`);
       }
-      const node = output ? output.node() : context && endOf(context);
+      const kind = bank[id]?.kind;
+      const node = output ? output.node() : kind && mixOf(kind);
       if (!node || !sound) return undefined;
       const voice = playIn(node, sound, take, () => {
         voices.delete(voice.cut);
@@ -118,6 +141,7 @@ export async function createAudio({
       system,
       running,
       cut,
+      level,
       stop() {
         cut();
         stop();
@@ -161,6 +185,7 @@ export async function createAudio({
     system,
     running,
     cut,
+    level,
     stop() {
       waiting.abort();
       listening.abort();

@@ -13,6 +13,10 @@ const minorDigits: Readonly<Record<string, number>> = Object.fromEntries(
   ),
 );
 
+/** Whether the currency counts in hundredths. */
+export const hasTwoDecimals = (currency: string) =>
+  (minorDigits[currency] ?? 2) === 2;
+
 /**
  * What to give `Intl` for the language of a session, which may be a tag that `Intl`
  * throws for, such as `zh-cmn-Hans-CN`. It has every shorter tag that `Intl` takes, down
