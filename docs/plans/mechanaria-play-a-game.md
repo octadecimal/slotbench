@@ -883,6 +883,23 @@ Rules:
 - Reels that a stop brings in within 55 ms of each other sound as one.
 - For the later regulatory pass: what stands in Auto's place in a game that does not allow Auto. Until then the place stays empty.
 
+### Slice 13d: The last win stays, money looks like money, and a demo starts over
+
+- **Status:** authorized on Jan 2, 2027
+- **Merge:** on green
+- **Depends on:** Slice 13b
+- **Touches:** `apps/mechanaria/client/**`, `libs/mechanaria/modules/session/**`, `docs/plans/mechanaria-play-a-game.md`
+
+In every game with the shared interface the last win stays in its place while the next spin rolls, every amount of money reads like $1,023.00, music starts at 20% and the sound of the place at 10%, and a demo that ran out of credits can start over.
+
+Rules:
+
+- What stands when a round is over, its word and its amount, stands still until the last reel of the next spin has landed. A new amount then takes its place, or it leaves. After a refused or abandoned spin it stays. The running total of a round stays for the whole round.
+- The celebration check accepts the last round's exact words while the reels roll, and nothing else of it.
+- Money is written by `formatMoney`, in the session's currency and language. A session that names no currency plays in US dollars.
+- A level of sound that the player set stays. Settings kept before this slice hold every level, so there an old start, ambience 20 or music 0, counts as not set.
+- Where the page plays by itself, a balance below the bet offers "Reset demo" in Auto's place. It gives the first balance back in the same tab, places no bet, and ends the record of the last round. A page with a server never offers it.
+
 ### Slice 13c: The sample games use the shared interface
 
 - **Status:** proposed

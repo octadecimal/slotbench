@@ -67,6 +67,8 @@ export interface ControlsOptions {
   /** An amount in whole hundredths as the player reads it. */
   readonly money: (hundredths: number) => string;
   readonly mixer?: Mixer;
+  /** Gives a demo its first balance again. Absent where a server owns the balance. */
+  readonly reset?: () => void;
   readonly now: () => number;
 }
 
@@ -151,6 +153,7 @@ export function mountControls({
   chooseBet,
   money,
   mixer,
+  reset,
   now,
 }: ControlsOptions): Controls {
   const window = page.defaultView;
@@ -553,13 +556,22 @@ export function mountControls({
       remaining !== 0 && remaining !== UNLIMITED ? String(remaining) : "",
     );
 
-    const mode = remaining !== 0 ? "end" : low ? "low" : "open";
+    // In Auto's place, a demo that has run out starts over.
+    const over = low && remaining === 0 && reset !== undefined;
+    const mode =
+      remaining !== 0 ? "end" : over ? "reset" : low ? "low" : "open";
     // Not `hidden`: its row keeps its height, so that no other control moves.
-    setAttribute(autoButton, "data-absent", String(!state.autoAllowed));
+    setAttribute(
+      autoButton,
+      "data-absent",
+      String(!state.autoAllowed && !over),
+    );
     const autoHadFocus = page.activeElement === autoButton;
     setDisabled(
       autoButton,
-      !state.ready || disconnected || (remaining === 0 && (working || low)),
+      !state.ready ||
+        disconnected ||
+        (remaining === 0 && (working || (low && !over))),
     );
     setAttribute(autoButton, "aria-pressed", String(remaining !== 0));
     setAttribute(
@@ -569,14 +581,22 @@ export function mountControls({
         ? AUTO_WORDS.endUnlimited
         : remaining !== 0
           ? `End auto, ${remaining} ${remaining === 1 ? "round" : "rounds"} left`
-          : low
-            ? "Low balance"
-            : "Auto play",
+          : over
+            ? "Reset demo"
+            : low
+              ? "Low balance"
+              : "Auto play",
     );
     setAttribute(autoButton, "data-mode", mode);
     setText(
       autoLabel,
-      remaining !== 0 ? "End auto" : low ? "Low balance" : "Auto",
+      remaining !== 0
+        ? "End auto"
+        : over
+          ? "Reset demo"
+          : low
+            ? "Low balance"
+            : "Auto",
     );
     setText(
       autoCount,
@@ -584,9 +604,11 @@ export function mountControls({
         ? AUTO_WORDS.unlimited
         : remaining !== 0
           ? `${remaining} left`
-          : "",
+          : over
+            ? "Low balance"
+            : "",
     );
-    setHidden(autoCount, remaining === 0);
+    setHidden(autoCount, remaining === 0 && !over);
 
     setDisabled(
       betButton,
@@ -1088,6 +1110,12 @@ export function mountControls({
   });
   on(fullscreenButton, "click", toggleFullscreen);
   on(autoButton, "click", () => {
+    if (autoButton.dataset["mode"] === "reset") {
+      reset?.();
+      sync();
+      announce(`Balance ${money(read().balance)} demo credits.`);
+      return;
+    }
     if (remaining === 0) {
       openPanel("auto");
       return;

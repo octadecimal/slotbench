@@ -66,9 +66,12 @@ export function createPageResult(
   /** It, while the next round has nothing to put in its place. */
   let held: typeof stood;
   let rolled = false;
+  /** Whether a round has come since it was held. */
+  let came = false;
   return () => {
     const leaving = counter.read("isLeaving") === true;
-    const idle = model.read("lifecycle") === "idle";
+    const lifecycle = model.read("lifecycle");
+    const idle = lifecycle === "idle";
     // An amount that still leaves in the next round is the last one's, never a new one.
     const shownWin = leaving && !idle ? 0 : Number(counter.read("shownAmount"));
     const counting = counter.read("isCounting") === true;
@@ -93,14 +96,22 @@ export function createPageResult(
     const said: Word = shownWin === 0 ? "Win" : (word ??= "Returned");
 
     if (idle) {
-      stood = shownWin > 0 ? { shownWin, word: said } : undefined;
-      held = undefined;
+      // A spin that was refused or given up brought no round: the last one still stands.
+      // A session that starts forgets its payout, and with that it goes.
+      if (!held || came || shownWin > 0 || settled.amount === 0) {
+        held = undefined;
+        stood = shownWin > 0 ? { shownWin, word: said } : undefined;
+      } else {
+        stood = held;
+      }
     } else if (stood) {
       held = stood;
       stood = undefined;
       rolled = false;
+      came = false;
     }
-    if (held) {
+    if (held && !idle) {
+      came ||= lifecycle === "presenting";
       const rolling = reels.some(
         ({ running }) => Number(running.read("landsIn")) >= 0,
       );

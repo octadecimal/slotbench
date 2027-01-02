@@ -74,6 +74,37 @@ const baseData: StandaloneData = {
 };
 
 describe("standalone responder", () => {
+  it("starts over with the first balance and no round, in the same session", async () => {
+    const mem = makeMemory();
+    const signal = new AbortController().signal;
+    const open = () =>
+      createStandaloneResponder({
+        data: baseData,
+        storage: mem.storage,
+        randomBytes: (len) => new Uint8Array(len),
+      });
+    const responder = open();
+    const first = checkSession(
+      await responder.post("/api/session", {}, signal),
+    );
+    if (!first.ok) throw new Error("There is no session.");
+    const { sessionId } = first.value;
+    const spin = { sessionId, requestId: "r".repeat(36), bet: "500" };
+    await responder.post("/api/spin", spin, signal);
+
+    const again = responder.startOver();
+    expect(again).toEqual(first.value);
+    // A tab that is opened again finds the same.
+    expect(
+      checkSession(await open().post("/api/session", { sessionId }, signal)),
+    ).toEqual({ ok: true, value: first.value });
+    // The round before is forgotten: its request id pays again.
+    const repeated = checkRoundAnswer(
+      await responder.post("/api/spin", spin, signal),
+    );
+    expect(repeated).toMatchObject({ ok: true, value: { balance: "500" } });
+  });
+
   it("answers session, spin, idempotent repeats, refusals, and preserves balance and lastRound across reload", async () => {
     const mem = makeMemory();
     const signal = new AbortController().signal;

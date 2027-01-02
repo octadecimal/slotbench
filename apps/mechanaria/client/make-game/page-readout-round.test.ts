@@ -73,19 +73,20 @@ describe.each([
     await until(() => model.read("lifecycle") === "idle");
     expect(read()).toEqual({ amount: paid, word });
     input.pressSpace();
-    let stood = 0;
-    let now = read();
-    for (let i = 0; i < 1_000 && now.amount === paid; i += 1) {
-      expect(now.word).toBe(word);
-      stood += 1;
-      clock.advance(16);
-      await settleMicrotasks();
-      now = read();
-    }
-    expect(stood).toBeGreaterThan(1);
-    // Never an empty place between the two.
-    expect(now.amount).not.toBe("€0.00");
-    expect(now.amount).not.toBe(paid);
+    const seen: ReturnType<typeof read>[] = [];
+    let presented = false;
+    await until(() => {
+      seen.push(read());
+      presented ||= model.read("lifecycle") === "presenting";
+      return presented && model.read("lifecycle") === "idle";
+    });
+    // The last round's words while the reels roll, and never an empty place.
+    expect(seen.slice(0, 2)).toEqual([
+      { amount: paid, word },
+      { amount: paid, word },
+    ]);
+    expect(seen.map((one) => one.amount)).not.toContain("€0.00");
+    expect(read()).toEqual({ amount: paid, word });
   });
 });
 

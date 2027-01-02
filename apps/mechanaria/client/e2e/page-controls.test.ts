@@ -514,6 +514,25 @@ test("keeps Spin bright from its press until it is Stop", async ({ page }) => {
   expect(await faintest).toBeGreaterThan(0.99);
 });
 
+test("offers no way to start over where a server owns the balance", async ({
+  page,
+}) => {
+  await page.route("**/api/session", async (route) => {
+    const response = await route.fetch();
+    const session = (await response.json()) as object;
+    await route.fulfill({ response, json: { ...session, balance: "50" } });
+  });
+  server = createServer(serverPort);
+  await server.start({ game: folder, rounds: "loss" });
+  await page.goto(dev.resolvedUrls!.local[0]!);
+  await expect(spin(page)).toHaveAttribute("aria-label", "Low balance", {
+    timeout: 30_000,
+  });
+  await expect(auto(page)).toBeDisabled();
+  await expect(auto(page)).toContainText("Low balance");
+  await expect(button(page, "Reset demo")).toHaveCount(0);
+});
+
 test("pays once for a press, and only on release", async ({ page }) => {
   const { asked } = await open(page);
   const box = (await spin(page).boundingBox())!;
@@ -1422,12 +1441,12 @@ test("keeps the volumes, also through a rotation and a reload", async ({
   await page.getByRole("button", { name: /^Audio/ }).click();
   const volumes = page.getByRole("slider");
   await expect(volumes).toHaveCount(3);
-  for (const [index, value] of ["100", "20", "0"].entries()) {
+  for (const [index, value] of ["100", "10", "20"].entries()) {
     await expect(volumes.nth(index)).toHaveValue(value);
   }
   await volumes.nth(1).press("ArrowRight");
   await page.setViewportSize({ width: 360, height: 640 });
-  await expect(volumes.nth(1)).toHaveValue("21");
+  await expect(volumes.nth(1)).toHaveValue("11");
   await page.keyboard.press("Escape");
   await expect(page.locator("dialog")).toBeHidden();
   await button(page, "Mute sound").click();
@@ -1436,9 +1455,34 @@ test("keeps the volumes, also through a rotation and a reload", async ({
   await expect(button(page, "Unmute sound")).toBeEnabled({ timeout: 30_000 });
   await button(page, "Game menu").click();
   await page.getByRole("button", { name: /^Audio/ }).click();
-  await expect(volumes.nth(1)).toHaveValue("21");
+  await expect(volumes.nth(1)).toHaveValue("11");
   expect(problems).toEqual([]);
 });
+
+/** Kept before only the chosen levels were, by a player who muted and set nothing. */
+for (const [name, kept, shown] of [
+  ["the old starts", { effect: 100, ambience: 20, music: 0 }, ["10", "20"]],
+  [
+    "levels that were set",
+    { effect: 100, ambience: 35, music: 60 },
+    ["35", "60"],
+  ],
+] as const) {
+  test(`reads ${name} from a settings' earlier form`, async ({ page }) => {
+    await page.addInitScript((levels) => {
+      localStorage.setItem(
+        "mechanaria-sound",
+        JSON.stringify({ sound: true, ...levels }),
+      );
+    }, kept);
+    await open(page);
+    await button(page, "Game menu").click();
+    await page.getByRole("button", { name: /^Audio/ }).click();
+    const volumes = page.getByRole("slider");
+    await expect(volumes.nth(1)).toHaveValue(shown[0]);
+    await expect(volumes.nth(2)).toHaveValue(shown[1]);
+  });
+}
 
 test("changes how loud a channel plays", async ({ page }) => {
   await page.addInitScript(() => {
@@ -1940,6 +1984,39 @@ test.describe("standalone page", () => {
 
   test.afterAll(async () => {
     await site.close();
+  });
+
+  test("starts over when the demo has run out, also in a tab opened again", async ({
+    page,
+  }) => {
+    await page.goto(site.resolvedUrls!.local[0]!);
+    await expect(spin(page)).toBeEnabled({ timeout: 30_000 });
+    // As after a demo that was played down to less than a bet.
+    await page.evaluate(() => {
+      const key = Object.keys(sessionStorage).find((one) =>
+        one.startsWith("mechanaria:standalone:"),
+      )!;
+      const kept = JSON.parse(sessionStorage.getItem(key)!) as object;
+      sessionStorage.setItem(
+        key,
+        JSON.stringify({ ...kept, balance: "50", answers: [] }),
+      );
+    });
+    await page.reload();
+    await expect(balance(page)).toHaveText("$0.50", { timeout: 30_000 });
+    const reset = button(page, "Reset demo");
+    await expect(reset).toBeEnabled();
+    await expect(reset).toContainText("Low balance");
+    await reset.click();
+    await expect(balance(page)).toHaveText("$1,000.00");
+    await expect(button(page, "Auto play")).toBeEnabled();
+    await expect(spin(page)).toBeEnabled();
+    await expect(page.locator(".sb-result")).toHaveAttribute(
+      "data-kind",
+      "none",
+    );
+    await page.reload();
+    await expect(balance(page)).toHaveText("$1,000.00", { timeout: 30_000 });
   });
 
   test("keeps its recorded rounds clear of every control", async ({ page }) => {

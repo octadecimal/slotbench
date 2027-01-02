@@ -532,6 +532,22 @@ export async function openPageGame(
       },
     });
 
+    // With the shared interface no round is over before the next bet may be placed, also
+    // when something else than its button asks for the spin.
+    const played: typeof engine = features.controls
+      ? {
+          ...engine,
+          start: ({ rules, ...session }) =>
+            engine.start({
+              ...session,
+              rules: {
+                ...rules,
+                minimumSpinMs: Math.max(rules.minimumSpinMs, ROUND_MS),
+              },
+            }),
+        }
+      : engine;
+
     if (features.controls) {
       const { startPageControls } = await import("./page-controls.ts");
       if (!canvas) throw new Error("The page has no canvas.");
@@ -553,6 +569,9 @@ export async function openPageGame(
         clock: clock.system,
         storage: createGuardedStorage(() => localStorage),
         locked: wantsCheck || wantsProbe,
+        ...(standaloneResponder && {
+          startOver: () => played.start(standaloneResponder.startOver()),
+        }),
       });
       cleanups.push(() => controls?.stop());
       if (!loader) controls.show();
@@ -590,23 +609,7 @@ export async function openPageGame(
       cleanups.push(() => roundsUi?.stop());
     }
 
-    // With the shared interface no round is over before the next bet may be placed, also
-    // when something else than its button asks for the spin.
-    network.start(
-      features.controls
-        ? {
-            ...engine,
-            start: ({ rules, ...session }) =>
-              engine.start({
-                ...session,
-                rules: {
-                  ...rules,
-                  minimumSpinMs: Math.max(rules.minimumSpinMs, ROUND_MS),
-                },
-              }),
-          }
-        : engine,
-    );
+    network.start(played);
 
     const startLate = <Module>(
       load: Promise<Module>,

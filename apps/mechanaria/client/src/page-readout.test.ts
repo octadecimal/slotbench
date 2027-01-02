@@ -91,10 +91,22 @@ describe("the last win while the next spin rolls", () => {
     expect(one.at("presenting", { landsIn: -1 }, 0)).toBe("");
   });
 
-  it("is gone with a round that ends without an answer", () => {
+  it("stays when the spin is refused, also into the next one", () => {
+    const one = afterAWin();
+    // The reels may have rolled for a round that then never came.
+    one.at("waiting", { shownAmount: "0", landsIn: 900 });
+    expect(one.at("idle", { landsIn: -1 })).toBe("Win 500");
+    expect(one.at("idle")).toBe("Win 500");
+    expect(one.at("waiting", { landsIn: 900 })).toBe("Win 500");
+    expect(one.at("presenting", { landsIn: -1 }, 0)).toBe("");
+  });
+
+  it("is gone when the demo starts over", () => {
     const one = afterAWin();
     one.at("waiting", { shownAmount: "0", landsIn: 900 });
-    expect(one.at("idle", { landsIn: -1 })).toBe("");
+    one.at("idle", { landsIn: -1 });
+    // A session that starts forgets the last payout.
+    expect(one.at("idle", {}, 0)).toBe("");
   });
 
   it("leaves the place empty after a round without a win", () => {

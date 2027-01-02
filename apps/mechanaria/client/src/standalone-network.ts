@@ -88,6 +88,8 @@ export interface StandaloneResponder {
     signal: AbortSignal,
   ) => Promise<unknown>;
   readonly fetchCheckPlan: () => Promise<CheckPlan | undefined>;
+  /** Gives the player's session its first balance again, with no round of the past. */
+  readonly startOver: () => Session;
 }
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -472,6 +474,17 @@ export function createStandaloneResponder({
     },
     fetchCheckPlan() {
       return Promise.resolve(data.checkPlan);
+    },
+    startOver() {
+      playerState = {
+        // The same session, which the page's network keeps.
+        sessionId:
+          (loadTabState() ?? playerState)?.sessionId ?? makeSessionId(),
+        balance: data.startBalance,
+        answers: new Map(),
+      };
+      saveTabState(playerState);
+      return describe(playerState);
     },
   };
 }

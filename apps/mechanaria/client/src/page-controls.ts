@@ -22,41 +22,59 @@ const SOUND_KEY = "mechanaria-sound";
 const CHANNELS: readonly Channel[] = ["effect", "ambience", "music"];
 
 type Levels = ReturnType<Mixer["read"]>;
+/** How loud each kind of sound starts, for every game. */
 const startLevels: Levels = {
   sound: true,
   effect: 100,
+  ambience: 10,
+  music: 20,
+};
+
+/**
+ * What a level started at while every level was kept, set or not. Such a value may be
+ * nothing that the player chose, so it does not hide today's start.
+ */
+const formerStart: Partial<Record<Channel, number>> = {
   ambience: 20,
   music: 0,
 };
+
+/** What is kept: whether there is sound, and the levels that the player set. */
+type Chosen = { readonly sound: boolean } & Partial<Record<Channel, number>>;
 
 interface Storage {
   readonly getItem: (key: string) => string | null;
   readonly setItem: (key: string, value: string) => void;
 }
 
-function readLevels(storage: Storage): Levels {
+function readChosen(storage: Storage): Chosen {
+  const none = { sound: true };
   const kept = storage.getItem(SOUND_KEY);
-  if (kept === null) return startLevels;
+  if (kept === null) return none;
   let json: unknown;
   try {
     json = JSON.parse(kept);
   } catch (error) {
     console.warn("The kept sound settings are not JSON:", error);
-    return startLevels;
+    return none;
   }
-  if (typeof json !== "object" || json === null) return startLevels;
-  const level = (channel: Channel) => {
-    const value: unknown = Reflect.get(json, channel);
-    return typeof value === "number" && value >= 0 && value <= 100
-      ? value
-      : startLevels[channel];
-  };
-  return {
+  if (typeof json !== "object" || json === null) return none;
+  const all = Reflect.get(json, "chosenOnly") !== true;
+  const chosen: { sound: boolean } & Partial<Record<Channel, number>> = {
     sound: Reflect.get(json, "sound") !== false,
-    effect: level("effect"),
-    ambience: level("ambience"),
-    music: level("music"),
   };
+  for (const channel of CHANNELS) {
+    const value: unknown = Reflect.get(json, channel);
+    if (
+      typeof value === "number" &&
+      value >= 0 &&
+      value <= 100 &&
+      !(all && value === formerStart[channel])
+    ) {
+      chosen[channel] = value;
+    }
+  }
+  return chosen;
 }
 
 /** The sound of the page. Absent for a game without sounds. */
@@ -68,7 +86,8 @@ function createMixer(
   const kinds = new Set(Object.values(bank).map(({ kind }) => kind));
   const channels = CHANNELS.filter((channel) => kinds.has(channel));
   if (channels.length === 0) return undefined;
-  let levels = readLevels(storage);
+  let chosen = readChosen(storage);
+  let levels: Levels = { ...startLevels, ...chosen };
   const apply = () => {
     const { sound, effect, ambience, music } = levels;
     const share = sound ? 1 / 100 : 0;
@@ -78,17 +97,18 @@ function createMixer(
       music: music * share,
     });
   };
-  const keep = (next: Levels) => {
-    levels = next;
+  const keep = (next: Chosen) => {
+    chosen = next;
+    levels = { ...startLevels, ...chosen };
     apply();
-    storage.setItem(SOUND_KEY, JSON.stringify(levels));
+    storage.setItem(SOUND_KEY, JSON.stringify({ ...chosen, chosenOnly: true }));
   };
   apply();
   return {
     channels,
     read: () => levels,
-    toggle: () => keep({ ...levels, sound: !levels.sound }),
-    set: (channel, percent) => keep({ ...levels, [channel]: percent }),
+    toggle: () => keep({ ...chosen, sound: !levels.sound }),
+    set: (channel, percent) => keep({ ...chosen, [channel]: percent }),
   };
 }
 
@@ -109,6 +129,8 @@ export interface PageControlsOptions {
   readonly spinSound?: string;
   readonly clock: Clock;
   readonly storage: Storage;
+  /** Starts a demo over. Absent where a server owns the balance. */
+  readonly startOver?: () => void;
   /** Shown, and nothing can be pressed: a check plays the rounds. */
   readonly locked?: boolean;
 }
@@ -133,6 +155,7 @@ export function startPageControls({
   spinSound,
   clock,
   storage,
+  startOver,
   locked = false,
 }: PageControlsOptions): PageControls {
   const result = createPageResult(model, targets);
@@ -228,6 +251,7 @@ export function startPageControls({
     },
     money: pageMoney(model),
     ...(mixer && { mixer }),
+    ...(startOver && { reset: startOver }),
     now: () => clock.now(),
   });
 
