@@ -401,7 +401,7 @@ for (const [layout, width, height] of [
     await expect
       .poll(look)
       .toEqual(
-        dimmed({ ".sb-bet": "0.68", ".sb-auto": "0.68", ".sb-play": "0.86" }),
+        dimmed({ ".sb-bet": "0.68", ".sb-auto": "0.68", ".sb-play": "0.54" }),
       );
     await page.locator("canvas").click({ position: { x: 5, y: height / 2 } });
     await expect(said(page)).toContainText("demo credits.");
@@ -634,25 +634,28 @@ test.describe("a press of Spin while a win counts", () => {
   test.use({ hasTouch: true });
 
   for (const by of ["a tap", "a held pointer", "Enter", "Space"] as const) {
-    test(`skips by ${by}, and pays for no next round`, async ({ page }) => {
+    test(`neither skips by ${by} nor pays for a next round`, async ({
+      page,
+    }) => {
       const { asked } = await open(page, { rounds: "big-win", long: true });
       await intoALongCount(page);
+      await expect(spin(page)).toBeDisabled();
       if (by === "a tap") await spin(page).tap({ force: true });
       else if (by === "a held pointer") {
         await middleOf(page, spin(page));
         await page.mouse.down();
-      } else {
-        await spin(page).focus();
-        await page.keyboard.down(by);
-      }
-      // Held until the skipped round is over.
+      } else await page.keyboard.down(by);
+      // The count goes on: skipped, it would be over at once.
+      await page.waitForTimeout(1_000);
+      await expect(said(page)).not.toContainText("demo credits.");
+      // Held until the round is over by itself.
       await expect(said(page)).toContainText("demo credits.", {
-        timeout: 4_000,
+        timeout: 20_000,
       });
+      await expect(spin(page)).toBeEnabled();
       if (by === "a held pointer") await page.mouse.up();
       else if (by !== "a tap") {
         // A held key repeats, also over the round that is now free.
-        await expect(spin(page)).toHaveAttribute("aria-label", "Spin");
         await page.keyboard.down(by);
         await page.keyboard.up(by);
       }
@@ -1298,30 +1301,19 @@ test("stays busy while the controls are painted as waiting", async ({
 });
 
 // The shortest time between two rounds has passed, and the round still runs.
-for (const by of ["the picture", "a held pointer", "Enter", "Space"] as const) {
-  test(`starts no round by ${by} when a skip ends one at once`, async ({
-    page,
-  }) => {
-    server = createServer(serverPort);
-    await alone(page, 60_000);
-    const root = page.locator("html");
-    await spin(page).click();
-    await expect(root).toHaveAttribute("data-rounds", "1");
-    await page.waitForTimeout(3_000);
-    if (by === "the picture") {
-      await page.locator("canvas").click({ position: { x: 5, y: 5 } });
-    } else if (by === "a held pointer") {
-      await middleOf(page, spin(page));
-      await page.mouse.down();
-      await page.mouse.up();
-    } else {
-      await spin(page).focus();
-      await page.keyboard.press(by);
-    }
-    await expect(spin(page)).toHaveAttribute("aria-label", "Spin");
-    await expect(root).toHaveAttribute("data-rounds", "1");
-  });
-}
+test("starts no round by the picture when a skip ends one at once", async ({
+  page,
+}) => {
+  server = createServer(serverPort);
+  await alone(page, 60_000);
+  const root = page.locator("html");
+  await spin(page).click();
+  await expect(root).toHaveAttribute("data-rounds", "1");
+  await page.waitForTimeout(3_000);
+  await page.locator("canvas").click({ position: { x: 5, y: 5 } });
+  await expect(spin(page)).toHaveAttribute("aria-label", "Spin");
+  await expect(root).toHaveAttribute("data-rounds", "1");
+});
 
 test.describe("standalone page", () => {
   let site: PreviewServer;

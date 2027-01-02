@@ -568,11 +568,17 @@ export function mountControls({
       next.focus({ preventScroll: true });
       focusOwed = false;
     } else if (lostAuto) focusOwed = true;
-    if (focusOwed && !playButton.disabled) {
+    // Owed until Spin can be used, or a round is over and there is too little for one.
+    if (focusOwed && (!playButton.disabled || (low && !working))) {
       const held = page.activeElement;
       // Not where the player has moved it in the meantime.
       if (!held || held === page.body || held.matches(":disabled")) {
-        playButton.focus({ preventScroll: true });
+        const next = !playButton.disabled
+          ? playButton
+          : !betButton.disabled
+            ? betButton
+            : menuButton;
+        next.focus({ preventScroll: true });
       }
       focusOwed = false;
     }
