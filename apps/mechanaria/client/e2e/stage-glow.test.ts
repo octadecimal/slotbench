@@ -1342,39 +1342,41 @@ test("a symbol's clip fades at a soft edge, and none of it shows past the openin
   page.on("pageerror", (error) => errors.push(error.message));
   await serveSceneJson(page);
   await page.setViewportSize({ width: 480, height: 270 });
-  await page.goto("/e2e/pages/stage-glow.html?mode=real-pocket-lines");
-  await expect
-    .poll(async () => {
-      if (errors.length) throw new Error(errors.join("\n"));
-      return page.title();
-    })
-    .toBe("Ready");
 
-  /** Sets the reel of the first cherry in the bottom row into the zone below it. */
+  /**
+   * A page of its own, as a game goes: the zone while it loads, then a clip that is
+   * drawn at rest, and then the reel rolls until the clip lies in the zone below it.
+   */
   const picture = async (options: {
-    rest?: boolean;
-    clip?: boolean;
     zone?: number;
+    clip?: boolean;
+    rolls?: boolean;
   }) => {
-    const clip = await page.evaluate(({ rest, clip, zone }) => {
+    await page.goto("/e2e/pages/stage-glow.html?mode=real-pocket-lines");
+    await expect
+      .poll(async () => {
+        if (errors.length) throw new Error(errors.join("\n"));
+        return page.title();
+      })
+      .toBe("Ready");
+    const clip = await page.evaluate(({ zone, clip, rolls }) => {
       const { stage, cell, advance, draw } = window.stageGlowProof;
       const ref = { scene: "pocket-lines", element: "reel-cells" };
       const area = stage.system.element(ref);
       const column = area.grid.rest.findIndex((reel) => reel[2] === "cherry");
       if (column < 0) throw new Error("No cherry in the bottom row.");
       const reel = area.reel(column);
-      // The zone before any clip, as a game sets it while it loads.
-      if (zone !== undefined) {
-        reel.fadeEdges!(zone);
-        draw();
-      }
+      if (zone !== undefined) reel.fadeEdges!(zone);
+      draw();
       if (clip) {
         void cell(column, 2)!.playClip("hold-lift", { blend: 0 });
         advance(400);
       }
       const row = area.grid.cells[column]![2]!.height;
-      if (!rest) reel.roll(row * 0.4, { distance: 0.5 });
-      draw();
+      for (const distance of rolls ? [0.1, 0.45, 0.45] : []) {
+        reel.roll(row * distance, { distance, landsAt: 20 });
+        draw();
+      }
       const corners = stage.corners(ref)!;
       const [{ x: left, y: top }, , { x: right, y: bottom }] = corners;
       const width = (right - left) / area.grid.columns;
@@ -1396,10 +1398,10 @@ test("a symbol's clip fades at a soft edge, and none of it shows past the openin
     };
   };
 
-  const rest = await picture({ rest: true });
-  const still = await picture({});
-  const hard = await picture({ clip: true });
-  const soft = await picture({ clip: true, zone: 0.4 });
+  const rest = await picture({});
+  const still = await picture({ rolls: true });
+  const hard = await picture({ clip: true, rolls: true });
+  const soft = await picture({ zone: 0.4, clip: true, rolls: true });
   // The clip is on the screen, and the zone changes how it leaves.
   expect(hard.inside.equals(still.inside)).toBe(false);
   expect(soft.inside.equals(hard.inside)).toBe(false);

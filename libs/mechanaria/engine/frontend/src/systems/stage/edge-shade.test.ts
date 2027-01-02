@@ -58,6 +58,26 @@ describe("what is made for the graphics card", () => {
     }
   });
 
+  it("has a clip's mesh drawn anew in any frame, once, after its shader", () => {
+    const part = new Mesh({
+      geometry: new MeshGeometry({}),
+      texture: picture(),
+    });
+    const group = new Container({ isRenderGroup: true, children: [part] });
+    // As after a frame that drew it.
+    const drawn = group.renderGroup;
+    if (!drawn) throw new Error("No render group.");
+    drawn.structureDidChange = false;
+    const unload = vi.spyOn(part, "unload");
+    const shade = createEdgeShade();
+    shade.apply(group);
+    expect(unload).toHaveBeenCalledTimes(1);
+    expect(drawn.structureDidChange).toBe(true);
+    expect(part.renderable).toBe(true);
+    shade.apply(group);
+    expect(unload).toHaveBeenCalledTimes(1);
+  });
+
   it("asks nothing of a picture's mesh while it is drawn or hidden", () => {
     const { mesh } = cut();
     expect(mesh.onRender).toBeNull();

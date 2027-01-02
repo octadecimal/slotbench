@@ -315,6 +315,20 @@ function createFadedPicture(texture: Texture): FadedPicture {
   return { mesh, shade, follow };
 }
 
+/**
+ * Has Pixi decide anew how to draw a mesh that was given a shader after it was drawn.
+ * It keeps whether a mesh goes into a batch, with the batch's own shader, from the
+ * mesh's first drawing, and asks again only in a frame in which nothing else changes
+ * what is drawn. Letting go of that uploads no geometry again, and hiding and showing
+ * the mesh has the instructions built again in any frame.
+ */
+function redraw(mesh: FadedMesh) {
+  mesh.unload();
+  const { renderable } = mesh;
+  mesh.renderable = !renderable;
+  mesh.renderable = renderable;
+}
+
 export function createEdgeShade(): EdgeShade & {
   /** Gives `mesh` the shader. The result takes a new texture to it. */
   fade(mesh: FadedMesh): () => void;
@@ -356,6 +370,7 @@ export function createEdgeShade(): EdgeShade & {
     if (!isMesh(node) || node.shader) return;
     // A clip may swap a part's picture while it plays.
     node.onRender = fade(node);
+    redraw(node);
     pin(node.geometry);
     // The same geometry and shader, on a mesh that may be thrown away.
     warm?.(new Mesh({ geometry: node.geometry, shader: node.shader! }));
