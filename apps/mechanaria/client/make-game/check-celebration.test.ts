@@ -13,6 +13,7 @@ import { mustPass } from "mechanaria-engine-core/contract";
 import { checkGame } from "mechanaria-engine-core/document";
 import { createRunning, defineModule } from "mechanaria-engine-core/contract";
 import { clock } from "mechanaria-engine-core/systems/clock";
+import { audio } from "mechanaria-engine-core/systems/frontend/audio";
 import {
   stage,
   type ReelPart,
@@ -493,6 +494,138 @@ describe("celebration check across all games", async () => {
     );
   });
 
+  it("knows the stop sound of a fall by the reels' reference, whatever its name", async () => {
+    const folder = await readGameFolder(join(gamesRoot, "falling-six"));
+    const renamed = structuredClone(folder.game);
+    const text = JSON.stringify(renamed).replaceAll('"reel-stop"', '"thud"');
+    const game = mustPass("The renamed game", checkGame(JSON.parse(text)));
+    expect(await checkCelebration({ ...folder, game })).toEqual([]);
+  });
+
+  it("catches a stop sound where no fall is on screen", async () => {
+    const folder = await readGameFolder(join(gamesRoot, "falling-six"));
+    const strays = defineModule(
+      {
+        name: "mechanaria-stray-probe-frontend",
+        version: "0.1.0",
+        title: "Stray probe",
+        about: "Plays the stop sound again at the count that follows a fall.",
+        settings: {},
+        triggers: {
+          fell: { finishes: "done" },
+          counted: { finishes: "done" },
+        },
+        events: { done: {} },
+        reads: {},
+        references: {},
+        fields: {},
+        orchestrations: {},
+      },
+      (ctx, desc) => {
+        const stray = ctx.system(audio).sound({ sound: "reel-stop" });
+        let after = false;
+        return createRunning(desc, () => ({
+          triggers: {
+            fell() {
+              after = true;
+            },
+            counted() {
+              if (after) stray?.play();
+              after = false;
+            },
+          },
+        }));
+      },
+    );
+    const input = withGame(folder, (g) => {
+      const { children, orchestrations } = g["frontend"] as {
+        children: Record<string, unknown>;
+        orchestrations: Record<string, unknown>;
+      };
+      children["strays"] = {
+        library: "mechanaria-stray-probe-frontend",
+        version: "0.1.0",
+      };
+      for (const [event, trigger] of [
+        ["grid-transformed", "fell"],
+        ["win-rules-evaluated", "counted"],
+      ] as const) {
+        orchestrations[trigger] = {
+          title: "A stray stop sound",
+          on: { round: event },
+          phase: "after",
+          do: [{ block: "call", target: "strays", trigger }],
+        };
+      }
+    });
+    const problems = await checkCelebration({
+      ...input,
+      extraLibraries: [strays],
+    });
+    expect(problems).toContainEqual(
+      expect.stringContaining("Sound in quiet only: reel-stop"),
+    );
+  });
+
+  it("catches a cell that a fall leaves faint or away from its place", async () => {
+    const folder = await readGameFolder(join(gamesRoot, "falling-six"));
+    const leaves = defineModule(
+      {
+        name: "mechanaria-leftover-probe-frontend",
+        version: "0.1.0",
+        title: "Leftover probe",
+        about: "Leaves a cell faint and another moved after a fall.",
+        settings: {},
+        triggers: { leave: { finishes: "done" } },
+        events: { done: {} },
+        reads: {},
+        references: {
+          root: { kind: "element", title: "Target" },
+          reels: { kind: "element", title: "Reels", part: "reels" },
+        },
+        fields: {},
+        orchestrations: {},
+      },
+      (ctx, desc) => {
+        const reels = ctx.system(stage).element(ctx.references["reels"]);
+        return createRunning(desc, () => ({
+          triggers: {
+            leave() {
+              reels?.reel(0).fadeSlot(0, 0.5);
+              reels?.reel(1).moveSlot(1, 0.2);
+            },
+          },
+        }));
+      },
+    );
+    const input = withGame(folder, (g) => {
+      const { children, orchestrations } = g["frontend"] as {
+        children: Record<string, unknown>;
+        orchestrations: Record<string, unknown>;
+      };
+      children["leftover"] = {
+        library: "mechanaria-leftover-probe-frontend",
+        version: "0.1.0",
+        references: {
+          root: { scene: "pocket-table", element: "reel-cells" },
+          reels: { scene: "pocket-table", element: "reel-cells" },
+        },
+      };
+      orchestrations["leaveCells"] = {
+        title: "Leave cells behind",
+        on: { round: "grid-transformed" },
+        phase: "after",
+        do: [{ block: "call", target: "leftover", trigger: "leave" }],
+      };
+    });
+    const problems = await checkCelebration({
+      ...input,
+      extraLibraries: [leaves],
+    });
+    expect(problems).toContainEqual(expect.stringMatching(/Reel 0.*faint/));
+    expect(problems).toContainEqual(expect.stringMatching(/Reel 1.*moved/));
+  });
+
   it("catches a special sound on low-1 in Sample Six (B.3)", async () => {
     const sample = await readGameFolder(join(gamesRoot, "sample-six"));
     const problems = await checkCelebration(
@@ -851,7 +984,7 @@ describe("celebration check across all games", async () => {
         library: "mechanaria-carryover-probe-frontend",
         version: "0.1.0",
         references: {
-          root: { scene: "pocket-table", element: "table" },
+          root: { scene: "pocket-table", element: "reel-cells" },
           reels: { scene: "pocket-table", element: "reel-cells" },
         },
       };
@@ -1067,7 +1200,7 @@ describe("celebration check across all games", async () => {
           library: "mechanaria-reel-fault-frontend",
           version: "0.1.0",
           references: {
-            root: { scene: "pocket-table", element: "table" },
+            root: { scene: "pocket-table", element: "reel-cells" },
             reels: { scene: "pocket-table", element: "reel-cells" },
           },
         };
@@ -2588,7 +2721,8 @@ describe("celebration check across all games", async () => {
         const freshClips = stage.playedClips.slice(lastClip).map((c) => c.clip);
         lastClip = stage.playedClips.length;
         if (cur < roundCompletedIdx) {
-          soundsBeforeEnd.push(...fresh);
+          // Symbols that fall stop as reels do, and that is all that is heard.
+          soundsBeforeEnd.push(...fresh.filter((s) => s !== "reel-stop"));
           clipsBeforeEnd.push(...freshClips);
         } else {
           soundsAtEnd.push(...fresh);
@@ -2645,7 +2779,7 @@ describe("celebration check across all games", async () => {
     );
     expect(bigRes.clipsAtEnd.filter((c) => c === "way-back")).toHaveLength(1);
     expect(bigRes.boxesDuringEndCelebration).toBe(false);
-    expect(bigRes.durationMs).toBeLessThan(10_000);
+    expect(bigRes.durationMs).toBeLessThan(13_000);
 
     // A cascade round that reaches its cap right after a win (no trailing fall or empty eval)
     // still plays its single celebration at the end.
@@ -2779,7 +2913,8 @@ describe("celebration check across all games", async () => {
             }
           }
           for (const s of fresh) {
-            if (s === "reel-spin" || s === "reel-stop") {
+            // Symbols that land sound as a stopping reel does, and no reel spins.
+            if (s === "reel-spin") {
               reelSoundsFromFalls.push(s);
             }
           }

@@ -107,6 +107,8 @@ interface Options {
   readonly glows?: boolean;
   /** The nodes of the portrait layout that it does not show. */
   readonly hiddenInPortrait?: readonly string[];
+  /** With symbol pictures this much higher, so that they hang over their cells. */
+  readonly symbolsRaised?: number;
 }
 
 /** The same elements, with the named ones not shown. */
@@ -129,8 +131,25 @@ function table({
   gpuHooks,
   glows,
   hiddenInPortrait,
+  symbolsRaised = 0,
 }: Options = {}) {
-  const read = readScene(wholeGame);
+  const drawn = readScene(wholeGame);
+  const read = {
+    ...drawn,
+    symbols: new Map(
+      [...drawn.symbols].map(([id, look]) => {
+        const { transform } = look.symbol;
+        const ty = transform.ty - symbolsRaised;
+        return [
+          id,
+          {
+            ...look,
+            symbol: { ...look.symbol, transform: { ...transform, ty } },
+          },
+        ];
+      }),
+    ),
+  };
   const motion: MotionDocument = {
     schemaVersion: 1,
     rigs: [],
@@ -808,5 +827,157 @@ describe("a soft edge on the stage", () => {
         node instanceof Mesh && node.visible && node.texture.label === "glow",
     );
     expect(glows).toHaveLength(1);
+  });
+});
+
+describe("a symbol that moves on its own", () => {
+  /** A symbol of the first reel in this row, with everything that is drawn for it. */
+  function cellOf(
+    row: 0 | 1 | 2,
+    zone = 0,
+    symbolsRaised = 0,
+    gpuHooks?: DrawnPartGpuHooks,
+  ) {
+    const built = table({
+      symbolClips: true,
+      symbolsRaised,
+      ...(gpuHooks && { gpuHooks }),
+    });
+    const reel = built.area.reel(0);
+    if (zone > 0) reel.fadeEdges(zone);
+    reel.prepareTrail?.();
+    const before = new Set(all(built.built.container));
+    const box = built.area.grid.cells[0]![row]!;
+    const symbol = reel.attachSymbol(
+      { x: box.x + box.width / 2, y: box.y + box.height / 2 },
+      row,
+    );
+    symbol.show([...built.scene.symbols.keys()][0]);
+    const added = all(built.built.container).filter(
+      (node) => !before.has(node),
+    );
+    const sprites = () =>
+      added.filter(
+        (node): node is Sprite => node instanceof Sprite && node.visible,
+      );
+    return { ...built, reel, added, sprites, cell: box.height };
+  }
+
+  it("takes its shadow and the place of its clip along, and comes back", () => {
+    const { reel, added, sprites, cell } = cellOf(2);
+    const at = sprites().map((sprite) => sprite.y);
+    // The picture and its shadow.
+    expect(at).toHaveLength(2);
+    const clipPlace = added.find(
+      (node) => node.constructor === Container && node.children.length === 0,
+    )!;
+
+    reel.moveSlot(2, -1.5);
+    expect(sprites().map((sprite) => sprite.y)).toEqual(
+      at.map((y) => y - 1.5 * cell),
+    );
+    expect(clipPlace.position.y).toBeCloseTo(-1.5 * cell);
+
+    reel.moveSlot(2, 0);
+    expect(sprites().map((sprite) => sprite.y)).toEqual(at);
+    expect(clipPlace.position.y).toBe(0);
+  });
+
+  it("fades its clip with its shadow and its picture", () => {
+    const { reel, added, sprites } = cellOf(2);
+    const clipPlace = added.find(
+      (node) => node.constructor === Container && node.children.length === 0,
+    )!;
+    reel.fadeSlot(2, 0.25);
+    expect([...sprites(), clipPlace].map(({ alpha }) => alpha)).toEqual([
+      0.25, 0.25, 0.25,
+    ]);
+  });
+
+  it("has no faint copy while it is away from its place", () => {
+    const { reel, sprites } = cellOf(1);
+    reel.roll(0, { distance: 2, trail: 0.3 });
+    expect(sprites()).toHaveLength(3);
+    reel.moveSlot(1, -0.5);
+    expect(sprites()).toHaveLength(2);
+    reel.moveSlot(1, 0);
+    expect(sprites()).toHaveLength(3);
+  });
+
+  it("is cut at the top of the opening while it comes from above, and no longer in place", () => {
+    const built = cellOf(1, 0.4);
+    const { reel } = built;
+    const { top, row } = openingOf(built);
+    const meshes = () => drawnMeshes(built.built.container);
+
+    // Three rows up, it lies above the opening: nothing of it is drawn.
+    reel.moveSlot(1, -3, true);
+    expect(meshes()).toEqual([]);
+    expect(built.sprites()).toEqual([]);
+
+    // On its way in, the zone at the top is no deeper than the way left.
+    reel.moveSlot(1, -1.1, true);
+    for (const line of meshes()) expect(line.top).toBeCloseTo(top);
+    expect(meshes()[0]!.depth).toBeCloseTo(0.4 * row);
+
+    reel.moveSlot(1, -0.2, true);
+    // The zone is thinner, and both pictures are still drawn, by mesh or whole.
+    expect(meshes().length + built.sprites().length).toBe(2);
+    for (const line of meshes()) expect(line.depth).toBeCloseTo(0.2 * row);
+
+    reel.moveSlot(1, 0, true);
+    expect(meshes()).toEqual([]);
+    expect(built.sprites()).toHaveLength(2);
+  });
+
+  it("lets what hangs over the opening at rest come in with its landing", () => {
+    const built = cellOf(0, 0.4, 20);
+    const { reel } = built;
+    const { top } = openingOf(built);
+    // How high each picture reaches at rest.
+    const reaches = built
+      .sprites()
+      .map((sprite) =>
+        heightInGroup(
+          sprite.parent!,
+          sprite.y + sprite.bounds.minY * sprite.scale.y,
+        ),
+      );
+    const over = top - Math.min(...reaches);
+    expect(over).toBeGreaterThan(1);
+    const highest = () =>
+      Math.min(...drawnMeshes(built.built.container).map((line) => line.top));
+
+    reel.moveSlot(0, -0.5, true);
+    expect(highest()).toBeCloseTo(top);
+    reel.moveSlot(0, -0.2, true);
+    expect(highest()).toBeCloseTo(top - over / 2);
+    // Almost in place, almost nothing of it is still missing.
+    reel.moveSlot(0, -0.004, true);
+    expect(highest()).toBeCloseTo(top - over * 0.99);
+  });
+
+  it("stays on its way when the graphics are lost and restored", () => {
+    const { gpuHooks, restore } = graphics();
+    const built = cellOf(1, 0.4, 0, gpuHooks);
+    built.reel.moveSlot(1, -1.1, true);
+    const drawn = () => ({
+      lines: drawnMeshes(built.built.container).map((line) => ({ ...line })),
+      places: built.sprites().map(({ y }) => y),
+    });
+    const before = drawn();
+    expect(before.lines.length).toBeGreaterThan(0);
+    restore();
+    expect(drawn()).toEqual(before);
+    built.reel.moveSlot(1, 0, true);
+    expect(drawnMeshes(built.built.container)).toEqual([]);
+    expect(built.sprites()).toHaveLength(2);
+  });
+
+  it("is not cut where it only sinks from one row of the opening to the next", () => {
+    const built = cellOf(1, 0.4);
+    built.reel.moveSlot(1, -1);
+    expect(drawnMeshes(built.built.container)).toEqual([]);
+    expect(built.sprites()).toHaveLength(2);
   });
 });

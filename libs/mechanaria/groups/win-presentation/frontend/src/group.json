@@ -267,7 +267,10 @@
               "trigger": "clear",
               "with": {
                 "soft": {
-                  "value": false
+                  "value": true
+                },
+                "maxMs": {
+                  "value": 180
                 }
               }
             }
