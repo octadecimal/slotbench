@@ -225,7 +225,7 @@ describe.each([
           .map((attached) => ("text" in attached ? attached.text : ""))
           .filter((text) => text.startsWith("€"))
           .join("");
-            for (const [, , amount, expected] of inTurn) {
+      for (const [, , amount, expected] of inTurn) {
         const before = audio.started().length;
         input.pressSpace();
         let emptied = false;

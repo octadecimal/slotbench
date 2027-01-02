@@ -81,12 +81,15 @@ describe("reels roll in silence", () => {
     expect(Object.values(sounds).filter((sound) => sound.loops)).toEqual([]);
   });
 
-  it.each(games)("starts no sound before the first stop in %s", async (name) => {
-    const { game, manifest } = await read(name);
-    expect(JSON.stringify(game)).not.toContain("spinLoop");
-    expect(Object.keys(manifest.sounds)).not.toContain("reel-spin");
-    expect(await heardWhileRolling(name)).toEqual([]);
-  });
+  it.each(games)(
+    "starts no sound before the first stop in %s",
+    async (name) => {
+      const { game, manifest } = await read(name);
+      expect(JSON.stringify(game)).not.toContain("spinLoop");
+      expect(Object.keys(manifest.sounds)).not.toContain("reel-spin");
+      expect(await heardWhileRolling(name)).toEqual([]);
+    },
+  );
 
   it("plays the loop that a game brings itself", async () => {
     const heard = await heardWhileRolling("pocket-lines", (game) => {

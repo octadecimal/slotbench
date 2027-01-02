@@ -649,18 +649,19 @@ test("Spin sounds once for each spin that it asks for, and not for a skip", asyn
 test.describe("the first press of a page is heard", () => {
   test.use({ hasTouch: true });
 
-  const presses: readonly (readonly [string, (page: Page) => Promise<void>])[] = [
-    ["a click", (page) => spin(page).click()],
-    ["a tap", (page) => spin(page).tap()],
-    ["Space", (page) => page.keyboard.press("Space")],
+  const presses: readonly (readonly [string, (page: Page) => Promise<void>])[] =
     [
-      "Enter",
-      async (page) => {
-        await spin(page).focus();
-        await page.keyboard.press("Enter");
-      },
-    ],
-  ];
+      ["a click", (page) => spin(page).click()],
+      ["a tap", (page) => spin(page).tap()],
+      ["Space", (page) => page.keyboard.press("Space")],
+      [
+        "Enter",
+        async (page) => {
+          await spin(page).focus();
+          await page.keyboard.press("Enter");
+        },
+      ],
+    ];
   for (const [name, first] of presses) {
     test(`with the sound of Spin, by ${name}`, async ({ page }) => {
       await listenToSpeakers(page);
