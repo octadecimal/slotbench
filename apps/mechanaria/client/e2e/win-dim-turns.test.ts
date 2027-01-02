@@ -1,3 +1,5 @@
+import { readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import sharp from "sharp";
 import { session } from "./game-folder.ts";
@@ -157,10 +159,16 @@ const interruptions: readonly Interruption[] = [
  * after an interruption then the reels are looked at. All lines are held from about 2200 to
  * 3900 ms, so a look that expects them falls well inside that.
  */
+// After its round starts, a win begins at 1000 ms, shows both its lines together and then each by
+// itself, and leaves. Here it stays together long enough for an interruption to find it so.
+const togetherMs = 2500;
+const lineMs = 600;
+const leavingAt = 1000 + togetherMs + 2 * lineMs + 80;
+
 const moments = [
   ["coming", 1100, 1500],
   ["holding", 2600, 700],
-  ["leaving", 4100, 1000],
+  ["leaving", leavingAt, 1000],
 ] as const;
 
 type Moment = (typeof moments)[number][0];
@@ -170,6 +178,20 @@ type Moment = (typeof moments)[number][0];
  * from 750 ms after the server's answer, and the win begins at 1000 ms.
  */
 const standing = 850;
+
+/** Sets the times of a win in a copy of a game. */
+async function setTimes(folder: string, times: Record<string, number>) {
+  const path = join(folder, "game.json");
+  const game = JSON.parse(await readFile(path, "utf8")) as {
+    frontend: {
+      children: { winPresentation: { settings: Record<string, unknown> } };
+    };
+  };
+  for (const [name, ms] of Object.entries(times)) {
+    game.frontend.children.winPresentation.settings[`highlight.${name}`] = ms;
+  }
+  await writeFile(path, JSON.stringify(game, null, 2));
+}
 
 /** The first three of the five reels, which hold both lines of `twoLines`. */
 async function firstReels(picture: Buffer) {
@@ -231,6 +253,7 @@ for (const interruption of interruptions) {
   test(`${name} ends in the held win or at rest`, async ({ page }) => {
     const folder = await winGame(temp, true, true);
     await stillScene(folder);
+    await setTimes(folder, { togetherMs, time: lineMs });
     await page.setViewportSize({ width: 640, height: 360 });
     await countReads(page);
     await page.clock.install();
