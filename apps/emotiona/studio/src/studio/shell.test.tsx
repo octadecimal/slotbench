@@ -3002,7 +3002,7 @@ describe("status footerSummary hook, Overview Shuffle grid, and header draft con
     expect(badge).toHaveAttribute("href", "https://www.upshot-plugin.com");
     expect(badge).toHaveAttribute("target", "_blank");
     expect(badge).toHaveAttribute("rel", "noopener noreferrer");
-    expect(footer).toHaveTextContent("© 2026 Dylan Heyes");
+    expect(footer).toHaveTextContent("© 2027 Dylan Heyes");
   });
 
   it("defaults to full-width layout, toggles centered width from Game menu, syncs with Preferences, and persists preference", async () => {
