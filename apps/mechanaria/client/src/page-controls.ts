@@ -165,9 +165,10 @@ export function startPageControls({
       ready: now !== "loading" && !locked,
       phase,
       roundId,
-      // The bet leaves the balance as soon as it is accepted.
+      // The bet leaves the balance as soon as it is accepted. While the connection is
+      // lost, nothing says that it was.
       balance:
-        now === "waiting" && bet?.roundId === roundId
+        now === "waiting" && !disconnected && bet?.roundId === roundId
           ? bet.balance
           : amount("shown.balance"),
       bet: amount("chosen.bet"),

@@ -663,7 +663,7 @@ test.describe("the buttons at the top", () => {
 test.describe("a press of Spin while a win counts", () => {
   test.use({ hasTouch: true });
 
-  for (const by of ["a tap", "a held pointer", "Enter", "Space"] as const) {
+  for (const by of ["a tap", "a held pointer"] as const) {
     test(`neither skips by ${by} nor pays for a next round`, async ({
       page,
     }) => {
@@ -671,10 +671,10 @@ test.describe("a press of Spin while a win counts", () => {
       await intoALongCount(page);
       await expect(spin(page)).toBeDisabled();
       if (by === "a tap") await spin(page).tap({ force: true });
-      else if (by === "a held pointer") {
+      else {
         await middleOf(page, spin(page));
         await page.mouse.down();
-      } else await page.keyboard.down(by);
+      }
       // The count goes on: skipped, it would be over at once.
       await page.waitForTimeout(1_000);
       await expect(said(page)).not.toContainText("demo credits.");
@@ -684,11 +684,6 @@ test.describe("a press of Spin while a win counts", () => {
       });
       await expect(spin(page)).toBeEnabled();
       if (by === "a held pointer") await page.mouse.up();
-      else if (by !== "a tap") {
-        // A held key repeats, also over the round that is now free.
-        await page.keyboard.down(by);
-        await page.keyboard.up(by);
-      }
       await page.waitForTimeout(1_000);
       expect(asked).toHaveLength(1);
     });
@@ -786,6 +781,60 @@ test.describe("Stop", () => {
     await label(page, "Stop reels");
     expect(asked).toHaveLength(1);
   });
+
+  test("shows the old balance again for a refused round", async ({ page }) => {
+    let refuse: (() => void) | undefined;
+    await page.route("**/api/spin", async (route) => {
+      await new Promise<void>((resolve) => (refuse = resolve));
+      await route.fulfill({
+        json: { outcome: "refused", balance: "100000" },
+      });
+    });
+    await open(page, { rolling: true });
+    await expect(balance(page)).toHaveText("1,000.00");
+    await spin(page).click();
+    await expect(balance(page)).toHaveText("999.00");
+    await expect.poll(() => refuse).toBeDefined();
+    refuse!();
+    await expect(balance(page)).toHaveText("1,000.00");
+  });
+
+  test("shows the old balance again when the spin is lost", async ({
+    page,
+  }) => {
+    await open(page, { rolling: true });
+    await server!.kill();
+    await spin(page).click();
+    await label(page, "Connection lost");
+    await expect(balance(page)).toHaveText("1,000.00");
+  });
+
+  for (const key of ["Space", "Enter"] as const) {
+    test(`skips a win by a new press of ${key}, and spins at the next`, async ({
+      page,
+    }) => {
+      const { asked } = await open(page, { rounds: "big-win", long: true });
+      // Enter pressed on nothing is no press of Spin, so the mouse places that bet.
+      if (key === "Space") await page.keyboard.press(key);
+      else await spin(page).click();
+      await expect(win(page)).not.toHaveText("0.00", { timeout: 15_000 });
+      await expect(said(page)).not.toContainText("demo credits.");
+      await page.keyboard.down(key);
+      // Long before the count of eight seconds would be over.
+      await expect(said(page)).toContainText("demo credits.", {
+        timeout: 4_000,
+      });
+      await expect(spin(page)).toBeEnabled();
+      // Its repeats and its release bet nothing.
+      await page.keyboard.down(key);
+      await page.keyboard.up(key);
+      await page.waitForTimeout(500);
+      expect(asked).toHaveLength(1);
+      if (key === "Enter") await spin(page).focus();
+      await page.keyboard.press(key);
+      await expect.poll(() => asked.length).toBe(2);
+    });
+  }
 
   test("is not offered where the rules do not allow it", async ({ page }) => {
     await page.route("**/api/session", async (route) => {

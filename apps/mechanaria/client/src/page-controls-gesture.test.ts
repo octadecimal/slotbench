@@ -70,6 +70,8 @@ function overAPage() {
     },
     isStoppable: () => false,
     stopReels: () => {},
+    isSkippable: () => false,
+    skip: () => {},
   });
   const onAuto = { target: auto };
   /** A press of "End auto" by a finger, as far as `release`. */
@@ -103,6 +105,8 @@ function overASpinToStop() {
     stopAuto: () => {},
     isStoppable: () => stoppable,
     stopReels,
+    isSkippable: () => false,
+    skip: () => {},
   });
   const land = () => {
     stoppable = false;

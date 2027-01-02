@@ -327,6 +327,8 @@ export function mountControls({
   /** Whether the last click was a pointer's, and whether one opened the panel. */
   let clickedByPointer = false;
   let openedByPointer = false;
+  /** The button of the open sheet that starts Auto. */
+  let autoStart: HTMLButtonElement | undefined;
   /** The rounds that Auto has left, the one under way among them. 0 is Auto off. */
   let remaining: number | typeof UNLIMITED = 0;
   /** The lowest balance that a bet of Auto may leave. Unset without a loss limit. */
@@ -410,6 +412,22 @@ export function mountControls({
     state.balance >= state.bet &&
     now() >= nextStart;
 
+  /** Whether a bet of Auto could be placed now, once its sheet is closed. */
+  const mayStartAuto = (state: ControlsState) =>
+    !page.hidden &&
+    state.ready &&
+    state.phase === "idle" &&
+    !state.disconnected &&
+    state.balance >= state.bet &&
+    now() >= nextStart;
+
+  /** What the round shows is skipped. While the reels roll there is nothing to skip. */
+  const maySkip = (state: ControlsState) =>
+    !dialog.open &&
+    state.phase !== "idle" &&
+    !state.awaiting &&
+    state.landsIn < 0;
+
   const canStop = (state: ControlsState) =>
     remaining === 0 &&
     !autoRound &&
@@ -451,6 +469,7 @@ export function mountControls({
     waiting = now() < nextStart;
     const working = state.phase !== "idle" || waiting;
     const { disconnected, bet } = state;
+    if (autoStart) setDisabled(autoStart, !mayStartAuto(state));
     const soundOn = mixer?.read().sound ?? false;
     const low = state.balance < bet && state.phase === "idle";
     const stoppable = canStop(state);
@@ -717,6 +736,7 @@ export function mountControls({
           : undefined;
     }
     section.replaceChildren();
+    autoStart = undefined;
     heading.textContent = HEADINGS[panel];
 
     const copy = (text: string) => {
@@ -825,21 +845,29 @@ export function mountControls({
       };
       showLimitRule();
       limit.addEventListener("change", showLimitRule);
-      row(
-        "Start auto play",
-        () => {
-          remaining =
-            count.value === UNLIMITED ? UNLIMITED : Number(count.value);
-          lossFloor =
-            limit.value === UNLIMITED
-              ? undefined
-              : read().balance - Number(limit.value);
-          // Closing the panel syncs, and that asks for the first round.
-          closePanel();
-          if (remaining !== 0) autoButton.focus({ preventScroll: true });
-        },
-        "",
-      ).classList.add("primary");
+      // It acts on the release of a press that began while it could be used.
+      let pressed = false;
+      const start = row("Start auto play", () => {}, "", !mayStartAuto(state));
+      start.classList.add("primary");
+      start.addEventListener("pointerdown", () => {
+        pressed = !start.disabled;
+      });
+      start.addEventListener("keydown", (event) => {
+        if (event.repeat) event.preventDefault();
+      });
+      start.addEventListener("click", (event) => {
+        if (fromPointer(event) && !pressed) return;
+        if (!mayStartAuto(read())) return;
+        remaining = count.value === UNLIMITED ? UNLIMITED : Number(count.value);
+        lossFloor =
+          limit.value === UNLIMITED
+            ? undefined
+            : read().balance - Number(limit.value);
+        // Closing the panel syncs, and that asks for the first round.
+        closePanel();
+        if (remaining !== 0) autoButton.focus({ preventScroll: true });
+      });
+      autoStart = start;
     } else if (panel === "info") {
       for (const rule of rules) copy(rule);
       copy("Demo credits have no cash value.");
@@ -915,6 +943,8 @@ export function mountControls({
     stopAuto: endAuto,
     // As painted: the press is for the button that the player sees.
     isStoppable: () => !dialog.open && playButton.dataset["action"] === "stop",
+    isSkippable: () => maySkip(read()),
+    skip,
     stopReels() {
       stoppedRound = read().roundId;
       stopReels();
@@ -990,13 +1020,7 @@ export function mountControls({
     (event) => {
       const state = read();
       // A tap skips what the round shows. While the reels roll it does nothing.
-      skippedByTap =
-        event.isPrimary &&
-        event.button === 0 &&
-        !dialog.open &&
-        state.phase !== "idle" &&
-        !state.awaiting &&
-        state.landsIn < 0;
+      skippedByTap = event.isPrimary && event.button === 0 && maySkip(state);
       if (skippedByTap) skip();
     },
     { signal },

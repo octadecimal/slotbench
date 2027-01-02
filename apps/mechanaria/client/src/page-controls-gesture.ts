@@ -10,6 +10,9 @@
  * its release and its click, is swallowed here, wherever it ends and whatever is pressed
  * meanwhile.
  *
+ * A keyboard skips a win with a new press of Space or Enter, as a tap on the scene does,
+ * unless the key is that of a control in use. Such a press is spent as well.
+ *
  * Spin, Space on the page and the rounds of Auto all start through one function, which
  * claims busy before any callback.
  */
@@ -29,6 +32,9 @@ export interface SpinGestureOptions {
   /** Whether a press of Spin stops the reels now, and the stop. */
   readonly isStoppable: () => boolean;
   readonly stopReels: () => void;
+  /** Whether a tap on the scene would skip now, and that skip. */
+  readonly isSkippable: () => boolean;
+  readonly skip: () => void;
 }
 
 export interface SpinGesture {
@@ -82,6 +88,8 @@ export function createSpinGesture({
   stopAuto,
   isStoppable,
   stopReels,
+  isSkippable,
+  skip,
 }: SpinGestureOptions): SpinGesture {
   const window = page.defaultView;
   if (!window) throw new Error("The page is in no window.");
@@ -131,6 +139,11 @@ export function createSpinGesture({
     isOnButton(e.target) ||
     (activationOf(e.key) === "Space" &&
       !(e.target instanceof window.Element && e.target.closest(pageControl)));
+  /** Whether the target is a control that can be used, whose own the key then is. */
+  const isInUse = (target: EventTarget | null) =>
+    target instanceof window.Element &&
+    target.closest(pageControl) !== null &&
+    target.closest(":disabled") === null;
   const isInside = (e: PointerEvent) => {
     const r = button.getBoundingClientRect();
     return (
@@ -216,6 +229,26 @@ export function createSpinGesture({
       (token && spentKeys.has(token))
     ) {
       e.preventDefault();
+      return;
+    }
+    // While Auto runs, a key of Spin ends it, and that press skips nothing.
+    if (
+      activation &&
+      token &&
+      !e.repeat &&
+      !e.defaultPrevented &&
+      !composing(e) &&
+      !modified(e) &&
+      !isInUse(e.target) &&
+      !(isAutoActive() && isSpinKey(e)) &&
+      isSkippable()
+    ) {
+      // Also keeps the game's own input from doing anything for the same key.
+      e.preventDefault();
+      drop();
+      spentKeys.add(token);
+      latch();
+      skip();
       return;
     }
     const onAuto = isOnAutoButton(e.target);
