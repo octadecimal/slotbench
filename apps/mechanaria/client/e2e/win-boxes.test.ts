@@ -160,6 +160,8 @@ async function makeStrengthZeroGame(root: string, kind: "gilded" | "corners") {
   const list = JSON.parse(await readFile(listPath, "utf8")) as {
     wins?: Record<string, unknown>;
   };
+  // A list with boxes takes no color to dim with.
+  delete list.wins?.["dimColor"];
   list.wins = {
     ...(list.wins ?? {}),
     style: "boxes",
