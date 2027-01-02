@@ -403,6 +403,30 @@ describe("hold and replay", () => {
     running.replay!.apply("lines", {});
     expect(marked()).toEqual([[0, 0]]);
   });
+
+  // Played, the symbols have left by the time the walk is past the lines, so a jump or a reload
+  // there shows the reels at rest. Before the lines it shows the win.
+  it("shows symbols lit before the lines in a replay, and the reels at rest past them", () => {
+    const { running, stage } = open({
+      style: "symbols",
+      dim: 0.45,
+      references: {
+        root: { scene: "table", element: "reels" },
+        cells,
+        sound: chime,
+      },
+    });
+    const shown = () =>
+      stage.snapshot().scenes["table"]?.elements["reels"]?.symbolWin;
+    running.replay!.apply("mark", { positions: [[0, 0]] });
+    running.replay!.apply("hold", {});
+    expect(shown()?.winners.map(({ reel, row }) => [reel, row])).toEqual([
+      [0, 0],
+    ]);
+    expect(shown()?.othersBrightness).toBeCloseTo(0.55);
+    running.replay!.apply("lines", {});
+    expect(shown()).toBeUndefined();
+  });
 });
 
 describe("win sizes, dark sheet, and soft leaving", () => {
