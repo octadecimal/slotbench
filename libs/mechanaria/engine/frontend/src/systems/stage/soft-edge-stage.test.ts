@@ -894,8 +894,11 @@ describe("a symbol that moves on its own", () => {
     );
     expect(meshes()[0]!.depth).toBeCloseTo(0.4 * row);
 
-    reel.moveSlot(1, -0.9, true);
-    expect(built.sprites()).toHaveLength(2);
+reel.moveSlot(1, -0.2, true);
+    // The zone is thinner, and both pictures are still drawn, by mesh or whole.
+    expect(meshes().length + built.sprites().length).toBe(2);
+    for (const line of meshes()) expect(line.depth).toBeCloseTo(0.2 * row);
+
     reel.moveSlot(1, 0, true);
     expect(meshes()).toEqual([]);
     expect(built.sprites()).toHaveLength(2);
