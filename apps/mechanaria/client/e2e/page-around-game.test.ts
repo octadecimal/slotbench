@@ -823,7 +823,7 @@ test.describe("page around a game", () => {
       const credit = page.locator(".sb-credit");
       await expect(credit).toHaveAttribute("href", "https://slotbench.com/");
       await expect(credit).toContainText(
-        "Built with Slotbench · © 2026 Dylan Heyes",
+        "Built with Slotbench · © 2027 Dylan Heyes",
       );
 
       // Full screen on and off via Space and click, with a turn in each state.

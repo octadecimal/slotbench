@@ -225,7 +225,7 @@ For a clone made before this repository was renamed and reorganized:
 
 ## License
 
-Copyright © 2026 Dylan Heyes. The code in this repository is licensed under the
+Copyright © 2027 Dylan Heyes. The code in this repository is licensed under the
 PolyForm Noncommercial License 1.0.0. See [LICENSE](LICENSE). The product names,
 logos and brand artwork are reserved. See [NOTICE.md](NOTICE.md). Third-party
 dependencies retain their own licenses. Commercial licensing is available

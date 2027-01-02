@@ -106,6 +106,7 @@ export async function openGame(
   try {
     systems = await startSystems(page, files, {
       bank: game.sounds,
+      limiter: game.limiter,
       onStage: game.stage,
       plays: game.scenes,
       handleFailure: false,

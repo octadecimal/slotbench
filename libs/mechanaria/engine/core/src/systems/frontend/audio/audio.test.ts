@@ -245,6 +245,23 @@ describe("a page that may not make a sound, before a press or while hidden", () 
     expect(playing()).toEqual(["tune"]);
   });
 
+  it("plays what is asked for, when its owner allows the page right then", () => {
+    const clock = createStandInClock();
+    let pressed = false;
+    const sound = createStandInAudio(clock.system, bank, {
+      wanted: () => {
+        if (pressed) sound.allow(true);
+      },
+    });
+    sound.allow(false);
+    const click = sound.system.sound({ sound: "click" });
+    click.play();
+    expect(sound.started()).toEqual([]);
+    pressed = true;
+    click.play();
+    expect(sound.playing()).toEqual(["click"]);
+  });
+
   it("starts later what a scene plays once", async () => {
     const { stage, playing, allow } = open();
     allow(false);
@@ -316,4 +333,84 @@ it("does not listen to the stage once it has stopped", () => {
   expect(following).toBe(1);
   stop();
   expect(following).toBe(0);
+});
+
+describe("a sound with variants", () => {
+  /** Gives these numbers in their order, and then 0 for good. */
+  const from =
+    (...numbers: number[]) =>
+    () =>
+      numbers.shift() ?? 0;
+
+  function thumps(
+    random: () => number,
+    how: { readonly vary?: { pitch: number; decibels: number } } = {},
+    variants = 3,
+  ) {
+    const clock = createStandInClock();
+    const sound = createStandInAudio(
+      clock.system,
+      { thump: { kind: "effect", loops: false, volume: 0.5, ...how } },
+      { variants: { thump: variants }, random },
+    );
+    return { ...sound, thump: sound.system.sound({ sound: "thump" }) };
+  }
+
+  it("never takes the one that it has just played", () => {
+    let turn = 0;
+    const { thump, takes } = thumps(() => ((turn += 7) % 10) / 10);
+    for (let stop = 0; stop < 200; stop += 1) thump.play();
+    const taken = takes().map(({ variant }) => variant);
+    expect(taken.filter((one, at) => one === taken[at - 1])).toEqual([]);
+    expect(new Set(taken)).toEqual(new Set([0, 1, 2]));
+  });
+
+  it("is still one sound by its name", () => {
+    const { thump, started, playing } = thumps(from(0.9));
+    thump.play();
+    expect(started()).toEqual(["thump"]);
+    expect(playing()).toEqual(["thump"]);
+    thump.stop();
+    expect(playing()).toEqual([]);
+  });
+
+  it("takes its only one every time, and asks for no number", () => {
+    const { thump, takes } = thumps(
+      () => {
+        throw new Error("No number is needed.");
+      },
+      {},
+      1,
+    );
+    thump.play();
+    thump.play();
+    expect(takes()).toMatchObject([{ variant: 0 }, { variant: 0 }]);
+  });
+
+  it("hands on the place that it is played for", () => {
+    const { thump, takes } = thumps(from());
+    thump.play(3);
+    thump.play();
+    expect(takes().map(({ place }) => place)).toEqual([3, 0]);
+  });
+
+  it("differs a little in pitch and level, as the bank says", () => {
+    // The variant, the pitch and the level, twice over.
+    const { thump, takes } = thumps(from(0, 1, 1, 0, 0, 0.5), {
+      vary: { pitch: 0.1, decibels: 4 },
+    });
+    thump.play();
+    thump.play();
+    const [first, second] = takes();
+    expect(first?.rate).toBeCloseTo(1.1);
+    expect(first?.volume).toBeCloseTo(0.5 * 10 ** (4 / 20));
+    expect(second?.rate).toBeCloseTo(0.9);
+    expect(second?.volume).toBeCloseTo(0.5);
+  });
+
+  it("is played as it is without that", () => {
+    const { thump, takes } = thumps(from(0.4));
+    thump.play();
+    expect(takes()).toMatchObject([{ rate: 1, volume: 0.5 }]);
+  });
 });

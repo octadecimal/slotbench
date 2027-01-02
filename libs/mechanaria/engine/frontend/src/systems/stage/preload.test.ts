@@ -291,7 +291,7 @@ describe("decodeExtra late bitmap cleanup and shared deadline", () => {
     ]);
     const loaded = await loadTextures([scene], {
       image: (id) => bytesById.get(id)!,
-      sound: () => new Uint8Array(),
+      sound: () => [],
     });
     expect(opened).toBe(3);
 
@@ -426,7 +426,7 @@ describe("decodeExtra late bitmap cleanup and shared deadline", () => {
     // Case 1: first extra finishes decoding, second fetch hangs forever; close() must close all opened bitmaps.
     const loaded1 = await loadTextures([scene], {
       image: (id) => new Uint8Array([id === "bg" ? 1 : 2]),
-      sound: () => new Uint8Array(),
+      sound: () => [],
     });
     let secondRequested!: () => void;
     const waitSecond = new Promise<void>((resolve) => {
@@ -453,7 +453,7 @@ describe("decodeExtra late bitmap cleanup and shared deadline", () => {
     closed = 0;
     const loaded2 = await loadTextures([scene], {
       image: (id) => new Uint8Array([id === "bg" ? 1 : 2]),
-      sound: () => new Uint8Array(),
+      sound: () => [],
     });
     const sharedBytes = new Uint8Array([9]);
     let releaseA!: (b: Uint8Array<ArrayBuffer>) => void;
@@ -615,7 +615,7 @@ describe("decodeExtra late bitmap cleanup and shared deadline", () => {
     bigBytes[0] = 1;
     const loaded = await loadTextures([scene], {
       image: () => bigBytes,
-      sound: () => new Uint8Array(),
+      sound: () => [],
     });
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
@@ -743,7 +743,7 @@ describe("loadTextures decodeExtra", () => {
           if (id === "c") await waitC;
           return id === "c" ? otherBytes : sharedBytes;
         },
-        sound: () => new Uint8Array(),
+        sound: () => [],
         motion: () => Promise.resolve(new Uint8Array()),
       };
       const loaded = await loadTextures([], assets);

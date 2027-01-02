@@ -9,8 +9,20 @@ import { audio, type Audio, type Sound } from "./contract.ts";
 
 /** What the audio system needs of a game's sound bank. */
 export type SoundBank = Readonly<
-  Record<string, Pick<BankSound, "kind" | "loops" | "volume">>
+  Record<string, Pick<BankSound, "kind" | "loops" | "volume" | "vary">>
 >;
+
+/** What one playing of a sound is like. */
+export interface Take {
+  readonly loops: boolean;
+  readonly volume: number;
+  /** 1 is the speed and pitch of the file. */
+  readonly rate: number;
+  /** Which of the sound's variants, from 0. */
+  readonly variant: number;
+  /** Which file of that variant, from 0. */
+  readonly place: number;
+}
 
 /** The sounds that each scene plays while it is on stage. */
 export type SceneSounds = Readonly<
@@ -28,9 +40,18 @@ export interface AudioParts {
    */
   readonly play: (
     id: string,
-    how: Pick<BankSound, "loops" | "volume">,
+    take: Take,
     ended: () => void,
   ) => Voice | undefined;
+  /** How many variants a sound has. Without this, each has one. */
+  readonly variants?: (id: string) => number;
+  /** Chance, from 0 up to 1. It belongs to the sound alone, never to a round. */
+  readonly random?: () => number;
+  /**
+   * A holder or a trigger asks for a sound while none may be heard. Whoever knows when
+   * the page may can allow it now, and the sound is not lost.
+   */
+  readonly wanted?: () => void;
 }
 
 /** One sound that plays. */
@@ -66,7 +87,15 @@ interface Going {
 }
 
 /** Decides what plays. Whoever calls it says when the page may make a sound. */
-export function runAudio({ bank, scenes, stage, play }: AudioParts): AudioRun {
+export function runAudio({
+  bank,
+  scenes,
+  stage,
+  play,
+  variants = () => 1,
+  random = Math.random,
+  wanted,
+}: AudioParts): AudioRun {
   let allowed = false;
   let stopped = false;
   /** Everything that plays, or will as soon as it may. */
@@ -78,8 +107,30 @@ export function runAudio({ bank, scenes, stage, play }: AudioParts): AudioRun {
     throw new Error(`The sound bank has no sound "${id}".`);
   };
 
-  const begin = (id: string, by: Starter): Going => {
-    const { loops, volume } = inBank(id);
+  /** The variant that each sound played last. */
+  const taken = new Map<string, number>();
+  const take = (id: string, place: number): Take => {
+    const { loops, volume, vary } = inBank(id);
+    const count = variants(id);
+    const last = taken.get(id);
+    let variant = 0;
+    if (count > 1) {
+      variant = Math.floor(random() * (last === undefined ? count : count - 1));
+      if (last !== undefined && variant >= last) variant += 1;
+      taken.set(id, variant);
+    }
+    const chance = (most: number) => (random() * 2 - 1) * most;
+    return {
+      loops,
+      variant,
+      place,
+      rate: vary ? 1 + chance(vary.pitch) : 1,
+      volume: vary ? volume * 10 ** (chance(vary.decibels) / 20) : volume,
+    };
+  };
+
+  const begin = (id: string, by: Starter, place = 0): Going => {
+    const { loops } = inBank(id);
     let voice: Voice | undefined;
     let end = () => {};
     const ended = new Promise<void>((resolve) => {
@@ -94,7 +145,7 @@ export function runAudio({ bank, scenes, stage, play }: AudioParts): AudioRun {
       ended,
       isHeard: () => allowed && voice !== undefined,
       start() {
-        voice ??= play(id, { loops, volume }, end);
+        voice ??= play(id, take(id, place), end);
         if (!voice) end();
       },
       stop(ms) {
@@ -112,9 +163,10 @@ export function runAudio({ bank, scenes, stage, play }: AudioParts): AudioRun {
 
   const startedBy = (by: Starter, id: string) =>
     [...going].filter((one) => one.by === by && one.id === id);
-  const playFor = (by: Starter, id: string) => {
+  const playFor = (by: Starter, id: string, place?: number) => {
+    if (!allowed && !stopped) wanted?.();
     const [already] = startedBy(by, id);
-    return already && inBank(id).loops ? already : begin(id, by);
+    return already && inBank(id).loops ? already : begin(id, by, place);
   };
 
   // With those that have ended, so that a change on the stage does not start them again.
@@ -147,7 +199,7 @@ export function runAudio({ bank, scenes, stage, play }: AudioParts): AudioRun {
     const id = reference.sound;
     inBank(id);
     const holder: Sound = {
-      play: () => void playFor(holder, id),
+      play: (place) => void playFor(holder, id, place),
       stop() {
         for (const one of startedBy(holder, id)) one.stop(atOnce);
       },

@@ -1,3 +1,4 @@
+import type { Game } from "mechanaria-engine-core/document";
 import type {
   SceneSounds,
   SoundBank,
@@ -14,6 +15,8 @@ import { scenesOf } from "./game-parts.ts";
 /** What a page needs of a game besides its files. */
 interface Given {
   readonly bank?: SoundBank;
+  /** The game's limiter. Without one, the sound goes straight to the speakers. */
+  readonly limiter?: Game["limiter"];
   /** What each scene plays while it is on stage, and its idle clip overrides. */
   readonly plays?: Readonly<
     Record<
@@ -63,6 +66,7 @@ export async function startSystems(
   }: Pick<PageGame, "page" | "scene" | "manifest" | "assetsAt">,
   {
     bank = {},
+    limiter,
     plays = {},
     onStage = [scene.id],
     onProgress,
@@ -116,6 +120,7 @@ export async function startSystems(
     const sceneSounds: SceneSounds = plays;
     const audio = await createAudio({
       bank,
+      ...(limiter && { limiter }),
       scenes: sceneSounds,
       page,
       assets: assets.system,

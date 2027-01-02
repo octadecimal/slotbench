@@ -88,7 +88,6 @@ test("turning at each part of a recorded win leaves the round, model, journal an
       await page.clock.runFor(80);
       const numberOf = async (sound: string) =>
         (await soundsInOrder(page)).filter((id) => id === sound).length;
-      expect(await numberOf("reel-spin")).toBe(1);
       expect(await numberOf("reel-stop")).toBe(0);
       for (let frame = 0; frame < 18; frame++) {
         if (frame === 6) {

@@ -26,6 +26,22 @@ test("the bank plays Pocket Lines' sounds, one at a time", async ({ page }) => {
     };
   });
   const voices = () => page.evaluate(() => window.bankVoices);
+  // The tick is the one sound of the game that loops, so the click is made to loop too.
+  await page.route("**/game-file", async (route) => {
+    const response = await route.fetch();
+    const body = z
+      .looseObject({
+        document: z.looseObject({
+          sounds: z.record(z.string(), z.looseObject({})),
+        }),
+      })
+      .parse(await response.json());
+    body.document.sounds["button-click"] = {
+      ...body.document.sounds["button-click"],
+      loops: true,
+    };
+    await route.fulfill({ response, json: body });
+  });
   await page.goto("/");
   const dock = page.getByRole("region", { name: "Dock" });
   await dock.getByRole("tab", { name: /^Sound bank/ }).click();
@@ -34,14 +50,14 @@ test("the bank plays Pocket Lines' sounds, one at a time", async ({ page }) => {
     table.getByRole("button", { name, exact: true });
 
   // A sound that loops plays until it is stopped.
-  await button("Play Reel spin").click();
-  await expect(button("Stop Reel spin")).toBeVisible();
+  await button("Play Button click").click();
+  await expect(button("Stop Button click")).toBeVisible();
   expect(await voices()).toEqual([{ loops: true, ended: false }]);
 
   // A second one ends the first.
   await button("Play Count-up tick").click();
   await expect(button("Stop Count-up tick")).toBeVisible();
-  await expect(button("Play Reel spin")).toBeVisible();
+  await expect(button("Play Button click")).toBeVisible();
   await expect
     .poll(async () => (await voices()).map(({ ended }) => ended))
     .toEqual([true, false]);

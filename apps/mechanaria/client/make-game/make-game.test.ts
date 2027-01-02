@@ -863,11 +863,11 @@ it("keeps the earlier background-only scene and assets byte for byte", async () 
     const game = join(root, "game");
     await makeGame(input, game);
     // These trees match Slice 1a's trimmed transparent borders and symbol shadows alongside
-    // Slice 6's combined figure canvas and motion document.
+    // Slice 6's combined figure canvas and motion document, without a sound for the roll.
     for (const [dir, expected] of Object.entries({
       scene: "5699ebb039ff4e756f81abb615a352d9696b7f994de24fba65f08985078ae18e",
       assets:
-        "6289805eae491f9d909766c945fa059ac23bc05c52654c792d0b6dfa408f28a5",
+        "b58e3d72863ef459feb3879cf2d99c61cd6d55d5a314632c5d805d8e7d9ca149",
     })) {
       const hash = createHash("sha256");
       for (const file of (await filesIn(join(game, dir))).sort()) {
