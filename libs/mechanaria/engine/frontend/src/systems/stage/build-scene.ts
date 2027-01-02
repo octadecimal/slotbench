@@ -678,7 +678,10 @@ export function buildScene(
                     prepareWinnerEdges?.();
                   }
                   softEdges = true;
-                  redrawOpening = () => drawOpening(activeReelGrid);
+                  redrawOpening = () => {
+                    drawOpening(activeReelGrid);
+                    drawWinSheetRect(activeReelGrid.opening);
+                  };
                   redrawOpening();
                   changed();
                 },
@@ -743,9 +746,12 @@ export function buildScene(
       | undefined;
     const drawWinSheetRect = (rect: LocalBox) => {
       if (!winSheetLayer) return;
+      // The opening's rectangle trims what reaches past it. With soft edges it is wider
+      // above and below, so the sheet ends at the opening there by itself.
+      const past = softEdges ? 0 : 2;
       winSheetLayer
         .clear()
-        .rect(rect.x - 2, rect.y - 2, rect.width + 4, rect.height + 4)
+        .rect(rect.x - 2, rect.y - past, rect.width + 4, rect.height + past * 2)
         .fill("#000000");
     };
     if (mask) {

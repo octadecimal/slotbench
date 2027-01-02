@@ -18,6 +18,39 @@ let serverPort: string;
 let server: ReturnType<typeof createServer>;
 let pageIssues: string[];
 
+/** Notes what goes wrong on a page, which fails the test. */
+export function watch(page: Page) {
+  page.on("pageerror", (error) => {
+    pageIssues.push(`pageerror: ${error.message}`);
+  });
+  page.on("console", (msg) => {
+    const type = msg.type();
+    const text = msg.text();
+    const isReadPixelsNotice =
+      text.includes("GL Driver Message") && text.includes("ReadPixels");
+    // The software driver notes a queue of its own running out, with the sheet too.
+    const isQueueNotice =
+      text.includes("GL Driver Message") &&
+      text.includes("outsideRenderPass queueSerial");
+    if (
+      type === "error" ||
+      (type === "warning" && !isReadPixelsNotice && !isQueueNotice)
+    ) {
+      pageIssues.push(`console.${type}: ${text}`);
+    }
+  });
+  page.on("requestfailed", (req) => {
+    const err = req.failure()?.errorText ?? "failed";
+    if (req.url().startsWith("blob:") && err === "net::ERR_ABORTED") return;
+    pageIssues.push(`requestfailed: ${req.method()} ${req.url()} (${err})`);
+  });
+  page.on("response", (res) => {
+    if (res.status() >= 400) {
+      pageIssues.push(`http ${res.status()}: ${res.url()}`);
+    }
+  });
+}
+
 /** The server, the checks of the page and the folder that each test of a file gets. */
 export function useDimGames() {
   test.beforeAll(async ({ browserName }, info) => {
@@ -38,35 +71,7 @@ export function useDimGames() {
     server = createServer(serverPort);
     temp = await mkdtemp(join(tmpdir(), "mechanaria-dim-"));
     pageIssues = [];
-    page.on("pageerror", (error) => {
-      pageIssues.push(`pageerror: ${error.message}`);
-    });
-    page.on("console", (msg) => {
-      const type = msg.type();
-      const text = msg.text();
-      const isReadPixelsNotice =
-        text.includes("GL Driver Message") && text.includes("ReadPixels");
-      // The software driver notes a queue of its own running out, with the sheet too.
-      const isQueueNotice =
-        text.includes("GL Driver Message") &&
-        text.includes("outsideRenderPass queueSerial");
-      if (
-        type === "error" ||
-        (type === "warning" && !isReadPixelsNotice && !isQueueNotice)
-      ) {
-        pageIssues.push(`console.${type}: ${text}`);
-      }
-    });
-    page.on("requestfailed", (req) => {
-      const err = req.failure()?.errorText ?? "failed";
-      if (req.url().startsWith("blob:") && err === "net::ERR_ABORTED") return;
-      pageIssues.push(`requestfailed: ${req.method()} ${req.url()} (${err})`);
-    });
-    page.on("response", (res) => {
-      if (res.status() >= 400) {
-        pageIssues.push(`http ${res.status()}: ${res.url()}`);
-      }
-    });
+    watch(page);
   });
 
   test.afterEach(async () => {
