@@ -750,7 +750,7 @@ This replaces the spin of [Slice 8](#slice-8-reels-with-weight). Today's spin is
 - **Blur is off** unless a game sets `blurSpeed`, and the stage then builds no blurred pictures. The blur is full only if `blurSpeed` is clearly below `speed`. A value near `speed` draws both pictures of a symbol all through the spin.
 - **Anticipation** holds the next reel back when one lands, so that reel must then still be far enough from its stop that its result is not in view. A game whose `stagger`, `speed` and `startStagger` leave it fewer cells is refused by name.
 - **Less movement asked for:** no lift, and 30% of the knock.
-- **Not covered:** a trace under a symbol that landed; a game can add one at `reelLanded`. And not covered: the faint copy: 12h.
+- **Not covered:** a trace under a symbol that landed; a game can add one at `reelLanded`.
 
 With the former values (speed 28, first stop 1,200 ms, `stagger` 280, `startStagger` 80), the reels of a five-reel game land at these times, in ms:
 
@@ -760,6 +760,25 @@ With the former values (speed 28, first stop 1,200 ms, `stagger` 280, `startStag
 | Now    | 1,191 | 1,486 | 1,780 | 2,074 | 2,369 |
 
 **Verify** A walk of the spin in steps of 1 ms shows no way back, no braking before a stop and no jump. Each shape of knock has its peak where it says, is nothing at `springMs`, and has no jump or kink where the easing begins. In a started game, the first picture of a win and of a quiet return, with boxes and with symbols, and the reach for a reel that opens come 170 ms after the last stop, at most two pictures later. Money, results, Stop, Skip, the minimum round length, falls and the way open reels leave are as before. A game without blur builds no blurred picture. The pull request has a film of a losing and of a winning spin in both layouts. On [the owner's phone](mechanaria-full-screen-demo.md#on-the-owners-phone) no half second shows fewer than 60 pictures a second.
+
+### Slice 12h: One faint copy above a rolling symbol, and a color for rolling symbols
+
+- **Status:** authorized on Jan 1, 2027
+- **Merge:** on green
+- **Depends on:** Slice 12f, Slice 12g
+- **Touches:** `libs/mechanaria/engine/**`, `libs/mechanaria/modules/reels/**`, `libs/mechanaria/groups/**`, `apps/mechanaria/**`, `docs/plans/mechanaria-play-a-game.md`
+
+**Outcome** While a reel rolls, each symbol stays sharp and solid, with one faint copy of itself just above it. A game whose bright symbols flicker as they roll can draw them a little darker in their own color until they land. **Changes for members** The demo's reels show the faint copy.
+
+- **The copy** is the symbol's own picture, with its size, rotation and color, 0.187 of a row higher. It lies behind every symbol and in front of the shadows. Its opacity grows evenly to 0.32 in the first 200 ms of a spin and then stays. It is gone in the picture of the hard stop.
+- **`trail`** sets its opacity, from 0 to 0.6, 0.32 by default, and 0 turns it off. A game that blurs has to set it to 0; `trail` and `blurSpeed` together are refused by name.
+- **No copy** where a clip takes the picture's place, for a tall picture or a symbol that leaves through its waterline, for a winner that is still larger, or with less movement. It dims like its symbol, and no part of it is more visible than the same part of that symbol: nothing of it shows outside the opening, and at a soft edge it is gone above the lower edge as much sooner as it sits higher.
+- **`rollTint`** is a color, `#rrggbb`, that a rolling reel's symbols, copies, clips and tall pictures are multiplied by. The default `#ffffff` changes nothing. It comes in with the first 200 ms and goes in the 170 ms after that reel's hard stop. A press, a skip and a snap end in full color at once. It stays with less movement.
+- **Nothing new** is made or uploaded in a round: the copy uses the place that a blurred picture would have.
+- **Not covered:** reels that repeat their grid, in a scene that lists no symbols, have neither.
+- The soft edge's check of a game now reads the reels' `cells`, as the module does.
+
+**Verify** Tests walk the opacity and the color through a spin, with a late answer, Anticipation and a press. In a browser, at 3.5 screen pixels for each point and in both layouts, no solid pixel of a rolling symbol changes, the copy shows only above a symbol, a landed symbol and the ground keep their color, the pictures at rest are the same with and without either, and a round makes no texture, buffer or program.
 
 ### Slice 13a: Sounds with several files
 

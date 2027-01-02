@@ -2055,6 +2055,7 @@ describe("stopped reels keep their landed symbols until the next spin", () => {
                 bounce: 0,
                 springMs: 0,
                 blurSpeed: 14,
+                trail: 0,
                 stagger: 280,
                 tensionSymbol: "cherry",
                 tensionCount: 3,

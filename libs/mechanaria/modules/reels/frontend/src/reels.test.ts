@@ -1308,6 +1308,8 @@ interface Shown {
   readonly landsAt: number | undefined;
   readonly landed: boolean;
   readonly settled: boolean;
+  readonly trail: number | undefined;
+  readonly tint: number | undefined;
 }
 
 /** Spins reels with a strip, and notes what each one shows in every frame. */
@@ -1348,6 +1350,8 @@ function spinStrip({
           landsAt: frame.landsAt,
           landed: frame.landed === true,
           settled: frame.settled === true,
+          trail: frame.trail,
+          tint: frame.tint,
         });
       });
     return frames;
@@ -1658,4 +1662,130 @@ describe("anticipation", () => {
       expect(Number.isInteger(frames.at(-1)!.distance)).toBe(true);
     }
   });
+});
+
+describe("the faint copy and the color of a roll", () => {
+  const tinted = { rollTint: "#808080" };
+  const grey = (frame: Shown) => (frame.tint ?? 0xffffff) & 255;
+  const plain = (frame: Shown) =>
+    frame.trail === undefined && frame.tint === undefined;
+
+  /** Both come in over 200 ms, stay while the reel rolls, and go as it stops. */
+  function expectRollingLook(frames: readonly Shown[]) {
+    const landing = frames.findIndex((frame) => frame.landed);
+    const stopped = frames[landing]!.at;
+    expect(landing).toBeGreaterThan(0);
+    for (const frame of frames.slice(0, landing)) {
+      const come = Math.min(1, frame.at / 200);
+      expect(frame.trail ?? 0).toBeCloseTo(0.32 * come, 8);
+      expect(Math.abs(grey(frame) - (255 - 127 * come))).toBeLessThanOrEqual(1);
+    }
+    for (const frame of frames.slice(landing)) {
+      expect(frame.trail).toBeUndefined();
+      // The first frame of the landing is up to a millisecond after the stop.
+      const left = Math.max(0, 1 - (frame.at - stopped) / 170);
+      // It goes from as far as it had come.
+      const share = Math.min(1, stopped / 200) * left;
+      expect(Math.abs(grey(frame) - (255 - 127 * share))).toBeLessThanOrEqual(
+        2,
+      );
+    }
+    expect(frames.at(-1)).toMatchObject({ settled: true, tint: undefined });
+  }
+
+  it.each([0, 2500])(
+    "come in, stay and go with each reel, with the answer after %i ms",
+    async (answer) => {
+      const game = spinStrip({ settings: tinted });
+      game.call("spin");
+      await game.run(answer);
+      game.call("stop");
+      await game.run(9000);
+      for (const frames of game.shown) expectRollingLook(frames);
+    },
+  );
+
+  it("go from as far as they had come on a reel that lands before that", async () => {
+    const game = spinStrip({
+      settings: {
+        ...tinted,
+        speed: 200,
+        minSpinMs: 0,
+        stagger: 0,
+        pullMs: 0,
+        speedUpMs: 0,
+      },
+    });
+    game.call("spin");
+    game.call("stop");
+    await game.run(3000);
+    expect(game.landings()[0]).toBeLessThan(200);
+    for (const frames of game.shown) expectRollingLook(frames);
+  });
+
+  it("stay on a reel that is held back for as long as it rolls", async () => {
+    const one = ["x", "a", "b"];
+    const other = ["a", "b", "a"];
+    const game = spinStrip({
+      settings: { ...tinted, tensionSymbol: "x", tensionCount: 3 },
+      grid: [one, one, other, other, other],
+    });
+    game.call("spin");
+    game.call("stop");
+    await game.run(9000);
+    expect(game.landings()[4]).toBeGreaterThan(5000);
+    for (const frames of game.shown) expectRollingLook(frames);
+  });
+
+  it.each([100, 800, 1100])(
+    "are gone at once after a press at %i ms",
+    async (at) => {
+      const game = spinStrip({ settings: tinted });
+      game.call("spin");
+      game.call("stop");
+      await game.run(at);
+      game.call("stopAtOnce");
+      await game.settle();
+      for (const frames of game.shown) {
+        expect(frames.at(-1)).toMatchObject({ settled: true });
+        expect(plain(frames.at(-1)!)).toBe(true);
+      }
+    },
+  );
+
+  it("leaves only the color with less movement", async () => {
+    const game = spinStrip({ settings: tinted, reducedMotion: true });
+    game.call("spin");
+    await game.run(400);
+    expect(game.shown[0]!.every((frame) => frame.trail === undefined)).toBe(
+      true,
+    );
+    expect(grey(game.shown[0]!.at(-1)!)).toBe(128);
+  });
+
+  it("draws neither where the settings say so", async () => {
+    const game = spinStrip({ settings: { trail: 0 } });
+    game.call("spin");
+    game.call("stop");
+    await game.run(4000);
+    expect(game.shown.every((frames) => frames.every(plain))).toBe(true);
+  });
+
+  it.each([
+    ["#ffffff", 0],
+    ["#808080", 170],
+  ])(
+    "settles a reel without a knock that much later with the color %s",
+    async (rollTint, later) => {
+      const game = spinStrip({ settings: { rollTint, bounce: 0 } });
+      game.call("spin");
+      game.call("stop");
+      await game.run(4000);
+      const frames = game.shown[0]!;
+      const landed = frames.find((frame) => frame.landed)!;
+      const settled = frames.find((frame) => frame.settled)!;
+      expect(settled.at - landed.at).toBeGreaterThanOrEqual(later - 2);
+      expect(settled.at - landed.at).toBeLessThanOrEqual(later);
+    },
+  );
 });

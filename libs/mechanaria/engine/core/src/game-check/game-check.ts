@@ -134,6 +134,7 @@ function collectErrors(
       ...gridProblems(game, math, scenes),
       ...softEdgeProblems(top, math.symbols, scenes),
       ...anticipationProblems(top, scenes),
+      ...rollingLookProblems(top),
       ...once([
         ...symbolProblems(blocks, math.symbols),
         ...lookProblems(blocks, scenes),
@@ -525,6 +526,38 @@ function anticipationProblems(
   );
 }
 
+/**
+ * The faint copy takes the place of the blurred picture, and the color of rolling symbols
+ * has to be one.
+ */
+function rollingLookProblems(top: ResolvedGroup): Problem[] {
+  return modulesIn(top).flatMap(({ place, settings }): Problem[] => {
+    const trail = own(settings, "trail");
+    const blurs = own(settings, "blurSpeed");
+    const tint = own(settings, "rollTint");
+    const messages = [
+      ...(typeof trail === "number" &&
+      trail > 0 &&
+      typeof blurs === "number" &&
+      blurs > 0
+        ? [
+            "Mechanaria cannot draw both the faint copy (trail) and the blur (blurSpeed): set trail to 0 for a game that blurs.",
+          ]
+        : []),
+      ...(typeof tint === "string" && !/^#[0-9a-f]{6}$/i.test(tint)
+        ? [
+            `Mechanaria cannot read the rollTint "${tint}": give a color as #rrggbb.`,
+          ]
+        : []),
+    ];
+    return messages.map((message) => ({
+      rule: "schema",
+      at: place.at,
+      message,
+    }));
+  });
+}
+
 /** What the soft edge of reels that ask for one cannot be drawn with. */
 function softEdgeProblems(
   top: ResolvedGroup,
@@ -534,7 +567,7 @@ function softEdgeProblems(
   return modulesIn(top).flatMap(
     ({ place, settings, references }): Problem[] => {
       const depth = own(settings, "edgeFade");
-      const area = own(references, "root");
+      const area = own(references, "cells");
       if (typeof depth !== "number" || depth <= 0) return [];
       if (!area || !("scene" in area)) return [];
       const scene = own(scenes, area.scene);
