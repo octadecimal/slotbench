@@ -245,12 +245,12 @@ test("a failed symbol picture hides #swap controls and leaves still boards", asy
   await expect(swap.locator('[data-scene="post-office"] [data-state]')).toHaveText("All at home");
 });
 
-test("the invite link goes to Scenaria's invite form", async ({ page, baseURL }) => {
+test("the early-access link goes to Scenaria's access form", async ({ page, baseURL }) => {
   await page.route((url) => url.origin !== baseURL, (route) => route.abort());
   await page.goto(belong);
-  await page.getByRole("link", { name: "Request an invite", exact: true }).click();
+  await page.getByRole("link", { name: "Tell me when it opens", exact: true }).click();
   await expect(page).toHaveURL(/\/scenaria#access$/);
-  await expect(page.locator("#access").getByRole("heading")).toHaveText("Want Scenaria when it opens up?");
+  await expect(page.locator("#access").getByRole("heading")).toHaveText("Want to hear when Scenaria opens?");
 });
 
 test.describe("belong without JavaScript", () => {

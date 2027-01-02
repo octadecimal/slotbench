@@ -23,6 +23,7 @@ type Product = {
   description: string;
   color: string;
   card: string;
+  earlyAccess: boolean;
   signin?: string;
   workflow: string;
   slides: [string, string, string, string][];
@@ -38,6 +39,7 @@ const products: Product[] = [
     description: "Plan the payouts, then see how the game will really behave.",
     color: "#0b0f16",
     card: "Plan payouts, shape symbols and reel strips, then replay results to see how the game will behave.",
+    earlyAccess: true,
     signin: "https://emotiona.app",
     workflow: "It comes first. Its math goes to Mechanaria, which runs the game.",
     slides: [
@@ -57,6 +59,7 @@ const products: Product[] = [
     description: "Describe a scene, then edit every element on a canvas.",
     color: "#1d1a19",
     card: "Start from a prompt, direct the scene in conversation, and edit every element on a canvas.",
+    earlyAccess: false,
     signin: "https://www.scenaria.app",
     workflow: "Its artwork goes to Animatica for motion, and its scenes go to Mechanaria.",
     slides: [
@@ -76,6 +79,7 @@ const products: Product[] = [
     description: "Made to give the artwork motion, ready for the engine.",
     color: "#11110f",
     card: "Made to take the artwork from Scenaria and give it motion: symbols, wins and transitions.",
+    earlyAccess: false,
     workflow: "It takes the artwork from Scenaria and hands the motion to Mechanaria.",
     slides: [
       ["Describe","4 versions made","Say how it should move","Write the motion in your own words, then keep the best of four."],
@@ -94,6 +98,7 @@ const products: Product[] = [
     description: "Made to run the math, scenes and motion as one playable slot.",
     color: "#0c0b14",
     card: "Made to run the math, the scenes and the motion together as a real, playable slot.",
+    earlyAccess: false,
     workflow: "It comes last. It takes the math, the scenes and the motion, and runs the game.",
     slides: [
       ["Modules","Every part linked","Assemble the game from modules","Reels, wins and controls each take hold of their part of the scene."],
@@ -110,7 +115,7 @@ function home() {
   return `<main id="top">
   <div class="hero wrap">
     <div>
-      <span class="eyebrow"><i></i>Early access opening soon</span>
+      <span class="eyebrow"><i></i>Invite-only early access begins Q1 2027</span>
       <h1>The workbench for next&#8209;generation slot&nbsp;games.</h1>
       <p class="lede">An AI-native software suite for the people who make slot games, from the math to the engine that runs them.</p>
       ${signup("hero", "Get early access")}
@@ -167,7 +172,7 @@ function signup(id: string, label: string) {
 }
 
 function status(product: Product) {
-  return `<span class="pill${product.signin ? "" : " dev"}"><i></i>${product.signin ? "Private early access" : "In development"}</span>`;
+  return `<span class="pill${product.earlyAccess ? "" : " dev"}"><i></i>${product.earlyAccess ? "Private early access" : "In development"}</span>`;
 }
 
 function card(product: Product) {
@@ -181,10 +186,10 @@ function card(product: Product) {
 }
 
 function access(product?: Product) {
-  const label = product ? product.signin ? "Ask for a place" : "Tell me when it opens" : "Get early access";
+  const label = product ? product.earlyAccess ? "Ask for a place" : "Tell me when it opens" : "Get early access";
   const heading = product?.id === "emotiona" ? "Ask for an invite to Emotiona"
-    : product ? product.signin ? `Want ${product.name} when it opens up?` : `Want to hear when ${product.name} opens?` : "Pull up a seat at the bench.";
-  const description = product && !product.signin
+    : product ? product.earlyAccess ? `Want ${product.name} when it opens up?` : `Want to hear when ${product.name} opens?` : "Pull up a seat at the bench.";
+  const description = product && !product.earlyAccess
     ? "It’s still being built. Leave your email and we’ll write when it opens."
     : "Early access opens in stages. Leave your email and we’ll save you a place.";
   return `<section class="cta" id="access">
@@ -198,7 +203,7 @@ function access(product?: Product) {
 }
 
 function productPage(product: Product, index: number) {
-  const { id, name, tag, mark, description, slides, signin } = product;
+  const { id, name, tag, mark, description, slides, earlyAccess, signin } = product;
   const [tab, chip, title, caption] = slides[0]!;
   const prev = products[index - 1];
   const next = products[index + 1];
@@ -209,7 +214,7 @@ function productPage(product: Product, index: number) {
     <div class="who"><img class="mark" src="/assets/${mark}" alt=""><div><span class="tagc">${tag}</span><h1>${name}</h1></div></div>
     ${status(product)}
     <p class="line">${escapeHtml(description)}</p>
-    <div class="do"><a class="btn go" href="#access">${signin ? "Ask for a place" : "Tell me when it opens"}</a>${signin ? `<a class="quiet" href="${signin}" target="_blank" rel="noopener">Sign in <span aria-hidden="true">→</span></a>` : ""}</div>
+    <div class="do"><a class="btn go" href="#access">${earlyAccess ? "Ask for a place" : "Tell me when it opens"}</a>${signin ? `<a class="quiet" href="${signin}" target="_blank" rel="noopener">Sign in <span aria-hidden="true">→</span></a>` : ""}</div>
   </div>
   <section class="player col" id="player" aria-label="${name} in ${slides.length} short clips" data-slides="${escapeHtml(JSON.stringify(slides))}">
     <div class="phead"><span class="n">01 · ${escapeHtml(tab)}</span><span class="chip">${escapeHtml(chip)}</span></div>
@@ -326,7 +331,7 @@ ${post || blogIndex ? '<link rel="stylesheet" href="/blog.css">\n' : ""}<script 
 ${main}
 <footer>
   <div class="wrap">
-    <span class="copyright">© 2027 <a href="https://www.octadecimal.com" target="_blank" rel="noopener">Dylan Heyes</a></span>
+    <span class="meta"><span class="copyright">© 2027 <a href="https://www.octadecimal.com" target="_blank" rel="noopener">Dylan Heyes</a></span><span class="inquiries">Inquiries: <a href="mailto:info@slotbench.com">info@slotbench.com</a></span></span>
     <span class="links">${product
       ? `<a href="/">All of Slotbench</a>${product.signin ? `<a href="${product.signin}" target="_blank" rel="noopener">Sign in to ${product.name}</a>` : ""}`
       : products.map(({ id, name }) => `<a href="/${id}">${name}</a>`).join("") + (post || blogIndex ? '<a href="/blog">Blog</a>' : "")}<a href="${anchorPrefix}#access">Early access</a></span>
