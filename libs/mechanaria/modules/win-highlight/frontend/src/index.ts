@@ -977,7 +977,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     shiftPause(now);
     // After a replay `mark` has not waited here, and such a round still shows no line.
     if (waited || !celebrates()) return Promise.resolve();
-    // A replay left a listener that draws its still picture. Every frame draws from here on.
+    // A replay left a listener that draws its still picture.
     leaveLayout?.();
     leaveLayout = undefined;
     const parts = wins.length > 1 ? [...wins] : [];
@@ -993,6 +993,11 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
     const end = from + slot * parts.length;
     return new Promise<void>((resolve) => {
       stopHoldTimer();
+      // A turn between two frames draws again. Its own, so that stopping takes no later one.
+      const leave = cells?.onLayout(() => {
+        const at = timer.now();
+        drawFrom(kept, currentSheetOpacity(at), at);
+      });
       let shown = -1;
       const stopFrames = timer.eachFrame((at) => {
         if (at >= end) {
@@ -1017,6 +1022,7 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
         drawFrom(kept, currentSheetOpacity(at), at);
       });
       const stop = () => {
+        leave?.();
         stopFrames();
         marking = undefined;
       };

@@ -498,6 +498,38 @@ describe("hold and replay", () => {
     expect(shown()).toEqual(now);
   });
 
+  it.each(["live", "after a paused replay"] as const)(
+    "draws its boxes at the places of the new layout after a turn during the lines, %s",
+    async (how) => {
+      const { running, mark, marked, clock, turn } = open();
+      if (how === "live") {
+        void mark([0, 0]);
+        clock.advance(112);
+        await settle();
+        void mark([1, 0]);
+        clock.advance(112);
+        await settle();
+      } else {
+        running.replay!.apply("mark", { positions: [[0, 0]] });
+        running.replay!.apply("mark", { positions: [[1, 0]] });
+        running.replay!.apply("hold", {});
+      }
+      void running.call("lines");
+      clock.advance(160);
+      expect(marked()).toEqual([
+        [0, 0],
+        [1, 0],
+      ]);
+      turn(true);
+      // In portrait the outlines stand two cells further left, so each box is two further.
+      expect(marked()).toEqual([
+        [2, 0],
+        [3, 0],
+      ]);
+      await running.call("clear");
+    },
+  );
+
   it("leaves the winners at their size, without a breath, where they do not grow", () => {
     const { mark, stage, clock } = open({
       style: "symbols",
