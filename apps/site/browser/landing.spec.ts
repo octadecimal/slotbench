@@ -28,7 +28,7 @@ for (const width of [320, 390]) {
     const footer = page.locator("footer");
     const navigation = footer.locator(".links");
     const links = navigation.locator("a");
-    await expect(links).toHaveCount(6);
+    await expect(links).toHaveCount(5);
     const bounds = await navigation.evaluate((nav) => {
       const navBox = nav.getBoundingClientRect();
       const wrapBox = nav.parentElement!.getBoundingClientRect();
@@ -239,7 +239,7 @@ test("old anchors, metadata, product statuses and link targets", async ({ page }
     await expect(page.locator('meta[name="robots"]')).toHaveCount(0);
     const links = await page.locator("a").evaluateAll((anchors) => anchors.map((a) => a.getAttribute("href")));
     for (const link of links) {
-      expect([...paths, ...external, AUTHOR_URL, "/blog", "#suite", "#access"]).toContain(link);
+      expect([...paths, ...external, AUTHOR_URL, "#suite", "#access"]).toContain(link);
     }
     const targets = await page.locator("a[href]").evaluateAll((anchors) => anchors.map((anchor) => ({
       href: anchor.getAttribute("href"),

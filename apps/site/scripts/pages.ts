@@ -296,8 +296,8 @@ ${post || blogIndex ? '<link rel="stylesheet" href="/blog.css">\n' : ""}<script 
     ${brand}
     ${product ? `<nav class="switch" aria-label="Products">
       ${products.map((item) => `<a ${productLink(item, product)}><img src="/assets/${item.mark}" alt=""><span>${item.name}</span>${item === product ? "<i></i>" : ""}</a>`).join("\n      ")}
-    </nav>` : `<a class="link" href="${post || blogIndex ? "/" : ""}#suite">The suite</a>
-    <a class="link" href="/blog"${blogIndex ? ' aria-current="page"' : ""}>Blog</a>`}
+    </nav>` : `<a class="link" href="${post || blogIndex ? "/" : ""}#suite">The suite</a>${post || blogIndex ? `
+    <a class="link" href="/blog"${blogIndex ? ' aria-current="page"' : ""}>Blog</a>` : ""}`}
     <div class="acts">
       <details class="signin">
         <summary>Sign in</summary>
@@ -317,7 +317,7 @@ ${main}
     <span class="copyright">© 2027 <a href="https://www.octadecimal.com" target="_blank" rel="noopener">Dylan Heyes</a></span>
     <span class="links">${product
       ? `<a href="/">All of Slotbench</a>${product.signin ? `<a href="${product.signin}" target="_blank" rel="noopener">Sign in to ${product.name}</a>` : ""}`
-      : products.map(({ id, name }) => `<a href="/${id}">${name}</a>`).join("") + '<a href="/blog">Blog</a>'}<a href="${anchorPrefix}#access">Early access</a></span>
+      : products.map(({ id, name }) => `<a href="/${id}">${name}</a>`).join("") + (post || blogIndex ? '<a href="/blog">Blog</a>' : "")}<a href="${anchorPrefix}#access">Early access</a></span>
   </div>
 </footer>
 </body>

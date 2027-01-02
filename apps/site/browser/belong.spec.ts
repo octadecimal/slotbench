@@ -1,4 +1,5 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "./articles.ts";
+import type { Page } from "@playwright/test";
 import { watch } from "./support.ts";
 
 const belong = "/blog/the-star-that-didnt-belong";
