@@ -789,6 +789,7 @@ With the former values (speed 28, first stop 1,200 ms, `stagger` 280, `startStag
 
 **Outcome** In a game whose symbols fall, the winners fade out, the symbols above them drop by gravity and new ones drop in from above, and each knocks as it lands. **Changes for members** None in the demo, whose math has no such rounds.
 
+- **This slice is the fall alone.** Symbols that knock by what they are made of follow as a slice of their own, 12k, which also adds the word to the scene format.
 - **The winners leave in 180 ms** while their look from the win eases back. They do not break into pieces; that stays in [Slice 10](#slice-10-winning-symbols-break-and-new-ones-fall).
 - **Then the fall, by gravity.** It begins 65 ms after the cells are empty, a reel 26 ms after the one before it, and in a reel each symbol 46 ms after the one below it. A symbol never comes closer than 30 ms of falling to the one below it. It knocks with the game's `knock` and `bounce`.
 - **A new symbol comes from above the opening** with the picture that it lands with, and nothing of it shows outside.
