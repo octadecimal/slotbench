@@ -11,6 +11,7 @@ import {
   restingReelSymbol,
   stage,
   symbolGlowDimensions,
+  trailRise,
   type Box,
   type Shape,
   type StageSnapshot,
@@ -786,9 +787,11 @@ export function measureMomentLayers(args: {
                   localGrid.opening.height
                 : 0;
             const blur = snapReel?.blur ?? 0;
+            const trail = snapReel?.trail ?? 0;
             return {
               localOffsetY,
               blur,
+              trail,
               maxAbove:
                 blur > 0
                   ? stripPadding.blurAbove
@@ -800,7 +803,7 @@ export function measureMomentLayers(args: {
               maxBelow:
                 blur > 0
                   ? stripPadding.blurBelow
-                  : localOffsetY < -1e-3
+                  : localOffsetY < -1e-3 || trail > 0
                     ? stripPadding.below
                     : scaledRows
                       ? stripPadding.below
@@ -819,7 +822,7 @@ export function measureMomentLayers(args: {
         for (const row of rowOrder) {
           const inGrid = row >= 0 && row < layout.grid.rows;
           for (let col = 0; col < layout.grid.columns; col++) {
-            const { localOffsetY, blur, maxAbove, maxBelow } =
+            const { localOffsetY, blur, trail, maxAbove, maxBelow } =
               reelMetrics[col]!;
             if (row < 0 && -row > maxAbove) continue;
             if (
@@ -873,6 +876,40 @@ export function measureMomentLayers(args: {
                       `symbol:${symLook.symbol.id}`,
                       "symbol",
                       clipped,
+                      canvasW,
+                      canvasH,
+                      maskMultiplier,
+                    ),
+                  );
+                }
+              }
+              if (trail > 0) {
+                // The faint copy is a second picture of the symbol, higher up.
+                const raised = clipToOpening(
+                  boxThrough(
+                    {
+                      ...worldMatrix,
+                      tx:
+                        worldMatrix.tx -
+                        reelsNode.world.c * trailRise * cellHeightLocal,
+                      ty:
+                        worldMatrix.ty -
+                        reelsNode.world.d * trailRise * cellHeightLocal,
+                    },
+                    {
+                      x: 0,
+                      y: 0,
+                      width: symLook.symbol.width,
+                      height: symLook.symbol.height,
+                    },
+                  ),
+                );
+                if (raised.width > 0 && raised.height > 0) {
+                  pushLayer(
+                    makeLayer(
+                      `symbol-trail:${symLook.symbol.id}`,
+                      "symbol",
+                      raised,
                       canvasW,
                       canvasH,
                       maskMultiplier,

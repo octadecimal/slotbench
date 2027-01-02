@@ -106,6 +106,20 @@
       "max": 100,
       "about": "The speed at which the blur is full, 0 for no blur. A reel only comes close to its speed, so the blur is full only if this is clearly below the speed. Near the speed, both pictures are drawn all through the spin."
     },
+    "trail": {
+      "type": "number",
+      "title": "Faint copy",
+      "about": "How strong the one faint copy above each rolling symbol is, while the symbol itself stays sharp. 0 for none. Not together with a blur speed. Reels that repeat their grid, in a scene that lists no symbols, have none.",
+      "default": 0.32,
+      "min": 0,
+      "max": 0.6
+    },
+    "rollTint": {
+      "type": "text",
+      "title": "Color while rolling",
+      "about": "A color as #rrggbb that rolling symbols are multiplied by until they land, to calm symbols that flicker. #ffffff changes nothing. It goes while the symbols knock, so a reel without a knock is at rest that much later. Reels that repeat their grid, in a scene that lists no symbols, keep their own color.",
+      "default": "#ffffff"
+    },
     "tensionSymbol": {
       "type": "text",
       "title": "Tension symbol",

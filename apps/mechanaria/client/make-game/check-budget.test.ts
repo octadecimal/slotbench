@@ -46,7 +46,7 @@ function withBlur(
   const blurred = structuredClone(game);
   const reelSet = blurred.frontend.children["reelSet"]!;
   if (!("settings" in reelSet)) throw new Error("the reel set has no settings");
-  reelSet.settings = { ...reelSet.settings, blurSpeed: 7 };
+  reelSet.settings = { ...reelSet.settings, blurSpeed: 7, trail: 0 };
   return blurred;
 }
 
@@ -1394,6 +1394,11 @@ describe("picture cost budget", () => {
       await makeGame(input, symbolsDir);
 
       const opened = await readGameFolder(symbolsDir);
+      // No faint copy: without the sheet, a rolling frame would be the dearest of the round,
+      // and this test reads the frame of the win.
+      const reelSet = opened.game.frontend.children["reelSet"]!;
+      if (!("settings" in reelSet)) throw new Error("no reel set settings");
+      reelSet.settings = { ...reelSet.settings, trail: 0 };
       const imageInfo = await readGameImageInfo(symbolsDir, opened.manifest);
       const baseScene = scenesOf(opened)["pocket-table"]!;
 
@@ -1555,6 +1560,29 @@ describe("picture cost budget", () => {
       }
     } finally {
       await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("counts the faint copy above each rolling symbol, and none at rest", async () => {
+    const result = await checkBudget({
+      game: sampleSix.game,
+      scene: scenesOf(sampleSix)["pocket-table"]!,
+      rounds: sampleSix.rounds,
+      math: sampleSix.math,
+      imageInfo: sampleSixInfo,
+    });
+    expect(result.problems).toEqual([]);
+    for (const layoutName of ["landscape", "portrait"] as const) {
+      const [rest, spin] = (["rest", "spin"] as const).map((moment) =>
+        result.moments.find(
+          (m) => m.layout === layoutName && m.moment === moment,
+        )!,
+      );
+      const copies = (layers: NonNullable<typeof spin>["layers"]) =>
+        layers.filter(({ name }) => name.startsWith("symbol-trail:"));
+      expect(copies(rest!.layers)).toEqual([]);
+      // Three rows and one coming or going, on five reels.
+      expect(copies(spin!.layers).length).toBeGreaterThanOrEqual(15);
     }
   });
 

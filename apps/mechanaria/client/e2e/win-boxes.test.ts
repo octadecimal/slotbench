@@ -2100,6 +2100,8 @@ for (const style of ["boxes", "symbols"] as const) {
         springMs: 0,
         // Reels that stop this close together cannot be held back.
         tensionCount: 0,
+        // The count below is there to catch a winner drawn twice: no faint copies in it.
+        trail: 0,
       });
       await writeFile(gamePath, JSON.stringify(doc, null, 2));
     }
