@@ -83,6 +83,12 @@ export interface PartSnapshot {
   readonly blur?: number;
   readonly trail?: number;
   readonly shade?: number;
+  /** The cells of a reel that are faint or away from their place. At rest none is. */
+  readonly cells?: readonly {
+    readonly row: number;
+    readonly opacity: number;
+    readonly down: number;
+  }[];
 }
 
 /** Snapshot of one scene element, including its reels when it is a reel area. */
@@ -119,6 +125,11 @@ export interface StandInStage extends StageRun {
   slotOpacity(reel: StagePart, row: number): number;
   /** How far what was attached for a row has sunk, or undefined. */
   slotDive(reel: StagePart, row: number): Dive | undefined;
+  /** How far a row of a reel is moved on its own, as `moveSlot` left it. */
+  slotMove(
+    reel: StagePart,
+    row: number,
+  ): { readonly down: number; readonly entering: boolean };
   /** Currently lifted symbol grid cells for a scene, in reels' order. */
   lifted(
     scene: string,
@@ -356,7 +367,16 @@ export function createStandInStage(
       if (!(reel instanceof RecordedReel)) {
         throw new Error("It is not a reel of this stage.");
       }
+
       return reel.slotDive(row);
+    },
+
+    slotMove(reel, row) {
+      if (!(reel instanceof RecordedReel)) {
+        throw new Error("It is not a reel of this stage.");
+      }
+
+      return reel.slotMove(row);
     },
     attached(part) {
       if (!(part instanceof RecordedPart)) {
@@ -717,6 +737,21 @@ class RecordedReel extends RecordedPart implements ReelPart {
   slotDive(row: number) {
     return this.#dives.get(row);
   }
+  readonly #moves = new Map<number, { down: number; entering: boolean }>();
+  moveSlot(row: number, down: number, entering = false) {
+    this.#moves.set(row, { down, entering: down !== 0 && entering });
+  }
+  slotMove(row: number) {
+    return this.#moves.get(row) ?? { down: 0, entering: false };
+  }
+  readonly #drops = new Set<(column: readonly (string | null)[]) => void>();
+  drop(column: readonly (string | null)[]) {
+    for (const listener of this.#drops) listener(column);
+  }
+  onDrop(listener: (column: readonly (string | null)[]) => void) {
+    this.#drops.add(listener);
+    return () => void this.#drops.delete(listener);
+  }
   slotOpacity(row: number) {
     return this.#slots.get(row) ?? 1;
   }
@@ -735,8 +770,17 @@ class RecordedReel extends RecordedPart implements ReelPart {
     attachedOf: (part: RecordedPart) => readonly Attached[],
   ): PartSnapshot {
     const base = super.partSnapshot(attachedOf);
+    const cells = [...new Set([...this.#slots.keys(), ...this.#moves.keys()])]
+      .sort((a, b) => a - b)
+      .map((row) => ({
+        row,
+        opacity: this.slotOpacity(row),
+        down: this.slotMove(row).down,
+      }))
+      .filter(({ opacity, down }) => opacity !== 1 || down !== 0);
     return {
       ...base,
+      ...(cells.length > 0 && { cells }),
       ...(this.#blur > 0 && { blur: this.#blur }),
       ...(this.#trail > 0 && { trail: this.#trail }),
     };

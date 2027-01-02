@@ -501,11 +501,14 @@ function symbolsOn(area: StageElement, tall: () => TallReels | undefined) {
       }
       fade();
     });
-    return (ids: Reel) => {
+    const show = (ids: Reel) => {
       current = ids;
       shownGridColumn = ids;
       if (!start) atRest();
     };
+    // While a fall runs, its rows hold what the grid will be.
+    part.onDrop(show);
+    return show;
   });
 
   const stopReelClips = (columns: readonly number[], cut = false) => {

@@ -487,6 +487,7 @@ export function createSpinGesture({
     stop() {
       drop();
       window.clearTimeout(latchTimer);
+      for (const pointer of spentPointers.keys()) forget(pointer);
       disabledWatch.disconnect();
       listening.abort();
     },

@@ -96,8 +96,8 @@ const AUTO_ROUND_MS = 2800;
 const TURN_MS = 260;
 /** The length of the ring's circle, of radius 47. */
 const RING_LENGTH = 295.3;
-/** How long a round that paid nothing says so. */
-const NOTHING_MS = 1700;
+/** How long a sheet takes to leave. */
+const CLOSE_MS = 170;
 const AUTO_ROUNDS = [3, 5, 10, 20];
 const LOSS_LIMITS = [1, 2, 3, 5, 10];
 /** A choice of its own for both lists of Auto, never a large number. */
@@ -224,9 +224,6 @@ export function mountControls({
   const overlay = make("div", "sb-overlay");
   overlay.style.visibility = "hidden";
   Object.assign(overlay.dataset, {
-    design: "split",
-    icon: "double",
-    finish: "gold",
     layout: "portrait",
   });
 
@@ -331,8 +328,6 @@ export function mountControls({
   /** Whether the last click was a pointer's, and whether one opened the panel. */
   let clickedByPointer = false;
   let openedByPointer = false;
-  /** Until when a round that paid nothing says so. */
-  let nothingUntil = 0;
   /** The button of the open sheet that starts Auto. */
   let autoStart: HTMLButtonElement | undefined;
   /** The rounds that Auto has left, the one under way among them. 0 is Auto off. */
@@ -347,6 +342,8 @@ export function mountControls({
   let activeRound: number | undefined;
   let turn180: Animation | undefined;
   let turning = false;
+  /** The last round whose reels could be stopped. */
+  let stoppableRound = 0;
   /** Whether Auto bet the round under way, whose reels are then not stopped. */
   let autoRound = false;
   /** The round whose reels were asked to stop. It has that once. */
@@ -452,7 +449,7 @@ export function mountControls({
   const paintRing = ({ landsIn, phase }: ControlsState) => {
     if (rolled < 1) {
       const at = now();
-      const passed = at - rolledAt;
+      const passed = Math.max(0, at - rolledAt);
       rolledAt = at;
       if (reduce.matches) rolled = 1;
       else if (landsIn >= 0) {
@@ -479,6 +476,18 @@ export function mountControls({
     const soundOn = mixer?.read().sound ?? false;
     const low = state.balance < bet && state.phase === "idle";
     const stoppable = canStop(state);
+    if (state.canStopSoon) stoppableRound = state.roundId;
+    // The answer is here and the reels are only coming up to speed, before Stop.
+    const comingUp =
+      remaining === 0 &&
+      !autoRound &&
+      state.quickStop &&
+      !state.awaiting &&
+      !state.disconnected &&
+      state.landsIn >= 0 &&
+      stoppableRound !== state.roundId &&
+      stoppedRound !== state.roundId;
+    const bright = turning || comingUp;
     const action =
       remaining !== 0
         ? "auto"
@@ -489,13 +498,7 @@ export function mountControls({
             : "spin";
     // The word and the kind change together with the amount.
     const kind =
-      state.shownWin > 0
-        ? state.word === "Win"
-          ? "win"
-          : "returned"
-        : state.phase === "idle" && now() < nothingUntil
-          ? "nothing"
-          : "none";
+      state.shownWin > 0 ? (state.word === "Win" ? "win" : "returned") : "none";
     // The time left changes in every frame and is the ring's alone.
     const signature = JSON.stringify([
       { ...state, landsIn: state.landsIn >= 0 },
@@ -504,7 +507,7 @@ export function mountControls({
       action,
       kind,
       working,
-      turning,
+      bright,
       stoppedRound,
     ]);
     if (painted === signature) return;
@@ -527,7 +530,7 @@ export function mountControls({
       focusOwed = true;
     }
     setAttribute(playButton, "data-action", action);
-    setAttribute(playButton, "data-turning", String(turning));
+    setAttribute(playButton, "data-turning", String(bright));
     setDisabled(playButton, off);
     setAttribute(playButton, "aria-disabled", String(off));
     setAttribute(
@@ -652,7 +655,6 @@ export function mountControls({
     // Before the call, which may sync in the middle.
     const started = now();
     autoRound = remaining !== 0;
-    nothingUntil = 0;
     rolled = 0;
     rolledAt = started;
     sawReels = false;
@@ -693,14 +695,15 @@ export function mountControls({
     if (settledNow) {
       activeRound = undefined;
       resultSpoken = true;
-      if (state.settled.amount === 0) nothingUntil = now() + NOTHING_MS;
       if (remaining !== 0) {
         if (remaining !== UNLIMITED) remaining -= 1;
         if (!withinLimits(state)) remaining = 0;
       }
-      announce(
-        `${resultWord(state.settled)} ${money(state.settled.amount)}. Balance ${money(state.balance)} demo credits.`,
-      );
+      const { amount } = state.settled;
+      // A round without a result says none, as it shows none.
+      const result =
+        amount > 0 ? `${resultWord(state.settled)} ${money(amount)}. ` : "";
+      announce(`${result}Balance ${money(state.balance)} demo credits.`);
     } else if (state.phase !== "idle") {
       activeRound ??= state.roundId;
     }
@@ -722,9 +725,15 @@ export function mountControls({
     paint(state);
   };
 
-  const closePanel = () => {
-    if (!dialog.open) return;
-    dialog.close();
+  /** The sheet on its way out. */
+  let closing: Animation | undefined;
+
+  const finishClose = (then: (() => void) | undefined) => {
+    const leaving = closing;
+    closing = undefined;
+    // The browser may have closed it already, as on a second Escape.
+    if (dialog.open) dialog.close();
+    leaving?.cancel();
     if (openedByPointer) {
       giveKeysBack(page);
     } else {
@@ -735,7 +744,25 @@ export function mountControls({
       target.focus({ preventScroll: true });
     }
     opener = undefined;
+    then?.();
     sync();
+  };
+
+  /** Lets the sheet leave as it came. Asked again while it leaves, it is gone at once. */
+  const closePanel = (then?: () => void) => {
+    if (!dialog.open) return;
+    if (closing || reduce.matches) {
+      finishClose(then);
+      return;
+    }
+    closing = dialog.animate(
+      [
+        { opacity: 1, transform: "none" },
+        { opacity: 0, transform: "translateY(8px)" },
+      ],
+      { duration: CLOSE_MS, easing: "ease-in-out", fill: "forwards" },
+    );
+    closing.onfinish = () => finishClose(then);
   };
 
   type Panel = "menu" | "info" | "auto" | "bet" | "audio";
@@ -750,6 +777,8 @@ export function mountControls({
   const openPanel = (panel: Panel, fromMenu = false) => {
     const state = read();
     gesture.invalidate();
+    closing?.cancel();
+    closing = undefined;
     if (!dialog.open) {
       openedByPointer = clickedByPointer;
       opener =
@@ -918,17 +947,25 @@ export function mountControls({
       start.addEventListener("pointerdown", () => {
         pressed = !start.disabled;
       });
+      start.addEventListener("pointercancel", () => {
+        pressed = false;
+      });
       start.addEventListener("keydown", (event) => {
         if (event.repeat) event.preventDefault();
       });
       start.addEventListener("click", (event) => {
-        if (fromPointer(event) && !pressed) return;
+        const fromPress = pressed;
+        pressed = false;
+        if (fromPointer(event) && !fromPress) return;
         if (!mayStartAuto(read())) return;
         remaining = rounds ?? UNLIMITED;
         lossFloor = loss === undefined ? undefined : read().balance - loss;
+        // Said at the press, while the sheet still leaves.
+        paint(read());
         // Closing the panel syncs, and that asks for the first round.
-        closePanel();
-        if (remaining !== 0) autoButton.focus({ preventScroll: true });
+        closePanel(() => {
+          if (remaining !== 0) autoButton.focus({ preventScroll: true });
+        });
       });
       autoStart = start;
     } else if (panel === "info") {
@@ -1062,7 +1099,7 @@ export function mountControls({
     endAuto();
   });
   on(betButton, "click", () => openPanel("bet"));
-  on(closeButton, "click", closePanel);
+  on(closeButton, "click", () => closePanel());
   on(backButton, "click", () => openPanel("menu"));
   dialog.addEventListener(
     "click",
@@ -1138,7 +1175,7 @@ export function mountControls({
     sync,
     // As painted, not as the clock stands now: else the page stops following frames
     // while a control that only time turns on again is still off.
-    isBusy: () => remaining !== 0 || waiting || now() < nothingUntil,
+    isBusy: () => remaining !== 0 || waiting,
     endAuto,
     roundFailed() {
       activeRound = undefined;
@@ -1160,6 +1197,7 @@ export function mountControls({
       if (stopped) return;
       stopped = true;
       turn180?.cancel();
+      closing?.cancel();
       if (dialog.open) dialog.close();
       resizes.disconnect();
       gesture.stop();

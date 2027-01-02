@@ -1,4 +1,5 @@
 import type { Problem } from "../contract/index.ts";
+import { fallSources } from "../falls/index.ts";
 import { underCap, unpaidAcceptedBeforeCap } from "./round-rules-base.ts";
 import type { Candidate, RecordedRound } from "./round.ts";
 
@@ -488,20 +489,8 @@ export function roundProblems({
         if (sized) {
           checkStart(sized, "fall");
 
-          const removedKeys = new Set<string>();
-          const removedByReel: Set<number>[] = Array.from(
-            { length: expectedDimensions.reels },
-            () => new Set<number>(),
-          );
-          for (const win of accepted) {
-            for (const pos of win.positions) {
-              const key = cellKey(pos);
-              if (!removedKeys.has(key)) {
-                removedKeys.add(key);
-                removedByReel[pos[0]]?.add(pos[1]);
-              }
-            }
-          }
+          const removed = accepted.flatMap((win) => win.positions);
+          const removedKeys = new Set(removed.map(cellKey));
           if (accepted.length > 0 && removedKeys.size === 0) {
             report(
               24,
@@ -510,18 +499,15 @@ export function roundProblems({
             );
           }
 
-          for (let reel = 0; reel < expectedDimensions.reels; reel += 1) {
-            const removedRows = removedByReel[reel]!;
-            const kept: (string | null)[] = [];
-            for (let row = 0; row < expectedDimensions.rows; row += 1) {
-              if (!removedRows.has(row)) {
-                kept.push(payload.before[reel]![row]!);
-              }
-            }
-            const newCount = removedRows.size;
+          const sources = fallSources(
+            expectedDimensions.reels,
+            expectedDimensions.rows,
+            removed,
+          );
+          for (const [reel, rows] of sources.entries()) {
             const afterCol = payload.after[reel]!;
-            for (let row = 0; row < newCount; row += 1) {
-              if (afterCol[row] === null) {
+            for (const [row, source] of rows.entries()) {
+              if (source < 0 && afterCol[row] === null) {
                 report(
                   24,
                   `${at}/payload/after/${reel}/${row}`,
@@ -529,16 +515,16 @@ export function roundProblems({
                 );
               }
             }
-            for (let i = 0; i < kept.length; i += 1) {
-              const targetRow = newCount + i;
-              if (afterCol[targetRow] !== kept[i]) {
-                report(
-                  24,
-                  `${at}/payload/after/${reel}/${targetRow}`,
-                  `In reel ${reel}, the remaining symbols must stay in order at the bottom.`,
-                );
-                break;
-              }
+            const moved = rows.findIndex(
+              (source, row) =>
+                source >= 0 && afterCol[row] !== payload.before[reel]![source],
+            );
+            if (moved >= 0) {
+              report(
+                24,
+                `${at}/payload/after/${reel}/${moved}`,
+                `In reel ${reel}, the remaining symbols must stay in order at the bottom.`,
+              );
             }
           }
 
