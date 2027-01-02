@@ -630,6 +630,139 @@ describe("a soft edge on the stage", () => {
     expect(sprite.renderable).toBe(false);
   });
 
+  it("keeps a faint copy under every symbol, also what cuts it at the edge", () => {
+    const { gpuHooks, restore } = graphics();
+    const { scene, area, built } = table({ gpuHooks });
+    const reel = area.reel(0);
+    const id = [...scene.symbols.keys()][0]!;
+    const row = reel.rest.height / 3;
+    reel.fadeEdges(0.4);
+    reel.prepareTrail?.();
+    const box = area.grid.cells[0]![0]!;
+    const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    reel.attachSymbol(at, 0).show(id);
+    reel.attachSymbol({ x: at.x, y: at.y + row }, 1).show(id);
+    const layer = all(reel.container).find(
+      (node) => node instanceof RenderLayer,
+    ) as RenderLayer;
+    const below = () =>
+      all(reel.container).filter((node) => node.parentRenderLayer === layer);
+    const meshesBelow = () =>
+      below().filter((node) => node instanceof Mesh && node.visible);
+
+    reel.roll(row / 2, { distance: 2.5, trail: 0.2 });
+    // The top copy passes the edge, so a mesh draws it, and it stays under.
+    expect(meshesBelow().length).toBeGreaterThan(0);
+    expect(drawnMeshes(reel.container).length).toBeGreaterThan(
+      meshesBelow().length,
+    );
+
+    // Another symbol in the strip, lost graphics, and a layout rotated and rotated back.
+    reel.attachSymbol({ x: at.x, y: at.y + row }, 1).show(id);
+    restore();
+    built.turn(true);
+    built.turn(false);
+    reel.roll(row / 4, { distance: 2.75, trail: 0.2 });
+    expect(all(reel.container).filter((node) => node === layer)).toHaveLength(
+      1,
+    );
+    const copies = below().filter((node) => node instanceof Sprite);
+    expect(copies.length).toBeGreaterThanOrEqual(2);
+    expect(layer.parent!.children[0]).toBe(layer);
+  });
+
+  it.each([
+    ["in the lift", -0.05, { distance: -0.05, trail: 0.05 }, 0],
+    ["early in the start", 0.05, { distance: 0.05, trail: 0.08 }, 0],
+    ["just before the stop", -0.01, { distance: 12.99, trail: 0.32 }, 0],
+    ["below the reel, moved down", 0.3, { distance: 0.3, trail: 0.2 }, 2],
+  ] as const)(
+    "cuts the faint copy at the opening itself %s",
+    (_, y, frame, slot) => {
+      const built = table();
+      const { scene, area } = built;
+      const reel = area.reel(0);
+      reel.fadeEdges(0.4);
+      // Measured once the reels are their own render group, as the shader does.
+      const { top, bottom, row } = openingOf(built);
+      reel.prepareTrail?.();
+      const box = area.grid.cells[0]![slot]!;
+      reel
+        .attachSymbol(
+          { x: box.x + box.width / 2, y: box.y + box.height / 2 },
+          slot,
+        )
+        .show([...scene.symbols.keys()][0]);
+      const layer = all(reel.container).find(
+        (node) => node instanceof RenderLayer,
+      ) as RenderLayer;
+
+      reel.roll(y * row, { landsAt: 13, ...frame });
+      const copies = all(reel.container)
+        .filter(
+          (node) =>
+            node instanceof Mesh &&
+            node.visible &&
+            node.parentRenderLayer === layer,
+        )
+        .map((mesh) => lines.get(mesh)!);
+      expect(copies).toHaveLength(1);
+      expect(copies[0]!.top).toBeCloseTo(top);
+      // Higher than its symbol, so it is gone that much before the lower edge.
+      expect(copies[0]!.bottom).toBeCloseTo(bottom - 0.187 * row);
+    },
+  );
+
+  it.each([0.3, 0.6, 0.9])(
+    "keeps the faint copy no more visible than its symbol, %f rows out below",
+    (out) => {
+      const built = table();
+      const { scene, area } = built;
+      const reel = area.reel(0);
+      reel.fadeEdges(0.4);
+      reel.prepareTrail?.();
+      const { bottom, row } = openingOf(built);
+      const box = area.grid.cells[0]![2]!;
+      const before = new Set(all(reel.container));
+      reel
+        .attachSymbol(
+          { x: box.x + box.width / 2, y: box.y + box.height / 2 },
+          2,
+        )
+        .show([...scene.symbols.keys()][0]);
+      const layer = all(reel.container).find(
+        (node) => node instanceof RenderLayer,
+      ) as RenderLayer;
+      const drawn = () =>
+        all(reel.container).filter(
+          (node) => !before.has(node) && node instanceof Mesh && node.visible,
+        );
+
+      reel.roll(out * row, { distance: out, landsAt: 13 });
+      reel.roll(out * row, { distance: out, landsAt: 13, trail: 0.32 });
+      const copy = drawn().find((mesh) => mesh.parentRenderLayer === layer)!;
+      const symbol = drawn().find((mesh) => !mesh.parentRenderLayer);
+      const line = lines.get(copy)!;
+      // The same part of both meets its edge at the same moment and fades alike.
+      expect(line.bottom).toBeCloseTo(bottom - 0.187 * row);
+      if (symbol) {
+        expect(lines.get(symbol)!.bottom).toBeGreaterThanOrEqual(bottom - 1e-3);
+        expect(lines.get(symbol)!.depth).toBeCloseTo(line.depth);
+      }
+
+      // Far enough down that nothing of the symbol is left: nothing of the copy.
+      reel.roll(3 * row, { distance: 3, landsAt: 13, trail: 0.32 });
+      expect(drawn()).toEqual([]);
+      const copies = all(reel.container).filter(
+        (node) =>
+          node instanceof Sprite &&
+          node.parentRenderLayer === layer &&
+          node.visible,
+      );
+      expect(copies).toEqual([]);
+    },
+  );
+
   it("widens the opening anew for a layout that frames the reels otherwise", () => {
     const framing = ["overlay", "frame", "frame-shadow"];
     const it0 = table({ hiddenInPortrait: framing });
