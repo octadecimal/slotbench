@@ -202,6 +202,8 @@ export interface DrawnReelOptions {
   readonly onTall?: (picture: DrawnElement) => void;
   /** A reel's edges are soft from now on: the opening has to let its own rows past. */
   readonly onEdges?: () => void;
+  /** Builds the blurred pictures of the scene's symbols, once. */
+  readonly onBlur?: () => void;
   /** Draws a mesh unseen, once, and destroys it. */
   readonly warm?: ((node: Container) => void) | undefined;
 }
@@ -1355,6 +1357,9 @@ export class DrawnReel extends DrawnPart implements ReelPart {
   override move(x: number, y: number) {
     this.setBlur(0);
     this.#travel.move(x, y);
+  }
+  prepareBlur() {
+    this.#reelOptions?.onBlur?.();
   }
   roll(y: number, frame?: ReelFrame) {
     this.takeFrame(frame);

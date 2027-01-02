@@ -239,6 +239,7 @@ describe("buildScene", () => {
         (item) => item.kind === "reels",
       )[row * grid.columns]!;
       const rowHeight = cell.height;
+      reel.prepareBlur?.();
       const firstBlur = table.symbolLook(id)!.blur!.texture;
       reel.roll(rowHeight * 0.625, { distance: 3.625, blur: 0.7 });
       table.turn(name === "landscape");
@@ -2038,6 +2039,7 @@ describe("buildScene", () => {
     const symbolId = [...scene.symbols.keys()][0]!;
     const restoreCallbacks: (() => void)[] = [];
     const uploaded: Texture[][] = [];
+    let built = 0;
     const table = buildScene(
       scene,
       textures,
@@ -2059,6 +2061,7 @@ describe("buildScene", () => {
       undefined,
       undefined,
       (specs) => {
+        built += 1;
         const out = new Map<
           string,
           {
@@ -2083,6 +2086,12 @@ describe("buildScene", () => {
     );
     const reelsEl = table.elements.get("reels")!;
     const reel0 = reelsEl.reel(0);
+    // No blurred picture is made before a reel asks for them, and they are made once.
+    expect(built).toBe(0);
+    expect(uploaded).toEqual([]);
+    reel0.prepareBlur?.();
+    reelsEl.reel(1).prepareBlur?.();
+    expect(built).toBe(1);
     const attached = reel0.container.children.at(-1)!;
     const beforeAttach = attached.children.length;
     const node = reel0.attachSymbol({ x: 150, y: 150 }, 0);

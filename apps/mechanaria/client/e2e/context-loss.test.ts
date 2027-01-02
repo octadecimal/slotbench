@@ -1297,7 +1297,8 @@ test.describe("graphics context loss recovery", () => {
         reach: async (p) => {
           await startRound(p);
           await advanceUntilReelsRest(p);
-          await p.clock.runFor(600);
+          // The count starts once the wins are marked, about 600 ms after the reels are at rest.
+          await p.clock.runFor(1000);
           expect(
             await readDisplayedWinMinor(p),
             "symbols landscape big win must show rising/settled win amount before context loss",
@@ -1325,7 +1326,7 @@ test.describe("graphics context loss recovery", () => {
         reach: async (p) => {
           await startRound(p);
           await advanceUntilReelsRest(p);
-          await p.clock.runFor(600);
+          await p.clock.runFor(1000);
           expect(
             await readDisplayedWinMinor(p),
             "symbols portrait big win must show rising/settled win amount before context loss",
@@ -1640,7 +1641,7 @@ test.describe("graphics context loss recovery", () => {
         reach: async (p) => {
           await startRound(p);
           await advanceUntilReelsRest(p);
-          await p.clock.runFor(50);
+          await p.clock.runFor(200);
           await assertNoSignOrPose("1x bet before context loss");
         },
       });

@@ -415,6 +415,9 @@ test("F1 + F2: ?check runs twice on a --check preview (portrait and landscape) w
         }
       });
       await page.clock.install();
+      // Only the steps below move the page's clock. Left running, it would also run while
+      // a slow answer is on its way, and the page would ask for the round again.
+      await page.clock.pauseAt(Date.now() + 1_000);
       await drawLess(page);
       await page.goto(`${url}?check`);
       const result = page.locator("#mechanaria-check-result");
@@ -1004,8 +1007,8 @@ for (const gameCase of [
     }) => {
       const { at60, atOther } = await capturePair(
         browser,
-        [3000],
-        [2960, 2984, 2988, 2992, 2996, 3000],
+        [2720],
+        [2680, 2704, 2708, 2712, 2716, 2720],
       );
       const reference = at60[0] ?? Buffer.alloc(0);
       const [early = 0, ...near] = await Promise.all(

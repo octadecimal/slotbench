@@ -234,8 +234,9 @@ for (const [name, reels, dims] of [
     const folder = await openingGame(temp, undefined);
     const { frames, rest } = await framesOf(page, folder, name, 0);
     // The frames with the win on them: the last reel, which is closed, has changed.
+    // Only once the reels are at rest, after 2.4 s: a symbol that passes darkens a cell too.
     const shares = await Promise.all(
-      frames.map(async (frame) => {
+      frames.slice(12).map(async (frame) => {
         const closed =
           (await middleOf(frame, 4, 1))[0]! / (await middleOf(rest, 4, 1))[0]!;
         /** The share of its brightness that the brightest of an open reel still has. */
