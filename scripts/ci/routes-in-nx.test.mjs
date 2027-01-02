@@ -557,6 +557,28 @@ describe('the two parts of the Mechanaria job test each app in a browser once', 
   }
 });
 
+describe('the two parts of the Mechanaria job test each project unit suite once', { concurrency: 4 }, () => {
+  const workflow = readFileSync(join(root, '.github/workflows/ci.yml'), 'utf8');
+  const exclusions = [...workflow.matchAll(/ nx run-many --projects="\$PROJECTS" --exclude=(\S+) --targets=test /g)].map(([, value]) => value.replaceAll("'", ''));
+  const withUnitTests = async (projects, exclude) => JSON.parse((await runFile(process.execPath, [
+    fileURLToPath(import.meta.resolve('nx')), 'show', 'projects', `--projects=${projects}`, '--with-target=test', '--json', ...(exclude ? [`--exclude=${exclude}`] : []),
+  ], { cwd: root, env: { ...process.env, NX_DAEMON: 'false', NX_NO_CLOUD: 'true', FORCE_COLOR: '0' } })).stdout);
+  for (const [projects, expected] of [
+    ['tag:product:mechanaria', ['mechanaria-client', 'mechanaria-studio']],
+    ['mechanaria-client,mechanaria-engine-core,mechanaria-studio', ['mechanaria-client', 'mechanaria-engine-core', 'mechanaria-studio']],
+    ['mechanaria-client', ['mechanaria-client']],
+    ['mechanaria-studio', ['mechanaria-studio']],
+    ['mechanaria-engine-core', ['mechanaria-engine-core']],
+  ]) {
+    test(projects, async () => {
+      assert.equal(exclusions.length, 2);
+      const [all, ...parts] = await Promise.all([undefined, ...exclusions].map((exclude) => withUnitTests(projects, exclude)));
+      for (const project of expected) assert.ok(all.includes(project), project);
+      assert.deepEqual(parts.flat().sort(), all.sort());
+    });
+  }
+});
+
 const sorted = (list) => list.split(',').sort().join();
 test('a pull request changing shared motion routes Animatica and Mechanaria and leaves unrelated jobs off', async () => {
   const { route } = await routeFor({ changes: { 'libs/shared/motion/src/moment.ts': edit } });

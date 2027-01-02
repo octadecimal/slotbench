@@ -318,7 +318,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [checks, studio, client pages, client server, client folder, client games, client wins, client boxes, client skips]
+        part: [checks, client-unit, studio, client pages, client server, client folder, client games, client wins, client boxes, client skips]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -338,9 +338,16 @@ jobs:
         if: matrix.part == 'checks'
         env:
           PROJECTS: ${{ fromJSON(needs.hygiene.outputs.route).projects.mechanaria }}
-        run: corepack pnpm check --projects="$PROJECTS"
+        run: |
+          corepack pnpm exec nx run-many --projects="$PROJECTS" --targets=format,lint,typecheck,build --parallel=1 --nxBail
+          corepack pnpm exec nx run-many --projects="$PROJECTS" --exclude=mechanaria-client --targets=test --parallel=1 --nxBail
+      - name: Test the client unit suite
+        if: matrix.part == 'client-unit'
+        env:
+          PROJECTS: ${{ fromJSON(needs.hygiene.outputs.route).projects.mechanaria }}
+        run: corepack pnpm exec nx run-many --projects="$PROJECTS" --exclude='*,!mechanaria-client' --targets=test --parallel=1 --nxBail
       - name: Install Chromium for the browser tests
-        if: matrix.part != 'checks'
+        if: matrix.part != 'checks' && matrix.part != 'client-unit'
         working-directory: apps/mechanaria/client
         timeout-minutes: 4
         run: bash "$GITHUB_WORKSPACE/scripts/ci/install-playwright.sh" --only-shell chromium
