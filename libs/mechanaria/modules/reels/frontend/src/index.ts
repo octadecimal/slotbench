@@ -308,7 +308,8 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
     /** Undefined where the reel knocks as a whole. */
     const byRowOf = (reel: number, { shape, size, restMs }: Knock) => {
       const materials = cells?.grid.materials;
-      if (!materials || !listed || cells.openReels().includes(reel)) return undefined;
+      if (!materials || !listed || cells.openReels().includes(reel))
+        return undefined;
       const grid = context.model.read(gridField);
       const column: unknown = Array.isArray(grid) ? grid[reel] : undefined;
       if (!Array.isArray(column)) return undefined;

@@ -1698,9 +1698,7 @@ describe("a knock by material", () => {
       played.stage.system.element(area).reel(column);
     const rows = () =>
       [0, 1, 2].map((column) =>
-        [0, 1, 2].map(
-          (row) => played.stage.slotMove(reel(column), row).down,
-        ),
+        [0, 1, 2].map((row) => played.stage.slotMove(reel(column), row).down),
       );
     const most = rows().map((column) => column.map(() => 0));
     played.call("spin");
@@ -1896,7 +1894,12 @@ describe("a fall", () => {
     ],
   });
   /** The reels, and what a fall does to their cells. */
-  const falling = (options: { reducedMotion?: boolean } = {}) => {
+  const falling = (
+    options: {
+      reducedMotion?: boolean;
+      materials?: Readonly<Record<string, SymbolMaterial>>;
+    } = {},
+  ) => {
     const played = play({}, undefined, {
       symbols: ["a", "b", "c", "x", "y"],
       round: round([
@@ -1966,6 +1969,26 @@ describe("a fall", () => {
     await advance(480);
     expect(moved(0)[2]).toBeGreaterThan(0);
     expect(moved(0)[0]).toBeLessThan(0);
+  });
+
+  it("lets each symbol fall and knock as its own material", async () => {
+    // "y" is new at the top of reel 1 and stone, "x" at the top of reel 0 names nothing.
+    const { call, moved, advance, clock, settle } = falling({
+      materials: { y: "heavy" },
+    });
+    call("fall", { before, after });
+    const most = [0, 0];
+    await advance(240);
+    for (let ms = 0; ms < 900; ms += 1) {
+      await settle();
+      clock.advance(1);
+      for (const column of [0, 1]) {
+        most[column] = Math.max(most[column]!, moved(column)[0]!);
+      }
+    }
+    // The game's spring of 0.12, and the stone's own 0.084.
+    expect(most[0]).toBeCloseTo(0.12, 3);
+    expect(most[1]).toBeCloseTo(0.084, 3);
   });
 
   it("sounds two reels never within 55 ms", async () => {

@@ -155,7 +155,9 @@ export function startFall(
     for (const move of plan) {
       const { reel, row, cells, hit } = move;
       const down =
-        falling < hit ? -aboveAt(move, falling) : knockAt(knockOf(move), falling - hit);
+        falling < hit
+          ? -aboveAt(move, falling)
+          : knockAt(knockOf(move), falling - hit);
       area.reel(reel).moveSlot(row, down, row < cells);
     }
     const next = toSound[0];

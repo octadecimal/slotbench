@@ -1924,7 +1924,8 @@
         "assetId": "symbol-shadow-low-1",
         "variantId": "symbol-shadow-low-1"
       },
-      "scale": 0.84
+      "scale": 0.84,
+      "material": "ringing"
     },
     {
       "id": "low-2",
@@ -1957,7 +1958,8 @@
         "assetId": "symbol-shadow-high-1",
         "variantId": "symbol-shadow-high-1"
       },
-      "scale": 0.84
+      "scale": 0.84,
+      "material": "light"
     },
     {
       "id": "high-2",
@@ -1968,7 +1970,8 @@
         "assetId": "symbol-shadow-high-2",
         "variantId": "symbol-shadow-high-2"
       },
-      "scale": 0.84
+      "scale": 0.84,
+      "material": "hanging"
     },
     {
       "id": "top",
@@ -1979,7 +1982,8 @@
         "assetId": "symbol-shadow-top",
         "variantId": "symbol-shadow-top"
       },
-      "scale": 0.84
+      "scale": 0.84,
+      "material": "heavy"
     }
   ],
   "looks": [
