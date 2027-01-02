@@ -443,7 +443,7 @@ export class DrawnPart implements StagePart {
       );
       const row = height / rows;
       if (!this.#frame || this.#frame.settled) rig.hang = undefined;
-      else rig.hang ??= this.#hangOf(node, line.moved * row);
+      else rig.hang ??= this.#hangOf(node);
       const far = clipReach(
         line,
         this.#zone,
@@ -456,19 +456,22 @@ export class DrawnPart implements StagePart {
     // make a texture.
     shade.apply(node, rig.slot === "tall" ? this.warm : undefined);
   }
-  /** What of a clip hangs over the reel at rest, which is `moved` above where it is. */
-  #hangOf(node: Container, moved: number): Hang {
+  /**
+   * What of a clip hangs over the reel at rest, in the units of the reel's parent, or
+   * nothing while the clip has nothing to measure. A roll moves the whole part by its
+   * pose, which at a pull-back is most of a row.
+   */
+  #hangOf(node: Container): Hang | undefined {
     const parent = this.container.parent!;
     const { minY, maxY } = node.getLocalBounds();
-    if (maxY <= minY) return { top: 0, bottom: 0 };
-    const top = heightInGroup(parent, this.rest.y + moved);
-    const bottom = heightInGroup(
-      parent,
-      this.rest.y + this.rest.height + moved,
-    );
+    if (maxY <= minY) return undefined;
+    const shift = heightInGroup(parent, 0);
+    const scale = heightInGroup(parent, 1) - shift;
+    const inParent = (y: number) => (heightInGroup(node, y) - shift) / scale;
+    const top = this.rest.y + this.pose.y;
     return {
-      top: Math.max(0, top - heightInGroup(node, minY)),
-      bottom: Math.max(0, heightInGroup(node, maxY) - bottom),
+      top: Math.max(0, top - inParent(minY)),
+      bottom: Math.max(0, inParent(maxY) - (top + this.rest.height)),
     };
   }
   /** Uploads the clips' geometry again, after lost graphics. */

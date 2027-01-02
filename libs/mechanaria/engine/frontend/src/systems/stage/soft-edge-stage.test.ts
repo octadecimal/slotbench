@@ -584,6 +584,44 @@ describe("a soft edge on the stage", () => {
     }
   });
 
+  it.each([
+    // The reels pull back first, which places every cell a row further down.
+    { before: "a pull-back", pullBack: true, late: false },
+    { before: "nothing to measure", pullBack: false, late: true },
+  ])(
+    "measures how far a clip hung at rest after $before",
+    ({ pullBack, late }) => {
+      const it0 = symbolWithClip(2, { fadeFirst: true });
+      const { y, height } = it0.area.grid.opening;
+      const row = height / 3;
+      const hang = 10;
+      it0.clip.position.set(it0.area.grid.opening.x, y + height + hang - 9);
+      const opening = openingOf(it0);
+      const holder = it0.clip.parent!;
+      // A clip may come later in a spin than its reel started.
+      if (late) it0.clip.removeFromParent();
+      if (pullBack) it0.reel.roll(0.98 * row, { distance: -0.02 });
+      it0.reel.roll(0.1 * row, { distance: 0.1, landsAt: 20 });
+      if (late) {
+        holder.addChild(it0.clip);
+        it0.reel.roll(0.1 * row, { distance: 0.1, landsAt: 20 });
+      }
+      expect(lines.get(it0.clip)!.bottom).toBeCloseTo(
+        opening.bottom + hang * 0.75,
+      );
+    },
+  );
+
+  it("cuts the bottom cell's clip at the opening in the pull-back, where it lies below", () => {
+    const it0 = symbolWithClip(2, { fadeFirst: true });
+    const opening = openingOf(it0);
+    it0.reel.roll(0.9 * opening.row, { distance: -0.1 });
+    const line = lines.get(it0.clip)!;
+    expect(line.top).toBeCloseTo(opening.top);
+    expect(line.bottom).toBeCloseTo(opening.bottom);
+    expect(line.depth).toBeCloseTo(0.1 * opening.row);
+  });
+
   it("leaves a picture hidden that its clip hid", () => {
     const it0 = symbolWithClip(2, { fadeFirst: true });
     const sprite = it0.sprite;
