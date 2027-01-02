@@ -148,7 +148,27 @@ function player(box) {
   }));
 }
 
+/** Without this script the picture is a link to YouTube. @param {HTMLAnchorElement} link */
+function teaser(link) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = link.className;
+  button.append(...link.childNodes);
+  button.addEventListener('click', () => {
+    const frame = document.createElement('iframe');
+    frame.title = 'Slotbench teaser, YouTube player';
+    frame.allow = 'autoplay; encrypted-media; fullscreen; picture-in-picture';
+    frame.referrerPolicy = 'strict-origin-when-cross-origin'; // YouTube refuses to play without a referrer.
+    frame.src = 'https://www.youtube-nocookie.com/embed/'+new URL(link.href).searchParams.get('v')+'?autoplay=1&playsinline=1&rel=0';
+    button.replaceWith(frame);
+    frame.focus();
+  });
+  link.replaceWith(button);
+}
+
 document.addEventListener('DOMContentLoaded', () => {
+  const play = document.querySelector('.teaser .play');
+  if (play instanceof HTMLAnchorElement) teaser(play);
   document.querySelectorAll('.player').forEach(player);
 
   // Nothing is ever sent from this prototype.

@@ -125,6 +125,18 @@ function home() {
     </div>
   </div>
 
+  <section class="teaser wrap" id="teaser">
+    <div>
+      <p class="kicker">Teaser</p>
+      <h2>Every game starts in the dark.</h2>
+      <p class="sub">A golem wakes up. A queen watches an eclipse.</p>
+    </div>
+    <div>
+      <a class="play" href="https://www.youtube.com/watch?v=-6zRWLNsdxs" target="_blank" rel="noopener"><img src="/posters/teaser.jpg" alt="" width="1200" height="675" loading="lazy"><span class="btn">Play<span class="sr"> the teaser</span></span></a>
+      <p class="caption">Plays via YouTube. <a href="https://www.youtube.com/watch?v=-6zRWLNsdxs" target="_blank" rel="noopener">Watch on YouTube</a></p>
+    </div>
+  </section>
+
   <section id="suite">
     <div class="wrap">
       <p class="kicker">On the bench</p>

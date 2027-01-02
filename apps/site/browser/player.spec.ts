@@ -490,7 +490,7 @@ test("phone requests only phone assets, wide requests only wide assets, and rota
   }
 });
 
-test("home page cards request phone posters at 390 and wide posters at 1440", async ({ page }) => {
+test("home page requests teaser poster plus phone card posters at 390 and wide card posters at 1440", async ({ page }) => {
   for (const [width, suffix] of [[390, "-phone.jpg"], [1440, ".jpg"]] as const) {
     const posters: string[] = [];
     const onRequest = (request: import("@playwright/test").Request) => {
@@ -505,7 +505,7 @@ test("home page cards request phone posters at 390 and wide posters at 1440", as
     await page.evaluate(() => Promise.all([...document.images].map((img) => img.decode())));
     page.off("request", onRequest);
     expect(posters.sort()).toEqual(
-      ["animatica", "emotiona", "mechanaria", "scenaria"].map((id) => `/posters/${id}${suffix}`),
+      [...["animatica", "emotiona", "mechanaria", "scenaria"].map((id) => `/posters/${id}${suffix}`), "/posters/teaser.jpg"].sort(),
     );
   }
 });
