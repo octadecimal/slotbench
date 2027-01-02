@@ -692,7 +692,7 @@ describe("a soft edge on the stage", () => {
           { x: box.x + box.width / 2, y: box.y + box.height / 2 },
           slot,
         )
-        .show([...scene.symbols.keys()][0]!);
+        .show([...scene.symbols.keys()][0]);
       const layer = all(reel.container).find(
         (node) => node instanceof RenderLayer,
       ) as RenderLayer;
@@ -729,7 +729,7 @@ describe("a soft edge on the stage", () => {
           { x: box.x + box.width / 2, y: box.y + box.height / 2 },
           2,
         )
-        .show([...scene.symbols.keys()][0]!);
+        .show([...scene.symbols.keys()][0]);
       const layer = all(reel.container).find(
         (node) => node instanceof RenderLayer,
       ) as RenderLayer;

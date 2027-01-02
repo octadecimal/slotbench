@@ -1669,7 +1669,9 @@ describe("the faint copy and the color of a roll", () => {
       const left = Math.max(0, 1 - (frame.at - stopped) / 170);
       // It goes from as far as it had come.
       const share = Math.min(1, stopped / 200) * left;
-      expect(Math.abs(grey(frame) - (255 - 127 * share))).toBeLessThanOrEqual(2);
+      expect(Math.abs(grey(frame) - (255 - 127 * share))).toBeLessThanOrEqual(
+        2,
+      );
     }
     expect(frames.at(-1)).toMatchObject({ settled: true, tint: undefined });
   }
@@ -1688,7 +1690,14 @@ describe("the faint copy and the color of a roll", () => {
 
   it("go from as far as they had come on a reel that lands before that", async () => {
     const game = spinStrip({
-      settings: { ...tinted, speed: 200, minSpinMs: 0, stagger: 0, pullMs: 0, speedUpMs: 0 },
+      settings: {
+        ...tinted,
+        speed: 200,
+        minSpinMs: 0,
+        stagger: 0,
+        pullMs: 0,
+        speedUpMs: 0,
+      },
     });
     game.call("spin");
     game.call("stop");

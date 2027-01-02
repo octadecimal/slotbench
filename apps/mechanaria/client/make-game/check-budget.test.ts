@@ -1565,7 +1565,7 @@ describe("picture cost budget", () => {
           (m) => m.layout === layoutName && m.moment === moment,
         )!,
       );
-      const copies = (layers: typeof spin.layers) =>
+      const copies = (layers: NonNullable<typeof spin>["layers"]) =>
         layers.filter(({ name }) => name.startsWith("symbol-trail:"));
       expect(copies(rest!.layers)).toEqual([]);
       // Three rows and one coming or going, on five reels.

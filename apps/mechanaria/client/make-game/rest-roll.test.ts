@@ -95,7 +95,7 @@ describe.each([0, 80])("a press, with a start %i ms apart", (startStagger) => {
       const resting = reelsOf(game.app);
       // The middle of each row: the reels of both games are three rows high.
       const cells = game.app.stage.system
-        .element({ scene: "pocket-table", element: "reel-cells" })!
+        .element({ scene: "pocket-table", element: "reel-cells" })
         .grid.cells.map((column) =>
           column.map((cell) => ({
             y: cell.y + cell.height / 2,

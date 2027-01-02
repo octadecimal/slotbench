@@ -2032,7 +2032,7 @@ describe("buildScene", () => {
       undefined,
       (specs) =>
         new Map(
-          specs.map((s) => [
+          [...specs].map((s) => [
             `${s.imageId}:${s.width}x${s.height}:${s.smearRadius}`,
             { texture: blur, offsetX: 0, offsetY: 0, width: 8, height: 8 },
           ]),
@@ -2041,9 +2041,7 @@ describe("buildScene", () => {
     const reel = table.elements.get("reels")!.reel(0);
     reel.prepareBlur?.();
     const attached = reel.container.children.at(-1)!;
-    reel
-      .attachSymbol({ x: 150, y: 150 }, 1)
-      .show([...scene.symbols.keys()][0]!);
+    reel.attachSymbol({ x: 150, y: 150 }, 1).show([...scene.symbols.keys()][0]);
     const [symbol, smeared] = attached.children.slice(-2) as [Sprite, Sprite];
     const own = smeared.tint;
 

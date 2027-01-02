@@ -255,8 +255,6 @@ function fitIntoReel(
 
 const white = 0xffffff;
 
-/** How far above its symbol the faint copy is, in parts of a row. */
-
 /** One color multiplied by another, channel by channel. */
 const multiplied = (color: number, by: number) =>
   by === white

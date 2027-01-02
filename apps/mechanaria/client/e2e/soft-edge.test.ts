@@ -1,6 +1,6 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { expect, test, type Browser, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { motionChecksum, readMotion } from "mechanaria-engine-frontend/motion";
 import sharp from "sharp";
 import { reelsOf, stillScene, useDimGames, winGame } from "./dim-game.ts";
@@ -10,7 +10,6 @@ import {
   setReels,
   folderFor,
   making,
-  counted,
   clearCount,
   opened,
   lostGraphics,
