@@ -278,9 +278,8 @@
       "winFlourish": {
         "title": "Play the win flourish",
         "on": {
-          "round": "award-applied"
+          "round": "round-completed"
         },
-        "phase": "after",
         "do": [
           {
             "block": "if",
