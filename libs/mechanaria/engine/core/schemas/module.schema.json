@@ -177,6 +177,26 @@
                 "minimum": 0,
                 "maximum": 1
               },
+              "vary": {
+                "description": "How much one playing of it differs from another, by chance.",
+                "type": "object",
+                "properties": {
+                  "pitch": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 0.2,
+                    "description": "The share by which the speed may be higher or lower."
+                  },
+                  "decibels": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 6,
+                    "description": "By how many decibels it may be louder or softer."
+                  }
+                },
+                "required": ["pitch", "decibels"],
+                "additionalProperties": false
+              },
               "file": { "type": "string", "minLength": 1 }
             },
             "required": ["title", "kind", "file"],
@@ -358,7 +378,11 @@
           "properties": {
             "kind": { "type": "string", "const": "sound" },
             "title": { "type": "string", "minLength": 1 },
-            "about": { "type": "string" }
+            "about": { "type": "string" },
+            "optional": {
+              "description": "Whether most games leave it unset, which is then not said.",
+              "type": "boolean"
+            }
           },
           "required": ["kind", "title"],
           "additionalProperties": false

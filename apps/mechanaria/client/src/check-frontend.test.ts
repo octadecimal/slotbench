@@ -156,3 +156,33 @@ it("refuses a soft edge at reels that repeat their grid, as the scene is read", 
     }).map(({ message }) => message),
   ).toContainEqual(expect.stringContaining("on reels that repeat their grid"));
 });
+
+/** What is refused of the sounds, with the reel stops' sound in this many files. */
+function soundRefusals(files: number) {
+  const { errors } = checkFrontend({
+    game,
+    facts,
+    scene,
+    manifest: {
+      images: {},
+      sounds: {
+        "reel-stop": {
+          variants: [Array.from({ length: files }, (_, at) => `${at}.wav`)],
+          seconds: 1,
+        },
+      },
+    },
+  });
+  return errors.map(({ message }) => message);
+}
+
+it("takes a file for each reel, and one file for all of them", () => {
+  expect(soundRefusals(5)).toEqual([]);
+  expect(soundRefusals(1)).toEqual([]);
+});
+
+it("refuses by name a sound that has no file for a reel", () => {
+  expect(soundRefusals(4)).toEqual([
+    'The sound "reel-stop" has 4 files for the 5 reels of "reelSet.reels". Give it one file, or one for each reel.',
+  ]);
+});

@@ -13,6 +13,7 @@ import { network } from "mechanaria-engine-core/systems/frontend/network";
 import { stage } from "mechanaria-engine-core/systems/frontend/stage";
 import { scenesOf, type GameFiles } from "./game-parts.ts";
 import { registry } from "./registry.ts";
+import { soundErrors } from "./sound-check.ts";
 
 const frontendWorld = {
   libraries: registry,
@@ -65,7 +66,9 @@ export function checkFrontend({
   game,
   facts,
   scene,
-}: Pick<GameFiles, "game" | "facts" | "scene">): GameCheck {
+  manifest,
+}: Pick<GameFiles, "game" | "facts" | "scene"> &
+  Partial<Pick<GameFiles, "manifest">>): GameCheck {
   const scenes = scenesOf({ scene });
   const { errors, warnings } = gameCheck({
     game,
@@ -76,6 +79,17 @@ export function checkFrontend({
   });
   return {
     warnings,
-    errors: [...errors, ...revisionErrors(game, scenes)],
+    errors: [
+      ...errors,
+      ...revisionErrors(game, scenes),
+      // The sounds are looked for in a graph, which only a game without errors has.
+      ...(errors.length
+        ? []
+        : soundErrors(
+            { game, ...(manifest && { manifest }) },
+            frontendWorld,
+            scenes,
+          )),
+    ],
   };
 }

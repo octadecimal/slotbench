@@ -356,7 +356,7 @@ it("names an invalid recorded round filename", async () => {
 
 it.each([
   ["images", "table-1", /assets\/manifest\.json:.*picture "table-1"/],
-  ["sounds", "reel-spin", /assets\/manifest\.json:.*sound "reel-spin"/],
+  ["sounds", "reel-stop", /assets\/manifest\.json:.*sound "reel-stop"/],
 ] as const)(
   "names a missing manifest entry in %s",
   async (kind, id, message) => {

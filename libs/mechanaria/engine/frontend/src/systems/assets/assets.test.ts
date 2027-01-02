@@ -44,7 +44,7 @@ it("loads each file once, and says how far it is", async () => {
   await loading;
   expect(heard).toEqual([["loaded", {}]]);
   expect([...system.image("slot"), ...system.image("outline")]).toEqual([2, 2]);
-  expect([...system.sound("chime")]).toEqual([3]);
+  expect(system.sound("chime")).toEqual([[new Uint8Array([3])]]);
   expect(() => system.image("chime")).toThrow("chime");
 });
 
