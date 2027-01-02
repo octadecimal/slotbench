@@ -2042,6 +2042,8 @@ test.describe("quiet rounds in the browser", () => {
     viewport: { readonly width: number; readonly height: number },
   ) {
     const folder = await copy(gameName);
+    // These rounds are about the plain box, which Sample Six no longer shows by itself.
+    if (gameName === "sample-six") await boxesLook(folder);
     const manifest = JSON.parse(
       await readFile(join(folder, "assets/manifest.json"), "utf8"),
     ) as { sounds: Record<string, { seconds: number }> };
