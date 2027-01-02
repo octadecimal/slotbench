@@ -30,10 +30,34 @@ function capped<Round extends Pick<RecordedRound, "events" | "rules">>(
   return { ...round, rules: { ...round.rules, cap }, total: cap, events };
 }
 
-/** Falling Six with two win sounds, whose server answers each spin with this round. */
-async function playing(name: string, cap?: string) {
+/** A recorded round with every amount of money scaled, so that it pays `total`. */
+function paying(recorded: RecordedRound, total: string) {
+  const amounts = ["amount", "base", "requested", "delta", "runningTotal"];
+  const scaled = (value: string) =>
+    String((BigInt(value) * BigInt(total)) / BigInt(recorded.total));
+  const events: unknown = JSON.parse(
+    JSON.stringify(recorded.events),
+    (key, value: unknown) =>
+      amounts.includes(key) && typeof value === "string"
+        ? scaled(value)
+        : value,
+  );
+  return mustPass(
+    "The round",
+    checkRecordedRound({ ...recorded, total, events }),
+  );
+}
+
+/**
+ * A game with two win sounds, whose server answers its spins with these rounds, in turn
+ * and then again from the first.
+ */
+async function playingRounds(
+  gameName: string,
+  roundsOf: (recorded: ReadonlyMap<string, RecordedRound>) => RecordedRound[],
+) {
   const folder = await readGameFolder(
-    join(import.meta.dirname, "../../../../libs/mechanaria/games/falling-six"),
+    join(import.meta.dirname, "../../../../libs/mechanaria/games", gameName),
   );
   const { scene, rounds } = folder;
   const document = structuredClone(folder.game);
@@ -64,10 +88,8 @@ async function playing(name: string, cap?: string) {
       },
     }),
   );
-  const recorded = rounds.get(name)!;
-  const round = cap
-    ? mustPass("The round", checkRecordedRound(capped(recorded, cap)))
-    : recorded;
+  const inTurn = roundsOf(rounds);
+  let answered = 0;
   const session = {
     sessionId: "a".repeat(32),
     balance: "100000",
@@ -86,6 +108,7 @@ async function playing(name: string, cap?: string) {
     post: (path, message) => {
       if (path === "/api/session") return Promise.resolve(session);
       const { requestId } = message as Record<string, string>;
+      const round = inTurn[answered++ % inTurn.length]!;
       return Promise.resolve({
         outcome: "settled",
         requestId,
@@ -128,6 +151,17 @@ async function playing(name: string, cap?: string) {
   return { ...opened, playRound, until };
 }
 
+/** Falling Six, whose server answers each spin with this recorded round. */
+const playing = (name: string, cap?: string) =>
+  playingRounds("falling-six", (rounds) => {
+    const recorded = rounds.get(name)!;
+    return [
+      cap
+        ? mustPass("The round", checkRecordedRound(capped(recorded, cap)))
+        : recorded,
+    ];
+  });
+
 describe.each<[string, string, readonly string[], string?]>([
   ["a loss", "loss", []],
   ["just the bet", "just-the-bet", []],
@@ -161,4 +195,81 @@ it("ends a win's sound before the next round can show anything", async () => {
   input.pressSpace();
   await until(() => model.read("lifecycle") !== "idle");
   expect(audio.playing()).not.toContain("tone-high");
+});
+
+// A game without falls knows at once whether its round celebrates, while the counter can
+// still hold the amount of the round before.
+const half = ["just-the-bet", "500000", "€0.50", []] as const;
+const justTheBet = ["just-the-bet", "1000000", "€1.00", []] as const;
+const justAbove = ["just-the-bet", "1100000", "€1.10", ["tone-low"]] as const;
+const big = ["big-win", "8000000", "€8.00", ["tone-high"]] as const;
+
+describe.each([
+  ["half the bet, then just above it", [half, justAbove]],
+  ["just the bet, then a big win", [justTheBet, big]],
+  ["a win after a win", [justAbove, big]],
+])("the sound of a win in a game without falls: %s", (_case, inTurn) => {
+  it.each(["never", "at once", "when heard"] as const)(
+    "starts with the first celebrated amount of its own round, skipped %s",
+    async (skip) => {
+      const { stage, audio, input, model, clock } = await playingRounds(
+        "opening-six",
+        (rounds) =>
+          inTurn.map(([name, total]) => paying(rounds.get(name)!, total)),
+      );
+      const shown = () =>
+        Object.values(stage.snapshot().scenes)
+          .flatMap((scene) => Object.entries(scene.elements))
+          .filter(([name]) => name.includes("win"))
+          .flatMap(([, element]) => element.attached)
+          .map((attached) => ("text" in attached ? attached.text : ""))
+          .filter((text) => text.startsWith("€"))
+          .join("");
+            for (const [, , amount, expected] of inTurn) {
+        const before = audio.started().length;
+        input.pressSpace();
+        let emptied = false;
+        let soundAt: number | undefined;
+        let amountAt: number | undefined;
+        let textThen = "";
+        let presented = false;
+        for (let step = 0; step < 2_000; step++) {
+          await settleMicrotasks();
+          const lifecycle = model.read("lifecycle");
+          presented ||= lifecycle === "presenting";
+          const text = shown();
+          emptied ||= text === "";
+          if (emptied && text !== "") amountAt ??= step;
+          if (soundAt === undefined) {
+            const heard = audio.started().slice(before);
+            if (heard.some((id) => id.startsWith("tone-"))) {
+              soundAt = step;
+              textThen = text;
+              // A reel stops with its sound, unless a skip ends them all.
+              if (skip !== "at once") {
+                expect(heard.indexOf("reel-stop")).toBeGreaterThanOrEqual(0);
+                expect(heard.lastIndexOf("reel-stop")).toBeLessThan(
+                  heard.findIndex((id) => id.startsWith("tone-")),
+                );
+              }
+            }
+          }
+          if (presented && lifecycle === "idle") break;
+          const press =
+            skip === "at once" ||
+            (skip === "when heard" && soundAt !== undefined);
+          if (press && lifecycle === "presenting") input.pressSpace();
+          clock.advance(16);
+        }
+        const heard = audio
+          .started()
+          .slice(before)
+          .filter((id) => id.startsWith("tone-"));
+        expect(heard).toEqual(expected);
+        if (expected.length === 0) continue;
+        if (skip === "at once") expect(textThen).toBe(amount);
+        else expect(soundAt).toBe(amountAt);
+      }
+    },
+  );
 });

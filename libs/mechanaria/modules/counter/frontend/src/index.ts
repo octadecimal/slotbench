@@ -108,18 +108,27 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
 
   /** Whether this round has had the sound of its win, which it has once at most. */
   let sounded = false;
+  /**
+   * Whether the amount to see is one of this round. The amount of the round before can
+   * still stand when this one is already known to celebrate.
+   */
+  let ofThisRound = false;
   /** Only with an amount to see, and never for a round that pays its bet or less. */
   const soundWin = () => {
-    if (sounded || shown <= 0n || !celebrates()) return;
+    if (sounded || !ofThisRound || !celebrates()) return;
     sounded = true;
     const big = sizeForRound() === "big";
     ((big ? bigWinSound : undefined) ?? winSound)?.play();
   };
 
-  const show = (next: bigint) => {
+  const write = (next: bigint) => {
     shown = next;
     text?.fade?.(1);
     text?.write(formatAmount(next));
+  };
+  const show = (next: bigint) => {
+    write(next);
+    ofThisRound = next > 0n;
     soundWin();
   };
   const showModel = () => show(BigInt(model.read(amount) as string));
@@ -140,6 +149,7 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
     stopFade(false);
     fadingAmount = from;
     shown = 0n;
+    ofThisRound = false;
     fadeOnSoftReset = false;
     const start = timer.now();
     text?.write(formatAmount(from));
@@ -346,6 +356,7 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
     // Nothing of a win is heard in the round that follows it.
     if (model.read("lifecycle") === "waiting") {
       sounded = false;
+      ofThisRound = false;
       winSound?.stop();
       bigWinSound?.stop();
     }
@@ -358,7 +369,8 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
     if (fading && fadingAmount !== undefined) {
       text?.write(formatAmount(fadingAmount));
     } else {
-      show(shown);
+      // The same amount in other words, which is no new amount of the round.
+      write(shown);
     }
   });
 
