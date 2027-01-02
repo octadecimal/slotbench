@@ -121,6 +121,14 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
     ((big ? bigWinSound : undefined) ?? winSound)?.play();
   };
 
+  /** Nothing of the round before is heard, and the next one has its sound to come. */
+  const forgetSounds = () => {
+    sounded = false;
+    ofThisRound = false;
+    winSound?.stop();
+    bigWinSound?.stop();
+  };
+
   const write = (next: bigint) => {
     shown = next;
     text?.fade?.(1);
@@ -337,6 +345,9 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
 
   prepareDigits();
   showModel();
+  // Another round can come without the wait for an answer. This subscription is the
+  // first, so that it is told before anything of that round can sound.
+  model.subscribe(["round.events"], forgetSounds);
   model.subscribe([amount], () => {
     if (counting) return;
     const next = BigInt(model.read(amount) as string);
@@ -352,17 +363,10 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
   });
   // Falling symbols can put the win above the bet while the amount stands still.
   model.subscribe(["settled.celebrates"], soundWin);
-  // A round that is resumed comes without the wait for an answer.
-  model.subscribe(["round.events"], () => {
-    sounded = false;
-  });
   model.subscribe(["lifecycle"], () => {
     // Nothing of a win is heard in the round that follows it.
     if (model.read("lifecycle") === "waiting") {
-      sounded = false;
-      ofThisRound = false;
-      winSound?.stop();
-      bigWinSound?.stop();
+      forgetSounds();
     }
     if (fading && model.read("lifecycle") === "idle") {
       stopFade(true);
@@ -430,10 +434,10 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
           keepScaled(0n);
         }
         showModel();
-        // A jump to before a win lets it be heard again.
-        if (shown === 0n || !celebrates()) sounded = false;
-        // A skip keeps the amount, and its sound plays out. Without an amount it ends.
-        if (shown === 0n) {
+        // A skip inside a celebrated win lets its sound play out. A jump to before one
+        // ends the sound, which may then be heard again.
+        if (shown === 0n || !celebrates()) {
+          sounded = false;
           winSound?.stop();
           bigWinSound?.stop();
         }

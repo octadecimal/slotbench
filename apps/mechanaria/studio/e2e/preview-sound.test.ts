@@ -96,7 +96,7 @@ const loudness = (page: Page, bus = 0) =>
 
 async function open(page: Page, music = false) {
   await listen(page);
-  await page.goto("/e2e/pages/preview.html");
+  await page.goto("/e2e/pages/preview.html?loop");
   await expect(page).toHaveTitle("Ready");
   await page.evaluate(async (music) => {
     const { preview, game, rounds, until } = window;
@@ -301,7 +301,7 @@ test("the bank plays by itself and stops without silencing a round", async ({
 test("manifest lengths are available before there is a game or round", async ({
   page,
 }) => {
-  await page.goto("/e2e/pages/preview.html");
+  await page.goto("/e2e/pages/preview.html?loop");
   await expect(page).toHaveTitle("Ready");
   expect(
     await page.evaluate(() => [

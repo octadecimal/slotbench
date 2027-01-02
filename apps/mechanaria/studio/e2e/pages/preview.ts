@@ -57,6 +57,9 @@ declare global {
 const place = document.querySelector<HTMLElement>("#place");
 if (!place) throw new Error("The page has no place for a preview.");
 
+// The sample's reels roll in silence. A test of a looping sound asks for one with
+// `?loop`, and serves its file.
+const withLoop = new URLSearchParams(location.search).has("loop");
 window.openPreview = (editScene) => {
   const documents = structuredClone(scenes);
   editScene?.(documents["pocket-table"]);
@@ -65,52 +68,56 @@ window.openPreview = (editScene) => {
     libraries: registry,
     scenes: documents,
     motions,
-    // The sample's reels roll in silence. This loop is the test's own, which serves its file.
-    manifest: {
-      ...manifest,
-      sounds: {
-        ...manifest.sounds,
-        "test-loop": {
-          levels: [{ file: "sounds/test-loop.wav" }],
-          seconds: 0.06,
-        },
-      },
-    },
+    manifest: withLoop
+      ? {
+          ...manifest,
+          sounds: {
+            ...manifest.sounds,
+            "test-loop": {
+              levels: [{ file: "sounds/test-loop.wav" }],
+              seconds: 0.06,
+            },
+          },
+        }
+      : manifest,
     // Vite serves the game's assets folder at the root.
     assetsAt: new URL("/", location.href).href,
   });
 };
 window.preview = window.openPreview();
 const reels = pocketLines.frontend.children.reelSet;
-window.game = mustPass(
-  "The game",
-  checkGame({
-    ...pocketLines,
-    sounds: {
-      ...pocketLines.sounds,
-      "test-loop": {
-        title: "Test reel loop",
-        kind: "effect",
-        loops: true,
-        volume: 0.6,
-        placeholder: true,
-      },
-    },
-    frontend: {
-      ...pocketLines.frontend,
-      children: {
-        ...pocketLines.frontend.children,
-        reelSet: {
-          ...reels,
-          references: {
-            ...reels.references,
-            "reels.spinLoop": { sound: "test-loop" },
+const silent = mustPass("The game", checkGame(pocketLines));
+window.game = withLoop
+  ? mustPass(
+      "The game with a loop",
+      checkGame({
+        ...pocketLines,
+        sounds: {
+          ...pocketLines.sounds,
+          "test-loop": {
+            title: "Test reel loop",
+            kind: "effect",
+            loops: true,
+            volume: 0.6,
+            placeholder: true,
           },
         },
-      },
-    },
-  }),
-);
+        frontend: {
+          ...pocketLines.frontend,
+          children: {
+            ...pocketLines.frontend.children,
+            reelSet: {
+              ...reels,
+              references: {
+                ...reels.references,
+                "reels.spinLoop": { sound: "test-loop" },
+              },
+            },
+          },
+        },
+      }),
+    )
+  : silent;
 window.bareGame = {
   ...window.game,
   frontend: {

@@ -354,3 +354,88 @@ describe("the sound of a win after a jump", () => {
     expect(await walkOn()).toBe(1);
   });
 });
+
+// A round that is resumed or presented comes with no wait, which would end the last one.
+describe("the sound of a win when another round takes the place of one", () => {
+  type Held = readonly [string, string];
+  const justTheBet: Held = ["just-the-bet", "1000000"];
+  const half: Held = ["just-the-bet", "500000"];
+  const justAbove: Held = ["just-the-bet", "1100000"];
+  const bigWin: Held = ["big-win", "8000000"];
+
+  /** A game without falls, which can be given any of these rounds without a spin. */
+  async function holding(first: Held) {
+    let rounds!: ReadonlyMap<string, RecordedRound>;
+    const opened = await playingRounds("opening-six", (recorded) => {
+      rounds = recorded;
+      return [paying(recorded.get(first[0])!, first[1])];
+    });
+    const heard = () =>
+      opened.audio.started().filter((id) => id.startsWith("tone-"));
+    const ringing = () =>
+      opened.audio.playing().filter((id) => id.startsWith("tone-"));
+    const answer = ([name, total]: Held) => ({
+      outcome: "settled" as const,
+      requestId: `${name}-${total}`,
+      bet: "100",
+      balance: "100000",
+      round: paying(rounds.get(name)!, total),
+    });
+    const settled = () =>
+      opened.until(() => opened.model.read("lifecycle") === "idle");
+    return { ...opened, heard, ringing, answer, settled };
+  }
+
+  it("starts none before the reels of a resumed round have rolled", async () => {
+    const { playRound, engine, answer, heard, settled } =
+      await holding(justTheBet);
+    expect(await playRound("never")).toEqual([]);
+    engine.resumeAt(answer(bigWin), 0);
+    await settleMicrotasks();
+    expect(heard()).toEqual([]);
+    engine.walkOn();
+    await settleMicrotasks();
+    await settled();
+    expect(heard()).toEqual(["tone-high"]);
+  });
+
+  it("is heard for another winning round that is resumed at its amount", async () => {
+    const { playRound, engine, answer, heard } = await holding(bigWin);
+    expect(await playRound("never")).toEqual(["tone-high"]);
+    engine.resumeAt(answer(justAbove));
+    await settleMicrotasks();
+    expect(heard()).toEqual(["tone-high", "tone-low"]);
+  });
+
+  it.each([
+    ["resumed at its start", 0],
+    ["resumed at its end", Infinity],
+    ["presented", undefined],
+  ] as const)(
+    "stops, and starts none, for a small return %s",
+    async (_how, step) => {
+      const { playRound, engine, answer, heard, ringing, settled } =
+        await holding(bigWin);
+      await playRound("when heard");
+      expect(ringing()).toEqual(["tone-high"]);
+      if (step === undefined) engine.present(answer(half));
+      else engine.resumeAt(answer(half), step);
+      await settleMicrotasks();
+      expect(ringing()).toEqual([]);
+      engine.walkOn();
+      await settleMicrotasks();
+      await settled();
+      expect(heard()).toEqual(["tone-high"]);
+    },
+  );
+});
+
+it("cuts a win's sound at a jump to before the win that celebrates", async () => {
+  const { playRound, engine, audio } = await playing("two-wins");
+  await playRound("when heard");
+  const ringing = () => audio.playing().filter((id) => id.startsWith("tone-"));
+  expect(ringing()).toEqual(["tone-low"]);
+  engine.jumpTo(14);
+  await settleMicrotasks();
+  expect(ringing()).toEqual([]);
+});
