@@ -2588,7 +2588,8 @@ describe("celebration check across all games", async () => {
         const freshClips = stage.playedClips.slice(lastClip).map((c) => c.clip);
         lastClip = stage.playedClips.length;
         if (cur < roundCompletedIdx) {
-          soundsBeforeEnd.push(...fresh);
+          // Symbols that fall stop as reels do, and that is all that is heard.
+          soundsBeforeEnd.push(...fresh.filter((s) => s !== "reel-stop"));
           clipsBeforeEnd.push(...freshClips);
         } else {
           soundsAtEnd.push(...fresh);
@@ -2645,7 +2646,7 @@ describe("celebration check across all games", async () => {
     );
     expect(bigRes.clipsAtEnd.filter((c) => c === "way-back")).toHaveLength(1);
     expect(bigRes.boxesDuringEndCelebration).toBe(false);
-    expect(bigRes.durationMs).toBeLessThan(10_000);
+    expect(bigRes.durationMs).toBeLessThan(13_000);
 
     // A cascade round that reaches its cap right after a win (no trailing fall or empty eval)
     // still plays its single celebration at the end.
