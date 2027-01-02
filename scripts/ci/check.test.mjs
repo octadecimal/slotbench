@@ -480,6 +480,15 @@ test('ci.yml runs the browser tests of Mechanaria in its parts', () => {
   assert.ok(job.startsWith('    name: mechanaria (${{ matrix.part }})\n'));
   assert.match(job, /^    timeout-minutes: \$\{\{ matrix\.part == 'checks' && 30 \|\| 20 \}\}$/m);
   assert.match(job, new RegExp(`^        part: \\[${mechanariaParts.join(', ')}\\]$`, 'm'));
+  const checks = job.split('\n      - ').find((step) => step.startsWith('name: Check and build the affected projects'));
+  const unit = job.split('\n      - ').find((step) => step.startsWith('name: Test the client unit suite'));
+  assert.match(checks, /if: matrix\.part == 'checks'/);
+  assert.match(checks, /--projects="\$PROJECTS" --targets=format,lint,typecheck,build --parallel=1 --nxBail/);
+  assert.match(checks, /--projects="\$PROJECTS" --exclude=mechanaria-client --targets=test --parallel=1 --nxBail/);
+  assert.match(unit, /if: matrix\.part == 'client-unit'/);
+  assert.match(unit, /--projects="\$PROJECTS" --exclude='\*,!mechanaria-client' --targets=test --parallel=1 --nxBail/);
+  for (const step of [checks, unit]) assert.match(step, /PROJECTS: \$\{\{ fromJSON\(needs\.hygiene\.outputs\.route\)\.projects\.mechanaria \}\}/);
+  assert.match(job, /name: Install Chromium for the browser tests\n        if: matrix\.part != 'checks' && matrix\.part != 'client-unit'/);
   const steps = job.split('\n      - ').filter((step) => /e2e/.test(step));
   assert.equal(steps.length, 2);
   const [others, client] = steps;

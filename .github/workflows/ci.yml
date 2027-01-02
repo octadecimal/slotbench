@@ -308,7 +308,7 @@ jobs:
   # The Mechanaria engine: the affected libraries and apps, and the layout of all of them.
   # The browser tests of the client draw every picture with the processor, so each project in
   # its Playwright settings has a runner of its own, and so do those
-  # of the Studio. The first part has the checks.
+  # of the Studio. The client unit tests also have their own runner.
   mechanaria:
     name: mechanaria (${{ matrix.part }})
     needs: hygiene
