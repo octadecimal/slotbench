@@ -245,7 +245,7 @@ test('ci.yml runs each job of the route when the route says so, and check waits 
   }
   const check = jobBlock('check');
   assert.deepEqual(check.match(/^    needs: \[(.*)\]$/m)[1].split(', ').sort(), ['hygiene', 'routing_tests', ...jobNames].sort());
-  assert.match(check, /^    if: always\(\)$/m);
+  assert.match(check, /^    if: >-\n      always\(\) &&/m);
   assert.match(check, /^          NEEDS: \$\{\{ toJSON\(needs\) \}\}\n        run: node scripts\/ci\/check\.mjs jobs$/m);
   // One answer for every job, which a re-run of the failed ones keeps.
   assert.match(jobBlock('hygiene'), /^      route: \$\{\{ steps\.route\.outputs\.route \}\}$/m);
@@ -825,4 +825,83 @@ test('animaticaBrowserParts rejects malformed, error, or insufficient inventorie
       ),
     /does not match suite file/,
   );
+});
+
+test('ci.yml skips description-only PR edits without cancelling normal CI or emitting required check', () => {
+  const foldedBlock = (section, key, indent) => {
+    const match = section.match(new RegExp(`^${' '.repeat(indent)}${key}: >-\\n((?:${' '.repeat(indent + 2)}.*\\n?)+)`, 'm'));
+    assert.ok(match, `expected folded ${key} block`);
+    return match[1].split('\n').map((line) => line.trim()).filter(Boolean).join(' ');
+  };
+  const evalGha = (expr, github) => {
+    const js = expr
+      .replace(/\balways\(\)/g, 'true')
+      .replace(/\bformat\(/g, 'fmt(')
+      .replace(/\bgithub(\.[A-Za-z0-9_.]+)*/g, (path) =>
+        path.split('.').reduce((acc, part, idx) => (idx === 0 ? 'github' : `${acc}?.['${part}']`), ''));
+    const fmt = (template, ...args) => template.replace(/\{(\d+)\}/g, (_, i) => String(args[Number(i)] ?? ''));
+    return Function('github', 'fmt', `return (${js});`)(github, fmt);
+  };
+  const evalTemplate = (template, github) =>
+    template.replace(/\$\{\{\s*([\s\S]*?)\s*\}\}/g, (_, expr) => String(evalGha(expr, github)));
+
+  const concurrencySection = workflow.match(/^concurrency:\n([\s\S]*?)(?=^jobs:\n)/m)?.[1] ?? '';
+  const groupTemplate = foldedBlock(concurrencySection, 'group', 2);
+  const hygieneIf = foldedBlock(jobBlock('hygiene'), 'if', 4);
+  const check = jobBlock('check');
+  const checkNameTemplate = foldedBlock(check, 'name', 4);
+  const checkIf = foldedBlock(check, 'if', 4);
+
+  const prBase = { event_name: 'pull_request', run_id: 999, event: { pull_request: { number: 42 } } };
+  const bodyOnly = { ...prBase, event: { ...prBase.event, action: 'edited', changes: { body: { from: 'old' } } } };
+  const bodyAndTitle = { ...prBase, event: { ...prBase.event, action: 'edited', changes: { body: { from: 'old' }, title: { from: 'old' } } } };
+  const bodyAndBase = { ...prBase, event: { ...prBase.event, action: 'edited', changes: { body: { from: 'old' }, base: { ref: { from: 'other' }, sha: { from: 'abc' } } } } };
+  const titleOnly = { ...prBase, event: { ...prBase.event, action: 'edited', changes: { title: { from: 'old' } } } };
+  const baseOnly = { ...prBase, event: { ...prBase.event, action: 'edited', changes: { base: { ref: { from: 'other' }, sha: { from: 'abc' } } } } };
+  const opened = { ...prBase, event: { ...prBase.event, action: 'opened' } };
+  const synchronize = { ...prBase, event: { ...prBase.event, action: 'synchronize' } };
+  const reopened = { ...prBase, event: { ...prBase.event, action: 'reopened' } };
+  const pushMain = { event_name: 'push', run_id: 999, event: {} };
+
+  // Body-only PR edit: skips hygiene and check, uses isolated concurrency group, and never names the skipped check `check`.
+  assert.equal(evalGha(hygieneIf, bodyOnly), false);
+  assert.equal(evalGha(checkIf, bodyOnly), false);
+  const bodyOnlyGroup = evalTemplate(groupTemplate, bodyOnly);
+  assert.equal(bodyOnlyGroup, 'ci-pull_request-pr-body-42');
+  assert.notEqual(checkNameTemplate, 'check');
+  assert.notEqual(evalTemplate(checkNameTemplate, bodyOnly), 'check');
+
+  // Body+title, body+base, title-only, base-only, and normal events: run full CI in the normal group with exact name `check`.
+  for (const [label, ctx, expectedGroup] of [
+    ['body+title', bodyAndTitle, 'ci-pull_request-42'],
+    ['body+base', bodyAndBase, 'ci-pull_request-42'],
+    ['title-only', titleOnly, 'ci-pull_request-42'],
+    ['base-only', baseOnly, 'ci-pull_request-42'],
+    ['opened', opened, 'ci-pull_request-42'],
+    ['synchronize', synchronize, 'ci-pull_request-42'],
+    ['reopened', reopened, 'ci-pull_request-42'],
+    ['push', pushMain, 'ci-push-999'],
+  ]) {
+    assert.equal(evalGha(hygieneIf, ctx), true, `${label}: hygiene should run`);
+    assert.equal(evalGha(checkIf, ctx), true, `${label}: check should run`);
+    const group = evalTemplate(groupTemplate, ctx);
+    assert.equal(group, expectedGroup, `${label}: concurrency group`);
+    assert.notEqual(group, bodyOnlyGroup, `${label}: must not collide with body-only group`);
+    assert.equal(evalTemplate(checkNameTemplate, ctx), 'check', `${label}: check name must be exact`);
+  }
+
+  // Every other job in ci.yml depends on hygiene (without always()/!cancelled()) or gates on check success + push.
+  const allJobs = [...workflow.slice(workflow.indexOf('\njobs:\n')).matchAll(/^  ([A-Za-z0-9_-]+):\n/gm)].map(([, name]) => name);
+  for (const name of allJobs) {
+    if (name === 'hygiene' || name === 'check') continue;
+    const block = jobBlock(name);
+    const jobHeader = block.split(/^    steps:/m)[0];
+    if (['deploy_dev', 'deploy_scenaria', 'deploy_hosted'].includes(name)) {
+      assert.match(jobHeader, /needs\.check\.result == 'success'/, name);
+      assert.match(jobHeader, /github\.event_name == 'push'/, name);
+    } else {
+      assert.match(jobHeader, /^    needs: (?:hygiene|\[hygiene, [^\]]+\])$/m, name);
+      assert.doesNotMatch(jobHeader, /\balways\(\)|!cancelled\(\)/, name);
+    }
+  }
 });

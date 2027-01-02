@@ -10,11 +10,23 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  # Description-only PR edits use a separate group so they never cancel in-progress CI on the PR.
+  group: >-
+    ci-${{ github.event_name }}-${{
+      (github.event_name == 'pull_request' && github.event.action == 'edited' &&
+       github.event.changes.body != null && github.event.changes.title == null &&
+       github.event.changes.base == null) &&
+      format('pr-body-{0}', github.event.pull_request.number) ||
+      (github.event.pull_request.number || github.run_id)
+    }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   hygiene:
+    if: >-
+      !(github.event_name == 'pull_request' && github.event.action == 'edited' &&
+        github.event.changes.body != null && github.event.changes.title == null &&
+        github.event.changes.base == null)
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -880,8 +892,20 @@ jobs:
           if-no-files-found: ignore
 
   check:
+    # Rename the skipped aggregate run so it never emits a skipped `check` status that masks pending/failing CI.
+    name: >-
+      ${{
+        (github.event_name == 'pull_request' && github.event.action == 'edited' &&
+         github.event.changes.body != null && github.event.changes.title == null &&
+         github.event.changes.base == null) &&
+        'check (skipped)' || 'check'
+      }}
     needs: [hygiene, routing_tests, deploy_checks, workspace, workspace_trusted, browser_api, browser, release, release_studio_preview, site, mechanaria, scenaria, scenaria_build, scenaria_browser, scenaria_release, scenaria_recovery, animatica, hosted_release, other_projects]
-    if: always()
+    if: >-
+      always() &&
+      !(github.event_name == 'pull_request' && github.event.action == 'edited' &&
+        github.event.changes.body != null && github.event.changes.title == null &&
+        github.event.changes.base == null)
     runs-on: ubuntu-latest
     permissions:
       contents: read
