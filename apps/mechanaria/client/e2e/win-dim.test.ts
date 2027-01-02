@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import sharp from "sharp";
 import { copyGame, shortStops } from "./game-folder.ts";
+import { listenToSpeakers, soundsInOrder } from "./speakers.ts";
 import { drawLess, holdTime, startRound } from "./time.ts";
 import {
   middleOf,
@@ -294,5 +295,136 @@ for (const edge of [
     }
     if (edge) expect(outside).toBeLessThan(15);
     else expect(outside).toBeGreaterThan(30);
+  });
+}
+
+/** A copy of Pocket Lines with symbol wins, and nothing else that moves over the reels. */
+async function clipWinners(root: string) {
+  const folder = await copyGame(root, "pocket-lines");
+  await shortStops(folder);
+  const path = join(folder, "game.json");
+  const game = JSON.parse(await readFile(path, "utf8")) as {
+    frontend: {
+      children: { winPresentation: { settings: Record<string, unknown> } };
+      orchestrations: Record<string, unknown> & {
+        winSparkle: {
+          do: [{ then: [{ do: [{ then: { target: string }[] }] }] }];
+        };
+      };
+    };
+  };
+  const { orchestrations } = game.frontend;
+  game.frontend.children.winPresentation.settings["highlight.style"] =
+    "symbols";
+  // The winners keep their clip, without its stars.
+  const each = orchestrations.winSparkle.do[0].then[0].do[0];
+  each.then = each.then.filter(({ target }) => target === "reelSet");
+  Reflect.deleteProperty(orchestrations, "winFlourish");
+  Reflect.deleteProperty(orchestrations, "chimeOnFlourish");
+  await writeFile(path, JSON.stringify(game, null, 2));
+  return folder;
+}
+
+/**
+ * How many lines of pixels between two neighboring cells look as at rest: the columns from
+ * the middle of one to the middle of the next, or the rows. A symbol that reaches another
+ * leaves none.
+ */
+async function freeBetween(
+  rest: Buffer,
+  now: Buffer,
+  reel: number,
+  row: number,
+  beside: "right" | "below",
+) {
+  const raw = (picture: Buffer) =>
+    sharp(picture).raw().toBuffer({ resolveWithObject: true });
+  const [one, other] = await Promise.all([raw(rest), raw(now)]);
+  const { width, height, channels } = one.info;
+  const cell = { width: width / 5, height: height / 3 };
+  const [along, across] =
+    beside === "right"
+      ? (["width", "height"] as const)
+      : (["height", "width"] as const);
+  const [first, second] = beside === "right" ? [reel, row] : [row, reel];
+  let free = 0;
+  const from = Math.round((first + 0.5) * cell[along]);
+  for (let line = from; line < from + cell[along]; line++) {
+    let isFree = true;
+    // The middle of the cell, so that a neighbor at the side does not count.
+    const start = Math.round((second + 0.2) * cell[across]);
+    const end = Math.round((second + 0.8) * cell[across]);
+    for (let at = start; at < end && isFree; at++) {
+      const [x, y] = beside === "right" ? [line, at] : [at, line];
+      const pixel = (y * width + x) * channels;
+      for (let c = 0; c < channels; c++) {
+        if (Math.abs(one.data[pixel + c]! - other.data[pixel + c]!) > 2) {
+          isFree = false;
+        }
+      }
+    }
+    if (isFree) free += 1;
+  }
+  return free;
+}
+
+for (const [layout, viewport] of [
+  ["landscape", { width: 1280, height: 720 }],
+  ["portrait", { width: 390, height: 844 }],
+] as const) {
+  test(`neighboring winners that play a clip never touch, ${layout}`, async ({
+    page,
+  }) => {
+    const folder = await clipWinners(temp);
+    await page.setViewportSize(viewport);
+    await page.clock.install();
+    await listenToSpeakers(page);
+    const dev = await openGame(page, folder, "win");
+    try {
+      const clip = await reelsOf(page);
+      await holdTime(page);
+      await drawLess(page);
+      await startRound(page);
+      const stops = async () =>
+        (await soundsInOrder(page)).filter((id) => id === "reel-stop").length;
+      for (let i = 0; i < 400 && (await stops()) < 5; i += 1) {
+        await page.clock.runFor(10);
+      }
+      expect(await stops()).toBe(5);
+      // The last knock is over.
+      await page.clock.runFor(200);
+      const frames: Buffer[] = [];
+      for (let at = 0; at < 4000; at += 20) {
+        await page.clock.runFor(20);
+        frames.push(await page.screenshot({ clip }));
+      }
+      await page.clock.runFor(12_000);
+      await expect(
+        page.getByRole("button", { name: "Spin", exact: true }),
+      ).toBeEnabled();
+      const rest = await page.screenshot({ clip });
+      // Four cherries win the top row and three the middle one, and all play their clip.
+      for (const [reel, row, beside] of [
+        [0, 0, "right"],
+        [1, 0, "right"],
+        [2, 0, "right"],
+        [0, 1, "right"],
+        [1, 1, "right"],
+        [0, 0, "below"],
+        [1, 0, "below"],
+        [2, 0, "below"],
+      ] as const) {
+        const free = await Promise.all(
+          frames.map((frame) => freeBetween(rest, frame, reel, row, beside)),
+        );
+        const pair = `cell ${String(reel)}/${String(row)} and ${beside}`;
+        expect(Math.min(...free), pair).toBeGreaterThan(0);
+        // The clip was seen: it took part of the room between them.
+        const cell = beside === "right" ? clip.width / 5 : clip.height / 3;
+        expect(Math.min(...free), pair).toBeLessThan(cell * 0.6);
+      }
+    } finally {
+      await dev.close();
+    }
   });
 }
