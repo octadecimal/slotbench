@@ -79,6 +79,7 @@ async function routeFor({ changes, event = 'pull_request', reshapes = false, unk
   // The required check accepts the route once its jobs pass.
   checkJobs({
     hygiene: { result: 'success', outputs: { route: JSON.stringify(decision.route) } },
+    routing_tests: { result: decision.route.documentsOnly ? 'skipped' : 'success' },
     ...Object.fromEntries(jobNames.map((job) => [job, { result: decision.route.jobs[job] ? 'success' : 'skipped' }])),
   }, { eventName: event, versionState: decision.change.version });
   return decision;

@@ -89,12 +89,6 @@ jobs:
                 vars.EMOTIONA_CACHE_TAILNET_CLIENT_ID != '' &&
                 vars.EMOTIONA_CACHE_TAILNET_AUDIENCE != '' && 'true' || 'false' }}
         run: node scripts/ci/route.mjs decide
-      - name: Test the routes, the required check and the project graph
-        if: steps.changes.outputs.docs_only != 'true'
-        run: >-
-          node --test scripts/ci/route.test.mjs scripts/ci/routes-in-nx.test.mjs scripts/ci/check.test.mjs
-          scripts/ci/undeployed.test.mjs scripts/ci/watched-paths.test.mjs scripts/ci/baseline.test.mjs
-          scripts/ci/site-packages.test.mjs scripts/ci/cargo-projects.test.mjs scripts/release/runtime-packages.test.ts
       - name: Test release history and stamping offline
         run: node --test scripts/release/history.test.ts scripts/release/rule.test.ts scripts/release/stamp.test.ts
       - name: Check the runtime package list
@@ -130,6 +124,28 @@ jobs:
       # Its mockups are documents, which run no other job.
       - name: Check Scenaria's mockups
         run: node apps/scenaria/tools/check-mockups.mjs
+
+  routing_tests:
+    needs: hygiene
+    if: ${{ !fromJSON(needs.hygiene.outputs.route).documentsOnly }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - name: Install Corepack
+        run: npm install --global corepack@0.35.0
+      - name: Install dependencies
+        run: corepack pnpm install --frozen-lockfile
+      - name: Test the routes, the required check and the project graph
+        run: >-
+          node --test scripts/ci/route.test.mjs scripts/ci/routes-in-nx.test.mjs scripts/ci/check.test.mjs
+          scripts/ci/undeployed.test.mjs scripts/ci/watched-paths.test.mjs scripts/ci/baseline.test.mjs
+          scripts/ci/site-packages.test.mjs scripts/ci/cargo-projects.test.mjs scripts/release/runtime-packages.test.ts
 
   deploy_checks:
     needs: hygiene
@@ -835,7 +851,7 @@ jobs:
           if-no-files-found: ignore
 
   check:
-    needs: [hygiene, deploy_checks, workspace, workspace_trusted, browser_api, browser, release, release_studio_preview, site, mechanaria, scenaria, scenaria_build, scenaria_browser, scenaria_release, scenaria_recovery, animatica, hosted_release, other_projects]
+    needs: [hygiene, routing_tests, deploy_checks, workspace, workspace_trusted, browser_api, browser, release, release_studio_preview, site, mechanaria, scenaria, scenaria_build, scenaria_browser, scenaria_release, scenaria_recovery, animatica, hosted_release, other_projects]
     if: always()
     runs-on: ubuntu-latest
     permissions:

@@ -40,7 +40,10 @@ function routeOf(jobs, { version = 'counted', documentsOnly = false, checksRust 
 }
 const passing = (route) => Object.fromEntries(jobNames.map((job) => [job, { result: route.jobs[job] ? 'success' : 'skipped' }]));
 const needsOf = (route, results = {}) => ({
-  hygiene: { result: 'success', outputs: { route: JSON.stringify(route) } }, ...passing(route), ...results,
+  hygiene: { result: 'success', outputs: { route: JSON.stringify(route) } },
+  routing_tests: { result: route.documentsOnly ? 'skipped' : 'success' },
+  ...passing(route),
+  ...results,
 });
 const contextOf = (route, eventName) => ({ eventName, versionState: route.version });
 
@@ -77,6 +80,12 @@ test('required check passes when every job of the route succeeded and every othe
 
 test('required check rejects any other result of any job', () => {
   for (const [name, [route, event]] of Object.entries(valid)) {
+    const expectedRoutingTests = route.documentsOnly ? 'skipped' : 'success';
+    for (const result of ['success', 'failure', 'cancelled', 'skipped', '', undefined].filter((value) => value !== expectedRoutingTests)) {
+      assert.throws(() => checkJobs(needsOf(route, { routing_tests: { result } }), contextOf(route, event)), new RegExp(`routing_tests must be ${expectedRoutingTests}`), `${name}: routing_tests ${result}`);
+    }
+    const { routing_tests: _, ...missingRoutingTests } = needsOf(route);
+    assert.throws(() => checkJobs(missingRoutingTests, contextOf(route, event)), new RegExp(`routing_tests must be ${expectedRoutingTests} \\(got missing\\)`), `${name}: no routing_tests`);
     for (const job of jobNames) {
       const expected = route.jobs[job] ? 'success' : 'skipped';
       for (const result of ['success', 'failure', 'cancelled', 'skipped', '', undefined].filter((value) => value !== expected)) {
@@ -213,7 +222,11 @@ test('required check rejects workspace parts that do not add up to the route', (
 
 test('ci.yml runs each job of the route when the route says so, and check waits for all of them', () => {
   const inWorkflow = [...workflow.slice(workflow.indexOf('\njobs:\n')).matchAll(/^  ([A-Za-z0-9_-]+):\n/gm)].map(([, name]) => name);
-  assert.deepEqual(inWorkflow.filter((name) => !['hygiene', 'check', 'deploy_dev', 'deploy_scenaria', 'deploy_hosted'].includes(name)).sort(), [...jobNames].sort());
+  assert.deepEqual(inWorkflow.filter((name) => !['hygiene', 'routing_tests', 'check', 'deploy_dev', 'deploy_scenaria', 'deploy_hosted'].includes(name)).sort(), [...jobNames].sort());
+  const routingTests = jobBlock('routing_tests');
+  assert.match(routingTests, /^    needs: hygiene$/m);
+  assert.match(routingTests, /^    if: \$\{\{ !fromJSON\(needs\.hygiene\.outputs\.route\)\.documentsOnly \}\}$/m);
+  assert.doesNotMatch(jobBlock('hygiene'), /Test the routes, the required check and the project graph/);
   for (const name of jobNames) {
     const job = jobBlock(name);
     const dependencies = ['scenaria_browser', 'scenaria_release', 'scenaria_recovery'].includes(name)
@@ -229,7 +242,7 @@ test('ci.yml runs each job of the route when the route says so, and check waits 
     }
   }
   const check = jobBlock('check');
-  assert.deepEqual(check.match(/^    needs: \[(.*)\]$/m)[1].split(', ').sort(), ['hygiene', ...jobNames].sort());
+  assert.deepEqual(check.match(/^    needs: \[(.*)\]$/m)[1].split(', ').sort(), ['hygiene', 'routing_tests', ...jobNames].sort());
   assert.match(check, /^    if: always\(\)$/m);
   assert.match(check, /^          NEEDS: \$\{\{ toJSON\(needs\) \}\}\n        run: node scripts\/ci\/check\.mjs jobs$/m);
   // One answer for every job, which a re-run of the failed ones keeps.
