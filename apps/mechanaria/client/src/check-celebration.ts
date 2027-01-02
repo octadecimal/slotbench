@@ -269,6 +269,8 @@ function inspectResolved(
   const addSound = (ref: ReferenceTarget | undefined) => {
     if (ref && "sound" in ref) winSounds.add(ref.sound);
   };
+  /** The sounds that a reel stops with, which a fall plays too. */
+  const stopSounds = new Set<string>();
   let spinButton: { scene: string; element: string } | undefined;
   let fallbackButton: { scene: string; element: string } | undefined;
 
@@ -284,6 +286,8 @@ function inspectResolved(
       const lib = child.library.descriptor.name;
       const ref = child.references;
       if (lib === "mechanaria-reels-frontend") {
+        const stop = ref["stopSound"];
+        if (stop && "sound" in stop) stopSounds.add(stop.sound);
         const cells = ref["cells"] ?? ref["root"];
         if (cells && "scene" in cells) {
           reelsCellsByScene.set(cells.scene, cells.element);
@@ -355,6 +359,7 @@ function inspectResolved(
     spinButton: spinButton ?? fallbackButton,
     extraRules: [...extraRules],
     winSounds,
+    stopSounds,
   };
 }
 
@@ -855,6 +860,29 @@ function fallingFrom(round: RecordedRound, cursor: number) {
   return payload?.kind === "grid-transformed" && payload.operation === "cascade"
     ? payload.before
     : undefined;
+}
+
+/** Reports every cell of a reel that is faint or away from its place. */
+function checkCellsAtRest(
+  fail: (message: string) => void,
+  snapshot: StageSnapshot,
+) {
+  for (const scene of Object.values(snapshot.scenes)) {
+    for (const element of Object.values(scene.elements)) {
+      for (const [reel, { cells, attached }] of element.reels.entries()) {
+        // Under a tall picture that stands, the reel's own cells are faded on purpose.
+        if (attached.some((one) => "tall" in one && one.state)) continue;
+        for (const { row, opacity, down } of cells ?? []) {
+          if (opacity !== 1) {
+            fail(`Reel ${reel} row ${row} is left faint where no fall is.`);
+          }
+          if (down !== 0) {
+            fail(`Reel ${reel} row ${row} is left moved where no fall is.`);
+          }
+        }
+      }
+    }
+  }
 }
 
 function compareCase(
@@ -1383,8 +1411,8 @@ function compareCase(
     for (let col = 0; col < qReels.length; col += 1) {
       const qReel = qReels[col]!;
       const lReel = lReels[col]!;
-      const { attached: qAll, ...qReelRest } = qReel;
-      const { attached: lAll, ...lReelRest } = lReel;
+      const { attached: qAll, cells: _quietCells, ...qReelRest } = qReel;
+      const { attached: lAll, cells: _lossCells, ...lReelRest } = lReel;
       // The shorter run has ended and its last step stands in, so the loops of the
       // other have gone on.
       const compared = (all: typeof qAll) =>
@@ -1563,6 +1591,8 @@ function compareCase(
     [quiet.spinSteps, loss.spinSteps],
     [quiet.winSteps, loss.winSteps],
   ] as const) {
+    /** The stop sounds that a fall has started and that still play. */
+    const fellWith = new Set<string>();
     for (let i = 0; i < Math.max(qSteps.length, lSteps.length); i++) {
       const q = qSteps[Math.min(i, qSteps.length - 1)];
       const l = lSteps[Math.min(i, lSteps.length - 1)];
@@ -1600,18 +1630,36 @@ function compareCase(
       }
       checkPageResult(q, l, waveIdx);
       reportDiff(fail, "Clip", q.clips, l.clips);
-      // Symbols that fall stop as reels do, and sound like them. A loss has no fall.
-      const falls =
-        q.phase === "win" && firstFall >= 0 && q.cursor >= firstFall;
-      const heard = (sounds: readonly string[]) =>
-        falls ? sounds.filter((id) => id !== "reel-stop") : sounds;
-      reportDiff(fail, "Sound", heard(q.sounds), heard(l.sounds));
+      // Symbols that fall stop as reels do, and sound like them. A loss has no fall. So a
+      // stop sound may start while a fall is on screen, and play on until it is over.
+      const falling =
+        q.phase === "win" && fallingFrom(round, q.cursor) !== undefined;
+      for (const id of fellWith) {
+        if (!q.playingSounds.includes(id)) fellWith.delete(id);
+      }
+      const begun = falling
+        ? q.sounds.filter((id) => parts.stopSounds.has(id))
+        : [];
+      for (const id of begun) fellWith.add(id);
+      reportDiff(
+        fail,
+        "Sound",
+        q.sounds.filter((id) => !begun.includes(id)),
+        l.sounds,
+      );
       reportDiff(
         fail,
         "Playing sound",
-        heard(q.playingSounds),
-        heard(l.playingSounds),
+        q.playingSounds.filter((id) => !fellWith.has(id)),
+        l.playingSounds,
       );
+      // A cell is faint or away from its place only while a fall is on screen.
+      for (const [step, fall] of [
+        [q, falling],
+        [l, false],
+      ] as const) {
+        if (!fall) checkCellsAtRest(fail, step.snapshot);
+      }
       // Alike in both runs, a win's sound would differ nowhere.
       for (const step of [q, l]) {
         for (const id of [...step.sounds, ...step.playingSounds]) {
