@@ -834,13 +834,20 @@ jobs:
         working-directory: apps/emotiona/studio
         timeout-minutes: 4
         run: bash "$GITHUB_WORKSPACE/scripts/ci/install-playwright.sh" --only-shell chromium
+      - name: Assign Studio browser files to shards
+        working-directory: apps/emotiona/studio
+        env:
+          EMOTIONA_E2E_MANIFEST: ${{ runner.temp }}/studio-inventory.json
+        run: |
+          corepack pnpm exec playwright test --list
+          node "$GITHUB_WORKSPACE/scripts/ci/studio-browser-parts.mjs" "$RUNNER_TEMP/studio-inventory.json" "$RUNNER_TEMP"
       - name: Run Studio browser shard
         working-directory: apps/emotiona/studio
         env:
           EMOTIONA_E2E_PREBUILT_API: 'true'
           SHARD: ${{ matrix.shard }}
           EMOTIONA_E2E_MANIFEST: ${{ runner.temp }}/studio-shard-${{ matrix.shard }}.json
-        run: node e2e/run.ts --shard="$SHARD/6" --output="$RUNNER_TEMP/studio-traces-$SHARD"
+        run: node e2e/run.ts --test-list="$RUNNER_TEMP/studio-part-$SHARD.txt" --output="$RUNNER_TEMP/studio-traces-$SHARD"
       - name: Upload shard test IDs and outcomes
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
