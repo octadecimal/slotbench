@@ -1229,8 +1229,45 @@ export function measureMomentLayers(args: {
         }
       }
 
-      // Symbol-win dark sheet and per-winner symbol glows inside the masked reel opening.
+      // Symbol-win dark sheet, the light added to each winner and its glow, inside the masked
+      // reel opening.
       if (sw) {
+        for (const winner of sw.winners) {
+          if ((winner.light ?? 0) <= 0.001) continue;
+          const cellLocal = localGrid?.cells[winner.reel]?.[winner.row];
+          const live = liveCellAt(winner.reel, winner.row, cellLocal);
+          const symbolId = winner.symbol ?? live.symbol;
+          const symLook =
+            symbolId !== undefined ? layout.symbols.get(symbolId) : undefined;
+          if (!symLook || !cellLocal || !reelsNode) continue;
+          const m = symLook.symbol.transform;
+          const s = winner.scale ?? 1;
+          const worldMatrix = multiplyMatrix(reelsNode.world, {
+            a: m.a * s,
+            b: m.b * s,
+            c: m.c * s,
+            d: m.d * s,
+            tx: cellLocal.x + cellLocal.width / 2 + m.tx * s,
+            ty: cellLocal.y + cellLocal.height / 2 + m.ty * s,
+          });
+          pushLayer(
+            makeLayer(
+              `symbol-win-light:${el.id}`,
+              "sprite",
+              clipToOpening(
+                boxThrough(worldMatrix, {
+                  x: 0,
+                  y: 0,
+                  width: symLook.symbol.width,
+                  height: symLook.symbol.height,
+                }),
+              ),
+              canvasW,
+              canvasH,
+              maskMultiplier,
+            ),
+          );
+        }
         if (sw.sheetOpacity > 0.001) {
           pushLayer(
             makeLayer(

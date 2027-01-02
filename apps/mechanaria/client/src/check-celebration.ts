@@ -61,13 +61,15 @@ export interface CelebrationCheckInput {
   readonly extraLibraries?: readonly Library[];
 }
 
-/** Whether any symbol is darker than its picture, or not its own size. */
+/** Whether any symbol is darker or lighter than its picture, or not its own size. */
 const dimsOrEnlarges = (state: ElementSnapshot["symbolWin"]) =>
   state !== undefined &&
   (state.sheetOpacity > 0 ||
     (state.othersBrightness ?? 1) < 1 ||
     state.nonWinnerScale !== 1 ||
-    state.winners.some((w) => w.brightness < 1 || (w.scale ?? 1) !== 1));
+    state.winners.some(
+      (w) => w.brightness < 1 || (w.light ?? 0) > 0 || (w.scale ?? 1) !== 1,
+    ));
 
 const elementAt = (snapshot: StageSnapshot, key: string) => {
   const [scene, el] = key.split(".");
@@ -237,6 +239,8 @@ function inspectResolved(
   game: Game,
   scenes: Readonly<Record<string, Scene>>,
   libraries: readonly Library[],
+  /** Whether symbols fall in the game's math, where a highlight's `auto` shows boxes. */
+  falls: boolean,
 ) {
   const systems = [stage, assets, audio, input, network, clock].map(
     (s) => s.descriptor,
@@ -284,7 +288,10 @@ function inspectResolved(
         add(highlightElements, ref["cells"] ?? ref["root"]);
         addSound(ref["sound"]);
         add(
-          child.settings["quiet"] === "amount" ? amountElements : boxElements,
+          child.settings["quiet"] === "amount" ||
+            ((child.settings["quiet"] ?? "auto") === "auto" && !falls)
+            ? amountElements
+            : boxElements,
           ref["cells"] ?? ref["root"],
         );
       } else if (lib === "mechanaria-counter-frontend") {
@@ -1688,7 +1695,12 @@ export async function checkCelebration({
   const problems: string[] = [];
   const scenes = scenesOf({ scene });
   const libraries = [...registry, ...extraLibraries];
-  const parts = inspectResolved(game, scenes, libraries);
+  const parts = inspectResolved(
+    game,
+    scenes,
+    libraries,
+    [...rounds.values(), ...(math?.rounds ?? [])].some(hasFall),
+  );
   for (const key of parts.contradictions) {
     problems.push(
       `${key} has a highlight with wins.quiet "box" and one with "amount". Give them the same word.`,

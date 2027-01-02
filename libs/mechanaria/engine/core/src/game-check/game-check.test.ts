@@ -478,12 +478,15 @@ describe("the mode map", () => {
       [
         "award-applied",
         "answered",
-        ["after: Play the win flourish", "main: Count the award up"],
+        ["main: Count the award up", "after: Show each win by itself"],
       ],
       [
         "round-completed",
         "answered",
-        ["after: Clear the marks when the round ends"],
+        [
+          "main: Play the win flourish",
+          "after: Clear the marks when the round ends",
+        ],
       ],
     ]);
     expect(modes[0]?.events[3]?.by[0]?.at).toBe(

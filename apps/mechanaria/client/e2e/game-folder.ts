@@ -80,6 +80,26 @@ export async function withoutTallMovement(folder: string) {
   await writeFile(sceneFile, JSON.stringify(scene));
 }
 
+/**
+ * Gives a test's own copy of a game the gold boxes, on a quiet return too, for the tests
+ * that are about them.
+ */
+export async function boxesLook(folder: string) {
+  const path = join(folder, "game.json");
+  const doc = JSON.parse(await readFile(path, "utf8")) as {
+    frontend: {
+      children: { winPresentation: { settings?: Record<string, unknown> } };
+    };
+  };
+  const win = doc.frontend.children.winPresentation;
+  win.settings = {
+    ...win.settings,
+    "highlight.style": "boxes",
+    "highlight.quiet": "box",
+  };
+  await writeFile(path, JSON.stringify(doc, null, 2));
+}
+
 /** The page has its session. */
 export function session(page: Page) {
   return page.waitForResponse(

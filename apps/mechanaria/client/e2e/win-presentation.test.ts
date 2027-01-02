@@ -3,7 +3,6 @@ import { colorsAt, compare } from "./pictures.ts";
 import {
   listenToSpeakers,
   loudness,
-  playingSounds,
   soundsInOrder,
   startedSounds,
 } from "./speakers.ts";
@@ -17,7 +16,13 @@ const open = async (
   settings: Record<string, number | string> = {},
 ) => {
   const choices = {
-    settings: { "highlight.kind": "plain", ...settings },
+    // These tests look for the gold boxes.
+    settings: {
+      "highlight.style": "boxes",
+      "highlight.quiet": "box",
+      "highlight.kind": "plain",
+      ...settings,
+    },
     references: {
       "highlight.root": on("reel-area"),
       "highlight.cells": on("win-outlines"),
@@ -89,17 +94,9 @@ test("the sample win is marked, counted and heard, and a snap ends it", async ({
 
   await whole.click();
   await page.clock.runFor(100);
-  await expect(latest).toContainText("win-rules-evaluated");
-  expect(await goldCells(page)).toBe("0,0 1,0 2,0 3,0");
-  expect(await startedSounds(page)).toBeGreaterThan(0);
-  await page.clock.runFor(500);
-  expect(await goldCells(page)).toBe("0,1 1,1 2,1");
-  // The speakers play in real time. What the marks started has to end before the count is heard.
-  await expect.poll(() => playingSounds(page)).toBe(0);
-  await expect.poll(() => loudness(page)).toBeLessThan(0.001);
-  expect(await soundsInOrder(page)).not.toContain("count-up-tick");
-  await page.clock.runFor(500);
+  // All wins show together while the amount counts, and each by itself only after that.
   await expect(latest).toContainText("award-applied");
+  expect(await startedSounds(page)).toBeGreaterThan(0);
   expect(await goldCells(page)).toBe("0,0 0,1 1,0 1,1 2,0 2,1 3,0");
   expect(await changed(page, rest)).toBeGreaterThan(50);
   await expect
@@ -140,7 +137,10 @@ test("the workbench whole round draws default gilded boxes using defaultRoots", 
 }) => {
   await page.clock.install();
   await listenToSpeakers(page);
-  await page.goto(`/workbench.html?only=${library}`);
+  const choices = { settings: { "highlight.style": "boxes" } };
+  await page.goto(
+    `/workbench.html?only=${library}&${library}=${JSON.stringify(choices)}`,
+  );
   const card = page.getByRole("article", { name: "Win presentation" });
   await expect(card).toBeVisible();
   await expect(card.getByRole("alert")).toHaveCount(0);
@@ -172,7 +172,7 @@ test("win-highlight card without recorded rounds draws a box when mark is trigge
 }) => {
   const highlightLib = "mechanaria-win-highlight-frontend";
   const choices = {
-    settings: { kind: "gilded" },
+    settings: { style: "boxes", kind: "gilded" },
     references: {
       root: on("reel-area"),
       cells: on("win-outlines"),

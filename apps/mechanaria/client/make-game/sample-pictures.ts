@@ -256,6 +256,8 @@ export async function samplePictures(folder: string) {
   const list: PicturesList = {
     version: 1,
     title: "Sample Six",
+    // A losing symbol goes toward the deep water of the scene, and not toward black.
+    wins: { dimColor: "#123a45" },
     symbols,
     landscape: await layout("landscape", 1200, 675, 120, 60, 1),
     portrait: await layout("portrait", 480, 800, -120, 190, 0.75),

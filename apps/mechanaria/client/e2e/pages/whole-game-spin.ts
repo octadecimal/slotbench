@@ -122,6 +122,8 @@ const highlights = new Map(
                   ),
                 ),
                 style,
+                // A small return shows its box, so that there is a mark to scale.
+                quiet: "box",
               },
               references: { root: reelsRef, cells: reelsRef, glow: reelsRef },
             }),

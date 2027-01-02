@@ -13,6 +13,7 @@ const listed = {
     "Mark the wins",
     "Count the award up",
     "Start the amount again",
+    "Show each win by itself",
     "Clear the last marks",
     "Clear the last marks before the grid falls",
     "Clear the marks when the round ends",

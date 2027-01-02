@@ -2226,7 +2226,7 @@ async function writeGame(
           },
           settings: {
             timeForEachWin: winRules.boxTime,
-            "highlight.maxTime": winRules.maxBoxesTime,
+            "highlight.maxTime": winRules.maxLinesTime,
             "highlight.mediumLimit": mediumLimit,
             "highlight.bigLimit": bigLimit,
             "highlight.strength": strength,
@@ -2238,6 +2238,9 @@ async function writeGame(
             }),
             ...(list.wins?.dim !== undefined && {
               "highlight.dim": list.wins.dim,
+            }),
+            ...(list.wins?.dimColor !== undefined && {
+              "highlight.dimColor": list.wins.dimColor,
             }),
             ...(list.wins?.grow !== undefined && {
               "highlight.grow": list.wins.grow,

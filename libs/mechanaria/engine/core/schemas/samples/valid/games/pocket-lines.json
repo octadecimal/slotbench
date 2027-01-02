@@ -102,6 +102,10 @@
           "counter.tick": {
             "sound": "count-up-tick"
           }
+        },
+        "settings": {
+          "highlight.style": "boxes",
+          "highlight.quiet": "box"
         }
       },
       "hud": {
@@ -264,9 +268,8 @@
       "winFlourish": {
         "title": "Play the win flourish",
         "on": {
-          "round": "award-applied"
+          "round": "round-completed"
         },
-        "phase": "after",
         "do": [
           {
             "block": "if",

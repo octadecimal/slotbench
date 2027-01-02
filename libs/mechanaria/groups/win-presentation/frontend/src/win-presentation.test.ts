@@ -97,6 +97,10 @@ const game = mustPass(
           version: winPresentation.group.version,
           settings: {
             timeForEachWin: 60,
+            "highlight.togetherMs": 90,
+            "highlight.oneMs": 240,
+            "highlight.style": "boxes",
+            "highlight.quiet": "box",
             "highlight.kind": "plain",
             "counter.countUpTime": 80,
             "counter.mediumTime": 80,
@@ -143,7 +147,6 @@ const box = { x: 0, y: 0, width: 500, height: 300 };
 
 /** The game over stand-ins, from a session with a balance of 5000. */
 function open(
-  cheer = false,
   timeForEachWin = 60,
   quiet?: "box" | "amount",
   style: "boxes" | "symbols" = "boxes",
@@ -155,50 +158,29 @@ function open(
           "The changed game",
           checkGame(
             JSON.parse(
-              JSON.stringify(game).replace(
-                '"timeForEachWin":60',
-                `"timeForEachWin":${timeForEachWin},"highlight.style":"${style}"${quiet ? `,"highlight.quiet":"${quiet}"` : ""}`,
-              ),
+              JSON.stringify(game)
+                .replace(
+                  '"timeForEachWin":60',
+                  `"timeForEachWin":${timeForEachWin}`,
+                )
+                // A slower game shows its wins for as long as one does by default.
+                .replace(
+                  '"highlight.togetherMs":90,"highlight.oneMs":240,',
+                  timeForEachWin === 60
+                    ? '"highlight.togetherMs":90,"highlight.oneMs":240,'
+                    : "",
+                )
+                .replace(
+                  '"highlight.style":"boxes"',
+                  `"highlight.style":"${style}"`,
+                )
+                .replace(
+                  '"highlight.quiet":"box"',
+                  `"highlight.quiet":"${quiet ?? "box"}"`,
+                ),
             ),
           ),
         );
-  const activeGame = cheer
-    ? mustPass(
-        "The cheer game",
-        checkGame({
-          ...game,
-          frontend: {
-            ...game.frontend,
-            children: {
-              ...game.frontend.children,
-              cheer: {
-                library: winHighlight.descriptor.name,
-                version: winHighlight.descriptor.version,
-                settings: { time: 100 },
-                references: { cells: at("outlines") },
-              },
-            },
-            orchestrations: {
-              ...game.frontend.orchestrations,
-              roundCompleted: {
-                title: "cheer",
-                on: { round: "round-completed" },
-                phase: "before",
-                do: [
-                  {
-                    block: "call",
-                    target: "cheer",
-                    trigger: "mark",
-                    wait: true,
-                    with: { positions: { value: [] } },
-                  },
-                ],
-              },
-            },
-          },
-        }),
-      )
-    : timed;
   const clock = createStandInClock();
   const stage = createStandInStage(clock.system, {
     [table]: {
@@ -244,13 +226,13 @@ function open(
     }
     return found;
   }) as typeof stage.system.element;
-  const audio = createStandInAudio(clock.system, activeGame.sounds);
+  const audio = createStandInAudio(clock.system, timed.sounds);
   const reported: unknown[] = [];
   const report = (failure: unknown) => reported.push(failure);
   const graph = mustPass(
     "The graph",
     buildGraph({
-      game: activeGame,
+      game: timed,
       side: "frontend",
       libraries,
       systems: [clock, stage, audio],
@@ -389,22 +371,24 @@ it("passes the game check, with only the two looks that code draws", () => {
 });
 
 describe("a round", () => {
-  it("marks two wins on two lines in turn, and counts once to the total", async () => {
+  it("shows two wins together while it counts once to the total, then each line", async () => {
     const { present, pass, seen, screen, read, started, reported, clock } =
       open();
     present(rounds.win);
     await pass();
-    // Boxes stay once they came; soft clear runs after round-completed without blocking.
-    expect(seen.marked).toEqual([
-      "",
-      "0,0 1,0 2,0 3,0",
-      "0,0 1,0 2,0 3,0 0,1 1,1 2,1",
-    ]);
+    // Both come at once, and boxes stay until the round is over, then leave.
+    expect(seen.marked).toEqual(["", "0,0 1,0 2,0 3,0 0,1 1,1 2,1"]);
     expect(seen.amount[0]).toBe("");
     const amounts = seen.amount.slice(1).map((text) => Number(text.slice(1)));
     expect(amounts).toEqual([...amounts].sort((a, b) => a - b));
     expect(amounts.at(-1)).toBe(6);
-    expect(started()).toEqual(["line-win", "line-win", "count-up-tick"]);
+    // Once for all together, and once for each line after the count.
+    expect(started()).toEqual([
+      "line-win",
+      "count-up-tick",
+      "line-win",
+      "line-win",
+    ]);
     expect(read("shown.win")).toBe(read("settled.win"));
     expect(read("settled.win")).toBe("600");
     await pass(720);
@@ -489,16 +473,15 @@ describe("a round", () => {
     expect(clock.waiting()).toBe(0);
   });
 
-  it("goes on with the next win when it is told to clear in the middle", async () => {
+  it("takes every win away when it is told to clear in the middle, and counts on", async () => {
     const { present, pass, graph, screen } = open();
     present(rounds.win);
     await pass(20);
-    expect(screen().marked).toBe("0,0 1,0 2,0 3,0");
+    expect(screen().marked).toBe("0,0 1,0 2,0 3,0 0,1 1,1 2,1");
     await graph.scope.targets["wins"]?.running.call("clear");
     await pass(16);
-    expect(screen().marked).toBe("0,1 1,1 2,1");
+    expect(screen().marked).toBe("");
     await pass();
-    await pass(720);
     expect(screen()).toMatchObject({ amount: "$6.00", marked: "" });
   });
 });
@@ -573,21 +556,14 @@ describe("the end of a round comes at once", () => {
   );
 });
 
-it("stop in the marks, in the count, and after the last count leaves nothing and no layout listener, even on a turn", async () => {
-  for (const [ms, cheer] of [
-    [20, false],
-    [140, false],
-    [320, true],
-  ] as const) {
+it("stop in the marks, in the count, and in the lines leaves nothing and no layout listener, even on a turn", async () => {
+  for (const ms of [20, 60, 150]) {
     const { present, pass, engine, screen, turn, read, layoutListeners } =
-      open(cheer);
+      open();
     present(rounds.win);
     await pass(ms);
     expect(read("lifecycle")).not.toBe("idle");
-    if (cheer) {
-      expect(read("shown.win")).toBe("600");
-      expect(screen().marked).toBe("0,0 1,0 2,0 3,0 0,1 1,1 2,1");
-    }
+    expect(screen().marked).toBe("0,0 1,0 2,0 3,0 0,1 1,1 2,1");
     engine.stop();
     expect(screen().marked).toBe("");
     expect(layoutListeners()).toBe(0);
@@ -1029,11 +1005,11 @@ describe("the boxes of a win that may celebrate nothing", () => {
   )(
     "with amount mark no cell for %s with %s on %i line(s), and end as soon as a loss does",
     async (_, style, count, total, text) => {
-      const loss = open(false, 600, "amount", style);
+      const loss = open(600, "amount", style);
       loss.present(rounds.loss);
       const lossTook = await loss.pass();
 
-      const game = open(false, 600, "amount", style);
+      const game = open(600, "amount", style);
       game.present(paying(total, count));
       expect(await game.pass()).toBe(lossTook);
       await game.pass(2000);
@@ -1058,7 +1034,7 @@ describe("the boxes of a win that may celebrate nothing", () => {
     async (style, count) => {
       const seen = [];
       for (const quiet of ["box", "amount"] as const) {
-        const game = open(false, 600, quiet, style);
+        const game = open(600, quiet, style);
         game.present(paying(1_010_000, count));
         const steps = [];
         for (let at = 0; at <= 4000; at += 4) {
@@ -1100,7 +1076,6 @@ describe("the boxes of a win that may celebrate nothing", () => {
     ];
     for (const { how, step } of interrupted) {
       const { present, pass, engine, turn, boxes, clock, reported } = open(
-        false,
         600,
         "amount",
       );
@@ -1156,7 +1131,7 @@ describe("the boxes of a win that may celebrate nothing", () => {
   const cells = ["0,0", "0,1", "1,0", "1,1", "2,0"];
 
   /** A game whose marks take as long as they do by default, so that a dimmed box gets all the way down. */
-  const slow = () => open(false, 600);
+  const slow = () => open(600);
   /** Every box at every step of the clock, until the round is over and no box is left. */
   const watch = async (recorded: RecordedRound) => {
     const game = slow();

@@ -1718,11 +1718,20 @@ describe("buildScene", () => {
       promoted: 1,
     });
 
+    /** Where each drawn part of one group of the winners' layer lies. */
+    const places = (group: number) =>
+      (strips.children.at(-1) as Container).children[group]!.children.filter(
+        (child) => child.visible && child.renderable,
+      ).map((child) => [
+        Math.round(child.position.x * 100) / 100,
+        Math.round(child.position.y * 100) / 100,
+      ]);
+
     // Early-spin fade begins (trackRoll: true). Roll through sub-cell and whole-cell distances.
     reelsEl.setSymbolWin({
       sheetOpacity: 0.4,
       nonWinnerScale: 0.97,
-      winners,
+      winners: winners.map((winner) => ({ ...winner, light: 0.22 })),
       trackRoll: true,
     });
 
@@ -1756,6 +1765,11 @@ describe("buildScene", () => {
         table.symbolLook(win0Id)!.symbol.matrix.ty * 1.025;
       expect(r0.promotedSprites[0]!.position.y).toBeCloseTo(expectedY0, 3);
 
+      // The added light travels with its symbol, in the same cut.
+      expect(places(2), `distance=${distance}: light on its symbol`).toEqual(
+        places(1),
+      );
+
       // Reel 2 bottom row moves into the below-opening slot at whole === 1: must NEVER show twice.
       const r2 = countRenderableAt(2, win2Tex);
       expect(
@@ -1787,6 +1801,8 @@ describe("buildScene", () => {
         expect(s.sprite.renderable).toBe(true);
       }
     }
+    expect(places(2)).toEqual(places(1));
+
     // Reel 1 (still at distance 1.8) keeps its single promoted winner.
     const r1StillRolling = countRenderableAt(1, win1Tex);
     expect(r1StillRolling.strip).toBe(0);
@@ -1878,13 +1894,13 @@ describe("buildScene", () => {
       if (
         !(winnerLayer instanceof Container) ||
         !winnerLayer.visible ||
-        !(winnerLayer.children[2] instanceof RenderLayer)
+        !(winnerLayer.children[3] instanceof RenderLayer)
       ) {
         return undefined;
       }
       const glowGroup = winnerLayer.children[0] as Container;
       const symGroup = winnerLayer.children[1] as Container;
-      const fallbackLayer = winnerLayer.children[2];
+      const fallbackLayer = winnerLayer.children[3];
       return { winnerLayer, glowGroup, symGroup, fallbackLayer };
     };
 
