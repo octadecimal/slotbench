@@ -13,7 +13,7 @@ import { checkStandaloneData } from "mechanaria-engine-core/wire";
 import { prepareStandaloneData, readGameFolder } from "mechanaria-game-folder";
 import sharp from "sharp";
 import { z } from "zod";
-import { checkFrontend } from "./src/check-frontend.ts";
+import { checkFrontend } from "./src/check-made-game.ts";
 
 const pocket = dirname(
   fileURLToPath(import.meta.resolve("mechanaria-pocket-lines/game.json")),
@@ -369,6 +369,7 @@ export async function gameFiles({ folder, preview, standalone = false }) {
           features.fullscreen ||
           features.credit ||
           features.info ||
+          features.controls ||
           (standalone && features.recordedRounds?.length),
         );
         const nextHtml = hasPagePart

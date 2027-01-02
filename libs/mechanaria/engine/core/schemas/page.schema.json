@@ -83,6 +83,10 @@
       "required": ["title"],
       "additionalProperties": false
     },
+    "controls": {
+      "description": "Lay the shared interface over the game: balance, bet, win, Spin, Auto, sound, full screen and the menu. The game then has none of its own, and `fullscreen` and `credit` are part of the interface.",
+      "type": "boolean"
+    },
     "recordedRounds": {
       "description": "Optional buttons shown only on a standalone page to play named recorded rounds.",
       "minItems": 1,

@@ -51,6 +51,10 @@ export const input: SystemContract<Input> = {
     },
     events: {
       spinPressed: { about: "Space was pressed." },
+      betChosen: {
+        about: "The player chose a bet on the page.",
+        with: { choice: { type: "money" } },
+      },
       skipPressed: { about: "The player wants to see the end of the round." },
     },
   }),
