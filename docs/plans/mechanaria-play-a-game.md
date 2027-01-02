@@ -877,7 +877,10 @@ Rules:
 - `page.json` may name `spinSound`, a sound of the game's bank. It plays once for each spin that the shared interface asks for, each round of Auto among them, and never for a stop or a skip.
 - Spin is disabled while a win is shown. A tap on the scene skips it. While the reels roll, a tap does nothing.
 - From one bet to the next are 2.5 seconds at least, held by the engine, and 2.8 seconds in Auto. A longer `minimumSpinMs` of the session holds instead.
-- The bet leaves the balance that is shown as soon as it is accepted.
+- The bet leaves the balance that is shown with the press, and comes back if the round is refused.
+- After a round without a win nothing is shown for it, and its place stays free.
+- Spin stays bright from its half-turn until it is Stop, while the answer is there and the reels come up to speed.
+- Reels that a stop brings in within 55 ms of each other sound as one.
 - For the later regulatory pass: what stands in Auto's place in a game that does not allow Auto. Until then the place stays empty.
 
 ### Slice 13c: The sample games use the shared interface

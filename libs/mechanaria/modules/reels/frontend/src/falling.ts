@@ -13,7 +13,7 @@ const fadeMs = 180;
 /** A symbol that lands is softer than a reel that stops. */
 const landingLevel = 0.6;
 /** A reel that lands this soon after another that sounded stays silent. */
-const soundGapMs = 55;
+export const soundGapMs = 55;
 
 type Cell = readonly [reel: number, row: number];
 type Grid = readonly (readonly (string | null)[])[];

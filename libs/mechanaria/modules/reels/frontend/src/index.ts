@@ -21,7 +21,7 @@ import {
   type KnockShape,
   type SpinMotion,
 } from "./motion.ts";
-import { startFall, wonCells } from "./falling.ts";
+import { soundGapMs, startFall, wonCells } from "./falling.ts";
 
 interface ReelPlan {
   /** Where it stops, in whole cells from where it was at rest. */
@@ -412,8 +412,12 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
 
         if (!plan.landed && arrived) {
           plan.landed = true;
-          // Reels that were brought in together are heard as one.
-          if (!mine.isHurried || mine.soundedAt !== now) {
+          // Reels that were brought in together are heard as one, also a few ms apart.
+          const together =
+            mine.isHurried &&
+            mine.soundedAt !== undefined &&
+            now - mine.soundedAt < soundGapMs;
+          if (!together) {
             mine.soundedAt = now;
             stopSound?.play(reel);
           }

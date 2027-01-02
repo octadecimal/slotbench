@@ -1946,6 +1946,20 @@ describe("a stop that comes soon", () => {
     expect(before.hurried.allEvents).not.toContain("tensionStarted");
   });
 
+  it("sounds as one for reels that land a few ms apart", async () => {
+    const { hurried, stopSoonAt, finish } = pair({
+      settings: { startStagger: 2 },
+    });
+    await stopSoonAt(700);
+    await finish();
+    const landings = hurried.landings();
+    expect(new Set(landings).size).toBeGreaterThan(1);
+    expect(Math.max(...landings) - Math.min(...landings)).toBeLessThan(55);
+    expect(hurried.started().filter((id) => id === "reel-stop")).toHaveLength(
+      1,
+    );
+  });
+
   it("is the same with less movement", async () => {
     const { hurried, stopSoonAt, finish } = pair({ reducedMotion: true });
     await stopSoonAt(700);
@@ -2015,6 +2029,23 @@ describe("a fall", () => {
       played.started().filter((id) => id === "reel-stop").length;
     return { ...played, moved, seen, dropped, clock, stopSounds };
   };
+
+  it("goes on unchanged when a stop is asked for in the middle of it", async () => {
+    const { call, running, moved, seen, dropped, advance, stopSounds } =
+      falling();
+    const fall = call("fall", { before, after });
+    await advance(96);
+    expect(running.read("canStopSoon")).toBe(false);
+    expect(running.read("landsIn")).toBe(-1);
+    const part = { moved: moved(0), seen: seen(0) };
+    call("stopSoon");
+    expect({ moved: moved(0), seen: seen(0) }).toEqual(part);
+    expect(fall.settled).toBe(false);
+    await advance(2_000);
+    expect(fall.settled).toBe(true);
+    expect(dropped).toHaveLength(2);
+    expect(stopSounds()).toBeGreaterThan(0);
+  });
 
   it("fades the winners, lets go after them and ends at rest", async () => {
     const { call, moved, seen, dropped, advance, clock, stopSounds, takes } =
