@@ -1667,7 +1667,9 @@ describe("the faint copy and the color of a roll", () => {
       expect(frame.trail).toBeUndefined();
       // The first frame of the landing is up to a millisecond after the stop.
       const left = Math.max(0, 1 - (frame.at - stopped) / 170);
-      expect(Math.abs(grey(frame) - (255 - 127 * left))).toBeLessThanOrEqual(2);
+      // It goes from as far as it had come.
+      const share = Math.min(1, stopped / 200) * left;
+      expect(Math.abs(grey(frame) - (255 - 127 * share))).toBeLessThanOrEqual(2);
     }
     expect(frames.at(-1)).toMatchObject({ settled: true, tint: undefined });
   }
@@ -1683,6 +1685,17 @@ describe("the faint copy and the color of a roll", () => {
       for (const frames of game.shown) expectRollingLook(frames);
     },
   );
+
+  it("go from as far as they had come on a reel that lands before that", async () => {
+    const game = spinStrip({
+      settings: { ...tinted, speed: 200, minSpinMs: 0, stagger: 0, pullMs: 0, speedUpMs: 0 },
+    });
+    game.call("spin");
+    game.call("stop");
+    await game.run(3000);
+    expect(game.landings()[0]).toBeLessThan(200);
+    for (const frames of game.shown) expectRollingLook(frames);
+  });
 
   it("stay on a reel that is held back for as long as it rolls", async () => {
     const one = ["x", "a", "b"];
