@@ -1472,6 +1472,8 @@ test("Pocket Lines keeps all winning gold boxes through count until round-comple
       if (ticks > ticksBefore) break;
       await page.clock.runFor(100);
     }
+    // The boxes of all wins arrive together as the count starts.
+    await page.clock.runFor(200);
     expect(
       await markedCellsIn(page, pocketScene, { width: 640, height: 360 }),
       "pocket-lines landscape count",

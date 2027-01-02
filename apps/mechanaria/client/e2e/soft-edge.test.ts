@@ -41,7 +41,7 @@ async function softGame(name: string, edgeFade: number, anticipates: boolean) {
   Object.assign(game.frontend.children.reelSet.settings, {
     edgeFade,
     // A lift that still shows above the opening while the reel gets to its speed.
-    pullDistance: 0.6,
+    pullDistance: 1,
     pullMs: 300,
     bounce: 0.3,
     springMs: 300,
