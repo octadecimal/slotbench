@@ -37,21 +37,14 @@
   box-sizing: border-box;
 }
 
-.sb-overlay::before {
+/* A short, light footing under the controls, in portrait only. */
+.sb-overlay[data-layout="portrait"]::before {
   content: "";
   position: absolute;
-  inset: 0;
+  inset: auto 0 0;
+  height: 96px;
   pointer-events: none;
-  background: linear-gradient(
-    to top,
-    #09080eed 0%,
-    #09080ebf 7%,
-    #09080e00 21%
-  );
-}
-
-.sb-overlay[data-layout="landscape"]::before {
-  background: linear-gradient(270deg, #08080dc9, transparent 26%);
+  background: linear-gradient(to top, #09080e8c, #09080e00);
 }
 
 .sb-overlay .sb-inset-probe {
@@ -106,7 +99,7 @@
   display: none !important;
 }
 
-.sb-overlay svg:not(.double) {
+.sb-overlay svg:not(.double, .sb-ring) {
   display: block;
   width: 19px;
   fill: none;
@@ -172,14 +165,25 @@
   isolation: isolate;
 }
 
+/* The three signs have no plates. A soft round shade keeps them readable. */
 .sb-overlay header button::before {
   content: "";
   position: absolute;
-  inset: 5px;
+  inset: 1px;
   border-radius: 50%;
-  background: #100f15cd;
-  box-shadow: inset 0 0 0 1px #fff3;
+  background: radial-gradient(
+    closest-side,
+    #0b0a1099,
+    #0b0a1066 55%,
+    #0b0a1000
+  );
   z-index: -1;
+}
+
+.sb-overlay header button svg {
+  width: 21px;
+  stroke-width: 2;
+  filter: drop-shadow(0 1px 1px #000c);
 }
 
 .sb-overlay .sb-audio[aria-pressed="false"] svg {
@@ -356,7 +360,9 @@
   gap: 2px;
   text-align: center;
   line-height: 1.1;
-  text-shadow: 0 1px 3px #000;
+  text-shadow:
+    0 1px 2px #000,
+    0 0 6px #000c;
   min-width: 0;
 }
 
@@ -381,6 +387,101 @@
 
 .sb-overlay .sb-result {
   grid-area: w;
+  transition:
+    opacity 0.32s var(--ease),
+    transform 0.32s var(--ease);
+}
+
+.sb-overlay .sb-result[data-kind="none"] {
+  opacity: 0;
+  transform: translateY(6px);
+}
+
+.sb-overlay .sb-result[data-kind="nothing"] {
+  opacity: 0.78;
+}
+
+/* Money stands on the centre line, between the reels and the thumb. */
+.sb-overlay[data-layout="portrait"] .sb-controls {
+  grid-template-areas: ". b ." "e s a";
+  grid-template-rows: 18px 84px;
+  row-gap: 6px;
+}
+
+.sb-overlay[data-layout="portrait"] .sb-funds {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  white-space: nowrap;
+  width: max-content;
+}
+
+.sb-overlay[data-layout="portrait"] .sb-play {
+  height: 87px;
+  align-self: start;
+}
+
+.sb-overlay[data-layout="portrait"] .sb-play .sb-disc {
+  align-self: start;
+}
+
+.sb-overlay[data-layout="portrait"] .sb-ring {
+  top: 42px;
+}
+
+.sb-overlay[data-layout="portrait"] .sb-result {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 12px);
+  translate: -50% 0;
+  width: max-content;
+  gap: 1px;
+}
+
+.sb-overlay[data-layout="portrait"] .sb-result:not([data-kind="win"]) {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+/* Words get their own soft shade in place of a band across the scene. */
+.sb-overlay[data-layout="portrait"] :is(.sb-funds, .sb-result)::before {
+  content: "";
+  position: absolute;
+  inset: -9px -22px;
+  z-index: -1;
+  border-radius: 50%;
+  background: radial-gradient(
+    closest-side,
+    #09080ec7,
+    #09080e8f 58%,
+    #09080e00
+  );
+  pointer-events: none;
+}
+
+.sb-overlay[data-layout="portrait"] .sb-result[data-kind="win"]::before {
+  inset: -12px -34px;
+}
+
+.sb-overlay[data-layout="portrait"] .sb-result[data-kind="win"] small {
+  font-size: 12px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--high);
+}
+
+.sb-overlay[data-layout="portrait"] .sb-result[data-kind="win"] strong {
+  font-size: 30px;
+  letter-spacing: -0.03em;
+  color: #fff6dc;
+  text-shadow:
+    0 2px 3px #000,
+    0 0 12px #000;
+}
+
+.sb-overlay[data-layout="landscape"] .sb-result[data-kind="win"] strong {
+  color: var(--high);
 }
 
 .sb-overlay .sb-bet {
@@ -614,6 +715,20 @@
 
 .sb-overlay[data-layout="landscape"][data-compact="true"] .sb-play .sb-disc {
   width: 64px;
+}
+
+.sb-overlay[data-layout="landscape"][data-compact="true"] .sb-stop {
+  gap: 3px;
+}
+
+.sb-overlay[data-layout="landscape"][data-compact="true"] .sb-stop i {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+}
+
+.sb-overlay[data-layout="landscape"][data-compact="true"] .sb-stop b {
+  font-size: 12px;
 }
 
 .sb-overlay[data-layout="portrait"][data-narrow="true"] header {

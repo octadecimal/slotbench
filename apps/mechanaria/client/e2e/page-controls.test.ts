@@ -391,7 +391,6 @@ for (const [layout, width, height] of [
     await open(page, { rounds: "big-win", long: true });
     const controls = [
       ".sb-funds",
-      ".sb-result",
       ".sb-bet",
       ".sb-play",
       ".sb-auto",
@@ -491,6 +490,11 @@ test("goes on past twenty rounds without a limit, and shows no number", async ({
     "End auto, unlimited rounds",
   );
   await expect(auto(page)).toHaveText("End autoUnlimited");
+  // The ring stands around the disc, where it can be seen.
+  const ring = page.locator(".sb-ring");
+  await expect(ring).toHaveCSS("opacity", "1");
+  const disc = await page.locator(".sb-disc").boundingBox();
+  expect((await ring.boundingBox())?.width).toBeGreaterThan(disc!.width);
   await playUntil(page, asked, 22);
   await expect(page.locator(".sb-page")).not.toContainText(/Infinity|NaN|left/);
   await expect(spin(page)).toHaveAttribute("aria-label", "Stop auto play");
@@ -985,7 +989,10 @@ for (const [round, amount] of [
       }
       // The amount of the first round has left, and that of the second stands.
       await expect.poll(() => asked.length).toBeGreaterThanOrEqual(2);
-      await expect(win(page)).toHaveText("0.00");
+      await expect(page.locator(".sb-result")).toHaveAttribute(
+        "data-kind",
+        "none",
+      );
       await expect(win(page)).toHaveText(amount);
       const words = (await wordsOf(page)).map((one) => one.split(" ")[0]);
       expect([...new Set(words)]).toEqual(["Returned"]);

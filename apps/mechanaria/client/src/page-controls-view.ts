@@ -96,6 +96,8 @@ const AUTO_ROUND_MS = 2800;
 const TURN_MS = 260;
 /** The length of the ring's circle, of radius 47. */
 const RING_LENGTH = 295.3;
+/** How long a round that paid nothing says so. */
+const NOTHING_MS = 1700;
 const AUTO_ROUNDS = [3, 5, 10, 20];
 const LOSS_LIMITS = [1, 2, 3, 5, 10];
 /** A choice of its own for both lists of Auto, never a large number. */
@@ -255,10 +257,12 @@ export function mountControls({
   const funds = make("div", "figure sb-funds");
   const balanceView = make("strong");
   funds.append(make("small", "", "Balance"), balanceView);
-  const result = make("div", "figure sb-result");
+  const resultView = make("div", "figure sb-result");
+  // From the start, so that nothing fades as the page comes.
+  resultView.setAttribute("data-kind", "none");
   const resultLabel = make("small", "", "Win");
   const winView = make("strong");
-  result.append(resultLabel, winView);
+  resultView.append(resultLabel, winView);
   const betButton = button("figure sb-bet");
   const betLabel = make("small");
   betLabel.append("Bet ", icon("m2 6 4-4 4 4", "0 0 12 8"));
@@ -298,7 +302,7 @@ export function mountControls({
   const notice = make("div", "sb-notice");
   notice.hidden = true;
   notice.append(make("span", "", "Connection lost."));
-  controls.append(funds, result, betButton, playButton, autoButton, notice);
+  controls.append(funds, resultView, betButton, playButton, autoButton, notice);
 
   const reader = make("div", "sr");
   reader.setAttribute("role", "status");
@@ -327,6 +331,8 @@ export function mountControls({
   /** Whether the last click was a pointer's, and whether one opened the panel. */
   let clickedByPointer = false;
   let openedByPointer = false;
+  /** Until when a round that paid nothing says so. */
+  let nothingUntil = 0;
   /** The button of the open sheet that starts Auto. */
   let autoStart: HTMLButtonElement | undefined;
   /** The rounds that Auto has left, the one under way among them. 0 is Auto off. */
@@ -481,12 +487,22 @@ export function mountControls({
           : disconnected || !state.ready || low || working
             ? "wait"
             : "spin";
+    // The word and the kind change together with the amount.
+    const kind =
+      state.shownWin > 0
+        ? state.word === "Win"
+          ? "win"
+          : "returned"
+        : state.phase === "idle" && now() < nothingUntil
+          ? "nothing"
+          : "none";
     // The time left changes in every frame and is the ring's alone.
     const signature = JSON.stringify([
       { ...state, landsIn: state.landsIn >= 0 },
       remaining,
       soundOn,
       action,
+      kind,
       working,
       turning,
       stoppedRound,
@@ -496,9 +512,13 @@ export function mountControls({
 
     setText(balanceView, money(state.balance));
     setText(betView, money(bet));
-    const result = resultText(state.shownWin, state.word);
-    setText(winView, result.amount);
-    setText(resultLabel, result.word);
+    setAttribute(resultView, "data-kind", kind);
+    // What has gone keeps its words while it fades.
+    if (kind !== "none" || winView.textContent === "") {
+      const shown = resultText(state.shownWin, state.word);
+      setText(winView, shown.amount);
+      setText(resultLabel, shown.word);
+    }
     setAttribute(betButton, "aria-label", `Bet ${money(bet)} demo credits`);
 
     const playHadFocus = page.activeElement === playButton;
@@ -632,6 +652,7 @@ export function mountControls({
     // Before the call, which may sync in the middle.
     const started = now();
     autoRound = remaining !== 0;
+    nothingUntil = 0;
     rolled = 0;
     rolledAt = started;
     sawReels = false;
@@ -672,6 +693,7 @@ export function mountControls({
     if (settledNow) {
       activeRound = undefined;
       resultSpoken = true;
+      if (state.settled.amount === 0) nothingUntil = now() + NOTHING_MS;
       if (remaining !== 0) {
         if (remaining !== UNLIMITED) remaining -= 1;
         if (!withinLimits(state)) remaining = 0;
@@ -1074,7 +1096,7 @@ export function mountControls({
     sync,
     // As painted, not as the clock stands now: else the page stops following frames
     // while a control that only time turns on again is still off.
-    isBusy: () => remaining !== 0 || waiting,
+    isBusy: () => remaining !== 0 || waiting || now() < nothingUntil,
     endAuto,
     roundFailed() {
       activeRound = undefined;
