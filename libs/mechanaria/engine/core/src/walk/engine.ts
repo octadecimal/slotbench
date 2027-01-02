@@ -28,8 +28,17 @@ export interface Engine {
   start(
     session: Pick<Session, "balance" | "currency" | "language" | "rules">,
   ): void;
-  /** A spin was sent. Its round now has to come, and the shortest spin time runs. */
+  /**
+   * A spin was sent. Its round now has to come, and the shortest spin time runs. What
+   * answers `spin-started` starts now, and the last win's amount leaves.
+   */
   wait(): void;
+  /**
+   * The round that is waited for may be long in coming, as when the connection is lost.
+   * What the wait set rolling comes to rest. The round is still waited for, and one
+   * that comes is walked from its start.
+   */
+  rest(): void;
   /** No round will come, and nothing is known of the balance. Is idle again. */
   giveUp(): void;
   /**
@@ -65,6 +74,9 @@ interface Round {
   readonly restoreDisplay: () => void;
 }
 
+/** It carries nothing, so it is answered before its round is there. */
+const spinStarted = { payload: { kind: "spin-started" } };
+
 export function createEngine({
   graph,
   clock,
@@ -82,6 +94,15 @@ export function createEngine({
   let cursor = 0;
   /** The answers to the event at the cursor, while it walks. */
   let walking: Run | undefined;
+  /**
+   * What a press started before its round was there: the answers to `spin-started`,
+   * which the walk takes on, and what was there before them.
+   */
+  let opened:
+    | (Pick<Round, "before" | "restoreDisplay"> & { readonly run: Run })
+    | undefined;
+  /** How often a spin was sent. */
+  let presses = 0;
   /** When the spin was sent, until its own round is over. */
   let spunAt: number | undefined;
   let stopHolding = () => {};
@@ -160,9 +181,45 @@ export function createEngine({
   /** Stops where it is. */
   const halt = () => {
     stopHolding();
-    const run = walking;
+    const runs = [walking, opened?.run];
     walking = undefined;
-    run?.cancel();
+    opened = undefined;
+    for (const run of runs) run?.cancel();
+  };
+
+  /** What a jump back to the start of a round puts there again. */
+  const remember = (): Pick<Round, "before" | "restoreDisplay"> => ({
+    before: graph.fieldsSetByRound.map((field) => [field, read(field)]),
+    restoreDisplay: graph.rememberDisplay(),
+  });
+
+  /** Starts what a spin starts with, before its round is there. */
+  const open = () => {
+    const before = remember();
+    write("shown.win", "0");
+    const run = graph.start(graph.answersTo(spinStarted).phases);
+    // One that the walk has taken on is reported there.
+    run.done.catch((failure: unknown) => {
+      if (walking !== run) report(failure);
+    });
+    opened = { ...before, run };
+  };
+
+  /**
+   * No round is to be walked for now: what the press set rolling comes to rest, also
+   * what its answers set rolling only later.
+   */
+  const settleDown = (run: Run) => {
+    const press = presses;
+    graph.rest();
+    void run.done.then(
+      (how) => {
+        if (how === "finished" && press === presses && !stopped) graph.rest();
+      },
+      () => {
+        // The failure was reported where the run was started.
+      },
+    );
   };
 
   const goOn = () => {
@@ -174,7 +231,12 @@ export function createEngine({
       return;
     }
     syncCursorFields();
-    const run = graph.start(next.phases);
+    const begun =
+      round?.events[cursor]?.payload.kind === spinStarted.payload.kind
+        ? opened?.run
+        : undefined;
+    if (begun) opened = undefined;
+    const run = begun ?? graph.start(next.phases);
     walking = run;
     run.done.then(
       () =>
@@ -282,11 +344,14 @@ export function createEngine({
   };
 
   /** Puts a settled round in the model, with nothing of it shown yet. */
-  const hold = ({
-    bet,
-    balance,
-    round: recorded,
-  }: Extract<RoundAnswer, { outcome: "settled" }>) => {
+  const hold = (
+    {
+      bet,
+      balance,
+      round: recorded,
+    }: Extract<RoundAnswer, { outcome: "settled" }>,
+    before: Pick<Round, "before" | "restoreDisplay">,
+  ) => {
     const events = mustPass("The round", eventsInMinorUnits(recorded, bet));
     const presentation = roundPresentation(recorded, bet, events);
     const win = presentation.settled["settled.win"];
@@ -300,8 +365,8 @@ export function createEngine({
       presentation,
       balance: BigInt(balance),
       rest: rest < 0n ? 0n : rest,
-      before: graph.fieldsSetByRound.map((field) => [field, read(field)]),
-      restoreDisplay: graph.rememberDisplay(),
+      before: before.before,
+      restoreDisplay: before.restoreDisplay,
     };
     // At once, so that nobody hears of the new round's result beside the old events.
     writeMany({
@@ -317,6 +382,9 @@ export function createEngine({
   /** Shows what an answer says, or gets a settled round ready and says that it did. */
   const take = (answer: RoundAnswer): boolean => {
     let ready = false;
+    // Set aside, so that leaving what is on screen does not cancel it.
+    const press = opened;
+    opened = undefined;
     leaveFor(() => {
       if (answer.outcome === "pending") {
         enter("waiting");
@@ -324,7 +392,7 @@ export function createEngine({
       }
       if (answer.outcome === "settled") {
         try {
-          hold(answer);
+          hold(answer, press ?? remember());
           ready = true;
           return;
         } catch (failure) {
@@ -333,6 +401,8 @@ export function createEngine({
       }
       forgetRound(answer.balance);
     });
+    if (ready || answer.outcome === "pending") opened = press;
+    else if (press) settleDown(press.run);
     return ready;
   };
 
@@ -352,13 +422,28 @@ export function createEngine({
         ),
       ),
     wait: () =>
-      act(() =>
+      act(() => {
+        presses += 1;
         leaveFor(() => {
           spunAt = clock.now();
           enter("waiting");
-        }),
-      ),
-    giveUp: () => act(() => leaveFor(beIdle)),
+        });
+        // After the leaving, whose snap would cut it short.
+        open();
+      }),
+    rest: () =>
+      act(() => {
+        const press = opened;
+        opened = undefined;
+        if (press) settleDown(press.run);
+      }),
+    giveUp: () =>
+      act(() => {
+        const press = opened;
+        opened = undefined;
+        leaveFor(beIdle);
+        if (press) settleDown(press.run);
+      }),
     present: (answer) =>
       act(() => {
         if (take(answer)) goOn();

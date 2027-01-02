@@ -109,8 +109,8 @@ it("a press in the draft of the demo plays the sample win to its end", async () 
   expect(read("lifecycle")).toBe("idle");
   expect(calls).toEqual([
     "network requestRound 0",
-    "Counter reset true",
     "Win highlight clear true 300",
+    "Counter reset true",
     "Reels spin",
     "Reels stop",
     "Win highlight mark 0,0,1,0,2,0,3,0",
@@ -364,9 +364,9 @@ describe("Pocket Lines animations", () => {
     ).toBe(true);
     expect(soundsPlayed).toEqual([]);
 
-    // Press Spin 48 ms into the nod (before the 180 ms chime): starts next spin immediately,
+    // Press Spin 64 ms into the nod (before the 180 ms chime): starts next spin immediately,
     // while win-flourish continues softly to its own end without playing a late chime.
-    await advance(48);
+    await advance(64);
     press();
     expect(read("lifecycle")).toBe("waiting");
     await advance(32);

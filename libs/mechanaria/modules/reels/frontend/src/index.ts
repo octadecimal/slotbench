@@ -589,6 +589,14 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
         canStopSoon: () => spin !== undefined && canStopSoon(spin, clock.now()),
         landsIn,
       },
+      rest() {
+        const mine = spin;
+        if (!mine || mine.stops.length > 0) return;
+        // No result is coming, so no reel is held back for one.
+        mine.tensionFinished = true;
+        // A stop that nothing waits for: the reels land on the grid there is.
+        mine.stops.push(() => {});
+      },
       snap() {
         snaps += 1;
         const ended = end();

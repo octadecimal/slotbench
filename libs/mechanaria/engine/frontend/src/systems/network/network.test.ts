@@ -97,6 +97,7 @@ function open(
     start: ({ balance }: Pick<Session, "balance">) =>
       log.push(`start ${balance}`),
     wait: () => log.push("wait"),
+    rest: () => log.push("rest"),
     present: (answer: RoundAnswer) => {
       given.push(answer);
       log.push(`present ${answer.outcome}`);
@@ -275,6 +276,7 @@ describe("the session", () => {
     network.start({
       start: () => {},
       wait: () => {},
+      rest: () => {},
       present: () => {},
       resumeAt: () => {},
     });
@@ -302,6 +304,7 @@ describe("the session", () => {
     network.start({
       start: () => {},
       wait: () => {},
+      rest: () => {},
       present: ({ outcome }) => outcomes.push(outcome),
       resumeAt: () => {},
     });
@@ -396,11 +399,13 @@ describe("a spin", () => {
       await network.spin();
       expect(network.log).toEqual(["wait"]);
       await network.advance(250);
-      expect(network.log).toEqual(["wait", event]);
+      // The reels are told to come to rest only when the server is not there.
+      const told = event === "disconnected" ? [event, "rest"] : [event];
+      expect(network.log).toEqual(["wait", ...told]);
       await network.advance(500);
       expect(network.log).toEqual([
         "wait",
-        event,
+        ...told,
         "reconnected",
         "present settled",
         "roundReceived",
@@ -428,6 +433,7 @@ describe("a spin", () => {
       expect(network.log).toEqual([
         "wait",
         "disconnected",
+        "rest",
         "reconnected",
         "present settled",
         "roundReceived",
@@ -448,9 +454,10 @@ describe("a spin", () => {
     );
     await spin();
     await advance(8000);
-    expect(log.slice(0, 5)).toEqual([
+    expect(log.slice(0, 6)).toEqual([
       "wait",
       "disconnected",
+      "rest",
       "delayed",
       "reconnected",
       "present settled",
@@ -1064,7 +1071,7 @@ it("does nothing more when what hears of the server stops it", async () => {
   stopAt(spinning, "reconnected");
   await spinning.spin();
   await spinning.advance(20_000);
-  expect(spinning.log).toEqual(["wait", "disconnected", "reconnected"]);
+  expect(spinning.log).toEqual(["wait", "disconnected", "rest", "reconnected"]);
   // The next page finds the spin there, and shows its end.
   expect(inMemory()).toHaveProperty("asked");
 
@@ -1150,6 +1157,7 @@ it("stops and reports a permanent round refusal instead of retrying it without e
   network.start({
     start: () => {},
     wait: () => {},
+    rest: () => {},
     present: ({ outcome }) => log.push(`present ${outcome}`),
     resumeAt: () => {},
   });
@@ -1245,6 +1253,7 @@ it("refuses once and shows the error when a matching spin answer has an unsuppor
   network.start({
     start: () => {},
     wait: () => {},
+    rest: () => {},
     present: ({ outcome }) => log.push(`present ${outcome}`),
     resumeAt: () => {},
   });
@@ -1277,6 +1286,7 @@ it("still retries with the same requestId when an answer cannot be read as a rep
   expect(network.log).toEqual([
     "wait",
     "disconnected",
+    "rest",
     "reconnected",
     "present settled",
     "roundReceived",
@@ -1330,6 +1340,7 @@ it("refuses once when a restored session has a problem at lastRound itself (extr
   network.start({
     start: () => log.push("start"),
     wait: () => {},
+    rest: () => {},
     present: () => {},
     resumeAt: () => {},
   });
@@ -1429,6 +1440,7 @@ it("surfaces the error and stops further spins when lookForAsked finds an unplay
   network.start({
     start: ({ balance }) => log.push(`start ${balance}`),
     wait: () => log.push("wait"),
+    rest: () => log.push("rest"),
     present: ({ outcome }) => log.push(`present ${outcome}`),
     resumeAt: ({ outcome }) => log.push(`resumeAt ${outcome}`),
   });
@@ -1495,6 +1507,7 @@ it("does not disturb a new spin when a cancelled lookForAsked receives a late un
   network.start({
     start: ({ balance }) => log.push(`start ${balance}`),
     wait: () => log.push("wait"),
+    rest: () => log.push("rest"),
     present: ({ outcome }) => log.push(`present ${outcome}`),
     resumeAt: ({ outcome }) => log.push(`resumeAt ${outcome}`),
   });

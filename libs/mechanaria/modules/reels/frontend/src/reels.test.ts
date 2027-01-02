@@ -529,6 +529,49 @@ it("puts the reels at rest before it spins them again, when they were stopping",
   expect(isAtRest()).toBe(true);
 });
 
+describe("a rest", () => {
+  const grid = [
+    ["top", "a", "b"],
+    ["top", "a", "b"],
+    ["top", "b", "c"],
+  ];
+  const settings = { minSpinMs: 600, tensionSymbol: "top", tensionCount: 3 };
+  const open = () =>
+    play(settings, undefined, { grid, symbols: ["top", "a", "b", "c"] });
+
+  it.each([16, 200, 2000])(
+    "after %d ms lands the reels as a stop does, and holds none back",
+    async (ms) => {
+      const rested = open();
+      const stopped = open();
+      const spins = [rested.call("spin"), stopped.call("spin")];
+      await rested.advance(ms);
+      await stopped.advance(ms);
+      rested.running.rest?.();
+      rested.running.rest?.();
+      stopped.call("stop");
+      const seen: number[][] = [];
+      const expected: number[][] = [];
+      await rested.advance(long, () => seen.push(rested.places()));
+      await stopped.advance(long, () => expected.push(stopped.places()));
+      expect(rested.isAtRest()).toBe(true);
+      expect(rested.playing()).toEqual([]);
+      expect(spins.map((spin) => spin.settled)).toEqual([true, true]);
+      expect(rested.allEvents).not.toContain("tensionStarted");
+      // Only a stop that Anticipation holds back goes another way.
+      if (!stopped.allEvents.includes("tensionStarted")) {
+        expect(seen).toEqual(expected);
+      }
+    },
+  );
+
+  it("does nothing without a spin", () => {
+    const { running, isAtRest } = open();
+    running.rest?.();
+    expect(isAtRest()).toBe(true);
+  });
+});
+
 describe("a snap", () => {
   it("works before anything was called, and twice", () => {
     const { running, isAtRest, heard } = play();

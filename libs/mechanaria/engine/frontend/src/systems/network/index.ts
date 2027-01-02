@@ -58,7 +58,7 @@ export interface NetworkOptions {
 export interface PageNetwork extends RunningSystem<Network> {
   /** Starts or resumes the session. From then on the engine hears what the server says. */
   readonly start: (
-    engine: Pick<Engine, "start" | "wait" | "present" | "resumeAt">,
+    engine: Pick<Engine, "start" | "wait" | "rest" | "present" | "resumeAt">,
   ) => void;
   /** From then on it asks, writes and says nothing more, whatever was under way. */
   readonly stop: () => void;
@@ -284,6 +284,8 @@ export function createNetwork({
     message: object | undefined,
     checkAnswer: (json: unknown) => Checked<Answer>,
     again: (answer: Answer | WireError["error"]) => boolean,
+    /** Hears when the player is told that the connection is lost. */
+    away?: () => void,
   ): Promise<Answer | WireError["error"]> => {
     for (let tries = 0; ; tries += 1) {
       const answer = await askOnce(path, message, checkAnswer);
@@ -313,6 +315,7 @@ export function createNetwork({
       if (tries > 0 && trouble !== found) {
         trouble = found;
         announce(found);
+        if (found === "disconnected") away?.();
       }
       await pause(tries);
     }
@@ -490,9 +493,14 @@ export function createNetwork({
         (one) =>
           one === "round-open" ||
           (typeof one === "object" && one.outcome === "pending"),
+        // The reels are not left rolling for as long as the server is away.
+        () => engine?.rest(),
       );
     } catch (error) {
-      if (error instanceof GameConnectionError) memory.write({ sessionId });
+      if (error instanceof GameConnectionError) {
+        memory.write({ sessionId });
+        engine?.rest();
+      }
       throw error;
     }
     memory.write({ sessionId });

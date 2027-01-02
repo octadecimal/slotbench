@@ -22,6 +22,11 @@ export interface Running {
   read(name: string, data?: Data): Json;
   /** Draws from the model at once, and cuts short every trigger that has not finished. */
   snap(): void;
+  /**
+   * What goes on until it is told otherwise comes to an end in its own way, showing
+   * what the model has. Its triggers finish as ever.
+   */
+  rest?(): void;
   /** Display state that can be restored and replayed without announcing events. */
   readonly replay?: {
     remember(): () => void;
@@ -38,6 +43,8 @@ export interface Parts {
   readonly reads?: Readonly<Record<string, (data: Data) => Json>>;
   /** Must also stop anything a trigger left moving. */
   snap?(): void;
+  /** Has anything that goes on until it is told otherwise. */
+  rest?(): void;
 }
 
 const quietResults = new WeakSet<Data>();
@@ -99,6 +106,9 @@ export function createRunning(
     snap() {
       snaps += 1;
       parts.snap?.();
+    },
+    rest() {
+      parts.rest?.();
     },
   };
 }

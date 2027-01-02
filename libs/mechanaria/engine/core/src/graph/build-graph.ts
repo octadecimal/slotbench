@@ -97,6 +97,8 @@ export interface Graph {
    * one more time.
    */
   readonly snap: (first?: () => void) => void;
+  /** Lets what rolls on without an end come to rest in its own way. */
+  readonly rest: () => void;
   /** Ends every run and listens to nothing any more. It cannot start again. */
   readonly stop: () => void;
 }
@@ -315,6 +317,15 @@ function runGraph(
     answersTo: (event, following = []) => answersTo(event, following, owned),
     start,
     snap: (first) => runner.snap(drawn, first),
+    rest() {
+      for (const running of drawn) {
+        try {
+          running.rest?.();
+        } catch (failure) {
+          report(failure);
+        }
+      }
+    },
     stop() {
       if (stopped) return;
       stopped = true;

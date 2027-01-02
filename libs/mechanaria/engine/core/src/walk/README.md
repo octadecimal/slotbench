@@ -6,6 +6,7 @@
 | ------------------------------------------------------------ | ---------------------------------------- |
 | A session started, or was resumed                            | `start(session)`                         |
 | A spin is being sent                                         | `wait()`                                 |
+| The round may be long in coming                              | `rest()`                                 |
 | The answer to it came, of any outcome                        | `present(answer)`                        |
 | No answer will come                                          | `giveUp()`                               |
 | After a reload, the last round is the one that was asked for | `resumeAt(lastRound)`                    |
@@ -22,6 +23,17 @@ These are the rules that the plan leaves open. The tests beside this file cover 
 - A call that interrupts a round, such as another round or a spin, first sets every field as it is at the round's end, so that its answers have set all they set. The lifecycle goes straight to the state of the new call. A round that interrupts another goes on `presenting`, and is not `idle` in between.
 - The engine enters `idle` when everything that belongs to it is in the model. So whatever hears of `idle` can read the balance and the rules, and send the next spin.
 - The engine keeps the shortest spin time of the rules, because it alone knows when a round ends. The time runs from `wait()`. A round that ends or is skipped before it is over shows its end and goes on presenting until then. The time belongs to the round of that `wait()`, also while its answer is pending. A round that no `wait()` came before, as after a reload, has none.
+
+## The press
+
+`wait()` starts what a spin starts with before anything is known of the round, so the reels roll with the press and not with the server's answer.
+
+- What answers `spin-started` starts at once. That event carries nothing. Its answers run before the round is there, so they read nothing of it, and they claim no events.
+- The last win leaves at the press too: `shown.win` is 0 from then on, and a highlight that is still leaving does so while the reels turn.
+- What answers `round-started` runs once the round is there, because it may read it. The walk then takes the running answers to `spin-started` on, and does not start them again.
+- A spin that ends without a round, as a refused one, brings what rolls to rest on the grid that is shown. Each module that goes on until it is told otherwise does that in its own way, in `rest()`.
+- `rest()` of the engine does the same while the round is still waited for, as while the connection is lost. A round that comes then is walked from its start.
+- A jump back to the start of the round puts there what was there before the press.
 
 ## Shown values
 
