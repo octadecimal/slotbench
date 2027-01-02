@@ -478,6 +478,7 @@ test('ci.yml gives the check job the route, to confirm every part by its name', 
 test('ci.yml runs the browser tests of Mechanaria in its parts', () => {
   const job = jobBlock('mechanaria');
   assert.ok(job.startsWith('    name: mechanaria (${{ matrix.part }})\n'));
+  assert.match(job, /^    timeout-minutes: \$\{\{ matrix\.part == 'checks' && 30 \|\| 20 \}\}$/m);
   assert.match(job, new RegExp(`^        part: \\[${mechanariaParts.join(', ')}\\]$`, 'm'));
   const steps = job.split('\n      - ').filter((step) => /e2e/.test(step));
   assert.equal(steps.length, 2);
