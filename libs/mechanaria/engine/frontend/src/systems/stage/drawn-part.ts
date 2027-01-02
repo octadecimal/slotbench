@@ -1034,6 +1034,8 @@ export class DrawnPart implements StagePart {
     };
     const sprites = [symbolSprite, shadowSprite];
     let wasOut = false;
+    /** Whether the blurred picture's place shows the faint copy. */
+    let isCopy = false;
     /** The parts of the pictures for a soft edge. */
     let edges: { sprite: Sprite; cut: EdgeCut }[] | undefined;
     const fade = () => {
@@ -1051,12 +1053,16 @@ export class DrawnPart implements StagePart {
         this.#line,
       );
       const reel = this.container.parent;
-      if (line.whole || !reel) return;
+      if (!reel) return;
       // The opening in the reels' coordinates, which a lifted cell shares.
       const top = heightInGroup(reel, this.rest.y);
       const tall = heightInGroup(reel, this.rest.y + this.rest.height) - top;
       const height = tall / reelOptions.rows;
       for (const { sprite, cut } of edges) {
+        // The copy sits higher than its symbol and is not there at rest: nothing of
+        // it may hang over an edge, also where the symbol itself is left whole.
+        const copy = isCopy && sprite === blurSprite;
+        if (line.whole && !copy) continue;
         const shift = heightInGroup(sprite.parent!, 0);
         const scale = heightInGroup(sprite.parent!, 1) - shift;
         this.#atRestOfCut.moved = (line.moved * height) / scale;
@@ -1065,7 +1071,7 @@ export class DrawnPart implements StagePart {
           (top - shift) / scale,
           (top + tall - shift) / scale,
           (line.depth * height) / scale,
-          line.own ? this.#atRestOfCut : undefined,
+          line.own && !copy ? this.#atRestOfCut : undefined,
         );
       }
     };
@@ -1112,6 +1118,7 @@ export class DrawnPart implements StagePart {
         );
       }
       const seen = row === undefined ? 1 : (this.#rowOpacity.get(row) ?? 1);
+      isCopy = false;
       if (shown === undefined || seen === 0) {
         symbolSprite.visible = false;
         if (blurSprite) blurSprite.visible = false;
@@ -1156,6 +1163,7 @@ export class DrawnPart implements StagePart {
             symbolSprite.visible &&
             symbolSprite.renderable &&
             (cellContainer?.scale.x ?? 1) === 1;
+          isCopy = copied;
           if (copied) {
             place(blurSprite, look.symbol, own);
             if (!cellContainer) blurSprite.tint = symbolSprite.tint;
@@ -1165,6 +1173,9 @@ export class DrawnPart implements StagePart {
           } else if (hasBlur && blurAlpha > 0 && look.blur) {
             place(blurSprite, look.blur, own);
             blurSprite.alpha = blurAlpha * seen;
+            if (!cellContainer) {
+              blurSprite.tint = multiplied(blurSprite.tint, this.#rollTint);
+            }
             blurSprite.renderable =
               row === undefined || !this.#hiddenRows.has(row);
           } else {

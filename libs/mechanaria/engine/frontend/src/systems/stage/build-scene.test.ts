@@ -2016,6 +2016,48 @@ describe("buildScene", () => {
     expect(slot00.parentRenderLayer).toBeNull();
   });
 
+  it("gives a blurred picture the color of the roll, until the color ends", () => {
+    const scene = readScene(wholeGame);
+    const blur = new Texture();
+    const table = buildScene(
+      scene,
+      sceneTextures(scene),
+      () => {},
+      new Texture(),
+      false,
+      "table",
+      () => undefined,
+      { registerRestore: () => () => {}, uploadTextures: () => true },
+      undefined,
+      undefined,
+      (specs) =>
+        new Map(
+          specs.map((s) => [
+            `${s.imageId}:${s.width}x${s.height}:${s.smearRadius}`,
+            { texture: blur, offsetX: 0, offsetY: 0, width: 8, height: 8 },
+          ]),
+        ),
+    );
+    const reel = table.elements.get("reels")!.reel(0);
+    reel.prepareBlur?.();
+    const attached = reel.container.children.at(-1)!;
+    reel
+      .attachSymbol({ x: 150, y: 150 }, 1)
+      .show([...scene.symbols.keys()][0]!);
+    const [symbol, smeared] = attached.children.slice(-2) as [Sprite, Sprite];
+    const own = smeared.tint;
+
+    reel.roll(10, { distance: 0.1, blur: 0.75, tint: 0x808080 });
+    expect(smeared.visible).toBe(true);
+    expect(smeared.texture).toBe(blur);
+    expect(smeared.tint).not.toBe(own);
+    expect(smeared.tint).toBe(symbol.tint);
+    reel.roll(12, { distance: 0.12, blur: 0.75 });
+    expect(smeared.tint).toBe(own);
+
+    table.dispose();
+  });
+
   it("cross-fades sharp and pre-baked smeared symbol sprites by blur and clears on rest", () => {
     const scene = readScene(wholeGame);
     const textures = sceneTextures(scene);

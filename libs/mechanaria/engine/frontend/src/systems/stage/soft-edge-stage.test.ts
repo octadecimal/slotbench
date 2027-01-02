@@ -671,6 +671,47 @@ describe("a soft edge on the stage", () => {
     expect(layer.parent!.children[0]).toBe(layer);
   });
 
+  it.each([
+    ["in the lift", -0.05, { distance: -0.05, trail: 0.05 }, 0],
+    ["early in the start", 0.05, { distance: 0.05, trail: 0.08 }, 0],
+    ["just before the stop", -0.01, { distance: 12.99, trail: 0.32 }, 0],
+    ["below the reel, moved down", 0.3, { distance: 0.3, trail: 0.2 }, 2],
+  ] as const)(
+    "cuts the faint copy at the opening itself %s",
+    (_, y, frame, slot) => {
+      const built = table();
+      const { scene, area } = built;
+      const reel = area.reel(0);
+      reel.fadeEdges(0.4);
+      // Measured once the reels are their own render group, as the shader does.
+      const { top, bottom, row } = openingOf(built);
+      reel.prepareTrail?.();
+      const box = area.grid.cells[0]![slot]!;
+      reel
+        .attachSymbol(
+          { x: box.x + box.width / 2, y: box.y + box.height / 2 },
+          slot,
+        )
+        .show([...scene.symbols.keys()][0]!);
+      const layer = all(reel.container).find(
+        (node) => node instanceof RenderLayer,
+      ) as RenderLayer;
+
+      reel.roll(y * row, { landsAt: 13, ...frame });
+      const copies = all(reel.container)
+        .filter(
+          (node) =>
+            node instanceof Mesh &&
+            node.visible &&
+            node.parentRenderLayer === layer,
+        )
+        .map((mesh) => lines.get(mesh)!);
+      expect(copies).toHaveLength(1);
+      expect(copies[0]!.top).toBeCloseTo(top);
+      expect(copies[0]!.bottom).toBeCloseTo(bottom);
+    },
+  );
+
   it("widens the opening anew for a layout that frames the reels otherwise", () => {
     const framing = ["overlay", "frame", "frame-shadow"];
     const it0 = table({ hiddenInPortrait: framing });
