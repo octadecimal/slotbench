@@ -515,6 +515,22 @@ test("chooses a bet with one tap and closes, and leads back to the menu", async 
   await expect(back).toBeHidden();
 });
 
+test("fills the ring as the reels roll, and not at once", async ({ page }) => {
+  await open(page, { rolling: true });
+  await startAuto(page, "3");
+  /** How much of the ring's circle is still open. */
+  const left = () =>
+    page
+      .locator(".sb-ring .run")
+      .evaluate((run) => Number(run.getAttribute("stroke-dashoffset")));
+  await expect(spin(page)).toHaveAttribute("data-action", "auto");
+  // The reels roll for seconds yet, so a ring that has begun is far from closed.
+  await expect.poll(left).toBeLessThan(290);
+  expect(await left()).toBeGreaterThan(100);
+  // It closes as the last reel lands; the next round may open it again at once.
+  await expect.poll(left, { timeout: 10_000 }).toBeLessThan(30);
+});
+
 test("goes on past twenty rounds without a limit, and shows no number", async ({
   page,
 }) => {

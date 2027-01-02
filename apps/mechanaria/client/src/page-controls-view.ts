@@ -449,7 +449,7 @@ export function mountControls({
    * The ring goes on by the share of the time left that has passed, so it never runs
    * back, also when a late answer or an anticipation puts the landing off.
    */
-  const paintRing = ({ landsIn, awaiting }: ControlsState) => {
+  const paintRing = ({ landsIn, phase }: ControlsState) => {
     if (rolled < 1) {
       const at = now();
       const passed = at - rolledAt;
@@ -461,7 +461,7 @@ export function mountControls({
           landsIn + passed > 0
             ? rolled + ((1 - rolled) * passed) / (landsIn + passed)
             : 1;
-      } else if (sawReels || !awaiting) rolled = 1;
+      } else if (sawReels || phase === "idle") rolled = 1;
     }
     const eased = rolled * rolled * (3 - 2 * rolled);
     setAttribute(
