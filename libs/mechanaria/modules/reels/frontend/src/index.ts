@@ -115,6 +115,11 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
   const fullMs =
     Math.max(3 * speedUpMs, liftCells > 0 ? liftMs : 0) +
     Math.max(0, parts.length - 1) * startStagger;
+  /**
+   * Where a reel that repeats its grid is drawn: always downward from rest, where its
+   * repeated rows cover the opening, also while it is above its place.
+   */
+  const onGrid = (distance: number) => ((distance % rows) + rows) % rows;
   /** Reels that repeat their grid can stop only where it starts over. */
   const stopAt = (cells: number) =>
     listed ? cells : Math.ceil(cells / rows) * rows;
@@ -266,7 +271,7 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
           const distance = wayAt(motion, ms);
           const blur = stepBlur(mine, reel, now, blurOf(speedAt(motion, ms)));
           part.place(
-            listed || distance < 0 ? distance : distance % rows,
+            listed ? distance : onGrid(distance),
             listed ? { distance, ...(blurSpeed > 0 && { blur }) } : undefined,
           );
         }
@@ -320,8 +325,8 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
               : undefined,
           );
         } else if (listed) part.place(0, frame);
-        else if (arrived) part.place(distance - plan.landsAt);
-        else part.place(distance < 0 ? distance : distance % rows);
+        // A reel that repeats its grid stops where it starts over.
+        else part.place(onGrid(distance));
 
         if (!plan.landed && arrived) {
           plan.landed = true;

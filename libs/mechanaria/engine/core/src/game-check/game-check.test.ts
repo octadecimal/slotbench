@@ -82,6 +82,10 @@ it("refuses anticipation at reels whose stops lie too close together", () => {
     stagger: number,
     scene: typeof table = table,
     more: Record<string, number> = {},
+    references: Extract<
+      typeof reelSet,
+      { settings: object }
+    >["references"] = reelSet.references,
   ) =>
     check({
       game: {
@@ -92,6 +96,7 @@ it("refuses anticipation at reels whose stops lie too close together", () => {
             ...demo.frontend.children,
             reelSet: {
               ...reelSet,
+              references,
               settings: {
                 ...reelSet.settings,
                 tensionSymbol: "cherry",
@@ -105,13 +110,31 @@ it("refuses anticipation at reels whose stops lie too close together", () => {
       },
       scenes: { "pocket-table": scene },
     }).errors.map(({ message }) => message);
-  const refused = (gap: number, needed: number) =>
-    `Mechanaria cannot hold back a reel for the tensionSymbol "cherry": with this stagger, speed and startStagger, ${gap} cells lie between two stops, and ${needed} are needed, in scene "pocket-table".`;
+  const refused = (left: number, needed: number) =>
+    `Mechanaria cannot hold back a reel for the tensionSymbol "cherry": with this stagger, speed and startStagger, the next reel is ${left} cells from its stop when one lands, and ${needed} are needed, in scene "pocket-table".`;
 
   // 286 ms at 14 cells a second are four cells, for three rows.
   expect(errorsFor(286)).toEqual([]);
   expect(errorsFor(140)).toEqual([refused(2, 3)]);
-  expect(errorsFor(286, table, { startStagger: 143 })).toEqual([refused(2, 3)]);
+  // The module moves what "cells" names, so a game without a root for it is seen too.
+  const { "reels.root": root, ...others } = reelSet.references ?? {};
+  expect(root).toBeDefined();
+  expect(
+    errorsFor(
+      140,
+      table,
+      {},
+      {
+        ...others,
+        "reels.cells": { scene: "pocket-table", element: "cells" },
+      },
+    ),
+  ).toEqual([refused(2, 3)]);
+  // A reel that starts later has further to roll when the one before it lands.
+  expect(errorsFor(286, table, { startStagger: 143 })).toEqual([]);
+  expect(errorsFor(143, table, { startStagger: 71 })).toEqual([
+    refused(1.9, 3),
+  ]);
   const tall = {
     ...table,
     reelPadding: { above: 3, below: 0, blurAbove: 4, blurBelow: 1 },

@@ -27,8 +27,27 @@ describe("the way of a reel", () => {
     expect(wayAt(motion, 2000) - wayAt(motion, 1000)).toBeCloseTo(14, 2);
   });
 
-  it.each([13, 17, 29])("is %i cells on when it arrives there", (cells) => {
-    expect(wayAt(motion, arrivesAfter(motion, cells))).toBeCloseTo(cells, 2);
+  it.each([
+    [13, 120],
+    [17, 120],
+    [29, 120],
+    [18, 500],
+    [32, 1000],
+    [1, 1000],
+  ])(
+    "is %i cells on when it arrives there, with %i ms to speed up",
+    (cells, speedUpMs) => {
+      const slow = { ...motion, speedUpMs };
+      const when = arrivesAfter(slow, cells);
+      expect(wayAt(slow, when)).toBeCloseTo(cells, 8);
+      // Not there before, or the reel would stand still until it knocks.
+      expect(wayAt(slow, when - 1)).toBeLessThan(cells);
+    },
+  );
+
+  it("is there at once when it has no way to go, and on time without a ramp", () => {
+    expect(arrivesAfter(motion, 0)).toBeCloseTo(0, 3);
+    expect(arrivesAfter({ ...motion, speedUpMs: 0 }, 14)).toBe(1000);
   });
 });
 

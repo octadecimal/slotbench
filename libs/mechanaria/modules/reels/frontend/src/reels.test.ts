@@ -309,6 +309,27 @@ describe("a stop", () => {
     expect(clock.waiting()).toBe(0);
   });
 
+  it.each([
+    ["in the lift", { pullDistance: 0.14, pullMs: 150 }],
+    ["as a knock rings", { knock: "ringing", bounce: 0.12 }],
+  ])(
+    "keeps reels that repeat their grid covered, also above rest %s",
+    async (_, settings) => {
+      const { call, places, advance } = play({ stagger: 0, ...settings });
+      const seen: number[] = [];
+      const look = () => void seen.push(...places());
+      call("spin");
+      await advance(500, look);
+      call("stop");
+      await advance(long, look);
+      // A strip above its place would leave a line of nothing at the bottom, so it is
+      // drawn a grid further down, where its repeated rows cover the opening.
+      expect(Math.min(...seen)).toBeGreaterThanOrEqual(0);
+      expect(Math.max(...seen)).toBeLessThan(3);
+      expect(places()).toEqual([0, 0, 0]);
+    },
+  );
+
   it("goes below rest by the bounce and no further, and comes back", async () => {
     const { call, places, advance } = play({ stagger: 0, bounce: 0.5 });
     call("spin");
@@ -1588,6 +1609,22 @@ describe("anticipation", () => {
       }
     },
   );
+
+  it("holds back a reel before its result is in view, also with a long speed-up", async () => {
+    // The gaps are as many cells as the opening has rows, and no more.
+    const game = spinStrip({
+      settings: { ...tension, speedUpMs: 1000, stagger: 214 },
+      grid: grid(3, one, one, plain, plain, plain),
+    });
+    game.call("spin");
+    game.call("stop");
+    await game.run(12000);
+    const held = game.shown.flatMap(changes);
+    expect(held.length).toBeGreaterThan(0);
+    for (const change of held) {
+      expect(change.from - change.distance).toBeGreaterThanOrEqual(3);
+    }
+  });
 
   it("can be skipped, with every reel on a whole cell", async () => {
     const game = spinStrip({

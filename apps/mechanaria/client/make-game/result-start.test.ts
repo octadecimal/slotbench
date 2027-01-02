@@ -59,31 +59,37 @@ async function start(
 type App = Awaited<ReturnType<typeof start>>;
 
 /**
- * How long after the hard stop of the last reel the first picture comes in which something
- * happens that is not the knock, in ms: something looks other than a knock's time after
- * the stop, or a clip plays. Heights are left out of a look, since a knock moves only those. Undefined when nothing happens in the half second after the stop.
+ * What a result shows on the page: clips, and everything of the elements but the reels'
+ * own parts, which hold the marks, the amounts and the dimmed symbols. Heights are left
+ * out, since a knock moves those.
+ */
+function signs(app: App) {
+  const { elements } = app.stage.snapshot().scenes["pocket-table"]!;
+  return JSON.stringify(
+    [app.stage.running.read("playing"), elements],
+    (key, value: unknown) =>
+      key === "reels" || key === "y" ? undefined : value,
+  );
+}
+
+/**
+ * How long after the hard stop of the last reel the first picture comes that shows a
+ * result, in ms: one that differs from the last picture before the stop. Every picture
+ * from the stop on is looked at. Undefined when none does in the half second after it.
  */
 async function firstOfResult(app: App) {
   let stopped: number | undefined;
-  let rest: string | undefined;
+  let before = signs(app);
   for (let passed = 0; passed < 20_000; passed += frame) {
     await settleMicrotasks();
     const now = app.clock.system.now();
     // A reel's stop is heard at its hard stop.
     const stops = app.audio.started().filter((id) => id === "reel-stop").length;
     if (stops === 5) stopped ??= now;
-    if (stopped !== undefined) {
-      const since = now - stopped;
-      if (since >= knockMs) {
-        const elements = app.stage.snapshot().scenes["pocket-table"]!.elements;
-        const look = JSON.stringify(elements, (key, value: unknown) =>
-          key === "y" ? undefined : value,
-        );
-        rest ??= look;
-        const playing = app.stage.running.read("playing");
-        if (look !== rest || JSON.stringify(playing) !== "[]") return since;
-      }
-      if (since > 500) return undefined;
+    if (stopped === undefined) before = signs(app);
+    else {
+      if (signs(app) !== before) return now - stopped;
+      if (now - stopped > 500) return undefined;
     }
     app.clock.advance(frame);
   }

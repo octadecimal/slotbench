@@ -35,14 +35,24 @@ export function speedAt({ speed, speedUpMs }: SpinMotion, ms: number): number {
 }
 
 /**
- * When a reel that stops after `cells` is there, in ms after it started. The way never
- * quite reaches full speed, so it is there a hair earlier, by far less than a picture.
+ * When a reel that stops after `cells` is there, in ms after it started, as `wayAt` has
+ * it after the lift. The way never quite reaches full speed, so it has no closed form.
  */
 export function arrivesAfter(
   { speed, speedUpMs }: SpinMotion,
   cells: number,
 ): number {
-  return cells / speed + speedUpMs;
+  const atFullSpeed = cells / speed;
+  // Newton's steps, from the time behind a reel that had all of its speed at once. The
+  // way curves upward, so each step comes closer from above.
+  let ms = atFullSpeed + speedUpMs;
+  for (let step = 0; speedUpMs > 0 && step < 40; step += 1) {
+    const left = Math.exp(-ms / speedUpMs);
+    const over = ms - speedUpMs * (1 - left) - atFullSpeed;
+    if (over <= 1e-9 || left >= 1) break;
+    ms -= over / (1 - left);
+  }
+  return ms;
 }
 
 export const knockShapes = [

@@ -464,8 +464,8 @@ function gridProblems(
 }
 
 /**
- * Anticipation adds cells to a reel that is one gap of cells from its stop when it
- * begins. So that gap has to hide the result: as many rows as the opening has, and
+ * Anticipation adds cells to the next reel when the one before it lands. How far that
+ * reel still is from its stop then has to hide the result: as many rows as the opening has, and
  * as many more as show beyond it.
  */
 function anticipationProblems(
@@ -479,7 +479,7 @@ function anticipationProblems(
       const speed = own(settings, "speed");
       const stagger = own(settings, "stagger");
       const startStagger = own(settings, "startStagger");
-      const area = own(references, "root");
+      const area = own(references, "cells");
       if (typeof symbol !== "string" || symbol === "") return [];
       if (typeof count !== "number" || count < 2) return [];
       if (
@@ -505,14 +505,20 @@ function anticipationProblems(
           below,
           typeof edge === "number" && edge > 0 ? 1 : 0,
         );
-      const gap = Math.round(((stagger - startStagger) * speed) / 1000);
-      return gap >= needed
+      // The stops lie a gap of whole cells apart, and a reel that started later has
+      // that much further to roll, taken at full speed.
+      const gap = Math.max(
+        0,
+        Math.round(((stagger - startStagger) * speed) / 1000),
+      );
+      const left = gap + (startStagger * speed) / 1000;
+      return left >= needed
         ? []
         : [
             {
               rule: "schema",
               at: place.at,
-              message: `Mechanaria cannot hold back a reel for the tensionSymbol "${symbol}": with this stagger, speed and startStagger, ${Math.max(0, gap)} cells lie between two stops, and ${needed} are needed, in scene "${area.scene}".`,
+              message: `Mechanaria cannot hold back a reel for the tensionSymbol "${symbol}": with this stagger, speed and startStagger, the next reel is ${Math.floor(left * 10) / 10} cells from its stop when one lands, and ${needed} are needed, in scene "${area.scene}".`,
             },
           ];
     },

@@ -748,7 +748,7 @@ This replaces the spin of [Slice 8](#slice-8-reels-with-weight). Today's spin is
 - **The knock:** from the hard stop, a symbol goes a little below its place and comes back. Its shape is the setting `knock`, which is `spring`, `light` (the default), `hanging`, `heavy` or `ringing`, and its size `bounce`, 0.051 of a cell. The last 70 ms before rest ease it to nothing.
 - **A result starts 170 ms after the last stop,** when every reel is at rest, which is `springMs`. A game may set a longer knock, and its results then start later. The shade of Anticipation is gone by then.
 - **Blur is off** unless a game sets `blurSpeed`, and the stage then builds no blurred pictures. The blur is full only if `blurSpeed` is clearly below `speed`. A value near `speed` draws both pictures of a symbol all through the spin.
-- **Anticipation** needs stops that lie far enough apart that a held reel brings a whole strip of symbols by. A game whose `stagger`, `speed` and `startStagger` leave fewer cells is refused by name.
+- **Anticipation** holds the next reel back when one lands, so that reel must then still be far enough from its stop that its result is not in view. A game whose `stagger`, `speed` and `startStagger` leave it fewer cells is refused by name.
 - **Less movement asked for:** no lift, and 30% of the knock.
 - **Not covered:** a trace under a symbol that landed; a game can add one at `reelLanded`. And not covered: the faint copy: 12h.
 
