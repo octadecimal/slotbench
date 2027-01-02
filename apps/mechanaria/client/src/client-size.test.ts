@@ -30,10 +30,12 @@ import { describe, expect, it } from "vitest";
  * counter's win sounds; 283,890 B against 282,885 B, both measured in a fresh build) plus 966 B
  * from Slice mechanaria-play-a-game/12j (winners that grow and breathe, losing symbols darkened
  * themselves and the quiet amount by default; 284,856 B against 283,890 B on main, measured in a
- * fresh build).
+ * fresh build) plus 1,507 B from Slice mechanaria-play-a-game/12i (new symbols that fall into the
+ * cells that a win left, and a stage that moves one cell on its own; 286,363 B against 284,856 B,
+ * measured in a fresh build).
  * Games without `page.json` may add at most 300 bytes gzip for the lazy hook into optional page parts.
  */
-const PRE_SLICE_FIRST_JS_GZIP = 284_856;
+const PRE_SLICE_FIRST_JS_GZIP = 286_363;
 const MAX_HOOK_GROWTH_GZIP = 300;
 
 interface SizeFileEntry {
