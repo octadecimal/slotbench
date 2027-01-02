@@ -572,7 +572,8 @@ export class DrawnPart implements StagePart {
   moveSlot(row: number, down: number, entering = false) {
     const move = this.#rowMove.get(row);
     const into = down !== 0 && entering;
-    if ((move?.down ?? 0) === down && (move?.entering ?? false) === into) return;
+    if ((move?.down ?? 0) === down && (move?.entering ?? false) === into)
+      return;
     // One record for each row, made at its first move.
     if (move) {
       move.down = down;
@@ -580,20 +581,18 @@ export class DrawnPart implements StagePart {
     } else this.#rowMove.set(row, { down, entering: into });
     const drawn = this.#fallbackSlots.get(row);
     if (drawn && !drawn.destroyed) {
-      drawn.position.y = drawn.pivot.y + (down * this.rest.height) / (this.#reelOptions?.rows ?? 1);
+      drawn.position.y =
+        drawn.pivot.y +
+        (down * this.rest.height) / (this.#reelOptions?.rows ?? 1);
     }
     for (const refresh of this.#rowRefresh.get(row) ?? []) refresh();
     this.#changed();
   }
-  readonly #drops = new Set<
-    (column: readonly (string | null)[]) => void
-  >();
+  readonly #drops = new Set<(column: readonly (string | null)[]) => void>();
   drop(column: readonly (string | null)[]) {
     for (const listener of this.#drops) listener(column);
   }
-  onDrop(
-    listener: (column: readonly (string | null)[]) => void,
-  ) {
+  onDrop(listener: (column: readonly (string | null)[]) => void) {
     this.#drops.add(listener);
     return () => void this.#drops.delete(listener);
   }

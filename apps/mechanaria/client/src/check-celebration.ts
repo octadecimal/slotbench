@@ -1470,7 +1470,8 @@ function compareCase(
       }
       reportDiff(fail, "Clip", q.clips, l.clips);
       // Symbols that fall stop as reels do, and sound like them. A loss has no fall.
-      const falls = q.phase === "win" && firstFall >= 0 && q.cursor >= firstFall;
+      const falls =
+        q.phase === "win" && firstFall >= 0 && q.cursor >= firstFall;
       const heard = (sounds: readonly string[]) =>
         falls ? sounds.filter((id) => id !== "reel-stop") : sounds;
       reportDiff(fail, "Sound", heard(q.sounds), heard(l.sounds));

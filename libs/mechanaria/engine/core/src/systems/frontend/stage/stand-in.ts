@@ -357,17 +357,20 @@ export function createStandInStage(
       }
       return reel.slotOpacity(row);
     },
-    slotDive(reel, row) {
-      if (!(reel instanceof RecordedReel)) {
-        throw new Error("It is not a reel of this stage.");
-      }
-      return reel.slotDive(row);
-    },
-    slotMove(reel, row) {
-      if (!(reel instanceof RecordedReel)) {
-        throw new Error("It is not a reel of this stage.");
-      }
-      return reel.slotMove(row);
+    slotDive(reel, row) {
+      if (!(reel instanceof RecordedReel)) {
+        throw new Error("It is not a reel of this stage.");
+      }
+
+      return reel.slotDive(row);
+    },
+
+    slotMove(reel, row) {
+      if (!(reel instanceof RecordedReel)) {
+        throw new Error("It is not a reel of this stage.");
+      }
+
+      return reel.slotMove(row);
     },
     attached(part) {
       if (!(part instanceof RecordedPart)) {
@@ -735,15 +738,11 @@ class RecordedReel extends RecordedPart implements ReelPart {
   slotMove(row: number) {
     return this.#moves.get(row) ?? { down: 0, entering: false };
   }
-  readonly #drops = new Set<
-    (column: readonly (string | null)[]) => void
-  >();
+  readonly #drops = new Set<(column: readonly (string | null)[]) => void>();
   drop(column: readonly (string | null)[]) {
     for (const listener of this.#drops) listener(column);
   }
-  onDrop(
-    listener: (column: readonly (string | null)[]) => void,
-  ) {
+  onDrop(listener: (column: readonly (string | null)[]) => void) {
     this.#drops.add(listener);
     return () => void this.#drops.delete(listener);
   }

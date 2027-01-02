@@ -4,6 +4,7 @@ import type { Data, Json } from "mechanaria-engine-core/contract";
 import type { Clock } from "mechanaria-engine-core/systems/clock";
 import type { Sound } from "mechanaria-engine-core/systems/frontend/audio";
 import type { StageElement } from "mechanaria-engine-core/systems/frontend/stage";
+import type { RecordedRound } from "mechanaria-engine-core/wire";
 import { aboveAt, fallMoves, fallPlan, letGoMs, type Kind } from "./fall.ts";
 import { knockAt, type Knock } from "./motion.ts";
 
@@ -20,38 +21,28 @@ const smooth = (share: number) => {
   return at * at * (3 - 2 * at);
 };
 
+const isReel = (reel: unknown): reel is readonly (string | null)[] =>
+  Array.isArray(reel) &&
+  reel.every((id) => id === null || typeof id === "string");
+
 function gridOf(value: Json | undefined): Grid {
-  if (
-    Array.isArray(value) &&
-    (value as readonly Json[]).every(
-      (reel) =>
-        Array.isArray(reel) &&
-        (reel as readonly Json[]).every(
-          (id) => id === null || typeof id === "string",
-        ),
-    )
-  ) {
-    return value as unknown as Grid;
-  }
+  const reels: readonly unknown[] = Array.isArray(value) ? value : [];
+  if (reels.length > 0 && reels.every(isReel)) return reels;
   throw new Error("A fall needs the grid before and after it.");
 }
 
 /** The cells of the accepted wins of the last count that has been shown. */
 export function wonCells(events: Json, cursor: number): Cell[] {
   // The engine writes the events, from a round that it has checked.
-  const shown = (events as readonly unknown[]).slice(0, cursor) as readonly {
-    readonly payload?: {
-      readonly kind?: string;
-      readonly candidates?: readonly {
-        readonly disposition: string;
-        readonly positions: readonly Cell[];
-      }[];
-    };
-  }[];
+  const shown = (events as readonly unknown[]).slice(
+    0,
+    cursor,
+  ) as RecordedRound["events"];
   const count = shown.findLast(
-    (event) => event.payload?.kind === "win-rules-evaluated",
+    (event) => event.payload.kind === "win-rules-evaluated",
   );
-  return (count?.payload?.candidates ?? []).flatMap((win) =>
+  if (count?.payload.kind !== "win-rules-evaluated") return [];
+  return count.payload.candidates.flatMap((win) =>
     win.disposition === "accepted" ? win.positions : [],
   );
 }
@@ -137,9 +128,7 @@ export function startFall(
     for (const move of plan) {
       const { reel, row, cells, hit } = move;
       const down =
-        falling < hit
-          ? -aboveAt(move, falling)
-          : knockAt(knock, falling - hit);
+        falling < hit ? -aboveAt(move, falling) : knockAt(knock, falling - hit);
       area.reel(reel).moveSlot(row, down, row < cells);
     }
     if (falling >= (toSound[0] ?? Infinity) && now - soundAt >= soundGapMs) {
