@@ -49,9 +49,27 @@ test("client shutdown disconnects active voices before their ended event", async
 test("nothing sounds before the first press, and then the scene and what the press starts do", async ({
   page,
 }) => {
-  await open(page);
+  // The page asks for a sound by itself, as soon as it is ready. Nothing here may run a
+  // script in it before that, as the browser takes that for a press of the user.
+  await listenToSpeakers(page);
+  await page.addInitScript(() => {
+    const ask = () => {
+      if (document.title !== "Ready") {
+        setTimeout(ask, 10);
+        return;
+      }
+      void window.systems.audio.running
+        .call("play", { sound: "line-win" })
+        .then((answer) => console.log("answered", JSON.stringify(answer)));
+    };
+    ask();
+  });
+  const answered = page.waitForEvent("console", (message) =>
+    message.text().startsWith("answered "),
+  );
+  await page.goto("/e2e/pages/audio.html");
   // It is over at once, and is not kept for later.
-  expect(await play(page, "line-win")).toEqual({ sound: "line-win" });
+  expect((await answered).text()).toBe('answered {"sound":"line-win"}');
   expect(await isPlaying(page, "count-up-tick")).toBe(false);
   expect(await page.evaluate(() => window.speakers.length)).toBe(0);
 
