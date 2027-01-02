@@ -1059,8 +1059,9 @@ export class DrawnPart implements StagePart {
       const tall = heightInGroup(reel, this.rest.y + this.rest.height) - top;
       const height = tall / reelOptions.rows;
       for (const { sprite, cut } of edges) {
-        // The copy sits higher than its symbol and is not there at rest: nothing of
-        // it may hang over an edge, also where the symbol itself is left whole.
+        // The copy is no more visible than its symbol, part for part. It is not there
+        // at rest, so nothing of it hangs over an edge, also where the symbol is left
+        // whole. It sits higher, so its lower edge is that much higher too.
         const copy = isCopy && sprite === blurSprite;
         if (line.whole && !copy) continue;
         const shift = heightInGroup(sprite.parent!, 0);
@@ -1069,7 +1070,7 @@ export class DrawnPart implements StagePart {
         this.#atRestOfCut.keep = 1 - line.depth / this.#zone;
         cut.cut(
           (top - shift) / scale,
-          (top + tall - shift) / scale,
+          (top + tall - (copy ? trailRise * height : 0) - shift) / scale,
           (line.depth * height) / scale,
           line.own && !copy ? this.#atRestOfCut : undefined,
         );

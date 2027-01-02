@@ -708,7 +708,58 @@ describe("a soft edge on the stage", () => {
         .map((mesh) => lines.get(mesh)!);
       expect(copies).toHaveLength(1);
       expect(copies[0]!.top).toBeCloseTo(top);
-      expect(copies[0]!.bottom).toBeCloseTo(bottom);
+      // Higher than its symbol, so it is gone that much before the lower edge.
+      expect(copies[0]!.bottom).toBeCloseTo(bottom - 0.187 * row);
+    },
+  );
+
+  it.each([0.3, 0.6, 0.9])(
+    "keeps the faint copy no more visible than its symbol, %f rows out below",
+    (out) => {
+      const built = table();
+      const { scene, area } = built;
+      const reel = area.reel(0);
+      reel.fadeEdges(0.4);
+      reel.prepareTrail?.();
+      const { bottom, row } = openingOf(built);
+      const box = area.grid.cells[0]![2]!;
+      const before = new Set(all(reel.container));
+      reel
+        .attachSymbol(
+          { x: box.x + box.width / 2, y: box.y + box.height / 2 },
+          2,
+        )
+        .show([...scene.symbols.keys()][0]!);
+      const layer = all(reel.container).find(
+        (node) => node instanceof RenderLayer,
+      ) as RenderLayer;
+      const drawn = () =>
+        all(reel.container).filter(
+          (node) => !before.has(node) && node instanceof Mesh && node.visible,
+        );
+
+      reel.roll(out * row, { distance: out, landsAt: 13 });
+      reel.roll(out * row, { distance: out, landsAt: 13, trail: 0.32 });
+      const copy = drawn().find((mesh) => mesh.parentRenderLayer === layer)!;
+      const symbol = drawn().find((mesh) => !mesh.parentRenderLayer);
+      const line = lines.get(copy)!;
+      // The same part of both meets its edge at the same moment and fades alike.
+      expect(line.bottom).toBeCloseTo(bottom - 0.187 * row);
+      if (symbol) {
+        expect(lines.get(symbol)!.bottom).toBeGreaterThanOrEqual(bottom - 1e-3);
+        expect(lines.get(symbol)!.depth).toBeCloseTo(line.depth);
+      }
+
+      // Far enough down that nothing of the symbol is left: nothing of the copy.
+      reel.roll(3 * row, { distance: 3, landsAt: 13, trail: 0.32 });
+      expect(drawn()).toEqual([]);
+      const copies = all(reel.container).filter(
+        (node) =>
+          node instanceof Sprite &&
+          node.parentRenderLayer === layer &&
+          node.visible,
+      );
+      expect(copies).toEqual([]);
     },
   );
 
