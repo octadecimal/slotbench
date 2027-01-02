@@ -535,6 +535,8 @@ function timelapse(box) {
 
 document.addEventListener('DOMContentLoaded', () => {
   setupSignup();
+  const play = document.querySelector('.teaser .play');
+  if (play instanceof HTMLAnchorElement) teaser(play);
   const box = document.querySelector('.player');
   if (box instanceof HTMLElement && product) player(box, product);
   const lapse = document.querySelector('.lapse');
@@ -569,6 +571,24 @@ document.addEventListener('DOMContentLoaded', () => {
     if (link instanceof HTMLAnchorElement) link.click();
   });
 });
+
+/** Without this script the picture is a link to YouTube. @param {HTMLAnchorElement} link */
+function teaser(link) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = link.className;
+  button.append(...link.childNodes);
+  button.addEventListener('click', () => {
+    const frame = document.createElement('iframe');
+    frame.title = 'Slotbench teaser, YouTube player';
+    frame.allow = 'autoplay; encrypted-media; fullscreen; picture-in-picture';
+    frame.referrerPolicy = 'strict-origin-when-cross-origin'; // YouTube refuses to play without a referrer.
+    frame.src = 'https://www.youtube-nocookie.com/embed/'+new URL(link.href).searchParams.get('v')+'?autoplay=1&playsinline=1&rel=0';
+    button.replaceWith(frame);
+    frame.focus();
+  });
+  link.replaceWith(button);
+}
 
 function setupSignup() {
   // The forms also work without this script: they then post to /api/signup

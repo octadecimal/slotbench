@@ -132,6 +132,24 @@ h2 { font-size: clamp(28px, 4vw, 44px); line-height: 1.08; letter-spacing: -.03e
 .sub { color: var(--soft); max-width: 38em; margin: 0 0 32px; font-size: 18px; }
 #suite { padding: clamp(40px, 5vw, 64px) 0; }
 
+/* Teaser. The hero and the suite already leave the space above and below it. */
+.teaser { display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; }
+.teaser .play, .teaser iframe { display: block; width: 100%; aspect-ratio: 16 / 9; min-height: 200px; border: 0; border-radius: 16px; background: #000; box-shadow: 0 0 0 1px var(--line), 0 40px 80px -30px rgb(0 0 0 / .7); } /* YouTube needs at least 200px. */
+.teaser .play { position: relative; padding: 0; overflow: hidden; font: inherit; color: inherit; cursor: pointer; }
+.teaser .play img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.teaser .btn { position: absolute; right: 16px; bottom: 16px; gap: 8px; }
+.teaser .btn::before { content: ""; width: 9px; height: 11px; background: currentColor; clip-path: polygon(0 0, 100% 50%, 0 100%); }
+.teaser .play:hover .btn { background: #fff; }
+.teaser :is(.play, iframe):focus-visible { border-radius: 16px; }
+.teaser .caption a { color: var(--soft); text-decoration: underline; text-underline-offset: 3px; }
+.teaser .caption a:hover { color: var(--cream); }
+.teaser .sub { text-wrap: balance; }
+@media (min-width: 700px) {
+  .teaser { grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); gap: clamp(28px, 4vw, 48px); }
+  .teaser .sub { margin: 0; }
+}
+@media (max-width: 699.98px) { .teaser .btn { right: 12px; bottom: 12px; height: 38px; padding: 0 14px; font-size: 14px; } }
+
 .cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
 @media (min-width: 640px) { .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .card { display: flex; flex-direction: column; padding: 14px; border-radius: 28px; border: 1px solid var(--line); background: linear-gradient(var(--tile), var(--ground)); }

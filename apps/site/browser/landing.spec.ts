@@ -7,6 +7,8 @@ const SUCCESS = "Thanks. You’re on the list.";
 const INVALID = "Enter a valid email address.";
 const RETRY = "That didn’t go through. Please try again.";
 const AUTHOR_URL = "https://www.octadecimal.com";
+const TEASER_URL = "https://www.youtube.com/watch?v=-6zRWLNsdxs";
+const TEASER_EMBED = "https://www.youtube-nocookie.com/embed/-6zRWLNsdxs?autoplay=1&playsinline=1&rel=0";
 
 function storedEmails(): string[] {
   const output = localD1(["raw"], ["--sql", "SELECT email FROM signups ORDER BY email"]);
@@ -189,7 +191,10 @@ test.describe("without JavaScript", () => {
   for (const path of paths) {
     test(path + " posts to the Worker and shows home confirmation", async ({ page, browserName }) => {
       await page.goto(path);
-      if (path !== "/") {
+      if (path === "/") {
+        await expect(page.locator("#teaser .play")).toHaveAttribute("href", TEASER_URL);
+        await expect(page.locator("#teaser .caption a")).toHaveAttribute("href", TEASER_URL);
+      } else {
         await expect(page.locator(".plain")).toBeVisible();
         await expect(page.locator(".tabs")).toBeHidden();
         await expect(page.locator("video")).not.toHaveAttribute("src");
@@ -238,8 +243,9 @@ test("old anchors, metadata, product statuses and link targets", async ({ page }
     await expect(page.locator('meta[property="og:description"]')).toHaveAttribute("content", description!);
     await expect(page.locator('meta[name="robots"]')).toHaveCount(0);
     const links = await page.locator("a").evaluateAll((anchors) => anchors.map((a) => a.getAttribute("href")));
+    const allowed = [...paths, ...external, AUTHOR_URL, "#suite", "#access", ...(path === "/" ? [TEASER_URL] : [])];
     for (const link of links) {
-      expect([...paths, ...external, AUTHOR_URL, "#suite", "#access"]).toContain(link);
+      expect(allowed).toContain(link);
     }
     const targets = await page.locator("a[href]").evaluateAll((anchors) => anchors.map((anchor) => ({
       href: anchor.getAttribute("href"),
@@ -286,5 +292,63 @@ test("pages fit at four widths and keyboard focus is visible", async ({ page, br
     await expect(first).toBeFocused();
     await expect(first).toHaveCSS("outline-style", "solid");
     await expect(first).toHaveCSS("outline-width", "2px");
+  }
+});
+
+test("teaser loads no off-site request until Play, then embeds YouTube at stable size", async ({ page, baseURL }) => {
+  const problems = watch(page, baseURL!);
+  const embedRequests: string[] = [];
+  await page.route("https://www.youtube-nocookie.com/**", (route) => {
+    embedRequests.push(route.request().url());
+    return route.fulfill({
+      status: 200,
+      contentType: "text/html",
+      body: "<!doctype html><title>Stubbed player</title>",
+    });
+  });
+
+  await page.goto("/");
+  await expect(page.locator("#teaser")).toBeVisible();
+  const playButton = page.locator("#teaser button.play");
+  await expect(playButton).toBeVisible();
+  await expect(playButton).toHaveAccessibleName("Play the teaser");
+  await expect(page.locator("#teaser iframe")).toHaveCount(0);
+  expect(embedRequests).toEqual([]);
+  expect(problems).toEqual([]);
+
+  const watchLink = page.locator("#teaser .caption a");
+  await expect(watchLink).toHaveAttribute("href", TEASER_URL);
+  await expect(watchLink).toHaveAttribute("target", "_blank");
+
+  const heightsBefore = new Map<number, number>();
+  for (const width of [320, 390, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    const box = await playButton.boundingBox();
+    expect(box, `play button box at ${width}`).not.toBeNull();
+    expect(box!.width).toBeGreaterThanOrEqual(200);
+    expect(box!.height).toBeGreaterThanOrEqual(200);
+    heightsBefore.set(width, await page.evaluate(() => document.documentElement.scrollHeight));
+  }
+
+  await playButton.click();
+
+  const frame = page.locator("#teaser iframe");
+  await expect(frame).toHaveCount(1);
+  await expect(frame).toHaveAttribute("src", TEASER_EMBED);
+  await expect(frame).toHaveAttribute("referrerpolicy", "strict-origin-when-cross-origin");
+  await expect(frame).toHaveAttribute("title", "Slotbench teaser, YouTube player");
+  await expect(frame).toBeFocused();
+  await expect(watchLink).toBeVisible();
+  expect(embedRequests).toEqual([TEASER_EMBED]);
+  expect(problems).toEqual([`third party: ${TEASER_EMBED}`]);
+
+  for (const width of [320, 390, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    const box = await frame.boundingBox();
+    expect(box, `iframe box at ${width}`).not.toBeNull();
+    expect(box!.width).toBeGreaterThanOrEqual(200);
+    expect(box!.height).toBeGreaterThanOrEqual(200);
+    expect(await page.evaluate(() => document.documentElement.scrollHeight), `height at ${width}`).toBe(heightsBefore.get(width));
+    expect(await page.evaluate(() => document.documentElement.scrollWidth), `scrollWidth at ${width}`).toBe(width);
   }
 });
