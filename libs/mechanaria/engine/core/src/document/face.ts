@@ -91,6 +91,7 @@ export function faceOfGroup(group: Group, world: World): Face {
   const { exposes } = group;
   const triggers: Record<string, Offer["triggers"][string]> = {};
   const events: Record<string, Offer["events"][string]> = {};
+  const reads: Record<string, Offer["reads"][string]> = {};
   const settings: Record<string, Setting> = {};
   const references: Record<string, Reference> = {};
   const children: Record<string, Face> = {};
@@ -111,6 +112,10 @@ export function faceOfGroup(group: Group, world: World): Face {
     triggers[name] = { ...trigger, finishes };
     events[finishes] = own(face?.events, trigger.finishes) ?? { with: {} };
   }
+  for (const [name, { child, read }] of Object.entries(exposes.reads)) {
+    const exposed = own(own(inside, child)?.reads, read);
+    if (exposed) reads[name] = exposed;
+  }
   for (const [name, { child, setting }] of Object.entries(exposes.settings)) {
     const exposed = own(own(inside, child)?.settings, setting);
     if (exposed) settings[name] = exposed;
@@ -128,7 +133,7 @@ export function faceOfGroup(group: Group, world: World): Face {
       references[`${child}.${name}`] = reference;
     }
   }
-  return { triggers, events, reads: {}, settings, references, children };
+  return { triggers, events, reads, settings, references, children };
 }
 
 /**

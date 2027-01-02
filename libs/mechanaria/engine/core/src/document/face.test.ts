@@ -17,6 +17,7 @@ describe("a group's face", () => {
     expect(Object.keys(reelSet?.triggers ?? {})).toEqual([
       "spin",
       "stop",
+      "stopSoon",
       "playClip",
     ]);
     expect(Object.keys(reelSet?.settings ?? {})).toEqual([
@@ -49,6 +50,7 @@ describe("a group's face", () => {
       "edgeFade",
       "waterline",
     ]);
+    expect(Object.keys(reelSet?.reads ?? {})).toEqual(["canStopSoon"]);
     expect(reelSet?.children).toEqual({});
   });
 
@@ -60,6 +62,7 @@ describe("a group's face", () => {
       "clipMarker",
       "clipStarted",
       "clipsEnded",
+      "hurried",
       "reelLanded",
       "reelStopped",
       "spinning",

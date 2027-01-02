@@ -39,6 +39,10 @@ interface Spin {
   readonly stops: (() => void)[];
   /** Where each reel stops, once stopping begins. */
   landing?: ReelPlan[];
+  /** The player asked for the reels to stop as soon as they can. */
+  isHurried: boolean;
+  /** When the stop of a reel was last heard. */
+  soundedAt?: number;
   tensionHits: number;
   tensionActive: boolean;
   tensionFinished: boolean;
@@ -244,6 +248,12 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
           wayAt(mine.motion, reelMs(mine, reel, now)) + rows + overhang,
         ),
       );
+    /** Whether a reel that still rolls could stop sooner than it is going to. */
+    const canStopSoon = (mine: Spin, now: number) =>
+      !mine.isHurried &&
+      (mine.landing ?? []).some(
+        (plan, reel) => !plan.landed && soonest(mine, reel, now) < plan.landsAt,
+      );
     /** Reels that have not stopped roll on, as long again as anticipation takes. */
     const holdAfter = (mine: Spin, after: number) => {
       let extraMs = 0;
@@ -372,7 +382,11 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
 
         if (!plan.landed && arrived) {
           plan.landed = true;
-          stopSound?.play();
+          // Reels that were brought in together are heard as one.
+          if (!mine.isHurried || mine.soundedAt !== now) {
+            mine.soundedAt = now;
+            stopSound?.play();
+          }
           if (moving[reel]) {
             moving[reel] = false;
             publishMoving();
@@ -381,7 +395,9 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
           if (tensionSymbol !== "" && tensionCount >= 2) {
             mine.tensionHits += countSymbolOnReel(reel, tensionSymbol);
             const hasRemaining = landing.some((p, i) => i > reel && !p.landed);
+            // Holding the reels back would undo a stop that was asked for.
             if (
+              !mine.isHurried &&
               !mine.tensionActive &&
               !mine.tensionFinished &&
               mine.tensionHits >= tensionCount - 1 &&
@@ -506,6 +522,7 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
               },
               trail: reduced ? 0 : trail,
               isFull: false,
+              isHurried: false,
               spins: [],
               stops: [],
               tensionHits: 0,
@@ -528,6 +545,16 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
           if (!stops) return;
           return new Promise<void>((resolve) => void stops.push(resolve));
         },
+        stopSoon() {
+          const mine = spin;
+          const now = clock.now();
+          if (!mine || !canStopSoon(mine, now)) return;
+          for (const [reel, plan] of (mine.landing ?? []).entries()) {
+            if (plan.landed) continue;
+            plan.landsAt = Math.min(plan.landsAt, soonest(mine, reel, now));
+          }
+          mine.isHurried = true;
+        },
         stopAtOnce() {
           putAtRest();
         },
@@ -535,6 +562,7 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
       reads: {
         isSpinning: () => parts.some((part) => !part.isAtRest()),
         movingReels: () => [...moving],
+        canStopSoon: () => spin !== undefined && canStopSoon(spin, clock.now()),
       },
       snap() {
         snaps += 1;
