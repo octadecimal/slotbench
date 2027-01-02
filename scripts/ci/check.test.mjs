@@ -256,8 +256,8 @@ test('ci.yml runs each job of the route when the route says so, and check waits 
   // Every job for projects checks the ones that the route names for it.
   for (const job of [...Object.values(productJobs), otherProjectsJob]) {
     assert.ok(Object.hasOwn(jobPurposes, job), job);
-    // The site is a single project, and the workspace job has a list for each part.
-    if (job === 'site' || job === 'workspace' || job === 'scenaria') continue;
+    // The site is a single project, the workspace job has a list for each part, and Mechanaria splits client unit tests.
+    if (job === 'site' || job === 'workspace' || job === 'scenaria' || job === 'mechanaria') continue;
     assert.match(jobBlock(job), new RegExp(
       `^          PROJECTS: \\$\\{\\{ fromJSON\\(needs\\.hygiene\\.outputs\\.route\\)\\.projects\\.${job} \\}\\}\\n        run: corepack pnpm check --projects="\\$PROJECTS"$`, 'm',
     ));
@@ -468,7 +468,7 @@ test('ci.yml gives the check job the route, to confirm every part by its name', 
   assert.deepEqual(names(['workspace'], { checksRust: false }), ['workspace (web)']);
   assert.deepEqual(names(['workspace_trusted']), ['workspace_trusted (rust-apps)', 'workspace_trusted (rust-libs)', 'workspace_trusted (web)']);
   assert.deepEqual(names(studio, { checksRust: false }), ['workspace (web)', ...Array.from({ length: browserShards }, (_, index) => `browser (${index + 1}/${browserShards})`)]);
-  assert.deepEqual(names(['mechanaria']), ['mechanaria (checks)', 'mechanaria (studio)', 'mechanaria (client pages)', 'mechanaria (client server)', 'mechanaria (client folder)', 'mechanaria (client games)', 'mechanaria (client controls)', 'mechanaria (client wins)', 'mechanaria (client boxes)', 'mechanaria (client skips)']);
+  assert.deepEqual(names(['mechanaria']), ['mechanaria (checks)', 'mechanaria (client-unit)', 'mechanaria (studio)', 'mechanaria (client pages)', 'mechanaria (client server)', 'mechanaria (client folder)', 'mechanaria (client games)', 'mechanaria (client controls)', 'mechanaria (client wins)', 'mechanaria (client boxes)', 'mechanaria (client skips)']);
   assert.deepEqual(names(['animatica']), ['animatica (checks)', 'animatica (browser 1)', 'animatica (browser 2)', 'animatica (browser 3)', 'animatica (browser 4)', 'animatica (browser 5)']);
   assert.deepEqual(names(['site']), []);
 });
@@ -480,6 +480,15 @@ test('ci.yml runs the browser tests of Mechanaria in its parts', () => {
   assert.ok(job.startsWith('    name: mechanaria (${{ matrix.part }})\n'));
   assert.match(job, /^    timeout-minutes: \$\{\{ matrix\.part == 'checks' && 30 \|\| 20 \}\}$/m);
   assert.match(job, new RegExp(`^        part: \\[${mechanariaParts.join(', ')}\\]$`, 'm'));
+  const checks = job.split('\n      - ').find((step) => step.startsWith('name: Check and build the affected projects'));
+  const unit = job.split('\n      - ').find((step) => step.startsWith('name: Test the client unit suite'));
+  assert.match(checks, /if: matrix\.part == 'checks'/);
+  assert.match(checks, /--projects="\$PROJECTS" --targets=format,lint,typecheck,build --parallel=1 --nxBail/);
+  assert.match(checks, /--projects="\$PROJECTS" --exclude=mechanaria-client --targets=test --parallel=1 --nxBail/);
+  assert.match(unit, /if: matrix\.part == 'client-unit'/);
+  assert.match(unit, /--projects="\$PROJECTS" --exclude='\*,!mechanaria-client' --targets=test --parallel=1 --nxBail/);
+  for (const step of [checks, unit]) assert.match(step, /PROJECTS: \$\{\{ fromJSON\(needs\.hygiene\.outputs\.route\)\.projects\.mechanaria \}\}/);
+  assert.match(job, /name: Install Chromium for the browser tests\n        if: matrix\.part != 'checks' && matrix\.part != 'client-unit'/);
   const steps = job.split('\n      - ').filter((step) => /e2e/.test(step));
   assert.equal(steps.length, 2);
   const [others, client] = steps;
@@ -488,11 +497,15 @@ test('ci.yml runs the browser tests of Mechanaria in its parts', () => {
   assert.match(client, /^        if: startsWith\(matrix\.part, 'client '\)$/m);
   assert.match(client, /^          PART: \$\{\{ matrix\.part \}\}$/m);
   for (const { name } of clientTests.projects) assert.ok(name, 'every project needs a name, so that CI can run it');
-  assert.deepEqual(mechanariaParts, ['checks', 'studio', ...clientTests.projects.map(({ name }) => `client ${name}`)]);
+  assert.deepEqual(mechanariaParts, ['checks', 'client-unit', 'studio', ...clientTests.projects.map(({ name }) => `client ${name}`)]);
   assert.match(client, / nx run-many --projects="\$PROJECTS" --exclude='\*,!mechanaria-client' --targets=e2e --parallel=1 --outputStyle=stream -- --project="\$\{PART#client \}"$/m);
   const mechanariaNames = partJobs(routeOf(['mechanaria']));
   const mechanariaJobs = mechanariaNames.map((name) => ({ name, run_attempt: 1, status: 'completed', conclusion: 'success' }));
   checkPartJobs(mechanariaJobs, mechanariaNames);
+  assert.throws(
+    () => checkPartJobs(mechanariaJobs.filter((j) => j.name !== 'mechanaria (client-unit)'), mechanariaNames),
+    /mechanaria \(client-unit\).*missing/,
+  );
   assert.throws(
     () => checkPartJobs(mechanariaJobs.filter((j) => j.name !== 'mechanaria (studio)'), mechanariaNames),
     /mechanaria \(studio\).*missing/,
