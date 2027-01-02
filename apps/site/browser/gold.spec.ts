@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./articles.ts";
 import { watch } from "./support.ts";
 
 const post = "/blog/we-asked-for-gold";

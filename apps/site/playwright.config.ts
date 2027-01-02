@@ -22,13 +22,12 @@ export default defineConfig({
     ] : []),
   ],
   webServer: {
-    command: `node scripts/migrate-local.ts && node node_modules/cf/bin/cf dev --port ${PORT} --strictPort`,
+    command: `node scripts/migrate-local.ts && node node_modules/cf/bin/cf build && node node_modules/vite/bin/vite.js preview --port ${PORT} --strictPort`,
     url: `http://localhost:${PORT}/`,
     reuseExistingServer: false,
-    // On Linux and macOS, `cf dev` runs Vite in a process group of its own.
-    // Playwright's default SIGKILL misses that group, and Playwright then waits
-    // forever for the output pipe Vite still holds. On SIGTERM, `cf` stops Vite
-    // and workerd itself, by force after 5 seconds, so allow longer than that.
+    // `vite preview` serves the built Worker through workerd, which runs as a child
+    // process. Playwright's default SIGKILL can leave that child holding the output
+    // pipe, so stop with SIGTERM and allow time for both to exit.
     gracefulShutdown: { signal: "SIGTERM", timeout: 10_000 },
   },
 });

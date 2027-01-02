@@ -1,0 +1,5 @@
+# The blog is paused. Its addresses send visitors to the home page for now.
+/blog        /   302
+/blog/      /   302
+/blog.html   /   302
+/blog/*      /   302

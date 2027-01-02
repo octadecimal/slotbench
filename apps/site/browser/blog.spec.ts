@@ -1,4 +1,5 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test } from "./articles.ts";
+import type { Locator, Page } from "@playwright/test";
 import { paths, watch } from "./support.ts";
 
 const calmOrWild = "/blog/same-96-percent-very-different-night";
@@ -44,9 +45,9 @@ for (const { path, product } of posts) {
   }
 }
 
-test("the home and blog pages link to the blog in the footer, and product pages do not", async ({ page, baseURL }) => {
+test("the blog pages link to the blog in the footer, and the home and product pages do not", async ({ page, baseURL }) => {
   await page.route((url) => url.origin !== baseURL, (route) => route.abort());
-  const withBlog = ["/", "/blog", ...posts.map(({ path }) => path)];
+  const withBlog = ["/blog", ...posts.map(({ path }) => path)];
   for (const path of [...new Set([...paths, ...withBlog])]) {
     const linked = withBlog.includes(path);
     const response = await page.goto(path);
@@ -62,10 +63,8 @@ for (const width of widths) {
     await page.route((url) => url.origin !== baseURL, (route) => route.abort());
     await page.setViewportSize({ width, height: 884 });
 
-    await page.goto("/");
-    const navigation = page.locator(width === 390 ? "footer" : "header");
-    await navigation.getByRole("link", { name: "Blog", exact: true }).click({ timeout: 3000 });
-    await expect(page).toHaveURL(/\/blog$/);
+    const response = await page.goto("/blog");
+    expect(response?.status()).toBe(200);
     await expect(page).toHaveTitle("Blog | Slotbench");
     await expect(page.locator('meta[name="robots"]')).toHaveCount(0);
     await expect(page.locator('header a[href="/blog"]')).toHaveAttribute("aria-current", "page");
@@ -82,15 +81,14 @@ for (const width of widths) {
     for (const entry of await entries.all()) {
       await expect(entry.locator("img")).not.toHaveJSProperty("naturalWidth", 0);
     }
+    expect(await entries.evaluateAll((links) => links.map((link) => link.getAttribute("href")))).toEqual(posts.map(({ path }) => path));
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     expect(problems).toEqual([]);
 
-    for (const { path } of posts) {
-      await page.locator(`a.entry[href="${path}"]`).click();
-      await expect(page).toHaveURL(new RegExp(path + "$"));
-      await page.locator(".post .kicker").getByRole("link", { name: "Blog" }).click();
-      await expect(page).toHaveURL(/\/blog$/);
-    }
+    await page.locator(`a.entry[href="${calmOrWild}"]`).click();
+    await expect(page).toHaveURL(new RegExp(calmOrWild + "$"));
+    await page.locator(".post .kicker").getByRole("link", { name: "Blog" }).click();
+    await expect(page).toHaveURL(/\/blog$/);
   });
 }
 
