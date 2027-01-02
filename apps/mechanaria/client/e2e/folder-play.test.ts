@@ -1551,7 +1551,7 @@ test.describe("Pocket Lines animations and lazy motion loading", () => {
       await listenToSpeakers(page);
       await page.setViewportSize({ width: 800, height: 450 });
       await page.clock.install();
-      await server.start({ game: folder, rounds: "win" });
+      await server.start({ game: folder, rounds: "win,win" });
       const ready = session(page);
       await page.goto(address);
       await ready;
@@ -1577,6 +1577,26 @@ test.describe("Pocket Lines animations and lazy motion loading", () => {
       const sounds = await soundsInOrder(page);
       expect(sounds.filter((id) => id === "button-click")).toHaveLength(1);
       expect(server.closed()).toHaveLength(1);
+
+      // A reload while the next round's flourish plays, before its chime, does not bring it back.
+      await startRound(page);
+      for (let i = 0; i < 400 && !(await up.isEnabled()); i += 1) {
+        await page.clock.runFor(40);
+      }
+      await expect(up).toBeEnabled();
+      const heard = (await soundsInOrder(page)).filter(
+        (id) => id === "button-click",
+      ).length;
+      expect(heard, "the chime has not sounded yet").toBe(1);
+      const reloaded = session(page);
+      await page.reload();
+      await reloaded;
+      await expect(up).toBeEnabled();
+      await holdTime(page);
+      await page.clock.runFor(1500);
+      expect(
+        (await soundsInOrder(page)).filter((id) => id === "button-click"),
+      ).toHaveLength(0);
     } finally {
       await dev.close();
     }
@@ -2612,6 +2632,8 @@ test.describe("quiet rounds in the browser", () => {
         expect(quietSounds).not.toContain("line-win");
         expect(quietSounds).not.toContain("count-up-tick");
         expect(quietSounds).not.toContain("special-win");
+        // Pocket Lines' flourish chimes with the button's click, and answers no quiet round.
+        expect(quietSounds).not.toContain("button-click");
 
         await page.clock.runFor(800);
         await alignBreathing();
