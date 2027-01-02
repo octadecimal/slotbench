@@ -8,13 +8,6 @@
   "scenes": { "pocket-table": { "revision": "1" } },
   "stage": ["pocket-table"],
   "sounds": {
-    "reel-spin": {
-      "title": "Reel spin",
-      "kind": "effect",
-      "loops": true,
-      "volume": 0.6,
-      "placeholder": true
-    },
     "reel-stop": {
       "title": "Reel stop",
       "kind": "effect",
@@ -67,7 +60,6 @@
             "scene": "pocket-table",
             "element": "game-background"
           },
-          "reels.spinLoop": { "sound": "reel-spin" },
           "reels.stopSound": { "sound": "reel-stop" }
         }
       },
@@ -91,10 +83,11 @@
         },
         "settings": {
           "timeForEachWin": 600,
-          "highlight.maxTime": 1200,
+          "highlight.maxTime": 3000,
           "highlight.mediumLimit": 3,
           "highlight.bigLimit": 8,
           "highlight.strength": 1,
+          "highlight.dimColor": "#123a45",
           "highlight.kind": "gilded",
           "highlight.color": "#ffc64a",
           "counter.countUpTime": 700,

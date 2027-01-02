@@ -772,6 +772,22 @@ function openRealStage(
     false,
     scene.id,
     () => symbolHost,
+    undefined,
+    undefined,
+    // A glow as large as its picture, so that it has the size of its symbol.
+    (imageIds) =>
+      new Map(
+        [...imageIds].map((id) => [
+          id,
+          {
+            texture: Texture.WHITE,
+            coreWidth: 1,
+            coreHeight: 1,
+            padX: 0,
+            padY: 0,
+          },
+        ]),
+      ),
   );
   const builtMap = new Map([[scene.id, { built }]]);
   const stageMotion: StageMotion = createStageMotion(
@@ -3426,6 +3442,107 @@ describe("symbol clips on real Pixi stage", () => {
       area.setSymbolWin!(undefined);
       draw();
       expect(share(slot(1).sprite)).toBe(1);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("leaves a winner that a clip draws at its own size, with no light and no still picture", async () => {
+    const { scene, textures } = await buildSymbolFixture();
+    const { clock, stage, built, draw, dispose } = openRealStage(
+      scene,
+      textures,
+    );
+    try {
+      const area = stage.system.element({
+        scene: "sym-arena",
+        element: "reels",
+      });
+      const reel = area.reel(0);
+      const nodes = [80, 180, 280].map((y, row) => {
+        const node = reel.attachSymbol({ x: 120, y }, row);
+        node.show("cherry");
+        return node;
+      });
+      const win = () =>
+        area.setSymbolWin?.({
+          sheetOpacity: 0,
+          nonWinnerScale: 1,
+          othersBrightness: 0.55,
+          winners: [0, 1].map((row) => ({
+            reel: 0,
+            row,
+            brightness: 1,
+            glowOpacity: 0.5,
+            light: 0.22,
+            scale: 1.1,
+          })),
+        });
+      const winnersLayer = () => {
+        const layer = built.elements
+          .get("reels")
+          ?.container.children[0]?.children.at(-1);
+        if (!layer) throw new Error("The winners' layer is missing.");
+        return layer;
+      };
+      /** The added light that is drawn: the third group of the winners' layer. */
+      const lights = () => {
+        const winners = winnersLayer();
+        return winners.children[2]?.children.filter((child) => child.visible);
+      };
+      /** The glows of winners: the first group of the winners' layer. */
+      const glows = () =>
+        winnersLayer().children[0]?.children.filter((child) => child.visible);
+      area.prepareSymbolGlows?.();
+      win();
+      draw();
+      const grownGlows = glows()?.map((glow) => glow.scale.x) ?? [];
+      expect(grownGlows).toHaveLength(2);
+      expect(lights()?.map((light) => light.alpha)).toEqual([0.22, 0.22]);
+      expect(lights()?.map((light) => light.blendMode)).toEqual(["add", "add"]);
+
+      /** The still pictures of winners: the second group of the winners' layer. */
+      const stills = () => {
+        const winners = winnersLayer();
+        return winners.children[1]?.children.filter((child) => child.visible);
+      };
+      const [grown, second] = stills()?.map((still) => still.scale.x) ?? [];
+      expect(second).toBe(grown);
+      const done = nodes[1]?.playClip("win");
+      clock.advance(100);
+      // Whether the resting picture shows is the clip's choice, and the win leaves it so.
+      const own = built.symbolSlot(0, 1)?.sprite.renderable;
+      win();
+      draw();
+      // The clip draws the second winner: no still picture lies behind or over it.
+      const clipped = built.symbolSlot(0, 1);
+      const lifted = built.liftedLayer;
+      if (!clipped || !lifted) throw new Error("The clip's cell is missing.");
+      expect(clipped.cell.parent).toBe(lifted);
+      // Its glow is at its own size from this first picture on.
+      expect(glows()?.map((glow) => glow.scale.x)).toEqual([
+        grownGlows[0],
+        expect.closeTo((grownGlows[1] ?? 0) / 1.1, 6),
+      ]);
+      expect(lights()).toHaveLength(1);
+      expect(stills()).toHaveLength(1);
+      expect(clipped.sprite.renderable).toBe(own);
+      expect(clipped.cell.scale.x).toBe(1);
+      clock.advance(1000);
+      await done;
+      win();
+      draw();
+      expect(lights()).toHaveLength(1);
+      // Its still picture is back, at the size the clip had, and stays without the light.
+      expect(stills()).toHaveLength(2);
+      expect(stills()?.map((still) => still.scale.x)).toEqual([
+        grown,
+        expect.closeTo((second ?? 0) / 1.1, 6),
+      ]);
+      const layer = winnersLayer();
+      area.setSymbolWin?.(undefined);
+      draw();
+      expect(layer.visible).toBe(false);
     } finally {
       dispose();
     }

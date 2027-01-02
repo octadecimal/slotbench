@@ -1082,14 +1082,19 @@ describe("picture cost budget", () => {
         imageInfo,
       });
       expect(result.problems).toEqual([]);
-      // Confirm checkBudget actually observed the symbol-win dark sheet and all 15 glows.
+      // Confirm checkBudget observed all 15 glows and all 15 added lights, and no sheet: the
+      // losing symbols of the default are dimmed.
       const bigMoment = result.moments.find(
         (m) => m.layout === "landscape" && m.moment === "big-win",
       );
       expect(bigMoment).toBeDefined();
       expect(
         bigMoment!.layers.some((l) => l.name.startsWith("symbol-win-sheet:")),
-      ).toBe(true);
+      ).toBe(false);
+      expect(
+        bigMoment!.layers.filter((l) => l.name.startsWith("symbol-win-light:"))
+          .length,
+      ).toBe(15);
       expect(
         bigMoment!.layers.filter((l) => l.name.startsWith("symbol-win-glow:"))
           .length,
@@ -1128,8 +1133,8 @@ describe("picture cost budget", () => {
       expect(maxRatio).toBeGreaterThan(1.018);
       expect(
         minRatio,
-        "non-winning symbol width must reflect nonWinnerScale (0.95)",
-      ).toBeCloseTo(0.95, 3);
+        "non-winning symbol width must keep its own size",
+      ).toBeCloseTo(1, 3);
 
       const glowWidths = stdBig.layers
         .filter((l) => l.name.startsWith("symbol-win-glow:"))
@@ -1202,7 +1207,10 @@ describe("picture cost budget", () => {
     const sheetIn = (layers: Awaited<ReturnType<typeof winLayers>>) =>
       layers.some((l) => l.name.startsWith("symbol-win-sheet:"));
 
-    const plain = await winLayers({ "highlight.style": "symbols" });
+    const plain = await winLayers({
+      "highlight.style": "symbols",
+      "highlight.dim": 0,
+    });
     const dimmed = await winLayers({
       "highlight.style": "symbols",
       "highlight.dim": 0.5,
@@ -1328,8 +1336,8 @@ describe("picture cost budget", () => {
           expect(
             inferredWinnerScale,
             `${tag} ${layoutName} big-win: middle winner scale must match active winner pulse (>1.018) at high-1 scale ${expectedScale}`,
-          ).toBeGreaterThan(1.018);
-          expect(inferredWinnerScale).toBeLessThan(1.035);
+          ).toBeGreaterThan(1.12);
+          expect(inferredWinnerScale).toBeLessThan(1.145);
 
           for (let col = 0; col < 5; col++) {
             const cellLocal = landReelsGrid.cells[col]![1]!;
@@ -1386,6 +1394,11 @@ describe("picture cost budget", () => {
       await makeGame(input, symbolsDir);
 
       const opened = await readGameFolder(symbolsDir);
+      // No faint copy: without the sheet, a rolling frame would be the dearest of the round,
+      // and this test reads the frame of the win.
+      const reelSet = opened.game.frontend.children["reelSet"]!;
+      if (!("settings" in reelSet)) throw new Error("no reel set settings");
+      reelSet.settings = { ...reelSet.settings, trail: 0 };
       const imageInfo = await readGameImageInfo(symbolsDir, opened.manifest);
       const baseScene = scenesOf(opened)["pocket-table"]!;
 
@@ -1497,20 +1510,20 @@ describe("picture cost budget", () => {
           const ratio = sh.box.width / (cellWorldW * 0.8);
           expect(
             ratio,
-            `${layoutName}: pictureless winner shape must be at winner scale (> 1.018)`,
-          ).toBeGreaterThan(1.018);
-          expect(ratio).toBeLessThan(1.035);
+            `${layoutName}: pictureless winner shape must be at winner scale (> 1.12)`,
+          ).toBeGreaterThan(1.12);
+          expect(ratio).toBeLessThan(1.145);
         }
         for (const tx of texts1) {
           const ratio = tx.box.width / (cellWorldW * 0.66);
           expect(
             ratio,
-            `${layoutName}: pictureless winner name must be at winner scale (> 1.018)`,
-          ).toBeGreaterThan(1.018);
-          expect(ratio).toBeLessThan(1.035);
+            `${layoutName}: pictureless winner name must be at winner scale (> 1.12)`,
+          ).toBeGreaterThan(1.12);
+          expect(ratio).toBeLessThan(1.145);
         }
 
-        // Case 2: pictureless losers also count fallback shape + name at nonWinnerScale (0.95) and 0 pictures.
+        // Case 2: pictureless losers also count fallback shape + name at their own size and 0 pictures.
         const m2 = bothMissingResult.moments.find(
           (m) => m.layout === layoutName && m.moment === "big-win",
         )!;
@@ -1531,18 +1544,18 @@ describe("picture cost budget", () => {
         for (const tx of loserTexts2) {
           expect(
             tx.box.width / (cellWorldW * 0.66),
-            `${layoutName}: pictureless loser name must be at nonWinnerScale (0.95)`,
-          ).toBeCloseTo(0.95, 3);
+            `${layoutName}: pictureless loser name must be at its own size`,
+          ).toBeCloseTo(1, 3);
         }
         const loserShapes2 = shapes2.filter(
-          (sh) => sh.box.width / (cellWorldW * 0.8) < 1,
+          (sh) => sh.box.width / (cellWorldW * 0.8) < 1.01,
         );
         expect(loserShapes2).toHaveLength(loserCountInBig);
         for (const sh of loserShapes2) {
           expect(
             sh.box.width / (cellWorldW * 0.8),
-            `${layoutName}: pictureless loser shape must be at nonWinnerScale (0.95)`,
-          ).toBeCloseTo(0.95, 3);
+            `${layoutName}: pictureless loser shape must be at its own size`,
+          ).toBeCloseTo(1, 3);
         }
       }
     } finally {

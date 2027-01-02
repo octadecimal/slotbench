@@ -22,7 +22,7 @@ import {
   verifyContextLossAt,
   watchContextLossErrors,
 } from "./context-loss.ts";
-import { copyGame, session, shortStops } from "./game-folder.ts";
+import { boxesLook, copyGame, session, shortStops } from "./game-folder.ts";
 import type {} from "./pages/stage.ts";
 import { createServer, freePort } from "./server.ts";
 import { listenToSpeakers, soundsInOrder } from "./speakers.ts";
@@ -625,6 +625,7 @@ test.describe("graphics context loss recovery", () => {
     );
     serverPort = String(await freePort());
     s6Folder = await copyGame(workerTemp, "sample-six");
+    await boxesLook(s6Folder);
     // Write Sample Six round 265 (8x bet big win) for the exact plan repro.
     const tarBytes = await readFile(join(s6Folder, "math/sample-six.tar"));
     const verified = verifyArchive(tarBytes);
@@ -644,6 +645,7 @@ test.describe("graphics context loss recovery", () => {
     await mkdir(fastParent);
     s6FastFolder = await copyGame(fastParent, "sample-six");
     await shortStops(s6FastFolder);
+    await boxesLook(s6FastFolder);
     await mkdir(join(s6FastFolder, "math/rounds"), { recursive: true });
     await writeFile(
       join(s6FastFolder, "math/rounds/r265.json"),
@@ -655,6 +657,7 @@ test.describe("graphics context loss recovery", () => {
     await mkdir(cornersParent);
     s6CornersFolder = await copyGame(cornersParent, "sample-six");
     await shortStops(s6CornersFolder);
+    await boxesLook(s6CornersFolder);
     await writeFile(
       join(s6CornersFolder, "math/rounds/r265.json"),
       JSON.stringify(checked265.value),
@@ -692,8 +695,12 @@ test.describe("graphics context loss recovery", () => {
       springMs: 0,
       tensionCount: 0,
     });
-    symGameDoc.frontend.children.winPresentation.settings["highlight.style"] =
-      "symbols";
+    // The glowing winners over the dark sheet, and a plain box on a quiet return.
+    Object.assign(symGameDoc.frontend.children.winPresentation.settings, {
+      "highlight.style": "symbols",
+      "highlight.dim": 0,
+      "highlight.quiet": "box",
+    });
     await writeFile(symGamePath, JSON.stringify(symGameDoc));
 
     plFolder = await copyGame(workerTemp, "pocket-lines");
@@ -1704,11 +1711,7 @@ test.describe("graphics context loss recovery", () => {
       // Use Sample Six's own manifest sound table so special-win (620 ms) and any other
       // non-spin/button sound are recognized and rejected.
       const played = await soundsInOrder(page, s6Sounds);
-      const allowedNonCelebratory = new Set([
-        "button-click",
-        "reel-spin",
-        "reel-stop",
-      ]);
+      const allowedNonCelebratory = new Set(["button-click", "reel-stop"]);
       expect(
         played.filter((s) => !allowedNonCelebratory.has(s)),
         `no celebratory sound may play on a loss or <= bet return (played: ${played.join(", ")})`,

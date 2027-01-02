@@ -84,9 +84,14 @@ export function readRoute(text, { eventName, versionState }) {
 // success when the route names it, skipped when it does not.
 export function checkJobs(needs, context) {
   if (needs?.hygiene?.result !== 'success') throw new Error(`The hygiene job must succeed (got ${needs?.hygiene?.result ?? 'nothing'}).`);
-  const { jobs } = readRoute(needs.hygiene.outputs?.route ?? '', context);
-  const problems = Object.keys(needs).filter((job) => job !== 'hygiene' && !Object.hasOwn(jobs, job))
+  const { jobs, documentsOnly } = readRoute(needs.hygiene.outputs?.route ?? '', context);
+  const problems = Object.keys(needs).filter((job) => job !== 'hygiene' && job !== 'routing_tests' && !Object.hasOwn(jobs, job))
     .map((job) => `${job} is not in the route`);
+  const expectedRoutingTests = documentsOnly ? 'skipped' : 'success';
+  const routingTestsResult = needs.routing_tests?.result ?? 'missing';
+  if (routingTestsResult !== expectedRoutingTests) {
+    problems.push(`routing_tests must be ${expectedRoutingTests} (got ${routingTestsResult})`);
+  }
   for (const job of jobNames) {
     const expected = jobs[job] ? 'success' : 'skipped';
     const result = needs[job]?.result ?? 'missing';

@@ -9,8 +9,11 @@ export interface Sound {
   /**
    * Plays it from its start, beside what it already plays. A sound that loops goes on
    * until `stop`, and playing it again meanwhile changes nothing.
+   *
+   * A sound with variants takes one by chance, never the one that it has just played.
+   * Where a variant has a file for each place, such as each reel, `place` names it.
    */
-  play(): void;
+  play(place?: number): void;
   /** Ends all that this one started, and nothing that another did. */
   stop(): void;
 }

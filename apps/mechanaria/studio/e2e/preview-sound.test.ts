@@ -12,8 +12,35 @@ declare global {
   }
 }
 
+/** A tone of 60 ms, as the file of the test's own loop. */
+function tone() {
+  const rate = 8_000;
+  const count = (rate * 60) / 1_000;
+  const file = Buffer.alloc(44 + 2 * count);
+  file.write("RIFF", 0);
+  file.writeUInt32LE(file.length - 8, 4);
+  file.write("WAVEfmt ", 8);
+  file.writeUInt32LE(16, 16);
+  file.writeUInt16LE(1, 20);
+  file.writeUInt16LE(1, 22);
+  file.writeUInt32LE(rate, 24);
+  file.writeUInt32LE(2 * rate, 28);
+  file.writeUInt16LE(2, 32);
+  file.writeUInt16LE(16, 34);
+  file.write("data", 36);
+  file.writeUInt32LE(2 * count, 40);
+  for (let sample = 0; sample < count; sample += 1) {
+    const value = Math.sin((2 * Math.PI * 200 * sample) / rate);
+    file.writeInt16LE(Math.round(value * 8_000), 44 + 2 * sample);
+  }
+  return file;
+}
+
 // The client has a similar probe, but Nx disallows importing from another app.
 async function listen(page: Page) {
+  await page.route("**/sounds/test-loop.wav", (route) =>
+    route.fulfill({ body: tone(), contentType: "audio/wav" }),
+  );
   await page.addInitScript(() => {
     const outputs: AnalyserNode[] = [];
     const voices: AudioBufferSourceNode[] = [];
@@ -69,7 +96,7 @@ const loudness = (page: Page, bus = 0) =>
 
 async function open(page: Page, music = false) {
   await listen(page);
-  await page.goto("/e2e/pages/preview.html");
+  await page.goto("/e2e/pages/preview.html?loop");
   await expect(page).toHaveTitle("Ready");
   await page.evaluate(async (music) => {
     const { preview, game, rounds, until } = window;
@@ -191,7 +218,7 @@ test("pause cuts the spin loop and music, while scrubbing and tuning queue no vo
         (voice) => voice.loop && voice.buffer?.duration.toFixed(2) === "0.06",
       )
     )
-      throw new Error("The reel-spin loop did not start.");
+      throw new Error("The test loop did not start.");
     const before = previewVoices.filter((voice) => voice.loop);
     const ended = before.map(
       (voice) =>
@@ -274,7 +301,7 @@ test("the bank plays by itself and stops without silencing a round", async ({
 test("manifest lengths are available before there is a game or round", async ({
   page,
 }) => {
-  await page.goto("/e2e/pages/preview.html");
+  await page.goto("/e2e/pages/preview.html?loop");
   await expect(page).toHaveTitle("Ready");
   expect(
     await page.evaluate(() => [

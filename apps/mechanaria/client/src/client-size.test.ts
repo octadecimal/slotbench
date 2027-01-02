@@ -24,16 +24,18 @@ import { describe, expect, it } from "vitest";
  * mechanaria-play-a-game/12c (`wins.quiet`; 271,422 B against 271,386 B on main, both measured
  * in a fresh build) plus 2,116 B from Slice mechanaria-play-a-game/12b (a made movement of an open
  * reel: its clip, its loop, the way out with the reel and the drawing under water; 273,538 B
- * against 271,422 B on main, both measured in a fresh build) plus 4,023 B that reached main
- * with no new report here, from taller portrait rows, symbols that leave by falling and
- * dimmed losing symbols (277,560 B on main at 52d4cc59c against 273,537 B before them, both
- * measured in a fresh build) plus 316 B from Slice mechanaria-play-a-game/13 (what the engine
- * gives the shared interface over a game: a bet chosen on the page, the amount a counter
- * shows and a volume for each kind of sound; 277,876 B against 277,560 B on main, both
- * measured in a fresh build).
+ * against 271,422 B on main, both measured in a fresh build). Main had grown to 282,885 B at
+ * 08513b15c through the slices merged since, which this limit then starts from, plus 1,005 B
+ * from Slice mechanaria-play-a-game/13a (a sound from several files, the limiter and the
+ * counter's win sounds; 283,890 B against 282,885 B, both measured in a fresh build) plus 966 B
+ * from Slice mechanaria-play-a-game/12j (winners that grow and breathe, losing symbols darkened
+ * themselves and the quiet amount by default; 284,856 B against 283,890 B on main, measured in a
+ * fresh build) plus 332 B from Slice mechanaria-play-a-game/13 (what the engine gives the shared
+ * interface over a game: a bet chosen on the page, the amount a counter shows and a volume for
+ * each kind of sound; 285,188 B against 284,856 B on main, measured in a fresh build).
  * Games without `page.json` may add at most 300 bytes gzip for the lazy hook into optional page parts.
  */
-const PRE_SLICE_FIRST_JS_GZIP = 277_636;
+const PRE_SLICE_FIRST_JS_GZIP = 285_188;
 const MAX_HOOK_GROWTH_GZIP = 300;
 
 interface SizeFileEntry {

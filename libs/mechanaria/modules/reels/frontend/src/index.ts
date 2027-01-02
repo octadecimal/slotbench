@@ -409,7 +409,7 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
           // Reels that were brought in together are heard as one.
           if (!mine.isHurried || mine.soundedAt !== now) {
             mine.soundedAt = now;
-            stopSound?.play();
+            stopSound?.play(reel);
           }
           if (moving[reel]) {
             moving[reel] = false;

@@ -210,6 +210,20 @@
         }
       ]
     },
+    "showLines": {
+      "title": "Show each win by itself",
+      "on": {
+        "round": "award-applied"
+      },
+      "phase": "after",
+      "do": [
+        {
+          "block": "call",
+          "target": "highlight",
+          "trigger": "lines"
+        }
+      ]
+    },
     "clearFirst": {
       "title": "Clear the last marks",
       "on": {

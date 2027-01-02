@@ -12,7 +12,7 @@ import {
 import sharp from "sharp";
 import { createServer as vite } from "vite";
 import { makeGame } from "../make-game/make-game.ts";
-import { copyGame, session, shortStops } from "./game-folder.ts";
+import { boxesLook, copyGame, session, shortStops } from "./game-folder.ts";
 import { compare } from "./pictures.ts";
 import { createServer, freePort } from "./server.ts";
 import { drawLess, holdTime, startRound } from "./time.ts";
@@ -133,7 +133,11 @@ async function setBoxKind(
       orchestrations?: Record<string, unknown>;
     };
   };
-  game.frontend.children.winPresentation.settings["highlight.kind"] = kind;
+  Object.assign(game.frontend.children.winPresentation.settings, {
+    "highlight.style": "boxes",
+    "highlight.quiet": "box",
+    "highlight.kind": kind,
+  });
   if (strength !== undefined) {
     if (strength === 0) {
       throw new Error(
@@ -156,7 +160,15 @@ async function makeStrengthZeroGame(root: string, kind: "gilded" | "corners") {
   const list = JSON.parse(await readFile(listPath, "utf8")) as {
     wins?: Record<string, unknown>;
   };
-  list.wins = { ...(list.wins ?? {}), boxKind: kind, strength: 0 };
+  // A list with boxes takes no color to dim with.
+  delete list.wins?.["dimColor"];
+  list.wins = {
+    ...(list.wins ?? {}),
+    style: "boxes",
+    quiet: "box",
+    boxKind: kind,
+    strength: 0,
+  };
   await writeFile(listPath, JSON.stringify(list, null, 2));
   await makeGame(pics, folder, () => {});
   return folder;
@@ -344,6 +356,7 @@ test("gilded keeps boxes moving after a turn to 390px portrait and ends on skip"
   page,
 }) => {
   const folder = await copyGame(temp, "sample-six");
+  await boxesLook(folder);
   await shortStops(folder);
   const bigRound = await findSampleSixRound(
     folder,
@@ -648,6 +661,7 @@ test("gilded reel windows match pre-win pixels after natural leaving", async ({
   page,
 }) => {
   const folder = await copyGame(temp, "sample-six");
+  await boxesLook(folder);
   await shortStops(folder);
   await setupBigAndLoss(folder);
   await page.setViewportSize({ width: 640, height: 360 });
@@ -705,6 +719,7 @@ test("gilded reel windows match pre-win pixels after mid-win skip", async ({
   page,
 }) => {
   const folder = await copyGame(temp, "sample-six");
+  await boxesLook(folder);
   await shortStops(folder);
   await setupBigAndLoss(folder);
   await page.setViewportSize({ width: 640, height: 360 });
@@ -744,6 +759,7 @@ test("gilded does not bring back a leaving big win on next spin 200ms later and 
   page,
 }) => {
   const folder = await copyGame(temp, "sample-six");
+  await boxesLook(folder);
   await shortStops(folder);
   await setupBigAndLoss(folder);
   await page.setViewportSize({ width: 640, height: 360 });
@@ -899,6 +915,7 @@ test("jump to the count of round 265 continues light and pulse and leaves cleanl
   page,
 }) => {
   const folder = await copyGame(temp, "sample-six");
+  await boxesLook(folder);
   await shortStops(folder);
   const r265 = await findSampleSixRound(
     folder,
@@ -1743,7 +1760,12 @@ async function setWinStyle(
       };
     };
   };
-  game.frontend.children.winPresentation.settings["highlight.style"] = style;
+  // A quiet return shows its box, and symbol wins have the sheet and no dimming.
+  Object.assign(game.frontend.children.winPresentation.settings, {
+    "highlight.style": style,
+    "highlight.quiet": "box",
+    ...(style === "symbols" && { "highlight.dim": 0 }),
+  });
   if (strength !== undefined) {
     game.frontend.children.winPresentation.settings["highlight.strength"] =
       strength;

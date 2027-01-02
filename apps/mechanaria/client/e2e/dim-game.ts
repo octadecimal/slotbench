@@ -228,8 +228,11 @@ export async function winGame(root: string, dimmed: boolean, bare: boolean) {
   };
   Object.assign(game.frontend.children.winPresentation.settings, {
     "highlight.style": "symbols",
+    // No dimming leaves the sheet. Black, so that a share of the brightness can be read.
+    "highlight.dim": 0,
     ...(dimmed && {
       "highlight.dim": 0.5,
+      "highlight.dimColor": "#000000",
       "highlight.grow": 0.14,
       "highlight.easeMs": 200,
     }),

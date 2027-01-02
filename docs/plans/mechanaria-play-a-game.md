@@ -100,12 +100,12 @@ A win has a size, and the size decides everything else. It is the win that the r
 
 Its own style makes a game. So these are choices of each game and not of the engine. The list names them, the command writes them into the game's own files, and each has a default that suits every game.
 
-| Choice                  | In the list                               | Default                                                        | Others                                                                                                                                                                                                                                                                     |
-| ----------------------- | ----------------------------------------- | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| How symbols land        | `landing`                                 | `same`: each symbol is squashed and springs back with its reel | `material`: each as what it is made of. `reel`: the whole reel springs, and its symbols stay still ([Slice 7](#slice-7-symbols-that-move-in-their-own-way))                                                                                                                |
-| What shows a win        | `wins.style`                              | `boxes`, in one of three kinds and a color                     | `symbols`: no box, the winners light up and the rest steps back ([Slice 5e](#slice-5e-boxes-that-never-touch-and-wins-without-boxes)), under a dark sheet or, with `wins.dim`, each symbol by itself ([Slice 12e](#slice-12e-losing-symbols-are-dimmed-and-not-the-scene)) |
-| The light of the scene  | `hours`                                   | none: one look, and a second one at a special win              | several hours that pass by themselves, in a fixed order. A special win then only changes how bright things are ([the full screen plan](mechanaria-full-screen-demo.md#the-hours-of-a-day))                                                                                 |
-| The look of the symbols | their pictures, by their part in the math | none                                                           | another set is six other files and one run of the command                                                                                                                                                                                                                  |
+| Choice                  | In the list                               | Default                                                                                                            | Others                                                                                                                                                                                     |
+| ----------------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| How symbols land        | `landing`                                 | `same`: each symbol is squashed and springs back with its reel                                                     | `material`: each as what it is made of. `reel`: the whole reel springs, and its symbols stay still ([Slice 7](#slice-7-symbols-that-move-in-their-own-way))                                |
+| What shows a win        | `wins.style`                              | `symbols`: no box, the winners grow and the rest are dimmed ([Slice 12j](#slice-12j-wins-grow-and-dim-by-default)) | `boxes`, in one of three kinds and a color ([Slice 5e](#slice-5e-boxes-that-never-touch-and-wins-without-boxes))                                                                           |
+| The light of the scene  | `hours`                                   | none: one look, and a second one at a special win                                                                  | several hours that pass by themselves, in a fixed order. A special win then only changes how bright things are ([the full screen plan](mechanaria-full-screen-demo.md#the-hours-of-a-day)) |
+| The look of the symbols | their pictures, by their part in the math | none                                                                                                               | another set is six other files and one run of the command                                                                                                                                  |
 
 - **Two more ways to show a win were tried:** a line of light through the winners, which the first game with [reels that open](#reels-that-open) uses ([Slice 12d](#slice-12d-a-line-of-light-runs-through-the-winners)), and a figure that causes it, which no game asks for yet. `wins.style` has room for them, and an unknown word is refused by name.
 - **The first real game keeps its boxes.** About it the owner said on Dec 29, 2026: "I mean the win boxes look good, but it overall feels a bit lackluster." Other games come first, so nothing is planned for it here. Slices 6, 7 and 8 use the values of this plan and wait for nothing of that game.
@@ -695,14 +695,14 @@ The dark sheet of the style `symbols` covered the whole opening of the reels, wh
 
 - **`wins.dim` turns it on,** beside `wins.style` `symbols`:
 
-| Field         | What it says                                                                  | Allowed    | Without it                |
-| ------------- | ----------------------------------------------------------------------------- | ---------- | ------------------------- |
-| `wins.dim`    | how much of its brightness a losing symbol loses                              | 0.2 to 0.7 | the dark sheet, as before |
-| `wins.grow`   | how much larger a winner becomes                                              | 0 to 0.2   | 0.12                      |
-| `wins.easeMs` | the time in which both come, and in which they pass from one line to the next | 100 to 400 | 180                       |
+| Field         | What it says                                                                  | Allowed    | Without it                                                  |
+| ------------- | ----------------------------------------------------------------------------- | ---------- | ----------------------------------------------------------- |
+| `wins.dim`    | how much of its brightness a losing symbol loses                              | 0.2 to 0.7 | 0.45 ([Slice 12j](#slice-12j-wins-grow-and-dim-by-default)) |
+| `wins.grow`   | how much larger a winner becomes                                              | 0 to 0.2   | 0.13 ([Slice 12j](#slice-12j-wins-grow-and-dim-by-default)) |
+| `wins.easeMs` | the time in which both come, and in which they pass from one line to the next | 100 to 400 | 180                                                         |
 
-- **The other two without it, or any of them beside another style, are refused by name.** A game without `wins.dim` looks as before and its folder stays the same. The games in the repository stay as they are, and the tests use copies of them. The first game with [reels that open](#reels-that-open) begins with 0.45, 0.15 and 180.
-- **No sheet and no other shade.** Each losing symbol is darkened itself, with its own light, shadow and clip, and steps back to 95% of its size. The sheen of a clip and the particles are not dimmed. While one line is shown, only its symbols are enlarged, and those of the other lines have a little less than half of the dimming. An open reel that did not win is dimmed as a whole, and one that won keeps its size. The picture beneath it is never dimmed.
+- **Any of them beside another style is refused by name.** Until [Slice 12j](#slice-12j-wins-grow-and-dim-by-default), a game had to name `wins.dim` for this look, and the other two were refused without it. Since then it is the default, and a game's `game.json` can still ask for the dark sheet with `dim` 0. The tests of this slice use copies of the games. The first game with [reels that open](#reels-that-open) begins with 0.45, 0.15 and 180.
+- **No sheet and no other shade.** Each losing symbol is darkened itself, with its own light, shadow and clip, and keeps its size. The sheen of a clip and the particles are not dimmed. While one line is shown, only its symbols are enlarged, and those of the other lines are dimmed as any losing symbol. An open reel that did not win is dimmed as a whole, and one that won keeps its size. The picture beneath it is never dimmed.
 - **What gives way when the growth does not fit is the growth.** The stage measures the solid part of each picture once while the game loads. The solid parts of two winners, and of a winner and an open reel, stay 1% of the smaller side of a cell apart, and at least 1 scene pixel. A winner that code draws has no picture to measure and keeps its size.
 - **At the edge of the window** a winner is drawn past the opening only in a scene without a mask picture for the reels, a frame and an overlay. In every other scene its solid part stays inside the opening.
 - **A round that pays its bet or less is not touched,** and the check of Slice 5c fails on a dimmed or enlarged symbol in it. With less movement or a strength of 0 the losing symbols are dimmed and nothing grows or breathes.
@@ -780,6 +780,24 @@ With the former values (speed 28, first stop 1,200 ms, `stagger` 280, `startStag
 
 **Verify** Tests walk the opacity and the color through a spin, with a late answer, Anticipation and a press. In a browser, at 3.5 screen pixels for each point and in both layouts, no solid pixel of a rolling symbol changes, the copy shows only above a symbol, a landed symbol and the ground keep their color, the pictures at rest are the same with and without either, and a round makes no texture, buffer or program.
 
+### Slice 12j: Wins grow and dim by default
+
+- **Status:** authorized on Jan 1, 2027
+- **Merge:** on green
+- **Depends on:** Slices 12e, 12f
+- **Touches:** `libs/mechanaria/engine/**`, `libs/mechanaria/modules/win-highlight/**`, `libs/mechanaria/groups/**`, `libs/mechanaria/games/**`, `apps/mechanaria/client/**`, `docs/plans/mechanaria-play-a-game.md`
+
+**Outcome** Every game shows a win well without setting anything: winners grow by 13% in 180 ms with a small overshoot and breathe, every other symbol keeps its size and goes 45% of the way to the scene's own dim color, and a return at or below the bet changes only the amount. **Changes for members** None in the demo, which keeps its boxes. 12i: in preparation.
+
+- **`symbols` is the default style,** with `dim` 0.45, `grow` 0.13 and `easeMs` 180. A new setting `dimColor` is black unless a game names its own. `dim` 0 still gives the dark sheet.
+- **A winner also gets its own picture once more, added as light,** 0.22 of it. A symbol that a clip draws, or that code draws, gets none. The light travels and fades with its reel.
+- **All winners together first, then each line.** One win is shown for 1,250 ms with its coming and leaving. Several stand together for 900 ms, or as long as the amount counts, and then each line has 600 ms, or 3,000 ms divided by their number if that is shorter. A press ends all of it at once. The same order holds with the style `boxes`.
+- **`time` is now the time of each line and `maxTime` that of all lines.** `togetherMs` and `oneMs` are new. A game that sets `maxTime` keeps its number, and its lines share that.
+- **A return at or below the bet shows only the amount,** by the new default `auto` of `quiet`. In a round whose symbols fall, `auto` shows the plain box, because a player has to see what leaves. Pocket Lines names `box` and `boxes` itself.
+- **The amount of such a return is shown with its result,** 170 ms after the last reel stops, and is cleared when the next spin starts. Until then it can be read for as long as the player likes.
+
+**Verify** Size, darkness and light follow the named numbers in steps of 10 ms for one, three and ten lines, and go back from where they are within 180 ms whenever they are taken away. No two winners overlap in any frame with fifteen winners, a corner cell, both layouts, portrait rows of another height and one and three open reels. Returns of zero, half the bet, exactly the bet and a hundredth above it. In a started game, the amount of a quiet return appears 170 ms after the last reel stops, at most two pictures later, and stays until the next spin starts. A press, a spin 100 ms and 350 ms after a win, a rotation, a reload and lost graphics in the coming, the holding and the leaving. A round makes and uploads no texture, and the draws with fifteen winners are named before and after.
+
 ### Slice 13: The shared interface over a game
 
 - **Status:** merged in #996
@@ -798,6 +816,28 @@ Rules:
 - The scene makes room for the interface: every reel and open tall picture stays clear of each control at every size. The interface never moves for a scene.
 - A game that asks for the interface and has its own buttons or displays, has no counter, or uses a currency without two decimals, is refused by name.
 - The celebration check reads the amount and the word on the page when the scene shows no amount, and fails when neither shows one.
+
+### Slice 13a: Sounds with several files
+
+- **Status:** authorized on Jan 1, 2027
+- **Merge:** on green
+- **Depends on:** Slice 12g
+- **Touches:** `apps/mechanaria/**`, `libs/mechanaria/engine/**`, `libs/mechanaria/modules/counter/**`, `libs/mechanaria/modules/reels/**`, `libs/mechanaria/groups/reel-set/**`, `libs/mechanaria/games/**`, `libs/mechanaria/tools/**`, `libs/mechanaria/studio/preview/**`, `docs/plans/mechanaria-play-a-game.md`
+
+A sound of the bank can have several files and stays one sound with one name for the rest of the engine. One is taken by chance, never the one just played, with small differences in pitch and level. A variant can have one file for each reel, and a reel's stop names its reel. A game may set a limiter, and the counter may name a sound for a win and one for a big win. A game with none of this sounds as before. A sound of its own for the Spin button follows with the shared interface.
+
+New games and the sample games play no sound while the reels roll. The reels' template brings no sound for `spinLoop`, which is optional and which a game may still set. A game that has one plays it as before. The [sound of the place](mechanaria-full-screen-demo.md#slice-3d-the-sound-of-the-place) needs no second way for sounds with several versions.
+
+Rules:
+
+- The chance belongs to the sound alone. It touches no round, no picture and no film.
+- A win's sound plays once at most in a round, with the first amount that is celebrated, also when the round is skipped, and ends when the next round is asked for. A jump to before the win, or another round that is resumed, lets it be heard again. A round that pays its bet or less starts none, and the amount of the round before starts none. The counter plays it, and no orchestration, because a skip runs none.
+- A skip plays no reel stop and ends those that play, so stops never pile up. The win's sound is the only one that a skip brings.
+- The first press of a page is heard too, whichever of the page's listeners hears it first.
+- The celebration check refuses a win's sound in every loss and every return up to the bet, also when both play it.
+- The limiter is the browser's compressor, last before the speakers. Below its threshold it scales every quiet sound by the same constant factor and compresses nothing. In a fresh audio context the first sound comes out a little softer than the ones after it, which is left so.
+- A sound with fewer files for a variant than the reels it names is refused by name.
+- Real Safari is untested.
 
 ### Slice 13b: A Spin button that stops the reels
 

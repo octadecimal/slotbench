@@ -143,5 +143,20 @@ export const soundSchema = z.strictObject({
   kind: z.enum(["music", "ambience", "effect"]),
   loops: z.boolean().default(false),
   volume: z.number().min(0).max(1).default(1),
+  vary: z
+    .strictObject({
+      pitch: z
+        .number()
+        .min(0)
+        .max(0.2)
+        .describe("The share by which the speed may be higher or lower."),
+      decibels: z
+        .number()
+        .min(0)
+        .max(6)
+        .describe("By how many decibels it may be louder or softer."),
+    })
+    .optional()
+    .describe("How much one playing of it differs from another, by chance."),
 });
 export type Sound = z.infer<typeof soundSchema>;

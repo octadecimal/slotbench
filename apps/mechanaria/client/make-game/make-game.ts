@@ -26,7 +26,10 @@ import {
 } from "@slotbench/scene";
 import { mustPass } from "mechanaria-engine-core/contract";
 import { formatMoney } from "mechanaria-engine-core/money";
-import { assetManifestSchema } from "mechanaria-engine-core/systems/frontend/assets";
+import {
+  assetManifestSchema,
+  soundFiles,
+} from "mechanaria-engine-core/systems/frontend/assets";
 import { checkRecordedRound } from "mechanaria-engine-core/wire";
 import { readGameFolder } from "mechanaria-game-folder";
 import pocketGame from "mechanaria-pocket-lines/game.json" with { type: "json" };
@@ -417,7 +420,7 @@ async function writeGame(
     for (const { file } of image.levels) files.add(file);
   }
   for (const sound of Object.values(originalAssets.sounds)) {
-    for (const { file } of sound.levels) files.add(file);
+    for (const file of soundFiles(sound).flat()) files.add(file);
   }
   for (const file of files)
     await copyFile(join(pocket, "assets", file), join(folder, "assets", file));
@@ -2223,7 +2226,7 @@ async function writeGame(
           },
           settings: {
             timeForEachWin: winRules.boxTime,
-            "highlight.maxTime": winRules.maxBoxesTime,
+            "highlight.maxTime": winRules.maxLinesTime,
             "highlight.mediumLimit": mediumLimit,
             "highlight.bigLimit": bigLimit,
             "highlight.strength": strength,
@@ -2235,6 +2238,9 @@ async function writeGame(
             }),
             ...(list.wins?.dim !== undefined && {
               "highlight.dim": list.wins.dim,
+            }),
+            ...(list.wins?.dimColor !== undefined && {
+              "highlight.dimColor": list.wins.dimColor,
             }),
             ...(list.wins?.grow !== undefined && {
               "highlight.grow": list.wins.grow,

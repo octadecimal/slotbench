@@ -1637,7 +1637,7 @@ export function StudioHost<Draft>({
             <footer className="studio-preview-start-footer">
               <div className="studio-welcome-footer-meta">
                 <p className="studio-welcome-copyright">
-                  © 2026{" "}
+                  © 2027{" "}
                   <a
                     href="https://www.octadecimal.com"
                     target="_blank"

@@ -1,6 +1,9 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { published } from "mechanaria-engine-core/contract";
-import { assetManifestSchema } from "mechanaria-engine-core/systems/frontend/assets";
+import {
+  assetManifestSchema,
+  soundFiles,
+} from "mechanaria-engine-core/systems/frontend/assets";
 import { expect, it } from "vitest";
 import { registry } from "./registry.ts";
 import { bankOf } from "./workbench/sounds.ts";
@@ -36,14 +39,17 @@ it("lists each sound that a module brings, and no file is left over", () => {
   expect(Object.keys(sounds)).toEqual(
     expect.arrayContaining(Object.keys(bankOf(registry))),
   );
-  const listed = Object.values(sounds).map(({ levels }) => levels[0]?.file);
+  const listed = Object.values(sounds).flatMap((sound) =>
+    soundFiles(sound).flat(),
+  );
   const files = readdirSync(new URL("sounds/", assets));
   expect(files.map((name) => `sounds/${name}`).sort()).toEqual(listed.sort());
 });
 
 it("says how long each sound is", () => {
-  for (const [id, { levels, seconds }] of Object.entries(sounds)) {
-    const wav = readFileSync(new URL(levels[0]?.file ?? "", assets));
+  for (const [id, sound] of Object.entries(sounds)) {
+    const { seconds } = sound;
+    const wav = readFileSync(new URL(soundFiles(sound)[0]?.[0] ?? "", assets));
     // A WAV file has its bytes for each second at 28, and the bytes of its sound at 40.
     const length = wav.readUInt32LE(40) / wav.readUInt32LE(28);
     expect([id, Math.round(length * 1000)]).toEqual([id, seconds * 1000]);

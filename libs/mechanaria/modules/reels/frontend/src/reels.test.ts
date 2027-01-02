@@ -193,6 +193,7 @@ function play(
     movingEvents,
     playing: audio.playing,
     started: audio.started,
+    takes: audio.takes,
     places,
     isAtRest,
     advance,
@@ -613,6 +614,22 @@ describe("the sounds", () => {
       });
       expect(started()).toEqual([spin, stop, stop, stop]);
       expect(playing()).toEqual([]);
+    },
+  );
+
+  it.each([120, 0])(
+    "name the reel that each stop is for, with a stagger of %i",
+    async (stagger) => {
+      const { call, takes, advance } = play({ stagger });
+      call("spin");
+      await advance(500);
+      call("stop");
+      await advance(long);
+      expect(
+        takes()
+          .slice(1)
+          .map(({ place }) => place),
+      ).toEqual([0, 1, 2]);
     },
   );
 

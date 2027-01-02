@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer as createSocket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,7 +10,7 @@ import { mustPass } from "mechanaria-engine-core/contract";
 import { checkRecordedRound } from "mechanaria-engine-core/wire";
 import sharp from "sharp";
 import { createServer as vite, type ViteDevServer } from "vite";
-import { copyGame, session } from "./game-folder.ts";
+import { boxesLook, copyGame, session } from "./game-folder.ts";
 import { compare } from "./pictures.ts";
 import { createServer, freePort } from "./server.ts";
 import { listenToSpeakers, soundsInOrder } from "./speakers.ts";
@@ -541,6 +541,8 @@ test.beforeAll(async () => {
     copyGame(s6ArRoot, "sample-six"),
     copyGame(plRoot, "pocket-lines"),
   ]);
+  // These tests time and look at the gold boxes and their sheet.
+  await Promise.all([boxesLook(s6Folder), boxesLook(s6ArFolder)]);
   await Promise.all([
     prepareSampleSixRounds(s6Folder),
     preparePocketLinesRounds(plFolder),
@@ -748,11 +750,23 @@ test.describe("wins in three sizes", () => {
     await assertWinLengthAndSheet(page, "multi2", 2800, 0.22, 3);
   });
 
-  test("second line of round 188 eases new cells open and dims prior boxes smoothly", async ({
+  test("second line of round 188 stands open from the win's start and takes over without a jump", async ({
     page,
   }) => {
-    const srv = await startGameServer(s6Folder, "r188");
-    const url = await clientUrl(s6Folder, "s6");
+    // Each line stands for 1500 ms here, so that a whole pulse of the glow behind a winner,
+    // 880 ms, fits into each line once it has settled.
+    const folder = join(workerTemp, "s6-long-lines");
+    await cp(s6Folder, folder, { recursive: true });
+    const gamePath = join(folder, "game.json");
+    const doc = JSON.parse(await readFile(gamePath, "utf8")) as {
+      frontend: {
+        children: { winPresentation: { settings: Record<string, unknown> } };
+      };
+    };
+    doc.frontend.children.winPresentation.settings["timeForEachWin"] = 1500;
+    await writeFile(gamePath, JSON.stringify(doc, null, 2));
+    const srv = await startGameServer(folder, "r188");
+    const url = await clientUrl(folder, "s6-long-lines");
     const up = await openGame(page, url, figureView, { listenSpeakers: true });
     const restRaw = await grabRaw(page);
     const lineWinCount = async () =>
@@ -763,62 +777,94 @@ test.describe("wins in three sizes", () => {
     const newPt = { x: 160, y: 110 };
     const oldPt = { x: 160, y: 158 };
     const losePt = { x: 160, y: 62 };
+    const colorAt = (frame: RawImage, { x, y }: { x: number; y: number }) =>
+      pixelAt(frame, x, y);
+    const apart = (one: readonly number[], other: readonly number[]) =>
+      Math.max(...[0, 1, 2].map((c) => Math.abs(one[c]! - other[c]!)));
+    /** The least and the most of each channel of the old cell over one pulse. */
+    const onePulse = async () => {
+      const seen: (readonly number[])[] = [];
+      for (let t = 0; t < 880; t += 16) {
+        await page.clock.runFor(16);
+        seen.push(colorAt(await grabRaw(page), oldPt));
+      }
+      return {
+        low: [0, 1, 2].map((c) => Math.min(...seen.map((one) => one[c]!))),
+        high: [0, 1, 2].map((c) => Math.max(...seen.map((one) => one[c]!))),
+      };
+    };
+    const untilChime = async (count: number) => {
+      for (let i = 0; i < 250 && (await lineWinCount()) < count; i++) {
+        await page.clock.runFor(16);
+      }
+      expect(await lineWinCount()).toBe(count);
+    };
 
     await holdTime(page);
     await startVerifiedSpin(page, srv);
     await page.clock.runFor(2000);
-    // Advance until line 1 starts, then advance 544 ms so the 350 ms sheet has fully arrived
-    // and we are just before line 2 starts (~600 ms).
-    for (let i = 0; i < 55 && (await lineWinCount()) < 1; i++) {
-      await page.clock.runFor(16);
-    }
-    expect(await lineWinCount()).toBe(1);
-    await page.clock.runFor(544);
-    const beforeLine2 = await grabRaw(page);
-    const startNew = pixelAt(beforeLine2, newPt.x, newPt.y);
-    const startOld = pixelAt(beforeLine2, oldPt.x, oldPt.y);
-    const startLose = pixelAt(beforeLine2, losePt.x, losePt.y);
 
-    // Step every 16 ms until line 2 starts and through its 160 ms opening + box dimming (272 ms total).
-    const frames: RawImage[] = [beforeLine2];
-    let prevNew = startNew;
-    let maxStep = 0;
-    let sawLine2 = false;
-    for (let t = 0; t < 272; t += 16) {
+    // The win opens both lines at once: line 2's cell stays as it landed, while the sheet
+    // comes over a cell that lost.
+    await untilChime(1);
+    const landed = await grabRaw(page);
+    let before = landed;
+    for (let t = 16; t <= 560; t += 16) {
       await page.clock.runFor(16);
-      if (!sawLine2 && (await lineWinCount()) >= 2) sawLine2 = true;
       const frame = await grabRaw(page);
-      frames.push(frame);
-      const curNew = pixelAt(frame, newPt.x, newPt.y);
-      const curOld = pixelAt(frame, oldPt.x, oldPt.y);
-      const curLose = pixelAt(frame, losePt.x, losePt.y);
-      const step = Math.max(
-        Math.abs(curNew[0] - prevNew[0]),
-        Math.abs(curNew[1] - prevNew[1]),
-        Math.abs(curNew[2] - prevNew[2]),
-      );
-      if (step > maxStep) maxStep = step;
       expect(
-        step,
-        `round 188 new cell [0,1] jumped at +${t + 16} ms (${prevNew.join(",")} -> ${curNew.join(",")})`,
+        apart(colorAt(frame, newPt), colorAt(landed, newPt)),
+        `round 188 new cell [0,1] changed at +${t} ms of the win`,
+      ).toBeLessThanOrEqual(2);
+      expect(
+        apart(colorAt(frame, losePt), colorAt(before, losePt)),
+        `round 188 losing cell [0,0] jumped at +${t} ms of the win`,
       ).toBeLessThanOrEqual(8);
-      for (const c of [0, 1, 2] as const) {
-        // Default gilded includes a subtle behind-symbol glow pulse (~11/255 across 208 ms).
-        expect(
-          Math.abs(curOld[c] - startOld[c]),
-          `round 188 old cell [0,2] changed at +${t + 16} ms`,
-        ).toBeLessThanOrEqual(14);
-        expect(
-          Math.abs(curLose[c] - startLose[c]),
-          `round 188 losing cell [0,0] changed at +${t + 16} ms`,
-        ).toBeLessThanOrEqual(2);
-      }
-      prevNew = curNew;
+      before = frame;
     }
-    expect(sawLine2).toBe(true);
-    // New cell must have brightened substantially from darkened (~83) to bright (~106).
-    expect(prevNew[1] - startNew[1]).toBeGreaterThanOrEqual(15);
-    expect(maxStep).toBeGreaterThan(0);
+    expect(
+      colorAt(landed, losePt)[1] - colorAt(before, losePt)[1],
+    ).toBeGreaterThanOrEqual(15);
+
+    // Line 1 by itself, once settled.
+    await untilChime(2);
+    await page.clock.runFor(272);
+    const lineOne = await onePulse();
+    await page.clock.runFor(1408 - 272 - 880);
+    const beforeLine2 = await grabRaw(page);
+    const startNew = colorAt(beforeLine2, newPt);
+    const startLose = colorAt(beforeLine2, losePt);
+
+    // Step every 16 ms until line 2 starts and through its 160 ms opening + box dimming.
+    const frames: RawImage[] = [beforeLine2];
+    for (let t = 16; t <= 368; t += 16) {
+      await page.clock.runFor(16);
+      frames.push(await grabRaw(page));
+    }
+    expect(await lineWinCount()).toBe(3);
+    const lineTwo = await onePulse();
+    // The old cell is not held against one picture: the glow behind it pulses, so it is held
+    // between its darkest with line 2 and its lightest with line 1, and may not jump.
+    for (let i = 1; i < frames.length; i++) {
+      const cur = colorAt(frames[i]!, oldPt);
+      const label = `round 188 old cell [0,2] at +${i * 16} ms of the handover`;
+      expect(
+        apart(cur, colorAt(frames[i - 1]!, oldPt)),
+        label,
+      ).toBeLessThanOrEqual(8);
+      for (const c of [0, 1, 2]) {
+        expect(cur[c]!, label).toBeGreaterThanOrEqual(lineTwo.low[c]! - 3);
+        expect(cur[c]!, label).toBeLessThanOrEqual(lineOne.high[c]! + 3);
+      }
+      expect(
+        apart(colorAt(frames[i]!, newPt), startNew),
+        `round 188 new cell [0,1] at +${i * 16} ms of the handover`,
+      ).toBeLessThanOrEqual(2);
+      expect(
+        apart(colorAt(frames[i]!, losePt), startLose),
+        `round 188 losing cell [0,0] at +${i * 16} ms of the handover`,
+      ).toBeLessThanOrEqual(2);
+    }
 
     // Also verify Line 1 box (bottom row) dimmed smoothly from 1.0 to 0.55 and Line 2 box (middle row) arrived smoothly.
     // Sample all gold outline pixels in Line 1 and take the median fraction so the passing running light on individual pixels does not mask smooth dimming.
@@ -2568,19 +2614,21 @@ stage.running.call = (action, data) => {
       const landB = await grabRaw(page, col0Clip);
       const landDiff = countDiffPixels(landA, landB, 0);
 
-      // Advance until line-win starts, then into `cherry-win` peak (+1560 ms) and +200 ms later.
+      // Advance until line-win starts. All wins show together from then, and their `cherry-win`
+      // clips peak at +360 ms. At +500 ms the boxes have arrived and the symbols are still
+      // swollen. Compare +200 ms later.
       for (let i = 0; i < 60 && (await countSounds("line-win")) === 0; i++) {
         await page.clock.runFor(50);
       }
       expect(await countSounds("line-win")).toBeGreaterThan(0);
-      await page.clock.runFor(1560);
+      await page.clock.runFor(500);
       const reelsA = await grabRaw(page, reelsClip);
       await page.clock.runFor(200);
       const reelsB = await grabRaw(page, reelsClip);
       const reelsDiff = countDiffPixels(reelsA, reelsB, 0);
 
       // Advance until count finishes (2800 ms) and win-flourish starts while count stands still.
-      await page.clock.runFor(1100);
+      await page.clock.runFor(2160);
       for (let i = 0; i < 8 && !(await up.isEnabled()); i++) {
         await page.clock.runFor(50);
       }
@@ -2691,7 +2739,7 @@ stage.running.call = (action, data) => {
       countDiffPixels(normal.landA, noLand.landA, 0),
       countDiffPixels(normal.landB, noLand.landB, 0),
     );
-    // Compare normal vs reduced at the exact same +1560 ms frame (`cherry-win` peak: scale 1.38, dy -28).
+    // Compare normal vs reduced at the exact same +500 ms frame (`cherry-win` near its peak of scale 1.38, dy -28).
     // Yellow/orange `win-sparkle` stars (#FFF6D0..#FF9900, R/G <= 1.67) over dark teal can never
     // produce deep crimson cherry pixels (R > 130, R > 2.2 * G, B < 80), isolating symbol `win` from stars.
     let winSymbolNewRed = 0;
@@ -2908,9 +2956,9 @@ stage.running.call = (action, data) => {
           });
         }
 
-        // Advance into the combined win celebration + `cherry-win` / `win-sparkle` peak
-        // (after both 600 ms per-line boxes finish) so reduced motion stays pixel-still.
-        await page.clock.runFor(toggleAt === "win" ? 1400 : 1560);
+        // 500 ms after the win starts, its boxes have arrived and the `cherry-win` clips, which
+        // start with them, are still near their peak.
+        await page.clock.runFor(toggleAt === "win" ? 340 : 500);
         const reelsA = await grabRaw(page, reelsClip);
         await page.clock.runFor(200);
         const reelsB = await grabRaw(page, reelsClip);

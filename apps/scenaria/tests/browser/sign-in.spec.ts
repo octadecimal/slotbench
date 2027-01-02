@@ -94,7 +94,7 @@ test('sign-in page names the product and closes with the copyright line', async 
   await open(page);
   await expect(page.getByRole('heading', { level: 1, name: 'Sign in to Scenaria', exact: true })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Scenaria Home' })).toBeVisible();
-  await expect(page.getByRole('contentinfo')).toHaveText('© 2026 Dylan Heyes');
+  await expect(page.getByRole('contentinfo')).toHaveText('© 2027 Dylan Heyes');
   await expect(page.getByText('Open your projects or start a new scene.')).toBeVisible();
 });
 
