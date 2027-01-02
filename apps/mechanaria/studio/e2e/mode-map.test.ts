@@ -50,7 +50,7 @@ test("the mode map shows Pocket Lines and follows the round", async ({
     .evaluateAll((rows) =>
       rows.map((row) => row.getBoundingClientRect().height),
     );
-  expect(heights.filter((height) => height > 40)).toHaveLength(3);
+  expect(heights.filter((height) => height > 40)).toHaveLength(4);
   expect(errors).toEqual([]);
 });
 
