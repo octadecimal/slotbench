@@ -1,0 +1,23 @@
+{
+  "files": {
+    "slice13.test.ts": 16,
+    "slice10.test.ts": 16.1,
+    "slice6.test.ts": 17.3,
+    "slice11-frames-panel.test.ts": 35.3,
+    "slice5.test.ts": 19.1,
+    "slice12-review.test.ts": 15.3,
+    "slice11-new-and-make.test.ts": 19.6,
+    "scene-playback.test.ts": 5.8,
+    "slice12-full.test.ts": 12.5,
+    "ease-to-rest.test.ts": 12.2,
+    "slice12-core.test.ts": 14.4,
+    "slice11-group-d.test.ts": 22.9,
+    "slice11-particle-effect.test.ts": 29.7,
+    "quick-edits.test.ts": 9.7,
+    "slice11-responsive-touch.test.ts": 18.3,
+    "frame.test.ts": 6.1,
+    "mechanaria-webp.test.ts": 10.5,
+    "rest-parity.test.ts": 1.4,
+    "glow.test.ts": 1.3
+  }
+}
