@@ -408,6 +408,14 @@ describe("a sound with variants", () => {
     expect(second?.volume).toBeCloseTo(0.5);
   });
 
+  it("can be played softer than the bank's volume", () => {
+    const { thump, takes } = thumps(from(0, 0));
+    thump.play(0, 0.6);
+    thump.play();
+    expect(takes()[0]?.volume).toBeCloseTo(0.3);
+    expect(takes()[1]?.volume).toBeCloseTo(0.5);
+  });
+
   it("is played as it is without that", () => {
     const { thump, takes } = thumps(from(0.4));
     thump.play();

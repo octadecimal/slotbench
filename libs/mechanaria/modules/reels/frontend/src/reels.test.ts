@@ -206,6 +206,7 @@ function play(
     playing: audio.playing,
     started: audio.started,
     takes: audio.takes,
+    takes: audio.takes,
     places,
     isAtRest,
     advance,
@@ -1856,7 +1857,7 @@ describe("a fall", () => {
   };
 
   it("fades the winners, lets go after them and ends at rest", async () => {
-    const { call, moved, seen, dropped, advance, clock, stopSounds } =
+    const { call, moved, seen, dropped, advance, clock, stopSounds, takes } =
       falling();
     const fall = call("fall", { before, after });
     await advance(96);
@@ -1877,6 +1878,9 @@ describe("a fall", () => {
     // Reel 1 lands its three cells last, 310 ms after they were let go.
     await advance(320);
     expect(stopSounds()).toBe(2);
+    // Each names its reel, and both are softer than a stop of the spin.
+    expect(takes().map(({ place }) => place)).toEqual([0, 1]);
+    for (const { volume } of takes()) expect(volume).toBeCloseTo(0.6);
     expect(fall.settled).toBe(false);
     await advance(192);
     expect(fall.settled).toBe(true);

@@ -10,6 +10,8 @@ import { knockAt, type Knock } from "./motion.ts";
 
 /** In which the winners fade out, and with less movement the new symbols fade in. */
 const fadeMs = 180;
+/** A symbol that lands is softer than a reel that stops. */
+const landingLevel = 0.6;
 /** Two reels' sounds are never closer than this. */
 const soundGapMs = 55;
 
@@ -78,10 +80,13 @@ export function startFall(
   const lastHit = Math.max(0, ...plan.map(({ hit }) => hit));
   /** Each reel's first hit, the earliest first, until it has sounded. */
   const toSound = reels
-    .map((reel) =>
-      Math.min(...plan.filter((move) => move.reel === reel).map((m) => m.hit)),
-    )
-    .sort((a, b) => a - b);
+    .map((reel) => ({
+      reel,
+      hit: Math.min(
+        ...plan.filter((move) => move.reel === reel).map(({ hit }) => hit),
+      ),
+    }))
+    .sort((a, b) => a.hit - b.hit);
   let soundAt = -Infinity;
   /** When the rows take what the fall brings. */
   const dropAt = reducedMotion ? fadeMs : fadeMs + letGoMs;
@@ -131,10 +136,11 @@ export function startFall(
         falling < hit ? -aboveAt(move, falling) : knockAt(knock, falling - hit);
       area.reel(reel).moveSlot(row, down, row < cells);
     }
-    if (falling >= (toSound[0] ?? Infinity) && now - soundAt >= soundGapMs) {
+    const next = toSound[0];
+    if (next && falling >= next.hit && now - soundAt >= soundGapMs) {
       toSound.shift();
       soundAt = now;
-      sound?.play();
+      sound?.play(next.reel, landingLevel);
     }
     if (falling >= lastHit + knock.restMs) finish();
   });
