@@ -810,3 +810,101 @@ describe("a soft edge on the stage", () => {
     expect(glows).toHaveLength(1);
   });
 });
+
+describe("a symbol that moves on its own", () => {
+  /** A symbol of the first reel in this row, with everything that is drawn for it. */
+  function cellOf(row: 1 | 2, zone = 0) {
+    const built = table({ symbolClips: true });
+    const reel = built.area.reel(0);
+    if (zone > 0) reel.fadeEdges(zone);
+    reel.prepareTrail?.();
+    const before = new Set(all(built.built.container));
+    const box = built.area.grid.cells[0]![row]!;
+    const symbol = reel.attachSymbol(
+      { x: box.x + box.width / 2, y: box.y + box.height / 2 },
+      row,
+    );
+    symbol.show([...built.scene.symbols.keys()][0]);
+    const added = all(built.built.container).filter(
+      (node) => !before.has(node),
+    );
+    const sprites = () =>
+      added.filter(
+        (node): node is Sprite => node instanceof Sprite && node.visible,
+      );
+    return { ...built, reel, added, sprites, cell: box.height };
+  }
+
+  it("takes its shadow and the place of its clip along, and comes back", () => {
+    const { reel, added, sprites, cell } = cellOf(2);
+    const at = sprites().map((sprite) => sprite.y);
+    // The picture and its shadow.
+    expect(at).toHaveLength(2);
+    const clipPlace = added.find(
+      (node) => node.constructor === Container && node.children.length === 0,
+    )!;
+
+    reel.moveSlot(2, -1.5);
+    expect(sprites().map((sprite) => sprite.y)).toEqual(
+      at.map((y) => y - 1.5 * cell),
+    );
+    expect(clipPlace.position.y).toBeCloseTo(-1.5 * cell);
+
+    reel.moveSlot(2, 0);
+    expect(sprites().map((sprite) => sprite.y)).toEqual(at);
+    expect(clipPlace.position.y).toBe(0);
+  });
+
+  it("fades its clip with its shadow and its picture", () => {
+    const { reel, added, sprites } = cellOf(2);
+    const clipPlace = added.find(
+      (node) => node.constructor === Container && node.children.length === 0,
+    )!;
+    reel.fadeSlot(2, 0.25);
+    expect([...sprites(), clipPlace].map(({ alpha }) => alpha)).toEqual([
+      0.25, 0.25, 0.25,
+    ]);
+  });
+
+  it("has no faint copy while it is away from its place", () => {
+    const { reel, sprites } = cellOf(1);
+    reel.roll(0, { distance: 2, trail: 0.3 });
+    expect(sprites()).toHaveLength(3);
+    reel.moveSlot(1, -0.5);
+    expect(sprites()).toHaveLength(2);
+    reel.moveSlot(1, 0);
+    expect(sprites()).toHaveLength(3);
+  });
+
+  it("is cut at the top of the opening while it comes from above, and no longer in place", () => {
+    const built = cellOf(1, 0.4);
+    const { reel } = built;
+    const { top, row } = openingOf(built);
+    const meshes = () => drawnMeshes(built.built.container);
+
+    // Three rows up, it lies above the opening: nothing of it is drawn.
+    reel.moveSlot(1, -3, true);
+    expect(meshes()).toEqual([]);
+    expect(built.sprites()).toEqual([]);
+
+    // On its way in, the zone at the top is no deeper than the way left.
+    reel.moveSlot(1, -1.1, true);
+    expect(meshes().map((line) => line.top)).toEqual(
+      meshes().map(() => expect.closeTo(top)),
+    );
+    expect(meshes()[0]!.depth).toBeCloseTo(0.4 * row);
+
+    reel.moveSlot(1, -0.9, true);
+    expect(built.sprites()).toHaveLength(2);
+    reel.moveSlot(1, 0, true);
+    expect(meshes()).toEqual([]);
+    expect(built.sprites()).toHaveLength(2);
+  });
+
+  it("is not cut where it only sinks from one row of the opening to the next", () => {
+    const built = cellOf(1, 0.4);
+    built.reel.moveSlot(1, -1);
+    expect(drawnMeshes(built.built.container)).toEqual([]);
+    expect(built.sprites()).toHaveLength(2);
+  });
+});
