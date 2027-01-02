@@ -38,6 +38,7 @@ async function openSample() {
       minimumSpinMs: 0,
       betLevels: [bet],
       autoplay: false,
+      quickStop: false,
       turbo: false,
     },
   });

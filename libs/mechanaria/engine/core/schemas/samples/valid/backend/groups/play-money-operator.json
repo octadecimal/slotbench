@@ -6,7 +6,8 @@
   "children": {
     "session": {
       "library": "mechanaria-session-backend",
-      "version": "0.1.0"
+      "version": "0.1.0",
+      "settings": { "quickStop": true }
     },
     "wallet": {
       "library": "mechanaria-wallet-backend",
@@ -70,6 +71,10 @@
       "autoplay": {
         "child": "session",
         "setting": "autoplay"
+      },
+      "quickStop": {
+        "child": "session",
+        "setting": "quickStop"
       },
       "turbo": {
         "child": "session",

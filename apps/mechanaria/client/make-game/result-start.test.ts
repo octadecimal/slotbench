@@ -41,6 +41,7 @@ async function start(
       minimumSpinMs: 0,
       betLevels: [String(bet)],
       autoplay: false,
+      quickStop: false,
       turbo: false,
     },
   });

@@ -207,6 +207,7 @@ export const standInRound: SampleRound = {
       betLevels: ["100"],
       minimumSpinMs: 0,
       autoplay: false,
+      quickStop: false,
       turbo: false,
     },
   },

@@ -37,6 +37,7 @@ export const engineFields: Fields = {
     start: 0,
   },
   "rules.autoplay": { type: "boolean", start: false },
+  "rules.quickStop": { type: "boolean", start: false },
   "rules.turbo": { type: "boolean", start: false },
   "settled.bet": {
     type: "money",

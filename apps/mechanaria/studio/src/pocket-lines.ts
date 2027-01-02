@@ -22,6 +22,7 @@ const session: SampleRound["session"] = {
     betLevels: [bet, "200", "500", "1000"],
     minimumSpinMs: 0,
     autoplay: false,
+    quickStop: false,
     turbo: false,
   },
 };

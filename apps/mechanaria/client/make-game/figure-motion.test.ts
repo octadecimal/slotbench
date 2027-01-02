@@ -335,6 +335,7 @@ describe("figure motion", () => {
                 betLevels: ["100"],
                 minimumSpinMs: 0,
                 autoplay: false,
+                quickStop: false,
                 turbo: false,
               },
             })
@@ -621,6 +622,7 @@ describe("figure motion", () => {
                 betLevels: ["100"],
                 minimumSpinMs: 0,
                 autoplay: false,
+                quickStop: false,
                 turbo: false,
               },
             })

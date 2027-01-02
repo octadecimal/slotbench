@@ -82,6 +82,8 @@ export const sessionRulesSchema = z.strictObject({
   betLevels: z.array(betSchema).min(1),
   minimumSpinMs: z.int().nonnegative(),
   autoplay: z.boolean(),
+  /** Whether the player may stop the reels. A server that does not say so does not allow it. */
+  quickStop: z.boolean().default(false),
   turbo: z.boolean(),
 });
 export type SessionRules = z.infer<typeof sessionRulesSchema>;

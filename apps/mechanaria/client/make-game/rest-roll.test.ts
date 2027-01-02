@@ -29,6 +29,7 @@ async function start(name: string, startStagger: number) {
       minimumSpinMs: 0,
       betLevels: ["1000000"],
       autoplay: false,
+      quickStop: false,
       turbo: false,
     },
   });

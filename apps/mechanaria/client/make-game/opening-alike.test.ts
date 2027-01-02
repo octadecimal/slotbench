@@ -52,6 +52,7 @@ async function openingOf(name: string, loss: boolean) {
                 betLevels: ["100"],
                 minimumSpinMs: 0,
                 autoplay: false,
+                quickStop: false,
                 turbo: false,
               },
             }

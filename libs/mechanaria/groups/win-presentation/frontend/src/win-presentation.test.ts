@@ -268,6 +268,7 @@ function open(
       betLevels: ["200"],
       minimumSpinMs: 0,
       autoplay: false,
+      quickStop: false,
       turbo: false,
     },
   });
@@ -751,6 +752,7 @@ it("fades a finished win's marks and amount within 300 ms when a new spin starts
       betLevels: ["200"],
       minimumSpinMs: 0,
       autoplay: false,
+      quickStop: false,
       turbo: false,
     },
   });

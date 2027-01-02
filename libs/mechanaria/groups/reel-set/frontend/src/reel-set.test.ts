@@ -334,6 +334,7 @@ function playRound(
       betLevels: ["200"],
       minimumSpinMs: 0,
       autoplay: false,
+      quickStop: false,
       turbo: false,
     },
   });
@@ -1947,6 +1948,7 @@ describe("stopped reels keep their landed symbols until the next spin", () => {
           betLevels: ["200"],
           minimumSpinMs: 0,
           autoplay: false,
+          quickStop: false,
           turbo: false,
         },
       });
@@ -2393,6 +2395,7 @@ describe("stopped reels keep their landed symbols until the next spin", () => {
         betLevels: ["100"],
         minimumSpinMs: 0,
         autoplay: false,
+        quickStop: false,
         turbo: false,
       },
     });

@@ -119,6 +119,7 @@ export async function withSharedInterface(
   delete children["winPresentation"]?.references?.["counter.root"];
   Object.assign(game.backend.children.operator.settings, {
     autoplay: true,
+    quickStop: false,
     ...operator,
   });
   await writeFile(path, JSON.stringify(game, null, 2));

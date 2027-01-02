@@ -68,6 +68,7 @@ export function createSession(
         betLevels: String(settings["betLevels"]).trim().split(/\s+/),
         minimumSpinMs: settings["minimumSpinMs"],
         autoplay: settings["autoplay"],
+        quickStop: settings["quickStop"],
         turbo: settings["turbo"],
       },
       ...more,

@@ -43,6 +43,7 @@ async function open(change: (game: Game) => void = () => {}) {
             betLevels: ["100"],
             minimumSpinMs: 0,
             autoplay: false,
+            quickStop: false,
             turbo: false,
           },
         },
