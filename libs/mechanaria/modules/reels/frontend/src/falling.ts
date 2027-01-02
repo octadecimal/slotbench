@@ -131,7 +131,8 @@ export function startFall(
       const { reel, row, cells, hit } = move;
       const down =
         falling < hit ? -aboveAt(move, falling) : knockAt(knock, falling - hit);
-      area.reel(reel).moveSlot(row, down, row < cells);
+      // Only on its way in. Its knock keeps what hangs over the opening, as at rest.
+      area.reel(reel).moveSlot(row, down, falling < hit && row < cells);
     }
     while (toSound[0] && falling >= toSound[0].hit) {
       const { reel, hit } = toSound.shift()!;

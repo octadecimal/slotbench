@@ -107,6 +107,8 @@ interface Options {
   readonly glows?: boolean;
   /** The nodes of the portrait layout that it does not show. */
   readonly hiddenInPortrait?: readonly string[];
+  /** With symbol pictures this much higher, so that they hang over their cells. */
+  readonly symbolsRaised?: number;
 }
 
 /** The same elements, with the named ones not shown. */
@@ -129,8 +131,25 @@ function table({
   gpuHooks,
   glows,
   hiddenInPortrait,
+  symbolsRaised = 0,
 }: Options = {}) {
-  const read = readScene(wholeGame);
+  const drawn = readScene(wholeGame);
+  const read = {
+    ...drawn,
+    symbols: new Map(
+      [...drawn.symbols].map(([id, look]) => {
+        const { transform } = look.symbol;
+        const ty = transform.ty - symbolsRaised;
+        return [
+          id,
+          {
+            ...look,
+            symbol: { ...look.symbol, transform: { ...transform, ty } },
+          },
+        ];
+      }),
+    ),
+  };
   const motion: MotionDocument = {
     schemaVersion: 1,
     rigs: [],
@@ -813,8 +832,8 @@ describe("a soft edge on the stage", () => {
 
 describe("a symbol that moves on its own", () => {
   /** A symbol of the first reel in this row, with everything that is drawn for it. */
-  function cellOf(row: 1 | 2, zone = 0) {
-    const built = table({ symbolClips: true });
+  function cellOf(row: 0 | 1 | 2, zone = 0, symbolsRaised = 0) {
+    const built = table({ symbolClips: true, symbolsRaised });
     const reel = built.area.reel(0);
     if (zone > 0) reel.fadeEdges(zone);
     reel.prepareTrail?.();
@@ -900,6 +919,33 @@ describe("a symbol that moves on its own", () => {
     reel.moveSlot(1, 0, true);
     expect(meshes()).toEqual([]);
     expect(built.sprites()).toHaveLength(2);
+  });
+
+  it("lets what hangs over the opening at rest come in with its landing", () => {
+    const built = cellOf(0, 0.4, 20);
+    const { reel } = built;
+    const { top } = openingOf(built);
+    // How high each picture reaches at rest.
+    const reaches = built
+      .sprites()
+      .map((sprite) =>
+        heightInGroup(
+          sprite.parent!,
+          sprite.y + sprite.bounds.minY * sprite.scale.y,
+        ),
+      );
+    const over = top - Math.min(...reaches);
+    expect(over).toBeGreaterThan(1);
+    const highest = () =>
+      Math.min(...drawnMeshes(built.built.container).map((line) => line.top));
+
+    reel.moveSlot(0, -0.5, true);
+    expect(highest()).toBeCloseTo(top);
+    reel.moveSlot(0, -0.2, true);
+    expect(highest()).toBeCloseTo(top - over / 2);
+    // Almost in place, almost nothing of it is still missing.
+    reel.moveSlot(0, -0.004, true);
+    expect(highest()).toBeCloseTo(top - over * 0.99);
   });
 
   it("is not cut where it only sinks from one row of the opening to the next", () => {

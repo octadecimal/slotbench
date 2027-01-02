@@ -1835,13 +1835,15 @@ describe("a fall", () => {
       [0, 2],
       [1, 2],
     ],
+    settings = {},
     ...options
   }: {
     reducedMotion?: boolean;
     byHand?: boolean;
+    settings?: Parameters<typeof play>[0];
     removed?: readonly (readonly [number, number])[];
   } = {}) => {
-    const played = play({}, undefined, {
+    const played = play(settings, undefined, {
       symbols: ["a", "b", "c", "x", "y"],
       round: round(removed),
       ...options,
@@ -1899,6 +1901,26 @@ describe("a fall", () => {
     // Once the sounds are over, it asks for nothing more.
     await advance(1100);
     expect(clock.waiting()).toBe(0);
+  });
+
+  it("says that a symbol comes from above only until its hit", async () => {
+    const played = falling({ settings: { knock: "ringing", bounce: 0.12 } });
+    const { call, advance } = played;
+    const top = played.stage.system.element(area).reel(0);
+    call("fall", { before, after });
+    let landed = false;
+    let above = 0;
+    await advance(800, () => {
+      const { down, entering } = played.stage.slotMove(top, 0);
+      if (down > 0) landed = true;
+      if (!landed && down < 0) expect(entering).toBe(true);
+      // Its knock lifts it again, which is not a way in.
+      if (landed && down < 0) {
+        above += 1;
+        expect(entering).toBe(false);
+      }
+    });
+    expect(above).toBeGreaterThan(0);
   });
 
   it("knocks each symbol from its own hit", async () => {
