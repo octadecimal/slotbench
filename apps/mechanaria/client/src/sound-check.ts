@@ -1,20 +1,40 @@
-/** What the sounds of a made game need: a file for every reel that names itself. */
+/**
+ * What the sounds of a made game need: a file for every reel that names itself, and a
+ * sound for Spin that is there.
+ */
 import type { Problem } from "mechanaria-engine-core/contract";
 import { resolveGraph, type ResolvedGroup } from "mechanaria-engine-core/graph";
 import { soundFiles } from "mechanaria-engine-core/systems/frontend/assets";
 import type { GameFiles, scenesOf } from "./game-parts.ts";
+import type { CheckedFiles } from "./page-controls-check.ts";
 
 export function soundErrors(
   {
     game,
+    page,
     manifest,
-  }: Pick<GameFiles, "game"> & Partial<Pick<GameFiles, "manifest">>,
+  }: Pick<CheckedFiles, "game" | "page"> & Partial<Pick<GameFiles, "manifest">>,
   world: Parameters<typeof resolveGraph>[2],
   scenes: ReturnType<typeof scenesOf>,
 ): Problem[] {
   const errors: Problem[] = [];
   const problem = (at: string, message: string) =>
     errors.push({ rule: "schema", at, message });
+
+  const spin = page?.spinSound;
+  if (spin !== undefined) {
+    if (!page?.controls) {
+      problem(
+        "page/spinSound",
+        'The page names a sound for Spin, which only the interface of "controls" has.',
+      );
+    } else if (!Object.hasOwn(game.sounds, spin)) {
+      problem(
+        "page/spinSound",
+        `The page names the sound "${spin}" for Spin, and the game has none.`,
+      );
+    }
+  }
 
   const walk = (group: ResolvedGroup, path: string) => {
     for (const [name, child] of Object.entries(group.children)) {

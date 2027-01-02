@@ -13,6 +13,7 @@ import {
 } from "vite";
 import { copyGame, shortStops, withSharedInterface } from "./game-folder.ts";
 import { createServer, freePort } from "./server.ts";
+import { listenToSpeakers, soundsInOrder } from "./speakers.ts";
 import { drawLess, holdTime } from "./time.ts";
 
 const configFile = fileURLToPath(
@@ -628,6 +629,84 @@ test("skips a win without paying for a next round", async ({ page }) => {
   await expect(said(page)).toContainText("demo credits.", { timeout: 4_000 });
   await page.waitForTimeout(1_000);
   expect(asked).toHaveLength(1);
+});
+
+/** Opens the sample with a sound for Spin, and says how often it has played. */
+async function withSpinSound(page: Page, options?: Parameters<typeof open>[1]) {
+  await listenToSpeakers(page);
+  await page.route("**/game/page.json", (route) =>
+    route.fulfill({
+      json: { schemaVersion: 1, controls: true, spinSound: "button-click" },
+    }),
+  );
+  const opened = await open(page, options);
+  // The sample's bank has this sound, and with the interface nothing else plays it.
+  const clicks = async () =>
+    (await soundsInOrder(page)).filter((id) => id === "button-click").length;
+  return { ...opened, clicks };
+}
+
+test("Spin sounds once for each spin that it asks for, and not for a stop or a skip", async ({
+  page,
+}) => {
+  const { asked, problems, clicks } = await withSpinSound(page, {
+    rounds: "big-win",
+    rolling: true,
+  });
+  await spin(page).click();
+  await expect.poll(clicks).toBe(1);
+
+  // Neither a stop nor a skip asks for a spin.
+  await expect(spin(page)).toHaveAttribute("data-action", "stop");
+  await spin(page).click();
+  await expect(win(page)).not.toHaveText("0.00", { timeout: 15_000 });
+  await page.locator("canvas").click({ position: { x: 20, y: 300 } });
+  await expect(said(page)).toContainText("demo credits.");
+  await expect(spin(page)).toBeEnabled({ timeout: 10_000 });
+  expect([asked.length, await clicks()]).toEqual([1, 1]);
+
+  await spin(page).focus();
+  await page.keyboard.press("Space");
+  await expect.poll(clicks).toBe(2);
+  expect(asked.length).toBe(2);
+  expect(problems).toEqual([]);
+});
+
+test("each round of Auto sounds like any other", async ({ page }) => {
+  const { asked, problems, clicks } = await withSpinSound(page, { held: true });
+  await startAuto(page);
+  await playUntil(page, asked, 3);
+  await auto(page).click();
+  await expect.poll(() => unanswered.get(page)?.size).toBe(0);
+  expect(await clicks()).toBe(asked.length);
+  expect(problems).toEqual([]);
+});
+
+test.describe("the first press of a page is heard", () => {
+  test.use({ hasTouch: true });
+
+  const presses: readonly (readonly [string, (page: Page) => Promise<void>])[] =
+    [
+      ["a click", (page) => spin(page).click()],
+      ["a tap", (page) => spin(page).tap()],
+      ["Space", (page) => page.keyboard.press("Space")],
+      [
+        "Enter",
+        async (page) => {
+          await spin(page).focus();
+          await page.keyboard.press("Enter");
+        },
+      ],
+    ];
+  for (const [name, first] of presses) {
+    test(`with the sound of Spin, by ${name}`, async ({ page }) => {
+      const { asked, problems, clicks } = await withSpinSound(page);
+      await first(page);
+      await expect.poll(() => asked.length).toBe(1);
+      await expect.poll(clicks).toBe(1);
+      expect(problems).toEqual([]);
+    });
+  }
 });
 
 test.describe("the buttons at the top", () => {

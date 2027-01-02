@@ -10,7 +10,7 @@ import { soundErrors } from "./sound-check.ts";
 
 /** Says what is wrong with the frontend of a game, before anything of it runs. */
 export function checkFrontend(files: CheckedFiles): GameCheck {
-  const { game, facts, scene, manifest } = files;
+  const { game, facts, scene } = files;
   const scenes = scenesOf({ scene });
   const { errors, warnings } = gameCheck({
     game,
@@ -26,13 +26,7 @@ export function checkFrontend(files: CheckedFiles): GameCheck {
       ...revisionErrors(game, scenes),
       ...controlsErrors(files, frontendWorld, scenes),
       // The sounds are looked for in a graph, which only a game without errors has.
-      ...(errors.length
-        ? []
-        : soundErrors(
-            { game, ...(manifest && { manifest }) },
-            frontendWorld,
-            scenes,
-          )),
+      ...(errors.length ? [] : soundErrors(files, frontendWorld, scenes)),
     ],
   };
 }

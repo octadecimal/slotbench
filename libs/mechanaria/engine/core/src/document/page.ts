@@ -1,5 +1,10 @@
 import { z } from "zod";
-import { check, type Checked, type Problem } from "../contract/index.ts";
+import {
+  check,
+  soundIdSchema,
+  type Checked,
+  type Problem,
+} from "../contract/index.ts";
 
 const nonBlankText = z
   .string()
@@ -93,6 +98,11 @@ export const pageSchema = z
       .optional()
       .describe(
         "Lay the shared interface over the game: balance, bet, win, Spin, Auto, sound, full screen and the menu. The game then has none of its own, and `fullscreen` and `credit` are part of the interface.",
+      ),
+    spinSound: soundIdSchema
+      .optional()
+      .describe(
+        "With `controls`: the sound of the game's bank that Spin plays, once for each spin that it asks for.",
       ),
     recordedRounds: z
       .array(recordedRoundButtonSchema)

@@ -103,8 +103,10 @@ export interface PageControlsOptions {
   readonly input: Pick<PageInput, "triggerSpin" | "chooseBet">;
   readonly network: Running;
   readonly targets: Targets;
-  readonly audio: Pick<PageAudio, "level">;
+  readonly audio: Pick<PageAudio, "level" | "system">;
   readonly sounds: SoundBank;
+  /** The sound that Spin plays, once for each spin that it asks for. */
+  readonly spinSound?: string;
   readonly clock: Clock;
   readonly storage: Storage;
   /** Shown, and nothing can be pressed: a check plays the rounds. */
@@ -128,6 +130,7 @@ export function startPageControls({
   targets,
   audio,
   sounds,
+  spinSound,
   clock,
   storage,
   locked = false,
@@ -191,6 +194,10 @@ export function startPageControls({
   };
 
   const mixer = createMixer(sounds, audio, storage);
+  const press =
+    spinSound === undefined
+      ? undefined
+      : audio.system.sound({ sound: spinSound });
   const view = mountControls({
     page,
     canvas,
@@ -203,8 +210,10 @@ export function startPageControls({
     read,
     spin() {
       const balance = amount("shown.balance") - amount("chosen.bet");
+      const wasIdle = lifecycle() === "idle";
       input.triggerSpin();
       if (lifecycle() === "idle") return false;
+      if (wasIdle) press?.play();
       bet = { roundId, balance };
       return true;
     },

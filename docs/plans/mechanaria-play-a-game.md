@@ -854,6 +854,7 @@ Rules:
 - The session's rule `quickStop` allows it. Without the rule, Spin is dimmed and disabled until the next bet.
 - A round has one stop at most, by a new press after the half-turn. A press that began to pay never stops, and one that began to stop never pays.
 - A stop starts no round, skips no win and ends no Auto. While Auto runs, the button ends Auto and stops no reels.
+- `page.json` may name `spinSound`, a sound of the game's bank. It plays once for each spin that the shared interface asks for, each round of Auto among them, and never for a stop or a skip.
 - Spin is disabled while a win is shown. A tap on the scene skips it. While the reels roll, a tap does nothing.
 - From one bet to the next are 2.5 seconds at least, held by the engine, and 2.8 seconds in Auto. A longer `minimumSpinMs` of the session holds instead.
 - The bet leaves the balance that is shown as soon as it is accepted.

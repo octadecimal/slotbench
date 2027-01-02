@@ -547,6 +547,9 @@ export async function openPageGame(
         targets: graph.scope.targets,
         audio,
         sounds: game.sounds,
+        ...(files.page?.spinSound !== undefined && {
+          spinSound: files.page.spinSound,
+        }),
         clock: clock.system,
         storage: createGuardedStorage(() => localStorage),
         locked: wantsCheck || wantsProbe,
