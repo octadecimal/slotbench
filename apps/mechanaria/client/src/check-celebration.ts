@@ -926,11 +926,6 @@ function compareCase(
 
   const isPartialQuiet = Number.isFinite(quietUntilCursor);
   const hasCascade = hasFall(round);
-  const firstFall = round.events.findIndex(
-    (e) =>
-      e.payload.kind === "grid-transformed" &&
-      e.payload.operation === "cascade",
-  );
   const preludeHasCascade = prelude !== undefined && hasFall(prelude.round);
   const waves = buildWaves(round, quiet.bet);
   const quietWaves = waves.filter((w) => w.evalIdx < quietUntilCursor);
@@ -1411,8 +1406,9 @@ function compareCase(
     for (let col = 0; col < qReels.length; col += 1) {
       const qReel = qReels[col]!;
       const lReel = lReels[col]!;
-      const { attached: qAll, cells: _quietCells, ...qReelRest } = qReel;
-      const { attached: lAll, cells: _lossCells, ...lReelRest } = lReel;
+      // Where a cell is faint or moved is judged on its own, against the falls.
+      const { attached: qAll, ...qReelRest } = { ...qReel, cells: undefined };
+      const { attached: lAll, ...lReelRest } = { ...lReel, cells: undefined };
       // The shorter run has ended and its last step stands in, so the loops of the
       // other have gone on.
       const compared = (all: typeof qAll) =>

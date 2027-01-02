@@ -1960,15 +1960,24 @@ describe("a fall", () => {
     expect(at[1]! - at[0]!).toBeLessThanOrEqual(184);
   });
 
-  it("leaves out the sounds of hits that a hidden page did not show", async () => {
-    const { call, draw, hide, settle, takes } = falling({ byHand: true });
-    call("fall", { before, after });
+  it("is over after a hidden page, without the sounds that it did not show", async () => {
+    const { call, draw, hide, settle, takes, moved, seen, dropped } = falling({
+      byHand: true,
+    });
+    const fall = call("fall", { before, after });
     draw();
     await settle();
+    // A hidden page draws nothing, and its next picture comes long after.
     hide(900);
     draw();
     await settle();
     expect(takes()).toEqual([]);
+    expect(dropped).toEqual([after[0], after[1]]);
+    expect([moved(0), seen(0)]).toEqual([
+      [0, 0, 0],
+      [1, 1, 1],
+    ]);
+    expect(fall.settled).toBe(true);
   });
 
   it("leaves nothing over after a snap in it", async () => {

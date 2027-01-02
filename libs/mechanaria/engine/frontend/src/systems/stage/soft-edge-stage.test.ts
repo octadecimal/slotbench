@@ -832,8 +832,17 @@ describe("a soft edge on the stage", () => {
 
 describe("a symbol that moves on its own", () => {
   /** A symbol of the first reel in this row, with everything that is drawn for it. */
-  function cellOf(row: 0 | 1 | 2, zone = 0, symbolsRaised = 0) {
-    const built = table({ symbolClips: true, symbolsRaised });
+  function cellOf(
+    row: 0 | 1 | 2,
+    zone = 0,
+    symbolsRaised = 0,
+    gpuHooks?: DrawnPartGpuHooks,
+  ) {
+    const built = table({
+      symbolClips: true,
+      symbolsRaised,
+      ...(gpuHooks && { gpuHooks }),
+    });
     const reel = built.area.reel(0);
     if (zone > 0) reel.fadeEdges(zone);
     reel.prepareTrail?.();
@@ -946,6 +955,23 @@ describe("a symbol that moves on its own", () => {
     // Almost in place, almost nothing of it is still missing.
     reel.moveSlot(0, -0.004, true);
     expect(highest()).toBeCloseTo(top - over * 0.99);
+  });
+
+  it("stays on its way when the graphics are lost and restored", () => {
+    const { gpuHooks, restore } = graphics();
+    const built = cellOf(1, 0.4, 0, gpuHooks);
+    built.reel.moveSlot(1, -1.1, true);
+    const drawn = () => ({
+      lines: drawnMeshes(built.built.container).map((line) => ({ ...line })),
+      places: built.sprites().map(({ y }) => y),
+    });
+    const before = drawn();
+    expect(before.lines.length).toBeGreaterThan(0);
+    restore();
+    expect(drawn()).toEqual(before);
+    built.reel.moveSlot(1, 0, true);
+    expect(drawnMeshes(built.built.container)).toEqual([]);
+    expect(built.sprites()).toHaveLength(2);
   });
 
   it("is not cut where it only sinks from one row of the opening to the next", () => {
