@@ -1027,7 +1027,9 @@ export function buildScene(
             const gm = symLook.glow.matrix;
             glowSprite.texture = symLook.glow.texture;
             glowSprite.tint = 0xffffff;
-            glowSprite.alpha = winner.glowOpacity;
+            glowSprite.alpha =
+              winner.glowOpacity *
+              reels[winner.reel]!.slotOpacity(winner.row + whole);
             glowSprite.setFromMatrix(
               new PixiMatrix(
                 gm.a * s,
@@ -1045,6 +1047,8 @@ export function buildScene(
             usedGlow++;
           }
 
+          // A winner that leaves its cell fades with it.
+          const seen = reels[winner.reel]!.slotOpacity(winner.row + whole);
           if (drawnByClip) continue;
 
           let symSprite = symbolPool[usedSym];
@@ -1061,7 +1065,7 @@ export function buildScene(
             winner.brightness,
             dimColor,
           );
-          symSprite.alpha = 1;
+          symSprite.alpha = seen;
           symSprite.setFromMatrix(
             new PixiMatrix(
               sm.a * s,
@@ -1086,7 +1090,7 @@ export function buildScene(
             if (lit.parent !== litHome) litHome.addChild(lit);
             lit.texture = symSprite.texture;
             lit.tint = symLook.symbol.tint;
-            lit.alpha = light;
+            lit.alpha = light * seen;
             lit.setFromMatrix(
               new PixiMatrix(
                 sm.a * s,

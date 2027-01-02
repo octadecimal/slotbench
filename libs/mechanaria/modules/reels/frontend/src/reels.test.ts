@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import type {
   Data,
+  Json,
   ReferenceTarget,
   Running,
 } from "mechanaria-engine-core/contract";
@@ -47,6 +48,11 @@ function play(
     readonly reducedMotion?: boolean;
     /** The test draws the frames itself, with `draw`. */
     readonly byHand?: boolean;
+    /** The events of the round, and how many of them have been shown. */
+    readonly round?: {
+      readonly events: Json;
+      readonly cursor: number;
+    };
   },
 ) {
   const clock = createStandInClock();
@@ -114,7 +120,13 @@ function play(
     },
     references,
     model: {
-      read: () => {
+      read: (field) => {
+        if (field === "round.events" && options?.round) {
+          return options.round.events;
+        }
+        if (field === "round.cursor" && options?.round) {
+          return options.round.cursor;
+        }
         if (gridState) return gridState;
         throw new Error("It has nothing to read.");
       },
@@ -1788,4 +1800,144 @@ describe("the faint copy and the color of a roll", () => {
       expect(settled.at - landed.at).toBeLessThanOrEqual(later);
     },
   );
+});
+
+describe("a fall", () => {
+  /** Reel 0 won with its lowest cell, and reel 1 with its lowest one too. */
+  const before = [
+    ["a", "b", "c"],
+    ["a", "b", "c"],
+    ["a", "b", "c"],
+  ];
+  const after = [
+    ["x", "a", "b"],
+    ["y", "a", "b"],
+    ["a", "b", "c"],
+  ];
+  const round = (winners: readonly (readonly [number, number])[]) => ({
+    cursor: 1,
+    events: [
+      {
+        payload: {
+          kind: "win-rules-evaluated",
+          candidates: [
+            { disposition: "accepted", positions: winners },
+            { disposition: "refused", positions: [[2, 0]] },
+          ],
+        },
+      },
+      { payload: { kind: "grid-transformed", operation: "cascade" } },
+    ],
+  });
+  /** The reels, and what a fall does to their cells. */
+  const falling = (options: { reducedMotion?: boolean } = {}) => {
+    const played = play({}, undefined, {
+      symbols: ["a", "b", "c", "x", "y"],
+      round: round([
+        [0, 2],
+        [1, 2],
+      ]),
+      ...options,
+    });
+    const reel = (column: number) =>
+      played.stage.system.element(area).reel(column);
+    const moved = (column: number) =>
+      [0, 1, 2].map((row) => played.stage.slotMove(reel(column), row).down);
+    const seen = (column: number) =>
+      [0, 1, 2].map((row) => played.stage.slotOpacity(reel(column), row));
+    const dropped: (readonly (string | null)[])[] = [];
+    for (const column of [0, 1, 2]) {
+      reel(column).onDrop((ids) => void dropped.push(ids));
+    }
+    const clock = played.clock;
+    const stopSounds = () =>
+      played.started().filter((id) => id === "reel-stop").length;
+    return { ...played, moved, seen, dropped, clock, stopSounds };
+  };
+
+  it("fades the winners, lets go after them and ends at rest", async () => {
+    const { call, moved, seen, dropped, advance, clock, stopSounds } =
+      falling();
+    const fall = call("fall", { before, after });
+    await advance(96);
+    expect(seen(0)[2]).toBeGreaterThan(0);
+    expect(seen(0)[2]).toBeLessThan(1);
+    expect(seen(0).slice(0, 2)).toEqual([1, 1]);
+    await advance(96);
+    expect(seen(0)[2]).toBe(0);
+    expect(dropped).toEqual([]);
+    // The rows now hold what the fall brings, each still one cell up.
+    await advance(64);
+    expect(dropped).toEqual([after[0], after[1]]);
+    expect(seen(0)).toEqual([1, 1, 1]);
+    for (const down of moved(0)) expect(down).toBeLessThanOrEqual(0);
+    expect(moved(0)[0]).toBe(-1);
+    expect(moved(2)).toEqual([0, 0, 0]);
+    expect(stopSounds()).toBe(0);
+    // Reel 1 lands its three cells last, 310 ms after they were let go.
+    await advance(320);
+    expect(stopSounds()).toBe(2);
+    expect(fall.settled).toBe(false);
+    await advance(192);
+    expect(fall.settled).toBe(true);
+    expect([moved(0), moved(1)]).toEqual([
+      [0, 0, 0],
+      [0, 0, 0],
+    ]);
+    expect(stopSounds()).toBe(2);
+    // Once the sounds are over, it asks for nothing more.
+    await advance(1100);
+    expect(clock.waiting()).toBe(0);
+  });
+
+  it("knocks each symbol from its own hit", async () => {
+    const { call, moved, advance } = falling();
+    call("fall", { before, after });
+    // The lowest of reel 0 hits 245 + 192 ms after the call, the one above 46 ms later.
+    await advance(480);
+    expect(moved(0)[2]).toBeGreaterThan(0);
+    expect(moved(0)[0]).toBeLessThan(0);
+  });
+
+  it("sounds two reels never within 55 ms", async () => {
+    const { call, clock, settle, stopSounds } = falling();
+    call("fall", { before, after });
+    const at: number[] = [];
+    for (let ms = 0; ms < 1000; ms += 1) {
+      await settle();
+      clock.advance(1);
+      if (stopSounds() > at.length) at.push(ms);
+    }
+    expect(at).toHaveLength(2);
+    expect(at[1]! - at[0]!).toBeGreaterThanOrEqual(55);
+  });
+
+  it("leaves nothing over after a snap in it", async () => {
+    const { call, moved, seen, running, advance, clock } = falling();
+    call("fall", { before, after });
+    await advance(320);
+    running.snap();
+    const still = () =>
+      expect([moved(0), seen(0)]).toEqual([
+        [0, 0, 0],
+        [1, 1, 1],
+      ]);
+    still();
+    expect(clock.waiting()).toBe(0);
+    await advance(400, still);
+  });
+
+  it("only fades with less movement", async () => {
+    const { call, moved, seen, dropped, advance } = falling({
+      reducedMotion: true,
+    });
+    const fall = call("fall", { before, after });
+    await advance(224, () => expect(moved(0)).toEqual([0, 0, 0]));
+    expect(dropped).toEqual([after[0], after[1]]);
+    expect(seen(0)[0]).toBeGreaterThan(0);
+    expect(seen(0)[0]).toBeLessThan(1);
+    await advance(200, () => expect(moved(0)).toEqual([0, 0, 0]));
+    expect(seen(0)).toEqual([1, 1, 1]);
+    expect(fall.settled).toBe(true);
+  });
 });

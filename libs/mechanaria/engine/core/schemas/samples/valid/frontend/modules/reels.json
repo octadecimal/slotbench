@@ -168,6 +168,20 @@
     "stopAtOnce": {
       "about": "Puts every reel at rest, at any moment.",
       "finishes": "stopped"
+    },
+    "fall": {
+      "about": "Lets the winners of the last count leave, and the symbols above them and new ones fall into their cells. The grid that is shown is set after it. Reads round.events and round.cursor.",
+      "with": {
+        "before": {
+          "type": "data",
+          "about": "The grid as it stands."
+        },
+        "after": {
+          "type": "data",
+          "about": "The grid after the fall."
+        }
+      },
+      "finishes": "fell"
     }
   },
   "events": {
@@ -200,6 +214,9 @@
     },
     "stopped": {
       "about": "Every reel is at rest."
+    },
+    "fell": {
+      "about": "Every symbol of a fall is at rest."
     },
     "movingChanged": {
       "about": "Whether each reel is moving changed, from the start of a spin until each reel stops.",
