@@ -1374,8 +1374,13 @@ test("Sample Six keeps all winning gold boxes through count, turn, and jump unti
         if (ticks > countTicksBefore) break;
         await page.clock.runFor(100);
       }
-      // Allow the 160 ms cell-dim ease to settle when hold begins.
-      await page.clock.runFor(200);
+      // With one line its box has stood before the count starts, and a 160 ms ease is left to
+      // settle. With several the count starts with their boxes: a box takes 560 ms to arrive,
+      // and each reel starts 110 ms after the one before it.
+      const severalLines =
+        ev.payload.candidates.filter((c) => c.disposition === "accepted")
+          .length > 1;
+      await page.clock.runFor(severalLines ? 1000 : 200);
       expect(
         await markedCellsIn(page, scene, { width: 640, height: 360 }),
         `${name} landscape count`,
@@ -1473,8 +1478,8 @@ test("Pocket Lines keeps all winning gold boxes through count until round-comple
       if (ticks > ticksBefore) break;
       await page.clock.runFor(100);
     }
-    // The boxes of all wins arrive together as the count starts.
-    await page.clock.runFor(200);
+    // The boxes of all wins arrive together as the count starts, and are fully there 560 ms on.
+    await page.clock.runFor(600);
     expect(
       await markedCellsIn(page, pocketScene, { width: 640, height: 360 }),
       "pocket-lines landscape count",

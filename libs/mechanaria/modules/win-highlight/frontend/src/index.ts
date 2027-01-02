@@ -1302,8 +1302,10 @@ export const winHighlight = defineModule(descriptor, (context, descriptor) => {
       },
       apply(trigger, data) {
         replayed = true;
-        // Where the lines were shown, the marks have left since.
-        if (trigger === "clear" || trigger === "lines" || marksNothing()) {
+        // Where the lines were shown, the symbols' marks have left since. Boxes stay until the
+        // round is over, so for them this changes nothing.
+        const left = trigger === "lines" && style !== "boxes";
+        if (trigger === "clear" || left || marksNothing()) {
           pausedAt = undefined;
           kept = [];
           wins = [];

@@ -395,6 +395,14 @@ describe("hold and replay", () => {
     running.replay!.apply("clear", {});
     expect(marked()).toEqual([]);
   });
+
+  it("keeps its boxes in a replay past the lines, which leave only with the round", () => {
+    const { marked, running } = open();
+    running.replay!.apply("mark", { positions: [[0, 0]] });
+    running.replay!.apply("hold", {});
+    running.replay!.apply("lines", {});
+    expect(marked()).toEqual([[0, 0]]);
+  });
 });
 
 describe("win sizes, dark sheet, and soft leaving", () => {
