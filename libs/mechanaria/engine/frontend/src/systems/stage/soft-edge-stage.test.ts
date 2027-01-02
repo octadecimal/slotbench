@@ -630,6 +630,47 @@ describe("a soft edge on the stage", () => {
     expect(sprite.renderable).toBe(false);
   });
 
+  it("keeps a faint copy under every symbol, also what cuts it at the edge", () => {
+    const { gpuHooks, restore } = graphics();
+    const { scene, area, built } = table({ gpuHooks });
+    const reel = area.reel(0);
+    const id = [...scene.symbols.keys()][0]!;
+    const row = reel.rest.height / 3;
+    reel.fadeEdges(0.4);
+    reel.prepareTrail?.();
+    const box = area.grid.cells[0]![0]!;
+    const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    reel.attachSymbol(at, 0).show(id);
+    reel.attachSymbol({ x: at.x, y: at.y + row }, 1).show(id);
+    const layer = all(reel.container).find(
+      (node) => node instanceof RenderLayer,
+    ) as RenderLayer;
+    const below = () =>
+      all(reel.container).filter((node) => node.parentRenderLayer === layer);
+    const meshesBelow = () =>
+      below().filter((node) => node instanceof Mesh && node.visible);
+
+    reel.roll(row / 2, { distance: 2.5, trail: 0.2 });
+    // The top copy passes the edge, so a mesh draws it, and it stays under.
+    expect(meshesBelow().length).toBeGreaterThan(0);
+    expect(drawnMeshes(reel.container).length).toBeGreaterThan(
+      meshesBelow().length,
+    );
+
+    // Another symbol in the strip, lost graphics, and a layout rotated and rotated back.
+    reel.attachSymbol({ x: at.x, y: at.y + row }, 1).show(id);
+    restore();
+    built.turn(true);
+    built.turn(false);
+    reel.roll(row / 4, { distance: 2.75, trail: 0.2 });
+    expect(all(reel.container).filter((node) => node === layer)).toHaveLength(
+      1,
+    );
+    const copies = below().filter((node) => node instanceof Sprite);
+    expect(copies.length).toBeGreaterThanOrEqual(2);
+    expect(layer.parent!.children[0]).toBe(layer);
+  });
+
   it("widens the opening anew for a layout that frames the reels otherwise", () => {
     const framing = ["overlay", "frame", "frame-shadow"];
     const it0 = table({ hiddenInPortrait: framing });

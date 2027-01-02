@@ -1138,11 +1138,10 @@ export class DrawnPart implements StagePart {
             symbolSprite.tint = multiplied(symbolSprite.tint, this.#rollTint);
           }
           symbolSprite.alpha = sharpAlpha * seen;
-          // With a soft edge this runs in every frame of a roll, and a clip may have
-          // hidden the picture: only a change of the row's own state is written.
+          // This runs in every frame of a roll with a soft edge or a faint copy, and a
+          // clip may have hidden the picture: it is shown only when its row comes back.
           const out = row !== undefined && this.#hiddenRows.has(row);
-          if (this.#zone === 0 || out !== wasOut)
-            symbolSprite.renderable = !out;
+          if (out || out !== wasOut) symbolSprite.renderable = !out;
           wasOut = out;
         } else {
           symbolSprite.visible = false;
