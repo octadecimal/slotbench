@@ -126,8 +126,8 @@ it("a press in the draft of the demo plays the sample win to its end", async () 
     "stage playSceneClip pocket-table win-sparkle 1,1",
     "stage playSceneClip pocket-table win-sparkle 2,1",
     "Counter countTo 600",
-    "stage playSceneClip pocket-table win-flourish",
     "Win highlight lines",
+    "stage playSceneClip pocket-table win-flourish",
     "Win highlight clear true",
   ]);
   expect(read("shown.win")).toBe("600");

@@ -188,7 +188,7 @@ async function setTimes(folder: string, times: Record<string, number>) {
     };
   };
   for (const [name, ms] of Object.entries(times)) {
-    game.frontend.children.winPresentation.settings[`highlight.${name}`] = ms;
+    game.frontend.children.winPresentation.settings[name] = ms;
   }
   await writeFile(path, JSON.stringify(game, null, 2));
 }
@@ -253,7 +253,11 @@ for (const interruption of interruptions) {
   test(`${name} ends in the held win or at rest`, async ({ page }) => {
     const folder = await winGame(temp, true, true);
     await stillScene(folder);
-    await setTimes(folder, { togetherMs, time: lineMs });
+    await setTimes(folder, {
+      "highlight.togetherMs": togetherMs,
+      // The game knows the time of each line by this name.
+      timeForEachWin: lineMs,
+    });
     await page.setViewportSize({ width: 640, height: 360 });
     await countReads(page);
     await page.clock.install();
