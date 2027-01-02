@@ -330,7 +330,7 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
 
         if (!plan.landed && arrived) {
           plan.landed = true;
-          stopSound?.play();
+          stopSound?.play(reel);
           if (moving[reel]) {
             moving[reel] = false;
             publishMoving();

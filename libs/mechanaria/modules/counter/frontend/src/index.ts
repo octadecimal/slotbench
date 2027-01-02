@@ -42,6 +42,8 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
 
   const timer = context.system(clock);
   const tick = context.system(audio).sound(references["tick"]);
+  const winSound = context.system(audio).sound(references["winSound"]);
+  const bigWinSound = context.system(audio).sound(references["bigWinSound"]);
   const stageSystem = context.system(stage);
   const root = stageSystem.element(references["root"]);
   const value = stageSystem.element(references["value"]);
@@ -104,10 +106,30 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
     return value === 0n ? "" : formatMoney(String(value), session);
   };
 
-  const show = (next: bigint) => {
+  /** Whether this round has had the sound of its win, which it has once at most. */
+  let sounded = false;
+  /**
+   * Whether the amount to see is one of this round. The amount of the round before can
+   * still stand when this one is already known to celebrate.
+   */
+  let ofThisRound = false;
+  /** Only with an amount to see, and never for a round that pays its bet or less. */
+  const soundWin = () => {
+    if (sounded || !ofThisRound || !celebrates()) return;
+    sounded = true;
+    const big = sizeForRound() === "big";
+    ((big ? bigWinSound : undefined) ?? winSound)?.play();
+  };
+
+  const write = (next: bigint) => {
     shown = next;
     text?.fade?.(1);
     text?.write(formatAmount(next));
+  };
+  const show = (next: bigint) => {
+    write(next);
+    ofThisRound = next > 0n;
+    soundWin();
   };
   const showModel = () => show(BigInt(model.read(amount) as string));
 
@@ -127,6 +149,7 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
     stopFade(false);
     fadingAmount = from;
     shown = 0n;
+    ofThisRound = false;
     fadeOnSoftReset = false;
     const start = timer.now();
     text?.write(formatAmount(from));
@@ -327,7 +350,16 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
     fadeOnSoftReset = false;
     show(next);
   });
+  // Falling symbols can put the win above the bet while the amount stands still.
+  model.subscribe(["settled.celebrates"], soundWin);
   model.subscribe(["lifecycle"], () => {
+    // Nothing of a win is heard in the round that follows it.
+    if (model.read("lifecycle") === "waiting") {
+      sounded = false;
+      ofThisRound = false;
+      winSound?.stop();
+      bigWinSound?.stop();
+    }
     if (fading && model.read("lifecycle") === "idle") {
       stopFade(true);
     }
@@ -337,7 +369,8 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
     if (fading && fadingAmount !== undefined) {
       text?.write(formatAmount(fadingAmount));
     } else {
-      show(shown);
+      // The same amount in other words, which is no new amount of the round.
+      write(shown);
     }
   });
 
@@ -393,6 +426,11 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
           keepScaled(0n);
         }
         showModel();
+        // A skip keeps the amount, and its sound plays out. Without an amount it ends.
+        if (shown === 0n) {
+          winSound?.stop();
+          bigWinSound?.stop();
+        }
       },
     })),
     replay: {

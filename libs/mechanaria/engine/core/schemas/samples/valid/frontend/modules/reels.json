@@ -231,7 +231,9 @@
     },
     "spinLoop": {
       "kind": "sound",
-      "title": "Spinning"
+      "title": "Spinning",
+      "about": "Loops while the reels roll. Left unset, they roll in silence.",
+      "optional": true
     },
     "stopSound": {
       "kind": "sound",
@@ -240,13 +242,6 @@
   },
   "template": {
     "sounds": {
-      "spinLoop": {
-        "title": "Reel spin",
-        "kind": "effect",
-        "loops": true,
-        "volume": 0.6,
-        "file": "sounds/reel-spin.wav"
-      },
       "stopSound": {
         "title": "Reel stop",
         "kind": "effect",

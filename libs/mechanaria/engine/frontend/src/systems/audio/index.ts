@@ -1,4 +1,5 @@
 import type { RunningSystem } from "mechanaria-engine-core/contract";
+import type { Game } from "mechanaria-engine-core/document";
 import type { Assets } from "mechanaria-engine-core/systems/frontend/assets";
 import {
   runAudio,
@@ -15,14 +16,25 @@ export interface AudioOptions {
   readonly bank: SoundBank;
   readonly scenes: SceneSounds;
   readonly stage: AudioParts["stage"];
+  /**
+   * Holds loud sounds down, last before the speakers.
+   * It is the browser's compressor: below the threshold it scales every quiet sound by
+   * the same constant factor and compresses nothing.
+   */
+  readonly limiter?: Game["limiter"];
+  /** Chance for the variants and their variation, from 0 up to 1. A test sets it. */
+  readonly random?: () => number;
   /** Hears of a sound that cannot be played. The game goes on without it. */
   readonly report: (failure: unknown) => void;
   /** A caller-owned output. Returning no node drops this sound. */
   readonly output?: {
     readonly node: () => AudioNode | undefined;
-    readonly sounds: ReadonlyMap<string, AudioBuffer>;
+    readonly sounds: ReadonlyMap<string, DecodedSound>;
   };
 }
+
+/** A sound's decoded files, variant by variant. */
+export type DecodedSound = readonly (readonly AudioBuffer[])[];
 
 export interface PageAudio extends RunningSystem<Audio> {
   /** Cuts voices immediately, including those fading out. */
@@ -47,6 +59,8 @@ export async function createAudio({
   bank,
   scenes,
   stage,
+  limiter,
+  random,
   report,
   output,
 }: AudioOptions): Promise<PageAudio> {
@@ -54,20 +68,40 @@ export async function createAudio({
   const sounds =
     output?.sounds ?? (await decodeAll(Object.keys(bank), assets, report));
   let context: AudioContext | undefined;
+  /** Opens the speakers, if this is a moment at which the browser lets them be opened. */
+  let unlock: (() => void) | undefined;
   const voices = new Map<() => void, boolean>();
+  /** Where every sound goes: the limiter, or the speakers. */
+  let end: AudioNode | undefined;
+  const endOf = (speakers: AudioContext) => {
+    if (end) return end;
+    if (!limiter) return (end = speakers.destination);
+    end = limiterFor(speakers, limiter);
+    end.connect(speakers.destination);
+    return end;
+  };
   const { allow, stop, contract, system, running } = runAudio({
     bank,
     scenes,
     stage,
-    play(id, how, ended) {
-      const sound = sounds.get(id);
-      const node = output ? output.node() : context?.destination;
+    ...(random && { random }),
+    variants: (id) => sounds.get(id)?.length ?? 1,
+    // Whoever hears a press before the audio does may ask for its sound at once.
+    wanted: () => unlock?.(),
+    play(id, take, ended) {
+      const places = sounds.get(id)?.[take.variant];
+      // A variant with one file is that file at every place.
+      const sound = places?.[places.length === 1 ? 0 : take.place];
+      if (places && !sound) {
+        throw new Error(`"${id}" has no file for place ${take.place}.`);
+      }
+      const node = output ? output.node() : context && endOf(context);
       if (!node || !sound) return undefined;
-      const voice = playIn(node, sound, how, () => {
+      const voice = playIn(node, sound, take, () => {
         voices.delete(voice.cut);
         ended();
       });
-      voices.set(voice.cut, how.loops || bank[id]?.kind === "music");
+      voices.set(voice.cut, take.loops || bank[id]?.kind === "music");
       return voice;
     },
   });
@@ -94,7 +128,7 @@ export async function createAudio({
   const listening = new AbortController();
   const waiting = new AbortController();
   const press = () => {
-    if (!navigator.userActivation.isActive) return;
+    if (context || !navigator.userActivation.isActive) return;
     waiting.abort();
     try {
       context = new AudioContext();
@@ -117,6 +151,7 @@ export async function createAudio({
       signal: waiting.signal,
     });
   }
+  unlock = press;
   page.addEventListener("visibilitychange", follow, {
     signal: listening.signal,
   });
@@ -129,6 +164,7 @@ export async function createAudio({
     stop() {
       waiting.abort();
       listening.abort();
+      unlock = undefined;
       cut();
       stop();
       context?.close().catch(report);
@@ -137,12 +173,18 @@ export async function createAudio({
   };
 }
 
+/** The limiter of a game, as the browser's compressor. */
+export const limiterFor = (
+  context: BaseAudioContext,
+  settings: NonNullable<Game["limiter"]>,
+) => new DynamicsCompressorNode(context, settings);
+
 async function decodeAll(
   ids: readonly string[],
   assets: Assets,
   report: (failure: unknown) => void,
 ) {
-  const sounds = new Map<string, AudioBuffer>();
+  const sounds = new Map<string, DecodedSound>();
   await Promise.all(
     ids.map(async (id) => {
       const sound = await decodeSound(id, assets, report);
@@ -157,11 +199,14 @@ export async function decodeSound(
   id: string,
   assets: Assets,
   report: AudioOptions["report"],
-): Promise<AudioBuffer | undefined> {
+): Promise<DecodedSound | undefined> {
   try {
-    const bytes = assets.sound(id).slice();
-    return await new OfflineAudioContext(1, 1, 44_100).decodeAudioData(
-      bytes.buffer,
+    const decode = (bytes: Uint8Array<ArrayBuffer>) =>
+      new OfflineAudioContext(1, 1, 44_100).decodeAudioData(
+        bytes.slice().buffer,
+      );
+    return await Promise.all(
+      assets.sound(id).map((places) => Promise.all(places.map(decode))),
     );
   } catch (cause) {
     report(new Error(`The sound "${id}" cannot be played.`, { cause }));
@@ -172,13 +217,14 @@ export async function decodeSound(
 const playIn = (
   output: AudioNode,
   sound: AudioBuffer,
-  { loops, volume }: Parameters<AudioParts["play"]>[1],
+  { loops, volume, rate }: Parameters<AudioParts["play"]>[1],
   ended: () => void,
 ) => {
   const { context } = output;
   const source = new AudioBufferSourceNode(context, {
     buffer: sound,
     loop: loops,
+    playbackRate: rate,
   });
   const loudness = new GainNode(context, { gain: volume });
   source.connect(loudness).connect(output);

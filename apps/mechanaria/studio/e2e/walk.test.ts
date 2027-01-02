@@ -156,14 +156,14 @@ test("the walk through tuning, from opening to a saved change", async ({
       await inspector(page)
         .getByRole("button", { name: "Clear root", exact: true })
         .click();
-      await expect(
-        inspector(page).getByText("Not set", { exact: true }),
-      ).toBeVisible();
+      // The mark in the root's place, not the choice of no sound in a list.
+      const unset = inspector(page)
+        .locator("span")
+        .getByText("Not set", { exact: true });
+      await expect(unset).toBeVisible();
       await expect(row).toHaveAccessibleName(/has problems/i);
       await topButton(page, "Undo").click();
-      await expect(
-        inspector(page).getByText("Not set", { exact: true }),
-      ).toHaveCount(0);
+      await expect(unset).toHaveCount(0);
       await expect(row).not.toHaveAccessibleName(/has problems/i);
     });
 

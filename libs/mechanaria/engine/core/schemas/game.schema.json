@@ -84,6 +84,26 @@
             "minimum": 0,
             "maximum": 1
           },
+          "vary": {
+            "description": "How much one playing of it differs from another, by chance.",
+            "type": "object",
+            "properties": {
+              "pitch": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 0.2,
+                "description": "The share by which the speed may be higher or lower."
+              },
+              "decibels": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 6,
+                "description": "By how many decibels it may be louder or softer."
+              }
+            },
+            "required": ["pitch", "decibels"],
+            "additionalProperties": false
+          },
           "placeholder": {
             "default": false,
             "description": "Copied from a module's template and not replaced yet.",
@@ -93,6 +113,39 @@
         "required": ["title", "kind"],
         "additionalProperties": false
       }
+    },
+    "limiter": {
+      "description": "Holds loud sounds down, last before the speakers, after the player's volumes. It is the browser's compressor: below the threshold it scales every quiet sound by the same constant factor and compresses nothing.",
+      "type": "object",
+      "properties": {
+        "threshold": {
+          "type": "number",
+          "minimum": -100,
+          "maximum": 0,
+          "description": "In decibels."
+        },
+        "knee": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 40,
+          "description": "In decibels."
+        },
+        "ratio": { "type": "number", "minimum": 1, "maximum": 20 },
+        "attack": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "In seconds."
+        },
+        "release": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "In seconds."
+        }
+      },
+      "required": ["threshold", "knee", "ratio", "attack", "release"],
+      "additionalProperties": false
     },
     "text": {
       "default": {},

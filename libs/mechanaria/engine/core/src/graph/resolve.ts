@@ -203,6 +203,7 @@ export function resolveGraph(
       ) {
         continue;
       }
+      if (reference.kind === "sound" && reference.optional) continue;
       const why = !part
         ? ""
         : !under
