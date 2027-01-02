@@ -84,11 +84,7 @@ async function folderFor(name: string) {
  * A still copy of Sample Six without a frame, with settings of its own for the roll. The
  * reels stop together, unless a round is to show Anticipation.
  */
-async function softGame(
-  name: string,
-  edgeFade: number,
-  anticipates: boolean,
-) {
+async function softGame(name: string, edgeFade: number, anticipates: boolean) {
   const folder = await winGame(await folderFor(name), false, true);
   await stillScene(folder, 1.2);
   const scenePath = join(folder, "scene/scene.json");

@@ -355,7 +355,14 @@ function playRound(
 /** Where the reels of these tests are `at` ms into a spin, if nothing stops them. */
 const way = (at: number) => 0.028 * (at - 80 * (1 - Math.exp(-at / 80)));
 /** When they have come `cells` far. */
-const arrival = (cells: number) => cells / 0.028 + 80;
+const arrival = (cells: number) => {
+  // No closed form: the time behind full speed is put into itself until it holds.
+  let at = cells / 0.028 + 80;
+  for (let step = 0; step < 8; step += 1) {
+    at = cells / 0.028 + 80 * (1 - Math.exp(-at / 80));
+  }
+  return at;
+};
 
 const empty = Array.from({ length: 5 }, () => ["", "", ""]);
 
