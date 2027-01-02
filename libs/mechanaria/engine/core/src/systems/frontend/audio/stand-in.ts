@@ -27,6 +27,7 @@ export function createStandInAudio(
     missing = [],
     variants = {},
     random,
+    wanted,
   }: {
     readonly scenes?: SceneSounds;
     readonly stage?: AudioParts["stage"];
@@ -35,6 +36,7 @@ export function createStandInAudio(
     /** How many variants a sound has, where more than one. */
     readonly variants?: Readonly<Record<string, number>>;
     readonly random?: () => number;
+    readonly wanted?: () => void;
   } = {},
 ): StandInAudio {
   const started: string[] = [];
@@ -45,6 +47,7 @@ export function createStandInAudio(
     stage,
     variants: (id) => variants[id] ?? 1,
     ...(random && { random }),
+    ...(wanted && { wanted }),
     play(id, take, ended) {
       if (missing.includes(id)) return undefined;
       started.push(id);

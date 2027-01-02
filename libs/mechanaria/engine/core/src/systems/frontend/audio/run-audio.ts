@@ -47,6 +47,11 @@ export interface AudioParts {
   readonly variants?: (id: string) => number;
   /** Chance, from 0 up to 1. It belongs to the sound alone, never to a round. */
   readonly random?: () => number;
+  /**
+   * A holder or a trigger asks for a sound while none may be heard. Whoever knows when
+   * the page may can allow it now, and the sound is not lost.
+   */
+  readonly wanted?: () => void;
 }
 
 /** One sound that plays. */
@@ -89,6 +94,7 @@ export function runAudio({
   play,
   variants = () => 1,
   random = Math.random,
+  wanted,
 }: AudioParts): AudioRun {
   let allowed = false;
   let stopped = false;
@@ -158,6 +164,7 @@ export function runAudio({
   const startedBy = (by: Starter, id: string) =>
     [...going].filter((one) => one.by === by && one.id === id);
   const playFor = (by: Starter, id: string, place?: number) => {
+    if (!allowed && !stopped) wanted?.();
     const [already] = startedBy(by, id);
     return already && inBank(id).loops ? already : begin(id, by, place);
   };

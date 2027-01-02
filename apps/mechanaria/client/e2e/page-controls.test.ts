@@ -646,6 +646,46 @@ test("Spin sounds once for each spin that it asks for, and not for a skip", asyn
   expect(problems).toEqual([]);
 });
 
+test.describe("the first press of a page is heard", () => {
+  test.use({ hasTouch: true });
+
+  const presses: readonly (readonly [string, (page: Page) => Promise<void>])[] = [
+    ["a click", (page) => spin(page).click()],
+    ["a tap", (page) => spin(page).tap()],
+    ["Space", (page) => page.keyboard.press("Space")],
+    [
+      "Enter",
+      async (page) => {
+        await spin(page).focus();
+        await page.keyboard.press("Enter");
+      },
+    ],
+  ];
+  for (const [name, first] of presses) {
+    test(`with the sound of Spin, by ${name}`, async ({ page }) => {
+      await listenToSpeakers(page);
+      await page.route("**/game/page.json", (route) =>
+        route.fulfill({
+          json: {
+            schemaVersion: 1,
+            controls: true,
+            spinSound: "button-click",
+          },
+        }),
+      );
+      const { asked, problems } = await open(page);
+      await first(page);
+      await expect.poll(() => asked.length).toBe(1);
+      await expect
+        .poll(async () =>
+          (await soundsInOrder(page)).filter((id) => id === "button-click"),
+        )
+        .toHaveLength(1);
+      expect(problems).toEqual([]);
+    });
+  }
+});
+
 test.describe("the buttons at the top", () => {
   test.use({ hasTouch: true });
 

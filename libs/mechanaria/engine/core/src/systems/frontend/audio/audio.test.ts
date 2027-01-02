@@ -245,6 +245,23 @@ describe("a page that may not make a sound, before a press or while hidden", () 
     expect(playing()).toEqual(["tune"]);
   });
 
+  it("plays what is asked for, when its owner allows the page right then", () => {
+    const clock = createStandInClock();
+    let pressed = false;
+    const sound = createStandInAudio(clock.system, bank, {
+      wanted: () => {
+        if (pressed) sound.allow(true);
+      },
+    });
+    sound.allow(false);
+    const click = sound.system.sound({ sound: "click" });
+    click.play();
+    expect(sound.started()).toEqual([]);
+    pressed = true;
+    click.play();
+    expect(sound.playing()).toEqual(["click"]);
+  });
+
   it("starts later what a scene plays once", async () => {
     const { stage, playing, allow } = open();
     allow(false);

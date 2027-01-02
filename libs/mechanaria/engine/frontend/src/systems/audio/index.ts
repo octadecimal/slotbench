@@ -22,6 +22,8 @@ export interface AudioOptions {
    * the same constant factor and compresses nothing.
    */
   readonly limiter?: Game["limiter"];
+  /** Chance for the variants and their variation, from 0 up to 1. A test sets it. */
+  readonly random?: () => number;
   /** Hears of a sound that cannot be played. The game goes on without it. */
   readonly report: (failure: unknown) => void;
   /** A caller-owned output. Returning no node drops this sound. */
@@ -63,6 +65,7 @@ export async function createAudio({
   scenes,
   stage,
   limiter,
+  random,
   report,
   output,
 }: AudioOptions): Promise<PageAudio> {
@@ -70,6 +73,8 @@ export async function createAudio({
   const sounds =
     output?.sounds ?? (await decodeAll(Object.keys(bank), assets, report));
   let context: AudioContext | undefined;
+  /** Opens the speakers, if this is a moment at which the browser lets them be opened. */
+  let unlock: (() => void) | undefined;
   const voices = new Map<() => void, boolean>();
   let levels: AudioLevels = { effect: 1, ambience: 1, music: 1 };
   /** One node for each kind of sound, once there are speakers. */
@@ -101,7 +106,10 @@ export async function createAudio({
     bank,
     scenes,
     stage,
+    ...(random && { random }),
     variants: (id) => sounds.get(id)?.length ?? 1,
+    // Whoever hears a press before the audio does may ask for its sound at once.
+    wanted: () => unlock?.(),
     play(id, take, ended) {
       const places = sounds.get(id)?.[take.variant];
       // A variant with one file is that file at every place.
@@ -144,7 +152,7 @@ export async function createAudio({
   const listening = new AbortController();
   const waiting = new AbortController();
   const press = () => {
-    if (!navigator.userActivation.isActive) return;
+    if (context || !navigator.userActivation.isActive) return;
     waiting.abort();
     try {
       context = new AudioContext();
@@ -167,6 +175,7 @@ export async function createAudio({
       signal: waiting.signal,
     });
   }
+  unlock = press;
   page.addEventListener("visibilitychange", follow, {
     signal: listening.signal,
   });
@@ -180,6 +189,7 @@ export async function createAudio({
     stop() {
       waiting.abort();
       listening.abort();
+      unlock = undefined;
       cut();
       stop();
       context?.close().catch(report);
