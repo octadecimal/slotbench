@@ -352,6 +352,10 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
   });
   // Falling symbols can put the win above the bet while the amount stands still.
   model.subscribe(["settled.celebrates"], soundWin);
+  // A round that is resumed comes without the wait for an answer.
+  model.subscribe(["round.events"], () => {
+    sounded = false;
+  });
   model.subscribe(["lifecycle"], () => {
     // Nothing of a win is heard in the round that follows it.
     if (model.read("lifecycle") === "waiting") {
@@ -426,6 +430,8 @@ export const counter = defineModule(descriptor, (context, descriptor) => {
           keepScaled(0n);
         }
         showModel();
+        // A jump to before a win lets it be heard again.
+        if (shown === 0n || !celebrates()) sounded = false;
         // A skip keeps the amount, and its sound plays out. Without an amount it ends.
         if (shown === 0n) {
           winSound?.stop();

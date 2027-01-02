@@ -218,7 +218,7 @@ test("pause cuts the spin loop and music, while scrubbing and tuning queue no vo
         (voice) => voice.loop && voice.buffer?.duration.toFixed(2) === "0.06",
       )
     )
-      throw new Error("The reel-spin loop did not start.");
+      throw new Error("The test loop did not start.");
     const before = previewVoices.filter((voice) => voice.loop);
     const ended = before.map(
       (voice) =>

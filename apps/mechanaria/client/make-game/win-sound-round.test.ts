@@ -273,3 +273,84 @@ describe.each([
     },
   );
 });
+
+// A jump and a resumed round never wait for an answer, which a spin does.
+describe("the sound of a win after a jump", () => {
+  /** A game with one recorded round, shown as the studio shows it, not spun. */
+  async function holding(gameName: string, name: string) {
+    let round: RecordedRound | undefined;
+    const opened = await playingRounds(gameName, (rounds) => {
+      round = rounds.get(name)!;
+      return [round];
+    });
+    const heard = () =>
+      opened.audio.started().filter((id) => id.startsWith("tone-")).length;
+    const resume = (requestId: string) => {
+      opened.engine.resumeAt(
+        {
+          outcome: "settled",
+          requestId,
+          bet: "100",
+          balance: "100000",
+          round: round!,
+        },
+        0,
+      );
+      return settleMicrotasks();
+    };
+    const jumpTo = (step: number) => {
+      opened.engine.jumpTo(step);
+      return settleMicrotasks();
+    };
+    /** Lets the round go on to its end, and says how many win sounds that brought. */
+    const walkOn = async () => {
+      const before = heard();
+      opened.engine.walkOn();
+      await settleMicrotasks();
+      await opened.until(() => opened.model.read("lifecycle") === "idle");
+      return heard() - before;
+    };
+    return { ...opened, resume, jumpTo, walkOn };
+  }
+
+  it("is heard again when the round is played again from its start", async () => {
+    const { resume, jumpTo, walkOn } = await holding("pocket-lines", "win");
+    await resume("first");
+    expect(await walkOn()).toBe(1);
+    await jumpTo(0);
+    expect(await walkOn()).toBe(1);
+  });
+
+  it("is heard after the round was passed while the audio was held", async () => {
+    const { resume, jumpTo, walkOn, audio } = await holding(
+      "pocket-lines",
+      "win",
+    );
+    audio.allow(false);
+    await resume("first");
+    await jumpTo(Infinity);
+    await jumpTo(0);
+    audio.allow(true);
+    expect(await walkOn()).toBe(1);
+  });
+
+  it("is heard again after a jump to before the win that celebrates", async () => {
+    const { playRound, jumpTo, walkOn } = await holding(
+      "falling-six",
+      "two-wins",
+    );
+    expect(await playRound("never")).toHaveLength(1);
+    await jumpTo(14);
+    expect(await walkOn()).toBe(1);
+  });
+
+  it("is heard in another round that is resumed", async () => {
+    const { playRound, resume, walkOn } = await holding(
+      "opening-six",
+      "big-win",
+    );
+    expect(await playRound("never")).toHaveLength(1);
+    await resume("another");
+    expect(await walkOn()).toBe(1);
+  });
+});
