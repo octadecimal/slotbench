@@ -36,6 +36,10 @@
       "canStopSoon": {
         "child": "reels",
         "read": "canStopSoon"
+      },
+      "landsIn": {
+        "child": "reels",
+        "read": "landsIn"
       }
     },
     "events": {

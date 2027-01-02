@@ -233,6 +233,10 @@
       "about": "Whether stopSoon would bring a reel in sooner.",
       "gives": "boolean"
     },
+    "landsIn": {
+      "about": "Milliseconds until the last reel lands, as planned now. -1 without a spin.",
+      "gives": "number"
+    },
     "movingReels": {
       "about": "Whether each reel is moving, from the spin trigger until that reel stops.",
       "gives": "data"

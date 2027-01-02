@@ -1137,6 +1137,10 @@ async function alone(page: Page, roundMs = 100) {
         settled: { amount: 0, aboveBet: false },
         disconnected: false,
         autoAllowed: true,
+        awaiting: false,
+        quickStop: false,
+        canStopSoon: false,
+        landsIn: -1,
       }),
       spin() {
         balance -= bet;
@@ -1149,6 +1153,7 @@ async function alone(page: Page, roundMs = 100) {
       // At once, and not a moment later as the engine does: only what the interface
       // itself makes of a press then keeps it from paying for the next round.
       skip: () => (phase = "idle"),
+      stopReels() {},
       chooseBet() {},
       now: () => performance.now(),
     });
@@ -1259,12 +1264,17 @@ test("stays busy while the controls are painted as waiting", async ({
         settled: { amount: 0, aboveBet: false },
         disconnected: false,
         autoAllowed: true,
+        awaiting: false,
+        quickStop: false,
+        canStopSoon: false,
+        landsIn: -1,
       }),
       spin() {
         roundId += 1;
         return true;
       },
       skip() {},
+      stopReels() {},
       chooseBet() {},
       // With a step, the time moves on at every reading.
       now: () => (time += step),

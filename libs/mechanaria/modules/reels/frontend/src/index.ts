@@ -254,6 +254,36 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
       (mine.landing ?? []).some(
         (plan, reel) => !plan.landed && soonest(mine, reel, now) < plan.landsAt,
       );
+    /** Where the reels are to stop when the stop is planned now. */
+    const planAt = (mine: Spin, now: number) => {
+      const planned = parts.map((_, reel) => firstCells + reel * gapCells);
+      // An answer that comes late moves all stops alike, so the gaps stay.
+      const late = Math.max(
+        0,
+        ...planned.map((cells, reel) => soonest(mine, reel, now) - cells),
+      );
+      return planned.map((cells) => stopAt(cells + late));
+    };
+    /**
+     * How long until the last reel lands, as planned now. Before the stop is planned, as
+     * for an answer that comes now. -1 without a spin.
+     */
+    const landsIn = () => {
+      const mine = spin;
+      if (!mine) return -1;
+      const now = clock.now();
+      const plans =
+        mine.landing ??
+        planAt(mine, now).map((landsAt) => ({ landsAt, landed: false }));
+      return Math.max(
+        0,
+        ...plans.map(({ landsAt, landed }, reel) =>
+          landed
+            ? 0
+            : arrivesAfter(mine.motion, landsAt) - reelMs(mine, reel, now),
+        ),
+      );
+    };
     /** Reels that have not stopped roll on, as long again as anticipation takes. */
     const holdAfter = (mine: Spin, after: number) => {
       let extraMs = 0;
@@ -327,14 +357,8 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
         mine.isFull = true;
         settle(mine.spins);
         if (spin !== mine || mine.stops.length === 0) return;
-        const planned = parts.map((_, reel) => firstCells + reel * gapCells);
-        // An answer that comes late moves all stops alike, so the gaps stay.
-        const late = Math.max(
-          0,
-          ...planned.map((cells, reel) => soonest(mine, reel, now) - cells),
-        );
-        mine.landing = planned.map((cells) => ({
-          landsAt: stopAt(cells + late),
+        mine.landing = planAt(mine, now).map((landsAt) => ({
+          landsAt,
           landed: false,
         }));
         return;
@@ -563,6 +587,7 @@ export const reels = defineModule(descriptor, (context, descriptor) => {
         isSpinning: () => parts.some((part) => !part.isAtRest()),
         movingReels: () => [...moving],
         canStopSoon: () => spin !== undefined && canStopSoon(spin, clock.now()),
+        landsIn,
       },
       snap() {
         snaps += 1;

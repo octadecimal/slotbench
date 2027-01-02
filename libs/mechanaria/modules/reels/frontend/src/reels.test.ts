@@ -1797,6 +1797,23 @@ describe("a stop that comes soon", () => {
   const canStop = (game: ReturnType<typeof spinStrip>) =>
     game.running.read("canStopSoon");
 
+  it("says how long the reels still roll", async () => {
+    const game = spinStrip();
+    const left = () => Number(game.running.read("landsIn"));
+    expect(left()).toBe(-1);
+    game.call("spin");
+    // Before the answer, as for one that comes now.
+    const first = left();
+    expect(Math.abs(first - (stops.at(-1) ?? NaN))).toBeLessThan(75);
+    game.call("stop");
+    await game.run(1000);
+    expect(Math.abs(left() + 1000 - (stops.at(-1) ?? NaN))).toBeLessThan(2);
+    game.call("stopSoon");
+    expect(left()).toBeLessThan(400);
+    await game.run(3000);
+    expect(left()).toBe(-1);
+  });
+
   it("is not possible before the reels are at full speed and stop", async () => {
     const game = spinStrip();
     expect(canStop(game)).toBe(false);

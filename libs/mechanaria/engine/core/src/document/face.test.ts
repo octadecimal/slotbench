@@ -50,7 +50,10 @@ describe("a group's face", () => {
       "edgeFade",
       "waterline",
     ]);
-    expect(Object.keys(reelSet?.reads ?? {})).toEqual(["canStopSoon"]);
+    expect(Object.keys(reelSet?.reads ?? {})).toEqual([
+      "canStopSoon",
+      "landsIn",
+    ]);
     expect(reelSet?.children).toEqual({});
   });
 

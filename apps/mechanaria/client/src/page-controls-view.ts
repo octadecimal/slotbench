@@ -1,8 +1,10 @@
 /**
  * The shared interface over a game: balance, bet, win, Spin, Auto, sound, full screen and
  * the menu. It shows what its host reads to it and asks its host for a spin or a bet. It
- * computes no money and keeps no timer of the game.
+ * computes no money and keeps no timer of the game. The one time it keeps is the shortest
+ * from one bet to the next.
  */
+import { ROUND_MS } from "./page-controls-check.ts";
 import { createSpinGesture } from "./page-controls-gesture.ts";
 import { fromPointer, giveKeysBack } from "./page-keys.ts";
 import {
@@ -31,6 +33,14 @@ export interface ControlsState {
   /** The payout of the last round, for its announcement. */
   readonly settled: Payout;
   readonly disconnected: boolean;
+  /** Whether the round's answer is still to come. */
+  readonly awaiting: boolean;
+  /** Whether the rules let the player stop the reels. */
+  readonly quickStop: boolean;
+  /** Whether a stop would bring a reel in sooner. */
+  readonly canStopSoon: boolean;
+  /** Milliseconds until the last reel lands, as planned now. -1 while no reel spins. */
+  readonly landsIn: number;
   /** Whether the rules allow Auto. */
   readonly autoAllowed: boolean;
 }
@@ -57,6 +67,8 @@ export interface ControlsOptions {
   readonly spin: () => boolean;
   /** Ends the round on screen now. */
   readonly skip: () => void;
+  /** Lets the reels land as soon as they can. */
+  readonly stopReels: () => void;
   readonly chooseBet: (bet: number) => void;
   readonly mixer?: Mixer;
   readonly now: () => number;
@@ -78,8 +90,12 @@ export interface Controls {
   readonly stop: () => void;
 }
 
-const AUTO_DELAY_MS = 2500;
-const TURN_DURATION_MS = 2800;
+/** The engine holds every round ROUND_MS at least. Auto leaves a little more. */
+const AUTO_ROUND_MS = 2800;
+/** The half-turn that answers a press. */
+const TURN_MS = 260;
+/** The length of the ring's circle, of radius 47. */
+const RING_LENGTH = 295.3;
 const AUTO_ROUNDS = [3, 5, 10, 20];
 const LOSS_LIMITS = [1, 2, 3, 5, 10];
 /** A choice of its own for both lists of Auto, never a large number. */
@@ -135,6 +151,7 @@ export function mountControls({
   read,
   spin: askForRound,
   skip,
+  stopReels,
   chooseBet,
   mixer,
   now,
@@ -248,12 +265,29 @@ export function mountControls({
   const betView = make("strong");
   betButton.append(betLabel, betView);
   const playButton = button("sb-play", "Spin");
+  const ring = svg("svg");
+  ring.setAttribute("viewBox", "0 0 100 100");
+  ring.setAttribute("aria-hidden", "true");
+  ring.setAttribute("class", "sb-ring");
+  const circle = (name: string) => {
+    const element = svg("circle");
+    element.setAttribute("class", name);
+    element.setAttribute("cx", "50");
+    element.setAttribute("cy", "50");
+    element.setAttribute("r", "47");
+    return element;
+  };
+  const ringRun = circle("run");
+  ring.append(circle("track"), ringRun);
   const disc = make("span", "sb-disc");
   disc.setAttribute("aria-hidden", "true");
   const turn = make("span", "sb-turn");
   turn.append(spinIcon());
-  disc.append(turn);
-  playButton.append(disc);
+  const square = make("span", "sb-stop");
+  const stopCount = make("b");
+  square.append(make("i"), stopCount);
+  disc.append(turn, square);
+  playButton.append(ring, disc);
   const autoButton = button("sb-auto", "Auto play");
   const autoIcon = icon("M19 7a9 9 0 1 0 1.6 9M19 2v5h-5");
   autoIcon.append(path("m8.5 15 3.5-8 3.5 8m-5.7-2h4.5"));
@@ -303,7 +337,18 @@ export function mountControls({
   /** A result stands in the live region, and the next round of Auto leaves it there. */
   let resultSpoken = false;
   let activeRound: number | undefined;
-  let turning: Animation | undefined;
+  let turn180: Animation | undefined;
+  let turning = false;
+  /** Whether Auto bet the round under way, whose reels are then not stopped. */
+  let autoRound = false;
+  /** The round whose reels were asked to stop. It has that once. */
+  let stoppedRound: number | undefined;
+  /** A keyboard's focus that a button lost by turning off, which Spin gets back. */
+  let focusOwed = false;
+  /** How far the reels' roll is, from 0 at the bet to 1 at the last landing. */
+  let rolled = 1;
+  let rolledAt = 0;
+  let sawReels = false;
   let painted = "";
   let fullscreenAttempted = Boolean(page.fullscreenElement);
   let skippedByTap = false;
@@ -365,15 +410,68 @@ export function mountControls({
     state.balance >= state.bet &&
     now() >= nextStart;
 
+  const canStop = (state: ControlsState) =>
+    remaining === 0 &&
+    !autoRound &&
+    !turning &&
+    stoppedRound !== state.roundId &&
+    !state.awaiting &&
+    state.ready &&
+    !state.disconnected &&
+    state.quickStop &&
+    state.canStopSoon;
+
+  /**
+   * The ring goes on by the share of the time left that has passed, so it never runs
+   * back, also when a late answer or an anticipation puts the landing off.
+   */
+  const paintRing = ({ landsIn, awaiting }: ControlsState) => {
+    if (rolled < 1) {
+      const at = now();
+      const passed = at - rolledAt;
+      rolledAt = at;
+      if (reduce.matches) rolled = 1;
+      else if (landsIn >= 0) {
+        sawReels = true;
+        rolled =
+          landsIn + passed > 0
+            ? rolled + ((1 - rolled) * passed) / (landsIn + passed)
+            : 1;
+      } else if (sawReels || !awaiting) rolled = 1;
+    }
+    const eased = rolled * rolled * (3 - 2 * rolled);
+    setAttribute(
+      ringRun,
+      "stroke-dashoffset",
+      (RING_LENGTH * (1 - eased)).toFixed(2),
+    );
+  };
+
   const paint = (state: ControlsState) => {
     waiting = now() < nextStart;
     const working = state.phase !== "idle" || waiting;
-    const playPhase =
-      state.phase === "spinning" ? "spinning" : working ? "stopping" : "ready";
     const { disconnected, bet } = state;
     const soundOn = mixer?.read().sound ?? false;
     const low = state.balance < bet && state.phase === "idle";
-    const signature = JSON.stringify([state, remaining, soundOn, playPhase]);
+    const stoppable = canStop(state);
+    const action =
+      remaining !== 0
+        ? "auto"
+        : stoppable
+          ? "stop"
+          : disconnected || !state.ready || low || working
+            ? "wait"
+            : "spin";
+    // The time left changes in every frame and is the ring's alone.
+    const signature = JSON.stringify([
+      { ...state, landsIn: state.landsIn >= 0 },
+      remaining,
+      soundOn,
+      action,
+      working,
+      turning,
+      stoppedRound,
+    ]);
     if (painted === signature) return;
     painted = signature;
 
@@ -384,31 +482,43 @@ export function mountControls({
     setText(resultLabel, result.word);
     setAttribute(betButton, "aria-label", `Bet ${money(bet)} demo credits`);
 
-    setAttribute(playButton, "data-phase", playPhase);
-    setDisabled(
-      playButton,
-      disconnected || !state.ready || (low && remaining === 0),
-    );
-    setAttribute(
-      playButton,
-      "aria-disabled",
-      String(playButton.disabled || (working && remaining === 0)),
-    );
+    const playHadFocus = page.activeElement === playButton;
+    const off = action === "wait";
+    if (off && playHadFocus && playButton.matches(":focus-visible")) {
+      focusOwed = true;
+    }
+    setAttribute(playButton, "data-action", action);
+    setAttribute(playButton, "data-turning", String(turning));
+    setDisabled(playButton, off);
+    setAttribute(playButton, "aria-disabled", String(off));
     setAttribute(
       playButton,
       "aria-label",
       remaining !== 0
         ? "Stop auto play"
-        : working
-          ? "Round in progress"
-          : "Spin",
+        : stoppable
+          ? "Stop reels"
+          : disconnected
+            ? "Connection lost"
+            : low
+              ? "Low balance"
+              : stoppedRound === state.roundId && state.landsIn >= 0
+                ? "Stopping reels"
+                : state.awaiting
+                  ? "Waiting for spin response"
+                  : working
+                    ? "Round in progress"
+                    : "Spin",
+    );
+    setText(
+      stopCount,
+      remaining !== 0 && remaining !== UNLIMITED ? String(remaining) : "",
     );
 
     const mode = remaining !== 0 ? "end" : low ? "low" : "open";
     // Not `hidden`: its row keeps its height, so that no other control moves.
     setAttribute(autoButton, "data-absent", String(!state.autoAllowed));
     const autoHadFocus = page.activeElement === autoButton;
-    const playHadFocus = page.activeElement === playButton;
     setDisabled(
       autoButton,
       !state.ready || disconnected || (remaining === 0 && (working || low)),
@@ -447,16 +557,24 @@ export function mountControls({
     setDisabled(menuButton, !state.ready);
     // A button that is turned off loses the focus of a keyboard. It goes to Spin, with
     // a balance below the bet to Bet, and else to the menu.
-    if (
-      (autoHadFocus && autoButton.disabled) ||
-      (playHadFocus && low && playButton.disabled)
-    ) {
+    const lostAuto = autoHadFocus && autoButton.disabled;
+    const lostSpin = playHadFocus && low && playButton.disabled;
+    if (lostSpin || (lostAuto && (low || disconnected || !state.ready))) {
       const next = !playButton.disabled
         ? playButton
         : low && !betButton.disabled
           ? betButton
           : menuButton;
       next.focus({ preventScroll: true });
+      focusOwed = false;
+    } else if (lostAuto) focusOwed = true;
+    if (focusOwed && !playButton.disabled) {
+      const held = page.activeElement;
+      // Not where the player has moved it in the meantime.
+      if (!held || held === page.body || held.matches(":disabled")) {
+        playButton.focus({ preventScroll: true });
+      }
+      focusOwed = false;
     }
     setDisabled(fullscreenButton, !state.ready);
     if (mixer) {
@@ -488,26 +606,33 @@ export function mountControls({
     if (!canStart(state)) return false;
     // Before the call, which may sync in the middle.
     const started = now();
-    nextStart =
-      started + Math.max(AUTO_DELAY_MS, reduce.matches ? 0 : TURN_DURATION_MS);
+    autoRound = remaining !== 0;
+    rolled = 0;
+    rolledAt = started;
+    sawReels = false;
+    nextStart = started + (autoRound ? AUTO_ROUND_MS : ROUND_MS);
     if (!askForRound()) {
       nextStart = 0;
       endAuto();
       return false;
     }
     activeRound = read().roundId;
-    if (!reduce.matches) {
-      turning?.cancel();
-      turning = turn.animate(
-        [{ transform: "rotate(0deg)" }, { transform: "rotate(360deg)" }],
-        {
-          duration: TURN_DURATION_MS,
-          easing: "cubic-bezier(.333333,0,.666667,1)",
-        },
+    if (!reduce.matches && !autoRound) {
+      turn180?.cancel();
+      turning = true;
+      // The sign looks the same after half a turn, so nothing moves when it ends.
+      turn180 = turn.animate(
+        [{ transform: "rotate(0deg)" }, { transform: "rotate(180deg)" }],
+        { duration: TURN_MS, easing: "cubic-bezier(.32,0,.18,1)" },
       );
+      turn180.onfinish = () => {
+        turning = false;
+        if (!stopped) paint(read());
+      };
     }
     resultSpoken = false;
     if (!quietly) announce("Spinning");
+    paintRing(read());
     paint(read());
     return true;
   };
@@ -517,6 +642,7 @@ export function mountControls({
     const state = read();
     if (state.disconnected) endAuto();
     gesture.check();
+    paintRing(state);
     const settledNow = activeRound !== undefined && state.phase === "idle";
     if (settledNow) {
       activeRound = undefined;
@@ -781,9 +907,14 @@ export function mountControls({
     round: () => read().roundId,
     isAutoActive: () => remaining !== 0,
     stopAuto: endAuto,
-    isSkippable: () =>
-      remaining === 0 && !dialog.open && read().phase !== "idle",
-    skip,
+    // As painted: the press is for the button that the player sees.
+    isStoppable: () => !dialog.open && playButton.dataset["action"] === "stop",
+    stopReels() {
+      stoppedRound = read().roundId;
+      stopReels();
+      announce("Stopping reels");
+      paint(read());
+    },
     spin(event) {
       // A touch takes the screen in the same release that pays.
       if (
@@ -851,11 +982,15 @@ export function mountControls({
   canvas.addEventListener(
     "pointerdown",
     (event) => {
+      const state = read();
+      // A tap skips what the round shows. While the reels roll it does nothing.
       skippedByTap =
         event.isPrimary &&
         event.button === 0 &&
         !dialog.open &&
-        read().phase !== "idle";
+        state.phase !== "idle" &&
+        !state.awaiting &&
+        state.landsIn < 0;
       if (skippedByTap) skip();
     },
     { signal },
@@ -914,8 +1049,11 @@ export function mountControls({
     roundFailed() {
       activeRound = undefined;
       nextStart = 0;
-      turning?.cancel();
+      turn180?.cancel();
+      turning = false;
+      rolled = 1;
       endAuto();
+      sync();
     },
     show() {
       shownToPlayer = true;
@@ -927,7 +1065,7 @@ export function mountControls({
     stop() {
       if (stopped) return;
       stopped = true;
-      turning?.cancel();
+      turn180?.cancel();
       if (dialog.open) dialog.close();
       resizes.disconnect();
       gesture.stop();

@@ -223,13 +223,19 @@
   scale: 1;
 }
 
-.sb-overlay .sb-play[aria-disabled="true"] {
-  opacity: 0.86;
-  cursor: default;
+.sb-overlay .sb-play {
+  transition:
+    opacity 0.18s ease-in-out,
+    scale 0.11s ease-in-out;
 }
 
 .sb-overlay .sb-play:disabled {
-  opacity: 0.58;
+  cursor: default;
+}
+
+/* Dimmed, but not yet while the arrows answer the press. */
+.sb-overlay .sb-play:disabled[data-turning="false"] {
+  opacity: 0.54;
 }
 
 .sb-overlay .sb-disc {
@@ -244,10 +250,91 @@
   transition: transform 0.17s ease-in-out;
 }
 
-.sb-overlay .sb-play:disabled .sb-disc {
-  background: #79767b;
-  box-shadow: 0 3px 0 #37343d;
-  color: #211f26;
+.sb-overlay .sb-disc {
+  position: relative;
+}
+
+.sb-overlay .sb-disc > span {
+  transition: opacity 0.14s var(--ease);
+}
+
+/* The square of Stop takes the arrows' place. In Auto it shows the rounds left. */
+.sb-overlay .sb-stop {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 5px;
+  opacity: 0;
+}
+
+.sb-overlay .sb-stop i {
+  display: block;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  background: currentColor;
+}
+
+.sb-overlay .sb-stop:has(b:not(:empty)) i {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+}
+
+.sb-overlay .sb-stop b {
+  font:
+    700 13px/1 system-ui,
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+
+.sb-overlay .sb-stop b:empty {
+  display: none;
+}
+
+.sb-overlay .sb-play:is([data-action="stop"], [data-action="auto"]) .sb-turn {
+  opacity: 0;
+}
+
+.sb-overlay .sb-play:is([data-action="stop"], [data-action="auto"]) .sb-stop {
+  opacity: 1;
+}
+
+.sb-overlay .sb-ring {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 100%;
+  aspect-ratio: 1;
+  translate: -50% -50%;
+  rotate: -90deg;
+  opacity: 0;
+  transition: opacity 0.3s var(--ease);
+  pointer-events: none;
+  overflow: visible;
+}
+
+.sb-overlay .sb-ring circle {
+  fill: none;
+}
+
+.sb-overlay .sb-ring .track {
+  stroke: #150f08bb;
+  stroke-width: 5;
+}
+
+.sb-overlay .sb-ring .run {
+  stroke: #fff0c5;
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  stroke-dasharray: 295.3;
+}
+
+.sb-overlay .sb-play[data-action="auto"] .sb-ring {
+  opacity: 1;
 }
 
 .sb-overlay .sb-turn {
@@ -718,27 +805,6 @@
   .sb-overlay * {
     transition: none !important;
     animation: none !important;
-  }
-
-  .sb-overlay
-    .sb-play:is([data-phase="spinning"], [data-phase="stopping"])::after {
-    content: "Spinning";
-    position: absolute;
-    border-radius: 22px;
-    padding: 7px 9px;
-    background: #101017;
-    color: #fff4e6;
-    font-size: 13px;
-  }
-
-  .sb-overlay .sb-play[data-phase="stopping"]::after {
-    content: "Settling";
-  }
-
-  .sb-overlay
-    .sb-play:is([data-phase="spinning"], [data-phase="stopping"])
-    .sb-turn {
-    visibility: hidden;
   }
 }
 

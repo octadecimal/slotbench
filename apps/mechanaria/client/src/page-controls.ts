@@ -140,8 +140,15 @@ export function startPageControls({
   const levels = () => model.read("rules.betLevels") as readonly string[];
   const lifecycle = () => text("lifecycle");
 
+  // The reels of the game, or none: then Spin only dims.
+  const reels = Object.values(targets).filter(({ offer }) =>
+    Object.hasOwn(offer.reads, "canStopSoon"),
+  );
+
   let roundId = 0;
   let disconnected = false;
+  /** The balance as it is while the answer for a bet of this page is still to come. */
+  let bet: { readonly roundId: number; readonly balance: number } | undefined;
 
   const read = () => {
     const now = lifecycle();
@@ -158,13 +165,26 @@ export function startPageControls({
       ready: now !== "loading" && !locked,
       phase,
       roundId,
-      balance: amount("shown.balance"),
+      // The bet leaves the balance as soon as it is accepted.
+      balance:
+        now === "waiting" && bet?.roundId === roundId
+          ? bet.balance
+          : amount("shown.balance"),
       bet: amount("chosen.bet"),
       bets: levels().map(Number),
       shownWin,
       word,
       settled,
       disconnected,
+      awaiting: now === "waiting",
+      quickStop: model.read("rules.quickStop") === true,
+      canStopSoon: reels.some(
+        ({ running }) => running.read("canStopSoon") === true,
+      ),
+      landsIn: Math.max(
+        -1,
+        ...reels.map(({ running }) => Number(running.read("landsIn"))),
+      ),
       autoAllowed: model.read("rules.autoplay") === true,
     };
   };
@@ -181,11 +201,17 @@ export function startPageControls({
     ],
     read,
     spin() {
+      const balance = amount("shown.balance") - amount("chosen.bet");
       input.triggerSpin();
-      return lifecycle() !== "idle";
+      if (lifecycle() === "idle") return false;
+      bet = { roundId, balance };
+      return true;
     },
     // The same ask, which the game takes for a skip while it shows a round.
     skip: input.triggerSpin,
+    stopReels() {
+      for (const { running } of reels) void running.call("stopSoon");
+    },
     chooseBet(bet) {
       const level = levels().find((one) => Number(one) === bet);
       if (level !== undefined && lifecycle() === "idle") input.chooseBet(level);

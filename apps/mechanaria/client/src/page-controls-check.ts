@@ -30,6 +30,9 @@ function* currencies(
   }
 }
 
+/** The shortest from one bet to the next in a game with the shared interface. */
+export const ROUND_MS = 2500;
+
 /**
  * What keeps the page's shared interface off a game: its own buttons or displays, no
  * counter to read the win from, and money that does not count in hundredths.
